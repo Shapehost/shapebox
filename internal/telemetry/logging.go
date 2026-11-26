@@ -41,11 +41,13 @@ func configureLogging(format, component string, w io.Writer) error {
 }
 
 // Middleware installs a per-request correlation holder, accepts a valid
-// inbound OperationHeader, returns RequestHeader, and calls done once the
-// request finishes. class must be a bounded route classifier.
-func Middleware(next http.Handler, done func(*http.Request, *Request, int, time.Duration)) http.Handler {
+// inbound OperationHeader, starts the request's span, returns RequestHeader,
+// and calls done once the request finishes. The span continues an inbound
+// traceparent only when trustTrace reports the caller is an authenticated
+// agents-cloud component; a nil trustTrace trusts no caller.
+func Middleware(next http.Handler, trustTrace func(*http.Request) bool, done func(*http.Request, *Request, int, time.Duration)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, holder := NewRequest(FromRequest(r))
+		ctx, holder := NewRequest(ContinueTrace(FromRequest(r), r.Header, trustTrace != nil && trustTrace(r)))
 		if c := From(ctx); c.Operation != "" {
 			holder.annotate(c, "")
 		}

@@ -3,9 +3,10 @@
 // HTTP hops. Only opaque identifiers are carried: never project or user IDs,
 // paths, payloads, tickets or credentials.
 //
-// The operation ID is the only value propagated across a process boundary, in
-// the OperationHeader request header. A receiver accepts it only when it is an
-// opaque 32-hex value; anything else is ignored, never echoed.
+// Two values cross a process boundary: the operation ID in the
+// OperationHeader request header, accepted only as an opaque 32-hex value, and
+// the optional W3C traceparent (trace.go), continued only from authenticated
+// agents-cloud callers. Anything else is ignored, never echoed.
 package telemetry
 
 import (
@@ -127,6 +128,12 @@ func Attrs(ctx context.Context) []any {
 	if c.Generation > 0 {
 		out = append(out, "generation", c.Generation)
 	}
+	if s := SpanFrom(ctx); s.valid() {
+		out = append(out, "trace_id", s.Trace, "span_id", s.ID)
+		if s.Parent != "" {
+			out = append(out, "parent_span_id", s.Parent)
+		}
+	}
 	return out
 }
 
@@ -136,10 +143,14 @@ func Event(ctx context.Context, msg string, attrs ...any) {
 	slog.InfoContext(ctx, msg, append(Attrs(ctx), attrs...)...)
 }
 
-// SetHeader copies the context's operation ID onto an outgoing request.
+// SetHeader copies the context's operation ID and, when ctx carries a span,
+// its traceparent onto an outgoing request.
 func SetHeader(ctx context.Context, h http.Header) {
 	if id := Operation(ctx); id != "" {
 		h.Set(OperationHeader, id)
+	}
+	if s := SpanFrom(ctx); s.valid() {
+		h.Set(TraceparentHeader, s.traceparent())
 	}
 }
 
@@ -221,12 +232,20 @@ func Annotate(ctx context.Context, c Correlation, opType string) {
 	}
 }
 
-// LogSuffix renders the context's operation ID for plain-text log lines, as
-// " operation_id=<32 hex>", or "" when absent. The ID is validated hex, so it
-// cannot inject log structure.
+// LogSuffix renders the context's operation ID and span for plain-text log
+// lines, as " operation_id=<32 hex> trace_id=<32 hex> span_id=<16 hex>
+// parent_span_id=<16 hex>", omitting what is absent ("" when nothing is).
+// Every value is validated hex, so it cannot inject log structure.
 func LogSuffix(ctx context.Context) string {
+	out := ""
 	if id := Operation(ctx); id != "" {
-		return " operation_id=" + id
+		out = " operation_id=" + id
 	}
-	return ""
+	if s := SpanFrom(ctx); s.valid() {
+		out += " trace_id=" + s.Trace + " span_id=" + s.ID
+		if s.Parent != "" {
+			out += " parent_span_id=" + s.Parent
+		}
+	}
+	return out
 }

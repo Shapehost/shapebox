@@ -1,0 +1,267 @@
+package telemetry
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	inTrace  = "4bf92f3577b34da6a3ce929d0e0e4736"
+	inParent = "00f067aa0ba902b7"
+	inHeader = "00-" + inTrace + "-" + inParent + "-01"
+)
+
+var (
+	hex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	hex16 = regexp.MustCompile(`^[0-9a-f]{16}$`)
+)
+
+func TestParseTraceparentRefusesMalformedAndOversize(t *testing.T) {
+	if trace, parent, ok := ParseTraceparent(inHeader); !ok || trace != inTrace || parent != inParent {
+		t.Fatalf("valid header refused: %q %q %v", trace, parent, ok)
+	}
+	if _, _, ok := ParseTraceparent("00-" + inTrace + "-" + inParent + "-00"); !ok {
+		t.Fatal("unsampled header refused")
+	}
+	bad := map[string]string{
+		"empty":           "",
+		"oversize":        inHeader + "-extra",
+		"one byte long":   inHeader + "0",
+		"huge":            strings.Repeat("0", 4096),
+		"one byte short":  inHeader[:54],
+		"version 01":      "01" + inHeader[2:],
+		"version ff":      "ff" + inHeader[2:],
+		"uppercase trace": "00-" + strings.ToUpper(inTrace) + "-" + inParent + "-01",
+		"zero trace":      "00-" + zeroTrace + "-" + inParent + "-01",
+		"zero parent":     "00-" + inTrace + "-" + zeroSpan + "-01",
+		"bad flags":       "00-" + inTrace + "-" + inParent + "-0g",
+		"wrong separator": "00_" + inTrace + "-" + inParent + "-01",
+		"short trace":     "00-" + inTrace[1:] + "0-" + inParent[:15] + "-01",
+		"crlf injection":  "00-" + inTrace[:30] + "\r\n-" + inParent + "-01",
+		"spaces":          " 0-" + inTrace + "-" + inParent + "-01",
+		"tracestate-like": "congo=t61rcWkgMzE,rojo=00f067aa0ba902b7-1234",
+	}
+	for name, v := range bad {
+		if _, _, ok := ParseTraceparent(v); ok {
+			t.Errorf("%s: accepted %q", name, v)
+		}
+	}
+}
+
+func TestStartSpanRootAndChild(t *testing.T) {
+	root := SpanFrom(StartSpan(context.Background(), op))
+	if root.Trace != op || !hex16.MatchString(root.ID) || root.Parent != "" {
+		t.Fatalf("operation root span: %+v", root)
+	}
+	for _, invalid := range []string{"", "NOT-HEX", zeroTrace, strings.ToUpper(op)} {
+		s := SpanFrom(StartSpan(context.Background(), invalid))
+		if !hex32.MatchString(s.Trace) || s.Trace == invalid || s.Trace == zeroTrace || s.Parent != "" {
+			t.Fatalf("root for %q: %+v", invalid, s)
+		}
+	}
+	ctx := StartSpan(context.Background(), op)
+	parent := SpanFrom(ctx)
+	// A child keeps the trace even when a different operation is named.
+	child := SpanFrom(StartSpan(ctx, "ffffffffffffffffffffffffffffffff"))
+	if child.Trace != parent.Trace || child.Parent != parent.ID || child.ID == parent.ID || !hex16.MatchString(child.ID) {
+		t.Fatalf("child %+v of %+v", child, parent)
+	}
+	if SpanFrom(context.Background()) != (Span{}) || SpanFrom(nil) != (Span{}) { //nolint:staticcheck // nil context is a documented input
+		t.Fatal("span without one started")
+	}
+}
+
+func TestContinueTraceTrustAndValidation(t *testing.T) {
+	h := http.Header{}
+	h.Set(TraceparentHeader, inHeader)
+	s := SpanFrom(ContinueTrace(context.Background(), h, true))
+	if s.Trace != inTrace || s.Parent != inParent || s.ID == inParent || !hex16.MatchString(s.ID) {
+		t.Fatalf("trusted continuation: %+v", s)
+	}
+	// An untrusted caller (tenant, browser, guest) never sets the trace.
+	if s := SpanFrom(ContinueTrace(context.Background(), h, false)); s.Trace == inTrace || s.Parent != "" || !hex32.MatchString(s.Trace) {
+		t.Fatalf("untrusted header continued: %+v", s)
+	}
+	for name, values := range map[string][]string{
+		"absent":    nil,
+		"twice":     {inHeader, inHeader},
+		"oversize":  {inHeader + strings.Repeat("0", 200)},
+		"malformed": {"00-" + inTrace + "-" + inParent},
+		"zero":      {"00-" + zeroTrace + "-" + inParent + "-01"},
+	} {
+		h := http.Header{}
+		for _, v := range values {
+			h.Add(TraceparentHeader, v)
+		}
+		s := SpanFrom(ContinueTrace(context.Background(), h, true))
+		if s.Trace == inTrace || s.Parent != "" || !hex32.MatchString(s.Trace) || !hex16.MatchString(s.ID) {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}
+
+func TestHeaderPropagationAcrossHops(t *testing.T) {
+	// node: assignment root span, then the helper call's own span.
+	node := StartSpan(StartSpan(WithOperation(context.Background(), op), op), "")
+	h := http.Header{}
+	SetHeader(node, h)
+	sent := SpanFrom(node)
+	if h.Get(OperationHeader) != op || h.Get(TraceparentHeader) != "00-"+op+"-"+sent.ID+"-00" || len(h.Get(TraceparentHeader)) != traceparentBytes {
+		t.Fatalf("outgoing headers: %v", h)
+	}
+	// helper: continues the trace as a child of the node's span.
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header = h
+	helper := ContinueTrace(FromRequest(r), r.Header, true)
+	got := SpanFrom(helper)
+	if Operation(helper) != op || got.Trace != op || got.Parent != sent.ID {
+		t.Fatalf("helper span %+v from %+v", got, sent)
+	}
+	want := " operation_id=" + op + " trace_id=" + op + " span_id=" + got.ID + " parent_span_id=" + sent.ID
+	if LogSuffix(helper) != want {
+		t.Fatalf("log suffix %q, want %q", LogSuffix(helper), want)
+	}
+	// No span, no traceparent; a span alone still sends it.
+	h = http.Header{}
+	SetHeader(WithOperation(context.Background(), op), h)
+	if _, ok := h[TraceparentHeader]; ok || h.Get(OperationHeader) != op {
+		t.Fatalf("traceparent without a span: %v", h)
+	}
+	h = http.Header{}
+	SetHeader(StartSpan(context.Background(), ""), h)
+	if h.Get(OperationHeader) != "" || h.Get(TraceparentHeader) == "" {
+		t.Fatalf("span-only headers: %v", h)
+	}
+	if LogSuffix(StartSpan(context.Background(), op)) == "" || strings.Contains(LogSuffix(StartSpan(context.Background(), op)), "parent_span_id") {
+		t.Fatal("root log suffix")
+	}
+}
+
+func TestMiddlewareTraceTrustAndNoEcho(t *testing.T) {
+	var b bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&b, nil)))
+	defer slog.SetDefault(prior)
+	trusted := false
+	h := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Event(r.Context(), "inner")
+	}), func(*http.Request) bool { return trusted }, nil)
+	run := func() (map[string]any, http.Header) {
+		b.Reset()
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.Header.Set(TraceparentHeader, inHeader)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		var ev map[string]any
+		if err := json.Unmarshal(b.Bytes(), &ev); err != nil {
+			t.Fatal(err)
+		}
+		return ev, rec.Header()
+	}
+	ev, hdr := run()
+	if ev["trace_id"] == inTrace || ev["parent_span_id"] != nil || !hex32.MatchString(ev["trace_id"].(string)) {
+		t.Fatalf("untrusted caller set the trace: %v", ev)
+	}
+	trusted = true
+	ev, hdr2 := run()
+	if ev["trace_id"] != inTrace || ev["parent_span_id"] != inParent || !hex16.MatchString(ev["span_id"].(string)) {
+		t.Fatalf("trusted caller not continued: %v", ev)
+	}
+	for _, hh := range []http.Header{hdr, hdr2} {
+		if hh.Get(TraceparentHeader) != "" || len(hh) != 1 || hh.Get(RequestHeader) == "" {
+			t.Fatalf("response headers changed: %v", hh)
+		}
+	}
+}
+
+// revS3FromRequest is FromRequest at REV_S3 (3cadf7d1), the only inbound
+// correlation reader of REV_S3 helpers and control planes.
+func revS3FromRequest(r *http.Request) context.Context {
+	ctx := r.Context()
+	if v := r.Header.Values(OperationHeader); len(v) == 1 && ValidOperation(v[0]) {
+		ctx = WithOperation(ctx, v[0])
+	}
+	return ctx
+}
+
+// TestREVS3PeersInteroperate pins both directions of a mixed-version hop: a
+// REV_S3 receiver (strict 4096-byte header limit of the REV_S3 helper)
+// answers a new caller exactly as before and ignores traceparent, and a new
+// receiver serves a REV_S3 caller that sends no traceparent unchanged.
+func TestREVS3PeersInteroperate(t *testing.T) {
+	serve := func(read func(*http.Request) context.Context) (*httptest.Server, *[]context.Context) {
+		var seen []context.Context
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen = append(seen, read(r))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}))
+		srv.Config.MaxHeaderBytes = 4096
+		srv.Start()
+		t.Cleanup(srv.Close)
+		return srv, &seen
+	}
+	call := func(url string, ctx context.Context) (int, string, http.Header) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		SetHeader(ctx, req.Header)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		res.Header.Del("Date")
+		return res.StatusCode, string(body), res.Header
+	}
+	oldServer, oldSeen := serve(revS3FromRequest)
+	withTrace := StartSpan(WithOperation(context.Background(), op), op)
+	without := WithOperation(context.Background(), op)
+	s1, b1, h1 := call(oldServer.URL, withTrace)
+	s2, b2, h2 := call(oldServer.URL, without)
+	if s1 != s2 || b1 != b2 || len(h1) != len(h2) || s1 != http.StatusOK {
+		t.Fatalf("REV_S3 receiver answered differently: %d %q %v / %d %q %v", s1, b1, h1, s2, b2, h2)
+	}
+	for _, ctx := range *oldSeen {
+		if Operation(ctx) != op || SpanFrom(ctx) != (Span{}) {
+			t.Fatalf("REV_S3 receiver correlation: %q %+v", Operation(ctx), SpanFrom(ctx))
+		}
+	}
+	// New receiver, REV_S3 caller (operation header only).
+	newServer, newSeen := serve(func(r *http.Request) context.Context { return ContinueTrace(FromRequest(r), r.Header, true) })
+	if s, _, _ := call(newServer.URL, without); s != http.StatusOK {
+		t.Fatalf("new receiver refused a REV_S3 caller: %d", s)
+	}
+	got := (*newSeen)[0]
+	if s := SpanFrom(got); Operation(got) != op || !hex32.MatchString(s.Trace) || s.Parent != "" {
+		t.Fatalf("new receiver correlation for a REV_S3 caller: %q %+v", Operation(got), s)
+	}
+}
+
+// The middleware keeps its REV_S3 answer for a caller without traceparent.
+func TestMiddlewareWithoutTraceparentUnchanged(t *testing.T) {
+	var gotOp string
+	h := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotOp = Operation(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	}), func(*http.Request) bool { return true }, func(*http.Request, *Request, int, time.Duration) {})
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header.Set(OperationHeader, op)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNoContent || gotOp != op || len(rec.Header()) != 1 {
+		t.Fatalf("status %d op %q headers %v", rec.Code, gotOp, rec.Header())
+	}
+}
