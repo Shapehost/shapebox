@@ -252,7 +252,7 @@ func TestRebootInventoryAcceptsD1IntegrityAbort(t *testing.T) {
 				if e != nil || len(projection.aborted) != 1 || projection.active {
 					t.Fatal("abort projection", e)
 				}
-				store, e := checkpoint.Open(filepath.Join(f.base(), "checkpoint-artifacts"))
+				store, e := openTestOwnedCheckpointStore(filepath.Join(f.base(), "checkpoint-artifacts"))
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -406,7 +406,7 @@ func TestRebootInventoryRefusesTamperedCheckpointAbort(t *testing.T) {
 			changeIntegrityByte(t, f.checkpointFile(checkpoint.StateFileName))
 		}},
 		{"ownership-claimed-after-abort", "", RecoveryRefusalCheckpointAbortOwnership, func(t *testing.T, f abortedCheckpointInventory) {
-			store, e := checkpoint.Open(filepath.Join(f.base(), "checkpoint-artifacts"))
+			store, e := openTestOwnedCheckpointStore(filepath.Join(f.base(), "checkpoint-artifacts"))
 			if e != nil {
 				t.Fatal(e)
 			}
