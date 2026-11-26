@@ -432,15 +432,33 @@ func writePool(workspace, suffix string, c poolClaim) error {
 // canonicalPoolTable removes only volatile observation fields. Every policy
 // expression, chain hook/policy, set, interface, and address remains bound.
 func canonicalPoolTable(data []byte, table string) (string, error) {
+	selected, e := canonicalPoolObjects(data, "inet", table)
+	if e != nil {
+		return "", e
+	}
+	return poolObjectsDigest(selected)
+}
+func poolObjectsDigest(selected []any) (string, error) {
+	raw, e := json.Marshal(selected)
+	if e != nil {
+		return "", e
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// canonicalPoolObjects selects one family's table and its objects from an nft
+// JSON listing, without volatile observation fields.
+func canonicalPoolObjects(data []byte, family, table string) ([]any, error) {
 	var doc map[string]any
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.UseNumber()
 	if decoder.Decode(&doc) != nil {
-		return "", ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
 	objects, ok := doc["nftables"].([]any)
 	if !ok {
-		return "", ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
 	selected := []any{}
 	found := false
@@ -468,7 +486,7 @@ func canonicalPoolTable(data []byte, table string) (string, error) {
 	for _, object := range objects {
 		m, ok := object.(map[string]any)
 		if !ok {
-			return "", ErrRecoveryRequired
+			return nil, ErrRecoveryRequired
 		}
 		for kind, value := range m {
 			if kind == "metainfo" {
@@ -476,11 +494,11 @@ func canonicalPoolTable(data []byte, table string) (string, error) {
 			}
 			v, ok := value.(map[string]any)
 			if !ok {
-				return "", ErrRecoveryRequired
+				return nil, ErrRecoveryRequired
 			}
-			belongs := v["family"] == "inet" && v["table"] == table
+			belongs := v["family"] == family && v["table"] == table
 			if kind == "table" {
-				belongs = v["family"] == "inet" && v["name"] == table
+				belongs = v["family"] == family && v["name"] == table
 				if belongs {
 					found = true
 				}
@@ -491,14 +509,9 @@ func canonicalPoolTable(data []byte, table string) (string, error) {
 		}
 	}
 	if !found {
-		return "", ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
-	raw, e := json.Marshal(selected)
-	if e != nil {
-		return "", e
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return selected, nil
 }
 func (n *PersistentNetwork) policyDigest(ctx context.Context, namespace bool) (string, error) {
 	var data []byte
@@ -511,7 +524,47 @@ func (n *PersistentNetwork) policyDigest(ctx context.Context, namespace bool) (s
 	if e != nil {
 		return "", e
 	}
-	return canonicalPoolTable(data, n.net.table)
+	selected, e := canonicalPoolObjects(data, "inet", n.net.table)
+	if e != nil {
+		return "", e
+	}
+	if !namespace {
+		return poolObjectsDigest(selected)
+	}
+	// SEC-06: a namespace installed by this helper also holds the arp-family
+	// guard with the same name, loaded in the same transaction; its objects
+	// are appended so NamespacePolicySHA256 binds both tables. A namespace
+	// installed before the ARP guard holds only the inet table and keeps its
+	// recorded digest, which covers exactly that table.
+	arp, e := n.namespaceARPGuard(ctx)
+	if e != nil {
+		return "", e
+	}
+	if arp {
+		if data, e = n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "table", "arp", n.net.table); e != nil {
+			return "", e
+		}
+		guard, e := canonicalPoolObjects(data, "arp", n.net.table)
+		if e != nil {
+			return "", e
+		}
+		selected = append(selected, guard...)
+	}
+	return poolObjectsDigest(selected)
+}
+
+func poolNamespaceDelete(table string) string {
+	return fmt.Sprintf("delete table inet %[1]s\ndelete table arp %[1]s\n", table)
+}
+
+// namespaceARPGuard reports whether the VM namespace holds this claim's
+// arp-family guard table (guestARPPolicy).
+func (n *PersistentNetwork) namespaceARPGuard(ctx context.Context) (bool, error) {
+	raw, e := n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "tables")
+	if e != nil {
+		return false, e
+	}
+	return familyTablePresent(raw, "arp", n.net.table)
 }
 
 type poolLink struct {
@@ -882,7 +935,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	n.allocated = true
 	stage = "namespace-policy"
 	a := persistentPoolAddresses(slot)
-	if _, e = n.net.ns(ctx, poolPolicy(n.net.table, "tap0", n.net.inner, false, a, n.claim.Limits), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e = n.net.ns(ctx, poolNamespacePolicy(n.net.table, n.net.inner, a, n.claim.Limits), "/usr/sbin/nft", "-f", "-"); e != nil {
 		n.namespaceUncertain = true
 		return e
 	}
@@ -1028,6 +1081,9 @@ func (n *PersistentNetwork) namespacePresent(ctx context.Context) (bool, error) 
 	return false, nil
 }
 func tablePresent(data []byte, name string) (bool, error) {
+	return familyTablePresent(data, "inet", name)
+}
+func familyTablePresent(data []byte, family, name string) (bool, error) {
 	var doc struct {
 		Objects []map[string]json.RawMessage `json:"nftables"`
 	}
@@ -1040,7 +1096,7 @@ func tablePresent(data []byte, name string) (bool, error) {
 			if json.Unmarshal(raw, &v) != nil {
 				return false, ErrRecoveryRequired
 			}
-			if v.Family == "inet" && v.Name == name {
+			if v.Family == family && v.Name == name {
 				return true, nil
 			}
 		}
@@ -1113,6 +1169,10 @@ func (n *PersistentNetwork) verifyGoneLocked(ctx context.Context) error {
 		return e
 	}
 	present, e = tablePresent(raw, n.net.table)
+	if e != nil || present {
+		return ErrRecoveryRequired
+	}
+	present, e = familyTablePresent(raw, "arp", n.net.table)
 	if e != nil || present {
 		return ErrRecoveryRequired
 	}
@@ -1196,7 +1256,17 @@ func (n *PersistentNetwork) Close(ctx context.Context) error {
 		if e != nil || digest != n.claim.NamespacePolicySHA256 {
 			return ErrRecoveryRequired
 		}
-		if _, e = n.net.ns(ctx, "", "/usr/sbin/nft", "delete", "table", "inet", n.net.table); e != nil {
+		arp, e := n.namespaceARPGuard(ctx)
+		if e != nil {
+			return e
+		}
+		if arp {
+			// One transaction removes both tables, as one installed them.
+			_, e = n.net.ns(ctx, poolNamespaceDelete(n.net.table), "/usr/sbin/nft", "-f", "-")
+		} else {
+			_, e = n.net.ns(ctx, "", "/usr/sbin/nft", "delete", "table", "inet", n.net.table)
+		}
+		if e != nil {
 			return e
 		}
 		n.namespaceTableOwned = false

@@ -191,7 +191,7 @@ func (n *smokeNetwork) setup(ctx context.Context, uid uint32) error {
 	if e := n.preflight(ctx); e != nil {
 		return e
 	}
-	if _, e := n.ns(ctx, networkPolicy(n.table, "tap0", n.inner, false, n.limits), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e := n.ns(ctx, guestNamespacePolicy(networkPolicy(n.table, "tap0", n.inner, false, n.limits), n.table, "tap0", "10.250.0.2", "06:00:0a:fa:00:02"), "/usr/sbin/nft", "-f", "-"); e != nil {
 		return e
 	}
 	if _, e := n.run(ctx, networkPolicy(n.table, n.outer, n.uplink, true, n.limits), "/usr/sbin/nft", "-f", "-"); e != nil {
