@@ -4,7 +4,7 @@ Status: **Proposed.** Design only. This PR changes no code, migration, wire form
 on-disk format. Several decisions belong to the human owner. §7 lists them, and every
 section that depends on one marks it **HUMAN**.
 
-Base: `codex/network-retention-integration` at `e478fe03` (after #676). Every `path:line`
+Base: `codex/network-retention-integration` at `0e94fbd9` (after #676 and #635). Every `path:line`
 citation is against that commit.
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
@@ -343,9 +343,12 @@ database data directory. §3.5 ("Database role") proposes taking superuser away 
 role.
 
 A **checkpoint** is a row in `audit_checkpoints(seq, row_hash, event_count, created_at,
-key_id, signature)`. It signs
-`"agents-cloud/audit-checkpoint/v1\x00" || installation_id || seq || row_hash || created_at`
-with Ed25519. Checkpoints are made every N minutes and at least every M events. **HUMAN**
+key_id, mac_key_id, next_key_id, next_public_key, next_mac_key_id, signature)`. It signs
+`"agents-cloud/audit-checkpoint/v1\x00" || installation_id || seq || row_hash || created_at
+|| key_id || mac_key_id || next_key_id || next_public_key || next_mac_key_id` with Ed25519.
+Each field is length-prefixed, and the three `next_*` fields are empty except on a rotation
+checkpoint. The successor key is therefore inside the old key's signature: a database
+writer who swaps in a key of their own breaks that signature. Checkpoints are made every N minutes and at least every M events. **HUMAN**
 (Q4) sets N and M; the proposal is 5 minutes and 10,000 events. One is also made before any
 prune, export or schema change. The anchor exporter copies each new checkpoint off the
 host (§3.3).
@@ -455,9 +458,11 @@ anchor target.
 
   The proposal is (i) for beta, with an anchor target required, and (ii) or (iii) for
   production.
-- **Rotation.** A key change is a checkpoint signed by the **old** key that names the new
-  `key_id` and its public key, followed by checkpoints signed by the new key. The verifier
-  follows the chain of keys from the pinned first key. Revocation of a compromised key is a
+- **Rotation.** A key change is a checkpoint signed by the **old** key whose signed payload
+  carries the new `next_key_id` and `next_public_key` (§3.1). Later checkpoints are signed
+  by the new key. The verifier follows the chain of keys from the pinned first key. It
+  accepts a new key only from a `next_public_key` under a valid signature of the key before
+  it, and checks that `next_key_id` is that key's fingerprint. Revocation of a compromised key is a
   manual operator step: re-pin the verifier at a known-good anchor and start a new epoch.
   **Old events are never re-signed or re-MACed.** They stay verifiable under the key that
   covered them. The verifier therefore keeps every retired public key for the retention
@@ -651,12 +656,17 @@ them.
 - **Retention.** **HUMAN** (Q3). Proposal: 400 days for `audit_events` (a year plus a
   quarter, for annual review), 90 days for the side table. A prune is the `audit.prune`
   action:
-  1. force a checkpoint at the boundary row and export it;
-  2. record `audit.prune` naming the boundary `seq` and the checkpoint;
-  3. detach and drop whole partitions entirely below the boundary.
+  1. choose the boundary `B`, the first `seq` of the oldest partition that is kept, so whole
+     partitions below it are dropped;
+  2. force a checkpoint at `B-1`, the **last removed row**, and export it. That checkpoint's
+     `row_hash` equals `prev_hash(B)`;
+  3. record `audit.prune` naming `B` and that checkpoint;
+  4. detach and drop the partitions entirely below `B`. The checkpoint row at `B-1` lives in
+     `audit_checkpoints` and is retained.
 
-  The oldest retained row's `prev_hash` then matches a retained checkpoint, and the verifier
-  starts there. Prune runs as a CP `system` job, refuses to run when the last export failed,
+  The oldest retained row's `prev_hash` then matches a retained, exported checkpoint, and the
+  verifier starts there. A checkpoint at `B` would not do, because `prev_hash(B)` is the
+  hash of row `B-1`. Prune runs as a CP `system` job, refuses to run when the last export failed,
   and never runs on a restored installation's source epoch.
 - **Interaction with existing pruning.** Sessions, tickets, exec rows and qualification rows
   keep their current retention. The audit row is the history; those tables stay state.
@@ -722,7 +732,7 @@ them.
 ## 6. Rollout
 
 Migration numbers are assigned at implementation time. `0076` is the next free number at
-`e478fe03`. Every slice is its own reviewed PR. None changes the node protocol. New
+`0e94fbd9`. Every slice is its own reviewed PR. None changes the node protocol. New
 configuration keys (`audit_signing_key_file`, `audit_mac_key_file`, `audit_anchor`) are
 optional; with none set the CP chains unsigned and reports so. A REV_S3 node agent talks to
 a CP with any of these slices unchanged. The REV_S3 freeze is not reopened: these slices ship
@@ -731,11 +741,11 @@ in a later release.
 | Slice | Content | Tests |
 |---|---|---|
 | **S1** schema and library | Migration `0076`: `audit_events` (partitioned), `audit_chain_head`, `audit_checkpoints`, `audit_event_subjects`; `BEFORE UPDATE OR DELETE` row triggers and a `BEFORE TRUNCATE` statement trigger that refuse on `audit_events` and `audit_checkpoints` (for application bugs; §1 explains why this is not the tamper control). `internal/audit`: registry, canonical encoder, `RecordAndCommit`. No producers yet. Registry guard test (§2.2), initially allowlisting every existing site as "pending S3/S4" | Unit: golden canonical vectors; JCS edge cases; unknown key and over-length refusals; hash domain separation. Fuzz: the canonical decoder. PG: concurrent `RecordAndCommit` from 50 goroutines gives a contiguous `seq` and a valid chain; rollback leaves no row and no head advance; triggers refuse UPDATE, DELETE and TRUNCATE; latency budget measured on local SSD and on the lab02 database volume (§4.1); `RecordAndCommit` refuses a REPEATABLE READ or SERIALIZABLE transaction and a second head acquisition; a held head makes a waiting action fail with `503` after the lock timeout and roll back; a refusal event under contention is dropped and counted; guard test fails on a call site that commits after appending |
-| **S2** checkpoints, anchors, verifier | Checkpoint job, Ed25519 signing, key rotation checkpoint, anchor exporter (file and S3-compatible put-only), `vmctl audit verify`, `checkpoint`, `export`; runbook | **Tamper-detection test** (PG): build a chain of 1,000 events with checkpoints and anchors, then as the database owner (a) edit one `details` byte, (b) delete a middle row, (c) swap two rows' `seq`, (d) truncate the tail below the last anchor, (e) truncate the tail above the last anchor, (f) rewrite and re-hash the whole chain without the keys, (g) rewrite, re-MAC and re-sign it with both keys, (h) edit and re-hash one row after the newest checkpoint without the MAC secret. Expect `fail` with the right `kind` for (a) through (d), (f) and (h, `mac_mismatch`); for (e), `pass_unanchored_tail` showing the shortened range; for (g), `fail` `anchor_mismatch` for anchored rows and nothing for the unanchored tail (the documented A2 window). Unit: receipt golden output; exit codes; refusal of a read-write role. PG: (i) A1 deletes the unanchored tail and resets `audit_chain_head`; the CP refuses to append and alerts; (j) a MAC-secret rotation checkpoint, then verify with both secrets passes and with only the new one fails `mac_mismatch` on the old range. Start-up refuses a key file readable by the database server's account |
+| **S2** checkpoints, anchors, verifier | Checkpoint job, Ed25519 signing, key rotation checkpoint, anchor exporter (file and S3-compatible put-only), `vmctl audit verify`, `checkpoint`, `export`; runbook | **Tamper-detection test** (PG): build a chain of 1,000 events with checkpoints and anchors, then as the database owner (a) edit one `details` byte, (b) delete a middle row, (c) swap two rows' `seq`, (d) truncate the tail below the last anchor, (e) truncate the tail above the last anchor, (f) rewrite and re-hash the whole chain without the keys, (g) rewrite, re-MAC and re-sign it with both keys, (h) edit and re-hash one row after the newest checkpoint without the MAC secret. Expect `fail` with the right `kind` for (a) through (d), (f) and (h, `mac_mismatch`); for (e), `pass_unanchored_tail` showing the shortened range; for (g), `fail` `anchor_mismatch` for anchored rows and nothing for the unanchored tail (the documented A2 window). Unit: receipt golden output; exit codes; refusal of a read-write role. PG: (i) A1 deletes the unanchored tail and resets `audit_chain_head`; the CP refuses to append and alerts; (j) a MAC-secret rotation checkpoint, then verify with both secrets passes and with only the new one fails `mac_mismatch` on the old range; (k) a database writer replaces `next_public_key` on a rotation checkpoint and signs later checkpoints with its own key: `fail` `signature_invalid`. Start-up refuses a key file readable by the database server's account |
 | **S3** authn, authz, admin and node producers | Events for §1.1, §1.2 and §1.6 (login success and refusal, logout, password, OIDC, bootstrap, provisioning with `previous_role`, quota, artifact and transition policy, maintenance, enrollment, **node revoke with actor and optional reason code**, rotation, recovery, qualification). CLI paths record `operator_cli` and refuse the action without the MAC secret | PG per producer: the event is present with exact fields iff the action committed; replay writes none; refusal throttling. **Cross-node authorization matrix:** node-route handlers that now write events (enrollment redeem, rotation, recovery redeem, qualification) are re-run under `TestAuthorizationMatrixCrossNode`, which gains an assertion that a refused cross-node call writes no `succeeded` event naming the victim; `TestAuthzNodeMatrixCoversEveryNodeRoute` is unchanged because no route is added |
 | **S4** lifecycle, guest-access, snapshot and checkpoint producers | Events for §1.3 to §1.5, including actor for machine create, stop, start, delete, the user cancels and aborts, and snapshot create, delete, restore (closes the "no actor" gap without altering `operations`); node-actor completion events for completion-audited actions (§4.1); `node.host_stack.changed` observation | PG per producer as in S3. Redaction tests: an exec with a known secret in argv and environment, and a file write with a known path, produce events in which no byte of the secret or path appears (searched across the row and side table). Browser authorization matrix unchanged (no new tenant route) |
 | **S5** read API and export | `POST /v1/admin/audit-events/query`; optional tenant route (if Q5 = yes); `audit.read` and `audit.export` events | Browser authorization matrix rows for both routes (viewer, member, foreign owner, revoked session, non-admin); pagination stability under concurrent appends; export round-trip verifies offline |
-| **S6** retention and subjects | Partition management, `audit.prune`, side-table expiry, capacity line | PG: prune keeps the chain verifiable from the boundary checkpoint; prune refuses with a failed last export; side-table expiry keeps `pass`; a tampered side-table value gives `fail` `commitment_mismatch` |
+| **S6** retention and subjects | Partition management, `audit.prune`, side-table expiry, capacity line | PG: prune keeps the chain verifiable from the checkpoint at `B-1` when `B` is the first row of a partition; prune refuses with a failed last export; side-table expiry keeps `pass`; a tampered side-table value gives `fail` `commitment_mismatch` |
 | **S7** (optional) external sink | Outbox-style shipper from `audit_events` in `seq` order to the chosen sink, at-least-once, dedupe by `seq` | Shipper crash and restart produces no gap and no reorder in the sink; verifier `--anchor-url` against the sink copy |
 
 The threat model (`docs/security/threat-model.md:120`, `:210`) and the register row are
