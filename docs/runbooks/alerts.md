@@ -13,7 +13,11 @@ on-call hours) is an operator decision that is still open. The rules have
 only been checked against the source (`TestControlPlaneAlertRules`,
 `TestNodeAgentAlertRules`, `TestBackupAlertRules`) and by `promtool test rules
 packaging/prometheus/tests/*.test.yml` on synthetic series; no installed
-Prometheus has evaluated them.
+Prometheus has evaluated them. The Grafana dashboards in
+[`packaging/grafana/`](../../packaging/grafana/) chart the same families and
+are checked against the source too (`TestControlPlaneDashboard`,
+`TestNodeAgentDashboard`, `TestBackupDashboard`); no installed Grafana has
+rendered them.
 
 ## Setup
 
@@ -37,6 +41,10 @@ Prometheus has evaluated them.
    directory with a node_exporter textfile collector on the control-plane
    host, scrape that node_exporter, and load `backup-alerts.yml`. Its rules
    select no `job`, so the node_exporter's job name does not matter.
+5. Optionally load the [dashboards](../observability.md#dashboards) from
+   `packaging/grafana/` (file provisioning or import) and pick the
+   Prometheus data source in each dashboard's `datasource` variable. They pin
+   the same job names as the rules.
 
 ```yaml
 # prometheus.yml (central server)
@@ -86,14 +94,17 @@ the escalation, rather than editing the rule.
   current|incomplete|drift|unknown`).
 - **Host disk outside the node volumes.** The control-plane host and any
   path not in `metrics_filesystems` need a host exporter.
-- **Tracing.** There are no spans; correlation is through logs
-  ([log correlation](../observability.md#log-correlation)).
-- **Dashboards.** The repository has no Grafana convention; use the
-  [query set](#query-set) below.
+- **Tracing backend.** Trace context is in logs only
+  ([trace context](../observability.md#trace-context)): to follow one
+  operation, search the control-plane, node-agent and helper journals for its
+  `operation_id`, which is also the `trace_id` of the node and helper
+  records, then follow `span_id` → `parent_span_id`. No span is exported, and
+  choosing an exporter or backend is a human decision.
 
 ## Query set
 
-Useful ad hoc queries for an incident, in place of a dashboard:
+Useful ad hoc queries for an incident (the [dashboards](../observability.md#dashboards)
+chart these families too):
 
 | Question | Query |
 | --- | --- |
