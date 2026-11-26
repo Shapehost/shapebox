@@ -40,6 +40,12 @@ jobs:
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
+    env:
+      # GitHub sets HOME=/github/home, a bind mount owned by the runner's uid
+      # 1001. Checkpoint and hostruntime fixtures create stores under $HOME
+      # and refuse a foreign-owned ancestor ("checkpoint store requires exact
+      # protected artifacts"); root's own /root (0700) is what the lab uses.
+      HOME: /root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +78,8 @@ jobs:
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
+    env:
+      HOME: /root # see the lint job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +109,8 @@ jobs:
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
+    env:
+      HOME: /root # see the lint job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,6 +159,7 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     env:
+      HOME: /root # see the lint job
       AGENTS_CLOUD_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/agents_cloud_test?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,6 +188,7 @@ jobs:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
     env:
+      HOME: /root # see the lint job
       # Source guards only (go/ast scans of the package and a few refusal
       # checks). The whole package takes more than 100 minutes and its root
       # fixtures need --privileged; see docs/ci.md.
