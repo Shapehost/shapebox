@@ -71,7 +71,7 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 	k.internet()
 	for _, slot := range slots {
 		a := persistentPoolAddresses(slot)
-		k.nft(k.vm(slot), poolPolicy("acpn_test", "tap0", k.inner(slot), false, a, testGuestLimits))
+		k.nft(k.vm(slot), poolNamespacePolicy("acpn_test", k.inner(slot), a, testGuestLimits))
 		k.nft("", poolPolicy(fmt.Sprintf("acph_%d", slot), k.outer(slot), "acupl", true, a, testGuestLimits))
 	}
 	g1, g2 := persistentPoolAddresses(1), persistentPoolAddresses(2)
@@ -113,6 +113,19 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 		t.Fatal("destination refusals did not register policy counters")
 	}
 
+	// SEC-06 ARP guard: the intended egress above resolved the gateway through
+	// it; hostile ARP is dropped before the VM namespace learns anything.
+	k.expectARPGuard(t, g1, g2)
+	// Pin the gateway neighbour as the production spoof probes do
+	// (poolGatewayNeighbor): a guest using a forged source can no longer
+	// resolve the gateway, and the checks below concern the forged IPv4
+	// packet itself.
+	gatewayMAC := k.linkMAC("V1", "tap0")
+	pinGateway := func() {
+		k.run("G1", "ip", "neigh", "replace", g1.Gateway, "lladdr", gatewayMAC, "dev", "eth0", "nud", "permanent")
+	}
+	pinGateway()
+
 	// Source IP spoofing: G1 claims tenant 2's address and the host's address.
 	for _, spoof := range []string{g2.GuestIP, g1.HostIP} {
 		k.run("G1", "ip", "address", "add", spoof+"/32", "dev", "eth0")
@@ -124,8 +137,11 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 	}
 
 	// MAC spoofing with the correct IPv4 address (tenant 2's MAC).
+	// A MAC change flushes every neighbour of the link, permanent ones
+	// included (neigh_changeaddr), so the gateway is pinned again after it, as
+	// poolSpoofMACConfiguration and smokeSpoofMACConfiguration do.
 	k.run("G1", "ip", "link", "set", "eth0", "address", g2.MAC)
-	k.run("G1", "ip", "neigh", "flush", "dev", "eth0")
+	pinGateway()
 	k.expect(t, "G1", "tcp", "", "93.184.216.34:443", false)
 	k.run("G1", "ip", "link", "set", "eth0", "address", g1.MAC)
 	k.run("V1", "ip", "neigh", "flush", "dev", "tap0")
