@@ -146,6 +146,17 @@ func ResumeRetirementResult() hostruntime.CheckpointResumeRetirementResult {
 	return r
 }
 
+// ResumeRetirementRefusal is a helper refusal (CKP-103) of the fixture's
+// ordinary resume retirement command.
+func ResumeRetirementRefusal() hostruntime.CheckpointResumeRetirementRefusal {
+	r := ResumeRetirementResult()
+	out := hostruntime.CheckpointResumeRetirementRefusal{Version: 1, Command: r.Command, RequestSHA256: r.Preparation.RequestSHA256, Reason: hostruntime.ResumeRetirementRefusedPolicy, RefusedAt: r.Preparation.PreparedAt}
+	if !out.ValidFor(r.Command) {
+		panic("invalid resume retirement refusal")
+	}
+	return out
+}
+
 // ResumeDisposalExecution is the node's execution of a disposal of the
 // fixture's resume retirement (such as admissiontest.ResumeDisposal);
 // ResumeDisposalResult is its receipt.

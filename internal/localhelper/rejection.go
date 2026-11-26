@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -13,10 +14,13 @@ import (
 // fixed text "helper probe rejected", so existing callers, logs and lab
 // tooling see no change; the status and the optional typed cause
 // (FailureCauseHeader, CKP-12) are available through errors.As or
-// hostruntime.FailureCauseOf. The response body is never read into it.
+// hostruntime.FailureCauseOf. The response body is read into it only for the
+// resume retirement preparation route's typed refusal (CKP-103), bounded and
+// only as JSON; RetirementRefusal decodes it strictly.
 type HelperRejection struct {
 	Status int
 	cause  *hostruntime.FailureCause
+	body   []byte
 }
 
 func (e *HelperRejection) Error() string { return "helper probe rejected" }
@@ -30,11 +34,48 @@ func (e *HelperRejection) FailureCause() (hostruntime.FailureCause, bool) {
 }
 
 func newHelperRejection(response *http.Response) error {
+	return newHelperRejectionFor(response, "")
+}
+
+// newHelperRejectionFor is newHelperRejection that also keeps the bounded JSON
+// body of a 409 on the resume retirement preparation route, the one route
+// whose refusal carries a typed receipt (CKP-103).
+func newHelperRejectionFor(response *http.Response, path string) error {
 	rejection := &HelperRejection{Status: response.StatusCode}
 	if cause, ok := decodeFailureCause(response.Header.Values(FailureCauseHeader)); ok {
 		rejection.cause = &cause
 	}
+	if path == checkpointPrefix+"resume-retirement-prepare" && response.StatusCode == http.StatusConflict {
+		if media, _, e := mime.ParseMediaType(response.Header.Get("Content-Type")); e == nil && media == "application/json" {
+			b, e := io.ReadAll(io.LimitReader(response.Body, resumeRetirementRefusalLimit+1))
+			if e == nil && len(b) <= resumeRetirementRefusalLimit {
+				rejection.body = b
+			}
+		}
+	}
 	return rejection
+}
+
+// resumeRetirementRefusalLimit bounds the refusal response: a refusal is one
+// bounded retirement command plus fixed fields.
+const resumeRetirementRefusalLimit = 128 << 10
+
+// resumeRetirementRefusalResponse is the 409 body of a typed refusal. It
+// never carries the helper's replay marker.
+type resumeRetirementRefusalResponse struct {
+	Version int                                           `json:"version"`
+	Refusal hostruntime.CheckpointResumeRetirementRefusal `json:"refusal"`
+}
+
+// RetirementRefusal strictly decodes the typed refusal a preparation
+// rejection carries. ok is false for every other rejection, including a REV_S3
+// helper's plain-text 409.
+func (e *HelperRejection) RetirementRefusal() (hostruntime.CheckpointResumeRetirementRefusal, bool) {
+	var out resumeRetirementRefusalResponse
+	if e == nil || len(e.body) == 0 || decodeHelperResponse(e.body, &out) != nil || out.Version != 1 {
+		return hostruntime.CheckpointResumeRetirementRefusal{}, false
+	}
+	return out.Refusal, true
 }
 
 // decodeFailureCause accepts exactly one bounded, strictly decoded, valid

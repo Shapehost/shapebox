@@ -18,6 +18,10 @@ type resumeRetirementState struct {
 	Preparation     *hostruntime.CheckpointResumeRetirementPreparation        `json:"preparation,omitempty"`
 	ExecutionIntent bool                                                      `json:"execution_intent,omitempty"`
 	Result          *hostruntime.CheckpointResumeRetirementResult             `json:"result,omitempty"`
+	// Refusal is the helper's durable refusal of this command (CKP-103). It is
+	// adopted only before any execution authority, so it never coexists with
+	// an execution intent or a result.
+	Refusal *hostruntime.CheckpointResumeRetirementRefusal `json:"refusal,omitempty"`
 }
 
 func (s checkpointState) validResumeRetirement() bool {
@@ -51,7 +55,10 @@ func (s checkpointState) validResumeRetirement() bool {
 	if r.Result != nil && (!s.Intent || !r.Result.ValidFor(r.Command)) {
 		return false
 	}
-	return !s.Completed || r.Result != nil
+	if r.Refusal != nil && (r.Result != nil || r.ExecutionIntent || s.Intent || !r.Refusal.ValidFor(r.Command)) {
+		return false
+	}
+	return !s.Completed || r.Result != nil || r.Refusal != nil
 }
 
 func (c *Client) flushResumeRetirement(ctx context.Context, s checkpointState) error {
@@ -70,6 +77,9 @@ func (c *Client) flushResumeRetirement(ctx context.Context, s checkpointState) e
 		return errors.New("retirement helper unavailable")
 	}
 	save := func() error { return c.saveCheckpoint(s) }
+	if state.Refusal != nil {
+		return c.settleResumeRetirementRefusal(ctx, s, node)
+	}
 	if state.Result == nil {
 		if runtime.ResumeRetirementLookup == nil {
 			return errors.New("retirement lookup unavailable")
@@ -120,7 +130,15 @@ func (c *Client) flushResumeRetirement(ctx context.Context, s checkpointState) e
 			}
 			prep, err := runtime.ResumeRetirementPrepare(ctx, socket, request, response.Grant)
 			if err != nil {
-				return err
+				refusal, err := resumeRetirementRefusal(ctx, err, runtime, socket, q, s.Intent)
+				if err != nil {
+					return err
+				}
+				state.Refusal = &refusal
+				if err = save(); err != nil {
+					return err
+				}
+				return c.settleResumeRetirementRefusal(ctx, s, node)
 			}
 			if !prep.ValidFor(q) || prep.RequestSHA256 != request.SHA256() || !prep.ExpiresAt.Equal(request.ExpiresAt) || prep.PreparedAt.Before(request.IssuedAt) || !time.Now().Before(prep.ExpiresAt) {
 				return errors.New("invalid retirement preparation")
@@ -187,4 +205,52 @@ func (c *Client) flushResumeRetirement(ctx context.Context, s checkpointState) e
 	}
 	s.Completed = true
 	return save()
+}
+
+// resumeRetirementRefusal decides whether a failed preparation is the
+// helper's durable refusal of exactly command q (CKP-103). A typed refusal in
+// the preparation response is adopted when it binds q. Any other failure gets
+// exactly one refusal lookup in this delivery, as after a lost response
+// (CKP-18): only a durable refusal of q is adopted, and otherwise the
+// preparation error is returned unchanged. Once any execution authority was
+// obtained (intent), no refusal is adopted: the control plane settles only a
+// retirement that never received one, and its completion path stays the exit.
+func resumeRetirementRefusal(ctx context.Context, prepareErr error, runtime CheckpointRuntime, socket string, q hostruntime.CheckpointResumeRetirementCommand, intent bool) (hostruntime.CheckpointResumeRetirementRefusal, error) {
+	var zero hostruntime.CheckpointResumeRetirementRefusal
+	if intent {
+		return zero, prepareErr
+	}
+	var refused *hostruntime.CheckpointResumeRetirementRefusedError
+	if errors.As(prepareErr, &refused) {
+		if !refused.Refusal.Result.ValidFor(q) {
+			return zero, errors.Join(prepareErr, errors.New("invalid retirement refusal"))
+		}
+		return refused.Refusal.Result, nil
+	}
+	if runtime.ResumeRetirementRefusalLookup == nil {
+		return zero, prepareErr
+	}
+	return lookupAfterLostResponse(prepareErr, func() (hostruntime.CheckpointResumeRetirementRefusal, bool, error) {
+		return runtime.ResumeRetirementRefusalLookup(ctx, socket, q)
+	}, func(r hostruntime.CheckpointResumeRetirementRefusal) bool { return r.ValidFor(q) })
+}
+
+// settleResumeRetirementRefusal delivers the journaled refusal to the control
+// plane, which settles the admitted retirement back to resuming without
+// releasing anything. The superseded resume journal is kept: the attempt is
+// still claimed. A lost ACK is replayed exactly.
+func (c *Client) settleResumeRetirementRefusal(ctx context.Context, s checkpointState, node string) error {
+	refusal := s.ResumeRetirement.Refusal
+	var ack struct {
+		Checkpoint *machines.CheckpointOperation `json:"checkpoint"`
+		Replayed   bool                          `json:"replayed"`
+	}
+	if err := c.checkpointPost(ctx, "/v1/nodes/checkpoints/resume-retirement-refuse", refusal, &ack); err != nil {
+		return err
+	}
+	if ack.Checkpoint == nil || ack.Checkpoint.ID != s.CheckpointID || ack.Checkpoint.NodeID != node || ack.Checkpoint.ResumeRetirementReceipt != nil || !sameCheckpointJSON(ack.Checkpoint.ResumeRetirementRefusal, refusal) {
+		return errors.New("invalid retirement refusal acknowledgement")
+	}
+	s.Completed = true
+	return c.saveCheckpoint(s)
 }

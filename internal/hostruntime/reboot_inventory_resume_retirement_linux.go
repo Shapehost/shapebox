@@ -24,6 +24,11 @@ import (
 //     checkpoint-resume-disposals/<resume>.json and
 //     persistent-checkpoints/<resume>.resume-disposed.json.
 //
+// A refused retirement command (CKP-103) leaves only
+// checkpoint-resume-retirement-refusals/<retirement>.json, an inert tombstone
+// bound to a claimed resume command of the owner and never to a retirement
+// intent of the same command.
+//
 // The attempt must never have launched: no runtime ownership, status, lineage,
 // exit or runtime storage may exist for it. Anything partial (an intent
 // without its receipt, a disposal intent without its result, a plan without a
@@ -123,6 +128,9 @@ func (s *recoveryInventorySnapshot) inspectResumeRetirements(q RecoveryInventory
 				return &RecoveryInventoryRefusal{Reason: "incomplete_resume_retirement_history", Path: name}
 			}
 		}
+	}
+	if e := s.inspectResumeRetirementRefusals(base, owner, resumes, h); e != nil {
+		return e
 	}
 	for id := range h.intents {
 		if _, ok := h.retired[id]; !ok {
@@ -418,6 +426,51 @@ func (h *inventoryResumeHistory) complete(resumes map[string]ResumeCommand, resu
 		if o, ok := h.ownerships[command.Manifest.CheckpointID]; ok && o.Version == 2 && !h.claimants[id] {
 			return inventoryFailure("resume superseded by retry history")
 		}
+	}
+	return nil
+}
+
+// inspectResumeRetirementRefusals binds every durable retirement refusal of
+// one owner. Each is root-owned 0600, named by its retirement operation, a
+// valid refusal of a claimed resume command of this owner, and never the
+// command of a retirement intent: a refused command was never executed.
+func (s *recoveryInventorySnapshot) inspectResumeRetirementRefusals(base string, owner RecoveryOwnerProfile, resumes map[string]ResumeCommand, h *inventoryResumeHistory) error {
+	family := base + resumeRetirementRefusalFamily
+	if directory, exists := s.dirs[family]; exists && (directory.UID != 0 || directory.GID != 0 || directory.Mode != 0700) {
+		return &RecoveryInventoryRefusal{Reason: "resume_retirement_directory_owner", Path: family}
+	}
+	prefix := family + "/"
+	for name := range s.dirs {
+		if strings.HasPrefix(name, prefix) {
+			return &RecoveryInventoryRefusal{Reason: "unbound_resume_retirement_refusal", Path: name}
+		}
+	}
+	for name := range s.files {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		operation := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json")
+		if !operationPattern.MatchString(operation) || name != prefix+operation+".json" {
+			return &RecoveryInventoryRefusal{Reason: "unbound_resume_retirement_refusal", Path: name}
+		}
+		// A refusal is a durable helper result; the graph's fixed node kinds
+		// are a registration contract, so it is registered as one.
+		var r CheckpointResumeRetirementRefusal
+		if e := s.consume(name, "result", owner.OwnerOperationID, &r); e != nil {
+			return e
+		}
+		if !r.ValidFor(r.Command) || r.Command.OperationID != operation || r.Command.Resume.ProfileSHA256 != owner.ProfileSHA256 || r.Command.Resume.Manifest.Source.DiskOwnerOperationID != owner.OwnerOperationID {
+			return inventoryFailure("resume retirement refusal identity")
+		}
+		attempt := r.Command.Resume.Identity.OperationID
+		resume, ok := resumes[attempt]
+		if !ok || resume.SHA256() != r.Command.Resume.SHA256() {
+			return inventoryFailure("refused resume command differs")
+		}
+		if intent, ok := h.intents[attempt]; ok && intent.digest() == r.Command.digest() {
+			return inventoryFailure("refused resume retirement has an intent")
+		}
+		s.edge("command_parent", name, base+"persistent-checkpoints/"+attempt+".resume-intent.json")
 	}
 	return nil
 }
