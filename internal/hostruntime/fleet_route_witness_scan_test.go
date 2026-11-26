@@ -59,9 +59,15 @@ var fleetRouteIndexSites = map[string]string{
 	"persistent_snapshot_store.go Snapshot c.SourceStartOperationID":                                                 "C",
 	"publication_import.go publicationImportManager s.Restore.OperationID":                                           "C",
 	"publication_import_abort.go AbortPublicationRestore a.Spec.Restore.OperationID":                                 "C",
-	"fleet_resources.go sumFleetResources owner":                                                                     "acct",
-	"fleet_route_retired.go retiredRoute owner":                                                                      "self",
-	"fleet_route_retired.go retiredRoute id":                                                                         "self",
+	// The tenant prune's D2 and its owner checks: a pool ID without a live
+	// restricted route, or a tenant whose route names another owner, is
+	// kept (fails closed). K8 retires a restricted route only at T4, after
+	// its pool records are gone (fleet-route-retention.md §5).
+	"tenant_network_retention_linux.go pruneTenantNetworkHistoryLocked id":  "C",
+	"tenant_network_retention_linux.go pruneTenantNetworkHistoryLocked tid": "C",
+	"fleet_resources.go sumFleetResources owner":                            "acct",
+	"fleet_route_retired.go retiredRoute owner":                             "self",
+	"fleet_route_retired.go retiredRoute id":                                "self",
 }
 
 // fleetRouteWriters are the only functions that create a live route (§1.1).
@@ -274,9 +280,6 @@ func TestRebootRoutePathLiteralsAreListed(t *testing.T) {
 	allowed := map[string]int{
 		// The live route record loop and the owner route's own hash.
 		"reboot_inventory_linux.go inspectRecoveryInventoryPinned": 2,
-		// K8: a retired restricted route with pool records is refused before
-		// the network inventory runs, so its pool edges name live routes.
-		"reboot_inventory_network_linux.go inspectRetainedNetwork": 1,
 		// routePath's default and the T1 twin and its edge.
 		"reboot_inventory_retired_routes_linux.go routePath":            1,
 		"reboot_inventory_retired_routes_linux.go consumeRetiredRoutes": 2,
