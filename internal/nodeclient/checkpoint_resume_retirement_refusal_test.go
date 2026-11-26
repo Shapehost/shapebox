@@ -236,3 +236,58 @@ func TestResumeRetirementRefusalJournalBindings(t *testing.T) {
 		})
 	}
 }
+
+// A journaled refusal whose ACK keeps failing (a REV_S3 control plane does
+// not route it) is retried every pass but never blocks the node's other
+// pending completions: another checkpoint's durable result is still flushed.
+func TestResumeRetirementRefusalNeverBlocksOtherCompletions(t *testing.T) {
+	s := retirementNodeFixture(t)
+	c := s.ResumeRetirement.Command
+	now := time.Now().UTC()
+	request := hostruntime.CheckpointResumeRetirementPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	refusal := hostruntime.CheckpointResumeRetirementRefusal{Version: 1, Command: c, RequestSHA256: request.SHA256(), Reason: hostruntime.ResumeRetirementRefusedPolicy, RefusedAt: now}
+	s.ResumeRetirement.Request = &request
+	s.ResumeRetirement.Refusal = &refusal
+	command, result := nodeCheckpointFixture()
+	other := checkpointState{Version: 1, Phase: "suspend", CheckpointID: command.CheckpointID, SHA256: command.SHA256(), Suspend: &command, Intent: true, SuspendResult: &result}
+	if !s.valid() || !other.valid() || s.key() > other.key() {
+		t.Fatal("fixture: the refusal must sort before the other pending result")
+	}
+	refusals, completions := 0, 0
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/checkpoints/resume-retirement-refuse":
+			refusals++
+			http.Error(w, `{"error":"invalid_origin"}`, 403)
+		case "/v1/nodes/checkpoints/suspend-complete":
+			completions++
+			http.Error(w, "unavailable", 503)
+		case "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/cold-next":
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": nil})
+		default:
+			t.Error("unexpected", r.URL.Path)
+			http.Error(w, "unexpected", 403)
+		}
+	}))
+	client := open()
+	defer client.Close()
+	client.cfg.HelperSocket = "/fixture"
+	for _, record := range []checkpointState{s, other} {
+		if err := client.saveCheckpoint(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := client.ReconcileCheckpoints(context.Background()); err == nil {
+		t.Fatal("failed acknowledgements hidden")
+	}
+	if refusals != 1 || completions != 1 {
+		t.Fatalf("refusals=%d completions=%d: a failing refusal blocked another completion", refusals, completions)
+	}
+	records, err := client.readCheckpoints()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := records[s.key()]; r.Completed || r.ResumeRetirement.Refusal == nil {
+		t.Fatal("unacknowledged refusal lost or completed")
+	}
+}

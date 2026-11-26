@@ -1095,8 +1095,18 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	failedKey := ""
 	defer func() { resultErr = errors.Join(pendingErr, resultErr) }()
 	// Durable mutation results survive lost CP replies, independently of delivery.
+	var refusalErr error
+	defer func() { resultErr = errors.Join(resultErr, refusalErr) }()
 	for _, k := range keys {
 		s, exists := records[k]
+		// CKP-103: a journaled retirement refusal is replayed every pass,
+		// but a refused ACK (for example a REV_S3 control plane without the
+		// route) never blocks other deliveries: the helper keeps the refusal
+		// durable and nothing on this node waits for it.
+		if exists && !s.Completed && s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Refusal != nil {
+			refusalErr = errors.Join(refusalErr, flush(s))
+			continue
+		}
 		if exists && !s.Completed && s.Phase != "discovery" && s.result() != nil {
 			pendingErr = flush(s)
 			if pendingErr == nil {
