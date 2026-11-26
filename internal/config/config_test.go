@@ -126,3 +126,40 @@ func TestRecoveryReceiptPathValidation(t *testing.T) {
 		}
 	}
 }
+
+// OPS-05 K2: at most one verify-only node CA, beside an issuer, at a clean
+// absolute path of its own.
+func TestNodeCAVerifyCertFilesValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key", NodeCACertFile: "/private/ca", NodeCAKeyFile: "/private/ca-key", ExecutionSigningKeyFile: "/private/execution", RecoveryReceiptFile: "/private/receipt.json", NodeCAVerifyCertFiles: []string{"/private/old-ca.pem"}}
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	none := c
+	none.NodeCAVerifyCertFiles = nil
+	if e := none.Validate(); e != nil {
+		t.Fatal("no verify-only CA", e)
+	}
+	for name, files := range map[string][]string{
+		"two":       {"/private/old-ca.pem", "/private/older-ca.pem"},
+		"relative":  {"old-ca.pem"},
+		"unclean":   {"/private/../private/old-ca.pem"},
+		"active":    {"/private/ca"},
+		"ca_key":    {"/private/ca-key"},
+		"execution": {"/private/execution"},
+		"receipt":   {"/private/receipt.json"},
+		"database":  {"/private/db"},
+		"tls_cert":  {"/private/cert"},
+		"tls_key":   {"/private/key"},
+	} {
+		bad := c
+		bad.NodeCAVerifyCertFiles = files
+		if bad.Validate() == nil {
+			t.Fatal(name)
+		}
+	}
+	noIssuer := c
+	noIssuer.NodeCACertFile, noIssuer.NodeCAKeyFile, noIssuer.ExecutionSigningKeyFile = "", "", ""
+	if noIssuer.Validate() == nil {
+		t.Fatal("verify-only CA without an issuer")
+	}
+}

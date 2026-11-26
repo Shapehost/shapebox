@@ -1,0 +1,42 @@
+package cprecovery
+
+// CheckKeySet is CheckKeys for a control plane that also loads verify-only
+// node CAs (config node_ca_verify_cert_files, OPS-05 K2,
+// docs/design/authority-key-rotation.md §2.2-§2.3). Without a verify-only CA
+// it is exactly CheckKeys: the active CA must be the receipt's.
+//
+// With one, the receipt's node CA must be exactly one member of the loaded
+// set, either the active CA (a successor staged as verify-only, phase R1) or
+// the verify-only CA (the successor made active, R2-R3). The execution key
+// check is unchanged. The other member is a CA the restore never saw. That
+// is what a rotation is, so it is allowed, and nodepki.NewTrustSet has
+// already refused a member equal to the active CA or sharing its key.
+//
+// A configuration that has dropped the receipt's CA altogether (R4) is still
+// refused. Accepting it needs the rotation state of K2's later part to
+// record that CA as retired by this installation; until then the receipt's
+// CA has to stay listed as verify-only, which is harmless once it expires.
+func (r Receipt) CheckKeySet(activeCACertPEM []byte, verifyOnlyCACertPEMs [][]byte, executionSigningPublicKey string) error {
+	if len(verifyOnlyCACertPEMs) == 0 {
+		return r.CheckKeys(activeCACertPEM, executionSigningPublicKey)
+	}
+	if len(activeCACertPEM) == 0 || r.Keys.NodeCACertSHA256 == "" {
+		return errStartup
+	}
+	var member []byte
+	matched := 0
+	for _, p := range append([][]byte{activeCACertPEM}, verifyOnlyCACertPEMs...) {
+		cert, err := caCertificate(p)
+		if err != nil {
+			return errStartup
+		}
+		if sha256Hex(cert.Raw) == r.Keys.NodeCACertSHA256 {
+			matched++
+			member = p
+		}
+	}
+	if matched != 1 {
+		return errStartup
+	}
+	return r.CheckKeys(member, executionSigningPublicKey)
+}

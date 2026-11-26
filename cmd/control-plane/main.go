@@ -108,6 +108,8 @@ func run() error {
 	var nodeSigningPublic string
 	var nodeCAPEM []byte
 	var nodeIssuer *nodepki.Issuer
+	var nodeTrust *nodepki.TrustSet
+	var nodeVerifyOnlyPEMs [][]byte
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -126,11 +128,11 @@ func run() error {
 			nodeSigningPublic = nodeSigner.PublicKey()
 		}
 		nodeIssuer = issuer
-		nodeStore = enrollment.NewStore(db, issuer)
-		nodeRoots = x509.NewCertPool()
-		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
-			return errors.New("invalid node trust root")
+		if nodeTrust, nodeVerifyOnlyPEMs, err = loadNodeCATrust(issuer, cfg.NodeCAVerifyCertFiles); err != nil {
+			return err
 		}
+		nodeStore = enrollment.NewStore(db, nodeTrust.Issuer())
+		nodeRoots = nodeTrust.Pool()
 	}
 	var executionSigner *executiongrant.Signer
 	if cfg.ExecutionSigningKeyFile != "" {
@@ -138,7 +140,7 @@ func run() error {
 		if err != nil {
 			return errors.New("invalid protected execution signing key")
 		}
-		if executionSigner.PublicKey() == nodeSigningPublic {
+		if executionSigner.PublicKey() == nodeSigningPublic || verifyOnlyCASharesKey(nodeTrust, executionSigner.PublicKey()) {
 			return errors.New("execution signing key must not reuse node CA key")
 		}
 	}
@@ -147,7 +149,7 @@ func run() error {
 		if executionSigner != nil {
 			signerPublic = executionSigner.PublicKey()
 		}
-		if restored.CheckKeys(nodeCAPEM, signerPublic) != nil {
+		if restored.CheckKeySet(nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic) != nil {
 			return errors.New("restored installation keys are missing or do not match the restored metadata")
 		}
 	}

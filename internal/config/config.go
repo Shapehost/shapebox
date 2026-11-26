@@ -45,6 +45,13 @@ type Config struct {
 	DevLoopback                bool     `json:"dev_loopback"`
 	NodeCACertFile             string   `json:"node_ca_cert_file"`
 	NodeCAKeyFile              string   `json:"node_ca_key_file"`
+	// NodeCAVerifyCertFiles are verify-only node CA certificates (OPS-05 K2,
+	// docs/design/authority-key-rotation.md §2.3): node client certificates
+	// may chain to them, but the control plane never signs with them and
+	// holds no key for them. node_ca_cert_file stays the only issuer. At most
+	// one entry, because two live predecessors would mean a rotation started
+	// before the last one finished. Empty (the default) keeps one trusted CA.
+	NodeCAVerifyCertFiles []string `json:"node_ca_verify_cert_files,omitempty"`
 	// RecoveryReceiptFile marks an installation created by a control-plane
 	// restore. Startup refuses unless the protected receipt is complete and
 	// matches the database, configuration and loaded authority keys.
@@ -136,6 +143,21 @@ func (c Config) Validate() error {
 	if c.NodeCACertFile != "" || c.NodeCAKeyFile != "" {
 		if c.DevLoopback || !filepath.IsAbs(c.NodeCACertFile) || !filepath.IsAbs(c.NodeCAKeyFile) {
 			return errors.New("node enrollment requires TLS and both absolute issuer paths")
+		}
+	}
+	if len(c.NodeCAVerifyCertFiles) > 0 {
+		if c.NodeCACertFile == "" || len(c.NodeCAVerifyCertFiles) > 1 {
+			return errors.New("verify-only node CAs require a node issuer and at most one entry")
+		}
+		for _, p := range c.NodeCAVerifyCertFiles {
+			if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+				return errors.New("verify-only node CA paths must be clean absolute paths")
+			}
+			for _, other := range []string{c.DatabaseURLFile, c.TLSCertFile, c.TLSKeyFile, c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile, c.RecoveryReceiptFile} {
+				if other == p {
+					return errors.New("verify-only node CA paths must be separate from other installation files")
+				}
+			}
 		}
 	}
 	host, port, err := net.SplitHostPort(c.Listen)
