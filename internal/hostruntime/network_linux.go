@@ -302,6 +302,18 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 		_, e := guestExec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))
 		return e
 	}
+	// The ARP guard (SEC-06) drops ARP from a forged guest source, so the
+	// spoof probes pin the gateway neighbour first, as the pool probe does:
+	// each forged packet must reach the counted inet guard.
+	result.FailedStage = "gateway-mac-observation"
+	links, e := n.ns(ctx, "", "/usr/sbin/ip", "-j", "link", "show")
+	if e != nil {
+		return result, e
+	}
+	gatewayMAC, e := poolGatewayMAC(links)
+	if e != nil {
+		return result, e
+	}
 	if e := call("net-config", "sh", "-c", `set -eu; /bin/busybox ip link set eth0 up; /bin/busybox ip addr add 10.250.0.2/30 dev eth0; /bin/busybox ip route add default via 10.250.0.1; echo nameserver 1.1.1.1 > /etc/resolv.conf`); e != nil {
 		return result, e
 	}
@@ -342,7 +354,7 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 		}
 		*p.passed = true
 	}
-	if e := call("spoof-ip-config", "sh", "-c", `set -eu; /bin/busybox ip addr del 10.250.0.2/30 dev eth0; /bin/busybox ip addr add 10.250.0.6/24 dev eth0; /bin/busybox ip route replace default via 10.250.0.1`); e != nil {
+	if e := call("spoof-ip-config", "sh", "-c", smokeSpoofIPConfiguration(gatewayMAC)); e != nil {
 		return result, e
 	}
 	if e := negative("spoof-ip-deny", "ip_spoof_drops", "nc", "-w", "1", "1.1.1.1", "443"); e != nil {
@@ -356,7 +368,7 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 		return result, e
 	}
 	result.IPv6Denied = true
-	if e := call("restore-ip", "sh", "-c", `set -eu; /bin/busybox ip addr del 10.250.0.6/24 dev eth0; /bin/busybox ip addr add 10.250.0.2/30 dev eth0; /bin/busybox ip route replace default via 10.250.0.1; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address 06:00:0a:fa:00:03; /bin/busybox ip link set eth0 up`); e != nil {
+	if e := call("restore-ip", "sh", "-c", smokeSpoofMACConfiguration(gatewayMAC)); e != nil {
 		return result, e
 	}
 	if e := negative("spoof-mac-deny", "mac_spoof_drops", "nc", "-w", "1", "1.1.1.1", "443"); e != nil {
@@ -365,6 +377,19 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 	result.SpoofedMACDenied = true
 	result.FailedStage = ""
 	return result, nil
+}
+
+var smokeGateway = poolAddresses{PersistentNetworkConfig: PersistentNetworkConfig{Gateway: "10.250.0.1"}}
+
+func smokeSpoofIPConfiguration(gatewayMAC string) string {
+	return "set -eu; /bin/busybox ip addr del 10.250.0.2/30 dev eth0; /bin/busybox ip addr add 10.250.0.6/24 dev eth0; /bin/busybox ip route replace default via 10.250.0.1; " + poolGatewayNeighbor(smokeGateway, gatewayMAC)
+}
+
+// smokeSpoofMACConfiguration restores the assigned address, then forges the
+// MAC. The link reset drops the neighbour and default route, so both are set
+// again after the final link up.
+func smokeSpoofMACConfiguration(gatewayMAC string) string {
+	return "set -eu; /bin/busybox ip addr del 10.250.0.6/24 dev eth0; /bin/busybox ip addr add 10.250.0.2/30 dev eth0; /bin/busybox ip route replace default via 10.250.0.1; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address 06:00:0a:fa:00:03; /bin/busybox ip link set eth0 up; /bin/busybox ip route replace default via 10.250.0.1; " + poolGatewayNeighbor(smokeGateway, gatewayMAC)
 }
 
 func (n *smokeNetwork) verifyUncertain(ctx context.Context) error {

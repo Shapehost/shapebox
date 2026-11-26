@@ -47,3 +47,23 @@ func TestFailedNetworkCreationRequiresObservedAbsence(t *testing.T) {
 		t.Fatal("ignored failed absence observation")
 	}
 }
+
+// SEC-06: with the ARP guard, a forged source cannot resolve the gateway, so
+// both smoke spoof probes pin the gateway neighbour after their last link or
+// address change, as the pool probe does.
+func TestSmokeSpoofProbesPinGatewayNeighbor(t *testing.T) {
+	mac := "02:11:22:33:44:55"
+	pin := "/bin/busybox arp -i eth0 -s 10.250.0.1 " + mac
+	ip := smokeSpoofIPConfiguration(mac)
+	if !strings.HasSuffix(ip, pin) || strings.LastIndex(ip, pin) < strings.LastIndex(ip, "ip addr add 10.250.0.6/24") {
+		t.Fatal("spoof-ip probe depends on ARP from the forged address", ip)
+	}
+	spoof := smokeSpoofMACConfiguration(mac)
+	route := "/bin/busybox ip route replace default via 10.250.0.1"
+	if !strings.HasSuffix(spoof, pin) || strings.LastIndex(spoof, route) < strings.LastIndex(spoof, "ip link set eth0 up") || strings.LastIndex(spoof, route) > strings.LastIndex(spoof, pin) {
+		t.Fatal("spoof-mac probe depends on ARP after the link reset", spoof)
+	}
+	if !strings.Contains(spoof, "ip link set eth0 address 06:00:0a:fa:00:03") || !strings.Contains(spoof, "ip addr add 10.250.0.2/30") {
+		t.Fatal("spoof-mac probe no longer forges the MAC on the assigned address", spoof)
+	}
+}
