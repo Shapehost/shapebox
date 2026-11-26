@@ -1,0 +1,235 @@
+package audit
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// operationSites maps every non-test `INSERT INTO operations` site to the
+// audit action that records it, or to "pending: <why>" (design §2.2: the
+// registry guard starts by allowlisting every existing site). The key is
+// the file and the operations.action literal ("*" when the action is not a
+// literal at the site).
+var operationSites = map[string]string{
+	"internal/machines/admission.go machine.create":               "machine.create",
+	"internal/machines/stop.go machine.stop":                      "machine.stop",
+	"internal/machines/restart.go machine.start":                  "machine.start",
+	"internal/machines/deletion.go machine.delete":                "machine.delete",
+	"internal/machines/deletion.go machine.stop":                  "machine.delete", // the implied stop, named in details
+	"internal/machines/snapshot.go snapshot.create":               "snapshot.create",
+	"internal/machines/snapshot_delivery.go snapshot.delete":      "snapshot.delete",
+	"internal/machines/snapshot_restore.go machine.restore":       "snapshot.restore",
+	"internal/machines/publication_admission.go snapshot.publish": "publication.create",
+
+	"internal/auth/provisioning.go *":              "pending: user, project and member provisioning keep their admin:<actor> receipt; events with previous_role are slice S3",
+	"internal/operations/store.go *":               "pending: generic operation store; each caller is audited at its own site",
+	"internal/machines/publication_retention.go *": "pending: publication tombstone and revoke, slice S4",
+
+	"internal/machines/checkpoint_cancel.go machine.checkpoint.cancel":                                                   "pending: user cancel, slice S4",
+	"internal/machines/checkpoint_prelaunch.go machine.checkpoint.abort":                                                 "pending: user abort, slice S4",
+	"internal/machines/checkpoint_cleanup.go machine.checkpoint.delete":                                                  "pending: checkpoint machine delete, slice S4",
+	"internal/machines/publication_restore_abort.go machine.restore.abort":                                               "pending: publication restore abort, slice S4",
+	"internal/machines/publication_restore.go machine.restore.publication":                                               "pending: publication restore (issuer recorded), slice S4",
+	"internal/machines/publication_cancel.go snapshot.publish.cancel":                                                    "pending: publication cancel, slice S4",
+	"internal/machines/publication_cancellation.go snapshot.publish.cancel":                                              "pending: publication cancel, slice S4",
+	"internal/machines/checkpoint.go machine.suspend":                                                                    "pending: suspend (issuer recorded), slice S4",
+	"internal/machines/checkpoint_resume.go machine.resume":                                                              "pending: resume (issuer recorded), slice S4",
+	"internal/machines/checkpoint_collect.go machine.checkpoint.collect":                                                 "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_cold.go machine.checkpoint.cold-recover":                                               "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_cold_disposal.go machine.checkpoint.cold-dispose":                                      "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_cold_launch_recovery.go machine.checkpoint.cold-recover-uncertain":                     "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_cold_contained_recovery.go machine.checkpoint.cold-recover-contained":                  "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_resume_retirement.go machine.checkpoint.resume-retire":                                 "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_resume_disposal.go machine.checkpoint.resume-dispose":                                  "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_ordinary_recovery.go machine.checkpoint.ordinary-resume-recovery":                      "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_ordinary_recovery_repair.go machine.checkpoint.ordinary-resume-recovery-repair":        "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_ordinary_resume_cleanup.go machine.checkpoint.ordinary-resume-cleanup":                 "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_ordinary_resume_disposal.go machine.checkpoint.ordinary-resume-dispose":                "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_ordinary_disposal_repair.go machine.checkpoint.ordinary-disposal-repair":               "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_ordinary_cleanup_repair.go machine.checkpoint.ordinary-cleanup-repair":                 "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_admission.go machine.checkpoint-transition":                                 "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_cancel.go machine.checkpoint-transition-cancel":                             "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_terminal.go machine.checkpoint-transition-terminal":                         "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_ambiguous.go machine.checkpoint-transition-ambiguous":                       "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_ambiguous_disposal.go machine.checkpoint-transition-ambiguous-disposal":     "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_predecessor_disposal.go machine.checkpoint-transition-predecessor-disposal": "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_collect.go machine.checkpoint-transition-collect":                           "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_cleanup.go machine.checkpoint-transition-cleanup":                           "pending: checkpoint operator family, slice S4",
+	"internal/machines/checkpoint_transition_disposal.go machine.checkpoint-transition-disposal":                         "pending: checkpoint operator family, slice S4",
+	"internal/machines/reboot_collection.go machine.reboot.collect":                                                      "pending: system collection (reboot.*), slice S4",
+	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "pending: system collection (reboot.*), slice S4",
+}
+
+var operationInsert = regexp.MustCompile(`INSERT INTO operations\([^)]*\)\s*VALUES\s*\(\$1,\s*\$2,\s*(?:'([a-z0-9_.-]+)')?`)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal("repository root not found")
+	}
+	return root
+}
+
+// productFiles returns every non-test Go file under internal and cmd.
+func productFiles(t *testing.T) map[string]string {
+	t.Helper()
+	root := repoRoot(t)
+	out := map[string]string{}
+	for _, dir := range []string{"internal", "cmd"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(root, path)
+			out[filepath.ToSlash(rel)] = string(b)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// TestOperationSitesAreAuditedOrAllowlisted fails when an operations insert
+// is added without an audit action or an explicit pending reason, and when
+// a site mapped to an action stops recording it.
+func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
+	seen := map[string]bool{}
+	for path, src := range productFiles(t) {
+		for _, m := range operationInsert.FindAllStringSubmatch(src, -1) {
+			action := m[1]
+			if action == "" {
+				action = "*"
+			}
+			key := path + " " + action
+			seen[key] = true
+			want, ok := operationSites[key]
+			if !ok {
+				t.Errorf("unaudited operations insert %s: add an audit event or a pending reason to operationSites", key)
+				continue
+			}
+			if strings.HasPrefix(want, "pending: ") {
+				continue
+			}
+			if _, ok = Actions[want]; !ok || !strings.Contains(src, `audit.RecordAndCommit(`) || !strings.Contains(src, `"`+want+`"`) {
+				t.Errorf("%s is mapped to %s but does not record it", key, want)
+			}
+		}
+	}
+	var stale []string
+	for key := range operationSites {
+		if !seen[key] {
+			stale = append(stale, key)
+		}
+	}
+	sort.Strings(stale)
+	if len(stale) != 0 {
+		t.Errorf("operationSites entries with no site: %v", stale)
+	}
+	// Every insert must be seen by the pattern; a reformatted one is not.
+	literal, matched := 0, 0
+	for _, src := range productFiles(t) {
+		literal += strings.Count(src, "INSERT INTO operations")
+		matched += len(operationInsert.FindAllString(src, -1))
+	}
+	if literal != matched || matched < 40 {
+		t.Errorf("%d operations inserts, %d matched by the guard pattern", literal, matched)
+	}
+}
+
+// TestChainIsWrittenOnlyByRecordAndCommit keeps the head and the event
+// table out of every product file but this package, and keeps every
+// audited call site from committing after it appends: RecordAndCommit is
+// the commit (design §4.1).
+func TestChainIsWrittenOnlyByRecordAndCommit(t *testing.T) {
+	fset := token.NewFileSet()
+	calls := 0
+	for path, src := range productFiles(t) {
+		if strings.HasPrefix(path, "internal/audit/") {
+			continue
+		}
+		if strings.Contains(src, "audit_chain_head") || strings.Contains(src, "audit_events") {
+			t.Errorf("%s names an audit table; only internal/audit may", path)
+		}
+		if !strings.Contains(src, "audit.RecordAndCommit(") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			var body *ast.BlockStmt
+			switch fn := n.(type) {
+			case *ast.FuncDecl:
+				body = fn.Body
+			case *ast.FuncLit:
+				body = fn.Body
+			default:
+				return true
+			}
+			if body == nil {
+				return true
+			}
+			record := token.NoPos
+			ast.Inspect(body, func(m ast.Node) bool {
+				if _, nested := m.(*ast.FuncLit); nested && m != n {
+					return false
+				}
+				call, ok := m.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "audit" && sel.Sel.Name == "RecordAndCommit" {
+					calls++
+					if !record.IsValid() || call.Pos() < record {
+						record = call.Pos()
+					}
+				}
+				return true
+			})
+			if !record.IsValid() {
+				return true
+			}
+			ast.Inspect(body, func(m ast.Node) bool {
+				if _, nested := m.(*ast.FuncLit); nested && m != n {
+					return false
+				}
+				if call, ok := m.(*ast.CallExpr); ok {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Commit" && call.Pos() > record {
+						t.Errorf("%s: Commit after audit.RecordAndCommit", fset.Position(call.Pos()))
+					}
+				}
+				return true
+			})
+			return true
+		})
+	}
+	if calls < 20 {
+		t.Fatalf("found %d audit.RecordAndCommit calls; the guard is not seeing the producers", calls)
+	}
+}
