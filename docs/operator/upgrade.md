@@ -285,6 +285,22 @@ report when an older control plane refuses the unrouted path
 upgraded database. The helper's node-local guest console tail lives in
 `/var/lib/agents-cloud-helper/console`, which no teardown tool removes.
 
+Migration `0075` (resume retirement refusal, register CKP-103) adds a nullable
+`refusal` column to `checkpoint_resume_retirements`. It replaces the
+one-retirement-per-attempt unique constraint with a unique index over rows
+that are not refused, so a corrected retirement can follow a refused one. It
+also requires one outcome per settled row and keeps refused rows immutable. It
+changes no existing row. A helper that durably refuses an admitted retirement
+before any retirement intent exists lets the control plane settle it back to
+`resuming` without releasing anything
+([resume retirement refusal](../checkpoint-resume-retirement-refusal.md)).
+Nodes, helpers and control planes of either version interoperate: older
+components never send or accept a refusal and keep the old behaviour. A newer
+node retries an unacknowledged refusal without blocking other work. An older
+control plane cannot start against the upgraded database. The frozen r4
+teardown tooling does not know refused rows or the helper's
+`checkpoint-resume-retirement-refusals` directory and fails closed on them.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its

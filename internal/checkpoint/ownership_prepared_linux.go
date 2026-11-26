@@ -133,8 +133,14 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 				}
 			}
 			owner, ok, e := readOwnership(root, m)
-			if e != nil || !ok || !sameOwnership(owner, expected) {
+			if e != nil || !ok {
 				return ErrConflict
+			}
+			// A readable record that is not the expected one is the only
+			// typed refusal (CKP-103): the caller may durably refuse the
+			// command. It still matches ErrConflict.
+			if !sameOwnership(owner, expected) {
+				return ErrOwnershipMismatch
 			}
 			ready <- nil
 			sent = true

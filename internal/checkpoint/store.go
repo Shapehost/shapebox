@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -19,6 +20,11 @@ import (
 
 var ErrInvalid = errors.New("invalid checkpoint request")
 var ErrConflict = errors.New("checkpoint identity conflict")
+
+// ErrOwnershipMismatch reports that a prepared unlaunched retirement found a
+// readable ownership record different from the expected one. It wraps
+// ErrConflict, so every existing ErrConflict check still matches it.
+var ErrOwnershipMismatch = fmt.Errorf("%w: ownership differs from expected", ErrConflict)
 var ErrRecoveryRequired = errors.New("checkpoint store requires exact protected artifacts")
 var ErrBusy = errors.New("checkpoint resource busy")
 var ErrStore = ErrRecoveryRequired
