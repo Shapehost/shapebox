@@ -209,3 +209,23 @@ func TestCorrelateIgnoresOperationHeaderFromTenants(t *testing.T) {
 		t.Fatalf("verified node operation header not logged: %v %s", err, logs)
 	}
 }
+
+// A verified node cannot relabel the operation the CP recorded for its call:
+// on the exec-job report route the logged operation_id is the job the handler
+// admitted, not a different operation header (SEC-70, review of #699).
+func TestCorrelateRecordedOperationWinsOverNodeHeader(t *testing.T) {
+	logs := captureLogs(t)
+	const header, job = "5b0f5b0f5b0f5b0f5b0f5b0f5b0f5b0f", "0123456789abcdef0123456789abcdef"
+	h := correlate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: job}, "exec_job.report")
+		w.WriteHeader(http.StatusOK)
+	}))
+	r := httptest.NewRequest(http.MethodPost, "/v1/nodes/exec-jobs/report", nil)
+	r.TLS = verifiedNode
+	r.Header.Set(telemetry.OperationHeader, header)
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	var ev map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &ev); err != nil || ev["operation_id"] != job || ev["operation_type"] != "exec_job.report" || strings.Contains(logs.String(), header) {
+		t.Fatalf("node header relabeled the recorded operation: %v %s", err, logs)
+	}
+}

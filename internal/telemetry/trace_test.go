@@ -436,3 +436,45 @@ func FuzzParseTraceparent(f *testing.F) {
 		}
 	})
 }
+
+// Even a trusted caller's inbound OperationHeader cannot relabel an operation
+// a handler recorded: once Annotate names one, every later event logs it, with
+// the holder's machine and node, and the header is not logged (SEC-70). Before
+// a handler records one, the trusted header is still logged.
+func TestHandlerRecordedOperationWinsOverTrustedHeader(t *testing.T) {
+	var b bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&b, nil)))
+	defer slog.SetDefault(prior)
+	const recorded = "fedcba9876543210fedcba9876543210"
+	h := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Event(r.Context(), "before")
+		Annotate(r.Context(), Correlation{Operation: recorded, Machine: "m-1", Node: "node-a"}, "exec_job.report")
+		Event(r.Context(), "after")
+		w.WriteHeader(http.StatusOK)
+	}), func(*http.Request) bool { return true }, func(r *http.Request, _ *Request, _ int, _ time.Duration) {
+		Event(r.Context(), "api_request")
+	})
+	r := httptest.NewRequest(http.MethodPost, "/v1/nodes/exec-jobs/report", nil)
+	r.Header.Set(OperationHeader, op)
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("want 3 events: %s", b.String())
+	}
+	for i, line := range lines {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if ev["operation_id"] != op {
+				t.Fatalf("trusted header not logged before admission: %v", ev)
+			}
+			continue
+		}
+		if ev["operation_id"] != recorded || ev["machine_id"] != "m-1" || ev["node_id"] != "node-a" {
+			t.Fatalf("%v: header relabeled the recorded operation: %v", ev["msg"], ev)
+		}
+	}
+}

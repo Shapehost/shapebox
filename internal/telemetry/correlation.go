@@ -111,8 +111,17 @@ func Attrs(ctx context.Context) []any {
 	if r := requestFrom(ctx); r != nil {
 		out = append(out, "request_id", r.id)
 		rc, _ := r.snapshot()
-		if c.Operation == "" {
+		r.mu.Lock()
+		admitted := r.admitted
+		r.mu.Unlock()
+		// The operation a handler recorded (Annotate) is the server's own
+		// record and always wins: even a trusted caller's inbound
+		// OperationHeader cannot relabel it (SEC-70).
+		if c.Operation == "" || admitted != "" {
 			c = rc
+			if admitted != "" {
+				c.Operation = admitted
+			}
 		}
 	}
 	if c.Operation != "" {
