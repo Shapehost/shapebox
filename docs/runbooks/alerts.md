@@ -286,7 +286,7 @@ The checks, and the log text for each:
 | Log text | Cause | Fix |
 | --- | --- | --- |
 | `cannot read protected preview TLS key` | The key is missing, a symlink, not a regular file, readable by group or others, or not owned by the service user | Write it as a regular file, mode `0600`, owned by the service user |
-| `cannot read preview TLS certificate`, `invalid preview TLS certificate` | Missing or larger than 64 KiB | Write the PEM chain at the configured path |
+| `cannot read preview TLS certificate`, `invalid preview TLS certificate` | Missing, not a regular file (a FIFO, device or directory; a symlink to a regular file is fine), or larger than 64 KiB | Write the PEM chain at the configured path |
 | `preview TLS initialization failed` | The key does not match the certificate, or the PEM does not parse | Write the key and certificate of the same pair |
 | `preview certificate does not cover route hosts` | The certificate lacks the exact `*.<preview base>` name | Reissue with the wildcard |
 | `preview certificate also covers the dashboard site` | A name equals or covers the dashboard host or its registrable domain | Reissue for the preview base only |

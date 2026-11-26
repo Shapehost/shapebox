@@ -460,11 +460,18 @@ func readPreviewTLS(p config.PreviewConfig) (certPEM, key []byte, err error) {
 	if e != nil {
 		return nil, nil, errors.New("cannot read protected preview TLS key")
 	}
-	f, e := os.Open(p.TLSCertFile)
+	// O_NONBLOCK and a regular-file check on the opened descriptor: a FIFO
+	// or device at the path must not block the read. At startup that hung
+	// before the listener opened; on reload it would wedge the reload loop
+	// silently, with reload_failing still 0, and hold up shutdown (SEC-74).
+	f, e := os.OpenFile(p.TLSCertFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, nil, errors.New("cannot read preview TLS certificate")
 	}
 	defer f.Close()
+	if st, e := f.Stat(); e != nil || !st.Mode().IsRegular() {
+		return nil, nil, errors.New("cannot read preview TLS certificate")
+	}
 	raw, e := io.ReadAll(io.LimitReader(f, 65537))
 	if e != nil || len(raw) > 65536 {
 		return nil, nil, errors.New("invalid preview TLS certificate")

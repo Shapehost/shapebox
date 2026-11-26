@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -302,6 +303,22 @@ func TestSEC74ReloadRefusedForEveryStartupCheck(t *testing.T) {
 			e.write(t, e.wildcard(t, 90))
 			os.Remove(e.p.TLSCertFile)
 		}, "cannot read preview TLS certificate"},
+		// Review (#708): a FIFO at the certificate path used to block the
+		// read, which on reload wedged the loop with reload_failing at 0.
+		{"certificate is a FIFO", func(t *testing.T, e *previewEnv) {
+			e.write(t, e.wildcard(t, 90))
+			os.Remove(e.p.TLSCertFile)
+			if err := syscall.Mkfifo(e.p.TLSCertFile, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, "cannot read preview TLS certificate"},
+		{"certificate is a directory", func(t *testing.T, e *previewEnv) {
+			e.write(t, e.wildcard(t, 90))
+			os.Remove(e.p.TLSCertFile)
+			if err := os.Mkdir(e.p.TLSCertFile, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}, "cannot read preview TLS certificate"},
 		{"certificate over 64 KiB", write(func(t *testing.T, e *previewEnv) previewPair {
 			a := e.wildcard(t, 90)
 			a.certPEM = append(a.certPEM, bytes.Repeat([]byte("#"), 65536)...)
@@ -342,6 +359,7 @@ func TestSEC74ReloadRefusedForEveryStartupCheck(t *testing.T) {
 			e.wantServed(t, addr, good, "after repeated refusal")
 			// Restoring the served files clears the failure.
 			os.Remove(e.p.TLSKeyFile)
+			os.Remove(e.p.TLSCertFile)
 			e.write(t, good)
 			if changed, err := c.Reload(); changed || err != nil || c.Status().Failing {
 				t.Fatalf("restored files: changed %v err %v status %+v", changed, err, c.Status())
@@ -605,5 +623,88 @@ func TestSEC74RunStartsPreviewReload(t *testing.T) {
 	})
 	if found != 1 {
 		t.Fatalf("run() starts the preview certificate reload %d times, want 1", found)
+	}
+}
+
+// Review (#708): a renewal that replaces the certificate and the key one at a
+// time, in either order, or a reload that reads the two files at different
+// moments of it, sees a mismatched pair. That pair is refused (the key must
+// match the certificate), the old pair stays served, and the next reload of
+// the finished renewal serves it and clears the failure. The log never
+// carries key material.
+func TestSEC74TwoStepRenewalNeverServesAMismatchedPair(t *testing.T) {
+	for _, keyFirst := range []bool{false, true} {
+		e := newPreviewEnv(t)
+		old := e.wildcard(t, 10)
+		e.write(t, old)
+		c := e.certificates(t)
+		addr := e.serve(t, c)
+		renewed := e.wildcard(t, 90)
+		// First step: one file renewed, the other still the old pair's.
+		half := previewPair{certPEM: renewed.certPEM, keyPEM: old.keyPEM}
+		if keyFirst {
+			half = previewPair{certPEM: old.certPEM, keyPEM: renewed.keyPEM}
+		}
+		e.write(t, half)
+		e.now = e.now.Add(time.Minute)
+		if changed, err := c.Reload(); changed || err == nil || err.Error() != "preview TLS initialization failed" {
+			t.Fatalf("keyFirst=%v: half-written renewal: changed %v err %v", keyFirst, changed, err)
+		}
+		e.wantServed(t, addr, old, "during the renewal")
+		if !c.Status().Failing {
+			t.Fatal("half-written renewal not marked failing")
+		}
+		// Second step: both files are the renewed pair.
+		e.write(t, renewed)
+		e.now = e.now.Add(time.Minute)
+		if changed, err := c.Reload(); !changed || err != nil {
+			t.Fatalf("keyFirst=%v: finished renewal: changed %v err %v", keyFirst, changed, err)
+		}
+		e.wantServed(t, addr, renewed, "after the renewal")
+		if s := c.Status(); s.Failing || !s.NotAfter.Equal(renewed.notAfter) {
+			t.Fatalf("status after renewal %+v", s)
+		}
+		log := e.log.String()
+		if strings.Count(log, "reload refused") != 1 || strings.Count(log, " reloaded ") != 1 {
+			t.Fatalf("log %q", log)
+		}
+		for _, pair := range []previewPair{old, renewed} {
+			body := strings.Join(strings.Split(string(pair.keyPEM), "\n")[1:2], "")
+			if strings.Contains(log, "PRIVATE KEY") || strings.Contains(log, body) || strings.Contains(log, body[:16]) {
+				t.Fatalf("log carries key material: %q", log)
+			}
+		}
+	}
+}
+
+// Review (#708): reloads may overlap (the minute loop and a test or a future
+// trigger); Reload serializes them, so the refusal memory and the status
+// stay consistent. Run with -race.
+func TestSEC74OverlappingReloads(t *testing.T) {
+	e := newPreviewEnv(t)
+	a, b := e.wildcard(t, 30), e.wildcard(t, 90)
+	bad := previewPair{certPEM: b.certPEM, keyPEM: a.keyPEM}
+	e.write(t, a)
+	c := e.certificates(t)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				c.Reload()
+				_ = c.Status()
+			}
+		}()
+	}
+	for _, p := range []previewPair{bad, b, bad, a, b} {
+		e.write(t, p)
+		time.Sleep(2 * time.Millisecond)
+	}
+	wg.Wait()
+	e.write(t, b)
+	c.Reload()
+	if !bytes.Equal(c.Current().Certificate[0], b.der) || c.Status().Failing {
+		t.Fatalf("after overlapping reloads: status %+v", c.Status())
 	}
 }
