@@ -4,6 +4,7 @@ package auth
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -248,5 +249,90 @@ func TestPolicyLoginOptions(t *testing.T) {
 	}
 	if _, e := s.FreshSession(ctx, principal.SessionID, 0); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("zero max age accepted", e)
+	}
+}
+
+// TestDisableSerializesWithOwnerMutations: two platform administrators
+// concurrently disable the two enabled owners of one project, or one disables
+// an owner while the other removes the remaining owner. Every admin mutation
+// takes the provisioning advisory lock before any check
+// (lockProvisionAdmin), so exactly one succeeds and the project keeps an
+// enabled owner.
+func TestDisableSerializesWithOwnerMutations(t *testing.T) {
+	s, db, ctx, _, admin := setup(t)
+	// A second platform administrator with its own session. Direct SQL only
+	// simulates an authority no API grants.
+	second, e := s.Provision(ctx, admin.SessionToken, provisionKey(t), "user.create", ProvisionSpec{Email: "second-admin@example.test"}, "second admin password")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=true WHERE id=$1`, second.UserID); e != nil {
+		t.Fatal(e)
+	}
+	secondLogin, e := s.Login(ctx, "second-admin@example.test", "second admin password")
+	if e != nil {
+		t.Fatal(e)
+	}
+	tokens := []string{admin.SessionToken, secondLogin.SessionToken}
+	for round := 0; round < 8; round++ {
+		var owners [2]string
+		for i := range owners {
+			u, e := s.Provision(ctx, admin.SessionToken, provisionKey(t), "user.create", ProvisionSpec{Email: "owner-" + string(rune('a'+round)) + string(rune('0'+i)) + "@example.test"}, "race owner password")
+			if e != nil {
+				t.Fatal(e)
+			}
+			owners[i] = u.UserID
+		}
+		p, e := s.Provision(ctx, admin.SessionToken, provisionKey(t), "project.create", ProvisionSpec{Name: "Race", OwnerID: owners[0]}, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = s.Provision(ctx, admin.SessionToken, provisionKey(t), "member.set", ProvisionSpec{ProjectID: p.ProjectID, UserID: owners[1], Role: "owner"}, ""); e != nil {
+			t.Fatal(e)
+		}
+		// Even rounds: disable both owners. Odd rounds: disable one, remove the other.
+		second := ProvisionSpec{UserID: owners[1]}
+		secondAction := "user.disable"
+		if round%2 == 1 {
+			second, secondAction = ProvisionSpec{ProjectID: p.ProjectID, UserID: owners[1]}, "member.remove"
+		}
+		calls := []struct {
+			action string
+			spec   ProvisionSpec
+		}{{"user.disable", ProvisionSpec{UserID: owners[0]}}, {secondAction, second}}
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		var wg sync.WaitGroup
+		for i, c := range calls {
+			key := provisionKey(t)
+			wg.Add(1)
+			go func(token, action, key string, spec ProvisionSpec) {
+				defer wg.Done()
+				<-start
+				_, e := s.Provision(ctx, token, key, action, spec, "")
+				results <- e
+			}(tokens[i], c.action, key, c.spec)
+		}
+		close(start)
+		wg.Wait()
+		close(results)
+		success, conflict := 0, 0
+		for e := range results {
+			switch {
+			case e == nil:
+				success++
+			case errors.Is(e, ErrProvisionConflict):
+				conflict++
+			default:
+				t.Fatal(e)
+			}
+		}
+		var enabledOwners int
+		if e = db.QueryRowContext(ctx, `SELECT count(*) FROM project_memberships m JOIN auth_users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.role='owner' AND u.disabled_at IS NULL`, p.ProjectID).Scan(&enabledOwners); e != nil {
+			t.Fatal(e)
+		}
+		if success != 1 || conflict != 1 || enabledOwners != 1 {
+			t.Fatalf("round %d (%s): success=%d conflict=%d enabled owners=%d", round, secondAction, success, conflict, enabledOwners)
+		}
 	}
 }
