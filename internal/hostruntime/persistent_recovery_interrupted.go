@@ -118,6 +118,13 @@ func (m *PersistentManager) recoverInterruptedStart(ctx context.Context, r Recov
 		if e = ctx.Err(); e != nil {
 			return zero, e
 		}
+		// Only this path publishes a terminal after the recovery intent, and
+		// it writes the receipt first. A terminal without a receipt is D3
+		// evidence the tenant network prune may have acted on, so the proofs
+		// never run then (tenant_network_retention_guard_test.go).
+		if _, err := os.Lstat(filepath.Join(dir, r.OperationID+".stopped.json")); !os.IsNotExist(err) {
+			return zero, ErrRecoveryRequired
+		}
 		if e = prove(true); e != nil {
 			return zero, e
 		}

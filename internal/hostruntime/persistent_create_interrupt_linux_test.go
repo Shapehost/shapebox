@@ -1027,6 +1027,66 @@ func TestCreateInterruptRecoveryReceiptGapRevalidates(t *testing.T) {
 	}
 }
 
+// TestCreateInterruptTerminalWithoutReceiptHoldsProofs: with a recovery
+// intent and no receipt, a stopped terminal is D3 evidence the tenant network
+// prune may have acted on, so recovery refuses before any proof or drain.
+func TestCreateInterruptTerminalWithoutReceiptHoldsProofs(t *testing.T) {
+	x := newCreateInterrupt(t, true, true)
+	var extra []string
+	x.extra = &extra
+	durableHook = func(op durableOp) error {
+		if !op.Done && op.Label == "kernel:spawn" {
+			return errHJAbort
+		}
+		return nil
+	}
+	_, err := x.attempt(true)
+	durableHook = nil
+	if err == nil {
+		t.Fatal("abort not reached")
+	}
+	createInterruptStop(x.helper)
+	_, m := x.in.open()
+	validate, cleanup, interrupted := createKernel(x.in.Kernel).proofs()
+	calls, fail := 0, true
+	drain := interrupted.cleanup
+	interrupted.cleanup = func(ctx context.Context, p Profile, pr PersistentOwnership, l *LaunchedOwnership) error {
+		calls++
+		if fail {
+			return errors.New("drain interrupted")
+		}
+		return drain(ctx, p, pr, l)
+	}
+	r := RecoveryRequest{OperationID: x.in.Entry.OperationID, CommandSHA256: x.in.Entry.CommandSHA256, RecoveryID: strings.Repeat("e", 32)}
+	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); err == nil || calls != 1 {
+		t.Fatal("failed drain", err, calls)
+	}
+	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || !open[r.OperationID] {
+		t.Fatal("recovery intent not open", open, e)
+	}
+	// A valid never-started terminal (an invalid one is refused earlier, by
+	// the recovery history).
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	stopped := filepath.Join(dir, r.OperationID+".stopped.json")
+	var intent PersistentStatus
+	if raw, e := os.ReadFile(filepath.Join(dir, r.OperationID+".intent.json")); e != nil || json.Unmarshal(raw, &intent) != nil {
+		t.Fatal("intent", e)
+	}
+	if e := writeExclusive(dir, r.OperationID+".stopped.json", interruptedStopped(intent, time.Now().UTC())); e != nil {
+		t.Fatal(e)
+	}
+	fail = false
+	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) || calls != 1 {
+		t.Fatal("proofs ran over a terminal without a receipt", err, calls)
+	}
+	if e := os.Remove(stopped); e != nil {
+		t.Fatal(e)
+	}
+	if receipt, err := m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); err != nil || !receipt.Valid() || calls != 2 {
+		t.Fatal("recovery after the terminal was removed", err, calls)
+	}
+}
+
 // TestCreateInterruptReceiptCauseBindsStartProof: each cause accepts only
 // its own status form.
 func TestCreateInterruptReceiptCauseBindsStartProof(t *testing.T) {
