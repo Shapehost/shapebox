@@ -1,0 +1,885 @@
+package cprecovery
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/metrics"
+)
+
+// Scheduled backups (OPS-03). One run takes a consistent backup into a new
+// entry directory under the backup root, checks its sealed digests, restores
+// it into a scratch database and compares the inventory, optionally seals it
+// with a backup encryption key, writes the entry's verification record last,
+// optionally hands the entry to an operator-supplied off-site hook, prunes old
+// entries under a bounded, logged retention policy and writes a status file
+// and an optional Prometheus textfile for the backup alerts.
+
+const (
+	scheduleVersion = 1
+	recordFile      = "verification.json"
+	recordFormat    = "agents-cloud-control-plane-backup-verification-v1"
+	statusFile      = "status.json"
+	statusFormat    = "agents-cloud-control-plane-backup-status-v1"
+	lockFile        = ".lock"
+	maxEntryFiles   = 16
+)
+
+var entryName = regexp.MustCompile(`^cp-[0-9]{8}T[0-9]{6}Z$`)
+
+// entryFiles are the only names an entry may hold; deletion removes nothing else.
+var entryFiles = map[string]bool{dumpFile: true, inventoryFile: true, artifactsFile: true, manifestFile: true, sealedFile: true, recordFile: true}
+
+// ScheduleConfig is the strict JSON configuration of scheduled backups. It
+// holds paths and bounds only, never credentials.
+type ScheduleConfig struct {
+	Version int `json:"version"`
+	// ServerConfig is the installed control-plane configuration to back up.
+	ServerConfig string `json:"server_config"`
+	// BackupRoot is an existing private (0700) directory owned by the user
+	// the job runs as. Entries are created in it as cp-YYYYMMDDTHHMMSSZ.
+	BackupRoot  string `json:"backup_root"`
+	PostgresBin string `json:"postgres_bin"`
+	// VerifyDatabaseURLFile is a protected postgres:// URL of a maintenance
+	// database on a scratch server, for a role that may create databases.
+	VerifyDatabaseURLFile string `json:"verify_database_url_file"`
+	// EncryptionKeyFile, when set, seals every verified entry and removes
+	// its plaintext files (a 32-byte hex key from generate-wrapping-key).
+	EncryptionKeyFile string `json:"encryption_key_file,omitempty"`
+	// MetricsTextfile, when set, is a .prom file rewritten after every run
+	// for a node_exporter textfile collector.
+	MetricsTextfile string          `json:"metrics_textfile,omitempty"`
+	Timeout         string          `json:"timeout,omitempty"`
+	Retention       RetentionPolicy `json:"retention"`
+	Offsite         *OffsiteHook    `json:"offsite,omitempty"`
+
+	timeout time.Duration
+}
+
+// RetentionPolicy keeps, among verified entries, the newest one of each of the
+// newest Daily UTC days and of the newest Weekly ISO weeks, then removes the
+// oldest kept entries while the stored bytes exceed MaxTotalBytes. The newest
+// verified entry is never removed. There is no product default: the policy is
+// the operator's (D-06).
+type RetentionPolicy struct {
+	Daily         int   `json:"daily"`
+	Weekly        int   `json:"weekly"`
+	MaxTotalBytes int64 `json:"max_total_bytes"`
+	// MaxDeletionsPerRun bounds one run's removals (default 16); the rest
+	// wait for the next run and are reported as deferred.
+	MaxDeletionsPerRun int `json:"max_deletions_per_run,omitempty"`
+	// KeepFailedAttempts is how many incomplete entries newer than the newest
+	// verified entry are kept for diagnosis (default 2).
+	KeepFailedAttempts int `json:"keep_failed_attempts,omitempty"`
+}
+
+// OffsiteHook is an optional operator-supplied executable that copies one
+// sealed entry to a destination it alone knows. The product names no
+// destination or provider (D-05).
+type OffsiteHook struct {
+	Command string `json:"command"`
+	Timeout string `json:"timeout,omitempty"`
+
+	timeout time.Duration
+}
+
+func cleanAbs(p string) bool { return p != "" && filepath.IsAbs(p) && filepath.Clean(p) == p }
+
+func boundedDuration(raw string, def, low, high time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < low || d > high {
+		return 0, fmt.Errorf("must be a duration between %s and %s", low, high)
+	}
+	return d, nil
+}
+
+// readTrustedFile reads a non-secret configuration file that must not be
+// writable by anyone but its owner, who is root or the effective user.
+func readTrustedFile(path string, limit int64) ([]byte, error) {
+	if !cleanAbs(path) {
+		return nil, errors.New("path must be clean and absolute")
+	}
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, errors.New("file unavailable")
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !st.Mode().IsRegular() || st.Mode().Perm()&0o022 != 0 || (sys.Uid != 0 && sys.Uid != uint32(os.Geteuid())) || st.Size() > limit {
+		return nil, errors.New("file must be a regular file owned by root or the operator, not group/world writable and bounded")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, errors.New("file unavailable")
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(raw)) > limit {
+		return nil, errors.New("file exceeds bound")
+	}
+	return raw, nil
+}
+
+// LoadSchedule reads and validates a schedule configuration.
+func LoadSchedule(path string) (ScheduleConfig, error) {
+	var c ScheduleConfig
+	raw, err := readTrustedFile(path, 64<<10)
+	if err != nil {
+		return c, errors.New("schedule configuration: " + err.Error())
+	}
+	if err = strictJSON(raw, &c); err != nil {
+		return c, errors.New("schedule configuration is malformed")
+	}
+	return c, c.validate()
+}
+
+func (c *ScheduleConfig) validate() error {
+	bad := func(field, why string) error { return fmt.Errorf("schedule configuration: %s %s", field, why) }
+	if c.Version != scheduleVersion {
+		return bad("version", "must be 1")
+	}
+	for field, p := range map[string]string{"server_config": c.ServerConfig, "backup_root": c.BackupRoot, "postgres_bin": c.PostgresBin, "verify_database_url_file": c.VerifyDatabaseURLFile} {
+		if !cleanAbs(p) {
+			return bad(field, "must be a clean absolute path")
+		}
+	}
+	if c.EncryptionKeyFile != "" && !cleanAbs(c.EncryptionKeyFile) {
+		return bad("encryption_key_file", "must be a clean absolute path")
+	}
+	if c.MetricsTextfile != "" && (!cleanAbs(c.MetricsTextfile) || !strings.HasSuffix(c.MetricsTextfile, ".prom") || strings.HasPrefix(filepath.Base(c.MetricsTextfile), ".")) {
+		return bad("metrics_textfile", "must be a clean absolute path to a .prom file")
+	}
+	var err error
+	if c.timeout, err = boundedDuration(c.Timeout, time.Hour, time.Minute, 24*time.Hour); err != nil {
+		return bad("timeout", err.Error())
+	}
+	r := &c.Retention
+	switch {
+	case r.Daily < 1 || r.Daily > 366:
+		return bad("retention.daily", "must be 1-366")
+	case r.Weekly < 0 || r.Weekly > 520:
+		return bad("retention.weekly", "must be 0-520")
+	case r.MaxTotalBytes < 1<<30:
+		return bad("retention.max_total_bytes", "must be at least 1 GiB")
+	case r.MaxDeletionsPerRun < 0 || r.MaxDeletionsPerRun > 1024:
+		return bad("retention.max_deletions_per_run", "must be 1-1024")
+	case r.KeepFailedAttempts < 0 || r.KeepFailedAttempts > 32:
+		return bad("retention.keep_failed_attempts", "must be 1-32")
+	}
+	if r.MaxDeletionsPerRun == 0 {
+		r.MaxDeletionsPerRun = 16
+	}
+	if r.KeepFailedAttempts == 0 {
+		r.KeepFailedAttempts = 2
+	}
+	if c.Offsite != nil {
+		if !cleanAbs(c.Offsite.Command) {
+			return bad("offsite.command", "must be a clean absolute path")
+		}
+		// Tenant metadata leaves the host only sealed.
+		if c.EncryptionKeyFile == "" {
+			return bad("offsite", "requires encryption_key_file: entries leave the host only sealed")
+		}
+		if c.Offsite.timeout, err = boundedDuration(c.Offsite.Timeout, 30*time.Minute, time.Minute, 12*time.Hour); err != nil {
+			return bad("offsite.timeout", err.Error())
+		}
+	}
+	return nil
+}
+
+// BackupRecord is written last into a verified entry. Its presence is what
+// makes the entry verified for retention.
+type BackupRecord struct {
+	Format          string                `json:"format"`
+	Name            string                `json:"name"`
+	CreatedAt       time.Time             `json:"created_at"`
+	SnapshotAt      time.Time             `json:"snapshot_at"`
+	VerifiedAt      time.Time             `json:"verified_at"`
+	ManifestSHA256  string                `json:"manifest_sha256"`
+	Inventory       InventorySummary      `json:"inventory"`
+	RestoreCheck    RestoreCheck          `json:"restore_check"`
+	Encrypted       bool                  `json:"encrypted"`
+	EncryptionKeyID string                `json:"encryption_key_id,omitempty"`
+	Files           map[string]FileDigest `json:"files"`
+}
+
+// ScheduleStatus is written to status.json after every run. It carries no
+// credentials or row data.
+type ScheduleStatus struct {
+	Format         string          `json:"format"`
+	StartedAt      time.Time       `json:"started_at"`
+	FinishedAt     time.Time       `json:"finished_at"`
+	Success        bool            `json:"success"`
+	FailedStage    string          `json:"failed_stage,omitempty"`
+	Reason         string          `json:"reason,omitempty"`
+	Backup         string          `json:"backup,omitempty"`
+	SnapshotAt     *time.Time      `json:"snapshot_at,omitempty"`
+	ManifestSHA256 string          `json:"manifest_sha256,omitempty"`
+	RestoreCheck   *RestoreCheck   `json:"restore_check,omitempty"`
+	Encrypted      bool            `json:"encrypted"`
+	Offsite        OffsiteStatus   `json:"offsite"`
+	Retention      RetentionStatus `json:"retention"`
+	Stages         []Stage         `json:"stages"`
+}
+
+type OffsiteStatus struct {
+	Configured    bool       `json:"configured"`
+	Result        string     `json:"result"`
+	ExitCode      int        `json:"exit_code,omitempty"`
+	Millis        int64      `json:"duration_ms,omitempty"`
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+}
+
+type RetentionStatus struct {
+	Verified                 int            `json:"verified"`
+	Incomplete               int            `json:"incomplete"`
+	Foreign                  int            `json:"foreign"`
+	StoredBytes              int64          `json:"stored_bytes"`
+	MaxBytes                 int64          `json:"max_total_bytes"`
+	OverBound                bool           `json:"over_bound"`
+	NewestVerified           string         `json:"newest_verified,omitempty"`
+	NewestVerifiedSnapshotAt *time.Time     `json:"newest_verified_snapshot_at,omitempty"`
+	Deleted                  []DeletedEntry `json:"deleted"`
+	Deferred                 int            `json:"deferred"`
+	Refused                  int            `json:"refused"`
+}
+
+type DeletedEntry struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// ScheduleRun is one invocation of the scheduled job.
+type ScheduleRun struct {
+	Config ScheduleConfig
+	// Log receives one JSON line per retention deletion or refusal.
+	Log io.Writer
+	// Now is the clock for entry names and status times (time.Now if nil).
+	Now func() time.Time
+}
+
+func (s ScheduleRun) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s ScheduleRun) log(event string, fields map[string]any) {
+	if s.Log == nil {
+		return
+	}
+	fields["event"] = event
+	raw, _ := json.Marshal(fields)
+	s.Log.Write(append(raw, '\n'))
+}
+
+// guardBackupRoot requires an existing private directory owned by the
+// effective user, outside any Git work tree.
+func guardBackupRoot(root string) error {
+	if !cleanAbs(root) {
+		return errors.New("backup root must be clean and absolute")
+	}
+	st, err := os.Lstat(root)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o077 != 0 {
+		return errors.New("backup root must be an existing private (0700) directory")
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != uint32(os.Geteuid()) {
+		return errors.New("backup root must be owned by the user the job runs as")
+	}
+	return guardOutputParent(filepath.Join(root, "probe"))
+}
+
+func lockRoot(root string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(root, lockFile), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, errors.New("backup root lock unavailable")
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, errors.New("another scheduled backup is running")
+	}
+	return f, nil
+}
+
+// Run performs one scheduled backup. The returned status is also written to
+// status.json; the error is non-nil when the run did not produce a verified
+// entry or its status could not be recorded.
+func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
+	c := s.Config
+	if err := c.validate(); err != nil {
+		return ScheduleStatus{}, err
+	}
+	s.Config = c
+	if err := guardBackupRoot(c.BackupRoot); err != nil {
+		return ScheduleStatus{}, refuse("schedule", err.Error())
+	}
+	lock, err := lockRoot(c.BackupRoot)
+	if err != nil {
+		return ScheduleStatus{}, refuse("schedule", err.Error())
+	}
+	defer lock.Close()
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	st := ScheduleStatus{Format: statusFormat, StartedAt: s.now(), Offsite: OffsiteStatus{Configured: c.Offsite != nil, Result: "not_configured"}}
+	var prev ScheduleStatus
+	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && json.Unmarshal(raw, &prev) == nil && prev.Format == statusFormat {
+		st.Offsite.LastSuccessAt = prev.Offsite.LastSuccessAt
+	}
+	clock := &stageClock{}
+	fail := func(stage string, err error) {
+		st.Success, st.FailedStage, st.Reason = false, stage, sanitizeReason(err)
+	}
+	st.Backup = "cp-" + st.StartedAt.Format("20060102T150405Z")
+	entry := filepath.Join(c.BackupRoot, st.Backup)
+	var record BackupRecord
+	ok := func() bool {
+		clock.begin("configuration")
+		cfg, err := config.Load(c.ServerConfig)
+		if err != nil {
+			fail("configuration", errors.New("invalid control-plane configuration"))
+			return false
+		}
+		clock.begin("backup")
+		m, err := Backup(ctx, BackupOptions{Config: cfg, Output: entry, PostgresBin: c.PostgresBin, Timeout: c.timeout})
+		if err != nil {
+			fail("backup", err)
+			return false
+		}
+		snapshot := m.SnapshotAt
+		st.SnapshotAt = &snapshot
+		clock.begin("verify_files")
+		v, err := VerifyBackup(entry)
+		if err != nil {
+			fail("verify_files", err)
+			return false
+		}
+		st.ManifestSHA256 = v.ManifestSHA256
+		clock.begin("verify_restore")
+		rc, err := VerifyRestore(ctx, RestoreCheckOptions{Backup: entry, DatabaseURLFile: c.VerifyDatabaseURLFile, PostgresBin: c.PostgresBin, Timeout: c.timeout})
+		st.RestoreCheck = &rc
+		if err != nil {
+			fail("verify_restore", err)
+			return false
+		}
+		record = BackupRecord{Format: recordFormat, Name: st.Backup, CreatedAt: m.CreatedAt, SnapshotAt: m.SnapshotAt, ManifestSHA256: v.ManifestSHA256, Inventory: m.Inventory, RestoreCheck: rc, Files: map[string]FileDigest{}}
+		if c.EncryptionKeyFile != "" {
+			clock.begin("seal")
+			sealed, keyID, err := SealBackup(entry, c.EncryptionKeyFile)
+			if err != nil {
+				fail("seal", err)
+				return false
+			}
+			for _, name := range sealOrder {
+				if err = os.Remove(filepath.Join(entry, name)); err != nil {
+					fail("seal", errors.New("plaintext backup files could not be removed after sealing"))
+					return false
+				}
+			}
+			if err = syncDir(entry); err != nil {
+				fail("seal", errors.New("entry directory sync failed"))
+				return false
+			}
+			record.Encrypted, record.EncryptionKeyID, record.Files[sealedFile] = true, keyID, sealed
+		} else {
+			for name, d := range v.Manifest.Files {
+				record.Files[name] = d
+			}
+			sum, n, err := hashProtected(filepath.Join(entry, manifestFile))
+			if err != nil || sum != v.ManifestSHA256 {
+				fail("record", errors.New("manifest changed after verification"))
+				return false
+			}
+			record.Files[manifestFile] = FileDigest{SHA256: sum, Bytes: n}
+		}
+		clock.begin("record")
+		record.VerifiedAt = s.now()
+		if err = createPrivateJSON(filepath.Join(entry, recordFile), record); err != nil {
+			fail("record", err)
+			return false
+		}
+		st.Encrypted = record.Encrypted
+		return true
+	}()
+	st.Success = ok
+	if c.Offsite != nil {
+		if ok {
+			clock.begin("offsite")
+			st.Offsite = s.offsite(ctx, entry, st.Backup, st.Offsite.LastSuccessAt)
+		} else {
+			st.Offsite.Result = "skipped"
+		}
+	}
+	clock.begin("retention")
+	st.Retention = s.prune(ok)
+	clock.end()
+	st.Stages = clock.stages
+	st.FinishedAt = s.now()
+
+	var errs []string
+	if err := writeStatus(c.BackupRoot, st); err != nil {
+		errs = append(errs, "status file could not be written")
+	}
+	if c.MetricsTextfile != "" {
+		if err := writeTextfile(c.MetricsTextfile, st); err != nil {
+			errs = append(errs, "metrics textfile could not be written: "+err.Error())
+		}
+	}
+	if !ok {
+		return st, refuse("schedule", "run failed at "+st.FailedStage+": "+st.Reason)
+	}
+	if len(errs) > 0 {
+		return st, refuse("schedule", strings.Join(errs, "; "))
+	}
+	return st, nil
+}
+
+// sanitizeReason keeps only the fixed refusal text this package produces.
+func sanitizeReason(err error) string {
+	msg := err.Error()
+	msg = strings.TrimPrefix(msg, ErrRefused.Error()+": ")
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	return msg
+}
+
+func (s ScheduleRun) offsite(ctx context.Context, entry, name string, last *time.Time) OffsiteStatus {
+	out := OffsiteStatus{Configured: true, Result: "failed", LastSuccessAt: last}
+	h := s.Config.Offsite
+	started := time.Now()
+	defer func() { out.Millis = time.Since(started).Milliseconds() }()
+	if err := trustedPath(filepath.Dir(h.Command), true); err != nil {
+		s.log("offsite_refused", map[string]any{"name": name, "reason": "hook directory is not trusted"})
+		return out
+	}
+	if err := trustedPath(h.Command, false); err != nil {
+		s.log("offsite_refused", map[string]any{"name": name, "reason": "hook is not a trusted executable"})
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, h.Command, entry)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "AGENTS_CLOUD_BACKUP_ENTRY=" + entry, "AGENTS_CLOUD_BACKUP_NAME=" + name,
+		"AGENTS_CLOUD_BACKUP_SEALED=" + filepath.Join(entry, sealedFile), "AGENTS_CLOUD_BACKUP_RECORD=" + filepath.Join(entry, recordFile)}
+	// The hook's output may name its destination or credentials; it is not
+	// captured into the status or the journal. The hook logs on its own.
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.WaitDelay = 10 * time.Second
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		out.Result = "timed_out"
+	case err == nil:
+		now := s.now()
+		out.Result, out.LastSuccessAt = "succeeded", &now
+	case errors.As(err, &exit):
+		out.ExitCode = exit.ExitCode()
+	}
+	s.log("offsite_"+out.Result, map[string]any{"name": name, "exit_code": out.ExitCode})
+	return out
+}
+
+// backupEntry is one directory under the backup root.
+type backupEntry struct {
+	Name     string
+	Path     string
+	Verified bool
+	Record   BackupRecord
+	Bytes    int64
+	Foreign  bool
+}
+
+// scanEntries lists the entries of root, oldest name first. An entry with an
+// unexpected owner, mode, file type or file name is foreign: it is counted
+// but never deleted.
+func scanEntries(root string) ([]backupEntry, error) {
+	dirents, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []backupEntry
+	for _, d := range dirents {
+		if !entryName.MatchString(d.Name()) {
+			continue
+		}
+		e := backupEntry{Name: d.Name(), Path: filepath.Join(root, d.Name())}
+		files, err := entryListing(e.Path)
+		if err != nil {
+			e.Foreign = true
+		}
+		for _, f := range files {
+			e.Bytes += f.size
+		}
+		if !e.Foreign {
+			e.Record, e.Verified = readRecord(e.Path, e.Name, files)
+		}
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+type entryFile struct {
+	name string
+	size int64
+}
+
+// entryListing returns the entry's files; it fails for anything but a
+// private directory of the job's user holding only known regular files.
+func entryListing(path string) ([]entryFile, error) {
+	st, err := os.Lstat(path)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("entry is not a private directory")
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("entry has another owner")
+	}
+	d, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	names, err := d.Readdirnames(maxEntryFiles + 1)
+	d.Close()
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	var out []entryFile
+	var bad error
+	if len(names) > maxEntryFiles {
+		bad = errors.New("entry holds too many files")
+	}
+	for _, n := range names {
+		fi, err := os.Lstat(filepath.Join(path, n))
+		if err != nil {
+			bad = errors.New("entry file unavailable")
+			continue
+		}
+		out = append(out, entryFile{n, fi.Size()})
+		if !entryFiles[n] || !fi.Mode().IsRegular() {
+			bad = errors.New("entry holds an unexpected file")
+		}
+	}
+	return out, bad
+}
+
+func readRecord(dir, name string, files []entryFile) (BackupRecord, bool) {
+	var r BackupRecord
+	raw, err := readProtected(filepath.Join(dir, recordFile), 1<<20)
+	if err != nil || strictJSON(raw, &r) != nil || r.Format != recordFormat || r.Name != name || r.SnapshotAt.IsZero() || len(r.Files) == 0 {
+		return r, false
+	}
+	sizes := map[string]int64{}
+	for _, f := range files {
+		sizes[f.name] = f.size
+	}
+	// Every file the record lists must still be there at its sealed size, and
+	// nothing else but the record. Content digests are checked by
+	// verify-backup / decrypt-backup, not on every scan.
+	if len(sizes) != len(r.Files)+1 {
+		return r, false
+	}
+	for n, d := range r.Files {
+		if got, ok := sizes[n]; !ok || got != d.Bytes {
+			return r, false
+		}
+	}
+	return r, true
+}
+
+type pruneAction struct {
+	entry  backupEntry
+	reason string
+}
+
+// planPrune decides what to delete. With includeVerified false (a failed
+// run) only incomplete entries are considered. The newest verified entry is
+// never planned for deletion, nor is any foreign entry.
+func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool) ([]pruneAction, RetentionStatus) {
+	st := RetentionStatus{MaxBytes: p.MaxTotalBytes, Deleted: []DeletedEntry{}}
+	var verified, incomplete []backupEntry
+	for _, e := range entries {
+		st.StoredBytes += e.Bytes
+		switch {
+		case e.Foreign:
+			st.Foreign++
+		case e.Verified:
+			verified = append(verified, e)
+		default:
+			incomplete = append(incomplete, e)
+		}
+	}
+	st.Verified, st.Incomplete = len(verified), len(incomplete)
+	sort.SliceStable(verified, func(i, j int) bool {
+		a, b := verified[i].Record.SnapshotAt, verified[j].Record.SnapshotAt
+		if !a.Equal(b) {
+			return a.After(b)
+		}
+		return verified[i].Name > verified[j].Name
+	})
+	keep := map[string]bool{}
+	var newest *backupEntry
+	if len(verified) > 0 {
+		newest = &verified[0]
+		keep[newest.Name] = true
+		snap := newest.Record.SnapshotAt
+		st.NewestVerified, st.NewestVerifiedSnapshotAt = newest.Name, &snap
+	}
+	days, weeks := map[string]bool{}, map[string]bool{}
+	for _, e := range verified {
+		t := e.Record.SnapshotAt.UTC()
+		day := t.Format("2006-01-02")
+		if !days[day] && len(days) < p.Daily {
+			days[day] = true
+			keep[e.Name] = true
+		}
+		y, w := t.ISOWeek()
+		week := strconv.Itoa(y) + "-" + strconv.Itoa(w)
+		if !weeks[week] && len(weeks) < p.Weekly {
+			weeks[week] = true
+			keep[e.Name] = true
+		}
+	}
+	var actions []pruneAction
+	remaining := st.StoredBytes
+	plan := func(e backupEntry, reason string) {
+		actions = append(actions, pruneAction{e, reason})
+		remaining -= e.Bytes
+	}
+	if includeVerified {
+		for i := len(verified) - 1; i >= 0; i-- {
+			if !keep[verified[i].Name] {
+				plan(verified[i], "retention")
+			}
+		}
+	}
+	// Incomplete entries older than the newest verified one are superseded;
+	// newer ones are failed attempts since then, of which the newest
+	// KeepFailedAttempts stay for diagnosis.
+	var failed []backupEntry
+	for _, e := range incomplete {
+		if newest != nil && e.Name < newest.Name {
+			plan(e, "superseded_incomplete")
+		} else {
+			failed = append(failed, e)
+		}
+	}
+	for i := 0; i < len(failed)-p.KeepFailedAttempts; i++ {
+		plan(failed[i], "failed_attempt_cap")
+	}
+	if includeVerified {
+		for i := len(verified) - 1; i > 0 && remaining > p.MaxTotalBytes; i-- {
+			if keep[verified[i].Name] {
+				plan(verified[i], "size_bound")
+			}
+		}
+	}
+	st.OverBound = remaining > p.MaxTotalBytes
+	// Belt and braces: whatever the policy, the newest verified entry and
+	// foreign entries are never handed to deleteEntry.
+	kept := actions[:0]
+	for _, a := range actions {
+		if a.entry.Foreign || (newest != nil && a.entry.Name == newest.Name) {
+			continue
+		}
+		kept = append(kept, a)
+	}
+	return kept, st
+}
+
+// prune applies at most MaxDeletionsPerRun planned deletions, logging each.
+func (s ScheduleRun) prune(includeVerified bool) RetentionStatus {
+	p := s.Config.Retention
+	entries, err := scanEntries(s.Config.BackupRoot)
+	if err != nil {
+		s.log("retention_refused", map[string]any{"reason": "backup root listing failed"})
+		return RetentionStatus{MaxBytes: p.MaxTotalBytes, Deleted: []DeletedEntry{}, Refused: 1}
+	}
+	actions, st := planPrune(entries, p, includeVerified)
+	for i, a := range actions {
+		if i >= p.MaxDeletionsPerRun {
+			st.Deferred = len(actions) - i
+			s.log("retention_deferred", map[string]any{"count": st.Deferred, "max_deletions_per_run": p.MaxDeletionsPerRun})
+			break
+		}
+		if err := deleteEntry(a.entry); err != nil {
+			st.Refused++
+			s.log("retention_refused", map[string]any{"name": a.entry.Name, "reason": err.Error()})
+			continue
+		}
+		st.StoredBytes -= a.entry.Bytes
+		st.Deleted = append(st.Deleted, DeletedEntry{a.entry.Name, a.reason, a.entry.Bytes})
+		switch {
+		case a.entry.Verified:
+			st.Verified--
+		default:
+			st.Incomplete--
+		}
+		s.log("backup_deleted", map[string]any{"name": a.entry.Name, "reason": a.reason, "bytes": a.entry.Bytes})
+	}
+	st.OverBound = st.StoredBytes > p.MaxTotalBytes
+	return st
+}
+
+// deleteEntry removes one entry: the record first, so a partly deleted entry
+// is never taken for verified, then only the known files, then the directory.
+func deleteEntry(e backupEntry) error {
+	files, err := entryListing(e.Path)
+	if err != nil {
+		return err
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].name == recordFile && files[j].name != recordFile })
+	for i, f := range files {
+		if err := os.Remove(filepath.Join(e.Path, f.name)); err != nil {
+			return errors.New("entry file could not be removed")
+		}
+		if i == 0 && f.name == recordFile {
+			if err := syncDir(e.Path); err != nil {
+				return errors.New("entry directory sync failed")
+			}
+		}
+	}
+	if err := os.Remove(e.Path); err != nil {
+		return errors.New("entry directory could not be removed")
+	}
+	return syncDir(filepath.Dir(e.Path))
+}
+
+// writeStatus replaces status.json atomically.
+func writeStatus(root string, st ScheduleStatus) error {
+	tmp := filepath.Join(root, "."+statusFile+".tmp")
+	if fi, err := os.Lstat(tmp); err == nil {
+		if !fi.Mode().IsRegular() {
+			return errors.New("stale status temporary is not a regular file")
+		}
+		os.Remove(tmp)
+	}
+	if err := createPrivateJSON(tmp, st); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(root, statusFile)); err != nil {
+		return err
+	}
+	return syncDir(root)
+}
+
+// BackupMetrics renders a run's status as gauges for a textfile collector.
+// The family set is fixed; TestBackupAlertRules checks the rules against it.
+func BackupMetrics(st ScheduleStatus) *metrics.Registry {
+	r := metrics.NewRegistry(64)
+	b := func(v bool) float64 {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	ts := func(t *time.Time) float64 {
+		if t == nil || t.IsZero() {
+			return 0
+		}
+		return float64(t.UnixNano()) / 1e9
+	}
+	started := st.StartedAt
+	for _, g := range []struct {
+		name, help string
+		v          float64
+	}{
+		{"agents_cloud_backup_last_run_timestamp_seconds", "Start time of the last scheduled control-plane backup run.", ts(&started)},
+		{"agents_cloud_backup_last_run_success", "1 when the last run produced a verified backup, 0 when it failed.", b(st.Success)},
+		{"agents_cloud_backup_last_run_duration_seconds", "Duration of the last run.", st.FinishedAt.Sub(st.StartedAt).Seconds()},
+		{"agents_cloud_backup_last_verified_snapshot_timestamp_seconds", "Database snapshot time of the newest verified backup (0 when none): the recovery point.", ts(st.Retention.NewestVerifiedSnapshotAt)},
+		{"agents_cloud_backup_verified_backups", "Verified backups kept under the backup root.", float64(st.Retention.Verified)},
+		{"agents_cloud_backup_incomplete_backups", "Incomplete backup attempts kept under the backup root.", float64(st.Retention.Incomplete)},
+		{"agents_cloud_backup_stored_bytes", "Bytes stored under the backup root's entries.", float64(st.Retention.StoredBytes)},
+		{"agents_cloud_backup_max_stored_bytes", "Configured retention bound on stored bytes.", float64(st.Retention.MaxBytes)},
+		{"agents_cloud_backup_last_run_deleted_backups", "Entries the last run's retention deleted.", float64(len(st.Retention.Deleted))},
+		{"agents_cloud_backup_retention_incomplete", "1 when retention deferred or refused a deletion or found a foreign entry.", b(st.Retention.Deferred > 0 || st.Retention.Refused > 0 || st.Retention.Foreign > 0)},
+		{"agents_cloud_backup_offsite_configured", "1 when an off-site copy hook is configured.", b(st.Offsite.Configured)},
+		{"agents_cloud_backup_offsite_last_success_timestamp_seconds", "Time of the last successful off-site copy (0 when none).", ts(st.Offsite.LastSuccessAt)},
+	} {
+		r.MustGauge(metrics.Opts{Name: g.name, Help: g.help}).With().Set(g.v)
+	}
+	return r
+}
+
+// BackupMetricPrefix names every family the textfile carries.
+const BackupMetricPrefix = "agents_cloud_backup_"
+
+// BackupTextfile renders only the backup families. The registry's own
+// series-accounting families are left out: a textfile collector merges every
+// textfile on the host, and those names are not unique to this job.
+func BackupTextfile(st ScheduleStatus) ([]byte, error) {
+	var all bytes.Buffer
+	if _, err := BackupMetrics(st).WriteTo(&all); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	for _, line := range strings.SplitAfter(all.String(), "\n") {
+		name := strings.TrimPrefix(strings.TrimPrefix(line, "# HELP "), "# TYPE ")
+		if strings.HasPrefix(name, BackupMetricPrefix) {
+			out.WriteString(line)
+		}
+	}
+	return out.Bytes(), nil
+}
+
+// writeTextfile atomically replaces a Prometheus textfile (mode 0644; the
+// values are not secret) in a directory not writable by others.
+func writeTextfile(path string, st ScheduleStatus) error {
+	dir := filepath.Dir(path)
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
+		return errors.New("textfile directory must exist and not be group/world writable")
+	}
+	if sys, ok := fi.Sys().(*syscall.Stat_t); !ok || (sys.Uid != 0 && sys.Uid != uint32(os.Geteuid())) {
+		return errors.New("textfile directory must be owned by root or the job user")
+	}
+	text, err := BackupTextfile(st)
+	if err != nil {
+		return errors.New("metrics rendering failed")
+	}
+	tmp := filepath.Join(dir, "."+filepath.Base(path)+"."+strconv.Itoa(os.Getpid())+".tmp")
+	os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return errors.New("textfile temporary could not be created")
+	}
+	_, err = f.Write(text)
+	if err == nil {
+		err = f.Chmod(0o644)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return errors.New("textfile could not be replaced")
+	}
+	return syncDir(dir)
+}

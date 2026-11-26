@@ -1,0 +1,173 @@
+package cprecovery
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+)
+
+// RestoreCheckOptions selects a backup and a scratch PostgreSQL server. The
+// URL in DatabaseURLFile names a maintenance database on that server and a
+// role that may create databases; it is never the installation's own URL.
+type RestoreCheckOptions struct {
+	Backup          string
+	DatabaseURLFile string
+	PostgresBin     string
+	Timeout         time.Duration
+}
+
+// RestoreCheck is the sanitized result of one restore verification. Database
+// is the random scratch database name; it carries no installation data.
+type RestoreCheck struct {
+	Database string `json:"scratch_database"`
+	Tables   int    `json:"tables"`
+	Rows     int64  `json:"rows"`
+	Millis   int64  `json:"duration_ms"`
+	Dropped  bool   `json:"scratch_database_dropped"`
+}
+
+var localeValue = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
+
+// VerifyRestore proves a backup restores: after the sealed-file checks of
+// VerifyBackup it creates one new, randomly named database with the backup's
+// encoding and collation, runs the same pg_restore as Restore into it,
+// re-checks the migration identities and compares the restored inventory with
+// the backup's. The scratch database is then dropped by its recorded OID and
+// its absence verified. Nothing else on the scratch server is touched: the
+// tool never reuses, renames or drops a database it did not create in this
+// call. No fencing, keys or artifacts are involved; this checks the metadata
+// dump only.
+func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, err error) {
+	started := time.Now()
+	if o.Timeout <= 0 {
+		o.Timeout = 30 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	v, err := VerifyBackup(o.Backup)
+	if err != nil {
+		return r, err
+	}
+	t, err := locateTools(o.PostgresBin)
+	if err != nil {
+		return r, refuse("restore_check", err.Error())
+	}
+	d := v.Inventory.Database
+	if !localeValue.MatchString(d.Encoding) || !localeValue.MatchString(d.Collation) || !localeValue.MatchString(d.Ctype) {
+		return r, refuse("restore_check", "backup encoding or collation is not a plain locale name")
+	}
+	secret, err := config.ReadSecret(o.DatabaseURLFile)
+	if err != nil {
+		return r, refuse("restore_check", "scratch database URL must be a protected private file")
+	}
+	dsn := strings.TrimSpace(string(secret))
+	clear(secret)
+	conn, err := parseConnection(dsn)
+	if err != nil {
+		return r, refuse("restore_check", "scratch "+err.Error())
+	}
+	base, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return r, refuse("restore_check", "invalid scratch database URL")
+	}
+	delete(base.RuntimeParams, "search_path")
+	admin := stdlib.OpenDB(*base.Copy())
+	admin.SetMaxOpenConns(1)
+	defer admin.Close()
+
+	var random [16]byte
+	if _, err = rand.Read(random[:]); err != nil {
+		return r, refuse("restore_check", "random name unavailable")
+	}
+	r.Database = "ac_backup_verify_" + hex.EncodeToString(random[:])
+	ident := pgx.Identifier{r.Database}.Sanitize()
+	create := "CREATE DATABASE " + ident + " TEMPLATE template0 ENCODING '" + d.Encoding + "' LC_COLLATE '" + d.Collation + "' LC_CTYPE '" + d.Ctype + "'"
+	if _, err = admin.ExecContext(ctx, create); err != nil {
+		r.Database = ""
+		return r, refuse("restore_check", "scratch server refused to create a database with the backup's encoding and collation")
+	}
+	var oid uint32
+	if err = admin.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname=$1`, r.Database).Scan(&oid); err != nil {
+		return r, refuse("restore_check", "scratch database identity unavailable; remove "+r.Database+" by hand")
+	}
+	// The scratch database is always removed, under its own budget, even
+	// when the restore or the comparison fails or the deadline passed.
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+		defer stop()
+		if r.Dropped = dropScratch(cleanup, admin, r.Database, oid); !r.Dropped && err == nil {
+			err = refuse("restore_check", "restore verified but scratch database "+r.Database+" could not be removed; drop it by hand")
+		}
+	}()
+
+	target := conn
+	target.database = r.Database
+	if _, _, err = runTool(ctx, t.restore, []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + r.Database, filepath.Join(v.Dir, dumpFile)}, target.environment(), o.Timeout); err != nil {
+		return r, refuse("restore_check", "pg_restore into the scratch database failed")
+	}
+	scratchCfg := base.Copy()
+	scratchCfg.Database = r.Database
+	db := stdlib.OpenDB(*scratchCfg)
+	db.SetMaxOpenConns(1)
+	inv, err := restoredInventory(ctx, db, v)
+	db.Close()
+	if err != nil {
+		return r, refuse("restore_check", err.Error())
+	}
+	r.Tables = len(inv.Tables)
+	for _, tb := range inv.Tables {
+		r.Rows += tb.Rows
+	}
+	r.Millis = time.Since(started).Milliseconds()
+	return r, nil
+}
+
+func restoredInventory(ctx context.Context, db *sql.DB, v VerifiedBackup) (Inventory, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return Inventory{}, errors.New("scratch database unavailable")
+	}
+	defer tx.Rollback()
+	rows, err := readMigrations(ctx, tx, v.Manifest.Source.Schema)
+	if err != nil || exactMigrations(rows) != nil || !sameMigrations(migrationState(rows), v.Manifest.Migrations) {
+		return Inventory{}, errors.New("restored migrations or checksums differ from the backup")
+	}
+	inv, err := collectInventory(ctx, tx, v.Manifest.Source.Schema)
+	if err != nil {
+		return Inventory{}, errors.New("restored inventory unavailable")
+	}
+	if err = compareInventory(v.Inventory, inv); err != nil {
+		return Inventory{}, errors.New("restored metadata differs from the backup: " + err.Error())
+	}
+	return inv, nil
+}
+
+// dropScratch drops only the database this check created, identified by
+// name and OID, and reports whether it is verifiably gone.
+func dropScratch(ctx context.Context, admin *sql.DB, name string, oid uint32) bool {
+	var now uint32
+	switch err := admin.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname=$1`, name).Scan(&now); {
+	case errors.Is(err, sql.ErrNoRows):
+		return true
+	case err != nil || now != oid:
+		return false
+	}
+	if _, err := admin.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+		return false
+	}
+	var exists bool
+	if err := admin.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1 OR oid=$2)`, name, oid).Scan(&exists); err != nil {
+		return false
+	}
+	return !exists
+}

@@ -11,7 +11,7 @@ the incident classes the runbooks and the findings register name
 alert to a person. Delivery (Alertmanager receivers, a pager, a chat channel,
 on-call hours) is an operator decision that is still open. The rules have
 only been checked against the source (`TestControlPlaneAlertRules`,
-`TestNodeAgentAlertRules`) and by `promtool test rules
+`TestNodeAgentAlertRules`, `TestBackupAlertRules`) and by `promtool test rules
 packaging/prometheus/tests/*.test.yml` on synthetic series; no installed
 Prometheus has evaluated them.
 
@@ -32,12 +32,18 @@ Prometheus has evaluated them.
    (`agents_cloud_process_*`, `agents_cloud_go_*`, `agents_cloud_build_info`,
    `agents_cloud_metrics_series*`) name them. If you use other job names,
    change them in both files.
+4. For the [scheduled control-plane backup](control-plane-backup-schedule.md)
+   (OPS-03), set `metrics_textfile` in its schedule configuration, expose that
+   directory with a node_exporter textfile collector on the control-plane
+   host, scrape that node_exporter, and load `backup-alerts.yml`. Its rules
+   select no `job`, so the node_exporter's job name does not matter.
 
 ```yaml
 # prometheus.yml (central server)
 rule_files:
   - /etc/prometheus/agents-cloud/control-plane-alerts.yml
   - /etc/prometheus/agents-cloud/node-agent-alerts.yml
+  - /etc/prometheus/agents-cloud/backup-alerts.yml
 scrape_configs:
   - job_name: agents-cloud-control-plane
     static_configs:
@@ -63,11 +69,12 @@ the escalation, rather than editing the rule.
 
 ## Not covered
 
-- **Backup and DR job failures.** Nothing in the product schedules backups
-  ([OPS-03](../security/findings-register.md#ops-03),
-  [disaster recovery](disaster-recovery.md#remaining-gates)), so there is no
-  job whose failure could be measured. Whoever schedules
-  `vmctl` backups must alert on that job's exit status.
+- **Off-site destination health and DR drills.** The [backup alerts](#backups)
+  cover the scheduled local backup and the exit status of an optional
+  off-site hook. Nothing checks the off-site destination itself (its
+  retention, versioning or readability: D-05/D-06), and an
+  [installed DR drill](control-plane-dr-drill.md) is a manual procedure with
+  no metric ([OPS-03](../security/findings-register.md#ops-03)).
 - **`/readyz`.** No rule probes it; Prometheus cannot without a blackbox
   exporter. From inside the control plane, `AgentsCloudDatabaseSnapshotStale`
   covers an unreachable database and `AgentsCloudDatabaseReadOnly` the
@@ -521,3 +528,88 @@ to retire records for an hour) and `AgentsCloudNodePublicationJournalNearFull`
 [node publication journal retention](../operator/publications.md#node-publication-journal-retention).
 A refusal after a control-plane backup restore usually means the restored
 database lost the publication's settled state.
+
+## Backups
+
+These rules (`packaging/prometheus/backup-alerts.yml`) read the textfile that
+`control-plane-recovery scheduled-backup` rewrites after every run. Start
+with the run's `status.json` in the backup root (`failed_stage`, `reason`,
+`retention`) and the unit's journal:
+`journalctl -u agents-cloud-control-plane-backup.service`. Procedures are in
+the [scheduled backup runbook](control-plane-backup-schedule.md).
+
+### AgentsCloudBackupStatusMissing
+
+No `agents_cloud_backup_*` series exists. The timer was never enabled, the
+first run has not happened, `metrics_textfile` is not set, or the
+node_exporter textfile collector does not read that directory. Until this is
+fixed none of the other backup alerts can fire.
+
+1. `systemctl list-timers agents-cloud-control-plane-backup.timer` and
+   `systemctl status agents-cloud-control-plane-backup.service`.
+2. Check that the `.prom` file exists, is mode `0644`, and lies in the
+   directory node_exporter's `--collector.textfile.directory` names.
+3. Run one backup now ([run once](control-plane-backup-schedule.md#run-once-and-check)).
+
+### AgentsCloudBackupFailed
+
+The last run did not produce a verified backup. Older verified backups are
+untouched: a failed run never deletes a verified entry.
+
+1. Read `failed_stage` and `reason` in `status.json`. Stages are
+   `configuration`, `backup`, `verify_files`, `verify_restore`, `seal` and
+   `record`. The reasons are fixed texts without credentials or row data.
+2. `backup` refusals name their cause: migration drift (wrong release
+   installed after an upgrade), less than 1 GiB free, an unprotected database
+   URL file, a sequence that advanced (retry). `verify_restore` means the
+   dump did not restore into the scratch database or its inventory differs:
+   treat the entry as unusable and keep it for diagnosis (it is an
+   incomplete attempt, retained up to `keep_failed_attempts`).
+3. A `verify_restore` run that could not drop its scratch database says so
+   and names the random `ac_backup_verify_…` database; drop it by hand.
+4. Fix the cause and [run once](control-plane-backup-schedule.md#run-once-and-check).
+
+### AgentsCloudBackupNotRunning
+
+No run started for over 26 hours. The timer is disabled or failing to
+trigger, a run is stuck (a second run refuses while the first holds the
+backup root's lock), or the host was down.
+
+1. `systemctl list-timers` and the unit journal. A run stopped by
+   `TimeoutStartSec` leaves an incomplete entry.
+2. A stuck `pg_dump` or `pg_restore` usually waits on a lock in
+   PostgreSQL: check `pg_stat_activity` for the `agents-cloud-recovery`
+   application name.
+
+### AgentsCloudBackupStale
+
+The newest verified backup's database snapshot is over 26 hours old: the
+recovery point of a control-plane restore is now that old. A value near the
+Unix epoch means no verified backup exists at all. This usually follows
+`AgentsCloudBackupFailed` or `AgentsCloudBackupNotRunning`; fix that first.
+If neither fires, check that `status.json` and the textfile come from the
+same backup root, and that a verified entry was not removed by hand.
+
+### AgentsCloudBackupRetentionIncomplete
+
+Retention could not finish. Either a deletion was deferred (more than
+`max_deletions_per_run` entries were due), refused (an entry file could not
+be removed), a foreign entry was found (a `cp-…` directory with an
+unexpected owner, mode or file; retention never touches it), or the stored
+bytes exceed `max_total_bytes`.
+
+1. The unit journal has one JSON line per decision: `backup_deleted`,
+   `retention_deferred`, `retention_refused`.
+2. Deferred deletions finish on later runs. A foreign entry needs a person:
+   inspect it, then move it out of the backup root.
+3. Over the bound with nothing left to delete means the newest verified
+   backup alone is larger than the bound (it is never deleted to meet it):
+   raise `max_total_bytes` or add space.
+
+### AgentsCloudBackupOffsiteStale
+
+An off-site hook is configured and has not succeeded for over 26 hours.
+Local backups and their retention continue. `status.json` records the hook's
+result (`failed`, `timed_out`) and exit code; the job does not capture the
+hook's output, so read the hook's own log. The product names no off-site
+destination: the hook and its destination are the operator's (D-05).

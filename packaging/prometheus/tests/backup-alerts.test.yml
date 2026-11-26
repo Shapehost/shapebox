@@ -1,0 +1,226 @@
+# promtool unit tests for backup-alerts.yml (OPS-03, OPS-04):
+#   promtool test rules packaging/prometheus/tests/*.test.yml
+# Each alert is checked to fire on its incident and to stay quiet on the
+# matching healthy state. Series carry the labels a node_exporter textfile
+# collector scrape adds (job, instance).
+rule_files:
+  - ../backup-alerts.yml
+evaluation_interval: 30s
+tests:
+  # Healthy: a daily run that succeeds, a fresh snapshot, storage under its
+  # bound, no off-site hook. Nothing fires just before the next run is due.
+  - interval: 1h
+    input_series:
+      - series: 'agents_cloud_backup_last_run_timestamp_seconds{job="node",instance="cp"}'
+        values: '0x23 86400x23'
+      - series: 'agents_cloud_backup_last_verified_snapshot_timestamp_seconds{job="node",instance="cp"}'
+        values: '0x23 86400x23'
+      - series: 'agents_cloud_backup_last_run_success{job="node",instance="cp"}'
+        values: '1x47'
+      - series: 'agents_cloud_backup_retention_incomplete{job="node",instance="cp"}'
+        values: '0x47'
+      - series: 'agents_cloud_backup_stored_bytes{job="node",instance="cp"}'
+        values: '5000000000x47'
+      - series: 'agents_cloud_backup_max_stored_bytes{job="node",instance="cp"}'
+        values: '10000000000x47'
+      - series: 'agents_cloud_backup_offsite_configured{job="node",instance="cp"}'
+        values: '0x47'
+      - series: 'agents_cloud_backup_offsite_last_success_timestamp_seconds{job="node",instance="cp"}'
+        values: '0x47'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: AgentsCloudBackupStatusMissing
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: AgentsCloudBackupFailed
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: AgentsCloudBackupNotRunning
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: AgentsCloudBackupStale
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: AgentsCloudBackupRetentionIncomplete
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: AgentsCloudBackupOffsiteStale
+        exp_alerts: []
+
+  # No backup series at all: the job was never installed or its textfile is
+  # not collected.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="cp"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AgentsCloudBackupStatusMissing
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: AgentsCloudBackupStatusMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+            exp_annotations:
+              summary: "No scheduled control-plane backup status is being scraped"
+              description: "Prometheus sees no agents_cloud_backup_* series: the backup timer is not installed or has never run, the textfile is not configured, or the textfile collector does not read it. Control-plane metadata may have no backup."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupstatusmissing"
+
+  # A run fails at minute 2: quiet for the 5 minute hold, then firing.
+  - interval: 1m
+    input_series:
+      - series: 'agents_cloud_backup_last_run_success{job="node",instance="cp"}'
+        values: '1 1 0x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudBackupFailed
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AgentsCloudBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: cp
+            exp_annotations:
+              summary: "The last scheduled control-plane backup failed"
+              description: "The last run on cp did not produce a verified backup. status.json in the backup root names the failed stage and a fixed reason. Older verified backups are kept."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupfailed"
+
+  # The timer stopped after the run at time 0: no new run and no newer
+  # snapshot. Quiet at 26 h, firing at 27 h.
+  - interval: 1h
+    input_series:
+      - series: 'agents_cloud_backup_last_run_timestamp_seconds{job="node",instance="cp"}'
+        values: '0x30'
+      - series: 'agents_cloud_backup_last_verified_snapshot_timestamp_seconds{job="node",instance="cp"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: AgentsCloudBackupNotRunning
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: AgentsCloudBackupStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: AgentsCloudBackupNotRunning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: cp
+            exp_annotations:
+              summary: "The scheduled control-plane backup has not run for over 26 hours"
+              description: "The last run on cp started 1d 3h 0m 0s ago. The timer is stopped or disabled, the job hangs on its lock, or the host was down."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupnotrunning"
+      - eval_time: 27h
+        alertname: AgentsCloudBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: cp
+            exp_annotations:
+              summary: "The newest verified control-plane backup is over 26 hours old"
+              description: "The newest verified backup on cp has a snapshot 1d 3h 0m 0s old (a value near the Unix epoch means none exists). A control-plane loss now would lose all metadata written since."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupstale"
+
+  # Runs keep happening but every one fails: the run is fresh, the newest
+  # verified snapshot is not, so only Stale (and Failed) fire.
+  - interval: 1h
+    input_series:
+      - series: 'agents_cloud_backup_last_run_timestamp_seconds{job="node",instance="cp"}'
+        values: '0+3600x30'
+      - series: 'agents_cloud_backup_last_verified_snapshot_timestamp_seconds{job="node",instance="cp"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: AgentsCloudBackupNotRunning
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: AgentsCloudBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: cp
+            exp_annotations:
+              summary: "The newest verified control-plane backup is over 26 hours old"
+              description: "The newest verified backup on cp has a snapshot 1d 3h 0m 0s old (a value near the Unix epoch means none exists). A control-plane loss now would lose all metadata written since."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupstale"
+
+  # Storage over its bound fires; so does a deferred or refused deletion.
+  - interval: 1m
+    input_series:
+      - series: 'agents_cloud_backup_retention_incomplete{job="node",instance="over"}'
+        values: '0x30'
+      - series: 'agents_cloud_backup_stored_bytes{job="node",instance="over"}'
+        values: '11000000000x30'
+      - series: 'agents_cloud_backup_max_stored_bytes{job="node",instance="over"}'
+        values: '10000000000x30'
+      - series: 'agents_cloud_backup_retention_incomplete{job="node",instance="deferred"}'
+        values: '1x30'
+      - series: 'agents_cloud_backup_stored_bytes{job="node",instance="deferred"}'
+        values: '5000000000x30'
+      - series: 'agents_cloud_backup_max_stored_bytes{job="node",instance="deferred"}'
+        values: '10000000000x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudBackupRetentionIncomplete
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AgentsCloudBackupRetentionIncomplete
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: deferred
+            exp_annotations:
+              summary: "Backup retention could not finish or storage is over its bound"
+              description: "On deferred retention deferred or refused a deletion, found an entry it will not touch, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupretentionincomplete"
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: over
+            exp_annotations:
+              summary: "Backup retention could not finish or storage is over its bound"
+              description: "On over retention deferred or refused a deletion, found an entry it will not touch, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupretentionincomplete"
+
+  # Off-site: quiet when no hook is configured, firing when one is and it
+  # has never succeeded.
+  - interval: 1h
+    input_series:
+      - series: 'agents_cloud_backup_offsite_configured{job="node",instance="none"}'
+        values: '0x30'
+      - series: 'agents_cloud_backup_offsite_last_success_timestamp_seconds{job="node",instance="none"}'
+        values: '0x30'
+      - series: 'agents_cloud_backup_offsite_configured{job="node",instance="hook"}'
+        values: '1x30'
+      - series: 'agents_cloud_backup_offsite_last_success_timestamp_seconds{job="node",instance="hook"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: AgentsCloudBackupOffsiteStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: AgentsCloudBackupOffsiteStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: hook
+            exp_annotations:
+              summary: "No off-site backup copy has succeeded for over 26 hours"
+              description: "An off-site hook is configured on hook but its last success was 1d 3h 0m 0s ago. Local backups continue; a loss of the host now would lose them too."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupoffsitestale"
