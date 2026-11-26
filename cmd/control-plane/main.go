@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -194,6 +195,7 @@ func run() error {
 		return errors.New("invalid HTTP configuration")
 	}
 	var previewServer *http.Server
+	var previewCert tls.Certificate
 	if *previewEnabled {
 		if cfg.Preview == nil || executionSigner == nil || nodeStore == nil || nodeRoots == nil || cfg.DevLoopback {
 			return errors.New("preview requires explicit isolated TLS configuration and node authority")
@@ -210,11 +212,12 @@ func run() error {
 		if e != nil {
 			return errors.New("preview gateway initialization failed")
 		}
-		cert, e := loadPreviewTLS(*cfg.Preview)
+		cert, e := loadPreviewTLS(*cfg.Preview, policy)
 		if e != nil {
 			return e
 		}
-		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
+		previewCert = cert
+		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: previewgateway.TLSConfig(policy, cert)}
 	}
 	if *historicalRecovery {
 		handler = historicalRecoveryHandler(handler)
@@ -253,6 +256,11 @@ func run() error {
 			return errors.New("TLS initialization failed")
 		}
 		server.TLSConfig.Certificates = []tls.Certificate{cert}
+		if previewServer != nil {
+			if err := previewKeySeparate(previewCert, cert); err != nil {
+				return err
+			}
+		}
 	}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -417,7 +425,7 @@ func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPub
 }
 
 // Both TLS configurations are loaded before either listener is opened.
-func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
+func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy) (tls.Certificate, error) {
 	var empty tls.Certificate
 	key, e := config.ReadSecret(p.TLSKeyFile)
 	if e != nil {
@@ -453,5 +461,31 @@ func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
 	if !covered {
 		return empty, errors.New("preview certificate does not cover route hosts")
 	}
+	// The preview key serves tenant-controlled content; its certificate must
+	// not also authenticate the dashboard or its registrable domain (SEC-08).
+	if policy.CheckCertificateNames(leaf.DNSNames, leaf.VerifyHostname) != nil {
+		return empty, errors.New("preview certificate also covers the dashboard site")
+	}
 	return cert, nil
+}
+
+// previewKeySeparate refuses a preview certificate whose key is the
+// dashboard's, whatever the file paths: a copy, hard link or other path to
+// the dashboard key passes the configuration's path comparison (SEC-08,
+// SEC-72).
+func previewKeySeparate(preview, dashboard tls.Certificate) error {
+	refused := errors.New("preview TLS key must be separate from the dashboard's")
+	if len(preview.Certificate) == 0 || len(dashboard.Certificate) == 0 {
+		return refused
+	}
+	p, pe := x509.ParseCertificate(preview.Certificate[0])
+	d, de := x509.ParseCertificate(dashboard.Certificate[0])
+	if pe != nil || de != nil {
+		return refused
+	}
+	key, ok := p.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || key.Equal(d.PublicKey) {
+		return refused
+	}
+	return nil
 }
