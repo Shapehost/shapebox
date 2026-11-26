@@ -1138,3 +1138,94 @@ func TestTenantNetworkPruneKeepsRestoreAllocations(t *testing.T) {
 		}
 	}
 }
+
+// The release order (design §3.1), seen at the durable seam: each new
+// tombstone's data is fsynced before its link; every link precedes the
+// tombstone directory barriers; every pool unlink follows them; every
+// released record is unlinked only after every earlier record's unlink and
+// the pool barrier that follows them; and the prune ends with the released
+// step's barrier. A prune that unlinked the released record first, or
+// skipped a barrier, would leave a state only a crash reveals (the matrices),
+// but its order is visible here.
+func TestTenantNetworkPruneReleaseOrderIsDurable(t *testing.T) {
+	c := newTenantPruneCase(t)
+	withTenantClock(t, c.x.now)
+	var ops []durableOp
+	durableHook = func(op durableOp) error {
+		if op.Done {
+			ops = append(ops, op)
+		}
+		return nil
+	}
+	_, err := c.prune(context.Background())
+	durableHook = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := func(match func(durableOp) bool) int {
+		at := -1
+		for i, op := range ops {
+			if match(op) {
+				at = i
+			}
+		}
+		return at
+	}
+	first := func(match func(durableOp) bool) int {
+		for i, op := range ops {
+			if match(op) {
+				return i
+			}
+		}
+		return len(ops)
+	}
+	is := func(kind, prefix string) func(durableOp) bool {
+		return func(op durableOp) bool { return op.Kind == kind && strings.HasPrefix(op.Label, prefix) }
+	}
+	links := 0
+	for i, op := range ops {
+		if op.Kind != "link" {
+			continue
+		}
+		links++
+		if j := last(func(o durableOp) bool { return o.Kind == "fsync" && o.Label == op.Label }); j < 0 || j > i {
+			t.Fatalf("%s linked before its data fsync", op.Label)
+		}
+	}
+	// b04, a00..a02 get new tombstones; a07's (a T3 midpoint) exists.
+	if links != len(c.victims)-1 {
+		t.Fatalf("%d tombstone links, want %d", links, len(c.victims)-1)
+	}
+	lastLink := last(is("link", "tenant-network-tombstone:"))
+	tombBarrier := last(is("dirfsync", "tenant-network-tombstone"))
+	firstPoolUnlink := first(is("unlink", "tenant-network-pool:"))
+	lastPoolUnlink := last(is("unlink", "tenant-network-pool:"))
+	poolBarrier := last(is("dirfsync", "tenant-network-pool"))
+	firstReleased := first(is("unlink", "tenant-network-released:"))
+	releasedBarrier := last(is("dirfsync", "tenant-network-released"))
+	switch {
+	case lastPoolUnlink < 0 || firstReleased == len(ops):
+		t.Fatalf("prune unlinked no pool records: %v", ops)
+	case tombBarrier < lastLink || tombBarrier > firstPoolUnlink:
+		t.Fatal("pool records unlinked before the tombstone barrier")
+	case poolBarrier < lastPoolUnlink || poolBarrier > firstReleased:
+		t.Fatal("a released record unlinked before the earlier records' barrier")
+	case releasedBarrier != len(ops)-1 || releasedBarrier < last(is("unlink", "tenant-network-released:")):
+		t.Fatal("the released step has no closing barrier")
+	}
+	released := 0
+	for _, op := range ops {
+		if op.Kind == "unlink" && strings.HasPrefix(op.Label, "tenant-network-released:") {
+			released++
+			if !strings.HasSuffix(op.Label, ".released.json") {
+				t.Fatalf("%s in the released step", op.Label)
+			}
+		}
+		if op.Kind == "unlink" && strings.HasPrefix(op.Label, "tenant-network-pool:") && strings.HasSuffix(op.Label, ".released.json") {
+			t.Fatalf("%s unlinked with the earlier records", op.Label)
+		}
+	}
+	if released != len(c.victims) {
+		t.Fatalf("%d released records unlinked, want %d", released, len(c.victims))
+	}
+}
