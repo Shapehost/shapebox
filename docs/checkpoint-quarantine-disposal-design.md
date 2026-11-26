@@ -233,3 +233,43 @@ helper provenance, current CP authority, or installed recovery readiness. Protec
 backups, original-schema/identity verification and reviewed provenance attestation
 remain required before applying the installed recovery. No live hold was released,
 no retained data deleted, and no service state changed by this preflight.
+
+## Disposal beside a live retry (CKP-20)
+
+The warm cleanup report (`docs/reports/m5-warm-file-cleanup-2026-11-15.md:75-78`)
+recorded that historical file-transfer cleanup across a retired attempt neither
+disposes that attempt's quarantine nor releases its reservation. This typed
+disposal is that path, and it does not depend on the retry's state. The control
+plane admits it for any checkpoint not being cleaned, collected or retired. The
+helper's preparation needs only the exact retirement in the owner's ownership
+history and a fleet route set with nothing pending. A launched, recorded version 2
+retry is not pending.
+
+Two tests prove the reported state: the retry has resumed and the warm cleanup
+grant was issued.
+
+- PostgreSQL `TestRetainedRetiredCopyDisposalAfterWarmRetry`:
+  - the warm cleanup grant releases nothing;
+  - disposal is admitted as `checkpoint_initial`;
+  - nothing is released before the receipt;
+  - the copy budget is released exactly once (checkpoint reservation 3→2 budgets);
+  - the live retry's `attempt_additional` hold, its checkpoint pointer and the
+    retirement bridge that the warm cleanup grant signs are unchanged;
+  - the live retry is never admitted as a retired copy.
+- Linux `TestRetainedRetiredCopyDisposalWhileRetryRuns` runs the production
+  executor beside a running retry at six points: completion, lost response,
+  intent published, mid-unlink, objects absent and receipt published. Recovery
+  goes through typed lookup or a same-command repair. Afterwards:
+  - the retry's copy tree and its `resume_running` ownership are byte-identical;
+  - the host projection releases exactly one copy budget;
+  - the reboot inventory still accepts the root.
+
+A copy retained across a later transition is disposed by transition predecessor
+disposal. On a reboot-fenced machine, reboot storage collection releases it.
+Neither needs a new operator action.
+
+Two states stay outside this disposal (review of #670). A retirement that is
+admitted but never completes has no cancel, so its attempt's copy stays charged
+until installation teardown (register CKP-103). A copy on a revoked node cannot
+be disposed after the revoke, because no receipt can be delivered; do the typed
+teardown before revoking (register CKP-104).
