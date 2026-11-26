@@ -48,22 +48,33 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"guest-files":                   RecoveryRefusalGuestFileHistory,
 	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	// Typed by the CKP-102 abort-closure adapter (#675, open when this
-	// table was written): cold recovery families wait for CKP-10 Q6 and
-	// checkpoint-deletions for a checkpoint-deleted owner class. On a base
-	// without #675 they refuse as unsupported_family.
-	"checkpoint-deletions":               rebootInventoryPending675,
-	"checkpoint-cold-recovery":           rebootInventoryPending675,
-	"checkpoint-cold-disposal":           rebootInventoryPending675,
-	"checkpoint-cold-launch-recovery":    rebootInventoryPending675,
-	"checkpoint-cold-contained-recovery": rebootInventoryPending675,
+	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery
+	// families wait for CKP-10 Q6, checkpoint-deletions for a
+	// checkpoint-deleted owner class.
+	checkpointCleanupFamily:              RecoveryRefusalCheckpointCleanupHistory,
+	"checkpoint-cold-recovery":           RecoveryRefusalColdRecoveryHistory,
+	"checkpoint-cold-disposal":           RecoveryRefusalColdRecoveryHistory,
+	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
+	"checkpoint-cold-contained-recovery": RecoveryRefusalColdRecoveryHistory,
 }
 
-const rebootInventoryPending675 = "pending #675"
-
-// rebootInventoryPending675Reasons are the refusals a pending-#675 family may
-// carry: generic on this base, typed once #675 merges.
-var rebootInventoryPending675Reasons = map[string]bool{"unsupported_family": true, "cold_recovery_history_ckp10_q6": true, "checkpoint_cleanup_history": true}
+// rebootInventoryOwnerFamilyRefusal is the reason the walker gives an owner
+// family directory it does not inventory, in its own order.
+func rebootInventoryOwnerFamilyRefusal(family string) string {
+	switch {
+	case inventoryTransitionFamily(family):
+		return RecoveryRefusalTransitionHistory
+	case family == persistentDeletionFamily:
+		return RecoveryRefusalDeletedOwnerHistory
+	case family == checkpointCleanupFamily:
+		return RecoveryRefusalCheckpointCleanupHistory
+	case inventoryColdRecoveryFamily(family):
+		return RecoveryRefusalColdRecoveryHistory
+	case inventoryRefusedOwnerFamilies[family] != "":
+		return inventoryRefusedOwnerFamilies[family]
+	}
+	return "unsupported_family"
+}
 
 // rebootInventoryRootContextAudit covers children of the registered root.
 var rebootInventoryRootContextAudit = map[string]string{
@@ -98,7 +109,17 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 	}
 	joined := regexp.MustCompile(`(?:Workspace|workspace|target|source), "([a-z][a-z0-9-]*)"`)
 	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), "([a-z][a-z0-9-]*)"`)
+	// A family named by a constant (fleetRetiredRouteFamily,
+	// tenantNetworkReleasedFamily, ...) is joined by identifier, so the
+	// identifier forms are resolved through the package's string constants.
+	joinedName := regexp.MustCompile(`(?:Workspace|workspace|target|source), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	madeName := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([a-z][a-z0-9-]*)"\s*$`)
+	alias := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$`)
 	found := map[string]bool{}
+	constants := map[string]string{}
+	aliases := map[string]string{}
+	var names []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -111,6 +132,32 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
 				found[m[1]] = true
 			}
+		}
+		for _, m := range constant.FindAllStringSubmatch(string(raw), -1) {
+			constants[m[1]] = m[2]
+		}
+		for _, m := range alias.FindAllStringSubmatch(string(raw), -1) {
+			aliases[m[1]] = m[2]
+		}
+		for _, re := range []*regexp.Regexp{joinedName, madeName} {
+			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+				names = append(names, m[1])
+			}
+		}
+	}
+
+	for _, identifier := range names {
+		for hops := 0; hops < 4 && constants[identifier] == ""; hops++ {
+			identifier = aliases[identifier]
+		}
+		if literal := constants[identifier]; literal != "" {
+			found[literal] = true
+
+		}
+	}
+	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily} {
+		if !found[family] {
+			t.Errorf("constant-named family %s not found by the source scan", family)
 		}
 	}
 	for literal := range found {
@@ -128,8 +175,8 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 			t.Errorf("%s audited as accepted but not inventoried", family)
 		case reason != "" && supported:
 			t.Errorf("%s audited as refused but inventoried", family)
-		case reason != "" && reason != rebootInventoryPending675 && family != persistentDeletionFamily && inventoryRefusedOwnerFamilies[family] != reason:
-			t.Errorf("%s refusal table says %q, audit %q", family, inventoryRefusedOwnerFamilies[family], reason)
+		case reason != "" && rebootInventoryOwnerFamilyRefusal(family) != reason:
+			t.Errorf("%s: reader refuses %q, audit %q", family, rebootInventoryOwnerFamilyRefusal(family), reason)
 		}
 	}
 	for family := range inventoryRefusedOwnerFamilies {
@@ -184,12 +231,6 @@ func TestRebootInventoryRefusesUnadaptedFamiliesByName(t *testing.T) {
 			}
 			if refusal.Path != relative {
 				t.Fatalf("refusal at %q, want %q", refusal.Path, relative)
-			}
-			if p.reason == rebootInventoryPending675 {
-				if !rebootInventoryPending675Reasons[refusal.Reason] {
-					t.Fatalf("refusal %q", refusal.Reason)
-				}
-				return
 			}
 			if refusal.Reason != p.reason {
 				t.Fatalf("refusal %q, want %q", refusal.Reason, p.reason)
