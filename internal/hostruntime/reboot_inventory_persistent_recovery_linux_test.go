@@ -148,6 +148,25 @@ func TestRebootInventoryRefusesTamperedDeadOwnerRecovery(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"intent_mode", RecoveryRefusalDeadOwnerRecoveryRecord, "persistent-recovery/%.intent.json", func(t *testing.T, root, owner string) {
+			if e := os.Chmod(filepath.Join(root, "fleet", owner, "persistent-recovery", owner+".intent.json"), 0640); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"receipt_hard_link", "unsupported_object_or_byte_bound", "", func(t *testing.T, root, owner string) {
+			if e := os.Link(filepath.Join(root, "fleet", owner, "persistent-recovery", owner+".receipt.json"), filepath.Join(root, "fleet", owner, "receipt-link.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"receipt_symlink", "", "", func(t *testing.T, root, owner string) {
+			dir := filepath.Join(root, "fleet", owner, "persistent-recovery")
+			if e := os.Remove(filepath.Join(dir, owner+".receipt.json")); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Symlink(owner+".intent.json", filepath.Join(dir, owner+".receipt.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"directory_mode", RecoveryRefusalDeadOwnerRecoveryRecord, "persistent-recovery", func(t *testing.T, root, owner string) {
 			if e := os.Chmod(filepath.Join(root, "fleet", owner, "persistent-recovery"), 0750); e != nil {
 				t.Fatal(e)
@@ -166,7 +185,11 @@ func TestRebootInventoryRefusesTamperedDeadOwnerRecovery(t *testing.T) {
 				t.Fatal("baseline refused", e)
 			}
 			c.apply(t, q.FleetProfile.Workspace, owner)
-			requireShutdownRefusal(t, q, c.reason, "fleet/"+owner+"/"+strings.ReplaceAll(c.path, "%", owner))
+			path := ""
+			if c.path != "" {
+				path = "fleet/" + owner + "/" + strings.ReplaceAll(c.path, "%", owner)
+			}
+			requireShutdownRefusal(t, q, c.reason, path)
 		})
 	}
 }

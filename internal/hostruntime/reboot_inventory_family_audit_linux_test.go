@@ -98,7 +98,17 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 	}
 	joined := regexp.MustCompile(`(?:Workspace|workspace|target|source), "([a-z][a-z0-9-]*)"`)
 	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), "([a-z][a-z0-9-]*)"`)
+	// A family named by a constant (fleetRetiredRouteFamily,
+	// tenantNetworkReleasedFamily, ...) is joined by identifier, so the
+	// identifier forms are resolved through the package's string constants.
+	joinedName := regexp.MustCompile(`(?:Workspace|workspace|target|source), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	madeName := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([a-z][a-z0-9-]*)"\s*$`)
+	alias := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$`)
 	found := map[string]bool{}
+	constants := map[string]string{}
+	aliases := map[string]string{}
+	var names []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -111,6 +121,32 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
 				found[m[1]] = true
 			}
+		}
+		for _, m := range constant.FindAllStringSubmatch(string(raw), -1) {
+			constants[m[1]] = m[2]
+		}
+		for _, m := range alias.FindAllStringSubmatch(string(raw), -1) {
+			aliases[m[1]] = m[2]
+		}
+		for _, re := range []*regexp.Regexp{joinedName, madeName} {
+			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+				names = append(names, m[1])
+			}
+		}
+	}
+
+	for _, identifier := range names {
+		for hops := 0; hops < 4 && constants[identifier] == ""; hops++ {
+			identifier = aliases[identifier]
+		}
+		if literal := constants[identifier]; literal != "" {
+			found[literal] = true
+
+		}
+	}
+	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily} {
+		if !found[family] {
+			t.Errorf("constant-named family %s not found by the source scan", family)
 		}
 	}
 	for literal := range found {

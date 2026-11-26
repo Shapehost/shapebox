@@ -293,6 +293,24 @@ func TestRebootInventoryRefusesTamperedGuestExecRetention(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"state_hard_link", "unsupported_object_or_byte_bound", "", func(t *testing.T, f execRetentionFixture) {
+			if e := os.Link(f.path("exec-retirement/state.json"), f.path("state-link.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"state_symlink", "", "", func(t *testing.T, f execRetentionFixture) {
+			if e := os.Symlink("state.json", f.path("exec-retirement/state.link.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"terminal_symlink", "", "", func(t *testing.T, f execRetentionFixture) {
+			if e := os.Remove(f.path("guest-exec/" + f.windowed + ".terminal.json")); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Symlink(f.windowed+".result.json", f.path("guest-exec/"+f.windowed+".terminal.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"terminal_result_hash", "guest exec terminal binding", "", func(t *testing.T, f execRetentionFixture) {
 			var entry guestexec.RetirementEntry
 			f.readJSON(t, "guest-exec/"+f.windowed+".terminal.json", &entry)
