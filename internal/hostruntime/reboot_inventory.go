@@ -61,8 +61,8 @@ const RecoveryRefusalDamageFence = "damage_fence_ckp10_q6"
 // RecoveryRefusalCheckpointCleanupHistory is the typed refusal for an owner
 // directory holding checkpoint-deletions. Only a completed checkpoint delete
 // (CheckpointCleanupCommand) writes it, and after an abort it is the only
-// writer of an integrity-marked collection receipt
-// (checkpoint.ValidateDamagedCollectionSnapshot validates that receipt). The
+// writer of an integrity-marked collection receipt (CollectDamaged, called
+// only by CleanupCheckpoint). The
 // control plane completes the delete by deleting the machine and releasing
 // its holds, so the owner is a deleted owner with checkpoint history: like
 // persistent-deletions (decision B of docs/reboot-deleted-owner-registration.md)

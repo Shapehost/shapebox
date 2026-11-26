@@ -22,7 +22,7 @@ Limits: 16,384 total directory entries (including directories), 128 GiB total by
 | `persistent-disks` | Exact prepared root/data disk identities, sizes and ownership; work-directory firecracker/jailer pins (root-owned 0555), jailed executable identity, kernel and optional initrd pins (runtime-owned 0600); warm immutable memory/state backing payloads. Other files and unsupported object kinds refuse. |
 | `persistent-shutdown` | Added 2026-11-23 (this table omitted it; every authorized stop writes it, so every such root was refused). Root-owned 0700 directory; `<start>.{intent,request,fallback}.json` accepted only as the exact closure of a completed authorized stop: `persistent/<start>.stopped.json` carries the final evidence and each record equals the phase derived from it. Unfinished, substituted or unbound records refuse with typed reasons. See [reboot-inventory-shutdown-deletions-2026-11-23.md](reports/reboot-inventory-shutdown-deletions-2026-11-23.md). |
 | `persistent-deletions` | Still refused, since 2026-11-23 with the typed reason `deleted_owner_history`: only a completed delete writes it, and the control plane has no registration class for a deleted, released owner (same report). |
-| `checkpoint-cold-recovery`, `checkpoint-cold-launch-recovery`, `checkpoint-cold-contained-recovery`, `checkpoint-cold-disposal` | Refused with the typed reason `cold_recovery_history_ckp10_q6`, as are the source-side `.cold-*` records. Registering them means deciding whether a disk pair derived from a pre-reboot checkpoint may keep booting a fresh owner after the reboot: CKP-10 open question Q6 ([design](design/checkpoint-damaged-recovery.md) §6). The control plane also refuses a machine with cold recovery rows. |
+| `checkpoint-cold-recovery`, `checkpoint-cold-launch-recovery`, `checkpoint-cold-contained-recovery`, `checkpoint-cold-disposal` | Refused with the typed reason `cold_recovery_history_ckp10_q6`, as are the source-side `.cold-*` records. Registering them means deciding whether a disk pair derived from a pre-reboot checkpoint may keep booting a fresh owner after the reboot: CKP-10 open question Q6 ([design](design/checkpoint-damaged-recovery.md) §6). The control plane also refuses a machine with cold recovery rows. The reserved CKP-10 damage fence `persistent-checkpoints/<resume>.damage-fenced.json` (no writer yet) is refused with the typed reason `damage_fence_ckp10_q6`. Both are refused by name before any owner record is bound, so no other validator's failure can mask the typed reason. |
 | `checkpoint-deletions` | Refused with the typed reason `checkpoint_cleanup_history`. Only a completed checkpoint delete writes it, and after an abort it is the only writer of an integrity-marked collection receipt. The control plane completes the delete by deleting the machine and releasing its holds, so the owner is a deleted owner with checkpoint history: it has no registration class or storage-only collection variant (decision B of [reboot-deleted-owner-registration.md](reboot-deleted-owner-registration.md)). CKP-102 remainder. |
 | Other collections and cleanup journals | Explicit refusal pending semantic adapters; never silently omitted or represented as successful recovery. |
 | Qualification, network pool/rebind, guest-exec/files, export/import/restore and paired-snapshot families | Explicit refusal, including otherwise empty unsupported directories. These need separate complete adapters before the real retained lab roots are eligible. |
@@ -152,17 +152,17 @@ this. The root becomes registrable and its other owners can be retired. The abor
 owner stays held until a human decides CKP-10 Q6 (cold recovery from an old-boot
 checkpoint) or the tenant deletes the checkpoint.
 
-The pure reader `checkpoint.ValidateDamagedCollectionSnapshot` is the integrity-marked
-counterpart of `ValidateCollectionSnapshot`, and is tested against the real
-`RetireDamaged`/`CollectDamaged` path. It accepts such a receipt only as proof that the
-listed provenance-bound objects were collected. It refuses evidence that does not
-verify against the provenance, and any receipt that would claim the checkpoint is still
-usable: no differing digest, or ownership naming a claim, runtime, exit or retired
-attempt. No inventory reader uses it yet. Its only writer is a checkpoint delete, and
-that owner stays refused as `checkpoint_cleanup_history`. The strict
+Only one writer produces an integrity-marked collection receipt: `CollectDamaged`,
+called only by the checkpoint delete (`CleanupCheckpoint`), which the control plane
+completes by deleting the machine. That owner stays refused as
+`checkpoint_cleanup_history` until a deleted-owner registration class exists. The strict
 `ValidateCollectionSnapshot`, the historical collection adapter and the ordinary
 cleanup binder keep refusing integrity-marked receipts, because none of their writers
-can produce one.
+can produce one. A pure reader for that receipt (`ValidateDamagedCollectionSnapshot`)
+was drafted and removed in the #675 review: it had no caller, and what it must bind
+depends on how the deleted-owner class binds the receipt (decision B of
+[reboot-deleted-owner-registration.md](reboot-deleted-owner-registration.md)). It is
+recoverable from commit `01f6f17d` for that review.
 
 Still refused: cold recovery records, the damage fence (Q6) and checkpoint deletions.
 None of these depends on CKP-10 Q8 (whether a content match authenticates a disk
