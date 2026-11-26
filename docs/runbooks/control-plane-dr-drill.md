@@ -22,9 +22,11 @@ the evidence that closes the installed-drill part of
   original installation keeps running and stays authoritative.
 - Use **fenced** mode. Never use `takeover` in a drill: the original is not
   fenced.
-- The target holds the original's CA and execution keys after the restore
-  (no rotation feature exists). Keep it running only for the drill, on a
-  loopback or isolated listener, and destroy it at the end (D-04).
+- The target gets its own fresh CA and execution keys (OPS-05 K1); the key
+  bundle and wrapping key stay in custody and are not copied to the recovery
+  host. The target still holds the original's metadata, so keep it running
+  only for the drill, on a loopback or isolated listener, and destroy it at
+  the end (D-04).
 - Do not re-enroll the original's nodes into the target. Re-enrollment
   consumes a host; in a drill, enroll a separate scratch host only if the
   re-enrollment step is in scope.
@@ -62,9 +64,13 @@ Record every time in UTC from a clock, not an estimate.
    a new private directory. Record duration.
 5. **Restore check**: `control-plane-recovery verify-restore` against a
    scratch server. Record duration and the table/row counts.
-6. **Restore**: `control-plane-recovery restore --mode fenced` with the key
-   bundle, wrapping key and publication backend. Keep the receipt; record
-   its per-stage `duration_ms` and `total_ms`.
+6. **Restore**: inside custody, `control-plane-recovery verify-key-bundle`
+   with the entry, the key bundle and the wrapping key, to prove the bundle
+   could still serve a takeover. Then, on the recovery host,
+   `control-plane-recovery restore --mode fenced` with the publication
+   backend and **no** key bundle or wrapping key (the restore refuses them).
+   Keep the receipt; record its per-stage `duration_ms` and `total_ms`, and
+   that its `keys` differ from its `source_keys`.
 7. **Start** the target control plane with the target configuration and
    record `t_serving` when it reports serving.
 8. **Check the restored state** on the target, by count only:
@@ -73,8 +79,8 @@ Record every time in UTC from a clock, not an estimate.
    - every node is `Revoked` and every session revoked (fencing);
    - the restorable publication count equals the manifest's reference count.
 9. **Check the startup gate refusals** as the local drill does: an
-   impersonating origin, a wrong execution key, a tampered receipt and a
-   missing receipt must each refuse to start.
+   impersonating origin, a wrong execution key, the original's keys, a
+   tampered receipt and a missing receipt must each refuse to start.
 10. **Optional re-enrollment**: enroll a scratch host into the target with a
     fresh ticket and restore one referenced publication onto it.
 

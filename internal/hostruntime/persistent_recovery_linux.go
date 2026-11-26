@@ -587,6 +587,72 @@ func recoverPersistentResources(ctx context.Context, p Profile, prepared Persist
 	defer r.close()
 	return drainRecoveryResources(ctx, p, prepared, r)
 }
+
+// interruptedStartAbsent proves that a create which died before its
+// prepared ownership left nothing in the kernel and no network claim: the
+// netns and cgroup names are absent (persistentDeleteResourcesAbsent) and the
+// pool holds no record of the operation. The pool claim intent precedes every
+// host network object (PersistentNetwork.setup), so no claim also means no
+// veth, TAP or nft table. Nothing is removed.
+func interruptedStartAbsent(ctx context.Context, p Profile, id string) error {
+	if !operationPattern.MatchString(id) {
+		return ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	if e := persistentDeleteResourcesAbsent(id); e != nil {
+		return e
+	}
+	if p.networkWorkspace == "" {
+		if persistentNetworkMode(p) != "isolated_no_nic" {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	lock, e := poolLock(ctx)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	entries, present, _, e := readPoolRecordBytes(p.networkWorkspace)
+	if e != nil {
+		return e
+	}
+	if _, ok := entries[id]; ok || len(present[id]) != 0 {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// validateInterruptedStartResources and recoverInterruptedStartResources are
+// the dead-owner proofs with an optional launch record: without one the
+// pinned cgroup must be empty or gone and the namespace unused.
+func validateInterruptedStartResources(ctx context.Context, p Profile, prepared PersistentOwnership, launched *LaunchedOwnership) error {
+	lock, e := poolLock(ctx)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	r, e := inspectRecoveryResourcesMode(ctx, p, prepared, launched, false)
+	if r != nil {
+		defer r.close()
+	}
+	return e
+}
+func recoverInterruptedStartResources(ctx context.Context, p Profile, prepared PersistentOwnership, launched *LaunchedOwnership) error {
+	lock, e := poolLock(ctx)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	r, e := inspectRecoveryResourcesMode(ctx, p, prepared, launched, false)
+	if e != nil {
+		return e
+	}
+	defer r.close()
+	return drainRecoveryResources(ctx, p, prepared, r)
+}
 func drainRecoveryResources(ctx context.Context, p Profile, prepared PersistentOwnership, r *recoveryResources) error {
 	var e error
 	// No mutation occurs until all present resources have passed the full proof.

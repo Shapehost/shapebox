@@ -16,9 +16,12 @@ q() { $pg/psql -X -qAt -v ON_ERROR_STOP=1 -d agents_cloud_restored -c "SET searc
 
 t0=$(ts) # disaster declared: source server and schema are gone
 $pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8'"
+# OPS-05 K1: the key bundle is checked in custody and never reaches the
+# fenced target, which gets fresh authority keys of its own.
+$bin/control-plane-recovery verify-key-bundle --backup $d/backups/backup-1 --keys $d/key-custody/keys.bundle \
+  --wrapping-key $d/key-custody/wrapping.key > $d/key-bundle.json
 t1=$(ts)
-$bin/control-plane-recovery restore --backup $d/backups/backup-1 --keys $d/key-custody/keys.bundle \
-  --wrapping-key $d/key-custody/wrapping.key --target-config $d/target/server.json --postgres-bin $pg \
+$bin/control-plane-recovery restore --backup $d/backups/backup-1 --target-config $d/target/server.json --postgres-bin $pg \
   --mode fenced --publication-backend $d/key-custody/publication-backend.json > $d/restore.json
 t2=$(ts)
 $bin/control-plane --config $d/target/server.json > $d/cp.out 2> $d/cp.err &
@@ -43,11 +46,12 @@ refusal() { # name config
 sed 's#restore-receipt.json#tampered-receipt.json#' $d/target/server.json > $d/target/server-tampered.json
 sed 's/"completed": true/"completed": false/' $d/target/restore-receipt.json > $d/target/tampered-receipt.json
 sed 's#restore-receipt.json#absent-receipt.json#' $d/target/server.json > $d/target/server-missing.json
-negatives="$(refusal impersonating_origin $d/target/server-impersonating.json),$(refusal wrong_execution_key $d/target/server-wrong-key.json),$(refusal tampered_receipt $d/target/server-tampered.json),$(refusal missing_receipt $d/target/server-missing.json)"
+negatives="$(refusal impersonating_origin $d/target/server-impersonating.json),$(refusal wrong_execution_key $d/target/server-wrong-key.json),$(refusal source_keys $d/target/server-source-keys.json),$(refusal tampered_receipt $d/target/server-tampered.json),$(refusal missing_receipt $d/target/server-missing.json)"
 
 cat > $d/results.json <<JSON
 {
   "seed": $(cat $d/seed.json),
+  "key_bundle_in_custody": $(cat $d/key-bundle.json),
   "restore_receipt": $(cat $d/restore.json),
   "timings_seconds": {
     "create_target_database": $(since $t0 $t1),

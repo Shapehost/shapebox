@@ -13,7 +13,11 @@ on-call hours) is an operator decision that is still open. The rules have
 only been checked against the source (`TestControlPlaneAlertRules`,
 `TestNodeAgentAlertRules`, `TestBackupAlertRules`) and by `promtool test rules
 packaging/prometheus/tests/*.test.yml` on synthetic series; no installed
-Prometheus has evaluated them.
+Prometheus has evaluated them. The Grafana dashboards in
+[`packaging/grafana/`](../../packaging/grafana/) chart the same families and
+are checked against the source too (`TestControlPlaneDashboard`,
+`TestNodeAgentDashboard`, `TestBackupDashboard`); no installed Grafana has
+rendered them.
 
 ## Setup
 
@@ -37,6 +41,10 @@ Prometheus has evaluated them.
    directory with a node_exporter textfile collector on the control-plane
    host, scrape that node_exporter, and load `backup-alerts.yml`. Its rules
    select no `job`, so the node_exporter's job name does not matter.
+5. Optionally load the [dashboards](../observability.md#dashboards) from
+   `packaging/grafana/` (file provisioning or import) and pick the
+   Prometheus data source in each dashboard's `datasource` variable. They pin
+   the same job names as the rules.
 
 ```yaml
 # prometheus.yml (central server)
@@ -86,14 +94,24 @@ the escalation, rather than editing the rule.
   current|incomplete|drift|unknown`).
 - **Host disk outside the node volumes.** The control-plane host and any
   path not in `metrics_filesystems` need a host exporter.
-- **Tracing.** There are no spans; correlation is through logs
-  ([log correlation](../observability.md#log-correlation)).
-- **Dashboards.** The repository has no Grafana convention; use the
-  [query set](#query-set) below.
+- **The execution signing key and the server TLS certificate.** The
+  execution key is a bare Ed25519 key with no validity period, so there is
+  nothing to expire; `agents_cloud_authority_key_info{authority="execution_signing"}`
+  only shows which `key_id` is loaded. Nothing measures the control plane's
+  own TLS certificate (`tls_cert_file`) or the server CA nodes pin; check
+  those with `openssl x509 -enddate`. The node CA is covered by
+  [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring).
+- **Tracing backend.** Trace context is in logs only
+  ([trace context](../observability.md#trace-context)): to follow one
+  operation, search the control-plane, node-agent and helper journals for its
+  `operation_id`, which is also the `trace_id` of the node and helper
+  records, then follow `span_id` → `parent_span_id`. No span is exported, and
+  choosing an exporter or backend is a human decision.
 
 ## Query set
 
-Useful ad hoc queries for an incident, in place of a dashboard:
+Useful ad hoc queries for an incident (the [dashboards](../observability.md#dashboards)
+chart these families too):
 
 | Question | Query |
 | --- | --- |
@@ -267,6 +285,106 @@ The node-side view of the same condition, from
 failing although the agent runs. Follow
 [AgentsCloudFleetNodeCertificateExpiring](#agentscloudfleetnodecertificateexpiring),
 step 1 first, and look for `rotation` errors in the node journal.
+
+### AgentsCloudNodeCAExpiring
+
+`AgentsCloudNodeCAExpiring` (warning, under 60 days) and
+`AgentsCloudNodeCAExpiryCritical` (critical, under 14 days) watch
+`agents_cloud_node_ca_remaining_seconds`: the time left on the node CA the
+control plane loaded at startup ([OPS-05](../security/findings-register.md#ops-05),
+slice K0 of the [authority-key rotation design](../design/authority-key-rotation.md)).
+The control plane also logs `Warning: node CA … expires in N days` at startup
+when under 60 days remain.
+
+Why it matters: `vmctl node-ca-init` makes the node CA valid for **one year**,
+and nothing renews it. One hour before it expires the issuer refuses every
+node certificate (see
+[AgentsCloudNodeCACannotIssue](#agentscloudnodecacannotissue)). From then on
+enrollment, certificate rotation and expired-certificate recovery fail, and
+every node is refused as its one-hour certificate runs out. A fenced restore
+copies the CA, so a restored installation has the same expiry date.
+
+1. Confirm the date on the control-plane host:
+   `openssl x509 -noout -enddate -in NODE_CA_CERT_FILE` (the
+   `node_ca_cert_file` of the control-plane configuration). The
+   `sha256_prefix` of `agents_cloud_authority_key_info{authority="node_ca"}`
+   is the start of the SHA-256 of that file, the value each node pins as
+   `node_ca_sha256` in its `identity.json`.
+2. **There is no supported CA rotation or renewal procedure today.** Rotation
+   is the open part of OPS-05 (design slices K2 and K3). Re-signing the CA
+   with the same key and a later date does not help. Each node pins the
+   SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
+   its agent with `node state trust mismatch`
+   (`internal/nodeclient/client.go:374-375`). A node that keeps the old file
+   refuses the re-signed CA the control plane returns, at enrollment
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:697-700`) and
+   at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
+   because it compares the exact certificate bytes, not the key
+   ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
+   `TestNodeStateBindsBothCAFileHashes` and `TestNodeCAPinIsExactAndReadOnce`
+   pin both refusals.
+3. The only way the product can move to a new CA today is to create a new
+   issuer and **re-enroll every node with a new node ID**. That has not been
+   written up or drilled as one procedure. It is assembled from existing
+   steps, and it has to start **while the old CA still issues**, because the
+   typed teardown needs nodes that can still reach the control plane:
+   1. For each node, the typed workload teardown
+      ([uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)),
+      then revoke the node
+      ([revocation](../operator/nodes.md#revocation)). The agent stops itself
+      when it sees the revocation.
+   2. A new issuer (`vmctl node-ca-init --directory NEW_DIR`,
+      [trust inputs](../operator/nodes.md#control-plane-trust-inputs)),
+      configured as `node_ca_cert_file` and `node_ca_key_file` and loaded by a
+      control-plane restart. Every node still on the old CA is then refused.
+      On a **restored installation** this step does not work: the recovery
+      receipt, which must stay configured, pins the restored CA, and the
+      control plane refuses to start with another one
+      (`internal/cprecovery/receipt.go:121-126`). No path exists for that
+      case.
+   3. For each host, a full teardown, a fresh ticket and a fresh install
+      whose service plan carries the **new** `ca.pem`
+      ([re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
+
+   RAM checkpoints and node-local state do not survive it. Plan it while the
+   warning is the only alert, and escalate the OPS-05 rotation work.
+4. Do not wait for the critical alert: at 14 days the re-enrollment of the
+   whole fleet has to be scheduled now.
+
+### AgentsCloudNodeCACannotIssue
+
+`agents_cloud_node_ca_can_issue_node_certificate` is 0: the loaded node CA is
+not valid for a full one-hour node certificate from now. The issuer applies
+the same rule (`nodepki.Issuer.CanCover`) and refuses with `CA validity
+cannot cover node certificate`. This is a **fleet outage in progress**: no
+node can enroll, rotate or recover, and each one is refused when its current
+certificate expires, all within the hour. The control plane logs `Warning:
+node CA … cannot cover a node certificate` at startup in this state.
+
+1. Check the control-plane host clock first. The gauge is also 0 while the CA
+   is **not yet** valid (a clock behind the CA's creation time, or a CA made
+   on a host whose clock ran ahead). Correcting the clock clears that case.
+2. If the CA has reached its last hour or expired, nothing in the product
+   extends it. Expired-certificate recovery needs a valid CA too
+   ([expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery)).
+   The way back is the re-enrollment of every node under a new CA described
+   in [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring), step 3. Once
+   a node's certificate has expired it cannot receive the typed teardown.
+   Revoking it still works (a control-plane action), but its machines,
+   checkpoints and holds then stay on the control plane with no typed way to
+   release them
+   ([AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged)).
+   It is not a drilled procedure; OPS-05 tracks the rotation that would avoid
+   it.
+
+The three node CA gauges are NaN only when no node CA is configured. A
+configured CA that cannot be read or loaded stops the control plane at
+startup (`cmd/control-plane/main.go:111-133`), so
+[AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
+configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
+nodes then fail mutual TLS and
+[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale)
+fires.
 
 ### AgentsCloudFleetNodeRevoked
 
