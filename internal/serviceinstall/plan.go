@@ -49,6 +49,10 @@ type Config struct {
 	// ResumeRetirementPolicy is written verbatim into helper.json. Absent
 	// (nil) keeps plan, helper.json and receipt bytes of earlier installs.
 	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
+	// HelperMemoryLimit (INS-04) opts in to an enforced helper unit
+	// MemoryMax of helper reserve + runtime budget and OOMPolicy=continue.
+	// Absent (false) keeps the plan and unit bytes of earlier installs.
+	HelperMemoryLimit bool `json:"helper_memory_limit,omitempty"`
 }
 type Pin struct {
 	Path   string `json:"path"`
@@ -247,6 +251,9 @@ func ValidatePlan(p Plan) error {
 	if p.Config.ResourceEnvelope && (p.Config.ResourcePolicy == nil || p.Config.Runtime == nil) {
 		return errors.New("resource envelope requires explicit policy and runtime")
 	}
+	if p.Config.HelperMemoryLimit && !p.Config.ResourceEnvelope {
+		return errors.New("helper memory limit requires the resource envelope")
+	}
 	if e := validatePublicationPlan(p); e != nil {
 		return e
 	}
@@ -435,6 +442,9 @@ func actions(p Plan) []string {
 	}
 	if p.Config.ResourceEnvelope {
 		actions = append(actions, "Opt in to fresh helper resource-envelope observations; bind policy, host total, initialized fleet/reserve and fixed effective cgroup limits. No compressed-v2 readiness or automatic cap changes.")
+	}
+	if p.Config.HelperMemoryLimit {
+		actions = append(actions, "Enforce helper unit MemoryMax = helper reserve + runtime budget and OOMPolicy=continue, so one guest OOM kill cannot stop the helper unit and every microVM; verify systemd and kernel cgroup readback on replay. Not natural-workload sizing.")
 	}
 	if r := p.Config.ResumeRetirementPolicy; r != nil {
 		actions = append(actions, "Write version-2 checkpoint resume retirement policy into helper.json before the first helper start: historical_helper_sha256="+r.HistoricalHelperSHA256+", historical_helper_path="+r.HistoricalHelperPath+", empty historical provenance, contract="+r.Contract+"; read back into the completion receipt and re-verified on replay. Installation is not qualification or retirement admission.")

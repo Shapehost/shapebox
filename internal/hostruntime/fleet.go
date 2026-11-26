@@ -71,6 +71,10 @@ type PersistentFleet struct {
 	publicationImportCancel         context.CancelFunc
 	routeRetention                  fleetRouteRetentionState
 	closed                          bool
+	// ancestorMemory reads the fleet's ancestor cgroup limits (INS-04). It
+	// is set only for the explicit delegated cgroup root; nil skips the fence.
+	ancestorMemory  func() (ancestorMemory, error)
+	ancestorReserve ancestorReservation
 }
 
 func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*PersistentFleet, error) {
@@ -122,6 +126,7 @@ func NewPersistentFleet(ctx context.Context, p Profile, limits FleetLimits) (*Pe
 	}
 	service, cancel := context.WithCancel(ctx)
 	f := &PersistentFleet{ctx: service, cancel: cancel, p: p, limits: limits, dir: dir, lock: lock, identityLock: identity, managers: map[string]*PersistentManager{}}
+	f.ancestorMemory = fleetAncestorObserver(p)
 	entries, e := f.entries()
 	if e != nil {
 		lock.Close()

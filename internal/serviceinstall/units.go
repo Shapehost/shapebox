@@ -78,6 +78,9 @@ WantedBy=multi-user.target
 	if p.Publication != nil {
 		node = strings.Replace(node, "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem", "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem\nLoadCredential=publication-backend.json:/etc/agents-cloud-services/publication-backend.json\nLoadCredential=publication-credentials.json:/etc/agents-cloud-services/publication-credentials.json", 1)
 	}
+	if limit, ok := helperMemoryLimit(p); ok {
+		helper = strings.Replace(helper, "TimeoutStopSec=40s", "TimeoutStopSec=40s\nMemoryMax="+strconv.FormatUint(limit, 10)+"\nOOMPolicy=continue", 1)
+	}
 	if p.Config.ResourcePolicy != nil {
 		node = strings.Replace(node, "MemoryDenyWriteExecute=yes", "MemoryDenyWriteExecute=yes\nMemoryMax="+strconv.FormatUint(p.Config.ResourcePolicy.Node.MemoryMaxBytes, 10)+"\nMemorySwapMax=0", 1)
 	}
@@ -87,4 +90,20 @@ WantedBy=multi-user.target
 	node = strings.ReplaceAll(node, "BINARY", binary)
 	node = strings.ReplaceAll(node, "STATE", p.Config.Installer.DataDir+"/service-agent")
 	return node, strings.ReplaceAll(helper, "BINARY", binary)
+}
+
+// helperMemoryLimit is the opted-in helper unit MemoryMax (INS-04): the
+// helper reserve plus the runtime budget, exactly the helper branch the
+// resource envelope requires (H + R). Every microVM runs below the helper
+// unit, so this bounds the whole delegated tree in the kernel.
+func helperMemoryLimit(p Plan) (uint64, bool) {
+	if !p.Config.HelperMemoryLimit || p.Config.ResourcePolicy == nil {
+		return 0, false
+	}
+	h := p.Config.ResourcePolicy.Host
+	limit := h.HelperReserveBytes + h.RuntimeBudgetBytes
+	if h.HelperReserveBytes == 0 || h.RuntimeBudgetBytes == 0 || limit < h.HelperReserveBytes {
+		return 0, false
+	}
+	return limit, true
 }
