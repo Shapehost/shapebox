@@ -39,8 +39,21 @@ type RecoveryReceipt struct {
 	Status          PersistentStatus `json:"status"`
 }
 
+// RecoveryCauseInterruptedCreate is the cause of a receipt that retired a
+// start whose helper died before its started record (LNX-01): the status is
+// the cleaned never-started form failedCleanStart publishes in-process, and
+// PreparedSHA256 is empty when the start died before its prepared ownership.
+const RecoveryCauseInterruptedCreate = "create_interrupted"
+
 func (r RecoveryReceipt) Valid() bool {
-	return r.Version == 1 && r.Scope == "persistent_linux_recovery" && r.RecoveryRequest.Valid() && digestPattern.MatchString(r.ProfileSHA256) && digestPattern.MatchString(r.PreparedSHA256) && ownershipTime(r.RecoveredAtUTC) && r.Cause == "helper_owner_lost" && r.CleanupVerified && r.DisksPreserved && r.Status.ValidObservation() && r.Status.StartedSuccessfully() && r.Status.State == "stopped" && r.Status.OperationID == r.OperationID && r.Status.CommandSHA256 == r.CommandSHA256 && r.Status.ProfileSHA256 == r.ProfileSHA256 && r.Status.StoppedAt != nil && r.Status.StoppedAt.Equal(r.RecoveredAtUTC)
+	base := r.Version == 1 && r.Scope == "persistent_linux_recovery" && r.RecoveryRequest.Valid() && digestPattern.MatchString(r.ProfileSHA256) && ownershipTime(r.RecoveredAtUTC) && r.CleanupVerified && r.DisksPreserved && r.Status.ValidObservation() && r.Status.State == "stopped" && r.Status.OperationID == r.OperationID && r.Status.CommandSHA256 == r.CommandSHA256 && r.Status.ProfileSHA256 == r.ProfileSHA256 && r.Status.StoppedAt != nil && r.Status.StoppedAt.Equal(r.RecoveredAtUTC)
+	switch r.Cause {
+	case "helper_owner_lost":
+		return base && digestPattern.MatchString(r.PreparedSHA256) && r.Status.StartedSuccessfully()
+	case RecoveryCauseInterruptedCreate:
+		return base && (r.PreparedSHA256 == "" || digestPattern.MatchString(r.PreparedSHA256)) && !r.Status.StartedSuccessfully()
+	}
+	return false
 }
 
 type persistentRecoveryIntent struct {
@@ -52,10 +65,29 @@ type persistentRecoveryIntent struct {
 }
 type persistentRecoveryProof func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error
 
-func (m *PersistentManager) RecoverStopped(ctx context.Context, r RecoveryRequest) (RecoveryReceipt, error) {
-	return m.recoverStopped(ctx, r, validatePersistentRecoveryResources, recoverPersistentResources)
+// interruptedStartProofs are the resource proofs of an interrupted create
+// (LNX-01). absent proves that a start which died before its prepared
+// ownership left no isolation object behind: no process can exist then (the
+// jailer is spawned only after the prepared record), and objects without a
+// pinned identity are never removed. validate and cleanup are the dead-owner
+// proofs of recoverStopped for a prepared start, with launched nil when the
+// start died before its launched record: the pinned cgroup must then be empty
+// or gone, which proves that no spawned process survives.
+type interruptedStartProofs struct {
+	absent            func(context.Context, Profile, string) error
+	validate, cleanup func(context.Context, Profile, PersistentOwnership, *LaunchedOwnership) error
 }
+
+func (m *PersistentManager) RecoverStopped(ctx context.Context, r RecoveryRequest) (RecoveryReceipt, error) {
+	return m.recoverStoppedWith(ctx, r, validatePersistentRecoveryResources, recoverPersistentResources, &interruptedStartProofs{interruptedStartAbsent, validateInterruptedStartResources, recoverInterruptedStartResources})
+}
+
+// recoverStopped retires only a start that published its started record; an
+// interrupted create is refused (callers that test the started path).
 func (m *PersistentManager) recoverStopped(ctx context.Context, r RecoveryRequest, validate, cleanup persistentRecoveryProof) (RecoveryReceipt, error) {
+	return m.recoverStoppedWith(ctx, r, validate, cleanup, nil)
+}
+func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRequest, validate, cleanup persistentRecoveryProof, interrupted *interruptedStartProofs) (RecoveryReceipt, error) {
 	var zero RecoveryReceipt
 	if !r.Valid() {
 		return zero, ErrInvalid
@@ -97,9 +129,20 @@ func (m *PersistentManager) recoverStopped(ctx context.Context, r RecoveryReques
 	}
 	dir := filepath.Join(m.p.Workspace, "persistent")
 	var intent, started PersistentStatus
-	for suffix, target := range map[string]*PersistentStatus{".intent.json": &intent, ".started.json": &started} {
-		raw, err := readJournalMode(filepath.Join(dir, r.OperationID+suffix), true)
-		if err != nil || decode(raw, target) != nil {
+	for _, item := range []struct {
+		suffix string
+		target *PersistentStatus
+	}{{".intent.json", &intent}, {".started.json", &started}} {
+		raw, err := readJournalMode(filepath.Join(dir, r.OperationID+item.suffix), true)
+		// LNX-01: a start whose helper died before its started record. The
+		// intent was read first; restarts keep their own lineage contract.
+		if item.suffix == ".started.json" && errors.Is(err, os.ErrNotExist) && interrupted != nil {
+			if _, linked := lineage.Records[r.OperationID]; linked {
+				return zero, ErrRecoveryRequired
+			}
+			return m.recoverInterruptedStart(ctx, r, intent, *interrupted)
+		}
+		if err != nil || decode(raw, item.target) != nil {
 			return zero, ErrRecoveryRequired
 		}
 	}

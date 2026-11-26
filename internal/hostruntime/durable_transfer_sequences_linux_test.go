@@ -617,4 +617,8 @@ var hjSequences = []hjSequence{
 	{"qualification-history-prune", func(t *testing.T) *hjFixture { fx, _ := hjQualificationHistoryPrune(t); return fx }},
 	{"tenant-network-prune", func(t *testing.T) *hjFixture { fx, _ := hjTenantNetworkPrune(t); return fx }},
 	{"fleet-route-retire", func(t *testing.T) *hjFixture { fx, _ := hjFleetRouteRetire(t); return fx }},
+	// LNX-01: every durable step of a create, then restart recovery
+	// (persistent_create_interrupt_linux_test.go).
+	{"create-isolated", hjCreate(false)},
+	{"create-restricted", hjCreate(true)},
 }

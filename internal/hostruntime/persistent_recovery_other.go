@@ -10,3 +10,10 @@ func validatePersistentRecoveryResources(context.Context, Profile, PersistentOwn
 func recoverPersistentResources(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error {
 	return ErrRecoveryRequired
 }
+func interruptedStartAbsent(context.Context, Profile, string) error { return ErrRecoveryRequired }
+func validateInterruptedStartResources(context.Context, Profile, PersistentOwnership, *LaunchedOwnership) error {
+	return ErrRecoveryRequired
+}
+func recoverInterruptedStartResources(context.Context, Profile, PersistentOwnership, *LaunchedOwnership) error {
+	return ErrRecoveryRequired
+}
