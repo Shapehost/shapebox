@@ -223,6 +223,20 @@ func TestReceiptV2RefusesSourceKeysAtStartup(t *testing.T) {
 	if copied.CheckKeys([]byte(srcM.NodeCACertPEM), srcSigner.PublicKey()) == nil {
 		t.Fatal("source keys accepted by a receipt that names them")
 	}
+	// The comparison alone refuses a source key mixed with a target key, even
+	// when a (forged) receipt names that mix as its target keys.
+	for name, mixed := range map[string]struct {
+		keys KeyIdentity
+		ca   string
+		pub  string
+	}{
+		"source CA":            {KeyIdentity{NodeCACertSHA256: srcID.NodeCACertSHA256, ExecutionSigningPublicKey: tgtID.ExecutionSigningPublicKey}, srcM.NodeCACertPEM, tgtSigner.PublicKey()},
+		"source execution key": {KeyIdentity{NodeCACertSHA256: tgtID.NodeCACertSHA256, ExecutionSigningPublicKey: srcID.ExecutionSigningPublicKey}, tgtM.NodeCACertPEM, srcSigner.PublicKey()},
+	} {
+		if v2Receipt(mixed.keys, srcID, SourceExecutionKeyRetained).CheckKeys([]byte(mixed.ca), mixed.pub) == nil {
+			t.Fatal(name, "mixed with a target key accepted by a receipt that names the mix")
+		}
+	}
 	partial := v2Receipt(KeyIdentity{NodeCACertSHA256: tgtID.NodeCACertSHA256, ExecutionSigningPublicKey: srcID.ExecutionSigningPublicKey}, srcID, SourceExecutionKeyRetained)
 	if _, err := LoadReceipt(writeReceipt(t, partial)); err == nil {
 		t.Fatal("v2 receipt keeping the source execution key accepted")
@@ -238,6 +252,8 @@ func TestReceiptV2RefusesSourceKeysAtStartup(t *testing.T) {
 		"v1 with source keys":    func(r *Receipt) { r.Format = receiptFormat },
 		"v1 with disposition":    func(r *Receipt) { r.Format, r.SourceKeys = receiptFormat, nil },
 		"source shares exec key": func(r *Receipt) { r.Keys.ExecutionSigningPublicKey = srcID.ExecutionSigningPublicKey },
+		"source shares CA":       func(r *Receipt) { r.Keys.NodeCACertSHA256 = srcID.NodeCACertSHA256 },
+		"unknown format":         func(r *Receipt) { r.Format = "agents-cloud-control-plane-restore-receipt-v3" },
 	} {
 		bad := v2Receipt(tgtID, srcID, SourceExecutionKeyRetained)
 		edit(&bad)
