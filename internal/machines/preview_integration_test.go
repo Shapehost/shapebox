@@ -162,6 +162,24 @@ func TestPreviewFreshAuthorityDriftAndExpiry(t *testing.T) {
 	if _, e = s.RenewPreviewAttachment(ctx, session.Token, r.ExpectedHost, a.Identity.AttachmentID); !errors.Is(e, ErrConflict) {
 		t.Fatal("expiredrenew", e)
 	}
+	// Disabled directly in SQL with its sessions left unrevoked: the stored
+	// principal recheck refuses attach and ticket redemption.
+	second, e := s.IssuePreviewTicket(ctx, p, execProject, start.MachineID, r.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id=$1`, p.User.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AttachPreview(ctx, session.Token, r.ExpectedHost); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("disabledauth", e)
+	}
+	if _, e = s.ConsumePreviewTicket(ctx, second.Token, r.ExpectedHost); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("disabled consumed ticket", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET disabled_at=NULL WHERE id=$1`, p.User.ID); e != nil {
+		t.Fatal(e)
+	}
 	_, e = db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, p.SessionID)
 	if e != nil {
 		t.Fatal(e)

@@ -152,6 +152,14 @@ already return.
 - The kernel needs `nft_limit` and `nft_connlimit` (Linux ≥ 4.19). If either is
   missing, loading the table fails and setup fails closed. The guest never runs
   unlimited.
+- Until the peer answers, every datagram of a UDP flow is `ct state new`. So
+  each one is charged to the new-flow rate and the `ct count` rule, not only
+  the first ([SEC-75](../security/findings-register.md#sec-75), open). One-way
+  UDP is therefore held to `new_connections_per_second` datagrams per second.
+  On kernel 6.8, a burst within one jiffy also adds one conncount entry per
+  datagram for the same flow. Those entries stay until the conntrack entry
+  expires (30 s while unreplied), so the guest's own new flows can be refused
+  below `max_connections`. Only the sending guest is affected.
 
 ## Guest ARP guard, fragments and IPv4 options (SEC-06)
 
