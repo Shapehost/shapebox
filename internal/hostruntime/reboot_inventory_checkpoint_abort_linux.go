@@ -32,25 +32,31 @@ import (
 //     ownership, status, shutdown, lineage, guest-exec or runtime storage
 //     record exists for it (checkpointUnlaunchedAbsent);
 //   - the checkpoint is still the unclaimed source_exited revision 1
-//     ownership the abort fenced;
+//     ownership the abort fenced, and was neither collected nor cleaned;
 //   - for an integrity abort, the retained bytes are exactly the bytes the
-//     abort's evidence observed: root, data, manifest and the capture copy
-//     equal the manifest, memory and state hash to the evidence's observed
-//     digests on the provenance inodes, and the evidence names the retained
-//     provenance by hash (checkpoint.ValidateDiskRecoverySnapshot, the pure
-//     form of verifyDiskRecoveryLocked).
+//     abort's evidence observed: root, data and manifest equal the manifest,
+//     the five published objects equal the retained provenance, memory and
+//     state hash to the evidence's observed digests, the evidence names the
+//     provenance by hash and the provenance memory and state inodes
+//     (checkpoint.ValidateDiskRecoverySnapshot, the pure form of
+//     verifyDiskRecoveryLocked).
 //
 // The result is a closed, non-resumable record of that owner. The abort
 // fence is never removed or reinterpreted: checkpointResumeFence keeps
-// refusing every claim, so no graph built here makes the checkpoint
-// resumable. No byte is adopted, repaired or removed; the damaged payloads
-// enter the graph as observed (their digests are the evidence's), bound by
-// an edge to the abort receipt that proved them.
+// refusing every claim of the fenced resume, and Resume refuses every other
+// warm attempt of the owner while an abort exists (persistent_checkpoint_
+// manager.go, len(graph.aborts) != 0), so no graph built here makes the
+// checkpoint resumable. No byte is adopted, repaired or removed; the damaged
+// payloads enter the graph as observed (their digests are the evidence's),
+// each bound by an edge to the abort receipt that proved it. No new graph
+// kind exists: the records are intent and result nodes, the payloads
+// artifact nodes, as for every other retained checkpoint.
 //
 // Anything partial or foreign refuses with a typed reason. A cleanup after
 // the abort (checkpoint-deletions, the only writer of an integrity-marked
-// receipt) and every cold recovery record stay refused: the first has no
-// control-plane registration class, the second waits for CKP-10 Q6.
+// collection receipt) and every cold recovery record stay refused: the first
+// is a deleted owner with checkpoint history, which has no control-plane
+// registration class, the second waits for CKP-10 Q6.
 type inventoryCheckpointAborts struct {
 	intents map[string]CheckpointAbortCommand
 	aborted map[string]CheckpointAbortResult
@@ -65,8 +71,8 @@ func newInventoryCheckpointAborts() *inventoryCheckpointAborts {
 // parse classifies one persistent-checkpoints record. It reports false for a
 // leaf that is not an abort phase.
 func (a *inventoryCheckpointAborts) parse(name, leaf string, owner RecoveryOwnerProfile, consume func(string, any) error) (bool, error) {
-	refuse := func(reason string) (bool, error) {
-		return true, &RecoveryInventoryRefusal{Reason: reason, Path: name}
+	refuse := func() (bool, error) {
+		return true, &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointAbortRecord, Path: name}
 	}
 	switch {
 	case strings.HasSuffix(leaf, ".abort-intent.json"):
@@ -75,7 +81,7 @@ func (a *inventoryCheckpointAborts) parse(name, leaf string, owner RecoveryOwner
 			return true, e
 		}
 		if !c.Valid() || leaf != c.Resume.Identity.OperationID+".abort-intent.json" || c.Resume.ProfileSHA256 != owner.ProfileSHA256 {
-			return refuse(RecoveryRefusalCheckpointAbortRecord)
+			return refuse()
 		}
 		a.intents[c.Resume.Identity.OperationID] = c
 	case strings.HasSuffix(leaf, ".aborted.json"):
@@ -84,7 +90,7 @@ func (a *inventoryCheckpointAborts) parse(name, leaf string, owner RecoveryOwner
 			return true, e
 		}
 		if !r.ValidFor(r.Command) || leaf != r.Command.Resume.Identity.OperationID+".aborted.json" {
-			return refuse(RecoveryRefusalCheckpointAbortRecord)
+			return refuse()
 		}
 		a.aborted[r.Command.Resume.Identity.OperationID] = r
 	default:
@@ -95,10 +101,9 @@ func (a *inventoryCheckpointAborts) parse(name, leaf string, owner RecoveryOwner
 
 // routed reports an aborted resume whose alias route inspectCheckpointAborts
 // bound.
-func (a *inventoryCheckpointAborts) routed(id string, routes map[string]RecoveryFleetRoute) bool {
-	_, aborted := a.aborted[id]
-	_, route := routes[id]
-	return aborted && route
+func (a *inventoryCheckpointAborts) routed(id string) bool {
+	_, ok := a.aborted[id]
+	return ok
 }
 
 // forCheckpoint returns the abort that fenced checkpoint id, if any.
@@ -117,7 +122,7 @@ func (a *inventoryCheckpointAborts) forCheckpoint(id string) (CheckpointAbortRes
 func (s *recoveryInventorySnapshot) inspectCheckpointAborts(q RecoveryInventoryRequest, owner RecoveryOwnerProfile, routes map[string]RecoveryFleetRoute, a *inventoryCheckpointAborts, suspended map[string]SuspendResult) error {
 	base := "fleet/" + owner.OwnerOperationID + "/"
 	checkpoints := base + "persistent-checkpoints/"
-	ids := make([]string, 0, len(a.intents)+len(a.aborted))
+	ids := make([]string, 0, len(a.intents))
 	for id := range a.intents {
 		if _, ok := a.aborted[id]; !ok {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalIncompleteCheckpointAbort, Path: checkpoints + id + ".abort-intent.json"}
@@ -141,13 +146,14 @@ func (s *recoveryInventorySnapshot) inspectCheckpointAborts(q RecoveryInventoryR
 		}
 		// abortCheckpointReceipt publishes the receipt of the intent it
 		// wrote, and refuses any other command for the same resume.
-		if intent.SHA256() != r.Command.SHA256() || !r.ValidFor(intent) {
+		if !r.ValidFor(intent) {
 			return refuse(RecoveryRefusalCheckpointAbortRecord)
 		}
 		c := r.Command
 		resume := c.Resume
 		source := resume.Manifest.Source
-		if source.DiskOwnerOperationID != owner.OwnerOperationID || source.ProjectID != owner.ProjectID || source.MachineID != owner.MachineID || source.NodeID != q.NodeID || source.NodeGenerationSHA256 != q.OldGeneration.hash() || resume.Identity.NodeGenerationSHA256 != q.OldGeneration.hash() || c.Refusal.CurrentCompatibility.HostBootID != q.OldGeneration.BootID {
+		old := q.OldGeneration.hash()
+		if source.DiskOwnerOperationID != owner.OwnerOperationID || source.ProjectID != owner.ProjectID || source.MachineID != owner.MachineID || source.NodeID != q.NodeID || source.NodeGenerationSHA256 != old || resume.Identity.NodeGenerationSHA256 != old || resume.Manifest.Compatibility.HostBootID != q.OldGeneration.BootID || c.Refusal.CurrentCompatibility.HostBootID != q.OldGeneration.BootID {
 			return refuse(RecoveryRefusalCheckpointAbortBinding)
 		}
 		parent, ok := suspended[source.SuspendOperationID]
@@ -177,12 +183,13 @@ func (s *recoveryInventorySnapshot) inspectCheckpointAborts(q RecoveryInventoryR
 // bindCheckpointAbort binds a retained checkpoint fenced by an abort: its
 // ownership must still be the unclaimed revision the abort fenced, and an
 // integrity abort's damaged memory and state must be exactly the observed
-// bytes of its evidence. It returns the expected memory and state artifacts
-// for the payload check; for an incompatible_preclaim abort they are the
-// manifest's.
+// bytes of its evidence. It returns the expected published memory and state
+// artifacts for the payload check; for an incompatible_preclaim abort they
+// are the manifest's. The caller has already bound the five published
+// objects to the retained provenance (ValidatePublicationSnapshot).
 func (s *recoveryInventorySnapshot) bindCheckpointAbort(base string, m checkpoint.Manifest, ownership checkpoint.Ownership, r CheckpointAbortResult, provenance []byte) (checkpoint.Artifact, checkpoint.Artifact, error) {
 	ownershipPath := base + "checkpoint-artifacts/" + m.CheckpointID + ".ownership.json"
-	if ownership.Phase != "source_exited" || ownership.Revision != 1 || ownership.Resume != nil || ownership.Runtime != nil || ownership.ResumeExit != nil || ownership.SourceExit == nil || *ownership.SourceExit != r.SourceExit {
+	if ownership.Phase != "source_exited" || ownership.Revision != 1 || ownership.Resume != nil || ownership.Runtime != nil || ownership.ResumeExit != nil || len(ownership.RetiredAttempts) != 0 || ownership.SourceExit == nil || *ownership.SourceExit != r.SourceExit {
 		return checkpoint.Artifact{}, checkpoint.Artifact{}, &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointAbortOwnership, Path: ownershipPath}
 	}
 	memory, state := m.Artifacts.Memory, m.Artifacts.State
@@ -202,18 +209,60 @@ func (s *recoveryInventorySnapshot) bindCheckpointAbort(base string, m checkpoin
 	return memory, state, nil
 }
 
-// Cold recovery and damage fence records in persistent-checkpoints, refused
-// by name before owner validation so the reason is deterministic.
-var inventoryColdRecoverySuffixes = []string{
+// requireNeverLaunched mirrors the executors' never-launched proofs
+// (retirementAbsent, checkpointUnlaunchedAbsent): no runtime ownership,
+// status, shutdown, lineage, guest-exec or checkpoint record of id other than
+// the allowed persistent-checkpoints suffixes, and no runtime storage.
+func (s *recoveryInventorySnapshot) requireNeverLaunched(base, id string, suffixes []string, storageReason, recordReason string) error {
+	allowed := map[string]bool{}
+	for _, suffix := range suffixes {
+		allowed[base+"persistent-checkpoints/"+id+suffix] = true
+	}
+	runtime := base + "persistent-disks/" + id
+	for name := range s.files {
+		if name == runtime || strings.HasPrefix(name, runtime+"/") {
+			return &RecoveryInventoryRefusal{Reason: storageReason, Path: name}
+		}
+		if !strings.HasPrefix(name, base) || allowed[name] {
+			continue
+		}
+		parts := strings.Split(strings.TrimPrefix(name, base), "/")
+		if len(parts) != 2 || !strings.HasPrefix(parts[1], id+".") {
+			continue
+		}
+		switch parts[0] {
+		case "persistent", "persistent-ownership", "persistent-shutdown", "persistent-lineage", "persistent-checkpoints", "guest-exec":
+			return &RecoveryInventoryRefusal{Reason: recordReason, Path: name}
+		}
+	}
+	for name := range s.dirs {
+		if name == runtime || strings.HasPrefix(name, runtime+"/") {
+			return &RecoveryInventoryRefusal{Reason: storageReason, Path: name}
+		}
+	}
+	return nil
+}
+
+// checkpointCleanupFamily is the owner journal of a completed checkpoint
+// delete (CheckpointCleanupCommand): intent.json and completed.json.
+const checkpointCleanupFamily = "checkpoint-deletions"
+
+// Cold recovery and damage fence records in persistent-checkpoints. They are
+// refused by name before any owner record is bound, so the typed reason does
+// not depend on which unrelated validator would have failed first.
+var inventoryColdRecoveryPhases = []string{
 	".cold-claim.json", ".cold-completed.json",
 	".cold-disposal-intent.json", ".cold-disposed.json",
 	".cold-launch-recovery-intent.json", ".cold-launch-recovered.json",
 	".cold-contained-recovery-intent.json", ".cold-contained-recovered.json",
 }
 
-const inventoryDamageFenceSuffix = ".damage-fenced.json"
+// inventoryDamageFencePhase is the reserved CKP-10 damage fence name
+// (design §2.2 and §7.2). No writer exists yet.
+const inventoryDamageFencePhase = ".damage-fenced.json"
 
-// inventoryColdRecoveryFamily reports a cold recovery target family.
+// inventoryColdRecoveryFamily reports a cold recovery target family of an
+// owner directory.
 func inventoryColdRecoveryFamily(name string) bool {
 	switch name {
 	case "checkpoint-cold-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-disposal":
@@ -222,6 +271,13 @@ func inventoryColdRecoveryFamily(name string) bool {
 	return false
 }
 
+func inventoryPhaseID(leaf, suffix string) bool {
+	id := strings.TrimSuffix(leaf, suffix)
+	return id != leaf && operationPattern.MatchString(id)
+}
+
+// refuseColdRecoveryHistory names the first (lexicographic) cold recovery or
+// damage fence record of any owner.
 func (s *recoveryInventorySnapshot) refuseColdRecoveryHistory() error {
 	names := make([]string, 0, len(s.files))
 	for name := range s.files {
@@ -233,11 +289,11 @@ func (s *recoveryInventorySnapshot) refuseColdRecoveryHistory() error {
 		if len(parts) != 4 || parts[0] != "fleet" || parts[2] != "persistent-checkpoints" {
 			continue
 		}
-		if strings.HasSuffix(parts[3], inventoryDamageFenceSuffix) {
+		if inventoryPhaseID(parts[3], inventoryDamageFencePhase) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDamageFence, Path: name}
 		}
-		for _, suffix := range inventoryColdRecoverySuffixes {
-			if strings.HasSuffix(parts[3], suffix) {
+		for _, suffix := range inventoryColdRecoveryPhases {
+			if inventoryPhaseID(parts[3], suffix) {
 				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalColdRecoveryHistory, Path: name}
 			}
 		}

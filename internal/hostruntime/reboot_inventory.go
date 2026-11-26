@@ -43,27 +43,31 @@ const RecoveryRefusalDeletedOwnerHistory = "deleted_owner_history"
 // (.cold-claim, .cold-completed and the cold launch, contained and disposal
 // intents and receipts) and the target-side checkpoint-cold-* families.
 // Registering any of them on a new boot means deciding whether a disk pair
-// derived from a pre-reboot checkpoint may boot, or keep booting, a fresh
-// owner after the reboot: CKP-10 open question Q6 (old-boot cold recovery,
-// docs/design/checkpoint-damaged-recovery.md §6). The control plane also
-// refuses a machine with machine_checkpoint_cold_recoveries rows. Until Q6 is
-// decided the root stays held (fail closed).
+// derived from a pre-reboot checkpoint may keep booting, or boot again, a
+// fresh owner after the reboot: CKP-10 open question Q6 (old-boot cold
+// recovery, docs/design/checkpoint-damaged-recovery.md §6). The control plane
+// also refuses a machine with machine_checkpoint_cold_recoveries rows
+// (validateRebootOwnership). Until Q6 is decided the root stays held (fail
+// closed).
 const RecoveryRefusalColdRecoveryHistory = "cold_recovery_history_ckp10_q6"
 
 // RecoveryRefusalDamageFence is the typed refusal for the reserved CKP-10
 // damage fence name (persistent-checkpoints/<resume>.damage-fenced.json,
-// design §2.2). No writer exists yet. After a reboot a fence's only
-// remaining authority is an old-boot cold restart or typed damaged
-// collection, so its inventory semantics wait for CKP-10 Q6 and slice S6a.
+// design §2.2). No writer exists yet. After a reboot a fence's only remaining
+// authority is an old-boot cold restart or typed damaged collection, so its
+// inventory semantics wait for CKP-10 Q6 and slice S6a.
 const RecoveryRefusalDamageFence = "damage_fence_ckp10_q6"
 
 // RecoveryRefusalCheckpointCleanupHistory is the typed refusal for an owner
 // directory holding checkpoint-deletions. Only a completed checkpoint delete
-// (CheckpointCleanupCommand) writes it, and with an abort it is the only
-// writer of an integrity-marked collection receipt. The control plane then
-// deletes the machine and releases its holds, and has no registration class
-// for such an owner (as for persistent-deletions); with a cold recovery the
-// target owner is refused under CKP-10 Q6 as well. CKP-102 remainder.
+// (CheckpointCleanupCommand) writes it, and after an abort it is the only
+// writer of an integrity-marked collection receipt
+// (checkpoint.ValidateDamagedCollectionSnapshot validates that receipt). The
+// control plane completes the delete by deleting the machine and releasing
+// its holds, so the owner is a deleted owner with checkpoint history: like
+// persistent-deletions (decision B of docs/reboot-deleted-owner-registration.md)
+// it has no control-plane registration class or storage-only collection
+// variant. CKP-102 remainder.
 const RecoveryRefusalCheckpointCleanupHistory = "checkpoint_cleanup_history"
 
 // Refusal reasons of the completed checkpoint abort adapter

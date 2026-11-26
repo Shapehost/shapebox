@@ -207,33 +207,7 @@ func (s *recoveryInventorySnapshot) inspectResumeRetirements(q RecoveryInventory
 // runtime ownership, status, shutdown, lineage or checkpoint record other than
 // the claimed command and its retirement history, and no runtime storage.
 func (s *recoveryInventorySnapshot) requireResumeNeverLaunched(base, id string) error {
-	allowed := map[string]bool{}
-	for _, suffix := range []string{".resume-intent.json", ".resume-retirement-intent.json", ".resume-retired.json", ".resume-disposed.json"} {
-		allowed[base+"persistent-checkpoints/"+id+suffix] = true
-	}
-	runtime := base + "persistent-disks/" + id
-	for name := range s.files {
-		if name == runtime || strings.HasPrefix(name, runtime+"/") {
-			return &RecoveryInventoryRefusal{Reason: "retired_resume_runtime_storage", Path: name}
-		}
-		if !strings.HasPrefix(name, base) || allowed[name] {
-			continue
-		}
-		parts := strings.Split(strings.TrimPrefix(name, base), "/")
-		if len(parts) != 2 || !strings.HasPrefix(parts[1], id+".") {
-			continue
-		}
-		switch parts[0] {
-		case "persistent", "persistent-ownership", "persistent-shutdown", "persistent-lineage", "persistent-checkpoints", "guest-exec":
-			return &RecoveryInventoryRefusal{Reason: "retired_resume_launch_record", Path: name}
-		}
-	}
-	for name := range s.dirs {
-		if name == runtime || strings.HasPrefix(name, runtime+"/") {
-			return &RecoveryInventoryRefusal{Reason: "retired_resume_runtime_storage", Path: name}
-		}
-	}
-	return nil
+	return s.requireNeverLaunched(base, id, []string{".resume-intent.json", ".resume-retirement-intent.json", ".resume-retired.json", ".resume-disposed.json"}, "retired_resume_runtime_storage", "retired_resume_launch_record")
 }
 
 func (s *recoveryInventorySnapshot) requireResumeQuarantineAbsent(prefix string) error {
