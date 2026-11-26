@@ -130,16 +130,24 @@ func (s *Reader) Close() error {
 }
 
 // withOwned is withLocked for mutations: it re-proves the owner lock after the
-// store lock is taken and before fn runs.
+// store lock is taken and before anything in the store directory changes,
+// including the orphan-temporary sweep, so a store that outlives its owner
+// lock leaves the directory untouched.
 func (s *Store) withOwned(ctx context.Context, fn func(int) error) error {
-	return s.Reader.withLocked(ctx, func(root int) error {
-		if e := s.owner.verify(s.parentDev, s.parentIno); e != nil {
-			return e
-		}
-		return fn(root)
-	})
+	return s.Reader.withLockedAfter(ctx, func() error { return s.owner.verify(s.parentDev, s.parentIno) }, fn)
 }
+
+// withLocked runs fn under the exclusive store lock. Readers also sweep orphan
+// temporaries (see sweepOrphanTemps): it repairs dead-writer debris that reads
+// would otherwise refuse, under the same store lock every writer holds, and
+// never changes a durable record.
 func (s *Reader) withLocked(ctx context.Context, fn func(int) error) error {
+	return s.withLockedAfter(ctx, nil, fn)
+}
+
+// withLockedAfter is withLocked with check, when set, run after the store lock
+// is taken and before the sweep and fn.
+func (s *Reader) withLockedAfter(ctx context.Context, check func() error, fn func(int) error) error {
 	if ctx == nil {
 		return ErrStore
 	}
@@ -175,6 +183,11 @@ func (s *Reader) withLocked(ctx context.Context, fn func(int) error) error {
 		}
 	}
 	defer unix.Flock(s.fd, unix.LOCK_UN)
+	if check != nil {
+		if e := check(); e != nil {
+			return e
+		}
+	}
 	if e := sweepOrphanTemps(s.fd); e != nil {
 		return e
 	}

@@ -98,12 +98,24 @@ func scanCheckpointOwnerSources(t *testing.T, sources []checkpointOwnerSource) (
 		}
 		for _, decl := range file.Decls {
 			where := src.path + ":<package>"
+			// named holds identifiers that are a call's callee, a selector's
+			// field or a declaration's own name; any other use of the free
+			// helper's name is a function value that escapes the argument pin.
+			named := map[*ast.Ident]bool{}
 			if fn, ok := decl.(*ast.FuncDecl); ok {
 				where = src.path + ":" + funcName(fn)
+				named[fn.Name] = true
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch x := n.(type) {
+				case *ast.CompositeLit:
+					if sel, ok := x.Type.(*ast.SelectorExpr); ok {
+						if id, ok := sel.X.(*ast.Ident); ok && id.Name == "checkpoint" && sel.Sel.Name == "Store" {
+							report(x, where, "constructs a checkpoint.Store literal; mutable checkpoint stores come only from openOwnedCheckpointStore")
+						}
+					}
 				case *ast.SelectorExpr:
+					named[x.Sel] = true
 					if id, ok := x.X.(*ast.Ident); ok && id.Name == "checkpoint" && (x.Sel.Name == "Open" || x.Sel.Name == "ProveOwnerLock") {
 						name := "checkpoint." + x.Sel.Name
 						if ownerStoreSites[name] != where {
@@ -115,6 +127,9 @@ func scanCheckpointOwnerSources(t *testing.T, sources []checkpointOwnerSource) (
 						seen["openOwnedCheckpointStore()"] = true
 					}
 				case *ast.CallExpr:
+					if id, ok := x.Fun.(*ast.Ident); ok {
+						named[id] = true
+					}
 					if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "openOwnedCheckpointStore" {
 						seen["openOwnedCheckpointStore"] = true
 						args := []string{}
@@ -126,6 +141,9 @@ func scanCheckpointOwnerSources(t *testing.T, sources []checkpointOwnerSource) (
 						}
 					}
 				case *ast.Ident:
+					if x.Name == "openOwnedCheckpointStore" && !named[x] {
+						report(x, where, "uses openOwnedCheckpointStore as a value; only the manager method may call it")
+					}
 					// Inside the checkpoint package, the test-only bypass is
 					// set by package tests and never by production code.
 					if inCheckpoint && x.Name == "ownerLockTestMode" {
@@ -197,6 +215,21 @@ func TestCheckpointStoreOwnerLockGuardRejectsBypasses(t *testing.T) {
 	return openOwnedCheckpointStore(m.lock, workspace)
 }`,
 		"open as a value": `var opener = checkpoint.Open`,
+		"helper as a value": `func (f *PersistentFleet) aliasStore(dir string) (*checkpoint.Store, error) {
+	open := openOwnedCheckpointStore
+	lock, e := persistentLock(f.dir)
+	if e != nil {
+		return nil, e
+	}
+	return open(lock, dir)
+}`,
+		"store literal": `func (m *PersistentManager) literalStore() (*checkpoint.Store, error) {
+	r, e := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	if e != nil {
+		return nil, e
+	}
+	return &checkpoint.Store{Reader: r}, nil
+}`,
 	}
 	checkpointPkg := map[string]string{
 		"production unchecked token": `func forge() OwnerLock { return OwnerLock{unchecked: true} }`,

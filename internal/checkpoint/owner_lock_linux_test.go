@@ -240,3 +240,44 @@ func TestOwnerLockTestModeDoesNotHonourOtherTokens(t *testing.T) {
 		t.Fatal("unchecked token honoured outside test mode", e)
 	}
 }
+
+// A store whose owner lock is gone must not change the store directory at all,
+// not even by sweeping a dead writer's orphan temporary. A Reader still sweeps:
+// the sweep is debris repair under the store lock, not a record change.
+func TestUnownedMutationDoesNotSweepOrphans(t *testing.T) {
+	_, root, f := ownerWorkspace(t)
+	_, _, m, src := storeFixture(t)
+	ctx := context.Background()
+	pin := m.SHA256()
+	flock(t, f, unix.LOCK_EX)
+	s, e := Open(root, provenOwner(t, f))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if _, e = s.Publish(ctx, m, src); e != nil {
+		t.Fatal(e)
+	}
+	orphan := filepath.Join(root, ".checkpoint-owner-"+strings.Repeat("d", 32))
+	if e = os.WriteFile(orphan, []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	flock(t, f, unix.LOCK_UN)
+	if _, e = s.RecordSourceExit(ctx, m.CheckpointID, pin, sourceProof(m)); !errors.Is(e, ErrOwnerLock) {
+		t.Fatal("record without the owner lock", e)
+	}
+	if _, e = os.Lstat(orphan); e != nil {
+		t.Fatal("unowned mutation swept the store directory", e)
+	}
+	r, e := OpenReader(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	if _, e = r.Verify(ctx, m.CheckpointID, pin); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = os.Lstat(orphan); !os.IsNotExist(e) {
+		t.Fatal("reader left the orphan temporary", e)
+	}
+}
