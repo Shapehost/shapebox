@@ -327,3 +327,50 @@ func TestAdmissionToAssignmentShareTrace(t *testing.T) {
 		t.Fatalf("continued trace re-rooted: %v %v", cont, err)
 	}
 }
+
+// An untrusted caller cannot choose the trace_id of its own api_request event
+// through OperationHeader: a handler that admits an operation type without
+// naming an operation (the checkpoint routes) must not re-root the request's
+// trace on the inbound header (OPS-04 trust boundary).
+func TestAdmittedTraceIgnoresInboundOperationHeader(t *testing.T) {
+	var b bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&b, nil)))
+	defer slog.SetDefault(prior)
+	cp := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Annotate(r.Context(), Correlation{Machine: "m-1", Node: "node-a"}, "checkpoint.create")
+		w.WriteHeader(http.StatusAccepted)
+	}), func(*http.Request) bool { return false }, func(r *http.Request, _ *Request, _ int, _ time.Duration) {
+		Event(r.Context(), "api_request")
+	})
+	tenant := httptest.NewRequest(http.MethodPost, "/v1/projects/p/machines/m-1/checkpoints", nil)
+	tenant.Header.Set(OperationHeader, op)
+	cp.ServeHTTP(httptest.NewRecorder(), tenant)
+	var ev map[string]any
+	if err := json.Unmarshal(b.Bytes(), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev["trace_id"] == op || ev["trace_id"] == nil {
+		t.Fatalf("tenant-chosen operation header became the trace: %v", ev)
+	}
+}
+
+// FuzzParseTraceparent checks that the parser never panics and accepts only
+// exact, canonical version-00 values with non-zero lowercase-hex IDs.
+func FuzzParseTraceparent(f *testing.F) {
+	for _, s := range []string{inHeader, "", "00-" + zeroTrace + "-" + inParent + "-01", "ff-" + inTrace + "-" + inParent + "-01", strings.ToUpper(inHeader), inHeader + "-x", "00-" + inTrace + "-" + inParent + "-0\n"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, v string) {
+		trace, parent, ok := ParseTraceparent(v)
+		if !ok {
+			if trace != "" || parent != "" {
+				t.Fatalf("refused %q but returned %q %q", v, trace, parent)
+			}
+			return
+		}
+		if len(v) != 55 || v != "00-"+trace+"-"+parent+v[52:] || !validTrace(trace) || !validSpan(parent) || !opaqueSpan.MatchString(v[53:]+"00000000000000") {
+			t.Fatalf("accepted non-canonical %q -> %q %q", v, trace, parent)
+		}
+	})
+}

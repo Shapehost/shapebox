@@ -141,11 +141,14 @@ func admittedTrace(ctx context.Context, r *Request) context.Context {
 	if r == nil || !s.valid() || s.Parent != "" {
 		return ctx
 	}
-	c, opType := r.snapshot()
-	if opType == "" || !validTrace(c.Operation) || c.Operation == s.Trace {
+	_, opType := r.snapshot()
+	r.mu.Lock()
+	op := r.admitted
+	r.mu.Unlock()
+	if opType == "" || !validTrace(op) || op == s.Trace {
 		return ctx
 	}
-	return withSpan(ctx, Span{Trace: c.Operation, ID: s.ID})
+	return withSpan(ctx, Span{Trace: op, ID: s.ID})
 }
 
 func (s Span) traceparent() string { return "00-" + s.Trace + "-" + s.ID + "-00" }

@@ -170,6 +170,10 @@ type Request struct {
 	mu     sync.Mutex
 	c      Correlation
 	opType string
+	// admitted is the operation a handler named through Annotate; unlike
+	// c.Operation it never comes from the inbound OperationHeader, so it is
+	// the only operation a request's trace may be re-rooted on.
+	admitted string
 }
 
 type requestKey struct{}
@@ -228,6 +232,11 @@ func (r *Request) Snapshot() (Correlation, string) { return r.snapshot() }
 func Annotate(ctx context.Context, c Correlation, opType string) {
 	if r := requestFrom(ctx); r != nil {
 		r.annotate(c, opType)
+		if c = c.sanitized(); c.Operation != "" {
+			r.mu.Lock()
+			r.admitted = c.Operation
+			r.mu.Unlock()
+		}
 	}
 }
 
