@@ -226,15 +226,15 @@ func TestTakeoverReceiptUnchangedByCAKeyIdentity(t *testing.T) {
 func TestReceiptRefusesMalformedCAKeyIdentity(t *testing.T) {
 	f := newRestoredFixture(t)
 	for name, edit := range map[string]func(*Receipt){
-		"target not hex":         func(r *Receipt) { r.Keys.NodeCASPKISHA256 = strings.Repeat("g", 64) },
-		"target short":           func(r *Receipt) { r.Keys.NodeCASPKISHA256 = "ab" },
-		"source not hex":         func(r *Receipt) { r.SourceKeys.NodeCASPKISHA256 = strings.Repeat("Z", 64) },
+		"target not hex": func(r *Receipt) { r.Keys.NodeCASPKISHA256 = strings.Repeat("g", 64) },
+		"target short":   func(r *Receipt) { r.Keys.NodeCASPKISHA256 = "ab" },
+		"source not hex": func(r *Receipt) { r.SourceKeys.NodeCASPKISHA256 = strings.Repeat("Z", 64) },
 		"source without CA hash": func(r *Receipt) {
 			// Both sides without a CA certificate, so only the source's
 			// stray CA key identity is wrong.
 			r.SourceKeys.NodeCACertSHA256, r.Keys.NodeCACertSHA256, r.Keys.NodeCASPKISHA256 = "", "", ""
 		},
-		"source shares CA key":   func(r *Receipt) { r.Keys.NodeCASPKISHA256 = f.srcID.NodeCASPKISHA256 },
+		"source shares CA key": func(r *Receipt) { r.Keys.NodeCASPKISHA256 = f.srcID.NodeCASPKISHA256 },
 		"v1 key without CA hash": func(r *Receipt) {
 			r.Format, r.SourceKeys, r.SourceExecutionKey = receiptFormat, nil, ""
 			r.Keys.NodeCACertSHA256 = ""
