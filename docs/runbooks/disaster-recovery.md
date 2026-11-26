@@ -189,7 +189,7 @@ identities and `source_keys` the source's (from `manifest.json`), with
 `source_execution_key` set to `retained` or `compromised`. The gate refuses a
 v2 receipt whose target keys share a key with `source_keys`, and refuses to
 start when the loaded CA certificate or execution key is the source's, even
-mixed with a target key. With `retained`, the control plane adds the source
+mixed with a target key. When `source_keys` records `node_ca_spki_sha256` (backups from this release on), any CA certificate for the source CA's key is refused too, active or verify-only; an older receipt compares the certificate hash only. The field is hashed from the parsed public key, and a release without it refuses such manifests, bundles and receipts as malformed, so roll back only to a release that has it. With `retained`, the control plane adds the source
 execution public key to `execution_retired_public_keys` itself (verify-only:
 retained records signed by the source still verify for inspection and
 cleanup; no new execution is authorized under it). With `compromised`, it is

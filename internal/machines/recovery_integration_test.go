@@ -566,7 +566,9 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		if bytes.Equal(installedCA, caCert) || bytes.Equal(installedCAKey, srcCAKey) || installedSigner.PublicKey() == srcSigner.PublicKey() {
 			t.Fatal("fenced restore installed the source authority keys")
 		}
-		if loaded.SourceKeys == nil || *loaded.SourceKeys != manifest.Keys || loaded.Keys == manifest.Keys || loaded.Keys.NodeCACertSHA256 == manifest.Keys.NodeCACertSHA256 || loaded.Keys.ExecutionSigningPublicKey == manifest.Keys.ExecutionSigningPublicKey || loaded.SourceExecutionKey != cprecovery.SourceExecutionKeyRetained {
+		// The source CA's key identity travels from the manifest into the
+		// receipt, so the gate also refuses a CA re-signed with that key.
+		if loaded.SourceKeys == nil || *loaded.SourceKeys != manifest.Keys || manifest.Keys.NodeCASPKISHA256 == "" || loaded.Keys.NodeCASPKISHA256 == "" || loaded.Keys.NodeCASPKISHA256 == manifest.Keys.NodeCASPKISHA256 || loaded.Keys == manifest.Keys || loaded.Keys.NodeCACertSHA256 == manifest.Keys.NodeCACertSHA256 || loaded.Keys.ExecutionSigningPublicKey == manifest.Keys.ExecutionSigningPublicKey || loaded.SourceExecutionKey != cprecovery.SourceExecutionKeyRetained {
 			t.Fatal("receipt key history", loaded.Keys, loaded.SourceKeys, loaded.SourceExecutionKey)
 		}
 		assertNoKeyMaterial(t, target.dir, srcCAKey, srcExecKey)
