@@ -342,10 +342,17 @@ copies the CA, so a restored installation has the same expiry date.
       `ca.pem` moved to `node_ca_verify_cert_files` (OPS-05 K2), and loaded by
       a control-plane restart. The control plane then issues under the new CA
       only. A node still on the old CA keeps authenticating with its current
-      certificate, because the old CA is still verified, so a teardown or
-      revocation in flight can finish. That lasts at most an hour. Its next
-      rotation returns the new CA, which it refuses (`issuer pin mismatch`),
-      so it drops off when its certificate expires. On a **restored
+      certificate, because the old CA is still verified, until its next
+      rotation. That rotation is due 15 minutes before the certificate
+      expires (`internal/nodeclient/rotation.go:287`) and returns the new CA,
+      which the node refuses (`issuer pin mismatch`). The same rotation has
+      already moved the old certificate into its five-minute overlap
+      (`internal/enrollment/rotation.go:194`), so the node drops off about
+      five minutes later, about ten minutes before its certificate would
+      have expired. Each node therefore keeps working for between about five
+      and about fifty minutes after the switch, depending on its certificate's
+      age; a teardown or revocation that needs the node must finish inside
+      that window, and the window does not reach the certificate's expiry. On a **restored
       installation** the old CA must stay listed: the recovery receipt, which
       must stay configured, names it, and the control plane starts only if
       the receipt's CA is the active or the verify-only CA

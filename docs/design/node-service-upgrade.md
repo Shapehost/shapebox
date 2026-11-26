@@ -1021,10 +1021,9 @@ it is a mutable state row.
 ### 5.1 Slices
 
 Each slice that adds a migration takes the next free number at its own implementation
-time. This design reserves no number. The SEC-07 S1 slice names `0076`
-(`docs/design/audit-log.md` §6) under the same rule, and the latest migration at the
-base is `0075`, so no number needs settling now. Whichever slice lands later takes the
-next free number then.
+time. This design reserves no number. OPS-05 K2a ([#700](https://github.com/ccycv/agents-cloud/pull/700)) took `0076`, and the
+SEC-07 S1 slice (`docs/design/audit-log.md` §6) follows the same next-free-number rule, so
+no number needs settling now. Whichever slice lands later takes the next free number then.
 `00NN` below is a placeholder. Every slice is its own reviewed PR.
 
 | Slice | Content | Lab? | Tests |

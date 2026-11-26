@@ -663,7 +663,7 @@ only registered metrics.
 |---|---|---|---|
 | K0 | Tests pinning §1 facts (CA lifetime, single pin, state binding, issuer cliff, trust read once). CA-remaining gauge and alert | no | — |
 | K1 | Fresh authority on fenced restore, receipt v2, `verify-key-bundle` | no | Q5 |
-| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; SEC-07 S1 also plans `0076`), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/ccycv/agents-cloud/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. The rest is K2b | no | SEC-07 S1 for audit (else a TODO hook); K2b `cutover` also needs K3's report and Q7 |
+| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; K2a took `0076`, so SEC-07 S1 takes a later one), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/ccycv/agents-cloud/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. The rest is K2b | no | SEC-07 S1 for audit (else a TODO hook); K2b `cutover` also needs K3's report and Q7 |
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool | yes | INS-01 U3 to reach installed nodes; INS-01 amendment putting the trust set in the class (i) allowlist (§2.4); Q4 |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3; INS-01 amendment for a reload-only class (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |

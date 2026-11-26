@@ -27,7 +27,8 @@ func correlate(next http.Handler) http.Handler {
 }
 
 // nodeAuthenticated reports whether r presented a client certificate that
-// verified against the node CA (the server's only ClientCAs). Only such a
+// verified against a node CA in the server's ClientCAs (the active node CA
+// and, with OPS-05 K2, a verify-only one; nodepki.TrustSet). Only such a
 // request, from a node agent, may continue an inbound traceparent or carry
 // an inbound operation header into its log events; browser, tenant and
 // enrollment requests always start a new trace and log only the operation a
