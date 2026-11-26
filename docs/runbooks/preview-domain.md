@@ -103,10 +103,17 @@ SEC-08 row.
    ACME, DNS-01). Decide which system holds the DNS API credential and how
    narrowly it is scoped. The preview key must stay on the control-plane host
    in a protected file. Do not reuse the dashboard's key or certificate.
-6. **Rotation.** The gateway reads its certificate once at startup. Renewal
-   currently needs a control-plane restart, and nothing alerts before the
-   certificate expires ([SEC-74](../security/findings-register.md#sec-74)).
-   Decide the renewal interval, the restart procedure and who is alerted.
+6. **Rotation.** The gateway re-reads its certificate and key files every
+   minute and serves a changed pair once it passes every startup check; no
+   restart is needed ([SEC-74](../security/findings-register.md#sec-74),
+   [reload](alerts.md#agentscloudpreviewcertificatereloadfailing)). Write the
+   renewed files in place at the configured paths (the key stays a protected
+   regular file, not a symlink). A pair that fails a check is refused and the
+   old one stays served. `AgentsCloudPreviewCertificateExpiring` warns at 21
+   days left and `AgentsCloudPreviewCertificateExpiryCritical` at 7 days
+   ([expiry](alerts.md#agentscloudpreviewcertificateexpiring)). Decide the
+   renewal interval, which system writes the files, and who receives the
+   alerts.
 7. **HSTS preload.** The gateway sends host-only HSTS. Decide whether to
    preload the base with `includeSubDomains`. This only matters if something
    other than the gateway ever serves under the base.

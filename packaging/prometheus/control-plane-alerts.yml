@@ -142,6 +142,45 @@ groups:
           description: "The loaded node CA is not valid for a full one-hour node certificate from now (it expires within the hour, has expired, or is not yet valid). Enrollment, certificate rotation and expired-certificate recovery all fail; each node is refused when its current certificate expires."
           runbook_url: docs/runbooks/alerts.md#agentscloudnodecacannotissue
 
+      # SEC-74: the preview gateway re-reads its wildcard certificate every
+      # minute. An ACME certificate lasts about 90 days and renews around 30
+      # days before expiry, so 21 days left means renewal has failed
+      # (docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring).
+      - alert: AgentsCloudPreviewCertificateExpiring
+        expr: agents_cloud_preview_certificate_remaining_seconds < 21 * 86400
+        for: 10m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "The preview TLS certificate expires in under 21 days"
+          description: "The certificate the preview gateway serves expires in {{ $value | humanizeDuration }}. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+          runbook_url: docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring
+
+      - alert: AgentsCloudPreviewCertificateExpiryCritical
+        expr: agents_cloud_preview_certificate_remaining_seconds < 7 * 86400
+        for: 10m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "The preview TLS certificate expires in under 7 days"
+          description: "The certificate the preview gateway serves expires in {{ $value | humanizeDuration }}. Every preview stops when it does. Renew it now."
+          runbook_url: docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring
+
+      # A renewal written in two steps (certificate, then key) is refused
+      # until both files match, so allow 15 minutes before warning.
+      - alert: AgentsCloudPreviewCertificateReloadFailing
+        expr: agents_cloud_preview_certificate_reload_failing == 1
+        for: 15m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "The preview gateway refuses its changed TLS files"
+          description: "The preview certificate or key on disk changed but fails a startup check, so the gateway still serves the previous certificate. The control-plane log names the check."
+          runbook_url: docs/runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing
+
       - alert: AgentsCloudFleetNodeRevoked
         expr: delta(agents_cloud_nodes{state="Revoked"}[15m]) > 0
         for: 1m
