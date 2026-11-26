@@ -145,6 +145,7 @@ var authzNodeReceipts = map[string]string{
 	"transition-observation-result":             "the ownership observation, under a CP-signed launch grant",
 	"resume-retirement-execution":               "the resume retirement's execution",
 	"resume-retirement-result":                  "the resume retirement's receipt",
+	"resume-retirement-refusal":                 "a helper refusal of the resume retirement",
 	"resume-disposal-execution":                 "the retirement copy disposal's execution",
 	"resume-disposal-result":                    "the retirement copy disposal's receipt",
 	"refusal-result":                            "a prelaunch refusal observation of the resume retirement's resume",
@@ -315,6 +316,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/resume-retirement-authorize", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "resume-retirement-execution"},
 	{Path: "/v1/nodes/checkpoints/resume-retirement-complete", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "resume-retirement-result"},
+	{Path: "/v1/nodes/checkpoints/resume-retirement-refuse", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "resume-retirement-refusal"},
 	// Ordinary resume cleanup, disposal, recovery and their repairs.
 	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-next", Body: bodyOp, Resource: "ordinary-cleanup"},
 	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize", Body: bodyOp, Resource: "ordinary-cleanup"},

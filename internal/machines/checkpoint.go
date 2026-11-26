@@ -18,6 +18,9 @@ import (
 type CheckpointOperation struct {
 	ResumeRetirementCommand *hostruntime.CheckpointResumeRetirementCommand `json:"resume_retirement_command,omitempty"`
 	ResumeRetirementReceipt *hostruntime.CheckpointResumeRetirementResult  `json:"resume_retirement_receipt,omitempty"`
+	// ResumeRetirementRefusal is set only on the historical view of a refused
+	// retirement operation (CKP-103); the current view never carries one.
+	ResumeRetirementRefusal *hostruntime.CheckpointResumeRetirementRefusal `json:"resume_retirement_refusal,omitempty"`
 	RetryOwnership          *checkpoint.Ownership                          `json:"retry_ownership,omitempty"`
 	CollectCommand          *hostruntime.CheckpointCollectCommand          `json:"collect_command,omitempty"`
 	CollectReceipt          *hostruntime.CheckpointCollectResult           `json:"collect_receipt,omitempty"`
@@ -43,7 +46,7 @@ type CheckpointOperation struct {
 	CreatedAt               time.Time                                      `json:"created_at"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id)`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL)`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation

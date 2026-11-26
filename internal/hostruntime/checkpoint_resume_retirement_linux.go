@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -126,7 +127,21 @@ func auditedRetirementHelper(p CheckpointResumeRetirementPolicy) bool {
 func (f *PersistentFleet) PrepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest) (CheckpointResumeRetirementPreparation, error) {
 	return f.prepareCheckpointResumeRetirement(ctx, q, auditedRetirementHelper, CurrentCheckpointCompatibility)
 }
-func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error), currentAuthorities ...*currentRetirementAuthority) (out CheckpointResumeRetirementPreparation, failure error) {
+func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error), currentAuthorities ...*currentRetirementAuthority) (CheckpointResumeRetirementPreparation, error) {
+	return f.prepareCheckpointResumeRetirementHooked(ctx, q, audit, observe, nil, currentAuthorities...)
+}
+
+// prepareCheckpointResumeRetirementHooked is the preparation with an optional
+// crash-injection hook around the durable refusal (CKP-103).
+//
+// A typed permanent mismatch (ResumeRetirementRefusedPolicy, Ownership or
+// Session) is decided under the manager and checkpoint abort locks. When no
+// retirement history of the attempt exists, it becomes a durable refusal
+// returned as *CheckpointResumeRetirementRefusedError; otherwise the original
+// error is returned and the completion path stays the only exit. A command
+// that already has a durable refusal is refused again with the same receipt
+// and the helper-set replay marker, before any other check.
+func (f *PersistentFleet) prepareCheckpointResumeRetirementHooked(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error), hook func(string) error, currentAuthorities ...*currentRetirementAuthority) (out CheckpointResumeRetirementPreparation, failure error) {
 	stage := "policy"
 	defer func() {
 		if failure != nil {
@@ -140,9 +155,13 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	f.mu.Lock()
 	policy := f.resumeRetirementPolicy
 	f.mu.Unlock()
-	if policy == nil || !audit(*policy) || policy.HistoricalHelperSHA256 != q.Command.HistoricalHelperSHA256 || (policy.Version == 1 && policy.HistoricalProvenanceSHA256 != q.Command.HistoricalProvenanceSHA256) {
+	if policy == nil || !audit(*policy) {
 		return z, ErrRecoveryRequired
 	}
+	// A configured, audited policy that names other historical digests than
+	// the immutable command can never accept it. It is refused under the
+	// locks below, not here.
+	policyMismatch := policy.HistoricalHelperSHA256 != q.Command.HistoricalHelperSHA256 || (policy.Version == 1 && policy.HistoricalProvenanceSHA256 != q.Command.HistoricalProvenanceSHA256)
 	work, cancel := context.WithDeadline(f.ctx, q.ExpiresAt)
 	stopRequest := context.AfterFunc(ctx, cancel)
 	defer stopRequest()
@@ -163,10 +182,20 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	if e = m.checkpointAbortLock(call); e != nil {
 		return z, e
 	}
+	stage = "refusal"
+	if prior, e := readRetirementRefusal(m.p.Workspace, q.Command); e != nil {
+		return z, e
+	} else if prior != nil {
+		return z, &CheckpointResumeRetirementRefusedError{Refusal: replayedReceipt(*prior)}
+	}
+	if policyMismatch {
+		return z, refuseResumeRetirementLocked(call, m.p.Workspace, q, ResumeRetirementRefusedPolicy, ErrRecoveryRequired, hook)
+	}
+	stage = "fleet_activity"
 	// The suspending helper keeps the source session whose exit Suspend proved;
 	// only that exact session is not fleet activity for this checkpoint.
 	if m.session != nil && !m.retainedExitedSourceLocked(q.Command.Resume.Manifest, q.Command.Resume.ManifestSHA256) {
-		return z, ErrRecoveryRequired
+		return z, refuseResumeRetirementLocked(call, m.p.Workspace, q, ResumeRetirementRefusedSession, ErrRecoveryRequired, hook)
 	}
 	stage = "absence"
 	if e = retirementAbsent(m.p.Workspace, q.Command.Resume.Identity.OperationID); e != nil {
@@ -304,6 +333,9 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	}
 	stage = "artifact_prepare"
 	s.prepared, e = s.store.PrepareUnlaunchedRetirement(call, q.Command.Resume.Manifest, q.Command.ExpectedOwnership)
+	if errors.Is(e, checkpoint.ErrOwnershipMismatch) {
+		return z, refuseResumeRetirementLocked(call, m.p.Workspace, q, ResumeRetirementRefusedOwnership, e, hook)
+	}
 	if e != nil {
 		return z, e
 	}
@@ -413,6 +445,11 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 	}
 	if err := ctx.Err(); err != nil {
 		return z, err
+	}
+	// CKP-103: a refused command is never executed, whatever session exists;
+	// checked before the retained source session is dropped.
+	if prior, err := readRetirementRefusal(s.manager.p.Workspace, e.Command); err != nil || prior != nil {
+		return z, ErrRecoveryRequired
 	}
 	// As checkpoint cleanup does, drop the retained exited source session before
 	// the first durable write. The manager lock has been held since preparation.
@@ -571,7 +608,7 @@ func retirementWriteExactFrom(root int, dir, name string, v any, staging string)
 	return retirementAtomicPublishFrom(root, dst, staging, name, v)
 }
 func retirementEnsureDirectory(root int, name string) (int, error) {
-	if name != "ordinary-resume-disposals" && name != "ordinary-resume-quarantine" && name != "ordinary-resume-recovery" && name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" {
+	if name != "ordinary-resume-disposals" && name != "ordinary-resume-quarantine" && name != "ordinary-resume-recovery" && name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" && name != resumeRetirementRefusalFamily {
 		return -1, ErrInvalid
 	}
 	if e := durableNamespace("mkdir", "ensure:"+name, func() error { return unix.Mkdirat(root, name, 0700) }); e != nil && e != unix.EEXIST {
@@ -683,7 +720,7 @@ func retirementAtomicPublish(root, dst int, name string, v any) error {
 	return retirementAtomicPublishFrom(root, dst, "checkpoint-resume-retirements", name, v)
 }
 func retirementAtomicPublishFrom(root, dst int, staging, name string, v any) error {
-	if staging != "ordinary-resume-disposals" && staging != "checkpoint-resume-retirements" && staging != "ordinary-resume-recovery" {
+	if staging != "ordinary-resume-disposals" && staging != "checkpoint-resume-retirements" && staging != "ordinary-resume-recovery" && staging != resumeRetirementRefusalFamily {
 		return ErrInvalid
 	}
 	if filepath.Base(name) != name {

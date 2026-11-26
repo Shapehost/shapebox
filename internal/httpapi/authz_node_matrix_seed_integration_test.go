@@ -52,6 +52,7 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 	},
 	"resume-retirement-execution": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementExecution() },
 	"resume-retirement-result":    func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementResult() },
+	"resume-retirement-refusal":   func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementRefusal() },
 	"resume-disposal-execution": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.ResumeDisposalExecution(admissiontest.ResumeDisposal())
 	},
