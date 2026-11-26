@@ -160,7 +160,12 @@ manual removal of the objects or records is outside the safety rules.
   `TestCreateInterruptRecoveryReceiptGapRevalidates`,
   `TestCreateInterruptReceiptCauseBindsStartProof`,
   `TestCreateInterruptTerminalWithoutReceiptHoldsProofs`,
-  `TestCreateInterruptProductionAbsenceProof`.
+  `TestCreateInterruptProductionAbsenceProof`,
+  `TestCreateInterruptLiveLaunchedProcessRefuses`,
+  `TestCreateInterruptFailedCleanStartIsNotRecovered`,
+  `TestCreateInterruptReceiptStatusIsBound`,
+  `TestCreateInterruptRestartLaunchIsNotACreate`. The last four were added
+  in review because a mutant of each gate survived the matrices.
   `TestCreateInterruptDriverMirrorsProductionOrder` pins the driver's order
   against the production source.
 - The control-plane reservation release is covered by the existing PostgreSQL
