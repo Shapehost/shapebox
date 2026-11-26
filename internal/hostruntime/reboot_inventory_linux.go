@@ -89,6 +89,9 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 		}
 		parts := strings.Split(name, "/")
 		if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && name != "runtime-base-profile.json" {
+			if reason, ok := inventoryRefusedRootContexts[parts[0]]; ok {
+				return &RecoveryInventoryRefusal{Reason: reason, Path: name}
+			}
 			return &RecoveryInventoryRefusal{Reason: "unsupported_root_context", Path: name}
 		}
 		if len(parts) > 1 && parts[0] == "fleet" {
@@ -106,6 +109,9 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 			}
 			if parts[2] == persistentDeletionFamily {
 				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: name}
+			}
+			if reason, ok := inventoryRefusedOwnerFamilies[parts[2]]; ok {
+				return &RecoveryInventoryRefusal{Reason: reason, Path: name}
 			}
 			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
 		}
@@ -455,7 +461,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, fleetRetiredRouteFamily,
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, fleetRetiredRouteFamily, execRetirementFamily, persistentRecoveryFamily,
 		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily, resumeRetirementRefusalFamily,
 		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
 		return true
@@ -1056,6 +1062,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 	}
 	if e := s.inspectShutdownHistory(owner, stops); e != nil {
+		return e
+	}
+	if e := s.inspectPersistentRecovery(owner, routes, intents, starts, stops, prepared, launched); e != nil {
+		return e
+	}
+	if e := s.inspectExecRetirement(q, owner); e != nil {
 		return e
 	}
 	if e := s.inspectRetainedNetwork(owner, prepared, routes); e != nil {
