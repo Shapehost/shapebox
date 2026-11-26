@@ -58,6 +58,12 @@ func TestResumeRetirementRefusalHandlerDecidesByReceiptAndMarker(t *testing.T) {
 	for _, kind := range []string{"fresh", "fresh_after_grant_expiry", "replay_earlier_request", "fresh_before_grant", "fresh_other_request", "marker_other_refusal", "foreign_command", "untyped_error", "trust_rotated"} {
 		t.Run(kind, func(t *testing.T) {
 			c := retirementHelperCommand()
+			if kind == "replay_earlier_request" {
+				// The replayed refusal is stamped more than the grant's 5 s
+				// issue skew before this grant: only a verification at
+				// entry accepts it.
+				time.Sleep(6500 * time.Millisecond)
+			}
 			now := time.Now().UTC()
 			window := 20 * time.Second
 			if kind == "fresh_after_grant_expiry" {

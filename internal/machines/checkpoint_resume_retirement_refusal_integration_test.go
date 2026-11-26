@@ -216,6 +216,26 @@ func TestRefusedResumeRetirementSettlesBackToResuming(t *testing.T) {
 	if typed, e := rebootTypedResumeDisposals(ctx, tx, cp); e != nil || len(typed) != 1 {
 		t.Fatal("refused history breaks reboot disposal binding", len(typed), e)
 	}
+	// With the checkpoint retired and every operation settled, the refused
+	// retirement is not unfinished machine authority for reboot retirement or
+	// reboot collection.
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='retired' WHERE id=$1`, r.ID); e != nil {
+		t.Fatal(e)
+	}
+	var pending int
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM operations WHERE project_id=$1 AND status IN('pending','running') AND desired_state->>'machine_id'=$2`, execProject, current.MachineID).Scan(&pending); e != nil || pending != 0 {
+		t.Fatal("unsettled operations", pending, e)
+	}
+	if busy, e := rebootRetirementBusy(ctx, tx, execProject, current.MachineID); e != nil || busy {
+		t.Fatal("refused retirement keeps reboot retirement busy", busy, e)
+	}
+	if busy, e := rebootCollectionBusy(ctx, tx, execProject, current.MachineID, ""); e != nil || busy {
+		t.Fatal("refused retirement keeps reboot collection busy", busy, e)
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE checkpoint_resume_retirements SET result=NULL,retry_ownership=NULL,completed_at=NULL WHERE operation_id=$1`, q2.Command.OperationID); e == nil {
+		t.Fatal("completed history rewritten")
+	}
+	tx.Rollback()
 	if _, replayed, e = s.RefuseCheckpointResumeRetirement(ctx, cert, refusal); e != nil || !replayed {
 		t.Fatal("historical refusal replay after completion", e)
 	}
