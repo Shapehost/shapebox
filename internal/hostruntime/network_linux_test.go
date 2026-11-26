@@ -67,3 +67,49 @@ func TestSmokeSpoofProbesPinGatewayNeighbor(t *testing.T) {
 		t.Fatal("spoof-mac probe no longer forges the MAC on the assigned address", spoof)
 	}
 }
+
+// SEC-06: smoke setup loads the namespace inet table and its ARP guard in its
+// first command, one nft transaction in the VM namespace, bound to the smoke
+// guest's address and MAC. Nothing else runs after that command fails.
+func TestSmokeSetupInstallsARPGuardInOneTransaction(t *testing.T) {
+	requireForwarding(t)
+	requirePoolTransactionLock(t)
+	n := newSmokeNetwork("0123456789abcdef", "ac-smoke-test")
+	var loads []string
+	after := 0
+	n.executor = func(_ context.Context, input, binary string, args ...string) ([]byte, error) {
+		command := binary + " " + strings.Join(args, " ")
+		switch {
+		case len(loads) > 0:
+			after++
+			return nil, errors.New("unexpected command after the failed namespace load")
+		case strings.HasSuffix(command, "/usr/sbin/nft -f -"):
+			loads = append(loads, input)
+			if !strings.Contains(command, "netns exec ac-smoke-test /usr/sbin/nft") {
+				t.Fatal("namespace policy loaded outside the VM namespace:", command)
+			}
+			return nil, errors.New("stop after the namespace load")
+		case strings.Contains(command, "route show default"):
+			return []byte(`[{"dev":"eth0"}]`), nil
+		case binary == "/usr/sbin/nft":
+			return []byte(`{"nftables":[]}`), nil
+		default:
+			return []byte(`[]`), nil
+		}
+	}
+	if e := n.setup(context.Background(), 61001); e == nil {
+		t.Fatal("setup ignored the failed namespace load")
+	}
+	n.cleanup(context.Background())
+	if len(loads) != 1 || after != 0 {
+		t.Fatalf("namespace policy loads %d, commands after the failed load %d", len(loads), after)
+	}
+	if loads[0] != smokeNamespacePolicy(n.table, n.inner, n.limits) || !strings.Contains(loads[0], "table inet "+n.table+" {") || !strings.Contains(loads[0], "table arp "+n.table+" {") {
+		t.Fatalf("smoke namespace transaction is not the inet table plus its ARP guard:\n%s", loads[0])
+	}
+	for _, bound := range []string{`"tap0" ether saddr != 06:00:0a:fa:00:02 counter name arp_spoof_drops`, "arp saddr ether != 06:00:0a:fa:00:02 ", "arp saddr ip != 10.250.0.2 "} {
+		if !strings.Contains(loads[0], bound) {
+			t.Fatal("smoke ARP guard not bound to the smoke guest:", bound)
+		}
+	}
+}

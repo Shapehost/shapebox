@@ -55,9 +55,13 @@ func (k *kernelLab) expectARPGuard(t *testing.T, g1, g2 poolAddresses) {
 		t.Fatal("non-request/reply ARP operation not counted")
 	}
 	// Valid ARP fields in a frame from another MAC: dropped on the Ethernet
-	// source alone.
+	// source alone: V1 learns nothing from it.
+	k.run("V1", "ip", "neigh", "flush", "dev", "tap0")
 	spoof = k.arpCounter("V1", "arp_spoof_drops")
 	k.sendARPFrom(t, "G1", g2.MAC, 1, g1.MAC, g1.GuestIP, g1.Gateway)
+	if got := k.waitNeighbor("V1", g1.GuestIP, false); got != "" {
+		t.Fatalf("ARP from a forged Ethernet source learned: %q", got)
+	}
 	if k.arpCounter("V1", "arp_spoof_drops") <= spoof {
 		t.Fatal("ARP from a forged Ethernet source not counted")
 	}

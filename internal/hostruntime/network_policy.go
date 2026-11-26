@@ -162,6 +162,14 @@ func guestARPPolicy(table, ingress, guestIP, mac string) string {
 `, table, ingress, guestIP, mac)
 }
 
+// smokeNamespacePolicy is the complete VM-namespace ruleset of the smoke
+// network (smokeNetwork.setup): its inet table and the ARP guard bound to the
+// smoke guest's fixed address and MAC (runner_linux.go configures the same MAC
+// on the guest).
+func smokeNamespacePolicy(table, egress string, limits runtimeprofile.NetworkLimits) string {
+	return guestNamespacePolicy(networkPolicy(table, "tap0", egress, false, limits), table, "tap0", "10.250.0.2", "06:00:0a:fa:00:02")
+}
+
 // guestNamespacePolicy is the complete VM-namespace ruleset: the inet table
 // and its ARP guard, loaded by one nft -f transaction so neither exists alone.
 func guestNamespacePolicy(inet, table, ingress, guestIP, mac string) string {

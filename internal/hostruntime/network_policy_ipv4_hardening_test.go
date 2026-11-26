@@ -171,7 +171,7 @@ func arpTopologies(t *testing.T) []arpTopology {
 	t.Helper()
 	out := []arpTopology{}
 	for _, g := range allTopologies(t) {
-		text := guestNamespacePolicy(networkPolicy("acsm_smoke", "tap0", g.inner, false, testGuestLimits), "acsm_smoke", "tap0", "10.250.0.2", "06:00:0a:fa:00:02")
+		text := smokeNamespacePolicy("acsm_smoke", g.inner, testGuestLimits)
 		if g.slot != 0 {
 			text = poolNamespacePolicy(fmt.Sprintf("acpn_%010d", g.slot), g.inner, g.a, testGuestLimits)
 		}
@@ -299,7 +299,7 @@ func TestGuestNamespacePolicyStructureEveryProfileAndSlot(t *testing.T) {
 			t.Fatalf("%s: ARP guard not bound to %s/%s", label, ip, mac)
 		}
 	}
-	check("smoke", guestNamespacePolicy(networkPolicy("acsm_smoke", "tap0", "acismoke0001", false, testGuestLimits), "acsm_smoke", "tap0", "10.250.0.2", "06:00:0a:fa:00:02"), networkPolicy("acsm_smoke", "tap0", "acismoke0001", false, testGuestLimits), "acsm_smoke", "10.250.0.2", "06:00:0a:fa:00:02")
+	check("smoke", smokeNamespacePolicy("acsm_smoke", "acismoke0001", testGuestLimits), networkPolicy("acsm_smoke", "tap0", "acismoke0001", false, testGuestLimits), "acsm_smoke", "10.250.0.2", "06:00:0a:fa:00:02")
 	for slot := 1; slot <= persistentNetworkSlots; slot++ {
 		a := persistentPoolAddresses(slot)
 		table := fmt.Sprintf("acpn_%010d", slot)
