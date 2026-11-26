@@ -19,7 +19,7 @@ restore no member may be the source's CA. The rest of K2 is not built: the rotat
 `node-ca-rotation` commands, the audit events and the startup refusal of a retired CA. Its
 `cutover` precondition needs K3's `node_ca_trust` report and the laggard policy (Q7). **The
 identity part of K6 is built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `KeyIdentity` records the node CA's public-key identity
-(`node_ca_spki_sha256`, SHA-256 of the SubjectPublicKeyInfo) in manifests, bundle headers and
+(`node_ca_spki_sha256`, SHA-256 of the SubjectPublicKeyInfo re-encoded from the parsed key) in manifests, bundle headers and
 receipts, and after a fenced restore the startup gate refuses any loaded CA, active or
 verify-only, that has the source CA's key. A receipt without the field (older restore, or a
 backup from an older release) keeps the certificate-hash comparison, so a CA re-signed with the

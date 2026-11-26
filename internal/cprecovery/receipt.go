@@ -152,7 +152,11 @@ func loadedCA(certPEM []byte) (KeyIdentity, error) {
 	if err != nil {
 		return KeyIdentity{}, err
 	}
-	return KeyIdentity{NodeCACertSHA256: sha256Hex(cert.Raw), NodeCASPKISHA256: sha256Hex(cert.RawSubjectPublicKeyInfo)}, nil
+	spki, err := caKeyIdentity(cert)
+	if err != nil {
+		return KeyIdentity{}, err
+	}
+	return KeyIdentity{NodeCACertSHA256: sha256Hex(cert.Raw), NodeCASPKISHA256: spki}, nil
 }
 
 // CheckConfig enforces identity separation: a fenced restore must serve a
@@ -202,6 +206,10 @@ func (r Receipt) CheckKeys(nodeCACertPEM []byte, executionSigningPublicKey strin
 	}
 	loaded.ExecutionSigningPublicKey = executionSigningPublicKey
 	if loaded.NodeCACertSHA256 != r.Keys.NodeCACertSHA256 || loaded.ExecutionSigningPublicKey != r.Keys.ExecutionSigningPublicKey {
+		return errStartup
+	}
+	// A recorded CA key identity must be the loaded CA's.
+	if r.Keys.NodeCASPKISHA256 != "" && loaded.NodeCASPKISHA256 != r.Keys.NodeCASPKISHA256 {
 		return errStartup
 	}
 	if r.SourceKeys != nil && loaded.sharesKey(*r.SourceKeys) {

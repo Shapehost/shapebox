@@ -32,8 +32,9 @@ import (
 // deliberately not exported.
 //
 // NodeCASPKISHA256 is the SHA-256 of the node CA certificate's
-// SubjectPublicKeyInfo: the identity of the CA key, which a certificate
-// re-signed with that key shares (OPS-05 K6, the public-key part of the
+// SubjectPublicKeyInfo, DER re-encoded from the parsed key (caKeyIdentity):
+// the identity of the CA key, which a certificate re-signed with that key
+// shares (OPS-05 K6, the public-key part of the
 // planned KeyIdentity v2, docs/design/authority-key-rotation.md §4.4). It is
 // optional: manifests, bundle headers and receipts written before it existed
 // omit it, and every comparison then falls back to the certificate hash.
@@ -150,7 +151,9 @@ func (m keyMaterial) identity() (KeyIdentity, error) {
 			return id, err
 		}
 		id.NodeCACertSHA256 = sha256Hex(cert.Raw)
-		id.NodeCASPKISHA256 = sha256Hex(cert.RawSubjectPublicKeyInfo)
+		if id.NodeCASPKISHA256, err = caKeyIdentity(cert); err != nil {
+			return id, err
+		}
 		id.NodeCANotAfter = cert.NotAfter.UTC().Format(time.RFC3339)
 	}
 	if m.ExecutionSigningKeyPEM != "" {
@@ -166,6 +169,21 @@ func (m keyMaterial) identity() (KeyIdentity, error) {
 		}
 	}
 	return id, nil
+}
+
+// caKeyIdentity is the SHA-256 of the CA's SubjectPublicKeyInfo as
+// crypto/x509 encodes the parsed public key. The certificate's raw
+// SubjectPublicKeyInfo bytes are not used: crypto/x509 and nodepki accept a
+// certificate whose SubjectPublicKeyInfo (or, for P-256, its algorithm
+// identifier) carries trailing data, so the same key can appear under
+// different raw bytes. Re-encoding gives every certificate for one key the
+// same identity. For a certificate crypto/x509 wrote, the two are equal.
+func caKeyIdentity(cert *x509.Certificate) (string, error) {
+	der, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if err != nil {
+		return "", errors.New("node CA public key is unsupported")
+	}
+	return sha256Hex(der), nil
 }
 
 func caCertificate(raw []byte) (*x509.Certificate, error) {
