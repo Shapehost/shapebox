@@ -110,3 +110,50 @@ func TestRejectBadCSRAndCAKeys(t *testing.T) {
 		t.Fatal("short CA validity accepted")
 	}
 }
+
+// The node CA lasts one calendar year from creation (OPS-05 §1.1: the cliff
+// the K0 expiry metric and alerts watch).
+func TestCreateCAValidOneYear(t *testing.T) {
+	issuer, now := testIssuer(t)
+	if !issuer.NotAfter().Equal(now.AddDate(1, 0, 0)) || !issuer.NotBefore().Equal(now.Add(-time.Minute)) {
+		t.Fatalf("CA validity %s..%s, want %s..%s", issuer.NotBefore(), issuer.NotAfter(), now.Add(-time.Minute), now.AddDate(1, 0, 0))
+	}
+}
+
+// CanCover is exactly the rule issueAt enforces: the CA must be valid now and
+// still valid strictly after a one-hour certificate issued now expires.
+func TestCanCoverBoundaryMatchesIssuer(t *testing.T) {
+	issuer, _ := testIssuer(t)
+	_, csrPEM, err := GenerateAgentCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := ParseCSR(csrPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := issuer.NotAfter().Add(-CertificateLifetime)
+	for _, c := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"before not-before", issuer.NotBefore().Add(-time.Nanosecond), false},
+		{"at not-before", issuer.NotBefore(), true},
+		{"just inside the last hour", last.Add(-time.Nanosecond), true},
+		{"exactly one hour before not-after", last, false},
+		{"inside the last hour", last.Add(time.Minute), false},
+		{"after not-after", issuer.NotAfter().Add(time.Second), false},
+	} {
+		if got := issuer.CanCover(c.at); got != c.want {
+			t.Errorf("%s: CanCover = %v, want %v", c.name, got, c.want)
+		}
+		_, _, err := issuer.issueAt(csr, "node", "pool", c.at)
+		if (err == nil) != c.want {
+			t.Errorf("%s: issueAt err = %v, want success %v", c.name, err, c.want)
+		}
+	}
+	if CertificateLifetime != time.Hour {
+		t.Fatalf("node certificate lifetime %s, want 1h", CertificateLifetime)
+	}
+}

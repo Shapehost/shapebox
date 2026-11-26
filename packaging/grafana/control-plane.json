@@ -987,6 +987,117 @@
       }
     },
     {
+      "id": 47,
+      "type": "timeseries",
+      "title": "Node CA validity left",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 60
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_node_ca_remaining_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "description": "AgentsCloudNodeCAExpiring (60 days) and AgentsCloudNodeCAExpiryCritical (14 days). Issuance stops one hour before 0; no series value (NaN) means no node CA is configured.",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 48,
+      "type": "table",
+      "title": "Node CA and authority keys",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 60
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_node_ca_can_issue_node_certificate{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "can issue {{instance}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_node_ca_not_after_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "legendFormat": "not after {{instance}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_authority_key_info{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{authority}} {{sha256_prefix}}"
+        }
+      ],
+      "description": "can issue: AgentsCloudNodeCACannotIssue pages at 0. not after: the node CA expiry date. authority key info: SHA-256 prefixes of the loaded node CA file and execution key_id.",
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
       "id": 25,
       "type": "row",
       "title": "Machines and storage",

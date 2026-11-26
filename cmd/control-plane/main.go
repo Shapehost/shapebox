@@ -107,6 +107,7 @@ func run() error {
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string
 	var nodeCAPEM []byte
+	var nodeIssuer *nodepki.Issuer
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -124,6 +125,7 @@ func run() error {
 		if nodeSigner, e := executiongrant.NewSigner(keyPEM); e == nil {
 			nodeSigningPublic = nodeSigner.PublicKey()
 		}
+		nodeIssuer = issuer
 		nodeStore = enrollment.NewStore(db, issuer)
 		nodeRoots = x509.NewCertPool()
 		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
@@ -149,6 +151,11 @@ func run() error {
 			return errors.New("restored installation keys are missing or do not match the restored metadata")
 		}
 	}
+	executionKeyID := ""
+	if executionSigner != nil {
+		executionKeyID = executionSigner.KeyID()
+	}
+	authority := newAuthorityState(nodeIssuer, nodeCAPEM, executionKeyID)
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
 	defer cancelRelay()
 	var broker *terminalrelay.Broker
@@ -220,6 +227,7 @@ func run() error {
 		}
 		handler = observability.http.Wrap(handler)
 	}
+	reportAuthority(os.Stderr, observability, authority, time.Now())
 	handler = correlate(handler)
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
