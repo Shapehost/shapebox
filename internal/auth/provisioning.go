@@ -49,6 +49,8 @@ func validProvision(action string, p ProvisionSpec) bool {
 		return ok && email == p.Email && p.Name == "" && p.OwnerID == "" && p.ProjectID == "" && p.UserID == "" && p.Role == ""
 	case "project.create":
 		return len(p.Name) > 0 && len(p.Name) <= 256 && utf8.ValidString(p.Name) && strings.TrimSpace(p.Name) == p.Name && strings.IndexFunc(p.Name, unicode.IsControl) < 0 && provisionID(p.OwnerID) && p.Email == "" && p.ProjectID == "" && p.UserID == "" && p.Role == ""
+	case "user.disable":
+		return provisionID(p.UserID) && p.Email == "" && p.Name == "" && p.OwnerID == "" && p.ProjectID == "" && p.Role == ""
 	case "member.set", "member.remove":
 		return provisionID(p.ProjectID) && provisionID(p.UserID) && p.Email == "" && p.Name == "" && p.OwnerID == "" && (action == "member.set" && provisionRole(p.Role) || action == "member.remove" && p.Role == "")
 	}
@@ -182,6 +184,10 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		if _, e = tx.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,'owner')`, result.ProjectID, p.OwnerID); e != nil {
 			return zero, e
 		}
+	case "user.disable":
+		if e = disableProvisionUser(ctx, tx, p.UserID); e != nil {
+			return zero, e
+		}
 	default:
 		var project string
 		e = tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id=$1 FOR UPDATE`, p.ProjectID).Scan(&project)
@@ -233,6 +239,42 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		return zero, e
 	}
 	return result, tx.Commit()
+}
+
+// disableProvisionUser disables an ordinary account and revokes every one of
+// its sessions in the same transaction, so browser authentication and every
+// session-bound ticket/lease/stream check (which test revoked_at) refuse it as
+// soon as the change commits. Platform administrators cannot be disabled here
+// (that would allow removing the last recovery-capable administrator), and an
+// account that is the last enabled owner of a project is refused like the
+// last-owner removal. Disabling an already-disabled account still revokes any
+// remaining session and records a receipt. Memberships and OIDC mappings are
+// kept so the change is auditable; disabled accounts cannot log in.
+func disableProvisionUser(ctx context.Context, tx *sql.Tx, id string) error {
+	var admin bool
+	e := tx.QueryRowContext(ctx, `SELECT platform_admin FROM auth_users WHERE id=$1 FOR UPDATE`, id).Scan(&admin)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if e != nil {
+		return e
+	}
+	if admin {
+		return ErrProvisionConflict
+	}
+	var sole bool
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_memberships m WHERE m.user_id=$1 AND m.role='owner' AND NOT EXISTS(SELECT 1 FROM project_memberships o JOIN auth_users u ON u.id=o.user_id WHERE o.project_id=m.project_id AND o.role='owner' AND o.user_id<>$1 AND u.disabled_at IS NULL))`, id).Scan(&sole)
+	if e != nil {
+		return e
+	}
+	if sole {
+		return ErrProvisionConflict
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE auth_users SET disabled_at=COALESCE(disabled_at,clock_timestamp()) WHERE id=$1`, id); e != nil {
+		return e
+	}
+	_, e = tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1`, id)
+	return e
 }
 func enabledProvisionUser(ctx context.Context, tx *sql.Tx, id string) error {
 	var found string
