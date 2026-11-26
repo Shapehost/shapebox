@@ -75,6 +75,11 @@ var rebootFenceExemptTables = map[string]string{
 	// its own failed attempt. The only writer goes through checkpointNode,
 	// which already refuses a reboot-fenced machine.
 	"checkpoint_resume_failures": "typed diagnostic cause of a failed resume attempt; evidence only, grants and changes nothing",
+	// The SEC-07 audit chain (0077) records actions; each is written in the
+	// transaction of an action whose own tables carry the fence, and a
+	// fenced action that rolls back takes its event with it.
+	"audit_events":     "append-only audit record of actions; grants and changes nothing",
+	"audit_chain_head": "audit chain tip; grants and changes nothing",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
