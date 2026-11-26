@@ -472,6 +472,21 @@ func TestSealRoundTripAndRefusals(t *testing.T) {
 	}
 }
 
+// A dump of 8 GiB or more does not fit a USTAR size field; sealing must
+// still accept it (PAX) and the reader must return the full size.
+func TestSealHeaderAllowsLargeDumps(t *testing.T) {
+	const size = 9 << 30
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	if err := tw.WriteHeader(sealMemberHeader(dumpFile, size)); err != nil {
+		t.Fatal("9 GiB member refused", err)
+	}
+	hdr, err := tar.NewReader(&b).Next()
+	if err != nil || hdr.Name != dumpFile || hdr.Size != size || hdr.Typeflag != tar.TypeReg {
+		t.Fatal(hdr, err)
+	}
+}
+
 func TestScheduleConfigValidation(t *testing.T) {
 	good := func() ScheduleConfig {
 		return ScheduleConfig{Version: 1, ServerConfig: "/etc/agents-cloud/control-plane.json", BackupRoot: "/var/lib/agents-cloud-backup", PostgresBin: "/usr/lib/postgresql/16/bin",

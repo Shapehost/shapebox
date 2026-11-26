@@ -171,6 +171,12 @@ func (s *sealReader) next() error {
 	return nil
 }
 
+// sealMemberHeader leaves the tar format to archive/tar: USTAR while the
+// size fits its 8 GiB field, PAX for a larger dump. tar.Reader reads both.
+func sealMemberHeader(name string, size int64) *tar.Header {
+	return &tar.Header{Name: name, Mode: 0o600, Size: size, Typeflag: tar.TypeReg}
+}
+
 // SealBackup writes dir/backup.sealed from the four protected files of a
 // backup that VerifyBackup accepts, then re-reads the sealed file and checks
 // every member against the manifest. It returns the sealed file's digest and
@@ -207,8 +213,7 @@ func SealBackup(dir, keyPath string) (FileDigest, string, error) {
 			if err != nil {
 				return err
 			}
-			hdr := &tar.Header{Name: name, Mode: 0o600, Size: st.Size(), Typeflag: tar.TypeReg, Format: tar.FormatUSTAR}
-			if err = tw.WriteHeader(hdr); err == nil {
+			if err = tw.WriteHeader(sealMemberHeader(name, st.Size())); err == nil {
 				var n int64
 				n, err = io.Copy(tw, f)
 				if err == nil && n != st.Size() {
