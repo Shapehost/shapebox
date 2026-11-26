@@ -292,7 +292,12 @@ vmctl user node-maintenance-plan … --node NODE
 **Check before you revoke:** `machines` is empty, `runtime_drained` is
 `true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:225-246`).
 For every project that used the node, `vmctl user snapshots --project P` lists
-no snapshot on it. The plan reads the database only. It is not evidence that a
+no snapshot on it whose `state` is not `deleted`. The list returns every row of
+the project, whatever its state (`internal/machines/snapshot.go:89`), and a
+typed snapshot delete keeps the row with `state='deleted'` and its node ID
+(`internal/machines/snapshot_delivery.go:337`). So the snapshots you deleted in
+[§3.2](#32-evacuate-or-accept-the-loss) stay listed; only a non-deleted one
+blocks the revocation. The plan reads the database only. It is not evidence that a
 runtime stopped ([maintenance plan](../operator/upgrade.md#maintenance-plan)).
 If anything remains, resolve it now. After the revocation it can no longer be
 released ([AgentsCloudRevokedNodeHoldsCharged](alerts.md#agentscloudrevokednodeholdscharged)).
@@ -414,11 +419,23 @@ With managed IPv4 forwarding, roll it back while the services are inactive and
 ```sh
 vmctl node network-recover --config /etc/agents-cloud-services/network.json
 # {"status":"rolled_back","scope":"owned_same_boot_forwarding"}
+systemctl stop agents-cloud-network.service
+systemctl is-active agents-cloud-network.service    # must print: inactive
 ```
 
 `network-recover` takes only `--config` (`cmd/vmctl/services.go:28-35`). After a
 reboot, the rollback is outside its contract. Stop and escalate. This page does
 not cover that case.
+
+Stop the network unit **after** the rollback and before you archive it. It is a
+`Type=oneshot` unit with `RemainAfterExit=yes` and no `ExecStop`
+(`internal/serviceinstall/forwarding.go:110`), so it stays `active (exited)`
+after `network-recover` has rolled the sysctls back. Moving its file does not
+deactivate it. If it stays active, the new helper's dependency on it is
+already met, the new `network-prepare` never runs, and forwarding stays rolled
+back. Stopping it runs nothing, because the unit has no `ExecStop`. The retained
+d03d teardown does the same (`network-unit-stop`,
+[retained d03d teardown](retained-d03-installation-teardown.md)).
 
 Move the old installation aside. Do not delete it: keep it until the new node
 is verified. A rename inside one filesystem keeps inodes. `service-apply`
