@@ -306,6 +306,15 @@ func TestAbortStaleMultipartPageBound(t *testing.T) {
 	if e != nil || !report.Truncated || report.Aborted != 0 || report.SkippedRecent != maxMultipartPages {
 		t.Fatalf("%+v %v", report, e)
 	}
+	// A prefixed page larger than requested is a misbehaving provider:
+	// nothing on it is aborted.
+	f.uploads, f.pageSize = nil, maxMultipartPerPage+1
+	for i := 0; i < maxMultipartPerPage+1; i++ {
+		f.uploads = append(f.uploads, multipartUpload{fmt.Sprintf("lab/snapshots/projects/p/chunks/raw/%064x", i), fmt.Sprint("u", i), time.Now().Add(-48 * time.Hour)})
+	}
+	if report, e = s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour); !errors.Is(e, ErrUnavailable) || report.Aborted != 0 || len(f.aborted) != 0 {
+		t.Fatalf("oversized prefixed page accepted: %+v %v", report, e)
+	}
 }
 func recentBoundary() time.Duration { return time.Hour }
 
