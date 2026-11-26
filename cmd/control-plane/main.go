@@ -144,14 +144,13 @@ func run() error {
 			return errors.New("execution signing key must not reuse node CA key")
 		}
 	}
-	if restored != nil {
-		signerPublic := ""
-		if executionSigner != nil {
-			signerPublic = executionSigner.PublicKey()
-		}
-		if restored.CheckKeySet(nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic) != nil {
-			return errors.New("restored installation keys are missing or do not match the restored metadata")
-		}
+	signerPublic := ""
+	if executionSigner != nil {
+		signerPublic = executionSigner.PublicKey()
+	}
+	retiredExecutionKeys, err := restoredAuthority(restored, nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic, cfg.ExecutionRetiredPublicKeys)
+	if err != nil {
+		return err
 	}
 	executionKeyID := ""
 	if executionSigner != nil {
@@ -165,7 +164,7 @@ func run() error {
 		broker = terminalrelay.New(relayCtx)
 		defer broker.Close()
 	}
-	machineStore, err := machines.NewStoreWithExecutionKeys(db, executionSigner, cfg.ExecutionRetiredPublicKeys)
+	machineStore, err := machines.NewStoreWithExecutionKeys(db, executionSigner, retiredExecutionKeys)
 	if err != nil {
 		return errors.New("invalid retired execution verification keys")
 	}
@@ -397,6 +396,26 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 		case <-ticker.C:
 		}
 	}
+}
+
+// restoredAuthority is the startup gate on a restored installation's
+// authority keys. The loaded keys must be the ones its receipt names and,
+// after a fenced restore, not the source installation's (OPS-05 K1). It
+// returns the verification-only execution keys to load: after a fenced
+// restore the source execution key is added, unless the restore was made
+// because of its compromise, when listing it refuses startup.
+func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, nodeVerifyOnlyPEMs [][]byte, signerPublic string, configured []string) ([]string, error) {
+	if restored == nil {
+		return configured, nil
+	}
+	if restored.CheckKeySet(nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic) != nil {
+		return nil, errors.New("restored installation keys are missing, do not match the restored metadata, or are the source installation's keys")
+	}
+	retired, err := restored.ExecutionRetiredKeys(configured)
+	if err != nil {
+		return nil, errors.New("restored installation retired execution keys conflict with the restore receipt")
+	}
+	return retired, nil
 }
 
 // Both TLS configurations are loaded before either listener is opened.

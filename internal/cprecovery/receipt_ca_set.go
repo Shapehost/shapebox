@@ -10,7 +10,10 @@ package cprecovery
 // the verify-only CA (the successor made active, R2-R3). The execution key
 // check is unchanged. The other member is a CA the restore never saw. That
 // is what a rotation is, so it is allowed, and nodepki.NewTrustSet has
-// already refused a member equal to the active CA or sharing its key.
+// already refused a member equal to the active CA or sharing its key. After
+// a fenced restore (v2 receipt, OPS-05 K1) no member may be the source
+// installation's CA: the two installations never share an authority key,
+// as active or as verify-only.
 //
 // A configuration that has dropped the receipt's CA altogether (R4) is still
 // refused. Accepting it needs the rotation state of K2's later part to
@@ -30,7 +33,11 @@ func (r Receipt) CheckKeySet(activeCACertPEM []byte, verifyOnlyCACertPEMs [][]by
 		if err != nil {
 			return errStartup
 		}
-		if sha256Hex(cert.Raw) == r.Keys.NodeCACertSHA256 {
+		id := sha256Hex(cert.Raw)
+		if r.SourceKeys != nil && r.SourceKeys.NodeCACertSHA256 != "" && id == r.SourceKeys.NodeCACertSHA256 {
+			return errStartup
+		}
+		if id == r.Keys.NodeCACertSHA256 {
 			matched++
 			member = p
 		}

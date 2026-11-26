@@ -63,3 +63,27 @@ func TestReceiptCheckKeySetIsRotationAware(t *testing.T) {
 		}
 	}
 }
+
+// After a fenced restore (v2 receipt) the source installation's CA is never
+// loaded, as active or as verify-only, and the rotation-aware check still
+// holds for the target's own CA.
+func TestReceiptCheckKeySetRefusesSourceCA(t *testing.T) {
+	targetCA, targetHash := caPEMAndHash(t)
+	sourceCA, sourceHash := caPEMAndHash(t)
+	next, _ := caPEMAndHash(t)
+	const exec = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const sourceExec = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	r := Receipt{Format: receiptFormatV2, Mode: ModeFenced, Keys: KeyIdentity{NodeCACertSHA256: targetHash, ExecutionSigningPublicKey: exec}, SourceKeys: &KeyIdentity{NodeCACertSHA256: sourceHash, ExecutionSigningPublicKey: sourceExec}, SourceExecutionKey: SourceExecutionKeyRetained}
+	if r.CheckKeySet(next, [][]byte{targetCA}, exec) != nil || r.CheckKeySet(targetCA, [][]byte{next}, exec) != nil {
+		t.Fatal("a rotated target CA set")
+	}
+	if r.CheckKeySet(targetCA, [][]byte{sourceCA}, exec) == nil {
+		t.Fatal("the source CA accepted as verify-only")
+	}
+	if r.CheckKeySet(sourceCA, [][]byte{targetCA}, exec) == nil {
+		t.Fatal("the source CA accepted as active")
+	}
+	if r.CheckKeySet(next, [][]byte{targetCA}, sourceExec) == nil {
+		t.Fatal("the source execution key accepted")
+	}
+}

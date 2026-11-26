@@ -28,7 +28,7 @@ parent or anywhere inside a Git work tree.
 | Part | Command | Contents | Sensitivity |
 |---|---|---|---|
 | Metadata backup directory | `backup` | `metadata.dump` (custom-format `pg_dump` of the application schema at the snapshot), `inventory.json`, `artifacts.json`, and `manifest.json` written last | Whole metadata database: tenant metadata, password hashes, token hashes. Store on encrypted, access-controlled storage |
-| Wrapped key bundle | `export-keys` | Node enrollment CA certificate and key, execution-grant signing key, sealed with AES-256-GCM. Only a public header (key fingerprints, source origin, wrapping-key id) is readable | Ciphertext; useless without the wrapping key |
+| Wrapped key bundle | `export-keys` | Node enrollment CA certificate and key, execution-grant signing key, sealed with AES-256-GCM. Only a public header (key fingerprints, source origin, wrapping-key id) is readable. Needed only for a **takeover** restore; a fenced restore never opens it (OPS-05 K1) | Ciphertext; useless without the wrapping key |
 | Wrapping key and object-store access | `generate-wrapping-key`; publication backend file and credentials | 32-byte random key; the publication destination identity and its credentials | Secret. Hold in separate custody from both of the above (D-04) |
 
 `manifest.json` records only public identities: the node CA certificate
@@ -73,13 +73,19 @@ control-plane-recovery backup --config /etc/agents-cloud/server.json \
 # Verify integrity and full artifact readability at any time:
 control-plane-recovery verify-backup --backup /PROTECTED/backups/cp-... \
   --publication-backend /CUSTODY/publication-backend.json
+
+# Inside custody, prove the bundle still opens and holds the keys this backup
+# records (installs and writes nothing):
+control-plane-recovery verify-key-bundle --backup /PROTECTED/backups/cp-... \
+  --keys /CUSTODY/keys-....bundle --wrapping-key /CUSTODY/wrapping.key
 ```
 
 The backup refuses, before creating its output directory, an installation
 that configures no authority keys (no node enrollment CA and no execution
-signing key). A restore always needs a wrapped key bundle whose identity equals
-the one in `manifest.json`, and `export-keys` refuses an installation without
-keys, so such a backup would seal but could never be restored. Configure the
+signing key). A takeover restore needs a wrapped key bundle whose identity
+equals the one in `manifest.json`, a fenced restore replaces each recorded key
+with a fresh one, and `export-keys` refuses an installation without keys, so
+such a backup would seal but could never be restored. Configure the
 keys first. A key-less backup sealed by an older release is refused by
 `restore` at its `keys` stage, before the attestation or target configuration
 is read.
@@ -104,18 +110,30 @@ writer), so its cost is linear in the referenced logical bytes.
      schema name (the schema must not exist; for `public` it must be empty);
    - a new `external_origin` (required for `fenced`);
    - `node_ca_cert_file`, `node_ca_key_file`, `execution_signing_key_file`
-     paths that do not exist yet, under protected directories;
+     paths that do not exist yet, under protected directories (the restore
+     creates the keys there: fresh ones for `fenced`, the source's for
+     `takeover`);
+   - for `fenced`, any `execution_retired_public_keys` the target needs of its
+     own (at most three; the restore adds the source key itself, see below).
+     After a key compromise it must not list the source execution key;
    - `recovery_receipt_file`: a new path under a protected directory;
    - fresh TLS (and, if used, OIDC/preview) material for the target.
-4. Run the restore:
+4. Run the restore. A fenced restore takes **no key bundle and no wrapping
+   key**; it refuses them, so neither travels to the target:
 
    ```sh
    control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
-     --keys /CUSTODY/keys-....bundle --wrapping-key /CUSTODY/wrapping.key \
      --target-config /etc/agents-cloud-restored/server.json \
      --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
+     [--source-execution-key compromised] \
      --publication-backend /CUSTODY/publication-backend.json
    ```
+
+   Use `--source-execution-key compromised` when the restore is made because
+   the source's execution key (or the source CP host) may be compromised. A
+   takeover adds `--keys /CUSTODY/keys-....bundle --wrapping-key
+   /CUSTODY/wrapping.key --attestation FILE` and takes no
+   `--source-execution-key`.
 
 5. Start the control plane with the target configuration and record when it
    reports serving (`t_serving`). Then follow the node and user steps below.
@@ -123,15 +141,23 @@ writer), so its cost is linear in the referenced logical bytes.
 The restore verifies, in order, and refuses **before touching the target** if
 any check fails:
 
+- identity mode and its key inputs, before the backup is read (fenced: no
+  bundle or wrapping key, and a `retained` or `compromised` source execution
+  key; takeover: a bundle and a wrapping key);
 - backup directory protection and every sealed file digest; migration
   identities equal to this release; the manifest records at least one
-  authority key;
-- identity mode and, for takeover, the attestation;
+  authority key; for takeover, the attestation;
 - target configuration: receipt and key paths new, origin separation, the
-  same set of authority keys as the backup;
-- the key bundle decrypts with the wrapping key, its authenticated header and
-  decrypted material match, the CA certificate and key form a valid issuer and
-  both keys equal the identities recorded in `manifest.json`;
+  same set of authority keys as the backup; for fenced, the retired execution
+  keys follow the source-key disposition (below);
+- **fenced:** a fresh node CA (`nodepki.CreateCA`, one year, the same as
+  `vmctl node-ca-init`) and a fresh execution signing key are generated in
+  memory, one for each key the backup records, and each must differ from the
+  source's. The source's private keys are never read, decrypted or written;
+- **takeover:** the key bundle decrypts with the wrapping key, its
+  authenticated header and decrypted material match, the CA certificate and
+  key form a valid issuer and both keys equal the identities recorded in
+  `manifest.json`;
 - **every referenced artifact** is present and matches its pinned manifest
   digest, chunk digests and both full disk digests on a backend whose identity
   equals the one recorded at publication time;
@@ -156,7 +182,21 @@ attestation present for takeover), its target origin equals the configured
 `external_origin` (and a fenced restore differs from the original origin), the
 selected schema and the leading `schema_migrations` rows match the restored
 plan before migrations run, and the loaded node CA certificate and execution
-signing public key equal the restored identities. Keep the field for the life
+signing public key equal the restored identities.
+
+A fenced restore writes receipt format **v2**: `keys` holds the target's fresh
+identities and `source_keys` the source's (from `manifest.json`), with
+`source_execution_key` set to `retained` or `compromised`. The gate refuses a
+v2 receipt whose target keys share a key with `source_keys`, and refuses to
+start when the loaded CA certificate or execution key is the source's, even
+mixed with a target key. With `retained`, the control plane adds the source
+execution public key to `execution_retired_public_keys` itself (verify-only:
+retained records signed by the source still verify for inspection and
+cleanup; no new execution is authorized under it). With `compromised`, it is
+never added, and the control plane refuses to start if the configuration
+lists it, so the source's retained records fail closed. A takeover, and a
+fenced restore made by an older release, writes v1 and keeps the checks
+described above. Keep the field for the life
 of the restored installation. The gate is configuration-driven: the restored
 database carries no marker of its own, so a configuration without the field
 starts as an ordinary installation. Removing the field does not undo
@@ -175,8 +215,9 @@ refused; dropping it needs the rotation state of K2's later part.
 
 ## Identity, fencing and nodes
 
-A restored database plus restored keys is a second copy of the original's
-authority. Two installations must never both command the same nodes.
+A restored database is a second copy of the original's metadata. Two
+installations must never both command the same nodes, and since OPS-05 K1 a
+fenced restore no longer shares the original's authority keys.
 
 **Fenced (default)** — for drills, for standing up a replacement while the
 original's state is unknown, and whenever writes after the backup are
@@ -186,12 +227,18 @@ discards in-flight OIDC flows and expires unconsumed enrollment,
 certificate-recovery and administrator bootstrap tokens. The original's nodes therefore cannot
 authenticate to the restored installation and receive no commands from it;
 the original (if alive) is unaffected and stays authoritative for them. The
-restored installation must use a different `external_origin`.
+restored installation must use a different `external_origin`. It holds a new
+node CA and a new execution signing key, so it can neither mint certificates
+that chain to the original's CA nor sign grants the original's nodes accept,
+and a leak of the target's keys (often a drill host) does not reach the
+original. Grants the original has in flight stay valid there.
 
 To make a fenced installation primary after the original is decommissioned,
 **re-enroll** each host: confirm the original control plane is stopped and its
 database credentials revoked, then use a fresh one-use enrollment ticket from
-the restored installation (new node identity). Workloads that were running on
+the restored installation (new node identity). The fresh install writes the
+restored installation's `node-ca.pem` and runtime trust (its execution public
+key: `vmctl execution-key-public` on the target key). Workloads that were running on
 the original's nodes are not adopted; treat them as ambiguous runtimes and
 follow the fencing rule in plan §13 (no relaunch elsewhere without trusted
 evidence of power-off/termination). Remote publications listed in the backup
@@ -218,11 +265,14 @@ moved; sessions, OIDC flows and unconsumed tickets are still revoked, and the
 same origin may be served. If writes after the backup are possible, nodes may
 hold newer state than the restored metadata: use fenced mode and re-enrollment.
 
-Both installations hold the same CA and signing keys after a fenced restore.
-There is no CA or execution-key rotation feature yet; a long-lived parallel
-installation is therefore a custody risk and must not be operated beyond the
-drill or the decommissioning window (D-04). Node certificates are short-lived
-(one hour), so revoked identities also expire quickly. The restored
+Takeover is unchanged by OPS-05 K1: it installs the **source's** CA and
+signing keys from the bundle, because the nodes keep their identities and
+pins, and writes a v1 receipt. After a takeover only one live installation
+should hold the keys (the original is attested fenced), but the bundle has
+left custody. There is no CA or execution-key rotation feature yet (OPS-05
+K2–K8), so plan a re-install of the nodes with new keys if the takeover
+follows a key compromise (D-04). Node certificates are short-lived (one hour),
+so revoked identities also expire quickly. The restored
 installation holds no object-store credentials and its nodes are revoked, so
 it cannot delete artifacts the original still references.
 
@@ -265,8 +315,9 @@ seeded through the product admission/snapshot/publication flows, the CLI
 exports keys and takes the backup, a marker row is written, the source schema
 and server are destroyed, and the CLI restores into the separate target server,
 after which the real control plane is started and the startup gate is probed
-with impersonating origin, wrong execution key, tampered receipt and missing
-receipt. `... test WORKDIR` runs the integration test with negative cases.
+with impersonating origin, wrong execution key, the source's keys, tampered
+receipt and missing receipt. The key bundle is checked with
+`verify-key-bundle` on the custody side and is not given to the restore. `... test WORKDIR` runs the integration test with negative cases.
 Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
 
 ## Remaining gates
@@ -274,9 +325,11 @@ Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
 - Installed lab drill on the reviewed release with a realistic metadata volume
   and the lab object store, recorded with the measurement template above
   ([installed drill procedure](control-plane-dr-drill.md)).
-- Key custody decision (D-04): who holds the wrapping key and bundle, rotation,
-  and a CA/execution-key rotation feature so a fenced parallel installation
-  can stop sharing authority.
+- Key custody decision (D-04): who holds the wrapping key and bundle, and
+  rotation. A fenced restore no longer shares authority (OPS-05 K1); scheduled
+  and emergency CA/execution-key rotation (OPS-05 K2–K8,
+  [design](../design/authority-key-rotation.md)) and operator-supplied
+  pre-generated target keys are not built.
 - Object-store durability and the product's stated objectives (D-05/D-06),
   and off-site copies of backup directories. Scheduling, a restore check and
   local retention are now the [scheduled backup job](control-plane-backup-schedule.md)

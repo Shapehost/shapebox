@@ -1,8 +1,14 @@
 # Node CA and execution-key rotation, and restored-installation authority (design, OPS-05)
 
-Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit or
-on-disk format. Several decisions belong to the human owner. §8 lists them, and every
-section that depends on one marks it **HUMAN**.
+Status: **Proposed.** Several decisions belong to the human owner. §8 lists them, and every
+section that depends on one marks it **HUMAN**. **K1 is implemented** (fresh authority on
+fenced restore, receipt v2, `verify-key-bundle`, `--source-execution-key compromised`). It
+takes Q5 as proposed, pending the owner's answer: a fenced restore refuses the key bundle
+and never opens it. K1 deviates from §4.3 in two places. The source execution key becomes
+verify-only history through the receipt (the CP adds it to its retired keys at startup),
+not through an edit of the target configuration. Operator-supplied pre-generated target
+keys (`--node-ca-dir`, `--execution-key-file`) are not built. K0 (CA-expiry detection,
+[#696](https://github.com/ccycv/agents-cloud/pull/696)) is also implemented; K2–K8 are not.
 
 Base: `codex/network-retention-integration` at `9da8dd7f` (after #692). Every `path:line`
 citation is against that commit.
@@ -736,7 +742,13 @@ Items marked **[security design]** decide security properties.
    CA key? CP delivery removes a node visit, but lets a CA-key holder push a CA of its own.
 5. **Fenced restore without the bundle.** Accept that a fenced drill no longer opens the
    bundle on the target, with `verify-key-bundle` run in custody instead (proposed)? Or keep
-   opening it without installing it?
+   opening it without installing it? K1 (#698) adds two **[security design]** parts. (a) The
+   `--source-execution-key` default is `retained`, as §4.3 implies. Should a fenced restore
+   default to `compromised`, or require the flag? A restore after a compromise that omits it
+   keeps the source key as a verify-only retired key. (b) The CP derives that retired key from
+   the receipt, so a later suspicion of the source key cannot be acted on by editing
+   `execution_retired_public_keys`; today only a hand edit of the protected receipt drops it.
+   Is a supported way to change the disposition needed?
 6. **[security design] Takeover follow-up.** Must a takeover be followed by a rotation of both
    keys, and within what deadline? Is it enforced (the CP refuses new enrollments after the
    deadline) or alerted only (proposed)?
