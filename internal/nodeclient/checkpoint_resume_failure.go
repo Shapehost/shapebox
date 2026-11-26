@@ -29,8 +29,31 @@ func (c *Client) reportCheckpointResumeFailure(ctx context.Context, command mach
 		return
 	}
 	resume := command.CheckpointResume
+	c.reportResumeFailure(ctx, machines.CheckpointResumeFailureReport{Version: 1, CheckpointID: resume.Manifest.CheckpointID, OperationID: command.OperationID, CommandSHA256: resume.SHA256()}, err)
+}
+
+// reportTransitionResumeFailure is the transition counterpart (CKP-12): a
+// failed transition preparation ("prepare") or launch ("launch") journals
+// the same event with attempt_kind=transition and phase, and reports it with
+// the optional attempt_kind and phase fields. The caller returns the
+// original error either way; the transition journal and its recovery rules
+// are untouched.
+func (c *Client) reportTransitionResumeFailure(ctx context.Context, command machines.Command, phase string, err error) {
+	if command.CheckpointTransition == nil {
+		return
+	}
+	q := command.CheckpointTransition
+	c.reportResumeFailure(ctx, machines.CheckpointResumeFailureReport{Version: 1, CheckpointID: q.Manifest.CheckpointID, OperationID: command.OperationID, CommandSHA256: q.SHA256(), AttemptKind: machines.ResumeAttemptTransition, Phase: phase}, err)
+}
+
+// reportResumeFailure journals and reports report (its Cause still unset)
+// with the cause carried by err.
+func (c *Client) reportResumeFailure(ctx context.Context, report machines.CheckpointResumeFailureReport, err error) {
 	cause, ok := hostruntime.FailureCauseOf(err)
-	attrs := []any{"checkpoint_id", resume.Manifest.CheckpointID, "operation_id", command.OperationID, "command_sha256", resume.SHA256()}
+	attrs := []any{"checkpoint_id", report.CheckpointID, "operation_id", report.OperationID, "command_sha256", report.CommandSHA256}
+	if report.AttemptKind != "" {
+		attrs = append(attrs, "attempt_kind", report.AttemptKind, "phase", report.Phase)
+	}
 	if !ok {
 		slog.Info("checkpoint_resume_failure_cause", append(attrs, "cause", "unavailable")...)
 		return
@@ -46,7 +69,7 @@ func (c *Client) reportCheckpointResumeFailure(ctx context.Context, command mach
 		attrs = append(attrs, "message", cause.Message)
 	}
 	slog.Info("checkpoint_resume_failure_cause", attrs...)
-	report := machines.CheckpointResumeFailureReport{Version: 1, CheckpointID: resume.Manifest.CheckpointID, OperationID: command.OperationID, CommandSHA256: resume.SHA256(), Cause: cause}
+	report.Cause = cause
 	if !report.Valid() {
 		return
 	}
@@ -71,10 +94,11 @@ func (c *Client) reportCheckpointResumeFailure(ctx context.Context, command mach
 	// A REV_S3 control plane does not route the path: its browser router
 	// answers 403 invalid_origin (a node request carries no Origin), logged
 	// as not_recorded with status 403. The status tells it apart from a
-	// refusal of this route (403 unauthorized, 409 conflict).
+	// refusal of this route (403 unauthorized, 409 conflict). A #663 control
+	// plane refuses a transition report's unknown fields with 400.
 	if status != 0 {
-		slog.Info("checkpoint_resume_failure_report", "operation_id", command.OperationID, "outcome", outcome, "status", status)
+		slog.Info("checkpoint_resume_failure_report", "operation_id", report.OperationID, "outcome", outcome, "status", status)
 		return
 	}
-	slog.Info("checkpoint_resume_failure_report", "operation_id", command.OperationID, "outcome", outcome)
+	slog.Info("checkpoint_resume_failure_report", "operation_id", report.OperationID, "outcome", outcome)
 }
