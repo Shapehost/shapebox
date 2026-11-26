@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 )
 
 // CKP-12 remainder: a node's typed transition preparation or launch cause is
@@ -72,16 +73,20 @@ func TestCheckpointTransitionFailureCauseRecord(t *testing.T) {
 
 	// #668 review: a stored transition command whose manifest names another
 	// checkpoint never binds, even when the report carries that command's
-	// own digest. The 0048 history trigger keeps the attempt's command and
-	// checkpoint_id immutable and admission writes both from one checkpoint
-	// row, so this needs the trigger bypassed; the check stays as defense in
-	// depth.
+	// own (valid) digest. The 0048 history trigger keeps the attempt's
+	// command and checkpoint_id immutable and admission writes both from one
+	// checkpoint row, and a command's digest covers its manifest, so this
+	// needs the trigger bypassed and a whole valid command of another
+	// checkpoint; the check stays as defense in depth.
 	var stored string
 	if e = db.QueryRowContext(ctx, `SELECT command::text FROM checkpoint_resume_attempts WHERE operation_id=$1`, c.OperationID).Scan(&stored); e != nil {
 		t.Fatal(e)
 	}
-	foreign := *c.CheckpointTransition
-	foreign.Manifest.CheckpointID = strings.Repeat("e", 32)
+	collect, _ := transitiontest.Collect()
+	foreign := collect.Resume.Command
+	if foreign.SHA256() == "" || foreign.Manifest.CheckpointID == admitted.CheckpointID {
+		t.Fatal("fixture: need a valid transition command of another checkpoint")
+	}
 	tampered := c
 	tampered.CheckpointTransition = &foreign
 	tamperedRaw, _ := json.Marshal(tampered)
