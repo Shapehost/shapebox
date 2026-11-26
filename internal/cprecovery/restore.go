@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 	"github.com/jackc/pgx/v5"
 )
@@ -29,18 +31,23 @@ type Attestation struct {
 	NoWritesAfterBackup  bool      `json:"no_writes_after_backup"`
 }
 
-// RestoreOptions selects a verified backup, its separately wrapped keys and a
-// fresh target installation described by its own control-plane configuration.
+// RestoreOptions selects a verified backup and a fresh target installation
+// described by its own control-plane configuration. Takeover also needs the
+// separately wrapped source keys. A fenced restore generates fresh authority
+// keys and refuses a key bundle, so the source's private keys never reach a
+// fenced target. SourceExecutionKey (fenced only) is retained (default) or
+// compromised.
 type RestoreOptions struct {
-	Backup           string
-	KeyBundle        string
-	WrappingKey      string
-	TargetConfigPath string
-	PostgresBin      string
-	Mode             string
-	AttestationPath  string
-	Backends         map[BackendKey]snapshotpublication.Backend
-	Timeout          time.Duration
+	Backup             string
+	KeyBundle          string
+	WrappingKey        string
+	TargetConfigPath   string
+	PostgresBin        string
+	Mode               string
+	AttestationPath    string
+	SourceExecutionKey string
+	Backends           map[BackendKey]snapshotpublication.Backend
+	Timeout            time.Duration
 }
 
 // VerifiedBackup is a backup whose files match its sealed manifest.
@@ -107,6 +114,33 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	return v, nil
 }
 
+// keyOptions checks the key inputs for the mode before anything else is read.
+// A fenced restore never opens a key bundle: its target gets fresh keys.
+func (o RestoreOptions) keyOptions() (string, error) {
+	switch o.Mode {
+	case ModeFenced:
+		if o.KeyBundle != "" || o.WrappingKey != "" {
+			return "", errors.New("fenced restore generates fresh authority keys and never opens the source key bundle; omit --keys and --wrapping-key (check the bundle in custody with verify-key-bundle)")
+		}
+		switch o.SourceExecutionKey {
+		case "", SourceExecutionKeyRetained:
+			return SourceExecutionKeyRetained, nil
+		case SourceExecutionKeyCompromised:
+			return SourceExecutionKeyCompromised, nil
+		}
+		return "", errors.New("source execution key must be retained or compromised")
+	case ModeTakeover:
+		if o.SourceExecutionKey != "" {
+			return "", errors.New("source execution key disposition applies only to fenced restore; takeover keeps the source keys")
+		}
+		if o.KeyBundle == "" || o.WrappingKey == "" {
+			return "", errors.New("takeover requires the wrapped key bundle and its wrapping key")
+		}
+		return "", nil
+	}
+	return "", errors.New("mode must be fenced, or takeover with an attestation")
+}
+
 func (o RestoreOptions) attestation(v VerifiedBackup) (string, error) {
 	if o.Mode == ModeFenced {
 		if o.AttestationPath != "" {
@@ -171,7 +205,53 @@ func (o RestoreOptions) targetConfig(v VerifiedBackup) (config.Config, error) {
 			return cfg, errors.New("target key paths must be new files under protected directories")
 		}
 	}
+	if o.Mode == ModeFenced {
+		disposition, err := o.keyOptions()
+		if err != nil {
+			return cfg, err
+		}
+		// The same rule the control plane applies at startup, checked now so a
+		// restore cannot complete into an installation that refuses to start.
+		src := k
+		if _, err = (Receipt{SourceKeys: &src, SourceExecutionKey: disposition}).ExecutionRetiredKeys(cfg.ExecutionRetiredPublicKeys); err != nil {
+			if disposition == SourceExecutionKeyCompromised {
+				return cfg, errors.New("target configuration lists the compromised source execution key as a retired key")
+			}
+			return cfg, errors.New("target configuration has no room for the source execution key among at most four retired keys")
+		}
+	}
 	return cfg, nil
+}
+
+// freshAuthority generates new authority keys for a fenced target, one for
+// each key the source had, and requires each to differ from the source's.
+// The source's private keys are never read.
+func freshAuthority(source KeyIdentity) (keyMaterial, KeyIdentity, error) {
+	var m keyMaterial
+	if source.NodeCACertSHA256 != "" {
+		cert, key, err := nodepki.CreateCA(time.Now())
+		if err != nil {
+			return keyMaterial{}, KeyIdentity{}, errors.New("fresh node CA generation failed")
+		}
+		m.NodeCACertPEM, m.NodeCAKeyPEM = string(cert), string(key)
+		clear(key)
+	}
+	if source.ExecutionSigningPublicKey != "" {
+		key, err := executiongrant.GenerateKey()
+		if err != nil {
+			return keyMaterial{}, KeyIdentity{}, errors.New("fresh execution key generation failed")
+		}
+		m.ExecutionSigningKeyPEM = string(key)
+		clear(key)
+	}
+	id, err := m.identity()
+	if err != nil {
+		return keyMaterial{}, KeyIdentity{}, err
+	}
+	if !id.sameComponents(source) || id.sharesKey(source) {
+		return keyMaterial{}, KeyIdentity{}, errors.New("fresh authority keys do not replace every source key")
+	}
+	return m, id, nil
 }
 
 // targetPreflight requires a separate, fresh target: matching encoding and
@@ -261,6 +341,9 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	started := time.Now()
 	clock := &stageClock{}
 	r := Receipt{Format: receiptFormat, Mode: o.Mode}
+	if o.Mode == ModeFenced {
+		r.Format = receiptFormatV2
+	}
 	if o.Timeout <= 0 {
 		o.Timeout = 2 * time.Hour
 	}
@@ -283,6 +366,10 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("target_configuration")
+	disposition, err := o.keyOptions()
+	if err != nil {
+		return r, refuse("keys", err.Error())
+	}
 	if r.AttestationSHA256, err = o.attestation(v); err != nil {
 		return r, refuse("identity", err.Error())
 	}
@@ -297,8 +384,16 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("keys")
-	material, _, err := openKeyBundle(o.KeyBundle, o.WrappingKey, v.Manifest.Keys)
-	if err != nil {
+	var material keyMaterial
+	if o.Mode == ModeFenced {
+		// OPS-05 K1: the target gets its own authority. The source's public
+		// identity is kept only as history the target must never load.
+		source := v.Manifest.Keys
+		if material, r.Keys, err = freshAuthority(source); err != nil {
+			return r, refuse("keys", err.Error())
+		}
+		r.SourceKeys, r.SourceExecutionKey = &source, disposition
+	} else if material, _, err = openKeyBundle(o.KeyBundle, o.WrappingKey, v.Manifest.Keys); err != nil {
 		return r, refuse("keys", err.Error())
 	}
 

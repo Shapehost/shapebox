@@ -31,8 +31,12 @@ commands:
   verify-restore --backup DIR --scratch-database-url FILE --postgres-bin DIR [--timeout 30m]
   decrypt-backup --sealed FILE --encryption-key FILE --output NEW-DIR
   scheduled-backup --schedule FILE
+  verify-key-bundle --backup DIR --keys FILE --wrapping-key FILE
+  restore       --backup DIR --target-config SERVER.json --postgres-bin DIR
+                --mode fenced [--source-execution-key retained|compromised]
+                [--publication-backend FILE ...] [--timeout 2h]
   restore       --backup DIR --keys FILE --wrapping-key FILE --target-config SERVER.json
-                --postgres-bin DIR --mode fenced|takeover [--attestation FILE]
+                --postgres-bin DIR --mode takeover --attestation FILE
                 [--publication-backend FILE ...] [--timeout 2h]
 `
 
@@ -69,7 +73,7 @@ func emit(v any) {
 
 func run(ctx context.Context, command string, args []string) (any, error) {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
-	var configPath, output, wrapping, postgres, backup, keys, target, mode, attestation, scratch, sealed, encryptionKey, schedule string
+	var configPath, output, wrapping, postgres, backup, keys, target, mode, attestation, sourceExecutionKey, scratch, sealed, encryptionKey, schedule string
 	var backends repeated
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "installed control-plane JSON configuration")
@@ -81,6 +85,7 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	fs.StringVar(&target, "target-config", "", "target installation control-plane JSON configuration")
 	fs.StringVar(&mode, "mode", "", "fenced or takeover")
 	fs.StringVar(&attestation, "attestation", "", "protected takeover attestation")
+	fs.StringVar(&sourceExecutionKey, "source-execution-key", "", "fenced only: retained (default) keeps the source execution public key as a verification-only retired key; compromised never lists it")
 	fs.StringVar(&scratch, "scratch-database-url", "", "protected URL file of a scratch server maintenance database (role may create databases)")
 	fs.StringVar(&sealed, "sealed", "", "sealed backup file (backup.sealed)")
 	fs.StringVar(&encryptionKey, "encryption-key", "", "protected backup encryption key file")
@@ -145,6 +150,15 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 			return summary, errors.New("referenced artifacts are missing or do not match their pinned digests")
 		}
 		return summary, nil
+	case "verify-key-bundle":
+		if backup == "" || keys == "" || wrapping == "" {
+			return nil, errors.New("--backup, --keys and --wrapping-key required")
+		}
+		id, err := cprecovery.VerifyKeyBundle(backup, keys, wrapping)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"key_bundle": "verified", "keys": id}, nil
 	case "verify-restore":
 		r, err := cprecovery.VerifyRestore(ctx, cprecovery.RestoreCheckOptions{Backup: backup, DatabaseURLFile: scratch, PostgresBin: postgres, Timeout: timeout})
 		return r, err
@@ -170,7 +184,7 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 			return nil, err
 		}
 		defer closeAll()
-		r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, Backends: stores, Timeout: timeout})
+		r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, SourceExecutionKey: sourceExecutionKey, Backends: stores, Timeout: timeout})
 		if err != nil {
 			return r, err
 		}

@@ -146,7 +146,15 @@ func run() error {
 			signerPublic = executionSigner.PublicKey()
 		}
 		if restored.CheckKeys(nodeCAPEM, signerPublic) != nil {
-			return errors.New("restored installation keys are missing or do not match the restored metadata")
+			return errors.New("restored installation keys are missing, do not match the restored metadata, or are the source installation's keys")
+		}
+	}
+	retiredExecutionKeys := cfg.ExecutionRetiredPublicKeys
+	if restored != nil {
+		// A fenced restore keeps the source execution key as verification-only
+		// history, unless it was restored because that key was compromised.
+		if retiredExecutionKeys, err = restored.ExecutionRetiredKeys(retiredExecutionKeys); err != nil {
+			return errors.New("restored installation retired execution keys conflict with the restore receipt")
 		}
 	}
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
@@ -156,7 +164,7 @@ func run() error {
 		broker = terminalrelay.New(relayCtx)
 		defer broker.Close()
 	}
-	machineStore, err := machines.NewStoreWithExecutionKeys(db, executionSigner, cfg.ExecutionRetiredPublicKeys)
+	machineStore, err := machines.NewStoreWithExecutionKeys(db, executionSigner, retiredExecutionKeys)
 	if err != nil {
 		return errors.New("invalid retired execution verification keys")
 	}
