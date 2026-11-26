@@ -18,9 +18,19 @@ import (
 // resume retirement preparation route's typed refusal (CKP-103), bounded and
 // only as JSON; RetirementRefusal decodes it strictly.
 type HelperRejection struct {
-	Status int
-	cause  *hostruntime.FailureCause
-	body   []byte
+	Status  int
+	cause   *hostruntime.FailureCause
+	vmmExit string
+	body    []byte
+}
+
+// VMMExitClass implements hostruntime.VMMExitCauser (INS-04): the typed
+// class of an owned VMM the helper found exited, from VMMExitHeader.
+func (e *HelperRejection) VMMExitClass() (string, bool) {
+	if e == nil || e.vmmExit == "" {
+		return "", false
+	}
+	return e.vmmExit, true
 }
 
 func (e *HelperRejection) Error() string { return "helper probe rejected" }
@@ -44,6 +54,9 @@ func newHelperRejectionFor(response *http.Response, path string) error {
 	rejection := &HelperRejection{Status: response.StatusCode}
 	if cause, ok := decodeFailureCause(response.Header.Values(FailureCauseHeader)); ok {
 		rejection.cause = &cause
+	}
+	if response.StatusCode == http.StatusConflict {
+		rejection.vmmExit = decodeVMMExit(response.Header.Values(VMMExitHeader))
 	}
 	if path == checkpointPrefix+"resume-retirement-prepare" && response.StatusCode == http.StatusConflict {
 		if media, _, e := mime.ParseMediaType(response.Header.Get("Content-Type")); e == nil && media == "application/json" {

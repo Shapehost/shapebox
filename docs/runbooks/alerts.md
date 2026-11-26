@@ -664,6 +664,30 @@ to retire records for an hour) and `AgentsCloudNodePublicationJournalNearFull`
 A refusal after a control-plane backup restore usually means the restored
 database lost the publication's settled state.
 
+### AgentsCloudNodePublicationBucketProtection
+
+Exported only on nodes configured with `publication_bucket_check` or
+`require_bucket_versioning` ([bucket protection](../operator/bucket-protection.md)).
+The node reads the destination bucket's versioning and object-lock
+configuration at start and hourly.
+
+- `AgentsCloudNodePublicationBucketVersioningNotEnabled`: the provider reports
+  versioning suspended or never enabled. A deleted or overwritten publication
+  object then has no older version to recover. Readers still refuse altered
+  objects (pinned manifest digests, chunk hashes), but a deletion is permanent.
+- `AgentsCloudNodePublicationBucketObjectLockAbsent`: object lock is off, or it
+  has no default retention rule. Publication PUTs carry no per-object
+  retention, so only a default rule protects them.
+- `AgentsCloudNodePublicationBucketProtectionUnknown`: the node could not read
+  the configuration for two hours (no `s3:GetBucketVersioning` or
+  `s3:GetBucketObjectLockConfiguration`, an unsupported provider operation, or
+  an outage). Unknown is never treated as enabled.
+
+Whether versioning or object lock is required is not decided yet (D-05). These
+alerts report what the provider says; they do not change the bucket. To make an
+unmet versioning requirement block node start, set `require_bucket_versioning`.
+A node that is already running only reports the change and keeps working.
+
 ## Backups
 
 These rules (`packaging/prometheus/backup-alerts.yml`) read the textfile that
