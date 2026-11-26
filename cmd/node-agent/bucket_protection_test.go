@@ -17,6 +17,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
+	"github.com/ccycv/agents-cloud/internal/publicationconfig"
 	"github.com/ccycv/agents-cloud/internal/snapshotstore"
 )
 
@@ -252,5 +253,46 @@ func TestRunRefusesStartWhenBucketVersioningRequiredAndUnmet(t *testing.T) {
 				t.Fatal(fmt.Sprintf("requests: bucket %d other %d control plane %d", b.requests.Load(), b.other.Load(), cpRequests.Load()))
 			}
 		})
+	}
+}
+
+// The production reader follows the backend file like the workers do: it
+// reads the configured destination, and refuses (unknown, never enabled) once
+// the destination identity differs from the one read at start, without
+// contacting the changed bucket.
+func TestBucketProtectionFromFileRefusesChangedDestination(t *testing.T) {
+	b := newBucketS3(t, "Enabled", true)
+	dir := t.TempDir()
+	write := func(bucket string) {
+		t.Helper()
+		destination := map[string]any{"version": 1, "id": "sec04-test", "scope": "local", "endpoint": b.server.URL, "bucket": bucket, "prefix": "lab/snapshots", "region": "us-east-1", "allow_loopback_http": true, "contract": "s3-conditional-sha256-v1"}
+		backend, _ := json.Marshal(map[string]any{"destination": destination, "credentials_file": filepath.Join(dir, "s3-credentials.json")})
+		secret, _ := json.Marshal(map[string]string{"access_key_id": "test-access", "secret_access_key": "test-secret"})
+		for name, raw := range map[string][]byte{"backend.json": backend, "s3-credentials.json": secret} {
+			if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	path := filepath.Join(dir, "backend.json")
+	write("snapshot-test")
+	pinned, err := publicationconfig.ReadIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := bucketProtectionFromFile(path, pinned)
+	if p, err := checkBucketProtection(context.Background(), read, true, nil); err != nil || !p.VersioningEnabled() {
+		t.Fatal("configured destination", p, err)
+	}
+	if b.requests.Load() != 2 {
+		t.Fatal("bucket requests", b.requests.Load())
+	}
+	write("other-bucket")
+	p, err := checkBucketProtection(context.Background(), read, true, nil)
+	if !errors.Is(err, errBucketVersioningRequired) || p.Versioning != snapshotstore.ProtectionUnknown {
+		t.Fatal("changed destination accepted", p, err)
+	}
+	if b.requests.Load() != 2 || b.other.Load() != 0 {
+		t.Fatal("changed destination was contacted", b.requests.Load(), b.other.Load())
 	}
 }

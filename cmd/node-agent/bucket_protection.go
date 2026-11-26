@@ -7,7 +7,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/ccycv/agents-cloud/internal/publicationconfig"
 	"github.com/ccycv/agents-cloud/internal/snapshotstore"
 )
 
@@ -30,6 +32,24 @@ var errBucketVersioningRequired = errors.New("require_bucket_versioning: the pub
 // production reader opens the protected destination afresh for each check so
 // credential and CA rotation is honored, like every publication worker.
 type bucketProtectionReader func(context.Context) (snapshotstore.BucketProtection, error)
+
+// bucketProtectionFromFile is the production reader. Like the publication
+// workers, it refuses a destination whose identity differs from the one read
+// at start, so it never reports (or satisfies require_bucket_versioning with)
+// a bucket the workers do not use.
+func bucketProtectionFromFile(path string, pinned machines.PublicationBackend) bucketProtectionReader {
+	return func(ctx context.Context) (snapshotstore.BucketProtection, error) {
+		actual, store, err := publicationconfig.Load(path)
+		if err != nil {
+			return snapshotstore.BucketProtection{}, err
+		}
+		defer store.Close()
+		if actual != pinned {
+			return snapshotstore.BucketProtection{}, errors.New("publication destination identity changed")
+		}
+		return store.BucketProtection(ctx)
+	}
+}
 
 func protectionValue(state string) float64 {
 	switch state {
