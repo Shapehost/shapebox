@@ -28,17 +28,23 @@ type compatDeclaration struct {
 	TransitionFrom         []string `json:"transition_from"`
 }
 
+// compatDeclarationKeys is the exact key set of a declaration: every record field
+// except source_commit.
+var compatDeclarationKeys = map[string]bool{"version": true, "release": true, "cp_min_schema_version": true, "node_rollback_floor": true, "helper_start_writes_state": true, "preflight_digest_version": true, "snapshot_format": true, "transition_from": true}
+
 var errCompatDeclaration = errors.New("release compatibility declaration missing or invalid")
 
 // decodeCompatDeclaration refuses an unknown or duplicate key, a missing field, a null
 // and trailing data, then builds the canonical record for this version and revision.
 func decodeCompatDeclaration(b []byte, version, head string) ([]byte, error) {
 	var keys map[string]json.RawMessage
-	if json.Unmarshal(b, &keys) != nil || len(keys) != 8 {
+	if json.Unmarshal(b, &keys) != nil || len(keys) != len(compatDeclarationKeys) {
 		return nil, errCompatDeclaration
 	}
-	for _, raw := range keys {
-		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	for key, raw := range keys {
+		// encoding/json matches field names case-insensitively, so the exact key set
+		// is checked here rather than left to DisallowUnknownFields.
+		if !compatDeclarationKeys[key] || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return nil, errCompatDeclaration
 		}
 	}

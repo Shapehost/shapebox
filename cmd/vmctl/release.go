@@ -54,13 +54,14 @@ func releaseCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("release %s failed: %w", args[0], err)
 	}
-	// compat is null for a release without share/agents-cloud/compat.json. Such a
-	// release still verifies, but it can never be a node-service upgrade target
+	// compat is omitted for a release without share/agents-cloud/compat.json, so
+	// that receipt is byte-identical to the one before slice U1. Such a release still
+	// verifies, but it can never be a node-service upgrade target
 	// (docs/design/node-service-upgrade.md §3.2).
 	if err = json.NewEncoder(out).Encode(struct {
 		Operation string                `json:"operation"`
 		Manifest  release.Manifest      `json:"manifest"`
-		Compat    *release.CompatRecord `json:"compat"`
+		Compat    *release.CompatRecord `json:"compat,omitempty"`
 	}{args[0], result, compat}); err != nil {
 		return fmt.Errorf("release %s succeeded but receipt could not be written", args[0])
 	}

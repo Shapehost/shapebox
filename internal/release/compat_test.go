@@ -61,7 +61,9 @@ func TestCompatStrictReaderRefuses(t *testing.T) {
 		"oversize":              compatGolden + strings.Repeat(" ", MaxCompatBytes),
 		"release_mismatch":      strings.Replace(compatGolden, `"release":"v1.2.3"`, `"release":"v1.2.4"`, 1),
 		"commit_mismatch":       strings.Replace(compatGolden, `"source_commit":"aaaa`, `"source_commit":"bbbb`, 1),
-		"html_escaped_snapshot": strings.Replace(compatGolden, `"snapshot_format":"fc-1.16"`, `"snapshot_format":"fc-1.16"`, 1),
+		"escaped_snapshot":      strings.Replace(compatGolden, `"snapshot_format":"fc-1.16"`, `"snapshot_format":"fc\u002d1.16"`, 1),
+		"upper_key":             strings.Replace(compatGolden, `{"version":1,`, `{"VERSION":1,`, 1),
+		"float_schema":          strings.Replace(compatGolden, `"cp_min_schema_version":75`, `"cp_min_schema_version":75.0`, 1),
 	}
 	for name, raw := range byteCases {
 		t.Run(name, func(t *testing.T) {

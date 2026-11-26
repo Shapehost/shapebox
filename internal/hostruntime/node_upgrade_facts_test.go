@@ -1,6 +1,10 @@
 package hostruntime
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"reflect"
 	"sort"
 	"strings"
@@ -110,5 +114,48 @@ func TestUpgradeFactSmokeProfileExcludesHelper(t *testing.T) {
 	q.Kernel.SHA256 = strings.Repeat("b", 64)
 	if profileHash(p) == profileHash(q) {
 		t.Fatal("profile hash ignores an artifact pin")
+	}
+}
+
+// TestUpgradeFactEnvelopeRefusesForeignNodeExecutable pins the runtime half of §1.4.1
+// (resource_envelope_linux.go, resourceNodeIdentity). With a resource envelope the
+// helper requires both its own /proc/self/exe and the node process's exe to be the
+// installed release file named by the helper hash, and refuses otherwise. Observing
+// that needs root, a live node process and the installed path, so this pins the
+// source: the release path built from the helper hash, and both SameFile refusals.
+func TestUpgradeFactEnvelopeRefusesForeignNodeExecutable(t *testing.T) {
+	fset := token.NewFileSet()
+	f, e := parser.ParseFile(fset, "resource_envelope_linux.go", nil, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var body string
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "resourceNodeIdentity" {
+			continue
+		}
+		var b strings.Builder
+		if e = printer.Fprint(&b, fset, fn.Body); e != nil {
+			t.Fatal(e)
+		}
+		body = b.String()
+	}
+	if body == "" {
+		t.Fatal("resourceNodeIdentity not found; review §1.4.1")
+	}
+	for _, want := range []string{
+		`expected := "/opt/agents-cloud-services/releases/" + helperSHA + "/node-agent"`,
+		`installed, e := os.Stat(expected)`,
+		`self, e := os.Stat("/proc/self/exe")`,
+		`if e != nil || !os.SameFile(installed, self) {`,
+		`return out, errors.New("helper is not the approved installed release")`,
+		`exe, e := unix.Openat(dir, "exe", unix.O_RDONLY|unix.O_CLOEXEC, 0)`,
+		`if e != nil || !os.SameFile(installed, info) {`,
+		`return out, errors.New("node executable differs from helper")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("resourceNodeIdentity no longer contains %q; review §1.4.1", want)
+		}
 	}
 }
