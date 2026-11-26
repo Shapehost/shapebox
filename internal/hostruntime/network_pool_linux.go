@@ -229,18 +229,24 @@ func readPool(workspace string) (map[string]poolEntry, error) {
 	return out, e
 }
 
-// poolRetiringQualification accepts the record sets a qualification history
-// prune leaves while it removes a released qualification allocation
-// (qualification_history_retention_linux.go). The prune removes the intent
-// and active records first and the released record last, with a directory
-// fsync between, so every set it can leave (process death or power loss)
-// still holds the released record. That record is written only after the
-// allocation's kernel objects were verified gone, so it alone proves the claim
-// holds no slot. Only qualification claims (which never stage) qualify, and
-// every record still present must be the one the full set would hold.
-func poolRetiringQualification(id string, parts map[string]poolClaim) (poolEntry, bool) {
+// poolRetiring accepts the record sets a retention prune leaves while it
+// removes a released allocation: the qualification history prune
+// (qualification_history_retention_linux.go) and the tenant network prune
+// (tenant_network_retention_linux.go). Both remove every earlier record first
+// and the released record last, with a directory fsync between, so every set
+// they can leave (process death or power loss) still holds the released
+// record. That record is written only after the allocation's kernel objects
+// were verified gone, so it alone proves the claim holds no slot. Only claims
+// with the active shape qualify (qualification claims never stage, and the
+// tenant prune never removes a restore's stage-shaped set), and every record
+// still present must be the one the full set would hold: the intent is the
+// released claim's base, and the active record equals the released one. A
+// complete set is not a midpoint and is read by the ordinary rules. readPool
+// never looks for the tenant prune's tombstone (the pool has no owner); the
+// tenant readers that need the claim do.
+func poolRetiring(id string, parts map[string]poolClaim) (poolEntry, bool) {
 	released, ok := parts[".released.json"]
-	if !ok || released.Namespace != "ac-qualification-"+id {
+	if !ok || !validPoolNamespace(id, released.Namespace) {
 		return poolEntry{}, false
 	}
 	_, intent := parts[".intent.json"]
@@ -271,26 +277,35 @@ func poolRetiringQualification(id string, parts map[string]poolClaim) (poolEntry
 // readPoolRecords is readPool that also reports which record names each
 // allocation has on disk (the retention prune removes exactly those).
 func readPoolRecords(workspace string) (map[string]poolEntry, map[string][]string, error) {
+	out, present, _, e := readPoolRecordBytes(workspace)
+	return out, present, e
+}
+
+// readPoolRecordBytes is readPoolRecords that also returns every record's
+// exact bytes by ID and record name (the tenant prune compares and copies
+// them; readPoolRecords compares decoded claims only).
+func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]string, map[string]map[string][]byte, error) {
 	out := map[string]poolEntry{}
 	present := map[string][]string{}
+	raws := map[string]map[string][]byte{}
 	dir, e := poolDirectory(workspace, false)
 	if os.IsNotExist(e) {
-		return out, present, nil
+		return out, present, raws, nil
 	}
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	f, e := os.Open(dir)
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	entries, e := f.ReadDir(persistentNetworkRecords*5 + 1)
 	f.Close()
 	if e != nil && e != io.EOF {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	if len(entries) > persistentNetworkRecords*5 {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, nil, ErrRecoveryRequired
 	}
 	records := map[string]map[string]poolClaim{}
 	for _, entry := range entries {
@@ -304,80 +319,84 @@ func readPoolRecords(workspace string) (map[string]poolEntry, map[string][]strin
 		}
 		id := strings.TrimSuffix(name, kind)
 		if kind == "" || !operationPattern.MatchString(id) {
-			return nil, nil, ErrRecoveryRequired
+			return nil, nil, nil, ErrRecoveryRequired
 		}
 		raw, e := readJournalFile(filepath.Join(dir, name), true)
 		if e != nil {
-			return nil, nil, e
+			return nil, nil, nil, e
 		}
 		var claim poolClaim
 		if decode(raw, &claim) != nil || !claim.valid() || claim.ID != id {
-			return nil, nil, ErrRecoveryRequired
+			return nil, nil, nil, ErrRecoveryRequired
 		}
 		present[id] = append(present[id], kind)
+		if raws[id] == nil {
+			raws[id] = map[string][]byte{}
+		}
+		raws[id][kind] = raw
 		if records[id] == nil {
 			records[id] = map[string]poolClaim{}
 		}
 		records[id][kind] = claim
 	}
 	if len(records) > persistentNetworkRecords {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, nil, ErrRecoveryRequired
 	}
 	slots := map[int]bool{}
 	links := map[string]bool{}
 	for id, parts := range records {
-		if r, ok := poolRetiringQualification(id, parts); ok {
+		if r, ok := poolRetiring(id, parts); ok {
 			out[id] = r
 			continue
 		}
 		intent, ok := parts[".intent.json"]
 		if !ok || intent != poolBase(intent) {
-			return nil, nil, ErrRecoveryRequired
+			return nil, nil, nil, ErrRecoveryRequired
 		}
 		r := poolEntry{Claim: intent}
 		for _, claim := range parts {
 			if poolBase(claim) != intent {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 		}
 		if staged, ok := parts[".staged.json"]; ok {
 			if !staged.stageValid() {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.Claim = staged
 			r.Staged = true
 		}
 		if activation, ok := parts[".activation-intent.json"]; ok {
 			if !r.Staged || activation != r.Claim {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.ActivationIntent = true
 		}
 		if active, ok := parts[".active.json"]; ok {
 			if r.Staged {
 				if !r.ActivationIntent || active != r.Claim {
-					return nil, nil, ErrRecoveryRequired
+					return nil, nil, nil, ErrRecoveryRequired
 				}
 			} else if active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 || active.TapMAC != "" {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 
 			if !digestPattern.MatchString(active.HostPolicySHA256) || !digestPattern.MatchString(active.NamespacePolicySHA256) || active.HostIfIndex < 1 {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.Claim = active
 			r.Active = true
 		}
 		if released, ok := parts[".released.json"]; ok {
 			if released != r.Claim {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.Released = true
 		}
 		if !r.Released {
 			link := "acpo" + id[:10]
 			if slots[intent.Slot] || links[link] {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			slots[intent.Slot] = true
 			links[link] = true
@@ -388,9 +407,9 @@ func readPoolRecords(workspace string) (map[string]poolEntry, map[string][]strin
 		sort.Strings(present[id])
 	}
 	if e = syncDir(dir); e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
-	return out, present, nil
+	return out, present, raws, nil
 }
 func writePool(workspace, suffix string, c poolClaim) error {
 	dir, e := poolDirectory(workspace, true)
@@ -817,6 +836,17 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	if _, exists := entries[n.claim.ID]; exists {
 		return ErrRecoveryRequired
 	}
+	// Defense in depth (tenant network retention, design R2): an allocation
+	// the tenant prune removed from the pool left its owner's tombstone, and
+	// its ID is never set up again. The owner's persistent history and the
+	// exclusive route write are the primary reuse guards.
+	stage = "pruned-allocation"
+	if pruned, e := tenantNetworkTombstoned(n.workspace, n.claim.ID); e != nil {
+		return e
+	} else if pruned {
+		return ErrRecoveryRequired
+	}
+	stage = "allocation-journal"
 	if len(entries) >= persistentNetworkRecords {
 		return ErrRecoveryRequired
 	}

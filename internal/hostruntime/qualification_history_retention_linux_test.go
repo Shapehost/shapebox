@@ -493,12 +493,16 @@ func TestQualificationHistoryPruneFailsClosed(t *testing.T) {
 	}
 }
 
-// The live pool reader accepts a released qualification allocation with any
-// of its earlier records already removed, and nothing else.
+// The live pool reader accepts a released active-shaped allocation
+// (qualification, or since tenant network retention a tenant one) with any
+// of its earlier records already removed, and nothing else: never a
+// stage-shaped (restore) midpoint.
 func TestReadPoolAcceptsOnlyReleasedQualificationRetirement(t *testing.T) {
 	id := strings.Repeat("c1", 16)
 	q := historyClaim(id, "ac-qualification-"+id, 1, time.Now().UTC())
 	tenant := historyClaim(id, "ac-persistent-"+id, 1, time.Now().UTC())
+	restore := tenant
+	restore.InnerIfIndex, restore.TapIfIndex, restore.NamespaceDevice, restore.NamespaceInode = 2, 3, 4, 5
 	changed := q
 	changed.HostIfIndex++
 	moved := q
@@ -523,8 +527,11 @@ func TestReadPoolAcceptsOnlyReleasedQualificationRetirement(t *testing.T) {
 		{"intent-released", q, map[string]poolClaim{".intent.json": poolBase(q), ".released.json": q}, true},
 		{"full", q, map[string]poolClaim{".intent.json": poolBase(q), ".active.json": q, ".released.json": q}, true},
 		{"active-only", q, map[string]poolClaim{".active.json": q}, false},
-		{"tenant-released", tenant, map[string]poolClaim{".released.json": tenant}, false},
-		{"tenant-active-released", tenant, map[string]poolClaim{".active.json": tenant, ".released.json": tenant}, false},
+		// A tenant network prune's midpoints (design R1).
+		{"tenant-released", tenant, map[string]poolClaim{".released.json": tenant}, true},
+		{"tenant-active-released", tenant, map[string]poolClaim{".active.json": tenant, ".released.json": tenant}, true},
+		{"tenant-restore-released", restore, map[string]poolClaim{".released.json": restore}, false},
+		{"tenant-restore-staged-released", restore, map[string]poolClaim{".staged.json": restore, ".released.json": restore}, false},
 		{"changed-active", q, map[string]poolClaim{".active.json": changed, ".released.json": q}, false},
 		{"changed-intent", q, map[string]poolClaim{".intent.json": poolBase(moved), ".released.json": q}, false},
 		{"intent-as-released", q, map[string]poolClaim{".released.json": poolBase(q)}, false},
