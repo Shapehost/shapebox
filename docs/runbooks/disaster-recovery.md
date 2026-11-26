@@ -56,7 +56,7 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
-PostgreSQL client tools must be at least the server's major version and live
+PostgreSQL client tools must be the same major version as the target server (PG 17 tools fail to restore into PG 16; #710 review passed only with 16.16) and live
 in a real (non-symlink) directory owned by root or the operator that is not
 group/world writable.
 
