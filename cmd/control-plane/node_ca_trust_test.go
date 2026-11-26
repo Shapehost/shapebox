@@ -247,6 +247,10 @@ func TestRunWiresNodeCATrust(t *testing.T) {
 	}
 	for _, want := range []string{
 		"verifyOnlyCASharesKey(nodeTrust, executionSigner.PublicKey())",
+		// The restored-installation gate sees the loaded verify-only CAs:
+		// with an empty list CheckKeySet is CheckKeys and never checks the
+		// verify-only member against the source CA.
+		"restoredAuthority(restored, nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic, cfg.ExecutionRetiredPublicKeys)",
 	} {
 		if !calls[want] {
 			t.Fatalf("run() lacks the call %q", want)

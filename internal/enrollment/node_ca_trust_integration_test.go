@@ -5,6 +5,8 @@ package enrollment
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
@@ -238,5 +240,69 @@ func TestLegacyCertificateKeepsNullIssuer(t *testing.T) {
 	}
 	if _, err = db.ExecContext(ctx, `UPDATE node_certificates SET issuer_sha256=$2 WHERE fingerprint=$1`, fp[:], s.active); err == nil {
 		t.Fatal("backfill accepted")
+	}
+}
+
+// A second trusted CA changes only the chain check (design §2.1 rule 2). A
+// leaf that chains to the verify-only CA, with an enrolled node's serial and
+// SPIFFE URI but not its exact DER, is not that node: the database check by
+// fingerprint refuses it, while the node's genuine certificate under the same
+// CA keeps authenticating.
+func TestVerifyOnlyCALeafNeedsEnrolledFingerprint(t *testing.T) {
+	_, db, ctx := fixture(t)
+	c1PEM, c1KeyPEM, err := nodepki.CreateCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, err := nodepki.NewIssuer(c1PEM, c1KeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	honest := NewStore(db, c1)
+	ticket, err := honest.Issue(ctx, "admin", "pool", "forged-serial", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolledID, err := honest.Redeem(ctx, ticket.Token, csr(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	genuine := leaf(t, enrolledID)
+	// C2 active, C1 verify-only.
+	c2, _ := newCA(t)
+	s := NewStore(db, c2)
+	keyBlock, _ := pem.Decode(c1KeyPEM)
+	caKey, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: genuine.SerialNumber, NotBefore: genuine.NotBefore, NotAfter: genuine.NotAfter, URIs: genuine.URIs, BasicConstraintsValid: true, KeyUsage: genuine.KeyUsage, ExtKeyUsage: genuine.ExtKeyUsage}
+	der, err := x509.CreateCertificate(rand.Reader, template, c1.Certificate(), public, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forged.CheckSignatureFrom(c1.Certificate()) != nil || forged.SerialNumber.Cmp(genuine.SerialNumber) != 0 || bytes.Equal(forged.Raw, genuine.Raw) {
+		t.Fatal("forged leaf setup")
+	}
+	if _, err = s.Heartbeat(ctx, forged, 1, []byte(`{}`)); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("forged verify-only-CA leaf heartbeat", err)
+	}
+	if _, err = s.Rotate(ctx, forged, "forged-rotate", csr(t)); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("forged verify-only-CA leaf rotation", err)
+	}
+	var n int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM node_rotation_receipts WHERE rotation_key='forged-rotate'`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("forged rotation recorded a receipt", n, err)
+	}
+	if _, err = s.Heartbeat(ctx, genuine, 1, []byte(`{}`)); err != nil {
+		t.Fatal("the node's genuine verify-only-CA certificate no longer authenticates", err)
 	}
 }

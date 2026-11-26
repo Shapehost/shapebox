@@ -1,7 +1,9 @@
 package nodepki
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -131,7 +133,17 @@ func TestNewTrustSetRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A self-signed CA with a key type nodes cannot use (P-384).
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	derP384, err := x509.CreateCertificate(rand.Reader, &base, &base, &p384.PublicKey, p384)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string][][]byte{
+		"unsupported key":  {pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derP384})},
 		"active itself":    {activePEM},
 		"active key":       {resignedPEM},
 		"two":              {otherPEM, thirdPEM},
