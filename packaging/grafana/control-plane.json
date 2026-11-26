@@ -2042,6 +2042,163 @@
           "sort": "desc"
         }
       }
+    },
+    {
+      "id": 49,
+      "type": "row",
+      "title": "Preview gateway",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 126
+      },
+      "panels": []
+    },
+    {
+      "id": 50,
+      "type": "timeseries",
+      "title": "Preview certificate validity left",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 127
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_preview_certificate_remaining_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "description": "AgentsCloudPreviewCertificateExpiring (21 days) and AgentsCloudPreviewCertificateExpiryCritical (7 days). The gateway re-reads its certificate every minute, so a renewal shows as a step up; no series value (NaN) means the preview gateway is disabled.",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 51,
+      "type": "table",
+      "title": "Preview certificate reload",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 127
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_preview_certificate_reload_failing{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "reload failing {{instance}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_preview_certificate_not_after_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "legendFormat": "not after {{instance}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_preview_certificate_last_reload_success_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "legendFormat": "last load {{instance}}"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} * 1000",
+          "legendFormat": "last refusal {{instance}}"
+        }
+      ],
+      "description": "reload failing: AgentsCloudPreviewCertificateReloadFailing at 1 (changed files refused, the old pair is still served). not after: the served certificate's expiry. last load: startup or the last accepted reload. last refusal: 1970 when nothing was refused since startup.",
+      "options": {
+        "showHeader": true
+      }
     }
   ]
 }
