@@ -107,6 +107,7 @@ func run() error {
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string
 	var nodeCAPEM []byte
+	var nodeIssuer *nodepki.Issuer
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -124,6 +125,7 @@ func run() error {
 		if nodeSigner, e := executiongrant.NewSigner(keyPEM); e == nil {
 			nodeSigningPublic = nodeSigner.PublicKey()
 		}
+		nodeIssuer = issuer
 		nodeStore = enrollment.NewStore(db, issuer)
 		nodeRoots = x509.NewCertPool()
 		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
@@ -148,6 +150,14 @@ func run() error {
 		if restored.CheckKeys(nodeCAPEM, signerPublic) != nil {
 			return errors.New("restored installation keys are missing or do not match the restored metadata")
 		}
+	}
+	executionKeyID := ""
+	if executionSigner != nil {
+		executionKeyID = executionSigner.KeyID()
+	}
+	authority := newAuthorityState(nodeIssuer, nodeCAPEM, executionKeyID)
+	for _, w := range authorityWarnings(authority, time.Now()) {
+		fmt.Fprintln(os.Stderr, w)
 	}
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
 	defer cancelRelay()
@@ -218,6 +228,7 @@ func run() error {
 		if observability, err = newControlPlaneMetrics(); err != nil {
 			return errors.New("metrics initialization failed")
 		}
+		observability.authority.set(authority)
 		handler = observability.http.Wrap(handler)
 	}
 	handler = correlate(handler)
