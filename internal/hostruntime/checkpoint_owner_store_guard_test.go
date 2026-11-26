@@ -233,7 +233,7 @@ func TestCheckpointStoreOwnerLockGuardRejectsBypasses(t *testing.T) {
 	}
 	checkpointPkg := map[string]string{
 		"production unchecked token": `func forge() OwnerLock { return OwnerLock{unchecked: true} }`,
-		"production test mode": `func enable() { ownerLockTestMode = true }`,
+		"production test mode":       `func enable() { ownerLockTestMode = true }`,
 		"production unchecked field": `func forgeField(l *OwnerLock) { l.unchecked = true }`,
 	}
 	run := func(name, path, body string) {
