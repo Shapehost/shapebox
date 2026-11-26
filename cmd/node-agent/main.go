@@ -267,11 +267,13 @@ func run(args []string) error {
 		SuspendLookup: localhelper.RuntimeCheckpointSuspendLookup, ResumeLookup: localhelper.RuntimeCheckpointResumeLookup,
 	})
 
+	var publicationIdentity machines.PublicationBackend
 	if cfg.PublicationReconciliation {
 		identity, e := publicationconfig.ReadIdentity(cfg.PublicationBackendFile)
 		if e != nil {
 			return e
 		}
+		publicationIdentity = identity
 		if e = client.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
 			actual, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
 			if err != nil {
@@ -430,11 +432,16 @@ func run(args []string) error {
 		// SEC-04: report (and optionally require) bucket versioning and object
 		// lock before any publication worker can write or delete.
 		read := func(ctx context.Context) (snapshotstore.BucketProtection, error) {
-			_, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
+			actual, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
 			if err != nil {
 				return snapshotstore.BucketProtection{}, err
 			}
 			defer store.Close()
+			if actual != publicationIdentity {
+				// The workers refuse a changed destination; never report (or
+				// satisfy the requirement with) a bucket they do not use.
+				return snapshotstore.BucketProtection{}, errors.New("publication destination identity changed")
+			}
 			return store.BucketProtection(ctx)
 		}
 		if _, e := checkBucketProtection(ctx, read, cfg.RequireBucketVersioning, observability); e != nil {

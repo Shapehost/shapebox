@@ -68,7 +68,7 @@ func checkBucketProtection(ctx context.Context, read bucketProtectionReader, req
 	}
 	m.observeBucketProtection(p)
 	if require && !p.VersioningEnabled() {
-		return p, errBucketVersioningRequired
+		return p, fmt.Errorf("%w (versioning %s)", errBucketVersioningRequired, p.Versioning)
 	}
 	return p, nil
 }

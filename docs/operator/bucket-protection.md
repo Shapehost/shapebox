@@ -19,7 +19,7 @@ This page covers four things:
 
 | Component | Credential | Calls it makes | Where |
 | --- | --- | --- | --- |
-| Every node with `publication_reconciliation` | One access key per destination, in the protected backend file (`credentials_file`). The installer gives every node the same path. | `PutObject` with `If-None-Match: *`, `GetObject`; as collector also `DeleteObject`, `ListObjectsV2`, `ListMultipartUploads`, `AbortMultipartUpload`. With `publication_bucket_check`: `GetBucketVersioning`, `GetObjectLockConfiguration` | `internal/publicationconfig/config.go:125` (`Load`), `internal/serviceinstall/publication_config.go:90`, `internal/serviceinstall/apply.go:461`, `cmd/node-agent/main.go:270` |
+| Every node with `publication_reconciliation` | One access key per destination, in the protected backend file (`credentials_file`). The installer gives every node the same path. | `PutObject` with `If-None-Match: *`, `GetObject`; hourly, whenever the control plane has no collection for it, `ListMultipartUploads` and `AbortMultipartUpload` (stale multipart sweep, `internal/nodeclient/publication_collection.go:68`); as collector also `DeleteObject` and `ListObjectsV2`. With `publication_bucket_check`: `GetBucketVersioning`, `GetObjectLockConfiguration` | `internal/publicationconfig/config.go:125` (`Load`), `internal/serviceinstall/publication_config.go:90`, `internal/serviceinstall/apply.go:461`, `cmd/node-agent/main.go:270` |
 | `control-plane-recovery` (artifact verification) | The same backend files, given with `--publication-backend` | `GetObject` only | `cmd/control-plane-recovery/main.go:193`, `internal/cprecovery/artifacts.go:201` |
 | The control plane service | None. It records manifest digests and hands out collection plans, but never contacts the bucket. | — | — |
 
@@ -34,7 +34,7 @@ credential must be allowed to delete.
 | --- | --- | --- |
 | `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:238`; callers `internal/snapshotpublication/engine.go:86`, `:107`, `versioned.go:54`, `:85` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:289`, `:325` |
-| `AbortMultipartUpload` (owned keys, older than one hour) | stale multipart uploads | `internal/snapshotstore/maintenance.go:172`; caller `internal/nodeclient/publication_collection.go:246` |
+| `AbortMultipartUpload` (owned keys, older than one hour) | stale multipart uploads; every node, hourly, when it has no collection | `internal/snapshotstore/maintenance.go:172`; caller `internal/nodeclient/publication_collection.go:246` |
 
 The product itself never overwrites an object. The only deletions are
 collections, which the control plane plans and pins.
@@ -51,7 +51,7 @@ are their content digests.
 | Overwrite a manifest, even with another canonical manifest bound to the same source | Yes, refused before any output write: the digest differs from the control-plane pin (`ErrConflict`) | `internal/snapshotpublication/versioned.go:186`, `internal/nodeclient/publication_restore.go:253`, `:284`, `internal/cprecovery/artifacts.go:201` |
 | Roll an object back to an older version (versioned bucket: delete the newest version) | Same as overwrite: the older bytes are refused | as above |
 | Delete a chunk or manifest | Reported missing (`ErrNotFound`) **only when read**: at restore, at control-plane recovery verification, or at collection. Without versioning, the data cannot be recovered. | as above |
-| Roll back a manifest that collection reads | Collection stops before its first deletion (`ErrRetained`), so a rollback cannot turn into deletion of chunks other publications still need | `internal/snapshotpublication/collect.go:232`, `:252`, `sweep.go:340` |
+| Roll back a manifest that collection reads | Collection stops before its first deletion (`ErrRetained`), so a rollback cannot turn into deletion of chunks other publications still need. Not pinned, because the control plane has no digest for them yet: a protector still being published, and a foreign manifest. Those are checked only for canonical form and source binding, so a replacement is used as found; the publish step then verifies every byte it references before the control plane records it | `internal/snapshotpublication/collect.go:232`, `:252`, `sweep.go:340` |
 | Delete or overwrite during a first publish | A conflicting existing object fails readback verification, so the publication is not completed | `internal/nodeclient/publication.go:215-223` |
 
 Tests: `TestBucketWriterTamperAndRollbackRefusedOnPinnedRead` and
@@ -102,21 +102,40 @@ Alerts (`packaging/prometheus/node-agent-alerts.yml`, runbook
 Today one credential per node can put, get, list, delete and abort, on every
 node. The narrowed layout below has three parts.
 
-1. **Publisher/restorer** (every node): only `s3:PutObject` and
-   `s3:GetObject` under the installation prefix. Publishing and restoring need
-   nothing else.
-2. **Collector** (designated nodes only): additionally `s3:DeleteObject`,
-   `s3:ListBucket` (limited to the project prefixes),
-   `s3:ListBucketMultipartUploads` and `s3:AbortMultipartUpload`. On a
-   versioned bucket `s3:DeleteObject` without a version ID only adds a delete
-   marker, so even a compromised collector cannot destroy data. Keep
-   `s3:DeleteObjectVersion` out of every node credential. Let a lifecycle rule
-   expire noncurrent versions after a retention period the operator chooses
-   (D-05/D-06).
-3. **Verifier** (`control-plane-recovery`): `s3:GetObject` only.
+1. **Publisher/restorer** (every node): `s3:PutObject` and `s3:GetObject`
+   under the installation prefix, `s3:ListBucket` on the bucket, and
+   `s3:ListBucketMultipartUploads` plus `s3:AbortMultipartUpload` for the
+   hourly stale multipart sweep that every node runs when it has no
+   collection. The product never uses multipart uploads, so aborting one
+   cannot remove a stored object.
+2. **Collector** (designated nodes only): additionally `s3:DeleteObject`. On
+   a versioned bucket `s3:DeleteObject` without a version ID only adds a
+   delete marker, and the product never sends a version ID, so even a
+   compromised collector cannot destroy data. Keep `s3:DeleteObjectVersion`
+   out of every node credential. Let a lifecycle rule expire noncurrent
+   versions after a retention period the operator chooses (D-05/D-06).
+3. **Verifier** (`control-plane-recovery`): `s3:GetObject` and
+   `s3:ListBucket`.
 
 Optionally, `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration`
 for nodes that use `publication_bucket_check`.
+
+`s3:ListBucket` is required by every role, not only by the sweeping
+collector. Without it, AWS answers `GetObject` for a missing key with 403
+instead of 404. The store maps 403 to unavailable, not to not-found. A
+publisher would then never start a new publication: it publishes only after
+the manifest reads as not found. A collector could never confirm a deleted
+manifest is absent, and `control-plane-recovery` would report a missing
+object as unavailable. AWS does not document whether a `s3:ListBucket` grant
+limited by `s3:prefix` is enough for the 404 answer, so the policies grant it
+without a condition. That reveals only key names (publication IDs and chunk
+digests) that the same credential can already read. Qualify this on the
+chosen provider.
+
+`s3:ListBucketMultipartUploads` does not support the `s3:prefix` condition key
+(AWS service authorization reference), so it is granted on the bucket without
+one. The sweep itself lists only the destination prefix and aborts only
+uploads whose keys have the publication shape under it.
 
 **This needs a product change before it can be deployed.** The control plane
 must hand collections only to nodes that hold the collector credential (there
@@ -139,8 +158,14 @@ Publisher/restorer (every node):
     {
       "Sid": "PublishAndRestoreImmutableObjects",
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload"],
       "Resource": "arn:aws:s3:::BUCKET/PREFIX/projects/*"
+    },
+    {
+      "Sid": "MissingObjectsAnswer404AndStaleMultipartListing",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
+      "Resource": "arn:aws:s3:::BUCKET"
     },
     {
       "Sid": "OptionalBucketProtectionCheck",
@@ -161,22 +186,8 @@ Collector (designated nodes, in addition to the above):
     {
       "Sid": "CollectUnreferencedObjects",
       "Effect": "Allow",
-      "Action": ["s3:DeleteObject", "s3:AbortMultipartUpload"],
+      "Action": "s3:DeleteObject",
       "Resource": "arn:aws:s3:::BUCKET/PREFIX/projects/*"
-    },
-    {
-      "Sid": "SweepListingProjectPrefixesOnly",
-      "Effect": "Allow",
-      "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::BUCKET",
-      "Condition": {"StringLike": {"s3:prefix": ["PREFIX/projects/*/chunks/", "PREFIX/projects/*/publications/"]}}
-    },
-    {
-      "Sid": "StaleMultipartListing",
-      "Effect": "Allow",
-      "Action": "s3:ListBucketMultipartUploads",
-      "Resource": "arn:aws:s3:::BUCKET",
-      "Condition": {"StringLike": {"s3:prefix": "PREFIX/*"}}
     }
   ]
 }
@@ -193,13 +204,21 @@ Verifier (`control-plane-recovery`):
       "Effect": "Allow",
       "Action": "s3:GetObject",
       "Resource": "arn:aws:s3:::BUCKET/PREFIX/projects/*"
+    },
+    {
+      "Sid": "MissingObjectsAnswer404",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::BUCKET"
     }
   ]
 }
 ```
 
 Bucket policy guard. This denies every principal except a break-glass role the
-actions that would defeat versioning or object lock:
+actions that would defeat versioning or object lock. None of them is a call
+the product makes: collection deletes without a version ID (`s3:DeleteObject`),
+and lifecycle expiration is performed by the provider, not by a principal.
 
 ```json
 {
