@@ -131,6 +131,20 @@ func kernelStep(label string, run func() error) error {
 	return durableNamespace("kernel", "kernel:"+label, run)
 }
 
+// createCopy is copyPinned/reflinkPinned: the copy's data is fsynced (the
+// fsync is reported through the seam so the power-loss model sees it).
+func createCopy(path string, data []byte, mode os.FileMode, uid, gid int) error {
+	if e := createWrite(path, data, mode, uid, gid); e != nil {
+		return e
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return durableSyncFile(f, "copy:"+filepath.Base(path))
+}
+
 func createWrite(path string, data []byte, mode os.FileMode, uid, gid int) error {
 	if e := os.WriteFile(path, data, mode); e != nil {
 		return e
@@ -193,11 +207,10 @@ func createInterruptStart(in createInterruptInput, m *PersistentManager, k creat
 		return zero, e
 	}
 	dir := filepath.Join(p.Workspace, "persistent")
-	if e = os.Mkdir(dir, 0700); e == nil {
-		if e = syncDir(p.Workspace); e != nil {
-			return zero, e
-		}
-	} else if !os.IsExist(e) {
+	if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		return zero, e
+	}
+	if e = syncDir(p.Workspace); e != nil {
 		return zero, e
 	}
 	status := PersistentStatus{CommandSHA256: hash, NetworkMode: persistentNetworkMode(p), RuntimeProfile: cloneRuntimeProfile(p.RuntimeProfile), RuntimeProfileSHA256: p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(p), State: "starting", StartedAt: time.Now().UTC()}
@@ -213,7 +226,7 @@ func createInterruptStart(in createInterruptInput, m *PersistentManager, k creat
 		return status, e
 	}
 	for _, name := range []string{"firecracker", "jailer"} {
-		if e = createWrite(filepath.Join(work, name), []byte(name+" pinned binary"), 0555, 0, 0); e != nil {
+		if e = createCopy(filepath.Join(work, name), []byte(name+" pinned binary"), 0555, 0, 0); e != nil {
 			return status, e
 		}
 	}
@@ -221,12 +234,12 @@ func createInterruptStart(in createInterruptInput, m *PersistentManager, k creat
 	if e = os.MkdirAll(jail, 0700); e != nil {
 		return status, e
 	}
-	if e = createWrite(filepath.Join(jail, "vmlinux"), []byte("kernel"), 0600, int(p.UID), int(p.GID)); e != nil {
+	if e = createCopy(filepath.Join(jail, "vmlinux"), []byte("kernel"), 0600, int(p.UID), int(p.GID)); e != nil {
 		return status, e
 	}
 	for _, name := range []string{"root.ext4", "data.ext4"} {
 		// reflinkPinned ends with a directory barrier.
-		if e = createWrite(filepath.Join(jail, name), []byte(name+" reflinked image"), 0600, int(p.UID), int(p.GID)); e != nil {
+		if e = createCopy(filepath.Join(jail, name), []byte(name+" reflinked image"), 0600, int(p.UID), int(p.GID)); e != nil {
 			return status, e
 		}
 		if e = syncDir(jail); e != nil {
@@ -469,6 +482,7 @@ type createInterrupt struct {
 	live    bool
 	refused map[string]int
 	extra   *[]string
+	direct  bool
 }
 
 func createInterruptSleeper(t testing.TB) *exec.Cmd {
@@ -533,6 +547,10 @@ func newCreateInterrupt(t *testing.T, restricted, helperStandIn bool) *createInt
 
 func (x *createInterrupt) violation(format string, args ...any) {
 	*x.extra = append(*x.extra, fmt.Sprintf(format, args...))
+	// The process-death matrix does not read hjFixture.extra.
+	if x.direct {
+		x.t.Errorf(format, args...)
+	}
 }
 
 func (x *createInterrupt) digestLive() (string, bool) {
@@ -606,34 +624,36 @@ func (x *createInterrupt) restart() (string, error) {
 	id, hash := x.in.Entry.OperationID, x.in.Entry.CommandSHA256
 	k := createKernel(x.in.Kernel)
 	f, m := x.in.open()
-	// A fleet lookup opens the owner manager (fleet.go manager) only for a
-	// published route, creating its workspace.
-	_, routeErr := os.Lstat(filepath.Join(f.dir, id+".json"))
+	// A fleet lookup reads the routes (with their directory barrier), then
+	// opens the owner manager of a published route, creating its workspace
+	// (fleet.go entries, manager).
+	entries, e := f.entries()
+	if e != nil {
+		if w := x.window(m); w != "" {
+			x.refused[w]++
+			return "", ErrRecoveryRequired
+		}
+		x.violation("route entries after interrupted create: %v", e)
+		return "", e
+	}
+	_, routed := entries[id]
 	var s PersistentStatus
 	err := ErrNotFound
-	if routeErr == nil {
-		if e := os.Mkdir(m.p.Workspace, 0700); e != nil && !os.IsExist(e) {
+	if routed {
+		if e = os.Mkdir(m.p.Workspace, 0700); e != nil && !os.IsExist(e) {
+			return "", e
+		}
+		if e = syncDir(f.dir); e != nil {
 			return "", e
 		}
 		s, err = m.Inspect(ctx, id)
-	} else if !os.IsNotExist(routeErr) {
-		return "", routeErr
 	}
 	switch {
 	case errors.Is(err, ErrNotFound):
 		// No committed start intent: the owner must stay admissible with its
 		// route reserved, and the control plane's retry completes the create.
-		entries, e := f.entries()
-		if e != nil {
-			if w := x.window(m); w != "" {
-				x.refused[w]++
-				return "", ErrRecoveryRequired
-			}
-			x.violation("route entries after interrupted create: %v", e)
-			return "", e
-		}
 		want := int64(0)
-		if routeErr == nil {
+		if routed {
 			want = 1
 		}
 		if active, retained, e := f.usage(entries); e != nil || active != want || retained != want {
@@ -653,10 +673,8 @@ func (x *createInterrupt) restart() (string, error) {
 		return snapshotHash(status), nil
 	case err == nil:
 	default:
-		if entries, e := f.entries(); e == nil {
-			if _, _, e = f.usage(entries); e == nil {
-				x.violation("an unrecovered interrupted create left helper admission open")
-			}
+		if _, _, e := f.usage(entries); e == nil {
+			x.violation("an unrecovered interrupted create left helper admission open")
 		}
 		validate, cleanup, interrupted := k.proofs()
 		r := RecoveryRequest{OperationID: id, CommandSHA256: hash, RecoveryID: strings.Repeat("e", 32)}
@@ -690,10 +708,6 @@ func (x *createInterrupt) restart() (string, error) {
 	// plane accepts (observations.go: compute released, disks held).
 	if s.State != "stopped" || !s.ValidObservation() || s.OperationID != id || s.CommandSHA256 != hash {
 		x.violation("terminal status not a valid stopped observation")
-	}
-	entries, e := f.entries()
-	if e != nil {
-		return "", e
 	}
 	if active, retained, e := f.usage(entries); e != nil || active != 0 || retained != 1 {
 		x.violation("recovered create: active=%d retained=%d err=%v (want compute released, disk held)", active, retained, e)
@@ -772,8 +786,14 @@ func (x *createInterrupt) state(list func(string) []string) string {
 }
 
 func (x *createInterrupt) fixture() *hjFixture {
+	id := x.in.Entry.OperationID
 	fx := &hjFixture{
-		roots:   []string{filepath.Join(x.in.Base, "fleet")},
+		roots: []string{filepath.Join(x.in.Base, "fleet")},
+		// The jail root is not modelled: the jailer's chroot copy of the
+		// executable is never fsynced by the helper (it is no durable record
+		// of the create), and the retained disks' bytes play no part in
+		// recovery or deletion. Its parents and the disks directory are.
+		exclude: []string{filepath.Join(x.in.Base, "fleet", id, "persistent-disks", id, "jails", "firecracker", id, "root")},
 		attempt: x.attempt,
 		lookup:  x.lookup,
 		refused: hjRefusedRecovery,
@@ -799,7 +819,14 @@ func hjCreate(restricted bool) func(t *testing.T) *hjFixture {
 func hjCreateDeath(restricted bool) func(t *testing.T) hjDeathCase {
 	return func(t *testing.T) hjDeathCase {
 		x := newCreateInterrupt(t, restricted, false)
-		return hjDeathCase{x.in, "AGENTS_CREATE_INTERRUPT_CRASH", "TestCreateInterruptCrashChild", t.TempDir(), x.fixture()}
+		x.direct = true
+		fx := x.fixture()
+		t.Cleanup(func() {
+			if len(x.refused) > 0 {
+				t.Logf("refusals by documented window: %v", x.refused)
+			}
+		})
+		return hjDeathCase{x.in, "AGENTS_CREATE_INTERRUPT_CRASH", "TestCreateInterruptCrashChild", t.TempDir(), fx}
 	}
 }
 
@@ -1037,7 +1064,7 @@ func TestCreateInterruptReceiptCauseBindsStartProof(t *testing.T) {
 func TestCreateInterruptDriverMirrorsProductionOrder(t *testing.T) {
 	for file, needles := range map[string][]string{
 		"fleet.go":            {`writeExclusive(f.dir, id+".json", v)`, `m, e := f.manager(v)`, `return m.Start(ctx, id, hash)`},
-		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `history, e := m.history()`, `m.checkRetained(history)`, `dir := filepath.Join(m.p.Workspace, "persistent")`, `writeExclusive(dir, id+".intent.json", status)`, `startPersistentSession(startCtx, m.p, id, commandSHA256)`, `writeExclusive(dir, id+".started.json", m.active)`},
+		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `history, e := m.history()`, `m.checkRetained(history)`, `dir := filepath.Join(m.p.Workspace, "persistent")`, `if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {`, `if e = syncDir(m.p.Workspace); e != nil {`, `writeExclusive(dir, id+".intent.json", status)`, `startPersistentSession(startCtx, m.p, id, commandSHA256)`, `writeExclusive(dir, id+".started.json", m.active)`},
 		"persistent_linux.go": {`os.Mkdir(parent, 0700)`, `os.Mkdir(s.work, 0700)`, `copyPinned(ctx, item.a, item.path, 0555, 0, 0)`, `os.MkdirAll(s.jail, 0700)`, `reflinkPinned(ctx, item.a, dest`, `if e = syncDir(dir); e != nil`, `fixedCommand(ctx, "netns", "add", s.namespace)`, `s.network.Setup(ctx, p.UID)`, `createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())`, `s.prepareOwnership(ctx, commandSHA, cgFile)`, `startGuardedPersistentCommand(ctx, s.command, beforeSpawn)`, `s.recordLaunchedOwnership()`},
 		"network_pool_linux.go": {`writePool(n.workspace, ".intent.json", n.claim)`, `"/usr/sbin/nft", "-f", "-"); e != nil {
 		n.net.tableUncertain = true`, `ip("link", "add", n.net.outer, "type", "veth"`, `nsip("tuntap", "add", "tap0"`},

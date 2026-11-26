@@ -589,6 +589,9 @@ func recoverPersistentResources(ctx context.Context, p Profile, prepared Persist
 // host network object (PersistentNetwork.setup), so no claim also means no
 // veth, TAP or nft table. Nothing is removed.
 func interruptedStartAbsent(ctx context.Context, p Profile, id string) error {
+	if !operationPattern.MatchString(id) {
+		return ErrInvalid
+	}
 	if e := ctx.Err(); e != nil {
 		return e
 	}

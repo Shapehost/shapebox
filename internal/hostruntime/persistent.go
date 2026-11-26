@@ -177,11 +177,13 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 		return PersistentStatus{}, e
 	}
 	dir := filepath.Join(m.p.Workspace, "persistent")
-	if e = os.Mkdir(dir, 0700); e == nil {
-		if e = syncDir(m.p.Workspace); e != nil {
-			return PersistentStatus{}, e
-		}
-	} else if !os.IsExist(e) {
+	// LNX-01: a retry after an interrupted first start finds the directory
+	// already created but possibly not durable in the workspace, so the
+	// parent barrier runs on every start, not only after a fresh mkdir.
+	if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		return PersistentStatus{}, e
+	}
+	if e = syncDir(m.p.Workspace); e != nil {
 		return PersistentStatus{}, e
 	}
 	status := PersistentStatus{CommandSHA256: commandSHA256, NetworkMode: persistentNetworkMode(m.p), RuntimeProfile: cloneRuntimeProfile(m.p.RuntimeProfile), RuntimeProfileSHA256: m.p.RuntimeProfileSHA256, Version: 1, Scope: "persistent_linux_runtime", OperationID: id, ProfileSHA256: profileHash(m.p), State: "starting", StartedAt: time.Now().UTC()}
