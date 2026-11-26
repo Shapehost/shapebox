@@ -58,7 +58,18 @@ func TestDisableAccountRevokesEverySessionImmediately(t *testing.T) {
 	if _, e = s.Provision(ctx, admin.SessionToken, provisionKey(t), "user.disable", ProvisionSpec{UserID: user}, "a password is never accepted"); !errors.Is(e, ErrInvalidInput) {
 		t.Fatal("password accepted", e)
 	}
-	// Platform administrators, including the caller, are refused.
+	// Platform administrators, including the caller, are refused. The admin
+	// gets an enabled co-owner on every project it owns first, so only the
+	// administrator rule can refuse it (not the last-owner rule).
+	owned, e := s.Projects(ctx, admin.SessionToken)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range owned {
+		if _, e = s.Provision(ctx, admin.SessionToken, provisionKey(t), "member.set", ProvisionSpec{ProjectID: p.ID, UserID: user, Role: "owner"}, ""); e != nil {
+			t.Fatal(e)
+		}
+	}
 	if _, e = s.Provision(ctx, admin.SessionToken, provisionKey(t), "user.disable", ProvisionSpec{UserID: admin.User.ID}, ""); !errors.Is(e, ErrProvisionConflict) {
 		t.Fatal("platform administrator disabled", e)
 	}
