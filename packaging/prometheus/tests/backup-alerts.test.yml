@@ -63,7 +63,7 @@ tests:
         alertname: AgentsCloudBackupStatusMissing
         exp_alerts:
           - exp_labels:
-              severity: warning
+              severity: ciprobe
               component: control-plane-backup
             exp_annotations:
               summary: "No scheduled control-plane backup status is being scraped"
