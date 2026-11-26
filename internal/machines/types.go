@@ -73,6 +73,11 @@ type Machine struct {
 	ColdSourceHeld       bool       `json:"cold_source_held"`
 	LifecycleOperationID string     `json:"lifecycle_operation_id,omitempty"`
 	CurrentOperationID   string     `json:"current_operation_id"`
+	// VMMExit is set when the node reported that the current incarnation's
+	// VMM is gone, with the helper's typed class (INS-40). It is evidence
+	// only: ObservedState, reservations and capacity are unchanged by it,
+	// and nothing restarts the machine. Absent otherwise (and on REV_S3).
+	VMMExit              *MachineVMMExit `json:"vmm_exit,omitempty"`
 	ObservedAt           *time.Time `json:"observed_at,omitempty"`
 	ObservedRevision     int64      `json:"observed_revision"`
 	RuntimeStartedAt     *time.Time `json:"runtime_started_at,omitempty"`
