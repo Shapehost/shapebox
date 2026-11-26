@@ -283,6 +283,11 @@ func TestRebootInventoryRefusesTamperedGuestExecRetention(t *testing.T) {
 			f.readJSON(t, "exec-retirement/state.json", &s)
 			f.rewrite(t, "exec-retirement/state.old.json", s)
 		}},
+		{"fence_directory_mode", RecoveryRefusalExecRetirementRecord, "exec-retirement", func(t *testing.T, f execRetentionFixture) {
+			if e := os.Chmod(f.path("exec-retirement"), 0750); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"nested_directory", RecoveryRefusalExecRetirementRecord, "exec-retirement/nested", func(t *testing.T, f execRetentionFixture) {
 			if e := os.Mkdir(f.path("exec-retirement/nested"), 0700); e != nil {
 				t.Fatal(e)

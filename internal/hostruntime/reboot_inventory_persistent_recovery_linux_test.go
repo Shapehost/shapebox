@@ -148,6 +148,11 @@ func TestRebootInventoryRefusesTamperedDeadOwnerRecovery(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"directory_mode", RecoveryRefusalDeadOwnerRecoveryRecord, "persistent-recovery", func(t *testing.T, root, owner string) {
+			if e := os.Chmod(filepath.Join(root, "fleet", owner, "persistent-recovery"), 0750); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"nested_directory", RecoveryRefusalDeadOwnerRecoveryRecord, "persistent-recovery/nested", func(t *testing.T, root, owner string) {
 			if e := os.Mkdir(filepath.Join(root, "fleet", owner, "persistent-recovery", "nested"), 0700); e != nil {
 				t.Fatal(e)
