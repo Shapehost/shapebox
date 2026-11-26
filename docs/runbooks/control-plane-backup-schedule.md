@@ -121,7 +121,7 @@ and bounds only). Unknown fields are refused.
 |---|---|---|
 | `server_config` | yes | The installed control-plane configuration; its database URL and authority key files are read as the control plane reads them |
 | `backup_root` | yes | Existing `0700` directory owned by the job's user, outside any Git work tree. The shipped unit creates `/var/lib/agents-cloud-backup` |
-| `postgres_bin` | yes | Real, root-owned directory with `pg_dump` and `pg_restore`, at least the server's major version |
+| `postgres_bin` | yes | Real, root-owned directory with `pg_dump` and `pg_restore`, the same major version as the server (a PG 17 dump fails to restore into PG 16; [#710](https://github.com/ccycv/agents-cloud/pull/710) review) |
 | `verify_database_url_file` | yes | Scratch server URL file (above) |
 | `encryption_key_file` | no | Seal every verified entry |
 | `metrics_textfile` | no | `.prom` file for a node_exporter textfile collector; its directory must not be group/world writable |
