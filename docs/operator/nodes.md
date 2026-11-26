@@ -122,10 +122,7 @@ CSRF), the same call as the **Revoke** control in the administrator dashboard.
 heartbeats and redemptions fail. Expired-certificate recovery refuses a revoked
 node. Revoking a revoked node succeeds again without change. **There is no
 un-revoke.** A revoked host must be re-enrolled with a new ticket and a new
-identity. The first revocation records a `node.revoke` [audit event](audit.md)
-with the administrator, the node's previous state and the optional reason (the
-route's optional `{"reason": ...}` body field); a repeated revoke records
-nothing. Revocation does not stop runtimes on the host and does not release
+identity. The first revocation records a `node.revoke` [audit event](audit.md) with the administrator, the node's previous state and the optional reason (the route's optional `{"reason": ...}` body field); a repeated revoke records nothing. Revocation does not stop runtimes on the host and does not release
 control-plane reservations. Do the typed workload teardown first
 ([uninstall](uninstall.md#order-typed-workload-teardown-first)).
 
