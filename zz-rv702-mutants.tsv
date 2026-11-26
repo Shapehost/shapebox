@@ -1,0 +1,18 @@
+M01 suspended-as-enabled	internal/snapshotstore/protection.go	if versioning.Status == types.BucketVersioningStatusEnabled {	if versioning.Status != "" {	./internal/snapshotstore
+M02 never-as-enabled	internal/snapshotstore/protection.go	if versioning.Status == types.BucketVersioningStatusEnabled {	if versioning.Status != types.BucketVersioningStatusSuspended {	./internal/snapshotstore
+M03 versioning-error-as-not-enabled	internal/snapshotstore/protection.go	out := BucketProtection{Versioning: ProtectionUnknown,	out := BucketProtection{Versioning: ProtectionNotEnabled,	./internal/snapshotstore
+M04 lock-no-rule-enabled	internal/snapshotstore/protection.go	out.ObjectLock = ProtectionNotEnabled\n\t\tif rule	out.ObjectLock = ProtectionEnabled\n\t\tif rule	./internal/snapshotstore
+M05 lock-any-error-not-enabled	internal/snapshotstore/protection.go	if errors.Is(cleanError(ctx, e), snapshotpublication.ErrNotFound) {	if e != nil {	./internal/snapshotstore
+M06 require-ignored	cmd/node-agent/bucket_protection.go	if require && !p.VersioningEnabled() {	if false && require && !p.VersioningEnabled() {	./cmd/node-agent
+M07 read-error-as-enabled	cmd/node-agent/bucket_protection.go	p = snapshotstore.BucketProtection{Versioning: snapshotstore.ProtectionUnknown,	p = snapshotstore.BucketProtection{Versioning: snapshotstore.ProtectionEnabled,	./cmd/node-agent
+M08 startup-refusal-dropped	cmd/node-agent/main.go	cfg.RequireBucketVersioning, observability); e != nil {	cfg.RequireBucketVersioning, observability); e != nil && false {	./cmd/node-agent
+M09 identity-check-dropped	cmd/node-agent/main.go	if actual != publicationIdentity {	if false {	./cmd/node-agent
+M10 pinned-restore-digest-skipped	internal/snapshotpublication/versioned.go	if p.ManifestSHA256 != manifestSHA256 {	if false {	./internal/snapshotpublication ./internal/snapshotstore ./internal/cprecovery
+M11 node-restore-precheck-skipped	internal/nodeclient/publication_restore.go	if publication.ManifestSHA256 != source.PublicationManifestSHA256 {	if false {	./internal/nodeclient
+M12 collect-target-pin-skipped	internal/snapshotpublication/collect.go	if target.ManifestSHA256 != plan.Target.ManifestSHA256 {	if false {	./internal/snapshotpublication ./internal/snapshotstore
+M13 collect-protector-pin-skipped	internal/snapshotpublication/collect.go	if protector.ManifestSHA256 != "" && p.ManifestSHA256 != protector.ManifestSHA256 {	if false {	./internal/snapshotpublication ./internal/snapshotstore
+M14 sweep-protector-pin-skipped	internal/snapshotpublication/sweep.go	if p.planned.ManifestSHA256 != "" && v.ManifestSHA256 != p.planned.ManifestSHA256 {	if false {	./internal/snapshotpublication ./internal/snapshotstore
+M15 unknown-metric-as-zero	cmd/node-agent/bucket_protection.go	\treturn -1\n}	\treturn 0\n}	./cmd/node-agent
+M16 config-gate-dropped	internal/nodeclient/client.go	if (c.PublicationBucketCheck || c.RequireBucketVersioning) && !c.PublicationReconciliation {	if false {	./internal/nodeclient ./cmd/node-agent
+M17 bucket-config-unbounded	internal/snapshotstore/s3.go	case bucketConfigRequest(request):	case false:	./internal/snapshotstore
+M18 collect-protector-error-ignored	internal/snapshotpublication/collect.go	if errors.Is(err, ErrNotFound) && protector.ManifestSHA256 == "" {	if errors.Is(err, ErrNotFound) {	./internal/snapshotpublication ./internal/snapshotstore
