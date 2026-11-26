@@ -80,12 +80,20 @@ func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *prev
 type busyError struct{ scope streamlimit.Scope }
 
 func (e busyError) Error() string { return "preview capacity: " + string(e.scope) }
+// hsts is host-only (no includeSubDomains, no preload): it pins HTTPS for the
+// one route host and says nothing about the preview base or its siblings.
+// Whether to preload the base is an operator decision (SEC-08,
+// docs/runbooks/preview-domain.md).
+const hsts = "max-age=31536000"
+
 func security(w http.ResponseWriter) {
+	w.Header().Set("Strict-Transport-Security", hsts)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 }
+
 // ErrServerName refuses a TLS handshake whose server name is not a route host.
 var ErrServerName = errors.New("preview TLS server name is not a route host")
 
@@ -234,6 +242,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 func securityHeader(h http.Header) {
+	h.Set("Strict-Transport-Security", hsts)
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")

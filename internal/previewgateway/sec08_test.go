@@ -162,3 +162,41 @@ func TestSEC08TLSConfigRefusesNonRouteServerNames(t *testing.T) {
 		t.Fatal("TLS 1.2 accepted")
 	}
 }
+
+// SEC-08: every gateway answer pins HTTPS for the route host only, and a
+// guest cannot widen it to the preview base or its siblings.
+func TestSEC08HostOnlyHSTS(t *testing.T) {
+	g, _, host, _ := testLimited(t)
+	r := previewRequest(host, "192.0.2.9:1", "")
+	r.Host = "preview.test"
+	if w := serveGateway(g, r); w.Header().Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Fatal("refusal without host-only HSTS", w.Header())
+	}
+	h := http.Header{"Strict-Transport-Security": {"max-age=63072000; includeSubDomains; preload"}}
+	securityHeader(h)
+	if got := h.Values("Strict-Transport-Security"); len(got) != 1 || got[0] != "max-age=31536000" {
+		t.Fatal("guest HSTS kept", got)
+	}
+}
+
+// SEC-08: the guest cannot set a cookie that reaches another route host or
+// shadows the gateway's, whatever the case of the name or attribute, and the
+// gateway's cookies never reach the guest.
+func TestSEC08GuestCookiesStayHostOnly(t *testing.T) {
+	g, _, host, _ := testLimited(t)
+	for _, cookie := range []string{"app=x; domain=preview.test", "app=x; Domain=.preview.test", "app=x; Domain=" + host, "__HOST-agents-cloud-preview=x; Secure; Path=/", "Agents-Cloud-Session=x; Secure", "__host-agents-other=x; Secure; Path=/"} {
+		if sanitizeResponse(&http.Response{Header: http.Header{"Set-Cookie": {"ok=1; Secure", cookie}}}) == nil {
+			t.Fatal("accepted", cookie)
+		}
+	}
+	h := http.Header{"Cookie": {"__HOST-AGENTS-CLOUD-PREVIEW=a; AGENTS-CLOUD-x=b; app=c"}}
+	stripRequest(h)
+	if h.Get("Cookie") != "app=c" {
+		t.Fatal("gateway cookie forwarded", h.Get("Cookie"))
+	}
+	w := serveGateway(g, bootstrapRequest(host, "192.0.2.10:1", "secret-ticket"))
+	cookies := w.Result().Cookies()
+	if w.Code != 200 || len(cookies) != 1 || !strings.HasPrefix(cookies[0].Name, "__Host-") || cookies[0].Domain != "" || cookies[0].Path != "/" || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteStrictMode || strings.Contains(strings.ToLower(w.Header().Get("Set-Cookie")), "domain=") {
+		t.Fatal("bootstrap cookie not host-only", w.Code, w.Header().Get("Set-Cookie"))
+	}
+}
