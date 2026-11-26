@@ -13,22 +13,16 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
-// TestRebootAuthorizeRechecksIdentityUnderLock (#688 review) pins the second
+// TestRebootAuthorizeBindsRegistrationNode (#688 review) pins the second
 // identity check of authorizeReboot, which the cross-node matrix cannot reach
-// (every certificate it refuses is already refused by the unlocked pre-check):
-//
-//   - a revocation committed after the unlocked pre-check, while the request
-//     waits for the retirement row lock, is still refused: authenticate locks
-//     and re-checks the identity before any grant is signed;
-//   - a retirement row whose node column names another node than its
-//     registration is refused to that other node: the grant is bound to the
-//     registration's node, not only to the row's node column.
-func TestRebootAuthorizeRechecksIdentityUnderLock(t *testing.T) {
+// (every certificate it refuses is already refused by the unlocked
+// pre-check): a retirement row whose node column names another node than its
+// registration is refused to that other node, so the grant is bound to the
+// registration's node and not only to the row's node column.
+func TestRebootAuthorizeBindsRegistrationNode(t *testing.T) {
 	s, db, ctx, cert, _, command := rebootRetirementAdmitted(t)
 	other := crossNodeCert(t, db, ctx)
-
-	// A row whose node column was rewritten to the other node: the
-	// pre-check passes for it, the registration names node-a.
+	// The pre-check passes for the rewritten row; the registration names node-a.
 	rewriteRebootNode(t, ctx, db, `machine_reboot_retirements`, `operation_id`, command.OperationID, "node-sec05")
 	for name, call := range map[string]func() error{
 		"authorize":         func() error { _, e := s.AuthorizeRebootRetirement(ctx, other, command.OperationID); return e },
@@ -39,6 +33,18 @@ func TestRebootAuthorizeRechecksIdentityUnderLock(t *testing.T) {
 		}
 	}
 	rewriteRebootNode(t, ctx, db, `machine_reboot_retirements`, `operation_id`, command.OperationID, "node-a")
+	if _, e := s.AuthorizeRebootRetirement(ctx, cert, command.OperationID); e != nil {
+		t.Fatal("own node:", e)
+	}
+}
+
+// TestRebootAuthorizeRechecksIdentityUnderLock (#688 review) pins the same
+// second identity check against a concurrent revocation: a revocation
+// committed after the unlocked pre-check, while the request waits for the
+// retirement row lock, is still refused, because authenticate locks and
+// re-checks the identity before any grant is signed.
+func TestRebootAuthorizeRechecksIdentityUnderLock(t *testing.T) {
+	s, db, ctx, cert, _, command := rebootRetirementAdmitted(t)
 	if _, e := s.AuthorizeRebootRetirement(ctx, cert, command.OperationID); e != nil {
 		t.Fatal("own node before revocation:", e)
 	}
