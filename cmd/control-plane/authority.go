@@ -106,7 +106,7 @@ func registerAuthorityMetrics(r *metrics.Registry, now func() time.Time) (*autho
 }
 
 // set replaces the loaded material and its info series. It runs at startup;
-// the control plane has no in-process reload, so a changed CA or key takes
+// authority material has no in-process reload, so a changed CA or key takes
 // effect (and is measured) on the next start.
 func (a *authorityMetrics) set(s authorityState) {
 	state := s
