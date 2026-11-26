@@ -4,6 +4,8 @@ package hostruntime
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -51,5 +53,59 @@ func TestQualificationResourceCapacityChecksAncestors(t *testing.T) {
 	limits = ancestorMemory{Persistent: unlimited, Smoke: 0, Helper: unlimited, System: unlimited}
 	if e := f.ancestorCapacity(768, 0); e != nil {
 		t.Fatal("laneless admission charged to smoke", e)
+	}
+}
+
+// The observer reads exactly the persistent and smoke children, the helper
+// cgroup and its parent; a missing, malformed or unprotected limit refuses
+// instead of counting as unlimited. It needs root-owned 0755 parents, as on
+// a real cgroupfs.
+func TestObserveAncestorMemoryAt(t *testing.T) {
+	base := t.TempDir()
+	if trusted(base, true) != nil {
+		t.Skip("needs a root-owned protected temporary directory")
+	}
+	helper := filepath.Join(base, "agents-cloud-helper.service")
+	for _, dir := range []string{filepath.Join(helper, "persistent"), filepath.Join(helper, "smoke")} {
+		if e := os.MkdirAll(dir, 0755); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write := func(dir, value string) {
+		if e := os.WriteFile(filepath.Join(dir, "memory.max"), []byte(value), 0644); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write(base, "max\n")
+	write(helper, "3221225472\n")
+	write(filepath.Join(helper, "persistent"), "1073741824\n")
+	write(filepath.Join(helper, "smoke"), "536870912\n")
+	got, e := observeAncestorMemoryAt(helper)
+	if e != nil || got != (ancestorMemory{Persistent: 1 << 30, Smoke: 512 << 20, Helper: 3 << 30, System: unlimited}) {
+		t.Fatal("ancestor limits misread", got, e)
+	}
+	for _, dir := range []string{base, helper, filepath.Join(helper, "persistent"), filepath.Join(helper, "smoke")} {
+		old, _ := os.ReadFile(filepath.Join(dir, "memory.max"))
+		write(dir, "1073741824 \n")
+		if _, e := observeAncestorMemoryAt(helper); e == nil {
+			t.Fatal("malformed limit accepted at", dir)
+		}
+		os.Remove(filepath.Join(dir, "memory.max"))
+		if _, e := observeAncestorMemoryAt(helper); e == nil {
+			t.Fatal("missing limit accepted at", dir)
+		}
+		write(dir, string(old))
+		if e := os.Chmod(dir, 0775); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := observeAncestorMemoryAt(helper); e == nil {
+			t.Fatal("unprotected cgroup directory accepted at", dir)
+		}
+		if e := os.Chmod(dir, 0755); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := observeAncestorMemoryAt(helper); e != nil {
+		t.Fatal("restored limits refused", e)
 	}
 }
