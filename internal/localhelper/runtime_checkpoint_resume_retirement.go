@@ -31,6 +31,13 @@ type checkpointResumeRetirementLookupRequest struct {
 	Command hostruntime.CheckpointResumeRetirementCommand `json:"command"`
 }
 
+// checkpointResumeRetirementRefusalLookuper is implemented by an executor that
+// records typed retirement refusals (CKP-103). A REV_S3 executor does not, and
+// its route answers as before.
+type checkpointResumeRetirementRefusalLookuper interface {
+	LookupCheckpointResumeRetirementRefusal(context.Context, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementRefusal, bool, error)
+}
+
 func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -54,9 +61,6 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 		}
 		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, at)
 	}
-	verify := func(c hostruntime.CheckpointResumeRetirementCommand, g executiongrant.Grant, scope, hash string) error {
-		return verifyAt(c, g, scope, hash, time.Now().UTC())
-	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
 	case checkpointPrefix + "resume-retirement-lookup":
@@ -79,17 +83,45 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 			out.Result = &result
 		}
 		write(out)
+	case checkpointPrefix + "resume-retirement-refusal-lookup":
+		var in checkpointResumeRetirementLookupRequest
+		if !decode(&in) || !in.Command.Valid() {
+			http.Error(w, "invalid retirement command", 400)
+			return
+		}
+		// Lock-free node binding before the executor takes any lock.
+		if in.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(in.Command.Resume.Identity.NodeGenerationSHA256) {
+			http.Error(w, "invalid retirement node", 403)
+			return
+		}
+		lookup, ok := manager.(checkpointResumeRetirementRefusalLookuper)
+		if !ok {
+			http.Error(w, "retirement refusal lookup unavailable", 409)
+			return
+		}
+		refusal, found, e := lookup.LookupCheckpointResumeRetirementRefusal(r.Context(), in.Command)
+		if e != nil || found && !refusal.ValidFor(in.Command) {
+			http.Error(w, "retirement refusal lookup unavailable", 409)
+			return
+		}
+		out := checkpointLookup[hostruntime.CheckpointResumeRetirementRefusal]{Version: 1, CommandSHA256: in.Command.SHA256(), Found: found}
+		if found {
+			out.Result = &refusal
+		}
+		write(out)
 	case checkpointPrefix + "resume-retirement-prepare":
 		var in checkpointResumeRetirementPrepareRequest
-		if !decode(&in) || !in.Request.ValidAt(time.Now().UTC()) {
+		entered := time.Now().UTC()
+		if !decode(&in) || !in.Request.ValidAt(entered) {
 			http.Error(w, "invalid retirement preparation", 400)
 			return
 		}
 		q := in.Request
-		authority := func() error {
-			return verify(q.Command, in.Grant, executiongrant.CheckpointResumeRetirementPrepareScope, q.SHA256())
+		authorityAt := func(at time.Time) error {
+			return verifyAt(q.Command, in.Grant, executiongrant.CheckpointResumeRetirementPrepareScope, q.SHA256(), at)
 		}
-		if authority() != nil || q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
+		authority := func() error { return authorityAt(time.Now().UTC()) }
+		if authorityAt(entered) != nil || q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
 			http.Error(w, "invalid preparation authority", 403)
 			return
 		}
@@ -113,6 +145,11 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 			result, e = current.PrepareCheckpointResumeRetirementWithProvenance(h.transitionContext(ctx), q, h.trust.verifierFor(in.Grant), h.transitionPolicy)
 		} else {
 			result, e = manager.PrepareCheckpointResumeRetirement(ctx, q)
+		}
+		var refused *hostruntime.CheckpointResumeRetirementRefusedError
+		if errors.As(e, &refused) {
+			h.writeResumeRetirementRefusal(w, q, in.Grant, refused.Refusal, entered, authorityAt)
+			return
 		}
 		if e != nil || !result.ValidFor(q.Command) || result.RequestSHA256 != q.SHA256() || !result.ExpiresAt.Equal(q.ExpiresAt) || result.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(result.ExpiresAt) || authority() != nil {
 			http.Error(w, "preparation unavailable", 409)
@@ -164,6 +201,25 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 	}
 }
 
+// writeResumeRetirementRefusal answers a typed refusal as 409 with its
+// receipt (CKP-103), after the #654/#656/#658 receipt rules. A fresh refusal
+// must be stamped under exactly this request, inside the grant and the
+// preparation window, and the grant must hold at its own stamp. A replay,
+// marked by the executor alone, ran under an earlier grant; nothing ran under
+// this one, whose authority is decided at entry. A marker that does not name
+// the returned refusal is refused. The marker is never written.
+func (h *runtimeHandler) writeResumeRetirementRefusal(w http.ResponseWriter, q hostruntime.CheckpointResumeRetirementPreparationRequest, g executiongrant.Grant, o hostruntime.ExecutedReceipt[hostruntime.CheckpointResumeRetirementRefusal], entered time.Time, authorityAt func(time.Time) error) {
+	r := o.Result
+	at, ok := executedReceiptAt(o, g, r.RefusedAt, entered, q.ExpiresAt)
+	if !r.ValidFor(q.Command) || !ok || o.ExistingResultSHA256 == "" && !r.StampedUnder(q) || authorityAt(at) != nil {
+		http.Error(w, "preparation unavailable", 409)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	json.NewEncoder(w).Encode(resumeRetirementRefusalResponse{Version: 1, Refusal: r})
+}
+
 func PrepareCheckpointResumeRetirement(ctx context.Context, socket string, q hostruntime.CheckpointResumeRetirementPreparationRequest, g executiongrant.Grant) (hostruntime.CheckpointResumeRetirementPreparation, error) {
 	var out hostruntime.CheckpointResumeRetirementPreparation
 	if !q.ValidAt(time.Now().UTC()) {
@@ -178,6 +234,18 @@ func PrepareCheckpointResumeRetirement(ctx context.Context, socket string, q hos
 	ctx, cancel := context.WithDeadline(ctx, q.ExpiresAt)
 	defer cancel()
 	err = helperRequest(ctx, socket, 0, executiongrant.CheckpointResumeRetirementPrepareMaxLifetime, http.MethodPost, checkpointPrefix+"resume-retirement-prepare", bytes.NewReader(raw), &out)
+	// CKP-103: a typed refusal that binds exactly this command is returned as
+	// *hostruntime.CheckpointResumeRetirementRefusedError, with no replay
+	// marker; any other rejection keeps its error.
+	var rejection *HelperRejection
+	if errors.As(err, &rejection) {
+		if refusal, ok := rejection.RetirementRefusal(); ok {
+			if !refusal.ValidFor(q.Command) {
+				return out, hostruntime.ErrInvalid
+			}
+			return out, &hostruntime.CheckpointResumeRetirementRefusedError{Refusal: hostruntime.ExecutedReceipt[hostruntime.CheckpointResumeRetirementRefusal]{Result: refusal}}
+		}
+	}
 	if err == nil && (!out.ValidFor(q.Command) || out.RequestSHA256 != q.SHA256() || !out.ExpiresAt.Equal(q.ExpiresAt) || out.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(out.ExpiresAt)) {
 		err = hostruntime.ErrInvalid
 	}
@@ -201,6 +269,28 @@ func LookupCheckpointResumeRetirement(ctx context.Context, socket string, q host
 		return zero, false, hostruntime.ErrInvalid
 	}
 	err := checkpointRequest(ctx, socket, "resume-retirement-lookup", checkpointResumeRetirementLookupRequest{q}, &out)
+	if err != nil {
+		return zero, false, err
+	}
+	if out.Version != 1 || out.CommandSHA256 != q.SHA256() || out.Found != (out.Result != nil) || out.Found && !out.Result.ValidFor(q) {
+		return zero, false, hostruntime.ErrInvalid
+	}
+	if out.Found {
+		return *out.Result, true, nil
+	}
+	return zero, false, nil
+}
+
+// LookupCheckpointResumeRetirementRefusal reads the helper's durable refusal of
+// exactly q. A REV_S3 helper has no such route; its rejection is an error, and
+// the caller keeps its preparation error.
+func LookupCheckpointResumeRetirementRefusal(ctx context.Context, socket string, q hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementRefusal, bool, error) {
+	var out checkpointLookup[hostruntime.CheckpointResumeRetirementRefusal]
+	var zero hostruntime.CheckpointResumeRetirementRefusal
+	if !q.Valid() {
+		return zero, false, hostruntime.ErrInvalid
+	}
+	err := checkpointRequest(ctx, socket, "resume-retirement-refusal-lookup", checkpointResumeRetirementLookupRequest{q}, &out)
 	if err != nil {
 		return zero, false, err
 	}

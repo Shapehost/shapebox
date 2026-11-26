@@ -87,7 +87,7 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return newHelperRejection(response)
+		return newHelperRejectionFor(response, path)
 	}
 	limit := responseLimit
 	// Cleanup binds up to 1024 checkpoint pins; other responses retain the original bound.

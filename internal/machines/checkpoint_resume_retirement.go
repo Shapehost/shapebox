@@ -86,6 +86,15 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 	if r.ResumeRetirementCommand != nil || expected.SourceExit == nil || *expected.SourceExit != r.SuspendReceipt.SourceExit {
 		return zero, false, ErrConflict
 	}
+	// CKP-103: refused retirements of this attempt are immutable history; a
+	// corrected retirement may follow, but the history stays bounded.
+	var refused int
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_resume_retirements WHERE resume_operation_id=$1 AND refusal IS NOT NULL`, r.ResumeCommand.OperationID).Scan(&refused); e != nil {
+		return zero, false, e
+	}
+	if refused >= maxRefusedResumeRetirements {
+		return zero, false, ErrConflict
+	}
 	operation, e = id()
 	if e != nil {
 		return zero, false, e
@@ -131,20 +140,21 @@ func retirementOperation(ctx context.Context, tx *sql.Tx, operation string) (Che
 	if e != nil {
 		return r, e
 	}
-	var command, result, ownership, resume, receipt []byte
-	e = tx.QueryRowContext(ctx, `SELECT r.command,r.result,r.retry_ownership,a.command,a.resume_receipt FROM checkpoint_resume_retirements r JOIN checkpoint_resume_attempts a ON a.operation_id=r.resume_operation_id WHERE r.operation_id=$1`, operation).Scan(&command, &result, &ownership, &resume, &receipt)
+	var command, result, ownership, resume, receipt, refusal []byte
+	e = tx.QueryRowContext(ctx, `SELECT r.command,r.result,r.retry_ownership,a.command,a.resume_receipt,r.refusal FROM checkpoint_resume_retirements r JOIN checkpoint_resume_attempts a ON a.operation_id=r.resume_operation_id WHERE r.operation_id=$1`, operation).Scan(&command, &result, &ownership, &resume, &receipt, &refusal)
 	if e != nil {
 		return r, e
 	}
 	r.ResumeRetirementCommand = nil
 	r.ResumeRetirementReceipt = nil
+	r.ResumeRetirementRefusal = nil
 	r.RetryOwnership = nil
 	r.ResumeCommand = nil
 	r.ResumeReceipt = nil
 	for _, v := range []struct {
 		raw []byte
 		dst any
-	}{{command, &r.ResumeRetirementCommand}, {result, &r.ResumeRetirementReceipt}, {ownership, &r.RetryOwnership}, {resume, &r.ResumeCommand}, {receipt, &r.ResumeReceipt}} {
+	}{{command, &r.ResumeRetirementCommand}, {result, &r.ResumeRetirementReceipt}, {ownership, &r.RetryOwnership}, {resume, &r.ResumeCommand}, {receipt, &r.ResumeReceipt}, {refusal, &r.ResumeRetirementRefusal}} {
 		if len(v.raw) > 0 && json.Unmarshal(v.raw, v.dst) != nil {
 			return r, ErrConflict
 		}
@@ -153,8 +163,20 @@ func retirementOperation(ctx context.Context, tx *sql.Tx, operation string) (Che
 	if r.ResumeRetirementReceipt != nil {
 		r.State = "resume_retryable"
 	}
+	// A refused retirement settled the attempt back to resuming; it never
+	// carries a receipt or a retry ownership.
+	if r.ResumeRetirementRefusal != nil {
+		if r.ResumeRetirementReceipt != nil || r.RetryOwnership != nil {
+			return r, ErrConflict
+		}
+		r.State = "resuming"
+	}
 	return r, nil
 }
+
+// maxRefusedResumeRetirements bounds the refused retirement history of one
+// claimed attempt (CKP-103).
+const maxRefusedResumeRetirements = 16
 
 func retirementCurrent(ctx context.Context, tx *sql.Tx, r CheckpointOperation) (Machine, error) {
 	if r.State != "resume_retiring" || r.ResumeRetirementCommand == nil || r.ResumeRetirementReceipt != nil || !r.ResumeRetirementCommand.Valid() {
@@ -185,6 +207,9 @@ func (s *Store) CompleteCheckpointResumeRetirement(ctx context.Context, leaf *x5
 		return zero, false, e
 	}
 	if historical.ID != r.ID || historical.ResumeRetirementCommand == nil || !input.ValidFor(*historical.ResumeRetirementCommand) {
+		return zero, false, ErrConflict
+	}
+	if historical.ResumeRetirementRefusal != nil {
 		return zero, false, ErrConflict
 	}
 	if historical.ResumeRetirementReceipt != nil {
