@@ -241,6 +241,17 @@ one same-boot transition on installed lab02 services:
    grant carries the create command's generation (`internal/machines/deletion.go:223`).
    Review did not establish whether the new helper completes such a delete. U0 pins it
    before the operator procedure (U4) says delete is the way out.
+   **U0 answer (#684).** After a helper-only change the delete completes. The CP signs the
+   grant with the create command's generation and accepts the completion, and the node
+   agent and the helper check the grant against that command, not the current generation
+   (`internal/localhelper/runtime_delete.go:46`). The new helper's delete binds only the
+   command hash and the smoke profile hash (`internal/hostruntime/persistent_delete.go:76`),
+   and the profile does not name the executable. After a change to any profile field
+   (Firecracker, jailer, kernel, root or data image, runtime profile, network mode, ...)
+   the new helper refuses with `ErrProfileConflict` and keeps the disks. The CP delete
+   then stays pending, with the node retrying it, until the old profile is back. So for
+   class (iv) and any other artifact change, U4 must say to delete stopped machines
+   *before* the change.
 6. **Templates and policies.** A template names one artifact policy
    (`internal/machines/admission.go:139`), and templates are insert-only
    (`internal/machines/store.go:261`). A node qualified on new artifacts is `Ready` only
