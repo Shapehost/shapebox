@@ -255,7 +255,6 @@ func run() error {
 		}
 		server.TLSConfig.Certificates = []tls.Certificate{cert}
 		dashboardCert = &cert
-		}
 	}
 	var previewCerts *previewgateway.Certificates
 	if previewServer != nil {
