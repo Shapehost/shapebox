@@ -63,9 +63,12 @@ type Certificates struct {
 	status atomic.Pointer[CertificateStatus]
 
 	// mu serializes Reload; refused remembers the last refused input so an
-	// unchanged bad file is logged once, not every interval.
+	// unchanged bad file is logged once, not every interval. waiting is the
+	// refused pair when only its validity period refused it: the clock, not
+	// the files, decides when it may be served, so it is checked again.
 	mu      sync.Mutex
 	refused string
+	waiting *served
 }
 
 var errNoCertificate = errors.New("preview certificate unavailable")
@@ -173,7 +176,8 @@ func ShortID(cert *tls.Certificate) string {
 }
 
 // Reload re-reads both files. Unchanged files do nothing. Changed files are
-// published only after every startup check passed; a refusal keeps the old
+// published only after every startup check passed and, unlike startup, only
+// while the leaf is valid at the injected clock; a refusal keeps the old
 // pair, is logged once per distinct input and marks the status failing.
 // It reports whether a new pair is now served.
 func (c *Certificates) Reload() (bool, error) {
@@ -192,30 +196,57 @@ func (c *Certificates) Reload() (bool, error) {
 	if cur != nil && sum == cur.sum {
 		// The files are the served pair again (for example a refused
 		// renewal was reverted): nothing is pending.
-		c.refused = ""
+		c.refused, c.waiting = "", nil
 		if c.Status().Failing {
 			c.setStatus(func(s *CertificateStatus) { s.Failing = false })
 		}
 		return false, nil
 	}
 	key := "sum:" + hex.EncodeToString(sum[:])
+	now := c.now()
+	var p *served
 	if c.refused == key {
-		// The same refused files; the checks are deterministic.
-		return false, errRefusedAgain
-	}
-	p, err := c.build(certPEM, keyPEM)
-	if err != nil {
-		c.refuse(key, err)
-		return false, err
+		// The same refused files; the checks are deterministic, except the
+		// validity period of a pair that passed every other check.
+		if c.waiting == nil || validAt(c.waiting, now) != nil {
+			return false, errRefusedAgain
+		}
+		p = c.waiting
+	} else {
+		c.waiting = nil
+		if p, err = c.build(certPEM, keyPEM); err != nil {
+			c.refuse(key, err)
+			return false, err
+		}
+		// Reload only: startup serves an expired pair and warns, as before
+		// reload existed, but a reload must not replace the served pair
+		// with one browsers refuse.
+		if err := validAt(p, now); err != nil {
+			c.refuse(key, err)
+			c.waiting = p
+			return false, err
+		}
 	}
 	c.pair.Store(p)
-	c.refused = ""
-	now := c.now()
+	c.refused, c.waiting = "", nil
 	c.setStatus(func(s *CertificateStatus) {
 		s.NotAfter, s.LastSuccess, s.Failing = p.notAfter, now, false
 	})
 	fmt.Fprintf(c.log, "preview TLS certificate %s reloaded (not after %s, %d days left)\n", ShortID(p.cert), p.notAfter.UTC().Format(time.RFC3339), int(p.notAfter.Sub(now)/(24*time.Hour)))
 	return true, nil
+}
+
+// validAt refuses a leaf that is expired (NotAfter <= now) or not yet valid
+// (NotBefore > now) at now.
+func validAt(p *served, now time.Time) error {
+	leaf := p.cert.Leaf
+	switch {
+	case !now.Before(leaf.NotAfter):
+		return fmt.Errorf("new preview TLS certificate %s expired at %s", ShortID(p.cert), leaf.NotAfter.UTC().Format(time.RFC3339))
+	case now.Before(leaf.NotBefore):
+		return fmt.Errorf("new preview TLS certificate %s is not valid before %s", ShortID(p.cert), leaf.NotBefore.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 var errRefusedAgain = errors.New("preview TLS files unchanged since refused")
