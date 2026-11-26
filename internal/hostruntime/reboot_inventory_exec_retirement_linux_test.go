@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 )
 
 // execRetentionFixture builds an inventory root whose owner holds the exact
@@ -27,7 +29,10 @@ import (
 //     version 2 intent, completed result with retirement version 1 and its
 //     terminal record;
 //   - a live unwindowed execution through PersistentManager.Exec: version 1
-//     intent and a retirement version 0 result.
+//     intent and a retirement version 0 result;
+//   - a live windowed execution whose transport fails, through
+//     PersistentManager.Exec: version 2 intent, unknown result with
+//     retirement version 0 and no terminal record.
 type execRetentionFixture struct {
 	q        RecoveryInventoryRequest
 	root     string
@@ -35,6 +40,7 @@ type execRetentionFixture struct {
 	windowed string
 	legacy   string
 	retired  string
+	unknown  string
 }
 
 func newExecRetentionFixture(t *testing.T) execRetentionFixture {
@@ -122,11 +128,19 @@ func newExecRetentionFixture(t *testing.T) execRetentionFixture {
 			t.Fatal("exec", item.id, e)
 		}
 	}
+	unknown := strings.Repeat("7", 32)
+	m.session = &execBackendFake{run: func(context.Context) (guestprotocol.Response, error) {
+		return guestprotocol.Response{}, errors.New("transport lost")
+	}}
+	c := command(unknown, time.Now().UTC(), true)
+	if r, e := m.Exec(context.Background(), c, execGrant(t, c, signer), signer.PublicKey()); e != nil || r.Status != "unknown" || r.RetirementVersion != 0 {
+		t.Fatal("unknown exec", r.Status, r.RetirementVersion, e)
+	}
 	// The writer's exclusive owner lock ends with the old boot's manager.
 	if e = lock.Close(); e != nil {
 		t.Fatal(e)
 	}
-	return execRetentionFixture{q: q, root: root, owner: owner, windowed: windowed, legacy: legacy, retired: retired}
+	return execRetentionFixture{q: q, root: root, owner: owner, windowed: windowed, legacy: legacy, retired: retired, unknown: unknown}
 }
 
 func (f execRetentionFixture) path(relative string) string {
@@ -186,12 +200,12 @@ func TestRebootInventoryAcceptsGuestExecRetentionWriterOutput(t *testing.T) {
 	for _, entry := range entries {
 		names[entry.Name()] = true
 	}
-	for _, want := range []string{f.windowed + ".intent.json", f.windowed + ".result.json", f.windowed + ".terminal.json", f.legacy + ".intent.json", f.legacy + ".result.json"} {
+	for _, want := range []string{f.windowed + ".intent.json", f.windowed + ".result.json", f.windowed + ".terminal.json", f.legacy + ".intent.json", f.legacy + ".result.json", f.unknown + ".intent.json", f.unknown + ".result.json"} {
 		if !names[want] {
 			t.Fatalf("writer did not produce %s: %v", want, names)
 		}
 	}
-	if len(names) != 5 {
+	if len(names) != 7 {
 		t.Fatalf("unexpected writer output %v", names)
 	}
 	var in guestExecIntent
@@ -292,6 +306,41 @@ func TestRebootInventoryRefusesTamperedGuestExecRetention(t *testing.T) {
 			if e := os.Mkdir(f.path("exec-retirement/nested"), 0700); e != nil {
 				t.Fatal(e)
 			}
+		}},
+		// A second name outside the registered root (same filesystem): the
+		// captured record is no longer the writer's single-link file.
+		{"state_hard_link", "unsupported_object_or_byte_bound", "exec-retirement/state.json", func(t *testing.T, f execRetentionFixture) {
+			if e := os.Link(f.path("exec-retirement/state.json"), filepath.Join(filepath.Dir(f.q.FleetProfile.Workspace), "state-link.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"state_symlink", "", "", func(t *testing.T, f execRetentionFixture) {
+			if e := os.Symlink("state.json", f.path("exec-retirement/state.link.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"terminal_symlink", "", "", func(t *testing.T, f execRetentionFixture) {
+			if e := os.Remove(f.path("guest-exec/" + f.windowed + ".terminal.json")); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Symlink(f.windowed+".result.json", f.path("guest-exec/"+f.windowed+".terminal.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		// A terminal field other than the result hash: only the exact
+		// entry preserveExecTerminal derives from the intent is accepted.
+		{"terminal_request_window", "guest exec terminal binding", "", func(t *testing.T, f execRetentionFixture) {
+			var entry guestexec.RetirementEntry
+			f.readJSON(t, "guest-exec/"+f.windowed+".terminal.json", &entry)
+			entry.RequestWindowUnix++
+			f.rewrite(t, "guest-exec/"+f.windowed+".terminal.json", entry)
+		}},
+		// Only a completed windowed result is retirement-eligible.
+		{"unknown_windowed_result_marked", "guest exec result binding", "", func(t *testing.T, f execRetentionFixture) {
+			var r guestexec.Result
+			f.readJSON(t, "guest-exec/"+f.unknown+".result.json", &r)
+			r.RetirementVersion = 1
+			f.rewrite(t, "guest-exec/"+f.unknown+".result.json", r)
 		}},
 		{"terminal_result_hash", "guest exec terminal binding", "", func(t *testing.T, f execRetentionFixture) {
 			var entry guestexec.RetirementEntry
