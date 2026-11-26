@@ -178,6 +178,9 @@ var hjDeathKinds = []hjDeathKind{
 		fx, in := hjFleetRouteRetire(t)
 		return hjDeathCase{in, "AGENTS_FLEET_ROUTE_RETIRE_CRASH", "TestFleetRouteRetireCrashChild", t.TempDir(), fx}
 	}},
+	// LNX-01 create family: the child is the helper, its stand-in VMM survives.
+	{"create-isolated", hjCreateDeath(false)},
+	{"create-restricted", hjCreateDeath(true)},
 }
 
 // hjInodes lists the inode of every non-directory node below dirs.

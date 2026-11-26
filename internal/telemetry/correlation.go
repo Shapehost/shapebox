@@ -3,10 +3,9 @@
 // HTTP hops. Only opaque identifiers are carried: never project or user IDs,
 // paths, payloads, tickets or credentials.
 //
-// Two values cross a process boundary: the operation ID in the
-// OperationHeader request header, accepted only as an opaque 32-hex value, and
-// the optional W3C traceparent (trace.go), continued only from authenticated
-// agents-cloud callers. Anything else is ignored, never echoed.
+// The operation ID (OperationHeader, opaque 32-hex only) and the optional W3C
+// traceparent (trace.go, authenticated agents-cloud callers only) cross process
+// boundaries. Anything else is ignored, never echoed.
 package telemetry
 
 import (
