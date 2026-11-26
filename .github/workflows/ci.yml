@@ -23,9 +23,7 @@ concurrency:
 
 env:
   GOTOOLCHAIN: local
-  # The checkout belongs to the runner user, not the container's root, so git
-  # refuses VCS stamping ("dubious ownership"); tests never need the stamp.
-  GOFLAGS: -mod=readonly -buildvcs=false
+  GOFLAGS: -mod=readonly
 
 defaults:
   run:
@@ -50,6 +48,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -84,6 +88,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -98,9 +108,10 @@ jobs:
       # mount(2), which needs CAP_SYS_ADMIN (EPERM without --privileged).
       - name: go test (all packages but hostruntime and checkpoint)
         run: |
+          mapfile -t pkgs < <(go list ./... | grep -vE '/internal/(hostruntime|checkpoint)$')
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
-            $(go list ./... | grep -vE '/internal/(hostruntime|checkpoint)$')
+            "${pkgs[@]}"
 
   checkpoint:
     name: unit tests (internal/checkpoint)
@@ -115,6 +126,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -141,6 +158,15 @@ jobs:
             packages: ./migrations
           - suite: enrollment
             packages: ./internal/enrollment
+          # The other integration-tagged packages. Not cmd/vmctl: its CLI
+          # tests refuse a database that is not on loopback ("requires
+          # effective loopback agents_cloud_test"), and the service container
+          # is reached as postgres:5432 (docs/ci.md).
+          - suite: other
+            packages: >-
+              ./internal/auth ./internal/operations ./internal/m3teardown
+              ./internal/sharedlimit ./internal/snapshotstore ./internal/cprecovery
+              ./cmd/control-plane ./scripts/lab/d03-cp-observe
     container:
       image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
       options: --tmpfs /tmp:exec,size=4g
@@ -152,9 +178,15 @@ jobs:
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: agents_cloud_test
+          # Service containers take no command line, so the lab runner's
+          # `-c max_wal_size=96MB -c fsync=off` goes in through initdb -c
+          # (PostgreSQL 16+), which writes it to postgresql.conf. Without it
+          # the default 1 GB of WAL fills the 900m tmpfs and the server
+          # PANICs ("could not write to file pg_wal/...: No space left").
+          POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
         options: >-
           --tmpfs /var/lib/postgresql/data:size=900m
-          --health-cmd "pg_isready -U postgres -d agents_cloud_test"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
@@ -165,6 +197,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -178,7 +216,9 @@ jobs:
       - name: go test -tags integration ${{ matrix.packages }}
         env:
           PACKAGES: ${{ matrix.packages }}
-        run: go test -tags integration -count=1 -timeout 50m $PACKAGES
+        run: |
+          read -ra pkgs <<< "$PACKAGES"
+          go test -tags integration -count=1 -timeout 50m "${pkgs[@]}"
 
   hostruntime-guards:
     name: hostruntime source guards
@@ -197,6 +237,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
