@@ -518,7 +518,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### SEC — M7-03 security: threat model, authorization, limits, guest isolation
 
-70 findings.
+75 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -970,7 +970,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### OPS — M7-01/02/04 disaster recovery, resilience, observability, soak, capacity
 
-36 findings.
+37 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -1076,7 +1076,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### TST — Test infrastructure
 
-134 findings.
+135 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
