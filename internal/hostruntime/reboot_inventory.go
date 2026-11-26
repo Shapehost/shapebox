@@ -38,6 +38,68 @@ const RecoveryRefusalTransitionHistory = "transition_history_cross_generation"
 // family by name (docs/reports/reboot-inventory-shutdown-deletions-2026-11-23.md).
 const RecoveryRefusalDeletedOwnerHistory = "deleted_owner_history"
 
+// RecoveryRefusalColdRecoveryHistory is the typed refusal for every cold
+// recovery record: the source-side persistent-checkpoints records
+// (.cold-claim, .cold-completed and the cold launch, contained and disposal
+// intents and receipts) and the target-side checkpoint-cold-* families.
+// Registering any of them on a new boot means deciding whether a disk pair
+// derived from a pre-reboot checkpoint may boot, or keep booting, a fresh
+// owner after the reboot: CKP-10 open question Q6 (old-boot cold recovery,
+// docs/design/checkpoint-damaged-recovery.md §6). The control plane also
+// refuses a machine with machine_checkpoint_cold_recoveries rows. Until Q6 is
+// decided the root stays held (fail closed).
+const RecoveryRefusalColdRecoveryHistory = "cold_recovery_history_ckp10_q6"
+
+// RecoveryRefusalDamageFence is the typed refusal for the reserved CKP-10
+// damage fence name (persistent-checkpoints/<resume>.damage-fenced.json,
+// design §2.2). No writer exists yet. After a reboot a fence's only
+// remaining authority is an old-boot cold restart or typed damaged
+// collection, so its inventory semantics wait for CKP-10 Q6 and slice S6a.
+const RecoveryRefusalDamageFence = "damage_fence_ckp10_q6"
+
+// RecoveryRefusalCheckpointCleanupHistory is the typed refusal for an owner
+// directory holding checkpoint-deletions. Only a completed checkpoint delete
+// (CheckpointCleanupCommand) writes it, and with an abort it is the only
+// writer of an integrity-marked collection receipt. The control plane then
+// deletes the machine and releases its holds, and has no registration class
+// for such an owner (as for persistent-deletions); with a cold recovery the
+// target owner is refused under CKP-10 Q6 as well. CKP-102 remainder.
+const RecoveryRefusalCheckpointCleanupHistory = "checkpoint_cleanup_history"
+
+// Refusal reasons of the completed checkpoint abort adapter
+// (reboot_inventory_checkpoint_abort_linux.go).
+const (
+	// RecoveryRefusalCheckpointAbortRecord: an abort intent or receipt that
+	// does not validate as the live projection reader validates it, or a
+	// receipt that is not the receipt of its intent.
+	RecoveryRefusalCheckpointAbortRecord = "checkpoint_abort_record"
+	// RecoveryRefusalIncompleteCheckpointAbort: an intent without its
+	// receipt, or a receipt without its intent.
+	RecoveryRefusalIncompleteCheckpointAbort = "incomplete_checkpoint_abort"
+	// RecoveryRefusalCheckpointAbortMultiple: more than one abort for one
+	// owner, which the live refusal probe and cleanup never allow.
+	RecoveryRefusalCheckpointAbortMultiple = "checkpoint_abort_multiple"
+	// RecoveryRefusalCheckpointAbortBinding: the abort does not name this
+	// owner, node, old generation and boot, or an exact retained suspended
+	// checkpoint and its source exit.
+	RecoveryRefusalCheckpointAbortBinding = "checkpoint_abort_binding"
+	// RecoveryRefusalCheckpointAbortLaunch: a claim, launch, status, lineage
+	// or runtime storage record exists for the aborted resume.
+	RecoveryRefusalCheckpointAbortLaunch = "checkpoint_abort_launch_record"
+	// RecoveryRefusalCheckpointAbortRoute: the aborted resume's alias route
+	// is not the exact warm route of its source, or the abort operation is
+	// itself routed.
+	RecoveryRefusalCheckpointAbortRoute = "checkpoint_abort_route"
+	// RecoveryRefusalCheckpointAbortOwnership: the aborted checkpoint is not
+	// exactly the unclaimed source_exited revision 1 ownership the abort
+	// fenced, or it was collected or cleaned.
+	RecoveryRefusalCheckpointAbortOwnership = "checkpoint_abort_ownership"
+	// RecoveryRefusalCheckpointAbortIntegrity: the retained bytes are not
+	// exactly the bytes the abort's integrity evidence observed, or the
+	// evidence does not verify against the retained publication provenance.
+	RecoveryRefusalCheckpointAbortIntegrity = "checkpoint_abort_integrity"
+)
+
 // Refusal reasons of the persistent-shutdown adapter
 // (reboot_inventory_shutdown_linux.go).
 const (
