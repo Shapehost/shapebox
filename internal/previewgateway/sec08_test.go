@@ -145,7 +145,7 @@ func TestSEC08TLSConfigRefusesNonRouteServerNames(t *testing.T) {
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	cert := previewCertificate(t, "*.preview.test")
 	config := TLSConfig(p, StaticCertificate(cert))
-	if config.MinVersion != tls.VersionTLS13 || len(config.Certificates) != 0 || config.GetCertificate == nil {
+	if config.MinVersion != tls.VersionTLS13 || len(config.Certificates) != 0 || config.GetCertificate == nil || config.VerifyConnection == nil {
 		t.Fatal("unexpected preview TLS configuration")
 	}
 	serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
@@ -153,9 +153,15 @@ func TestSEC08TLSConfigRefusesNonRouteServerNames(t *testing.T) {
 		t.Fatal("route host handshake failed", serverErr, clientErr)
 	}
 	for _, name := range []string{"", "127.0.0.1", "preview.test", "control.test", "x." + host, strings.Repeat("f", 31) + ".preview.test", "guest.invalid"} {
-		serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: name, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
-		if clientErr == nil || !errors.Is(serverErr, ErrServerName) {
-			t.Fatalf("server name %q: server %v client %v", name, serverErr, clientErr)
+		// The certificate itself is never sent: certificate selection
+		// refuses, not only the later connection check.
+		presented := false
+		serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: name, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13, VerifyPeerCertificate: func([][]byte, [][]*x509.Certificate) error {
+			presented = true
+			return nil
+		}})
+		if clientErr == nil || !errors.Is(serverErr, ErrServerName) || presented {
+			t.Fatalf("server name %q: server %v client %v presented %v", name, serverErr, clientErr, presented)
 		}
 	}
 	if serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: host, InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12}); serverErr == nil || clientErr == nil {
@@ -198,5 +204,88 @@ func TestSEC08GuestCookiesStayHostOnly(t *testing.T) {
 	cookies := w.Result().Cookies()
 	if w.Code != 200 || len(cookies) != 1 || !strings.HasPrefix(cookies[0].Name, "__Host-") || cookies[0].Domain != "" || cookies[0].Path != "/" || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteStrictMode || strings.Contains(strings.ToLower(w.Header().Get("Set-Cookie")), "domain=") {
 		t.Fatal("bootstrap cookie not host-only", w.Code, w.Header().Get("Set-Cookie"))
+	}
+}
+
+// anySessionCache offers the last stored session for every server name, as a
+// hostile client may.
+type anySessionCache struct{ last *tls.ClientSessionState }
+
+func (c *anySessionCache) Get(string) (*tls.ClientSessionState, bool) { return c.last, c.last != nil }
+func (c *anySessionCache) Put(_ string, s *tls.ClientSessionState) {
+	if s != nil {
+		c.last = s
+	}
+}
+
+// resume runs a handshake and one byte of application data each way, so the
+// client receives the server's session tickets.
+func resume(t *testing.T, server *tls.Config, client *tls.Config) (tls.ConnectionState, error) {
+	t.Helper()
+	// A buffered loopback connection: a TLS 1.3 server sends its tickets
+	// before it reads the client's Finished, which deadlocks on net.Pipe.
+	l, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	cc, e := net.Dial("tcp", l.Addr().String())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer cc.Close()
+	sc, e := l.Accept()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer sc.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	sc.SetDeadline(deadline)
+	cc.SetDeadline(deadline)
+	go func() {
+		s := tls.Server(sc, server)
+		if s.Handshake() != nil {
+			sc.Close()
+			return
+		}
+		s.Write([]byte{1})
+	}()
+	c := tls.Client(cc, client)
+	if e := c.Handshake(); e != nil {
+		return tls.ConnectionState{}, e
+	}
+	var b [1]byte
+	if _, e := c.Read(b[:]); e != nil {
+		return tls.ConnectionState{}, e
+	}
+	return c.ConnectionState(), nil
+}
+
+// SEC-08: a TLS 1.3 resumption skips certificate selection, so the server
+// name is checked again for resumed handshakes. A session established for a
+// route host cannot be resumed without a server name or with a non-route one.
+func TestSEC08ResumedHandshakeStillNeedsRouteServerName(t *testing.T) {
+	p, e := previeworigin.New("https://control.test", "https://preview.test")
+	if e != nil {
+		t.Fatal(e)
+	}
+	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
+	other, _ := p.RouteHost(strings.Repeat("c", 32), strings.Repeat("d", 32), "key")
+	config := TLSConfig(p, StaticCertificate(previewCertificate(t, "*.preview.test")))
+	for _, name := range []string{"", "127.0.0.1", "preview.test", "control.test", "x." + host} {
+		cache := &anySessionCache{}
+		client := func(sni string) *tls.Config {
+			return &tls.Config{ServerName: sni, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13, ClientSessionCache: cache}
+		}
+		if _, e := resume(t, config, client(host)); e != nil || cache.last == nil {
+			t.Fatal("route host handshake failed or issued no ticket", e)
+		}
+		// The control case: the ticket resumes for another route host.
+		if state, e := resume(t, config, client(other)); e != nil || !state.DidResume {
+			t.Fatal("route host resumption did not resume", e, state.DidResume)
+		}
+		if state, e := resume(t, config, client(name)); e == nil {
+			t.Fatalf("server name %q resumed a route host session (resumed %v)", name, state.DidResume)
+		}
 	}
 }

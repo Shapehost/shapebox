@@ -290,7 +290,7 @@ The checks, and the log text for each:
 | `preview TLS initialization failed` | The key does not match the certificate, or the PEM does not parse | Write the key and certificate of the same pair |
 | `preview certificate does not cover route hosts` | The certificate lacks the exact `*.<preview base>` name | Reissue with the wildcard |
 | `preview certificate also covers the dashboard site` | A name equals or covers the dashboard host or its registrable domain | Reissue for the preview base only |
-| `preview TLS key is the dashboard's key` | The preview certificate uses the dashboard certificate's key | Generate a separate preview key |
+| `preview TLS key must be separate from the dashboard's` | The preview certificate uses the dashboard certificate's key | Generate a separate preview key |
 
 Once the files pass, the next minute's reload serves them and the gauge drops
 to 0. Restoring the previous files clears it too. A restart with files that

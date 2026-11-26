@@ -234,7 +234,7 @@ func run() error {
 		server.TLSConfig.ClientAuth = tls.VerifyClientCertIfGiven
 	}
 	// Load certificates before opening a listener; never downgrade TLS on error.
-	var dashboardKey crypto.PublicKey
+	var dashboardCert *tls.Certificate
 	if !cfg.DevLoopback {
 		key, err := config.ReadSecret(cfg.TLSKeyFile)
 		if err != nil {
@@ -254,15 +254,12 @@ func run() error {
 			return errors.New("TLS initialization failed")
 		}
 		server.TLSConfig.Certificates = []tls.Certificate{cert}
-		if leaf, e := x509.ParseCertificate(cert.Certificate[0]); e == nil {
-			dashboardKey = leaf.PublicKey
-		} else {
-			return errors.New("TLS initialization failed")
+		dashboardCert = &cert
 		}
 	}
 	var previewCerts *previewgateway.Certificates
 	if previewServer != nil {
-		if previewCerts, err = newPreviewCertificates(*cfg.Preview, previewPolicy, dashboardKey, time.Now, os.Stderr); err != nil {
+		if previewCerts, err = newPreviewCertificates(*cfg.Preview, previewPolicy, dashboardCert, time.Now, os.Stderr); err != nil {
 			return err
 		}
 		previewServer.TLSConfig = previewgateway.TLSConfig(previewPolicy, previewCerts)
@@ -440,7 +437,7 @@ func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPub
 // loadPreviewTLS is the startup load; the reload (SEC-74) runs the same
 // readPreviewTLS and checkPreviewTLS, so a renewed pair passes every check a
 // startup would apply.
-func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard crypto.PublicKey) (tls.Certificate, error) {
+func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate) (tls.Certificate, error) {
 	raw, key, e := readPreviewTLS(p)
 	if e != nil {
 		return tls.Certificate{}, e
@@ -450,7 +447,7 @@ func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboa
 
 // newPreviewCertificates loads the preview pair and reloads it through the
 // same read and check as startup (SEC-74).
-func newPreviewCertificates(p config.PreviewConfig, policy previeworigin.Policy, dashboard crypto.PublicKey, now func() time.Time, log io.Writer) (*previewgateway.Certificates, error) {
+func newPreviewCertificates(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate, now func() time.Time, log io.Writer) (*previewgateway.Certificates, error) {
 	return previewgateway.NewCertificates(func() ([]byte, []byte, error) { return readPreviewTLS(p) }, func(certPEM, key []byte) (tls.Certificate, error) {
 		return checkPreviewTLS(p, policy, dashboard, certPEM, key)
 	}, now, log)
@@ -477,8 +474,8 @@ func readPreviewTLS(p config.PreviewConfig) (certPEM, key []byte, err error) {
 // checkPreviewTLS applies every preview certificate check: the key matches
 // the certificate, the certificate carries the route wildcard, it does not
 // reach the dashboard's site, and its key is not the dashboard's (SEC-08).
-// dashboard is the dashboard certificate's public key, nil when none.
-func checkPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard crypto.PublicKey, raw, key []byte) (tls.Certificate, error) {
+// dashboard is the dashboard's certificate, nil when none.
+func checkPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate, raw, key []byte) (tls.Certificate, error) {
 	var empty tls.Certificate
 	cert, e := tls.X509KeyPair(raw, key)
 	if e != nil {
@@ -508,9 +505,32 @@ func checkPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashbo
 	}
 	// Configuration refuses the dashboard's key path; the files behind the
 	// preview paths can change on reload, so the key itself must differ too.
-	if same, ok := leaf.PublicKey.(interface{ Equal(crypto.PublicKey) bool }); dashboard != nil && (!ok || same.Equal(dashboard)) {
-		return empty, errors.New("preview TLS key is the dashboard's key")
+	if dashboard != nil {
+		if e := previewKeySeparate(cert, *dashboard); e != nil {
+			return empty, e
+		}
 	}
 	cert.Leaf = leaf
 	return cert, nil
+}
+
+// previewKeySeparate refuses a preview certificate whose key is the
+// dashboard's, whatever the file paths: a copy, hard link or other path to
+// the dashboard key passes the configuration's path comparison (SEC-08,
+// SEC-72).
+func previewKeySeparate(preview, dashboard tls.Certificate) error {
+	refused := errors.New("preview TLS key must be separate from the dashboard's")
+	if len(preview.Certificate) == 0 || len(dashboard.Certificate) == 0 {
+		return refused
+	}
+	p, pe := x509.ParseCertificate(preview.Certificate[0])
+	d, de := x509.ParseCertificate(dashboard.Certificate[0])
+	if pe != nil || de != nil {
+		return refused
+	}
+	key, ok := p.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || key.Equal(d.PublicKey) {
+		return refused
+	}
+	return nil
 }

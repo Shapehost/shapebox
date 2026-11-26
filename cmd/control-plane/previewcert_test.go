@@ -62,7 +62,9 @@ type previewEnv struct {
 	p         config.PreviewConfig
 	policy    previeworigin.Policy
 	dashboard ed25519.PrivateKey
-	host      string
+	// dashboardCert is the dashboard's certificate, with that key.
+	dashboardCert *tls.Certificate
+	host          string
 	now       time.Time
 	clock     func() time.Time
 	log       *syncBuffer
@@ -97,6 +99,8 @@ func newPreviewEnv(t *testing.T) *previewEnv {
 	if _, e.dashboard, err = ed25519.GenerateKey(rand.Reader); err != nil {
 		t.Fatal(err)
 	}
+	d := makePreviewPair(t, e.dashboard, e.now.Add(365*day), "console.control.test")
+	e.dashboardCert = &tls.Certificate{Certificate: [][]byte{d.der}, PrivateKey: e.dashboard}
 	e.host, _ = e.policy.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	return e
 }
@@ -117,7 +121,7 @@ func (e *previewEnv) write(t *testing.T, pair previewPair) {
 
 func (e *previewEnv) certificates(t *testing.T) *previewgateway.Certificates {
 	t.Helper()
-	c, err := newPreviewCertificates(e.p, e.policy, e.dashboard.Public(), e.clock, e.log)
+	c, err := newPreviewCertificates(e.p, e.policy, e.dashboardCert, e.clock, e.log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +263,7 @@ func TestSEC74ReloadRefusedForEveryStartupCheck(t *testing.T) {
 		}), "preview certificate also covers the dashboard site"},
 		{"dashboard's key", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, e.dashboard, e.now.Add(90*day), "*.apps.preview.test")
-		}), "preview TLS key is the dashboard's key"},
+		}), "preview TLS key must be separate from the dashboard's"},
 		{"key readable by others", func(t *testing.T, e *previewEnv) {
 			e.write(t, e.wildcard(t, 90))
 			if err := os.Chmod(e.p.TLSKeyFile, 0644); err != nil {
@@ -312,7 +316,7 @@ func TestSEC74ReloadRefusedForEveryStartupCheck(t *testing.T) {
 				t.Fatalf("log %q, want %q", log, want)
 			}
 			// Startup refuses the same files.
-			if _, err := loadPreviewTLS(e.p, e.policy, e.dashboard.Public()); err == nil {
+			if _, err := loadPreviewTLS(e.p, e.policy, e.dashboardCert); err == nil {
 				t.Fatal("startup accepts what reload refused")
 			}
 			// Unchanged bad files: no second log line, still failing, and
@@ -333,15 +337,15 @@ func TestSEC74ReloadRefusedForEveryStartupCheck(t *testing.T) {
 	}
 }
 
-// SEC-74: startup applies the dashboard-key check too, and the dashboard
-// key alone is enough to refuse (no name reaches the dashboard).
+// SEC-74: the dashboard-key check (SEC-08 review) is in the shared check,
+// so startup and the reloadable source both refuse it on the key alone.
 func TestSEC74StartupRefusesTheDashboardKey(t *testing.T) {
 	e := newPreviewEnv(t)
 	e.write(t, makePreviewPair(t, e.dashboard, e.now.Add(90*day), "*.apps.preview.test"))
-	if _, err := loadPreviewTLS(e.p, e.policy, e.dashboard.Public()); err == nil || err.Error() != "preview TLS key is the dashboard's key" {
+	if _, err := loadPreviewTLS(e.p, e.policy, e.dashboardCert); err == nil || err.Error() != "preview TLS key must be separate from the dashboard's" {
 		t.Fatal("dashboard key accepted at startup", err)
 	}
-	if _, err := newPreviewCertificates(e.p, e.policy, e.dashboard.Public(), e.clock, e.log); err == nil {
+	if _, err := newPreviewCertificates(e.p, e.policy, e.dashboardCert, e.clock, e.log); err == nil {
 		t.Fatal("dashboard key accepted by the reloadable source")
 	}
 	if _, err := loadPreviewTLS(e.p, e.policy, nil); err != nil {
