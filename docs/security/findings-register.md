@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **59** · medium: **257** · low: **280**
-- Status: open: **170** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **341**
-- Category: security: **138** · reliability: **234** · operability: **94** · test-infra: **141**
+- Severity (proposed): blocker: **11** · high: **61** · medium: **259** · low: **280**
+- Status: open: **172** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **342**
+- Category: security: **138** · reliability: **238** · operability: **94** · test-infra: **141**
 - Found by review and fixed: **147**. Found by review and not yet fixed: **11**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
@@ -98,7 +98,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 69 | 4 | 10 | 26 | 29 | 19 | 5 | 13 | 32 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 16 | 2 | 1 | 6 | 7 | 12 | 0 | 1 | 3 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 15 | 2 | 4 | 15 |
-| [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
+| [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 15 | 12 | 14 | 38 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 19 | 7 | 5 | 23 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 27 | 7 | 2 | 68 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 23 | 0 | 0 | 110 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **607** | **11** | **59** | **257** | **280** | **170** | **46** | **50** | **341** |
+| **Total** | **611** | **11** | **61** | **259** | **280** | **172** | **47** | **50** | **342** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -201,6 +201,7 @@ the overall summary of external prerequisites (`docs/implementation-tracker.md:3
 | — | Named sign-off per milestone exit gate | No milestone exit gate is signed off | Every milestone exit | `docs/implementation-tracker.md:393`, `:604-614` |
 | — | Acceptance of every `accepted-risk-proposed` row (49 rows) and of the F1 fix-before-beta question | Not accepted | M7-06 | `docs/security/threat-model.md:310` |
 | — | Alert notification channel and on-call | Rule files exist ([OPS-04](#ops-04), partial); no receiver, pager or channel is chosen | OPS-04 closure | `docs/runbooks/alerts.md` (Status) |
+| — | Safety rules for interrupted-create cleanup: unpinned kernel objects and poisoned lifecycle records | Open. Recovery refuses both windows, so the host stays fail-closed ([LNX-18](#lnx-18), [LNX-19](#lnx-19)) | LNX-18 and LNX-19 closure | `docs/lnx-01-interrupted-create.md` (Windows that need a human decision) |
 | — | Direct SSH gateway | Undecided ([GOV-02](#gov-02)) | M7-06 second clause | See next section |
 
 ## Direct SSH gateway decision
@@ -643,11 +644,11 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### LNX — M2 Linux runtime, images and networking
 
-16 findings.
+20 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
-| <a name="lnx-01"></a>**LNX-01** | Interrupted-create runtime/TAP/disk cleanup and two-host scheduling open | reliability | high — Leak-free removal after crash is an exit assertion; only CP-side retry proven | open | `docs/implementation-tracker.md:445`; `docs/implementation-tracker.md:449`; `docs/implementation-tracker.md:370`; `docs/implementation-tracker.md:566` | agent crash/restart and interrupted-create runtime cleanup tests; two-host scheduling |
+| <a name="lnx-01"></a>**LNX-01** | Interrupted-create runtime/TAP/disk cleanup (single host). Split: two-host scheduling is [LNX-17](#lnx-17), and the two windows recovery still refuses are [LNX-18](#lnx-18) and [LNX-19](#lnx-19). A create whose helper died after its start intent and before its started record had no recovery path: `RecoverStopped` refused it for good, the owner stayed fenced and its capacity charged. Status: fixed in source. Explicit operator recovery retires it under the started-owner rules: exact identity, a dead preparing helper, resources pinned or proved absent, a durable recovery intent before any mutation, retained disks. It publishes the never-started stopped terminal, so the control plane releases only compute; ordinary deletion removes the rest. It never signals or adopts a process. The create family is added to the process-death, power-loss and I/O-fault matrices with a fake kernel side (netns, claim, veth, nft table, TAP, cgroup, stand-in VMM). After a kill or failure at every durable step, each run ends either fully created or with every resource gone. 14 mutants (11 drop a cleanup or barrier step) are all killed. No installed-host run yet. | reliability | high — Leak-free removal after crash is an exit assertion | needs-lab-evidence (PR_LINK) | `docs/lnx-01-interrupted-create.md` (step map); `internal/hostruntime/persistent_recovery_interrupted.go`; `internal/hostruntime/persistent_create_interrupt_linux_test.go`; `docs/implementation-tracker.md:445`; `docs/implementation-tracker.md:449` | installed-host run of the create family on real XFS, cgroups, netns and Firecracker; [LNX-17](#lnx-17) to [LNX-19](#lnx-19) |
 | <a name="lnx-02"></a>**LNX-02** | Recovery excludes host reboot, hostile root mutation and active-I/O crash | reliability | medium — Bounded same-boot recovery only; crash consistency under active I/O unqualified | open | `docs/reports/m2-dead-owner-recovery-2026-11-13.md:21`; `docs/reports/m2-graceful-guest-shutdown-2026-11-13.md:55` | Separate qualification |
 | <a name="lnx-03"></a>**LNX-03** | Network isolation not generally qualified; delegated-service validation open | security | high — Two-guest bounded evidence only; tenant network isolation underpins multi-tenancy | needs-lab-evidence | `docs/implementation-tracker.md:444`; `docs/implementation-tracker.md:447` | full two-host M2 exit; lab hostile-guest runs (see M7-03) |
 | <a name="lnx-04"></a>**LNX-04** | Host-side pre-launch capacity validation not exercised | reliability | medium — CP-side overcommit protection proven only with simulated nodes | needs-lab-evidence | `docs/implementation-tracker.md:441` | exercise host-side validation on real node |
@@ -663,6 +664,10 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="lnx-14"></a>**LNX-14** | Post-crash cold start returned no_capacity after generation change | reliability | medium — Helper restart changed cgroup inode generation, blocking restart | fixed ([#63](https://github.com/ccycv/agents-cloud/pull/63) (6c20fc8)) | `docs/reports/m2-dead-owner-recovery-2026-11-13.md:3`; `docs/reports/m2-dead-owner-recovery-2026-11-13.md:41-53`; [#63](https://github.com/ccycv/agents-cloud/pull/63) | None |
 | <a name="lnx-15"></a>**LNX-15** | Review: receipt production and explicit-vs-nil profile identity defects | reliability | medium — Source review findings, plus fixture SQL/absent-package assertions | fixed (codex/qualified-linux-base-profile (8ccb5cd)) · review | `docs/reports/m2-qualified-linux-base-2026-11-13.md:27` | None |
 | <a name="lnx-16"></a>**LNX-16** | Image builds non-reproducible and builder script defects | reliability | low — ldconfig cache/ctime/atime diffs; unquoted namespace compare; resolver 0600 | fixed (normalizer + builder fixes (byte-identical builds)) | `docs/reports/m2-qualified-linux-base-2026-11-13.md:35-40`; `docs/reports/m2-qualified-linux-base-2026-11-13.md:60`; `docs/reports/m2-qualified-linux-base-2026-11-13.md:64` | None |
+| <a name="lnx-17"></a>**LNX-17** | Two-host scheduling of an interrupted create not exercised (split from [LNX-01](#lnx-01)) | reliability | high — Rescheduling after a host fault is an M2-05 exit assertion; only one host is available | open | `docs/implementation-tracker.md:445`; `docs/lnx-01-interrupted-create.md` (Remainder) | D-01 (second compute host), then a two-host interrupted-create run |
+| <a name="lnx-18"></a>**LNX-18** | A create killed between its network namespace and its prepared ownership record leaves kernel objects with no pinned identity, and recovery refuses (split from [LNX-01](#lnx-01)). The objects are the netns, the network claim, the host veth, the nft table, the TAP and the cgroup. Their names come from the operation id (the veth from 10 characters of it), so nothing proves an object is this create's. The create matrices reach this window at every kernel step before the prepared record. | reliability | high — Fail-closed: the unrecovered owner fences helper admission on the host until a human removes the objects | open | `docs/lnx-01-interrupted-create.md` (W1); `internal/hostruntime/persistent_linux.go:229`, `:274`; `internal/hostruntime/persistent_recovery_interrupted.go:32-35` | human decision: record an identity before the first kernel object, or define a by-name removal rule (owner lock held, dead-helper proof) |
+| <a name="lnx-19"></a>**LNX-19** | A zero-length (poisoned) route, start intent or started record of an interrupted create is refused by recovery (split from [LNX-01](#lnx-01)). `writeExclusive` leaves this form after a failed write or data fsync, or a kill inside it. Nothing tells "never committed" from "committed data lost", so no repair rule exists. | reliability | medium — Needs a narrow I/O failure or kill inside a record write; fail-closed | open | `docs/lnx-01-interrupted-create.md` (W2); `internal/hostruntime/journal.go` (`writeExclusive`) | human decision: a safety rule for poisoned lifecycle records |
+| <a name="lnx-20"></a>**LNX-20** | A create killed after `Start` made `persistent/` and before its first intent left an empty directory that `history` refused. That fenced the owner and, through fleet resource usage, all helper admission on the host. A retry also skipped the parent barrier when the directory already existed (the [LNX-09](#lnx-09) shape). Found by the create-family I/O and process-death matrices ([LNX-01](#lnx-01)). Status: fixed in source. An empty journal directory holds no history, and the workspace barrier runs on every start. | reliability | medium — One kill point fenced the whole host until a human intervened | fixed (PR_LINK) | `internal/hostruntime/persistent.go:186`, `:391`; `TestCreateInterruptEmptyJournalDirectoryIsNoHistory`; `TestCreateInterruptDriverMirrorsProductionOrder` | None |
 
 ### BRW — M3 browser surfaces: terminal, exec, files, desktop, preview
 
