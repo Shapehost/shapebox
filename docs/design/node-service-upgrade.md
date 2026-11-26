@@ -13,7 +13,7 @@ service-apply refuses existing paths" (blocker). The register's next action is "
 node upgrade". Beta-blocker row 8 of the register covers node and control-plane upgrade
 together. This design covers the **node services**. It covers control-plane ordering only
 as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/known-gaps.md:42-64`,
-`docs/supported-versions.md:27`, `docs/signed-release-archives.md:62`, `:77`,
+`docs/supported-versions.md:27`, `docs/signed-release-archives.md:71`, `:86`,
 `docs/operator/upgrade.md` (added by #354),
 `docs/runbooks/checkpoint-transition-handoff.md`, `docs/runbooks/linux-user-workflow.md:11-12`,
 `:216-219`, the frozen `docs/runbooks/m5-lab02-installed-transition.md` (read only),
@@ -178,7 +178,7 @@ one same-boot transition on installed lab02 services:
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
 | Release verification | `vmctl release verify\|extract` (`cmd/vmctl/release.go:18-60`); `internal/release/archive.go:77`, `:188` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
-| Trust bootstrap | `scripts/release/verify-bootstrap.py`; `docs/signed-release-archives.md:62` | Authenticates the `vmctl` companion before it runs |
+| Trust bootstrap | `scripts/release/verify-bootstrap.py`; `docs/signed-release-archives.md:71` | Authenticates the `vmctl` companion before it runs |
 | Installer lock | `platform_linux.go:49-60` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
 | Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:487` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
@@ -677,7 +677,7 @@ directory (`internal/release/archive.go:188`). The plan records:
 - the receipt's manifest bytes.
 
 `upgrade-plan` reads only the extracted `bin/node-agent` and one new signed file. It never
-fetches a key and never trusts a key named by the release (`docs/signed-release-archives.md:62`, `:77`).
+fetches a key and never trusts a key named by the release (`docs/signed-release-archives.md:71`, `:86`).
 
 **New: `share/agents-cloud/compat.json`.** It ships as an ordinary signed-manifest file
 entry, like the SBOMs, so the **manifest format does not change**. It turns the prose
