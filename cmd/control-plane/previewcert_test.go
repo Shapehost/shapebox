@@ -264,6 +264,15 @@ func TestSEC74ReloadRefusedForEveryStartupCheck(t *testing.T) {
 		{"dashboard's key", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, e.dashboard, e.now.Add(90*day), "*.apps.preview.test")
 		}), "preview TLS key must be separate from the dashboard's"},
+		{"key replaced alone", func(t *testing.T, e *previewEnv) {
+			tmp := e.p.TLSKeyFile + ".new"
+			if err := os.WriteFile(tmp, e.wildcard(t, 90).keyPEM, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(tmp, e.p.TLSKeyFile); err != nil {
+				t.Fatal(err)
+			}
+		}, "preview TLS initialization failed"},
 		{"key readable by others", func(t *testing.T, e *previewEnv) {
 			e.write(t, e.wildcard(t, 90))
 			if err := os.Chmod(e.p.TLSKeyFile, 0644); err != nil {
