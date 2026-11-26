@@ -120,7 +120,17 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 		}
 	}
 
-	// After the revoke the checkpoint reservation and the attempt stay
+	// A first attempt charges no copy of its own (its target copy is in the
+	// checkpoint reservation) and gets no release row, so it is not a hold.
+	// A retry-shaped attempt with an additional copy is.
+	if _, e := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES(repeat('9',32),$1,'machine.resume','alert-retry',decode(repeat('ab',32),'hex'),'{}','succeeded')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,additional_disk_mib) SELECT repeat('9',32),checkpoint_id,project_id,machine_id,node_id,'operator','{}',64 FROM checkpoint_resume_attempts LIMIT 1`); e != nil {
+		t.Fatal(e)
+	}
+
+	// After the revoke the checkpoint reservation and the retry copy stay
 	// charged on the revoked node, and the node leaves the node-health
 	// aggregates.
 	if e := enrollment.NewStore(db, nil).Revoke(ctx, "admin", "node-a"); e != nil {
@@ -131,7 +141,7 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 	for _, h := range got.HoldsRevokedNode {
 		holds[h.Kind] = h
 	}
-	if holds["checkpoint"].Count != 1 || holds["checkpoint"].DiskMiB <= 0 || holds["resume_copy"].Count != 1 {
+	if holds["checkpoint"].Count != 1 || holds["checkpoint"].DiskMiB <= 0 || holds["resume_copy"] != (HoldCount{Kind: "resume_copy", Count: 1, DiskMiB: 64}) {
 		t.Fatalf("revoked-node holds %+v", got.HoldsRevokedNode)
 	}
 	all := map[string]HoldCount{}

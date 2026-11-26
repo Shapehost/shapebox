@@ -208,7 +208,9 @@ func (p *parser) blockScalar(parent int, style string, no int) (*node, error) {
 	for p.pos < len(p.lines) {
 		l := p.lines[p.pos]
 		if l.indent < 0 {
-			if strings.TrimSpace(l.text) != "" && contentIndent >= 0 && len(l.text)-len(strings.TrimLeft(l.text, " ")) > parent {
+			// A "#" line indented under the key is block-scalar content in
+			// YAML, not a comment; refuse it instead of dropping it.
+			if strings.TrimSpace(l.text) != "" && len(l.text)-len(strings.TrimLeft(l.text, " ")) > parent {
 				return nil, fmt.Errorf("line %d: comment lines inside block scalars are not supported", l.no)
 			}
 			if contentIndent >= 0 {
@@ -298,7 +300,7 @@ func parseScalar(v string) (string, error) {
 		}
 		return "", fmt.Errorf("unsupported plain scalar %q (quote it)", v)
 	}
-	if strings.Contains(v, ": ") || strings.Contains(v, " #") {
+	if strings.Contains(v, ": ") || strings.Contains(v, " #") || strings.HasSuffix(v, ":") {
 		return "", fmt.Errorf("plain scalar %q needs quoting", v)
 	}
 	return v, nil

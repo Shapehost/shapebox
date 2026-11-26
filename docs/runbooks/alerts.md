@@ -52,6 +52,13 @@ Severity `critical` means a tenant-visible outage or one that is imminent
 (minutes). `warning` means work is refused or charged wrongly and needs an
 operator within the working day.
 
+Some conditions have no product remedy today and keep their alert firing
+until an operator acts outside the product (`AgentsCloudCheckpointRetirementStuck`,
+`AgentsCloudRevokedNodeHoldsCharged`, and the fleet node alerts for a node
+abandoned without a revoke). Once the evidence is recorded and the case is
+escalated, silence that alert in Alertmanager with an expiry and a link to
+the escalation, rather than editing the rule.
+
 ## Not covered
 
 - **Backup and DR job failures.** Nothing in the product schedules backups
@@ -181,7 +188,8 @@ component's build info (`agents_cloud_build_info`) and a scrape of its
 
 ### AgentsCloudFleetNodeHeartbeatStale
 
-A non-revoked node has not heartbeated for two minutes. It is no longer
+A non-revoked node has not heartbeated for two minutes (or never has since
+enrollment). It is no longer
 `Ready` and gets no new work. Its runtimes, reservations and checkpoints are
 unchanged; absence is not evidence that anything stopped.
 
@@ -234,9 +242,15 @@ administrator action or part of a fenced control-plane restore (which
 revokes every node).
 
 1. Confirm it was intended (who ran `node-revoke`, or whether a restore ran).
-2. If its workloads were not torn down first, its checkpoint holds stay
+   This alert resolves by itself after 15 minutes; the control-plane node
+   alerts (heartbeat, certificate, host stack) no longer count the node.
+2. Remove the node's scrape target (or stop its local scraper): the revoked
+   agent exits 77 and stays stopped, so
+   [AgentsCloudNodeAgentDown](#agentscloudnodeagentdown) fires for that host
+   until its target is gone.
+3. If its workloads were not torn down first, its checkpoint holds stay
    charged: see [AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged).
-3. There is no un-revoke. To reuse the host, follow
+4. There is no un-revoke. To reuse the host, follow
    [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host).
 
 ### AgentsCloudFleetNodeNotReady
@@ -263,6 +277,14 @@ agent is stopped, crash-looping, revoked or not configured with
 step 2. If the agent runs and heartbeats but the listener stopped, the node
 logs `Metrics listener stopped; node work continues`; restart the agent at a
 quiet moment.
+
+A revoked agent stays stopped, so this alert fires for its host until you
+remove the host's scrape target (part of revoking a node on purpose, see
+[AgentsCloudFleetNodeRevoked](#agentscloudfleetnoderevoked)). The `absent()`
+half only fires when no node target reports at all: a host whose local
+scraper is down with it sends nothing, and only the control plane's
+[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale)
+sees it.
 
 ### AgentsCloudNodeAgentRestarting
 
@@ -364,8 +386,11 @@ collection all refuse until it settles.
 
 ### AgentsCloudRevokedNodeHoldsCharged
 
-Checkpoint reservations or resume-attempt copies remain on revoked nodes
-([CKP-104](../security/findings-register.md#ckp-104)). Every checkpoint
+Checkpoint reservations or retry resume copies (attempts that charged an
+additional copy) remain on revoked nodes
+([CKP-104](../security/findings-register.md#ckp-104)). A node revoked after
+its typed workload teardown has none, so revoking on purpose in the
+documented order does not fire this alert. Every checkpoint
 release needs a receipt from the node, and a revoked node can send none, so
 these holds stay charged to their projects.
 
@@ -376,7 +401,9 @@ these holds stay charged to their projects.
 2. For a node already revoked (or one that died first), there is no
    control-plane-only release today. Record the counts
    (`agents_cloud_storage_holds_revoked_node_disk_mib`) and escalate; the
-   release needs a human decision (CKP-104).
+   release needs a human decision (CKP-104). The alert keeps firing until the
+   holds settle (today only by installation teardown); silence it with an
+   expiry once escalated.
 
 ### AgentsCloudCapacityDiskNearlyFull
 

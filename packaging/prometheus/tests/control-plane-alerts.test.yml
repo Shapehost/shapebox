@@ -1,0 +1,199 @@
+# promtool unit tests for control-plane-alerts.yml (OPS-04):
+#   promtool test rules packaging/prometheus/tests/*.test.yml
+# Each alert is checked to fire on its incident and to stay quiet on the
+# matching healthy or startup state.
+rule_files:
+  - ../control-plane-alerts.yml
+evaluation_interval: 30s
+tests:
+  # Before the first snapshot (and with no non-revoked node) the minimum
+  # certificate lifetime is NaN, which never compares below the threshold.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts: []
+
+  # A certificate running down in real time: quiet at 10 minutes left, firing
+  # two minutes after it crossed 600 s, and still firing once expired.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '900-30x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+      - eval_time: 25m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+
+  # A healthy fleet renews at 15 minutes left and never gets near 600 s.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '3600-30x90 3600-30x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts: []
+
+  # A node goes silent at 1.5 minutes and pages after five more; a short
+  # restart (stale for under five minutes) does not page.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_heartbeat_stale{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0 0 0 1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudFleetNodeHeartbeatStale
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: AgentsCloudFleetNodeHeartbeatStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_heartbeat_stale{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0 1x7 0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudFleetNodeHeartbeatStale
+        exp_alerts: []
+
+  # The oldest pending retirement ages past an hour at 6.5 minutes and fires
+  # five minutes later; none pending (0) never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 3400+30x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudCheckpointRetirementStuck
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AgentsCloudCheckpointRetirementStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AgentsCloudCheckpointRetirementStuck
+        exp_alerts: []
+
+  # A revocation fires once and resolves by itself: a node revoked on purpose
+  # does not page forever.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes{job="agents-cloud-control-plane",instance="cp",state="Revoked"}'
+        values: '0x10 1x80'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AgentsCloudFleetNodeRevoked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+              state: Revoked
+      - eval_time: 30m
+        alertname: AgentsCloudFleetNodeRevoked
+        exp_alerts: []
+
+  # Background loops: one transient failure and a counter reset at a restart
+  # stay quiet; a loop failing on every 30 s run fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="metrics_snapshot"}'
+        values: '0x10 1x30'
+      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="idle_reconcile"}'
+        values: '7x10 0x30'
+      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="file_private_purge"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AgentsCloudBackgroundLoopFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+              loop: file_private_purge
+
+  # The control plane is down (up == 0), or not scraped at all (absent).
+  - interval: 30s
+    input_series:
+      - series: 'up{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1x4 0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AgentsCloudControlPlaneDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AgentsCloudControlPlaneDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+  - interval: 30s
+    input_series:
+      - series: 'up{job="other",instance="x"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudControlPlaneDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+
+  # The snapshot timestamp follows time() while healthy and freezes at 300 s;
+  # it is stale after 480 s and fires two minutes later.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_observability_snapshot_timestamp_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0+30x10 300x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AgentsCloudDatabaseSnapshotStale
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: AgentsCloudDatabaseSnapshotStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp

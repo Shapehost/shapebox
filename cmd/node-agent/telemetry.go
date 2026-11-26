@@ -189,6 +189,10 @@ func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 	if m.helperCalls, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_helper_call_duration_seconds", Help: "Privileged helper call latency by bounded call and outcome.", Labels: []string{"call", "outcome"}, MaxSeries: (len(helperCalls) + 1) * len(callOutcomes)}, helperBuckets); err != nil {
 		return err
 	}
+	// Exported at 0 from start: AgentsCloudNodeCheckpointResumeFailed uses
+	// increase() on this count, which never sees the first failure of a
+	// series that is created by that failure (OPS-04).
+	m.helperCalls.With("checkpoint_resume", "failure")
 	if m.readiness, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_vm_readiness_seconds", Help: "VM readiness stage timings from fresh helper start and resume receipts.", Labels: []string{"path", "stage"}, MaxSeries: len(readinessPaths) * len(readinessStages)}, readinessBuckets); err != nil {
 		return err
 	}

@@ -98,7 +98,7 @@ read-only.
 | `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
 | `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements without a result |
 | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
-| `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and resume-attempt copies on revoked nodes, and their disk MiB (CKP-104) |
+| `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 How to read some of these:
@@ -133,6 +133,12 @@ How to read some of these:
   ([publications](operator/publications.md#node-publication-journal-retention)).
   Both gauges alert on `> 0` for an hour
   ([alerting minimum](#alerting-minimum)).
+- **`resume_copy` holds** count only resume attempts that charged an
+  additional copy (retries, `additional_disk_mib > 0`). A first attempt's
+  target copy is part of the checkpoint reservation and never gets a release
+  row. Before OPS-04 the `agents_cloud_storage_holds{kind="resume_copy"}`
+  count also included every first attempt ever made (its disk MiB was
+  already right), so that count drops after the upgrade.
 - **Checkpoint states** list every state of the `machine_checkpoints` CHECK
   constraint (17 since migration 0052). Before OPS-04 only the first seven
   had their own series and the rest, including `resume_retiring` and the
@@ -360,7 +366,7 @@ not tuned on an installed system.
 | --- | --- | --- | --- | --- |
 | Control plane down; migration drift (refused start) | [`AgentsCloudControlPlaneDown`](runbooks/alerts.md#agentscloudcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
 | PostgreSQL unreachable or read-only | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
-| | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | any in 15m, for 5m | warning |
+| | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | > 2 in 15m (30 s loops), for 5m | warning |
 | API 5xx rate | [`AgentsCloudAPIErrorRateHigh`](runbooks/alerts.md#agentscloudapierrorratehigh) | `agents_cloud_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
 | | `AgentsCloudAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
 | Node not heartbeating, crash-looping | [`AgentsCloudFleetNodeHeartbeatStale`](runbooks/alerts.md#agentscloudfleetnodeheartbeatstale) | `agents_cloud_nodes_heartbeat_stale` (CP) | > 0 for 5m | critical |
@@ -398,10 +404,18 @@ blackbox exporter), host disk outside the node volumes, and tracing.
 `TestNodeAgentAlertRules` (`cmd/node-agent`) load the rule files with
 `internal/metrics/rulecheck` and fail when an expression names a metric or a
 matcher label the component does not register (`metrics.Registry.Families`),
+when a `by`/`on` clause or a `$labels.…` annotation names a label no
+selected metric has, when any `job` matcher is not `job="<component job>"`,
 when a selector on a family every component exports does not pin the
 component's job, when `up` selects another job, or when an alert lacks a
 severity, component, summary, description or a `runbook_url` whose section
-exists and names the alert. `rulecheck` reads a strict YAML subset and
+exists and names the alert. The selectors are also matched against the
+component's real exposition (the control plane after one snapshot with every
+bounded label value and one 5xx answer; the node agent right after start and
+one observation): a counter or histogram selector that matches no exported
+series fails, because a series created at its first event is first scraped
+at 1 and `increase()` never sees that event; a gauge selector that matches
+none of its family's exposed label values fails as label-value drift. `rulecheck` reads a strict YAML subset and
 refuses anything else; `promtool check rules` (Prometheus v2.55.1) also
 accepts both files.
 

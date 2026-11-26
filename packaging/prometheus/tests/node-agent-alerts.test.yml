@@ -1,0 +1,83 @@
+# promtool unit tests for node-agent-alerts.yml (OPS-04):
+#   promtool test rules packaging/prometheus/tests/*.test.yml
+rule_files:
+  - ../node-agent-alerts.yml
+evaluation_interval: 30s
+tests:
+  # The node certificate: NaN before the first read never fires; a failing
+  # renewal fires two minutes after it crossed 600 s.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_certificate_expiry_seconds{job="agents-cloud-node-agent",instance="n1"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_node_certificate_expiry_seconds{job="agents-cloud-node-agent",instance="n2"}'
+        values: '900-30x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudNodeCertificateExpiring
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AgentsCloudNodeCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: node-agent
+              job: agents-cloud-node-agent
+              instance: n2
+
+  # A resume helper failure after a restart fires because the series is
+  # exported at 0 from start (TestNodeAgentAlertRules checks that). n2 shows
+  # why: a series first scraped at 1 hides its only event from increase().
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_helper_call_duration_seconds_count{job="agents-cloud-node-agent",instance="n1",call="checkpoint_resume",outcome="failure"}'
+        values: '0x10 1x30'
+      - series: 'agents_cloud_node_helper_call_duration_seconds_count{job="agents-cloud-node-agent",instance="n2",call="checkpoint_resume",outcome="failure"}'
+        values: '_x10 1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudNodeCheckpointResumeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: node-agent
+              job: agents-cloud-node-agent
+              instance: n1
+
+  # Heartbeats: mostly failing fires; all succeeding does not.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n1",result="failure"}'
+        values: '0+2x40'
+      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n1",result="success"}'
+        values: '0x40'
+      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n2",result="failure"}'
+        values: '0x40'
+      - series: 'agents_cloud_node_heartbeats_total{job="agents-cloud-node-agent",instance="n2",result="success"}'
+        values: '0+2x40'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: AgentsCloudNodeHeartbeatFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: node-agent
+              job: agents-cloud-node-agent
+              instance: n1
+
+  # The local scraper loses the agent (stopped, crash-looping or revoked).
+  - interval: 30s
+    input_series:
+      - series: 'up{job="agents-cloud-node-agent",instance="n1"}'
+        values: '1x4 0x20'
+      - series: 'up{job="agents-cloud-node-agent",instance="n2"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: AgentsCloudNodeAgentDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: node-agent
+              job: agents-cloud-node-agent
+              instance: n1

@@ -33,14 +33,14 @@ groups:
           runbook_url: docs/runbooks/alerts.md#agentsclouddatabasesnapshotstale
 
       - alert: AgentsCloudBackgroundLoopFailing
-        expr: increase(agents_cloud_background_loop_failures_total[15m]) > 0
+        expr: increase(agents_cloud_background_loop_failures_total[15m]) > 2
         for: 5m
         labels:
           severity: warning
           component: control-plane
         annotations:
           summary: "Control-plane background loop {{ $labels.loop }} is failing"
-          description: "{{ $labels.loop }} failed {{ $value }} times in 15 minutes."
+          description: "{{ $labels.loop }} failed {{ $value }} times in 15 minutes (every loop runs every 30 s; one transient failure does not fire)."
           runbook_url: docs/runbooks/alerts.md#agentscloudbackgroundloopfailing
 
       - alert: AgentsCloudAPIErrorRateHigh

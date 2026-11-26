@@ -5,11 +5,21 @@ import (
 	"strings"
 )
 
-// Selector is one metric selector of a PromQL expression: the metric name
-// and its label matchers (label → matched value or pattern).
+// Selector is one metric selector of a PromQL expression: the metric name,
+// its label matchers (label → matched value or pattern) and each matcher's
+// operator (=, !=, =~ or !~).
 type Selector struct {
 	Metric   string
 	Matchers map[string]string
+	Ops      map[string]string
+}
+
+// Expression is what Analyze extracts from a PromQL expression.
+type Expression struct {
+	Selectors []Selector
+	// Grouping lists the label names of every by, without, on and ignoring
+	// clause, and of group_left/group_right include lists.
+	Grouping []string
 }
 
 // functions lists the PromQL functions and aggregation operators the rule
@@ -41,7 +51,15 @@ func identPart(c byte) bool { return identStart(c) || (c >= '0' && c <= '9') }
 // Selectors extracts every metric selector of expr. It refuses selectors
 // without a metric name, unknown functions and unbalanced brackets.
 func Selectors(expr string) ([]Selector, error) {
+	e, err := Analyze(expr)
+	return e.Selectors, err
+}
+
+// Analyze extracts the selectors and grouping labels of expr, with the
+// refusals of Selectors.
+func Analyze(expr string) (Expression, error) {
 	var out []Selector
+	var grouped []string
 	s := expr
 	i := 0
 	skipSpace := func(j int) int {
@@ -58,21 +76,21 @@ func Selectors(expr string) ([]Selector, error) {
 		case c == '"' || c == '\'' || c == '`':
 			end, err := skipString(s, i)
 			if err != nil {
-				return nil, err
+				return Expression{}, err
 			}
 			i = end
 		case c == '#':
-			return nil, fmt.Errorf("comments are not allowed in expressions")
+			return Expression{}, fmt.Errorf("comments are not allowed in expressions")
 		case c == '[':
 			end := strings.IndexByte(s[i:], ']')
 			if end < 0 {
-				return nil, fmt.Errorf("unterminated range")
+				return Expression{}, fmt.Errorf("unterminated range")
 			}
 			i += end + 1
 		case c == '{':
-			return nil, fmt.Errorf("a selector must name its metric (no bare {…})")
+			return Expression{}, fmt.Errorf("a selector must name its metric (no bare {…})")
 		case c == ']' || c == '}':
-			return nil, fmt.Errorf("unbalanced %q", c)
+			return Expression{}, fmt.Errorf("unbalanced %q", c)
 		case (c >= '0' && c <= '9') || c == '.':
 			for i < len(s) && (identPart(s[i]) || s[i] == '.') {
 				i++
@@ -91,7 +109,12 @@ func Selectors(expr string) ([]Selector, error) {
 				if next < len(s) && s[next] == '(' {
 					end := strings.IndexByte(s[next:], ')')
 					if end < 0 {
-						return nil, fmt.Errorf("unterminated %s list", word)
+						return Expression{}, fmt.Errorf("unterminated %s list", word)
+					}
+					for _, l := range strings.Split(s[next+1:next+end], ",") {
+						if l = strings.TrimSpace(l); l != "" {
+							grouped = append(grouped, l)
+						}
 					}
 					i = next + end + 1
 				}
@@ -101,7 +124,7 @@ func Selectors(expr string) ([]Selector, error) {
 				continue
 			case next < len(s) && s[next] == '(':
 				if !functions[word] {
-					return nil, fmt.Errorf("unknown function %s", word)
+					return Expression{}, fmt.Errorf("unknown function %s", word)
 				}
 				i = j
 				continue
@@ -116,12 +139,12 @@ func Selectors(expr string) ([]Selector, error) {
 					continue
 				}
 			}
-			sel := Selector{Metric: word, Matchers: map[string]string{}}
+			sel := Selector{Metric: word, Matchers: map[string]string{}, Ops: map[string]string{}}
 			i = j
 			if next < len(s) && s[next] == '{' {
-				end, err := matchers(s, next, sel.Matchers)
+				end, err := matchers(s, next, sel.Matchers, sel.Ops)
 				if err != nil {
-					return nil, fmt.Errorf("%s: %v", word, err)
+					return Expression{}, fmt.Errorf("%s: %v", word, err)
 				}
 				i = end
 			}
@@ -130,7 +153,7 @@ func Selectors(expr string) ([]Selector, error) {
 			i++
 		}
 	}
-	return out, nil
+	return Expression{Selectors: out, Grouping: grouped}, nil
 }
 
 func skipString(s string, i int) (int, error) {
@@ -149,7 +172,7 @@ func skipString(s string, i int) (int, error) {
 
 // matchers parses `{label op "value", …}` starting at s[i] == '{' and
 // returns the index after the closing brace.
-func matchers(s string, i int, into map[string]string) (int, error) {
+func matchers(s string, i int, into, ops map[string]string) (int, error) {
 	i++
 	for {
 		for i < len(s) && (s[i] == ' ' || s[i] == ',' || s[i] == '\n') {
@@ -197,6 +220,7 @@ func matchers(s string, i int, into map[string]string) (int, error) {
 			return 0, fmt.Errorf("label %s matched twice", label)
 		}
 		into[label] = s[j+1 : end-1]
+		ops[label] = op
 		i = end
 	}
 }
