@@ -210,11 +210,11 @@ func run() error {
 		if e != nil {
 			return errors.New("preview gateway initialization failed")
 		}
-		cert, e := loadPreviewTLS(*cfg.Preview)
+		cert, e := loadPreviewTLS(*cfg.Preview, policy)
 		if e != nil {
 			return e
 		}
-		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
+		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: previewgateway.TLSConfig(policy, cert)}
 	}
 	if *historicalRecovery {
 		handler = historicalRecoveryHandler(handler)
@@ -417,7 +417,7 @@ func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPub
 }
 
 // Both TLS configurations are loaded before either listener is opened.
-func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
+func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy) (tls.Certificate, error) {
 	var empty tls.Certificate
 	key, e := config.ReadSecret(p.TLSKeyFile)
 	if e != nil {
@@ -452,6 +452,11 @@ func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
 	}
 	if !covered {
 		return empty, errors.New("preview certificate does not cover route hosts")
+	}
+	// The preview key serves tenant-controlled content; its certificate must
+	// not also authenticate the dashboard or its registrable domain (SEC-08).
+	if policy.CheckCertificateNames(leaf.DNSNames, leaf.VerifyHostname) != nil {
+		return empty, errors.New("preview certificate also covers the dashboard site")
 	}
 	return cert, nil
 }

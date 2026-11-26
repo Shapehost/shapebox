@@ -1,0 +1,164 @@
+package previewgateway
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func wantMisdirected(t *testing.T, w *httptest.ResponseRecorder, what string) {
+	t.Helper()
+	if w.Code != http.StatusMisdirectedRequest || w.Body.String() != "invalid preview host\n" {
+		t.Fatalf("%s: want fixed 421, got %d %q", what, w.Code, w.Body.String())
+	}
+}
+
+// SEC-08: the TLS server name must be present and name exactly the requested
+// route host. A missing, foreign or other-route server name is refused with
+// the fixed 421 before any request limit, ticket lookup or attachment.
+func TestSEC08ServerNameMustNameTheRouteHost(t *testing.T) {
+	g, f, host, _ := testLimited(t)
+	other, _ := g.policy.RouteHost(strings.Repeat("c", 32), strings.Repeat("d", 32), "key")
+	for _, sni := range []string{"", other, "preview.test", "control.test", strings.ToUpper(host), "x." + host} {
+		for _, bootstrap := range []bool{false, true} {
+			r := previewRequest(host, "192.0.2.7:1", "secret-cookie")
+			if bootstrap {
+				r = bootstrapRequest(host, "192.0.2.7:1", "secret-ticket")
+			}
+			r.TLS = &tls.ConnectionState{HandshakeComplete: true, ServerName: sni}
+			wantMisdirected(t, serveGateway(g, r), "sni "+sni)
+		}
+	}
+	if attached, consumed, _ := f.counts(); attached != 0 || consumed != 0 {
+		t.Fatal("misdirected requests reached the authority", attached, consumed)
+	}
+	// Refusals were not charged: the address's small burst is still intact,
+	// and the matching server name is served.
+	if w := serveGateway(g, bootstrapRequest(host, "192.0.2.7:1", "secret-ticket")); w.Code != 200 {
+		t.Fatal("matching server name refused", w.Code)
+	}
+	if w := serveGateway(g, previewRequest(host, "192.0.2.7:1", "secret-cookie")); w.Code == 421 {
+		t.Fatal("matching server name misdirected")
+	}
+	if attached, consumed, _ := f.counts(); attached != 1 || consumed != 1 {
+		t.Fatal("matching requests did not reach the authority", attached, consumed)
+	}
+}
+
+// SEC-08: a host that is not exactly one route host gets the same fixed 421,
+// with no limiter charge, authority call or node contact. There is no
+// default backend.
+func TestSEC08UnknownHostsGetFixedRefusalWithoutBackend(t *testing.T) {
+	g, f, host, _ := testLimited(t)
+	label := strings.TrimSuffix(host, ".preview.test")
+	for _, h := range []string{"", "preview.test", "control.test", "x." + host, host + ".", strings.ToUpper(host), host + ":443", host + ":8443", label[1:] + ".preview.test", label + ".evil.test", "127.0.0.1", "[::1]", "guest.invalid"} {
+		for _, bootstrap := range []bool{false, true} {
+			r := previewRequest(host, "192.0.2.8:1", "secret-cookie")
+			if bootstrap {
+				r = bootstrapRequest(host, "192.0.2.8:1", "secret-ticket")
+			}
+			r.Host = h
+			r.TLS = &tls.ConnectionState{HandshakeComplete: true, ServerName: strings.Split(h, ":")[0]}
+			wantMisdirected(t, serveGateway(g, r), "host "+h)
+		}
+	}
+	plain := previewRequest(host, "192.0.2.8:1", "secret-cookie")
+	plain.TLS = nil
+	wantMisdirected(t, serveGateway(g, plain), "plaintext")
+	absolute := previewRequest(host, "192.0.2.8:1", "secret-cookie")
+	absolute.RequestURI = "https://" + host + "/"
+	absolute.URL.Scheme, absolute.URL.Host = "https", host
+	wantMisdirected(t, serveGateway(g, absolute), "absolute-form")
+	if attached, consumed, _ := f.counts(); attached != 0 || consumed != 0 || f.authorized != 0 {
+		t.Fatal("unknown hosts reached the authority", attached, consumed, f.authorized)
+	}
+	if in, _, _ := g.slots.InUse(); in != 0 {
+		t.Fatal("slots held", in)
+	}
+	if w := serveGateway(g, bootstrapRequest(host, "192.0.2.8:1", "secret-ticket")); w.Code != 200 {
+		t.Fatal("refusals were charged to the address", w.Code)
+	}
+}
+
+func testLimited(t *testing.T) (*Gateway, *fakeAuthority, string, *testClock) {
+	t.Helper()
+	return limitedGateway(t, smallPreviewLimits())
+}
+
+func previewCertificate(t *testing.T, names ...string) tls.Certificate {
+	t.Helper()
+	pub, key, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: names[0]}, DNSNames: names, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+	der, e := x509.CreateCertificate(rand.Reader, template, template, pub, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func handshake(t *testing.T, server *tls.Config, client *tls.Config) (serverErr, clientErr error) {
+	t.Helper()
+	sc, cc := net.Pipe()
+	defer sc.Close()
+	defer cc.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	sc.SetDeadline(deadline)
+	cc.SetDeadline(deadline)
+	done := make(chan error, 1)
+	go func() {
+		s := tls.Server(sc, server)
+		e := s.Handshake()
+		if e != nil {
+			sc.Close()
+		}
+		done <- e
+	}()
+	c := tls.Client(cc, client)
+	clientErr = c.Handshake()
+	if clientErr != nil {
+		cc.Close()
+	}
+	return <-done, clientErr
+}
+
+// SEC-08: the listener's TLS configuration offers the certificate only to a
+// ClientHello naming one route host; everything else fails the handshake.
+func TestSEC08TLSConfigRefusesNonRouteServerNames(t *testing.T) {
+	p, e := previeworigin.New("https://control.test", "https://preview.test")
+	if e != nil {
+		t.Fatal(e)
+	}
+	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
+	cert := previewCertificate(t, "*.preview.test")
+	config := TLSConfig(p, cert)
+	if config.MinVersion != tls.VersionTLS13 || len(config.Certificates) != 0 || config.GetCertificate == nil {
+		t.Fatal("unexpected preview TLS configuration")
+	}
+	serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
+	if serverErr != nil || clientErr != nil {
+		t.Fatal("route host handshake failed", serverErr, clientErr)
+	}
+	for _, name := range []string{"", "127.0.0.1", "preview.test", "control.test", "x." + host, strings.Repeat("f", 31) + ".preview.test", "guest.invalid"} {
+		serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: name, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
+		if clientErr == nil || !errors.Is(serverErr, ErrServerName) {
+			t.Fatalf("server name %q: server %v client %v", name, serverErr, clientErr)
+		}
+	}
+	if serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: host, InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12}); serverErr == nil || clientErr == nil {
+		t.Fatal("TLS 1.2 accepted")
+	}
+}

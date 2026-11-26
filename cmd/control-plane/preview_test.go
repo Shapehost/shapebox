@@ -7,6 +7,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -28,9 +29,13 @@ func TestPreviewTLSRequiresRouteWildcardAndProtectedKey(t *testing.T) {
 	if e = os.WriteFile(p.TLSKeyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw}), 0600); e != nil {
 		t.Fatal(e)
 	}
-	write := func(dns string) {
+	policy, e := previeworigin.New("https://console.control.test", p.BaseOrigin)
+	if e != nil {
+		t.Fatal(e)
+	}
+	write := func(dns string, more ...string) {
 		t.Helper()
-		template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: dns}, DNSNames: []string{dns}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+		template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: dns}, DNSNames: append([]string{dns}, more...), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
 		der, e := x509.CreateCertificate(rand.Reader, template, template, pub, key)
 		if e != nil {
 			t.Fatal(e)
@@ -40,19 +45,27 @@ func TestPreviewTLSRequiresRouteWildcardAndProtectedKey(t *testing.T) {
 		}
 	}
 	write("console.control.test")
-	if _, e = loadPreviewTLS(p); e == nil {
+	if _, e = loadPreviewTLS(p, policy); e == nil {
 		t.Fatal("dashboardcertaccepted")
 	}
 	write("probe.apps.preview.test")
-	if _, e = loadPreviewTLS(p); e == nil {
+	if _, e = loadPreviewTLS(p, policy); e == nil {
 		t.Fatal("single probe SAN accepted as route wildcard")
 	}
+	// SEC-08: a route wildcard that also names the dashboard or its
+	// registrable domain is refused.
+	for _, extra := range []string{"console.control.test", "*.control.test", "other.control.test"} {
+		write("*.apps.preview.test", extra)
+		if _, e = loadPreviewTLS(p, policy); e == nil {
+			t.Fatal("preview certificate covering the dashboard site accepted", extra)
+		}
+	}
 	write("*.apps.preview.test")
-	if _, e = loadPreviewTLS(p); e != nil {
+	if _, e = loadPreviewTLS(p, policy); e != nil {
 		t.Fatal(e)
 	}
 	os.Chmod(p.TLSKeyFile, 0644)
-	if _, e = loadPreviewTLS(p); e == nil {
+	if _, e = loadPreviewTLS(p, policy); e == nil {
 		t.Fatal("publickeyfileaccepted")
 	}
 }

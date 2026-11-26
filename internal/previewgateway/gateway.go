@@ -4,6 +4,7 @@ package previewgateway
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -85,6 +86,23 @@ func security(w http.ResponseWriter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 }
+// ErrServerName refuses a TLS handshake whose server name is not a route host.
+var ErrServerName = errors.New("preview TLS server name is not a route host")
+
+// TLSConfig is the preview listener's TLS configuration. The certificate is
+// offered only to a ClientHello whose server name is exactly one route host
+// of the policy: a missing server name, an IP address, the bare preview base,
+// the dashboard host or any other name fails the handshake before any HTTP
+// request exists (SEC-08). ServeHTTP checks the same binding again.
+func TLSConfig(p previeworigin.Policy, cert tls.Certificate) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if !p.IsRouteHost(hello.ServerName) {
+			return nil, ErrServerName
+		}
+		return &cert, nil
+	}}
+}
+
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	security(w)
 	host, err := g.policy.RequestHost(r.Host)
@@ -93,7 +111,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin, _ := g.policy.OriginForHost(host)
-	if r.TLS.ServerName != "" && r.TLS.ServerName != host {
+	// The TLS server name must be present and name exactly this route host.
+	// 421 (Misdirected Request) is also what a browser needs when it reuses
+	// an HTTP/2 connection for another route host covered by the wildcard
+	// certificate: it retries on a fresh connection with the right SNI.
+	if r.TLS.ServerName != host {
 		http.Error(w, "invalid preview host", 421)
 		return
 	}
