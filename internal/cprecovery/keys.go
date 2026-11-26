@@ -30,8 +30,16 @@ import (
 // The product has no snapshot/data encryption key today (D-05 open); TLS
 // server, preview TLS and OIDC client secrets are installation-replaceable and
 // deliberately not exported.
+//
+// NodeCASPKISHA256 is the SHA-256 of the node CA certificate's
+// SubjectPublicKeyInfo: the identity of the CA key, which a certificate
+// re-signed with that key shares (OPS-05 K6, the public-key part of the
+// planned KeyIdentity v2, docs/design/authority-key-rotation.md §4.4). It is
+// optional: manifests, bundle headers and receipts written before it existed
+// omit it, and every comparison then falls back to the certificate hash.
 type KeyIdentity struct {
 	NodeCACertSHA256          string `json:"node_ca_cert_sha256,omitempty"`
+	NodeCASPKISHA256          string `json:"node_ca_spki_sha256,omitempty"`
 	NodeCANotAfter            string `json:"node_ca_not_after,omitempty"`
 	ExecutionSigningPublicKey string `json:"execution_signing_public_key,omitempty"`
 }
@@ -142,6 +150,7 @@ func (m keyMaterial) identity() (KeyIdentity, error) {
 			return id, err
 		}
 		id.NodeCACertSHA256 = sha256Hex(cert.Raw)
+		id.NodeCASPKISHA256 = sha256Hex(cert.RawSubjectPublicKeyInfo)
 		id.NodeCANotAfter = cert.NotAfter.UTC().Format(time.RFC3339)
 	}
 	if m.ExecutionSigningKeyPEM != "" {
@@ -269,6 +278,11 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 	got, err := m.identity()
 	if err != nil {
 		return keyMaterial{}, h, err
+	}
+	if h.Keys.NodeCASPKISHA256 == "" {
+		// A bundle exported before the CA key identity existed. Its header
+		// is authenticated as written, so compare the rest of it.
+		got.NodeCASPKISHA256 = ""
 	}
 	if got != h.Keys || !f.Public.CreatedAt.Equal(h.CreatedAt) || f.Public.Keys != h.Keys || f.Public.SourceOrigin != h.SourceOrigin || f.Public.WrappingKeyID != h.WrappingKeyID {
 		return keyMaterial{}, h, errors.New("key bundle material does not match its header")
