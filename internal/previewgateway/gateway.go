@@ -102,13 +102,18 @@ var ErrServerName = errors.New("preview TLS server name is not a route host")
 // offered only to a ClientHello whose server name is exactly one route host
 // of the policy: a missing server name, an IP address, the bare preview base,
 // the dashboard host or any other name fails the handshake before any HTTP
-// request exists (SEC-08). ServeHTTP checks the same binding again.
-func TLSConfig(p previeworigin.Policy, cert tls.Certificate) *tls.Config {
+// request exists (SEC-08). ServeHTTP checks the same binding again. Each
+// handshake takes the pair certs serves at that moment, so a reload reaches
+// new connections without a restart (SEC-74).
+func TLSConfig(p previeworigin.Policy, certs *Certificates) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if !p.IsRouteHost(hello.ServerName) {
 			return nil, ErrServerName
 		}
-		return &cert, nil
+		if cert := certs.Current(); cert != nil {
+			return cert, nil
+		}
+		return nil, errNoCertificate
 	}}
 }
 

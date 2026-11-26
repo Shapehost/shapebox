@@ -45,27 +45,27 @@ func TestPreviewTLSRequiresRouteWildcardAndProtectedKey(t *testing.T) {
 		}
 	}
 	write("console.control.test")
-	if _, e = loadPreviewTLS(p, policy); e == nil {
+	if _, e = loadPreviewTLS(p, policy, nil); e == nil {
 		t.Fatal("dashboardcertaccepted")
 	}
 	write("probe.apps.preview.test")
-	if _, e = loadPreviewTLS(p, policy); e == nil {
+	if _, e = loadPreviewTLS(p, policy, nil); e == nil {
 		t.Fatal("single probe SAN accepted as route wildcard")
 	}
 	// SEC-08: a route wildcard that also names the dashboard or its
 	// registrable domain is refused.
 	for _, extra := range []string{"console.control.test", "*.control.test", "other.control.test"} {
 		write("*.apps.preview.test", extra)
-		if _, e = loadPreviewTLS(p, policy); e == nil {
+		if _, e = loadPreviewTLS(p, policy, nil); e == nil {
 			t.Fatal("preview certificate covering the dashboard site accepted", extra)
 		}
 	}
 	write("*.apps.preview.test")
-	if _, e = loadPreviewTLS(p, policy); e != nil {
+	if _, e = loadPreviewTLS(p, policy, nil); e != nil {
 		t.Fatal(e)
 	}
 	os.Chmod(p.TLSKeyFile, 0644)
-	if _, e = loadPreviewTLS(p, policy); e == nil {
+	if _, e = loadPreviewTLS(p, policy, nil); e == nil {
 		t.Fatal("publickeyfileaccepted")
 	}
 }

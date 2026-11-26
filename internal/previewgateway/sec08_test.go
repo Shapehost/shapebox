@@ -144,7 +144,7 @@ func TestSEC08TLSConfigRefusesNonRouteServerNames(t *testing.T) {
 	}
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	cert := previewCertificate(t, "*.preview.test")
-	config := TLSConfig(p, cert)
+	config := TLSConfig(p, StaticCertificate(cert))
 	if config.MinVersion != tls.VersionTLS13 || len(config.Certificates) != 0 || config.GetCertificate == nil {
 		t.Fatal("unexpected preview TLS configuration")
 	}
