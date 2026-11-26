@@ -234,3 +234,21 @@ func TestRecordVMMExitRefusesForeignNodeBeforeLock(t *testing.T) {
 		t.Fatal("refused report recorded", n, e)
 	}
 }
+
+// A reboot-fenced machine accepts no report; once the fence is gone the
+// same report is recorded.
+func TestRecordVMMExitRefusesRebootFencedMachine(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	unfence := fencePublicationSource(t, db, ctx, "node-a", "project", c.MachineID)
+	if _, e := s.RecordVMMExit(ctx, cert, vmmExitReport(c, hostruntime.VMMExitOOMOwnLimit)); !errors.Is(e, ErrConflict) {
+		t.Fatal("fenced machine", e)
+	}
+	var n int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM machine_vmm_exits`).Scan(&n); e != nil || n != 0 {
+		t.Fatal(n, e)
+	}
+	unfence()
+	if _, e := s.RecordVMMExit(ctx, cert, vmmExitReport(c, hostruntime.VMMExitOOMOwnLimit)); e != nil {
+		t.Fatal(e)
+	}
+}
