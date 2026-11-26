@@ -56,6 +56,10 @@ type maintenanceFixture struct {
 	// urlEncodedKeys answers with EncodingType=url and query-escaped keys
 	// although the client never asked for it.
 	urlEncodedKeys bool
+	// prefixIgnored lists nothing for a non-empty prefix but pages an
+	// unprefixed listing in key order from key-marker (a hypothetical
+	// provider with broken prefix matching).
+	prefixIgnored bool
 }
 
 func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +120,9 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/xml")
 			fmt.Fprintf(w, `<ListMultipartUploadsResult><Bucket>snapshot-test</Bucket><IsTruncated>true</IsTruncated><NextKeyMarker>%s%04d</NextKeyMarker><NextUploadIdMarker>e</NextUploadIdMarker></ListMultipartUploadsResult>`, prefix, f.emptyTruncatedPrefixed)
 			return
+		}
+		if f.prefixIgnored && prefix != "" {
+			prefix = "\x00none"
 		}
 		var page []multipartUpload
 		truncated := false
@@ -510,6 +517,34 @@ func TestAbortStaleMultipartFallbackRejectsKeyVariants(t *testing.T) {
 	t.Logf("url-encoded listing %+v %v", report, e)
 	if report.Aborted != 0 || len(f.aborted) != 0 {
 		t.Fatalf("aborted on an encoded listing %+v %v", report, f.aborted)
+	}
+}
+
+// A key-ordered fallback whose next marker stays in the owned range is still
+// bounded by the page cap; when the range ends it reaches and aborts the owned
+// stale upload.
+func TestAbortStaleMultipartFallbackPageBound(t *testing.T) {
+	old := time.Now().Add(-48 * time.Hour)
+	owned := "lab/snapshots/projects/q/chunks/raw/" + strings.Repeat("a", 64)
+	fill := func(f *maintenanceFixture, n int) {
+		for i := 0; i < n; i++ {
+			f.uploads = append(f.uploads, multipartUpload{fmt.Sprintf("lab/snapshots/projects/p/scratch/%03d", i), fmt.Sprint("s", i), old})
+		}
+		f.uploads = append(f.uploads, multipartUpload{owned, "own-old", old})
+	}
+	s, f := newMaintenanceFixture(t)
+	f.prefixIgnored, f.pageSize = true, 1
+	fill(f, 2*maxMultipartPages)
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || !report.Unprefixed || !report.Truncated || report.Aborted != 0 || report.Listed != maxMultipartPages || len(f.uploadLists) != 1+maxMultipartPages {
+		t.Fatalf("%+v %v %d", report, e, len(f.uploadLists))
+	}
+	s, f = newMaintenanceFixture(t)
+	f.prefixIgnored, f.pageSize = true, 1
+	fill(f, 3)
+	report, e = s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || !report.Unprefixed || report.Truncated || report.Aborted != 1 || report.SkippedForeign != 3 || len(f.aborted) != 1 || f.aborted[0] != owned {
+		t.Fatalf("%+v %v %v", report, e, f.aborted)
 	}
 }
 
