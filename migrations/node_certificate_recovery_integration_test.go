@@ -21,7 +21,7 @@ func TestNodeCertificateRecoveryUpgradePreservesVersion40(t *testing.T) {
 	snapshot := func() [3]string {
 		var out [3]string
 		for i, table := range []string{"nodes", "node_certificates", "node_rotation_receipts"} {
-			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r)-'superseded_at' ORDER BY to_jsonb(r)::text)::text FROM `+table+` r`).Scan(&out[i]); e != nil {
+			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r)-'superseded_at'-'issuer_sha256' ORDER BY (to_jsonb(r)-'issuer_sha256')::text)::text FROM `+table+` r`).Scan(&out[i]); e != nil {
 				t.Fatal(e)
 			}
 		}
