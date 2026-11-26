@@ -85,7 +85,7 @@ func (s *Store) RecordVMMExit(ctx context.Context, leaf *x509.Certificate, input
 		return false, ErrConflict
 	}
 	var acknowledged bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_command_receipts WHERE operation_id=$1 AND assignment_id=$2 AND node_id=$3 AND command_sha256=$4)`, c.OperationID, c.AssignmentID, node, input.CommandSHA256).Scan(&acknowledged); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_command_receipts WHERE operation_id=$1 AND assignment_id=$2 AND node_id=$3 AND command_sha256=$4)`, c.OperationID, c.AssignmentID, node, c.SHA256()).Scan(&acknowledged); e != nil {
 		return false, e
 	}
 	if !acknowledged {
