@@ -498,7 +498,7 @@ reset, a revocation resolving by itself, a counter first scraped at 1).
 
 | File | Scrape job | Rows |
 | --- | --- | --- |
-| [`control-plane.json`](../packaging/grafana/control-plane.json) | `agents-cloud-control-plane` | availability, API, operations, fleet, machines and storage, process |
+| [`control-plane.json`](../packaging/grafana/control-plane.json) | `agents-cloud-control-plane` | availability, API, operations, fleet (with node CA validity and authority keys), machines and storage, process |
 | [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), filesystems, process |
 | [`backup.json`](../packaging/grafana/backup.json) | any (backup textfile through node_exporter) | last run, retention, off-site copy |
 
