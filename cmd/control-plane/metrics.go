@@ -72,6 +72,7 @@ type controlPlaneMetrics struct {
 	retirementOldest   *metrics.Gauge
 	revokedHolds       *metrics.GaugeVec
 	revokedHoldDisk    *metrics.GaugeVec
+	databaseReadOnly   *metrics.Gauge
 
 	stepMu     sync.Mutex
 	stepCursor machines.StepCursor
@@ -185,6 +186,9 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.revokedHoldDisk, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_revoked_node_disk_mib", Help: "Disk MiB of unreleased checkpoint holds on revoked nodes, by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
 		return nil, err
 	}
+	if m.databaseReadOnly, err = gauge("agents_cloud_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
+		return nil, err
+	}
 	if m.snapshotTimestamp, err = gauge("agents_cloud_observability_snapshot_timestamp_seconds", "Unix time of the last successful PostgreSQL aggregate snapshot; 0 before the first."); err != nil {
 		return nil, err
 	}
@@ -262,6 +266,11 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	}
 	m.revokedHolds.Replace(revoked)
 	m.revokedHoldDisk.Replace(revokedDisk)
+	readOnly := 0.0
+	if s.DatabaseReadOnly {
+		readOnly = 1
+	}
+	m.databaseReadOnly.Set(readOnly)
 	m.snapshotTimestamp.Set(float64(now.Unix()))
 }
 

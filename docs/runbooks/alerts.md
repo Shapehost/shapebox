@@ -69,8 +69,9 @@ the escalation, rather than editing the rule.
   job whose failure could be measured. Whoever schedules
   `vmctl` backups must alert on that job's exit status.
 - **`/readyz`.** No rule probes it; Prometheus cannot without a blackbox
-  exporter. `AgentsCloudDatabaseSnapshotStale` covers an unreachable or
-  read-only database from inside the control plane.
+  exporter. From inside the control plane, `AgentsCloudDatabaseSnapshotStale`
+  covers an unreachable database and `AgentsCloudDatabaseReadOnly` the
+  read-only condition `/readyz` also refuses.
 - **Migration drift while running.** The control plane applies migrations at
   start and refuses to start on a schema it cannot reconcile, so drift shows
   as `AgentsCloudControlPlaneDown`. `vmctl diagnostics --offline` does not
@@ -136,7 +137,9 @@ start, or its metrics listener is unreachable.
 ### AgentsCloudDatabaseSnapshotStale
 
 The control plane has not completed its 30 s read-only snapshot for over
-three minutes. PostgreSQL is unreachable, read-only or too slow. Every
+three minutes. PostgreSQL is unreachable or too slow. (A read-only database
+still answers the read-only snapshot: that is
+[AgentsCloudDatabaseReadOnly](#agentsclouddatabasereadonly).) Every
 database-derived gauge is frozen at its last value, so the other control-plane
 alerts may be stale too.
 
@@ -148,6 +151,27 @@ alerts may be stale too.
    retries with the same keys converge once it is back.
 3. Do not restore a backup while the database may still come back; a restore
    is a separate, fenced decision ([disaster recovery](disaster-recovery.md)).
+
+### AgentsCloudDatabaseReadOnly
+
+The control plane's PostgreSQL session would refuse every mutation: the
+server is in recovery (a standby, or a primary that has not finished crash
+recovery), or the role or database defaults transactions to read-only
+(`default_transaction_read_only=on`). Reads, `/healthz` and the metrics
+snapshot keep working; every API mutation and node receipt fails, and
+`/readyz` answers `503`
+([OPS-07](../security/findings-register.md#ops-07)).
+
+1. Confirm with `/readyz` and, in `psql` as the control-plane role,
+   `SELECT pg_is_in_recovery(), current_setting('default_transaction_read_only');`.
+2. If the role or database was set read-only (`ALTER ROLE … SET` or
+   `ALTER DATABASE … SET default_transaction_read_only`), find who changed it
+   and reset it; new sessions pick up the change.
+3. If the server is a standby or stuck in recovery, follow the
+   database-outage drill
+   ([resilience drills](resilience-drills.md#m7-database-outage--postgresql-outage));
+   do not promote or restore without the fenced decision in
+   [disaster recovery](disaster-recovery.md).
 
 ### AgentsCloudBackgroundLoopFailing
 

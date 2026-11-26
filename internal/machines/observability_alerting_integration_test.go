@@ -4,10 +4,13 @@ package machines
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func stateCounts(counts []StateCount) map[string]int64 {
@@ -186,5 +189,33 @@ func TestCheckpointStatesMatchConstraint(t *testing.T) {
 		if !strings.Contains(def, "'"+st+"'") {
 			t.Fatalf("state %s not in constraint %s", st, def)
 		}
+	}
+}
+
+// A session whose transactions default to read-only refuses every mutation,
+// yet the read-only snapshot still succeeds; DatabaseReadOnly must show it
+// (the OPS-07 /readyz condition). The startup parameter applies the same GUC
+// default that ALTER ROLE/DATABASE ... SET would, without changing shared
+// cluster state.
+func TestObservabilityDatabaseReadOnly(t *testing.T) {
+	s, db, ctx, _ := admissionFixture(t)
+	got, e := s.ObservabilitySnapshot(ctx)
+	if e != nil || got.DatabaseReadOnly {
+		t.Fatalf("writable database reported read-only: %v %v", got.DatabaseReadOnly, e)
+	}
+	var schema string
+	if e = db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); e != nil {
+		t.Fatal(e)
+	}
+	cfg, e := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	if e != nil {
+		t.Fatal("invalid database configuration")
+	}
+	cfg.RuntimeParams["search_path"] = schema
+	cfg.RuntimeParams["default_transaction_read_only"] = "on"
+	ro := stdlib.OpenDB(*cfg)
+	defer ro.Close()
+	if got, e = NewStore(ro).ObservabilitySnapshot(ctx); e != nil || !got.DatabaseReadOnly {
+		t.Fatalf("read-only database not reported: %v %v", got.DatabaseReadOnly, e)
 	}
 }

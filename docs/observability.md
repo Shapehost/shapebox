@@ -96,6 +96,7 @@ read-only.
 | `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
 | `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
 | `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
+| `agents_cloud_database_read_only` | gauge | —: 1 when the snapshot session found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails; the `/readyz` condition), else 0; 0 before the first snapshot. The snapshot itself is read-only and keeps succeeding then |
 | `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
 | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
 | `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
@@ -365,7 +366,8 @@ not tuned on an installed system.
 | Incident class | Alert | Signal (source) | Threshold | Severity |
 | --- | --- | --- | --- | --- |
 | Control plane down; migration drift (refused start) | [`AgentsCloudControlPlaneDown`](runbooks/alerts.md#agentscloudcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
-| PostgreSQL unreachable or read-only | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
+| PostgreSQL unreachable | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
+| PostgreSQL read-only (OPS-07 condition) | [`AgentsCloudDatabaseReadOnly`](runbooks/alerts.md#agentsclouddatabasereadonly) | `agents_cloud_database_read_only` (CP) | = 1 for 2m | critical |
 | | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | > 2 in 15m (30 s loops), for 5m | warning |
 | API 5xx rate | [`AgentsCloudAPIErrorRateHigh`](runbooks/alerts.md#agentscloudapierrorratehigh) | `agents_cloud_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
 | | `AgentsCloudAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
@@ -460,7 +462,8 @@ PostgreSQL integration tests (`-tags integration`, disposable database) cover:
 - that bundles exclude tenant data;
 - the alerting aggregates: stale heartbeats, certificate headroom, host-stack
   states (including an unparseable stored value), the one-hour resume
-  failure window, pending retirements and holds on revoked nodes, and that
+  failure window, pending (and refused) retirements, holds on revoked nodes and
+  a session that defaults transactions to read-only, and that
   `CheckpointStates` lists every state the CHECK constraint allows
   (`internal/machines/observability_alerting_integration_test.go`).
 

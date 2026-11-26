@@ -143,6 +143,12 @@ type ObservabilityCounts struct {
 	// HoldsRevokedNode counts unreleased checkpoint holds on revoked nodes
 	// (CKP-104), by RevokedNodeHoldKinds; no receipt can release them.
 	HoldsRevokedNode []HoldCount `json:"holds_revoked_node"`
+	// DatabaseReadOnly reports that the snapshot's PostgreSQL session would
+	// refuse every mutation: the server is in recovery or the session
+	// default is default_transaction_read_only=on (the /readyz condition of
+	// OPS-07). The snapshot transaction itself is read-only, so it keeps
+	// succeeding against such a database and staleness cannot show it.
+	DatabaseReadOnly bool `json:"database_read_only"`
 }
 
 // NodeHeartbeatStaleAfter mirrors the heartbeat bound of the node_inventory
@@ -506,7 +512,12 @@ func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts
 		v := minRemaining.Float64
 		out.NodesCertificateMinRemainingSeconds = &v
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT capabilities->'host_stack',count(*) FROM nodes WHERE state<>'Revoked' AND revoked_at IS NULL AND capabilities->'host_stack' IS NOT NULL GROUP BY 1 LIMIT 256`)
+	if e := tx.QueryRowContext(ctx, `SELECT pg_is_in_recovery() OR current_setting('default_transaction_read_only')='on'`).Scan(&out.DatabaseReadOnly); e != nil {
+		return e
+	}
+	// No LIMIT: reports carry per-host digests, so nearly every node is its
+	// own group, and a bound would silently drop nodes from the guard counts.
+	rows, e := tx.QueryContext(ctx, `SELECT capabilities->'host_stack',count(*) FROM nodes WHERE state<>'Revoked' AND revoked_at IS NULL AND capabilities->'host_stack' IS NOT NULL GROUP BY 1`)
 	if e != nil {
 		return e
 	}

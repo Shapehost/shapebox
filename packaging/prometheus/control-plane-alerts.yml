@@ -29,8 +29,19 @@ groups:
           component: control-plane
         annotations:
           summary: "The control plane has not read PostgreSQL for over 3 minutes"
-          description: "The 30 s read-only aggregate snapshot has not succeeded for {{ $value | humanizeDuration }}. PostgreSQL is unreachable, read-only or too slow; every other database-derived gauge is frozen."
+          description: "The 30 s read-only aggregate snapshot has not succeeded for {{ $value | humanizeDuration }}. PostgreSQL is unreachable or too slow; every other database-derived gauge is frozen."
           runbook_url: docs/runbooks/alerts.md#agentsclouddatabasesnapshotstale
+
+      - alert: AgentsCloudDatabaseReadOnly
+        expr: agents_cloud_database_read_only == 1
+        for: 2m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "PostgreSQL refuses writes"
+          description: "The control plane's database session is in recovery or defaults transactions to read-only, so every mutation fails while reads (and the metrics snapshot) still succeed."
+          runbook_url: docs/runbooks/alerts.md#agentsclouddatabasereadonly
 
       - alert: AgentsCloudBackgroundLoopFailing
         expr: increase(agents_cloud_background_loop_failures_total[15m]) > 2
