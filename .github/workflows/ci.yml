@@ -1,0 +1,223 @@
+# Source checks for the Go orchestrator (GOV-01). What runs, what is excluded
+# and why, and how an owner turns these into required checks: docs/ci.md.
+#
+# Every Go job runs in the same golang:1.27.3 image the lab-host runner uses,
+# as root without --privileged, with a tmpfs /tmp, so a lab-host run of the
+# same commands is a faithful local reproduction. No secrets, no deploy steps,
+# no self-hosted runners. Actions and images are pinned by digest.
+name: ci
+
+on:
+  pull_request:
+    branches: [main, codex/network-retention-integration]
+  push:
+    branches: [main, codex/network-retention-integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOTOOLCHAIN: local
+  # The checkout belongs to the runner user, not the container's root, so git
+  # refuses VCS stamping ("dubious ownership"); tests never need the stamp.
+  GOFLAGS: -mod=readonly -buildvcs=false
+
+defaults:
+  run:
+    # bash --noprofile --norc -eo pipefail
+    shell: bash
+
+jobs:
+  lint:
+    name: gofmt, vet, docscheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-lint-${{ hashFiles('go.sum') }}
+          restore-keys: go-lint-
+      - name: gofmt -l (must be empty)
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            printf 'gofmt -l lists files that need formatting:\n%s\n' "$out"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: go vet -tags integration
+        run: go vet -tags integration ./...
+      - name: docscheck (register citations)
+        run: go test -count=1 ./internal/docscheck
+
+  unit:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-unit-${{ hashFiles('go.sum') }}
+          restore-keys: go-unit-
+      # internal/hostruntime runs for more than 100 minutes and needs a
+      # prepared, partly privileged environment: only its source guards run
+      # (hostruntime-guards). internal/checkpoint has its own job for wall
+      # time. Skipped: m3purge TestInventoryRefuses/nested_mount calls
+      # mount(2), which needs CAP_SYS_ADMIN (EPERM without --privileged).
+      - name: go test (all packages but hostruntime and checkpoint)
+        run: |
+          go test -count=1 -timeout 45m \
+            -skip '^TestInventoryRefuses$/^nested_mount$' \
+            $(go list ./... | grep -vE '/internal/(hostruntime|checkpoint)$')
+
+  checkpoint:
+    name: unit tests (internal/checkpoint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-checkpoint-${{ hashFiles('go.sum') }}
+          restore-keys: go-checkpoint-
+      - name: go test ./internal/checkpoint
+        run: go test -count=1 -timeout 50m ./internal/checkpoint
+
+  postgres:
+    name: PostgreSQL 16 integration (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: machines
+            packages: ./internal/machines
+          - suite: httpapi
+            packages: ./internal/httpapi
+          - suite: migrations
+            packages: ./migrations
+          - suite: enrollment
+            packages: ./internal/enrollment
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    services:
+      postgres:
+        image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        # A throwaway server that lives only for this job; the password is a
+        # fixed test value, not a secret.
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agents_cloud_test
+        options: >-
+          --tmpfs /var/lib/postgresql/data:size=900m
+          --health-cmd "pg_isready -U postgres -d agents_cloud_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      AGENTS_CLOUD_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/agents_cloud_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-pg-${{ matrix.suite }}-
+      # Not set, so these skip (docs/ci.md): AGENTS_CLOUD_TEST_POSTGRES_BIN and
+      # AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
+      # second server, needs PostgreSQL client tools in the image).
+      - name: go test -tags integration ${{ matrix.packages }}
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: go test -tags integration -count=1 -timeout 50m $PACKAGES
+
+  hostruntime-guards:
+    name: hostruntime source guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      # Source guards only (go/ast scans of the package and a few refusal
+      # checks). The whole package takes more than 100 minutes and its root
+      # fixtures need --privileged; see docs/ci.md.
+      GUARD_PATTERN: Guard|LockSources$|SeamIsOnlyInstalledByTests$|SeamIsReflinkInProduct$|Classified$|AreListed$|HasNoProductCaller$|ArePinned$|OnlyThroughTheSeam$|RoutedThroughTheSeam$|AreHostLiterals$|CannotBeLive$|ApplyRebootRecoveryFence$|WritersCheckWitnessAndBudget$|ScanReadersBarrierTheirDirectory$
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-hostruntime-${{ hashFiles('go.sum') }}
+          restore-keys: go-hostruntime-
+      # docs/testing/hostruntime-test-environment.md, "Lab-host runner": a
+      # machine-id, GOTMPDIR unset and an owner-only TMPDIR on the tmpfs.
+      - name: Prepare the hostruntime test environment
+        run: |
+          head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/machine-id
+          chmod 755 /tmp
+          mkdir -m 700 /tmp/w
+      - name: go test -run "$GUARD_PATTERN" ./internal/hostruntime
+        env:
+          TMPDIR: /tmp/w
+        run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
+      - name: TestHostPathInventoryGuard
+        run: go test -count=1 -run '^TestHostPathInventoryGuard$' -v ./internal/hostpath
+
+  promtool:
+    name: promtool check/test rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: promtool check rules and test rules (Prometheus v2.55.1)
+        run: |
+          docker run --rm --network none \
+            -v "$PWD/packaging/prometheus:/p:ro" -w /p \
+            --entrypoint /bin/sh \
+            prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3 \
+            -c 'set -e; promtool check rules *.yml; promtool test rules tests/*.test.yml'
