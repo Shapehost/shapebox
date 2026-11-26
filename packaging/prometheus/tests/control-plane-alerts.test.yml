@@ -415,3 +415,152 @@ tests:
               summary: "The node CA can no longer issue node certificates: fleet outage within an hour"
               description: "The loaded node CA is not valid for a full one-hour node certificate from now (it expires within the hour, has expired, or is not yet valid). Enrollment, certificate rotation and expired-certificate recovery all fail; each node is refused when its current certificate expires."
               runbook_url: "docs/runbooks/alerts.md#agentscloudnodecacannotissue"
+
+  # Preview certificate (SEC-74). Without the preview gateway every preview
+  # certificate gauge is NaN, which never fires; a certificate with 80 days
+  # left and a reload that is not failing are quiet too.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '6912000-30x60'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts: []
+
+  # The thresholds are strict and in days: exactly 21 days (and exactly 7
+  # days) left stays quiet; one second less fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at21d"}'
+        values: '1814400x60'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at7d"}'
+        values: '604800x60'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="under7d"}'
+        values: '604799x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: at7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 7d 0h 0m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 7 days"
+              description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. Every preview stops when it does. Renew it now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+
+  # A certificate running down in real time through 21 days: pending for 10
+  # minutes after it crosses (at 10m30s), then a warning only.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1815000-30x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 20d 23h 49m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+
+  # A renewal reloaded: the remaining time steps up from 6 days to 89 days
+  # and both expiry alerts resolve.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '518400x40 7689600x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 7 days"
+              description: "The certificate the preview gateway serves expires in 6d 0h 0m 0s. Every preview stops when it does. Renew it now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+
+  # Refused changed files: pending for 15 minutes, then a warning. A refusal
+  # that clears within 15 minutes (a renewal written in two steps) is quiet.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x10 1x40'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="brief"}'
+        values: '0x10 1x20 0x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview gateway refuses its changed TLS files"
+              description: "The preview certificate or key on disk changed but fails a startup check, so the gateway still serves the previous certificate. The control-plane log names the check."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
