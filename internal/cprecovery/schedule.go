@@ -429,7 +429,11 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		}
 	}
 	clock.begin("retention")
-	st.Retention = s.prune(ok)
+	current := ""
+	if ok {
+		current = st.Backup
+	}
+	st.Retention = s.prune(ok, current)
 	clock.end()
 	st.Stages = clock.stages
 	st.FinishedAt = s.now()
@@ -614,8 +618,12 @@ type pruneAction struct {
 
 // planPrune decides what to delete. With includeVerified false (a failed
 // run) only incomplete entries are considered. The newest verified entry is
-// never planned for deletion, nor is any foreign entry.
-func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool) ([]pruneAction, RetentionStatus) {
+// never planned for deletion, nor is any foreign entry, nor current: the entry
+// this run just verified. "Newest" is ranked by the recorded database
+// snapshot time, which a skewed database or host clock can misstate; the
+// entry the run just took holds the latest data whatever its timestamp, so
+// it is protected by name as well.
+func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool, current string) ([]pruneAction, RetentionStatus) {
 	st := RetentionStatus{MaxBytes: p.MaxTotalBytes, Deleted: []DeletedEntry{}}
 	var verified, incomplete []backupEntry
 	for _, e := range entries {
@@ -637,11 +645,16 @@ func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool) (
 		}
 		return verified[i].Name > verified[j].Name
 	})
-	keep := map[string]bool{}
+	keep, protected := map[string]bool{}, map[string]bool{}
+	for _, e := range verified {
+		if e.Name == current {
+			keep[e.Name], protected[e.Name] = true, true
+		}
+	}
 	var newest *backupEntry
 	if len(verified) > 0 {
 		newest = &verified[0]
-		keep[newest.Name] = true
+		keep[newest.Name], protected[newest.Name] = true, true
 		snap := newest.Record.SnapshotAt
 		st.NewestVerified, st.NewestVerifiedSnapshotAt = newest.Name, &snap
 	}
@@ -689,17 +702,18 @@ func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool) (
 	}
 	if includeVerified {
 		for i := len(verified) - 1; i > 0 && remaining > p.MaxTotalBytes; i-- {
-			if keep[verified[i].Name] {
+			if keep[verified[i].Name] && !protected[verified[i].Name] {
 				plan(verified[i], "size_bound")
 			}
 		}
 	}
 	st.OverBound = remaining > p.MaxTotalBytes
-	// Belt and braces: whatever the policy, the newest verified entry and
-	// foreign entries are never handed to deleteEntry.
+	// Belt and braces: whatever the policy, the protected entries (newest
+	// verified, this run's own) and foreign entries are never handed to
+	// deleteEntry.
 	kept := actions[:0]
 	for _, a := range actions {
-		if a.entry.Foreign || (newest != nil && a.entry.Name == newest.Name) {
+		if a.entry.Foreign || protected[a.entry.Name] || (current != "" && a.entry.Name == current) {
 			continue
 		}
 		kept = append(kept, a)
@@ -708,14 +722,14 @@ func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool) (
 }
 
 // prune applies at most MaxDeletionsPerRun planned deletions, logging each.
-func (s ScheduleRun) prune(includeVerified bool) RetentionStatus {
+func (s ScheduleRun) prune(includeVerified bool, current string) RetentionStatus {
 	p := s.Config.Retention
 	entries, err := scanEntries(s.Config.BackupRoot)
 	if err != nil {
 		s.log("retention_refused", map[string]any{"reason": "backup root listing failed"})
 		return RetentionStatus{MaxBytes: p.MaxTotalBytes, Deleted: []DeletedEntry{}, Refused: 1}
 	}
-	actions, st := planPrune(entries, p, includeVerified)
+	actions, st := planPrune(entries, p, includeVerified, current)
 	for i, a := range actions {
 		if i >= p.MaxDeletionsPerRun {
 			st.Deferred = len(actions) - i
