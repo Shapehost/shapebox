@@ -383,6 +383,7 @@ func TestAuditTablesRefuseChanges(t *testing.T) {
 		`TRUNCATE audit_chain_head`,
 		`UPDATE audit_chain_head SET seq=2,row_hash=(SELECT row_hash FROM audit_events WHERE seq=2)`,
 		`UPDATE audit_chain_head SET seq=4,row_hash=row_hash`,
+		`UPDATE audit_chain_head SET row_hash=row_hash`, // never rewritten in place
 		`INSERT INTO audit_chain_head VALUES(true,0,decode(repeat('00',32),'hex'))`,
 		`INSERT INTO audit_events SELECT 5,repeat('e',32),schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details,row_hash,sha256(row_hash) FROM audit_events WHERE seq=3`,
 		`INSERT INTO audit_events SELECT 4,repeat('e',32),schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details,prev_hash,sha256(row_hash) FROM audit_events WHERE seq=3`,
