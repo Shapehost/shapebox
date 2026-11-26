@@ -15,14 +15,16 @@ Limits: 16,384 total directory entries (including directories), 128 GiB total by
 | `persistent` | Ordinary starting/running, completed stop and stop-intent records; exact command/profile/status phase checks. Unfinished stop and unsupported phases refuse. |
 | `persistent-ownership` | Prepared/launched and optional containment records; exact old boot, helper/runtime provenance and observed retained file/directory identities. Missing launched proof refuses. |
 | `persistent-lineage` | Complete five-phase ordinary restart, exact predecessor/successor/command/generation and source disk-seal identities. Typed retired predecessor must be absent; incomplete phases refuse. Cold-origin restart refuses. |
-| `persistent-checkpoints` | Complete no-NIC suspend and warm-resume intent/result pairs with matching route, manifest and exact prepared/launched runtime identities. Abort, recovered exit, cold origins, incomplete phases and additional stop/exit histories currently refuse. |
+| `persistent-checkpoints` | Complete no-NIC suspend and warm-resume intent/result pairs with matching route, manifest and exact prepared/launched runtime identities. Since CKP-102, a completed pre-claim abort (`<resume>.abort-intent.json` with its `.aborted.json`) is accepted as a closed, non-resumable record (see [Completed abort closure](#completed-abort-closure-ckp-102)). Cold recovery records (`.cold-*`) and the reserved `.damage-fenced.json` refuse with typed reasons naming CKP-10 Q6. Recovered exit, cold origins, incomplete phases and additional stop/exit histories currently refuse. |
 | `checkpoint-artifacts` | Manifest, ownership, original publication provenance and all four published payloads verified against retained bytes and observed directory/file inodes. Ownership is validated directly from the held snapshot using the existing pure validator; no nested store lock is acquired. |
 | `guest-exec` | Root-owned 0700 directory and 0600 permanent intent/result/expired records; exact exec/hash/start-operation binding to an authenticated owner route and prepared runtime. Intent-only remains unknown; interrupted expiry may retain both result and tombstone. No expiration, replay or output removal occurs. |
 | `checkpoint-captures` | Present complete known payloads must match the corresponding published manifest; unknown files refuse. |
 | `persistent-disks` | Exact prepared root/data disk identities, sizes and ownership; work-directory firecracker/jailer pins (root-owned 0555), jailed executable identity, kernel and optional initrd pins (runtime-owned 0600); warm immutable memory/state backing payloads. Other files and unsupported object kinds refuse. |
 | `persistent-shutdown` | Added 2026-11-23 (this table omitted it; every authorized stop writes it, so every such root was refused). Root-owned 0700 directory; `<start>.{intent,request,fallback}.json` accepted only as the exact closure of a completed authorized stop: `persistent/<start>.stopped.json` carries the final evidence and each record equals the phase derived from it. Unfinished, substituted or unbound records refuse with typed reasons. See [reboot-inventory-shutdown-deletions-2026-11-23.md](reports/reboot-inventory-shutdown-deletions-2026-11-23.md). |
 | `persistent-deletions` | Still refused, since 2026-11-23 with the typed reason `deleted_owner_history`: only a completed delete writes it, and the control plane has no registration class for a deleted, released owner (same report). |
-| Cold recovery/disposal/launch/contained, deletions, collections and cleanup journals | Explicit refusal pending semantic adapters; never silently omitted or represented as successful recovery. |
+| `checkpoint-cold-recovery`, `checkpoint-cold-launch-recovery`, `checkpoint-cold-contained-recovery`, `checkpoint-cold-disposal` | Refused with the typed reason `cold_recovery_history_ckp10_q6`, as are the source-side `.cold-*` records. Registering them means deciding whether a disk pair derived from a pre-reboot checkpoint may keep booting a fresh owner after the reboot: CKP-10 open question Q6 ([design](design/checkpoint-damaged-recovery.md) §6). The control plane also refuses a machine with cold recovery rows. |
+| `checkpoint-deletions` | Refused with the typed reason `checkpoint_cleanup_history`. Only a completed checkpoint delete writes it, and after an abort it is the only writer of an integrity-marked collection receipt. The control plane completes the delete by deleting the machine and releasing its holds, so the owner is a deleted owner with checkpoint history: it has no registration class or storage-only collection variant (decision B of [reboot-deleted-owner-registration.md](reboot-deleted-owner-registration.md)). CKP-102 remainder. |
+| Other collections and cleanup journals | Explicit refusal pending semantic adapters; never silently omitted or represented as successful recovery. |
 | Qualification, network pool/rebind, guest-exec/files, export/import/restore and paired-snapshot families | Explicit refusal, including otherwise empty unsupported directories. These need separate complete adapters before the real retained lab roots are eligible. |
 
 The observed retained lab root includes qualification, persistent-network and guest-exec families, and sustained-cycle history includes collected and exited checkpoints. Consequently this initial reader **cannot inventory that quarantine successfully**. A synthetic ordinary/warm filesystem test does not change that boundary. Subsequent increments must cover those real families and interrupted cold/launch states before an old quarantine can be considered for retirement.
@@ -100,3 +102,80 @@ A subsequent review distinguished the actual creator roles: the orchestrator can
 
 
 Final source `ca71fbdb6d8b9fbd2f080791849003770dda50b0` passed exact review with no blocking findings. Its affected Linux-root suites passed with the corrected mixed ownership layout: completed collection/plans in 6.14 s and ordinary networking in 0.01 s. Binary SHA-256 `6364435b645b17cc57eeaef469e7c98c666b52be2b80e73e63b14a7fb683b884` and exit zero are recorded in the independently inspected `agents-cloud-reboot-collections-ca71fbd-99oy87du/result.json`; the original containers were preserved and the owned test removed. The earlier ordinary/warm regression passes remain scoped to their unchanged code, the intermediate uniform-GID pass remains separately described, and the initial canonical-fixture failure is retained. Actual-quarantine completeness is still unproven, especially deeper retained socket/object inventory absent from the shallow metadata sample.
+
+## Completed abort closure (CKP-102)
+
+A warm resume refused before its claim is fenced by the abort executor
+(`abortCheckpointReceipt`). That covers both refusal classes: `incompatible_preclaim`
+and the accepted D1 integrity refusal `execution_artifact_corrupt_preclaim`
+([checkpoint-integrity-recovery.md](checkpoint-integrity-recovery.md)). The executor
+leaves `persistent-checkpoints/<resume>.abort-intent.json`, its receipt
+`<resume>.aborted.json` and, usually, the warm alias route `fleet/<resume>.json` that
+Resume reserved before verification refused. Until CKP-102 the inventory refused the
+abort records as `unsupported checkpoint phase`, so a root holding one such owner
+could not be registered after a reboot.
+
+`reboot_inventory_checkpoint_abort_linux.go` accepts the pair only as the closure the
+executor wrote. It checks from the captured bytes every condition the executor
+proved:
+
+- Both records validate as `readCheckpointProjection` validates them. The receipt is
+  the receipt of that intent (`ValidFor`), and the owner holds at most one abort.
+- The abort names this owner, project, machine, node, old generation and old boot. It
+  also names an exact retained suspended checkpoint whose source exit is the abort's.
+- An alias route, when present, is exactly the warm route of the source. The abort
+  operation itself is not routed.
+- The aborted resume never claimed or launched. No resume intent, ownership, status,
+  shutdown, lineage, guest-exec or runtime storage exists for it.
+- The checkpoint is still the unclaimed `source_exited` revision 1 ownership the abort
+  fenced, with no retired attempts. It was neither collected nor cleaned.
+- For an integrity abort, the five published objects equal the retained publication
+  provenance, and root, data and manifest equal the manifest. Memory and state hash
+  to the evidence's observed digests, and the evidence names the provenance by hash
+  and the provenance's memory and state inodes and sizes
+  (`checkpoint.ValidateDiskRecoverySnapshot`, the pure form of
+  `verifyDiskRecoveryLocked`). A capture copy, when present, must equal the manifest.
+
+The result is a closed, non-resumable record of that owner. The fence is never removed
+or reinterpreted: `checkpointResumeFence` keeps refusing the fenced resume, and Resume
+refuses every other warm attempt of the owner while an abort exists. No byte is
+adopted, repaired or removed. The damaged payloads enter the graph as observed `artifact`
+nodes, each with a `command_parent` edge to the abort receipt. The records are `intent`
+and `result` nodes. No graph kind, field or wire shape is added, so a REV_S3 control
+plane reads the same graph shape.
+
+On the control plane nothing changes. Registration binds machine checkpoints only by
+their suspend receipt and the graph manifest, so an `aborted` checkpoint registers.
+Retirement admission still refuses the machine: `aborted` is outside the busy sets'
+allowed states. `TestRebootRegistrationAcceptsAbortedCheckpointButNeverRetires` pins
+this. The root becomes registrable and its other owners can be retired. The aborted
+owner stays held until a human decides CKP-10 Q6 (cold recovery from an old-boot
+checkpoint) or the tenant deletes the checkpoint.
+
+The pure reader `checkpoint.ValidateDamagedCollectionSnapshot` is the integrity-marked
+counterpart of `ValidateCollectionSnapshot`, and is tested against the real
+`RetireDamaged`/`CollectDamaged` path. It accepts such a receipt only as proof that the
+listed provenance-bound objects were collected. It refuses evidence that does not
+verify against the provenance, and any receipt that would claim the checkpoint is still
+usable: no differing digest, or ownership naming a claim, runtime, exit or retired
+attempt. No inventory reader uses it yet. Its only writer is a checkpoint delete, and
+that owner stays refused as `checkpoint_cleanup_history`. The strict
+`ValidateCollectionSnapshot`, the historical collection adapter and the ordinary
+cleanup binder keep refusing integrity-marked receipts, because none of their writers
+can produce one.
+
+Still refused: cold recovery records, the damage fence (Q6) and checkpoint deletions.
+None of these depends on CKP-10 Q8 (whether a content match authenticates a disk
+pair). The inventory authenticates nothing for booting; it records the observed bytes
+bound to the evidence the executor accepted.
+
+Verification is in `reboot_inventory_checkpoint_abort_linux_test.go`. It runs the real
+publisher, a same-inode one-byte corruption of memory or state, the real refusal probe
+and abort executor, then the inventory, with and without the alias route. It asserts
+that every object under the root keeps its inode, metadata, ctime and content, and that
+the fence and strict verification still refuse. The negatives cover tampered,
+substituted and consistently forged records, an aborted receipt without its intent, an
+intent without its receipt, a second abort, forged evidence, bytes changed or repaired
+after the abort, a store claim after the abort, launch records, runtime storage,
+foreign routes, unknown names, symlinks and hard links. Each cold and fence name, and
+`checkpoint-deletions`, is checked for its typed reason.

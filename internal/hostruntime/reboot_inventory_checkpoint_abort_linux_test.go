@@ -316,12 +316,49 @@ func TestRebootInventoryRefusesTamperedCheckpointAbort(t *testing.T) {
 		inventoryJSON(t, f.base(), "persistent-checkpoints/"+f.id()+".abort-intent.json", c)
 		inventoryJSON(t, f.base(), "persistent-checkpoints/"+f.id()+".aborted.json", r)
 	}
+	// forgeAbort writes a self-consistent abort pair whose resume command
+	// was changed: the probe, its digest and the fence are recomputed, so
+	// every record validates on its own and only the inventory's bindings
+	// can refuse it. The original pair is kept only when keep is set.
+	forgeAbort := func(t *testing.T, f abortedCheckpointInventory, keep bool, change func(*CheckpointAbortCommand)) {
+		c := f.abort.Command
+		change(&c)
+		c.Refusal.Probe.Resume = c.Resume
+		c.Refusal.RequestSHA256 = c.Refusal.Probe.SHA256()
+		if !c.Refusal.ValidFor(c.Refusal.Probe) || !c.Valid() {
+			t.Fatal("forged command invalid")
+		}
+		r := f.abort
+		r.Command = c
+		r.FenceSHA256 = c.FenceSHA256()
+		r.SourceExit = c.Refusal.SourceExit
+		if !r.ValidFor(c) {
+			t.Fatal("forged receipt invalid")
+		}
+		if !keep {
+			os.Remove(intentFile(f))
+			os.Remove(receiptFile(f))
+			os.Remove(filepath.Join(f.q.FleetProfile.Workspace, "fleet", f.id()+".json"))
+		}
+		id := c.Resume.Identity.OperationID
+		inventoryJSON(t, f.base(), "persistent-checkpoints/"+id+".abort-intent.json", c)
+		inventoryJSON(t, f.base(), "persistent-checkpoints/"+id+".aborted.json", r)
+	}
 	cases := []struct {
 		name   string
 		damage string
 		reason string
 		change func(t *testing.T, f abortedCheckpointInventory)
 	}{
+		{"consistent-foreign-profile", checkpoint.MemoryFileName, RecoveryRefusalCheckpointAbortRecord, func(t *testing.T, f abortedCheckpointInventory) {
+			forgeAbort(t, f, false, func(c *CheckpointAbortCommand) { c.Resume.ProfileSHA256 = strings.Repeat("6", 64) })
+		}},
+		{"consistent-foreign-source-exit", checkpoint.MemoryFileName, RecoveryRefusalCheckpointAbortBinding, func(t *testing.T, f abortedCheckpointInventory) {
+			forgeAbort(t, f, false, func(c *CheckpointAbortCommand) { c.Refusal.SourceExit.ReceiptSHA256 = strings.Repeat("6", 64) })
+		}},
+		{"second-abort", checkpoint.MemoryFileName, RecoveryRefusalCheckpointAbortMultiple, func(t *testing.T, f abortedCheckpointInventory) {
+			forgeAbort(t, f, true, func(c *CheckpointAbortCommand) { c.Resume.Identity.OperationID = strings.Repeat("6", 32) })
+		}},
 		{"aborted-without-intent", checkpoint.MemoryFileName, RecoveryRefusalIncompleteCheckpointAbort, func(t *testing.T, f abortedCheckpointInventory) {
 			os.Remove(intentFile(f))
 		}},

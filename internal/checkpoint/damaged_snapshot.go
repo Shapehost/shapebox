@@ -76,6 +76,11 @@ func ValidateDiskRecoverySnapshot(provenanceRaw []byte, m Manifest, evidence Dis
 //     (validateDamagedCollection), or a version 2 / disposal-chain receipt,
 //     which the live collector never combines with integrity evidence.
 //
+// Its only writer is a checkpoint delete after an abort (CleanupCheckpoint).
+// The reboot inventory still refuses that owner as checkpoint_cleanup_history
+// (CKP-102 remainder: no control-plane registration class for a deleted
+// owner with checkpoint history), so no inventory reader calls this yet.
+//
 // Like ValidateCollectionSnapshot it performs no filesystem access,
 // synchronization, mutation or authorization; the caller must independently
 // prove the old published directory absent under held root FDs.
