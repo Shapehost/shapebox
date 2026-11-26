@@ -1443,3 +1443,29 @@ func TestTenantNetworkRecoveryNeverRecreatesAPrunedAllocation(t *testing.T) {
 		}
 	}
 }
+
+// Acceptance parity (R13) and the absent-claim rule: a stage-shaped (restore)
+// tombstone is refused by the inventory and by recovery, exactly as staged
+// pool phases are; and a restricted prepared ownership with neither a pool
+// record nor a tombstone still refuses the inventory ("prepared network
+// claim absent").
+func TestTenantNetworkInventoryRefusesStagedOrMissingClaims(t *testing.T) {
+	for _, mode := range []string{"staged_tombstone", "no_claim"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newTenantStateFixture(t, mode == "staged_tombstone", nil, mode == "staged_tombstone")
+			routes := map[string]RecoveryFleetRoute{s.id: {Owner: s.owner, NetworkMode: "restricted_ipv4_egress"}, s.owner: {Owner: s.owner, NetworkMode: "restricted_ipv4_egress"}}
+			if err := s.snapshot(t).inspectRetainedNetwork(RecoveryOwnerProfile{OwnerOperationID: s.owner}, map[string]PersistentOwnership{s.id: s.prepared}, routes); err == nil {
+				t.Fatal("inventory accepted the claim")
+			}
+			lock, err := poolLock(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, err = recoveryNetworkClaim(s.x.ownerProfile(s.owner), s.prepared)
+			lock.Close()
+			if !errors.Is(err, ErrRecoveryRequired) {
+				t.Fatalf("recovery resolved the claim: %v", err)
+			}
+		})
+	}
+}
