@@ -262,7 +262,10 @@ The sweep first lists by the destination prefix, as S3 specifies. If that
 listing completes with no uploads, it lists once without a prefix. That
 listing starts at the prefix (`key-marker`) and stops when a key-ordered
 listing passes it, inspects at most 10,000 uploads, and filters every key by
-the same ownership rule (SNP-55).
+the same ownership rule (SNP-55). Keys are compared byte for byte as listed:
+the sweep never asks for URL-encoded keys and does not decode them, so a
+provider that encodes them anyway gets nothing aborted. The sweep reports only
+counts and logs no key names.
 
 Provider behaviour differs:
 
