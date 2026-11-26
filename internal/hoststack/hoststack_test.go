@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -175,8 +176,12 @@ func TestBaselineFileRules(t *testing.T) {
 		t.Fatal(e)
 	}
 	info, e := os.Lstat(path)
-	if e != nil || info.Mode().Perm() != BaselineMode {
+	// The literal is the frozen r4 contract: owner-only and read-only.
+	if e != nil || BaselineMode != 0o400 || info.Mode().Perm() != 0o400 || !info.Mode().IsRegular() {
 		t.Fatal("baseline mode", info.Mode(), e)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid || int(st.Gid) != gid {
+		t.Fatal("baseline owner", info.Sys())
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Fatal("temporary file left behind", entries)

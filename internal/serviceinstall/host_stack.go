@@ -37,8 +37,9 @@ import (
 type HostStackSanction struct {
 	Version int `json:"version"`
 	// Status is "armed" (no baseline existed), "unchanged" (the baseline
-	// already equals the observed stack; nothing was written) or
-	// "replaced".
+	// already equals the observed stack; nothing was written), "replaced",
+	// or, for --disarm, "disarmed" (the baseline was removed) or
+	// "unbaselined" (none existed; nothing was changed).
 	Status              string    `json:"status"`
 	BaselinePath        string    `json:"baseline_path"`
 	StackSHA256         string    `json:"stack_sha256"`
@@ -51,6 +52,10 @@ const (
 	sanctionArmed     = "armed"
 	sanctionUnchanged = "unchanged"
 	sanctionReplaced  = "replaced"
+	// --disarm: the baseline was removed ("disarmed") or none existed
+	// ("unbaselined"; nothing was changed).
+	sanctionDisarmed    = "disarmed"
+	sanctionUnbaselined = "unbaselined"
 )
 
 // ErrHostStackGuardUnavailable means the installation has no automatic
@@ -122,27 +127,76 @@ func sanctionHostStack(ctx context.Context, path string, owner int, now time.Tim
 	return r, nil
 }
 
+// disarmHostStack removes the baseline. It blesses no stack, so it needs no
+// drain: the node reports unbaselined on its next heartbeat and every
+// RAM-checkpoint resume is again decided by the generation binding and the
+// helper's exact compatibility check alone (the REV_S3 behaviour). That is
+// the way out of a hold the operator cannot end by restoring the sanctioned
+// stack: a held resume then ends in the ordinary refusal and probe
+// (resume_refused), from which the explicit checkpoint recovery and abort
+// start, and the node can drain for re-arming. Nothing here deletes or alters
+// a checkpoint.
+func disarmHostStack(path string, owner int, remove func(string) (bool, error)) (HostStackSanction, error) {
+	r := HostStackSanction{Version: 1, BaselinePath: path, ChangedFields: []string{}}
+	// An unreadable or unsafe baseline is removed too; its digest is unknown.
+	if existing, e := hoststack.ReadBaseline(path, owner); e == nil && existing != nil {
+		r.PreviousStackSHA256 = existing.StackSHA256
+	}
+	existed, e := remove(path)
+	if e != nil {
+		return r, e
+	}
+	r.Status = sanctionUnbaselined
+	if existed {
+		r.Status = sanctionDisarmed
+	}
+	return r, nil
+}
+
+// hostStackCommand is the shared preamble of the sanction and the disarm:
+// Linux root, a valid plan with automatic qualification, the installer's
+// lock, and the node agent state directory's identity. The caller closes the
+// returned lock.
+func hostStackCommand(p Plan) (lock *os.File, path string, err error) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		return nil, "", errors.New("Linux root required")
+	}
+	if e := ValidatePlan(p); e != nil {
+		return nil, "", e
+	}
+	if !p.AutomaticQualification || p.SmokeProfile == nil {
+		return nil, "", ErrHostStackGuardUnavailable
+	}
+	// The installer's lock: no install runs concurrently.
+	lock, e := lockData(p.Config.Installer.DataDir)
+	if e != nil {
+		return nil, "", e
+	}
+	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
+	info, e := os.Lstat(state)
+	if e != nil {
+		lock.Close()
+		return nil, "", e
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 || st.Uid != UID || st.Gid != GID {
+		lock.Close()
+		return nil, "", errors.New("node agent state directory identity rejected")
+	}
+	return lock, filepath.Join(state, hoststack.BaselineFileName), nil
+}
+
 // SanctionHostStack records the installed node's current host stack as its
 // sanctioned baseline. It is a local root operation on the node host.
 func SanctionHostStack(ctx context.Context, p Plan) (HostStackSanction, error) {
 	var r HostStackSanction
-	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return r, errors.New("Linux root required")
-	}
-	if e := ValidatePlan(p); e != nil {
-		return r, e
-	}
-	if !p.AutomaticQualification || p.SmokeProfile == nil {
-		return r, ErrHostStackGuardUnavailable
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	// The installer's lock: no install runs concurrently.
-	lock, e := lockData(p.Config.Installer.DataDir)
+	lock, path, e := hostStackCommand(p)
 	if e != nil {
 		return r, e
 	}
 	defer lock.Close()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
 	installed := configRoot + "/smoke-profile.json"
 	if _, e = readPinned(Pin{Path: installed, SHA256: p.SmokeProfile.SHA256}, maxJSON); e != nil {
 		return r, errors.New("installed qualification profile differs from the plan")
@@ -151,19 +205,23 @@ func SanctionHostStack(ctx context.Context, p Plan) (HostStackSanction, error) {
 	if e != nil {
 		return r, e
 	}
-	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
-	info, e := os.Lstat(state)
-	if e != nil {
-		return r, e
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0700 || st.Uid != UID || st.Gid != GID {
-		return r, errors.New("node agent state directory identity rejected")
-	}
-	return sanctionHostStack(ctx, filepath.Join(state, hoststack.BaselineFileName), int(UID), time.Now(),
+	return sanctionHostStack(ctx, path, int(UID), time.Now(),
 		func(ctx context.Context) (hoststack.Stack, error) { return hostruntime.ObserveHostStack(ctx, profile) },
 		func(ctx context.Context) error { return runtimeUpgradePreflight(ctx, profile.Workspace) },
 		func(path string, b hoststack.Baseline) error {
 			return hoststack.WriteBaseline(path, b, int(UID), int(GID))
 		})
+}
+
+// DisarmHostStack removes the installed node's sanctioned baseline
+// (vmctl node host-stack-sanction --disarm). It is a local root operation on
+// the node host. Re-arming afterwards is an ordinary first arming, behind the
+// installer's drain check.
+func DisarmHostStack(p Plan) (HostStackSanction, error) {
+	lock, path, e := hostStackCommand(p)
+	if e != nil {
+		return HostStackSanction{}, e
+	}
+	defer lock.Close()
+	return disarmHostStack(path, int(UID), hoststack.RemoveBaseline)
 }

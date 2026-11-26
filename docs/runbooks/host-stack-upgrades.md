@@ -16,7 +16,13 @@ after one was done without the procedure.
   records the host stack that the installed qualification profile observes now
   as the sanctioned baseline. The file is
   `$DATA/service-agent/host-stack-baseline.json`, owned by the node agent
-  account with mode `0400`. Only this command writes it.
+  account with mode `0400` (the agent must read it, and the r4 teardown
+  inventory admits only owner-only entries in that directory). Only this
+  command writes it, and only its `--disarm` form removes it. The directory
+  belongs to the node agent, so the node agent account could also replace
+  or remove the file. The guard is the agent's own heartbeat report, so this
+  adds nothing to a compromised agent's power. No other account can reach the
+  `0700` directory.
 - **Detection.** On every heartbeat, including the first one after a start,
   the node agent derives the current stack from the helper's verified
   generation observation. It uses the same fields the checkpoint binding uses:
@@ -136,15 +142,39 @@ held machines. Running machines are not affected. Choose one of these:
 - `drain_node` stops running machines as in step 2 above. Suspension is
   refused while the guard holds (a new RAM checkpoint on the changed stack
   would be held too), so the plan offers only `stop` for running machines.
+- `disarm_host_stack_guard` is the way out when the sanctioned stack cannot
+  be restored (a firmware microcode update, a replaced CPU or machine ID, a
+  kernel that cannot be booted again). Run, as root on the node host:
+
+  ```sh
+  vmctl node host-stack-sanction --plan /path/to/applied-plan.json --disarm
+  ```
+
+  It takes the installer lock, checks the node agent state directory, and
+  removes the baseline (`"status":"disarmed"`, or `"unbaselined"` if none
+  existed). It blesses no stack and needs no drain. On the next heartbeat
+  the node reports `unbaselined` and the guard refuses nothing. Every
+  resume, including one already admitted and held (`resuming`), is then
+  decided by the generation binding and the helper's exact compatibility
+  check alone, exactly as on a node without the guard. A checkpoint that is
+  incompatible with the new stack ends `resume_refused` through the ordinary
+  refusal probe. Re-arming later is a first arming and needs the drain check
+  (see "Arming a node").
 - `cold_restart_affected_machines` handles each affected machine with its
   explicit checkpoint recovery (the cold restart from the checkpoint's disks,
   `explicit_checkpoint_recovery`), or deletes it. This discards the RAM state.
-  Admission rechecks every precondition.
-  A machine whose resume was already admitted (`resuming`, plan choice
-  `wait`) gets no launch authority and no refusal probe while the guard
-  holds. Restoring the stack lets it continue. Otherwise its claimed attempt
-  is fenced with the existing `vmctl user checkpoint-resume-retire` before
-  any recovery. That path has not yet been exercised on a held node.
+  The explicit recovery starts from `resume_refused`: an aborted resume with
+  a refusal observation. While the guard holds, no resume is admitted or
+  probed, so the explicit recovery is reachable only after
+  `disarm_host_stack_guard` (or after the stack is restored, where the
+  checkpoint resumes normally). The order is: disarm; resume the machine,
+  which the helper refuses and records `resume_refused`; then
+  `vmctl user checkpoint-abort` and `checkpoint-cold-recover`. Deleting a
+  `suspended` machine needs no disarm. Admission rechecks every
+  precondition. A machine whose resume was already admitted (`resuming`,
+  plan choice `wait`) gets no launch authority and no refusal probe while
+  the guard holds; after a disarm it continues as an ordinary admitted
+  resume.
 - `requalify_host_stack` applies once the node is drained and
   `upgrade.allowed` is `true`. Run `vmctl node host-stack-sanction` to accept
   the new stack, as in step 5 above. It is refused while a RAM checkpoint
@@ -152,4 +182,6 @@ held machines. Running machines are not affected. Choose one of these:
 
 No new destructive operation is introduced. The recovery choices are the
 existing typed operations, with their own safety rules. Re-qualification only
-writes the baseline, and only after the installer's own drain check.
+writes the baseline, and only after the installer's own drain check. A
+disarm only removes it and returns the node to the behaviour it had before
+the guard was armed.

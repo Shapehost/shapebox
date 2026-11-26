@@ -148,3 +148,67 @@ func TestDecideSanction(t *testing.T) {
 		}
 	}
 }
+
+// Review of #664: --disarm is the way out of a hold the operator cannot end
+// by restoring the sanctioned stack. It removes the baseline (never through a
+// symlink), blesses no stack and needs no drain; re-arming afterwards is an
+// ordinary first arming behind the drain check.
+func TestHostStackDisarm(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, hoststack.BaselineFileName)
+	uid, gid := os.Getuid(), os.Getgid()
+	absent := func(step string) {
+		t.Helper()
+		if _, e := os.Lstat(path); !errors.Is(e, os.ErrNotExist) {
+			t.Fatal(step, "baseline still present", e)
+		}
+	}
+	// Nothing to remove.
+	r, e := disarmHostStack(path, uid, hoststack.RemoveBaseline)
+	if e != nil || r.Status != sanctionUnbaselined || r.PreviousStackSHA256 != "" {
+		t.Fatal("disarm without a baseline", r, e)
+	}
+	// A sanctioned baseline is removed and named in the receipt.
+	b, e := hoststack.NewBaseline(sanctionStack(), time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = hoststack.WriteBaseline(path, b, uid, gid); e != nil {
+		t.Fatal(e)
+	}
+	if r, e = disarmHostStack(path, uid, hoststack.RemoveBaseline); e != nil || r.Status != sanctionDisarmed || r.PreviousStackSHA256 != b.StackSHA256 {
+		t.Fatal("disarm", r, e)
+	}
+	absent("disarm")
+	// An unsafe baseline (here: a symlink) is removed as a link; its target
+	// is untouched and its digest is not reported.
+	target := filepath.Join(dir, "elsewhere")
+	if e = os.WriteFile(target, []byte("keep"), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(target, path); e != nil {
+		t.Fatal(e)
+	}
+	if r, e = disarmHostStack(path, uid, hoststack.RemoveBaseline); e != nil || r.Status != sanctionDisarmed || r.PreviousStackSHA256 != "" {
+		t.Fatal("disarm unsafe baseline", r, e)
+	}
+	absent("symlink")
+	if raw, e := os.ReadFile(target); e != nil || string(raw) != "keep" {
+		t.Fatal("disarm followed the symlink", string(raw), e)
+	}
+	// A failed removal is reported, never a disarmed receipt.
+	boom := errors.New("boom")
+	if _, e = disarmHostStack(path, uid, func(string) (bool, error) { return false, boom }); !errors.Is(e, boom) {
+		t.Fatal("removal failure", e)
+	}
+	// Re-arming after a disarm is a first arming: it needs the drain check.
+	drains := 0
+	_, e = sanctionHostStack(context.Background(), path, uid, time.Now(),
+		func(context.Context) (hoststack.Stack, error) { return sanctionStack(), nil },
+		func(context.Context) error { drains++; return ErrUpgradeCheckpointDependency },
+		func(string, hoststack.Baseline) error { t.Fatal("re-arm wrote over a checkpoint"); return nil })
+	if !errors.Is(e, ErrUpgradeCheckpointDependency) || drains != 1 {
+		t.Fatal("re-arm after disarm skipped the drain check", e, drains)
+	}
+	absent("re-arm")
+}

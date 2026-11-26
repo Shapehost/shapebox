@@ -78,7 +78,7 @@ func TestNodeMaintenanceHostStackAssessment(t *testing.T) {
 		expect("refused", []string{ChoiceExplicitRecovery, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, RefuseRecoveryPending})
 		expect("stopped", []string{ChoiceSnapshotPublishRestore, ChoiceDelete, ChoiceWait}, []string{})
 		h := plan.HostStack
-		if !slices.Equal(h.AffectedMachines, []string{"suspended", "retryable", "stranded", "resuming"}) || !slices.Equal(h.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceColdRestart, HostStackChoiceRequalify}) {
+		if !slices.Equal(h.AffectedMachines, []string{"suspended", "retryable", "stranded", "resuming"}) || !slices.Equal(h.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceDisarm, HostStackChoiceColdRestart, HostStackChoiceRequalify}) {
 			t.Fatal("node host stack", reason, h)
 		}
 		// Held machines carry the reason into the upgrade preflight; the
@@ -88,14 +88,14 @@ func TestNodeMaintenanceHostStackAssessment(t *testing.T) {
 		}
 		// Re-assessment is idempotent.
 		assessNodeMaintenance(&plan)
-		if len(plan.HostStack.AffectedMachines) != 4 || len(plan.HostStack.Choices) != 4 {
+		if len(plan.HostStack.AffectedMachines) != 4 || len(plan.HostStack.Choices) != 5 {
 			t.Fatal("re-assessment accumulated", plan.HostStack)
 		}
 	}
 	// Nothing held: no cold restart is offered.
 	plan := NodeMaintenancePlan{Cordoned: true, MaintenanceMode: NodeModeCordoned, HeartbeatCurrent: true, HostStack: &NodeMaintenanceHostStack{State: "changed", ResumeRefusal: hoststack.ReasonChanged}, Machines: []NodeMaintenanceMachine{maintenanceMachine("stopped", "stopped", true, nil)}}
 	assessNodeMaintenance(&plan)
-	if !slices.Equal(plan.HostStack.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceRequalify}) || len(plan.HostStack.AffectedMachines) != 0 || !plan.Upgrade.Allowed {
+	if !slices.Equal(plan.HostStack.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceDisarm, HostStackChoiceRequalify}) || len(plan.HostStack.AffectedMachines) != 0 || !plan.Upgrade.Allowed {
 		t.Fatal("drained node", plan.HostStack, plan.Upgrade)
 	}
 	// A sanctioned or unbaselined guard changes nothing.

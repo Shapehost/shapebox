@@ -94,7 +94,7 @@ func TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan(t *testing.T) {
 	if h == nil || h.State != "changed" || h.BaselineSHA256 != h1 || h.CurrentSHA256 != h2 || !slices.Equal(h.ChangedFields, []string{"cpu", "kernel"}) || h.ResumeRefusal != hoststack.ReasonChanged {
 		t.Fatal("plan host stack", h)
 	}
-	if !slices.Equal(h.AffectedMachines, []string{c.MachineID}) || !slices.Equal(h.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceColdRestart, HostStackChoiceRequalify}) {
+	if !slices.Equal(h.AffectedMachines, []string{c.MachineID}) || !slices.Equal(h.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceDisarm, HostStackChoiceColdRestart, HostStackChoiceRequalify}) {
 		t.Fatal("plan host stack machines and choices", h)
 	}
 	sm := planMachine(t, p, c.MachineID)
@@ -197,5 +197,28 @@ func TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan(t *testing.T) {
 	}
 	if _, e = s.AuthorizeResume(ctx, cert, r.ID, current.SHA256()); e != nil {
 		t.Fatal("authorize without a guard report", e)
+	}
+
+	// Disarm (review of #664): when the sanctioned stack cannot be restored,
+	// the operator removes the baseline and the node reports unbaselined. The
+	// held admitted resume is no longer held: it is authorized, and the
+	// prelaunch refusal probe that records an incompatible checkpoint
+	// resume_refused (where explicit recovery and abort start) is issued.
+	if e = hostStackHeartbeat(t, db, ctx, cert, changed); e != nil {
+		t.Fatal(e)
+	}
+	_, _, e = s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
+	expectHostStackRefusal(t, e, hoststack.ReasonChanged)
+	if e = hostStackHeartbeat(t, db, ctx, cert, `{"version":1,"state":"unbaselined","current_sha256":"`+h2+`"}`); e != nil {
+		t.Fatal(e)
+	}
+	if p, e = s.NodeMaintenancePlan(ctx, "admin", "node-a"); e != nil || p.HostStack == nil || p.HostStack.State != hoststack.StateUnbaselined || p.HostStack.ResumeRefusal != "" || len(p.HostStack.Choices) != 0 || len(p.HostStack.AffectedMachines) != 0 {
+		t.Fatal("disarmed plan", p.HostStack, e)
+	}
+	if _, e = s.AuthorizeResume(ctx, cert, r.ID, current.SHA256()); e != nil {
+		t.Fatal("authorize after disarm", e)
+	}
+	if _, _, e = s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256()); e != nil {
+		t.Fatal("refusal probe after disarm", e)
 	}
 }

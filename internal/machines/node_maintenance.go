@@ -88,7 +88,17 @@ const (
 	HostStackChoiceDrain = "drain_node"
 	// Explicit checkpoint recovery (cold restart from the checkpoint's
 	// disks) or deletion of each affected machine. It discards the RAM state.
+	// The recovery starts from resume_refused, which only a resume refused
+	// outside the hold records, so it follows HostStackChoiceDisarm; deletion
+	// of a suspended machine does not need it.
 	HostStackChoiceColdRestart = "cold_restart_affected_machines"
+	// Remove the baseline (vmctl node host-stack-sanction --disarm, root, on
+	// the host) when the sanctioned stack cannot be restored. The node then
+	// reports unbaselined and every resume, including a held admitted one, is
+	// decided by the generation binding and the helper's exact compatibility
+	// check alone, as without the guard; an incompatible one ends
+	// resume_refused. It blesses no stack and needs no drain; re-arming does.
+	HostStackChoiceDisarm = "disarm_host_stack_guard"
 	// After the node is drained (upgrade preflight allowed), record the new
 	// stack as sanctioned: vmctl node host-stack-sanction (root, on the host).
 	HostStackChoiceRequalify = "requalify_host_stack"
@@ -464,7 +474,7 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		reasons[UpgradeHeartbeatNotCurrent] = true
 	}
 	if stackRefusal != "" {
-		plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceRestore, HostStackChoiceDrain)
+		plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceDisarm)
 		if len(plan.HostStack.AffectedMachines) > 0 {
 			plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceColdRestart)
 		}

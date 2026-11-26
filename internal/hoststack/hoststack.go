@@ -255,6 +255,32 @@ func WriteBaseline(path string, b Baseline, uid, gid int) error {
 	return d.Sync()
 }
 
+// RemoveBaseline disarms the guard: it unlinks path (never following a
+// symlink at it) and syncs the directory. It reports whether a baseline
+// entry existed. Only the root sanction command calls it (--disarm).
+func RemoveBaseline(path string) (bool, error) {
+	if _, e := os.Lstat(path); errors.Is(e, os.ErrNotExist) {
+		return false, nil
+	} else if e != nil {
+		return false, e
+	}
+	if e := os.Remove(path); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return false, e
+	}
+	d, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return true, e
+	}
+	defer d.Close()
+	if e = d.Sync(); e != nil {
+		return true, e
+	}
+	if _, e = os.Lstat(path); !errors.Is(e, os.ErrNotExist) {
+		return true, errors.New("host stack baseline still present after removal")
+	}
+	return true, nil
+}
+
 func strictDecode(raw []byte, out any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
