@@ -19,7 +19,7 @@ retention defaults and **no** off-site destination.
 | State | Where it lives | Backed up by | Notes |
 |---|---|---|---|
 | Control-plane metadata (users, projects, nodes, machines, operations, publications) | PostgreSQL, the schema the database URL selects | This scheduled job (`backup` + restore check), or a manual `control-plane-recovery backup` | Consistent `REPEATABLE READ` snapshot (`internal/cprecovery/backup.go`) |
-| Node enrollment CA certificate and key, execution signing key | Files named by `node_ca_*_file`, `execution_signing_key_file` | `control-plane-recovery export-keys`, by the key custodian, once per custody rotation | **Not scheduled on purpose**: the bundle is useless without the wrapping key, and keeping the wrapping key on the host would defeat separate custody (D-04). Every scheduled backup records the keys' public identity, so a restore refuses a bundle that does not match |
+| Node enrollment CA certificate and key, execution signing key | Files named by `node_ca_*_file`, `execution_signing_key_file` | `control-plane-recovery export-keys`, by the key custodian, once per custody rotation | **Not scheduled on purpose**: the bundle is useless without the wrapping key, and keeping the wrapping key on the host would defeat separate custody (D-04). Every scheduled backup records the keys' public identity, so a takeover restore refuses a bundle that does not match, and a fenced restore (which never opens the bundle, OPS-05 K1) refuses to start with these keys |
 | Remote publications (snapshot artifacts) | The publication object store | Referenced by `artifacts.json`, not copied | Durability of the store itself is D-05 |
 | Dashboard and preview TLS keys, OIDC client secret, database credentials | Installation secret files | Not backed up | Reissued for a restored installation ([what a complete backup consists of](disaster-recovery.md#what-a-complete-backup-consists-of)) |
 | Publication backend file and its credentials | Custody | Not backed up by the product | Kept with the wrapping key; needed to verify and restore artifacts |
@@ -268,8 +268,10 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
    ```
 
 4. Continue with the fenced restore in the
-   [disaster-recovery runbook](disaster-recovery.md#restore-procedure), with
-   the key bundle and wrapping key from custody.
+   [disaster-recovery runbook](disaster-recovery.md#restore-procedure). It
+   generates fresh keys and takes no key bundle or wrapping key; check the
+   bundle in custody with `verify-key-bundle` instead. Only a takeover needs
+   the bundle and wrapping key from custody.
 
 ## Remaining gates
 

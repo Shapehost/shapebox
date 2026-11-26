@@ -1,8 +1,14 @@
 # Node CA and execution-key rotation, and restored-installation authority (design, OPS-05)
 
-Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit or
-on-disk format. Several decisions belong to the human owner. §8 lists them, and every
-section that depends on one marks it **HUMAN**.
+Status: **Proposed.** Several decisions belong to the human owner. §8 lists them, and every
+section that depends on one marks it **HUMAN**. **K1 is implemented** (fresh authority on
+fenced restore, receipt v2, `verify-key-bundle`, `--source-execution-key compromised`). It
+takes Q5 as proposed, pending the owner's answer: a fenced restore refuses the key bundle
+and never opens it. K1 deviates from §4.3 in two places. The source execution key becomes
+verify-only history through the receipt (the CP adds it to its retired keys at startup),
+not through an edit of the target configuration. Operator-supplied pre-generated target
+keys (`--node-ca-dir`, `--execution-key-file`) are not built. K0 and K2–K8 are not
+implemented on this base.
 
 Base: `codex/network-retention-integration` at `9da8dd7f` (after #692). Every `path:line`
 citation is against that commit.
