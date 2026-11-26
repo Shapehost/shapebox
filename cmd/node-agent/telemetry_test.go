@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,5 +179,45 @@ func TestNodeSeriesWithinCap(t *testing.T) {
 	}
 	if m.registry.Refused() != 0 || m.registry.Series() > nodeSeriesCap {
 		t.Fatalf("refused=%d series=%d", m.registry.Refused(), m.registry.Series())
+	}
+}
+
+// A helper call gets its own span under the assignment's span: the event
+// names it as span_id, and the traceparent the helper client sends carries
+// it, so the helper's records name it as parent_span_id (OPS-04).
+func TestHelperCallSpanParentsHelperRecords(t *testing.T) {
+	var logs bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(prior)
+	op := "0123456789abcdef0123456789abcdef"
+	assignment := telemetry.StartSpan(context.Background(), op)
+	parent := telemetry.SpanFrom(assignment)
+	var inner telemetry.Span
+	var sent string
+	helperCall[int](nil, assignment, "runtime_stop", telemetry.Correlation{Operation: op}, func(ctx context.Context) (int, error) {
+		inner = telemetry.SpanFrom(ctx)
+		h := http.Header{}
+		telemetry.SetHeader(ctx, h)
+		sent = h.Get(telemetry.TraceparentHeader)
+		return 0, nil
+	})
+	if inner.Trace != op || inner.Parent != parent.ID || inner.ID == parent.ID || sent != "00-"+op+"-"+inner.ID+"-00" {
+		t.Fatalf("helper call span %+v under %+v, sent %q", inner, parent, sent)
+	}
+	var ev map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev["trace_id"] != op || ev["span_id"] != inner.ID || ev["parent_span_id"] != parent.ID {
+		t.Fatalf("helper_call event %v", ev)
+	}
+	// Outside an assignment the call is a root span named after its operation.
+	helperCall[int](nil, context.Background(), "runtime_start", telemetry.Correlation{Operation: op}, func(ctx context.Context) (int, error) {
+		inner = telemetry.SpanFrom(ctx)
+		return 0, nil
+	})
+	if inner.Trace != op || inner.Parent != "" {
+		t.Fatalf("root helper call span %+v", inner)
 	}
 }
