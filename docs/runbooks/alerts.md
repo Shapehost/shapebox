@@ -86,6 +86,13 @@ the escalation, rather than editing the rule.
   current|incomplete|drift|unknown`).
 - **Host disk outside the node volumes.** The control-plane host and any
   path not in `metrics_filesystems` need a host exporter.
+- **The execution signing key and the server TLS certificate.** The
+  execution key is a bare Ed25519 key with no validity period, so there is
+  nothing to expire; `agents_cloud_authority_key_info{authority="execution_signing"}`
+  only shows which `key_id` is loaded. Nothing measures the control plane's
+  own TLS certificate (`tls_cert_file`) or the server CA nodes pin; check
+  those with `openssl x509 -enddate`. The node CA is covered by
+  [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring).
 - **Tracing.** There are no spans; correlation is through logs
   ([log correlation](../observability.md#log-correlation)).
 - **Dashboards.** The repository has no Grafana convention; use the
@@ -267,6 +274,72 @@ The node-side view of the same condition, from
 failing although the agent runs. Follow
 [AgentsCloudFleetNodeCertificateExpiring](#agentscloudfleetnodecertificateexpiring),
 step 1 first, and look for `rotation` errors in the node journal.
+
+### AgentsCloudNodeCAExpiring
+
+`AgentsCloudNodeCAExpiring` (warning, under 60 days) and
+`AgentsCloudNodeCAExpiryCritical` (critical, under 14 days) watch
+`agents_cloud_node_ca_remaining_seconds`: the time left on the node CA the
+control plane loaded at startup ([OPS-05](../security/findings-register.md#ops-05),
+slice K0 of the [authority-key rotation design](../design/authority-key-rotation.md)).
+The control plane also logs `Warning: node CA … expires in N days` at startup
+when under 60 days remain.
+
+Why it matters: `vmctl node-ca-init` makes the node CA valid for **one year**,
+and nothing renews it. One hour before it expires the issuer refuses every
+node certificate (see
+[AgentsCloudNodeCACannotIssue](#agentscloudnodecacannotissue)). From then on
+enrollment, certificate rotation and expired-certificate recovery fail, and
+every node is refused as its one-hour certificate runs out. A fenced restore
+copies the CA, so a restored installation has the same expiry date.
+
+1. Confirm the date on the control-plane host:
+   `openssl x509 -noout -enddate -in NODE_CA_CERT_FILE` (the
+   `node_ca_cert_file` of the control-plane configuration). The
+   `sha256_prefix` of `agents_cloud_authority_key_info{authority="node_ca"}`
+   is the start of the SHA-256 of that file, the value each node pins as
+   `node_ca_hash` in its `identity.json`.
+2. **There is no supported CA rotation or renewal procedure today.** Rotation
+   is the open part of OPS-05 (design slices K2 and K3). Re-signing the CA
+   with the same key and a later date does not help: each node pins the
+   SHA-256 of the CA file bytes, and a changed file stops its agent with
+   `node state trust mismatch`
+   ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
+3. The only way the product can move to a new CA today is to create a new
+   issuer and **re-enroll every node with a new node ID**. That has not been
+   written up or drilled as one procedure. It is assembled from: the typed
+   workload teardown of each node
+   ([uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)); a new
+   issuer (`vmctl node-ca-init --directory NEW_DIR`,
+   [trust inputs](../operator/nodes.md#control-plane-trust-inputs)) loaded by
+   a control-plane restart, after which every node still on the old CA is
+   refused; and a fresh ticket and install for each host
+   ([re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
+   RAM checkpoints and node-local state do not survive it. Plan it while the
+   warning is the only alert, and escalate the OPS-05 rotation work.
+4. Do not wait for the critical alert: at 14 days the re-enrollment of the
+   whole fleet has to be scheduled now.
+
+### AgentsCloudNodeCACannotIssue
+
+`agents_cloud_node_ca_can_issue_node_certificate` is 0: the loaded node CA is
+not valid for a full one-hour node certificate from now. The issuer applies
+the same rule (`nodepki.Issuer.CanCover`) and refuses with `CA validity
+cannot cover node certificate`. This is a **fleet outage in progress**: no
+node can enroll, rotate or recover, and each one is refused when its current
+certificate expires, all within the hour. The control plane logs `Warning:
+node CA … cannot cover a node certificate` at startup in this state.
+
+1. Check the control-plane host clock first. The gauge is also 0 while the CA
+   is **not yet** valid (a clock behind the CA's creation time, or a CA made
+   on a host whose clock ran ahead). Correcting the clock clears that case.
+2. If the CA has reached its last hour or expired, nothing in the product
+   extends it. Expired-certificate recovery needs a valid CA too
+   ([expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery)).
+   The way back is the re-enrollment of every node under a new CA described
+   in [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring), step 3. It
+   is not a drilled procedure; OPS-05 tracks the rotation that would avoid
+   it.
 
 ### AgentsCloudFleetNodeRevoked
 
