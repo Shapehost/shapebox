@@ -1182,7 +1182,7 @@ nor a new release.
 | The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:353-359`; `:481-482` |
 | `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361`, `:376`, `:391-392` |
 | Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:714-717`, `:728`; `internal/nodeclient/rotation.go:109-113`, `:122-126` |
-| Startup re-checks the installed leaf against the same pin | `internal/nodeclient/client.go:436` |
+| Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:858`; `internal/nodeclient/rotation.go:109-113`; `internal/nodeclient/client.go:436` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and the replacement's `ca_pem` to equal the whole file | `internal/nodeclient/certificate_recovery.go:80-81`, `:199-200` |
 | The node unit receives `node-ca.pem` as a systemd credential. A changed file reaches the agent only through a node-unit restart | `internal/serviceinstall/units.go:27` |
 | The helper loads runtime trust once, in `Serve`, and copies it by value into the runtime handler. The reboot-recovery policy copies `PublicKey` again | `internal/localhelper/server.go:83-84`, `:130`, `:137`, `:141`; `internal/localhelper/runtime.go:96` |
@@ -1190,9 +1190,9 @@ nor a new release.
 | Runtime trust is decoded strictly: an unknown field, trailing bytes or an invalid key refuses | `internal/localhelper/runtime.go:104-121`; `:53-68` |
 | The verifier is chosen by the grant's `key_id`; an unknown `key_id` falls back to the current key, which then refuses | `internal/localhelper/runtime.go:44-51` |
 | The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:427`; `internal/localhelper/operator_recovery.go:52`, `:56`, `:79` |
-| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:64`, `:73-74`; `internal/serviceinstall/apply.go:365`, `:375-376`, `:484`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
+| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:64`, `:73-74`; `internal/serviceinstall/apply.go:365-366`, `:375-376`, `:484`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
-| The CP strictly checks only the `host_stack` capability and stores the rest raw, within 16 KiB | `internal/enrollment/store.go:325`, `:342-346`, `:370` |
+| The CP strictly checks only `host_generation_sha256` and `host_stack` and stores the rest raw, within 16 KiB. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:325`, `:333-339`, `:342-346`, `:370` |
 | The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:811`, `:821` |
 
 ### 7.2 Two new no-drain classes
