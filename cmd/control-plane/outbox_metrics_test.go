@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +93,35 @@ func TestOutboxTableLargeRuleShape(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("found %d AgentsCloudOutboxTableLarge rules", found)
+	}
+}
+
+// run() has no unit test (it needs PostgreSQL, TLS files and a listener), so
+// this pins the O2 wiring at the source: run() passes the configured
+// outbox_alert_table_bytes to the metrics exactly once, right where the
+// metrics are built.
+func TestRunWiresOutboxAlertThreshold(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "setOutboxAlertTableBytes" {
+			var b strings.Builder
+			if err := printer.Fprint(&b, fset, c); err != nil {
+				t.Fatal(err)
+			}
+			calls = append(calls, b.String())
+		}
+		return true
+	})
+	if len(calls) != 1 || calls[0] != "observability.setOutboxAlertTableBytes(cfg.OutboxAlertTableBytes)" {
+		t.Fatalf("threshold wiring %q", calls)
 	}
 }
