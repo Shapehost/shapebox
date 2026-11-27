@@ -118,8 +118,8 @@ writer), so its cost is linear in the referenced logical bytes.
 1. **Declare the disaster and record `t0`** (UTC) in the incident record.
 2. **Decide the identity mode** (next section). Default is `fenced`.
 3. Provision the target: a separate PostgreSQL database with the same
-   encoding and collation as the backup, a role able to create the schema, and
-   a target `server.json` with:
+   encoding and collation as the backup, owned by the restoring role (no
+   superuser needed: [managed role](#managed-postgresql-role)), a `server.json`:
    - its own `database_url_file` whose URL `search_path` selects the backed-up
      schema name (the schema must not exist; for `public` it must be empty);
    - a new `external_origin` (required for `fenced`);
@@ -348,8 +348,78 @@ Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
   and off-site copies of backup directories. Scheduling, a restore check and
   local retention are now the [scheduled backup job](control-plane-backup-schedule.md)
   (source only); its off-site step is an operator hook with no destination.
-- Restore with a non-superuser application role on a managed PostgreSQL
-  (`--no-owner` is used; the local drill used the server superuser).
+- A restore as the [managed role](#managed-postgresql-role) on an actual
+  managed PostgreSQL service (tested on PostgreSQL 16.16 only).
 - Artifact verification cost at scale (full re-read of every referenced
   logical byte); a sampled or parallel mode would be a separate, explicit
   decision.
+
+## Managed PostgreSQL role
+
+Restore, `verify-restore` and the scheduled restore check need **no
+superuser** (OPS-09, OPS-18; evidence:
+[non-superuser restore report](../reports/ops-09-nonsuperuser-restore-2026-11-27.md)).
+A backup archive holds one schema's tables, rows, `plpgsql` functions,
+ordinary table triggers, constraints, indexes and views. It holds no
+extension, event trigger, large object, grant, role or
+`session_replication_role` setting. `pg_restore --no-owner --no-privileges`
+makes the restoring role the owner of every restored object and gives no
+other role any grant.
+
+On the target server, as an administrator (on a managed service, the
+service's administrative role):
+
+```sql
+CREATE ROLE agents_cloud_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING 'UTF8'
+  LC_COLLATE '<backup collation>' LC_CTYPE '<backup ctype>' OWNER agents_cloud_cp;
+```
+
+That is the whole model: the role owns the target database and nothing
+else. Owning the database gives it `CREATE` on the database (for `CREATE
+SCHEMA <name>`) and, on PostgreSQL 15 and later, ownership of its `public`
+schema through `pg_database_owner` (for a `public`-schema backup). `USAGE` on
+language `plpgsql` is granted to `PUBLIC` by default. The restored
+installation then runs as the same role, which owns its schema; no `GRANT`
+is needed. If the control plane must run as a different role than the
+restore, that is outside this model: grant it yourself afterwards.
+
+Before it writes anything, the restore checks these privileges as the
+role in `database_url_file`. A missing one is refused with a typed
+`PrivilegeError` (wrapping the usual refusal). The error names the role,
+the privilege and the statement to run:
+
+| Missing | Refusal names | Fix |
+| --- | --- | --- |
+| `CREATE` on the target database (named schema) | `CREATE on database "<db>"` | `ALTER DATABASE "<db>" OWNER TO "<role>"` |
+| Ownership of `public` (`public`-schema backup) | `OWNER on schema "public"` | the same `ALTER DATABASE … OWNER TO` (or `ALTER SCHEMA public OWNER TO` if `public` is not owned by `pg_database_owner`) |
+| `USAGE` on `plpgsql` | `USAGE on language plpgsql` | `GRANT USAGE ON LANGUAGE plpgsql TO "<role>"` |
+
+The restore check's role needs `CREATEDB` and nothing else. It is refused
+with `CREATEDB on role` before any scratch database is created; see the
+[backup-schedule runbook](control-plane-backup-schedule.md#1-scratch-server-role).
+
+A `public`-schema backup (an installation whose URL sets no `search_path`)
+used to fail for every role, the superuser included, at `CREATE SCHEMA
+public`, because every database already has `public` (OPS-38). The restore
+now skips that one table-of-contents entry (`pg_restore --use-list`) and
+keeps every other entry, including `COMMENT ON SCHEMA public`. Named-schema
+restores run exactly the `pg_restore` arguments they always did. A superuser
+restore is unchanged.
+
+Limits:
+
+- Tested with PostgreSQL 16.16 server and client tools on the lab host
+  (`TestManagedRoleRestore`). The test requires the managed-role restore to
+  equal the superuser restore: catalog definitions, per-table row digests
+  and sequences, for both a named-schema and a `public` backup. No actual
+  managed service (RDS, Cloud SQL, Azure) was used. Such a service may
+  revoke `PUBLIC`'s `plpgsql` usage or `CREATE` on `public`; the pre-flight
+  then names what is missing.
+- Ownership of `public` through `pg_database_owner` exists from PostgreSQL
+  15. On 14 and older, `public` belongs to the bootstrap superuser, so a
+  `public`-schema backup needs `ALTER SCHEMA public OWNER TO` the role first
+  (the refusal names that statement). The tool restores into the backed-up
+  schema name and cannot rename it.
+- Original object owners and grants are not reproduced (`--no-owner
+  --no-privileges`, as before). A superuser restore drops them too.

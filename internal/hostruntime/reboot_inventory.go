@@ -120,6 +120,26 @@ const (
 	RecoveryRefusalExecRetirementBinding = "exec_retirement_binding"
 )
 
+// Refusal reasons of the guest file journal adapter
+// (reboot_inventory_guest_files_linux.go).
+const (
+	// RecoveryRefusalGuestFileRecord: a name, directory, file identity or
+	// record that is not the writer's, a record that is not its type's
+	// canonical encoding, or a result shape guestfile.Result.ValidateFor
+	// would refuse.
+	RecoveryRefusalGuestFileRecord = "guest_file_record"
+	// RecoveryRefusalUnfinishedGuestFile: an intent without a result or
+	// expiry tombstone, an unknown outcome without a tombstone, or a record
+	// an interrupted exclusive write left empty. The outcome is not known;
+	// the control plane also refuses a pending or unknown machine_files row.
+	RecoveryRefusalUnfinishedGuestFile = "unfinished_guest_file"
+	// RecoveryRefusalGuestFileBinding: an intent that names no start route
+	// of this owner with a prepared runtime of the old boot, a result or
+	// tombstone for another file or command or without its intent, or a
+	// tombstone other than the one fileExpire derives.
+	RecoveryRefusalGuestFileBinding = "guest_file_binding"
+)
+
 // Refusal reasons of the dead-owner recovery adapter
 // (reboot_inventory_persistent_recovery_linux.go).
 const (
@@ -141,9 +161,6 @@ const (
 	// records bind tenant pool claims across suspend and resume; no adapter
 	// composes them with the persistent-network pool yet (CKP-06 remainder).
 	RecoveryRefusalRestrictedCheckpointNetwork = "restricted_checkpoint_network_history"
-	// RecoveryRefusalGuestFileHistory: guest-files, the guest file transfer
-	// journal. No adapter yet (CKP-06 remainder).
-	RecoveryRefusalGuestFileHistory = "guest_file_history"
 	// RecoveryRefusalRestartOwnershipHistory: persistent-restarts. No writer
 	// exists in this tree; live readers (cold launch, cold contained, cold
 	// disposal, forwarding teardown) refuse any entry, so a present one is
@@ -168,7 +185,6 @@ const (
 // adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
 	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
-	"guest-files":                   RecoveryRefusalGuestFileHistory,
 	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
 }
