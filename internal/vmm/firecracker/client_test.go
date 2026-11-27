@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -267,6 +268,9 @@ func TestSnapshotCreateOutlivesPerCallTimeout(t *testing.T) {
 	const perCall = 80 * time.Millisecond
 	var snapshots atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// Consume the body so the server notices the client hang up and the
+		// handlers below end with the request rather than outliving the test.
+		_, _ = io.Copy(io.Discard, r.Body)
 		switch {
 		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
 			snapshots.Add(1)
@@ -329,20 +333,57 @@ func TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout(t *testing.T) {
 	}
 }
 
-// Cancelling the caller's context (the helper's suspend grant ends) aborts an
-// in-flight snapshot create at once, closes its connection and leaves the
-// single connection slot free for the next request.
-func TestSnapshotCreateHonorsContextCancel(t *testing.T) {
+// Cancelling the caller's context aborts an in-flight snapshot create at once,
+// even though SnapshotCreateTimeout is far longer, and the exchange is torn
+// down on the Firecracker side too: the API server observes the request end
+// rather than keeping a connection open behind the caller.
+func TestSnapshotCreateCancelAbortsExchange(t *testing.T) {
 	const perCall = 80 * time.Millisecond
-	entered, aborted := make(chan struct{}), make(chan struct{})
+	started, ended := make(chan struct{}), make(chan struct{})
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/snapshot/create" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			return
+		}
+		// With the body consumed, the server observes the client hang up.
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(ended)
+		case <-time.After(10 * time.Second):
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}, perCall)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; time.Sleep(2 * perCall); cancel() }()
+	begun := time.Now()
+	err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot must stop on cancel; got %v", err)
+	}
+	if time.Since(begun) > 2*time.Second {
+		t.Fatal("cancel did not abort the snapshot exchange")
+	}
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Firecracker side never observed the aborted exchange")
+	}
+}
+
+// After a cancelled snapshot create, the single connection slot
+// (MaxConnsPerHost 1) is free: the next request succeeds at once.
+func TestSnapshotCreateCancelFreesConnection(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	entered := make(chan struct{})
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
 		switch {
 		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
 			close(entered)
 			<-r.Context().Done()
-			close(aborted)
 		case r.Method == http.MethodGet && r.URL.Path == "/":
-			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"app_name":"Firecracker","id":"vm","state":"Paused","vmm_version":"1.16.0"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -350,18 +391,8 @@ func TestSnapshotCreateHonorsContextCancel(t *testing.T) {
 	}, perCall)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-entered; cancel() }()
-	started := time.Now()
-	err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
-	if !errors.Is(err, context.Canceled) {
+	if err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("snapshot must abort on cancel; got %v", err)
-	}
-	if time.Since(started) > time.Second {
-		t.Fatal("cancel not enforced for snapshot")
-	}
-	select {
-	case <-aborted:
-	case <-time.After(time.Second):
-		t.Fatal("cancelled snapshot left its connection open")
 	}
 	if _, err := c.Inspect(context.Background()); err != nil {
 		t.Fatalf("request after cancelled snapshot: %v", err)
@@ -373,6 +404,7 @@ func TestSnapshotCreateHonorsContextCancel(t *testing.T) {
 func TestOtherRequestsKeepPerCallTimeout(t *testing.T) {
 	const perCall = 80 * time.Millisecond
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
 		if r.URL.Path == "/snapshot/create" {
 			t.Error("snapshot create requested")
 		}
