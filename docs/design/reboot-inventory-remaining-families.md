@@ -17,9 +17,11 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 
 ## Summary
 
-- **Most urgent: `qualification-provenance`.** Every node that renews qualification writes a
-  capture into the registered root about every 14.5 minutes. So today **every real root**
-  refuses `qualification_provenance_history`. The capture holds no PID. It can be accepted
+- **Most urgent: `qualification-provenance`.** Every node whose renewal runs with a resource
+  envelope and runtime profiles (the current install shape) writes a capture into the
+  registered root about every 14.5 minutes. The walk refuses the directory by name, even
+  empty. So today **every such root** refuses `qualification_provenance_history`. Only
+  legacy profiles skip the capture (F3). The capture holds no PID. It can be accepted
   as observed root context without asserting which binary any PID ran (§3.3). This is
   decision-free and comes first.
 - **Paired snapshot and publication records** get two answers (§3.1). Records bound to
@@ -40,9 +42,10 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
   CKP-38 decision A gates only the register row, not the adapter.
   `checkpoint-deletions` waits on a design extension of decision B (not a human decision).
   Transition families wait on the multi-generation contract.
-- **Gap found:** two owner-root files are missing from the audit:
-  `restore-prepared.json` and `publication-import-prepared.json`. A restored or imported
-  owner refuses as generic `unsupported_family`, without a typed reason (F9).
+- **Gap found:** four owner-root files are missing from the audit: `restore.json`,
+  `restore-prepared.json`, `publication-import.json` and `publication-import-prepared.json`.
+  A restored or imported owner refuses as generic `unsupported_family`, without a typed
+  reason (F9).
 
 ## 1. Facts
 
@@ -50,15 +53,15 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 | --- | --- | --- |
 | F1 | The typed reasons and their tables. Owner families: `checkpoint-network`, `persistent-restarts`, `publication-import-allocation`. Root children: `paired-snapshots`, `snapshot-exports`, `snapshot-restores`, `publication-import-aborts`, `publication-import-allocation`, `qualification-provenance`. | `internal/hostruntime/reboot_inventory.go:159-181`, `:186-190`, `:194-201` |
 | F2 | The walk refuses by name. Transition, `persistent-deletions`, `checkpoint-deletions` and the cold families come first, then the typed tables. Anything else is generic: `unsupported_family` for an owner family, `unsupported_root_context` for a root child. | `internal/hostruntime/reboot_inventory_linux.go:91-95`, `:106-122` |
-| F3 | **Provenance is written in the registered root.** Every successful renewal writes `<challenge>.capture.json`, and after CP acceptance `<challenge>.accepted.json`. The prune removes the capture before the acceptance, so an orphan acceptance is a legal state until the next prune. | `docs/qualification-provenance-retention.md:9-15`, `internal/hostruntime/qualification_provenance_files.go:113`, `internal/hostruntime/qualification_provenance_binding.go:62`, `internal/hostruntime/qualification_provenance_retention.go:287-296` |
+| F3 | **Provenance is written in the registered root.** Every successful renewal writes `<challenge>.capture.json`, and after CP acceptance `<challenge>.accepted.json`. The prune removes the capture before the acceptance, so an orphan acceptance is a legal state until the next prune. The capture is skipped only for a legacy profile (no resource envelope or runtime profile) or an incomplete transition generation. | `docs/qualification-provenance-retention.md:9-15`, `internal/hostruntime/qualification_lane.go:172-176`, `internal/hostruntime/qualification_provenance.go:100-102`, `internal/hostruntime/qualification_provenance_files.go:113`, `internal/hostruntime/qualification_provenance_binding.go:62`, `internal/hostruntime/qualification_provenance_retention.go:287-296` |
 | F4 | **A capture holds no process identity.** It holds root and lane `HostGeneration` (boot ID, `HelperSHA256`, profile, workspace inode and so on), compatibility values, the smoke receipt and its hash. The PID linkage the reader refuses to assert comes from the pool owner hash `SHA256(boot:helper-PID:start-ticks)`, not from the capture. | `internal/hostruntime/qualification_provenance.go:13-23`, `internal/hostruntime/generation.go:23-33`, `docs/reboot-inventory-reader.md:149-151` |
 | F5 | Graph kind `qualification` is valid only for paths under `qualification/operations`. A REV_S3 CP therefore refuses a graph with a provenance node of that kind. That fails closed. | `internal/hostruntime/reboot_retirement.go:124`, `:128`, `:668-678` |
 | F6 | **Snapshots outlive their machine.** `disk_snapshots` carry their own node-scoped charge in `snapshot_reservations`. A snapshot records its capture generation and the shutdown evidence of a stopped source. Restore admits on the node's current reported generation. | `migrations/0020_disk_snapshots.sql:1-14`, `:16-21`, `internal/hostruntime/persistent_snapshot.go:28-30`, `internal/machines/snapshot_restore.go:104` |
 | F7 | **The CP refuses** a root whose machine has any snapshot that is not `deleted`, in every registration class. The deleted-owner design keeps that rule and asks for a separate snapshot-provenance review. | `internal/machines/reboot_ownership.go:180`, `docs/reboot-deleted-owner-registration.md:235-237` |
 | F8 | The host's own consistency rules for `paired-snapshots`. Delete comes only after ready, with the same manifest. `deleted` needs a delete intent. A ready, undeleted snapshot needs its pair directory. `snapshotOwnerPending` treats a snapshot that is neither ready nor deleted as an owner that is busy. | `internal/hostruntime/persistent_snapshot_store.go:43`, `:111-114`, `:340-349` |
-| F9 | **Owner-root restore markers.** A snapshot restore writes `fleet/<owner>/restore-prepared.json`. A publication import writes that file and `publication-import-prepared.json`. Neither is a directory, so the audit test does not see them, and the walk refuses them as `unsupported_family`. The import allocation journal is per owner, written through the owner manager's profile. | `internal/hostruntime/persistent_snapshot_restore.go:237`, `internal/hostruntime/publication_import.go:197`, `:299`, `:303`, `internal/hostruntime/publication_import_allocation_linux.go:34-36`, `docs/reboot-inventory-reader.md:35` |
+| F9 | **Owner-root restore markers.** A snapshot restore writes `fleet/<owner>/restore.json` before the clone and `restore-prepared.json` after it. A publication import writes `publication-import.json` (state `receiving`) and `restore.json`, then the allocation, then `restore-prepared.json` and `publication-import-prepared.json`. None is a directory, so the audit test does not see them, and the walk refuses them as `unsupported_family`. The import allocation journal is per owner, written through the owner manager's profile. | `internal/hostruntime/persistent_snapshot_restore.go:232`, `:237`, `internal/hostruntime/publication_import.go:185`, `:191`, `:197`, `:299`, `:303`, `internal/hostruntime/publication_import_allocation_linux.go:34-36`, `docs/reboot-inventory-reader.md:35` |
 | F10 | Root-level restore references (`snapshot-restores/<op>.json`) and import aborts (`publication-import-aborts`, intent plus `RemovedAt` receipt) record work on machines that the CP tracks in `snapshot_restore_references` and `publication_restore_aborts`. | `internal/hostruntime/persistent_snapshot_restore.go:28-34`, `:213-225`, `internal/hostruntime/publication_import_abort.go:11-15`, `:25-28` |
-| F11 | **CP fence.** 0047 fences `disk_snapshots`, `snapshot_operations` and `snapshot_publications`. The completeness test classifies only tables created after 0047. So `snapshot_reservations`, the restore and transfer references and `publication_restore_aborts` (0020–0025) are not in its scope. | `migrations/0047_reboot_retirement.sql:52-53`, `:81-83`, `migrations/reboot_fence_completeness_integration_test.go:222-243` |
+| F11 | **CP fence.** 0047 fences `disk_snapshots`, `snapshot_operations` and `snapshot_publications`. The completeness test classifies only tables created after 0047. So the other nine tables of 0020–0025 (`snapshot_reservations`, `snapshot_publication_reservations`, `snapshot_publication_quotas`, `snapshot_publication_dispatch`, `snapshot_publication_cancellations`, `snapshot_restore_references`, `snapshot_transfer_references`, `publication_restore_references`, `publication_restore_aborts`) are not in its scope. The 0047 trigger also keys a snapshot row on its source machine's `machine_reboot_retirements` row, so a snapshot whose source is deleted or not selected is never fenced. | `migrations/0047_reboot_retirement.sql:52-53`, `:81-83`, `migrations/reboot_fence_completeness_integration_test.go:222-243` |
 | F12 | **Restricted warm restore network.** The resume stages a fresh pool claim, then writes `checkpoint-network/<R>.request.json`, `.ack.json` and `.active.json`. The live verifier treats a partial journal as retained uncertainty, and a completed resume needs all three, equal to `Evidence.CheckpointNetwork`. | `internal/hostruntime/checkpoint_network_linux.go:80-85`, `:94-103`, `internal/hostruntime/checkpoint_network_journal.go:17-19`, `:53-104` |
 | F13 | The inventory's pool reader accepts only `intent`, `active` and `released`, and only the active shape. A restore's `staged` and `activation-intent` phases refuse. A tenant tombstone is accepted only bound to the owner's stopped allocation. | `internal/hostruntime/reboot_inventory_network_linux.go:25-27`, `:103-105`, `:157-175`, `internal/hostruntime/network_pool_linux.go:314`, `:362-376` |
 | F14 | **#635 prune.** Only D3 form (a), an ordinary stop, is implemented. An owner with any `persistent-checkpoints` record, or a non-empty `persistent-restarts`, is kept `owner_fenced`. A restore's stage-shaped set is kept (`restore`). | `internal/hostruntime/tenant_network_retention.go:25-31`, `:45-48`, `internal/hostruntime/tenant_network_retention_linux.go:556-563`, `docs/tenant-network-pool-retention.md:17-20` |
@@ -89,20 +92,26 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 The records split into two groups by what they outlive.
 
 **(a) Owner-bound: join the existing machine class. No new class.** This covers
-`restore-prepared.json`, `publication-import-prepared.json`, the per-owner
+`restore.json`, `restore-prepared.json`, `publication-import.json`,
+`publication-import-prepared.json`, the per-owner
 `publication-import-allocation` journal, and each `snapshot-restores/<op>.json` whose
 operation is a route of a graph owner. A restored or imported machine is an ordinary
 owner with a reservation row. Its command is checked like any other
 (`internal/machines/reboot_ownership.go:170`). The adapter accepts the following:
 
 - the markers, equal to the record the writer derives from the restore spec and manifest,
-  bound to the owner's start route and prepared runtime;
+  bound to the owner's start route and prepared runtime. `restore.json` must equal
+  `restore-prepared.json`. An import's `publication-import.json` must be the `receiving`
+  form of the same spec as its `prepared` status;
 - the allocation journal's closed attempts (`complete`, or `retired` after an intent),
   whose pair seals equal the owner's prepared disks;
 - a restore reference equal to its marker.
 
-An attempt with only an intent, or a marker without its prepared runtime, refuses
-`unfinished_restore`. On the CP side the restore reference row must name this machine.
+An attempt with only an intent, `restore.json` or `publication-import.json` without its
+prepared marker, or a marker without its prepared runtime, refuses `unfinished_restore`.
+On the CP side the restore reference row must name this machine. A
+`snapshot-restores/<op>.json` whose operation is not a graph owner's route (for example,
+its machine was deleted) keeps its typed refusal. This design does not class it.
 
 **(b) Node-held: a new node-held artifact class.** This covers each `paired-snapshots/<id>`
 set and each `snapshot-exports/<publication>.seal.json`. A ready snapshot is an immutable
@@ -122,6 +131,14 @@ manifest hash, state, reservation disk MiB). The CP rule:
 - an export seal is accepted only for a publication that is canceled, or settled by
   publication journal retention, with its seal bound to the snapshot's `seals.json`.
   A publication still dispatching refuses `unfinished_publication`;
+- **concurrent change.** The registration transaction reads the scoped `disk_snapshots`
+  and `snapshot_reservations` rows `FOR SHARE`, as the machine scope locks its rows
+  (`internal/machines/reboot_ownership.go:88`). A state change between the host capture and
+  that transaction makes the one-to-one match fail and refuse. It never binds a stale
+  state. A host set without a CP row in scope refuses, so a host record cannot resurrect a
+  `deleted` row, and a CP row without its host set refuses, so nothing is silently dropped.
+  After the transaction, the node-scoped fence of F1′ keeps the rows still until the
+  registration is retired. The 0047 source-keyed trigger is not enough (F11);
 - registration **preserves** these artifacts. It never retires, collects or releases a
   snapshot or publication hold. Snapshot collection after a reboot is not designed here.
 
@@ -150,8 +167,9 @@ is answered, the class only preserves.
   `unfinished_checkpoint_network`, and so does an `active` record without its completed
   resume. The live verifier treats such a journal as uncertainty (F12).
 - One ID matching two forms, or a journal entry without its stage-shaped set, refuses.
-- **Ordering with #635.** The prune keeps checkpoint owners `owner_fenced`, so their sets
-  are never tombstoned, and the inventory needs no tombstone form for them. A later prune of
+- **Ordering with #635.** The prune keeps checkpoint owners `owner_fenced`, and D1 keeps
+  every stage-shaped set whatever its owner (`internal/hostruntime/tenant_network_retention.go:25-31`).
+  So these sets are never tombstoned, and the inventory needs no tombstone form for them. A later prune of
   D3 (b)/(c) must not ship before the inventory accepts the stage-shaped tombstone form
   that prune leaves. This is the same rule as fleet route retention K8.
 
@@ -189,7 +207,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 - **Cold families** and source `.cold-*` records: CKP-10 Q6 (**HUMAN**, F17). Registering
   them decides whether a pre-reboot pair keeps booting a fresh owner. No decision-free
   slice was found.
-- **Damage fence** `.damage-fenced.json`: no writer exists yet. Its writer is CKP-10 slice S2 (gated on Q1), and registering a fenced owner waits on Q6.
+- **Damage fence** `.damage-fenced.json`: no writer exists yet. Its writer is CKP-10 slice S2 (gated on CKP-10 Q1, not this note's Q1), and registering a fenced owner waits on Q6.
 - **`persistent-deletions`**: the CKP-99 class and storage-only collection, as designed.
   This is decision-free. Only the CKP-38 register row waits on decision A (F16).
 - **`checkpoint-deletions`**: a deleted owner with checkpoint history. It needs the
@@ -202,11 +220,11 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 | Slice | Family | Gate | Content |
 | --- | --- | --- | --- |
 | P1 | `qualification-provenance` | none | Host adapter, new context kind, CP `valid()` extension, tests from the real writer and the prune midpoints |
-| A0 | restore markers | none | Add both files to the family audit as typed `snapshot_publication_history`, and extend the audit test to file literals |
+| A0 | restore markers | none | Add the four files to the family audit as typed `snapshot_publication_history`, and extend the audit test to file literals |
 | N1 | stage-shaped pool set | none | Pool reader form "restore", without a provenance binding yet (refuses unless N2 or R1 binds it) |
 | N2 | `checkpoint-network` | N1 | Journal adapter and composition (§3.2) |
 | R1 | owner-bound restore and import (§3.1 a) | N1 for restricted restores | Markers, allocation journal, restore references; CP restore-reference check |
-| F1′ | CP fence | none | One migration classifying the 0020–0025 snapshot and publication tables as fenced or exempt, and widening the completeness test |
+| F1′ | CP fence | none | One migration classifying the 0020–0025 snapshot and publication tables as fenced or exempt, a node-scoped fence for the snapshot rows S1 binds (F11), and widening the completeness test |
 | S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only |
 | S2 | snapshot restore after reboot | **HUMAN** Q1 | Lift the preserve-only rule |
 | D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A |
@@ -238,6 +256,8 @@ in parallel.
    comes from a checkpoint with lost RAM state. Until answered, S1 preserves only.
 2. **CKP-10 Q6** (existing): old-boot cold recovery. It gates C1.
 3. **CKP-38 decision A** (existing): it gates only the CKP-38 register row, not D1.
+4. **CKP-10 Q1** (existing): it gates the damage fence writer (CKP-10 S2), not a slice
+   here. Until S2 ships, `.damage-fenced.json` has no writer and C1 waits only on Q6.
 
 Not human: decision B's extension (D2), the older-boot capture rule (§3.3) and the
 F1′ classification. These go to design review.
