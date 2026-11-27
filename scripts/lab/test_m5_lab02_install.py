@@ -159,12 +159,11 @@ def journal_lines():
 
 # ---- pins ------------------------------------------------------------------
 
-# Release A3 (REV_S3; the runbook's REV_S3 re-freeze revision, step 6b). This re-pin was prepared
-# before W1'': the values known at the freeze come from the G12 REV_S3 delta (E4, reproduced
-# twice) and the REV_S3 helper-pair audit (HELPER_A3, HELPER_B3, audit_evidence_sha256). The
-# values only W1'' B.2/C.2 produce are W1PP_PENDING: the tool still holds PLACEHOLDER for them,
-# so require_pins() refuses, and the tests that read the W1'' report fail until that report has
-# merged and every pending value is filled (the re-pin does not merge before that).
+# Release A3 (REV_S3; the runbook's REV_S3 re-freeze revision, step 6b). The values known at the
+# freeze come from the G12 REV_S3 delta (E4, reproduced twice) and the REV_S3 helper-pair audit
+# (HELPER_A3, HELPER_B3, audit_evidence_sha256; M5-H2 of 2026-11-24). The values only W1'' B.2/C.2
+# produce (the archive, manifest and key_id, and the C.2 stage) come from the merged W1'' report
+# (#768, C.2 passed in re-run r3 on 2026-11-27), so W1PP_PENDING is empty and require_pins() passes.
 # The candidate is W1's, reused unchanged: release A3's bin/guest-agent is release A2's and A's.
 # Releases A (REV_S, W1 2026-11-21) and A2 (REV_S2, W1' 2026-11-22) stay as history: the frozen
 # copies under internal/m3teardown/testdata/install-m5-20261121/ and install-m5-20261122/ carry
@@ -174,7 +173,7 @@ REV_T3 = 'a21b46a34ef76951586d71d7e8c082575ec5c583'
 AUDIT = ROOT / 'docs/runbooks/m5-helper-pair-audit-rev-s3.md'
 AUDIT_EVIDENCE_SHA = '9728bf92e17d259324a9bfd04d3cd5bb9e910ac2545334604444a10df3465960'
 DELTA_REVIEW = ROOT / 'docs/runbooks/m5-rev-s-review.md'
-W1PP_REPORT = None   # docs/reports/m5-lab02-w1pp-<DAY1>.md, once W1'' C.2 has passed
+W1PP_REPORT = ROOT / 'docs/reports/m5-lab02-w1pp-2026-11-27.md'   # W1'' C.2 passed (r3), #768
 W1_RESUME = ROOT / 'docs/reports/m5-lab02-w1-resume-2026-11-21.md'
 HELPER_A3 = '6f5f440d0e42118dfc2aec1133aae92c6b4b8614ce205680cb56ffb7517abfa8'
 HELPER_B3 = '6859487caeadd309ae51c188dafd530bf7173611079eb299fb7dd39252430c65'
@@ -183,14 +182,14 @@ CANDIDATE_PINS = {'root.ext4': '5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e
                   'build-manifest.json': 'c3dcc2e7dc6b6d233b189dacd0dbc317fb6df8d757db8965c3136ba3d9fc22ac',
                   'SHA256SUMS': 'bf2197b4353e147a2e6d7e5cf3c6d3f2d1109617a60aabe04f1e44b6b48cfe6a'}
 # Filled from the W1'' report's B.2/C.2 tables; empty once they are.
-W1PP_PENDING = ('RELEASE_DIR_NAME', 'RELEASE_ARCHIVE_SHA', 'RELEASE_MANIFEST_SHA', 'RELEASE_KEY_ID')
+W1PP_PENDING = ()
 W1PP_PINS = {
     'RELEASE_VERSION': 'v0.0.0-lab+m5.3cadf7d1',
-    'RELEASE_DIR_NAME': '<pinned at merge>',   # release-m3-3cadf7d1-<DAY1>
-    'RELEASE_ARCHIVE_SHA': '<pinned at merge>',
-    'RELEASE_MANIFEST_SHA': '<pinned at merge>',
+    'RELEASE_DIR_NAME': 'release-m3-3cadf7d1-20261124',
+    'RELEASE_ARCHIVE_SHA': 'bdaf753278515e18b6e2f01b2cfb2b2182fcda6e81fd9d8a1fc542c21dba2894',
+    'RELEASE_MANIFEST_SHA': '05edceb2e0f1777a26229d028eda6fce3ca3dc4679d9f4434fe32364fc27d982',
     'RELEASE_COMPANION_SHA': '8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8',   # = bin/vmctl
-    'RELEASE_KEY_ID': '<pinned at merge>',
+    'RELEASE_KEY_ID': '7c09a3613a1bfb9abadbea53320aaee7d61f7fe7d195babcd3102a8d2d31762a',
     'GUEST_AGENT_SHA': '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356',
     'RELEASE_PINS': {'bin/control-plane': '1df716aee489c20d9587e59c85d9e6f96cf174178c1974fbf8e6c6159c2d1e13',
                      'bin/vmctl': '8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8',
@@ -328,7 +327,7 @@ def release_stage_fixture(root, version='v0.0.0-lab+m5.0123abcd'):
 
 class PinTests(unittest.TestCase):
     def test_tool_carries_release_a3_and_the_reused_candidate(self):
-        # Every value known at the REV_S3 freeze is filled; only W1'''s are still PLACEHOLDER.
+        # Every value is filled: the REV_S3 freeze's and W1'''s (W1PP_PENDING is empty).
         self.assertEqual(sorted(tool.missing_pins()), sorted(W1PP_PENDING))
         for name in W1PP_PENDING:
             self.assertEqual(W1PP_PINS[name], tool.PLACEHOLDER, name)
@@ -402,33 +401,41 @@ class PinTests(unittest.TestCase):
 
     def test_pins_are_the_w1pp_reports_tables(self):
         # The W1'' report records release A3's signed manifest (step 6; never the audit). It must be
-        # the final report: C.2 done on lab02, nothing left to fill. Its labels follow the W1' report;
-        # the ones that carry a size are matched by prefix.
+        # the final report: C.2 done on lab02, nothing left to fill. Labels are the merged report's
+        # (frozen inputs, B.2, the W1'' release bindings and C.2 tables); the ones that carry a
+        # size or a date are matched by prefix.
         report = w1pp_report()
         text = report.read_text()
         self.assertEqual(re.findall(r'TBD[-A-Z0-9]*', text), [], "the W1'' report is still a draft")
-        self.assertEqual(report_cells(report, '`REV`', text)[:2], ['`%s`' % REV_S3, '`%s`' % REV_T3])
+        self.assertEqual(report_cells(report, '`REV_S3`', text)[0].split()[0], '`%s`' % REV_S3)
+        self.assertEqual(report_cells(report, '`REV_T3`', text)[0].split(';')[0], '`%s`' % REV_T3)
         self.assertEqual(report_cells(report, '`VER`', text)[0], '`%s`' % tool.RELEASE_VERSION)
-        day = re.fullmatch(r'`(20[0-9]{6})`.*', report_cells(report, '`DAY`', text)[0]).group(1)
+        day = re.fullmatch(r'`(20[0-9]{6})`', report_cells(report, "`DAY1` (C.1 build day, C.2's `DAY`)", text)[0]).group(1)
         self.assertEqual(tool.RELEASE_DIR_NAME, 'release-m3-%s-%s' % (REV_S3[:8], day))
-        # C.2 verified and extracted release A3 there on lab02 (the C.2 table's A3 column).
+        # C.2 verified and extracted release A3 there on lab02 (the C.2 table's A3 column), and its
+        # extracted guest agent is the pinned one (the guest-agent reuse check).
         self.assertTrue(report_cells(report, '**release dir on lab02**', text)[0].startswith(
             '**`/opt/agents-cloud-lab/%s`**' % tool.RELEASE_DIR_NAME))
-        self.assertIn('`/opt/agents-cloud-lab/%s/extracted/bin/guest-agent` on lab02 is the same' % tool.RELEASE_DIR_NAME, text)
+        self.assertIn("lab02's `%s/extracted/bin/guest-agent` are both\n`%s`" % (tool.RELEASE_DIR_NAME, tool.GUEST_AGENT_SHA), text)
+        self.assertIn('So `%s` is\nreused, and B.3 was not run.' % tool.CANDIDATE_NAME, text)
         for label, value in (('**archive** (`.tar.gz`)', tool.RELEASE_ARCHIVE_SHA), ('**manifest** (', tool.RELEASE_MANIFEST_SHA),
                              ('**companion** (`.vmctl`, ', tool.RELEASE_COMPANION_SHA),
-                             ("manifest `key_id` (= SHA-256 of the key's SPKI DER, recomputed on the Mac)", tool.RELEASE_KEY_ID)):
+                             ("manifest `key_id` (= SHA-256 of the key's SPKI DER, recomputed on the Mac", tool.RELEASE_KEY_ID)):
             self.assertEqual(report_cell(report, label, text, prefix=True), value, label)
         self.assertEqual(report_cell(report, '`HELPER_A3` / `HELPER_B3` (audit A3.2)', text), tool.helper_a())
-        # Every signed file row of A3; B3 is the same release but for bin/node-agent (HELPER_B3).
-        signed = report_section(report, '### Signed manifest file values')
-        for name in sorted(set(tool.RELEASE_PINS) - {'bin/node-agent'}) + ['bin/guest-agent']:
+        # Every signed bin/ row of A3 equals its required (E4) value; B3 is the same release but
+        # for bin/node-agent (HELPER_B3). The share/ rows are bound by the verbatim manifest.
+        signed = report_section(report, '### W1\u2033 release bindings (G12 REV_S3 condition 1, audit A3.4 item 4)')
+        for name in sorted(n for n in tool.RELEASE_PINS if n.startswith('bin/') and n != 'bin/node-agent') + ['bin/guest-agent']:
             want = tool.GUEST_AGENT_SHA if name == 'bin/guest-agent' else tool.RELEASE_PINS[name]
             cells = report_cells(report, '`%s`' % name, signed)
             self.assertEqual(re.search(r'`([0-9a-f]{64})`', cells[0]).group(1), want, name)
-            self.assertEqual(cells[1], 'same', name)
-        cells = report_cells(report, '**`bin/node-agent`**', signed)
-        self.assertEqual([re.search(r'`([0-9a-f]{64})`', c).group(1) for c in cells], [tool.helper_a(), HELPER_B3])
+            self.assertEqual(re.search(r'`([0-9a-f]{64})`', cells[1]).group(1), want, name)
+            self.assertTrue(cells[1].endswith('**equal**'), name)
+            self.assertEqual(cells[2], 'same: **equal to A3**', name)
+        cells = report_cells(report, '`bin/node-agent`', signed)
+        self.assertEqual([re.search(r'`([0-9a-f]{64})`', c).group(1) for c in cells[1:3]], [tool.helper_a(), HELPER_B3])
+        self.assertIn('No signed row differs from its\nrequired value.', signed)
         self.assertIn('manifest_cmp=0\n', text)
         self.assertIn('helper_a %s\nhelper_b %s\n' % (tool.helper_a(), HELPER_B3), text)
 

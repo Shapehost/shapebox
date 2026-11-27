@@ -140,20 +140,21 @@ FIRECRACKER_PINS = {
 
 PLACEHOLDER = '<pinned at merge>'
 # Release A3: the signed lab release of REV_S3 = 3cadf7d139225b77975d1ff7a94beeb27099c567
-# (M5 runbook B.2, REV_S3 re-freeze revision step 6b), built by W1'' B.2 and verified and
-# extracted on lab02 by the M5 C.2 payload (the W1'' report). It replaces release A2 of
+# (M5 runbook B.2, REV_S3 re-freeze revision step 6b), built by W1'' B.2 on 2026-11-24 and
+# verified and extracted on lab02 by the M5 C.2 payload in re-run r3 on 2026-11-27
+# (docs/reports/m5-lab02-w1pp-2026-11-27.md). It replaces release A2 of
 # REV_S2 49a1a075 (W1', 2026-11-22); the frozen copy under
 # internal/m3teardown/testdata/install-m5-20261122/ keeps release A2's pins for r4, and the
 # one under install-m5-20261121/ release A's. File pins are the G12 REV_S3 delta's reproduced
 # binaries (E4) and the REV_S3 helper-pair audit's HELPER_A3; W1'' binds them to the signed
 # manifest. The manifest, the companion and the trusted key are the C.2 stage's dist/ and
-# trust/ files (check_release_identity). PLACEHOLDER values wait for W1'' B.2/C.2.
+# trust/ files (check_release_identity).
 RELEASE_VERSION = 'v0.0.0-lab+m5.3cadf7d1'
-RELEASE_ARCHIVE_SHA = PLACEHOLDER   # W1'' B.2
-RELEASE_MANIFEST_SHA = PLACEHOLDER   # W1'' B.2
+RELEASE_ARCHIVE_SHA = 'bdaf753278515e18b6e2f01b2cfb2b2182fcda6e81fd9d8a1fc542c21dba2894'
+RELEASE_MANIFEST_SHA = '05edceb2e0f1777a26229d028eda6fce3ca3dc4679d9f4434fe32364fc27d982'
 RELEASE_COMPANION_SHA = '8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8'   # = bin/vmctl
-RELEASE_KEY_ID = PLACEHOLDER   # sha256(SPKI DER) of the trusted key; W1'' B.2's disposable A3 key
-RELEASE_DIR_NAME = PLACEHOLDER   # C.2 stage (release-m3-<REV_S3_8>-<DAY1>); W1'' C.2
+RELEASE_KEY_ID = '7c09a3613a1bfb9abadbea53320aaee7d61f7fe7d195babcd3102a8d2d31762a'   # sha256(SPKI DER) of the trusted key (W1'' B.2's disposable A3 key)
+RELEASE_DIR_NAME = 'release-m3-3cadf7d1-20261124'   # C.2 stage (release-m3-<REV_S3_8>-<DAY1>)
 RELEASE_PINS = {
     'bin/control-plane': '1df716aee489c20d9587e59c85d9e6f96cf174178c1974fbf8e6c6159c2d1e13',
     'bin/vmctl': '8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8',
