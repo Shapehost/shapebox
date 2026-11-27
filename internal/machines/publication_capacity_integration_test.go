@@ -58,8 +58,12 @@ func TestPublicationStagingFencesMachineAdmission(t *testing.T) {
 			if !errors.Is(err, ErrConflict) {
 				t.Fatalf("capacity reduction ignored staging: %v", err)
 			}
-			if _, _, err = s.CancelPublication(ctx, "operator", "project", pub.ID, "cancel"); err != nil {
+			canceled, _, err := s.CancelPublication(ctx, "operator", "project", pub.ID, "cancel")
+			if err != nil {
 				t.Fatal(err)
+			}
+			if ev := wantAudit(t, ctx, db, "publication.cancel", "operator", "project", pub.ID, canceled.CancelOperationID); ev.Outcome != "succeeded" {
+				t.Fatal("undispatched cancel event", ev)
 			}
 			if _, _, err = s.Create(ctx, "operator", "project", "next", snap.TemplateID); err != nil {
 				t.Fatalf("cancel did not restore exact capacity: %v", err)

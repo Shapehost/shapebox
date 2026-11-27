@@ -202,6 +202,9 @@ type Client struct {
 	heartbeatMu     sync.Mutex
 	qualificationMu sync.Mutex
 	mu              sync.Mutex
+	// epochOverride replaces securityepoch.Current in tests only. It is set before
+	// any work starts and never changes.
+	epochOverride *int
 	// qualificationEpoch counts commits to state.Qualification (guarded by mu).
 	qualificationEpoch uint64
 	// qualificationUnusable remembers, for this process only, the challenge
@@ -788,6 +791,11 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	if c.cfg.HelperSocket != "" {
 		caps["helper_observation"] = observeHelper(ctx, c.cfg.HelperSocket, probe)
 	}
+	// REL-05 A2: report the compiled epoch and the node floor, raising the floor
+	// first when that is due. A failed raise is retried at the next heartbeat; the
+	// report then still carries the floor as it is on disk.
+	floor, _ := observeSecurityFloor(c.cfg.StateDirectory, c.securityEpoch())
+	caps[SecurityFloorCapability] = floor.capability()
 	var generation string
 	var generationErr error
 	var observed *hostruntime.GenerationObservation

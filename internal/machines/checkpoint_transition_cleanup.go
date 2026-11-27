@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
 )
@@ -204,5 +205,5 @@ func (s *Store) requestTransitionCleanup(ctx context.Context, actor, project, ma
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, body); err != nil {
 		return empty, false, err
 	}
-	return TransitionCleanupOperation{CheckpointID: anchor.ID, IssuerID: actor, Command: command}, false, tx.Commit()
+	return TransitionCleanupOperation{CheckpointID: anchor.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-cleanup", project, machine, operation))
 }

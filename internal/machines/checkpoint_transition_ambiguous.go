@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -167,7 +168,7 @@ func (s *Store) requestTransitionAmbiguous(ctx context.Context, actor, project, 
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return TransitionAmbiguousOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, tx.Commit()
+	return TransitionAmbiguousOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-ambiguous", project, machine, operation))
 }
 
 // Historical launch authority must be cryptographically valid and match the

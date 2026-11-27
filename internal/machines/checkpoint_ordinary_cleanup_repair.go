@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -196,7 +197,7 @@ func (s *Store) RepairOrdinaryResumeCleanup(ctx context.Context, actor, project,
 	if err = observationEvent(ctx, tx, repairID, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-cleanup-repair", project, machine, repairID))
 }
 
 func ordinaryCleanupRepairNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, repairID string) (OrdinaryCleanupRepairOperation, OrdinaryResumeCleanupOperation, CheckpointOperation, error) {

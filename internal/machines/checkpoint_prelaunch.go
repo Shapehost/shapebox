@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -233,7 +234,7 @@ func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machi
 	}
 	r.State = "aborting"
 	r.AbortCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.resume.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
 }
 func (s *Store) AuthorizeCheckpointAbort(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var zero executiongrant.Grant

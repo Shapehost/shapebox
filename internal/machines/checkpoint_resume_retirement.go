@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -130,7 +131,7 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 	}
 	r.State = "resume_retiring"
 	r.ResumeRetirementCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.retire", "machine.checkpoint.resume-retire", project, machine, operation))
 }
 
 // Historical replay returns the exact attempt, even after the current pointer
