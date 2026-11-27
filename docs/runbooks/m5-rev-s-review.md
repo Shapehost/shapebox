@@ -2016,11 +2016,18 @@ stays frozen.
   create gets 60 s, still capped by the 30 s checkpoint grant. Every other
   Firecracker request keeps 2 s.
 - Only `node-agent`'s code changes. The other four binaries are
-  behaviourally identical to A3; three of them differ in debug information
-  only.
+  behaviourally identical to A3. `guest-agent` is byte-identical.
+  `control-plane`, `control-plane-recovery` and `vmctl` differ in debug
+  information only, so their hashes are new.
 - The hashes to approve are F4's (`HELPER_A4` `e126d95e…0c11`) and the
   REV_S4 audit's `HELPER_B4`. They must match the audit's own cold
   reproduction.
 - What the fix does not do: it gives no recovery after a failed post-`Pause`
-  suspend, and A4 logs no suspend failure. Those stay with the E.4 rule
-  and D5.
+  suspend. A4's helper still logs no reason for a failed suspend; only the
+  node's `helper_call … call=checkpoint_suspend` outcome lines show one.
+  These stay with the E.4 rule and D5.
+- **The plan's "E.4 under REV_S4" rule (S0–S4 and its stop row) must be
+  approved before W3‴ E.4** (condition 3). It is approved with #785's merge.
+  The fix makes the 2 s cut-off go away, but a create that outruns the
+  grant still leaves the guest paused with a retained intent. Approving A4
+  is not a substitute for approving that rule.
