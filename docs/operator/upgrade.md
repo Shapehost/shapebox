@@ -345,6 +345,24 @@ reservation or capacity state, and nothing restarts the machine. Capacity is
 still released only by the stop, delete and recovery proofs. Rows of
 incarnations that are no longer current are deleted as new reports arrive.
 
+Migration `0080` (operation scan indexes, register OPS-14 and OPS-17) adds
+three indexes for the metrics and diagnostics reads:
+`operations_action_status` and `operations_created` on `operations`, and
+`operation_transitions_created` on `operation_transitions`. It changes no row
+and removes nothing. Both tables still grow without bound, because
+operation-history retention is decision D-06.
+
+Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
+[publications](publications.md#credential-holders)) adds the empty
+`snapshot_publication_credential_holders` table, its two indexes and guard
+triggers that refuse DELETE, TRUNCATE and changes to a grant, a nullable `credential_role` column on
+`snapshot_publication_collector_reports`, and replaces the unnamed
+`snapshot_publication_collection_assignments` disposition CHECK by a named one
+that also allows `source_not_collector`. It changes no row and backfills no
+holder. Older node agents send no role and are unaffected. Do not set `role`
+in a backend file until the control plane, `control-plane-recovery` and the
+node agent are upgraded.
+
 Nodes, helpers and control planes of either version interoperate:
 - an older helper sends no class, so the node reports nothing;
 - an older node never reports;
@@ -353,13 +371,6 @@ Nodes, helpers and control planes of either version interoperate:
   and does not retry it.
 
 An older control plane cannot start against the upgraded database.
-
-Migration `0080` (operation scan indexes, register OPS-14 and OPS-17) adds
-three indexes for the metrics and diagnostics reads:
-`operations_action_status` and `operations_created` on `operations`, and
-`operation_transitions_created` on `operation_transitions`. It changes no row
-and removes nothing. Both tables still grow without bound, because
-operation-history retention is decision D-06.
 
 The runner applies every migration in one transaction, so these are plain
 `CREATE INDEX` builds, not `CONCURRENTLY`. From the first build until the
@@ -405,15 +416,20 @@ If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
 interrupted concurrent build leaves an invalid index. Drop it
 (`DROP INDEX CONCURRENTLY <name>`) and build it again.
 
-Migration `0081` (retained history TRUNCATE guard, register SEC-83) adds a
-`BEFORE TRUNCATE` trigger, `<table>_no_truncate`, to the 31 tables whose row
-trigger already refuses DELETE: the 0048–0068 checkpoint resume, transition and
-ordinary recovery history, the 0063 reboot collection history, and the 0079
-`node_ca_rotation` and `node_ca_retired` tables. A `TRUNCATE` of any of them,
-or a `TRUNCATE … CASCADE` that reaches one, now fails with SQLSTATE `23514`
-(`… history is retained and cannot be truncated`). It changes no row, column or
-existing trigger. Nothing in the product truncates these tables. A manual
-cleanup that relied on `TRUNCATE` must drop the schema instead. An older
+Migration `0082` (retained history TRUNCATE guard, register SEC-83) adds a
+`BEFORE TRUNCATE` trigger, `<table>_no_truncate`, to 33 tables whose row
+trigger refuses DELETE: the 0048–0068 checkpoint resume, transition and
+ordinary recovery history, the 0063 reboot collection history, the 0079
+`node_ca_rotation` and `node_ca_retired` tables, and the 0070
+`snapshot_publication_dispatch` and `snapshot_publication_cancellations`
+receipts (DELETE of those stays refused only after journal retirement). A
+`TRUNCATE` of any of them, or a `TRUNCATE … CASCADE` that reaches one, now
+fails with SQLSTATE `23514` (`… history is retained and cannot be truncated`).
+It changes no row, column or existing trigger. Nothing in the product
+truncates these tables, and restore (`pg_restore` into an empty database)
+does not truncate. A manual cleanup that relied on `TRUNCATE` must drop the
+schema instead. The tables' owner, which is the control plane role, can still
+disable the triggers; that boundary is the SEC-07 role split (Q12). An older
 control plane cannot start against the upgraded database.
 
 ## Rollback limits
