@@ -25,24 +25,23 @@ import (
 // afterwards. A skipped run is not provider qualification.
 type protectionProvider struct {
 	raw      *s3.Client
-	endpoint string
-	provider aws.CredentialsProvider
+	settings contractSettings
 }
 
 func protectionContract(t *testing.T) protectionProvider {
 	t.Helper()
-	endpoint := os.Getenv("AGENTS_CLOUD_TEST_S3_ENDPOINT")
-	access, secret := os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID"), os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY")
-	if endpoint == "" {
-		t.Skip("AGENTS_CLOUD_TEST_S3_ENDPOINT not set; bucket protection not exercised")
+	settings, e := loadContractSettings(os.Getenv, false)
+	if errors.Is(e, errContractNotConfigured) {
+		t.Skip(e.Error())
 	}
-	if !strings.HasPrefix(endpoint, "http://127.0.0.1:") || access == "" || secret == "" {
-		t.Fatal("contract requires an explicit loopback endpoint and credentials")
+	if e != nil {
+		t.Fatal(e)
 	}
-	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-		return aws.Credentials{AccessKeyID: access, SecretAccessKey: secret, Source: "contract-test"}, nil
-	})
-	return protectionProvider{raw: s3.New(s3.Options{Region: "us-east-1", Credentials: provider, BaseEndpoint: aws.String(endpoint), UsePathStyle: true}), endpoint: endpoint, provider: provider}
+	raw, e := settings.rawClient()
+	if e != nil {
+		t.Fatal(e)
+	}
+	return protectionProvider{raw: raw, settings: settings}
 }
 
 // bucket creates a fresh bucket and registers removal of every version,
@@ -51,9 +50,13 @@ func (p protectionProvider) bucket(t *testing.T, lock bool) string {
 	t.Helper()
 	var run [6]byte
 	rand.Read(run[:])
-	name := "sec04-" + hex.EncodeToString(run[:])
+	name := contractBucketMarker + "sec04-" + hex.EncodeToString(run[:])
 	ctx := context.Background()
-	if _, e := p.raw.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(name), ObjectLockEnabledForBucket: aws.Bool(lock)}); e != nil {
+	input := &s3.CreateBucketInput{Bucket: aws.String(name), ObjectLockEnabledForBucket: aws.Bool(lock)}
+	if region := p.settings.region; region != "us-east-1" {
+		input.CreateBucketConfiguration = &types.CreateBucketConfiguration{LocationConstraint: types.BucketLocationConstraint(region)}
+	}
+	if _, e := p.raw.CreateBucket(ctx, input); e != nil {
 		t.Fatal("create bucket", e)
 	}
 	t.Cleanup(func() {
@@ -74,7 +77,7 @@ func (p protectionProvider) bucket(t *testing.T, lock bool) string {
 }
 func (p protectionProvider) store(t *testing.T, bucket string) *Store {
 	t.Helper()
-	s, e := New(Config{Bucket: bucket, Prefix: "sec04", Region: "us-east-1", Endpoint: p.endpoint, AllowLoopbackHTTP: true}, p.provider)
+	s, e := New(p.settings.storeConfig(bucket, "sec04"), p.settings.provider())
 	if e != nil {
 		t.Fatal(e)
 	}
