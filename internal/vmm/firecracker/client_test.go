@@ -325,3 +325,40 @@ func TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout(t *testing.T) {
 		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
 	}
 }
+
+// Cancelling the caller's context aborts an in-flight snapshot create at once,
+// even though SnapshotCreateTimeout is far longer, and the exchange is torn
+// down on the Firecracker side too: the API server observes the request end
+// rather than keeping a connection open behind the caller.
+func TestSnapshotCreateCancelAbortsExchange(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	started, ended := make(chan struct{}), make(chan struct{})
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/snapshot/create" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			return
+		}
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(ended)
+		case <-time.After(10 * time.Second):
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}, perCall)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; time.Sleep(2 * perCall); cancel() }()
+	begun := time.Now()
+	err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot must stop on cancel; got %v", err)
+	}
+	if time.Since(begun) > 2*time.Second {
+		t.Fatal("cancel did not abort the snapshot exchange")
+	}
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Firecracker side never observed the aborted exchange")
+	}
+}
