@@ -152,5 +152,31 @@ class BrowserDepsArchiveTests(unittest.TestCase):
                 path.unlink()
 
 
+    def test_refuses_symlinked_archive_directory(self):
+        real = self.dir / 'real'
+        real.mkdir()
+        (real / 'liba_1.0-1_arm64.deb').write_bytes(A)
+        (real / 'libb-tools_1.0-1_arm64.deb').write_bytes(B)
+        link = self.dir / 'link'
+        link.symlink_to(real)
+        with self.assertRaisesRegex(archive.ArchiveError, 'real directory'):
+            archive.verify(link, lock())
+        with self.assertRaisesRegex(archive.ArchiveError, 'real directory'):
+            archive.fetch(link, lock(), opener=Opener({}))
+
+    def test_fetch_never_replaces_an_entry_created_during_download(self):
+        intruder = b'planted while downloading'
+        name = 'liba_1.0-1_arm64.deb'
+        inner = Opener({f'https://one.example/{name}': A})
+
+        def racing(url):
+            (self.dir / name).write_bytes(intruder)
+            return inner(url)
+        with self.assertRaises(FileExistsError):
+            archive.fetch(self.dir, {'version': 1, 'packages': [lock()['packages'][0]]}, opener=racing)
+        self.assertEqual((self.dir / name).read_bytes(), intruder)
+        self.assertEqual(sorted(os.listdir(self.dir)), [name])
+
+
 if __name__ == '__main__':
     unittest.main()

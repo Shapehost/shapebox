@@ -12,6 +12,35 @@ The archive directory holds only the locked .deb files. A file is installed unde
 its final name only after its size and SHA-256 match; an existing mismatched file
 is refused, not overwritten. Transport is not trusted: every source is checked
 against the same pinned digest.
+
+Where the archive lives: nss-archive/ beside the private recipe in
+~/.local/share/agents-cloud-m3-browser-deps-20261117/ on the operator Mac. It is
+deliberately not in git. If that copy is lost, `fetch --dir <new empty dir>`
+rebuilds it from the lock's public sources (Launchpad librarian, then the ports
+pool) and keeps only bytes that match the pins. If every source is gone, the
+rebuild fails closed; there is no substitute version.
+
+Recovery rebuild (only when apt can no longer serve the pinned version). The
+hashed recipe Dockerfile stays unchanged and still installs through apt. For
+recovery, use a separate build context, because the recipe's .dockerignore
+admits only Dockerfile and node_modules:
+
+  1. browser_deps_archive.py verify --dir <recipe>/nss-archive
+  2. Copy Dockerfile, node_modules and nss-archive/ into a fresh context. Replace
+     the apt RUN line with:
+       COPY nss-archive/ /tmp/nss-archive/
+       RUN dpkg -i /tmp/nss-archive/libnss3_3.98-1ubuntu0.3_arm64.deb \
+             /tmp/nss-archive/libnss3-tools_3.98-1ubuntu0.3_arm64.deb \
+        && dpkg-query -W libnss3-tools libnss3 > /opt/nss-package-versions.txt \
+        && rm -rf /tmp/nss-archive
+  3. Build with `docker build --network none` from the digest-pinned base.
+     Nothing is fetched; the only package bytes added are the verified pins.
+
+dpkg does not check signatures. The trust anchor is step 1: the sha256 pins,
+which were traced from the gpgv-verified noble-updates InRelease. A recovered
+image has new layers and so a new image digest. It needs a fresh receipt and
+probe before reuse, and it does not inherit the 2026-11-17 receipt's image
+digest.
 """
 import argparse
 import hashlib
