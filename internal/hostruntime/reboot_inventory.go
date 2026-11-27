@@ -173,20 +173,25 @@ const (
 	// publication; reboot registration has no class for it (CKP-06
 	// remainder).
 	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
-	// RecoveryRefusalQualificationProvenance: the root
-	// qualification-provenance directory. Accepting it means asserting the
-	// helper PID-to-binary linkage this reader explicitly does not assert
-	// (docs/reboot-inventory-reader.md, released qualification network-pool
-	// context); CKP-06 remainder.
-	RecoveryRefusalQualificationProvenance = "qualification_provenance_history"
 )
 
-// inventoryRefusedOwnerFamilies maps an owner-directory family with no
-// adapter to its typed refusal.
+// inventoryRefusedOwnerFamilies maps an owner-directory family, or an
+// owner-root record file, with no adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
 	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
 	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// The owner-root restore and import markers (CKP-06 A0): files, not
+	// directories, written into fleet/<owner>/ by a snapshot restore
+	// (persistent_snapshot_restore.go) and a publication import
+	// (publication_import.go, publication_import_allocation_linux.go).
+	// Their adapter is slice R1 of
+	// docs/design/reboot-inventory-remaining-families.md.
+	"restore.json":                     RecoveryRefusalSnapshotPublicationHistory,
+	"restore-prepared.json":            RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import.json":          RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-prepared.json": RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-disks.json":    RecoveryRefusalSnapshotPublicationHistory,
 }
 
 // inventoryRefusedRootContexts maps a registered-root child with no adapter
@@ -197,8 +202,20 @@ var inventoryRefusedRootContexts = map[string]string{
 	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
 }
+
+// Refusal reasons of the qualification provenance adapter
+// (reboot_inventory_qualification_provenance_linux.go, CKP-06 P1).
+const (
+	// RecoveryRefusalQualificationProvenanceRecord: a name, object or record
+	// in qualification-provenance/ that is not exactly what
+	// writeQualificationProvenance or AcceptQualificationProvenance writes.
+	RecoveryRefusalQualificationProvenanceRecord = "qualification_provenance_record"
+	// RecoveryRefusalUnfinishedQualificationProvenance: an empty record or
+	// one that is not complete JSON. Both writers create the name before
+	// they write its bytes, and empty a record whose write or fsync failed.
+	RecoveryRefusalUnfinishedQualificationProvenance = "unfinished_qualification_provenance"
+)
 
 // Refusal reasons of the persistent-shutdown adapter
 // (reboot_inventory_shutdown_linux.go).

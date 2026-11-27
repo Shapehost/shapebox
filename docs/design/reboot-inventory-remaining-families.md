@@ -241,9 +241,16 @@ in parallel.
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
-  An older CP refuses both through `RecoveryGraphNode.valid()` (F5), so the graph version
-  must be raised, and an older helper never emits either. N1, N2, R1 and A0 add no kind:
-  `network`, `intent` and `result` are enough, as #675 showed.
+  An older CP refuses both through `RecoveryGraphNode.valid()` (F5), and an older helper
+  never emits either. N1, N2, R1 and A0 add no kind: `network`, `intent` and `result`
+  are enough, as #675 showed.
+- **Decision (2026-11-27, #756): P1 keeps the graph version.** This note first said the
+  version must be raised for P1. The coordinator decided to keep it, as the P1 author
+  did. Reason: a CP that predates the `qualification-provenance` kind refuses the graph
+  through `RecoveryGraphNode.valid()` whether or not the version changes, so a bump adds
+  no safety. It would also change the graph schema for every root, including roots
+  without the directory, whose graphs P1 leaves byte-identical. S1 is decided separately
+  when it is written.
 - **Closure.** S1 adds a closure field, which needs a new closure version. A registration
   under the old version keeps today's refusal of snapshot machines.
 - **Migrations.** F1′ and S1 need at most one migration each, at the next free number when
