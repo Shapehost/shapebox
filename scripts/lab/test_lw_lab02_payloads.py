@@ -709,6 +709,27 @@ class LW7MemoryMax(unittest.TestCase):
         self.assertEqual((d['verdict'], d['restore']), ('restore_FAILED', 'write_failed PermissionError'))
         self.assertEqual(self.state(f), ['leaf.lower.json', 'leaf.result.json'])
 
+    def test_an_unexpected_window_error_restores_and_exits_4(self):
+        # A non-numeric oom_kill during the window (with the loop's own ValueError guard removed) is an
+        # unexpected error: the payload must still restore and report, never leave the leaf lowered.
+        self.assertIn("finish(4, 'window_FAILED')", python_body('lw7-memory-max.sh'))
+        f2 = LW7Fixture(self)
+        def corrupt():
+            os.remove(str(f2.h / 'persistent' / OPA / 'memory.events'))
+            write(f2.h / 'persistent' / OPA / 'memory.events', 'oom_kill notanumber\n')
+        c = f2.compose('lw7-memory-max.sh', values('leaf')).replace(
+            "            except (OSError, ValueError):\n                break\n", "            except OSError:\n                break\n", 1)
+        w = Watcher(f2.h / 'persistent' / OPA / 'memory.max', corrupt)
+        w.start()
+        try:
+            r = subprocess.run([BASH, '-c', c], capture_output=True, text=True, timeout=60, env=f2.env)
+        finally:
+            w.stop.set()
+        d = json.loads(r.stdout)
+        self.assertEqual((r.returncode, d['verdict'], d['restore']), (4, 'window_FAILED', 'verified'))
+        self.assertEqual(d['outcome'], 'window_error ValueError')
+        self.assertEqual((f2.h / 'persistent' / OPA / 'memory.max').read_text().strip(), str(1152 * MIB))
+
     def test_restore_path(self):
         f = LW7Fixture(self)
         leaf = f.h / 'persistent' / OPA / 'memory.max'

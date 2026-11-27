@@ -349,6 +349,13 @@ try:
         else:
             outcome = 'no_kill_proof_within_%ds' % KILL_WAIT_S
     doc['outcome'] = outcome
+except Exception as e:
+    # Any unexpected failure in the window: restore (below), report, exit 4.
+    doc['outcome'] = 'window_error %s' % type(e).__name__
+    if 'restore' not in doc:
+        restore(before)
+    record(case + '.result.json', {k: doc.get(k) for k in ('before', 'target', 'outcome', 'restore', 'restored_readback')})
+    finish(4, 'window_FAILED')
 finally:
     if not restored and 'restore' not in doc:
         restored = restore(before)

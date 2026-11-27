@@ -418,10 +418,10 @@ it is sent or run.
 | File | SHA-256 |
 | --- | --- |
 | `scripts/lab/lw_lab02/lw7-observe.sh` (read-only) | `f7f51dd753c09be3f3d30ce6f44ccce54eb6125eb27d41aeab607e601d8a6663` |
-| `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `aa0d7faf08e52225ea70dabb0c7e1131080e0d9519d88037cc93a3a59bde788b` |
+| `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `295e51e609fd666bebb90d5c1bd8a5a6d04c5649e6f29b5769dd6e2a87a4da7f` |
 | `scripts/lab/lw_lab02/lw7-cp-vmm-exit.sh` (read-only SQL) | `a2793ae6624f70e367bbb8c69f3ae1bba0fba1014aac9751dfa04e44a319b43a` |
 | `scripts/lab/lw_lab02/lw7_guest_fill.py` (Mac-side exec-job generator) | `66037b01af5cb1c4216a7d8f681c88895eedce19d40c4c6ad58bd0673a03d8fc` |
-| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `6555c5ab070e244957eb3d924834fa6ad618cedbc3d5d2bc662e3058b421ae3f` |
+| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `942577e1d643be447d91c53b834951e2225a6bd2b2e10e1da04ca4b2e1978c4b` |
 
 ## Validation of this page
 
