@@ -51,8 +51,8 @@ G11B_FILES = {
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '86812892'),
-    'scripts/lab/m5_lab02_install.py': ('G3', 'd88f2923'),                    # #567 (REV_S2 step 7, release A2); REV_S3 step 6b re-pins it
-    'scripts/lab/test_m5_lab02_install.py': ('G3', 'd88f2923'),
+    'scripts/lab/m5_lab02_install.py': ('G3', 'e18e4755'),                    # #623 (REV_S3 step 6b, release A3)
+    'scripts/lab/test_m5_lab02_install.py': ('G3', 'e18e4755'),
     'scripts/lab/m5_lab02_install/install-seal.sh': ('G3', '343c0bc5'),       # #489
     'scripts/lab/m5_lab02_install/install-stage.sh': ('G3', '343c0bc5'),
     'scripts/lab/m5_lab02_install/install-tool.sh': ('G3', '343c0bc5'),
@@ -87,10 +87,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # REV_S3 step 1b (the preflight digest print, the retention line, the 320-line cap, and the fold-ins: the
 # per-event enums and '\n'-only journal entries of observe-runtime.sh, the driver's W3 F.4/F.5 binding)
 # changes these eight files; its pins PR filled them at #611's merge 86812892, so the set is empty again.
-# REV_S3 step 6b re-pins the G3 tool and its test for release A3 (and binds the R6 workspace check in
-# either spelling); those two rows await the step's pins PR (new TOOL_SHA at its merge; the G3 gap row
-# and the two G11B_FILES merges then name that merge).
-AWAITING_PINS = frozenset({'scripts/lab/m5_lab02_install.py', 'scripts/lab/test_m5_lab02_install.py'})
+# REV_S3 step 6b (#623) re-pinned the G3 tool and its test for release A3 (and binds the R6 workspace
+# check and the rebind refusal in either spelling); its pins PR filled those two rows at #623's merge
+# e18e4755 (the new TOOL_SHA), so the set is empty again.
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
