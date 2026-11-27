@@ -188,6 +188,23 @@ func (f guestFileInventoryFixture) intent(t *testing.T, id string, mutate func(*
 	f.rewrite(t, id, "intent", in)
 }
 
+// edit replaces the writer's bytes of one record with an alternative
+// encoding of the same value.
+func (f guestFileInventoryFixture) edit(t *testing.T, id, phase string, mutate func(string) string) {
+	t.Helper()
+	raw, e := os.ReadFile(f.path(id, phase))
+	if e != nil {
+		t.Fatal(e)
+	}
+	changed := mutate(string(raw))
+	if changed == string(raw) {
+		t.Fatal("edit left the record unchanged")
+	}
+	if e = os.WriteFile(f.path(id, phase), []byte(changed), 0600); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func (f guestFileInventoryFixture) tombstone(t *testing.T, mutate func(*guestfile.Result)) {
 	t.Helper()
 	var r guestfile.Result
@@ -498,6 +515,33 @@ func TestRebootInventoryRefusesTamperedGuestFile(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		// Alternative encodings the decoder accepts for the same value: only
+		// the writer's exact bytes are its output.
+		{"intent_escaped_key", record, "put", "intent", func(t *testing.T, f guestFileInventoryFixture) {
+			f.edit(t, f.put, "intent", func(s string) string { return strings.Replace(s, `"version"`, `"\u0076ersion"`, 1) })
+		}},
+		{"intent_folded_key", record, "put", "intent", func(t *testing.T, f guestFileInventoryFixture) {
+			f.edit(t, f.put, "intent", func(s string) string { return strings.Replace(s, `"file_id"`, `"FILE_ID"`, 1) })
+		}},
+		{"intent_duplicate_key", record, "put", "intent", func(t *testing.T, f guestFileInventoryFixture) {
+			f.edit(t, f.put, "intent", func(s string) string { return strings.Replace(s, `{"version":1,`, `{"version":2,"version":1,`, 1) })
+		}},
+		{"intent_key_order", record, "put", "intent", func(t *testing.T, f guestFileInventoryFixture) {
+			f.edit(t, f.put, "intent", func(s string) string {
+				return strings.Replace(s, `{"version":1,"file_id":"`+f.put+`"`, `{"file_id":"`+f.put+`","version":1`, 1)
+			})
+		}},
+		{"result_escaped_value", record, "put", "result", func(t *testing.T, f guestFileInventoryFixture) {
+			f.edit(t, f.put, "result", func(s string) string {
+				return strings.Replace(s, `"status":"completed"`, `"status":"\u0063ompleted"`, 1)
+			})
+		}},
+		{"result_trailing_newline", record, "put", "result", func(t *testing.T, f guestFileInventoryFixture) {
+			f.edit(t, f.put, "result", func(s string) string { return s + "\n" })
+		}},
+		{"tombstone_escaped_value", record, "expired", "expired", func(t *testing.T, f guestFileInventoryFixture) {
+			f.edit(t, f.expired, "expired", func(s string) string { return strings.Replace(s, `"result_expired"`, `"result\u005fexpired"`, 1) })
+		}},
 		{"partial_result", record, "put", "result", func(t *testing.T, f guestFileInventoryFixture) {
 			if e := os.WriteFile(f.path(f.put, "result"), []byte(`{"version":1`), 0600); e != nil {
 				t.Fatal(e)
@@ -587,6 +631,48 @@ func TestRebootInventoryRefusesTamperedGuestFile(t *testing.T) {
 				path = "fleet/" + f.owner + "/" + guestFileFamily
 			}
 			requireShutdownRefusal(t, f.q, c.reason, path)
+		})
+	}
+}
+
+// TestRebootInventoryRefusesGuestFileOfNeverLaunchedAlias binds an intent to
+// a start route of this owner that never had a prepared runtime: the warm
+// resume alias of a claimed attempt that never launched and was retired by
+// the real executors. The same records naming the owner's own start are
+// accepted, so the refusal is the prepared-runtime binding alone.
+func TestRebootInventoryRefusesGuestFileOfNeverLaunchedAlias(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		t.Run(map[bool]string{false: "owner_start_accepted", true: "never_launched_alias_refused"}[alias], func(t *testing.T) {
+			f := newRetiredResumeInventory(t, true, false)
+			if _, e := InspectRecoveryInventory(context.Background(), f.q); e != nil {
+				t.Fatal("baseline refused", e)
+			}
+			owner := f.q.Owners[0].OwnerOperationID
+			start := owner
+			if alias {
+				start = f.id()
+			}
+			dir, e := fileDirectory(f.base())
+			if e != nil {
+				t.Fatal(e)
+			}
+			id := strings.Repeat("3", 32)
+			started := time.Now().UTC()
+			in := guestFileIntent{1, id, strings.Repeat("4", 64), start, started, started.Add(guestfile.CommandLifetime + guestfile.ResultLifetime)}
+			r := guestfile.Result{Version: 1, FileID: id, CommandSHA256: in.CommandSHA256, Status: "rejected", ErrorCode: "runtime_unavailable", StartedAt: started, CompletedAt: started.Add(time.Second)}
+			if e = writeExclusive(dir, id+".intent.json", in); e != nil {
+				t.Fatal(e)
+			}
+			if e = writeExclusive(dir, id+".result.json", r); e != nil {
+				t.Fatal(e)
+			}
+			if !alias {
+				if _, e = InspectRecoveryInventory(context.Background(), f.q); e != nil {
+					t.Fatal("owner start refused", e)
+				}
+				return
+			}
+			requireShutdownRefusal(t, f.q, RecoveryRefusalGuestFileBinding, "fleet/"+owner+"/"+guestFileFamily+"/"+id+".intent.json")
 		})
 	}
 }
