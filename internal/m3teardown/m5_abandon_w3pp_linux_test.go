@@ -413,6 +413,7 @@ func TestM5W3ppAbandonPlanRefusesMutations(t *testing.T) {
 		}), "differs from the control plane's suspend command"},
 		{"intent trailing data", intent(func(s string) string { return s + "{}" }), "not one JSON value"},
 		{"intent mode", func(wf *w3ppFixture) { os.Chmod(wf.env.path(wf.owner+"/"+suspendIntentRel(wf.a)), 0o640) }, "root 0600 journal record"},
+		{"intent owner", func(wf *w3ppFixture) { wf.chown(wf.owner+"/"+suspendIntentRel(wf.a), jailUID, jailUID) }, "root 0600 journal record"},
 		// The live VMM.
 		{"vmm pid gone", func(wf *w3ppFixture) { delete(wf.host.procs, wf.a.LiveVMM.PID) }, "not the bound live process"},
 		{"vmm restarted", vmm(func(p *Process) { p.StartTicks++ }), "not the bound live process"},
