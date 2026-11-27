@@ -77,6 +77,14 @@ func TestNodeCARotationRoutes(t *testing.T) {
 			t.Errorf("%s %s %s: %v", c.method, c.path, c.body, got)
 		}
 	}
+	// The fixture node's certificate row predates issuer_sha256 (it is
+	// inserted directly), so stage refuses until it is re-issued.
+	if got = call("POST", "/v1/node-ca-rotation/stage", `{"verify_ca_sha256":"`+verifyHash+`"}`, admin); got.status != 409 || got.body != `{"error":"unattributed_certificates"}` {
+		t.Fatal("stage with an unattributed certificate", got)
+	}
+	if _, err = f.db.ExecContext(f.ctx, `UPDATE node_certificates SET status='retired',overlap_until=NULL WHERE issuer_sha256 IS NULL`); err != nil {
+		t.Fatal(err)
+	}
 	got = call("POST", "/v1/node-ca-rotation/stage", `{"verify_ca_sha256":"`+verifyHash+`"}`, admin)
 	if got.status != 200 || json.Unmarshal([]byte(got.body), &st) != nil || st.Phase != "staged" || st.Generation != 1 || st.To == nil || st.To.CertSHA256 != verifyHash {
 		t.Fatal("stage", got)
