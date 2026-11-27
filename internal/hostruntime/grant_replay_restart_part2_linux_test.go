@@ -21,6 +21,8 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/guestexecjob"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
 )
 
 func readFiles(t *testing.T, dir string) map[string][]byte {
@@ -565,5 +567,135 @@ func TestSEC15RebootRetirementGrantReplayAcrossHelperRestart(t *testing.T) {
 	graph, e := InspectRecoveryInventory(context.Background(), q)
 	if e != nil || graph.SHA256() != g.SHA256() {
 		t.Fatal("retained root changed", e)
+	}
+}
+
+// guestPTYBackend is the host side of a live guest whose PTY manager is the
+// real guest implementation. The guest outlives a helper restart, so a
+// restarted helper gets a new backend over the same PTYManager.
+type guestPTYBackend struct {
+	fakePersistent
+	pty           *guestprotocol.PTYManager
+	ready, frames int
+}
+
+func (b *guestPTYBackend) Exec(ctx context.Context, r guestprotocol.Request) (guestprotocol.Response, error) {
+	out := guestprotocol.Response{Version: 1, ID: r.ID}
+	switch r.Op {
+	case "ready":
+		b.ready++
+		out.Capabilities = []string{guestpty.Capability}
+		out.PTYAgentEpoch = b.pty.Epoch()
+	case "pty":
+		b.frames++
+		result := b.pty.Handle(ctx, *r.PTY)
+		out.PTY = &result
+	default:
+		out.Error = "unsupported_operation"
+	}
+	return out, nil
+}
+
+// PTY grants carry no helper journal by design: the helper keeps no terminal
+// state, and every PTY request is one-shot in the guest PTY manager, which a
+// helper restart does not touch. An open replays the same session (its open
+// id is one-shot), and an input or resize replays the recorded result for its
+// writer lease and sequence without writing again. Here the restarted helper
+// forwards the identical open and input grants to the same real guest PTY
+// manager: the session is the same and the input ran once. A guest agent
+// restart (new agent epoch) makes the old identity unusable: the helper
+// refuses at the ready exchange and never sends the PTY frame. An expired
+// grant is refused before the guest is asked.
+func TestSEC15PTYGrantReplayAcrossHelperRestart(t *testing.T) {
+	m, _, c, s := execFixture(t)
+	guest, e := guestprotocol.NewPTYManager(context.Background())
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { guest.Close(context.Background()) })
+	backend := &guestPTYBackend{pty: guest}
+	m.session = backend
+	identity := guestpty.Identity{SessionID: strings.Repeat("3", 32), OpenID: strings.Repeat("8", 32), ProjectID: c.ProjectID, MachineID: c.MachineID, AssignmentID: c.AssignmentID, StartOperationID: c.StartOperationID, StartCommandSHA256: c.StartCommandSHA256, NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGenerationSHA256, MachineGeneration: c.MachineGeneration, AssignmentEpoch: c.AssignmentEpoch, AgentEpoch: guest.Epoch()}
+	open := guestpty.Request{Version: 1, Op: "open", Identity: identity, Open: &guestpty.OpenSpec{Rows: 24, Cols: 80, IdleTimeoutMS: 60000, MaxLifetimeMS: 60000}}
+	openGrant := ptyGrant(t, open, s)
+	opened, e := m.PTY(context.Background(), open, openGrant, s.PublicKey())
+	if e != nil || opened.Status != "running" || opened.WriterLease == "" {
+		t.Fatalf("open: %+v %v", opened, e)
+	}
+	counter := filepath.Join(t.TempDir(), "counter")
+	input := guestpty.Request{Version: 1, Op: "input", Identity: identity, WriterLease: opened.WriterLease, Sequence: 1, Data: []byte("printf x >> '" + counter + "'\n")}
+	inputGrant := ptyGrant(t, input, s)
+	typed, e := m.PTY(context.Background(), input, inputGrant, s.PublicKey())
+	if e != nil || typed.Status != "running" {
+		t.Fatalf("input: %+v %v", typed, e)
+	}
+	ran := func() string {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if raw, e := os.ReadFile(counter); e == nil && len(raw) > 0 {
+				time.Sleep(200 * time.Millisecond)
+				raw, _ = os.ReadFile(counter)
+				return string(raw)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return ""
+	}
+	if got := ran(); got != "x" {
+		t.Fatal("input did not run once", got)
+	}
+
+	next := &guestPTYBackend{pty: guest}
+	n := restartedHelper(t, m, true, next)
+	for i := 0; i < 2; i++ {
+		again, e := n.PTY(context.Background(), open, openGrant, s.PublicKey())
+		if e != nil || again.Status != "running" || again.SessionID != opened.SessionID || again.WriterLease != opened.WriterLease {
+			t.Fatalf("open replay %d: %+v %v", i, again, e)
+		}
+		replay, e := n.PTY(context.Background(), input, inputGrant, s.PublicKey())
+		if e != nil || !sameJSON(t, typed, replay) {
+			t.Fatalf("input replay %d: %+v %v", i, replay, e)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got, _ := os.ReadFile(counter); string(got) != "x" {
+		t.Fatal("replayed input grant ran again", string(got))
+	}
+	// Another open id for the same session is refused by the guest.
+	other := open
+	other.Identity.OpenID = strings.Repeat("9", 32)
+	if r, e := n.PTY(context.Background(), other, ptyGrant(t, other, s), s.PublicKey()); e == nil && r.Status != "rejected" {
+		t.Fatalf("second open for the session: %+v", r)
+	}
+
+	// Expired: refused before the guest is asked.
+	frames, ready := next.frames, next.ready
+	h, _ := input.SHA256()
+	expired, e := s.SignPTY(h, identity.NodeID, identity.NodeGenerationSHA256, identity.StartOperationID, identity.SessionID, time.Now().UTC().Add(-executiongrant.MaxLifetime-time.Second))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = n.PTY(context.Background(), input, expired, s.PublicKey()); !errors.Is(e, executiongrant.ErrInvalid) || next.frames != frames || next.ready != ready {
+		t.Fatal("expired PTY grant", e, next.frames-frames, next.ready-ready)
+	}
+
+	// Guest agent restart: a new PTY manager with a new epoch.
+	restartedGuest, e := guestprotocol.NewPTYManager(context.Background())
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { restartedGuest.Close(context.Background()) })
+	fresh := &guestPTYBackend{pty: restartedGuest}
+	g := restartedHelper(t, n, true, fresh)
+	for _, q := range []guestpty.Request{open, input} {
+		if _, e = g.PTY(context.Background(), q, ptyGrant(t, q, s), s.PublicKey()); !errors.Is(e, ErrProfileConflict) {
+			t.Fatal("replay to a restarted guest agent", q.Op, e)
+		}
+	}
+	if fresh.frames != 0 {
+		t.Fatal("replay reached the restarted guest PTY manager", fresh.frames)
+	}
+	if got, _ := os.ReadFile(counter); string(got) != "x" {
+		t.Fatal("input ran again", string(got))
 	}
 }
