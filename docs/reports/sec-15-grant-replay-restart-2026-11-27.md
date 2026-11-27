@@ -248,13 +248,31 @@ also refuse at the host compatibility check.
 
 ### 6.3 Lab results and mutants
 
-Lab host, container run as root and not privileged (golang:1.27.3, 8 CPU, 12 GB). Vet passes for `localhelper`, `executiongrant` and `hostruntime`. These pass: all `TestSEC15*` tests (localhelper 5 of 5 runs); the neighbouring hostruntime `TestOrdinaryRecovery*`, `TestOrdinaryRepair*`, `TestOrdinaryDisposal*`, `TestOrdinaryCleanup*`, `TestTransitionAmbiguous*`, `TestTransitionDisposal*`, `TestTransitionPredecessor*`, `TestTransitionNever*`, `TestTransitionDead*`, `TestResumeDisposal*`, `TestResumeRetirement*`, `TestCurrentRetirement*` and `TestTransitionLaunch*` tests; HJ_LINE the full `localhelper`, `executiongrant` and `docscheck` packages; and `TestHostPathInventoryGuard`.
+Lab host, container run as root and not privileged (golang:1.27.3, 8 CPU, 12 GB). Vet passes for `localhelper`, `executiongrant` and `hostruntime`. These pass: all `TestSEC15*` tests (localhelper 5 of 5 runs); the neighbouring hostruntime `TestOrdinaryRecovery*`, `TestOrdinaryRepair*`, `TestOrdinaryDisposal*`, `TestOrdinaryCleanup*`, `TestTransitionAmbiguous*`, `TestTransitionDisposal*`, `TestTransitionPredecessor*`, `TestTransitionNever*`, `TestTransitionDead*`, `TestResumeDisposal*`, `TestResumeRetirement*`, `TestCurrentRetirement*` and `TestTransitionLaunch*` tests; the transition-ambiguous sequence of `TestHostruntimeTransferPowerLossAtEveryDurableBoundary` and `TestHostruntimeTransferIOErrorInjectionAtEveryDurableBoundary` (its preparation helper was refactored); the full `localhelper`, `executiongrant` and `docscheck` packages; and `TestHostPathInventoryGuard`.
 
-Mutants (`-timeout 4m` each): MUTANT_SUMMARY.
+Mutants (`-timeout 4m` each): 12 of 12 killed, 9 in the first pass and 3 after the test was strengthened.
 
 | Mutant | Result |
 |---|---|
-MUTANT_ROWS
+| M1 transition disposal: fixed session id | killed (the replayed preparation reused the session id) |
+| M2 transition terminal: fixed session id | killed (same) |
+| M3 ordinary recovery: fixed session id | killed (same) |
+| M4 resume disposal: fixed session id | killed (same) |
+| M5 ordinary cleanup: fixed session id | killed (same) |
+| M6 resume retirement: skip the host compatibility check | killed (preparation accepted on a host with another boot id) |
+| M7 transition terminal: skip the host compatibility check | killed (same) |
+| M8 transition disposal request: drop the expiry from `ValidAt` | survived the first pass; killed after the fix below |
+| M9 ordinary cleanup request: drop the expiry from `ValidAt` | survived the first pass; killed after the fix below |
+| M10 transition disposal: drop the recorded-result replay in the execution | survived the first pass; killed after the fix below |
+| M11 helper: accept any historical generation | killed (`TestSEC15PreparationGrantReplayToAnotherGenerationAndAfterExpiry`) |
+| M12 transition ambiguous: fixed session id | killed (the replayed preparation reused the session id) |
+
+The three survivors showed two gaps in the test, not in the product. The first "expired" request also started before
+its command, so the request validity refused it for that reason and expiry was never tested on its own. The test now
+sends a request that is valid apart from having expired (it starts after the fixture and lives 200 ms), which kills M8
+and M9. The consumed replay accepted a refusal even when the replayed preparation announced a recorded result
+(`existing_result_sha256`). For the seven scopes with that field, the test now requires the announcement and requires
+the execution to return exactly the recorded result, which kills M10.
 
 ## 7. Still not covered (why SEC-15 stays partial)
 

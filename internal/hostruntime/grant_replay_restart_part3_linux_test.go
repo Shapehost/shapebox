@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ import (
 func restartedCheckpointFleet(t *testing.T, old *PersistentFleet) *PersistentFleet {
 	t.Helper()
 	var closers []func()
-	add := func(mu interface{ Lock(); Unlock() }, closeLocked func()) {
+	add := func(mu sync.Locker, closeLocked func()) {
 		closers = append(closers, func() { mu.Lock(); closeLocked(); mu.Unlock() })
 	}
 	old.mu.Lock()
