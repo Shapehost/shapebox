@@ -166,9 +166,9 @@ state such as `recovery_required` is then a failure and is kept
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
-The report gains a `preserved_on_failure` check, which fails and names the
-kept labels when a machine was kept. Recovery of the kept machine is a
-separate, typed step; the harness never touches it again.
+The report gains a `preserved_on_failure` check, which fails after any kept
+failure and names the kept labels (none for a refused `create`). Recovery is a
+separate, typed step; the harness never touches the kept machine again.
 
 ## Running
 
