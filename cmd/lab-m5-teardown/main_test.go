@@ -48,48 +48,52 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"installation: m5-20261122\n",
+		"installation: m5-20261127\n",
 		"persistent M5 installation",
-		"PENDING W5 I-K: M5.Transition",
-		// The W3′ and W4 values, filled (the first part of the W6 r4 pin PR).
-		"helper handoff /opt/agents-cloud-lab/m5-handoff-407fc408-20261122 run handoff (tool 407fc408",
-		"config f306d28b578e888745afc80cec54d0477ebc1b2cabfa6e446b07e792f01fe6f4, receipt 2d238627659cabab01458df4e91c9ebc2c8872ce0f50284958b514ef11ef6e31)",
-		"G4 fault /opt/agents-cloud-lab/m5-g4-fault/c7fdb7962ba19753bab256c40b70fb46 cleared (settled earlier records [], cleared)",
-		"/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261122",
-		"ac_m5_77b353e6872a",
-		"4f11d9de8b85b2f0cf620a6014facd66",
-		"/opt/agents-cloud-lab/m5-install-a2f00b25-20261122",
-		"/opt/agents-cloud-lab/release-m3-49a1a075-20261122",
-		"/opt/agents-cloud-lab/release-m3-a10be53c-20261122",
-		"/etc/.agents-cloud-recovery-m5-20261122",
-		"mounted rw,prjquota at /var/lib/agents-cloud/m5-desktop-runtime as mount 62",
+		"boot 462f4777-1321-45d4-9d3e-eb7388c580bf\n",
+		// Every W3″-W5″ value is pending (REV_S3 step 9).
+		"PENDING W3″ F.0: M5.DeliveryStage",
+		"PENDING W3″ F.2: M5.FaultCheckpoint",
+		"PENDING W4″ H.1: M5.HandoffStage",
+		"PENDING W5″ I-K: M5.Transition",
+		"ac_m5_4a3825f4b439",
+		"0eabb6edc0672556cb4795cbfb0a2277",
+		"/opt/agents-cloud-lab/m5-install-7a26d05b-20261127",
+		"/opt/agents-cloud-lab/release-m3-3cadf7d1-20261124",
+		"/opt/agents-cloud-lab/release-m3-a21b46a3-20261124",
+		"/etc/.agents-cloud-recovery-m5-20261127",
+		"mounted rw,prjquota at /var/lib/agents-cloud/m5-desktop-runtime as mount 53",
 		"/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
 		"umount /var/lib/agents-cloud/m5-desktop-runtime (never lazy or forced)",
-		"losetup -d /dev/loop1 only if its backing_file is /var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
+		"losetup -d /dev/loop0 only if its backing_file is /var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
+		// route-account found ssh.service inactive (W2″ r3).
+		"route-account ssh.service was inactive (journal directory /run/sshd; no reload)",
+		"/run/sshd (tmpfs privilege-separation directory adopted by ssh.service (RuntimeDirectory))",
 		"/etc/ssh/sshd_config.d/40-agents-cloud-m5-forward.conf",
 		"userdel ac-m5-forward",
 		"/var/lib/agents-cloud-m5-install/journal.jsonl (" + "70 lines",
 		"/opt/agents-cloud-lab/m5-handoff-",
 		"/opt/agents-cloud-lab/m5-g4-fault",
-		"state: /opt/agents-cloud-lab/m5-teardown-20261122/state\n",
+		"state: /opt/agents-cloud-lab/m5-teardown-20261127/state\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist output omits %q:\n%s", want, text)
 		}
 	}
-	if n := strings.Count(text, "PENDING "); n != 1 {
-		t.Fatalf("allowlist output lists %d pending values, want only W5's counts:\n%s", n, text)
+	if n := strings.Count(text, "PENDING "); n != 11 {
+		t.Fatalf("allowlist output lists %d pending values, want the 11 W3″-W5″ values:\n%s", n, text)
 	}
 	for _, old := range []string{"m3-20261119", "fb235e48", "ac_m3_", "m3-desktop-runtime", "ac-m3-forward"} {
 		if strings.Contains(text, old) {
 			t.Fatalf("allowlist output names an M3 installation (%s)", old)
 		}
 	}
-	// Nor the first M5 install, which M-A tore down (its anchors and stage
-	// are still on lab02).
-	for _, old := range []string{"m5-20261120", "ac_m5_bb603515607b", "d4d897ac", "273c19d5", "release-m3-188b31a0", "release-m3-da882443", "d9784ab0"} {
+	// Nor the earlier M5 installs, which M-A and M-B tore down (their
+	// anchors and stages are still on lab02).
+	for _, old := range []string{"m5-20261120", "ac_m5_bb603515607b", "d4d897ac", "273c19d5", "release-m3-188b31a0", "release-m3-da882443", "d9784ab0",
+		"m5-20261122", "ac_m5_77b353e6872a", "4f11d9de", "a2f00b25", "release-m3-49a1a075", "release-m3-a10be53c", "c0ec99dc", "d7a1d856"} {
 		if strings.Contains(text, old) {
-			t.Fatalf("allowlist output names the first M5 install (%s)", old)
+			t.Fatalf("allowlist output names an earlier M5 install (%s)", old)
 		}
 	}
 	if m3teardown.Selected() != m3teardown.CurrentM5 {
@@ -97,7 +101,7 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 	}
 }
 
-// TestPlanRefusesPendingValues: a binary built while any W3′-W5 value is
+// TestPlanRefusesPendingValues: a binary built while any W3″-W5″ value is
 // pending can plan nothing; the refusal comes before any host observation.
 func TestPlanRefusesPendingValues(t *testing.T) {
 	m3teardown.Use(m3teardown.CurrentM5)

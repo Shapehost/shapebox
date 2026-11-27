@@ -42,9 +42,11 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # PR, which built the binary twice from #585's merge and filled the five rows.
 # The M-B attempt-3 revision (#607, the w5-i2 dead node form) set it true
 # again until its own pins PR, which built the binary twice from #607's merge
-# and filled the five rows. A later r4 change sets this true again until its
-# own pins PR.
-AWAITING = False
+# and filled the five rows. REV_S3 step 9 (CurrentM5 = InstallM520261127, the
+# W2″ install) changes the r4 binary, so it sets this true again until its own
+# pins PR builds the binary twice from its merge. A later r4 change sets this
+# true again until its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '0762d7bc'  # #607's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '7b36a63980ffe5c9155bfab820735c590874b6c036cc7894f821027f0a7f4080'

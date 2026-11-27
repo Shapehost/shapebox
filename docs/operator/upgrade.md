@@ -192,7 +192,14 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   know (`ErrUnknownVersion`), or whose recorded name or checksum differs
   (`ErrDrift`). So **starting a newer control plane upgrades the schema in place,
   and the older binary can no longer start against that database**. This is the
-  only downgrade protection that exists. Release verification has none.
+  only refusing downgrade protection that exists. Release verification refuses
+  an older release only when you assert `--min-security-epoch`.
+- In the same transaction, after the schema check, the binary compares its
+  compiled release security epoch with the database's floor (migration 0083,
+  [REL-05](../security/findings-register.md#rel-05)). It raises the floor to its
+  own epoch and never lowers it. A start below the floor is not refused yet: it
+  logs one line beginning `below_security_floor:` and continues. Restoring a
+  backup brings back the floor as of the backup.
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
 

@@ -105,6 +105,7 @@ func TestCheckpointCollectAuthorityLineageAndAccounting(t *testing.T) {
 	if e != nil || !replay || again.CollectCommand.SHA256() != collect.CollectCommand.SHA256() {
 		t.Fatal("admission replay", e)
 	}
+	wantOperatorAdmissions(t, ctx, db, "machine.checkpoint.collect", "operator", false)
 	if _, _, e = s.CollectCheckpoint(ctx, "operator", execProject, currentReceipt.Command.Manifest.CheckpointID, "collect"); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed idempotent body", e)
 	}
