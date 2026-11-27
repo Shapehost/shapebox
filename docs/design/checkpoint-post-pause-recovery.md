@@ -57,7 +57,8 @@ refusal, or a typed member once a disposal receipt exists. **Option C**, complet
 from the jail files, is **rejected**. The only proof that Firecracker finished the snapshot is its
 API response, and that response is what was lost. The suspend's authority had also expired.
 
-Slices S0–S5 (§7) need no human decision except the lab fault method (Q3). Automatic abort
+Slices S0–S5 (§7) need no human decision except the lab fault method (Q3) and, for S5, who admits
+the residue disposal (Q6). Automatic abort
 admission and roll-forward of a published capture are later, **HUMAN** slices.
 
 ## 1. Facts
@@ -211,6 +212,25 @@ Two variants:
   an `Inspect` answered after the cut means the in-flight `CreateFullSnapshot` has finished. **S0
   pins this assumption on real Firecracker.** If it does not hold, the probe also requires two equal
   `fstat` samples of each output, 1 s apart, and the abort waits for the API.
+  - *Where the assumption comes from.* Firecracker does **not document** it. The v1.16.0
+    snapshot guide says only that a full snapshot writes guest memory synchronously, that the VM
+    must be `Paused`, and that the files "are immediately available to be used" once the call
+    succeeds. The design guide does not say how API requests are scheduled. The assumption is
+    **inferred from the v1.16.0 source**: `src/firecracker/src/api_server/mod.rs` serves every
+    request on one API thread, and `serve_vmm_action_request` blocks on
+    `vmm_response_receiver.recv()` until the VMM thread answers, before it takes the next request.
+    A source reading is not a contract, so S0(a) must pin it on the pinned binary, and a Firecracker
+    upgrade must re-pin it.
+  - *An unanswered `Inspect` is not a class.* While the snapshot runs, the probe's `Inspect` blocks
+    and the 2 s client cuts it. The probe then reports no class and changes nothing. It never
+    reports R0 or R1, and the node probes again later.
+  - *What the deletion races with.* Unlinking a file that Firecracker still writes is harmless: the
+    writes go to a nameless inode. The real race is **re-creation**. Firecracker opens the outputs by
+    path and truncates or creates them, so a snapshot that starts or opens its files after the
+    removal would leave residue behind the receipt. Serialization excludes that. The `fstat`
+    fallback does not, because it cannot see a snapshot that has not opened its files yet. So the
+    fallback is not sufficient on its own: if S0(a) fails, the design needs another proof that the
+    `CreateFullSnapshot` request has ended, and S3 does not start until it has one.
 - *Clock.* The guest may have been paused for a long time. After the resume, the helper runs the
   existing `guest-clock-sync-v1` step (`internal/hostruntime/checkpoint_clock.go:33`) with a bound,
   and records the result. A failed sync does not undo the resume: the guest cannot be re-paused
@@ -260,10 +280,19 @@ admission, authorize, helper action, complete.
   It does **not** check qualification freshness or `observed_at`. Freshness comes instead from the
   30 s probe challenge and the 30 s abort grant.
 - *Grant scoping (SEC-15).* Two new scopes: `linux_checkpoint_suspend_recovery_probe` and
-  `linux_checkpoint_suspend_abort`. Each binds:
-  - the digest of its own command;
-  - the node and the node generation;
-  - the **abort** operation ID, which is a new operation, not the suspend operation.
+  `linux_checkpoint_suspend_abort`. Each binds the digest of its own command (the probe challenge,
+  or the abort command), and the node and the node generation. They differ in the operation:
+  - the **probe** grant binds the **suspend** operation ID. The probe runs before any abort is
+    admitted, so no abort operation exists yet. This is how `CheckpointRecoveryProbeScope` binds
+    the resume operation (`internal/machines/checkpoint_recovery.go:100`). Scope and digest still
+    keep it apart from the suspend grant, which binds the same operation;
+  - the **abort** grant binds the **abort** operation ID, which is a new operation, not the suspend
+    operation.
+
+  The helper's `checkpointAuthority` also requires the observed host generation to equal the
+  source's `NodeGenerationSHA256` (`internal/localhelper/runtime_checkpoint.go:57-73`). The host
+  generation covers the boot and the helper's cgroup identity, not qualification renewals, so a
+  renewal does not end the abort's authority, while a reboot or a helper restart does.
 
   So:
   - a replayed suspend grant cannot authorize an abort (different scope and digest);
@@ -272,7 +301,8 @@ admission, authorize, helper action, complete.
 
   The abort command embeds the observation digest. If the residue changed between the probe and
   the abort, the abort refuses and needs a new probe. A replay inside the window returns the
-  receipt, or an `intent_without_result` answer (the SEC-15 journal rule,
+  receipt, or an `intent_without_result` answer (the SEC-15 journal rule: the tombstone as in
+  `internal/hostruntime/guest_exec.go:247`, durable by `writeExclusive`,
   `internal/hostruntime/journal.go:190`).
 - *Exactly once.* Admission takes an advisory lock on the idempotency key, as
   `checkpoint_prelaunch.go:167` does. The CP accepts exactly one receipt; a different one is a
@@ -429,10 +459,18 @@ It writes:
 
 1. If `<suspend_op>.suspend-aborted.json` exists and matches the command, return it.
 2. Re-classify. The class, runtime identity and residue set must equal the observation. Otherwise
-   refuse with 409 and the cause `observation_stale`.
-3. Write `<suspend_op>.suspend-abort-intent.json` (`O_EXCL`, fsync file and directory) in
+   refuse with 409 and the cause `observation_stale`. **Replay exception:** when this command's
+   abort intent already exists, the residue may be any subset of the observed residue (an earlier
+   attempt removed part of it), the VM may be `Paused` or `Running`, and the class and runtime
+   identity must still equal the observation. Without that exception the replay rows of §4.5 would
+   always refuse as stale.
+3. Check that the store has no trace for the checkpoint ID (R2 rule). If one exists, stop before
+   writing anything, with the cause `publication_traced`. The check comes **before** any removal:
+   for an R2 case the capture staging is the input a later typed collection or roll-forward (Q4)
+   needs, so the abort must not destroy it.
+4. Write `<suspend_op>.suspend-abort-intent.json` (`O_EXCL`, fsync file and directory) in
    `persistent-checkpoints/`.
-4. Remove the residue by identity:
+5. Remove the residue by identity:
    - Open each jail output with the existing checks (`openCheckpointOutput`: regular file, owner,
      size limit), and require the observed device and inode with `nlink == 1`. Unlink it, then
      fsync the jail directory. This is the same identity check the copy loop uses at `:250-260`.
@@ -440,16 +478,17 @@ It writes:
      Then `rmdir` the directory and fsync the parent.
    - An object that is already missing is accepted **only** under this abort intent (the rule in
      `checkpoint-quarantine-disposal-design.md`).
-5. Re-check that the store has no trace for the checkpoint ID (R2 rule). If one appeared, stop:
-   write no receipt, and return the cause `publication_traced`.
-6. If the VM is `Paused`, send `Resume` once per grant. Then `Inspect` must show `Running`, the
+6. Re-check that the store has no trace for the checkpoint ID. Under the manager lock nothing can
+   publish, so a trace here means a foreign writer: stop, write no receipt, and return the cause
+   `publication_traced`.
+7. If the VM is `Paused`, send `Resume` once per grant. Then `Inspect` must show `Running`, the
    runtime isolation must hold, and `CheckpointRuntimeIdentity` must equal the observation's.
-7. Run the bounded clock sync and record its outcome.
-8. Write `<suspend_op>.suspend-aborted.json`: `SuspendAbortResult{command, class, runtime,
+8. Run the bounded clock sync and record its outcome.
+9. Write `<suspend_op>.suspend-aborted.json`: `SuspendAbortResult{command, class, runtime,
    removed: [...], resume_sent_at, resumed, clock_sync, completed_at}`.
-9. Set `m.active.State = "running"`. Guest requests are admitted again.
+10. Set `m.active.State = "running"`. Guest requests are admitted again.
 
-Steps 2–6 need a valid grant. After the `Resume` is sent, steps 6–8 only record what happened, and
+Steps 2–7 need a valid grant. After the `Resume` is sent, steps 7–9 only record what happened, and
 they finish under a fixed bound of 10 s even if the grant expires meanwhile. The CP accepts a
 receipt whose `resume_sent_at` is before the grant's expiry. This is the "receipt grant check at
 `CompletedAt`" rule from `docs/design/checkpoint-damaged-recovery.md`.
@@ -473,18 +512,36 @@ lookup after a lost response.
   settled one. The aborted ID never publishes.
 - `checkpointOpenLocked` and `currentSuspendedCapture` (`checkpoint_projection.go:842-896`) ignore
   settled intents.
-- The lifecycle fence (`checkpoint_lifecycle_fence.go:12`) stays as it is: the records still exist.
-  Stop, delete and start then follow the ordinary rules for an owner with settled checkpoint
-  history. **S3 must show that on real records**, not on stubs.
+- **The lifecycle fence cannot stay as it is.** `checkpointLifecycleFence`
+  (`checkpoint_lifecycle_fence.go:12-41`) refuses whenever `persistent-checkpoints/` holds any
+  entry. No path at the base gives a fenced owner "ordinary rules" unless it is a resumed checkpoint
+  owner:
+  - `StopAuthorized` falls back to `stopCheckpointAuthorizedLocked` when fenced
+    (`persistent_shutdown.go:126-127`). That path requires a resume record for the operation
+    (`checkpoint_stop.go:52-54`) and refuses with `ErrProfileConflict` otherwise. W3″'s owner was its
+    create operation, which has no resume record;
+  - the cold `Start`, `Stop`, `Delete`, restart and recovery paths refuse at the fence
+    (`persistent.go:94`, `:272`; `persistent_delete.go:36`; `persistent_restart.go:239`;
+    `persistent_recovery.go:97`);
+  - helper shutdown treats a fenced, running owner without a resume intent as an uncertain suspend:
+    it reports `ErrRecoveryRequired` and kills the child (`persistent_checkpoint_shutdown.go:26`,
+    `:53-58`).
+
+  So after a settled abort the guest would run but could be neither stopped nor deleted, and the
+  next helper restart would report it as recovery-required. S3 must add one shared predicate for
+  "every checkpoint record of this owner is a settled suspend" and use it in the fence, in the
+  checkpoint stop path and in the shutdown classification. For an owner that was itself resumed,
+  the successor projection those paths read must accept the new suffixes too. **S3 must show stop,
+  delete, restart and helper shutdown on real settled records**, not on stubs.
 
 ### 4.5 Crash consistency, step by step
 
 | Point | State left | What happens next |
 | --- | --- | --- |
-| Before the abort intent (helper steps 1–2) | as before | a new probe or abort runs; idempotent |
+| Before the abort intent (helper steps 1–3) | as before | a new probe or abort runs; idempotent |
 | Helper crash, any step | the VMM is killed with the helper's control group (§1.4); the abort intent may exist | the next probe says **R4**; the abort lookup says `intent_without_result`; the CP moves to `suspend_recovery_required`. The RAM is lost, as it is today after any helper restart |
-| Node crash after the intent, before the response | the helper finished or stopped at some step; the node journal has `Intent=true` | a replay with a fresh grant: step 1 returns the receipt; or step 2 re-classifies. If the residue is already partly removed, the set no longer equals the observation, and a removal is accepted only under the existing abort intent. If the guest is already `Running`, step 6 sends no `Resume` |
-| Resume sent, response lost (2 s client cut) | VM `Running` or `Paused` | step 6 decides from `Inspect`. If still `Paused`, no receipt is written, the checkpoint stays `suspend_aborting`, and the next grant sends `Resume` again (a paused VM accepts `Resumed`) |
+| Node crash after the intent, before the response | the helper finished or stopped at some step; the node journal has `Intent=true` | a replay with a fresh grant: step 1 returns the receipt; or step 2 re-classifies under its replay exception: the residue left is a subset of the observation, and a missing object is accepted only under the existing abort intent. If the guest is already `Running`, step 7 sends no `Resume` |
+| Resume sent, response lost (2 s client cut) | VM `Running` or `Paused` | step 7 decides from `Inspect`. If still `Paused`, no receipt is written, the checkpoint stays `suspend_aborting`, and the next grant sends `Resume` again (a paused VM accepts `Resumed`) |
 | Receipt written, CP complete lost | receipt on disk | the node re-posts the same receipt. The CP accepts identical bytes (`sameCheckpointJSON`) and refuses others |
 | CP crash during complete | the transaction rolls back | the node retries; exactly-once release |
 | Reboot at any point | RAM gone; a new node generation | grants refused before the manager. The inventory sees R4 or a settled triple (§5) |
@@ -551,11 +608,16 @@ header.
 
 **Shutdown.** No change. An uncertain suspend at shutdown still kills the live child and keeps the
 intent (`persistent_checkpoint_shutdown.go:53-58`, `:17-25`). After the restart the case is R4.
-Once an abort is settled, the owner shuts down like any running owner.
+Once an abort is settled, the owner shuts down like any running owner, but only after S3's settled
+predicate (§4.4). At the base, shutdown would classify it as an uncertain suspend.
 
 **Failed-installation teardown.** This design does not change the CKP-02 teardown or the M-C abandon
 mode. They act on a whole install. They need the settled records only if they inventory one owner
-at a time, and S5 gives them a typed member to accept.
+at a time, and S5 gives them a typed member to accept. The frozen r4 teardown and its abandon
+shapes bind exact `persistent-checkpoints/` record lists (for example
+`internal/m3teardown/m5_abandon.go:459` and `:513-516`; #788's `w3pp-e4` shape binds exactly one
+retained suspend intent). They fail closed on the new suffixes, so the next teardown revision must
+bind the settled abort and the settled failure, as CKP-103 requires for its refusal records.
 
 **W3″.** The stuck checkpoint `1189de3d…` on REV_S3 is **not** settled by this design. REV_S3 has
 none of it, and the decision is to tear the install down with the abandon mode
@@ -598,7 +660,7 @@ runbook. Those windows use a frozen release that contains the slice.
 | **S0** facts, test only | `classifySuspendResidue` and its DTOs, unused. A table of **every** return after `persistent_checkpoint_manager.go:175` and `checkpoint_backend_linux.go:162`, each mapped to its expected class. Fake backends extend `TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed` (`internal/hostruntime/checkpoint_backend_linux_test.go:274`). The publication boundaries come from the store's `boundaryFault` points (`internal/checkpoint/store.go:537`, `:561`, `:565`, `:577`, `:582`) → R2 | Each return point gets its class. Mutants: drop the stage check, drop the provenance check, accept `nlink > 1`, treat a readable pidfd as alive, accept a residue name outside the fixed set; each is killed by a named test | Real-Firecracker v1.16.0 pins (lab window, Q3): (a) `Inspect` after a cut `CreateFullSnapshot` answers only after the snapshot finishes; (b) `Paused` → `Resumed` after a completed and after a cut snapshot leaves the same PID and start ticks with the guest `Running`; (c) the fault method makes the snapshot outlast the 30 s grant |
 | **S1** typed failure, no state change | helper stages and `intent_retained`; the cause header on suspend 409; the node stops retrying and reports `suspend-failure`; CP column `suspend_failure` (migration part 1), `vmctl` field, alert; typed lifecycle-lookup answer | Unit tests: stage mapping and the header bound. Node tests: no `suspend` call after `intent_retained`; a 404 is dropped. PG tests: the report is recorded once, a second differing one is refused, a different node or project is refused. Skew: old CP, old node | A fault window on lab02: the typed stage `snapshot_create`, one report, no 2 s loop, the alert fires, `helper probe rejected` is replaced by the typed answer |
 | **S2** read-only probe | helper probe route; node delivery behind the capability; CP probe and observed, the `suspend_recovery_required` transition for R2–R4 (migration part 2) | Every class from S0 driven through real root records. Stale-challenge, wrong-scope and wrong-node grants refused. Authorization matrix: node B cannot probe node A's checkpoint, and project Y cannot read project X (`internal/httpapi/authz_node_matrix_integration_test.go`). `revs3frozen`: an old helper refuses the new route | The window from S1, continued: the observation is R1 and its residue lists the two jail outputs. Nothing changes |
-| **S3** host abort | helper `suspend-abort` and lookup; projection, `Suspend` and `Publish` rules (§4.4); clock sync; the receipt | The crash matrix of §4.5 at every step, with a fake Firecracker for the API and a real root store and journal. Replay returns the receipt. An expired grant is refused before the journal. A stale observation is refused. Residue identity substituted (inode swap, a hard link, a symlink) is refused. A publication trace that appears between probe and abort is refused. A second suspend of the same source is admitted only after the receipt. An old projection refuses the new suffixes. Mutants: resume before removal; removal outside the fixed set; a missing object accepted without the intent; settled intent still counted in `sourceSeen` | — (a host-only slice; its lab evidence comes with S4) |
+| **S3** host abort | helper `suspend-abort` and lookup; projection, `Suspend` and `Publish` rules (§4.4); clock sync; the receipt | The crash matrix of §4.5 at every step, with a fake Firecracker for the API and a real root store and journal. Replay returns the receipt. An expired grant is refused before the journal. A stale observation is refused. Residue identity substituted (inode swap, a hard link, a symlink) is refused. A publication trace that appears between probe and abort is refused. A second suspend of the same source is admitted only after the receipt. Stop, delete, restart and helper shutdown of a settled-abort owner, both a create-operation owner and a resumed one, through the settled predicate (§4.4). An old projection refuses the new suffixes. Mutants: resume before removal; removal before the store-trace check; the replay exception applied without an abort intent; removal outside the fixed set; a missing object accepted without the intent; settled intent still counted in `sourceSeen` | — (a host-only slice; its lab evidence comes with S4) |
 | **S4** CP abort, end to end | migration states and columns; admission API and `vmctl`; authorize with historical authority; complete with exactly-once release; node flush with the lost-response lookup | PG state machine. Idempotency (same key, different body → conflict). Concurrent admission and delete or stop. The reservation released once. Machine desired and observed states. Operation statuses. The authorization matrix for every route through real records (the #590 lesson). Skew: no capability → no delivery | lab02 window with the S0 fault: suspend → `suspend_failure` → probe R1 → `abort-suspend` → `suspend_aborted`. The continuity tool (E.2 nonce) shows the **same guest boot ID, PID, start ticks and marker**, and its counter advanced: no resurrection. The jail outputs are absent and the store has no entry. The checkpoint reservation is released. Then an ordinary **suspend and resume of the same machine succeeds** (E.4/F.3) |
 | **S5** D fallback and reboot | `suspend-residue-dispose` for R4 and `.suspend-failed.json`; operator read of R2/R3; inventory acceptance of settled triples and failures, and the typed refusal (§5) | Inventory golden tests for each settled shape. The typed refusal for each unsettled shape. Disposal crash between unlinks. Helper restart during an abort → R4 → disposal → dead owner | lab02: an abort window followed by a reboot. Reboot registration accepts the owner. A helper restart during a paused R1 → R4 → disposal receipt → the machine is `recovery_required` and its holds are kept |
 | **S6** **HUMAN** | automatic abort admission (Q1); roll-forward for R3; typed collection of an R2 publication (Q4) | per decision | per decision |
@@ -619,9 +681,24 @@ runbook. Those windows use a frozen release that contains the slice.
   override. CKP-32's `KillMode` override is the precedent. If the limit does not hold back the
   snapshot (S0c), the fallback is a lab-only fault build, `-tags ckp105fault`, that cuts the snapshot
   create after `Pause`. That build is never a release artifact.
+  - The limit may well not hold. `io.max` throttles block I/O, and Firecracker's buffered writes
+    land in the page cache first. They are held back only through cgroup v2 writeback dirty
+    throttling, which needs the `memory` and `io` controllers on the same cgroup, and only once the
+    dirty limits are reached. With 512 MiB of guest memory and the host's free RAM, the write may
+    finish in the page cache well inside 30 s. S0c measures it; it should not be assumed.
+  - A fault build is not a frozen release, while §7 says lab windows use "a frozen release that
+    contains the slice". The owner must also decide whether evidence from a fault build counts
+    for S1–S5, or only for S0.
 - **Q4. R2 and R3.** For R3 (source exited, receipt lost), may the helper roll forward and rebuild
   the receipt from the store's ownership proof? For R2 (publication traced), is typed collection of
   the partial publication allowed, or does it go to the CKP-10 operator disposal?
+- **Q5. Who re-issues the suspend after an abort?** §3.3 makes a second suspend possible, but the
+  abort sets desired `running`. Does the tenant have to ask again, or does the CP re-admit the
+  suspend once (a new checkpoint ID and operation)? This interacts with Q1 and Q2.
+- **Q6. Who may admit the R4 residue disposal (S5)?** It removes the only remaining copies of the
+  lost guest's memory, so it is irreversible. Is that a project writer, as for the abort, or the
+  platform operator only? After it, which existing path returns the `recovery_required` machine to
+  service (the dead-owner recovery of `persistent-recovery`, or a delete)?
 
 ## 9. Relation to existing designs
 
