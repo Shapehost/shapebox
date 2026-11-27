@@ -442,6 +442,14 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	if err = targetPreflight(ctx, db, v); err != nil {
 		return r, refuse("target_preflight", err.Error())
 	}
+	if err = restorePrivileges(ctx, db, "target_preflight", v.Manifest.Source.Schema); err != nil {
+		return r, err
+	}
+	list, removeList, err := restoreList(ctx, t, v)
+	if err != nil {
+		return r, refuse("target_preflight", err.Error())
+	}
+	defer removeList()
 
 	// From here the target holds restored data: every failure must fence.
 	failed := func(stage, reason string) (Receipt, error) {
@@ -465,7 +473,7 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("pg_restore")
-	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(conn.database, filepath.Join(v.Dir, dumpFile)), conn.environment(), o.Timeout); err != nil {
+	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(conn.database, filepath.Join(v.Dir, dumpFile), list), conn.environment(), o.Timeout); err != nil {
 		return failed("pg_restore", "pg_restore failed")
 	}
 
@@ -531,7 +539,13 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 }
 
 // pgRestoreArgs is the one pg_restore invocation, shared by Restore and the
-// restore check so the check proves what a real restore would do.
-func pgRestoreArgs(database, dump string) []string {
-	return []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + database, dump}
+// restore check so the check proves what a real restore would do. list is
+// the --use-list of a public-schema backup (restoreList) and empty otherwise,
+// which leaves the invocation exactly as it was before OPS-38.
+func pgRestoreArgs(database, dump, list string) []string {
+	args := []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + database}
+	if list != "" {
+		args = append(args, "--use-list="+list)
+	}
+	return append(args, dump)
 }
