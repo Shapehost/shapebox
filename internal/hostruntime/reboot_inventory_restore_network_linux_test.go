@@ -186,6 +186,20 @@ func TestRebootInventoryRestoreNetworkRecordRules(t *testing.T) {
 	}
 }
 
+// Record names that no pool writer leaves still fail closed beside a restore
+// set: N1 admits exactly the staged and activation-intent names.
+func TestRebootInventoryRestoreNetworkUnknownPhase(t *testing.T) {
+	for _, phase := range []string{"activation_intent", "activationintent", "Staged", "stage", "staged-intent", "activation-active", "aborted", "restore"} {
+		t.Run(phase, func(t *testing.T) {
+			c, id := newRestoreNetworkCase("intent", "staged", "activation-intent", "active")
+			c.claims[id][phase] = c.claims[id]["staged"]
+			if _, err := c.inspect(); err == nil || err.Error() != "retained inventory unsupported retained network phase" {
+				t.Fatalf("refusal %v", err)
+			}
+		})
+	}
+}
+
 // A complete restore set binds to its owner's prepared runtime by the staged
 // claim digest, its owner and its creation time, and its route must be a
 // restricted route. A set of another owner is left to that owner's pass.
@@ -252,24 +266,48 @@ func TestRebootInventoryRestoreNetworkBinding(t *testing.T) {
 	}
 }
 
+// addOrdinaryNetworkSet adds an ordinary (active-shaped) pool set of c's
+// owner, bound to its prepared runtime by the active digest.
+func addOrdinaryNetworkSet(c *restoreNetworkCase, id string, slot int, released bool) {
+	p := PersistentOwnership{OperationID: id, NetworkMode: "restricted_ipv4_egress", BootID: "old-boot", Helper: ProcessIdentity{2000000100, 1000}, PreparedAtUTC: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)}
+	claim := poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: slot, Owner: recoveryOwner(p), Uplink: "eth0", CreatedAt: p.PreparedAtUTC.Add(-time.Second), HostPolicySHA256: strings.Repeat("c", 64), NamespacePolicySHA256: strings.Repeat("d", 64), HostIfIndex: 13}
+	raw, _ := json.Marshal(claim)
+	p.NetworkClaimSHA256 = generationDigest(raw)
+	c.claims[id] = map[string]poolClaim{"intent": poolBase(claim), "active": claim}
+	if released {
+		c.claims[id]["released"] = claim
+	}
+	c.prepared[id] = p
+	c.routes[id] = RecoveryFleetRoute{Owner: c.owner, NetworkMode: "restricted_ipv4_egress"}
+}
+
+// addRestoreNetworkSet adds a second restore pool set of c's owner, of the
+// given phases, bound to its prepared runtime by the staged claim digest.
+func addRestoreNetworkSet(c *restoreNetworkCase, from, id string, slot int, phases ...string) {
+	p := c.prepared[from]
+	p.OperationID = id
+	staged := restoreStageClaim(id, slot, p)
+	raw, _ := json.Marshal(staged)
+	p.NetworkClaimSHA256 = generationDigest(raw)
+	c.prepared[id] = p
+	c.routes[id] = RecoveryFleetRoute{Owner: c.owner, NetworkMode: "restricted_ipv4_egress"}
+	c.claims[id] = map[string]poolClaim{}
+	for _, phase := range phases {
+		v := staged
+		if phase == "intent" {
+			v = poolBase(staged)
+		}
+		c.claims[id][phase] = v
+	}
+}
+
 // An unreleased restore claim holds its slot and host link name against
 // every other unreleased claim; a released one holds neither. The unbound
 // refusal comes only after every other pool rule passed, and names the
 // smallest unbound ID.
 func TestRebootInventoryRestoreNetworkPoolRules(t *testing.T) {
 	full := []string{"intent", "staged", "activation-intent", "active", "released"}
-	ordinary := func(c *restoreNetworkCase, id string, slot int, released bool) {
-		p := PersistentOwnership{OperationID: id, NetworkMode: "restricted_ipv4_egress", BootID: "old-boot", Helper: ProcessIdentity{2000000100, 1000}, PreparedAtUTC: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)}
-		claim := poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: slot, Owner: recoveryOwner(p), Uplink: "eth0", CreatedAt: p.PreparedAtUTC.Add(-time.Second), HostPolicySHA256: strings.Repeat("c", 64), NamespacePolicySHA256: strings.Repeat("d", 64), HostIfIndex: 13}
-		raw, _ := json.Marshal(claim)
-		p.NetworkClaimSHA256 = generationDigest(raw)
-		c.claims[id] = map[string]poolClaim{"intent": poolBase(claim), "active": claim}
-		if released {
-			c.claims[id]["released"] = claim
-		}
-		c.prepared[id] = p
-		c.routes[id] = RecoveryFleetRoute{Owner: c.owner, NetworkMode: "restricted_ipv4_egress"}
-	}
+	ordinary := addOrdinaryNetworkSet
 	other := strings.Repeat("c", 32)
 	t.Run("slot_collision", func(t *testing.T) {
 		// Map order decides which set is read first; both orders must
@@ -303,6 +341,29 @@ func TestRebootInventoryRestoreNetworkPoolRules(t *testing.T) {
 				t.Fatalf("refusal %v", err)
 			}
 		}
+	})
+	// Two unreleased restore sets: whichever map order reads first, the
+	// second is checked by the restore form's own collision rule, so these
+	// cases decide its slot and link checks without depending on map order.
+	t.Run("restore_slot_collision", func(t *testing.T) {
+		c, id := newRestoreNetworkCase(full[:4]...)
+		addRestoreNetworkSet(c, id, other, 1, full[:2]...)
+		if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
+			t.Fatalf("refusal %v", err)
+		}
+	})
+	t.Run("restore_link_collision", func(t *testing.T) {
+		c, id := newRestoreNetworkCase(full[:4]...)
+		addRestoreNetworkSet(c, id, strings.Repeat("a", 10)+strings.Repeat("c", 22), 2, full[:2]...)
+		if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
+			t.Fatalf("refusal %v", err)
+		}
+	})
+	t.Run("released_restores_hold_no_slot", func(t *testing.T) {
+		c, id := newRestoreNetworkCase(full...)
+		addRestoreNetworkSet(c, id, strings.Repeat("a", 10)+strings.Repeat("c", 22), 1, "intent", "staged", "released")
+		_, err := c.inspect()
+		restoreRefusal(t, err, RecoveryRefusalUnfinishedRestoreNetwork, restorePoolPath(strings.Repeat("a", 10)+strings.Repeat("c", 22), "released"))
 	})
 	t.Run("released_holds_no_slot", func(t *testing.T) {
 		c, id := newRestoreNetworkCase(full...)
