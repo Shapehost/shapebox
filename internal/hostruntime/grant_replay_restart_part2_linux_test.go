@@ -509,3 +509,61 @@ func TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart(t *testing.T) {
 		})
 	}
 }
+
+// Runtime (reboot) retirement keeps no helper memory: RetireRegisteredRoot
+// reads only the policy and the root-owned recovery journal, so every call is
+// a restarted helper. Crash and replay at every journal boundary (a real
+// process death) is TestRebootRetirementCrashReplayAtJournalBoundaries. Here:
+// an identical replay returns the recorded receipt; the same grant replayed
+// after another generation change (a later reboot) or once expired is
+// refused, and neither refusal changes the journal or the retained graph.
+func TestSEC15RebootRetirementGrantReplayAcrossHelperRestart(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned recovery journal requires root")
+	}
+	input := rebootCrashFixture(t)
+	observe := func(context.Context) (GenerationObservation, error) { return input.Observation, nil }
+	first, e := RetireRegisteredRoot(context.Background(), input.Policy, input.Execution, observe)
+	if e != nil || !first.ValidFor(input.Execution.Command, input.Execution.Graph) {
+		t.Fatal("retire", e)
+	}
+	q := recoveryInventoryFromCommand(input.Execution.Command, input.Execution.Graph)
+	journalDir := filepath.Join(input.Policy.StateDirectory, rebootRootKey(q.FleetProfile.Workspace))
+	journal := readFiles(t, journalDir)
+	for i := 0; i < 2; i++ {
+		again, e := RetireRegisteredRoot(context.Background(), input.Policy, input.Execution, observe)
+		if e != nil || !sameJSON(t, first, again) {
+			t.Fatal("replay", i, e)
+		}
+	}
+	later := input.Observation.Generation
+	later.BootID = "31234567-89ab-cdef-0123-456789abcdef"
+	rebooted := func(context.Context) (GenerationObservation, error) {
+		return GenerationObservation{Version: 1, Scope: "generation_observation", Generation: later, SHA256: later.hash()}, nil
+	}
+	if r, e := RetireRegisteredRoot(context.Background(), input.Policy, input.Execution, rebooted); e == nil || r.ValidFor(input.Execution.Command, input.Execution.Graph) {
+		t.Fatal("replay to another generation accepted", e)
+	}
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	policy := input.Policy
+	policy.PublicKey = signer.PublicKey()
+	c, g := input.Execution.Command, input.Execution.Graph
+	old := time.Now().UTC().Add(-time.Minute)
+	expired, e := signer.SignCheckpoint(executiongrant.RebootRetirementScope, c.SHA256For(g), q.NodeID, input.Observation.SHA256, c.OperationID, old, old.Add(30*time.Second))
+	if e != nil {
+		t.Fatal(e)
+	}
+	stale := input.Execution
+	stale.Grant = expired
+	if r, e := RetireRegisteredRoot(context.Background(), policy, stale, observe); e == nil || r.ValidFor(c, g) {
+		t.Fatal("expired retirement grant accepted", e)
+	}
+	if !sameFiles(journal, readFiles(t, journalDir)) {
+		t.Fatal("refused replay changed the recovery journal")
+	}
+	graph, e := InspectRecoveryInventory(context.Background(), q)
+	if e != nil || graph.SHA256() != g.SHA256() {
+		t.Fatal("retained root changed", e)
+	}
+}
