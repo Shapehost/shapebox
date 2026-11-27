@@ -41,7 +41,7 @@ object-store provider acceptance runbook
 | `AGENTS_CLOUD_TEST_S3_ENDPOINT` | a bare `https://host[:port]` origin: no user info, path, query or fragment |
 | `AGENTS_CLOUD_TEST_S3_BUCKET` | retention bucket. It must start with `agents-cloud-test-` and already exist (TLS mode never creates it) |
 | `AGENTS_CLOUD_TEST_S3_REGION` | provider region (required) |
-| `AGENTS_CLOUD_TEST_S3_CREDENTIALS_FILE` | path to a regular file, not a symlink, mode `0600` or stricter, at most 4 KiB |
+| `AGENTS_CLOUD_TEST_S3_CREDENTIALS_FILE` | path to a regular file, not a symlink (opened with `O_NOFOLLOW` and checked by `fstat`), mode `0600` or stricter, at most 4 KiB |
 | `AGENTS_CLOUD_TEST_S3_CA_FILE` | optional PEM bundle (at most 16 certificates and 64 KiB, not a symlink). When it is set, it replaces the system roots, as `ca_file` does for a node destination |
 
 The credentials file holds `key=value` lines. Blank lines and lines that start
@@ -72,7 +72,8 @@ trust.
   buckets, named `agents-cloud-test-sec04-<random>` in both modes, so a
   bucket-policy guard that excludes `agents-cloud-test-*` leaves them working.
 - **Dedicated bucket.** Before any test writes, the retention contract lists
-  the whole bucket and its multipart uploads. It refuses the run if any key
+  every object version and delete marker in the bucket (so noncurrent
+  history counts too) and its multipart uploads. It refuses the run if any key
   lies outside `m4-retention-contract/` (the namespace every run's random
   prefix lives in), if a listing fails or is truncated without a token, or if
   the inventory exceeds 20 pages. Leftovers from an earlier interrupted

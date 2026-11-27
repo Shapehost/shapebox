@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -261,6 +262,14 @@ func TestContractCredentialsFile(t *testing.T) {
 	if _, e := readContractCredentials(t.TempDir()); e == nil {
 		t.Error("directory accepted")
 	}
+	// A FIFO must be refused without blocking the open.
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if e := syscall.Mkfifo(fifo, 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := readContractCredentials(fifo); e == nil {
+		t.Error("fifo accepted")
+	}
 }
 
 func TestContractCredentialsNeverFormatted(t *testing.T) {
@@ -277,30 +286,37 @@ func TestContractCredentialsNeverFormatted(t *testing.T) {
 
 type fakeInventory struct {
 	pages   [][]string
+	markers []string // delete markers, returned on the first page
 	uploads []string
 	listErr error
 	upTrunc bool
 	noToken bool
 }
 
-func (f *fakeInventory) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+func (f *fakeInventory) ListObjectVersions(_ context.Context, in *s3.ListObjectVersionsInput, _ ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	page := 0
-	if in.ContinuationToken != nil {
-		fmt.Sscan(*in.ContinuationToken, &page)
+	if in.KeyMarker != nil {
+		fmt.Sscan(*in.KeyMarker, &page)
 	}
-	out := &s3.ListObjectsV2Output{}
+	out := &s3.ListObjectVersionsOutput{}
 	if page < len(f.pages) {
 		for _, k := range f.pages[page] {
-			out.Contents = append(out.Contents, types.Object{Key: aws.String(k)})
+			out.Versions = append(out.Versions, types.ObjectVersion{Key: aws.String(k), VersionId: aws.String("v")})
+		}
+	}
+	if page == 0 {
+		for _, k := range f.markers {
+			out.DeleteMarkers = append(out.DeleteMarkers, types.DeleteMarkerEntry{Key: aws.String(k), VersionId: aws.String("m")})
 		}
 	}
 	if page+1 < len(f.pages) {
 		out.IsTruncated = aws.Bool(true)
 		if !f.noToken {
-			out.NextContinuationToken = aws.String(fmt.Sprint(page + 1))
+			out.NextKeyMarker = aws.String(fmt.Sprint(page + 1))
+			out.NextVersionIdMarker = aws.String("v")
 		}
 	}
 	return out, nil
@@ -317,7 +333,7 @@ func TestRequireDedicatedBucket(t *testing.T) {
 	r := contractRetentionRoot
 	ok := []*fakeInventory{
 		{},
-		{pages: [][]string{{r + "a/x"}, {r + "b/y"}}, uploads: []string{r + "c/z"}},
+		{pages: [][]string{{r + "a/x"}, {r + "b/y"}}, uploads: []string{r + "c/z"}, markers: []string{r + "d/w"}},
 	}
 	for i, f := range ok {
 		if e := requireDedicatedBucket(context.Background(), f, "b", r); e != nil {
@@ -333,6 +349,7 @@ func TestRequireDedicatedBucket(t *testing.T) {
 		"foreign object later page": {pages: [][]string{{r + "a"}, {r + "b", "other"}}},
 		"lookalike root":            {pages: [][]string{{strings.TrimSuffix(r, "/") + "-x/k"}}},
 		"foreign upload":            {uploads: []string{"prod/chunk"}},
+		"foreign delete marker":     {markers: []string{"prod/deleted"}},
 		"truncated uploads":         {upTrunc: true},
 		"list error":                {listErr: errors.New("denied")},
 		"missing token":             {pages: [][]string{{r + "a"}, {r + "b"}}, noToken: true},

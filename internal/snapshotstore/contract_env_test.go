@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -233,9 +234,17 @@ func readContractCredentials(path string) (contractCredentials, error) {
 }
 
 // readBoundedRegular refuses symlinks, non-regular files, oversized files and,
-// when ownerOnly, any group or other permission bit.
+// when ownerOnly, any group or other permission bit. The checks run by fstat on
+// the descriptor opened with O_NOFOLLOW, so a path swapped between check and
+// read cannot substitute another file. O_NONBLOCK keeps a FIFO from blocking
+// the open; it is refused as non-regular.
 func readBoundedRegular(path string, limit int64, ownerOnly bool) ([]byte, error) {
-	info, e := os.Lstat(path)
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, errors.New("cannot open file (symlinks are refused)")
+	}
+	defer f.Close()
+	info, e := f.Stat()
 	if e != nil {
 		return nil, errors.New("cannot stat file")
 	}
@@ -248,11 +257,6 @@ func readBoundedRegular(path string, limit int64, ownerOnly bool) ([]byte, error
 	if info.Size() > limit {
 		return nil, errors.New("file too large")
 	}
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, errors.New("cannot open file")
-	}
-	defer f.Close()
 	raw, e := io.ReadAll(io.LimitReader(f, limit+1))
 	if e != nil || int64(len(raw)) > limit {
 		return nil, errors.New("cannot read bounded file")
@@ -261,35 +265,42 @@ func readBoundedRegular(path string, limit int64, ownerOnly bool) ([]byte, error
 }
 
 type bucketInventory interface {
-	ListObjectsV2(context.Context, *s3.ListObjectsV2Input, ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
+	ListObjectVersions(context.Context, *s3.ListObjectVersionsInput, ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error)
 	ListMultipartUploads(context.Context, *s3.ListMultipartUploadsInput, ...func(*s3.Options)) (*s3.ListMultipartUploadsOutput, error)
 }
 
-// requireDedicatedBucket refuses a bucket that holds any object or multipart
-// upload outside root, or whose inventory it cannot fully read. Used in TLS
-// mode before any destructive case runs.
+// requireDedicatedBucket refuses a bucket that holds any object version,
+// delete marker or multipart upload outside root, or whose inventory it cannot
+// fully read. Versions (not just current objects) are listed so a versioned
+// bucket whose foreign keys survive only as noncurrent versions or delete
+// markers is refused too. Used in TLS mode before any destructive case runs.
 func requireDedicatedBucket(ctx context.Context, api bucketInventory, bucket, root string) error {
-	var token *string
+	var keyMarker, versionMarker *string
 	for page := 0; ; page++ {
 		if page == maxDedicatedPages {
 			return errors.New("bucket inventory too large to prove it is dedicated")
 		}
-		out, e := api.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), ContinuationToken: token})
+		out, e := api.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{Bucket: aws.String(bucket), KeyMarker: keyMarker, VersionIdMarker: versionMarker})
 		if e != nil {
-			return errors.New("cannot list bucket to prove it is dedicated")
+			return errors.New("cannot list bucket versions to prove it is dedicated")
 		}
-		for _, o := range out.Contents {
-			if !strings.HasPrefix(aws.ToString(o.Key), root) {
+		for _, v := range out.Versions {
+			if !strings.HasPrefix(aws.ToString(v.Key), root) {
 				return errors.New("bucket is not dedicated: it holds objects outside " + root)
+			}
+		}
+		for _, m := range out.DeleteMarkers {
+			if !strings.HasPrefix(aws.ToString(m.Key), root) {
+				return errors.New("bucket is not dedicated: it holds delete markers outside " + root)
 			}
 		}
 		if !aws.ToBool(out.IsTruncated) {
 			break
 		}
-		if out.NextContinuationToken == nil {
-			return errors.New("bucket listing truncated without a continuation token")
+		if out.NextKeyMarker == nil && out.NextVersionIdMarker == nil {
+			return errors.New("bucket listing truncated without a continuation marker")
 		}
-		token = out.NextContinuationToken
+		keyMarker, versionMarker = out.NextKeyMarker, out.NextVersionIdMarker
 	}
 	uploads, e := api.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(bucket)})
 	if e != nil {
