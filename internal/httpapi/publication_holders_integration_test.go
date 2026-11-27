@@ -43,6 +43,15 @@ func TestPublicationCredentialHolderRoutes(t *testing.T) {
 		{"GET", "/v1/publication-credential-holders?pool=lab", "", admin, 400, `{"error":"invalid_request"}`},
 		{"GET", "/v1/publication-credential-holders?node=a&node=b", "", admin, 400, `{"error":"invalid_request"}`},
 		{"GET", "/v1/publication-credential-holders/revoke?node=a", "", admin, 400, `{"error":"query_not_supported"}`},
+		// The query exception is the listing alone: not a POST to the same
+		// path, not a near path, not another route, and a non-administrator
+		// with a valid filter learns nothing.
+		{"GET", "/v1/publication-credential-holders?node=node-a", "", owner, 403, `{"error":"unauthorized"}`},
+		{"POST", "/v1/publication-credential-holders?node=node-a", `{"node_id":"node-a","role":"collector"}`, admin, 400, `{"error":"query_not_supported"}`},
+		{"POST", "/v1/publication-credential-holders/revoke?node=a", `{"holder_id":"` + strings.Repeat("1", 32) + `"}`, admin, 400, `{"error":"query_not_supported"}`},
+		{"GET", "/v1/publication-credential-holders/?node=a", "", admin, 400, `{"error":"query_not_supported"}`},
+		{"GET", "/v1/nodes/node-a?node=a", "", admin, 400, `{"error":"query_not_supported"}`},
+		{"GET", "/v1/projects/project/machines?node=a", "", owner, 400, `{"error":"query_not_supported"}`},
 		{"POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector"}`, admin, 409, `{"error":"publication_backend_unconfigured"}`},
 		{"POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"owner"}`, admin, 400, `{"error":"invalid_request"}`},
 		{"POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector","credential":"x"}`, admin, 400, `{"error":"invalid_request"}`},
