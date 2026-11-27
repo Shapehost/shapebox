@@ -209,6 +209,12 @@ unreadable). The control plane stores it like any other capability and never
 refuses a heartbeat for it. Tearing the host down removes the file with the
 rest of the state directory, so a re-enrolled node starts at floor 0.
 
+The floor is an interlock against mistakes, not a boundary (design §3.5). The
+state directory belongs to the agent user (UID 61002, mode `0700`), so a
+compromised agent can rewrite the file: raise it to deny later releases on
+this node until host root repairs it, or lower or delete it. Installing an
+older binary still needs host root.
+
 Releases before this change exit 1 on revocation (`node agent failed:
 control-plane request failed`). systemd then restarts the agent until the start
 limit (`Start request repeated too quickly`) leaves the unit `failed`; systemd

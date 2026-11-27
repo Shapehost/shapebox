@@ -45,7 +45,11 @@ func releaseCommand(args []string, out io.Writer) error {
 		return errors.New("release requires manifest, signature, archive, trusted-key, explicit version/os/arch, and a new destination for extract")
 	}
 	floor := 0
-	if *minEpoch != "" {
+	minEpochSet := false
+	flags.Visit(func(f *flag.Flag) { minEpochSet = minEpochSet || f.Name == "min-security-epoch" })
+	// An explicitly empty value (an unset shell variable) is refused, not read as
+	// "no floor": the operator asked for a check.
+	if minEpochSet {
 		if !decimalEpoch.MatchString(*minEpoch) {
 			return errors.New("release --min-security-epoch must be a decimal integer from 0 to 65535")
 		}

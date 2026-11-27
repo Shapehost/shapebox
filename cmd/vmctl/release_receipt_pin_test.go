@@ -139,7 +139,7 @@ func TestReleaseMinSecurityEpochFlag(t *testing.T) {
 	if e := releaseCommand(append(append([]string{}, args...), "--min-security-epoch", "65535"), io.Discard); e != nil {
 		t.Fatal(e)
 	}
-	for _, bad := range []string{"-1", "65536", "01", "00", "1.0", "0x1", "+1", " 1", "one", "99999999999999999999"} {
+	for _, bad := range []string{"-1", "65536", "01", "00", "1.0", "0x1", "+1", " 1", "one", "99999999999999999999", ""} {
 		var out bytes.Buffer
 		if e := releaseCommand(append(append([]string{}, args...), "--min-security-epoch", bad), &out); e == nil || out.Len() != 0 {
 			t.Fatalf("--min-security-epoch %q accepted", bad)
