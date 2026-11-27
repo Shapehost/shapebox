@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestexecjob"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 )
 
@@ -549,5 +550,119 @@ func TestSEC15TransitionLaunchClaimRefusesReplayAfterRestart(t *testing.T) {
 	}
 	if starts != 0 {
 		t.Fatal("replayed launch started a runtime", starts)
+	}
+}
+
+// A stop grant names one stop operation. After the authorized stop, a
+// restarted helper answers the identical replay with the journaled terminal
+// record (with its shutdown proof) and never reaches a backend; another stop
+// operation for the same start is refused.
+func TestSEC15StopGrantReplayAcrossHelperRestart(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned journals")
+	}
+	m := persistentFixture(t)
+	s := observationFixture()
+	s.ProfileSHA256 = profileHash(m.p)
+	m.active = s
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	intent := s
+	intent.State = "starting"
+	intent.GuestBootID = ""
+	intent.Evidence = Evidence{}
+	if err := writeExclusive(dir, s.OperationID+".intent.json", intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExclusive(dir, s.OperationID+".started.json", s); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := persistentLock(m.p.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.lock = lock
+	backend := &authorizedShutdownFake{}
+	m.session = backend
+	stopID := strings.Repeat("d", 32)
+	first, err := m.StopAuthorized(context.Background(), s.OperationID, s.CommandSHA256, stopID)
+	if err != nil || first.Shutdown == nil || first.Shutdown.StopOperationID != stopID || backend.calls != 1 {
+		t.Fatal(first, err, backend.calls)
+	}
+	n := restartedHelper(t, m, false, nil)
+	for i := 0; i < 2; i++ {
+		replay, err := n.StopAuthorized(context.Background(), s.OperationID, s.CommandSHA256, stopID)
+		if err != nil || !sameJSON(t, first, replay) {
+			t.Fatal("replay", i, replay, err)
+		}
+	}
+	if _, err = n.StopAuthorized(context.Background(), s.OperationID, s.CommandSHA256, strings.Repeat("f", 32)); !errors.Is(err, ErrProfileConflict) {
+		t.Fatal("other stop operation accepted after restart", err)
+	}
+	if backend.calls != 1 || n.session != nil {
+		t.Fatal("replayed stop reached a backend", backend.calls, n.session)
+	}
+}
+
+// An exec-job start grant names one job. A restarted helper that holds a
+// live session to the same guest answers the replayed start grant by
+// observing the job; it never sends a second start frame. After a crash
+// between the durable job intent and the start frame, the replay observes a
+// job the guest never saw (job_not_found) and still never sends the start.
+func TestSEC15ExecJobStartGrantReplayAcrossHelperRestart(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(map[bool]string{false: "started", true: "crash-after-intent"}[crash], func(t *testing.T) {
+			guest := &fakeJobGuest{}
+			m, c, s := jobFixture(t, guest)
+			start := jobGrant(t, s, guestexecjob.ActionStart, c)
+			startFrames := func() int {
+				n := 0
+				for _, op := range guest.ops() {
+					if op == "exec_job_start" {
+						n++
+					}
+				}
+				return n
+			}
+			want := 1
+			if crash {
+				want = 0
+				crashed := false
+				_, stop := durableTrace(t, func(op durableOp) error {
+					if !crashed && op.Done && op.Kind == "dirfsync" && op.Label == "dir:guest-exec-jobs" {
+						if _, e := os.Lstat(filepath.Join(m.p.Workspace, "guest-exec-jobs", c.JobID+".json")); e == nil {
+							crashed = true
+							return errors.New("simulated crash")
+						}
+					}
+					return nil
+				})
+				if _, e := m.ExecJob(context.Background(), guestexecjob.ActionStart, c, start, s.PublicKey()); e == nil || !crashed {
+					t.Fatal("crash not reported", e, crashed)
+				}
+				stop()
+			} else if o, e := m.ExecJob(context.Background(), guestexecjob.ActionStart, c, start, s.PublicKey()); e != nil || o.State != guestexecjob.StateRunning {
+				t.Fatalf("start: %+v %v", o, e)
+			}
+			if startFrames() != want {
+				t.Fatal("start frames before restart", startFrames())
+			}
+			next := &jobSession{persistentSession: persistentSession{vsock: m.session.(*jobSession).vsock}}
+			n := restartedHelper(t, m, true, next)
+			for i := 0; i < 2; i++ {
+				o, e := n.ExecJob(context.Background(), guestexecjob.ActionStart, c, start, s.PublicKey())
+				if !crash && (e != nil || o.State != guestexecjob.StateRunning || o.ValidateFor(c) != nil) {
+					t.Fatalf("replay %d: %+v %v", i, o, e)
+				}
+				if crash && (e != nil || o.State != guestexecjob.StateUnknown || o.ErrorCode != guestexecjob.ErrorJobNotFound) {
+					t.Fatalf("replay after crash %d: %+v %v", i, o, e)
+				}
+			}
+			if startFrames() != want || guest.starts != want {
+				t.Fatal("replayed start grant resent the start", startFrames(), guest.starts)
+			}
+		})
 	}
 }
