@@ -196,17 +196,6 @@ func TestTriggerRowConditions(t *testing.T) {
 	}
 }
 
-func TestTriggerChildInFlightIsAMiss(t *testing.T) {
-	h := newHost()
-	step(h.fakeFS, 6, false)
-	h.put(tCG+"/supervisor/cgroup.procs", "100\n101\n")
-	r, _ := Trigger(h, request("K5", "helper"))
-	if r.Decision != "missed:child" || len(h.killed) != 0 {
-		t.Fatalf("decision %q", r.Decision)
-	}
-	frozenAtEnd(t, h)
-}
-
 func TestTriggerFreezeNotConfirmedIsAMiss(t *testing.T) {
 	h := newHost()
 	step(h.fakeFS, 6, false)
@@ -251,24 +240,36 @@ func TestTriggerNoSystemdProofIsAnError(t *testing.T) {
 	frozenAtEnd(t, h)
 }
 
-func TestTriggerNodeRowsDoNotFreeze(t *testing.T) {
+func nodeFrozenAtEnd(t *testing.T, h *fakeHost) {
+	t.Helper()
+	if got := string(h.files[nodeCG+"/cgroup.freeze"]); got != "0\n" {
+		t.Fatalf("node left frozen: %q (writes %v)", got, h.writes)
+	}
+}
+
+func TestTriggerNodeRowsFreezeTheNodeNotTheHelper(t *testing.T) {
 	h := newHost()
 	step(h.fakeFS, 12, true)
 	r, e := Trigger(h, request("K12", "node"))
-	if e != nil || r.Decision != Killed || r.Froze || len(h.writes) != 0 || h.killed[0] != 200 {
+	if e != nil || r.Decision != Killed || !r.Froze || h.killed[0] != 200 {
 		t.Fatalf("decision %q err %v writes %v killed %v", r.Decision, e, h.writes, h.killed)
 	}
+	if len(h.writes) != 2 || h.writes[0] != nodeCG+"/cgroup.freeze=1" || h.writes[1] != nodeCG+"/cgroup.freeze=0" {
+		t.Fatalf("writes %v", h.writes)
+	}
+	frozenAtEnd(t, h)
+	nodeFrozenAtEnd(t, h)
 	h = newHost()
 	step(h.fakeFS, 7, true)
 	r, e = Trigger(h, request("K11", "node"))
-	if e != nil || r.Decision != Killed || r.Froze {
+	if e != nil || r.Decision != Killed {
 		t.Fatalf("K11: %q %v", r.Decision, e)
 	}
 	h = newHost()
 	cmd, receipt, _ := InboxNames(tNS, tCMD)
 	h.put(cmd, `{"id":"`+tCMD+`"}`)
 	q := request("K1", "node")
-	q.Command, q.NodeState = tCMD, tNS
+	q.Command = tCMD
 	if r, e = Trigger(h, q); e != nil || r.Decision != Killed || r.StepReached != 1 {
 		t.Fatalf("K1: %q %v", r.Decision, e)
 	}
@@ -277,6 +278,62 @@ func TestTriggerNodeRowsDoNotFreeze(t *testing.T) {
 	h.put(receipt, `{}`)
 	if r, _ = Trigger(h, q); r.Decision != "missed:passed" || len(h.killed) != 0 {
 		t.Fatalf("K1 acked: %q", r.Decision)
+	}
+}
+
+// An empty inbox file (writeCommandImmutable between create and write) makes
+// the restarted agent refuse every command: never kill the node then.
+func TestTriggerNodeNeverKillsWithAnIncompleteInboxFile(t *testing.T) {
+	for _, body := range []string{"", `{"id"`} {
+		h := newHost()
+		step(h.fakeFS, 12, true)
+		other := tNS + "/command-inbox/" + tOWN + ".receipt.json"
+		h.onFreeze = func() { h.put(other, body) }
+		r, e := Trigger(h, request("K12", "node"))
+		if e != nil || r.Decision != "missed:inbox" || len(h.killed) != 0 || len(r.InboxEmpty) != 1 {
+			t.Fatalf("%q: decision %q err %v killed %v", body, r.Decision, e, h.killed)
+		}
+		nodeFrozenAtEnd(t, h)
+	}
+	h := newHost()
+	cmd, _, _ := InboxNames(tNS, tCMD)
+	h.put(cmd, `{"id":"`+tCMD+`"}`)
+	h.onFreeze = func() { h.put(tNS+"/command-inbox/"+tOWN+".command.json", "") }
+	q := request("K1", "node")
+	q.Command = tCMD
+	if r, _ := Trigger(h, q); r.Decision != "missed:inbox" || len(h.killed) != 0 {
+		t.Fatalf("K1: %q", r.Decision)
+	}
+}
+
+// K3 and K4 markers are empty directories: no listing is required.
+func TestTriggerDirectoryMarkersAreEmptyDirectories(t *testing.T) {
+	for kill, s := range map[string]int{"K3": 4, "K4": 5} {
+		h := newHost()
+		step(h.fakeFS, s, false)
+		n := names(tOWN)
+		if l, _ := h.List(n.OwnerDir); s == 4 && len(l) != 0 {
+			t.Fatalf("owner dir not empty: %v", l)
+		}
+		r, e := Trigger(h, request(kill, "helper"))
+		if e != nil || r.Decision != Killed || r.StepReached != s {
+			t.Errorf("%s: %q %v step %d", kill, r.Decision, e, r.StepReached)
+		}
+	}
+}
+
+// Any process in the supervisor besides the helper, such as an in-flight
+// `ip netns add` that would outlive the kill (LNX-18 race), is a miss.
+func TestTriggerAnyOtherSupervisorProcessIsAMiss(t *testing.T) {
+	for _, procs := range []string{"100\n101\n", "101\n", "", "100\nx\n"} {
+		h := newHost()
+		step(h.fakeFS, 9, true)
+		h.onFreeze = func() { h.put(tCG+"/supervisor/cgroup.procs", procs) }
+		r, _ := Trigger(h, request("K7", "helper"))
+		if r.Decision != "missed:child" || len(h.killed) != 0 {
+			t.Errorf("procs %q: decision %q", procs, r.Decision)
+		}
+		frozenAtEnd(t, h)
 	}
 }
 
@@ -296,7 +353,8 @@ func TestTriggerRefusals(t *testing.T) {
 		"names":                      func(_ *fakeHost, q *Request) { q.Workspace = "rel" },
 		"unit_not_running":           func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveState"] = "activating" },
 		"unit_pacing":                func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveEnterTimestampMonotonic"] = "990000000" },
-		"supervisor_not_thawed":      func(h *fakeHost, _ *Request) { h.put(tCG+"/supervisor/cgroup.freeze", "1\n") },
+		"cgroup_not_thawed":          func(h *fakeHost, _ *Request) { h.put(tCG+"/supervisor/cgroup.freeze", "1\n") },
+		"node_state_only_for_node_rows": func(_ *fakeHost, q *Request) { q.NodeState = tNS },
 		"main_pid_cgroup":            func(h *fakeHost, _ *Request) { h.cgroups[100] = "/system.slice/other.service" },
 	}
 	for name, mutate := range cases {

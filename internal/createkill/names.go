@@ -135,3 +135,11 @@ func InboxNames(state, command string) (cmd, receipt string, err error) {
 	}
 	return cmd, receipt, nil
 }
+
+// InboxDir is the node command inbox directory.
+func InboxDir(state string) (string, error) {
+	if !filepath.IsAbs(state) || filepath.Clean(state) != state || state == "/" {
+		return "", errNames
+	}
+	return hostpath.Join(state, "command-inbox")
+}

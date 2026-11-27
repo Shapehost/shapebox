@@ -170,6 +170,10 @@ func newHost() *fakeHost {
 	h.put(sup+"/cgroup.freeze", "0\n")
 	h.put(sup+"/cgroup.events", "populated 1\nfrozen 0\n")
 	h.put(sup+"/cgroup.procs", "100\n")
+	node := "/sys/fs/cgroup/system.slice/agents-cloud-node.service"
+	h.put(node+"/cgroup.freeze", "0\n")
+	h.put(node+"/cgroup.events", "populated 1\nfrozen 0\n")
+	h.mkdir(tNS + "/command-inbox")
 	return h
 }
 
@@ -240,6 +244,12 @@ func (h *fakeHost) Metrics() (string, error) {
 	return h.metrics, nil
 }
 
+const nodeCG = "/sys/fs/cgroup/system.slice/agents-cloud-node.service"
+
 func request(kill, target string) Request {
-	return Request{RunID: tRun, Confirm: tRun, Expect: tID, Kill: kill, Target: target, Operation: tOP, Workspace: tWS, CgroupRoot: tCG, Timeout: time.Minute}
+	q := Request{RunID: tRun, Confirm: tRun, Expect: tID, Kill: kill, Target: target, Operation: tOP, Workspace: tWS, CgroupRoot: tCG, Timeout: time.Minute}
+	if target == "node" {
+		q.NodeState = tNS
+	}
+	return q
 }

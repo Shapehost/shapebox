@@ -78,6 +78,7 @@ type Receipt struct {
 	Observed     *Observation      `json:"observed,omitempty"`
 	InboxCommand *Record           `json:"inbox_command,omitempty"`
 	InboxReceipt *Record           `json:"inbox_receipt,omitempty"`
+	InboxEmpty   []Record          `json:"inbox_incomplete,omitempty"`
 	Supervisor   []int             `json:"supervisor_procs,omitempty"`
 	StepReached  int               `json:"step_reached"`
 	KilledPID    int               `json:"killed_pid,omitempty"`
@@ -143,6 +144,8 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 		return refuse(r, "operation")
 	case k.Inbox != (q.Command != ""):
 		return refuse(r, "command_only_for_inbox_row")
+	case k.Target == NodeUnit && q.NodeState == "" || k.Target == HelperUnit && q.NodeState != "":
+		return refuse(r, "node_state_only_for_node_rows")
 	case q.Timeout <= 0 || q.Timeout > 10*time.Minute:
 		return refuse(r, "timeout")
 	case h.Euid() != 0:
@@ -158,9 +161,14 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 	if e != nil {
 		return refuse(r, "names")
 	}
-	var cmdPath, receiptPath string
+	var cmdPath, receiptPath, inboxDir string
 	if k.Inbox {
 		if cmdPath, receiptPath, e = InboxNames(q.NodeState, q.Command); e != nil {
+			return refuse(r, "inbox_names")
+		}
+	}
+	if k.Target == NodeUnit {
+		if inboxDir, e = InboxDir(q.NodeState); e != nil {
 			return refuse(r, "inbox_names")
 		}
 	}
@@ -177,18 +185,21 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 	case e != nil || enter <= 0 || h.Now()-time.Duration(enter)*time.Microsecond < MinUptime:
 		return refuse(r, "unit_pacing")
 	}
-	freeze, events := names.Supervisor+"/cgroup.freeze", names.Supervisor+"/cgroup.events"
-	if k.Target == HelperUnit {
-		b, e := h.ReadFile(freeze, 16)
-		if e != nil || strings.TrimSpace(string(b)) != "0" {
-			return refuse(r, "supervisor_not_thawed")
-		}
-	}
 	root := q.CgroupRoot
 	if root == "" {
 		root = hostruntime.DelegatedCgroupRoot
 	}
 	wantCgroup := unitCgroup(root, k.Target)
+	// The frozen cgroup: the helper's supervisor (VMMs are elsewhere), or the
+	// node unit's own cgroup (runbook G1 items 3 and 6).
+	frozenCG := names.Supervisor
+	if k.Target == NodeUnit {
+		frozenCG = "/sys/fs/cgroup" + wantCgroup
+	}
+	freeze, events := frozenCG+"/cgroup.freeze", frozenCG+"/cgroup.events"
+	if b, e := h.ReadFile(freeze, 16); e != nil || strings.TrimSpace(string(b)) != "0" {
+		return refuse(r, "cgroup_not_thawed")
+	}
 	if cg, e := h.ProcCgroup(pid); e != nil || cg != wantCgroup {
 		return refuse(r, "main_pid_cgroup")
 	}
@@ -269,48 +280,40 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 		r.Decision, r.KilledPID = Killed, pid
 	}
 
-	if k.Target == NodeUnit {
-		// A node kill does not stop the helper's create, so the helper is
-		// not frozen (runbook G1 item 6); the record set is informational.
-		observe()
-		r.Observed, r.StepReached = &o, o.Reached()
-		if k.Inbox {
-			r.StepReached = 1
-			if c, rc := inbox(); c.State != Complete || rc.State != Absent {
-				r.Decision = "missed:passed"
-				return r, nil
-			}
-		} else if !k.marker(o) {
-			r.Decision = "missed:passed"
-			return r, nil
+	r.Froze = true
+	t0 := h.Now()
+	if e := h.WriteControl(freeze, "1"); e != nil {
+		r.Errors = append(r.Errors, "freeze: "+e.Error())
+	}
+	thawed := false
+	thaw := func() {
+		if thawed {
+			return
 		}
+		thawed = true
+		if e := h.WriteControl(freeze, "0"); e != nil {
+			r.Errors = append(r.Errors, "thaw: "+e.Error())
+		}
+		r.FrozenMS = int64((h.Now() - t0) / time.Millisecond)
+	}
+	defer thaw()
+	if r.Decision = awaitFrozen(h, events, t0); r.Decision == "" {
+		if k.Target == HelperUnit {
+			r.Decision = decideHelper(h, k, names, &o, r, pid, observe)
+		} else {
+			r.Decision = decideNode(h, k, &o, r, inboxDir, inbox, observe)
+		}
+	}
+	if r.Decision == "" && h.Now()-t0 > killDeadline {
+		r.Decision = "missed:deadline"
+	}
+	if r.Decision == "" {
+		// cgroup v2 delivers SIGKILL to a frozen task (runbook G1 item 7).
 		kill()
-	} else {
-		r.Froze = true
-		t0 := h.Now()
-		if e := h.WriteControl(freeze, "1"); e != nil {
-			r.Errors = append(r.Errors, "freeze: "+e.Error())
-		}
-		thawed := false
-		thaw := func() {
-			if thawed {
-				return
-			}
-			thawed = true
-			if e := h.WriteControl(freeze, "0"); e != nil {
-				r.Errors = append(r.Errors, "thaw: "+e.Error())
-			}
-			r.FrozenMS = int64((h.Now() - t0) / time.Millisecond)
-		}
-		defer thaw()
-		r.Decision = decideFrozen(h, k, names, &o, r, events, t0, pid, observe)
-		if r.Decision == "" {
-			kill()
-		}
-		thaw()
-		if h.Now()-t0 > MaxFreeze {
-			r.Errors = append(r.Errors, "freeze exceeded 5s")
-		}
+	}
+	thaw()
+	if h.Now()-t0 > MaxFreeze {
+		r.Errors = append(r.Errors, "freeze exceeded 5s")
 	}
 	if r.Decision != Killed {
 		return r, nil
@@ -318,20 +321,22 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 	return r, proveKill(h, k.Target, pid, r, freeze)
 }
 
-// decideFrozen returns "" when the kill may proceed, or the miss.
-func decideFrozen(h Host, k Kill, names Names, o *Observation, r *Receipt, events string, t0 time.Duration, pid int, observe func() bool) string {
-	frozen := false
+// awaitFrozen waits up to 1 s for cgroup.events to report frozen.
+func awaitFrozen(h Host, events string, t0 time.Duration) string {
 	for {
 		b, e := h.ReadFile(events, 4096)
-		frozen = e == nil && strings.Contains("\n"+string(b), "\nfrozen 1")
-		if frozen || h.Now()-t0 >= time.Second {
-			break
+		if e == nil && strings.Contains("\n"+string(b), "\nfrozen 1") {
+			return ""
+		}
+		if h.Now()-t0 >= time.Second {
+			return "missed:freeze"
 		}
 		h.Sleep(pollEvery)
 	}
-	if !frozen {
-		return "missed:freeze"
-	}
+}
+
+// decideHelper returns "" when a frozen helper may be killed, or the miss.
+func decideHelper(h Host, k Kill, names Names, o *Observation, r *Receipt, pid int, observe func() bool) string {
 	observe()
 	r.Observed, r.StepReached = o, o.Reached()
 	procs, e := readProcs(h, names.Supervisor+"/cgroup.procs")
@@ -342,11 +347,48 @@ func decideFrozen(h Host, k Kill, names Names, o *Observation, r *Receipt, event
 	case !k.marker(*o):
 		return "missed:passed"
 	case e != nil || len(procs) != 1 || procs[0] != pid:
-		// A child (ip, nft, a copy) in flight is a step in progress, and an
-		// orphaned `ip netns add` is the LNX-18 race.
+		// Any process besides the helper: a child (ip, nft, a copy) in
+		// flight, and an `ip netns add` child that survives the helper kill
+		// is the LNX-18 race.
 		return "missed:child"
-	case h.Now()-t0 > killDeadline:
-		return "missed:deadline"
+	}
+	return ""
+}
+
+// decideNode returns "" when a frozen node agent may be killed. Every inbox
+// record must be complete: writeCommandImmutable creates before it writes,
+// and one empty file fails the restarted agent's whole inbox read.
+func decideNode(h Host, k Kill, o *Observation, r *Receipt, dir string, inbox func() (Record, Record), observe func() bool) string {
+	observe()
+	r.Observed, r.StepReached = o, o.Reached()
+	d := readDir(h, dir)
+	if d.Hostile {
+		return "missed:hostile"
+	}
+	for _, name := range d.Names {
+		p, e := hostpath.Join(dir, name)
+		if e != nil {
+			return "missed:hostile"
+		}
+		rec := ReadRecord(h, p)
+		if strings.HasSuffix(name, ".json") && rec.State != Complete || rec.State == Hostile {
+			r.InboxEmpty = append(r.InboxEmpty, rec)
+		}
+	}
+	if len(r.InboxEmpty) > 0 {
+		return "missed:inbox"
+	}
+	if k.Inbox {
+		r.StepReached = 1
+		c, rc := inbox()
+		r.InboxCommand, r.InboxReceipt = &c, &rc
+		if c.State != Complete || rc.State != Absent {
+			return "missed:passed"
+		}
+		return ""
+	}
+	if !k.marker(*o) {
+		return "missed:passed"
 	}
 	return ""
 }
@@ -385,12 +427,13 @@ func proveKill(h Host, unit string, pid int, r *Receipt, freeze string) error {
 		}
 		h.Sleep(50 * time.Millisecond)
 	}
-	if unit == HelperUnit {
-		if b, e := h.ReadFile(freeze, 16); e == nil {
-			r.FreezeAfter = strings.TrimSpace(string(b))
-		} else {
-			r.FreezeAfter = "unreadable"
-		}
+	if b, e := h.ReadFile(freeze, 16); e == nil {
+		r.FreezeAfter = strings.TrimSpace(string(b))
+	} else {
+		r.FreezeAfter = "unreadable"
+	}
+	if r.FreezeAfter != "0" {
+		return errors.New("cgroup still frozen after the kill")
 	}
 	return nil
 }
