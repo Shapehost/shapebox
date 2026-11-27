@@ -18,9 +18,6 @@ refuse() { echo "refused: $*"; exit 2; }
 [[ ${DAY-} =~ ^20[0-9]{6}$ ]] || refuse 'DAY must be prepended as YYYYMMDD'
 [[ ${TOOL_SHA-} =~ ^[0-9a-f]{64}$ ]] || refuse 'TOOL_SHA must be prepended as 64 lowercase hex digits'
 [ "${TOOL_SHA:0:8}" = "$TOOL8" ] || refuse 'TOOL_SHA must start with TOOL8'
-[ "$(id -u)" = 0 ] || refuse 'run as root'
-[ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
-[ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 # Install shape (H-N2 (1)-(3)); each absent value is G3's (M5) behaviour. The tool records
 # the shape at the first mutating step and refuses any later step with other values.
 case "${ENABLE_SERVICE-0}" in 0|1) ;; *) refuse 'ENABLE_SERVICE must be 0 or 1' ;; esac
@@ -29,6 +26,9 @@ case "${REBOOT_RECOVERY-0}" in 0|1) ;; *) refuse 'REBOOT_RECOVERY must be 0 or 1
 SHAPE=(--data-shape "${DATA_SHAPE-lab-image}")
 [ "${ENABLE_SERVICE-0}" = 1 ] && SHAPE+=(--enable-service)
 [ "${REBOOT_RECOVERY-0}" = 1 ] && SHAPE+=(--reboot-recovery)
+[ "$(id -u)" = 0 ] || refuse 'run as root'
+[ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
+[ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 S=/opt/agents-cloud-lab/release-n-install-$TOOL8-$DAY
 T=$S/release_n_lab02_install.py
 V=/opt/agents-cloud/bin/vmctl
