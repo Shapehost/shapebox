@@ -78,6 +78,10 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   commands. By default, storage pressure overwrites one fixed 256 MiB file per
   machine with `dd ... conv=fsync`, so the pressure is bounded and is released
   when the machine is deleted.
+- Optional `"preserve_on_failure": true` keeps a failed machine for typed
+  recovery instead of draining it. See
+  [preserving a failed machine](#preserving-a-failed-machine). It is off by
+  default, and without it every run behaves as described below.
 - Optional `keep_buckets_for` lists the histogram families whose buckets are
   recorded. The default is the step, HTTP, helper-call, readiness and
   heartbeat latency families. All other histograms keep only `_sum` and
@@ -121,7 +125,45 @@ The run has four phases, and every sample and event records its phase:
 
 A machine that reaches a state the workload cannot drive (for example
 `recovery_required` or `resume_refused`) is excluded from further actions, but
-the drain still tries to delete it.
+the drain still tries to delete it, unless `preserve_on_failure` kept it.
+
+## Preserving a failed machine
+
+With `"preserve_on_failure": true`, the run's **first** failed action
+(any action, including a session exec or a drain resume or delete) changes
+the run (`internal/soak/runner.go:342-347`, `internal/soak/preserve.go:93-111`):
+
+- the machine that action ran on is **kept**: the harness sends it no further
+  action of any kind. The drain neither resumes, stops nor deletes it, and
+  leaves its harness snapshots in place (`internal/soak/runner.go:584-631`);
+- the steady phase ends at once. Actions already running on other machines
+  finish. A later failure on another machine does not keep that machine;
+- every other harness machine and snapshot is drained as usual, and
+  `drain_remaining` does not count the kept ones;
+- `preserved.json` (0600) is written in the output directory at the failure
+  and rewritten after the drain, each time through a synced temporary file and
+  a rename, so it is always the previous or the new record and never a partial
+  one (`internal/soak/preserve.go:54-88`).
+
+`preserved.json` holds `run_id`, `written`, `drain_finished` (false in the
+record written at the failure; still false after the run means the harness
+died during the drain), `failure` (the failed event, as in `events.jsonl`) and
+`kept`: per machine its platform `machine_id`, harness `label`, last observed
+`state`, `last_success` (its last successful event before the failure, or
+null) and the IDs of its kept `snapshots`. A failed `create` the API refused
+has no machine, so `kept` is empty. The record carries platform IDs: quote the
+label, not the ID, in reports.
+
+A signal does not override the option. After a kept failure, SIGINT or
+SIGTERM still drains only the other machines. An action that the signal
+itself cancelled is not a failure to keep a machine for: a signal with no
+earlier failure drains everything, as without the option. A failure after the
+signal (for example a drain resume that fails) is the first failure and keeps
+its machine. A second signal still aborts at once.
+
+The report gains a `preserved_on_failure` check, which fails and names the
+kept labels when a machine was kept. Recovery of the kept machine is a
+separate, typed step; the harness never touches it again.
 
 ## Running
 
@@ -150,7 +192,8 @@ Output files (all 0600):
 
 | File | Content |
 | --- | --- |
-| `run.json` | run ID, phase start times, configuration summary and tolerances, `drain_remaining` |
+| `run.json` | run ID, phase start times, configuration summary and tolerances, `drain_remaining`; with `preserve_on_failure`, also `preserve_on_failure`, `preserved_failure` and the kept labels in `preserved` |
+| `preserved.json` | only with `preserve_on_failure` after a failure: the recovery record (see [preserving a failed machine](#preserving-a-failed-machine)) |
 | `samples.jsonl` | one line per target scrape: phase, success, an error category (`unreachable`, `status`, `parse`), and values keyed by series |
 | `events.jsonl` | one line per action: phase, worker, action, harness machine ordinal (`m00001`), outcome, error category, seconds, and the opaque operation ID when the API returned one |
 | `report.json`, `report.md` | the evaluated report |
@@ -201,6 +244,7 @@ control-plane reservation aggregates at both points.
 | `scrape_failure_ratio` | samples per target | failed / total > tolerance |
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
 | `run_complete` | run.json | the steady phase was interrupted by a signal |
+| `preserved_on_failure` | run.json (only with `preserve_on_failure`) | a failure kept a machine for recovery |
 | `leak_checks` | samples per target | no successful baseline or final sample for that target |
 | `control_plane_accounting` | samples | no target exports `agents_cloud_capacity_reserved_machines` at baseline and final |
 
