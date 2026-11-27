@@ -97,10 +97,10 @@ Existing tests that cover the same paths:
 
 ## Residuals
 
-- **Multipart cleanup is per installation, not per project.** The hourly
-  sweep (`internal/snapshotstore/maintenance.go:148`, run from
-  `internal/nodeclient/publication_collection.go:246`) aborts incomplete
-  multipart uploads older than an hour under any project's publication keys
+- **Multipart cleanup is per installation, not per project.** The sweep, at most every 6 h
+  when the node has no collection (`internal/snapshotstore/maintenance.go:148`, run from
+  `internal/nodeclient/publication_collection.go:246`, cadence and age `:21-24`, `:226`), aborts incomplete
+  multipart uploads older than 24 h under any project's publication keys
   in the installation. The engine never creates multipart uploads (each object
   is one conditional `PutObject`), so this cannot remove a committed object or
   a live publish of another project. It is covered by
