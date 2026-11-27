@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 // Verification results (design §3.6). With no signed checkpoints and no
@@ -160,14 +161,31 @@ const PageSize = 1000
 var ErrWriterRole = errors.New("audit: verifying role can write audit tables")
 
 // ErrFromSeqBeyondHead is a --from-seq past the chain head with no row at or
-// after it: there is nothing to verify, which is not a broken chain. Rows
-// past the head are still verified and fail as head_mismatch.
+// after it: there is nothing to verify. Rows past the head are still
+// verified and fail as head_mismatch. It is not reported as a failed chain,
+// because a mistyped from-seq looks the same, but it is not a pass either:
+// when from-seq came from an earlier receipt (its last_seq + 1), a head
+// behind it means the chain lost its tail. The error is a
+// *FromSeqBeyondHeadError carrying both numbers.
 var ErrFromSeqBeyondHead = errors.New("audit: from-seq is beyond the chain head")
+
+// FromSeqBeyondHeadError is ErrFromSeqBeyondHead with the requested from-seq
+// and the head seen in the snapshot.
+type FromSeqBeyondHeadError struct{ FromSeq, HeadSeq int64 }
+
+func (e *FromSeqBeyondHeadError) Error() string {
+	return fmt.Sprintf("%v: from-seq %d, head seq %d", ErrFromSeqBeyondHead, e.FromSeq, e.HeadSeq)
+}
+
+// Is makes errors.Is(err, ErrFromSeqBeyondHead) hold.
+func (e *FromSeqBeyondHeadError) Is(target error) bool { return target == ErrFromSeqBeyondHead }
 
 // VerifyDatabase verifies the chain in db from fromSeq, in one read-only
 // REPEATABLE READ snapshot, so concurrent appends do not move the head under
 // it. It refuses a role that can change the audit tables (a superuser, or
-// INSERT, UPDATE, DELETE or TRUNCATE on either table) unless allowWriter.
+// INSERT, UPDATE, DELETE or TRUNCATE on either table, or membership of a
+// table owner, even without INHERIT, because SET ROLE to the owner can
+// disable the triggers) unless allowWriter.
 func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter bool) (Receipt, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -175,7 +193,7 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 	}
 	defer tx.Rollback()
 	var writer bool
-	if err = tx.QueryRowContext(ctx, `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) OR has_table_privilege('audit_events','INSERT,UPDATE,DELETE,TRUNCATE') OR has_table_privilege('audit_chain_head','INSERT,UPDATE,DELETE,TRUNCATE')`).Scan(&writer); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) OR has_table_privilege('audit_events','INSERT,UPDATE,DELETE,TRUNCATE') OR has_table_privilege('audit_chain_head','INSERT,UPDATE,DELETE,TRUNCATE') OR EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('audit_events'::regclass,'audit_chain_head'::regclass) AND pg_has_role(current_user,relowner,'MEMBER'))`).Scan(&writer); err != nil {
 		return Receipt{}, err
 	}
 	if writer && !allowWriter {
@@ -217,7 +235,7 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 		}
 	}
 	if fromSeq > headSeq+1 && v.receipt.Events == 0 {
-		return Receipt{}, ErrFromSeqBeyondHead
+		return Receipt{}, &FromSeqBeyondHeadError{FromSeq: fromSeq, HeadSeq: headSeq}
 	}
 	receipt := v.Finish(headSeq, headHash)
 	receipt.WriterRole = writer

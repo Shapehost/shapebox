@@ -65,8 +65,9 @@ func auditCommand(args []string, out io.Writer) error {
 	if errors.Is(err, audit.ErrWriterRole) {
 		return errors.New("refusing to verify with a role that can write audit tables; use a read-only role or --allow-writer")
 	}
-	if errors.Is(err, audit.ErrFromSeqBeyondHead) {
-		return errors.New("--from-seq is beyond the audit chain head; nothing to verify")
+	var beyond *audit.FromSeqBeyondHeadError
+	if errors.As(err, &beyond) {
+		return fmt.Errorf("--from-seq %d is beyond the audit chain head (seq %d); nothing to verify. If %d is last_seq+1 of an earlier receipt, rows after seq %d are gone: keep the database as it is and treat it as a security incident", beyond.FromSeq, beyond.HeadSeq, beyond.FromSeq, beyond.HeadSeq)
 	}
 	if err != nil {
 		return errors.New("audit verification could not read the chain")

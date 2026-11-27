@@ -60,9 +60,11 @@ It prints one JSON line: `receipt` and `receipt_sha256`. The receipt's `result` 
 `pass_unanchored_tail` or `fail`, and a failure names the first `seq` and a `kind`
 (`hash_mismatch`, `chain_break`, `seq_gap`, `schema_unknown`, `row_invalid` or
 `head_mismatch`). The exit code is 0 for a pass, 4 for a failed verification and 1 for a
-usage or database error, including a `--from-seq` past the head with no row to read. A role that can write the audit tables, including the Compose
-superuser, is refused unless you pass `--allow-writer`. The receipt records that flag as
-`writer_role`.
+usage or database error, including a `--from-seq` past the head with no row to read. That
+is not a pass: if the `--from-seq` was `last_seq + 1` of an earlier receipt, the chain has lost
+its tail, so handle it as a failure. A role that can write the audit tables, or that is a
+member of their owner (even without `INHERIT`), including the Compose superuser, is refused
+unless you pass `--allow-writer`. The receipt records that flag as `writer_role`.
 
 On `fail`, keep the database as it is and treat the affected range as a security incident.
 Never repair the chain in place.

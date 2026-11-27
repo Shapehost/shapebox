@@ -532,7 +532,9 @@ func TestVerifyReadOnlyRole(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 	// Nothing at or after from-seq: an error, not a failed chain.
-	if _, err = VerifyDatabase(ctx, reader, 9, false); !errors.Is(err, ErrFromSeqBeyondHead) {
+	_, err = VerifyDatabase(ctx, reader, 9, false)
+	var beyond *FromSeqBeyondHeadError
+	if !errors.Is(err, ErrFromSeqBeyondHead) || !errors.As(err, &beyond) || beyond.FromSeq != 9 || beyond.HeadSeq != 3 {
 		t.Fatal(err)
 	}
 	if r, err = VerifyDatabase(ctx, reader, 4, false); err != nil || r.Result != ResultPassUnanchoredTail || r.Events != 0 {
@@ -550,6 +552,24 @@ func TestVerifyReadOnlyRole(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	// Membership of the table owner without INHERIT carries no table
+	// privilege, but SET ROLE to the owner can disable the triggers: refused.
+	var owner string
+	if err = db.QueryRowContext(ctx, `SELECT relowner::regrole::text FROM pg_class WHERE oid='audit_events'::regclass`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `GRANT `+owner+` TO `+role+` WITH INHERIT FALSE, SET TRUE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = VerifyDatabase(ctx, reader, 1, false); !errors.Is(err, ErrWriterRole) {
+		t.Fatal("owner member", err)
+	}
+	if _, err = db.ExecContext(ctx, `REVOKE `+owner+` FROM `+role); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = VerifyDatabase(ctx, reader, 1, false); err != nil || r.WriterRole {
+		t.Fatalf("%+v %v", r, err)
 	}
 	// Rows past a head moved back are still verified: from-seq beyond the
 	// head is not an error when there is a row to read.
