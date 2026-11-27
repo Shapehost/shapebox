@@ -5,7 +5,9 @@ end (`vmctl node service-apply`, `vmctl node install --apply-plan`) removes
 anything, on success or on failure. This page states what exists so an operator
 can take a node out of service without stranding tenant state.
 The read-only [node teardown plan](node-teardown-plan.md) lists what a teardown
-of one installation would act on. It changes nothing, and nothing applies it yet.
+of one installation acts on. [Teardown apply](node-teardown-apply.md) archives a
+drained failed installation from a reviewed plan, but for **lab drills only** until
+human question Q4 is decided. It is not a production uninstall.
 
 ## Order: typed workload teardown first
 

@@ -430,5 +430,20 @@ func (s *Store) RevokeWithReason(ctx context.Context, actor, nodeID, reason stri
 	if revoked {
 		return tx.Commit()
 	}
-	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "node.revoke", audit.OutcomeSucceeded).Target("", nodeID).Reason(reason).With("previous_state", previous))
+	// Revoking a node withdraws its live publication credential holder rows
+	// in the same transaction (SNP-06/SNP-13 S1). The bucket credential itself
+	// stays valid at the provider until it is rotated.
+	withdrawn, err := tx.ExecContext(ctx, "UPDATE snapshot_publication_credential_holders SET revoked_by=$2,revoked_at=clock_timestamp() WHERE node_id=$1 AND revoked_at IS NULL", nodeID, actor)
+	if err != nil {
+		return err
+	}
+	holders, err := withdrawn.RowsAffected()
+	if err != nil {
+		return err
+	}
+	event := audit.Admin(actor, "node.revoke", audit.OutcomeSucceeded).Target("", nodeID).Reason(reason).With("previous_state", previous)
+	if holders > 0 {
+		event = event.With("holders_withdrawn", holders)
+	}
+	return audit.RecordAndCommit(ctx, tx, event)
 }

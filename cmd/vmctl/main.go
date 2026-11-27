@@ -51,6 +51,12 @@ func run(args []string, out io.Writer) error {
 	if len(args) >= 2 && args[0] == "node" && args[1] == "teardown-plan" {
 		return nodeTeardownPlan(args[2:], out)
 	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "teardown-apply" {
+		return nodeTeardownApply(args[2:], out)
+	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "teardown-verify" {
+		return nodeTeardownVerify(args[2:], out)
+	}
 	if len(args) >= 2 && args[0] == "node" && args[1] == "host-stack-sanction" {
 		return nodeHostStackSanction(args[2:], out)
 	}
