@@ -100,6 +100,15 @@ The tool is derived from G3 and changes only what LW1 C.2 lists:
   as `agents-cloud-cp`, the account that owns the database URL file. It checks the
   D.3b pass conditions before `cp-start` and the D.3d conditions after it, against
   `MIGRATION_COUNT` and `MIGRATION_LIST_SHA256`;
+- a new read-only `gate` step. `node-plan.sh` and `node-apply.sh` run it after
+  the tool hash check and before their first `vmctl` call. It refuses unfilled pins,
+  an unrecorded or different install shape, a missing `node-prepare` receipt and an
+  installed `vmctl` other than release N's. With `--before apply` it also runs
+  `plan-review`. The payloads use G3's paths (`/opt/agents-cloud/bin/vmctl`,
+  `/etc/agents-cloud-input`), and `plan-review` and `apply-verify` run only after
+  `vmctl` has written or applied the plan. Without the gate, an M5 `vmctl` and plan
+  left on lab02 could be planned or applied under this tool while its pins are
+  unfilled;
 - its own state, CA, forwarding account and tool directory names
   (`release-n-install-<TOOL8>-<DAY>`, `ac-rn-forward`), so nothing collides with
   M5 leftovers.

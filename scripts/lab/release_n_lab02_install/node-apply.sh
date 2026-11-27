@@ -41,6 +41,10 @@ R=$S/apply-result-$ATTEMPT.json
 echo "$TOOL_SHA  $T" | sha256sum -c --strict - || refuse 'install tool hash differs from TOOL_SHA'
 printf '%s\n' "$VMCTL_SHA  $V" "$PLAN_SHA  $P" | sha256sum -c --strict - || refuse 'vmctl or plan differs from the reviewed hash'
 [ -e "$R" ] || [ -L "$R" ] && refuse "$R already exists"
+# The tool refuses unfilled pins, an unrecorded or different shape, a missing
+# node-prepare and a vmctl other than release N's before vmctl changes anything.
+echo '== gate'
+python3 -I "$T" "${SHAPE[@]}" gate --before apply || refuse 'release-N tool gate refused (see above)'
 echo "attempt=$ATTEMPT"
 date -u +%FT%TZ
 ( umask 077; "$V" node service-apply --plan "$P" > "$R" )

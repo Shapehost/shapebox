@@ -201,6 +201,7 @@ class PinTests(unittest.TestCase):
     def test_every_mutating_or_reviewing_command_refuses_unfilled_pins_before_any_host_change(self):
         argvs = (['data-fs'], ['route-account', '--public-key-file', '/nonexistent'], ['cp-prepare'], ['upgrade-check'], ['cp-start'],
                  ['node-prepare', '--reserved-node-id', 'a' * 32, '--ticket-file', '/nonexistent'], ['plan-review'],
+                 ['gate', '--before', 'plan'], ['gate', '--before', 'apply'],
                  ['apply-verify', '--attempt', 'apply', '--result-file', '/nonexistent'])
         for flags in ([], ['--enable-service', '--data-shape', 'data-xfs', '--reboot-recovery']):
             for argv in argvs:
@@ -584,6 +585,64 @@ class ApplyVerifyTests(unittest.TestCase):
                     self.verify(root, shape, change)
 
 
+class GateTests(unittest.TestCase):
+    """node-plan.sh and node-apply.sh run `gate` before vmctl writes or applies anything."""
+
+    def state(self, shape, vmctl=b'vmctl', prepared=True):
+        tool.STATE.mkdir(mode=0o700)
+        (tool.STATE / 'shape.json').write_text(json.dumps(shape))
+        (tool.STATE / 'shape.json').chmod(0o400)
+        if prepared:
+            (tool.STATE / 'node-prepare.json').write_text('{}')
+        tool.CP_BIN.mkdir(parents=True)
+        if vmctl is not None:
+            (tool.CP_BIN / 'vmctl').write_bytes(vmctl)
+
+    def gate(self, before='plan', shape=None):
+        with filled(RELEASE_PINS=dict(FILLED['RELEASE_PINS'], **{'bin/vmctl': sha(b'vmctl')})), quiet():
+            return tool.gate(mock.Mock(before=before))
+
+    def test_gate_passes_with_pins_shape_prepare_and_release_n_vmctl(self):
+        for shape in (tool.M5_SHAPE, XFS):
+            with sandbox(shape):
+                self.state(shape)
+                self.assertEqual(self.gate()['gate'], 'pass')
+                with mock.patch.object(tool, 'plan_review') as review:
+                    self.assertEqual(self.gate('apply')['before'], 'apply')
+                    review.assert_called_once()
+
+    def test_gate_refusals(self):
+        cases = [(dict(prepared=False), 'node-prepare has not completed'),
+                 (dict(vmctl=b'm5 vmctl'), 'installed vmctl differs'),
+                 (dict(vmctl=None), 'installed vmctl differs')]
+        for kwargs, message in cases:
+            with sandbox():
+                self.state(tool.M5_SHAPE, **kwargs)
+                with self.assertRaisesRegex(tool.Refused, message, msg=kwargs):
+                    self.gate()
+        with sandbox():
+            with self.assertRaisesRegex(tool.Refused, 'no install shape recorded'):
+                self.gate()
+        with sandbox(XFS):
+            self.state(tool.M5_SHAPE)
+            with self.assertRaisesRegex(tool.Refused, 'install shape differs'):
+                self.gate()
+        with sandbox():
+            self.state(tool.M5_SHAPE)
+            with filled(**UNFILLED), self.assertRaisesRegex(tool.Refused, 'pins not filled'):
+                tool.gate(mock.Mock(before='plan'))
+
+    def test_payloads_gate_before_their_first_vmctl_call(self):
+        self.assertIn('gate', tool.READ_ONLY)
+        for name, before, first in (('node-plan.sh', 'plan', '"$V" node install --preflight'),
+                                    ('node-apply.sh', 'apply', '"$V" node service-apply')):
+            text = (PAYLOADS / name).read_text()
+            call = 'python3 -I "$T" "${SHAPE[@]}" gate --before %s || refuse ' % before
+            self.assertEqual(text.count(call), 1, name)
+            self.assertLess(text.index('sha256sum -c --strict - || refuse \'install tool hash'), text.index(call), name)
+            self.assertLess(text.index(call), text.index(first), name)
+
+
 class NodePrepareTests(unittest.TestCase):
     def test_data_xfs_with_recovery_and_boot_enablement(self):
         with sandbox(XFS) as root, mock.patch.object(tool, '_journal', {'command': 'node-prepare'}):
@@ -712,7 +771,7 @@ class PayloadTests(unittest.TestCase):
         for name in SHAPED:
             text = (PAYLOADS / name).read_text()
             self.assertLess(text.index("case \"${DATA_SHAPE-lab-image}\""), text.index("refuse 'run as root'"), name)
-            self.assertEqual(text.count('python3 -I "$T" "${SHAPE[@]}" '), 1, name)
+            self.assertEqual(text.count('python3 -I "$T" "${SHAPE[@]}" '), 1 if name == 'install-tool.sh' else 2, name)
             for key, values in (('ENABLE_SERVICE', ('1', '0')), ('DATA_SHAPE', ('data-xfs', 'lab-image')), ('REBOOT_RECOVERY', ('1', '0'))):
                 for value in values:
                     result = compose(name, dict(VALID[name], **{key: value}))

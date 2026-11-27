@@ -37,6 +37,10 @@ P=/etc/agents-cloud-input/service-plan.json
 echo "$TOOL_SHA  $T" | sha256sum -c --strict - || refuse 'install tool hash differs from TOOL_SHA'
 echo "$VMCTL_SHA  $V" | sha256sum -c --strict - || refuse 'installed vmctl differs from VMCTL_SHA'
 [ -e "$P" ] || [ -L "$P" ] && refuse "$P already exists"
+# The tool refuses unfilled pins, an unrecorded or different shape, a missing
+# node-prepare and a vmctl other than release N's before vmctl changes anything.
+echo '== gate'
+python3 -I "$T" "${SHAPE[@]}" gate --before plan || refuse 'release-N tool gate refused (see above)'
 echo '== preflight'
 "$V" node install --preflight --config /etc/agents-cloud-input/preflight.json
 rc=$?

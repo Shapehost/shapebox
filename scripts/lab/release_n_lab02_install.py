@@ -22,6 +22,9 @@ Subcommands, in order (as G3, plus upgrade-check):
                  pinned B.1 migration list
   cp-start       bootstrap token (applies migrations), then enable --now and health
   node-prepare   service account 61002 and protected node/service-install inputs
+  gate           read-only: pins filled, shape recorded, node-prepare done and the
+                 installed vmctl release N's (with --before apply, also plan-review);
+                 node-plan.sh and node-apply.sh run it before their first vmctl call
   plan-review    read-only check of the written service plan
   apply-verify   read-only check of a service-apply result, complete.json and helper.json
 
@@ -1527,6 +1530,27 @@ def apply_verify(args):
     return out
 
 
+def gate(args):
+    """Read-only, run by node-plan.sh and node-apply.sh before their first vmctl call.
+
+    plan-review and apply-verify check the pins only after vmctl has written the plan
+    or applied it, and the payloads use G3's paths (/opt/agents-cloud/bin/vmctl,
+    /etc/agents-cloud-input). Without this gate an M5 vmctl and plan left on lab02
+    could be planned or applied under this tool while its pins are unfilled."""
+    check_host()
+    require_pins()
+    bind_shape(False)
+    require(exists(STATE / 'node-prepare.json'), 'node-prepare has not completed')
+    vmctl = CP_BIN / 'vmctl'
+    require(vmctl.is_file() and not vmctl.is_symlink() and digest(vmctl) == RELEASE_PINS['bin/vmctl'],
+            'installed vmctl differs from release N')
+    if args.before == 'apply':
+        plan_review(args)
+    out = {'gate': 'pass', 'before': args.before, 'install_shape': INSTALL_SHAPE, 'vmctl_sha256': RELEASE_PINS['bin/vmctl']}
+    print(json.dumps(out, sort_keys=True))
+    return out
+
+
 # ---- preflight -----------------------------------------------------------
 
 def preflight_fit():
@@ -1579,7 +1603,7 @@ def preflight(_args):
 
 
 apply_shape(M5_SHAPE)   # module default: G3's paths (main() re-binds from the flags)
-READ_ONLY = ('preflight', 'upgrade-check', 'plan-review', 'apply-verify')
+READ_ONLY = ('preflight', 'upgrade-check', 'plan-review', 'gate', 'apply-verify')
 MIN_PYTHON = (3, 11)
 
 
@@ -1609,6 +1633,9 @@ def main(argv=None):
         p.add_argument('--' + name, required=True)
     p.set_defaults(func=node_prepare)
     sub.add_parser('plan-review').set_defaults(func=plan_review)
+    p = sub.add_parser('gate')
+    p.add_argument('--before', required=True, choices=('plan', 'apply'))
+    p.set_defaults(func=gate)
     p = sub.add_parser('apply-verify')
     p.add_argument('--attempt', required=True, choices=('apply', 'replay'))
     p.add_argument('--result-file', required=True)
