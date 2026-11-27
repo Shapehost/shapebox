@@ -568,6 +568,7 @@ tests:
   # OPS-12 O2. Unset threshold (NaN): a very large outbox never fires.
   # A threshold set to 1 GiB: a smaller outbox and a larger twin table stay
   # quiet; an outbox above it is pending for an hour, then a warning.
+  # ignoring(table) drops the table label from the result.
   - interval: 5m
     input_series:
       - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="unset",table="outbox_events"}'
@@ -598,7 +599,6 @@ tests:
               component: control-plane
               job: agents-cloud-control-plane
               instance: above
-              table: outbox_events
             exp_annotations:
               summary: "The outbox table is larger than the configured threshold"
               description: "outbox_events holds 2GiB with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
