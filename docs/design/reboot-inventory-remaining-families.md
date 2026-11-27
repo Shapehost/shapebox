@@ -103,8 +103,11 @@ owner with a reservation row. Its command is checked like any other
   bound to the owner's start route and prepared runtime. `restore.json` must equal
   `restore-prepared.json`. An import's `publication-import.json` must be the `receiving`
   form of the same spec as its `prepared` status;
-- the allocation journal's closed attempts (`complete`, or `retired` after an intent),
-  whose pair seals equal the owner's prepared disks;
+- the allocation journal's closed attempts, numbered contiguously from 1. Each `retired`
+  attempt equals its own intent and names the same restore spec. Its files were removed
+  before it was written, so its seals are not compared with the disks
+  (`internal/hostruntime/publication_import_allocation_linux.go:320-323`). Only the last
+  attempt may be `complete`, and only its pair seals must equal the owner's prepared disks;
 - a restore reference equal to its marker.
 
 An attempt with only an intent, `restore.json` or `publication-import.json` without its
