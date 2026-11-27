@@ -192,8 +192,11 @@ func readJournalFile(path string, durable bool) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// syncDir opens path as a directory only: a directory replaced by a FIFO or
+// another file is refused (ENOTDIR) rather than opened or waited on.
 func syncDir(path string) error {
-	f, e := os.Open(path)
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return e
 	}

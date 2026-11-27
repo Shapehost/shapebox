@@ -204,15 +204,17 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	}
 	name := p.Key + ".json"
 	path := filepath.Join(dir, name)
-	existing, identity, present, e := readQualificationArchiveRecord(path)
+	existing, record, e := readQualificationArchiveRecord(path)
 	if e != nil {
 		return e
 	}
-	if present {
+	if record != nil {
+		defer record.Close()
 		if bytes.Equal(existing, data) {
 			// A replay (a crash after the archive, before progress was
-			// cleared): make it durable and accept it.
-			return syncQualificationArchive(dir, path, identity)
+			// cleared): make it durable through the descriptor it was read
+			// from and accept it.
+			return syncQualificationArchive(dir, record)
 		}
 		if len(existing) < len(data) && bytes.HasPrefix(data, existing) {
 			return publishQualificationArchive(dir, name, data, true)
@@ -230,51 +232,40 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 }
 
 // readQualificationArchiveRecord reads the record at path, if there is one,
-// and returns the identity of the file it read.
-func readQualificationArchiveRecord(path string) ([]byte, os.FileInfo, bool, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+// through a no-follow, non-blocking descriptor and returns that descriptor
+// open (nil when the record is absent); the caller closes it.
+func readQualificationArchiveRecord(path string) ([]byte, *os.File, error) {
+	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if errors.Is(e, syscall.ENOENT) {
-		return nil, nil, false, nil
+		return nil, nil, nil
 	}
 	if e != nil {
-		return nil, nil, false, e
+		return nil, nil, e
 	}
 	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
 	st, e := f.Stat()
 	if e != nil {
-		return nil, nil, false, e
+		f.Close()
+		return nil, nil, e
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || st.Size() > qualificationArchiveBound {
-		return nil, nil, false, errUnsafeQualificationRecord
+		f.Close()
+		return nil, nil, errUnsafeQualificationRecord
 	}
 	b, e := io.ReadAll(io.LimitReader(f, qualificationArchiveBound+1))
 	if e != nil {
-		return nil, nil, false, e
+		f.Close()
+		return nil, nil, e
 	}
-	return b, st, true, nil
+	return b, f, nil
 }
 
-// syncQualificationArchive makes a replayed record durable. It opens the
-// record again without following a symlink or blocking and requires the
-// file it read (SEC-65): a record exchanged after the read is refused, never
-// followed or waited on.
-func syncQualificationArchive(dir, path string, identity os.FileInfo) error {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if e != nil {
-		return e
-	}
-	f := os.NewFile(uintptr(fd), path)
-	st, e := f.Stat()
-	if e == nil && !os.SameFile(identity, st) {
-		e = errUnsafeQualificationRecord
-	}
-	if e == nil {
-		e = archiveStep("fsync", filepath.Base(path), f.Sync)
-	}
-	f.Close()
-	if e != nil {
+// syncQualificationArchive makes a replayed record durable through the
+// descriptor it was read from (SEC-65): the record is never re-opened by
+// path, so one exchanged after the read is neither followed nor waited on.
+func syncQualificationArchive(dir string, record *os.File) error {
+	if e := archiveStep("fsync", filepath.Base(record.Name()), record.Sync); e != nil {
 		return e
 	}
 	return archiveStep("dirfsync", "", func() error { return syncQualificationDir(dir) })
@@ -410,8 +401,10 @@ func pruneQualificationHistory(dir string, now time.Time, archiving, current str
 	return count, nil
 }
 
+// syncQualificationDir opens path as a directory only: one replaced by a
+// FIFO or another file is refused (ENOTDIR), never opened or waited on.
 func syncQualificationDir(path string) error {
-	f, e := os.Open(path)
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return e
 	}
