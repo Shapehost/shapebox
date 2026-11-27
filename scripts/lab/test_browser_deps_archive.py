@@ -95,7 +95,7 @@ class BrowserDepsArchiveTests(unittest.TestCase):
 
     def test_fetch_uses_next_source_when_first_is_wrong_and_keeps_only_pinned_bytes(self):
         opener = Opener({
-            'https://one.example/liba_1.0-1_arm64.deb': b'substituted package!',
+            'https://one.example/liba_1.0-1_arm64.deb': b'ALPHA package bytes',  # same size
             'http://two.example/liba_1.0-1_arm64.deb': A,
             'https://one.example/libb-tools_1.0-1_arm64.deb': B,
         })
@@ -114,6 +114,19 @@ class BrowserDepsArchiveTests(unittest.TestCase):
         })
         with self.assertRaisesRegex(archive.ArchiveError, 'no source matched the pin'):
             archive.fetch(self.dir, lock(), opener)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_fetch_reads_at_most_one_byte_past_the_pin(self):
+        reads = []
+
+        class Endless:
+            def read(self, n=-1):
+                reads.append(n)
+                return b'x' * (n if n > 0 else 1 << 20)
+
+        with self.assertRaisesRegex(archive.ArchiveError, 'no source matched the pin'):
+            archive.fetch(self.dir, lock(), lambda url: contextlib.closing(Endless()))
+        self.assertEqual(reads, [len(A) + 1, len(A) + 1])
         self.assertEqual(os.listdir(self.dir), [])
 
     def test_fetch_refuses_existing_mismatch_without_overwriting(self):
