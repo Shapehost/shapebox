@@ -47,8 +47,8 @@ type Compat struct {
 	CPMinSchemaVersion int    `json:"cp_min_schema_version"`
 	NodeRollbackFloor  string `json:"node_rollback_floor"`
 	// SecurityEpoch is set exactly when Version is 2.
-	SecurityEpoch          *int `json:"security_epoch,omitempty"`
-	HelperStartWritesState bool `json:"helper_start_writes_state"`
+	SecurityEpoch          *int   `json:"security_epoch,omitempty"`
+	HelperStartWritesState bool   `json:"helper_start_writes_state"`
 	PreflightDigestVersion int    `json:"preflight_digest_version"`
 	SnapshotFormat         string `json:"snapshot_format"`
 	// TransitionFrom is sorted ascending without duplicates, and may be empty

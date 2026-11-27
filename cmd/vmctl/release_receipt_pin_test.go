@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -57,4 +59,100 @@ func TestReleaseReceiptBytesPinnedBeforeSecurityEpoch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReleaseReceiptUnchangedByZeroFloor pins that --min-security-epoch 0 checks
+// nothing and leaves both pinned receipts byte-identical.
+func TestReleaseReceiptUnchangedByZeroFloor(t *testing.T) {
+	agent := receiptFile{"bin/node-agent", 0755, []byte("node agent\n")}
+	for name, c := range map[string]struct {
+		files []receiptFile
+		want  string
+	}{
+		"no compat": {[]receiptFile{agent}, pinnedReceiptNoCompatSHA256},
+		"compat v1": {[]receiptFile{agent, {release.CompatPath, 0644, compatV1Record(t)}}, pinnedReceiptCompatV1SHA256},
+	} {
+		sum := sha256.Sum256(pinnedReceipt(t, c.files, "--min-security-epoch", "0"))
+		if hex.EncodeToString(sum[:]) != c.want {
+			t.Fatalf("receipt %s changed at floor 0: %x", name, sum)
+		}
+	}
+}
+
+func compatV2Record(t *testing.T, epoch int) []byte {
+	t.Helper()
+	record, e := release.CanonicalCompat(release.Compat{Version: 2, Release: "v1.2.3", SourceCommit: strings.Repeat("a", 40), CPMinSchemaVersion: 75, NodeRollbackFloor: "v1.2.0", SecurityEpoch: &epoch, PreflightDigestVersion: 2, SnapshotFormat: "fc-1.16", TransitionFrom: []string{}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return record
+}
+
+// TestReleaseMinSecurityEpochFlag is the CLI half of design §3.6: the flag refuses
+// a release below it with release_below_security_floor, for verify and extract, and
+// the receipt of a version 2 release reports its epoch through the compat object.
+func TestReleaseMinSecurityEpochFlag(t *testing.T) {
+	agent := receiptFile{"bin/node-agent", 0755, []byte("node agent\n")}
+	for name, c := range map[string]struct {
+		files []receiptFile
+		epoch int
+	}{
+		"no compat": {[]receiptFile{agent}, 0},
+		"compat v1": {[]receiptFile{agent, {release.CompatPath, 0644, compatV1Record(t)}}, 0},
+		"compat v2": {[]receiptFile{agent, {release.CompatPath, 0644, compatV2Record(t, 2)}}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args, _ := signedReceiptRelease(t, c.files)
+			for _, floor := range []string{"0", "1", "2", "3", "65535"} {
+				for _, op := range []string{"verify", "extract"} {
+					a := append([]string{op}, args[1:]...)
+					parent := protectedParent(t)
+					if op == "extract" {
+						a = append(a, "--destination", parent+"/out")
+					}
+					var out bytes.Buffer
+					e := releaseCommand(append(a, "--min-security-epoch", floor), &out)
+					n := map[string]int{"0": 0, "1": 1, "2": 2, "3": 3, "65535": 65535}[floor]
+					if c.epoch >= n {
+						if e != nil {
+							t.Fatalf("%s floor %s: %v", op, floor, e)
+						}
+						if op == "verify" && c.epoch > 0 && !strings.Contains(out.String(), `"security_epoch":2,`) {
+							t.Fatalf("receipt does not report the epoch: %s", out.String())
+						}
+						continue
+					}
+					if e == nil || !errors.Is(e, release.ErrBelowSecurityFloor) || !strings.Contains(e.Error(), "release_below_security_floor") || out.Len() != 0 {
+						t.Fatalf("%s floor %s accepted epoch %d: %v %s", op, floor, c.epoch, e, out.String())
+					}
+					if _, se := os.Lstat(parent + "/out"); se == nil {
+						t.Fatal("refused extract published")
+					}
+				}
+			}
+		})
+	}
+	args, _ := signedReceiptRelease(t, []receiptFile{agent})
+	for _, bad := range []string{"-1", "65536", "01", "1.0", "0x1", "+1", " 1", "one", "99999999999999999999"} {
+		var out bytes.Buffer
+		if e := releaseCommand(append(append([]string{}, args...), "--min-security-epoch", bad), &out); e == nil || out.Len() != 0 {
+			t.Fatalf("--min-security-epoch %q accepted", bad)
+		}
+	}
+}
+
+// protectedParent is a fresh directory under the home directory, which extract
+// accepts as a protected destination parent (unlike a shared temporary directory).
+func protectedParent(t *testing.T) string {
+	t.Helper()
+	home, e := os.UserHomeDir()
+	if e != nil {
+		t.Fatal(e)
+	}
+	p, e := os.MkdirTemp(home, ".release-cli-test-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(p) })
+	return p
 }

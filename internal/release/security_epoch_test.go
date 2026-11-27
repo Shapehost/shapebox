@@ -112,11 +112,11 @@ func TestMinSecurityEpochRefusesDowngrade(t *testing.T) {
 		return Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64", MinSecurityEpoch: floor}
 	}
 	releases := map[string]fixture{
-		"no record": releaseFixture(t, nil),
-		"v1":        compatRelease(t, []byte(compatGolden), 0644),
+		"no record":  releaseFixture(t, nil),
+		"v1":         compatRelease(t, []byte(compatGolden), 0644),
 		"v2 epoch 0": compatRelease(t, compatV2Bytes(t, 0), 0644),
 		"v2 epoch 3": compatRelease(t, compatV2Bytes(t, 3), 0644),
-		"v2 max":    compatRelease(t, compatV2Bytes(t, MaxSecurityEpoch), 0644),
+		"v2 max":     compatRelease(t, compatV2Bytes(t, MaxSecurityEpoch), 0644),
 	}
 	epochs := map[string]int{"no record": 0, "v1": 0, "v2 epoch 0": 0, "v2 epoch 3": 3, "v2 max": MaxSecurityEpoch}
 	for name, f := range releases {

@@ -48,6 +48,7 @@ type Manifest struct {
 	Archive      Archive `json:"archive"`
 	Files        []Entry `json:"files"`
 }
+
 // Expectation is what the operator names independently of the archive. The verifier
 // refuses a manifest for another version, OS or arch.
 //
