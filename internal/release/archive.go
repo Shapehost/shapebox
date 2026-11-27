@@ -215,7 +215,8 @@ func allZero(b []byte) bool {
 // can be retried. If the destination directory fsync fails after the rename, the
 // tree is moved back and removed too; only if that move also fails is the complete
 // tree left at the destination, reported as an ExtractError with Published set.
-// Filesystem failures are reported as *ExtractError.
+// A failed staging or publication step is reported as *ExtractError; refusals of the
+// inputs or the destination parent keep their earlier errors.
 func Extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation, dest string) (Manifest, error) {
 	m, _, e := ExtractWithCompat(ctx, mp, sp, ap, pub, want, dest)
 	return m, e
