@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +36,13 @@ type RunInfo struct {
 	Mix            Mix        `json:"mix"`
 	Targets        []string   `json:"targets"`
 	Tolerances     Tolerances `json:"tolerances"`
+	// PreserveOnFailure echoes the configuration option. PreservedFailure is
+	// set when an action failed under it; Preserved lists the labels of the
+	// machines left untouched (see preserved.json). DrainRemaining does not
+	// count them.
+	PreserveOnFailure bool     `json:"preserve_on_failure,omitempty"`
+	PreservedFailure  bool     `json:"preserved_failure,omitempty"`
+	Preserved         []string `json:"preserved,omitempty"`
 }
 
 // badStates cannot be driven further by the workload; drain still tries.
@@ -43,12 +52,16 @@ type fleetMachine struct {
 	id, label string
 	state     string
 	busy      bool
+	// kept is set on the machine of the first failure under
+	// preserve_on_failure: it is never claimed or drained again.
+	kept   bool
+	lastOK *Event
 }
 
 type fleet struct {
 	mu        sync.Mutex
 	machines  map[string]*fleetMachine
-	snapshots map[string]bool
+	snapshots map[string]string // snapshot ID -> machine ID
 	pending   int
 	ordinal   int
 }
@@ -85,7 +98,7 @@ func (f *fleet) claim(rnd func(int) int, states ...string) *fleetMachine {
 	defer f.mu.Unlock()
 	var candidates []*fleetMachine
 	for _, m := range f.machines {
-		if m.busy {
+		if m.busy || m.kept {
 			continue
 		}
 		for _, s := range states {
@@ -117,6 +130,23 @@ func (f *fleet) release(m *fleetMachine, state string, remove bool) {
 	m.busy = false
 }
 
+// observe applies a state a wait returned before the action is recorded, so
+// a recovery record written at a failure carries the state that failed.
+func (f *fleet) observe(m *fleetMachine, state string) {
+	if state == "" {
+		return
+	}
+	f.mu.Lock()
+	m.state = state
+	f.mu.Unlock()
+}
+
+func (f *fleet) isKept(m *fleetMachine) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return m.kept
+}
+
 func (f *fleet) all() []*fleetMachine {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -145,6 +175,14 @@ type Runner struct {
 	cacheData map[string]MachineState
 
 	actions, failures atomic.Int64
+
+	// signal is Run's caller context (cancelled by SIGINT/SIGTERM).
+	signal context.Context
+	// stopSteady ends the steady phase early; preserve calls it.
+	stopSteady  context.CancelFunc
+	keepMu      sync.Mutex
+	preserved   *Preserved
+	preserveErr error
 }
 
 // NewRunID returns a random request-name-safe run identifier.
@@ -210,8 +248,9 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	if r.Rand == nil {
 		r.Rand = func(n int) int { return mathrand.IntN(n) }
 	}
-	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]bool{}}
-	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Tolerances: r.Cfg.Tolerances}
+	r.signal = ctx
+	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
+	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure}
 	for _, t := range r.Cfg.Targets {
 		r.info.Targets = append(r.info.Targets, t.Name)
 	}
@@ -229,7 +268,9 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	// Cancelling ctx (SIGINT/SIGTERM) ends the steady phase early but must not
 	// skip the drain: harness-created machines and snapshots are still deleted
 	// and the final sample is still taken, bounded by drain_timeout and settle.
-	// The caller decides how a second signal aborts the process.
+	// The caller decides how a second signal aborts the process. With
+	// preserve_on_failure the drain skips the machine of the first failure,
+	// whether the steady phase ended by duration, failure or signal.
 	cleanup := context.WithoutCancel(ctx)
 	samplerCtx, stopSampler := context.WithCancel(cleanup)
 	samplerDone := make(chan struct{})
@@ -244,6 +285,9 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	r.info.SteadyStart = time.Now().UTC()
 	r.writeInfo()
 	steady, stopSteady := context.WithTimeout(ctx, r.Cfg.Duration.Duration)
+	r.keepMu.Lock()
+	r.stopSteady = stopSteady
+	r.keepMu.Unlock()
 	var wg sync.WaitGroup
 	for w := 1; w <= r.Cfg.Workers; w++ {
 		wg.Add(1)
@@ -261,6 +305,15 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	r.info.DrainStart = time.Now().UTC()
 	r.writeInfo()
 	r.info.DrainRemaining = r.drain(cleanup)
+	if err := r.finishPreserved(); err != nil {
+		stopSampler()
+		<-samplerDone
+		r.Rec.Close()
+		return Report{}, fmt.Errorf("cannot write %s: %w", PreservedFile, err)
+	}
+	if kept := r.keptLabels(); kept != nil {
+		r.info.PreservedFailure, r.info.Preserved = true, kept
+	}
 
 	sleepCtx(cleanup, r.Cfg.Settle.Duration)
 	r.phase.Store(PhaseFinal)
@@ -292,6 +345,18 @@ func (r *Runner) record(worker int, action string, m *fleetMachine, op string, s
 	}
 	r.actions.Add(1)
 	r.Rec.Event(ev)
+	if m != nil && err == nil {
+		r.fleet.mu.Lock()
+		e := ev
+		m.lastOK = &e
+		r.fleet.mu.Unlock()
+	}
+	// An action the operator's signal cancelled is not a failure to keep a
+	// machine for; the drain treats its machine as it always has.
+	signalled := errors.Is(err, context.Canceled) && r.signal != nil && r.signal.Err() != nil
+	if err != nil && r.Cfg.PreserveOnFailure && !signalled {
+		r.preserve(ev, m)
+	}
 }
 
 // machines returns a short-lived shared listing so concurrent waits do not
@@ -332,9 +397,30 @@ func (r *Runner) wait(ctx context.Context, id string, since time.Time, states ..
 			}
 		}
 		if !sleepCtx(ctx, r.Cfg.PollInterval.Duration) {
+			if s, bad := r.lastLook(ctx, id); bad {
+				return s, errBadState
+			}
 			return "", ctx.Err()
 		}
 	}
+}
+
+// lastLook runs under preserve_on_failure when a wait is cut short (a signal
+// or the action timeout): one fresh listing that the cut cannot cancel, so a
+// machine that already reached a bad state counts as a failure and is kept,
+// rather than as a cancellation and drained.
+func (r *Runner) lastLook(ctx context.Context, id string) (string, bool) {
+	if !r.Cfg.PreserveOnFailure {
+		return "", false
+	}
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	list, err := r.API.Machines(c)
+	if err != nil {
+		return "", false
+	}
+	m, ok := list[id]
+	return m.Observed, ok && badStates[m.Observed]
 }
 
 func (r *Runner) act(ctx context.Context, worker int, action string, m *fleetMachine, target ...string) (string, error) {
@@ -349,6 +435,7 @@ func (r *Runner) actAs(ctx context.Context, worker int, label, apiAction string,
 	if err == nil {
 		state, err = r.wait(ctx, m.id, start, target...)
 	}
+	r.fleet.observe(m, state)
 	r.record(worker, label, m, op, start, err)
 	return state, err
 }
@@ -404,6 +491,7 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		}
 		m := r.fleet.addCreated(id)
 		state, err := r.wait(ctx, id, start, "running")
+		r.fleet.observe(m, state)
 		r.record(w, "create", m, op, start, err)
 		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
 	case "stop_start":
@@ -489,12 +577,12 @@ func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
 	id, op, err := r.API.CreateSnapshot(ctx, m.id)
 	if err == nil {
 		r.fleet.mu.Lock()
-		r.fleet.snapshots[id] = true
+		r.fleet.snapshots[id] = m.id
 		r.fleet.mu.Unlock()
 		err = r.waitSnapshot(ctx, id, "ready")
 	}
 	r.record(w, "snapshot_create", m, op, start, err)
-	if id == "" {
+	if id == "" || r.fleet.isKept(m) {
 		return
 	}
 	start = time.Now()
@@ -525,26 +613,50 @@ func (r *Runner) sessionWorker(runCtx, steady context.Context, w int) {
 	}
 }
 
-// drain deletes every harness-created machine and snapshot. It returns how
-// many remain when the drain timeout expires.
+// drain deletes every harness-created machine and snapshot except those kept
+// under preserve_on_failure. It returns how many of the others remain when
+// the drain timeout expires.
 func (r *Runner) drain(ctx context.Context) int {
 	ctx, cancel := context.WithTimeout(ctx, r.Cfg.DrainTimeout.Duration)
 	defer cancel()
+	type tracked struct {
+		id    string
+		owner *fleetMachine // nil once the owner was deleted
+	}
 	r.fleet.mu.Lock()
-	snapshots := make([]string, 0, len(r.fleet.snapshots))
-	for id := range r.fleet.snapshots {
-		snapshots = append(snapshots, id)
+	snapshots := make([]tracked, 0, len(r.fleet.snapshots))
+	for id, owner := range r.fleet.snapshots {
+		snapshots = append(snapshots, tracked{id, r.fleet.machines[owner]})
 	}
 	r.fleet.mu.Unlock()
+	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].id < snapshots[j].id })
 	remaining := 0
-	for _, id := range snapshots {
-		start := time.Now()
-		op, err := r.API.DeleteSnapshot(ctx, id)
-		if err == nil {
-			err = r.waitSnapshot(ctx, id, "deleted")
+	for _, s := range snapshots {
+		// A kept machine's snapshots stay, including those of a machine kept
+		// by an earlier drain snapshot failure.
+		if s.owner != nil && r.fleet.isKept(s.owner) {
+			continue
 		}
-		r.record(0, "drain_snapshot_delete", nil, op, start, err)
-		if err != nil {
+		start := time.Now()
+		op, err := r.API.DeleteSnapshot(ctx, s.id)
+		if err == nil {
+			err = r.waitSnapshot(ctx, s.id, "deleted")
+		}
+		// Under preserve_on_failure the failure is the owner's, which is then
+		// kept; without it the event stays machine-less as before.
+		var owner *fleetMachine
+		if r.Cfg.PreserveOnFailure {
+			owner = s.owner
+		}
+		r.record(0, "drain_snapshot_delete", owner, op, start, err)
+		if err == nil {
+			// Deleted: no longer one of the owner's snapshots should the
+			// owner be kept later in the drain (preserved.json lists them).
+			r.fleet.mu.Lock()
+			delete(r.fleet.snapshots, s.id)
+			r.fleet.mu.Unlock()
+		}
+		if err != nil && (s.owner == nil || !r.fleet.isKept(s.owner)) {
 			remaining++
 		}
 	}
@@ -552,15 +664,22 @@ func (r *Runner) drain(ctx context.Context) int {
 	var left atomic.Int64
 	sem := make(chan struct{}, max(1, r.Cfg.Workers))
 	for _, m := range r.fleet.all() {
+		if r.fleet.isKept(m) {
+			continue
+		}
 		wg.Add(1)
 		go func(m *fleetMachine) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			if m.state == "suspended" {
-				r.actAs(ctx, 0, "drain_resume", "resume", m, "running")
+				// A failed drain resume can be the first failure; the
+				// machine is then kept, not deleted.
+				if _, err := r.actAs(ctx, 0, "drain_resume", "resume", m, "running"); err != nil && r.fleet.isKept(m) {
+					return
+				}
 			}
-			if _, err := r.actAs(ctx, 0, "drain_delete", "delete", m, "deleted", "absent"); err != nil {
+			if _, err := r.actAs(ctx, 0, "drain_delete", "delete", m, "deleted", "absent"); err != nil && !r.fleet.isKept(m) {
 				left.Add(1)
 			}
 		}(m)

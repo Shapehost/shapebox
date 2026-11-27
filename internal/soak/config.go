@@ -103,6 +103,13 @@ type Config struct {
 	Settle         Duration   `json:"settle"`
 	DrainTimeout   Duration   `json:"drain_timeout"`
 	Tolerances     Tolerances `json:"tolerances"`
+	// PreserveOnFailure keeps the machine of the run's first failed action
+	// untouched for typed recovery: the steady phase ends, that machine and
+	// its snapshots get no further action and no drain (no resume, stop or
+	// delete), every other harness machine and snapshot is still drained, and
+	// preserved.json records the failure. Off by default; a signal does not
+	// override it.
+	PreserveOnFailure bool `json:"preserve_on_failure,omitempty"`
 	// KeepBucketsFor lists histogram families whose buckets are recorded in
 	// samples; other families keep only _sum/_count to bound sample size.
 	KeepBucketsFor []string `json:"keep_buckets_for,omitempty"`

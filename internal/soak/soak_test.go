@@ -33,6 +33,26 @@ type fakeCluster struct {
 	failSuspend       bool
 	actions           atomic.Int64
 	strandedSnapshots int
+	// failAct, when it returns true, sends the machine to
+	// recovery_required instead of applying action. Called with mu held.
+	failAct func(f *fakeCluster, action, machine string) bool
+	// failSnapshotDelete refuses snapshot deletes; snapshotStuck leaves new
+	// snapshots "creating".
+	failSnapshotDelete bool
+	snapshotStuck      bool
+	// actLog records every Act call as "action:machine".
+	actLog []string
+	// onAct runs (without mu) before every Act call.
+	onAct func(action, machine string)
+	// blockSuspend makes suspend wait for ctx and return its error.
+	blockSuspend bool
+	blocked      int
+	// hideBad reports recovery_required machines as "suspending" for this
+	// many listings (a listing that predates the failure).
+	hideBad int
+	// onSnapshot runs (with mu held) when a snapshot is created.
+	onSnapshot  func()
+	snapDeletes atomic.Int64
 }
 
 func newFakeCluster() *fakeCluster {
@@ -54,12 +74,27 @@ func (f *fakeCluster) Create(ctx context.Context) (string, string, error) {
 }
 
 func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, error) {
+	if f.onAct != nil {
+		f.onAct(action, machine)
+	}
+	if f.blockSuspend && action == "suspend" {
+		f.mu.Lock()
+		f.blocked++
+		f.mu.Unlock()
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.actions.Add(1)
+	f.actLog = append(f.actLog, action+":"+machine)
 	m := f.machines[machine]
 	if m == nil {
 		return "", errors.New("not found")
+	}
+	if f.failAct != nil && f.failAct(f, action, machine) {
+		m.Observed = "recovery_required"
+		return "", nil
 	}
 	switch action {
 	case "start", "resume":
@@ -90,12 +125,25 @@ func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (strin
 	}
 	id := f.id("s")
 	f.snapshots[id] = "ready"
+	if f.snapshotStuck {
+		f.snapshots[id] = "creating"
+	}
+	if f.onSnapshot != nil {
+		f.onSnapshot()
+	}
 	return id, "", nil
 }
 
 func (f *fakeCluster) DeleteSnapshot(ctx context.Context, id string) (string, error) {
+	f.snapDeletes.Add(1)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failSnapshotDelete {
+		return "", errors.New("refused")
+	}
 	f.snapshots[id] = "deleted"
 	return "", nil
 }
@@ -112,6 +160,14 @@ func (f *fakeCluster) Machines(ctx context.Context) (map[string]MachineState, er
 	out := map[string]MachineState{}
 	for k, v := range f.machines {
 		out[k] = *v
+		if f.hideBad > 0 && v.Observed == "recovery_required" {
+			st := *v
+			st.Observed = "suspending"
+			out[k] = st
+		}
+	}
+	if f.hideBad > 0 {
+		f.hideBad--
 	}
 	return out, nil
 }
