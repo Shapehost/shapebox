@@ -249,15 +249,17 @@ func checkCPDecoder(t *testing.T, d cpDecoder, newDst func() any, body []byte, m
 		}
 	} else {
 		// Refusals are typed: 400 invalid_request, or for the reboot family
-		// 413 request_too_large exactly when the bound was hit.
-		over := d.typed && (mode == cpOverDeclared || got.read > d.limit)
+		// 413 request_too_large exactly when the bound was hit. An exact body
+		// longer than the bound is also declared over it.
+		declaredOver := mode == cpOverDeclared || (mode == cpExact && int64(len(body)) > d.limit)
+		over := d.typed && (declaredOver || got.read > d.limit)
 		switch {
 		case over && (got.status != 413 || got.body != tooLarge):
 			t.Fatalf("%s refused an over-bound body with %d %q", d.name, got.status, got.body)
 		case !over && (got.status != 400 || got.body != "{\"error\":\"invalid_request\"}\n"):
 			t.Fatalf("%s refused with %d %q", d.name, got.status, got.body)
 		}
-		if d.typed && mode == cpOverDeclared && got.read != 0 {
+		if d.typed && declaredOver && got.read != 0 {
 			t.Fatalf("%s read %d bytes of a body declared over its bound", d.name, got.read)
 		}
 		if mode == cpEndlessBody && !d.typed && got.status != 400 {
