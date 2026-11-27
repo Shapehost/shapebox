@@ -280,7 +280,7 @@ func stripRequest(h http.Header) {
 func sanitizeResponse(r *http.Response) error {
 	for _, raw := range r.Header.Values("Set-Cookie") {
 		c, e := http.ParseSetCookie(raw)
-		if e != nil || c.Domain != "" || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+		if e != nil || c.Domain != "" || setCookieDomain(raw) || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
 			return errUnavailable
 		}
 	}
@@ -288,6 +288,21 @@ func sanitizeResponse(r *http.Response) error {
 		r.Header.Del(key)
 	}
 	return nil
+}
+// setCookieDomain reports whether a browser would read a Domain attribute
+// in a Set-Cookie value. Browsers trim whitespace around attribute names and
+// values (RFC 6265 section 5.2); http.ParseSetCookie does not, and files
+// "domain = x" as an unparsed attribute, so its Domain stays empty
+// (SEC-77, found by FuzzSanitizeResponse).
+func setCookieDomain(raw string) bool {
+	attributes := strings.Split(raw, ";")
+	for _, attribute := range attributes[1:] {
+		name, value, _ := strings.Cut(attribute, "=")
+		if strings.EqualFold(strings.TrimSpace(name), "domain") && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 func (g *Gateway) bootstrap(w http.ResponseWriter, r *http.Request, host string) {
 	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != g.policy.DashboardOrigin()) || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {

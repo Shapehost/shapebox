@@ -190,7 +190,7 @@ func TestSEC08HostOnlyHSTS(t *testing.T) {
 // gateway's cookies never reach the guest.
 func TestSEC08GuestCookiesStayHostOnly(t *testing.T) {
 	g, _, host, _ := testLimited(t)
-	for _, cookie := range []string{"app=x; domain=preview.test", "app=x; Domain=.preview.test", "app=x; Domain=" + host, "__HOST-agents-cloud-preview=x; Secure; Path=/", "Agents-Cloud-Session=x; Secure", "__host-agents-other=x; Secure; Path=/"} {
+	for _, cookie := range []string{"app=x; domain=preview.test", "app=x; Domain=.preview.test", "app=x; Domain=" + host, "__HOST-agents-cloud-preview=x; Secure; Path=/", "Agents-Cloud-Session=x; Secure", "__host-agents-other=x; Secure; Path=/", "app=x;  domain = .preview.test", "app=x; Domain =preview.test", "app=x;\tDOMAIN\t=\tpreview.test"} {
 		if sanitizeResponse(&http.Response{Header: http.Header{"Set-Cookie": {"ok=1; Secure", cookie}}}) == nil {
 			t.Fatal("accepted", cookie)
 		}
