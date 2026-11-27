@@ -490,10 +490,10 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 			f.write(ws+"/runtime-base-profile.json", []byte("{}"), 0600, 0, 0)
 		}, "", "", true},
 		"not drained": {func(f *fixture) {
-			f.env.Drain = func(context.Context, string) error { return serviceinstall.ErrUpgradeRuntimeNotDrained }
+			f.env.Drain = func(context.Context, hostruntime.Profile) error { return serviceinstall.ErrUpgradeRuntimeNotDrained }
 		}, ws, ReasonRuntimeNotDrained, true},
 		"checkpoint dependency": {func(f *fixture) {
-			f.env.Drain = func(context.Context, string) error { return serviceinstall.ErrUpgradeCheckpointDependency }
+			f.env.Drain = func(context.Context, hostruntime.Profile) error { return serviceinstall.ErrUpgradeCheckpointDependency }
 		}, ws, ReasonCheckpointDependency, true},
 		"generic root context": {func(f *fixture) { f.mkdir(ws+"/mystery", 0700, 0, 0) }, ws + "/mystery", "unsupported_root_context", true},
 		"typed root context":   {func(f *fixture) { f.mkdir(ws+"/snapshot-exports", 0700, 0, 0) }, ws + "/snapshot-exports", hostruntime.RecoveryRefusalSnapshotPublicationHistory, true},

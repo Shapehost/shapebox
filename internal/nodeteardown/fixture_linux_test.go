@@ -108,7 +108,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 		},
 		Units:      func(_ context.Context, u string) (serviceinstall.ServiceState, error) { return f.units[u], nil },
 		Mounts:     func() ([]string, error) { return f.mounts, nil },
-		Drain:      func(context.Context, string) error { return nil },
+		Drain:      func(context.Context, hostruntime.Profile) error { return nil },
 		CgroupRoot: "/sys/cgroup/helper", NetnsDir: "/run/netns"}
 	return f
 }

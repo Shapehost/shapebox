@@ -33,7 +33,8 @@ type Environment struct {
 	// Mounts lists every mount point (absolute, in the planner's namespace).
 	Mounts func() ([]string, error)
 	// Drain is the installer's drain verifier for the workspace (T2).
-	Drain func(context.Context, string) error
+	// It receives the decoded helper profile, its workspace resolved below Root.
+	Drain func(context.Context, hostruntime.Profile) error
 	// Inventory is the read-only reboot inventory reader (T2).
 	Inventory func(context.Context, hostruntime.RecoveryInventoryRequest) (hostruntime.RecoveryGraph, error)
 	// InventoryRequest is an optional operator-supplied, pinned request for

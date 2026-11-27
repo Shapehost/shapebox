@@ -72,7 +72,9 @@ func (p *planner) classifyWorkspace() {
 		p.refuse(ws, ReasonDrainUnverified, "")
 		return
 	}
-	if err := p.env.Drain(p.ctx, filepath.Join(p.env.Root, ws)); err != nil {
+	resolved := profile
+	resolved.Workspace = filepath.Join(p.env.Root, ws)
+	if err := p.env.Drain(p.ctx, resolved); err != nil {
 		switch {
 		case errors.Is(err, serviceinstall.ErrUpgradeCheckpointDependency):
 			p.refuse(ws, ReasonCheckpointDependency, "")

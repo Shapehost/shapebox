@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
 )
@@ -256,9 +257,10 @@ func InspectUnit(ctx context.Context, unit string) (ServiceState, error) {
 func LockInstallData(dataDir string) (*os.File, error) { return lockData(dataDir) }
 
 // VerifyRuntimeWorkspaceDrained is the installer's read-only drain verifier
-// (upgrade preflight). A missing workspace holds nothing.
-func VerifyRuntimeWorkspaceDrained(ctx context.Context, workspace string) error {
-	return runtimeUpgradePreflight(ctx, workspace)
+// (upgrade preflight) on the workspace of a decoded helper profile. A missing
+// workspace holds nothing.
+func VerifyRuntimeWorkspaceDrained(ctx context.Context, profile hostruntime.Profile) error {
+	return runtimeUpgradePreflight(ctx, profile.Workspace)
 }
 
 // ParsePlan strictly decodes and validates plan bytes the caller read with
