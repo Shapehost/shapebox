@@ -6877,6 +6877,26 @@ values come from the G12 REV_S3 delta (E4, reproduced twice), the REV_S3 audit
 W2″ and later windows use lab02 boot `462f4777-1321-45d4-9d3e-eb7388c580bf`,
 which the W1″ report records as accepted.
 
+**Source drift after the freeze (27 November, coordinator decision).** Two
+source-text checks read the working tree's product code, which moved on after
+`REV_S3`. `d1c44ba4` (allow-probe retry) rewrote
+`internal/machines/checkpoint_network.go` and added the `tenant_network`
+retention outcome. Neither change is in release A3. W2″ and later install A3,
+so the `REV_S3` sources are the ones that matter:
+- **G3 install test** (this PR, re-pinned anyway). One more change outside
+  the pins section: `test_image_sizes_and_manifest_are_the_minimal_builders`
+  now binds the rebind-evidence refusal in either spelling. `REV_S3`'s
+  `!evidence.NetworkRebind ||` matches, and so does the base's
+  `qualificationRebindProof`/`sessionRebindProof`. With the refusal removed,
+  it fails. The test passes at the PR head (73 tests, Python 3.11).
+- **G5 observe test** (`test_m5_lab02_observe.py`, pinned at `86812892`, not
+  changed). At the base, `Retention.test_the_enums_are_the_sources` fails on
+  `tenant_network`, and `Runtime.test_summary_enums_are_the_sources` errors
+  because the `switch failure.Stage` block it slices moved. Both pass at
+  `REV_S3`. The payloads print exactly A3's enums, so they stay correct for
+  W2″–W6. The fix moves to step 9, together with the strict
+  `TestM5InstallInputsAreFrozen`.
+
 ### REV_S3 G5 change: the preflight digest print
 
 **What is missing.** No observer prints the preflight digest today:

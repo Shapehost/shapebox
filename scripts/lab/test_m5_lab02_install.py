@@ -767,7 +767,11 @@ class CapacityTests(unittest.TestCase):
         self.assertIn("'network_rebind_profile':{'version':1,'capability':'network-rebind-v1','interface':'eth0','dns':'1.1.1.1',"
                       "'ipv6_disabled':True,'initial_rebind_sequence':0}", builder)
         # A restricted_ipv4_egress checkpoint needs that capability (desktop images lack it).
-        self.assertIn('!evidence.NetworkRebind', go('internal/machines/checkpoint_network.go'))
+        # REV_S3 spells it as a refusal (`!evidence.NetworkRebind`); d1c44ba4 (after the
+        # freeze) moved it into qualificationRebindProof/sessionRebindProof. Either
+        # spelling binds the same property: no rebind evidence, no admission.
+        self.assertRegex(go('internal/machines/checkpoint_network.go'),
+                         r'!evidence\.NetworkRebind \|\||== nil && evidence\.NetworkRebind && evidence\.Network\.Passed\(\)')
         self.assertIn('ExecStart=/usr/local/bin/guest-agent --port=1024 --firecracker-shutdown\n', go('scripts/lab/build-desktop-rootfs.sh'))
         self.assertNotIn('network-rebind', go('scripts/lab/build-desktop-rootfs.sh'))
 
