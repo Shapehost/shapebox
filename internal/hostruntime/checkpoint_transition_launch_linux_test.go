@@ -130,6 +130,28 @@ func TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution(t *testing.T) {
 		// CKP-12: an untagged verify refusal is named by the launch step.
 		t.Fatal("refusal cause", c, err)
 	}
+	// SEC-15: a valid, freshly signed authorization for another preparation
+	// session of the same operation is not the recorded one. The claim is still
+	// free here, so only the recorded-authorization comparison refuses it.
+	otherPrep := prep
+	otherPrep.SessionID = strings.Repeat("c", 32)
+	otherExecution := TransitionResumeExecution{Version: 1, Request: q, Preparation: otherPrep}
+	otherGrant, err := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, otherExecution.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, now, now.Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := TransitionExecutionAuthorization{Version: 1, Execution: otherExecution, Grant: otherGrant}
+	otherVerify := func(claimed bool) error {
+		if !other.ValidAt(signer.PublicKey(), time.Now().UTC()) {
+			return ErrRecoveryRequired
+		}
+		return transitionLaunchSourceFence(context.Background(), m.p, c, claimed)
+	}
+	if _, err = m.executeTransitionResumeLocked(context.Background(), other, pins, otherVerify, start); !errors.Is(err, ErrRecoveryRequired) || starts != 0 {
+		t.Fatal("unrecorded authorization launched", err, starts)
+	} else if c := TransitionResumeFailureCause(err); c.Stage != "manager_receipt" {
+		t.Fatal("unrecorded authorization cause", c, err)
+	}
 	result, err := m.executeTransitionResumeLocked(context.Background(), authorization, pins, verify, start)
 	if err != nil || !result.ValidForExecution(e) {
 		t.Fatal("typed launch core", err, "starts", starts, "valid", result.ValidForExecution(e), "result", result.Version)
