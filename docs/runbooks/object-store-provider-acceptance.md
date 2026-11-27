@@ -62,7 +62,7 @@ The delegate records each answer verbatim and stops if one is missing.
 | --- | --- |
 | Windows | LW1 passed; LW7 passed (the plan's LW9 prerequisite); H-OBJ answered |
 | Provider VM | Installed and owned for this run, with its data on its own disk, its listener reachable from lab02 only, and its own systemd unit (the outage drill stops that unit) |
-| Buckets | `PUB` (the publication bucket, versioning per OBJ-3) and two empty test buckets, `TEST-PLAIN` (no versioning) and `TEST-VER` (versioning on), all created by the test administrator |
+| Buckets | `PUB` (the publication bucket, versioning per OBJ-3; `PUB` stands for its real name, and S3 bucket names are lowercase) and two empty test buckets, `lw9-test-plain` (no versioning) and `lw9-test-ver` (versioning on), all created by the test administrator |
 | Toolchain | Go test binaries built in a network-less container from release N's commit, as for the release |
 
 ## P1: contract suite on the provider
@@ -81,15 +81,15 @@ Build once, then run on the provider VM against its plaintext loopback
 listener (interim; see above):
 
 ```bash
-# Mac, release-N checkout, network-less container:
-go test -c -tags integration -o /out/snapshotstore.test ./internal/snapshotstore
+# Mac, release-N checkout, network-less container (module cache fetched first, as for the release):
+CGO_ENABLED=0 GOOS=linux GOARCH=<the provider VM's uname -m as a Go arch> go test -c -tags integration -o /out/snapshotstore.test ./internal/snapshotstore
 # Provider VM, as an unprivileged account, with the test-admin credential from its root-only file:
-AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:<port> AGENTS_CLOUD_TEST_S3_BUCKET=TEST-PLAIN \
+AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:<port> AGENTS_CLOUD_TEST_S3_BUCKET=lw9-test-plain \
 AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID=… AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY=… \
   ./snapshotstore.test -test.run '^TestContract' -test.v -test.count=1
 ```
 
-Run it twice, with `TEST-PLAIN` and then `TEST-VER`. Pass: every listed test
+Run it twice, with `lw9-test-plain` and then `lw9-test-ver`. Pass: every listed test
 reports `PASS` (a `SKIP` is a failure of this step). The tests' own cleanup
 reports nothing left under their prefixes. Record which multipart-listing
 behaviour the provider shows. If the provider cannot serve plaintext on its
@@ -107,11 +107,18 @@ loopback next to its TLS listener, P1 waits for the source change.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
    versioning, and 1 or 0 for object lock matching OBJ-3, never -1.
-4. Negative: the test administrator suspends versioning on `PUB` for 20
-   minutes. Pass: the gauge reads 0 after the next hourly check, the input of
-   `AgentsCloudNodePublicationBucketVersioningNotEnabled` holds for 15
-   minutes, and the node keeps publishing. Re-enable versioning, and record
-   both times.
+4. Negative: the test administrator suspends versioning on `PUB`. The node
+   re-checks only once an hour (`cmd/node-agent/bucket_protection.go:23`), so
+   keep versioning suspended until the gauge reads 0 (at most about 65
+   minutes; if it has not changed by then, stop and report). Pass: the gauge
+   reads 0, the input of `AgentsCloudNodePublicationBucketVersioningNotEnabled`
+   holds for its 15 minutes (`packaging/prometheus/node-agent-alerts.yml:187-188`;
+   the gauge stays 0 until the next hourly check after re-enabling), and the
+   node keeps publishing. While versioning is suspended, a delete removes the
+   object outright instead of adding a delete marker. So run no
+   `publication-delete`, cancel or collection during this step. Re-enable
+   versioning, and record the suspend time, the time the gauge went to 0 and
+   the re-enable time.
 5. Then set `"require_bucket_versioning": true`
    (`internal/nodeclient/client.go:67`) and restart the node once. Pass: `run`
    starts. The refusal path (versioning off at start) is source-tested. Do not
@@ -187,7 +194,7 @@ procedure in [resilience drills](resilience-drills.md#m7-object-store-outage--ob
 ## Teardown
 
 Delete every fixture publication through the typed path. The test
-administrator removes `TEST-PLAIN`, `TEST-VER` and any bucket the protection
+administrator removes `lw9-test-plain`, `lw9-test-ver` and any bucket the protection
 tests left (names `sec04-…`), and checks that `PUB`'s listing under the test
 prefixes is empty. Keep the provider, `PUB` and the node's backend for LW10
 and LW11 unless the window is the last one. Remove the test-administrator

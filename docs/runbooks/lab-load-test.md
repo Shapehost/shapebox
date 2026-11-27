@@ -74,8 +74,10 @@ under `/opt/agents-cloud-lab/` only), and pins checked before use.
 
 Lab02 layout (root, `0700`): `R=/opt/agents-cloud-lab/lw7-load-$DAY` holds
 `soak-harness`, `ca.pem` (the install's public server CA), and per tenant
-`t<k>/password` (`0600`), `t<k>/state/`, `t<k>/config.json` and
-`t<k>/out/`. Never print a password.
+`t<k>/password` (`0600`), `t<k>/state/`, and per step and tenant
+`L<s>/t<k>/config.json` with `output_directory` `$R/L<s>/t<k>/out` (the
+harness writes `run.json`, `events.jsonl` and the report straight into
+`output_directory`, so every step needs its own). Never print a password.
 
 Tenant `k` config: the example in [soak runbook, configuration](soak.md#configuration)
 with `origin` `https://127.0.0.1:18443`, `ca_file` `$R/ca.pem`, the tenant's
@@ -98,7 +100,7 @@ email, project and the shared template, and both targets on loopback:
 
 `keep_buckets_for` repeats the defaults and adds the #734 launch-stage family,
 so the report gets per-stage quantiles. Validate each config with
-`soak-harness check-config --config $R/t<k>/config.json` before the run.
+`soak-harness check-config --config $R/L<s>/t<k>/config.json` before the run.
 
 ## Load ladder
 
@@ -122,12 +124,12 @@ unit so it survives a dropped QGA call and Mac sleep:
 
 ```bash
 systemd-run --unit=ac-lw7-L<s>-t<k> --property=MemoryMax=512M --property=TasksMax=256 \
-  /opt/agents-cloud-lab/lw7-load-$DAY/soak-harness run --config /opt/agents-cloud-lab/lw7-load-$DAY/t<k>/config.json
+  /opt/agents-cloud-lab/lw7-load-$DAY/soak-harness run --config /opt/agents-cloud-lab/lw7-load-$DAY/L<s>/t<k>/config.json
 ```
 
 Wait for every unit to exit (`systemctl show -p ActiveState,ExecMainStatus`:
 0 PASS, 1 FAIL with a report, 2 usage or execution error). Then run
-`soak-harness report --run …/t<k>/out` and `--format json` for each.
+`soak-harness report --run $R/L<s>/t<k>/out` and `--format json` for each.
 Between steps, run `observe-settled.sh` and confirm zero machines, zero holds
 and no VMM.
 
