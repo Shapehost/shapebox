@@ -129,4 +129,14 @@ func TestCrossProjectTamperedPublicationSourceRefused(t *testing.T) {
 		}
 		t.Fatal("collection planned over a tampered protector", c.Plan)
 	}
+	// The due target itself names project A: its deleted keys would be A's.
+	// Nothing is planned from it either.
+	for id, project := range map[string]string{q.ID: crossProject, r.ID: "project"} {
+		if _, e := db.ExecContext(ctx, `UPDATE snapshot_publications SET source_spec=jsonb_set(source_spec,'{ProjectID}',to_jsonb($2::text)) WHERE id=$1`, id, project); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if c, e := s.NextPublicationCollectionFor(ctx, cert, backend, &backend); e == nil && c != nil {
+		t.Fatal("collection planned for a tampered target", c.ProjectID, c.Plan.Target.Source.ProjectID)
+	}
 }

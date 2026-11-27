@@ -23,6 +23,7 @@ type keyTrace struct {
 	store *Store
 	mu    sync.Mutex
 	keys  []string
+	puts  []error // outcome of every PutIfAbsent since the last take
 }
 
 func (k *keyTrace) note(key string) { k.mu.Lock(); k.keys = append(k.keys, key); k.mu.Unlock() }
@@ -30,12 +31,16 @@ func (k *keyTrace) take() []string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	out := k.keys
-	k.keys = nil
+	k.keys, k.puts = nil, nil
 	return out
 }
 func (k *keyTrace) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
 	k.note(key)
-	return k.store.PutIfAbsent(ctx, key, body, size)
+	e := k.store.PutIfAbsent(ctx, key, body, size)
+	k.mu.Lock()
+	k.puts = append(k.puts, e)
+	k.mu.Unlock()
+	return e
 }
 func (k *keyTrace) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	k.note(key)
@@ -167,6 +172,19 @@ func TestContractCrossProjectObjectsIsolatedOnRealS3(t *testing.T) {
 	b2, e := engine.PublishV2(ctx, sb, id4, snapshotexport.EncoderProfileV2, bytes.NewReader(root), bytes.NewReader(data))
 	if e != nil {
 		t.Fatal(e)
+	}
+	// Every conditional PUT created a new object: no precondition answer
+	// (412 or 409) on the real provider reflects that A holds the bytes.
+	trace.mu.Lock()
+	puts := trace.puts
+	trace.mu.Unlock()
+	if len(puts) == 0 {
+		t.Fatal("publish B made no PUT")
+	}
+	for i, pe := range puts {
+		if pe != nil {
+			t.Fatalf("publish B PUT %d answered %v; a fresh project must create every object", i, pe)
+		}
 	}
 	foreign("publish B")
 	bSizes := env.sizes(t, b)
