@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **64** · medium: **266** · low: **291**
-- Status: open: **168** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **367**
+- Status: open: **167** · needs-lab-evidence: **47** · accepted-risk-proposed: **51** · fixed: **367**
 - Category: security: **144** · reliability: **249** · operability: **96** · test-infra: **143**
 - Found by review and fixed: **152**. Found by review and not yet fixed: **12**.
 
@@ -101,13 +101,13 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 15 | 12 | 14 | 38 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
-| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 27 | 7 | 2 | 68 |
+| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 26 | 7 | 3 | 68 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 39 | 3 | 10 | 17 | 9 | 14 | 3 | 3 | 19 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **632** | **11** | **64** | **266** | **291** | **168** | **47** | **50** | **367** |
+| **Total** | **632** | **11** | **64** | **266** | **291** | **167** | **47** | **51** | **367** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -882,7 +882,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ckp-26"></a>**CKP-26** | Mixed cold-restart ancestry conservatively refused for checkpoints | reliability | low — Feature gap; fails closed | open | `docs/reports/m5-managed-checkpoint-2026-11-14.md:65`; `docs/reports/m5-warm-file-cleanup-2026-11-15.md:23`; `docs/reports/m5-private-preview-idle-wake-2026-11-15.md:82` | future lifecycle work |
 | <a name="ckp-27"></a>**CKP-27** | Passive viewing/keepalive vs machine-idle accounting not implemented | operability | low — Future machine-idle accounting must exclude passive reads; not built | open | `docs/reports/m3-terminal-websocket-relay-2026-11-13.md:41`; `docs/reports/m3-browser-terminal-2026-11-13.md:15`; `docs/reports/m3-terminal-end-state-2026-11-13.md:44` | implement machine-idle accounting |
 | <a name="ckp-28"></a>**CKP-28** | Reboot collection scope limits (network owners, ordering, status read) | operability | low — persistent-network owners refused; retire all owners first; no project status; partial re-proof | open | [#397](https://github.com/ccycv/agents-cloud/pull/397) body (Remaining gaps) | Follow-up design |
-| <a name="ckp-29"></a>**CKP-29** | Refusal-observation ACK loss not durably replayed (409 on retry) | reliability | low — Retry returns 409 while CP retains classification and holds | open | `docs/reports/m5-prelaunch-refusal-2026-11-15.md:21` | durable read-only observation replay or document |
+| <a name="ckp-29"></a>**CKP-29** | Refusal-observation ACK loss not durably replayed (409 on retry) — mapped and tested 2026-11-27: CP `ObserveCheckpointRefusal` replays an identical re-post (`replay=true`); the node keeps no copy, so after a lost ACK its retry gets 409 from `CheckpointRefusalProbe`. That retry and any fresh re-observation leave classification, probe, observed revision, outbox and holds byte-for-byte unchanged, the node does not re-probe the helper or post twice, and abort is unaffected (PostgreSQL and node-client tests; contract updated). No product change: no state loss or double effect, only a bounded 409 per retry; proposed as accepted for beta. | reliability | low — Retry returns 409 while CP retains classification and holds | accepted-risk-proposed | `docs/reports/m5-prelaunch-refusal-2026-11-15.md:21`; `docs/checkpoint-prelaunch-refusal.md:34`; `internal/machines/checkpoint_prelaunch.go:64`; `internal/machines/checkpoint_prelaunch.go:114-119`; `internal/machines/checkpoint_refusal_ack_loss_integration_test.go:20`; `internal/nodeclient/checkpoint_refusal_ack_loss_test.go:22` | human: accept the 409 residual, or ask for a node-durable observation replay |
 | <a name="ckp-30"></a>**CKP-30** | Hard 1,024 retained-request budget exhausted in long-running workload — Diagnosis inferred (stderr not captured); separate CP/node 1,024-entry limits also noted. | reliability | high — Long-lived machines hit lifetime request bound; 77/100 run failed | needs-lab-evidence (0e1160c (expiring CLI/CP/node retention)) | `docs/reports/m5-checkpoint-io-reliability-2026-11-15.md:80`; `docs/reports/m5-checkpoint-io-reliability-2026-11-15.md:107` | qualify retention in fresh 100-cycle run |
 | <a name="ckp-31"></a>**CKP-31** | 100-cycle disk run ended 'Peer did not delete'; hold release unproven — Product fix reviewed/merged in PR #161 per tracker; installed acceptance pending. | reliability | medium — Cleanup ordering defect after 100 good cycles; CP hold release never observed | needs-lab-evidence ([#161](https://github.com/ccycv/agents-cloud/pull/161)) | `docs/implementation-tracker.md:213`; `docs/implementation-tracker.md:1030` | fresh installed acceptance of PR #161 cleanup priority |
 | <a name="ckp-32"></a>**CKP-32** | Contained recovery accepted only with non-default unit overrides | reliability | medium — KillMode=process/DelegateSubgroup lab overrides; default policy unproven | needs-lab-evidence | `docs/reports/m5-cold-contained-recovery-2026-11-15.md:5` | qualify crash recovery under default service policy |
