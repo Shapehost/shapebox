@@ -105,6 +105,7 @@ func TestMountIDAcrossRealFilesystems(t *testing.T) {
 	if other == "" {
 		t.Skip("no second filesystem visible")
 	}
+	t.Logf("mount IDs differ: %s and %s", dir, other)
 	if other != "/dev/shm" {
 		return // read-only pseudo filesystem: mount IDs differ; no rename attempted
 	}
@@ -127,6 +128,7 @@ func TestMountIDAcrossRealFilesystems(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, "obj")); err != nil {
 		t.Fatal("source lost", err)
 	}
+	t.Log("renameat2 RENAME_NOREPLACE across filesystems: EXDEV, source kept")
 }
 
 // The ticket and the publication credentials are never opened, by the
@@ -282,6 +284,10 @@ func TestApplyPlantedAnchorKinds(t *testing.T) {
 		"symlink":    func(f *applyFixture, p string) { os.Symlink("/etc/other", f.host(p)) },
 		"other uid":  func(f *applyFixture, p string) { f.mkdir(p, 0700, int(serviceinstall.UID), 0) },
 		"group dir":  func(f *applyFixture, p string) { f.mkdir(p, 0770, 0, 0) },
+		// Only the anchor's own mode and group check refuses these two as
+		// an empty .creating (no ancestor rule applies).
+		"readable":  func(f *applyFixture, p string) { f.mkdir(p, 0755, 0, 0) },
+		"other gid": func(f *applyFixture, p string) { f.mkdir(p, 0700, 0, int(serviceinstall.GID)) },
 		"nonempty c": func(f *applyFixture, p string) { f.mkdir(p, 0700, 0, 0); f.mkdir(p+"/x", 0700, 0, 0) },
 	} {
 		for _, suffix := range []string{"", ".creating"} {
@@ -308,5 +314,39 @@ func TestApplyPlantedAnchorKinds(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A forwarding rollback found done on a resume without this run's intent
+// was done by someone else: it is refused (forwarding_outside_teardown),
+// never re-run, and nothing is archived.
+func TestApplyForwardingRolledBackOutside(t *testing.T) {
+	f := newApplyFixture(t, applyOptions{forwarding: true})
+	var verify Action
+	for _, a := range f.plan.Actions {
+		if a.Kind == ActionVerifyStopped {
+			verify = a
+		}
+	}
+	point := "step:" + stepName(verify, "result")[:3] + ":after-result"
+	f.env.Fault = func(p string) error {
+		if p == point {
+			return errCrash
+		}
+		return nil
+	}
+	if _, err := f.apply(); !errors.Is(err, errCrash) {
+		t.Fatal(point, err)
+	}
+	f.env.Fault = nil
+	dir := fxData + "/service-network/" + fxBoot
+	f.write(dir+"/rollback.json", []byte("{}"), 0600, 0, 0)
+	f.write(dir+"/rolled-back.json", []byte("{}"), 0600, 0, 0)
+	before := treeSnapshot(t, f.root)
+	if _, err := f.apply(); refusal(err) != RefusalForwardingOutside || f.rollbacks != 0 {
+		t.Fatal(err, f.rollbacks)
+	}
+	if treeSnapshot(t, f.root) != before {
+		t.Fatal("a refused resume changed something")
 	}
 }
