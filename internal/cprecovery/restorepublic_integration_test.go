@@ -23,6 +23,8 @@ func TestManagedRolePublicSchemaVariants(t *testing.T) {
 	s := testServer(t)
 	pgBin := os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN")
 	ctx := context.Background()
+	tmp := privateDir(t)
+	t.Setenv("TMPDIR", tmp)
 	other, _ := s.role("NOLOGIN")
 	sourcePath, sourceDB := publicSourceDB(t, s,
 		`CREATE TABLE "evil
@@ -117,6 +119,9 @@ func TestManagedRolePublicSchemaVariants(t *testing.T) {
 	writeSecret(t, verify, []byte(s.url("postgres", vr, vpw, "")+"\n"))
 	if r, err := VerifyRestore(ctx, RestoreCheckOptions{Backup: backup, DatabaseURLFile: verify, PostgresBin: pgBin, Timeout: 5 * time.Minute}); err != nil || !r.Dropped {
 		t.Fatal("restore check", err, r)
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "agents-cloud-restore-list-*")); len(left) != 0 {
+		t.Fatal("restore list left behind", left)
 	}
 
 	// Each refusal's grant, run as printed by the superuser, fixes it.
