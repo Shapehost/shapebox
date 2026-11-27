@@ -165,6 +165,7 @@ func TestSEC15ConsumedGrantReplayToDifferentHelperGeneration(t *testing.T) {
 	}
 	cases["snapshot-create"] = func(m persistentRuntime) sec15Route {
 		c := snapshotFixtureCommand(observed)
+		c.IssuedAt = now // every build replays the same command
 		g, e := s.SignSnapshot(executiongrant.SnapshotCreateScope, c.SHA256(), c.SourceNodeID, c.SourceNodeGenerationSHA256, c.OperationID, now)
 		if e != nil {
 			t.Fatal(e)
