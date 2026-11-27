@@ -23,9 +23,18 @@ import (
 // it, the PTY manager resolves its cgroup exactly as the guest agent does.
 func TestMain(m *testing.M) {
 	if dir := os.Getenv("AGENTS_CLOUD_TEST_PTY_CGROUP"); dir != "" {
-		ptyCgroupBase = func() (string, error) { return dir, nil }
+		ptyTestCgroupPath = dir
+		ptyCgroupOpen = func() (int, error) { return ptyTestOpenDir(dir) }
 	}
 	os.Exit(m.Run())
+}
+
+// ptyTestCgroupPath is the manager's cgroup directory as a path, for tests that
+// inspect it directly. Empty means the agent's own resolution is in use.
+var ptyTestCgroupPath string
+
+func ptyTestOpenDir(dir string) (int, error) {
+	return unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 }
 
 var ptyCgroupProbe struct {
@@ -66,11 +75,18 @@ func requirePTYCgroup(t *testing.T) {
 
 func ptyTestCgroupDir(t *testing.T) string {
 	t.Helper()
-	dir, err := ptyCgroupBase()
+	if ptyTestCgroupPath != "" {
+		return ptyTestCgroupPath
+	}
+	raw, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dir
+	rel, err := parseOwnCgroup(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join("/sys/fs/cgroup", rel)
 }
 
 func ptyLeaves(t *testing.T) []string {
@@ -254,11 +270,11 @@ func TestPTYManagerSweepsLeavesFromEarlierEpoch(t *testing.T) {
 
 // Without a usable cgroup v2 directory no shell is started.
 func TestPTYOpenFailsClosedWithoutCgroup(t *testing.T) {
-	saved := ptyCgroupBase
+	saved := ptyCgroupOpen
 	plain := t.TempDir() // not cgroup2
-	ptyCgroupBase = func() (string, error) { return plain, nil }
+	ptyCgroupOpen = func() (int, error) { return ptyTestOpenDir(plain) }
 	m, err := NewPTYManager(context.Background())
-	ptyCgroupBase = saved
+	ptyCgroupOpen = saved
 	if err != nil {
 		t.Fatal(err)
 	}

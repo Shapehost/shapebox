@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,17 +30,27 @@ const (
 
 var errPTYCgroup = errors.New("PTY cgroup unavailable")
 
-// ptyCgroupBase resolves the agent's own cgroup v2 directory. Tests replace it.
-var ptyCgroupBase = func() (string, error) {
+// ptyCgroupOpen opens the agent's own cgroup v2 directory, resolved beneath
+// /sys/fs/cgroup without following links. Tests replace it.
+var ptyCgroupOpen = func() (int, error) {
 	raw, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
-		return "", err
+		return -1, err
 	}
 	rel, err := parseOwnCgroup(raw)
 	if err != nil {
-		return "", err
+		return -1, err
 	}
-	return filepath.Join("/sys/fs/cgroup", rel), nil
+	root, err := unix.Open("/sys/fs/cgroup", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(root)
+	name := "."
+	if rel != "/" {
+		name = rel[1:]
+	}
+	return unix.Openat2(root, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
 }
 
 // parseOwnCgroup returns the unified (cgroup v2) membership from
@@ -63,11 +72,7 @@ func parseOwnCgroup(raw []byte) (string, error) {
 type ptyCgroups struct{ fd int }
 
 func openPTYCgroups() (*ptyCgroups, error) {
-	dir, err := ptyCgroupBase()
-	if err != nil {
-		return nil, err
-	}
-	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := ptyCgroupOpen()
 	if err != nil {
 		return nil, err
 	}
@@ -121,9 +126,19 @@ func (c *ptyCgroups) create() (string, int, error) {
 	return name, fd, nil
 }
 
+// openLeafFile opens one interface file of a leaf without following links.
+func (c *ptyCgroups) openLeafFile(name, file string, flags int) (int, error) {
+	leaf, err := unix.Openat(c.fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(leaf)
+	return unix.Openat(leaf, file, flags|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+}
+
 // kill SIGKILLs every process in the leaf and its descendant cgroups.
 func (c *ptyCgroups) kill(name string) error {
-	fd, err := unix.Openat(c.fd, name+"/cgroup.kill", unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := c.openLeafFile(name, "cgroup.kill", unix.O_WRONLY)
 	if err != nil {
 		return err
 	}
@@ -139,7 +154,7 @@ func (c *ptyCgroups) kill(name string) error {
 // with any (empty) child cgroups a session process created.
 func (c *ptyCgroups) drain(name string, deadline time.Time) error {
 	for {
-		populated, err := cgroupPopulated(c.fd, name)
+		populated, err := c.populated(name)
 		if err != nil {
 			return err
 		}
@@ -154,8 +169,8 @@ func (c *ptyCgroups) drain(name string, deadline time.Time) error {
 	}
 }
 
-func cgroupPopulated(dirfd int, name string) (bool, error) {
-	fd, err := unix.Openat(dirfd, name+"/cgroup.events", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+func (c *ptyCgroups) populated(name string) (bool, error) {
+	fd, err := c.openLeafFile(name, "cgroup.events", unix.O_RDONLY)
 	if err != nil {
 		return false, err
 	}
