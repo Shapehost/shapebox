@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "scope": "Ubuntu packages pinned by the private M3 browser-trust image recipe (docs/reports/m3-browser-trust-preparation-2026-11-17.md). The bytes are archived outside git; this manifest is the only accepted identity for a rebuild.",
+  "index": {
+    "inrelease_url": "http://ports.ubuntu.com/ubuntu-ports/dists/noble-updates/InRelease",
+    "signed_by": "F6ECB3762474EDA9D21B7022871920D1991BC93C",
+    "signature_date": "2026-11-27T06:18:03Z",
+    "packages_index": "main/binary-arm64/Packages.xz",
+    "packages_index_sha256": "ea9dd0b161b31099831eb9e4980a193f8a97f0956db9ca412fcd9099dd767d1f",
+    "provenance": "gpgv verified InRelease with ubuntu-archive-keyring.gpg; Packages.xz matched its signed SHA256; each .deb matched its Packages SHA256 and size, and the Launchpad librarian copy was byte-identical. Ubuntu's snapshot service does not serve ubuntu-ports, so no snapshot URL exists for arm64."
+  },
+  "packages": [
+    {
+      "package": "libnss3",
+      "version": "2:3.98-1ubuntu0.3",
+      "architecture": "arm64",
+      "filename": "libnss3_3.98-1ubuntu0.3_arm64.deb",
+      "size": 1407408,
+      "sha256": "dbdcb63bf349baea2c8dcbd28166ca2b659bed428e5712dbd667dfc068abfe1a",
+      "sources": [
+        "https://launchpad.net/ubuntu/+archive/primary/+files/libnss3_3.98-1ubuntu0.3_arm64.deb",
+        "http://ports.ubuntu.com/ubuntu-ports/pool/main/n/nss/libnss3_3.98-1ubuntu0.3_arm64.deb"
+      ]
+    },
+    {
+      "package": "libnss3-tools",
+      "version": "2:3.98-1ubuntu0.3",
+      "architecture": "arm64",
+      "filename": "libnss3-tools_3.98-1ubuntu0.3_arm64.deb",
+      "size": 597572,
+      "sha256": "f6f1f244dcf90322f2c8733589c35ee0c66f647ea065b1ac9f5452afe110c4dd",
+      "sources": [
+        "https://launchpad.net/ubuntu/+archive/primary/+files/libnss3-tools_3.98-1ubuntu0.3_arm64.deb",
+        "http://ports.ubuntu.com/ubuntu-ports/pool/main/n/nss/libnss3-tools_3.98-1ubuntu0.3_arm64.deb"
+      ]
+    }
+  ]
+}
