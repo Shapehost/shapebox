@@ -2,20 +2,20 @@
 
 Status: **NOT DRILLED.** Tooling only. Nothing here has run on lab02 or the lab
 host, and this page credits no register row. It adds the tools that the
-[LW1 runbook](release-n-lab02-install.md) (PR #766, in review) lists as gaps or
-"missing". It does not edit that page, the [M3 fresh cycle](m3-lab02-fresh-cycle.md)
+[LW1 runbook](release-n-lab02-install.md) (#766, merged as `f0fda00c`) lists as
+gaps or "missing". It does not edit that page, the [M3 fresh cycle](m3-lab02-fresh-cycle.md)
 or the [M5 runbook](m5-lab02-installed-transition.md). G3
 (`scripts/lab/m5_lab02_install.py`) and every existing pin row stay unchanged.
 
 ## Missing markers this branch closes
 
-The LW1 runbook marks these items as gaps. Read them with this note until #766 is
-updated:
+The LW1 runbook marks these items as gaps. Read them with this note until a later
+change to that page updates them:
 
 | LW1 item | Was | Now |
 | --- | --- | --- |
 | B.1 build and sign | the M3 C.1 recipe, typed by hand with release-N values | `scripts/lab/release_n_build.py` (below), the same recipe as one checked helper |
-| B.1 migration list, "two migrations with the same number: stop" | `ls … \| uniq -d` by hand | `scripts/lab/release_n_migrations.py list` |
+| B.1 migration list: the three checks (duplicate numbers; gap or count ≠ `Version`; a file not embedded) | `ls`, `uniq -d`, `seq` and `diff` by hand | `scripts/lab/release_n_migrations.py list` |
 | **G-N1** release-N install tool | gap | `scripts/lab/release_n_lab02_install.py` and `scripts/lab/release_n_lab02_install/*.sh`, **pins unfilled** |
 | **G-N2** its tests and pin rows | gap | `scripts/lab/test_release_n_lab02_install.py`; the rows below, **unfilled**; `scripts/lab/test_release_n_install_pins.py` |
 | D.3b, D.3d, F.3 upgrade-check pass conditions | read by eye | the tool's `upgrade-check` step, and `release_n_migrations.py check-report` on the Mac |
@@ -40,15 +40,18 @@ with the LW1 B.1 values:
    worktree of `REV`. All 20 merges of "What `REV_N` must contain" are checked,
    and the worktree must be clean.
 3. **Migrations.** `release_n_migrations.py` runs before any container. It records
-   `migrations.json` and `migrations.txt`, and stops on a duplicated number, a gap,
-   an unexpected file name, or `migrate.go` embeds or `migrationPlan()` entries that
-   differ from the files.
+   `migrations.json` and `migrations.txt`, and stops on any of these:
+   - a duplicated number, a gap or an unexpected file name;
+   - `migrate.go` embeds or `migrationPlan()` entries that differ from the files;
+   - a `const Version` other than the file count;
+   - a `Version<N>SHA256` constant that differs from its file's SHA-256.
 4. **Mac vmctl.** Built twice and compared with `cmp`; its build info must name
    `REV`, unmodified, built with go1.27.3.
 5. **Container build.** A module volume with network and no key, then a git pack of
    exactly `REV`. One network-less container then:
    - runs `release-build` twice and diffs the outputs;
-   - builds `guest-bootstrap` twice and compares them;
+   - builds `guest-bootstrap` (LW8) and `reboot-inventory-inspect` (LW13), neither
+     of which is in the release, twice each and compares each pair;
    - runs the release's `control-plane-recovery upgrade-check` without a
      configuration. This is the offline dry step: it must refuse with
      `invalid control-plane configuration` before it touches any database.
@@ -60,17 +63,18 @@ with the LW1 B.1 values:
    and a wrong version is refused.
 8. **Record.** `release-n-build.json` holds every hash: archive, manifest,
    signature, companion, public key, each manifest file, `guest-bootstrap`,
-   `build.sh`, `src.pack` and the Mac vmctl. It also holds the migration list's
+   `reboot-inventory-inspect`, `build.sh`, `src.pack` and the Mac vmctl. It also holds the migration list's
    count and `list_sha256`.
 
 The real `upgrade-check` needs the installed database, so it runs on lab02 in D.3b
-and D.3d.
+and D.3d. B.4 of the LW1 runbook (H-SLOT = S0) still applies: the LW8 disk run
+comes after B and before D. Nothing here changes that order.
 
 ## Migration-list assertion: `release_n_migrations.py`
 
 | Subcommand | Input | Refuses |
 | --- | --- | --- |
-| `list --source SRC` | a source tree | duplicate numbers (naming both files), a gap or a start other than 0001, unexpected names, a `migrate.go` mismatch |
+| `list --source SRC` | a source tree | duplicate numbers (naming both files), a gap or a start other than 0001, unexpected names, a `migrate.go` mismatch (embeds, `migrationPlan()`, `const Version`, `Version<N>SHA256`) |
 | `check-report --list L --report J --phase before-start\|after-start` | one `upgrade-check` JSON | before: `applied_version` ≠ 0, pending ≠ the list, a non-fresh slow migration; after: applied ≠ embedded, or anything pending or slow; both: `embedded_version` ≠ the count, `prebuild_recommended: true`, a refusal, duplicated numbers |
 | `ledger --list L --rows R` | `schema_migrations` rows as `version\|name\|sha256` | duplicates, gaps, unknown (newer) versions, name or checksum drift |
 
@@ -97,10 +101,11 @@ The tool is derived from G3 and changes only what LW1 C.2 lists:
 
 ### H-N2: flags with M5 defaults
 
-The #766 review has not concluded on H-N2. Only an automated review has commented,
-and no human decision is recorded. The three answers it could leave to the
-coordinator are therefore **explicit flags, each defaulting to G3's (M5)
-behaviour**. The payloads take them as optional `ENABLE_SERVICE`, `DATA_SHAPE` and
+H-N2 is not answered yet. The merged LW1 runbook makes it the coordinator's
+decision, to be recorded in the C pin PR ("Who answers H-N2"), and no answer is
+recorded. The three answers this tool implements are therefore **explicit flags,
+each defaulting to G3's (M5) behaviour**. The C pin PR sets them from the recorded
+answer. The payloads take them as optional `ENABLE_SERVICE`, `DATA_SHAPE` and
 `REBOOT_RECOVERY`:
 
 | H-N2 | Flag | Default (G3) | Opt-in |

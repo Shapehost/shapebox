@@ -24,7 +24,8 @@ difference:
      `--network none` golang:1.27.3 container running build.sh: the key is
      generated there with `openssl genpkey -algorithm ed25519` at DISPOSABLE_KEY
      and discarded with the container; release-build runs twice and the two
-     outputs must be identical; guest-bootstrap is built twice and compared; the
+     outputs must be identical; guest-bootstrap (LW8) and reboot-inventory-inspect
+     (LW13), both outside the release, are each built twice and compared; the
      release's control-plane-recovery is built for the container and must refuse
      `upgrade-check` without a configuration (the offline dry step: the
      subcommand exists in REV and refuses before any database access);
@@ -36,7 +37,8 @@ difference:
   7. `vmctl release verify` of build-a with the Mac vmctl and the public key
      passes for VER and refuses a wrong version;
   8. R/release-n-build.json records every hash (archive, manifest, signature,
-     companion, public key, every manifest file, guest-bootstrap, build.sh,
+     companion, public key, every manifest file, guest-bootstrap,
+     reboot-inventory-inspect, build.sh,
      src.pack, the Mac vmctl), the migration list and the step results.
 
 The D.3b/D.3d upgrade-check itself needs the installed database and runs on lab02
@@ -105,11 +107,13 @@ for b in a b; do
     --signing-key-file @KEY@ --go /usr/local/go/bin/go > /out/build-$b.result.json
 done
 diff -r /out/build-a /out/build-b >&2
-for b in a b; do
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o /k/guest-bootstrap-$b ./cmd/guest-bootstrap
+for t in guest-bootstrap reboot-inventory-inspect; do
+  for b in a b; do
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o /k/$t-$b ./cmd/$t
+  done
+  cmp /k/$t-a /k/$t-b
+  cp /k/$t-a /out/$t
 done
-cmp /k/guest-bootstrap-a /k/guest-bootstrap-b
-cp /k/guest-bootstrap-a /out/guest-bootstrap
 CGO_ENABLED=0 go build -mod=readonly -trimpath -o /k/control-plane-recovery ./cmd/control-plane-recovery
 if /k/control-plane-recovery upgrade-check --config /nonexistent/server.json >/dev/null 2>/k/upgrade-check.err; then exit 1; fi
 cp /k/upgrade-check.err /out/upgrade-check-dry.txt
@@ -274,7 +278,7 @@ def container_build(cfg, run):
 
 
 # Everything build.sh puts into /out (M3 C.1's listing plus guest-bootstrap and the dry step).
-OUT_NAMES = frozenset({'.', './release-signing-test.pub.pem', './guest-bootstrap', './upgrade-check-dry.txt',
+OUT_NAMES = frozenset({'.', './release-signing-test.pub.pem', './guest-bootstrap', './reboot-inventory-inspect', './upgrade-check-dry.txt',
                        './build-a', './build-b', './build-a.result.json', './build-b.result.json'})
 
 
@@ -392,6 +396,7 @@ def check_release(cfg, run, vmctl, mac_vmctl_sha=None, listing=None):
                       (('archive', '.tar.gz'), ('manifest', '.manifest.json'), ('signature', '.manifest.sig'), ('companion', '.vmctl'))},
            'public_key_sha256': sha_file(r / 'release-signing-test.pub.pem'),
            'guest_bootstrap_sha256': sha_file(r / 'guest-bootstrap'),
+           'reboot_inventory_inspect_sha256': sha_file(r / 'reboot-inventory-inspect'),
            'build_sh_sha256': sha_file(r / 'build.sh'), 'src_pack_sha256': sha_file(r / 'src.pack'),
            'mac_vmctl_sha256': mac_vmctl_sha or sha_file(r / 'tools' / 'vmctl-darwin'),
            'manifest_files': files, 'unit_pins_kept': True, 'release_verify': verify,

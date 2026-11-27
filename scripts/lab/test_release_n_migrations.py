@@ -28,7 +28,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def fixture(root, names, plan=None, embeds=None):
+def fixture(root, names, plan=None, embeds=None, version=None, checksums=None):
     """A minimal source tree: migrations/<names> and a migrate.go naming them."""
     directory = Path(root) / 'migrations'
     directory.mkdir(parents=True)
@@ -38,7 +38,10 @@ def fixture(root, names, plan=None, embeds=None):
         embeds = names
     if plan is None:
         plan = [(int(n[:4]), n[5:-4]) for n in names]
-    go = ['package migrations', '']
+    go = ['package migrations', '', 'const Version int64 = %d' % (len(names) if version is None else version)]
+    for v, h in (checksums or {}).items():
+        go.append('const Version%dSHA256 = "%s"' % (v, h))
+    go.append('')
     for name in embeds:
         go += ['//go:embed %s' % name, 'var x%s string' % name[:4]]
     go += ['', 'func migrationPlan() []migration {',
@@ -114,6 +117,19 @@ class SourceListTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 fixture(d, NAMES, **case)
                 with self.assertRaises(tool.Refused, msg=str(case)):
+                    tool.source_list(d)
+
+    def test_const_version_and_checksum_constants_must_match_the_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            good = sha(('-- %s\nSELECT 1;\n' % NAMES[1]).encode())
+            fixture(d, NAMES, checksums={2: good})
+            self.assertEqual(len(tool.source_list(d)), 3)
+        for case, message in ((dict(version=2), 'const Version 2 differs'), (dict(version=4), 'const Version 4 differs'),
+                              (dict(checksums={2: '0' * 64}), 'differs from the file at 0002'),
+                              (dict(checksums={9: '0' * 64}), 'differs from the file at 0009')):
+            with tempfile.TemporaryDirectory() as d:
+                fixture(d, NAMES, **case)
+                with self.assertRaisesRegex(tool.Refused, message):
                     tool.source_list(d)
 
     def test_list_writes_a_new_file_only(self):

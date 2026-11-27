@@ -60,7 +60,7 @@ def release_files(cfg, **tweak):
 
 def out_tar(path, cfg, differ=False, extra=None, upgrade=tool.UPGRADE_CHECK_REFUSAL, **tweak):
     entries = {'./release-signing-test.pub.pem': b'-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n',
-               './guest-bootstrap': b'bootstrap', './upgrade-check-dry.txt': (upgrade + '\n').encode()}
+               './guest-bootstrap': b'bootstrap', './reboot-inventory-inspect': b'inspect', './upgrade-check-dry.txt': (upgrade + '\n').encode()}
     for b in ('a', 'b'):
         files = release_files(cfg, **tweak)
         if differ and b == 'b':
@@ -180,9 +180,11 @@ class KeyTests(unittest.TestCase):
         self.assertNotIn('@KEY@', s)
         self.assertIn('tar -C /out -cf - .', s)
         self.assertIn('diff -r /out/build-a /out/build-b', s)
-        self.assertIn('cmp /k/guest-bootstrap-a /k/guest-bootstrap-b', s)
+        self.assertIn('for t in guest-bootstrap reboot-inventory-inspect; do', s)
+        self.assertIn('cmp /k/$t-a /k/$t-b', s)
         # Only the public key is written to /out.
         self.assertNotRegex(s, r'/out/[^ ]*\.key')
+        self.assertEqual(subprocess.run(['/bin/sh', '-n', '-c', s]).returncode, 0)
 
 
 class PlanTests(unittest.TestCase):
@@ -224,6 +226,7 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(record['upgrade_check_dry']['stderr'], tool.UPGRADE_CHECK_REFUSAL)
             self.assertEqual(record['release_verify'], dict(record['release_verify'], verified=True, wrong_version_refused=True))
             self.assertEqual(record['mac_vmctl_sha256'], sha(b'mac-vmctl'))
+            self.assertEqual(record['reboot_inventory_inspect_sha256'], sha(b'inspect'))
             self.assertFalse((r / 'tools' / 'vmctl-darwin-2').exists())
             self.assertFalse((r / 'src.tar').exists())
             self.assertEqual((r / 'migrations.txt').read_text(), ''.join(n + '\n' for n in mtest.NAMES))
