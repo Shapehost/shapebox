@@ -45,6 +45,10 @@ rendered them.
    `packaging/grafana/` (file provisioning or import) and pick the
    Prometheus data source in each dashboard's `datasource` variable. They pin
    the same job names as the rules.
+6. Optionally set `outbox_alert_table_bytes` in the control-plane
+   configuration to turn on
+   [AgentsCloudOutboxTableLarge](#agentscloudoutboxtablelarge). It has no
+   default, and the rule stays silent while it is unset.
 
 ```yaml
 # prometheus.yml (central server)
@@ -237,6 +241,37 @@ class, status and correlation fields
 3. If the database is the cause, `AgentsCloudDatabaseSnapshotStale` usually
    fires too. Otherwise keep a diagnostics bundle and the journal range for
    the report.
+
+### AgentsCloudOutboxTableLarge
+
+**Opt-in.** This alert fires only after you set `outbox_alert_table_bytes`
+(bytes, 1 MiB to 64 TiB) in the control-plane configuration and restart the
+control plane. Without it the threshold gauge
+`agents_cloud_outbox_alert_table_bytes` is NaN and the rule never fires. The
+product sets no default: the right size depends on the database host and
+the number of running machines
+([OPS-12](../security/findings-register.md#ops-12), design Q5).
+
+`outbox_events` (with its indexes and TOAST) has been larger than that
+threshold for an hour. The table grows on every operation and on every
+runtime report of a running machine, and nothing prunes it yet. A large
+table is not a fault in itself: the
+[outbox design](../design/outbox-retention.md) explains what the rows are
+and why none is deleted today.
+
+1. Look at the **Database retention** row of the control-plane dashboard:
+   `agents_cloud_database_table_bytes` for both `outbox_events` and
+   `machine_runtime_observations`, which grows at least as fast, and the
+   free space of the PostgreSQL volume.
+2. Plan space for both tables, or raise the threshold to a size you have
+   planned for. **Do not delete rows by hand.** The `operation.requested` and
+   `operation.transitioned` rows are the operation event history and the
+   stored node commands, so deleting them breaks event replay (409
+   `event_history_unavailable`) and refuses node delivery and checkpoint
+   recovery. Runtime observation rows are read by replay and recovery too.
+3. `VACUUM` does not shrink the table, because no rows are deleted.
+   Retention of the runtime rows is a decision that is still open (OPS-12
+   slice O3, D-06).
 
 ### Metrics series refused
 

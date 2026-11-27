@@ -564,3 +564,42 @@ tests:
       - eval_time: 25m
         alertname: AgentsCloudPreviewCertificateExpiring
         exp_alerts: []
+
+  # OPS-12 O2. Unset threshold (NaN): a very large outbox never fires.
+  # A threshold set to 1 GiB: a smaller outbox and a larger twin table stay
+  # quiet; an outbox above it is pending for an hour, then a warning.
+  - interval: 5m
+    input_series:
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="unset",table="outbox_events"}'
+        values: '1e15x30'
+      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="unset"}'
+        values: 'NaNx30'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="outbox_events"}'
+        values: '1073741824x30'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="machine_runtime_observations"}'
+        values: '1e15x30'
+      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="below"}'
+        values: '1073741824x30'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="above",table="outbox_events"}'
+        values: '2147483648x30'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="above",table="machine_runtime_observations"}'
+        values: '1x30'
+      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="above"}'
+        values: '1073741824x30'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: AgentsCloudOutboxTableLarge
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: AgentsCloudOutboxTableLarge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: above
+              table: outbox_events
+            exp_annotations:
+              summary: "The outbox table is larger than the configured threshold"
+              description: "outbox_events holds 2GiB with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudoutboxtablelarge"
