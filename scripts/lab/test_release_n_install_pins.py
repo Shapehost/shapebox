@@ -16,8 +16,10 @@ The test is its own file so that pinning does not change a pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
 """
 import hashlib
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -42,6 +44,30 @@ RELEASE_CONSTANTS = ('RELEASE_VERSION', 'RELEASE_ARCHIVE_SHA', 'RELEASE_MANIFEST
                      'RELEASE_DIR_NAME', 'GUEST_AGENT_SHA', 'MIGRATION_COUNT', 'MIGRATION_LIST_SHA256', 'CANDIDATE_NAME')
 RELEASE_FILE_PINS = ('bin/control-plane', 'bin/control-plane-recovery', 'bin/vmctl', 'bin/node-agent')
 CANDIDATE_FILE_PINS = ('root.ext4', 'data.ext4', 'build-manifest.json', 'SHA256SUMS')
+
+
+# G3's own test (scripts/lab/test_m5_lab02_install.py, frozen at its M5 pin) reads Go
+# source text from the tree it runs in. Two of its assertions name a spelling that
+# later merges changed without changing behaviour, so on this base it fails exactly
+# these two tests and no other. The test file stays at its pin (changing it would move
+# a frozen M5 row); this list is the allow-list, and each entry is checked both ways:
+# the frozen spelling is gone and the behaviour-preserving spelling is present.
+G3_TEST = 'scripts/lab/test_m5_lab02_install.py'
+G3_TEST_PIN = '43dc5494360289b6c09868657efac59128118ab08d7494292d733893a621c239'
+G3_SOURCE_DRIFT = {
+    # R6 (docs/runbooks/m5-rev-s-review.md E8): #587 renamed the observer argument;
+    # already failing at REV_S3 3cadf7d1.
+    'ConfigTests.test_installer_data_dir_is_the_lab_mount_and_runtime_lives_on_it': (
+        'internal/localhelper/server.go',
+        'installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)',
+        'return installer.ValidateRuntimeWorkspace(s, qualificationProfile.Workspace)'),
+    # #657 (67abea4d, allow-probe retry): the NetworkRebind guard moved into
+    # qualificationRebindProof/sessionRebindProof, both still requiring it.
+    'CapacityTests.test_image_sizes_and_manifest_are_the_minimal_builders': (
+        'internal/machines/checkpoint_network.go',
+        '!evidence.NetworkRebind',
+        'json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed()'),
+}
 
 
 def pin_section(text):
@@ -159,6 +185,26 @@ class ReleaseNInstallPins(unittest.TestCase):
             self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), pin, path)
         # The release-N rows are not in the M5 runbook's tables.
         self.assertNotIn('release_n_lab02_install', runbook)
+
+    def test_g3_test_stays_at_its_pin_and_its_source_drift_is_exactly_the_allow_list(self):
+        self.assertEqual(hashlib.sha256((ROOT / G3_TEST).read_bytes()).hexdigest(), G3_TEST_PIN)
+        self.assertIn('| `%s` (G3) | `%s` |' % (G3_TEST, G3_TEST_PIN), M5_RUNBOOK.read_text(encoding='utf-8'))
+        g3_test = (ROOT / G3_TEST).read_text(encoding='utf-8')
+        for name, (path, frozen, current) in G3_SOURCE_DRIFT.items():
+            source = (ROOT / path).read_text(encoding='utf-8')
+            self.assertIn(repr(frozen), g3_test, name)
+            self.assertNotIn(frozen, source, '%s: the frozen spelling is back; drop it from G3_SOURCE_DRIFT' % name)
+            self.assertIn(current, source, '%s: the source moved again; review it before allowing it' % name)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "G3's test needs Python 3.11 (hashlib.file_digest)")
+    def test_g3_test_fails_only_on_the_allow_listed_source_drift(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
+        result = subprocess.run([sys.executable, '-B', str(ROOT / G3_TEST)], cwd=str(LAB), env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        out = result.stdout.decode(errors='replace')
+        failed = set(re.findall(r'^(?:FAIL|ERROR): (\w+) \(__main__\.(\w+)', out, re.M))
+        self.assertEqual({'%s.%s' % (cls, test) for test, cls in failed}, set(G3_SOURCE_DRIFT), out[-2000:])
+        self.assertRegex(out, r'\nRan 71 tests in ')
 
     def test_unit_pins_agree_across_g3_the_new_tool_and_the_build_helper(self):
         g3, new = pins_dict(self.g3, 'RELEASE_PINS'), pins_dict(self.tool, 'RELEASE_PINS')

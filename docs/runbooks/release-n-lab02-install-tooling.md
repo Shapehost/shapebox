@@ -44,7 +44,11 @@ with the LW1 B.1 values:
    - a duplicated number, a gap or an unexpected file name;
    - `migrate.go` embeds or `migrationPlan()` entries that differ from the files;
    - a `const Version` other than the file count;
-   - a `Version<N>SHA256` constant that differs from its file's SHA-256.
+   - a `Version<N>SHA256` constant that differs from its file's SHA-256;
+   - a `migrationPlan()` entry whose checksum constant (`Version<N>SHA256`, or the
+     bare `SHA256` that `migrate.go` uses for the newest migration) or SQL variable
+     is not its own file's. This is what `apply()` checks at start-up, done here
+     on the source before any container.
 4. **Mac vmctl.** Built twice and compared with `cmp`; its build info must name
    `REV`, unmodified, built with go1.27.3.
 5. **Container build.** A module volume with network and no key, then a git pack of
@@ -55,8 +59,9 @@ with the LW1 B.1 values:
    - runs the release's `control-plane-recovery upgrade-check` without a
      configuration. This is the offline dry step: it must refuse with
      `invalid control-plane configuration` before it touches any database.
-6. **Output.** The tar may hold only the expected names; a private key name or
-   `PRIVATE KEY` bytes stop the run. The two builds must be identical file by file.
+6. **Output.** The tar may hold only the expected names. A private key name, or
+   `PRIVATE KEY` bytes or the Ed25519 PKCS#8 DER prefix anywhere in a file, stops
+   the run. The two builds must be identical file by file.
    The manifest must name `REV`, the version and all five binaries (including
    `bin/control-plane-recovery`). The unit and sysusers files must keep G3's pins.
 7. **Verify.** `vmctl release verify` with the Mac vmctl and the public key passes,
@@ -74,7 +79,7 @@ comes after B and before D. Nothing here changes that order.
 
 | Subcommand | Input | Refuses |
 | --- | --- | --- |
-| `list --source SRC` | a source tree | duplicate numbers (naming both files), a gap or a start other than 0001, unexpected names, a `migrate.go` mismatch (embeds, `migrationPlan()`, `const Version`, `Version<N>SHA256`) |
+| `list --source SRC` | a source tree | duplicate numbers (naming both files), a gap or a start other than 0001, unexpected names, a `migrate.go` mismatch (embeds, `migrationPlan()`, `const Version`, `Version<N>SHA256`, each plan entry's checksum constant and SQL variable) |
 | `check-report --list L --report J --phase before-start\|after-start` | one `upgrade-check` JSON | before: `applied_version` ≠ 0, pending ≠ the list, a non-fresh slow migration; after: applied ≠ embedded, or anything pending or slow; both: `embedded_version` ≠ the count, `prebuild_recommended: true`, a refusal, duplicated numbers |
 | `ledger --list L --rows R` | `schema_migrations` rows as `version\|name\|sha256` | duplicates, gaps, unknown (newer) versions, name or checksum drift |
 
@@ -149,7 +154,28 @@ The pin test also checks consistency with the existing pins, without changing th
   equal;
 - G3 and its five payloads still equal their M5 pin rows;
 - the forbidden lists cover G3's release and candidates;
-- the payload directory holds exactly the listed payloads.
+- the payload directory holds exactly the listed payloads;
+- G3's own test stays at its M5 pin, and fails only on the allow-listed source
+  drift (next section).
+
+### G3's own test on this base
+
+`scripts/lab/test_m5_lab02_install.py` (G3, pinned `43dc5494…` in the M5 runbook
+and `internal/m3teardown`) reads Go source text from the tree it runs in. On the
+base it runs 71 tests and fails exactly 2. Both are spellings that later merges
+changed without changing behaviour:
+
+| G3 test | Source | Frozen spelling | Now | Since |
+| --- | --- | --- | --- | --- |
+| `ConfigTests.test_installer_data_dir_is_the_lab_mount_and_runtime_lives_on_it` | `internal/localhelper/server.go` | `installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)` | the same call inside the observer closure, argument `s` | #587; already failing at `REV_S3` `3cadf7d1` (R6, [REV_S review](m5-rev-s-review.md) E8) |
+| `CapacityTests.test_image_sizes_and_manifest_are_the_minimal_builders` | `internal/machines/checkpoint_network.go` | `!evidence.NetworkRebind` | `qualificationRebindProof`/`sessionRebindProof`, each still requiring `evidence.NetworkRebind` | #657 (`67abea4d`, allow-probe retry) |
+
+The test file is not changed, because that would move a frozen M5 pin. Instead,
+`test_release_n_install_pins.py` holds these two as `G3_SOURCE_DRIFT`. It checks
+that the test file is still at its pin, that each frozen spelling is gone and the
+new one is present, and (under Python 3.11 or later) that the G3 suite fails on
+exactly these two names. A third failure, or a source that moves again, stops
+the pin test.
 
 ## Tests
 
@@ -160,4 +186,5 @@ From `scripts/lab`:
   it also builds `release-build` from HEAD twice, natively with the Mac go1.27.3
   and a throwaway key, and compares every SHA-256;
 - `python3.11 -I -B test_release_n_lab02_install.py` (`hashlib.file_digest`, as G3);
-- `/usr/bin/python3 -I -B test_release_n_install_pins.py`.
+- `/usr/bin/python3 -I -B test_release_n_install_pins.py`; under `python3.11 -I -B`
+  it also runs G3's suite against the allow-list.
