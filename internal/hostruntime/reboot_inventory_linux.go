@@ -470,7 +470,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, tenantNetworkReleasedFamily, fleetRetiredRouteFamily, execRetirementFamily, persistentRecoveryFamily,
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, tenantNetworkReleasedFamily, fleetRetiredRouteFamily, execRetirementFamily, persistentRecoveryFamily, guestFileFamily,
 		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily, resumeRetirementRefusalFamily,
 		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
 		return true
@@ -1120,6 +1120,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		return e
 	}
 	if e := s.inspectGuestExec(owner, prepared, routes); e != nil {
+		return e
+	}
+	if e := s.inspectGuestFiles(owner, prepared, routes); e != nil {
 		return e
 	}
 	return s.inspectGuestExecJobs(owner, prepared, routes)
