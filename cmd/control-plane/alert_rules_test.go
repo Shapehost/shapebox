@@ -86,7 +86,7 @@ func exercisedControlPlaneMetrics(t *testing.T) (*controlPlaneMetrics, []byte) {
 	}
 	m.apply(machines.ObservabilityCounts{Nodes: nodes, Holds: holds, HoldsRevokedNode: revoked,
 		Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds),
-		NodesHostStack: states(machines.HostStackStates), CheckpointResumeFailuresRecent: states(machines.ResumeFailureClasses),
+		NodesHostStack: states(machines.HostStackStates), NodesSecurityEpoch: states(machines.SecurityEpochStates), CheckpointResumeFailuresRecent: states(machines.ResumeFailureClasses),
 		PublicationTombstonesStranded: states(machines.PublicationStrandedReasons), PublicationCancellationsRefused: states(machines.PublicationCancellationRefusalReasons)}, time.Now())
 	m.authority.setRotationPhase("steady")
 	h := m.http.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))

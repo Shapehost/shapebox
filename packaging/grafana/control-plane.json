@@ -2208,6 +2208,112 @@
       "options": {
         "showHeader": true
       }
+    },
+    {
+      "id": 52,
+      "type": "timeseries",
+      "title": "Release security floor",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 135
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(agents_cloud_release_security_floor{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "floor"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(agents_cloud_release_security_epoch{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "compiled epoch {{instance}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(agents_cloud_nodes_below_security_floor{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "nodes below floor"
+        }
+      ],
+      "description": "REL-05, report only: the control plane's release security floor, the epoch compiled into each control plane, and non-revoked nodes below the floor (an unknown epoch counts as 0). Nothing refuses yet.",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 53,
+      "type": "timeseries",
+      "title": "Nodes by security epoch",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 135
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (state) (agents_cloud_nodes_security_epoch{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "{{state}}"
+        }
+      ],
+      "description": "REL-05: non-revoked nodes by their reported security epoch against the control-plane floor; unknown is no report (REV_S3-era agent) or one that does not parse.",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     }
   ]
 }

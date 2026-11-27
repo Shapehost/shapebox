@@ -65,9 +65,9 @@ type controlPlaneMetrics struct {
 	refusedCancels    *metrics.GaugeVec
 	steps             *metrics.HistogramVec
 	// Alerting-minimum gauges (OPS-04, docs/runbooks/alerts.md).
-	heartbeatStale     *metrics.Gauge
-	certMinRemaining   atomic.Uint64 // float64 bits; NaN when unknown
-	hostStack          *metrics.GaugeVec
+	heartbeatStale   *metrics.Gauge
+	certMinRemaining atomic.Uint64 // float64 bits; NaN when unknown
+	hostStack        *metrics.GaugeVec
 	// Release security floor (REL-05 A3), report only.
 	securityFloor      *metrics.Gauge
 	nodesSecurity      *metrics.GaugeVec

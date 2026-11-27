@@ -2,8 +2,8 @@ package securityepoch
 
 import (
 	"os"
-	"strconv"
 	"regexp"
+	"strconv"
 	"testing"
 )
 
@@ -110,10 +110,10 @@ func TestParseCurrentRefuses(t *testing.T) {
 
 func TestParseReport(t *testing.T) {
 	for raw, want := range map[string]string{
-		`{"version":1,"epoch":0,"floor":0}`:         "0/0",
-		`{"version":1,"epoch":3,"floor":5}`:         "3/5",
-		`{"version":1,"epoch":65535,"floor":null}`:  "65535/null",
-		`{"floor":2,"epoch":2,"version":1}`:         "2/2",
+		`{"version":1,"epoch":0,"floor":0}`:        "0/0",
+		`{"version":1,"epoch":3,"floor":5}`:        "3/5",
+		`{"version":1,"epoch":65535,"floor":null}`: "65535/null",
+		`{"floor":2,"epoch":2,"version":1}`:        "2/2",
 	} {
 		r, e := ParseReport([]byte(raw))
 		if e != nil {
