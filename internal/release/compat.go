@@ -121,15 +121,15 @@ func compatEntry(m Manifest) (*Entry, error) {
 	return nil, nil
 }
 
-// captureCompat wraps an unpack callback so the compatibility entry's bytes are kept
+// captureFiles wraps an unpack callback so the bytes of the entries in paths are kept
 // for decoding. unpack checks every entry's size and hash after the callback, so the
 // captured bytes are trusted only once unpack has returned successfully.
-func captureCompat(put func(Entry, io.Reader) error, captured *[]byte) func(Entry, io.Reader) error {
+func captureFiles(put func(Entry, io.Reader) error, paths map[string]bool, captured map[string][]byte) func(Entry, io.Reader) error {
 	return func(entry Entry, r io.Reader) error {
-		if entry.Path == CompatPath {
+		if paths[entry.Path] {
 			var buf bytes.Buffer
 			r = io.TeeReader(r, &buf)
-			defer func() { *captured = buf.Bytes() }()
+			defer func() { captured[entry.Path] = buf.Bytes() }()
 		}
 		if put != nil {
 			return put(entry, r)
