@@ -1,8 +1,12 @@
 # Typed teardown of failed node installations (design, CKP-02)
 
-Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit
-or on-disk format. Several decisions belong to the human owner. §8 lists them, and every
-section that depends on one marks it **HUMAN**.
+Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/ccycv/agents-cloud/pull/746)).
+The design was merged as Proposed in #741 and the text below is unchanged. #746 adds the
+T0 fact tests, the read-only planner `internal/nodeteardown` and
+`vmctl node teardown-plan` (J, P, D and R attribution). Apply, verify, the CP binding and K/E
+attribution (T3–T8) are not implemented, and no human decision was taken. The operator page
+is [node teardown plan](../operator/node-teardown-plan.md). Several decisions belong to the
+human owner. §8 lists them, and every section that depends on one marks it **HUMAN**.
 
 Base: `codex/network-retention-integration` at `c8c1e6b9` (after #723 and #739). Every
 `path:line` citation is against that commit.

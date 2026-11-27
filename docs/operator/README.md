@@ -18,6 +18,7 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | [Install](install.md) | Signed release verification, trust bootstrap, control-plane setup (execution signing key, shipped service unit), node preflight/plan/apply, `NeedsReboot`, completed-plan replay |
 | [Upgrade](upgrade.md) | What is and is not supported today, control-plane schema migration behaviour, suspended-checkpoint restrictions, the node maintenance plan, rollback limits, journal replay |
 | [Uninstall and teardown](uninstall.md) | What the installer removes and preserves (it removes nothing), typed workload teardown first, forwarding rollback, Compose teardown |
+| [Node teardown plan](node-teardown-plan.md) | Read-only `vmctl node teardown-plan` (CKP-02 T1/T2): attribution classes, running it, reading the plan, refusals. No apply yet |
 | [Backup and restore](backup-restore.md) | Pointer to the M7-01 [disaster-recovery runbook](../runbooks/disaster-recovery.md) with the operator-relevant constraints |
 | [Nodes](nodes.md) | Enrollment tickets and their cancellation, paged inventory, node revocation, qualification awaiting explicit recovery (and refused, unretained, or malformed challenge or acceptance, a generation change during a smoke, control-plane replies over 64 KiB, recovery status replies that cannot be retained), certificate rotation and expired-certificate recovery, cordon |
 | [Snapshot publications](publications.md) | Publication delete/undo and retention status, canceled-upload debt collection, moving collection off a lost node |
