@@ -139,27 +139,30 @@ FIRECRACKER_PINS = {
 }
 
 PLACEHOLDER = '<pinned at merge>'
-# Release A2: the signed lab release of REV_S2 = 49a1a075f98e798b0024433520bb9ae8edbd7d59
-# (M5 runbook B.2, re-freeze revision step 7), built by W1' B.2 on 2026-11-22 and verified
-# and extracted on lab02 by the M5 C.2 payload (docs/reports/m5-lab02-w1p-2026-11-22.md).
-# It replaces release A of REV_S 188b31a0 (W1, 2026-11-21); the frozen copy under
-# internal/m3teardown/testdata/install-m5-20261121/ keeps release A's pins for r4. File
-# pins are the signed manifest's values; the manifest, the companion and the trusted key
-# are the C.2 stage's dist/ and trust/ files (check_release_identity).
-RELEASE_VERSION = 'v0.0.0-lab+m5.49a1a075'
-RELEASE_ARCHIVE_SHA = '87a794e3002d5ae37fce47385f5c79c8a9ef9e7ecbf652f4cbc9b59c1e298c0c'
-RELEASE_MANIFEST_SHA = '57ad24f35c65c37a2a1846b939dba0ef41477f55fd14fd41a88f9b73420b0b0d'
-RELEASE_COMPANION_SHA = 'f911414748768bd09ec32cb5eb40e68f57689e7a216358397081fb77934826b1'
-RELEASE_KEY_ID = '84fb6c06ed8c30c027d7bb4869c6fd01a3957d401a967ea33ae0bcef182ceca7'   # sha256(SPKI DER) of the trusted key
-RELEASE_DIR_NAME = 'release-m3-49a1a075-20261122'   # C.2 stage (release-m3-<REV_S2_8>-<DAY>)
+# Release A3: the signed lab release of REV_S3 = 3cadf7d139225b77975d1ff7a94beeb27099c567
+# (M5 runbook B.2, REV_S3 re-freeze revision step 6b), built by W1'' B.2 on 2026-11-24 and
+# verified and extracted on lab02 by the M5 C.2 payload in re-run r3 on 2026-11-27
+# (docs/reports/m5-lab02-w1pp-2026-11-27.md). It replaces release A2 of
+# REV_S2 49a1a075 (W1', 2026-11-22); the frozen copy under
+# internal/m3teardown/testdata/install-m5-20261122/ keeps release A2's pins for r4, and the
+# one under install-m5-20261121/ release A's. File pins are the G12 REV_S3 delta's reproduced
+# binaries (E4) and the REV_S3 helper-pair audit's HELPER_A3; W1'' binds them to the signed
+# manifest. The manifest, the companion and the trusted key are the C.2 stage's dist/ and
+# trust/ files (check_release_identity).
+RELEASE_VERSION = 'v0.0.0-lab+m5.3cadf7d1'
+RELEASE_ARCHIVE_SHA = 'bdaf753278515e18b6e2f01b2cfb2b2182fcda6e81fd9d8a1fc542c21dba2894'
+RELEASE_MANIFEST_SHA = '05edceb2e0f1777a26229d028eda6fce3ca3dc4679d9f4434fe32364fc27d982'
+RELEASE_COMPANION_SHA = '8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8'   # = bin/vmctl
+RELEASE_KEY_ID = '7c09a3613a1bfb9abadbea53320aaee7d61f7fe7d195babcd3102a8d2d31762a'   # sha256(SPKI DER) of the trusted key (W1'' B.2's disposable A3 key)
+RELEASE_DIR_NAME = 'release-m3-3cadf7d1-20261124'   # C.2 stage (release-m3-<REV_S3_8>-<DAY1>)
 RELEASE_PINS = {
-    'bin/control-plane': 'beef175e029ecbe7be97f7c11f31acd123bb4e56e26bb6835e8717ea91790df2',
-    'bin/vmctl': 'f911414748768bd09ec32cb5eb40e68f57689e7a216358397081fb77934826b1',
-    'bin/node-agent': 'c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f',   # HELPER_A2
+    'bin/control-plane': '1df716aee489c20d9587e59c85d9e6f96cf174178c1974fbf8e6c6159c2d1e13',
+    'bin/vmctl': '8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8',
+    'bin/node-agent': '6f5f440d0e42118dfc2aec1133aae92c6b4b8614ce205680cb56ffb7517abfa8',   # HELPER_A3
     'share/systemd/agents-cloud-control-plane.service': '6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696',
     'share/sysusers.d/agents-cloud-control-plane.conf': '648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d',
 }
-GUEST_AGENT_SHA = '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356'   # release A2's bin/guest-agent (= release A's)
+GUEST_AGENT_SHA = '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356'   # release A3's bin/guest-agent (= A2's = A's)
 # Minimal Linux candidate built from release A's guest agent (runbook B.3, payloads
 # m5_lab02/minimal-*.sh) in W1 on 2026-11-21: minimal-verify.sh CANDIDATE_OK, its
 # "== pins for the G3 pin PR" block. Every earlier desktop or minimal candidate is refused.
