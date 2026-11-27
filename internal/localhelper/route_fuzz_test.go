@@ -39,11 +39,9 @@ type operationBody struct {
 }
 
 // helperRoutes lists every helper route that decodes a node-agent JSON body
-// with MaxBytesReader and a strict decoder. Not listed: the reboot prepare and
-// commit routes (their preparation manager runs a background worker with one
-// process-wide session, so an input's answer depends on the ones before it;
-// the graph they carry is FuzzDecodeRecoveryGraph's), the publication restore
-// write framing (FuzzPublicationRestoreWrite), and the routes without a body.
+// with MaxBytesReader and a strict decoder. Not listed: the publication
+// restore write framing (FuzzPublicationRestoreWrite) and the routes without a
+// body.
 func helperRoutes() []helperRoute {
 	const (
 		kib       = 1 << 10
@@ -93,9 +91,13 @@ func helperRoutes() []helperRoute {
 	add(64*kib, newOf[hostruntime.TransitionEvidenceRequest](), transitionEvidencePath)
 	// Reboot recovery, served with a policy that holds no state directory;
 	// the fuzz generation observation fails, so a valid execution stops
-	// before authorization and before any host state is opened.
-	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootRetirementExecution](), rebootRetirementPath)
+	// before authorization and before any host state is opened. The
+	// preparation manager is the zero value: it refuses a preparation before
+	// starting its worker (no observer) and a commit for want of an active
+	// session, the same answer for every input.
+	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootRetirementExecution](), rebootRetirementPath, rebootPreparePath)
 	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootCollectionExecution](), rebootCollectionPath)
+	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootPreparedCommit](), rebootCommitPath)
 	// Checkpoint lifecycle.
 	add(256*kib, newOf[hostruntime.CheckpointCleanupCommand](), ckp+"cleanup-lookup")
 	add(256*kib, newOf[RuntimeCheckpointCleanupRequest](), ckp+"cleanup")
@@ -241,6 +243,8 @@ func fuzzHelperHandler(fake *fuzzRuntime, trust RuntimeTrust) *runtimeHandler {
 		manager:        fake,
 		trust:          trust,
 		rebootRecovery: &hostruntime.RebootRecoveryPolicy{NodeID: trust.NodeID, PublicKey: trust.PublicKey},
+		// The zero manager never starts a worker (see helperRoutes).
+		rebootPreparations: &hostruntime.RebootPreparationManager{},
 		generation: func(context.Context) (hostruntime.GenerationObservation, error) {
 			return hostruntime.GenerationObservation{}, errFuzzRuntime
 		},
@@ -478,8 +482,8 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 	// Every route has a seed the handler decodes (an answer other than its
 	// decode refusal, or a valid request for sameRefusal), so the checks after
 	// decoding are in the seed corpus.
-	if len(deep) < 103 {
-		t.Errorf("only %d routes have a seed the handler decodes, want at least 103", len(deep))
+	if len(deep) < 105 {
+		t.Errorf("only %d routes have a seed the handler decodes, want at least 105", len(deep))
 	}
 	var shallow []string
 	for path := range seen {

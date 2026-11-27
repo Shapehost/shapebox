@@ -289,6 +289,7 @@ func sanitizeResponse(r *http.Response) error {
 	}
 	return nil
 }
+
 // setCookieDomain reports whether a browser would read a Domain attribute
 // in a Set-Cookie value. Browsers trim whitespace around attribute names and
 // values (RFC 6265 section 5.2); http.ParseSetCookie does not, and files

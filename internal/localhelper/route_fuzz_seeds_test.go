@@ -178,6 +178,7 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	// handler's typed version 3 refusal.
 	v3 := hostruntime.RebootRegistrationVersion3
 	out[rebootRetirementPath] = hostruntime.RebootRetirementExecution{Command: hostruntime.RebootRetirementCommand{Version: 2, Registration: hostruntime.RecoveryRootRegistration{Version: v3}}}
+	out[rebootPreparePath] = out[rebootRetirementPath]
 	out[rebootCollectionPath] = hostruntime.RebootCollectionExecution{Command: hostruntime.RebootCollectionCommand{Version: 1, Registration: hostruntime.RecoveryRootRegistration{Version: v3}}}
 	return out
 }

@@ -15,12 +15,10 @@ import (
 // FuzzHelperRoutes does not drive, each with the reason. Any other route the
 // handler source dispatches on must be in helperRoutes().
 var helperRoutesNotFuzzed = map[string]string{
-	rebootPreparePath:                 "reboot preparation: background worker with one process-wide session; graph is FuzzDecodeRecoveryGraph's",
-	rebootCommitPath:                  "reboot preparation: commits only the manager's active session; graph is FuzzDecodeRecoveryGraph's",
 	publicationRestorePrefix + "write": "binary write framing: FuzzPublicationRestoreWrite",
-	generationMetricsPath:             "GET without a body",
-	"/v1/linux-smoke/generation":      "GET without a body",
-	"/v1/probe":                       "GET without a body",
+	generationMetricsPath:              "GET without a body",
+	"/v1/linux-smoke/generation":       "GET without a body",
+	"/v1/probe":                        "GET without a body",
 }
 
 // TestHelperRouteTableCoversHandlers derives the route set from the handler
