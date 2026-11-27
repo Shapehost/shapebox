@@ -212,7 +212,7 @@ func sec15OrdinaryRecoveryCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupOrdinaryResumeRecovery(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(OrdinaryResumeRecoveryExecution).Preparation.SessionID },
+		session:      func(x any) string { return x.(OrdinaryResumeRecoveryExecution).Preparation.SessionID },
 		crashRefuses: true,
 	}
 }
@@ -275,7 +275,7 @@ func sec15OrdinaryDisposalCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupOrdinaryResumeDisposal(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(OrdinaryResumeDisposalExecution).Preparation.SessionID },
+		session:      func(x any) string { return x.(OrdinaryResumeDisposalExecution).Preparation.SessionID },
 		crashRefuses: true,
 	}
 }
@@ -300,7 +300,7 @@ func sec15OrdinaryCleanupCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupOrdinaryResumeCleanup(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(OrdinaryResumeCleanupExecution).Preparation.SessionID },
+		session:      func(x any) string { return x.(OrdinaryResumeCleanupExecution).Preparation.SessionID },
 		crashRefuses: true,
 	}
 }
