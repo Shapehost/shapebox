@@ -308,6 +308,9 @@ func TestSnapshotCreateOutlivesPerCallTimeout(t *testing.T) {
 }
 
 func TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout(t *testing.T) {
+	if SnapshotCreateTimeout != 60*time.Second {
+		t.Fatalf("SnapshotCreateTimeout = %v, want 60s", SnapshotCreateTimeout)
+	}
 	c, err := New("/tmp/fc-unused.sock", 2*SnapshotCreateTimeout)
 	if err != nil {
 		t.Fatal(err)
