@@ -100,8 +100,8 @@ func restartedCheckpointFleet(t *testing.T, old *PersistentFleet) *PersistentFle
 	return n
 }
 
-// treeDigest maps every path under roots to its type and content digest.
-func treeDigest(t *testing.T, roots ...string) map[string]string {
+// sec15TreeDigest maps every path under roots to its type and content digest.
+func sec15TreeDigest(t *testing.T, roots ...string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, root := range roots {
@@ -498,11 +498,11 @@ var sec15PrepScopes = []struct {
 // changed no byte and recorded no result.
 func (c *sec15PrepCase) refusedReplay(t *testing.T, f *PersistentFleet, e any, what string) {
 	t.Helper()
-	before := treeDigest(t, c.roots...)
+	before := sec15TreeDigest(t, c.roots...)
 	if _, err := c.execute(f, e); err == nil {
 		t.Fatalf("%s: execution accepted", what)
 	}
-	requireSameTree(t, what, before, treeDigest(t, c.roots...))
+	requireSameTree(t, what, before, sec15TreeDigest(t, c.roots...))
 }
 
 // Every checkpoint preparation is an in-memory session with a random id that
@@ -524,11 +524,11 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 
 			// Expiry: an expired request, and an execution whose preparation
 			// lapsed before it was used.
-			before := treeDigest(t, c.roots...)
+			before := sec15TreeDigest(t, c.roots...)
 			if _, err := c.prepare(c.f, now.Add(-5*time.Minute), now.Add(-time.Second)); !errors.Is(err, ErrInvalid) {
 				t.Fatal("expired preparation request", err)
 			}
-			requireSameTree(t, "expired preparation", before, treeDigest(t, c.roots...))
+			requireSameTree(t, "expired preparation", before, sec15TreeDigest(t, c.roots...))
 			short, err := c.prepare(c.f, time.Now().UTC(), time.Now().UTC().Add(3*time.Second))
 			if err != nil {
 				t.Fatal("short preparation", err)
@@ -536,11 +536,11 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 			time.Sleep(3*time.Second + 100*time.Millisecond)
 			c.refusedReplay(t, c.f, short, "execution after its preparation expired")
 			if c.rebooted != nil {
-				before = treeDigest(t, c.roots...)
+				before = sec15TreeDigest(t, c.roots...)
 				if err := c.rebooted(c.f, issued, expires); err == nil {
 					t.Fatal("preparation accepted on a host with another boot id")
 				}
-				requireSameTree(t, "rebooted preparation", before, treeDigest(t, c.roots...))
+				requireSameTree(t, "rebooted preparation", before, sec15TreeDigest(t, c.roots...))
 			}
 
 			e1, err := c.prepare(c.f, issued, expires)
@@ -569,7 +569,7 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 			if r, found, err := c.lookup(g); err != nil || !found || r != result {
 				t.Fatal("lookup after execute", found, err)
 			}
-			after := treeDigest(t, c.roots...)
+			after := sec15TreeDigest(t, c.roots...)
 
 			h := restartedCheckpointFleet(t, g)
 			trace, stop := durableTrace(t, nil)
@@ -590,7 +590,7 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 			}
 			stop()
 			noJournalWrites(t, *trace, "consumed replay")
-			requireSameTree(t, "consumed replay", after, treeDigest(t, c.roots...))
+			requireSameTree(t, "consumed replay", after, sec15TreeDigest(t, c.roots...))
 			if r, found, err := c.lookup(h); err != nil || !found || r != result {
 				t.Fatal("lookup after replay", found, err)
 			}
@@ -598,9 +598,9 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 	}
 }
 
-// A crash right after the first durable record of an execution (the commit
-// is ambiguous: the record exists but the helper died before it saw the
-// result). A restarted helper replays the identical preparation and
+// A crash right after the first published record of an execution (the
+// commit is ambiguous: the record exists but the helper died before it saw
+// the result). A restarted helper replays the identical preparation and
 // execution. It either refuses and changes nothing, or finishes the same
 // operation without recreating the record; a second replay after another
 // restart returns the same result and writes nothing.
@@ -616,8 +616,12 @@ func TestSEC15CheckpointPreparationReplayAfterCrashAcrossHelperRestart(t *testin
 			}
 			crashed := ""
 			_, stop := durableTrace(t, func(op durableOp) error {
-				if crashed == "" && op.Done && op.Err == nil && op.Kind == "create" {
-					crashed = op.Label
+				// The first published record: an exclusive create, or the
+				// rename or link that publishes a staged file. Staging files
+				// are not records; a retry recreates them by design.
+				published := op.Kind == "rename" || op.Kind == "link" || op.Kind == "create" && (strings.HasPrefix(op.Label, "exclusive:") || strings.HasPrefix(op.Label, "ownership:"))
+				if crashed == "" && op.Done && op.Err == nil && published {
+					crashed = op.Kind + " " + op.Label
 					return errors.New("simulated crash after the first durable record")
 				}
 				return nil
@@ -630,7 +634,7 @@ func TestSEC15CheckpointPreparationReplayAfterCrashAcrossHelperRestart(t *testin
 			if err == nil {
 				t.Fatal("crash not reported")
 			}
-			post := treeDigest(t, c.roots...)
+			post := sec15TreeDigest(t, c.roots...)
 			g := restartedCheckpointFleet(t, c.f)
 			trace, stop := durableTrace(t, nil)
 			e2, err := c.prepare(g, issued, expires)
@@ -640,7 +644,7 @@ func TestSEC15CheckpointPreparationReplayAfterCrashAcrossHelperRestart(t *testin
 			}
 			stop()
 			if err != nil {
-				requireSameTree(t, "refused replay after crash", post, treeDigest(t, c.roots...))
+				requireSameTree(t, "refused replay after crash", post, sec15TreeDigest(t, c.roots...))
 				if _, found, _ := c.lookup(g); found {
 					t.Fatal("refused replay recorded a result")
 				}
@@ -648,14 +652,14 @@ func TestSEC15CheckpointPreparationReplayAfterCrashAcrossHelperRestart(t *testin
 				return
 			}
 			for _, op := range *trace {
-				if op == "create "+crashed {
+				if op == crashed {
 					t.Fatalf("replay recreated the crashed record %s", crashed)
 				}
 			}
 			if r, found, err := c.lookup(g); err != nil || !found || r != result {
 				t.Fatal("lookup after completed replay", found, err)
 			}
-			done := treeDigest(t, c.roots...)
+			done := sec15TreeDigest(t, c.roots...)
 			h := restartedCheckpointFleet(t, g)
 			trace, stop = durableTrace(t, nil)
 			if e3, err := c.prepare(h, issued, expires); err == nil {
@@ -665,7 +669,7 @@ func TestSEC15CheckpointPreparationReplayAfterCrashAcrossHelperRestart(t *testin
 			}
 			stop()
 			noJournalWrites(t, *trace, "second replay after crash")
-			requireSameTree(t, "second replay after crash", done, treeDigest(t, c.roots...))
+			requireSameTree(t, "second replay after crash", done, sec15TreeDigest(t, c.roots...))
 			t.Logf("replay after the crash at %s completed once", crashed)
 		})
 	}
