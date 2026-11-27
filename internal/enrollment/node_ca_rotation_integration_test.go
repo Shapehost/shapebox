@@ -248,7 +248,8 @@ func TestNodeCARotationStageAbandonAndDurability(t *testing.T) {
 	if phase, err := NodeCARotationPhase(ctx, db); err != nil || phase != NodeCAPhaseSteady {
 		t.Fatalf("phase %q %v", phase, err)
 	}
-	if len(phases) == 0 || phases[len(phases)-1] != NodeCAPhaseSteady {
+	// The first store saw: status, stage, stage replay (refusals report nothing).
+	if len(phases) != 3 || phases[0] != NodeCAPhaseSteady || phases[1] != NodeCAPhaseStaged || phases[2] != NodeCAPhaseStaged {
 		t.Fatalf("phase callback %v", phases)
 	}
 }

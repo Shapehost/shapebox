@@ -214,7 +214,7 @@ func viewOf(ca, spki []byte) *NodeCAIdentityView {
 
 // NodeCARotationStatus returns the rotation view. Administrators only.
 func (s *Store) NodeCARotationStatus(ctx context.Context, actor string) (NodeCARotationStatus, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return NodeCARotationStatus{}, err
 	}
@@ -435,7 +435,7 @@ func (s *Store) CutOverNodeCA(ctx context.Context, actor string) error {
 	if !text(actor, 128) {
 		return ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
