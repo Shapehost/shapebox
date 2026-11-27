@@ -666,11 +666,12 @@ func TestSEC15PTYGrantReplayAcrossHelperRestart(t *testing.T) {
 	if got, _ := os.ReadFile(counter); string(got) != "x" {
 		t.Fatal("replayed input grant ran again", string(got))
 	}
-	// Another open id for the same session is refused by the guest.
+	// Another open id for the same session is refused by the guest, and the
+	// refusal carries no writer lease.
 	other := open
 	other.Identity.OpenID = strings.Repeat("9", 32)
-	if r, e := n.PTY(context.Background(), other, ptyGrant(t, other, s), s.PublicKey()); e == nil && r.Status != "rejected" {
-		t.Fatalf("second open for the session: %+v", r)
+	if r, e := n.PTY(context.Background(), other, ptyGrant(t, other, s), s.PublicKey()); e != nil || r.Status != "rejected" || r.ErrorCode != "conflict" || r.WriterLease != "" {
+		t.Fatalf("second open for the session: %+v %v", r, e)
 	}
 
 	// Expired: refused before the guest is asked.
