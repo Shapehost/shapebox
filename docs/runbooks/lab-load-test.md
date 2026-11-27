@@ -159,7 +159,7 @@ From each `report.json`. The families are the CP and node exports listed in
   not a load result).
 - A machine reaches `recovery_required` or `resume_refused`. Do not run the
   next step. The harness's drain will still try to resume and delete it
-  (`internal/soak/runner.go:656-679`); record the drain's answer, and
+  (`internal/soak/runner.go:663-686`); record the drain's answer, and
   diagnose whatever remains with
   [checkpoint resume diagnostics](checkpoint-resume-diagnostics.md). The
   load ladder does not set `preserve_on_failure`, so it does not preserve

@@ -136,7 +136,7 @@ the run (`internal/soak/runner.go:354-359`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:619-679`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:619-686`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and

@@ -483,3 +483,97 @@ func ReadPreserved(dir string) (Preserved, error) {
 	}
 	return p, json.Unmarshal(b, &p)
 }
+
+func TestPreserveRecordOmitsSnapshotsTheDrainDeleted(t *testing.T) {
+	// The drain deletes one snapshot of a machine, then fails to delete its
+	// second one, which keeps the machine. The record must list only the
+	// snapshot still in place, not the one the drain already deleted.
+	f := newFakeCluster()
+	ctx := context.Background()
+	mid, _, _ := f.Create(ctx)
+	f.machines[mid].Observed = "stopped"
+	s1, _, err1 := f.CreateSnapshot(ctx, mid)
+	s2, _, err2 := f.CreateSnapshot(ctx, mid)
+	if err1 != nil || err2 != nil || s1 >= s2 {
+		t.Fatalf("snapshots %q %q: %v %v", s1, s2, err1, err2)
+	}
+	api := refuseOneSnapshot{f, s2}
+	c := testConfig(t, Target{Name: "control-plane", URL: "http://127.0.0.1:1/metrics"})
+	c.DrainTimeout = Duration{5 * time.Second}
+	c.PreserveOnFailure = true
+	rec, err := OpenRecorder(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rec.Close()
+	r := &Runner{Cfg: c, API: api, Rec: rec}
+	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{s1: mid, s2: mid}}
+	m := r.fleet.addCreated(mid)
+	r.fleet.release(m, "stopped", false)
+	if left := r.drain(ctx); left != 0 {
+		t.Fatalf("remaining %d", left)
+	}
+	if err := r.finishPreserved(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Kept) != 1 || p.Kept[0].MachineID != mid || strings.Join(p.Kept[0].Snapshots, ",") != s2 || !p.DrainFinished {
+		t.Fatalf("record must keep only %s: %+v", s2, p)
+	}
+	if f.snapshots[s1] != "deleted" || f.snapshots[s2] != "ready" || f.machines[mid] == nil {
+		t.Fatalf("cluster: snapshots %v machine %v", f.snapshots, f.machines[mid])
+	}
+}
+
+// refuseOneSnapshot refuses deletes of one snapshot ID.
+type refuseOneSnapshot struct {
+	*fakeCluster
+	id string
+}
+
+func (f refuseOneSnapshot) DeleteSnapshot(ctx context.Context, id string) (string, error) {
+	if id == f.id {
+		return "", errors.New("refused")
+	}
+	return f.fakeCluster.DeleteSnapshot(ctx, id)
+}
+
+func TestPreserveFailedDrainResumeKeepsMachine(t *testing.T) {
+	// The workload never leaves a machine suspended at the drain today, so
+	// drive the drain directly: a suspended machine whose drain resume fails
+	// is the first failure and must not then be deleted.
+	f := newFakeCluster()
+	ctx := context.Background()
+	mid, _, _ := f.Create(ctx)
+	f.machines[mid].Observed = "suspended"
+	f.failAct = func(_ *fakeCluster, action, _ string) bool { return action == "resume" }
+	c := testConfig(t, Target{Name: "control-plane", URL: "http://127.0.0.1:1/metrics"})
+	c.DrainTimeout = Duration{5 * time.Second}
+	c.PreserveOnFailure = true
+	rec, err := OpenRecorder(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rec.Close()
+	r := &Runner{Cfg: c, API: f, Rec: rec}
+	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
+	m := r.fleet.addCreated(mid)
+	r.fleet.release(m, "suspended", false)
+	if left := r.drain(ctx); left != 0 {
+		t.Fatalf("remaining %d", left)
+	}
+	if strings.Join(f.actLog, ",") != "resume:"+mid {
+		t.Fatalf("acts after the failed drain resume: %v", f.actLog)
+	}
+	checkKeptOnly(t, f, mid)
+	if err := r.finishPreserved(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil || p.Failure.Action != "drain_resume" || len(p.Kept) != 1 || p.Kept[0].State != "recovery_required" {
+		t.Fatalf("record %+v: %v", p, err)
+	}
+}

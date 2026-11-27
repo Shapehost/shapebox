@@ -649,6 +649,13 @@ func (r *Runner) drain(ctx context.Context) int {
 			owner = s.owner
 		}
 		r.record(0, "drain_snapshot_delete", owner, op, start, err)
+		if err == nil {
+			// Deleted: no longer one of the owner's snapshots should the
+			// owner be kept later in the drain (preserved.json lists them).
+			r.fleet.mu.Lock()
+			delete(r.fleet.snapshots, s.id)
+			r.fleet.mu.Unlock()
+		}
 		if err != nil && (s.owner == nil || !r.fleet.isKept(s.owner)) {
 			remaining++
 		}
