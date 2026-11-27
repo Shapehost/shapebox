@@ -258,3 +258,27 @@ func (h *HistogramVec) write(b *bytes.Buffer) {
 		writeSample(b, name+"_count", h.opts.Labels, e.values, "", "", float64(count))
 	}
 }
+
+// AddBucketed merges observations that were already counted into this
+// histogram's buckets elsewhere (for example by the privileged helper, whose
+// counts the node agent re-exports). counts[i] is the number of new
+// observations in finite bucket i alone (not cumulative), overflow the number
+// above the last finite bound, and sum their total. It refuses, changing
+// nothing, when the bucket layout differs or sum is negative or not finite.
+func (h *Histogram) AddBucketed(counts []uint64, overflow uint64, sum float64) bool {
+	if h == nil || len(counts) != len(h.upper) || math.IsNaN(sum) || math.IsInf(sum, 0) || sum < 0 {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, n := range counts {
+		h.counts[i] += n
+		h.count += n
+	}
+	h.count += overflow
+	h.sum += sum
+	return true
+}
+
+// Buckets returns the histogram's finite upper bounds.
+func (h *HistogramVec) Buckets() []float64 { return append([]float64(nil), h.upper...) }

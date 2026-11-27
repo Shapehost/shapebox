@@ -45,6 +45,7 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 	if e != nil {
 		return filestreamrelay.ErrUnavailable
 	}
+	countRelayTraffic(transport, RelayFileStream)
 	defer transport.CloseIdleConnections()
 	if helpers.Discover == nil || helpers.Open == nil || helpers.Renew == nil || helpers.Control == nil {
 		return filestreamrelay.ErrUnavailable
