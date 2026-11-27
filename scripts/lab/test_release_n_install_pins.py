@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""The release-N install pin rows (docs/runbooks/release-n-lab02-install-tooling.md,
+"Pins of the release-N install files") and their consistency with the existing pins.
+
+- While AWAITING is true (this PR and any later change before the pins PR), every
+  row is `<pinned at merge>` and the tool's release-N pins are unfilled, so the tool
+  refuses every mutating step. The pins PR fills the rows from the merge and sets
+  AWAITING to false; then every row must equal the file's SHA-256 and no release pin
+  may be a placeholder.
+- The payload directory holds exactly the listed payloads.
+- Existing pins are not changed: G3 and its payloads equal their M5 rows; the unit
+  and sysusers pins agree across G3, the new tool and the B.1 helper; the new
+  tool's forbidden lists cover G3's releases and candidates.
+
+The test is its own file so that pinning does not change a pinned file.
+Python 3.9, standard library only; run with `python3 -I`.
+"""
+import hashlib
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+LAB = Path(__file__).resolve().parent
+ROOT = LAB.parents[1]
+sys.path.insert(0, str(LAB))
+import release_n_build  # noqa: E402
+
+DOC = ROOT / 'docs/runbooks/release-n-lab02-install-tooling.md'
+M5_RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
+TOOL = 'scripts/lab/release_n_lab02_install.py'
+G3 = 'scripts/lab/m5_lab02_install.py'
+PAYLOAD_DIR = 'scripts/lab/release_n_lab02_install'
+PAYLOADS = ('install-stage.sh', 'install-seal.sh', 'install-tool.sh', 'node-plan.sh', 'node-apply.sh')
+FILES = (TOOL,) + tuple('%s/%s' % (PAYLOAD_DIR, p) for p in PAYLOADS) + ('scripts/lab/test_release_n_lab02_install.py',)
+AWAITING = True
+PLACEHOLDER = '<pinned at merge>'
+# The tool constants the C pin PR fills from B.1-B.3.
+RELEASE_CONSTANTS = ('RELEASE_VERSION', 'RELEASE_ARCHIVE_SHA', 'RELEASE_MANIFEST_SHA', 'RELEASE_COMPANION_SHA', 'RELEASE_KEY_ID',
+                     'RELEASE_DIR_NAME', 'GUEST_AGENT_SHA', 'MIGRATION_COUNT', 'MIGRATION_LIST_SHA256', 'CANDIDATE_NAME')
+RELEASE_FILE_PINS = ('bin/control-plane', 'bin/control-plane-recovery', 'bin/vmctl', 'bin/node-agent')
+CANDIDATE_FILE_PINS = ('root.ext4', 'data.ext4', 'build-manifest.json', 'SHA256SUMS')
+
+
+def pin_section(text):
+    start = text.index('### Pins of the release-N install files')
+    end = text.find('\n## ', start)
+    return text[start:end if end >= 0 else len(text)]
+
+
+def rows(text):
+    out = {}
+    for line in pin_section(text).splitlines():
+        match = re.fullmatch(r'\| `([^`]+)` \(G-N1\) \| `([^`]+)` \|', line)
+        if match:
+            if match.group(1) in out:
+                raise AssertionError('duplicate row: ' + line)
+            out[match.group(1)] = match.group(2)
+    if set(out) != set(FILES):
+        raise AssertionError('rows %s != files %s' % (sorted(out), sorted(FILES)))
+    return out
+
+
+def constant(text, name):
+    found = re.findall(r'^%s = (.+?)(?:\s+#.*)?$' % re.escape(name), text, re.M)
+    if len(found) != 1:
+        raise AssertionError('%s: expected one assignment, found %s' % (name, found))
+    return found[0].strip()
+
+
+def pins_dict(text, name):
+    body = re.search(r'^%s = \{\n(.*?)^\}' % re.escape(name), text, re.M | re.S)
+    if not body:
+        raise AssertionError(name + ' not found')
+    return {k: v for k, v in re.findall(r"^\s+'([^']+)': ('[0-9a-f]{64}'|PLACEHOLDER)", body.group(1), re.M)}
+
+
+def tool_unfilled(text):
+    """Names of release-N pins still PLACEHOLDER in the tool's source."""
+    names = [n for n in RELEASE_CONSTANTS if constant(text, n) == 'PLACEHOLDER']
+    release, candidate = pins_dict(text, 'RELEASE_PINS'), pins_dict(text, 'CANDIDATE_PINS')
+    names += ['RELEASE_PINS[%s]' % k for k in RELEASE_FILE_PINS if release.get(k, 'PLACEHOLDER') == 'PLACEHOLDER']
+    names += ['CANDIDATE_PINS[%s]' % k for k in CANDIDATE_FILE_PINS if candidate.get(k, 'PLACEHOLDER') == 'PLACEHOLDER']
+    return names
+
+
+def check(text, root, awaiting=AWAITING):
+    r = rows(text)
+    unfilled = tool_unfilled((root / TOOL).read_text())
+    if awaiting:
+        if set(r.values()) != {PLACEHOLDER}:
+            raise AssertionError('AWAITING: every release-N row must be the placeholder until the pins PR')
+        if not unfilled:
+            raise AssertionError('AWAITING but the tool carries filled release-N pins: set AWAITING false in the pins PR')
+        return
+    if unfilled:
+        raise AssertionError('release-N pins still unfilled: ' + ','.join(unfilled))
+    for path in FILES:
+        actual = hashlib.sha256((root / path).read_bytes()).hexdigest()
+        if r[path] != actual:
+            raise AssertionError('%s: pin %s != file %s' % (path, r[path], actual))
+
+
+def g3_rows(text):
+    return dict(re.findall(r'^\| `(scripts/lab/m5_lab02_install(?:\.py|/[a-z-]+\.sh))` \(G3\) \| `([0-9a-f]{64})` \|$', text, re.M))
+
+
+class ReleaseNInstallPins(unittest.TestCase):
+    def setUp(self):
+        self.text = DOC.read_text(encoding='utf-8')
+        self.tool = (ROOT / TOOL).read_text(encoding='utf-8')
+        self.g3 = (ROOT / G3).read_text(encoding='utf-8')
+
+    def test_rows_and_tool_pins_agree_with_awaiting(self):
+        check(self.text, ROOT)
+
+    def test_awaiting_state_is_enforced_both_ways(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            for path in FILES:
+                (tmp / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(str(ROOT / path), str(tmp / path))
+            if AWAITING:
+                filled_row = self.text.replace('| `%s` (G-N1) | `%s` |' % (TOOL, PLACEHOLDER), '| `%s` (G-N1) | `%s` |' % (TOOL, 'a' * 64))
+                self.assertNotEqual(filled_row, self.text)
+                with self.assertRaises(AssertionError):
+                    check(filled_row, tmp)
+                # A tool with every release pin filled must not pass while AWAITING.
+                filled = re.sub(r'^(%s) = PLACEHOLDER' % '|'.join(RELEASE_CONSTANTS), lambda m: "%s = 'x'" % m.group(1), self.tool, flags=re.M)
+                filled = re.sub(r"^(\s+'(?:bin/[a-z-]+|root\.ext4|data\.ext4|build-manifest\.json|SHA256SUMS)'): PLACEHOLDER",
+                                lambda m: "%s: '%s'" % (m.group(1), 'f' * 64), filled, flags=re.M)
+                (tmp / TOOL).write_text(filled)
+                with self.assertRaisesRegex(AssertionError, 'set AWAITING false'):
+                    check(self.text, tmp)
+                with self.assertRaisesRegex(AssertionError, 'pin .* != file'):
+                    check(self.text.replace(PLACEHOLDER, 'b' * 64), tmp, awaiting=False)
+            else:
+                for path in FILES:
+                    b = (tmp / path).read_bytes()
+                    (tmp / path).write_bytes(b + b'\n')
+                    with self.assertRaises(AssertionError, msg=path):
+                        check(self.text, tmp)
+                    (tmp / path).write_bytes(b)
+
+    def test_tool_awaits_every_release_n_pin(self):
+        if AWAITING:
+            self.assertEqual(len(tool_unfilled(self.tool)), len(RELEASE_CONSTANTS) + len(RELEASE_FILE_PINS) + len(CANDIDATE_FILE_PINS))
+
+    def test_payload_directory_holds_exactly_the_listed_payloads(self):
+        self.assertEqual(sorted(p.name for p in (ROOT / PAYLOAD_DIR).iterdir()), sorted(PAYLOADS))
+
+    def test_existing_g3_pins_are_unchanged(self):
+        runbook = M5_RUNBOOK.read_text(encoding='utf-8')
+        found = g3_rows(runbook)
+        self.assertEqual(len(found), 6)
+        for path, pin in found.items():
+            self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), pin, path)
+        # The release-N rows are not in the M5 runbook's tables.
+        self.assertNotIn('release_n_lab02_install', runbook)
+
+    def test_unit_pins_agree_across_g3_the_new_tool_and_the_build_helper(self):
+        g3, new = pins_dict(self.g3, 'RELEASE_PINS'), pins_dict(self.tool, 'RELEASE_PINS')
+        for name, pin in release_n_build.UNIT_PINS.items():
+            self.assertEqual(g3[name], "'%s'" % pin, name)
+            self.assertEqual(new[name], "'%s'" % pin, name)
+            source = {'share/systemd/agents-cloud-control-plane.service': 'packaging/systemd/agents-cloud-control-plane.service',
+                      'share/sysusers.d/agents-cloud-control-plane.conf': 'packaging/sysusers.d/agents-cloud-control-plane.conf'}[name]
+            self.assertEqual(hashlib.sha256((ROOT / source).read_bytes()).hexdigest(), pin, source)
+        self.assertEqual(set(new), set(g3) | {'bin/control-plane-recovery'})
+
+    def test_forbidden_lists_cover_g3(self):
+        version = constant(self.g3, 'RELEASE_VERSION').strip("'")
+        candidate = constant(self.g3, 'CANDIDATE_NAME').strip("'")
+        forbidden_versions = re.search(r'^FORBIDDEN_RELEASE_VERSIONS = \(([^)]*)\)', self.tool, re.M).group(1)
+        forbidden = re.search(r'^FORBIDDEN_CANDIDATES = \(([^)]*)\)', self.tool, re.M | re.S).group(1)
+        g3_forbidden = re.search(r'^FORBIDDEN_CANDIDATES = \(([^)]*)\)', self.g3, re.M | re.S).group(1)
+        self.assertIn("'%s'" % version, forbidden_versions)
+        for name in re.findall(r"'(candidate-[A-Za-z0-9]+)'", g3_forbidden) + [candidate]:
+            self.assertIn("'%s'" % name, forbidden, name)
+
+
+if __name__ == '__main__':
+    unittest.main()
