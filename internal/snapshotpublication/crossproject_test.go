@@ -38,12 +38,14 @@ func (b *traceBackend) record(call string) {
 	b.tmu.Unlock()
 }
 func (b *traceBackend) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
-	b.record(fmt.Sprintf("put %s %d", key, size))
-	return b.memoryBackend.PutIfAbsent(ctx, key, body, size)
+	err := b.memoryBackend.PutIfAbsent(ctx, key, body, size)
+	b.record(fmt.Sprintf("put %s %d -> %v", key, size, err))
+	return err
 }
 func (b *traceBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
-	b.record("open " + key)
-	return b.memoryBackend.Open(ctx, key)
+	r, err := b.memoryBackend.Open(ctx, key)
+	b.record(fmt.Sprintf("open %s -> %v", key, err))
+	return r, err
 }
 func (b *traceBackend) reset() []string {
 	b.tmu.Lock()
