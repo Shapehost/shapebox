@@ -61,7 +61,7 @@ panic:
 | `internal/checkpoint` | `FuzzDecodeManifest` | `DecodeManifest` (canonical, 64 KiB) | node and storage → helper |
 | `internal/snapshotexport` | `FuzzDecode` | `Decode` (duplicate keys, depth, 32 MiB) | bucket → node and CP |
 | `internal/localhelper` | `FuzzPublicationRestoreWrite` | publication restore write framing (u32 metadata length + chunk) | node agent → helper socket |
-| `internal/localhelper` | `FuzzHelperRoutes` | 97 JSON routes of the helper sockets through their real handlers (`MaxBytesReader` + strict decoder + validators, 1 KiB – 1 MiB) | node agent → helper socket |
+| `internal/localhelper` | `FuzzHelperRoutes` | 101 JSON routes of the helper sockets through their real handlers (`MaxBytesReader` + strict decoder + validators, 1 KiB – 1 MiB) | node agent → helper socket |
 | `internal/httpapi` | `FuzzCPRouteDecoders` | `decodeReboot` (8 MiB), `decodeRebootRegistration` (16 MiB + 64 KiB), `decodeRebootCollection` (16 KiB), `decodeTransition` (1 MiB), `decodeCheckpointCleanup` (256 KiB), `decodeExec` and `decodeFile` (64 KiB) | node → CP mTLS; project routes |
 
 `FuzzHelperRoutes` and `FuzzCPRouteDecoders` are table-driven: one target
@@ -94,6 +94,20 @@ first input.
 - Both seed from real values: `transitiontest.FillSeed` fills each request
   type with values from the transition and lifecycle fixture builders, so the
   seeds pass decoding and validation and stop at the grant check.
+- Two harness defects in `FuzzCPRouteDecoders` were found by its first lab
+  runs and fixed in the target, not the product
+  ([#722](https://github.com/ccycv/agents-cloud/pull/722)). An exact-mode
+  body longer than the bound is declared over it, so the reboot decoders
+  rightly answer 413 before reading. And a body with a syntax error before
+  the bound that streams past it (`,` followed by unbounded whitespace) may
+  be refused 400 rather than 413: the JSON decoder reads to the bound before
+  it reports the error. The read stays at bound + 1.
+  `TestCPDecoderBounds` still pins 413 for a valid streamed prefix. The
+  second input is kept as a corpus seed.
+
+Lab host (8 CPU, 12 GB, golang:1.27.3, `-parallel 4`): `FuzzHelperRoutes`
+1,207,336 executions in 90 s; `FuzzCPRouteDecoders` 1,092,210 executions in
+120 s. Neither found a crash, panic or unbounded allocation.
 
 The relay and browser decoders were split from their socket reads
 (`decodeJSON`, `decode`, `terminalDecode`) so they can be fuzzed without a
@@ -194,4 +208,7 @@ The SEC-14 row lists the host-side parsers without a target. Part 2 covers
 `androidops.DecodeResult`, the guest `NetworkState`, `NetworkRebindResult`,
 `ShutdownResult` and `AndroidReadiness` validators, `androidops.APKPackage`,
 `hostruntime/offline_filesystem.go` and the guest HTTP responses read by the
-preview gateway. Add other parsers in the same style when they change.
+preview gateway. The four helper reboot routes stay outside `FuzzHelperRoutes`:
+their handlers need a real recovery policy and preparation manager, and
+`FuzzDecodeRecoveryGraph` covers the graph they carry. Add other parsers in
+the same style when they change.
