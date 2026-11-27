@@ -122,3 +122,49 @@ None. Per step:
 The managed-role model, its pre-flight checks and its tests are in the
 [disaster-recovery runbook](../runbooks/disaster-recovery.md#managed-postgresql-role)
 and the [backup-schedule runbook](../runbooks/control-plane-backup-schedule.md#1-scratch-server-role).
+
+## Independent review (2026-11-27)
+
+Lab host, `postgres:16.16-trixie` server, `pg_restore (PostgreSQL) 16.16`
+client, PR head `6a40711b` and the review commits on top of it.
+
+- **Only `SCHEMA public` is skipped.** `TestManagedRolePublicSchemaVariants`
+  backs up a `public` source with a non-default schema owner, a custom
+  comment, `REVOKE ALL ON SCHEMA public FROM PUBLIC` plus a grant (an
+  `ACL - SCHEMA public` entry) and a table whose name contains a newline and
+  imitates the `SCHEMA - public` line. pg_restore prints that name on one
+  sanitized line, so the filter changes exactly one line. Restored as the
+  superuser and as the managed role, the catalog, sequences and every row
+  digest equal the source, and the custom comment is restored. The ACL entry
+  is skipped by `--no-privileges` and the owner by `--no-owner`, as for a
+  named schema.
+- **Pre-flight.** It runs on the restore's own connection, after the
+  read-only `targetPreflight` and before the first write. Each refusal's
+  printed statement was run as printed by the superuser and the retried
+  restore then succeeded: `ALTER DATABASE … OWNER TO` (named schema, no
+  `CREATE`; `public` as a `NOINHERIT` member of the owner), `ALTER SCHEMA
+  public OWNER TO` (`public` owned by a third role), `CREATE EXTENSION
+  plpgsql` (dropped) and `GRANT USAGE ON LANGUAGE plpgsql` (revoked). No
+  check is weaker than the restore: removing any one of them makes the
+  restore fail inside `pg_restore` (after fencing) instead.
+- **Unchanged paths.** A named-schema restore (superuser or not) passes
+  exactly the old argv and never runs `pg_restore --list`; the only added
+  step is the read-only privilege query.
+- **Found and fixed (OPS-39, low).** The table of contents was read through
+  `runTool`'s stdout, which is silently cut at 1 MiB. It is now written by
+  `pg_restore --list --file` into the private 0700 temp directory;
+  `TestRestoreListIsPrivateCompleteAndRemoved` covers completeness over
+  1 MiB, 0600/0700 modes, cleanup, and no listing for a named schema.
+- **OPS-38 severity raised to high.** Every default installation (no
+  `search_path`) had no restorable backup. Since #682 the scheduled job
+  reported it every day (`verify_restore` refused, so `AgentsCloudBackupFailed`
+  and then `AgentsCloudBackupStale` fired); manual backups taken before that
+  failed only at restore time.
+- **Restore check with a `CREATEDB`-only role.** The scratch database is
+  created by and owned by that role, and dropped by name and recorded OID
+  (`dropScratch`, unchanged from #682); `TestManagedRoleRestore` and the
+  scheduled job leave no `ac_backup_verify_*` database behind.
+- **Mutants.** 17 of 18 killed. The survivor removes the restore check's
+  privilege query on its own scratch database, which the checking role
+  created from `template0` and therefore always owns, `public` and plpgsql
+  included; it is equivalent today.
