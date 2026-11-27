@@ -171,7 +171,7 @@ Mutants (`-timeout 4m` each): 14 of 15 killed, 1 equivalent.
 | M5 snapshot create: drop the ready-receipt replay | killed |
 | M6 snapshot delete: accept another delete operation | killed |
 | M7 snapshot create: accept a snapshot that has a delete record | killed |
-| M8 publication seal: drop the prepared-status replay | equivalent. The replayed seal recomputes read-only seals (`sealRetainedPair`), and the publication writer returns early for an identical record (`publicationAtomicWrite`). The test compares disk, workspace and journal bytes and sees no change |
+| M8 publication seal: drop the prepared-status replay | equivalent in the first pass, killed after review (see below). The replayed seal recomputes read-only seals (`sealRetainedPair`), and the publication writer returns early for an identical record (`publicationAtomicWrite`). The test compares disk, workspace and journal bytes and sees no change |
 | M9 publication write: accept a chunk after the seal | killed |
 | M10 PTY: drop the helper's guest agent epoch check | killed |
 | M11 guest PTY: drop the input sequence replay | killed |
@@ -179,6 +179,27 @@ Mutants (`-timeout 4m` each): 14 of 15 killed, 1 equivalent.
 | M13 PTY route: drop the generation binding | killed |
 | M14 snapshot create route: drop the generation binding | killed |
 | M15 exec-retirement route: drop the generation binding | killed |
+
+Review of #743 (lab container as root, not privileged, `-timeout 5m` per mutant). M8 is not equivalent once the restored
+disks change after the seal, which is what a running restored machine does: the mutant re-seals them and answers
+`ErrRecoveryRequired`. `TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart` now changes the restored root disk
+after the seal and requires the replay to return the same prepared status, which kills M8. The PTY test now requires
+the second open id to be a guest `conflict` with no writer lease (it accepted any helper error before). Reviewer
+mutants, 11: 10 killed, 1 equivalent.
+
+| Mutant | Result |
+|---|---|
+| R1 desktop bridge: drop the `seen` attachment check | killed (`TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen`) |
+| R2 preview bridge: drop the `seen` attachment check | killed (same test, preview) |
+| R3 preview renew: drop the must-extend-expiry check | killed (`TestBridgeRenewExactLeaseAndRejectReplay`) |
+| R4 desktop renew: drop the local deadline must-extend check | equivalent for replay: the identical renew is refused first by the must-extend-expiry check |
+| R5 guest file-stream write: accept a transfer that is not at `intent` | killed (`TestSEC15FileStreamWriteReplayIsRefusedByTheGuestJournal`) |
+| R6 guest PTY: accept another open hash for a live session | killed (`TestSEC15PTYGrantReplayAcrossHelperRestart`) |
+| R7 guest PTY: accept a used open id for a new session | killed (`TestPTYSessionLimitAndOpenIdentityReplay`) |
+| R8 publication write: accept a chunk after the seal | killed |
+| R9 exec job: let observe or cancel of an unjournaled job reach the start path | killed (`TestGuestJobAuthorityAndBinding`) |
+| R10 reboot retirement: verify the grant against the registered, not the observed, generation | killed |
+| R11 publication seal: drop the prepared-status replay (M8) | killed by the new disk-change step |
 
 ## 6. Still not covered (why SEC-15 stays partial)
 
