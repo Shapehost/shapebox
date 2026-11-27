@@ -2,7 +2,7 @@ package m3teardown
 
 // The r4 abandon mode: the teardown of one installation a window left in a
 // state the success path refuses, by exactly one enumerated shape
-// (AbandonSpec) and nothing else. Two shapes are known.
+// (AbandonSpec) and nothing else. Three shapes are known.
 //
 // W3c-F4 (runbook "M-A. Abandon teardown of the W3c-stuck installation",
 // 22 November, kind AbandonRetiring). W3c stopped at F.4 with a state REV_S
@@ -53,6 +53,28 @@ package m3teardown
 //   - the delivery stage exactly: W3′'s retire and dispose runs and W5's two
 //     evidence runs, each restored with the CLI's exit 1, every file named
 //     and the evidence-bearing ones pinned to the printed bytes.
+//
+// W3PP-E4 (runbook "M-C: abandon teardown of the W3″-stuck installation",
+// 27 November, kind AbandonSuspending). W3″ stopped at E.4 on the W2″
+// install: the suspend's PUT /snapshot/create outlived the session's 2 s
+// client timeout after Pause (PR #784), so the source guest stays paused, the
+// helper keeps the suspend intent with no receipt, and the checkpoint stays
+// suspending for good; the user chose a REV_S4 re-freeze with the fix. Bound:
+//
+//   - the CP: the machine desired suspended, observed running, on its create
+//     operation, its reservation with nothing released, the checkpoint
+//     suspending (no suspend receipt) with its reservation; no attempt,
+//     retirement, disposal or policy; TransitionState one checkpoint, not
+//     retired, nothing else;
+//   - the helper: the owner's launch records, the retained intent decoded
+//     equal to the CP's suspend command, the empty capture directory and
+//     Firecracker's two snapshot outputs in the jail, and no other path
+//     naming the checkpoint or the suspend (m5_abandon_suspending.go);
+//   - the live paused VMM until r4's own helper stop, which fences it
+//     (m5_abandon_live.go);
+//   - no handoff, no delivery stage and no G4 record (F.0-F.5 and H never
+//     ran): release A3 alone, every installed file at the installer's bytes,
+//     no lab stage at all.
 //
 // What the abandon mode does differently from the success path, in order:
 //
@@ -110,6 +132,11 @@ const (
 	// disposed, the W4 handoff completed, one approved transition policy and
 	// no transition row.
 	AbandonRetryable AbandonKind = "resume_retryable"
+	// AbandonSuspending is W3″'s E.4 shape: machine desired suspended and
+	// observed running on its create operation, the checkpoint suspending
+	// with no suspend receipt, the source VMM still running paused, no
+	// predecessor (F), no handoff (H) and no lab stage.
+	AbandonSuspending AbandonKind = "suspending"
 )
 
 // AbandonSpec is the one unsettled shape the abandon mode tears down.
@@ -168,7 +195,27 @@ type AbandonSpec struct {
 	// form accepted with a CP-only revoke and an expired certificate
 	// (m5_dead_node.go); nil keeps #472's revoked exit as the only form.
 	DeadNode *DeadNodeForm
+
+	// The suspending shape (AbandonSuspending, w3pp-e4; runbook M-C).
+	// SuspendCommand is the suspend command the CP issued (checkpoint-1.json
+	// suspend_command), which the retained intent must decode to exactly.
+	SuspendCommand string
+	// OwnerRecords are the owner-relative records of its launch, exactly the
+	// entries of persistent-ownership/.
+	OwnerRecords []string
+	// SnapshotMemoryBytes is the jail's checkpoint-<id>-memory.bin size (the
+	// guest's MemoryMiB, exactly); SnapshotStateMaxBytes bounds its state.bin
+	// (CaptureCheckpoint's 64 MiB limit).
+	SnapshotMemoryBytes   int64
+	SnapshotStateMaxBytes int64
+	// LiveVMM is the live paused source VMM accepted until r4's helper stop
+	// (m5_abandon_live.go); nil for the shapes whose VMM had exited.
+	LiveVMM *LiveVMMForm
 }
+
+// stagesRan is whether the shape's windows made the lab stages (the F.0
+// delivery stage and the F.2 G4 record): W3c and W5 did, W3″ stopped before.
+func (a *AbandonSpec) stagesRan() bool { return a.Kind != AbandonSuspending }
 
 // handoffRan is whether the shape's installation went through the W4
 // handoff (the success path's handoff binding then holds unchanged).
@@ -369,6 +416,22 @@ func expectedAbandonCP(a *AbandonSpec) AbandonCP {
 			OpenDisposals:          []AbandonDisposal{{Op: a.Disposal, Retirement: a.Retirement, ResumeOp: a.ResumeOp, Checkpoint: a.Checkpoint, Kind: "checkpoint_initial", CopyMiB: a.DisposalCopyMiB, Result: true, Executions: 1}},
 			Policies:               policies,
 		}
+	case AbandonSuspending:
+		// The suspend was admitted and its command issued, never received:
+		// the machine stays observed running on its create operation, its
+		// reservation holds compute and disk, the checkpoint holds its
+		// reservation; nothing of F ran.
+		return AbandonCP{
+			Machines:               []AbandonMachine{{ID: a.Machine, Desired: "suspended", Observed: "running", CurrentOp: a.Owner, Generation: a.MachineGeneration, Node: a.Node}},
+			MachineReservations:    []AbandonMachineHold{{Machine: a.Machine, VCPUs: a.VCPUs, MemoryMiB: a.MemoryMiB, DiskMiB: a.MachineDiskMiB}},
+			Checkpoints:            []AbandonCheckpoint{{ID: a.Checkpoint, Machine: a.Machine, State: "suspending", Source: a.Owner, SuspendOp: a.SuspendOp}},
+			CheckpointReservations: []AbandonCheckpointHold{{Checkpoint: a.Checkpoint, DiskMiB: a.CheckpointMiB}},
+			Attempts:               []AbandonAttempt{},
+			Retirements:            []AbandonRetirement{},
+			OpenRetirements:        []AbandonRetirement{},
+			OpenDisposals:          []AbandonDisposal{},
+			Policies:               policies,
+		}
 	}
 	// An unknown kind binds nothing a live database can equal.
 	return AbandonCP{Machines: []AbandonMachine{{ID: "unknown abandon kind " + string(a.Kind)}}}
@@ -407,6 +470,12 @@ var abandonTransition = TransitionState{Checkpoints: 2, CheckpointsNotRetired: 1
 // m5RerunSuccessTransition less K.1's successor checkpoint and resume, I.4's
 // transition resume and attempt, K.2/K.3 and I.3's preparation.
 var w5AbandonTransition = TransitionState{Checkpoints: 1, CheckpointsNotRetired: 1, ResumeAttempts: 1, ResumeRetirements: 1, ResumeDisposals: 1}
+
+// w3ppAbandonTransition is the W2″ install's whole run for the W3″ shape (its
+// own database ac_m5_4a3825f4b439, fresh at W2″): E.4's checkpoint 1189de3d…,
+// suspending, and nothing else (no resume, retirement, disposal, transition
+// row, preparation or cancellation; holds-g 16:41:25Z).
+var w3ppAbandonTransition = TransitionState{Checkpoints: 1, CheckpointsNotRetired: 1}
 
 // abandonTransitionSettled is transitionSettled with exactly the abandoned
 // checkpoint open, and as many incomplete retirements as the shape binds.
@@ -569,6 +638,66 @@ var w5Abandon = AbandonSpec{
 	DeadNode: &DeadNodeForm{MinRestarts: 5, MaxRestarts: 6},
 }
 
+// w3ppAbandon is the W3″-stuck shape of the W2″ install (runbook M-C), every
+// value from the W3″ evidence (m5-lab02-w3pp-20261127: holds-g 16:41:25Z for
+// the CP rows, checkpoint-1.json for the suspend command, runtime-g and
+// state-g 16:41:2xZ for the VMM, the fleet and the owner's records; report
+// docs/reports/m5-lab02-w3pp-2026-11-27.md, PR #782).
+var w3ppAbandon = AbandonSpec{
+	Name:              "w3pp-e4",
+	Kind:              AbandonSuspending,
+	Machine:           "18e165293dc108eebe67b43ae7f0e966",
+	Node:              "0eabb6edc0672556cb4795cbfb0a2277",
+	MachineGeneration: 1,
+	VCPUs:             1,
+	MemoryMiB:         1024,
+	MachineDiskMiB:    3584,
+	Checkpoint:        "1189de3d0c794ec624593da772dc2cd2",
+	SuspendOp:         "7faf37bd7b187cfb0e5e26c2032c681f",
+	CheckpointMiB:     10944,
+	// The machine's create operation, which owns the disks (generation 1).
+	Owner: "833f57058976630f998b5fa73aa01e71",
+	// checkpoint-1.json suspend_command, byte for byte as vmctl printed it
+	// (key order is not bound; every key and value is).
+	SuspendCommand: w3ppSuspendCommand,
+	// runtime-g-op: fleet/<owner>/persistent-ownership holds these two.
+	OwnerRecords: []string{
+		"persistent-ownership/833f57058976630f998b5fa73aa01e71.launched.json",
+		"persistent-ownership/833f57058976630f998b5fa73aa01e71.prepared.json",
+	},
+	// The guest's 512 MiB (suspend_command resources.memory_mib); the state
+	// file is bounded as CaptureCheckpoint bounds it.
+	SnapshotMemoryBytes:   512 << 20,
+	SnapshotStateMaxBytes: 64 << 20,
+	// The jail's run disks are verified in place at the plan's digest; their
+	// sizes are the source's (resources.disk_mib 3072 = root 2048 + data
+	// 1024, the W3c and W5 manifests' sizes for the same candidate). No
+	// manifest exists, so no artifact digest is bound.
+	Artifacts: map[string]AbandonArtifact{
+		"root.ext4": {Bytes: 2147483648},
+		"data.ext4": {Bytes: 1073741824},
+	},
+	Policies:   []AbandonPolicy{},
+	Transition: w3ppAbandonTransition,
+	Quarantine: "abandoned-w3pp-e4",
+	// state-g / runtime-g (16:41:2xZ): the one VMM, paused since E.4.
+	LiveVMM: &LiveVMMForm{
+		PID:        5890,
+		StartTicks: 1826518,
+		UID:        200000,
+		GID:        200000,
+		Cgroup:     "/system.slice/agents-cloud-helper.service/persistent/833f57058976630f998b5fa73aa01e71",
+		Cmdline: []string{"/firecracker", "--id", "833f57058976630f998b5fa73aa01e71", "--start-time-us", "18265188065", "--start-time-cpu-us", "1173",
+			"--parent-cpu-time-us", "628", "--api-sock", "/api.socket"},
+		Netns:     "ac-persistent-833f57058976630f998b5fa73aa01e71",
+		HeldClaim: "833f57058976630f998b5fa73aa01e71",
+	},
+}
+
+// w3ppSuspendCommand is checkpoint-1.json's suspend_command (W3″ E.4, the
+// command the CP issued at 16:32:26.163986Z), keys sorted.
+const w3ppSuspendCommand = `{"checkpoint_id":"1189de3d0c794ec624593da772dc2cd2","compatibility":{"architecture":"amd64","cpu_fingerprint_sha256":"c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564","device_layout_sha256":"48f691b3d96e2c1a854813c76af29e945423f4f09de251164db389e60fd2c8aa","firecracker_version":"Firecracker v1.16.0","host_boot_id":"462f4777-1321-45d4-9d3e-eb7388c580bf","host_id":"885937bf620a80b1eb3ace8c130d66d8c07ce16ee2c54a7d153a225887d6a71a","host_kernel":"6.8.0-151-generic #151-Ubuntu SMP PREEMPT_DYNAMIC Wed Nov 11 01:28:36 UTC 2026","jailer_version":"Jailer v1.16.0","microcode_fingerprint_sha256":"e0b0c46d97b96b1f45582de465b42a2e10cf38a169d30b2a9e51f73517ad7e5a"},"issued_at":"2026-11-27T16:32:26.163986Z","network":{"agent_epoch":"ef015a2be7f347af5ce46aa9ad136f12","config":{"gateway":"10.252.0.5","gateway_mac":"52:3c:0d:e6:0e:bc","guest_cidr":"10.252.0.6/30","mac":"06:00:fc:00:01:02","slot":1},"ifindex":2,"rebind_sequence":0},"resources":{"disk_mib":3072,"memory_mib":512,"overhead_mib":512,"pids_max":64,"snapshot_mib":512,"vcpus":1,"version":1},"source":{"artifact_policy_id":"01dc1c422b0bed1c496f72404db9af11","assignment_epoch":1,"assignment_id":"892348997a376fedcc61cd84455fa350","data_disk_sha256":"93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17","disk_owner_operation_id":"833f57058976630f998b5fa73aa01e71","firecracker_sha256":"9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61","generation":1,"guest_boot_id":"29f1c98f-7b48-4869-979f-c29eafb614a0","jailer_sha256":"86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33","kernel_sha256":"e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2","machine_id":"18e165293dc108eebe67b43ae7f0e966","network_mode":"restricted_ipv4_egress","node_generation_sha256":"b06b2a428c1edd18b41c5b4a73b81d99d0489a482d3d904901535be1654fa4b0","node_id":"0eabb6edc0672556cb4795cbfb0a2277","profile_sha256":"5a4a1b3cf011b7c5f3429f55ec3c7c0350eba122c64e9edaa92fb52c91fe60a6","project_id":"ff3df6737f6276d8fd796c24c52bba84","rootfs_sha256":"5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521","runtime_profile_sha256":"0881026eb8e87a5595f6368f9b9a7d19bbda69e117e38999cdffbd4535ac44c1","start_command_sha256":"dd7223d203f568afd1e94ae6dc101477c744a59b26bbe1a3fad40e0914330a9d","start_operation_id":"833f57058976630f998b5fa73aa01e71","suspend_command_sha256":"","suspend_operation_id":"7faf37bd7b187cfb0e5e26c2032c681f"},"version":1}`
+
 // abandonInstallation is base with the abandoned shape: the shape's G4
 // record is the bound fault record (cleared at F.3), the transition counts
 // are the shape's, and nothing is pending. Without the handoff (W3c) every
@@ -591,6 +720,12 @@ func abandonInstallation(base *Installation, a *AbandonSpec) *Installation {
 		s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256 = "", "", "", "", ""
 		s.TargetNodeUnitSHA256, s.TargetHelperUnitSHA256, s.TargetPreflightSHA256 = "", "", ""
 	}
+	if !a.stagesRan() {
+		// W3″ made no delivery stage and set no fault: no stage and no G4
+		// record is bound (each must be absent, abandonNoStages).
+		s.DeliveryStage, s.DeliveryToolSHA256 = "", ""
+		s.FaultCheckpoint, s.FaultOwner = "", ""
+	}
 	s.Transition = a.Transition
 	s.Abandon = a
 	in.M5 = &s
@@ -605,8 +740,14 @@ var InstallM5W3cAbandon = abandonInstallation(InstallM520261120, &w3cAbandon)
 // the W4 handoff), for the M-B teardown.
 var InstallM5W5Abandon = abandonInstallation(InstallM520261122, &w5Abandon)
 
-// CurrentM5Abandon is what lab-m5-teardown --abandon binds.
-var CurrentM5Abandon = InstallM5W5Abandon
+// InstallM5W3ppAbandon is the W2″ install as W3″ left it (stopped at E.4,
+// the suspend stuck suspending with the source VMM paused), for the M-C
+// teardown.
+var InstallM5W3ppAbandon = abandonInstallation(InstallM520261127, &w3ppAbandon)
+
+// CurrentM5Abandon is what lab-m5-teardown --abandon binds (M-C). M-B's
+// InstallM5W5Abandon is a record since M-B applied (23 November).
+var CurrentM5Abandon = InstallM5W3ppAbandon
 
 // AbandonManifest is what plan binds for the abandon mode.
 type AbandonManifest struct {
@@ -637,6 +778,10 @@ const stepQuarantine = "02q-abandon-quarantine"
 // abandonSkip are the workspace-relative entries plan exempts from the drain
 // and 02q moves: the owner directory and its two routing records.
 func abandonSkip(a *AbandonSpec) []string {
+	if a.Kind == AbandonSuspending {
+		// No resume ran: the owner directory and its own route.
+		return []string{"fleet/" + a.Owner, "fleet/" + a.Owner + ".json"}
+	}
 	return []string{"fleet/" + a.Owner, "fleet/" + a.Owner + ".json", "fleet/" + a.ResumeOp + ".json"}
 }
 
@@ -653,6 +798,13 @@ func abandonMoves(a *AbandonSpec) [][2]string {
 // filesystem inventory under fleet (workspace/fleet before 02q, the
 // quarantine's fleet after it).
 func abandonShape(inv Inventory, fleet string, a *AbandonSpec) error {
+	switch a.Kind {
+	case AbandonSuspending:
+		return suspendingShape(inv, fleet, a)
+	case AbandonRetiring, AbandonRetryable:
+	default:
+		return fmt.Errorf("refusing: unknown abandon kind %q", a.Kind)
+	}
 	w := fleet + "/" + a.Owner
 	need := func(rel, kind, sha string) error {
 		r, ok := inv[rel]
@@ -734,6 +886,14 @@ func (e *Env) abandonPlan(ctx context.Context, m *Manifest, specials []SpecialFi
 	}
 	if !specialsConsistent(specials, a) {
 		return errors.New("refusing: an admitted special file is not in the abandoned owner's workspace jail")
+	}
+	if a.Kind == AbandonSuspending {
+		if err = e.checkSuspendIntent(m.M5.LabFS, a); err != nil {
+			return err
+		}
+		if m.M5.LiveVMM == nil {
+			return errors.New("refusing: the suspending shape binds the live VMM, which plan did not bind")
+		}
 	}
 	inPlace, err := abandonInPlace(m.M5.LabFS, m.M5.LabFS, a)
 	if err != nil {

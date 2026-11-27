@@ -814,13 +814,18 @@ func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped, stopping ma
 	if err != nil {
 		return err
 	}
+	// The w3pp-e4 live VMM, until r4's helper stop (m5_abandon_live.go).
+	live, err := e.liveVMMGuard(m, mustBeStopped, stopping, allowed)
+	if err != nil {
+		return err
+	}
 	if err := e.processGuard(allowed); err != nil {
 		return err
 	}
 	if err := e.checkMounts(); err != nil {
 		return err
 	}
-	if err := e.checkNetworkAbsence(ctx); err != nil {
+	if err := e.checkNetworkAbsenceFor(ctx, live); err != nil {
 		return err
 	}
 	if forwarding != nil {

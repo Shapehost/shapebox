@@ -97,6 +97,18 @@ func forwardingWorkspaceDrainedExcept(ctx context.Context, skip []string) error 
 	return drainedWorkspaceExcept(ctx, p.Workspace, paths)
 }
 
+func forwardingWorkspaceDrainedExceptHeld(ctx context.Context, skip []string, held string) error {
+	paths, e := abandonedFleetPaths(skip)
+	if e != nil {
+		return e
+	}
+	p, e := hostruntime.LoadProfileForInspection(configRoot + "/smoke-profile.json")
+	if e != nil {
+		return e
+	}
+	return drainedWorkspaceExceptHeld(ctx, p.Workspace, paths, held)
+}
+
 func drainedWorkspace(ctx context.Context, workspace string) error {
 	return drainedWorkspaceExcept(ctx, workspace, nil)
 }
@@ -106,11 +118,18 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 // path must exist and be seen exactly once (a skip that matches nothing is a
 // binding error, not a pass). A nil skip is the full verifier.
 func drainedWorkspaceExcept(ctx context.Context, workspace string, skip map[string]bool) error {
+	return drainedWorkspaceExceptHeld(ctx, workspace, skip, "")
+}
+
+// drainedWorkspaceExceptHeld is drainedWorkspaceExcept that, when held is
+// not empty, also accepts exactly that one unreleased, active persistent
+// network allocation (VerifyForwardingWorkspaceDrainedExceptHeld).
+func drainedWorkspaceExceptHeld(ctx context.Context, workspace string, skip map[string]bool, held string) error {
 	if e := rootPath(workspace, true); e != nil {
 		return e
 	}
 	seen := map[string]bool{}
-	if e := drainedWorkspaceWalk(ctx, workspace, skip, seen); e != nil {
+	if e := drainedWorkspaceWalk(ctx, workspace, skip, seen, held); e != nil {
 		return e
 	}
 	if len(seen) != len(skip) {
@@ -119,7 +138,7 @@ func drainedWorkspaceExcept(ctx context.Context, workspace string, skip map[stri
 	return nil
 }
 
-func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool) error {
+func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool, held string) error {
 	checkpointHistories := map[string]*hostruntime.CheckpointDrainHistory{}
 	checkpointHistory := func(owner string) (*hostruntime.CheckpointDrainHistory, error) {
 		if value, ok := checkpointHistories[owner]; ok {
@@ -224,7 +243,12 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				}
 				return filepath.SkipDir
 			case "persistent-network":
-				if e := hostruntime.VerifyReleasedPersistentNetworkHistory(filepath.Dir(path)); e != nil {
+				verify := hostruntime.VerifyReleasedPersistentNetworkHistory
+				if held != "" && filepath.Dir(path) == workspace {
+					// Only the workspace's own pool may hold the live claim.
+					verify = func(ws string) error { return hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(ws, held) }
+				}
+				if e := verify(filepath.Dir(path)); e != nil {
 					return e
 				}
 				return filepath.SkipDir

@@ -219,8 +219,9 @@ type specialProbe struct {
 	dev, ino   uint64
 }
 
-// probeAbandonSpecials runs specialsIdle for the admitted files.
-func (e *Env) probeAbandonSpecials(inv Inventory, sp []SpecialFile, a *AbandonSpec) error {
+// probeAbandonSpecials runs specialsIdle for the admitted files, or, with a
+// holder (the live VMM's PID at plan), specialsHeldOnlyBy.
+func (e *Env) probeAbandonSpecials(inv Inventory, sp []SpecialFile, a *AbandonSpec, holder int) error {
 	if len(sp) == 0 {
 		return nil
 	}
@@ -235,6 +236,9 @@ func (e *Env) probeAbandonSpecials(inv Inventory, sp []SpecialFile, a *AbandonSp
 	var probes []specialProbe
 	for _, s := range sp {
 		probes = append(probes, specialProbe{path: e.path(labMount() + "/" + s.Path), kind: s.Kind, dev: s.Device, ino: s.Inode})
+	}
+	if holder > 0 {
+		return specialsHeldOnlyBy(e.path(labMount()+"/"+jail), dirs, probes, holder)
 	}
 	return specialsIdle(e.path(labMount()+"/"+jail), dirs, probes)
 }
@@ -276,6 +280,13 @@ func (e *Env) labInventory(plan *AbandonManifest) (Inventory, []SpecialFile, err
 	if err = specialsThisBoot(sp, a); err != nil {
 		return nil, nil, err
 	}
+	// At plan the w3pp-e4 VMM still runs: its jail's specials may be held by
+	// it alone (m5_abandon_live.go). Every later inventory follows r4's own
+	// helper stop and requires them idle.
+	holder := 0
+	if f := liveVMMForm(); f != nil && plan == nil {
+		holder = f.PID
+	}
 	if plan != nil {
 		fleet := workspaceRel + "/fleet"
 		if len(sp) > 0 {
@@ -287,7 +298,7 @@ func (e *Env) labInventory(plan *AbandonManifest) (Inventory, []SpecialFile, err
 			return nil, nil, errors.New("refusing: the abandoned jail's special files differ from the plan")
 		}
 	}
-	if err = e.probeAbandonSpecials(inv, sp, a); err != nil {
+	if err = e.probeAbandonSpecials(inv, sp, a, holder); err != nil {
 		return nil, nil, err
 	}
 	return inv, sp, nil
@@ -313,6 +324,19 @@ func abandonInPlace(inv, planInv Inventory, a *AbandonSpec) (map[string]string, 
 					return nil, fmt.Errorf("refusing: the abandoned checkpoint artifact %s differs from the manifest's (%s %d bytes %s)", rel, r.Kind, r.Size, r.SHA256)
 				}
 				out[rel] = art.SHA256
+			}
+		}
+		if a.SnapshotMemoryBytes > 0 {
+			// The suspending shape: Firecracker's memory output in the jail,
+			// at the plan's digest and the guest's exact memory size.
+			memName, _ := snapshotOutputs(a)
+			rel := abandonJail(fleet, a) + "/" + memName
+			if r, ok := inv[rel]; ok {
+				p, planned := planInv[abandonJail(workspaceRel+"/fleet", a)+"/"+memName]
+				if r.Kind != "file" || r.Size != a.SnapshotMemoryBytes || !planned || p.Kind != "file" || p.Size != r.Size || p.SHA256 != r.SHA256 {
+					return nil, fmt.Errorf("refusing: the abandoned jail's snapshot memory %s differs from the plan or from the guest's memory size (%s %d bytes)", rel, r.Kind, r.Size)
+				}
+				out[rel] = r.SHA256
 			}
 		}
 		for _, name := range []string{"root.ext4", "data.ext4"} {
