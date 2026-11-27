@@ -87,39 +87,8 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 		if !rebootPath(name, false) {
 			return inventoryFailure("path")
 		}
-		parts := strings.Split(name, "/")
-		if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && parts[0] != qualificationProvenanceDirectory && name != "runtime-base-profile.json" {
-			if reason, ok := inventoryRefusedRootContexts[parts[0]]; ok {
-				return &RecoveryInventoryRefusal{Reason: reason, Path: name}
-			}
-			return &RecoveryInventoryRefusal{Reason: "unsupported_root_context", Path: name}
-		}
-		if len(parts) > 1 && parts[0] == "fleet" {
-			ownerOrRoute := strings.TrimSuffix(parts[1], ".json")
-			if !operationPattern.MatchString(ownerOrRoute) {
-				return inventoryFailure("unknown fleet path")
-			}
-		}
-		if parts[0] == "persistent-network" && len(parts) > 2 {
-			return inventoryFailure("network nested namespace")
-		}
-		if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
-			if inventoryTransitionFamily(parts[2]) {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
-			}
-			if parts[2] == persistentDeletionFamily {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: name}
-			}
-			if parts[2] == checkpointCleanupFamily {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointCleanupHistory, Path: name}
-			}
-			if inventoryColdRecoveryFamily(parts[2]) {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalColdRecoveryHistory, Path: name}
-			}
-			if reason, ok := inventoryRefusedOwnerFamilies[parts[2]]; ok {
-				return &RecoveryInventoryRefusal{Reason: reason, Path: name}
-			}
-			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
+		if e := inventoryPathRefusal(name); e != nil {
+			return e
 		}
 		var before unix.Stat_t
 		if unix.Fstatat(fd, entry.Name(), &before, unix.AT_SYMLINK_NOFOLLOW) != nil {
@@ -471,6 +440,59 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	}
 	return graph, nil
 }
+
+// inventoryPathRefusal is the walk's name-only verdict on one root-relative
+// path: the root-context, fleet-name and owner-family tables, in walk order.
+// nil means the name is admitted for content validation, not accepted.
+func inventoryPathRefusal(name string) error {
+	parts := strings.Split(name, "/")
+	if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && parts[0] != qualificationProvenanceDirectory && name != "runtime-base-profile.json" {
+		if reason, ok := inventoryRefusedRootContexts[parts[0]]; ok {
+			return &RecoveryInventoryRefusal{Reason: reason, Path: name}
+		}
+		return &RecoveryInventoryRefusal{Reason: "unsupported_root_context", Path: name}
+	}
+	if len(parts) > 1 && parts[0] == "fleet" {
+		ownerOrRoute := strings.TrimSuffix(parts[1], ".json")
+		if !operationPattern.MatchString(ownerOrRoute) {
+			return inventoryFailure("unknown fleet path")
+		}
+	}
+	if parts[0] == "persistent-network" && len(parts) > 2 {
+		return inventoryFailure("network nested namespace")
+	}
+	if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
+		if inventoryTransitionFamily(parts[2]) {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
+		}
+		if parts[2] == persistentDeletionFamily {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: name}
+		}
+		if parts[2] == checkpointCleanupFamily {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointCleanupHistory, Path: name}
+		}
+		if inventoryColdRecoveryFamily(parts[2]) {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalColdRecoveryHistory, Path: name}
+		}
+		if reason, ok := inventoryRefusedOwnerFamilies[parts[2]]; ok {
+			return &RecoveryInventoryRefusal{Reason: reason, Path: name}
+		}
+		return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
+	}
+	return nil
+}
+
+// RecoveryInventoryPathVerdict exposes inventoryPathRefusal read-only for
+// the CKP-02 teardown planner (slice T2), so the planner and the reader
+// classify families from one table. A non-nil result is a
+// *RecoveryInventoryRefusal naming the typed or generic reason.
+func RecoveryInventoryPathVerdict(name string) error {
+	if !rebootPath(name, false) {
+		return inventoryFailure("path")
+	}
+	return inventoryPathRefusal(name)
+}
+
 func inventorySupportedFamily(name string) bool {
 	switch name {
 	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, tenantNetworkReleasedFamily, fleetRetiredRouteFamily, execRetirementFamily, persistentRecoveryFamily, guestFileFamily,

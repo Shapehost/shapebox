@@ -196,8 +196,28 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
 
-Before you start a newer control-plane binary against an existing database, take
-a backup with the **current** release. `control-plane-recovery backup` refuses
+Before you start a newer control-plane binary against an existing database, run
+the **newer** release's read-only preflight against it
+(`cmd/control-plane-recovery/main.go`, `migrations/upgrade_check.go`):
+
+```sh
+control-plane-recovery upgrade-check --config SERVER.json
+```
+
+It reads the migration ledger, table-size estimates (`pg_class.reltuples` and
+`pg_stat_user_tables.n_live_tup`, no table scan) and the index catalog in one
+read-only snapshot, and never applies, creates or repairs anything. Its JSON
+lists `pending_migrations`, and for each pending migration whose build time
+grows with table size (today only `0080`, below): `estimated_rows` and
+`row_threshold` per table, each index's `state` (`absent`, `prebuilt`, or
+`invalid_or_differs`, which the migration would refuse), `advice`, and the
+exact `statements` to run first. `prebuild_recommended: true` means: run those
+statements before you start the newer control plane. It refuses a database
+with an unknown or drifted migration, as the control plane would. It exits 0
+whenever it could read the database; the decision is in the JSON. A migration
+that has already been applied is not listed.
+
+Then take a backup with the **current** release. `control-plane-recovery backup` refuses
 when its embedded migrations differ from the database's
 ([backup and restore](backup-restore.md)). The only way back after a schema
 upgrade is a restore of that backup into a separate fresh installation. No
@@ -366,8 +386,10 @@ With 5M operations (2.1 GB) and 25M transitions (8.6 GB) the same builds took
 24 s on a cold start and 18 s warm, most of it the `operation_transitions`
 index (13 s). Build time grows roughly linearly. If `operation_transitions`
 holds more than about 10M rows (3.5 GB), or the database host is slower than
-the lab host, build the indexes beforehand, outside a transaction, while the
-current release runs. Each takes seconds at these sizes and blocks no writes:
+the lab host, build the indexes beforehand. `upgrade-check` reports this: it
+recommends pre-building above 10M estimated transitions or 2M operations (the
+same 1:5 ratio as the measurement) and prints the statements below. Build
+them outside a transaction, while the current release runs. Each takes seconds at these sizes and blocks no writes:
 
 ```sql
 CREATE INDEX CONCURRENTLY operations_action_status ON operations(action, status);
