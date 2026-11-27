@@ -137,8 +137,10 @@ The floor is the highest epoch that has run.
   every receipt with outcome `completed` (`docs/design/node-service-upgrade.md:869`). That
   differs from the INS-01 data floor on purpose. The data floor counts every release whose
   helper ran, because that helper may have written bytes. The security floor counts only a
-  release that passed health stage 2. The effective floor is the maximum of the chain and
-  the file.
+  release that passed health stage 2. An override record (§3.3) is part of the chain: the
+  chain floor is the override's new epoch, raised by every `completed` receipt written after
+  the latest override. Older receipts stay in place for the data floor, which no override
+  touches. The effective floor is the maximum of the chain and the file.
 - **Lifetime.** The file lives only as long as the agent state directory. Re-using a host
   after revocation removes the whole directory (`docs/operator/nodes.md:207-211`), and a
   fresh install starts a new chain. So a re-enrolled node starts at floor 0, whatever ran
@@ -168,7 +170,9 @@ Nothing lowers the floor implicitly. The proposed override:
   host-local `vmctl node security-floor-lower` takes the same confirmation for a binary that
   was swapped by hand.
   - Both write an override record (old and new epoch, target, time) under the installer data
-    directory and keep it forever, like the INS-01 journals.
+    directory and keep it forever, like the INS-01 journals. They write that record first,
+    then lower `security-floor.json`. The record resets the chain floor (§3.2), so the
+    lowering applies to the upgrade tools as well as to the agent start.
   - With U2, the CP authorization must carry the override. The CP then records
     `node.upgrade.security_floor_override` (administrator actor) through SEC-07's
     `audit.RecordAndCommit`.
@@ -264,7 +268,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 | **A2** node floor, report only | node agent writes and raises `security-floor.json` with the §3.2 pending-record rule, logs a refusal it would make, sends the heartbeat capability; CP stores and shows it. The gauge needs the CP floor, so it lands with A3 | crash between check and raise; no raise while a pending record lacks `completed`; capability skew both ways |
 | **A3** CP floor, report only | migration, raise at start, status read, `vmctl diagnostics` shows both epochs | PG: monotonic trigger; concurrent starts under the advisory lock |
 | **A4** enforcing start | turns the A2 and A3 refusals on, with the §3.3 override and its audit events | needs Q2 |
-| **A5** upgrade tools | §3.6 rows for `upgrade-plan` and apply stage 1, receipt epoch | lands with U3; INS-01's R1 → R2 → R3 example extended with epochs |
+| **A5** upgrade tools | §3.6 rows for `upgrade-plan` and apply stage 1, receipt epoch | lands with U3; INS-01's R1 → R2 → R3 example extended with epochs; an override resets the chain security floor and leaves the data floor unchanged |
 | **A6** fresh install pin | optional `release` pin and `--min-security-epoch` on `service-apply` | plan without the pin is byte-identical |
 | **A7** fleet enforcement | per the Q3 and Q4 answers | — |
 
