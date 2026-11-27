@@ -50,13 +50,25 @@ func auditEvents(t *testing.T, ctx context.Context, db *sql.DB, action, target s
 	return out
 }
 
-// wantAudit requires exactly one action event on target, by a user actor,
+// userEvents drops node completion events (design §4.1), keeping the
+// admissions.
+func userEvents(rows []auditRow) []auditRow {
+	var out []auditRow
+	for _, r := range rows {
+		if r.ActorKind != "node" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// wantAudit requires exactly one admission event of action on target, by a user actor,
 // in project, admitting operation (when not empty), and a verifiable chain.
 func wantAudit(t *testing.T, ctx context.Context, db *sql.DB, action, actor, project, target, operation string) auditRow {
 	t.Helper()
-	events := auditEvents(t, ctx, db, action, target)
+	events := userEvents(auditEvents(t, ctx, db, action, target))
 	if len(events) != 1 {
-		t.Fatalf("%s on %s: %d events, want 1", action, target, len(events))
+		t.Fatalf("%s on %s: %d admission events, want 1", action, target, len(events))
 	}
 	r := events[0]
 	if r.ActorKind != "user" || r.ActorID != actor || r.Project != project || (operation != "" && r.Operation != operation) || r.TargetKind != audit.Actions[action].TargetKind {
@@ -274,7 +286,7 @@ func TestAuditActorlessAdministrationAndLifecycle(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT operation_id FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2`, c.MachineID, next.OperationID).Scan(&implied); e != nil {
 		t.Fatal(e)
 	}
-	if deleted.Outcome != "accepted" || detail(deleted, "stop_operation_id") != implied || len(auditEvents(t, ctx, db, "machine.stop", c.MachineID)) != 1 {
+	if deleted.Outcome != "accepted" || detail(deleted, "stop_operation_id") != implied || len(userEvents(auditEvents(t, ctx, db, "machine.stop", c.MachineID))) != 1 {
 		t.Fatal("delete event", deleted)
 	}
 	before = auditCount(t, ctx, db)
