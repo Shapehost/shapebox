@@ -145,6 +145,15 @@ func TestContractSettingsRefusals(t *testing.T) {
 			return m, true
 		},
 		"tls absent CA file": func() (map[string]string, bool) { m := tlsEnv(t); m[envCAFile] = "/nonexistent/ca"; return m, true },
+		"tls CA symlink": func() (map[string]string, bool) {
+			m := tlsEnv(t)
+			link := filepath.Join(t.TempDir(), "ca-link")
+			if e := os.Symlink(writeFile(t, "ca", selfSignedPEM(t), 0o644), link); e != nil {
+				t.Fatal(e)
+			}
+			m[envCAFile] = link
+			return m, true
+		},
 		"tls CA not PEM": func() (map[string]string, bool) {
 			m := tlsEnv(t)
 			m[envCAFile] = writeFile(t, "ca", "not pem", 0o644)
@@ -334,4 +343,11 @@ func TestRequireDedicatedBucket(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
+}
+
+func selfSignedPEM(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
 }
