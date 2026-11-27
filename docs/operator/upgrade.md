@@ -362,9 +362,12 @@ SELECT relname, n_live_tup, pg_size_pretty(pg_total_relation_size(relid))
 FROM pg_stat_user_tables WHERE relname IN ('operations','operation_transitions');
 ```
 
-If `operation_transitions` holds more than about 25M rows (8 GB), or the
-database host is much slower than the lab host, build the indexes beforehand,
-outside a transaction, while the current release runs:
+With 5M operations (2.1 GB) and 25M transitions (8.6 GB) the same builds took
+24 s on a cold start and 18 s warm, most of it the `operation_transitions`
+index (13 s). Build time grows roughly linearly. If `operation_transitions`
+holds more than about 10M rows (3.5 GB), or the database host is slower than
+the lab host, build the indexes beforehand, outside a transaction, while the
+current release runs. Each takes seconds at these sizes and blocks no writes:
 
 ```sql
 CREATE INDEX CONCURRENTLY operations_action_status ON operations(action, status);
