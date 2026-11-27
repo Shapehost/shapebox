@@ -39,8 +39,10 @@ G11B_FILES = {
     'scripts/lab/m5_lab02/observe-ownership.sh': ('G5', '09428a5a'),         # #487
     'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '86812892'),
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
-    'scripts/lab/m5_lab02/README.md': ('G5', '86812892'),
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', '86812892'),
+    'scripts/lab/m5_lab02/README.md': ('G5', '7ae4f376'),                    # #787 (W3″ E.4 suspend observer)
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', '7ae4f376'),
+    'scripts/lab/m5_lab02/observe-suspend.sh': ('G5', '7ae4f376'),
+    'scripts/lab/test_m5_lab02_observe_suspend.py': ('G5', '7ae4f376'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
@@ -90,6 +92,9 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # REV_S3 step 6b (#623) re-pinned the G3 tool and its test for release A3 (and binds the R6 workspace
 # check and the rebind refusal in either spelling); its pins PR filled those two rows at #623's merge
 # e18e4755 (the new TOOL_SHA), so the set is empty again.
+# The W3″ E.4 suspend observer (observe-suspend.sh, 27 November) added two files and changed the G5
+# README and tests (the new payload's row and the common G5 tests); its pins PR filled the four rows at
+# #787's merge 7ae4f376 and named that merge in the G5 gap row and here, so the set is empty again.
 AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'

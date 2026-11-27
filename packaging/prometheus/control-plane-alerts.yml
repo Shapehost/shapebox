@@ -293,6 +293,20 @@ groups:
           description: "The publications stay canceling and keep their holds until the node's publication journal shrinks."
           runbook_url: docs/runbooks/alerts.md#agentscloudpublicationcancellationsrefused
 
+      # OPS-12 O2, opt-in: the threshold is outbox_alert_table_bytes, exported
+      # as agents_cloud_outbox_alert_table_bytes. It has no default; unset, it
+      # is NaN, the comparison yields no series and the rule never fires.
+      - alert: AgentsCloudOutboxTableLarge
+        expr: agents_cloud_database_table_bytes{table="outbox_events"} > ignoring(table) agents_cloud_outbox_alert_table_bytes
+        for: 1h
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "The outbox table is larger than the configured threshold"
+          description: "outbox_events holds {{ $value | humanize1024 }}B with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudoutboxtablelarge
+
       - alert: AgentsCloudControlPlaneMetricsRefused
         expr: increase(agents_cloud_metrics_series_refused_total{job="agents-cloud-control-plane"}[1h]) > 0
         for: 1m

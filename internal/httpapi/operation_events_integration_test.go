@@ -293,3 +293,53 @@ func TestOperationSSESlowConsumerDeadline(t *testing.T) {
 	}
 	waitStreamSlots(t, f.handler, 0)
 }
+
+// OPS-12 F6 (docs/design/outbox-retention.md): the event API replays only
+// requested and transitioned rows, contiguous from revision 0. Runtime rows
+// of the operation never reach the stream, and removing them (the O3 prune)
+// leaves the answer byte for byte the same. A missing history row is a gap
+// and is refused with 409 event_history_unavailable.
+func TestOperationSSEHistoryIgnoresRuntimeRowsAndRefusesGaps(t *testing.T) {
+	f := newEventFixture(t)
+	store := operations.Store{DB: f.db}
+	for i, state := range []string{"running", "succeeded"} {
+		if _, _, e := store.Transition(f.ctx, operations.TransitionRequest{ProjectID: f.project, OperationID: f.operation, Key: state, ExpectedRevision: int64(i), Status: state}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	replay := func() (int, string) {
+		t.Helper()
+		response, cancel := f.open(t, "")
+		defer cancel()
+		data, e := io.ReadAll(response.Body)
+		response.Body.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return response.StatusCode, string(data)
+	}
+	// The operation is terminal, so each replay ends after its history.
+	status, clean := replay()
+	if status != 200 || strings.Count(clean, "event: operation") != 3 {
+		t.Fatal("baseline replay", status, clean)
+	}
+	if _, e := f.db.ExecContext(f.ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload) SELECT 'rt-'||g,$1,'machine.runtime_observed',g,'{"runtime_secret":"never-stream"}' FROM generate_series(1,5) g`, f.operation); e != nil {
+		t.Fatal(e)
+	}
+	status, withRuntime := replay()
+	if status != 200 || withRuntime != clean || strings.Contains(withRuntime, "runtime") {
+		t.Fatal("runtime rows changed the replay", status, withRuntime)
+	}
+	if _, e := f.db.ExecContext(f.ctx, `DELETE FROM outbox_events WHERE operation_id=$1 AND event_type='machine.runtime_observed'`, f.operation); e != nil {
+		t.Fatal(e)
+	}
+	if status, pruned := replay(); status != 200 || pruned != clean {
+		t.Fatal("a runtime prune changed the replay", status, pruned)
+	}
+	if _, e := f.db.ExecContext(f.ctx, `DELETE FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned' AND operation_revision=1`, f.operation); e != nil {
+		t.Fatal(e)
+	}
+	if status, body := replay(); status != 409 || !strings.Contains(body, "event_history_unavailable") {
+		t.Fatal("gap answer", status, body)
+	}
+}
