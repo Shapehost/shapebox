@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -287,4 +288,37 @@ func TestFormatSBOMRefusesTamperedSBOM(t *testing.T) {
 	if !checkSBOM(f.m, entry, bin, good["sbom/vmctl.spdx.json"]) || checkSBOM(f.m, entry, bin, encodeSBOM(t, d)) {
 		t.Fatal("checkSBOM digest binding")
 	}
+}
+
+// The manifest format is signed: lowering a format-2 manifest to format 1 under its
+// original signature, to skip the SBOM requirement, breaks the signature.
+func TestFormatSBOMCannotBeDowngradedUnderItsSignature(t *testing.T) {
+	f := sbomRelease(t, FormatSBOM, goodSBOMFiles(t), nil, false)
+	if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); e != nil {
+		t.Fatal("format-2 release", e)
+	}
+	b, e := os.ReadFile(f.mp)
+	if e != nil {
+		t.Fatal(e)
+	}
+	down := bytes.Replace(b, []byte(`{"format":2,`), []byte(`{"format":1,`), 1)
+	if bytes.Equal(down, b) {
+		t.Fatal("fixture manifest does not start with format 2")
+	}
+	m := f.m
+	m.Format = 1
+	if c, e := Canonical(m); e != nil || !bytes.Equal(c, down) {
+		t.Fatal("downgraded bytes are not the canonical format-1 manifest", e)
+	}
+	if e = os.WriteFile(f.mp, down, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); !errors.Is(e, ErrInvalid) {
+		t.Fatal("format-2 manifest lowered to format 1 verified under its signature", e)
+	}
+	parent := protectedTestParent(t)
+	if _, e := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant, filepath.Join(parent, "release")); !errors.Is(e, ErrInvalid) {
+		t.Fatal("downgraded manifest extracted", e)
+	}
+	assertNothingPublished(t, parent)
 }
