@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -449,6 +450,77 @@ func TestAuditCompletionRollsBackWithItsReceipt(t *testing.T) {
 	}
 	if _, replay, e := s.CompleteDelete(ctx, cert, receipt); e != nil || replay {
 		t.Fatal("retried receipt", replay, e)
+	}
+	wantCompletion(t, ctx, db, "machine.delete", c.MachineID, d.OperationID, c.NodeID)
+}
+
+// Producers of different families append concurrently without a deadlock:
+// each takes its own locks and then the chain head last (#678 lock order).
+// Concurrent quota changes (project lock, then head) race four copies of one
+// delete receipt (machine and reservation locks, then head). Every quota
+// change records its event, exactly one receipt settles and records the
+// completion, the other copies replay and record nothing, and the chain
+// verifies.
+func TestAuditMixedProducersConcurrently(t *testing.T) {
+	s, db, ctx, cert, c, prior := deletionFixture(t)
+	d, _, e := s.Delete(ctx, "operator", "project", c.MachineID, "delete-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeDelete(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	var q Quota
+	if e = db.QueryRowContext(ctx, `SELECT pool,machines,vcpus,memory_mib,disk_mib FROM project_quotas WHERE project_id='project'`).Scan(&q.Pool, &q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB); e != nil {
+		t.Fatal(e)
+	}
+	before := auditCount(t, ctx, db)
+	receipt := deleteReceipt(c, d, prior)
+	const quotas, receipts = 8, 4
+	var wg sync.WaitGroup
+	quotaErrs := make(chan error, quotas)
+	receiptErrs := make(chan error, receipts)
+	replays := make(chan bool, receipts)
+	for i := range quotas {
+		next := q
+		next.Machines += i + 1
+		wg.Go(func() { quotaErrs <- s.ConfigureQuota(ctx, "admin", "project", next) })
+	}
+	for range receipts {
+		wg.Go(func() {
+			_, replay, e := s.CompleteDelete(ctx, cert, receipt)
+			receiptErrs <- e
+			replays <- replay
+		})
+	}
+	wg.Wait()
+	close(quotaErrs)
+	close(receiptErrs)
+	close(replays)
+	for e := range quotaErrs {
+		if e != nil {
+			t.Fatal("quota", e)
+		}
+	}
+	for e := range receiptErrs {
+		if e != nil {
+			t.Fatal("receipt", e)
+		}
+	}
+	settled := 0
+	for replay := range replays {
+		if !replay {
+			settled++
+		}
+	}
+	if settled != 1 {
+		t.Fatal("receipts settled", settled)
+	}
+	if n := auditCount(t, ctx, db); n != before+quotas+1 {
+		t.Fatal("events", n-before)
+	}
+	if n := len(auditEvents(t, ctx, db, "quota.machine.set", "project")); n < quotas {
+		t.Fatal("quota events", n)
 	}
 	wantCompletion(t, ctx, db, "machine.delete", c.MachineID, d.OperationID, c.NodeID)
 }

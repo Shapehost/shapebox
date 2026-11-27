@@ -72,12 +72,23 @@ var operationSites = map[string]string{
 
 // operationInsert matches an operations insert in any letter case and
 // spacing, optionally schema-qualified or quoted, and captures the action
-// literal when the third value is one. anyOperationInsert counts every
-// spelling of "insert into operations" so a site the first pattern misses
-// (another column order, a reformatted VALUES list) still fails the guard.
+// literal when the third value is one. Spacing (sqlGap) includes the escaped
+// \n and \t of a Go interpreted string and SQL block or line comments, and
+// a quote may be escaped (\"). anyOperationInsert counts every spelling of
+// "insert into operations" so a site the first pattern misses (another column
+// order, a reformatted VALUES list) still fails the guard. opaqueInsert
+// counts an insert into any table the guard cannot name: one built by string
+// concatenation, a format verb or a template, so it fails closed too.
+const (
+	sqlGap   = `(?:\s|\\[nrt]|/\*.*?\*/|--[^\n]*\n)`
+	sqlQuote = `(?:\\?")?`
+	sqlTable = `\bINSERT` + sqlGap + `+INTO` + sqlGap + `+(?:` + sqlQuote + `public` + sqlQuote + sqlGap + `*\.` + sqlGap + `*)?` + sqlQuote + `operations` + sqlQuote
+)
+
 var (
-	operationInsert    = regexp.MustCompile(`(?i)\bINSERT\s+INTO\s+(?:"?public"?\s*\.\s*)?"?operations"?\s*\([^)]*\)\s*VALUES\s*\(\s*\$1\s*,\s*\$2\s*,\s*(?:'([a-z0-9_.-]+)')?`)
-	anyOperationInsert = regexp.MustCompile(`(?i)\bINSERT\s+INTO\s+(?:"?public"?\s*\.\s*)?"?operations"?(?:[^A-Za-z0-9_"]|$)`)
+	operationInsert    = regexp.MustCompile(`(?is)` + sqlTable + sqlGap + `*\([^)]*\)` + sqlGap + `*VALUES` + sqlGap + `*\(` + sqlGap + `*\$1` + sqlGap + `*,` + sqlGap + `*\$2` + sqlGap + `*,` + sqlGap + `*(?:'([a-z0-9_.-]+)')?`)
+	anyOperationInsert = regexp.MustCompile(`(?is)` + sqlTable + `(?:[^A-Za-z0-9_"]|$)`)
+	opaqueInsert       = regexp.MustCompile(`(?is)\bINSERT` + sqlGap + `+INTO` + sqlGap + `*(?:["\x60]` + sqlGap + `*\+|%[a-z]|\{\{|\$\{)`)
 )
 
 // operationInsertKeys returns the guard key suffix (the action literal, or
@@ -91,7 +102,8 @@ func operationInsertKeys(src string) (actions []string, unread int) {
 		}
 		actions = append(actions, action)
 	}
-	return actions, len(anyOperationInsert.FindAllStringIndex(src, -1)) - len(actions)
+	unread = len(anyOperationInsert.FindAllStringIndex(src, -1)) - len(actions) + len(opaqueInsert.FindAllStringIndex(src, -1))
+	return actions, unread
 }
 
 func repoRoot(t *testing.T) string {
@@ -220,6 +232,15 @@ func TestOperationInsertPatternCatchesSpellingVariants(t *testing.T) {
 		{"`INSERT INTO operation_events(id) VALUES($1,$2,'x')`", "", 0},
 		{"`INSERT INTO checkpoint_operations(id) VALUES($1,$2,'x')`", "", 0},
 		{"`INSERT INTO operations_archive(id) VALUES($1,$2,'x')`", "", 0},
+		{`"INSERT INTO \"operations\"(id,project_id,action) VALUES($1,$2,'machine.stop')"`, "machine.stop", 0},
+		{`"INSERT INTO\n\toperations(id,project_id,action)\nVALUES($1,$2,'machine.stop')"`, "machine.stop", 0},
+		{`"INSERT INTO \"public\".\"operations\" (id) VALUES ($1, $2, $3)"`, "*", 0},
+		{"`INSERT /* c */ INTO -- why\n operations(id,project_id,action) VALUES($1,$2,'machine.stop')`", "machine.stop", 0},
+		{"`INSERT INTO /* c */ operations SELECT 1`", "", 1},
+		{`"INSERT INTO " + table + "(id) VALUES($1,$2,'machine.stop')"`, "", 1},
+		{"`INSERT INTO `+table+`(id) VALUES($1)`", "", 1},
+		{`fmt.Sprintf("INSERT INTO %s(id) VALUES($1)", t)`, "", 1},
+		{`"INSERT INTO \"operation_events\"(id) VALUES($1,$2,'x')"`, "", 0},
 	} {
 		actions, unread := operationInsertKeys(c.src)
 		got := ""

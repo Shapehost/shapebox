@@ -886,9 +886,16 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     `machine.stop`, `machine.delete`, `snapshot.create`, `snapshot.delete` and
     `publication.create` record a second event in the receipt transaction. That event
     has the node actor, the certificate fingerprint, `succeeded` and the receipt's
-    SHA-256, and it is linked to the admission by `operation_id`. A receipt whose
+    SHA-256, and it is linked to the admission by `operation_id`. The stop implied by a
+    delete has no `machine.stop` admission: its completion links to the
+    `machine.delete` admission through `details.stop_operation_id`. A receipt whose
     completion event cannot be written does not settle the operation (the test
-    `TestAuditCompletionRollsBackWithItsReceipt`).
+    `TestAuditCompletionRollsBackWithItsReceipt`): the node gets the retryable
+    `503 temporarily_unavailable` of any store failure, keeps its receipt and posts it
+    again, and the operation settles once the event can be written. A test races
+    concurrent quota changes against copies of one delete receipt: one copy settles,
+    the others replay without an event, and the chain verifies
+    (`TestAuditMixedProducersConcurrently`).
   - **Provisioning** through the admin API: `user.create`, `user.disable`,
     `project.create`, `member.set` and `member.remove`. The operation is the
     provisioning receipt. `member.set` and `member.remove` carry `previous_role`, read
@@ -899,7 +906,10 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     actor, with its certificate fingerprint, the `ticket` authentication method, the
     ticket ID and the CSR digest. Tokens, their hashes and pool names are never recorded.
   - **The guard** now reads an operations insert in any letter case and spacing, quoted
-    or prefixed with `public.`. It fails on any spelling whose action key it cannot read.
+    or prefixed with `public.`. Spacing includes SQL comments and the escaped `\n` and
+    `\t` of a Go string, and a quote may be escaped. It fails on any spelling whose
+    action key it cannot read, and on any insert whose table is built by concatenation,
+    a format verb or a template.
     A test pins the spelling variants. An insert inside a helper that does not commit
     maps to `<action> via <file> <helper>`, the caller that records it. A site whose
     action is a variable maps to `a|b|…`.
@@ -916,7 +926,8 @@ blocker:
 - **S3/S4 remainder, no human answer needed:**
   - completion events for the remaining completion-audited admissions: create, start and
     restore settle through runtime observations; the checkpoint operator families settle
-    through their own receipts;
+    through their own receipts; a dispatched `publication.cancel` settles on the node's
+    drain receipt;
   - `machine.suspend` and `machine.resume`. The idle controller suspends on the issuer's
     behalf, so it needs a `system` actor;
   - publication tombstone, collection reassign and publication restore;
