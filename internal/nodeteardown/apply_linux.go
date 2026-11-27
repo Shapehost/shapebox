@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ccycv/agents-cloud/internal/hostpath"
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
@@ -392,13 +393,25 @@ func (a *applier) readRecord(path string, limit int64) ([]byte, error) {
 	return o.readAll(limit)
 }
 
+// stepName is NNN-<kind>.<phase>.json; the kind is mapped to a constant so
+// no plan text reaches a path.
 func stepName(act Action, phase string) string {
-	return fmt.Sprintf("%03d-%s.%s.json", act.Step, act.Kind, phase)
+	kind := "invalid"
+	for _, k := range []string{ActionUnitStop, ActionForwardingRollback, ActionUnitStopOneshot, ActionResetFailed, ActionVerifyStopped, ActionArchive, ActionDaemonReload} {
+		if act.Kind == k {
+			kind = k
+		}
+	}
+	if phase != "result" {
+		phase = "intent"
+	}
+	return fmt.Sprintf("%03d-%s.%s.json", act.Step, kind, phase)
 }
 
 func (a *applier) readStep(act Action, phase string) (stepRecord, bool, error) {
 	var r stepRecord
-	b, err := a.readRecord(filepath.Join(a.journal, "steps", stepName(act, phase)), maxStepRecord)
+	name := stepName(act, phase)
+	b, err := a.readRecord(filepath.Join(a.journal, "steps", name), maxStepRecord)
 	if errors.Is(err, errAbsent) {
 		return r, false, nil
 	}
@@ -696,6 +709,9 @@ func (a *applier) unitsGone() bool {
 func (a *applier) observeForwarding() observation {
 	// The journal may already be in its anchor: archived with a result
 	// (locate), or renamed by an archive interrupted before its result.
+	if hostpath.Component(a.plan.Host.BootID) != nil {
+		return observedOther
+	}
 	dir := a.locate(filepath.Join(a.layout.NetworkJournal, a.plan.Host.BootID))
 	fd, err := a.fs.openDir(dir)
 	if errors.Is(err, errAbsent) {
@@ -1252,7 +1268,6 @@ func Verify(ctx context.Context, env Environment, receipt []byte) (VerifyReport,
 func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) VerifyReport {
 	report := VerifyReport{Status: StatusVerified, Problems: []string{}}
 	problem := func(s string) { report.Problems = append(report.Problems, s) }
-	fs.owned = map[string]uint32{filepath.Join(r.Host.DataDir, "service-agent"): env.ServiceUID}
 	for _, anc := range r.Anchors {
 		report.Checked++
 		o, err := fs.lookup(anc.Path)
