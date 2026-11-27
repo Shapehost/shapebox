@@ -49,6 +49,9 @@ func run(args []string, out io.Writer) error {
 	if len(args) >= 2 && args[0] == "node" && (args[1] == "service-plan" || args[1] == "service-apply" || args[1] == "network-recover") {
 		return nodeServices(args[1], args[2:], out)
 	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "teardown-plan" {
+		return nodeTeardownPlan(args[2:], out)
+	}
 	if len(args) >= 2 && args[0] == "node" && args[1] == "host-stack-sanction" {
 		return nodeHostStackSanction(args[2:], out)
 	}
