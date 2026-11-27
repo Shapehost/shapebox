@@ -1321,6 +1321,25 @@ a systemd credential (`internal/serviceinstall/apply.go:365-366`;
 file that root put there. It is an anti-drift check, the same role the hash binding has
 today.
 
+**Expired installed leaf (offline node, OPS-05 §2.5).** Such a node cannot pass the class (i)
+30-minute validity rule (§2.1) or health stage 2, which needs an accepted heartbeat. Only a
+`stage` is allowed on it, as `trust-stage --expired-identity`:
+
+- Preflight: the installed leaf is expired (not merely short), the node unit is not active
+  (the operator stopped it, as expired-certificate recovery requires,
+  `docs/operator/nodes.md`, "Expired-certificate recovery"), and the step is `stage`. The
+  validity rule is waived; every other check stays.
+- Stages 1 to 4 as above. Stage 5 swaps the file and does **not** start the node unit.
+- Stage 6 becomes `staged_offline`: the file and the pending record are in place and the
+  journal is closed with that outcome. The receipt records `identity: "expired"`, and the
+  chain accepts it as a link.
+- The rebind then happens at the agent's next open, which is
+  `node-agent certificate-recovery-prepare`: it goes through the same open and its trust pins
+  (`internal/nodeclient/certificate_recovery.go:41-46`). Recovery under the staged CA follows,
+  then the operator starts the node unit. Its first heartbeat reports `node_ca_trust`.
+- No automatic rollback, because nothing was restarted. The way back is an `unstage` plan,
+  allowed while the leaf is still the expired C1 one.
+
 **Rollback.** §2.1's one automatic restore-and-restart applies, with one extra check. Before
 the restore, the tool re-reads the installed leaf from the agent state. If that leaf's issuer
 is not `active` in the **old** set, the agent has already rotated under the new CA. The tool
@@ -1371,7 +1390,10 @@ each decoded strictly:
   `trustedPath`, validates the step from its current trust, and answers. It changes nothing.
 - `trust-commit {sha256, from_sha256}`: the helper re-reads the canonical path, requires its
   hash to equal `sha256` and its in-memory hash to equal `from_sha256`, re-validates the step,
-  and swaps one immutable trust snapshot.
+  and swaps one immutable trust snapshot. If the in-memory hash **already** equals `sha256`
+  and the canonical file hashes to `sha256`, it changes nothing and answers
+  `already_committed`. That covers a commit whose answer was lost and a helper that restarted
+  after `swapped` and loaded the new file. Any other in-memory hash refuses.
 - `trust-status`: the current document's digest, version, `key_id`s and revoked ids.
 
 The node agent's UID cannot reach this socket (`internal/localhelper/server.go:427`). A
@@ -1398,7 +1420,11 @@ and gets the new trust by its own restart, because it runs only in recovery mode
 | 5 | `committed` | `trust-commit`; then `trust-status` must report the new digest, the same `MainPID`, `InvocationID` and generation |
 | 6 | `completed` | Receipt |
 
-**Recovery moves forward only.** After `swapped`, `--recover` re-issues `trust-commit`. It never
+**Recovery moves forward only.** After `swapped`, `--recover` re-issues `trust-commit`, and
+accepts `committed` or `already_committed` alike. It then runs the stage 5 `trust-status`
+check (digest, `MainPID`, `InvocationID`, generation; after a helper restart, the new
+`MainPID` and `InvocationID` are recorded, not compared), and writes `committed` and
+`completed`, so a trust change that took effect never leaves an incomplete journal. It never
 restores the backup: after a `revoke`, the backup trusts the revoked key. Before `swapped`, it
 discards the staged file. A helper that restarts between `swapped` and `committed` loads the
 new file, which already passed `trust-check`. Divergence therefore always resolves to the file
@@ -1489,14 +1515,17 @@ reports unread, the K3 and K4 CP readers and agents can land in either order.
   Tests: a format 2 set with a `recovery_only` member is refused by the format 1 reader, and
   `pem.Decode` finds no block in it; `trust_format_unsupported` on a pre-K3 installed release;
   a rebind with a `from_set` that does not hash to `from_sha256` refuses; a crash between the
-  rebind's write and rename repeats it; each
+  rebind's write and rename repeats it; `--expired-identity` refuses on a live leaf, on an
+  active node unit and for any step but `stage`, and its rebind happens in
+  `certificate-recovery-prepare`; each
   forbidden step refuses with its typed reason; rebind refuses a record whose `from_sha256`
   is not the bound hash; a crash at each stage record, then `--recover`; the rollback refusal
   after a rotation under the new CA; `helper_kept` across the restart.
 - **K4** adds version 2, the root socket, the snapshot rule, `execution_trust` and the four
   steps. Tests: a request from the agent's UID on the root socket is refused; a reload keeps
   `MainPID`, `InvocationID` and generation; an in-flight request finishes under its snapshot;
-  `--recover` after `swapped` commits and never restores; an `unstage` after a `revoke`
+  `--recover` after `swapped` commits and never restores, and completes on
+  `already_committed` (lost answer; helper restart after `swapped`); an `unstage` after a `revoke`
   refuses; a version 1 decoder refuses version 2.
 - **CP readers** (K2b, K4 CP half): a malformed known-version report refuses the heartbeat;
   an unknown version is stored and counts as not staged.
