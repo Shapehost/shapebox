@@ -19,12 +19,15 @@ import (
 type suspendDiagnosticRuntime struct {
 	runtimeFake
 	runtimeCheckpointer
-	err   error
-	calls int
+	err      error
+	calls    int
+	deadline time.Time
+	bounded  bool
 }
 
-func (f *suspendDiagnosticRuntime) Suspend(context.Context, hostruntime.SuspendCommand) (hostruntime.SuspendResult, error) {
+func (f *suspendDiagnosticRuntime) Suspend(ctx context.Context, _ hostruntime.SuspendCommand) (hostruntime.SuspendResult, error) {
 	f.calls++
+	f.deadline, f.bounded = ctx.Deadline()
 	return hostruntime.SuspendResult{}, f.err
 }
 
@@ -81,6 +84,11 @@ func TestCheckpointSuspendFailureLoggedAtHTTPBoundary(t *testing.T) {
 			}
 			if response.Code != 409 || response.Body.String() != "checkpoint unavailable; inspect owned journal\n" || fake.calls != 1 {
 				t.Fatalf("changed failure response: %d %s", response.Code, response.Body.String())
+			}
+			// The snapshot create's own bound (60 s) is longer than the grant;
+			// the grant expiry still bounds the whole suspend.
+			if !fake.bounded || !fake.deadline.Equal(grant.Payload.ExpiresAt) {
+				t.Fatalf("suspend context deadline %v (bounded %v), want grant expiry %v", fake.deadline, fake.bounded, grant.Payload.ExpiresAt)
 			}
 			if strings.Contains(logs.String(), "GUEST_SECRET") || strings.Contains(logs.String(), "/private/path") || strings.Contains(logs.String(), grant.Signature) {
 				t.Fatal("sensitive diagnostic leaked", logs.String())
