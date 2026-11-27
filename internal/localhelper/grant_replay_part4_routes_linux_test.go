@@ -121,18 +121,22 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 		c := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: strings.Repeat("a", 32), MachineID: strings.Repeat("b", 32), NodeID: "node-a", NodeGenerationSHA256: strings.Repeat("c", 64), StartOperationID: strings.Repeat("d", 32), StartCommandSHA256: strings.Repeat("e", 64), DiskOwnerOperationID: strings.Repeat("f", 32), ProfileSHA256: strings.Repeat("a", 64), Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: strings.Repeat("1", 32), ManifestSHA256: strings.Repeat("2", 64)}}}
 		f := &checkpointCleanupFake{}
 		out = append(out, sec15P4Route{name: "checkpoint-cleanup", scope: executiongrant.CheckpointCleanupScope, hash: c.SHA256(), node: c.NodeID, generation: c.NodeGenerationSHA256, operation: c.OperationID, signer: s,
-			body:    func(g executiongrant.Grant) any { return RuntimeCheckpointCleanupRequest{Command: c, Grant: g} },
-			handler: func() *runtimeHandler { return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration} },
-			post:    sec15P4Post(checkpointPrefix + "cleanup"), calls: func() int { return f.calls }})
+			body: func(g executiongrant.Grant) any { return RuntimeCheckpointCleanupRequest{Command: c, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "cleanup"), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
 		c, _ := helperCollectFixture()
 		f := &checkpointCollectFake{}
 		out = append(out, sec15P4Route{name: "checkpoint-collect", scope: executiongrant.CheckpointCollectScope, hash: c.SHA256(), node: c.NodeID, generation: c.NodeGenerationSHA256, operation: c.OperationID, signer: s,
-			body:    func(g executiongrant.Grant) any { return RuntimeCheckpointCollectRequest{Command: c, Grant: g} },
-			handler: func() *runtimeHandler { return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration} },
-			post:    sec15P4Post(checkpointPrefix + "collect"), calls: func() int { return f.calls }})
+			body: func(g executiongrant.Grant) any { return RuntimeCheckpointCollectRequest{Command: c, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "collect"), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
@@ -146,9 +150,11 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 		node := a.Resume.Manifest.Source.NodeID
 		f := &coldDisposerFake{}
 		out = append(out, sec15P4Route{name: "cold-disposal", scope: executiongrant.CheckpointColdDisposalScope, hash: c.SHA256(), node: node, generation: cold.Identity.NodeGenerationSHA256, operation: c.OperationID, signer: s,
-			body:    func(g executiongrant.Grant) any { return checkpointColdDisposalRequest{c, g} },
-			handler: func() *runtimeHandler { return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: node, PublicKey: s.PublicKey()}, generation: noGeneration} },
-			post:    sec15P4Post(checkpointPrefix + "cold-disposal"), calls: func() int { return f.calls }})
+			body: func(g executiongrant.Grant) any { return checkpointColdDisposalRequest{c, g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: node, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "cold-disposal"), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
@@ -163,8 +169,10 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 			body: func(g executiongrant.Grant) any {
 				return RuntimePublicationRestoreAbortRequest{Command: command, Abort: abort, Grant: g}
 			},
-			handler: func() *runtimeHandler { return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: command.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration} },
-			post:    sec15P4Post(publicationRestorePrefix + "abort"), calls: func() int { return int(f.aborts.Load()) }})
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: command.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(publicationRestorePrefix + "abort"), calls: func() int { return int(f.aborts.Load()) }})
 	}
 	{
 		s := sec15Signer(t)
@@ -175,8 +183,10 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 			body: func(g executiongrant.Grant) any {
 				return QualificationProvenanceRequest{Operation: "accept", Acceptance: &c, Grant: &g}
 			},
-			handler: func() *runtimeHandler { return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}} },
-			post:    sec15P4Post(qualificationProvenancePath), calls: func() int { return f.calls }})
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}}
+			},
+			post: sec15P4Post(qualificationProvenancePath), calls: func() int { return f.calls }})
 	}
 	for _, op := range []string{"release", "lookup"} {
 		c, s := fileStreamHelperFixture(t)
@@ -202,16 +212,20 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 				}
 				return sec15SignAny(s, other, hash, target.NodeID, target.NodeGenerationSHA256, target.StartOperationID, now)
 			},
-			body:    func(g executiongrant.Grant) any { return FileStreamWarmCleanupRequest{op, w, g} },
-			handler: func() *runtimeHandler { return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration} },
-			post:    sec15P4Post(fileStreamWarmPath), calls: func() int { return f.calls }})
+			body: func(g executiongrant.Grant) any { return FileStreamWarmCleanupRequest{op, w, g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(fileStreamWarmPath), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
 		c := exportTransportCommand()
 		source := &publicationWireSource{command: c, root: []byte("root"), data: []byte("data")}
 		out = append(out, sec15P4Route{name: "snapshot-export-read", scope: executiongrant.SnapshotExportReadScope, hash: c.SHA256(), node: c.NodeID, generation: c.NodeGenerationSHA256, operation: c.OperationID, signer: s, current: true,
-			body: func(g executiongrant.Grant) any { return RuntimeSnapshotExportReadRequest{Command: c, Grant: g, Role: "root"} },
+			body: func(g executiongrant.Grant) any {
+				return RuntimeSnapshotExportReadRequest{Command: c, Grant: g, Role: "root"}
+			},
 			handler: func() *runtimeHandler {
 				return &runtimeHandler{manager: source, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return runtimeObservation(), nil }}
 			},
