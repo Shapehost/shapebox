@@ -1,11 +1,19 @@
 # Typed teardown of failed node installations (design, CKP-02)
 
-Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/ccycv/agents-cloud/pull/746)).
+Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/ccycv/agents-cloud/pull/746));
+**slice T3 code and local tests implemented ([#760](https://github.com/ccycv/agents-cloud/pull/760)), lab drill pending.**
 The design was merged as Proposed in #741 and the text below is unchanged. #746 adds the
 T0 fact tests, the read-only planner `internal/nodeteardown` and
-`vmctl node teardown-plan` (J, P, D and R attribution). Apply, verify, the CP binding and K/E
-attribution (T3–T8) are not implemented, and no human decision was taken. The operator page
-is [node teardown plan](../operator/node-teardown-plan.md). Several decisions belong to the
+`vmctl node teardown-plan` (J, P, D and R attribution). #760 adds `teardown-apply` and
+`teardown-verify` (§3.4). They stop, `reset-failed` and check the helper cgroup, roll back
+forwarding, archive by `renameat2(RENAME_NOREPLACE)` into one anchor per root (`/etc`,
+`/opt`, `/var/lib`, `DATA`), keep a step journal that resumes, and write a receipt. The CP
+step is the §3.6 b decision record (or, for a never-enrolled install, the ticket
+cancellation record). It is accepted **only with `use: lab_drill`**, and the receipt reports
+`cp_unverified`: production use waits on Q4. K/E attribution, the CP half and purge
+(T4–T8) are not implemented, and no human decision was taken. The operator pages are
+[node teardown plan](../operator/node-teardown-plan.md) and
+[node teardown apply](../operator/node-teardown-apply.md). Several decisions belong to the
 human owner. §8 lists them, and every section that depends on one marks it **HUMAN**.
 
 Base: `codex/network-retention-integration` at `c8c1e6b9` (after #723 and #739). Every
