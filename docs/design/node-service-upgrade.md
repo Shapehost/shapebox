@@ -1391,7 +1391,7 @@ and gets the new trust by its own restart, because it runs only in recovery mode
 
 | # | Stage record | Action |
 |---|---|---|
-| 1 | — | Under the lock: the chain check, then `trust-check` on the candidate |
+| 1 | — | Under the lock: the chain check, then `trust-check` on the candidate. A pre-K4 helper has no root trust socket, so this refuses before any side effect (`trust_format_unsupported`) |
 | 2 | `intent` | Record the from and to digests. A backup of the old bytes is kept for audit only (below) |
 | 3 | `staged` | Write `runtime-trust.json.upgrade-<digest>` exclusively, mode 0600 (`internal/serviceinstall/runtime_config.go:94`), `fsync`, `trust-check` it |
 | 4 | `swapped` | Rename over `runtime-trust.json`, `fsync` the directory |
@@ -1413,8 +1413,12 @@ in-memory trust is unchanged until a commit succeeds.
 
 Both reports are heartbeat capabilities, next to `host_stack`
 (`internal/nodeclient/client.go:811`). The CP parses them strictly, as it does `host_stack`
-(`internal/enrollment/store.go:342-346`). A malformed report refuses the heartbeat with
-`ErrInvalid`, and a missing report means "not staged".
+(`internal/enrollment/store.go:342-346`). A malformed report of a known `version` refuses
+the heartbeat with `ErrInvalid`, and a missing report means "not staged". A report whose
+`version` the CP does not know is stored and also counts as "not staged". Otherwise a later
+agent that raises the report version would lose every heartbeat, and with it Ready, on a CP
+that has not been upgraded yet. Because of that rule and because a REV_S3 CP stores the
+reports unread, the K3 and K4 CP readers and agents can land in either order.
 
 - `node_ca_trust: {version: 1, set_sha256, members: [{spki_sha256, cert_sha256, role}],
   installed_issuer_spki_sha256}`. It is built from the set the agent loaded at open, so it
@@ -1438,12 +1442,15 @@ Both reports are heartbeat capabilities, next to `host_stack`
   epoch is the same.
 - **A release downgrade must still read the trust files.** A class (ii) downgrade plan
   (§2.2) gains a third check after the data floor and the security floor. The target's
-  `compat.json` must list the installed trust formats in two new fields of compat version 2,
-  which REL-05 also introduces:
+  `compat.json` must list the installed trust formats in two new fields:
   - `node_ca_trust_formats`, for example `[1, 2]`;
   - `runtime_trust_versions`, for example `[1, 2]`.
 
-  An absent field means `[1]`. Otherwise the plan is refused with `trust_format_unreadable`
+  REL-05 defines compat version 2 as version 1 plus `security_epoch` only, with canonical
+  bytes (`docs/design/release-anti-rollback.md` §3.1). Neither is built. This amendment
+  proposes that REL-05 A1 adds both fields to version 2, always present like
+  `security_epoch`. If A1 lands first, the fields need compat version 3 instead. A
+  version 1 record, or a release without one, means `[1]` for both. Otherwise the plan is refused with `trust_format_unreadable`
   before any side effect. A REL-05 security override does not bypass this check, because
   it is about correctness.
 - **Making a node downgradable again.** The operator `unstage`s to format 1 where a step
@@ -1468,13 +1475,21 @@ Both reports are heartbeat capabilities, next to `host_stack`
   and its `--recover` moves forward only (§7.4).
 - **§4.1.** The tool may write `node_ca_rebind` inside `service-upgrade-pending.json`. It still
   never writes `identity.json`. It never restores a runtime-trust backup.
+- **§5.1.** U3 splits into U3a and U3 (§7.8).
 
 ### 7.8 Slices, tests and what remains human
 
-- **U3a** (new, split from U3): the journal, the chain, `upgrade-verify` and class (i), with no
-  class (ii). K3 and K4 depend on U3a, not on all of U3.
+- **U3a** (new, split from U3): the journal, the chain, `upgrade-plan`, `upgrade-apply`,
+  `--recover`, `upgrade-verify`, `ErrUpgradedInstallation` (§3.8), health stage 2 with the
+  agent's ack file, and class (i), with no class (ii), no Go KVM inventory and no drain. It
+  needs U1, because class (i) preflight requires the installed release's `compat.json`
+  (§2.1). K3 and K4 depend on U3a, not on all of U3. U3 keeps class (ii) and its lab drill.
+  The §5.1 row for U3 is read with this split.
 - **K3** adds format 2, the agent rebind, `trust-stage`, `node_ca_trust` and active-only roots.
-  Tests: a format 2 set with a `recovery_only` member is refused by the format 1 reader; each
+  Tests: a format 2 set with a `recovery_only` member is refused by the format 1 reader, and
+  `pem.Decode` finds no block in it; `trust_format_unsupported` on a pre-K3 installed release;
+  a rebind with a `from_set` that does not hash to `from_sha256` refuses; a crash between the
+  rebind's write and rename repeats it; each
   forbidden step refuses with its typed reason; rebind refuses a record whose `from_sha256`
   is not the bound hash; a crash at each stage record, then `--recover`; the rollback refusal
   after a rotation under the new CA; `helper_kept` across the restart.
@@ -1483,6 +1498,8 @@ Both reports are heartbeat capabilities, next to `host_stack`
   `MainPID`, `InvocationID` and generation; an in-flight request finishes under its snapshot;
   `--recover` after `swapped` commits and never restores; an `unstage` after a `revoke`
   refuses; a version 1 decoder refuses version 2.
+- **CP readers** (K2b, K4 CP half): a malformed known-version report refuses the heartbeat;
+  an unknown version is stored and counts as not staged.
 - **Downgrade check** (with REL-05 A5): `trust_format_unreadable` for a target without the
   compat version 2 fields.
 - **HUMAN, unchanged by this amendment.**
@@ -1491,6 +1508,8 @@ Both reports are heartbeat capabilities, next to `host_stack`
     statement, and is not designed here.
   - OPS-05 **Q7**, laggards. It decides what K2b's `cutover` does with a node whose report
     lacks the staged CA. It changes nothing on the node.
-  - INS-01 **Q1**. Proposed: trust applies need no CP authorization, like class (i). The
-    authorization is an interlock, not a boundary against node root, and the emergency
-    `revoke` must not wait on a CP that may be compromised.
+  - INS-01 **Q1**, **[security design]**. Proposed: trust applies need no CP authorization,
+    like class (i). The authorization is an interlock, not a boundary against node root, and
+    the emergency `revoke` must not wait on a CP that may be compromised. The cost: a node
+    root can change node trust with no CP record until the next heartbeat report. The
+    owner decides.
