@@ -11,6 +11,7 @@ release-build of this checkout's HEAD, twice, natively with the Mac go1.27.3,
 signed with a throwaway key in a private temporary directory (removed after),
 and compares every output SHA-256 with compare_builds (about 5-10 minutes).
 """
+import base64
 import contextlib
 import hashlib
 import io
@@ -316,8 +317,12 @@ class ReproducibilityTests(unittest.TestCase):
                 env.update(GOTOOLCHAIN='local', PATH=str(go.parent) + ':' + env.get('PATH', ''))
                 key = r / 'k' / 'disposable.key'
                 key.parent.mkdir(mode=0o700)
-                subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', str(key)], check=True, capture_output=True)
-                os.chmod(key, 0o600)
+                # Throwaway Ed25519 PKCS8 (fixed RFC 8410 prefix + 32 random bytes): the Mac's LibreSSL
+                # cannot genpkey ed25519. Never used for anything but this comparison; removed below.
+                der = bytes.fromhex('302e020100300506032b657004220420') + os.urandom(32)
+                fd = os.open(str(key), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, 'w') as out:
+                    out.write('-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----\n' % base64.b64encode(der).decode())
                 builder = r / 'k' / 'release-build'
                 subprocess.run([str(go), 'build', '-trimpath', '-o', str(builder), './cmd/release-build'], cwd=str(src), env=env, check=True)
                 version = 'v0.0.0-lab+m5.' + head[:8]
