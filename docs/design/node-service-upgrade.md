@@ -3,7 +3,7 @@
 Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit
 or on-disk format. Several decisions belong to the human owner. §6 lists them, and every
 section that depends on one marks it **HUMAN**. §7 (2026-11-27, Proposed) amends §2.1 for trust staging (OPS-05 K3, K4).
-§7.9 (2026-11-27) records which part of slice U3a is implemented without a human answer.
+§7.9 (2026-11-27) records that no substantive part of slice U3a is decision-free yet.
 
 Base: `codex/network-retention-integration` at `ab472fdb` (after #678). Every `path:line`
 citation is against that commit. Review re-checked them at `4b974971`, which changes only
@@ -1544,45 +1544,26 @@ reports unread, the K3 and K4 CP readers and agents can land in either order.
     root can change node trust with no CP record until the next heartbeat report. The
     owner decides.
 
-### 7.9 U3a: what is implemented without a human answer (2026-11-27)
+### 7.9 U3a: nothing substantive is decision-free yet (2026-11-27)
 
-Status: **partially implemented** (INS-01 U3a). This section sorts U3a (§7.8) into the part
-that needs no human answer, which is implemented, and the part that does, which is left
-out or refused with the name of the question that blocks it.
+Status: **finding, no code.** An attempt to implement the decision-free part of U3a (§7.8)
+found that U3a has no input it can change without a human or design decision. The journal,
+chain, `upgrade-verify`, `ErrUpgradedInstallation` and ack file are mechanisms for class (i).
+Without a class (i) input that may change, nothing would ever write a journal, so the code
+would be unused and would fix the journal format before its first real user (K3 or K4)
+exists. U3a stays unimplemented. Here is why each class (i) input is blocked.
 
-**Implemented (decision-free).**
-
-- The upgrade journal of §3.4: `DATA/service-upgrade/<NNNN>-<plan_sha256>/`, root 0700,
-  one exclusively created and `fsync`ed record per stage. `--recover` moves **forward only**,
-  as §7.4 does for (i-R): before the swap it discards the staged file and closes the journal
-  as `abandoned`; after the swap it never restores the old bytes. The live file's hash, not
-  the last record, decides which side of the swap a crash left.
-- The chain of §3.7: `service-install/complete.json`, then every closed journal in order.
-  Each receipt names its parent's digest. A gap, a fork, an incomplete journal or a live
-  file that matches no newest record refuses. Each receipt carries the installed release's
-  `compat.json` digest, version and `node_rollback_floor`, which REL-05 A5 reads later.
-- `upgrade-plan` (read-only) and `upgrade-verify` (read-only, chain and live files).
-- `ErrUpgradedInstallation` from `service-apply` when `service-upgrade/` exists (§3.8).
-- Health stage 2 (§3.5) with the agent's ack file `service-upgrade-ack.json`. The agent
-  writes it after its first accepted heartbeat, only when it read a pending record at
-  start, and it names its own PID, so an agent process from before the restart cannot ack.
-- Class (i) for exactly one input, `server-ca.pem`, with the §2.1 preflight: the chain, the
-  helper unit and executable unchanged, at least 30 minutes left on the node certificate,
-  and the installed release's verified `compat.json` (`release_compat_missing` otherwise).
-  The apply checks `helper_kept` (`MainPID` and `InvocationID`) across the one restart.
-
-**Left out or refused, with the blocking question.**
-
-| Part | Behaviour | Blocked by |
+| Input | Why it cannot change today | Needs |
 |---|---|---|
-| Running a class (i) apply without a CP authorization | `upgrade-apply` refuses before any side effect with `blocked by INS-01 Q1`. The apply is built and tested only through an internal seam | INS-01 **Q1** ("Is class (i) exempt?") |
-| The §2.1 automatic restore-and-restart after a failed stage 2 | not implemented: the apply stops at `node_unverified` with the new file in place, and the way back is a new class (i) plan | INS-01 **Q2** (rollback policy) |
-| (i-T) `node-ca.pem`, (i-R) `runtime-trust.json` | refused as no class (`trust_change_requires_k3`, `trust_change_requires_k4`) | K3 and K4 themselves; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
-| `publication-credentials.json` rotation | refused (`class_i_input_unsupported`). The plan never hashes credentials, so a journal could only back them up by copying the secret, which no design decides | needs its own design |
-| The `service_upgrade` heartbeat capability | not sent. Its fields include the authorization digest | U2, INS-01 **Q1** |
-| Classes (ii)–(iv), the KVM inventory, the drain | not in U3a | U3, U5 |
+| `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:376`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:391`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
+| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:441`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
+| `node-ca.pem`, `runtime-trust.json` | Classes (i-T) and (i-R) are K3 and K4, not U3a (§7.8) | K3, K4; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
+| any input, without a CP authorization | §2.1 and §7.2 propose that class (i) needs none. That is the open part of Q1, "Is class (i) exempt?" (§6) | INS-01 **Q1** |
 
-**Known gap.** A release built after U1 (#684) and before U3a carries `compat.json` but its
-agent does not write the ack. A class (i) apply on such an installation passes the preflight
-and then stops at `node_unverified` when stage 2 times out. That fails closed: the restarted
-agent runs with the new CA, nothing is rolled back, and `upgrade-verify` shows the outcome.
+A failed stage 2 also has no decided handling. §2.1 proposes one automatic
+restore-and-restart, and Q2 decides rollback policy.
+
+**What unblocks U3a.** Q1 answered for class (i) and trust applies, plus either (a) a
+server-CA rebind design, reviewed, which makes `server-ca.pem` the first class (i) input,
+or (b) K3 or K4 landing together with U3a's journal, so the first real user fixes the
+journal format. Classes (ii)–(iv) stay in U3 and U5.
