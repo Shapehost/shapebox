@@ -8258,8 +8258,9 @@ E.4 (`qual-e4`, the selection lines) is unchanged.
 | S3 | **Stop at once**, at the first of these: not `suspended` at S1; two consecutive node `checkpoint_suspend` failures for the operation in any read; a failure with no later success at S2; a `vmctl user watch` timeout | Send nothing that changes state: no resend, no restart of node, helper or CP, no VMM kill, no `checkpoint-delete`, no M5-H6 step. Take **one** read-only round, with pinned payloads only: `observe-suspend.sh`, `observe-runtime.sh`, `observe-holds.sh MACHINE=`, `observe-qualification.sh` with `CHECKPOINT=`, one `node-journal.sh` send from at most 60 s before the admission to now (at most 3600 s; if more has passed, its last 3600 s, and the gap is reported), the lab01 check and `df`. On a checkpoint with no manifest, `observe-qualification.sh` with `CHECKPOINT=` exits 3 (`checkpoint_store_none`, the fail-closed refusal of W3″'s `qual-g` and m5-obs-e4's `qual-obs`). That is the expected answer, not a second stop, and it is not resent without `CHECKPOINT=`. Then close, reopen the gate with a line naming the operation and checkpoint, and report the node lines verbatim |
 | S4 | **Settlement** (the coordinator, not the operator) | No typed path exists after Pause. The install is abandoned with an M-C-style abandon teardown (r4's form for this state; M-C's revision covers it if it is general), then a fresh install. A failure with the guest provably still running is a review decision, because the stop table's E row fits neither case |
 
-Stop table row (proposed, added with this section's approval): "W3‴ E.4 or
-W5‴ K.1: the suspend fails after Pause (S3)". The state is `suspending`, the
+Stop row, in force with this section for W3‴–W6 (the frozen
+[stop table](#settlement-and-stop-table) is not edited; this section wins):
+"W3‴ E.4 or W5‴ K.1: the suspend fails after Pause (S3)". The state is `suspending`, the
 VMM is paused, the intent is retained and the reservations are held. The
 action is none: stop, take the read-only round, and leave the settlement to
 the coordinator (an abandon teardown).
@@ -8487,10 +8488,11 @@ The path grows if:
 
 ### Validation of the REV_S4 plan
 
-Docs only. No product code, payload or pin changed. No lab access was used,
-and no evidence `private/` folder was opened.
+Docs only. No product code, payload or pin changed. No lab02 or lab01
+access was used, and no evidence `private/` folder was opened.
 
-Read at `fc5730fd`, and at `3cadf7d1` where noted:
+**At preparation** (before #786 existed), read at `fc5730fd`, and at
+`3cadf7d1` where noted:
 - this runbook's REV_S3 revision and the M-B sections;
 - the G12 REV_S3 addendum (E1–E8 and its conditions);
 - the W3″ report (#782, `codex/m5-w3pp-report`);
