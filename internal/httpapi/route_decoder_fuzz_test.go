@@ -252,11 +252,18 @@ func checkCPDecoder(t *testing.T, d cpDecoder, newDst func() any, body []byte, m
 		// 413 request_too_large exactly when the bound was hit. An exact body
 		// longer than the bound is also declared over it.
 		declaredOver := mode == cpOverDeclared || (mode == cpExact && int64(len(body)) > d.limit)
+		// A body that reaches the bound by streaming may also hold a syntax
+		// error before it: the JSON decoder can read ahead to the bound
+		// before reporting it (`,` followed by unbounded whitespace), and the
+		// syntax error wins. Either typed refusal is then correct;
+		// TestCPDecoderBounds pins 413 for a valid prefix.
+		invalid := "{\"error\":\"invalid_request\"}\n"
 		over := d.typed && (declaredOver || got.read > d.limit)
+		streamed := over && !declaredOver && got.status == 400 && got.body == invalid
 		switch {
-		case over && (got.status != 413 || got.body != tooLarge):
+		case over && !streamed && (got.status != 413 || got.body != tooLarge):
 			t.Fatalf("%s refused an over-bound body with %d %q", d.name, got.status, got.body)
-		case !over && (got.status != 400 || got.body != "{\"error\":\"invalid_request\"}\n"):
+		case !over && (got.status != 400 || got.body != invalid):
 			t.Fatalf("%s refused with %d %q", d.name, got.status, got.body)
 		}
 		if d.typed && declaredOver && got.read != 0 {
