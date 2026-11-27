@@ -257,3 +257,150 @@ func TestSnapshotNetworkOverrideKeepsGuestPaused(t *testing.T) {
 		t.Fatal("rejected input reached API")
 	}
 }
+
+// A full snapshot is answered only after Firecracker wrote the guest memory
+// file, so it outlives the short per-call bound (W3″: 2 s per call left a
+// 512 MiB guest paused with a retained suspend intent). Every other request,
+// including Pause, keeps the per-call bound, and the caller's context still
+// bounds the snapshot.
+func TestSnapshotCreateOutlivesPerCallTimeout(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	var snapshots atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			snapshots.Add(1)
+			select {
+			case <-time.After(6 * perCall):
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			<-r.Context().Done()
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}, perCall)
+	paths := SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"}
+	if err := c.CreateFullSnapshot(context.Background(), paths); err != nil {
+		t.Fatalf("snapshot within SnapshotCreateTimeout failed: %v", err)
+	}
+	started := time.Now()
+	var timeout net.Error
+	if err := c.Pause(context.Background()); !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("pause must keep the per-call bound; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("per-call bound not enforced for pause")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), perCall)
+	defer cancel()
+	started = time.Now()
+	if err := c.CreateFullSnapshot(ctx, paths); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("snapshot must honor the caller's deadline; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("caller deadline not enforced for snapshot")
+	}
+	if snapshots.Load() != 2 {
+		t.Fatalf("snapshot requests = %d, want 2 (never retried)", snapshots.Load())
+	}
+}
+
+func TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout(t *testing.T) {
+	c, err := New("/tmp/fc-unused.sock", 2*SnapshotCreateTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != 2*SnapshotCreateTimeout || c.http.Timeout != 2*SnapshotCreateTimeout {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+	c, err = New("/tmp/fc-unused.sock", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != SnapshotCreateTimeout || c.http.Timeout != 2*time.Second {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+}
+
+// Cancelling the caller's context (the helper's suspend grant ends) aborts an
+// in-flight snapshot create at once, closes its connection and leaves the
+// single connection slot free for the next request.
+func TestSnapshotCreateHonorsContextCancel(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	entered, aborted := make(chan struct{}), make(chan struct{})
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			close(entered)
+			<-r.Context().Done()
+			close(aborted)
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"app_name":"Firecracker","id":"vm","state":"Paused","vmm_version":"1.16.0"}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}, perCall)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-entered; cancel() }()
+	started := time.Now()
+	err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot must abort on cancel; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("cancel not enforced for snapshot")
+	}
+	select {
+	case <-aborted:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled snapshot left its connection open")
+	}
+	if _, err := c.Inspect(context.Background()); err != nil {
+		t.Fatalf("request after cancelled snapshot: %v", err)
+	}
+}
+
+// Every request other than PUT /snapshot/create keeps the per-call bound,
+// including while Firecracker has not yet sent response headers.
+func TestOtherRequestsKeepPerCallTimeout(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/snapshot/create" {
+			t.Error("snapshot create requested")
+		}
+		<-r.Context().Done()
+	}, perCall)
+	ctx := context.Background()
+	calls := []struct {
+		name string
+		call func() error
+	}{
+		{"machine-config", func() error { return c.ConfigureMachine(ctx, MachineConfig{VCPUCount: 2, MemSizeMiB: 256}) }},
+		{"boot-source", func() error { return c.ConfigureBoot(ctx, BootSource{KernelImagePath: "/vmlinux"}) }},
+		{"drive", func() error { return c.ConfigureDrive(ctx, Drive{DriveID: "root", PathOnHost: "/root.ext4"}) }},
+		{"network", func() error {
+			return c.ConfigureNetwork(ctx, NetworkInterface{IfaceID: "eth0", HostDevName: "tap0", GuestMAC: "06:00:0a:fa:00:02"})
+		}},
+		{"vsock", func() error { return c.ConfigureVsock(ctx, Vsock{GuestCID: 3, UDSPath: "/vsock.sock"}) }},
+		{"start", func() error { return c.Start(ctx) }},
+		{"inspect", func() error { _, err := c.Inspect(ctx); return err }},
+		{"pause", func() error { return c.Pause(ctx) }},
+		{"resume", func() error { return c.Resume(ctx) }},
+		{"snapshot-load", func() error { return c.LoadSnapshot(ctx, LoadSnapshot{MemoryPath: "/memory.bin", StatePath: "/state.bin"}) }},
+	}
+	for _, tc := range calls {
+		started := time.Now()
+		var timeout net.Error
+		if err := tc.call(); !errors.As(err, &timeout) || !timeout.Timeout() {
+			t.Fatalf("%s: expected per-call timeout; got %v", tc.name, err)
+		}
+		if time.Since(started) > time.Second {
+			t.Fatalf("%s: per-call bound not enforced", tc.name)
+		}
+	}
+}
