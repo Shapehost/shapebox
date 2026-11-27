@@ -137,10 +137,14 @@ func TestCrossProjectPublicationIDNeverReadsForeignPrefix(t *testing.T) {
 		return make(memoryOutput, len(f.root)), make(memoryOutput, len(f.data))
 	}
 	for name, call := range map[string]func() error{
-		"lookup v1":        func() error { _, err := f.engine.Lookup(ctx, b, f.v1); return err },
-		"verify v1":        func() error { _, err := f.engine.Verify(ctx, b, f.v1); return err },
-		"restore v1":       func() error { r, d := out(); _, err := f.engine.RestoreToScratch(ctx, b, f.v1, r, d); return err },
-		"pinned v1":        func() error { r, d := out(); _, err := f.engine.RestorePinnedToScratch(ctx, b, f.v1, f.v1SHA, r, d); return err },
+		"lookup v1":  func() error { _, err := f.engine.Lookup(ctx, b, f.v1); return err },
+		"verify v1":  func() error { _, err := f.engine.Verify(ctx, b, f.v1); return err },
+		"restore v1": func() error { r, d := out(); _, err := f.engine.RestoreToScratch(ctx, b, f.v1, r, d); return err },
+		"pinned v1": func() error {
+			r, d := out()
+			_, err := f.engine.RestorePinnedToScratch(ctx, b, f.v1, f.v1SHA, r, d)
+			return err
+		},
 		"lookup versioned": func() error { _, err := f.engine.LookupVersioned(ctx, b, f.v2, snapshotexport.VersionV2); return err },
 		"verify versioned": func() error { _, err := f.engine.VerifyVersioned(ctx, b, f.v2, snapshotexport.VersionV2); return err },
 		"pinned versioned v2": func() error {
