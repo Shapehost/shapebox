@@ -121,14 +121,35 @@ func decodeCommandFile(data []byte, value any) error {
 	}
 	return nil
 }
+
+// commandDirectorySafe checks a journal directory, a direct child of the
+// state directory, and that the state directory is still an owned,
+// non-symlink directory (SEC-65): a state root swapped for a link or for
+// another user's directory is refused rather than followed. Open checks its
+// mode once.
 func commandDirectorySafe(path string) error {
+	if e := stateDirectoryCurrent(filepath.Dir(path)); e != nil {
+		return e
+	}
 	st, e := os.Lstat(path)
 	if e != nil {
 		return e
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errors.New("unsafe command inbox")
+		return errUnsafeCommandInbox
+	}
+	return nil
+}
+
+func stateDirectoryCurrent(path string) error {
+	st, e := os.Lstat(path)
+	if e != nil {
+		return e
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || !ok || owner.Uid != uint32(os.Geteuid()) {
+		return errUnsafeStateDirectory
 	}
 	return nil
 }
@@ -156,14 +177,14 @@ func readCommandFile(path string) ([]byte, error) {
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || st.Size() > 65536 {
-		return nil, errors.New("unsafe command record")
+		return nil, errUnsafeCommandRecord
 	}
 	data, e := io.ReadAll(io.LimitReader(f, 65537))
 	if e != nil {
 		return nil, e
 	}
 	if len(data) > 65536 {
-		return nil, errors.New("command record exceeds bound")
+		return nil, errCommandRecordBound
 	}
 	return data, nil
 }

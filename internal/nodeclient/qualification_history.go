@@ -168,6 +168,9 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	if len(data) > qualificationArchiveBound {
 		return errors.New("qualification archive exceeds bound")
 	}
+	if e = stateDirectoryCurrent(c.cfg.StateDirectory); e != nil {
+		return e
+	}
 	dir := filepath.Join(c.cfg.StateDirectory, "qualification-history")
 	created := false
 	if e = os.Mkdir(dir, 0700); e == nil {
@@ -181,7 +184,7 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errors.New("unsafe qualification history directory")
+		return errUnsafeQualificationDirectory
 	}
 	if created {
 		if e = syncQualificationDir(c.cfg.StateDirectory); e != nil {
@@ -201,7 +204,7 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	}
 	name := p.Key + ".json"
 	path := filepath.Join(dir, name)
-	existing, present, e := readQualificationArchiveRecord(path)
+	existing, identity, present, e := readQualificationArchiveRecord(path)
 	if e != nil {
 		return e
 	}
@@ -209,7 +212,7 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 		if bytes.Equal(existing, data) {
 			// A replay (a crash after the archive, before progress was
 			// cleared): make it durable and accept it.
-			return syncQualificationArchive(dir, path)
+			return syncQualificationArchive(dir, path, identity)
 		}
 		if len(existing) < len(data) && bytes.HasPrefix(data, existing) {
 			return publishQualificationArchive(dir, name, data, true)
@@ -226,38 +229,50 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	return publishQualificationArchive(dir, name, data, false)
 }
 
-// readQualificationArchiveRecord reads the record at path, if there is one.
-func readQualificationArchiveRecord(path string) ([]byte, bool, error) {
+// readQualificationArchiveRecord reads the record at path, if there is one,
+// and returns the identity of the file it read.
+func readQualificationArchiveRecord(path string) ([]byte, os.FileInfo, bool, error) {
 	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(e, syscall.ENOENT) {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	if e != nil {
-		return nil, false, e
+		return nil, nil, false, e
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
 	st, e := f.Stat()
 	if e != nil {
-		return nil, false, e
+		return nil, nil, false, e
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || st.Size() > qualificationArchiveBound {
-		return nil, false, errors.New("unsafe qualification history record")
+		return nil, nil, false, errUnsafeQualificationRecord
 	}
 	b, e := io.ReadAll(io.LimitReader(f, qualificationArchiveBound+1))
 	if e != nil {
-		return nil, false, e
+		return nil, nil, false, e
 	}
-	return b, true, nil
+	return b, st, true, nil
 }
 
-func syncQualificationArchive(dir, path string) error {
-	f, e := os.Open(path)
+// syncQualificationArchive makes a replayed record durable. It opens the
+// record again without following a symlink or blocking and requires the
+// file it read (SEC-65): a record exchanged after the read is refused, never
+// followed or waited on.
+func syncQualificationArchive(dir, path string, identity os.FileInfo) error {
+	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if e != nil {
 		return e
 	}
-	e = archiveStep("fsync", filepath.Base(path), f.Sync)
+	f := os.NewFile(uintptr(fd), path)
+	st, e := f.Stat()
+	if e == nil && !os.SameFile(identity, st) {
+		e = errUnsafeQualificationRecord
+	}
+	if e == nil {
+		e = archiveStep("fsync", filepath.Base(path), f.Sync)
+	}
 	f.Close()
 	if e != nil {
 		return e

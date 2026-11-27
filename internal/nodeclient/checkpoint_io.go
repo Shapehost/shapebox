@@ -34,11 +34,11 @@ func readCheckpointState(path string) ([]byte, error) {
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > int64(limit) {
-		return nil, errors.New("unsafe file inbox record")
+		return nil, errUnsafeFileRecord
 	}
 	raw, e := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 	if e != nil || len(raw) > limit || int64(len(raw)) != st.Size() {
-		return nil, errors.New("invalid file inbox size")
+		return nil, errFileRecordSize
 	}
 	return raw, file.Sync()
 }
