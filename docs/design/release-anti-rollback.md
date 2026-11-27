@@ -6,7 +6,7 @@ section that depends on one is marked **HUMAN**.
 Implementation: slices A0–A3 (§4), which need no decision, are implemented in
 [#751](https://github.com/ccycv/agents-cloud/pull/751), report only. `compat.json` version
 2, `internal/securityepoch`, the build epoch check and `--min-security-epoch` (A1); the node
-`security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0080, the
+`security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0081, the
 start raise, the gauges and the diagnostics field (A3). No start refuses yet: that is A4,
 which needs Q2. The `path:line` citations below still refer to the base commit named here.
 
@@ -53,7 +53,7 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:57-65`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:249`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:92` |
-| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:102`, `migrations/migrate.go:405-409`, `docs/operator/upgrade.md:190-195` |
+| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:102`, `migrations/migrate.go:409-413`, `docs/operator/upgrade.md:190-195` |
 | F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:199-204` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:61-71`, `:290` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:424`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:369` |

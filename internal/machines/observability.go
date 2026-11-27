@@ -151,7 +151,7 @@ type ObservabilityCounts struct {
 	// succeeding against such a database and staleness cannot show it.
 	DatabaseReadOnly bool `json:"database_read_only"`
 	// ReleaseSecurityFloor is the control plane's release security floor
-	// (migration 0080, REL-05 A3).
+	// (migration 0081, REL-05 A3).
 	ReleaseSecurityFloor int64 `json:"release_security_floor"`
 	// NodesSecurityEpoch counts non-revoked nodes by their reported security epoch
 	// against ReleaseSecurityFloor (SecurityEpochStates). A node that reports no

@@ -100,7 +100,9 @@ func run(args []string, out io.Writer) error {
 	// REL-05 A3: bootstrap applies migrations too, so it makes the same floor check
 	// as a control-plane start (report only).
 	floor, err := migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
-	if err != nil {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
+	} else if err != nil {
 		return fmt.Errorf("database migration failed")
 	}
 	if m := floor.Message(); m != "" {

@@ -12,9 +12,9 @@ import (
 
 // releaseSecurityFloorVersion is this migration's number. If another migration
 // takes it first, renumber the file and this constant together.
-const releaseSecurityFloorVersion = 80
+const releaseSecurityFloorVersion = 81
 
-// REL-05 A3 (migration 0080): one row at floor 0 that only rises.
+// REL-05 A3 (migration 0081): one row at floor 0 that only rises.
 func TestReleaseSecurityFloorMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()

@@ -110,7 +110,7 @@ read-only.
 | `agents_cloud_preview_certificate_reload_failing` | gauge | —: 1 while the preview TLS files on disk differ from the served pair and fail a startup check, else 0; NaN without the preview gateway |
 | `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
 | `agents_cloud_release_security_epoch` | gauge | —: the release security epoch compiled into this control plane (REL-05, `internal/securityepoch`) |
-| `agents_cloud_release_security_floor` | gauge | —: the control plane's release security floor (migration 0080) as of the last snapshot; it rises at start to the compiled epoch and never falls (REL-05 A3, report only) |
+| `agents_cloud_release_security_floor` | gauge | —: the control plane's release security floor (migration 0081) as of the last snapshot; it rises at start to the compiled epoch and never falls (REL-05 A3, report only) |
 | `agents_cloud_nodes_security_epoch` | gauge | `state` (at_or_above_floor, below_floor, unknown): non-revoked nodes by the epoch in their optional `security_epoch` heartbeat report against the control-plane floor; no report (a REV_S3-era agent) or one that does not parse is `unknown` |
 | `agents_cloud_nodes_below_security_floor` | gauge | —: non-revoked nodes below the control-plane floor, counting `unknown` as epoch 0 (so below any floor of 1 or more). Report only: nothing refuses such a node (REL-05 design §6 Q3) |
 | `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
@@ -123,9 +123,11 @@ read-only.
 How to read some of these:
 
 - **Operation counts** cover the whole `operations` table. The query is one
-  `GROUP BY` without an index, so its cost grows with table size. That is
-  acceptable at 30s intervals for current volumes; revisit it when
-  operation-history retention is defined.
+  `GROUP BY`, read from the `operations_action_status` index (migration
+  `0080`) as an index-only scan. It still reads every row, so its cost grows
+  with table size: about 49 ms at 1M operations on the lab host (84 ms
+  without the index). That is acceptable at 30s intervals; operation-history
+  retention is decision D-06 (OPS-14).
 - **Outbox backlog:** no outbox dispatcher runs in the shipped binaries yet,
   so this backlog grows over time. That is the backlog metric working, not a
   fault in it.
@@ -194,9 +196,11 @@ Limits:
 - Rows are read once they are 10s old (`machines.StepSettle`). A transaction
   that commits more than 10s after its rows' `created_at` can be missed, so
   the histograms are approximate, not an audit record.
-- The read scans `operation_transitions` without a `created_at` index. Like
-  the operation counts, its cost grows with table size; revisit it together
-  with operation-history retention.
+- The read follows the `operation_transitions_created` index (migration
+  `0080`) from the cursor, so a 30s step reads only the new rows: 0.3 ms at
+  5M transitions on the lab host, against 137 ms for a full scan without the
+  index. The table itself still grows without bound; retention is decision
+  D-06 (OPS-17).
 - Some paths bump an operation's revision without a transition row. In that
   case the step falls back to admission time and overstates the step.
 
@@ -692,5 +696,7 @@ These parts of M7-04 are still open:
   installed Grafana has rendered them against a live Prometheus.
 - Authenticated or TLS scraping for multi-host deployments, and a diagnostics
   option to include tenant payloads on explicit request.
-- An index or retention policy for `operations` and `operation_transitions`
-  before their background scans become expensive.
+- A retention policy for `operations` and `operation_transitions` (decision
+  D-06). Migration `0080` indexes their background reads, but both tables
+  still grow without bound, and the operation counts still read the whole
+  `operations_action_status` index.

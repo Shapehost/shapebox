@@ -104,6 +104,12 @@ func run() error {
 		// REL-05 A3: the floor check runs in the migration transaction. A start
 		// below the floor is logged, not refused (report only).
 		floor, err = migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// OPS-14/17: a migration that builds indexes on large tables can
+			// pass the deadline; its transaction rolls back.
+			cancel()
+			return errors.New("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
+		}
 	}
 	cancel()
 	if err != nil {
