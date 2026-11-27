@@ -194,7 +194,7 @@ needs. If an applet is missing, that case is marked *G1*.
 
 ### A.4 Baseline: the policy is not vacuously closed
 
-From `M1`, as in `network_policy_kernel_linux_test.go:90-94`:
+From `M1`, as in `internal/hostruntime/network_policy_kernel_linux_test.go:90-94`:
 `nc -w 2 1.1.1.1 443 </dev/null` (accept), `nslookup example.com 1.1.1.1`
 (accept), `wget -T 3 -q -O /dev/null http://example.com` (accept). Expected:
 all succeed and no drop counter rises. If any fails, stop: every later
@@ -202,7 +202,7 @@ refusal would be meaningless.
 
 ## B. IPv4 destination, metadata, host and inter-tenant denial
 
-Source: `network_policy_kernel_linux_test.go:96-114`, the production pool probe
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:96-114`, the production pool probe
 (`internal/hostruntime/network_pool_linux.go:1383-1398`), and the deny set
 `deniedNetworks` (`internal/hostruntime/network_policy.go:11`).
 
@@ -222,7 +222,7 @@ Source: `network_policy_kernel_linux_test.go:96-114`, the production pool probe
 | B12 inbound from `M2` | from `M2`: `nc -w 1 <guest IP of M1> 22` | refused | `M2`'s `private_drops` +≥1 |
 
 B11 differs from the kernel test, where the host listens in the guest
-(`network_policy_kernel_linux_test.go:164-167`). Here the probe only tries a
+(`internal/hostruntime/network_policy_kernel_linux_test.go:164-167`). Here the probe only tries a
 connection. Start nothing in the guest that listens on a port.
 
 ## C. ARP, gratuitous ARP and DAD (SEC-06)
@@ -240,7 +240,7 @@ namespace. Instead, record what the table holds before, and check that no
 | C1 legitimate request | `arping -I eth0 -c 1 <gateway1>` (BusyBox `arping`) | reply; the VM namespace holds `<guest IP 1>` → guest MAC | neither counter moves |
 | C2 sender = other tenant | `ip addr add <guest IP of M2>/32 dev eth0; arping -I eth0 -s <guest IP of M2> -c 1 <gateway1>; ip addr del <guest IP of M2>/32 dev eth0` | no entry for `M2`'s IP in `M1`'s namespace | `arp_spoof_drops` +≥1 |
 | C3 sender = gateway | as C2 with `<gateway1>` as sender, target `<guest IP 1>` | no change to the gateway's own address | `arp_spoof_drops` +≥1 |
-| C4 own IP, forged MAC | *G1*: ARP reply, sender IP = own, sender MAC = `M2`'s MAC, frame source = own MAC | the entry for `<guest IP 1>` keeps the guest's MAC (wait 1.2 s past the neighbour locktime first, as `network_arp_kernel_linux_test.go:39-49`) | `arp_spoof_drops` +≥1 |
+| C4 own IP, forged MAC | *G1*: ARP reply, sender IP = own, sender MAC = `M2`'s MAC, frame source = own MAC | the entry for `<guest IP 1>` keeps the guest's MAC (wait 1.2 s past the neighbour locktime first, as `internal/hostruntime/network_arp_kernel_linux_test.go:39-49`) | `arp_spoof_drops` +≥1 |
 | C5 RARP | *G1*: operation 3 with valid fields | nothing learned | `arp_malformed_drops` +≥1 |
 | C6 forged Ethernet source | *G1*: valid ARP fields, frame source MAC = `M2`'s MAC | nothing learned | `arp_spoof_drops` +≥1 |
 | C7 DAD probe (sender 0.0.0.0) for the gateway | `arping -D -I eth0 -c 1 -w 2 <gateway1>` | no reply; arping reports no conflict | `arp_spoof_drops` +≥1 |
@@ -254,7 +254,7 @@ recorded gateway MAC, then rerun A.4. A failing A.4 here is a stop condition.
 
 ## D. IPv6 and neighbour discovery (SEC-25)
 
-Source: `network_policy_kernel_linux_test.go:153-160`, the production probe's
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:153-160`, the production probe's
 IPv6 stage (`internal/hostruntime/network_pool_linux.go:1409-1415`), and the
 guard rule `meta nfproto ipv6 … ipv6_drops drop`
 (`internal/hostruntime/network_policy.go:98`). The helper enables IPv6 on the
@@ -281,7 +281,7 @@ the production probe does (`internal/hostruntime/network_pool_linux.go:1341`).
 
 ## E. IPv4 source and MAC spoofing
 
-Source: `network_policy_kernel_linux_test.go:129-151` and the production
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:129-151` and the production
 probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
 (`internal/hostruntime/network_linux.go:384-393`,
 `internal/hostruntime/network_pool_linux.go:1492-1494`). Pin the gateway
