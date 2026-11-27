@@ -15,10 +15,6 @@ import (
 // FuzzHelperRoutes does not drive, each with the reason. Any other route the
 // handler source dispatches on must be in helperRoutes().
 var helperRoutesNotFuzzed = map[string]string{
-	rebootPreparePath:                  "reboot family: needs a real RebootRecoveryPolicy; graph is FuzzDecodeRecoveryGraph's",
-	rebootCommitPath:                   "reboot family: needs a real RebootRecoveryPolicy; graph is FuzzDecodeRecoveryGraph's",
-	rebootRetirementPath:               "reboot family: needs a real preparation manager",
-	rebootCollectionPath:               "reboot family: needs a real preparation manager",
 	publicationRestorePrefix + "write": "binary write framing: FuzzPublicationRestoreWrite",
 	generationMetricsPath:              "GET without a body",
 	"/v1/linux-smoke/generation":       "GET without a body",

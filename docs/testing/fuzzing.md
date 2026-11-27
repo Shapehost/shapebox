@@ -61,7 +61,14 @@ panic:
 | `internal/checkpoint` | `FuzzDecodeManifest` | `DecodeManifest` (canonical, 64 KiB) | node and storage → helper |
 | `internal/snapshotexport` | `FuzzDecode` | `Decode` (duplicate keys, depth, 32 MiB) | bucket → node and CP |
 | `internal/localhelper` | `FuzzPublicationRestoreWrite` | publication restore write framing (u32 metadata length + chunk) | node agent → helper socket |
-| `internal/localhelper` | `FuzzHelperRoutes` | 101 JSON routes of the helper sockets through their real handlers (`MaxBytesReader` + strict decoder + validators, 1 KiB – 1 MiB) | node agent → helper socket |
+| `internal/localhelper` | `FuzzHelperRoutes` | 105 JSON routes of the helper sockets through their real handlers (`MaxBytesReader` + strict decoder + validators, 1 KiB – 16 MiB) | node agent → helper socket |
+| `internal/guestprotocol` | `FuzzGuestResultValidators` | `ShutdownResult`, `NetworkState`, `NetworkRebindResult` and `AndroidReadiness` `ValidateFor`, behind `ReadFrame` | guest → host vsock |
+| `internal/androidops` | `FuzzDecodeResult` | `DecodeResult` (Android action stdout, 16 KiB, every action) | guest → host |
+| `internal/androidops` | `FuzzAPKPackage` | `APKPackage` (zip end record, central directory, one manifest, 1 MiB) | client upload → guest → host |
+| `internal/androidops` | `FuzzManifestPackage` | `manifestPackage` (binary AndroidManifest.xml, string pool budget) | client upload → guest → host |
+| `internal/hostruntime` | `FuzzOfflineExt4Superblock` | `offlineExt4Superblock` (`offline_filesystem.go`, ext4 primary superblock, CRC32C) | guest-written disk → helper |
+| `internal/previewgateway` | `FuzzSanitizeResponse` | `sanitizeResponse` (guest response headers: `Set-Cookie`, stripped headers) | guest → browser |
+| `internal/previewgateway` | `FuzzStripRequest` | `stripRequest` (credential, forwarding and gateway-cookie stripping) | browser → guest |
 | `internal/httpapi` | `FuzzCPRouteDecoders` | `decodeReboot` (8 MiB), `decodeRebootRegistration` (16 MiB + 64 KiB), `decodeRebootCollection` (16 KiB), `decodeTransition` (1 MiB), `decodeCheckpointCleanup` (256 KiB), `decodeExec` and `decodeFile` (64 KiB) | node → CP mTLS; project routes |
 
 `FuzzHelperRoutes` and `FuzzCPRouteDecoders` are table-driven: one target
@@ -88,9 +95,21 @@ first input.
   `TestHelperRouteTableCoversHandlers` derives the route set from the
   handler source (every path compared with `URL.Path`, directly or after
   `strings.TrimPrefix`) and fails when a dispatched route is neither in the
-  table nor in `helperRoutesNotFuzzed` (109 routes: 101 fuzzed, 8 excluded). The four reboot routes are not in the table: their
-  handlers need a real recovery policy and preparation manager, and the graph
-  they carry is `FuzzDecodeRecoveryGraph`'s.
+  table nor in `helperRoutesNotFuzzed` (109 routes: 105 fuzzed, 4 excluded:
+  the publication restore write framing, which `FuzzPublicationRestoreWrite`
+  covers, and three GETs without a body). The four reboot routes are served
+  with a recovery policy that holds no state directory and the zero
+  preparation manager. The fuzz generation observation fails, so retirement
+  and collection stop before authorization and before any host state is
+  opened. The zero manager refuses a preparation before it starts its worker
+  and a commit for want of an active session, so every input gets the same
+  answer.
+- A route whose request carries an execution grant must not call the manager
+  at all before it refuses the grant, not even a lookup or inspection
+  (`grantCarrying`; lookup and progress routes that share a request type with
+  their mutating route are exempt). No input carries a valid grant, so any
+  call is one the CP did not authorize. This property, added in part 2, kills
+  a dropped `authorized-stop` grant check: that route then reaches `Inspect`.
 - `FuzzCPRouteDecoders` decodes into the named body types of each decoder's
   call sites (and the distinctive members of the anonymous ones), in three
   body modes: exact, followed by unbounded whitespace, and declared one byte
@@ -102,15 +121,22 @@ first input.
   and one byte more is refused.
 - Both seed from real values: `transitiontest.FillSeed` fills each request
   type with values from the transition and lifecycle fixture builders where
-  it has them. On 61 of the 101 helper routes a seed gets an answer other
-  than the route's decode refusal; on 54 it reaches an authority check or a
-  manager lookup (403 or 409). The other 40 routes have only the zero
-  request, which their handlers refuse with the same answer as a decode
-  failure (start, exec, file, PTY, desktop, preview, publication restore and
-  the `*-prepare` routes among them), so their checks after decoding are
-  reached only by what the fuzzer builds; `TestHelperRouteBodyBounds` pins
-  the 61. On every route with a decoded seed, the handler itself must give
-  its decode refusal to that seed plus an unknown member.
+  it has them. A builder that panics fails every caller rather than being
+  skipped (`TestSeedBuildersDoNotPanic`). For the helper routes FillSeed
+  cannot fill well enough to pass the handler's own validation,
+  `helperRouteRequests` (`route_fuzz_seeds_test.go`) builds one valid request
+  each from the package's handler-test fixtures. The command is for the
+  helper's trusted node, and the grant is signed by a key the fuzz trust does
+  not accept, so the seed is refused only at the grant check. All 105 routes
+  have a seed the handler decodes (an answer other than its decode refusal),
+  and `TestHelperRouteBodyBounds` requires each of them (61 of 101 in part 1).
+  `transition-resume` refuses a body it cannot decode and a grant it cannot
+  verify with the same answer (one `TransitionExecutionAuthorization.ValidAt`),
+  so its seed counts as decoded when its execution is valid (`sameRefusal`).
+  The reboot routes have no package fixture for a valid graph-bound command;
+  their seeds are version 3 executions, which decode and get the typed
+  version 3 refusal. On every route with a decoded seed, the handler itself
+  must give its decode refusal to that seed plus an unknown member.
 - Two harness defects in `FuzzCPRouteDecoders` were found by its first lab
   runs and fixed in the target, not the product
   ([#722](https://github.com/ccycv/agents-cloud/pull/722)). An exact-mode
@@ -125,6 +151,49 @@ first input.
 Lab host (8 CPU, 12 GB, golang:1.27.3, `-parallel 4`): `FuzzHelperRoutes`
 1,207,336 executions in 90 s; `FuzzCPRouteDecoders` 1,092,210 executions in
 120 s. Neither found a crash, panic or unbounded allocation.
+
+Part 2 ([#728](https://github.com/ccycv/agents-cloud/pull/728)), lab host
+(8 CPU, 12 GB, golang:1.27.3, unprivileged, `-parallel 6`,
+`-fuzzminimizetime 100x`, 75 s each): `FuzzHelperRoutes` 1,138,527
+executions (105 routes); `FuzzGuestResultValidators` 9,829,331;
+`FuzzDecodeResult` 8,986,991; `FuzzManifestPackage` 8,801,910;
+`FuzzAPKPackage` 10,406,893; `FuzzOfflineExt4Superblock` 2,949,996;
+`FuzzSanitizeResponse` 4,711,055; `FuzzStripRequest` 5,387,631. No crash,
+panic or unbounded allocation in the runs. `FuzzSanitizeResponse` failed on a
+seed before the runs: a guest `Set-Cookie` with whitespace around the
+`Domain` attribute name passed the gateway
+([SEC-77](../security/findings-register.md#sec-77), fixed here; the seed
+stays in the corpus).
+
+The part-2 targets check:
+
+- `FuzzGuestResultValidators`: the host's request is fixed and the guest's
+  frame is fuzzed. An accepted result must bind exactly what an independent
+  field-by-field oracle restates, survive an encode/decode round trip, and be
+  refused once one binding changes (stop operation, DNS, target
+  configuration, container).
+- `FuzzDecodeResult`: one host request per action (describe, list, logcat,
+  uninstall, launch, orientation, text, install). An accepted result is bound
+  to its operation, device, action and binding. It carries only the members
+  its action allows (log only for logcat, sorted packages, the install
+  digest), re-encodes to an accepted result, and refuses an unknown member and
+  a trailing value. Allocation is bounded by the input.
+- `FuzzAPKPackage` and `FuzzManifestPackage`: allocation is bounded by the
+  manifest and string-pool budgets, not by declared counts. An accepted
+  package name is valid. The whole-APK target checks that `archive/zip` sees
+  exactly one manifest. The manifest target checks that the same manifest in
+  a minimal APK gets the same answer from `APKPackage`.
+- `FuzzOfflineExt4Superblock`: with `seal` set the harness recomputes the
+  CRC32C, so mutations reach the field checks. Accepted evidence is `Valid`
+  and restates its input (UUID bytes, superblock digest, size). It is given
+  only for a cleanly unmounted, error-free, orphan-free superblock whose block
+  count matches the size.
+- `FuzzSanitizeResponse` and `FuzzStripRequest`: the oracles read headers and
+  cookies the way a browser or the guest would (case-insensitive names,
+  whitespace-trimmed attributes, any split of the `Cookie` header). The stdlib
+  `httputil.ReverseProxy` streams the body; the target covers the product's
+  header decisions on a response parsed under the transport's 16 KiB header
+  bound.
 
 The relay and browser decoders were split from their socket reads
 (`decodeJSON`, `decode`, `terminalDecode`) so they can be fuzzed without a
@@ -171,6 +240,20 @@ go test -run '^$' -fuzz '^FuzzPublicationRestoreWrite$' -fuzztime 5m -fuzzminimi
 go test -run '^$' -fuzz '^FuzzHelperRoutes$' -fuzztime 5m -fuzzminimizetime 100x -parallel 4 ./internal/localhelper
 go test -run '^$' -fuzz '^FuzzCPRouteDecoders$' -fuzztime 5m -fuzzminimizetime 100x -parallel 4 ./internal/httpapi
 ```
+
+The part-2 targets:
+
+```sh
+go test -run '^$' -fuzz '^FuzzGuestResultValidators$' -fuzztime 5m -parallel 2 ./internal/guestprotocol
+go test -run '^$' -fuzz '^FuzzDecodeResult$' -fuzztime 5m -parallel 2 ./internal/androidops
+go test -run '^$' -fuzz '^FuzzAPKPackage$' -fuzztime 5m -parallel 2 ./internal/androidops
+go test -run '^$' -fuzz '^FuzzManifestPackage$' -fuzztime 5m -parallel 2 ./internal/androidops
+go test -run '^$' -fuzz '^FuzzOfflineExt4Superblock$' -fuzztime 5m -parallel 2 ./internal/hostruntime
+go test -run '^$' -fuzz '^FuzzSanitizeResponse$' -fuzztime 5m -parallel 2 ./internal/previewgateway
+go test -run '^$' -fuzz '^FuzzStripRequest$' -fuzztime 5m -parallel 2 ./internal/previewgateway
+```
+
+`FuzzOfflineExt4Superblock` needs the private temporary directory above.
 
 The table-driven targets and their bound tests also run as ordinary tests:
 
@@ -221,11 +304,9 @@ most of a default-budget run minimizing: in a 45-second trial,
 
 ## Not yet covered
 
-The SEC-14 row lists the host-side parsers without a target. Part 2 covers
-`androidops.DecodeResult`, the guest `NetworkState`, `NetworkRebindResult`,
-`ShutdownResult` and `AndroidReadiness` validators, `androidops.APKPackage`,
-`hostruntime/offline_filesystem.go` and the guest HTTP responses read by the
-preview gateway. The four helper reboot routes stay outside `FuzzHelperRoutes`:
-their handlers need a real recovery policy and preparation manager, and
-`FuzzDecodeRecoveryGraph` covers the graph they carry. Add other parsers in
-the same style when they change.
+Every host-side parser listed in the SEC-14 row now has a target. Not fuzzed:
+the body streaming of the stdlib `httputil.ReverseProxy` in the preview
+gateway (stdlib code; the product's header decisions are fuzzed), and the
+four helper routes in `helperRoutesNotFuzzed` (the publication restore write
+framing, which `FuzzPublicationRestoreWrite` covers, and three GETs without a
+body). Add parsers in the same style when they change.

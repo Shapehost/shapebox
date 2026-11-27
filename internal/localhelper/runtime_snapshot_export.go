@@ -53,16 +53,26 @@ type runtimeSnapshotExporter interface {
 }
 
 func snapshotExportDecode(w http.ResponseWriter, r *http.Request, out any) bool {
+	return strictEnvelopeDecode(w, r, out, "invalid snapshot export request")
+}
+
+// publicationRestoreDecode is snapshotExportDecode for the publication restore
+// and abort routes, which refuse with their own message.
+func publicationRestoreDecode(w http.ResponseWriter, r *http.Request, out any) bool {
+	return strictEnvelopeDecode(w, r, out, "invalid publication restore request")
+}
+
+func strictEnvelopeDecode(w http.ResponseWriter, r *http.Request, out any, refusal string) bool {
 	media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if r.Method != http.MethodPost || r.URL.RawQuery != "" || r.URL.ForceQuery || e != nil || media != "application/json" {
-		http.Error(w, "invalid snapshot export request", 400)
+		http.Error(w, refusal, 400)
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 65536)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if d.Decode(out) != nil || d.Decode(&struct{}{}) != io.EOF {
-		http.Error(w, "invalid snapshot export request", 400)
+		http.Error(w, refusal, 400)
 		return false
 	}
 	return true
