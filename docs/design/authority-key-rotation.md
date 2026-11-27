@@ -46,7 +46,10 @@ receipts, and after a fenced restore the startup gate refuses any loaded CA, act
 verify-only, that has the source CA's key. A receipt without the field (older restore, or a
 backup from an older release) keeps the certificate-hash comparison, so a CA re-signed with the
 source key still passes there. K0's last pin, the helper reading its runtime trust once, is
-added too. K3–K8 (and the rest of K6) are not built either.
+added too. K3–K8 (and the rest of K6) are not built either. The INS-01 amendment that K3 and
+K4 depend on is proposed as a dated addendum, `docs/design/node-service-upgrade.md` §7
+(2026-11-27, Proposed). Its code citations are against `52e1c54b`. §2.4, §3.3 and §7.1 below
+point to it.
 
 Base: `codex/network-retention-integration` at `9da8dd7f` (after #692). Every `path:line`
 citation is against that commit.
@@ -306,10 +309,12 @@ within a deadline is **HUMAN** (Q3).
   16 KiB bound. A strict parser refuses anything else.
 - **The state binding.** `identity.json` keeps `node_ca_sha256`, now the hash of the
   canonical trust-set bytes (`client.go:374`). Accidental drift still stops the agent. A
-  deliberate change goes through a new root-run local command,
-  `node-agent trust-stage --config FILE --node-ca NEW_FILE`. It is run only while the node
-  service is stopped. It checks that the new set contains the CA of the installed leaf, then
-  writes the file and updates `node_ca_sha256` in one journaled step.
+  deliberate change goes through a new root-run local command. *Amended by INS-01 §7.3
+  (2026-11-27):* the command is `vmctl node trust-stage --plan P --plan-sha256 H`, a class
+  (i-T) apply. The node service is not stopped first; the apply restarts the node unit once,
+  with the helper kept. The tool never writes `identity.json`. It writes a `node_ca_rebind`
+  record into `service-upgrade-pending.json`, and the agent rebinds `node_ca_sha256` at open
+  only when that record names exactly the bound hash and the new file's hash.
 - **Accepting a leaf.** The returned `ca_pem` must equal one *active* CA of the trust set
   (today: the first block of the pin, `internal/nodeclient/rotation.go:109-111`), and the leaf
   must verify under that CA alone. Today the root pool takes every certificate in the file
@@ -323,13 +328,21 @@ within a deadline is **HUMAN** (Q3).
   compromised agent can claim C2 without having it, but the only effect is that its own node
   fails closed at R2. Readiness counts a report only if it arrived after the node's latest
   heartbeat that showed a different set.
-- **Installer.** The plan's `node-ca.pem` pin stays. INS-01 today lists `node-ca.pem` among
-  the inputs that are **not** class (i) (`docs/design/node-service-upgrade.md:310-312`). So K3
-  needs an INS-01 amendment that adds the trust set to the class (i) allowlist. That fits
-  the allowlist's rule: the file is read only by the node agent and is not part of the
-  generation (`docs/design/node-service-upgrade.md:303-304`). A trust-stage must update the
-  install record so replay and teardown stay consistent. Until INS-01 U3 lands,
-  `trust-stage` writes its own journal, and teardown learns to read it.
+- **Installer.** The plan's `node-ca.pem` pin stays. INS-01 lists `node-ca.pem` among the
+  inputs that are **not** class (i) (`docs/design/node-service-upgrade.md:310-312`). The
+  amendment K3 needs is now proposed as INS-01 §7 (2026-11-27). It fits the allowlist's
+  rule: the file is read only by the node agent and is not part of the generation
+  (`docs/design/node-service-upgrade.md:303-304`). It defines:
+  - a no-drain class (i-T) whose only input is `node-ca.pem`;
+  - the file's format 2, a JSON document with `active` and `recovery_only` members, which
+    a REV_S3 agent refuses;
+  - four allowed steps (`stage`, `demote`, `drop`, `unstage`). No step removes or demotes
+    the issuer of the installed leaf;
+  - the rollback's issuer re-check.
+
+  The trust stage uses the INS-01 upgrade journal and chain, so replay, `upgrade-verify`
+  and teardown read one format. There is no separate `trust-stage` journal. K3 therefore
+  needs the journal half of U3 (INS-01 §7.8, **U3a**), not class (ii).
 
 ### 2.5 Offline nodes
 
@@ -458,9 +471,19 @@ ready.
   `vmctl node runtime-trust-retire --key K1`. These are root CLIs on the node. They write
   the new document through an installer journal, keeping the installer pin consistent
   (`internal/serviceinstall/replay.go:281`), and then request the reload. INS-01 classes
-  runtime trust as class (ii) today (`docs/design/node-service-upgrade.md:310-312`), because
+  runtime trust as class (ii) (`docs/design/node-service-upgrade.md:310-312`), because
   every change goes through a helper restart. An in-place reload keeps the helper and the
-  generation, so K4 needs an INS-01 amendment: a reload-only class beside class (i).
+  generation, so K4 needs an INS-01 amendment: a reload-only class beside class (i). It is
+  now proposed as INS-01 §7.4 (2026-11-27), class (i-R). It specifies:
+  - the version 2 document;
+  - `trust-check`, `trust-commit` and `trust-status` on a root-only (UID 0, mode 0600)
+    socket built like the operator-recovery socket;
+  - one trust snapshot per request;
+  - a fourth step, `unstage`;
+  - `--recover`, which only moves forward: it never restores a backup that trusts a revoked
+    key.
+
+  The commands take `--plan P --plan-sha256 H`.
 - **Reporting.** The heartbeat capabilities gain `execution_trust`: the `key_id`s the helper
   currently trusts, read from the helper, not from the file. The node agent relays the
   report, so a compromised agent can falsify it. For a scheduled cut-over that is harmless,
@@ -694,8 +717,8 @@ only registered metrics.
 | K0 | Tests pinning §1 facts (CA lifetime, single pin, state binding, issuer cliff, trust read once). CA-remaining gauge and alert | no | — |
 | K1 | Fresh authority on fenced restore, receipt v2, `verify-key-bundle` | no | Q5 |
 | K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; K2a took `0076`, so SEC-07 S1 takes a later one), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/ccycv/agents-cloud/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. The rest is K2b | no | SEC-07 S1 for audit (else a TODO hook); K2b `cutover` also needs K3's report and Q7 |
-| K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool | yes | INS-01 U3 to reach installed nodes; INS-01 amendment putting the trust set in the class (i) allowlist (§2.4); Q4 |
-| K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3; INS-01 amendment for a reload-only class (§3.3); review gate for §3.4 |
+| K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool | yes | INS-01 U3a (journal, chain and class (i)) to reach installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 |
+| K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3a; the INS-01 amendment for the reload-only class (i-R), proposed as INS-01 §7.4 (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
 | K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key | no | K2 |
 | K7 | Successor key and promotion statement (optional) | yes | Q8, D-04 |
@@ -782,6 +805,8 @@ Items marked **[security design]** decide security properties.
 4. **[security design] How a new CA reaches nodes.** Operator-delivered by a node-local
    command (proposed; keeps "never fetch trust roots")? Or CP-delivered, signed by the old
    CA key? CP delivery removes a node visit, but lets a CA-key holder push a CA of its own.
+   The INS-01 amendment (`docs/design/node-service-upgrade.md` §7.3) covers only operator
+   delivery. CP delivery would need a class of its own.
 5. **Fenced restore without the bundle.** Accept that a fenced drill no longer opens the
    bundle on the target, with `verify-key-bundle` run in custody instead (proposed)? Or keep
    opening it without installing it? K1 (#698) adds two **[security design]** parts. (a) The

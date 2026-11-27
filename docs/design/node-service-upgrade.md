@@ -2,7 +2,7 @@
 
 Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit
 or on-disk format. Several decisions belong to the human owner. §6 lists them, and every
-section that depends on one marks it **HUMAN**.
+section that depends on one marks it **HUMAN**. §7 (2026-11-27, Proposed) amends §2.1 for trust staging (OPS-05 K3, K4).
 
 Base: `codex/network-retention-integration` at `ab472fdb` (after #678). Every `path:line`
 citation is against that commit. Review re-checked them at `4b974971`, which changes only
@@ -311,7 +311,7 @@ Each of these changes a plan digest. A change to any other input is class (ii) o
 refused: `node.json` (identity, pool, CP origin), `node-ca.pem`, `helper.json`,
 `preflight.json`, the smoke profile, runtime trust and the resource policy (its node
 `MemoryMax` is also part of the helper's resource envelope, so of the generation). A changed `node.json` origin or pool
-is a re-enrollment and is refused (no upgrade class).
+is a re-enrollment and is refused (no upgrade class). §7 moves `node-ca.pem` and runtime trust into two no-drain classes.
 
 **Preflight.**
 
@@ -1157,3 +1157,312 @@ Items marked **[security design]** decide security properties. The others are op
 9. **Old release retention.** How many old release directories, journals and backups to keep
    on a node (proposed: all, until an explicit prune command), and whether a prune needs a
    CP authorization too.
+
+## 7. Addendum (2026-11-27): trust staging without a drain (OPS-05 K3, K4)
+
+Status: **Proposed.** Design only, like the rest of this document. It amends §2.1, §3.6 and
+§4.1 for two inputs that §2.1 keeps out of class (i): `node-ca.pem` and runtime trust
+(`docs/design/node-service-upgrade.md:310-312`). OPS-05 slices K3 (node CA trust set) and K4
+(in-place helper trust reload) depend on it (`docs/design/authority-key-rotation.md` §2.4,
+§3.3, §7.1). Code citations in this section are against `codex/network-retention-integration`
+at `52e1c54b` (after #757). The citations above §7 keep their own base.
+
+Why now. K2a and K2b ([#700](https://github.com/ccycv/agents-cloud/pull/700),
+[#725](https://github.com/ccycv/agents-cloud/pull/725)) built the CP half of a CA rotation.
+`cutover` stays refused (`internal/enrollment/node_ca_rotation.go:67`) because no node can
+hold two CAs. The interim procedure ([#720](https://github.com/ccycv/agents-cloud/pull/720),
+`docs/runbooks/node-ca-replacement.md`) is the only path. It takes every node out of service
+at the switch. With this amendment, a trust change on an installed node needs neither a drain
+nor a new release.
+
+### 7.1 What the code does today
+
+| Fact | Evidence |
+|---|---|
+| The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:353-359`; `:481-482` |
+| `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361`, `:376`, `:391-392` |
+| Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:714-717`, `:728`; `internal/nodeclient/rotation.go:109-113`, `:122-126` |
+| Startup re-checks the installed leaf against the same pin | `internal/nodeclient/client.go:436` |
+| Expired-certificate recovery requires the pinned CA to be currently valid, and the replacement's `ca_pem` to equal the whole file | `internal/nodeclient/certificate_recovery.go:80-81`, `:199-200` |
+| The node unit receives `node-ca.pem` as a systemd credential. A changed file reaches the agent only through a node-unit restart | `internal/serviceinstall/units.go:27` |
+| The helper loads runtime trust once, in `Serve`, and copies it by value into the runtime handler. The reboot-recovery policy copies `PublicKey` again | `internal/localhelper/server.go:83-84`, `:130`, `:137`, `:141`; `internal/localhelper/runtime.go:96` |
+| `ServeHistoricalRecovery` loads its own copy once | `internal/localhelper/historical_recovery.go:51` |
+| Runtime trust is decoded strictly: an unknown field, trailing bytes or an invalid key refuses | `internal/localhelper/runtime.go:104-121`; `:53-68` |
+| The verifier is chosen by the grant's `key_id`; an unknown `key_id` falls back to the current key, which then refuses | `internal/localhelper/runtime.go:44-51` |
+| The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:427`; `internal/localhelper/operator_recovery.go:52`, `:56`, `:79` |
+| The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:64`, `:73-74`; `internal/serviceinstall/apply.go:365`, `:375-376`, `:484`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
+| No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
+| The CP strictly checks only the `host_stack` capability and stores the rest raw, within 16 KiB | `internal/enrollment/store.go:325`, `:342-346`, `:370` |
+| The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:811`, `:821` |
+
+### 7.2 Two new no-drain classes
+
+The plan still derives the class from `changes` (§3.3). A trust change is always its **own**
+apply: a plan that changes a trust input together with any other input is refused
+(`trust_change_not_alone`). That keeps each rollback rule below about one file.
+
+| Class | Input | What restarts | Generation | Machines and checkpoints | Drain | CP authorization |
+|---|---|---|---|---|---|---|
+| (i-T) node trust set | `node-ca.pem` only | the node unit, once; helper kept (`helper_kept`, §2.1) | unchanged | survive | no | not required (as class (i), Q1) |
+| (i-R) runtime trust reload | `runtime-trust.json` only | nothing; the helper reloads in place | unchanged | survive | no | not required |
+
+Both keep the executable, so §2.1's reasoning for its one bounded rollback restart still
+holds. Neither is a release change: neither consumes a `compat.json` target, moves a rollback
+floor or writes a new release directory (§7.6).
+
+Both run under the installer lock and use the upgrade journal of §3.4 with a reduced stage
+set (§7.3, §7.4). They are the first users of that journal, so K3 and K4 need only the
+journal, chain and class (i) half of U3, not class (ii). §7.8 calls that half **U3a**.
+
+### 7.3 Class (i-T): which `node-ca.pem` changes are allowed
+
+**Format 2.** The file becomes a small JSON document. It keeps the installed name
+`node-ca.pem`, the plan's `node_ca` pin and the credential line
+(`internal/serviceinstall/units.go:27`), so `Plan` and the units are unchanged (§3.3). The name
+is historical.
+
+```json
+{"version": 2,
+ "members": [{"role": "active", "certificate_pem": "-----BEGIN CERTIFICATE-----..."},
+             {"role": "recovery_only", "certificate_pem": "..."}]}
+```
+
+- At most two members, within the existing 16 KiB bound. Roles are `active` and
+  `recovery_only`. A member's identity is the SHA-256 of its SubjectPublicKeyInfo, as in K2b's
+  retired list (`internal/enrollment/node_ca_rotation.go:82`). Two members with one key are
+  refused.
+- Each member is one `CERTIFICATE` block: a self-signed CA, `IsCA`, path length zero.
+- The strict K3 reader decides by the first non-space byte. A bare PEM bundle is format 1 and
+  means one `active` member. Format 1 with more than one block is refused by K3, because its
+  roles are unknown.
+- Why JSON and not PEM headers: a REV_S3 or pre-K3 agent ignores PEM headers and would
+  treat a `recovery_only` member as a full root (`internal/nodeclient/rotation.go:122-126`).
+  A JSON document is not PEM, so such an agent fails closed at its first pin comparison
+  (`internal/nodeclient/client.go:714-717`; `internal/nodeclient/rotation.go:109-113`).
+
+**Allowed steps.** Every step is one of these, checked against the installed set (from the
+chain's newest record) and against the issuer of the installed leaf, read only from the
+agent state:
+
+| Step | Change | Phase (OPS-05 §2.2) |
+|---|---|---|
+| `stage` | add exactly one new `active` member, and drop any `recovery_only` member | R0 → R1 |
+| `demote` | an `active` member that did not issue the installed leaf becomes `recovery_only` | R4 |
+| `drop` | remove a `recovery_only` member, or (compromise, OPS-05 §5.2) a non-issuing `active` member | R4, §5.2 |
+| `unstage` | restore byte for byte the set recorded before this node's latest `stage` | abandon at R1 |
+
+**Invariants, for every step.**
+
+- At least one `active` member, and the issuer of the installed leaf is an `active` member
+  (`installed_issuer_required`). This keeps the startup self-check passing
+  (`internal/nodeclient/client.go:436`).
+- An added CA is currently valid and covers at least one leaf (`now + 1h` before `NotAfter`).
+  Members kept from the installed set are not re-checked for validity: recovery has its own
+  validity rule (`internal/nodeclient/certificate_recovery.go:80-81`).
+- **Never** add two members in one step, add a member as `recovery_only`, promote a
+  `recovery_only` member to `active`, or add a member whose SPKI an earlier `demote` or `drop` in the chain
+  removed from `active` (`trust_member_reused`). A CA that left `active` that way can come
+  back only by re-enrollment. A member removed by `unstage` may be staged again.
+- **Never** remove or demote the installed leaf's issuer. A node with a C1 leaf that missed
+  R2 gets `stage` (C2 beside C1), then expired-certificate recovery under C2, then a later
+  `demote` or `drop` (OPS-05 §2.5).
+
+**Node-side validation and atomic replace.** `vmctl node trust-stage --plan P --plan-sha256 H`
+runs as root. `trust-stage` has the plan-then-apply shape of §3.1, and the plan names the step.
+
+| # | Stage record | Action |
+|---|---|---|
+| 1 | — | Under the lock, re-run the step check above and the chain check (§3.8) |
+| 2 | `intent` | Record the from and to set digests and a backup of the old bytes (mode, owner) |
+| 3 | `staged` | Write `node-ca.pem.upgrade-<digest>` exclusively, `fsync`, re-read and re-validate it |
+| 4 | `rebind_intent` | Write `service-upgrade-pending.json` (§3.7) with a new field `node_ca_rebind: {from_sha256, to_sha256}`. The running agent ignores it, because the file on disk still has the bound hash |
+| 5 | `swapped` | Rename over `node-ca.pem` and `fsync` the directory. Then `systemctl restart agents-cloud-node.service` once, checking the helper's `MainPID` and `InvocationID` before and after |
+| 6 | `node_verified` | Health stage 2 (§3.5), which now also requires the agent's `node_ca_trust` report digest to equal `to_sha256` |
+| 7 | `completed` | Receipt and pending record, as stage 14 |
+
+**State binding.** OPS-05 §2.4 had `trust-stage` rewrite `node_ca_sha256` in `identity.json`.
+That breaks §4.1, under which the tool never writes agent state beyond the two upgrade
+files. Instead the **agent** rebinds. At open, if the file's hash differs from the bound one
+(`internal/nodeclient/client.go:391-392`), the agent accepts it only if all of these hold:
+
+- the pending record names exactly `from_sha256` (the bound hash) and `to_sha256` (the
+  file's hash);
+- the new set passes the same step check from the old set;
+- the installed leaf's issuer is `active` in the new set.
+
+The agent then rewrites `identity.json` with the new hash atomically and continues. In every
+other case it refuses as today, so drift, a hand edit and a replayed old record still stop it.
+
+**Rollback.** §2.1's one automatic restore-and-restart applies, with one extra check. Before
+the restore, the tool re-reads the installed leaf from the agent state. If that leaf's issuer
+is not `active` in the **old** set, the agent has already rotated under the new CA. The tool
+then stops at `rollback_refused_trust` and keeps the new set. That fails closed toward the
+larger set, which still authenticates the node. Restoring a set also writes the reverse
+`node_ca_rebind`. After `completed`, the way back is an `unstage` plan. An `unstage` after
+cut-over makes the node refuse its next leaf (`issuer pin mismatch`), which fails closed.
+
+**What changes in the agent (K3).** Pin comparison and root pool use the named `active`
+member only, so the root pool is no longer every certificate in the file
+(`internal/nodeclient/rotation.go:122-126`; `internal/nodeclient/client.go:728`). A
+`recovery_only` member verifies only the agent's own expired predecessor
+(`internal/nodeclient/certificate_recovery.go:80-86`). Recovery accepts a replacement whose
+`ca_pem` is one `active` member, not the whole file (`:199-200`). The `nodeCA` byte slice appears on
+22 lines of non-test `internal/nodeclient` files. K3 replaces them with one typed set.
+
+### 7.4 Class (i-R): runtime trust reload (K4)
+
+**Version 2 document.** It adds `version: 2` and `revoked_key_ids` (at most 64 hex
+`key_id`s, append-only). K7's `successor_key_sha256` is not part of this amendment. A K4
+helper reads version 1 (no `version` field) and version 2. A REV_S3 or pre-K4 helper refuses
+version 2 at start, because its decoder is strict (`internal/localhelper/runtime.go:114`), and
+so does the pre-K4 installer mirror (`internal/serviceinstall/runtime_config.go:55-59`). Both
+fail closed and never silently forget the denylist.
+
+**Allowed reload steps** (OPS-05 §3.3), checked by the **helper** against its in-memory trust,
+not against the file:
+
+| Step | Change |
+|---|---|
+| `stage` | add exactly one key as `public_key`, and demote the current key to retired |
+| `retire` | remove retired keys only |
+| `revoke` | add exactly one key as `public_key`. Move the current key and any named retired keys into `revoked_key_ids` |
+| `unstage` | restore the document recorded before this node's latest `stage`, only if `revoked_key_ids` is unchanged since |
+
+Invariants: the same `node_id`; `validRuntimeTrustKeys` (`internal/localhelper/runtime.go:53-68`);
+no trusted key's `key_id` in `revoked_key_ids`; every earlier `revoked_key_ids` entry kept. The
+current key is never removed except by `revoke`, which replaces it, or `unstage`, which
+returns to the key it replaced. A first K4 `stage` on a version 1 document writes version 2
+with an empty list. Anything else needs the class (ii) restart path.
+
+**Root-only reload path.** The K4 helper opens a second root socket beside the
+operator-recovery socket, built the same way: owned by root, mode 0600, and served only to
+UID 0 (`internal/localhelper/operator_recovery.go:52`, `:56`, `:79`). It has three typed requests,
+each decoded strictly:
+
+- `trust-check {path, sha256, from_sha256}`: the helper reads the candidate through
+  `trustedPath`, validates the step from its current trust, and answers. It changes nothing.
+- `trust-commit {sha256, from_sha256}`: the helper re-reads the canonical path, requires its
+  hash to equal `sha256` and its in-memory hash to equal `from_sha256`, re-validates the step,
+  and swaps one immutable trust snapshot.
+- `trust-status`: the current document's digest, version, `key_id`s and revoked ids.
+
+The node agent's UID cannot reach this socket (`internal/localhelper/server.go:427`). A
+tenant, a guest or a compromised agent can neither trigger a reload nor choose its bytes.
+(K7's signed promotion is the one future exception, OPS-05 §5.1. It is not in this
+amendment.)
+
+**Snapshot rule.** Each request takes the trust snapshot once and uses it for every
+verification, including retained-record re-verification (OPS-05 §3.4). A request that started
+before a commit finishes under the old snapshot. Today the handler and the reboot-recovery
+policy hold copies (`internal/localhelper/server.go:130`, `:137`, `:141`), and handlers read
+`h.trust` on 142 lines in 45 non-test files. K4 moves all of them to the snapshot.
+`ServeHistoricalRecovery` keeps its read at start (`internal/localhelper/historical_recovery.go:51`)
+and gets the new trust by its own restart, because it runs only in recovery mode.
+
+**Apply.** `vmctl node runtime-trust-stage|retire|revoke|unstage --plan P --plan-sha256 H`:
+
+| # | Stage record | Action |
+|---|---|---|
+| 1 | — | Under the lock: the chain check, then `trust-check` on the candidate |
+| 2 | `intent` | Record the from and to digests. A backup of the old bytes is kept for audit only (below) |
+| 3 | `staged` | Write `runtime-trust.json.upgrade-<digest>` exclusively, mode 0600 (`internal/serviceinstall/runtime_config.go:94`), `fsync`, `trust-check` it |
+| 4 | `swapped` | Rename over `runtime-trust.json`, `fsync` the directory |
+| 5 | `committed` | `trust-commit`; then `trust-status` must report the new digest, the same `MainPID`, `InvocationID` and generation |
+| 6 | `completed` | Receipt |
+
+**Recovery moves forward only.** After `swapped`, `--recover` re-issues `trust-commit`. It never
+restores the backup: after a `revoke`, the backup trusts the revoked key. Before `swapped`, it
+discards the staged file. A helper that restarts between `swapped` and `committed` loads the
+new file, which already passed `trust-check`. Divergence therefore always resolves to the file
+on disk. A refused commit stops at `commit_refused` and leaves the file in place. A helper
+restart then loads that file, so the operator must fix forward or `unstage`. The helper's
+in-memory trust is unchanged until a commit succeeds.
+
+**No automatic rollback** for (i-R). The commit is the atomic unit. The way back after a
+`stage` is an `unstage` plan, never after a `revoke`.
+
+### 7.5 Trust reports (K3, K4)
+
+Both reports are heartbeat capabilities, next to `host_stack`
+(`internal/nodeclient/client.go:811`). The CP parses them strictly, as it does `host_stack`
+(`internal/enrollment/store.go:342-346`). A malformed report refuses the heartbeat with
+`ErrInvalid`, and a missing report means "not staged".
+
+- `node_ca_trust: {version: 1, set_sha256, members: [{spki_sha256, cert_sha256, role}],
+  installed_issuer_spki_sha256}`. It is built from the set the agent loaded at open, so it
+  reflects what is in force, not what is on disk. K2b's `cutover` counts a node as ready when
+  its latest report lists the staged CA's SPKI as `active`. Excluded nodes are named (OPS-05
+  §2.6, Q7).
+- `execution_trust: {version: 1, trust_sha256, key_ids, revoked_key_ids}`, read by the agent
+  from a new read-only `trust-status` view on the helper's main socket. It is relayed by the
+  agent, so it is not evidence after a compromise. OPS-05 §5.1 step 5 uses the root socket's
+  `trust-status` instead.
+- Both together stay far below the 16 KiB capability bound (`internal/enrollment/store.go:325`).
+  A REV_S3 CP stores them unread.
+
+### 7.6 Rollback, floors and the REL-05 security floor
+
+- **Trust applies are not releases.** Their receipts name the unchanged executable. They
+  carry no new `compat.json`, so they leave `node_rollback_floor` (§3.2) unchanged. They
+  also leave the REL-05 security floor unchanged
+  (`docs/design/release-anti-rollback.md:129-133`; #745). While a trust apply's pending record
+  lacks `completed`, the REL-05 rule "check, do not raise" applies. It is harmless, because the
+  epoch is the same.
+- **A release downgrade must still read the trust files.** A class (ii) downgrade plan
+  (§2.2) gains a third check after the data floor and the security floor. The target's
+  `compat.json` must list the installed trust formats in two new fields of compat version 2,
+  which REL-05 also introduces:
+  - `node_ca_trust_formats`, for example `[1, 2]`;
+  - `runtime_trust_versions`, for example `[1, 2]`.
+
+  An absent field means `[1]`. Otherwise the plan is refused with `trust_format_unreadable`
+  before any side effect. A REL-05 security override does not bypass this check, because
+  it is about correctness.
+- **Making a node downgradable again.** The operator `unstage`s to format 1 where a step
+  allows it: one `active` CA, and a runtime trust with no revoked ids. A node with
+  `revoked_key_ids` cannot go below K4 at all. Dropping the denylist is not a step. That is
+  fail-closed and intended: the denylist is monotonic, like the security floor, and no
+  override moves it.
+- **If the tool is bypassed** (node root swaps in a REV_S3 binary), the REV_S3 helper refuses
+  the version 2 document and the REV_S3 agent refuses the format 2 set at start. The node fails
+  closed. It never falls back to wider trust.
+- **The chain.** Trust receipts are links in the §3.7 chain like any other. `upgrade-verify`
+  checks the newest trust file against the newest trust receipt. Upgrade-aware teardown (§5.3)
+  sees one journal format, not a separate trust journal.
+
+### 7.7 Amendments to earlier sections
+
+- **§2.1.** The list of inputs that are not class (i) loses `node-ca.pem` and runtime trust.
+  They move to classes (i-T) and (i-R) under the rules of §7.3 and §7.4. A change outside
+  those steps stays refused (no class). A hand-edited file keeps failing closed at agent open
+  or helper start.
+- **§3.6.** Automatic rollback for (i-T) gains the issuer re-check (§7.3). (i-R) has none,
+  and its `--recover` moves forward only (§7.4).
+- **§4.1.** The tool may write `node_ca_rebind` inside `service-upgrade-pending.json`. It still
+  never writes `identity.json`. It never restores a runtime-trust backup.
+
+### 7.8 Slices, tests and what remains human
+
+- **U3a** (new, split from U3): the journal, the chain, `upgrade-verify` and class (i), with no
+  class (ii). K3 and K4 depend on U3a, not on all of U3.
+- **K3** adds format 2, the agent rebind, `trust-stage`, `node_ca_trust` and active-only roots.
+  Tests: a format 2 set with a `recovery_only` member is refused by the format 1 reader; each
+  forbidden step refuses with its typed reason; rebind refuses a record whose `from_sha256`
+  is not the bound hash; a crash at each stage record, then `--recover`; the rollback refusal
+  after a rotation under the new CA; `helper_kept` across the restart.
+- **K4** adds version 2, the root socket, the snapshot rule, `execution_trust` and the four
+  steps. Tests: a request from the agent's UID on the root socket is refused; a reload keeps
+  `MainPID`, `InvocationID` and generation; an in-flight request finishes under its snapshot;
+  `--recover` after `swapped` commits and never restores; an `unstage` after a `revoke`
+  refuses; a version 1 decoder refuses version 2.
+- **Downgrade check** (with REL-05 A5): `trust_format_unreadable` for a target without the
+  compat version 2 fields.
+- **HUMAN, unchanged by this amendment.**
+  - OPS-05 **Q4**, how a new CA reaches nodes. This amendment covers only operator delivery
+    by a root command on the node. A CP-delivered CA would be a new class with its own signed
+    statement, and is not designed here.
+  - OPS-05 **Q7**, laggards. It decides what K2b's `cutover` does with a node whose report
+    lacks the staged CA. It changes nothing on the node.
+  - INS-01 **Q1**. Proposed: trust applies need no CP authorization, like class (i). The
+    authorization is an interlock, not a boundary against node root, and the emergency
+    `revoke` must not wait on a CP that may be compromised.
