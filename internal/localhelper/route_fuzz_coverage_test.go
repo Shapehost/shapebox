@@ -17,6 +17,7 @@ import (
 var helperRoutesNotFuzzed = map[string]string{
 	publicationRestorePrefix + "write": "binary write framing: FuzzPublicationRestoreWrite",
 	generationMetricsPath:              "GET without a body",
+	ProcessMetricsPath:                 "GET without a body (OPS-10)",
 	"/v1/linux-smoke/generation":       "GET without a body",
 	"/v1/probe":                        "GET without a body",
 }

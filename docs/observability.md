@@ -119,9 +119,11 @@ read-only.
 How to read some of these:
 
 - **Operation counts** cover the whole `operations` table. The query is one
-  `GROUP BY` without an index, so its cost grows with table size. That is
-  acceptable at 30s intervals for current volumes; revisit it when
-  operation-history retention is defined.
+  `GROUP BY`, read from the `operations_action_status` index (migration
+  `0080`) as an index-only scan. It still reads every row, so its cost grows
+  with table size: about 49 ms at 1M operations on the lab host (84 ms
+  without the index). That is acceptable at 30s intervals; operation-history
+  retention is decision D-06 (OPS-14).
 - **Outbox backlog:** no outbox dispatcher runs in the shipped binaries yet,
   so this backlog grows over time. That is the backlog metric working, not a
   fault in it.
@@ -190,9 +192,11 @@ Limits:
 - Rows are read once they are 10s old (`machines.StepSettle`). A transaction
   that commits more than 10s after its rows' `created_at` can be missed, so
   the histograms are approximate, not an audit record.
-- The read scans `operation_transitions` without a `created_at` index. Like
-  the operation counts, its cost grows with table size; revisit it together
-  with operation-history retention.
+- The read follows the `operation_transitions_created` index (migration
+  `0080`) from the cursor, so a 30s step reads only the new rows: 0.3 ms at
+  5M transitions on the lab host, against 137 ms for a full scan without the
+  index. The table itself still grows without bound; retention is decision
+  D-06 (OPS-17).
 - Some paths bump an operation's revision without a transition row. In that
   case the step falls back to admission time and overstates the step.
 
@@ -228,6 +232,14 @@ override. If the listener stops later, node work continues.
 | `agents_cloud_node_helper_cgroup_{oom_events_total,oom_kills_total}` | counter | helper service cgroup subtree `memory.events` (includes every VMM) |
 | `agents_cloud_node_helper_cgroup_pids`, `agents_cloud_node_helper_cgroup_memory_bytes` | gauge | `pids.current` / `memory.current` of the helper service cgroup subtree |
 | `agents_cloud_node_host_oom_kills_total` | counter | kernel-wide `oom_kill` from `/proc/vmstat` |
+| `agents_cloud_node_helper_open_fds`, `agents_cloud_node_helper_max_fds` | gauge | open fds and soft `RLIMIT_NOFILE` of the helper process, from the [helper poll](#helper-side-metrics) (NaN when unknown) |
+| `agents_cloud_node_helper_goroutines` | gauge | goroutines of the helper process, from the helper poll (NaN when unknown) |
+| `agents_cloud_node_helper_process_metrics_up` | gauge | 1 when the last helper poll succeeded, 0 when it failed or the helper predates the route (REV_S3); NaN before the first poll or without `helper_socket`. While it is 0 the helper gauges are NaN and `AgentsCloudNodeHelperFDsNearLimit` cannot fire |
+| `agents_cloud_node_helper_launch_stage_seconds` | histogram | `path` (start, resume), `stage` (runtime_cgroup, runtime_workspace, runtime_artifacts, runtime_network, runtime_preparation, runtime_spawn, runtime_api, runtime_launch_receipt, snapshot_load, guest_ready, clock_sync, guest_identity, network_rebind, block_probe, network_probe, runtime_inspect): completed host-observed launch stages, timed by the helper |
+| `agents_cloud_node_helper_launch_stage_failures_total` | counter | `path`, `stage` (as above): launches that failed in that stage (cancellations excluded) |
+| `agents_cloud_node_helper_launches_total` | counter | `path`, `outcome` (success, failure, canceled) |
+| `agents_cloud_node_relay_bytes_total` | counter | `relay` (terminal, desktop, preview, file_stream), `direction` (received, sent): bytes on the relay connections to the control plane, TLS and WebSocket framing included |
+| `agents_cloud_node_relay_connections` | gauge | `relay`: open relay connections to the control plane, control tunnels and data streams |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 The inbox count, certificate expiry, filesystem headroom and cgroup counters
@@ -246,8 +258,10 @@ Notes on the node metrics:
   `boot_to_ready` (start path) and `restore_to_running` (resume path) run from
   helper start to the receipt. Replayed receipts are ignored: if the helper's
   start time is before the call began, the call is a replay, not a launch.
-  Terminal and desktop readiness need guest-side stages and are not measured
-  yet.
+  The helper also times each host-side launch stage
+  ([helper-side metrics](#helper-side-metrics)). Terminal and desktop session
+  readiness inside the guest is not measured: that needs a guest agent change
+  and a desktop image rebuild.
 - **VMM exits** count helper stop receipts with `process_exited`, deduped by
   operation and stop ID in a bounded 4096-entry set. Unexpected VMM deaths
   between stops are not counted; that needs a helper-side process-exit hook.
@@ -264,6 +278,45 @@ Notes on the node metrics:
 `metrics_filesystems` requires `metrics_listen`. Keys must be one of
 `runtime`, `checkpoint`, `snapshot`, `publication` or `scratch`, and values
 must be absolute clean paths.
+
+### Helper-side metrics
+
+[OPS-10](security/findings-register.md#ops-10). The privileged helper has no
+metrics listener. It serves its own counts on its UID-checked socket instead
+(`GET /v1/helper/process-metrics`): open fds, its soft `RLIMIT_NOFILE`,
+goroutines and cumulative launch stage counts since the helper started. When
+`metrics_listen` and `helper_socket` are both set, `node-agent run` polls the
+route at start and then every 30 s (5 s timeout) and re-exports the values
+with the `agents_cloud_node_helper_*` families above. No new configuration
+field is needed. The reply carries only counts: no path, machine, operation,
+project or other identifier.
+
+- **Launch stages** are the host-side stages of the boot sequence that fresh
+  starts and checkpoint restores share. They are the same stage names
+  `CheckpointResumeFailure` already reports. A stage is timed from entering
+  it until entering the next one; the last one (`runtime_inspect`) ends when
+  the launch succeeds. A failed launch counts one
+  `…_launch_stage_failures_total` in the stage it failed in, and that partial
+  stage is not added to the histogram. A canceled launch counts only
+  `outcome="canceled"`. On the start path, `snapshot_load` covers VM
+  configuration and `InstanceStart`, and `clock_sync` and `network_rebind`
+  are no-ops. `guest_ready` is the host waiting for the guest agent's ready
+  reply over vsock; nothing is measured inside the guest.
+- **Deltas.** The node keeps the last helper reply. The first reply after the
+  node agent starts only sets the baseline, so the helper's history does not
+  show up as one burst. When the helper's start time changes (a helper
+  restart), all of the new helper's counts are added. A reply whose counts
+  went down without a restart is ignored. Launches that finish between a
+  helper start and the node's first poll after its own start are not counted.
+- **Unknown values.** If a poll fails or the reply is invalid, the three
+  process gauges become NaN and the counters keep their values. A helper
+  without the route (REV_S3 or any older release) answers 400, so on such a
+  node these families stay NaN or at 0. A REV_S3 node agent never calls the
+  route.
+- **Relay traffic** is counted in the node agent itself, on the connections
+  each relay dials to the control plane (control tunnel and per-stream data
+  connections). The counts are wire bytes below TLS, and the only label is
+  the relay kind. Per-session counts are deliberately not kept.
 
 ## Process metrics
 
@@ -469,6 +522,7 @@ not tuned on an installed system.
 | | `AgentsCloudNodeFilesystemCritical` (same section) | same | < 5 % for 5m | critical |
 | | `AgentsCloudNodeFilesystemInodesLow` (same section) | `agents_cloud_node_filesystem_free_inodes` (node) | < 10,000 for 10m | warning |
 | Host memory | [`AgentsCloudNodeOOMKill`](runbooks/alerts.md#agentscloudnodeoomkill) | `agents_cloud_node_helper_cgroup_oom_kills_total`, `agents_cloud_node_host_oom_kills_total` (node) | any in 15m | warning |
+| Helper fd leak (OPS-10) | [`AgentsCloudNodeHelperFDsNearLimit`](runbooks/alerts.md#agentscloudnodehelperfdsnearlimit) | `agents_cloud_node_helper_open_fds` / `_max_fds` (node, from the helper poll) | > 90 % for 10m | warning |
 | Worker failures | [`AgentsCloudNodeWorkerErrors`](runbooks/alerts.md#agentscloudnodeworkererrors) | `agents_cloud_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
 | Publications | [`AgentsCloudPublicationTombstonesStranded`](runbooks/alerts.md#agentscloudpublicationtombstonesstranded), [`AgentsCloudPublicationCancellationsRefused`](runbooks/alerts.md#agentscloudpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
 | | [`AgentsCloudNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#agentscloudnodepublicationjournal) | `agents_cloud_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
@@ -514,7 +568,7 @@ reset, a revocation resolving by itself, a counter first scraped at 1).
 | File | Scrape job | Rows |
 | --- | --- | --- |
 | [`control-plane.json`](../packaging/grafana/control-plane.json) | `agents-cloud-control-plane` | availability, API, operations, fleet (with node CA validity and authority keys), machines and storage, process |
-| [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), filesystems, process |
+| [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), helper launch stages, process and relay traffic (OPS-10), filesystems, process |
 | [`backup.json`](../packaging/grafana/backup.json) | any (backup textfile through node_exporter) | last run, retention, off-site copy |
 
 Every dashboard has a `datasource` variable (type Prometheus) and an
@@ -574,6 +628,14 @@ Unit tests cover:
   trace ID being the operation ID, `helper_call` → helper parentage, log
   fields, no response echo, and REV_S3 interoperation in both directions;
 - the dashboard checker (each refusal above, and every family charted);
+- helper-side metrics (OPS-10): a fake launch through every stage (bucket
+  placement, failure in a stage, timeout, cancellation), a source check that
+  every boot stage goes through the timer in order, the helper reply (exact
+  GET only, strict decoding, the largest reply within the 64 KiB bound), and
+  node deltas (baseline, delta, helper restart, decrease, a failed or REV_S3
+  poll giving NaN). Relay traffic is checked on a real HTTP transport (bytes,
+  open and closed connections, kind-only labels), and every new series fits
+  the node series cap;
 - soak runs against fakes: a clean run passes and drains; injected fd, hold
   and reservation leaks and failing actions fail the run; the report can be
   regenerated from the recorded files.
@@ -612,12 +674,15 @@ These parts of M7-04 are still open:
   carry none. Choosing an exporter and a backend (and an OpenTelemetry
   dependency, which would be optional and off by default) is a human
   decision.
-- Helper-side instrumentation:
-  - an unexpected-VMM-exit hook;
-  - guest-side terminal and desktop readiness stages;
-  - per-session traffic byte counters for relays;
-  - helper process fd/goroutine metrics. Today, helper leaks are visible only
-    through cgroup pids and memory.
+- Helper-side instrumentation ([OPS-10](security/findings-register.md#ops-10)):
+  - an unexpected-VMM-exit hook (INS-40);
+  - a check on a real node that the helper poll, launch stage, relay and
+    cgroup/filesystem values are right (all checks so far use fakes);
+  - guest-side terminal and desktop readiness stages, which need a guest
+    agent change and a desktop image rebuild;
+  - per-session relay byte counters (only per relay kind is counted);
+  - alert thresholds for launch stage failures and latency, which need
+    measurements from a real node.
 - Alert delivery: the [alert rules](#alerting-minimum) exist, but routing
   them to people (Alertmanager receivers, a pager or chat channel, on-call
   hours) needs an operator decision on the notification channel. No
@@ -627,5 +692,7 @@ These parts of M7-04 are still open:
   installed Grafana has rendered them against a live Prometheus.
 - Authenticated or TLS scraping for multi-host deployments, and a diagnostics
   option to include tenant payloads on explicit request.
-- An index or retention policy for `operations` and `operation_transitions`
-  before their background scans become expensive.
+- A retention policy for `operations` and `operation_transitions` (decision
+  D-06). Migration `0080` indexes their background reads, but both tables
+  still grow without bound, and the operation counts still read the whole
+  `operations_action_status` index.

@@ -1,0 +1,216 @@
+# SEC-15: signed-grant replay across helper restarts (27 November 2026)
+
+This report covers [SEC-15](../security/findings-register.md#sec-15) and threat model §5 item 9. It adds tests only. No replay
+was accepted, so there is no product change. Status: partial. Part 1 is [#724](https://github.com/ccycv/agents-cloud/pull/724).
+Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the guest-session, retirement, snapshot and publication-restore grant kinds.
+
+## 1. How a helper refuses reuse of a signed grant
+
+| Mechanism | Where | Survives helper restart | Survives host reboot |
+|---|---|---|---|
+| Grants carry no nonce. Each grant binds scope, key, command digest, node, node generation and operation (plus exec, file or delete id) | `internal/executiongrant/grant.go:223` (`VerifyFor`), `:295` (exec), `:319` (file), `:247` (delete) | n/a (stateless) | n/a |
+| Expiry is checked before any journal read | `internal/executiongrant/grant.go:215`; `internal/hostruntime/guest_exec.go:191`; `guest_file.go:211` | yes | yes |
+| Current-generation binding for new capabilities | `internal/localhelper/runtime.go:256` (start), `runtime_exec.go:56`, `runtime_file.go:56` | yes (re-observed per request) | a reboot changes the boot id, so the generation changes |
+| Delete has no current-generation check, by design | `internal/localhelper/runtime_delete.go:50` | relies on the journal | relies on the journal |
+| One-shot exec/file: the intent is journaled before the guest send; a later request with the same id returns the result or an `intent_without_result` tombstone | `internal/hostruntime/guest_exec.go:234`, `:247`, `:293`, `:356`; `guest_file.go:249`, `:301` | yes | yes (the workspace is on `/var/lib/agents-cloud/...`, not tmpfs) |
+| One-shot start: the history journal returns the recorded terminal record, and an unfinished intent is recovery-required | `internal/hostruntime/persistent.go:133` | yes | yes |
+| One-shot delete: the intent binds the delete operation id, and the receipt is replayed | `internal/hostruntime/persistent_delete.go:126`, `:175` | yes | yes |
+| Durability of every record above: `O_EXCL` create, data fsync, directory fsync; a failed write is truncated so it never decodes | `internal/hostruntime/journal.go:190` to `:225` | yes | yes |
+| Checkpoint-transition preparation: an in-memory session with a random id, which the execution grant binds | `internal/hostruntime/checkpoint_transition_launch_linux.go:196`, `:215` | no: the session is lost on purpose, so the execution grant is refused | no |
+| Checkpoint-transition execution: the authorization and the target route are journaled before launch; the launch compares the recorded authorization and takes a durable checkpoint claim | `checkpoint_transition_launch_linux.go:94`, `:282`, `:341`, `:361` | yes | yes |
+
+In memory on restart: the manager session, the active runtime, `execActive`, the profile flock and the fleet's prepared
+transition sessions are all lost. Nothing in memory is needed to refuse a replay.
+
+## 2. Tests
+
+The tests in `internal/hostruntime/grant_replay_restart_linux_test.go` are Linux tests that need root (lab container as root,
+not privileged). They model a restart as a new `PersistentManager` (or `PersistentFleet`) that shares only the profile and
+workspace with the old one. The live-session variants also give the new helper a running backend for the same start.
+
+| Test | Grant kind | Replay | Expected and observed |
+|---|---|---|---|
+| `TestSEC15ExecGrantReplayAcrossHelperRestart` | exec | identical, in window, ×2 | recorded result; 0 sends to old or new backend; intent durable before the send |
+| `TestSEC15ExecReplayAfterCrashAroundTheAction` | exec | crash after the intent and before the send, or after the send and before the result | `unknown`/`intent_without_result`; never resent |
+| `TestSEC15ExpiredExecGrantRefusedAfterRestart` | exec | expired, consumed or fresh | `ErrInvalid`, no output, no intent |
+| `TestSEC15FileGrantReplayAcrossHelperRestart` | file | identical, then expired | recorded result, 0 sends; expired gives `ErrInvalid` |
+| `TestSEC15FileReplayAfterCrashBeforeTheAction` | file | crash after the intent | tombstone, 0 sends |
+| `TestSEC15StartReplayAcrossHelperRestart` | start | after stop; crash after the intent | terminal record and no launch; `ErrRecoveryRequired` |
+| `TestSEC15DeleteReplayAcrossHelperRestart` | delete | identical; another delete id; crash before the receipt | same receipt; `ErrProfileConflict`; completes once |
+| `TestSEC15CheckpointTransitionGrantReplayAcrossHelperRestart` | checkpoint-transition preparation and execution | execution after restart; replayed preparation; preparation after the route is consumed | `transition_session`; new session id, still refused; `transition_route` |
+| `TestSEC15TransitionLaunchClaimRefusesReplayAfterRestart` | checkpoint-transition execution | recorded authorization and another one on a fresh manager | `ErrRecoveryRequired`, 0 starts |
+| `TestSEC15StopGrantReplayAcrossHelperRestart` (review) | stop | identical, ×2; another stop id | recorded terminal record with its shutdown proof, 0 backend calls; `ErrProfileConflict` |
+| `TestSEC15ExecJobStartGrantReplayAcrossHelperRestart` (review) | exec-job start | identical start grant to a live session for the same guest; crash after the durable job intent and before the start frame | observes the running job; `job_not_found`; never a second `exec_job_start` frame |
+| `TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution` (review addition) | checkpoint-transition execution | a valid, newly signed authorization for another session while the claim is still free | `ErrRecoveryRequired` at `manager_receipt`, 0 starts |
+
+`internal/localhelper/grant_replay_generation_test.go` (`TestSEC15ConsumedGrantReplayToDifferentHelperGeneration`) covers
+start, exec and file. A consumed grant replayed to a helper on a new generation (new boot id) gets 409 "runtime generation
+changed" with 0 manager calls. On the same generation, the request reaches the manager, whose journal answers it.
+
+Lab container (root, not privileged): vet passes for `localhelper`, `executiongrant` and `hostruntime`. All `TestSEC15*` tests
+pass. The neighbouring `TestGuestExec*`, `TestGuestFile*`, `TestPersistentDelete*` and `TestPersistentTerminal*` tests pass, and
+the full `localhelper` and `executiongrant` packages pass.
+
+## 3. Mutants (14 of 14 killed after review)
+
+| Mutant | Result |
+|---|---|
+| M1 exec: drop the consumed-record check | killed |
+| M2 file: drop the consumed-record check | killed |
+| M3 journal: no data fsync in `writeExclusive` | killed (durable-before-send trace) |
+| M4 journal: no directory fsync in `writeExclusive` | killed |
+| M5 exec: no grant check before the journal replay | killed (expired replay) |
+| M6 file: no grant check before the journal replay | killed |
+| M7 start: drop the terminal-history replay | killed |
+| M8 delete: drop the delete-operation binding | killed |
+| M9 transition preparation: drop the consumed-route check | killed |
+| M10 transition launch: drop the recorded-authorization comparison | survived the first pass; killed after review. In production the comparison is redundant (the only caller writes the same authorization with `O_EXCL` just before it), so the review test calls the launch core with another valid authorization while the claim is still free |
+| M11 exec route: skip the generation binding | killed |
+| M12 file route: skip the generation binding | killed |
+| M13 start route: skip the generation binding | killed |
+| M14 `executiongrant.Verify`: drop the expiry check | killed |
+
+Review pass (lab container as root, not privileged, `-timeout 4m` per mutant): 14 of 14 killed. M1 exec consumed check, M2
+file consumed check, M3 no data fsync, M4 no directory fsync, M5 and M6 exec and file grant check moved after the journal
+read, M7 to M9 exec, file and start route generation binding, M10 the recorded-authorization comparison, M11 the stop
+operation binding of the historical stop replay, M12 the exec-job start journal lookup, M13 the start terminal-history replay,
+M14 the expiry check in `executiongrant.Verify`.
+
+## 4. Not covered after part 1
+
+Part 1 did not cover the PTY, desktop, preview, file-stream, snapshot, publication-restore and retirement grants, or the
+exec-job observe and cancel grants. Part 2 (section 5) covers them. What is still not covered is listed in section 6.
+
+## 5. Part 2: guest-session, retirement, snapshot and publication-restore grants
+
+The restart model and crash points are the ones from part 1. A restart is a new `PersistentManager` or `PersistentFleet`
+over the same profile, workspace and fleet directory, with an optional live session for the same start. Crashes are
+injected with `durableHook` at an exact journal boundary, or with the package's own per-call publish seam. Every replay
+asserts that the action is not repeated: backend or guest frame counts, and byte-identical journal, disk and workspace
+files before and after.
+
+### 5.1 How each kind refuses reuse
+
+| Kind | One-shot record | Where | Survives helper restart |
+|---|---|---|---|
+| exec-job observe, cancel | None by design: neither starts anything. Each binds one job id, and the durable start intent binds the command and the guest agent epoch. An unknown job gets `job_not_found` with no frame. Cancel is idempotent in the guest | `internal/hostruntime/guest_exec_job.go:170`, `:175`, `:258`, `:275` | yes (the intent is in the workspace) |
+| exec retirement | The pending command is durable before any removal; the receipt is durable after it. The identical command returns the receipt; another command needs the previous receipt and a valid successor | `internal/hostruntime/guest_exec_retirement.go:196`, `:199`, `:230`, `:257` | yes |
+| runtime (reboot) retirement | Root-owned recovery journal (root, intent, result). The grant and the current generation are checked before the lock or journal | `internal/hostruntime/reboot_retirement_authority.go:37`; `reboot_retirement_executor_linux.go` | yes: the call keeps no memory |
+| snapshot create, delete | Paired-snapshot journal: `intent`, `ready`, `delete`, `deleted`. Ready returns the receipt without cloning; deleted returns the receipt without unlinking; another delete operation or a create after a delete is a conflict | `internal/hostruntime/persistent_snapshot_store.go:209`, `:212`, `:238`, `:241` | yes |
+| publication restore (begin, write, seal) | Import status in the owner workspace. A prepared import returns the status; a write after the seal is refused. Begin is resumable by design (a crashed begin completes the same allocation) | `internal/hostruntime/publication_import.go:225`, `:263` | yes |
+| PTY | None in the helper by design: it stores no terminal bytes or leases (`internal/hostruntime/guest_pty.go:13`). The guest PTY manager makes each request one-shot: an open id is used once, input and resize replay the recorded result for their writer lease and sequence, and a request for another agent epoch is refused. The helper refuses before the PTY frame when the guest agent epoch changed | `internal/guestprotocol/pty_linux.go:184`, `:270`, `:366`; `internal/hostruntime/guest_pty.go:102` | yes (the guest process outlives the helper) |
+| desktop, preview | None in the helper by design. The guest bridge records each attachment id it opened and refuses a second open (`seen`). A renew must extend the recorded expiry, so the identical renew is refused. The identity binds the guest boot id and agent epochs | `internal/guestdesktopbridge/bridge.go:107`, `:199`; `internal/guestpreviewbridge/bridge.go:124`, `:246`; `internal/hostruntime/desktop.go:167`; `preview.go:118` | yes (the bridge is in the guest) |
+| file stream | None in the helper by design. The guest journal per transfer id makes a write one-shot (the transfer must still be `intent`) and commit replays its receipt. A read is read-only and repeatable while the transfer is `prepared` | `internal/guestfilestream/engine_linux.go:611`, `:738`; `internal/guestfilestreambridge/bridge.go:284` | yes (the journal is on the guest disk) |
+
+The kinds without a helper journal are bounded as follows:
+
+- Lifetime. Desktop, preview and file-stream grants live at most 30 s (`internal/executiongrant/desktop.go:14`,
+  `preview.go:14`, `file_stream.go:21`). PTY and exec-job grants live at most 90 s (`MaxLifetime`). Expiry is checked
+  before the guest is asked.
+- Binding. Each grant binds the request digest, node, node generation and start operation. The identities also bind the
+  session or attachment id and the guest boot id and agent epoch. A restarted guest agent therefore refuses the old
+  identity, and a rebooted host refuses at the generation check.
+- What a reuse can do inside its window. A replayed desktop or preview open reaches the guest bridge, which refuses it:
+  the `seen` set of attachment ids is never pruned while the bridge runs (after 1024 ids every new open is refused, so no
+  id is recycled), and a restarted bridge has a new random agent epoch, so the old identity no longer matches. A
+  replayed open therefore cannot attach to, or take over, the live session, and the identical renew is refused because
+  it does not extend the recorded expiry. An identical PTY open is the reconnect case by design: it returns the same
+  session and writer lease and starts nothing; another open id for the session is refused (`conflict`), and every
+  input needs its own grant over its exact bytes and sequence. A replayed input, resize, write, commit, cancel or renew
+  has no second effect. A replayed read or observe returns the same data the original grant was issued for, and the
+  transfer or job stays bound to the same descriptor and command digest.
+- Residual. A grant that leaks before its first use can be spent by whoever holds it first (the legitimate request then
+  fails). That is grant confidentiality between the control plane, node agent and helper socket, not replay; the 30 s
+  or 90 s lifetime bounds it.
+
+### 5.2 Tests
+
+`internal/hostruntime/grant_replay_restart_part2_linux_test.go` (Linux, root; lab container as root, not privileged):
+
+| Test | Kind | Replay | Expected and observed |
+|---|---|---|---|
+| `TestSEC15ExecJobObserveAndCancelReplayAcrossHelperRestart` | exec-job observe, cancel | identical, ×2, after a restart without a live session and with one; crash after the start intent and before the start frame; expired | `ErrProfileConflict` with no frame; one status or cancel frame each and never a start frame; `job_not_found`; `ErrInvalid` with no frame; job journal unchanged |
+| `TestSEC15ExecRetirementGrantReplayAcrossHelperRestart` | exec retirement | identical, ×2; crash before the receipt; another retirement of the consumed entries; expired | recorded receipt, nothing else removed; completes once; `ErrProfileConflict`; `ErrInvalid`; exec and retirement journals unchanged |
+| `TestSEC15SnapshotGrantReplayAcrossHelperRestart` | snapshot create, delete | create ×2; delete ×2; crash between the delete intent and the deleted record; another delete operation; create after delete | ready receipt with no journal write; deleted receipt; completes once and writes `deleted` once; `ErrProfileConflict` ×2; the pair stays absent |
+| `TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart` | publication-restore seal, write | seal ×2; crash between the two prepared records; write grants after the seal | prepared status with no journal write; finishes the seal once; `ErrProfileConflict` and unchanged disks and workspace |
+| `TestSEC15PTYGrantReplayAcrossHelperRestart` | PTY open, input | identical open and input ×2 to a restarted helper over the same real guest `PTYManager`; another open id; expired; a restarted guest agent | same session and lease; recorded input result, and the command wrote its marker once; refused; `ErrInvalid` with no frame; `ErrProfileConflict` and no PTY frame |
+| `TestSEC15RebootRetirementGrantReplayAcrossHelperRestart` | runtime (reboot) retirement | identical ×2; after another generation change; expired | recorded receipt; refused; refused; recovery journal and retained graph unchanged |
+
+The guest side has its own tests. `internal/guestfilestream/sec15_replay_linux_test.go`
+(`TestSEC15FileStreamWriteReplayIsRefusedByTheGuestJournal`) checks that a write replayed for a staged transfer is
+refused, also after the commit and by a reopened engine, and that the payload and published file do not change. Existing
+guest tests: the desktop and preview bridge refuse to reopen an attachment and refuse a renew replay
+(`TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen`, `TestBridgeRenewExactLeaseAndRejectReplay`). PTY input retry
+has one side effect, and an open identity replay is refused (`TestPTYReconnectRetainsCwdAndInputRetryHasOneSideEffect`,
+`TestPTYSessionLimitAndOpenIdentityReplay`). The reboot retirement replays exactly after a real process death at every
+journal boundary (`TestRebootRetirementCrashReplayAtJournalBoundaries`). Publication begin is reopened after a SIGKILL
+(`TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort`).
+
+`internal/localhelper/grant_replay_generation_test.go` now also covers exec-job observe and cancel, exec retirement, PTY
+and snapshot create. A consumed grant replayed to a helper on a new generation is refused with 409 before the manager. On
+the same generation it reaches the manager. Desktop, preview, file-stream and publication restore check the generation in
+their own route tests (the `generation` scenarios). Snapshot delete, like delete, skips the current-generation check by
+design (`internal/localhelper/runtime_snapshot.go:64`) and relies on its journal.
+
+### 5.3 Lab results and mutants
+
+Lab host, container run as root and not privileged (golang:1.27.3, 8 CPU, 12 GB). Vet passes for `localhelper`,
+`executiongrant` and `hostruntime`. These pass: all `TestSEC15*` tests; the neighbouring hostruntime `TestGuestJob*`,
+`TestGuestExec*`, `TestGuestFile*`, `TestPersistentDelete*`, `TestPersistentTerminal*`, `TestSnapshot*`, `TestPublication*`,
+`TestRebootRetirement*`, `TestOwnedPTY*`, `TestTransitionLaunch*` and `TestAuthorizedStop*`; the full `localhelper`,
+`executiongrant` and `docscheck` packages; `TestHostPathInventoryGuard`; and `guestfilestream` `TestSEC15*` and `TestEngine*`.
+
+Mutants (`-timeout 4m` each): 14 of 15 killed, 1 equivalent.
+
+| Mutant | Result |
+|---|---|
+| M1 exec-job observe and cancel ignore the durable start intent | killed |
+| M2 `VerifyExecJobFor` ignores expiry | killed |
+| M3 exec retirement: drop the recorded-receipt replay | killed |
+| M4 `VerifyExecRetirementFor` ignores expiry | killed |
+| M5 snapshot create: drop the ready-receipt replay | killed |
+| M6 snapshot delete: accept another delete operation | killed |
+| M7 snapshot create: accept a snapshot that has a delete record | killed |
+| M8 publication seal: drop the prepared-status replay | equivalent in the first pass, killed after review (see below). The replayed seal recomputes read-only seals (`sealRetainedPair`), and the publication writer returns early for an identical record (`publicationAtomicWrite`). The test compares disk, workspace and journal bytes and sees no change |
+| M9 publication write: accept a chunk after the seal | killed |
+| M10 PTY: drop the helper's guest agent epoch check | killed |
+| M11 guest PTY: drop the input sequence replay | killed |
+| M12 exec-job route: drop the generation binding | killed |
+| M13 PTY route: drop the generation binding | killed |
+| M14 snapshot create route: drop the generation binding | killed |
+| M15 exec-retirement route: drop the generation binding | killed |
+
+Review of #743 (lab container as root, not privileged, `-timeout 5m` per mutant). M8 is not equivalent once the restored
+disks change after the seal, which is what a running restored machine does: the mutant re-seals them and answers
+`ErrRecoveryRequired`. `TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart` now changes the restored root disk
+after the seal and requires the replay to return the same prepared status, which kills M8. The PTY test now requires
+the second open id to be a guest `conflict` with no writer lease (it accepted any helper error before). Reviewer
+mutants, 11: 10 killed, 1 equivalent.
+
+| Mutant | Result |
+|---|---|
+| R1 desktop bridge: drop the `seen` attachment check | killed (`TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen`) |
+| R2 preview bridge: drop the `seen` attachment check | killed (same test, preview) |
+| R3 preview renew: drop the must-extend-expiry check | killed (`TestBridgeRenewExactLeaseAndRejectReplay`) |
+| R4 desktop renew: drop the local deadline must-extend check | equivalent for replay: the identical renew is refused first by the must-extend-expiry check |
+| R5 guest file-stream write: accept a transfer that is not at `intent` | killed (`TestSEC15FileStreamWriteReplayIsRefusedByTheGuestJournal`) |
+| R6 guest PTY: accept another open hash for a live session | killed (`TestSEC15PTYGrantReplayAcrossHelperRestart`) |
+| R7 guest PTY: accept a used open id for a new session | killed (`TestPTYSessionLimitAndOpenIdentityReplay`) |
+| R8 publication write: accept a chunk after the seal | killed |
+| R9 exec job: let observe or cancel of an unjournaled job reach the start path | killed (`TestGuestJobAuthorityAndBinding`) |
+| R10 reboot retirement: verify the grant against the registered, not the observed, generation | killed |
+| R11 publication seal: drop the prepared-status replay (M8) | killed by the new disk-change step |
+
+## 6. Still not covered (why SEC-15 stays partial)
+
+- The other checkpoint preparation scopes (ordinary-resume, disposal, ambiguous, terminal and retirement preparation).
+- Grant kinds with no SEC-15 restart-replay test yet (found by the review of #743 by listing every scope in
+  `internal/executiongrant`): the checkpoint execution scopes other than the transition launch (suspend, resume,
+  abort, cleanup, collect, discovery, recovery and refusal probes, cold recovery, launch, contained recovery and
+  disposal, resume disposal and retirement, the transition ambiguous, cleanup, collect, disposal, predecessor
+  disposal, terminal and ownership-observation scopes); ordinary-resume cleanup, disposal, recovery and repair;
+  snapshot export begin, read and release; publication-restore abort (begin is argued from
+  `TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort`); reboot collection, inventory preparation and prepared
+  retirement; qualification provenance acceptance; and the warm file-stream lookup and release.
+- A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
+  and the generation change is tested for every route that binds it.

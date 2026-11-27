@@ -146,6 +146,19 @@ groups:
           description: "A helper, jailer or VMM in the helper cgroup, or another host process, was OOM-killed in the last 15 minutes."
           runbook_url: docs/runbooks/alerts.md#agentscloudnodeoomkill
 
+      # OPS-10: the helper's fd count against its own soft RLIMIT_NOFILE. NaN
+      # (no reply, or a helper without the metrics route) never fires.
+      - alert: AgentsCloudNodeHelperFDsNearLimit
+        expr: agents_cloud_node_helper_open_fds > 0.9 * agents_cloud_node_helper_max_fds
+        for: 10m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The privileged helper is close to its open-file limit"
+          description: "The helper has had more than 90 % of its RLIMIT_NOFILE open for 10 minutes; at the limit, launches, relays and guest calls fail to open files or sockets."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodehelperfdsnearlimit
+
       - alert: AgentsCloudNodePublicationJournalRetireRefused
         expr: agents_cloud_node_publication_journal_records{record="retire_refused"} > 0
         for: 1h

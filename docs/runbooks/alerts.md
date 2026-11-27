@@ -103,6 +103,12 @@ the escalation, rather than editing the rule.
   [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring) and the preview
   certificate by
   [AgentsCloudPreviewCertificateExpiring](#agentscloudpreviewcertificateexpiring).
+- **Launch stage failures and slow stages, relay traffic.** The helper's
+  launch stage and relay byte metrics ([OPS-10](../security/findings-register.md#ops-10))
+  have dashboards but no alert rule. Their thresholds depend on the image,
+  the host and the expected load, and nobody has measured them on a real
+  node yet, so choosing them is left to an operator. The query set below
+  has starting queries.
 - **Tracing backend.** Trace context is in logs only
   ([trace context](../observability.md#trace-context)): to follow one
   operation, search the control-plane, node-agent and helper journals for its
@@ -132,6 +138,10 @@ chart these families too):
 | Node volume free ratio | `agents_cloud_node_filesystem_free_bytes / agents_cloud_node_filesystem_size_bytes` |
 | Helper call p95 | `histogram_quantile(0.95, sum by (le, call) (rate(agents_cloud_node_helper_call_duration_seconds_bucket[30m])))` |
 | Node worker errors | `increase(agents_cloud_node_worker_errors_total[1h])` |
+| Helper fd headroom | `agents_cloud_node_helper_open_fds / agents_cloud_node_helper_max_fds` |
+| Launch stage p95 | `histogram_quantile(0.95, sum by (le, path, stage) (rate(agents_cloud_node_helper_launch_stage_seconds_bucket[30m])))` |
+| Launch failures by stage | `increase(agents_cloud_node_helper_launch_stage_failures_total[1h]) > 0` |
+| Relay traffic | `sum by (relay, direction) (rate(agents_cloud_node_relay_bytes_total[5m]))` |
 
 ## Before acting on any alert
 
@@ -152,7 +162,10 @@ start, or its metrics listener is unreachable.
    `database initialization failed` means the database was unreachable or
    `migrations.Apply` refused (checksum or identity drift, or a database
    with a migration version this binary does not know); other refusals name
-   the configuration or listener.
+   the configuration or listener. `database migration timed out` means the
+   pending migrations ran past their 30-second ceiling and rolled back; for
+   migration `0080`, build its indexes beforehand
+   ([upgrade](../operator/upgrade.md#control-plane)).
 2. Run `vmctl diagnostics --config …` (without `--offline`) for the `schema`
    state (`current`, `incomplete`, `drift`, `unknown`) and the database
    category (`credential_unreadable`, `configuration_invalid`, `unavailable`).
@@ -457,7 +470,7 @@ node CA … cannot cover a node certificate` at startup in this state.
 
 The three node CA gauges are NaN only when no node CA is configured. A
 configured CA that cannot be read or loaded stops the control plane at
-startup (`cmd/control-plane/main.go:114-137`), so
+startup (`cmd/control-plane/main.go:120-143`), so
 [AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
 configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
 nodes then fail mutual TLS and
@@ -689,6 +702,36 @@ helper stop receipt.
 2. Find the killed process in the kernel log (`journalctl -k`). Reconcile the
    affected machines through the normal lifecycle; do not assume a runtime
    stopped until the node reports it.
+
+### AgentsCloudNodeHelperFDsNearLimit
+
+The privileged helper has had more than 90 % of its open-file limit in use for
+10 minutes ([OPS-10](../security/findings-register.md#ops-10)). The node agent
+reads `agents_cloud_node_helper_open_fds` and `agents_cloud_node_helper_max_fds`
+from the helper every 30 s. The limit is the helper's soft `RLIMIT_NOFILE`
+after the Go runtime has raised it to the hard limit. At the limit, launches,
+relay streams and guest calls start failing because the helper cannot open
+files or sockets.
+
+1. Compare the trend on the node dashboard (*Helper open fds*) with
+   *Relay connections* and *Launches by outcome*. Fds that track relay
+   connections or running machines are load. Fds that keep rising while both
+   are flat are a leak.
+2. Check `agents_cloud_node_helper_goroutines` and
+   `agents_cloud_node_helper_cgroup_pids` for the same trend.
+3. A leak needs a helper restart in a maintenance window
+   (`systemctl restart agents-cloud-helper.service`): drain the node first,
+   because a restart interrupts in-flight helper calls. Keep the
+   `ls -l /proc/$(systemctl show -p MainPID --value agents-cloud-helper.service)/fd | wc -l`
+   count and a diagnostics bundle for the bug report. Do not raise the limit
+   to hide a leak.
+
+The alert stays quiet when the values are unknown (NaN), for example when the
+helper predates the metrics route (REV_S3) or the last poll failed. A blind
+alert is visible as `agents_cloud_node_helper_process_metrics_up == 0` (the
+*Helper goroutines* panel charts it); on a REV_S3 helper that is expected until
+the helper is upgraded, otherwise check the helper socket and the helper's
+journal.
 
 ### AgentsCloudNodeWorkerErrors
 

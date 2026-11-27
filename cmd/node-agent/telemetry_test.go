@@ -173,7 +173,19 @@ func TestNodeSeriesWithinCap(t *testing.T) {
 	m.observeFilesystems()
 	for _, k := range append(append([]string(nil), relayKinds...), "unknown") {
 		m.relay(k, 1)
+		m.relayTraffic().Bytes(k, 1, 1)
+		m.relayTraffic().Connections(k, 1)
 	}
+	// Launch stage series are exported from start, for every path and stage.
+	var launch hostruntime.LaunchStageSnapshot
+	m.observeHelper(helperReply(time.Unix(1, 0), 1, launch), nil)
+	for p := range launch.Stages {
+		for st := range launch.Stages[p] {
+			launch.Stages[p][st].Failures, launch.Stages[p][st].Overflow = 1, 1
+		}
+		launch.Launches[p] = [3]uint64{1, 1, 1}
+	}
+	m.observeHelper(helperReply(time.Unix(1, 0), 1, launch), nil)
 	for _, w := range nodeWorkerKinds {
 		m.workerError(w)
 	}
