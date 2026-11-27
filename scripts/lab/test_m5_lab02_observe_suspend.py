@@ -461,6 +461,7 @@ class Fields(Suspend):
         os.symlink(str(self.ws), str(self.W))
         out = self.run_payload(code=3)
         self.assertEqual(out.splitlines()[4], 'owner_workspace present=unsafe reason=symlink')
+        self.assertEqual(self.field(out, 'owner_workspace'), 'owner_workspace present=unsafe reason=symlink')   # one line, never also present=no
         self.refused(out, 'owner_workspace')
         self.assertIn('\nsuspend_intent present=no\n', out)
         self.W.unlink()
@@ -530,6 +531,22 @@ class Vmm(Suspend):
             self.at('/proc/%d/task/%d' % (PID, PID + 3)).rmdir()
             self.task(PID, PID + 9, 'fc_vcpu 1', 700, 30)
         self.assertIn('\nvmm_paused pid=5890 vcpu_threads=2 utime_stime_delta=threads_changed\n', self.sampled(swap))
+
+    def test_a_replaced_process_is_never_the_session(self):
+        """The same PID after the sample with another start, cgroup, name or --id: pid_changed, threads unchanged."""
+        p = self.at('/proc/%d' % PID)
+        stat_line = (p / 'stat').read_text()
+        cases = [('stat', stat_line.replace(' 123456 ', ' 123457 ')),
+                 ('cgroup', '0::%s\n' % (CGROUP[:-2] + 'ee')),
+                 ('status', (p / 'status').read_text().replace('Name:\tfirecracker', 'Name:\tjailer')),
+                 ('cmdline', '\0'.join(('firecracker', '--id', 'ee' * 16)) + '\0')]
+        self.assertEqual(stat_line.count(' 123456 '), 1)
+        for name, replaced in cases:
+            original = (p / name).read_text()
+            out = self.sampled(lambda: self.write(p / name, replaced, 0o644))
+            self.assertIn('\nvmm_paused pid=5890 vcpu_threads=2 utime_stime_delta=pid_changed\n', out, name)
+            self.write(p / name, original, 0o644)
+        self.assertIn('\nvmm_paused pid=5890 vcpu_threads=2 utime_stime_delta=0\n', self.run_payload())
 
 
 class ReadOnly(Suspend):

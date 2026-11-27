@@ -38,10 +38,13 @@
 # - vmm_paused pid= vcpu_threads= utime_stime_delta=: the session's Firecracker,
 #   found as observe-runtime.sh finds VMMs (/proc/<pid>/status Name), and only the
 #   one in the session cgroup /system.slice/agents-cloud-helper.service/persistent/<OWNER>
-#   (cgroup.go:3,6; persistent_linux.go:127) with `--id <OWNER>` in its arguments;
+#   (cgroup.go:3,6; persistent_linux.go:127,265,270) with `--id <OWNER>` in its
+#   arguments (the jailer's, persistent_linux.go:256, which it passes on at exec);
 #   then two reads 5 s apart of /proc/<pid>/task/*/stat for its `fc_vcpu N`
 #   threads: their count and the sum of utime+stime ticks gained between the reads
-#   (0 for a paused guest). pid=none or pid=ambiguous otherwise;
+#   (0 for a paused guest; threads_changed when the vCPU threads differ). After the
+#   second read the PID must still be that Firecracker with the same start ticks,
+#   else utime_stime_delta=pid_changed. pid=none or pid=ambiguous otherwise;
 # - artifact_store ck_present= ownership_present=, for W/checkpoint-artifacts/<CHECKPOINT>
 #   and <CHECKPOINT>.ownership.json (persistent_checkpoint_manager.go:166;
 #   internal/checkpoint/store.go:392,397): lstat only.
@@ -308,6 +311,11 @@ def session_vmm(pid):
     return cgroup == SESSION_CGROUP and any(a == '--id' and b == owner for a, b in zip(args, args[1:]))
 
 
+def start_ticks(pid):
+    s = text(PROC + '%s/stat' % pid)
+    return s[s.rindex(')') + 2:].split()[19]
+
+
 def vcpu_ticks(pid):
     """{tid: utime+stime} of every fc_vcpu thread."""
     out = {}
@@ -332,10 +340,13 @@ if len(pids) != 1:
     print('vmm_paused pid=%s vcpu_threads=0 utime_stime_delta=none' % ('none' if not pids else 'ambiguous'))
 else:
     try:
+        born = start_ticks(pids[0])
         first = vcpu_ticks(pids[0])
         time.sleep(SAMPLE_SECONDS)
         second = vcpu_ticks(pids[0])
         delta = 'none' if not first and not second else sum(second.values()) - sum(first.values()) if set(first) == set(second) else 'threads_changed'
+        if start_ticks(pids[0]) != born or not session_vmm(pids[0]):
+            delta = 'pid_changed'   # not the process selected: never report its threads as the session's
         print('vmm_paused pid=%s vcpu_threads=%d utime_stime_delta=%s' % (pids[0], len(second), delta))
     except (OSError, ValueError, IndexError) as e:
         print('vmm_paused pid=%s vcpu_threads=unreadable utime_stime_delta=unreadable %s' % (pids[0], type(e).__name__))
