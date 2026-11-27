@@ -426,7 +426,9 @@ func TestOtherRequestsKeepPerCallTimeout(t *testing.T) {
 		{"inspect", func() error { _, err := c.Inspect(ctx); return err }},
 		{"pause", func() error { return c.Pause(ctx) }},
 		{"resume", func() error { return c.Resume(ctx) }},
-		{"snapshot-load", func() error { return c.LoadSnapshot(ctx, LoadSnapshot{MemoryPath: "/memory.bin", StatePath: "/state.bin"}) }},
+		{"snapshot-load", func() error {
+			return c.LoadSnapshot(ctx, LoadSnapshot{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+		}},
 	}
 	for _, tc := range calls {
 		started := time.Now()
