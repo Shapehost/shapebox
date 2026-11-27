@@ -181,12 +181,23 @@ const (
 	RecoveryRefusalQualificationProvenance = "qualification_provenance_history"
 )
 
-// inventoryRefusedOwnerFamilies maps an owner-directory family with no
-// adapter to its typed refusal.
+// inventoryRefusedOwnerFamilies maps an owner-directory family, or an
+// owner-root record file, with no adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
 	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
 	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// The owner-root restore and import markers (CKP-06 A0): files, not
+	// directories, written into fleet/<owner>/ by a snapshot restore
+	// (persistent_snapshot_restore.go) and a publication import
+	// (publication_import.go, publication_import_allocation_linux.go).
+	// Their adapter is slice R1 of
+	// docs/design/reboot-inventory-remaining-families.md.
+	"restore.json":                     RecoveryRefusalSnapshotPublicationHistory,
+	"restore-prepared.json":            RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import.json":          RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-prepared.json": RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-disks.json":    RecoveryRefusalSnapshotPublicationHistory,
 }
 
 // inventoryRefusedRootContexts maps a registered-root child with no adapter
