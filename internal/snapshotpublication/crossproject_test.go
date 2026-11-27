@@ -352,3 +352,46 @@ func TestCrossProjectCollectionPlanRefusedBeforeIO(t *testing.T) {
 		}
 	}
 }
+
+// The project is the one key segment a caller supplies. Every engine entry
+// refuses a project ID that could leave its prefix or alias another project
+// (separators, dot segments, encoded or look-alike characters, invisible
+// characters, overlong) before any backend call.
+func TestCrossProjectHostileProjectIDRefusedBeforeIO(t *testing.T) {
+	f := publishCross(t)
+	ctx := context.Background()
+	for _, project := range []string{
+		"", "/", "..", ".", "tenant-a/", "/tenant-a", "../tenant-a", "tenant-b/../tenant-a", "tenant-b/chunks",
+		"tenant-a%2F", "tenant-a\\x", "tenant-a\x00", "tenant-a\n", " tenant-a", "tenant-a ",
+		"t\u0435nant-a", "tenant\u200b-a", "tenant\uff0fa", "tenant-a\u0301", strings.Repeat("p", 129),
+	} {
+		s := crossSource(projectB, f.root, f.data)
+		s.ProjectID = project
+		r, d := make(memoryOutput, len(f.root)), make(memoryOutput, len(f.data))
+		ref := ManifestRef{ID: collectC, Version: 1, Source: s}
+		for name, call := range map[string]func() error{
+			"publish": func() error {
+				_, e := f.engine.Publish(ctx, s, collectC, bytes.NewReader(f.root), bytes.NewReader(f.data))
+				return e
+			},
+			"publishv2": func() error {
+				_, e := f.engine.PublishV2(ctx, s, collectD, snapshotexport.EncoderProfileV2, bytes.NewReader(f.root), bytes.NewReader(f.data))
+				return e
+			},
+			"lookup":  func() error { _, e := f.engine.Lookup(ctx, s, f.v1); return e },
+			"verify":  func() error { _, e := f.engine.VerifyVersioned(ctx, s, f.v2, snapshotexport.VersionV2); return e },
+			"restore": func() error { _, e := f.engine.RestorePinnedToScratch(ctx, s, f.v1, f.v1SHA, r, d); return e },
+			"sweep": func() error {
+				_, e := f.engine.Collect(ctx, f.backend, CollectionPlan{Target: ref, Sweep: true})
+				return e
+			},
+		} {
+			if err := call(); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("%s %q: %v, want invalid", name, project, err)
+			}
+			if calls := f.backend.reset(); len(calls) != 0 {
+				t.Fatalf("%s %q: backend calls %v", name, project, calls)
+			}
+		}
+	}
+}
