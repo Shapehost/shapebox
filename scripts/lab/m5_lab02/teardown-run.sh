@@ -43,7 +43,7 @@ BOOT=462f4777-1321-45d4-9d3e-eb7388c580bf
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse 'lab02 is not on the installation boot; stop and escalate (runbook M: after a reboot r4 refuses)'
 T=/opt/agents-cloud-lab/m5-teardown-20261127/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d'
 [[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the r4 merge)'
 echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'teardown binary is not root 0500 single-link (send teardown-stage.sh WHAT=binary)'
