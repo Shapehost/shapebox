@@ -58,7 +58,7 @@ window report is merged and cited in the register row.
 | BRW-16 cross-project denial and live membership revocation | A1, A2 | exists |
 | BRW-22 membership removal during active file I/O | A3 | exists |
 | BRW-23 preview hostile guest and revocation | V1, V2 | V2 exists if the install enables preview; V1 **MISSING** |
-| BRW-14 (fixed in source; optional installed re-run) | G1 | partly: the injection exists, the browser-side wire read is **MISSING** |
+| BRW-14 (fixed in source; optional installed re-run) | G1 | partly: the reviewed kill text exists, its installed exec adapter and the browser-side wire read are **MISSING** |
 
 So with today's tools this window closes at most BRW-16, BRW-17, BRW-22 and
 LAB-21. It can also close LAB-23 if a second W1 run follows the restarts. It
@@ -141,7 +141,7 @@ retry it.
 
 | ID | Surface | Inject | Expected | Evidence |
 | --- | --- | --- | --- | --- |
-| **G1** | terminal (BRW-14), desktop, file stream | SIGKILL of the guest agent's main process through guest exec, with the reviewed script text `KILL` from `scripts/lab/guest_agent_crash_fixture.py:29-37`, sent as `{"argv":["/bin/sh","-c",KILL,"sh",PID,STARTTIME],"env":[],"cwd":"/","timeout_ms":30000,"max_output_bytes":16384}` to `vmctl user exec … --command-stdin --request lw2-g1-kill --wait=true --interval 1s` (the payload shape the workflow runner uses, `scripts/lab/persistent_user_workflow.py:322`) | the kill exec answers `completed` or `unknown` (`scripts/lab/guest_agent_crash_fixture.py:71`) and is **not** retried; guest `NRestarts` +1, same guest boot ID; the old shell is gone; a reattach closes 4422 `session_unavailable`; only an explicitly created new terminal works | exec answer, guest snapshots before and after (the fixture's `SNAPSHOT` script, same file), browser close code. **MISSING:** a browser-side reader for the still-attached `rejected`/`stale_epoch` frames on an installed host |
+| **G1** | terminal (BRW-14), desktop, file stream | SIGKILL of the guest agent's main process through guest exec. **MISSING:** a small committed adapter that imports `SNAPSHOT`, `KILL` and `parse_snapshot` from `scripts/lab/guest_agent_crash_fixture.py` (`KILL` is `:29-37`), runs the snapshot through `vmctl user exec`, then sends the kill exactly once as `{"argv":["/bin/sh","-c",KILL,"sh",PID,STARTTIME],"env":[],"cwd":"/","timeout_ms":30000,"max_output_bytes":16384}` to `vmctl user exec … --command-stdin --request lw2-g1-kill --wait=true --interval 1s` (the payload shape the workflow runner uses, `scripts/lab/persistent_user_workflow.py:322`), with `PID` and `STARTTIME` from the parsed snapshot, and snapshots again. Never hand-copy the script texts into a JSON payload | the kill exec answers `completed` or `unknown` (`scripts/lab/guest_agent_crash_fixture.py:71`) and is **not** retried; guest `NRestarts` +1, same guest boot ID; the old shell is gone; a reattach closes 4422 `session_unavailable`; only an explicitly created new terminal works | exec answer, guest snapshots before and after (the fixture's `SNAPSHOT` script, same file), browser close code. **MISSING:** a browser-side reader for the still-attached `rejected`/`stale_epoch` frames on an installed host |
 | **N1** | streams being opened or renewed | **MISSING**: a reviewed, pinned QGA payload that adds an owned nftables table `agents_cloud_drill` on lab02, dropping only the node agent's own traffic to the CP listener (match the node unit's UID; never the SSH or browser path), and removes it. Pattern: [resilience drills, scope](resilience-drills.md#scope-and-authority) | 4503 `node_unavailable` or 4504 `node_timeout` for new opens; no machine marked stopped from heartbeat age; after removal, reconnect with no duplicate runtime | table listing before, during and after; node journal; VMM list |
 | **N2** | browser | stop the Mac's owned SSH tunnel supervisor (the M3 tunnel, a new supervisor name per window) | the page sees 1006 with no frame; after the tunnel is back, a reconnect works within the dashboard's rule | supervisor log, the page's status text |
 | **T1** | terminal, desktop | **MISSING**: a client that holds an issued ticket past `expires_at` and then presents it | 4410 `ticket_expired`; the ticket is not consumed by another session | — |
@@ -179,8 +179,8 @@ retry it.
 2. Run **W1**. If it fails, stop the window: settle, report, run nothing else.
 3. Run **A1**, then **A2** and **A3** with fresh fixture machines.
 4. Run **L1**, **L2** and **J1** on one running fixture machine.
-5. Run **G1** on a fresh machine with an open terminal, desktop and file
-   stream.
+5. Run **G1** (once its adapter is committed) on a fresh machine with an
+   open terminal, desktop and file stream.
 6. Run **R1**, then (after `observe-settled.sh` shows the node Ready) **R2**,
    each with a terminal, desktop and file stream open. Then N2.
 7. Run the LAB-23 follow-up: a second W1 on a new config (never a second

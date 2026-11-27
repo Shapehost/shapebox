@@ -83,9 +83,9 @@ listener (interim; see above):
 ```bash
 # Mac, release-N checkout, network-less container (module cache fetched first, as for the release):
 CGO_ENABLED=0 GOOS=linux GOARCH=<the provider VM's uname -m as a Go arch> go test -c -tags integration -o /out/snapshotstore.test ./internal/snapshotstore
-# Provider VM, as an unprivileged account, with the test-admin credential from its root-only file:
+# Provider VM, as an unprivileged account; the test-admin credential is in $CRED, a 0600 file that account owns (line 1 key ID, line 2 secret), never typed on the command line:
 AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:<port> AGENTS_CLOUD_TEST_S3_BUCKET=lw9-test-plain \
-AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID=… AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY=… \
+AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID="$(sed -n 1p "$CRED")" AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY="$(sed -n 2p "$CRED")" \
   ./snapshotstore.test -test.run '^TestContract' -test.v -test.count=1
 ```
 
