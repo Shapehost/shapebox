@@ -242,6 +242,24 @@ func TestSEC15CheckpointExecutionReplayAcrossHelperRestart(t *testing.T) {
 			})
 		}
 	})
+	t.Run("cold-launch-recovery", func(t *testing.T) {
+		f, c, _, _, _ := coldLaunchedFixture(t)
+		first, e := f.recoverCheckpointColdLaunch(ctx, c, noColdLaunchResources, noColdLaunchResources)
+		if e != nil || !first.ValidFor(c) {
+			t.Fatal("launch recovery", e)
+		}
+		roots := []string{f.p.Workspace, f.dir}
+		n := restartedCheckpointFleet(t, f)
+		sec15ReplayUnchanged(t, "launch recovery", roots, snapshotHash(first), func() (string, error) {
+			r, e := n.recoverCheckpointColdLaunch(ctx, c, noColdLaunchResources, noColdLaunchResources)
+			return snapshotHash(r), e
+		})
+		n = restartedCheckpointFleet(t, n)
+		sec15RefusedUnchanged(t, "cold recovery replay after launch recovery", roots, func() error {
+			_, e := n.ColdRecoverCheckpoint(ctx, c.Cold)
+			return e
+		})
+	})
 	t.Run("cold-contained-recovery", func(t *testing.T) {
 		f, c, _, _, _ := coldContainedFixture(t)
 		first, e := f.recoverCheckpointColdContained(ctx, c, noContainedResources, recordedContainedDrain)
