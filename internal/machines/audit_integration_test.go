@@ -483,7 +483,7 @@ func TestAuditMixedProducersConcurrently(t *testing.T) {
 	replays := make(chan bool, receipts)
 	for i := range quotas {
 		next := q
-		next.Machines += i + 1
+		next.Machines += int64(i + 1)
 		wg.Go(func() { quotaErrs <- s.ConfigureQuota(ctx, "admin", "project", next) })
 	}
 	for range receipts {
