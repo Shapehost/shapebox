@@ -113,7 +113,7 @@ anything under a `private/`.
 
 | Check | Observed | |
 | --- | --- | --- |
-| W2″'s `$I` | `~/.local/share/agents-cloud-tools/m5-lab02-install-20261127` (`drwx------`, uid 501), per the W2″ report ([draft PR #777](https://github.com/ccycv/agents-cloud/pull/777), branch `codex/m5-w2pp-report`, head `5766f0f8`, Inputs: "`I = E = ~/.local/share/agents-cloud-tools/m5-lab02-install-20261127/`, secrets under `$I/private`"). It is neither `install-20261121` nor `install-20261122` | = |
+| W2″'s `$I` | `~/.local/share/agents-cloud-tools/m5-lab02-install-20261127` (`drwx------`, uid 501), per the W2″ report ([PR #777](https://github.com/ccycv/agents-cloud/pull/777), branch `codex/m5-w2pp-report`, read at draft head `5766f0f8`; merged later at head `a272293b` with no change to the quoted lines or to the absence of `install-20261122`; Inputs: "`I = E = ~/.local/share/agents-cloud-tools/m5-lab02-install-20261127/`, secrets under `$I/private`"). It is neither `install-20261121` nor `install-20261122` | = |
 | The W2″ report | no occurrence of `install-20261122` | = |
 | The W3″ brief (`…/scratchpad/briefs/w3pp.txt`, `aefa3445…`, 8,726 B) | `$I = ~/.local/share/agents-cloud-tools/m5-lab02-install-20261127 (DAY2 20261127)`, a new evidence directory `m5-lab02-w3pp-<DAY>`, and the rule never to open `private/`. It does not mention `20261122` anywhere | = |
 | W3″'s evidence directory | `m5-lab02-w3pp-20261127` exists (`drwx------`), new | = |
@@ -206,7 +206,7 @@ The 38 keep lines:
   `template.json`;
 - the two `state-*` directories, each with its `.lock`;
 - 11 `state-admin/request-*.json`;
-- 8 `state-operator/request-*.json`.
+- 7 `state-operator/request-*.json`.
 
 **Deviations from M-A's list.** M-A had 7 removes and 42 keeps.
 - **Removes:** the same seven paths and classes. The only difference is size:
@@ -220,7 +220,7 @@ The 38 keep lines:
   setup requests (`capacity`, `enroll`, `policy-a`, `policy-b`, `quota`,
   `target-operator`, `template`, `user-operator`), W3′'s `w3p-dispose` and
   `w3p-retire`, and `m5-20261123-policy`.
-- **`state-operator` requests:** 8 against M-A's 16. They are W3′'s
+- **`state-operator` requests:** 7 against M-A's 16. They are W3′'s
   `w3p-create`, `w3p-resume-1`, `w3p-suspend-1` and `exec-…-w3p-meminfo`, and
   the exec requests `m5c-probe-95d68320…`, `m5c-probe-ad1ac74c…` and
   `m5c-start-aeb51e45…`.
