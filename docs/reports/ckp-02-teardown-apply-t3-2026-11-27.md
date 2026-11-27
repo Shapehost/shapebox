@@ -122,7 +122,20 @@ New tests:
 - a non-lab `Decision` refused at binding;
 - plans of another scope (including `read_only_plan_t1_t2`) refused before any change;
 - a re-digested plan that forges the lab binding refused as `plan_changed`;
-- six kinds of planted anchor, at the anchor and its `.creating` name.
+- eight kinds of planted anchor, at the anchor and its `.creating` name;
+- a forwarding rollback done outside the run, found on a resume, refused and not re-run.
+
+**Review mutants: 20, all killed.** They are listed in the PR review comment and include
+the cross-filesystem precheck and its comparison, the fstatat-only secret paths in the
+planner and apply, the binding's lab check, Apply's use and verification check,
+confirmation, the boot check, the plan SHA-256, the re-derivation compare, the post-check
+of a step with a result, the resume precheck, the cgroup check, the anchor owner record,
+the anchor mode, owner and group, both verify checks, the non-idempotent post-state rule
+and the mount-inside check. The first pass had two survivors: an empty `.creating`
+anchor with the wrong mode or group, and a rollback found done without an intent. It
+also had four mutants that did not compile. New tests kill both survivors, and the four
+were rewritten so that they compile. All runs used one unprivileged `golang:1.27.3`
+container as root on the lab host, with a private GOCACHE. Systemd was the fake seam.
 
 The gate stays an attestation: the tool cannot tell a lab host from a production host,
 and the operator page says so.

@@ -277,6 +277,8 @@ func TestApplyRefusesForgedLabBinding(t *testing.T) {
 // Anchor paths planted before the first archive: a regular file, a FIFO or
 // a symlink at the anchor or its .creating name, and a directory owned by
 // another user, are refused, and the planted object survives untouched.
+// For an empty .creating, "readable" and "other gid" are refused only by
+// the anchor's own mode and group check (no ancestor rule applies).
 func TestApplyPlantedAnchorKinds(t *testing.T) {
 	for name, plant := range map[string]func(f *applyFixture, path string){
 		"file":       func(f *applyFixture, p string) { f.write(p, []byte("x"), 0600, 0, 0) },
@@ -284,10 +286,8 @@ func TestApplyPlantedAnchorKinds(t *testing.T) {
 		"symlink":    func(f *applyFixture, p string) { os.Symlink("/etc/other", f.host(p)) },
 		"other uid":  func(f *applyFixture, p string) { f.mkdir(p, 0700, int(serviceinstall.UID), 0) },
 		"group dir":  func(f *applyFixture, p string) { f.mkdir(p, 0770, 0, 0) },
-		// Only the anchor's own mode and group check refuses these two as
-		// an empty .creating (no ancestor rule applies).
-		"readable":  func(f *applyFixture, p string) { f.mkdir(p, 0755, 0, 0) },
-		"other gid": func(f *applyFixture, p string) { f.mkdir(p, 0700, 0, int(serviceinstall.GID)) },
+		"readable":   func(f *applyFixture, p string) { f.mkdir(p, 0755, 0, 0) },
+		"other gid":  func(f *applyFixture, p string) { f.mkdir(p, 0700, 0, int(serviceinstall.GID)) },
 		"nonempty c": func(f *applyFixture, p string) { f.mkdir(p, 0700, 0, 0); f.mkdir(p+"/x", 0700, 0, 0) },
 	} {
 		for _, suffix := range []string{"", ".creating"} {
