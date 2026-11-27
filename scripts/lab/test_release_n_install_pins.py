@@ -51,7 +51,7 @@ CANDIDATE_FILE_PINS = ('root.ext4', 'data.ext4', 'build-manifest.json', 'SHA256S
 # later merges changed without changing behaviour, so on this base it fails exactly
 # these two tests and no other. The test file stays at its pin (changing it would move
 # a frozen M5 row); this list is the allow-list, and each entry is checked both ways:
-# the frozen spelling is gone and the behaviour-preserving spelling is present.
+# the frozen spelling is gone and every behaviour-preserving spelling is present.
 G3_TEST = 'scripts/lab/test_m5_lab02_install.py'
 G3_TEST_PIN = '43dc5494360289b6c09868657efac59128118ab08d7494292d733893a621c239'
 G3_SOURCE_DRIFT = {
@@ -60,13 +60,16 @@ G3_SOURCE_DRIFT = {
     'ConfigTests.test_installer_data_dir_is_the_lab_mount_and_runtime_lives_on_it': (
         'internal/localhelper/server.go',
         'installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)',
-        'return installer.ValidateRuntimeWorkspace(s, qualificationProfile.Workspace)'),
+        ('return installer.ValidateRuntimeWorkspace(s, qualificationProfile.Workspace)',)),
     # #657 (67abea4d, allow-probe retry): the NetworkRebind guard moved into
     # qualificationRebindProof/sessionRebindProof, both still requiring it.
     'CapacityTests.test_image_sizes_and_manifest_are_the_minimal_builders': (
         'internal/machines/checkpoint_network.go',
         '!evidence.NetworkRebind',
-        'json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed()'),
+        ('return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed()\n}',
+         'return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed() '
+         '&& evidence.Network.AllowRetry == nil\n}',
+         'if !qualificationRebindProof(raw) {', 'if !sessionRebindProof(raw) {')),
 }
 
 
@@ -194,7 +197,8 @@ class ReleaseNInstallPins(unittest.TestCase):
             source = (ROOT / path).read_text(encoding='utf-8')
             self.assertIn(repr(frozen), g3_test, name)
             self.assertNotIn(frozen, source, '%s: the frozen spelling is back; drop it from G3_SOURCE_DRIFT' % name)
-            self.assertIn(current, source, '%s: the source moved again; review it before allowing it' % name)
+            for spelling in current:
+                self.assertEqual(source.count(spelling), 1, '%s: %r moved again; review it before allowing it' % (name, spelling))
 
     @unittest.skipIf(sys.version_info < (3, 11), "G3's test needs Python 3.11 (hashlib.file_digest)")
     def test_g3_test_fails_only_on_the_allow_listed_source_drift(self):
