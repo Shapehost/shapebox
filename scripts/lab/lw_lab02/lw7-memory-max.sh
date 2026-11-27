@@ -202,9 +202,12 @@ def restore(before):
     A signal during the restore is recorded and does not interrupt it."""
     guard['quiet'] += 1
     try:
-        return restore_once(before)
+        ok = restore_once(before)
     finally:
         guard['quiet'] -= 1
+    if not guard['quiet'] and 'signal' in doc:
+        raise Interrupted(doc['signal'])  # the signal deferred during the restore ends the window now
+    return ok
 
 
 def restore_once(before):

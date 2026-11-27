@@ -759,6 +759,18 @@ class LW7MemoryMax(unittest.TestCase):
             self.assertEqual((f.h / 'memory.max').read_text().strip(), 'max')
             self.assertEqual(self.state(f), ['helper.lower.json', 'helper.result.json'])
 
+    def test_a_signal_during_the_restore_is_deferred_not_lost(self):
+        f = LW7Fixture(self)
+        c = f.compose('lw7-memory-max.sh', values('leaf'))
+        a = '        ok = restore_once(before)\n'
+        self.assertEqual(c.count(a), 1)
+        c = c.replace(a, '        os.kill(os.getpid(), signal.SIGTERM)\n' + a)
+        r = subprocess.run([BASH, '-c', c], capture_output=True, text=True, timeout=60, env=f.env)
+        d = json.loads(r.stdout)
+        self.assertEqual((r.returncode, d['verdict'], d['restore'], d['signal']), (4, 'window_FAILED', 'verified', 'SIGTERM'), r.stderr)
+        self.assertEqual(d['outcome'], 'interrupted SIGTERM')
+        self.assertEqual((f.h / 'persistent' / OPA / 'memory.max').read_text().strip(), str(1152 * MIB))
+
     def test_a_process_under_smoke_is_refused(self):
         f = LW7Fixture(self)
         write(f.h / 'smoke' / ('s' + OPC[1:]) / 'cgroup.procs', '')
