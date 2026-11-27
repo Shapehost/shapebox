@@ -433,7 +433,8 @@ func TestSEC15CheckpointTransitionGrantReplayAcrossHelperRestart(t *testing.T) {
 		t.Fatal("prepare", err)
 	}
 	e := TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
-	grant, err := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, e.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, now, now.Add(30*time.Second))
+	signed := time.Now().UTC()
+	grant, err := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, e.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, signed, signed.Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,10 +524,27 @@ func TestSEC15TransitionLaunchClaimRefusesReplayAfterRestart(t *testing.T) {
 		starts++
 		return nil, errors.New("replay reached the backend start")
 	}
+	// The identical authorization the launch recorded. Its grant validity is
+	// deliberately not re-checked here, so only the durable claim and source
+	// fence stand between the replay and a second launch.
+	raw, err := os.ReadFile(filepath.Join(m.p.Workspace, "persistent-checkpoints", c.Identity.OperationID+".transition-execution.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded TransitionExecutionAuthorization
+	if err = decode(raw, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	fenceOnly := func(claimed bool) error { return transitionLaunchSourceFence(context.Background(), m.p, c, claimed) }
 	for i := 0; i < 2; i++ {
-		_, err = m.executeTransitionResumeLocked(context.Background(), a, pins, verify, start)
-		if cause := TransitionResumeFailureCause(err); !errors.Is(err, ErrRecoveryRequired) || cause.Class != "recovery_required" {
-			t.Fatal("replayed launch", i, err, cause)
+		for name, attempt := range map[string]struct {
+			a      TransitionExecutionAuthorization
+			verify func(bool) error
+		}{"recorded": {recorded, fenceOnly}, "other": {a, verify}} {
+			_, err = m.executeTransitionResumeLocked(context.Background(), attempt.a, pins, attempt.verify, start)
+			if cause := TransitionResumeFailureCause(err); !errors.Is(err, ErrRecoveryRequired) || cause.Class != "recovery_required" {
+				t.Fatal("replayed launch", name, i, err, cause)
+			}
 		}
 	}
 	if starts != 0 {
