@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -56,6 +57,67 @@ func OperationType(action string) string {
 	default:
 		return "other"
 	}
+}
+
+// RetentionTables are the tables that grow without bound and that nothing
+// prunes yet (OPS-12, OPS-14): the outbox, and the runtime observations that
+// grow at least as fast (docs/design/outbox-retention.md F9b). The order
+// matches tableSizeQuery.
+var RetentionTables = []string{"outbox_events", "machine_runtime_observations"}
+
+// tableSizeQuery reads only the catalog and the statistics views, so its
+// cost does not grow with the tables. The names are fixed identifiers.
+const tableSizeQuery = `SELECT t.name,pg_total_relation_size(c.oid),c.reltuples::float8,
+ EXTRACT(EPOCH FROM clock_timestamp()-GREATEST(s.last_analyze,s.last_autoanalyze))::float8
+ FROM unnest(ARRAY['outbox_events','machine_runtime_observations']) WITH ORDINALITY AS t(name,ord)
+ JOIN pg_class c ON c.oid=to_regclass(t.name)
+ LEFT JOIN pg_stat_user_tables s ON s.relid=c.oid ORDER BY t.ord`
+
+// TableSize is one table's size as the catalog reports it.
+type TableSize struct {
+	Table string `json:"table"`
+	// Bytes is pg_total_relation_size: heap, indexes and TOAST.
+	Bytes int64 `json:"bytes"`
+	// RowsEstimated is the planner estimate pg_class.reltuples; nil before
+	// the first VACUUM or ANALYZE.
+	RowsEstimated *float64 `json:"rows_estimated,omitempty"`
+	// StatsAgeSeconds is the time since the last ANALYZE or autoanalyze, so
+	// the age of RowsEstimated; nil when the table was never analyzed.
+	StatsAgeSeconds *float64 `json:"stats_age_seconds,omitempty"`
+}
+
+func observeTableSizes(ctx context.Context, tx *sql.Tx) ([]TableSize, error) {
+	rows, e := tx.QueryContext(ctx, tableSizeQuery)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := make([]TableSize, 0, len(RetentionTables))
+	for rows.Next() {
+		var t TableSize
+		var tuples, age sql.NullFloat64
+		if e = rows.Scan(&t.Table, &t.Bytes, &tuples, &age); e != nil {
+			return nil, e
+		}
+		t.Table = boundedEnum(t.Table, RetentionTables)
+		// reltuples is -1 until the table is first vacuumed or analyzed.
+		if tuples.Valid && tuples.Float64 >= 0 {
+			v := tuples.Float64
+			t.RowsEstimated = &v
+		}
+		if age.Valid {
+			v := age.Float64
+			t.StatsAgeSeconds = &v
+		}
+		out = append(out, t)
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	if len(out) != len(RetentionTables) {
+		return nil, fmt.Errorf("table size snapshot found %d of %d tables", len(out), len(RetentionTables))
+	}
+	return out, nil
 }
 
 func boundedEnum(v string, allowed []string) string {
@@ -149,6 +211,9 @@ type ObservabilityCounts struct {
 	// OPS-07). The snapshot transaction itself is read-only, so it keeps
 	// succeeding against such a database and staleness cannot show it.
 	DatabaseReadOnly bool `json:"database_read_only"`
+	// Tables reports the catalog size of the RetentionTables, in that order
+	// (OPS-12, docs/design/outbox-retention.md §4.1).
+	Tables []TableSize `json:"tables"`
 }
 
 // NodeHeartbeatStaleAfter mirrors the heartbeat bound of the node_inventory
@@ -483,6 +548,9 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 		return out, e
 	}
 	if e = observeNodeHealth(ctx, tx, &out); e != nil {
+		return out, e
+	}
+	if out.Tables, e = observeTableSizes(ctx, tx); e != nil {
 		return out, e
 	}
 	return out, tx.Commit()
