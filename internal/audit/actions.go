@@ -84,11 +84,24 @@ var Actions = map[string]Spec{
 	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
 	"checkpoint.machine.delete":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
 
+	// Checkpoint operator route admissions (design §2.2): one action per
+	// route family, with the operations action in details.family. The node
+	// receipt that settles each one is a completion event (§4.1).
+	"checkpoint.dispose":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.repair":       {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.retire":       {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.cold_recover": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.transition":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"reboot.collect":          {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+
 	// Guest access whose record is pruned or overwritten today (design §1.3).
 	"exec.start":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
 	"terminal.attach": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
 	"preview.attach":  {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
 }
+
+// operatorDetails are the details of a checkpoint operator admission.
+var operatorDetails = map[string]Kind{"family": String}
 
 // Node revoke reason codes. The set is closed; none is the empty code.
 const (

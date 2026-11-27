@@ -284,3 +284,78 @@ func TestAuditHeadBusyRollsBackAction(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+// operatorFamilies maps each checkpoint operator operations action to the
+// audit action that records its admission (design §2.2).
+var operatorFamilies = map[string]string{
+	"machine.checkpoint.collect":                         "checkpoint.dispose",
+	"machine.checkpoint.cold-recover":                    "checkpoint.cold_recover",
+	"machine.checkpoint.cold-dispose":                    "checkpoint.dispose",
+	"machine.checkpoint.cold-recover-uncertain":          "checkpoint.cold_recover",
+	"machine.checkpoint.cold-recover-contained":          "checkpoint.cold_recover",
+	"machine.checkpoint.resume-retire":                   "checkpoint.retire",
+	"machine.checkpoint.resume-dispose":                  "checkpoint.dispose",
+	"machine.checkpoint.ordinary-resume-recovery":        "checkpoint.repair",
+	"machine.checkpoint.ordinary-resume-recovery-repair": "checkpoint.repair",
+	"machine.checkpoint.ordinary-resume-cleanup":         "checkpoint.dispose",
+	"machine.checkpoint.ordinary-resume-dispose":         "checkpoint.dispose",
+	"machine.checkpoint.ordinary-disposal-repair":        "checkpoint.repair",
+	"machine.checkpoint.ordinary-cleanup-repair":         "checkpoint.repair",
+	"machine.checkpoint-transition":                      "checkpoint.transition",
+	"machine.checkpoint-transition-cancel":               "checkpoint.transition",
+	"machine.checkpoint-transition-terminal":             "checkpoint.transition",
+	"machine.checkpoint-transition-ambiguous":            "checkpoint.transition",
+	"machine.checkpoint-transition-ambiguous-disposal":   "checkpoint.transition",
+	"machine.checkpoint-transition-predecessor-disposal": "checkpoint.transition",
+	"machine.checkpoint-transition-collect":              "checkpoint.transition",
+	"machine.checkpoint-transition-cleanup":              "checkpoint.transition",
+	"machine.checkpoint-transition-disposal":             "checkpoint.transition",
+	"machine.reboot.collect":                             "reboot.collect",
+}
+
+// wantOperatorAdmissions requires that every committed operator operation
+// has exactly one admission event naming it, with its family, project and
+// accepted outcome, that operation family has at least one, the actor is
+// actor, platform_admin is admin, and the chain verifies.
+func wantOperatorAdmissions(t *testing.T, ctx context.Context, db *sql.DB, family, actor string, admin bool) {
+	t.Helper()
+	rows, e := db.QueryContext(ctx, `SELECT o.id,o.project_id,o.action,a.action,a.details->>'family',a.project_id,a.outcome,a.actor_id,a.platform_admin,a.target_kind,(SELECT count(*) FROM audit_events x WHERE x.operation_id=o.id) FROM operations o LEFT JOIN audit_events a ON a.operation_id=o.id WHERE o.action=ANY($1)`, operatorFamilyKeys())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var id, project, opAction string
+		var action, got, eventProject, outcome, eventActor, kind sql.NullString
+		var platformAdmin sql.NullBool
+		var n int
+		if e = rows.Scan(&id, &project, &opAction, &action, &got, &eventProject, &outcome, &eventActor, &platformAdmin, &kind, &n); e != nil {
+			t.Fatal(e)
+		}
+		if n != 1 || action.String != operatorFamilies[opAction] || got.String != opAction || eventProject.String != project || outcome.String != "accepted" || kind.String != "machine" {
+			t.Fatalf("operation %s %s: %d events, %s %s %s %s %s", id, opAction, n, action.String, got.String, eventProject.String, outcome.String, kind.String)
+		}
+		if opAction == family {
+			seen++
+			if eventActor.String != actor || platformAdmin.Bool != admin {
+				t.Fatalf("operation %s %s: actor %s admin %v", id, opAction, eventActor.String, platformAdmin.Bool)
+			}
+		}
+	}
+	if e = rows.Err(); e != nil {
+		t.Fatal(e)
+	}
+	if seen == 0 {
+		t.Fatalf("no %s operation", family)
+	}
+	auditChainVerifies(t, ctx, db)
+}
+
+func operatorFamilyKeys() []string {
+	out := make([]string, 0, len(operatorFamilies))
+	for k := range operatorFamilies {
+		out = append(out, k)
+	}
+	return out
+}

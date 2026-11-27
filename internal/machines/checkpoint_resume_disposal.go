@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -173,7 +174,7 @@ func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, mac
 	if e = observationEvent(ctx, tx, operation, "operation.requested", 0, body); e != nil {
 		return zero, false, e
 	}
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.dispose", "machine.checkpoint.resume-dispose", project, machine, operation))
 }
 
 func disposalNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (CheckpointOperation, ResumeDisposalOperation, error) {

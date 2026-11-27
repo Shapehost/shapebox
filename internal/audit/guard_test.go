@@ -44,30 +44,30 @@ var operationSites = map[string]string{
 	"internal/machines/publication_cancellation.go snapshot.publish.cancel":                                              "publication.cancel via internal/machines/publication_cancel.go requestPublicationCancellation",
 	"internal/machines/checkpoint.go machine.suspend":                                                                    "pending: suspend (issuer recorded), slice S4",
 	"internal/machines/checkpoint_resume.go machine.resume":                                                              "pending: resume (issuer recorded), slice S4",
-	"internal/machines/checkpoint_collect.go machine.checkpoint.collect":                                                 "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_cold.go machine.checkpoint.cold-recover":                                               "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_cold_disposal.go machine.checkpoint.cold-dispose":                                      "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_cold_launch_recovery.go machine.checkpoint.cold-recover-uncertain":                     "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_cold_contained_recovery.go machine.checkpoint.cold-recover-contained":                  "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_resume_retirement.go machine.checkpoint.resume-retire":                                 "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_resume_disposal.go machine.checkpoint.resume-dispose":                                  "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_ordinary_recovery.go machine.checkpoint.ordinary-resume-recovery":                      "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_ordinary_recovery_repair.go machine.checkpoint.ordinary-resume-recovery-repair":        "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_ordinary_resume_cleanup.go machine.checkpoint.ordinary-resume-cleanup":                 "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_ordinary_resume_disposal.go machine.checkpoint.ordinary-resume-dispose":                "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_ordinary_disposal_repair.go machine.checkpoint.ordinary-disposal-repair":               "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_ordinary_cleanup_repair.go machine.checkpoint.ordinary-cleanup-repair":                 "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_admission.go machine.checkpoint-transition":                                 "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_cancel.go machine.checkpoint-transition-cancel":                             "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_terminal.go machine.checkpoint-transition-terminal":                         "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_ambiguous.go machine.checkpoint-transition-ambiguous":                       "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_ambiguous_disposal.go machine.checkpoint-transition-ambiguous-disposal":     "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_predecessor_disposal.go machine.checkpoint-transition-predecessor-disposal": "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_collect.go machine.checkpoint-transition-collect":                           "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_cleanup.go machine.checkpoint-transition-cleanup":                           "pending: checkpoint operator family, slice S4",
-	"internal/machines/checkpoint_transition_disposal.go machine.checkpoint-transition-disposal":                         "pending: checkpoint operator family, slice S4",
-	"internal/machines/reboot_collection.go machine.reboot.collect":                                                      "pending: system collection (reboot.*), slice S4",
-	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "pending: system collection (reboot.*), slice S4",
+	"internal/machines/checkpoint_collect.go machine.checkpoint.collect":                                                 "checkpoint.dispose",
+	"internal/machines/checkpoint_cold.go machine.checkpoint.cold-recover":                                               "checkpoint.cold_recover",
+	"internal/machines/checkpoint_cold_disposal.go machine.checkpoint.cold-dispose":                                      "checkpoint.dispose",
+	"internal/machines/checkpoint_cold_launch_recovery.go machine.checkpoint.cold-recover-uncertain":                     "checkpoint.cold_recover",
+	"internal/machines/checkpoint_cold_contained_recovery.go machine.checkpoint.cold-recover-contained":                  "checkpoint.cold_recover",
+	"internal/machines/checkpoint_resume_retirement.go machine.checkpoint.resume-retire":                                 "checkpoint.retire",
+	"internal/machines/checkpoint_resume_disposal.go machine.checkpoint.resume-dispose":                                  "checkpoint.dispose",
+	"internal/machines/checkpoint_ordinary_recovery.go machine.checkpoint.ordinary-resume-recovery":                      "checkpoint.repair",
+	"internal/machines/checkpoint_ordinary_recovery_repair.go machine.checkpoint.ordinary-resume-recovery-repair":        "checkpoint.repair",
+	"internal/machines/checkpoint_ordinary_resume_cleanup.go machine.checkpoint.ordinary-resume-cleanup":                 "checkpoint.dispose",
+	"internal/machines/checkpoint_ordinary_resume_disposal.go machine.checkpoint.ordinary-resume-dispose":                "checkpoint.dispose",
+	"internal/machines/checkpoint_ordinary_disposal_repair.go machine.checkpoint.ordinary-disposal-repair":               "checkpoint.repair",
+	"internal/machines/checkpoint_ordinary_cleanup_repair.go machine.checkpoint.ordinary-cleanup-repair":                 "checkpoint.repair",
+	"internal/machines/checkpoint_transition_admission.go machine.checkpoint-transition":                                 "checkpoint.transition via internal/machines/checkpoint_transition_transport.go admitCheckpointTransitionTx",
+	"internal/machines/checkpoint_transition_cancel.go machine.checkpoint-transition-cancel":                             "checkpoint.transition",
+	"internal/machines/checkpoint_transition_terminal.go machine.checkpoint-transition-terminal":                         "checkpoint.transition",
+	"internal/machines/checkpoint_transition_ambiguous.go machine.checkpoint-transition-ambiguous":                       "checkpoint.transition",
+	"internal/machines/checkpoint_transition_ambiguous_disposal.go machine.checkpoint-transition-ambiguous-disposal":     "checkpoint.transition",
+	"internal/machines/checkpoint_transition_predecessor_disposal.go machine.checkpoint-transition-predecessor-disposal": "checkpoint.transition",
+	"internal/machines/checkpoint_transition_collect.go machine.checkpoint-transition-collect":                           "checkpoint.transition",
+	"internal/machines/checkpoint_transition_cleanup.go machine.checkpoint-transition-cleanup":                           "checkpoint.transition",
+	"internal/machines/checkpoint_transition_disposal.go machine.checkpoint-transition-disposal":                         "checkpoint.transition",
+	"internal/machines/reboot_collection.go machine.reboot.collect":                                                      "reboot.collect",
+	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "reboot.collect",
 }
 
 // operationInsert matches an operations insert in any letter case and
@@ -169,7 +169,7 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 			if action, via, ok := strings.Cut(want, " via "); ok {
 				file, helper, _ := strings.Cut(via, " ")
 				want, recorder = action, files[file]
-				if helper == "" || !strings.Contains(recorder, helper+"(") || !strings.Contains(src, "func "+helper+"(") {
+				if helper == "" || !strings.Contains(recorder, helper+"(") || !regexp.MustCompile(`(?m)^func (\([^)]*\) )?`+regexp.QuoteMeta(helper)+`\(`).MatchString(src) {
 					t.Errorf("%s is mapped to %s, which does not call a helper of this file", key, via)
 				}
 			}
