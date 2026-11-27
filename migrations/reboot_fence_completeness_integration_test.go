@@ -88,6 +88,10 @@ var rebootFenceExemptTables = map[string]string{
 	// control plane's rotation phase and the node CAs it retired.
 	"node_ca_rotation": "installation-scoped node CA rotation phase; no machine lineage",
 	"node_ca_retired":  "retired node CA identities; installation scoped, no machine lineage",
+	// Publication credential holders (0080, SNP-06/SNP-13 S1) are an
+	// administrator's record of which node holds which bucket credential:
+	// node scoped, no machine lineage, and in S1 they grant nothing.
+	"snapshot_publication_credential_holders": "administrator record of a node's bucket credential role; node scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
