@@ -250,6 +250,26 @@ func TestApplyRefusesForgedLabBinding(t *testing.T) {
 	if treeSnapshot(t, f.root) != before || len(f.calls) != 0 {
 		t.Fatal("changed")
 	}
+	// A re-digested plan that names another use or verification is refused
+	// as production use before the lock is taken.
+	for _, edit := range []func(*CP){
+		func(cp *CP) { cp.Use = "production" },
+		func(cp *CP) { cp.Verification = "cp_verified" },
+	} {
+		q := f.plan
+		edit(&q.CP)
+		q.Digest = q.digest()
+		b, err := Encode(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := f.applyInput()
+		in.PlanBytes, in.PlanSHA256 = b, FileSHA256(b)
+		f.locks = 0
+		if _, err := Apply(context.Background(), f.env, in); refusal(err) != RefusalDecisionProductionUse || f.locks != 0 {
+			t.Fatal(q.CP, err, f.locks)
+		}
+	}
 }
 
 // Anchor paths planted before the first archive: a regular file, a FIFO or
