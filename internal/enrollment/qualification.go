@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -194,5 +195,7 @@ func (s *Store) AcceptQualification(ctx context.Context, leaf *x509.Certificate,
 	if e != nil {
 		return result, e
 	}
-	return result, tx.Commit()
+	// SEC-07: the accepted qualification outlives its pruned row (§1.6).
+	fingerprint := sha256.Sum256(leaf.Raw)
+	return result, audit.RecordAndCommit(ctx, tx, audit.Node(node, fingerprint[:], "qualification.accept", audit.OutcomeSucceeded).Target("", node).With("challenge_id", q.ID, "receipt_sha256", digest, "generation_sha256", current))
 }

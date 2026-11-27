@@ -11,9 +11,9 @@ import (
 
 // nodeCARotationVersion is this migration's number. If another migration
 // takes it first, renumber the file and this constant together.
-const nodeCARotationVersion = 78
+const nodeCARotationVersion = 79
 
-// OPS-05 K2b (migration 0078): one steady rotation row, the phase shapes the
+// OPS-05 K2b (migration 0079): one steady rotation row, the phase shapes the
 // commands rely on, and append-only retirement history.
 func TestNodeCARotationMigration(t *testing.T) {
 	db, ctx := testDatabase(t)

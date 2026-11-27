@@ -7,11 +7,12 @@ import (
 	"encoding/hex"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
 
 // Node CA rotation state (OPS-05 K2b, docs/design/authority-key-rotation.md
-// §2.2, §2.3, §2.7; migration 0078). One row records the phase; every command
+// §2.2, §2.3, §2.7; migration 0079). One row records the phase; every command
 // is a compare-and-set on it under a row lock and moves generation forward by
 // one. No timer moves a rotation: each command checks the precondition of the
 // next phase and refuses with a typed error if it is not met.
@@ -370,6 +371,21 @@ func (s *Store) finishRotation(ctx context.Context, tx *sql.Tx) (NodeCARotationS
 	return st, nil
 }
 
+// finishAudited reads the new state, then appends the command's audit event
+// and commits (SEC-07, design §6.1): the event is atomic with the state
+// change, and RecordAndCommit is the last call on tx.
+func (s *Store) finishAudited(ctx context.Context, tx *sql.Tx, event audit.Event) (NodeCARotationStatus, error) {
+	st, err := s.statusIn(ctx, tx)
+	if err != nil {
+		return NodeCARotationStatus{}, err
+	}
+	if err = audit.RecordAndCommit(ctx, tx, event); err != nil {
+		return NodeCARotationStatus{}, err
+	}
+	s.notePhase(st.Phase)
+	return st, nil
+}
+
 // StageNodeCA moves steady (R0) to staged (R1): it records the active CA as
 // the rotation's source and the loaded verify-only CA, named by the SHA-256
 // of its certificate DER, as its successor. Repeating a stage that already
@@ -422,10 +438,10 @@ func (s *Store) StageNodeCA(ctx context.Context, actor, verifyCASHA256 string) (
 	if _, err = tx.ExecContext(ctx, `UPDATE node_ca_rotation SET phase='staged',generation=generation+1,from_ca_sha256=$1,from_spki_sha256=$2,to_ca_sha256=$3,to_spki_sha256=$4,staged_at=clock_timestamp(),staged_by=$5,updated_at=clock_timestamp() WHERE id=1 AND generation=$6`, from.CertSHA256[:], from.SPKISHA256[:], to.CertSHA256[:], to.SPKISHA256[:], actor, r.generation); err != nil {
 		return NodeCARotationStatus{}, err
 	}
-	if err = auditNodeCARotation(ctx, tx, "authority.node_ca.stage", actor, r.generation+1, from, *to); err != nil {
-		return NodeCARotationStatus{}, err
-	}
-	return s.finishRotation(ctx, tx)
+	return s.finishAudited(ctx, tx, audit.Admin(actor, "authority.node_ca.stage", audit.OutcomeSucceeded).Target("", hexID(to.CertSHA256)).With(
+		"generation", r.generation+1,
+		"from_ca_sha256", hexID(from.CertSHA256), "from_spki_sha256", hexID(from.SPKISHA256),
+		"to_ca_sha256", hexID(to.CertSHA256), "to_spki_sha256", hexID(to.SPKISHA256)))
 }
 
 // CutOverNodeCA would move staged (R1) to cut_over (R2). It is not built in
@@ -523,23 +539,9 @@ func (s *Store) RetireNodeCA(ctx context.Context, actor string, caPEM []byte) (N
 	if _, err = tx.ExecContext(ctx, `UPDATE node_ca_rotation SET phase='steady',generation=$1,from_ca_sha256=NULL,from_spki_sha256=NULL,to_ca_sha256=NULL,to_spki_sha256=NULL,staged_at=NULL,staged_by=NULL,cut_over_at=NULL,cut_over_by=NULL,updated_at=clock_timestamp() WHERE id=1 AND generation=$2`, generation, r.generation); err != nil {
 		return NodeCARotationStatus{}, err
 	}
-	if err = auditNodeCARotation(ctx, tx, "authority.node_ca.retire", actor, generation, id, nodepki.CAIdentity{}); err != nil {
-		return NodeCARotationStatus{}, err
-	}
-	return s.finishRotation(ctx, tx)
+	return s.finishAudited(ctx, tx, audit.Admin(actor, "authority.node_ca.retire", audit.OutcomeSucceeded).Target("", hexID(id.CertSHA256)).With(
+		"generation", generation, "previous_phase", r.phase,
+		"ca_sha256", hexID(id.CertSHA256), "spki_sha256", hexID(id.SPKISHA256)))
 }
 
-// auditNodeCARotation is the audit hook of a rotation command (design §6.1):
-// it runs in the command's transaction, before commit, so the event is atomic
-// with the state change. details would hold public identities only.
-//
-// TODO(SEC-07 S1, #715, docs/design/audit-log.md): record the action
-// (authority.node_ca.stage, .retire; .cutover with K3) with the actor,
-// generation and CA identities through the audit chain's RecordAndCommit once
-// SEC-07 S1 merges. Until then rotation commands write no audit event; the
-// rotation row (staged_by, generation) and node_ca_retired (retired_by) are
-// the only record.
-func auditNodeCARotation(ctx context.Context, tx *sql.Tx, action, actor string, generation int64, a, b nodepki.CAIdentity) error {
-	_, _, _, _, _, _, _ = ctx, tx, action, actor, generation, a, b
-	return nil
-}
+func hexID(b [32]byte) string { return hex.EncodeToString(b[:]) }

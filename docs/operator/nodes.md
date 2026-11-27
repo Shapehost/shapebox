@@ -113,7 +113,7 @@ dashboard pages the same way.
 
 ```sh
 vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
-  --node NODE_ID --confirm NODE_ID
+  --node NODE_ID --confirm NODE_ID [--reason compromised|decommission|other]
 ```
 
 The command wraps `POST /v1/nodes/{id}/revoke` (administrator, exact Origin and
@@ -122,7 +122,7 @@ CSRF), the same call as the **Revoke** control in the administrator dashboard.
 heartbeats and redemptions fail. Expired-certificate recovery refuses a revoked
 node. Revoking a revoked node succeeds again without change. **There is no
 un-revoke.** A revoked host must be re-enrolled with a new ticket and a new
-identity. Revocation does not stop runtimes on the host and does not release
+identity. The first revocation records a `node.revoke` [audit event](audit.md) with the administrator, the node's previous state and the optional reason (the route's optional `{"reason": ...}` body field); a repeated revoke records nothing. Revocation does not stop runtimes on the host and does not release
 control-plane reservations. Do the typed workload teardown first
 ([uninstall](uninstall.md#order-typed-workload-teardown-first)).
 

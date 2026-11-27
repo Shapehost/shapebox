@@ -9,13 +9,14 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"database/sql"
-	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
 
@@ -94,8 +95,6 @@ func restart(t *testing.T, db *sql.DB, active rotationCA, verify ...[]byte) *Sto
 	s.SetNodeCATrust(NodeCATrust{Active: a, VerifyOnly: v})
 	return s
 }
-
-func hexID(b [32]byte) string { return hex.EncodeToString(b[:]) }
 
 func wantRefusal(t *testing.T, err, want error) {
 	t.Helper()
@@ -368,5 +367,71 @@ func TestNodeCARotationNeedsTrust(t *testing.T) {
 	}
 	if st, err := s.NodeCARotationStatus(ctx, "admin"); err != nil || st.Active != nil || st.Phase != NodeCAPhaseSteady {
 		t.Fatalf("status %+v %v", st, err)
+	}
+}
+
+// SEC-07: stage and retire each append one audit event in their own
+// transaction, with public identities only; replays and refusals append
+// nothing (design §6.1).
+func TestNodeCARotationAudit(t *testing.T) {
+	_, db, ctx := fixture(t)
+	c1, c2 := newRotationCA(t), newRotationCA(t)
+	s := restart(t, db, c1, c2.pem)
+	if _, err := s.StageNodeCA(ctx, "admin", hexID(c2.id.CertSHA256)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StageNodeCA(ctx, "admin", hexID(c2.id.CertSHA256)); err != nil {
+		t.Fatal(err)
+	}
+	wantRefusal(t, s.CutOverNodeCA(ctx, "admin"), ErrNodeCACutoverUnavailable)
+	_, err := s.RetireNodeCA(ctx, "admin", c2.pem)
+	wantRefusal(t, err, ErrNodeCAStillLoaded)
+	s = restart(t, db, c1)
+	for i := 0; i < 2; i++ {
+		if _, err = s.RetireNodeCA(ctx, "admin", c2.pem); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.QueryContext(ctx, `SELECT action,actor_kind,actor_id,platform_admin,target_kind,target_id,details::text FROM audit_events ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type event struct {
+		action, kind, actor, targetKind, target string
+		admin                                   bool
+		details                                 map[string]any
+	}
+	var got []event
+	for rows.Next() {
+		var e event
+		var details string
+		if err = rows.Scan(&e.action, &e.kind, &e.actor, &e.admin, &e.targetKind, &e.target, &details); err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal([]byte(details), &e.details); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, e)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("events %+v", got)
+	}
+	stage, retire := got[0], got[1]
+	if stage.action != "authority.node_ca.stage" || stage.kind != "user" || stage.actor != "admin" || !stage.admin || stage.targetKind != "node_ca" || stage.target != hexID(c2.id.CertSHA256) ||
+		stage.details["generation"] != float64(1) || stage.details["from_ca_sha256"] != hexID(c1.id.CertSHA256) || stage.details["from_spki_sha256"] != hexID(c1.id.SPKISHA256) ||
+		stage.details["to_ca_sha256"] != hexID(c2.id.CertSHA256) || stage.details["to_spki_sha256"] != hexID(c2.id.SPKISHA256) || len(stage.details) != 5 {
+		t.Fatalf("stage event %+v", stage)
+	}
+	if retire.action != "authority.node_ca.retire" || retire.actor != "admin" || retire.target != hexID(c2.id.CertSHA256) || retire.details["generation"] != float64(2) ||
+		retire.details["previous_phase"] != "staged" || retire.details["ca_sha256"] != hexID(c2.id.CertSHA256) || retire.details["spki_sha256"] != hexID(c2.id.SPKISHA256) || len(retire.details) != 4 {
+		t.Fatalf("retire event %+v", retire)
+	}
+	receipt, err := audit.VerifyDatabase(ctx, db, 1, true)
+	if err != nil || receipt.Result != audit.ResultPassUnanchoredTail {
+		t.Fatalf("audit chain: %+v %v", receipt, err)
 	}
 }
