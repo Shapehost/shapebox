@@ -25,6 +25,22 @@ func FuzzOfflineExt4Superblock(f *testing.F) {
 	dirty[0x3a] = 0
 	f.Add(dirty, int64(16<<20), true)
 	f.Add(good[:1023], int64(16<<20), false)
+	// Sealed superblocks one clean-state condition away from good, so each
+	// refusal is in the seed corpus rather than left for the fuzzer to find:
+	// state "clean with errors", an orphan list head, an error count, an
+	// orphan file inode, and a block count that is not the size.
+	for _, field := range []struct {
+		offset, size int
+		value        uint32
+	}{{0x3a, 2, 3}, {0xe8, 4, 1}, {0x194, 4, 1}, {0x280, 4, 1}, {4, 4, 4095}} {
+		b := append([]byte(nil), good...)
+		if field.size == 2 {
+			binary.LittleEndian.PutUint16(b[field.offset:], uint16(field.value))
+		} else {
+			binary.LittleEndian.PutUint32(b[field.offset:], field.value)
+		}
+		f.Add(b, int64(16<<20), true)
+	}
 	f.Fuzz(func(t *testing.T, raw []byte, size int64, seal bool) {
 		b := append([]byte(nil), raw...)
 		if seal && len(b) == 1024 {
