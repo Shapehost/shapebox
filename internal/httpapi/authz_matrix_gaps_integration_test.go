@@ -104,9 +104,35 @@ func (f *authzFixture) methodsMatchDispatcher(t *testing.T, counts map[string]in
 // route's documented answer, so the same body is told apart by authorization
 // alone (SEC-19). The policy route runs first (authzRoutes order) and
 // approves the policy the prepare body names, so the prepare admission's
-// state checks are reachable.
+// state checks are reachable. First, with the platform admin's membership
+// of A lowered to viewer, the project-scoped routes must refuse it exactly
+// like an unknown id: they require write membership, not just platform
+// admin (a read-only membership check survived the matrix otherwise).
 func (f *authzFixture) validBodyDecisions(t *testing.T, counts map[string]int) {
 	refused := authzResult{403, `{"error":"unauthorized"}`}
+	setRole := func(role string) {
+		t.Helper()
+		if _, e := f.svc.Provision(f.ctx, f.admin.token, authzHex(t), "member.set", auth.ProvisionSpec{ProjectID: f.projectA, UserID: f.admin.id, Role: role}, ""); e != nil {
+			t.Fatal("set platform admin role in A", role, e)
+		}
+	}
+	setRole("viewer")
+	for _, route := range authzRoutes {
+		if _, ok := authzSEC19Routes[route.name()]; !ok || route.Class != authzProject {
+			continue
+		}
+		counts["valid-body"]++
+		q := f.request(route, f.real(route, authzHex(t)), f.admin.token)
+		if got := f.do(t, q); got != refused {
+			t.Errorf("%s by a platform admin who is only a viewer of A, with a valid body: %s, want %s (SEC-19)", route.name(), got, refused)
+		}
+		if reused, ok := authzReuseKey(q); ok {
+			if got := f.do(t, reused); got != refused {
+				t.Errorf("%s by a platform admin who is only a viewer of A, with a reused key: %s, want %s (SEC-19)", route.name(), got, refused)
+			}
+		}
+	}
+	setRole("admin")
 	done := 0
 	for _, route := range authzRoutes {
 		want, ok := authzSEC19Routes[route.name()]
