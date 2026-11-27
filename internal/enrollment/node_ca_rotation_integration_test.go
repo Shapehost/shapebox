@@ -510,3 +510,20 @@ func TestNodeCARotationConcurrentStage(t *testing.T) {
 		t.Fatalf("stage events %d %v", events, err)
 	}
 }
+
+// An expired certificate does not hold the drain, even while its row still
+// says active (nothing moves a row at expiry).
+func TestNodeCARetireIgnoresExpiredCertificate(t *testing.T) {
+	_, db, ctx := fixture(t)
+	c1, c2 := newRotationCA(t), newRotationCA(t)
+	s1 := restart(t, db, c1)
+	node := enrollNode(t, s1, ctx, "expired-node")
+	if _, err := db.ExecContext(ctx, `UPDATE node_certificates SET not_before=clock_timestamp()-interval '2 hours',not_after=clock_timestamp()-interval '1 second' WHERE node_id=$1 AND status='active'`, node.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	s2 := restart(t, db, c2)
+	st, err := s2.RetireNodeCA(ctx, "admin", c1.pem)
+	if err != nil || st.Phase != NodeCAPhaseSteady || len(st.Retired) != 1 || len(st.ByIssuer) != 0 {
+		t.Fatalf("retire after expiry %+v %v", st, err)
+	}
+}
