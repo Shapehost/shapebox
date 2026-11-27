@@ -405,6 +405,33 @@ If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
 interrupted concurrent build leaves an invalid index. Drop it
 (`DROP INDEX CONCURRENTLY <name>`) and build it again.
 
+Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
+[publications](publications.md#credential-holders)) adds the empty
+`snapshot_publication_credential_holders` table, its two indexes and guard
+triggers that refuse DELETE, TRUNCATE and changes to a grant, a nullable `credential_role` column on
+`snapshot_publication_collector_reports`, and replaces the unnamed
+`snapshot_publication_collection_assignments` disposition CHECK by a named one
+that also allows `source_not_collector`. It changes no row and backfills no
+holder. Older node agents send no role and are unaffected. Do not set `role`
+in a backend file until the control plane, `control-plane-recovery` and the
+node agent are upgraded.
+
+Migration `0082` (retained history TRUNCATE guard, register SEC-83) adds a
+`BEFORE TRUNCATE` trigger, `<table>_no_truncate`, to 33 tables whose row
+trigger refuses DELETE: the 0048–0068 checkpoint resume, transition and
+ordinary recovery history, the 0063 reboot collection history, the 0079
+`node_ca_rotation` and `node_ca_retired` tables, and the 0070
+`snapshot_publication_dispatch` and `snapshot_publication_cancellations`
+receipts (DELETE of those stays refused only after journal retirement). A
+`TRUNCATE` of any of them, or a `TRUNCATE … CASCADE` that reaches one, now
+fails with SQLSTATE `23514` (`… history is retained and cannot be truncated`).
+It changes no row, column or existing trigger. Nothing in the product
+truncates these tables, and restore (`pg_restore` into an empty database)
+does not truncate. A manual cleanup that relied on `TRUNCATE` must drop the
+schema instead. The tables' owner, which is the control plane role, can still
+disable the triggers; that boundary is the SEC-07 role split (Q12). An older
+control plane cannot start against the upgraded database.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its

@@ -59,9 +59,10 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	}
 	identity := settings.Identity
 	request := struct {
-		Backend *machines.PublicationBackend `json:"backend"`
-		Paged   bool                         `json:"paged"`
-	}{&identity, true}
+		Backend        *machines.PublicationBackend `json:"backend"`
+		Paged          bool                         `json:"paged"`
+		CredentialRole string                       `json:"credential_role,omitempty"`
+	}{&identity, true, settings.Role}
 	if e := c.publicationPost(ctx, "collection-next", request, &reply); e != nil {
 		return e
 	}
@@ -222,6 +223,11 @@ func boundedCollectionRemover(remover snapshotpublication.Remover, deadline time
 // sweepPublicationMultipart aborts stale owned multipart uploads at a bounded
 // cadence. Failure is retried at the next interval and never blocks publication.
 func (c *Client) sweepPublicationMultipart(ctx context.Context, settings publicationBackendSettings) error {
+	// A publisher credential has no multipart abort permission (design
+	// §3.2): only collectors, and nodes that name no role, sweep.
+	if settings.Role == machines.PublicationRolePublisher {
+		return nil
+	}
 	now := time.Now()
 	if !c.publicationMultipartSweep.IsZero() && now.Sub(c.publicationMultipartSweep) < publicationMultipartInterval {
 		return nil

@@ -72,9 +72,10 @@ install A early, which does not apply in S0. LW1 records the same decision
 
 **Relation to D100.** [Checkpoint fault gates, D100](checkpoint-fault-gates.md#d100-release-n-100-cycle-disk-run-ckp-30-ckp-31-ckp-04-part)
 describes a different driver for the same rows: `soak-harness` against install A.
-It is not this page's run and does not replace it. D100 does not run until
-`soak-harness` can keep a failed run's machine instead of draining it (its own
-MISSING item). The coordinator's H-SLOT decision chooses this page in S0. One
+It is not this page's run and does not replace it. D100's former blocker,
+keeping a failed run's machine instead of draining it, is now the harness's
+`preserve_on_failure` ([soak runbook](soak.md#preserving-a-failed-machine);
+tested on fakes only). The coordinator's H-SLOT decision chooses this page in S0. One
 reported 100-cycle pass closes CKP-30 and CKP-31 under whichever page produced
 it. Never run both against one release-N window without a new decision.
 

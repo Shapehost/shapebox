@@ -29,8 +29,10 @@ var m5FrozenFiles = map[string]string{
 // TestM5InstallInputsAreFrozen binds each M5 installation's frozen G3 tool
 // (the bytes its D ran), handoff tool and delivery wrapper to its r4
 // Installation. It requires the live files to equal the bound installation's
-// (CurrentM5's) copies byte for byte. It checks that the details r4 requires
-// in the journal and receipts are what the frozen tool writes.
+// (CurrentM5's) copies byte for byte, except inside the release-pin regions
+// and the R6 rewrite while the REV_S3 re-pin (runbook step 6b) runs ahead of
+// step 9. It checks that the details r4 requires in the journal and receipts
+// are what the frozen tool writes.
 //
 // The first install's copies are history. They stay bound to
 // InstallM520261120, and they may differ from the W2′ copies only where the
@@ -61,9 +63,13 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 			t.Fatalf("%s: the README does not name its installation", dir)
 		}
 	}
-	// The bound installation's copies are the live files, byte for byte: a
-	// changed tool needs its own re-pin and a new frozen copy, and r4 is
-	// bound to what ran.
+	// The bound installation's copies are the live files, byte for byte,
+	// except where the REV_S3 re-pin (runbook step 6b) has re-pinned the live
+	// G3 tool for release A3 before step 9 moves CurrentM5: inside the
+	// release-pin regions (values and comments only in the tool) and the two
+	// rewrites of the test (m5REVS3Rewrites). Step 9 makes this strict again
+	// against the W2″ copies. A changed tool needs its own re-pin and a new
+	// frozen copy, and r4 is bound to what ran.
 	current, ok := m5FrozenInputs[CurrentM5]
 	if !ok || current != "testdata/install-m5-20261122" {
 		t.Fatalf("CurrentM5 %s has no frozen inputs of its own", CurrentM5.Name)
@@ -73,7 +79,25 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(b) != read(current, name) {
+		live, frozen := string(b), read(current, name)
+		if region := m5RepinRegions[name]; region.re != nil {
+			l, lblock, lok := cutRegion(live, region.re)
+			f, fblock, fok := cutRegion(frozen, region.re)
+			if !lok || !fok {
+				t.Fatalf("%s: the release-pin region is not exactly once in both %s and the copy in %s", name, repo, current)
+			}
+			if region.valuesOnly && repinShape(lblock) != repinShape(fblock) {
+				t.Fatalf("%s: the live release-pin region changes more than pinned values and comments", name)
+			}
+			live, frozen = l, f
+		}
+		for _, r := range m5REVS3Rewrites[name] {
+			if strings.Count(frozen, r.frozen) != 1 || strings.Count(live, r.live) != 1 {
+				t.Fatalf("%s: the REV_S3 rewrite is not exactly once in the copy in %s and in %s", name, current, repo)
+			}
+			frozen = strings.Replace(frozen, r.frozen, r.live, 1)
+		}
+		if live != frozen {
 			t.Fatalf("%s: the frozen copy in %s differs from %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, current, repo)
 		}
 	}
@@ -202,3 +226,60 @@ func repinShape(block string) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+// m5REVS3Rewrites: the two changes to a G3 file outside its release-pin
+// region that the REV_S3 re-pin (runbook step 6b) makes before step 9 moves
+// CurrentM5. The first is condition 5 of the G12 REV_S3 delta (R6): #587
+// moved the helper's runtime workspace check into helperPreflightObserver,
+// so the live test binds that property in either spelling, while the W2′
+// copy keeps the REV_S2 one. The second is post-freeze source drift: d1c44ba4
+// moved checkpoint_network.go's rebind-evidence refusal into
+// qualificationRebindProof/sessionRebindProof, so the live test binds it in
+// REV_S3's and the base's spelling (runbook step 6b, "Source drift after the
+// freeze"). The test is not an r4 input beyond its frozen hash. Step 9
+// freezes the new bytes and drops these entries.
+var m5REVS3Rewrites = map[string][]struct{ frozen, live string }{
+	"test_m5_lab02_install.py": {{frozen: m5R6Frozen, live: m5R6Live}, {frozen: m5RebindFrozen, live: m5RebindLive}},
+}
+
+// m5RebindFrozen is the W2′ copy's line; m5RebindLive is what replaces it.
+const m5RebindFrozen = `        self.assertIn('!evidence.NetworkRebind', go('internal/machines/checkpoint_network.go'))
+`
+
+const m5RebindLive = `        # REV_S3 spells it as a refusal (` + "`!evidence.NetworkRebind`" + `); d1c44ba4 (after the
+        # freeze) moved it into qualificationRebindProof/sessionRebindProof. Either
+        # spelling binds the same property: no rebind evidence, no admission.
+        self.assertRegex(go('internal/machines/checkpoint_network.go'),
+                         r'!evidence\.NetworkRebind \|\||== nil && evidence\.NetworkRebind && evidence\.Network\.Passed\(\)')
+`
+
+// m5R6Frozen is the W2′ copy's line; m5R6Live is what replaces it.
+const m5R6Frozen = `        self.assertIn('installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)', go('internal/localhelper/server.go'))
+`
+
+const m5R6Live = `        # The helper's generation policy (the one ObserveGenerationWithPolicy runs on every
+        # validation) re-observes the installer config and refuses unless the runtime workspace
+        # passes ValidateRuntimeWorkspace against qualificationProfile.Workspace, read at call
+        # time, before the preflight digest. REV_S2 inlined that closure in server.go; REV_S3
+        # (#587) builds it with helperPreflightObserver in policy.go. Either form binds it.
+        server = go('internal/localhelper/server.go')
+        self.assertEqual(server.count('ValidateRuntimeWorkspace('), 1)
+        self.assertEqual(server.count('hostruntime.ObserveGenerationWithPolicy(resourceContext(ctx, c), qualificationProfile, policy)'), 1)
+        inline = re.search(r'\n(\t+)policy := func\(ctx context\.Context\) \(string, error\) \{\n'
+                           r'\1\tsnapshot, e := installer\.Observe\(ctx, config\)\n\1\tif e != nil \{\n\1\t\treturn "", e\n\1\t\}\n'
+                           r'\1\tif e = installer\.ValidateRuntimeWorkspace\(snapshot, qualificationProfile\.Workspace\); e != nil \{\n'
+                           r'\1\t\treturn "", e\n\1\t\}\n\1\treturn preflightPolicy\(config, snapshot\)\n\1\}\n', server)
+        observer = re.search(r'\n(\t+)policy := helperPreflightObserver\(config, installer\.Observe, func\((\w+) installer\.Snapshot\) error \{\n'
+                             r'\1\treturn installer\.ValidateRuntimeWorkspace\(\2, qualificationProfile\.Workspace\)\n\1\}\)\n', server)
+        self.assertEqual([bool(inline), bool(observer)].count(True), 1)
+        self.assertLess((inline or observer).end(), server.index('hostruntime.ObserveGenerationWithPolicy('))
+        if observer:
+            helper = go('internal/localhelper/policy.go')
+            self.assertEqual(helper.count('func helperPreflightObserver('), 1)
+            self.assertIn('func helperPreflightObserver(config installer.Config, observe func(context.Context, installer.Config) (installer.Snapshot, error), '
+                          'workspace func(installer.Snapshot) error) hostruntime.PolicyObserver {\n'
+                          '\treturn func(ctx context.Context, helperSHA256 string) (string, error) {\n'
+                          '\t\tsnapshot, e := observe(ctx, config)\n\t\tif e != nil {\n\t\t\treturn "", e\n\t\t}\n'
+                          '\t\tif e = workspace(snapshot); e != nil {\n\t\t\treturn "", e\n\t\t}\n'
+                          '\t\treturn preflightPolicy(config, snapshot, helperSHA256)\n\t}\n}\n', helper)
+`
