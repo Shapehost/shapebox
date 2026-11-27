@@ -95,7 +95,11 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # The W3″ E.4 suspend observer (observe-suspend.sh, 27 November) added two files and changed the G5
 # README and tests (the new payload's row and the common G5 tests); its pins PR filled the four rows at
 # #787's merge 7ae4f376 and named that merge in the G5 gap row and here, so the set is empty again.
-AWAITING_PINS = frozenset()
+# REV_S3 step 9 fixes the G5 observe test's source drift after the freeze (the tenant network prune
+# of #635, CKP-12's enum tables and typed cause of f8275ee3; runbook step 6b, "Source drift after the
+# freeze"): it binds both spellings, and its pins PR fills the row at step 9's merge
+# (set back after #787's pins).
+AWAITING_PINS = frozenset({'scripts/lab/test_m5_lab02_observe.py'})
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
