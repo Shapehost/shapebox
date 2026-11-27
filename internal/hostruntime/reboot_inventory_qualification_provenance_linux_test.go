@@ -452,6 +452,14 @@ func TestRebootInventoryRefusesTamperedQualificationProvenance(t *testing.T) {
 			os.Remove(r.path(capture(0)))
 			editAcceptance(t, r, accepted(0), func(a *AcceptedQualificationProvenance) { a.Acceptance.NodeID = "other" })
 		}},
+		{"orphan_acceptance_invalid", accepted(0), func(t *testing.T, r *inventoryProvenance) {
+			os.Remove(r.path(capture(0)))
+			editAcceptance(t, r, accepted(0), func(a *AcceptedQualificationProvenance) { a.Acceptance.Epoch = 0 })
+		}},
+		{"orphan_acceptance_version", accepted(0), func(t *testing.T, r *inventoryProvenance) {
+			os.Remove(r.path(capture(0)))
+			editAcceptance(t, r, accepted(0), func(a *AcceptedQualificationProvenance) { a.Version = 2 })
+		}},
 		{"orphan_acceptance_named_for_another", accepted(8), func(t *testing.T, r *inventoryProvenance) {
 			r.write(t, accepted(8), r.read(t, accepted(0)))
 		}},
@@ -552,6 +560,11 @@ func TestRebootGraphQualificationProvenanceNodeRule(t *testing.T) {
 			c.Nodes[index].OwnerOperationID = c.Owners[0].OwnerOperationID
 		},
 		"kind_elsewhere": func(c *RecoveryGraph) { c.Nodes[index].Path = "runtime-base-profile.json.capture.json" },
+		// A network node carries an owner and no path rule of its own.
+		"network_kind": func(c *RecoveryGraph) {
+			c.Nodes[index].Kind = "network"
+			c.Nodes[index].OwnerOperationID = c.Owners[0].OwnerOperationID
+		},
 		"edge_from": func(c *RecoveryGraph) {
 			c.Edges = append(c.Edges, RecoveryGraphEdge{"command_parent", c.Nodes[index].Path, other})
 		},
