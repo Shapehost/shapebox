@@ -1,10 +1,12 @@
 package nodepki
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -189,5 +191,63 @@ func TestIssuerCertificateNilSafe(t *testing.T) {
 	active, _ := trustIssuer(t, time.Now())
 	if c := active.Certificate(); c == nil || !c.IsCA {
 		t.Fatal("issuer certificate")
+	}
+}
+
+// OPS-05 K2b: the CA identity is the certificate DER hash and the SPKI hash
+// of the re-encoded key; a re-signed certificate keeps the SPKI identity.
+func TestCAIdentityOfReSignedCA(t *testing.T) {
+	caPEM, keyPEM, err := CreateCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := ParseCA(caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := IdentityOf(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, _ := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if id.CertSHA256 != sha256.Sum256(cert.Raw) || id.SPKISHA256 != sha256.Sum256(spki) {
+		t.Fatal("identity is not the DER and SPKI hashes")
+	}
+	kb, _ := pem.Decode(keyPEM)
+	key, err := x509.ParsePKCS8PrivateKey(kb.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := key.(crypto.Signer)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(99), Subject: cert.Subject, NotBefore: cert.NotBefore, NotAfter: cert.NotAfter, IsCA: true, BasicConstraintsValid: true, KeyUsage: cert.KeyUsage}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, signer.Public(), signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := x509.ParseCertificate(der)
+	resigned, err := IdentityOf(other)
+	if err != nil || resigned.SPKISHA256 != id.SPKISHA256 || resigned.CertSHA256 == id.CertSHA256 {
+		t.Fatalf("re-signed identity %x %x vs %x %x: %v", resigned.CertSHA256, resigned.SPKISHA256, id.CertSHA256, id.SPKISHA256, err)
+	}
+	if _, err = IdentityOf(nil); err == nil {
+		t.Fatal("nil certificate has an identity")
+	}
+	issuer, err := NewIssuer(caPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyPEM, _, err := CreateCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := NewTrustSet(issuer, [][]byte{verifyPEM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, verify, err := trust.Identities()
+	verifyCert, _ := ParseCA(verifyPEM)
+	want, _ := IdentityOf(verifyCert)
+	if err != nil || active != id || len(verify) != 1 || verify[0] != want {
+		t.Fatalf("trust identities %v %v %v", active, verify, err)
 	}
 }

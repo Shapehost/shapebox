@@ -114,6 +114,7 @@ func run() error {
 	var nodeIssuer *nodepki.Issuer
 	var nodeTrust *nodepki.TrustSet
 	var nodeVerifyOnlyPEMs [][]byte
+	var nodeCAPhase string
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -137,6 +138,14 @@ func run() error {
 		}
 		nodeStore = enrollment.NewStore(db, nodeTrust.Issuer())
 		nodeRoots = nodeTrust.Pool()
+		rotationCtx, cancelRotation := context.WithTimeout(context.Background(), 30*time.Second)
+		rotationTrust, phase, e := nodeCARotationStartup(rotationCtx, db, nodeTrust)
+		cancelRotation()
+		if e != nil {
+			return e
+		}
+		nodeStore.SetNodeCATrust(rotationTrust)
+		nodeCAPhase = phase
 	}
 	var executionSigner *executiongrant.Signer
 	if cfg.ExecutionSigningKeyFile != "" {
@@ -232,6 +241,10 @@ func run() error {
 		handler = observability.http.Wrap(handler)
 	}
 	reportAuthority(os.Stderr, observability, authority, time.Now())
+	if observability != nil && nodeStore != nil {
+		observability.authority.setRotationPhase(nodeCAPhase)
+		nodeStore.OnNodeCARotationPhase(observability.authority.setRotationPhase)
+	}
 	handler = correlate(handler)
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
