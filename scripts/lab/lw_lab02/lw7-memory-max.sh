@@ -142,7 +142,7 @@ def write_limit(path, v):
     """The only write: one memory.max of this case's cgroup."""
     if path != FILE or not re.fullmatch(r'max|[0-9]{1,20}', v):
         raise AssertionError('write outside the case file')
-    fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
     try:
         os.write(fd, v.encode())
     finally:
