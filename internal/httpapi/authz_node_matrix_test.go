@@ -202,6 +202,9 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/commands/authorize-delete", Body: bodyOp, Resource: "start"},
 	{Path: "/v1/nodes/commands/deleted", Body: `{"receipt":{"version":1,"scope":"persistent_linux_delete","original_operation_id":"{id}","command_sha256":"{sha}","delete_operation_id":"{key}","profile_sha256":"{gen}","deleted_at":"2026-01-01T00:00:00Z","runtime_stopped":true,"disks_removed":true}}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/observe", Body: `{observation}`, Resource: "start"},
+	// INS-40: the victim records a dead-VMM class for its running machine;
+	// the other node gets loadCommand's unknown-operation refusal.
+	{Path: "/v1/nodes/commands/vmm-exit", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","class":"oom_killed_own_limit"}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/lifecycle-priority", Body: `{"after":""}`, Reach: reachIdle},
 	// Heartbeat, rotation and qualification (nodes.go, qualification_provenance.go).
 	// The heartbeat reports the generation both nodes already hold ({gen}): a

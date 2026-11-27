@@ -311,6 +311,29 @@ transition report is refused by a #663 control plane (`400`, strict decoding)
 or a REV_S3 one (`403 invalid_origin`) and dropped. Ordinary reports are
 unchanged.
 
+Migration `0077` (dead-VMM observation, register INS-40) adds the empty
+`machine_vmm_exits` table. It holds at most one row per reported machine
+incarnation: the helper's fixed VMM exit class (`oom_killed_own_limit`,
+`oom_killed_ancestor`, `requested_stop`, `signaled`, `exited`, `unknown`).
+Only the machine's own node writes it, through
+`/v1/nodes/commands/vmm-exit`, after the helper answers that incarnation's
+lookup with `409` and the `X-Agents-Cloud-VMM-Exit` header
+([INS-04 map](../ins-04-oom-capacity.md)). The machine list then shows an
+optional `vmm_exit` object (`class`, `reported_at`) while that incarnation is
+current. The migration changes no row. A report changes no machine, operation,
+reservation or capacity state, and nothing restarts the machine. Capacity is
+still released only by the stop, delete and recovery proofs. Rows of
+incarnations that are no longer current are deleted as new reports arrive.
+
+Nodes, helpers and control planes of either version interoperate:
+- an older helper sends no class, so the node reports nothing;
+- an older node never reports;
+- a newer node sends each operation and class once. An older control plane
+  refuses the unrouted path (`403 invalid_origin`); the node logs that once
+  and does not retry it.
+
+An older control plane cannot start against the upgraded database.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its

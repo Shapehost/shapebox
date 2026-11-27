@@ -804,7 +804,7 @@ operational.
 Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
 `codex/network-retention-integration`). These parts need no answer to §7:
 
-- **Schema** (`migrations/0077_audit_events.sql`). It adds the `audit_events` table with the
+- **Schema** (`migrations/0078_audit_events.sql`). It adds the `audit_events` table with the
   §2.1 columns except `source` and `row_mac`, which join with S2 as schema 2. It also adds
   `audit_chain_head`, a single row the migration inserts at seq 0 with 32 zero bytes. That
   row is the genesis: the first event links to it. Earlier actions are pre-chain. They stay

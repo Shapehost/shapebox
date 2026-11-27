@@ -43,6 +43,9 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 	receiveCancel()
 	c.lifecycleMu.Lock()
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
+	if e == nil {
+		c.pruneVMMExits(commands)
+	}
 	c.lifecycleMu.Unlock()
 	c.mu.Lock()
 	cursor := c.lifecycleCursor
@@ -264,6 +267,9 @@ func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.
 	}
 	actual, e := c.runtimeLookup(ctx, c.cfg.HelperSocket, command.OperationID)
 	if e != nil {
+		// INS-40: a helper 409 with a typed VMM exit class is reported once
+		// to the CP as evidence (lifecycleMu is held); the error stands.
+		c.reportVMMExit(ctx, command, e)
 		return e
 	}
 	if actual == nil {

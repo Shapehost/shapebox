@@ -1,7 +1,7 @@
 # Audit log (SEC-07)
 
 The control plane records security-relevant actions as an append-only, hash-chained event
-log in the `audit_events` table (migration 0077). The design is
+log in the `audit_events` table (migration 0078). The design is
 [`docs/design/audit-log.md`](../design/audit-log.md); §8 there lists what is built. This
 page covers what an operator sees today.
 
@@ -25,7 +25,7 @@ no event.
 | `qualification.accept` | node | the SHA-256 of the node's certificate |
 
 An HTTP event also carries the request's `X-Agents-Cloud-Request` ID and, for the user's own
-actions, the auth session that authorized it. Actions taken before migration 0077 are
+actions, the auth session that authorized it. Actions taken before migration 0078 are
 pre-chain: they stay in their own tables, and no event is backfilled for them.
 
 Not recorded yet: refused logins and other refusals, the host CLI's direct database writers

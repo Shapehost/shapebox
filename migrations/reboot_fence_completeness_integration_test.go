@@ -75,7 +75,11 @@ var rebootFenceExemptTables = map[string]string{
 	// its own failed attempt. The only writer goes through checkpointNode,
 	// which already refuses a reboot-fenced machine.
 	"checkpoint_resume_failures": "typed diagnostic cause of a failed resume attempt; evidence only, grants and changes nothing",
-	// The SEC-07 audit chain (0077) records actions; each is written in the
+	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
+	// its own machine's current incarnation. The only writer calls
+	// rebootUnfenced, which refuses a reboot-fenced machine.
+	"machine_vmm_exits": "typed exit class of a dead VMM; evidence only, grants, starts and releases nothing",
+	// The SEC-07 audit chain (0078) records actions; each is written in the
 	// transaction of an action whose own tables carry the fence, and a
 	// fenced action that rolls back takes its event with it.
 	"audit_events":     "append-only audit record of actions; grants and changes nothing",
