@@ -40,7 +40,7 @@ G11B_FILES = {
     'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '86812892'),
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
     'scripts/lab/m5_lab02/README.md': ('G5', '7ae4f376'),                    # #787 (W3″ E.4 suspend observer)
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', '7ae4f376'),
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', 'e7abe3ec'),              # #783 (REV_S3 step 9)
     'scripts/lab/m5_lab02/observe-suspend.sh': ('G5', '7ae4f376'),
     'scripts/lab/test_m5_lab02_observe_suspend.py': ('G5', '7ae4f376'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
@@ -97,9 +97,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # #787's merge 7ae4f376 and named that merge in the G5 gap row and here, so the set is empty again.
 # REV_S3 step 9 fixes the G5 observe test's source drift after the freeze (the tenant network prune
 # of #635, CKP-12's enum tables and typed cause of f8275ee3; runbook step 6b, "Source drift after the
-# freeze"): it binds both spellings, and its pins PR fills the row at step 9's merge
-# (set back after #787's pins).
-AWAITING_PINS = frozenset({'scripts/lab/test_m5_lab02_observe.py'})
+# freeze"): it binds both spellings (set back after #787's pins). Its pins PR (the M-C pins PR, which
+# also filled the G10 rows) filled the row at #783's merge e7abe3ec and named that merge in the G5 gap
+# row and here, so the set is empty again.
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
