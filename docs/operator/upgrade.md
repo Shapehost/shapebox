@@ -345,24 +345,6 @@ reservation or capacity state, and nothing restarts the machine. Capacity is
 still released only by the stop, delete and recovery proofs. Rows of
 incarnations that are no longer current are deleted as new reports arrive.
 
-Migration `0080` (operation scan indexes, register OPS-14 and OPS-17) adds
-three indexes for the metrics and diagnostics reads:
-`operations_action_status` and `operations_created` on `operations`, and
-`operation_transitions_created` on `operation_transitions`. It changes no row
-and removes nothing. Both tables still grow without bound, because
-operation-history retention is decision D-06.
-
-Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
-[publications](publications.md#credential-holders)) adds the empty
-`snapshot_publication_credential_holders` table, its two indexes and guard
-triggers that refuse DELETE, TRUNCATE and changes to a grant, a nullable `credential_role` column on
-`snapshot_publication_collector_reports`, and replaces the unnamed
-`snapshot_publication_collection_assignments` disposition CHECK by a named one
-that also allows `source_not_collector`. It changes no row and backfills no
-holder. Older node agents send no role and are unaffected. Do not set `role`
-in a backend file until the control plane, `control-plane-recovery` and the
-node agent are upgraded.
-
 Nodes, helpers and control planes of either version interoperate:
 - an older helper sends no class, so the node reports nothing;
 - an older node never reports;
@@ -371,6 +353,13 @@ Nodes, helpers and control planes of either version interoperate:
   and does not retry it.
 
 An older control plane cannot start against the upgraded database.
+
+Migration `0080` (operation scan indexes, register OPS-14 and OPS-17) adds
+three indexes for the metrics and diagnostics reads:
+`operations_action_status` and `operations_created` on `operations`, and
+`operation_transitions_created` on `operation_transitions`. It changes no row
+and removes nothing. Both tables still grow without bound, because
+operation-history retention is decision D-06.
 
 The runner applies every migration in one transaction, so these are plain
 `CREATE INDEX` builds, not `CONCURRENTLY`. From the first build until the
@@ -415,6 +404,17 @@ If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
 `index … is invalid or differs from migration 0080`, and records nothing. An
 interrupted concurrent build leaves an invalid index. Drop it
 (`DROP INDEX CONCURRENTLY <name>`) and build it again.
+
+Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
+[publications](publications.md#credential-holders)) adds the empty
+`snapshot_publication_credential_holders` table, its two indexes and guard
+triggers that refuse DELETE, TRUNCATE and changes to a grant, a nullable `credential_role` column on
+`snapshot_publication_collector_reports`, and replaces the unnamed
+`snapshot_publication_collection_assignments` disposition CHECK by a named one
+that also allows `source_not_collector`. It changes no row and backfills no
+holder. Older node agents send no role and are unaffected. Do not set `role`
+in a backend file until the control plane, `control-plane-recovery` and the
+node agent are upgraded.
 
 ## Rollback limits
 
