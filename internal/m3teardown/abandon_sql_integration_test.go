@@ -421,12 +421,14 @@ func TestAbandonQueryW3ppShape(t *testing.T) {
 		[]any{`UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, a.Machine},
 		[]any{`UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1`, a.Machine})
 	differs("an abort issued",
-		[]any{`UPDATE machine_checkpoints SET abort_operation_id=repeat('a',32) WHERE id=$1`, a.Checkpoint},
-		[]any{`UPDATE machine_checkpoints SET abort_operation_id=NULL WHERE id=$1`, a.Checkpoint})
+		// The schema pairs the operation with its command (0037's check).
+		[]any{`UPDATE machine_checkpoints SET abort_operation_id=repeat('a',32), abort_command='{}' WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET abort_operation_id=NULL, abort_command=NULL WHERE id=$1`, a.Checkpoint})
 	differs("a resume attempt",
 		[]any{`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) VALUES(repeat('b',32),$1,'p',$2,$3,'u','{}')`, a.Checkpoint, a.Machine, a.Node},
 		[]any{`DELETE FROM checkpoint_resume_attempts WHERE operation_id=repeat('b',32)`})
 	differs("a released checkpoint reservation",
-		[]any{`UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp() WHERE checkpoint_id=$1`, a.Checkpoint},
-		[]any{`UPDATE machine_checkpoint_reservations SET released_at=NULL WHERE checkpoint_id=$1`, a.Checkpoint})
+		// The schema pairs the release with its receipt (0034's check).
+		[]any{`UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(), release_receipt='{}' WHERE checkpoint_id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoint_reservations SET released_at=NULL, release_receipt=NULL WHERE checkpoint_id=$1`, a.Checkpoint})
 }
