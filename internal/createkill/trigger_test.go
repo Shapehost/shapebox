@@ -459,3 +459,34 @@ func TestTriggerGoneCgroupAfterKillIsThawed(t *testing.T) {
 		t.Fatalf("decision %q err %v freeze_after %q errors %v", r.Decision, e, r.FreezeAfter, r.Errors)
 	}
 }
+
+// K1: the command was acked between the marker and the freeze. The receipt
+// is complete under the freeze, so the row has passed: no kill.
+func TestTriggerK1ReceiptWrittenBeforeFreezeIsPassed(t *testing.T) {
+	h := newHost()
+	cmd, receipt, _ := InboxNames(tNS, tCMD)
+	h.put(cmd, `{"id":"`+tCMD+`"}`)
+	h.onFreeze = func() { h.put(receipt, `{"id":"`+tCMD+`"}`) }
+	q := request("K1", "node")
+	q.Command = tCMD
+	r, e := Trigger(h, q)
+	if e != nil || r.Decision != "missed:passed" || len(h.killed) != 0 {
+		t.Fatalf("decision %q err %v killed %v", r.Decision, e, h.killed)
+	}
+	nodeFrozenAtEnd(t, h)
+}
+
+// The marker was a partial route; under the freeze the route is complete but
+// does not bind the operation. The frozen observation failed: no kill, and
+// the decision names it rather than judging stale records.
+func TestTriggerFrozenObservationFailureIsAMiss(t *testing.T) {
+	h := newHost()
+	n := names(tOWN)
+	h.put(n.Route, `{"owner":"`+tOWN+`"`)
+	h.onFreeze = func() { h.put(n.Route, `{"owner":"`+tOWN+`","operation_id":"`+tCMD+`"}`) }
+	r, e := Trigger(h, request("K2", "helper"))
+	if e != nil || r.Decision != "missed:route_owner" || len(h.killed) != 0 {
+		t.Fatalf("decision %q err %v killed %v", r.Decision, e, h.killed)
+	}
+	frozenAtEnd(t, h)
+}
