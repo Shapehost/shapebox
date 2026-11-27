@@ -6888,7 +6888,10 @@ so the `REV_S3` sources are the ones that matter:
   now binds the rebind-evidence refusal in either spelling. `REV_S3`'s
   `!evidence.NetworkRebind ||` matches, and so does the base's
   `qualificationRebindProof`/`sessionRebindProof`. With the refusal removed,
-  it fails. The test passes at the PR head (73 tests, Python 3.11).
+  it fails. `TestM5InstallInputsAreFrozen` allows exactly this second rewrite
+  next to R6 (`m5REVS3Rewrites`), and step 9 drops both. The test passes at
+  the PR head (73 tests, Python 3.11), and so do `./internal/m3teardown/` and
+  `./internal/docscheck/`.
 - **G5 observe test** (`test_m5_lab02_observe.py`, pinned at `86812892`, not
   changed). At the base, `Retention.test_the_enums_are_the_sources` fails on
   `tenant_network`, and `Runtime.test_summary_enums_are_the_sources` errors

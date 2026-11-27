@@ -66,8 +66,8 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 	// The bound installation's copies are the live files, byte for byte,
 	// except where the REV_S3 re-pin (runbook step 6b) has re-pinned the live
 	// G3 tool for release A3 before step 9 moves CurrentM5: inside the
-	// release-pin regions (values and comments only in the tool) and the one
-	// R6 rewrite of the test (m5REVS3Rewrites). Step 9 makes this strict again
+	// release-pin regions (values and comments only in the tool) and the two
+	// rewrites of the test (m5REVS3Rewrites). Step 9 makes this strict again
 	// against the W2″ copies. A changed tool needs its own re-pin and a new
 	// frozen copy, and r4 is bound to what ran.
 	current, ok := m5FrozenInputs[CurrentM5]
@@ -91,7 +91,7 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 			}
 			live, frozen = l, f
 		}
-		if r, ok := m5REVS3Rewrites[name]; ok {
+		for _, r := range m5REVS3Rewrites[name] {
 			if strings.Count(frozen, r.frozen) != 1 || strings.Count(live, r.live) != 1 {
 				t.Fatalf("%s: the REV_S3 rewrite is not exactly once in the copy in %s and in %s", name, current, repo)
 			}
@@ -227,16 +227,31 @@ func repinShape(block string) string {
 	return strings.Join(out, "\n")
 }
 
-// m5REVS3Rewrites: the one change to a G3 file outside its release-pin
+// m5REVS3Rewrites: the two changes to a G3 file outside its release-pin
 // region that the REV_S3 re-pin (runbook step 6b) makes before step 9 moves
-// CurrentM5. It is condition 5 of the G12 REV_S3 delta (R6): #587 moved the
-// helper's runtime workspace check into helperPreflightObserver, so the live
-// test binds that property in either spelling, while the W2′ copy keeps the
-// REV_S2 one. The test is not an r4 input beyond its frozen hash. Step 9
-// freezes the new bytes and drops this entry.
-var m5REVS3Rewrites = map[string]struct{ frozen, live string }{
-	"test_m5_lab02_install.py": {frozen: m5R6Frozen, live: m5R6Live},
+// CurrentM5. The first is condition 5 of the G12 REV_S3 delta (R6): #587
+// moved the helper's runtime workspace check into helperPreflightObserver,
+// so the live test binds that property in either spelling, while the W2′
+// copy keeps the REV_S2 one. The second is post-freeze source drift: d1c44ba4
+// moved checkpoint_network.go's rebind-evidence refusal into
+// qualificationRebindProof/sessionRebindProof, so the live test binds it in
+// REV_S3's and the base's spelling (runbook step 6b, "Source drift after the
+// freeze"). The test is not an r4 input beyond its frozen hash. Step 9
+// freezes the new bytes and drops these entries.
+var m5REVS3Rewrites = map[string][]struct{ frozen, live string }{
+	"test_m5_lab02_install.py": {{frozen: m5R6Frozen, live: m5R6Live}, {frozen: m5RebindFrozen, live: m5RebindLive}},
 }
+
+// m5RebindFrozen is the W2′ copy's line; m5RebindLive is what replaces it.
+const m5RebindFrozen = `        self.assertIn('!evidence.NetworkRebind', go('internal/machines/checkpoint_network.go'))
+`
+
+const m5RebindLive = `        # REV_S3 spells it as a refusal (` + "`!evidence.NetworkRebind`" + `); d1c44ba4 (after the
+        # freeze) moved it into qualificationRebindProof/sessionRebindProof. Either
+        # spelling binds the same property: no rebind evidence, no admission.
+        self.assertRegex(go('internal/machines/checkpoint_network.go'),
+                         r'!evidence\.NetworkRebind \|\||== nil && evidence\.NetworkRebind && evidence\.Network\.Passed\(\)')
+`
 
 // m5R6Frozen is the W2′ copy's line; m5R6Live is what replaces it.
 const m5R6Frozen = `        self.assertIn('installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)', go('internal/localhelper/server.go'))
