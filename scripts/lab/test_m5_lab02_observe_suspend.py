@@ -167,6 +167,9 @@ class Shipped(unittest.TestCase):
         self.assertEqual(text.count('ROOT_UID'), 3)          # the constant and its two checks
         self.assertEqual(text.count('SAMPLE_SECONDS'), 2)    # the constant and the one sleep
         self.assertIn("G3_WORKSPACE = '%s'" % G3_WORKSPACE, text)
+        # -B: the interpreter writes no bytecode cache for the modules it imports, even as root.
+        self.assertEqual(re.findall(r'(?m)^python3 .*$', text)[0].split(' /etc/')[0], 'python3 -I -B -')
+        self.assertEqual(len(re.findall(r'\bpython3\b', re.sub(r'(?m)^#.*$', '', text))), 1)
         self.assertIn("SESSION_CGROUP = '/system.slice/agents-cloud-helper.service/persistent/' + owner", text)
 
     def python(self):

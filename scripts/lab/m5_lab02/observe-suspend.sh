@@ -78,7 +78,7 @@ refuse() { echo "refused: $*"; exit 2; }
 date -u +%FT%TZ
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "owner=$OWNER checkpoint=$CHECKPOINT suspend_op=$SUSPEND_OP"
-python3 -I - /etc/agents-cloud-services/smoke-profile.json "$OWNER" "$CHECKPOINT" "$SUSPEND_OP" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=64{print} END{if(NR>64)print "output_truncated="NR-64}'
+python3 -I -B - /etc/agents-cloud-services/smoke-profile.json "$OWNER" "$CHECKPOINT" "$SUSPEND_OP" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=64{print} END{if(NR>64)print "output_truncated="NR-64}'
 import json, os, re, stat, sys, time
 profile_path, owner, checkpoint, suspend_op = sys.argv[1:5]
 G3_WORKSPACE = '/var/lib/agents-cloud/m5-desktop-runtime/workspace'
