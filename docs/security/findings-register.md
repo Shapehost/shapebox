@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **64** · medium: **266** · low: **291**
-- Status: open: **164** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **371**
+- Status: open: **164** · needs-lab-evidence: **47** · accepted-risk-proposed: **49** · fixed: **372**
 - Category: security: **144** · reliability: **249** · operability: **96** · test-infra: **143**
 - Found by review and fixed: **152**. Found by review and not yet fixed: **12**.
 
@@ -99,7 +99,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 11 | 0 | 1 | 5 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 40 | 1 | 6 | 22 | 11 | 17 | 2 | 4 | 17 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
-| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 13 | 41 |
+| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 12 | 42 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 26 | 7 | 3 | 68 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **632** | **11** | **64** | **266** | **291** | **164** | **47** | **50** | **371** |
+| **Total** | **632** | **11** | **64** | **266** | **291** | **164** | **47** | **49** | **372** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
