@@ -352,7 +352,38 @@ are part 1.
 
 ### 7.3 Lab results and mutants
 
-PART4_LAB
+Lab host, container run as root and not privileged (golang:1.27.3, 8 CPU, 12 GB), 27 November 2026 between 15:37Z and
+15:59Z, when the lab gate closed again for the next install window.
+
+- Vet passes for `executiongrant`, `localhelper`, `hostruntime` and `guestfilestream`, and so does `gofmt` after one fix.
+- The full `executiongrant`, `localhelper`, `guestfilestream` and `docscheck` packages pass.
+- These new tests pass: `TestSEC15Part4EveryScopeIsRefusedByEveryOtherFamily`,
+  `TestSEC15Part4GrantBindsExactlyItsOperation`, `TestSEC15Part4GrantStrictDecoding`,
+  `TestSEC15Part4HelperRoutesBindExactlyTheirFamily`, `TestSEC15FileStreamWarmReleaseReplayReturnsTheRecordedReceipt`,
+  `TestSEC15SnapshotExportGrantReplayAcrossHelperRestart`, `TestSEC15PublicationRestoreAbortGrantReplayAcrossHelperRestart`,
+  `TestSEC15RebootPreparationGrantReplayAcrossHelperRestart`, `TestSEC15RebootCollectionGrantReplayAcrossHelperRestart`
+  and `TestSEC15QualificationProvenanceGrantReplayAcrossHelperRestart`.
+- In `TestSEC15CheckpointExecutionReplayAcrossHelperRestart`, the collect-and-cleanup, abort (both variants),
+  transition-cleanup and transition-collect subtests pass.
+- Every part 1 to 3 `TestSEC15*` test passes again on this head.
+- These neighbours were seen to pass: `TestSnapshotExport*`, `TestPublicationImportAbort*`, `TestRebootPrepared*`,
+  `TestRebootCollection*` (including the crash replay at every durable boundary), `TestQualificationProvenance*`,
+  `TestTransitionFullCleanup*` and `TestTransitionSuccessorCollection*`.
+
+The pass/fail listing of that neighbour run was truncated, and the gate closed before it could be rerun. So the
+`TestCheckpointCollect*` and `TestCheckpointAbort*` neighbours have no recorded result on this head.
+
+Not run in this container: the cold-disposal (both variants), cold-launch-recovery and cold-contained-recovery subtests.
+They fail inside the product call with `operation not supported`, as the existing
+`TestCheckpointColdDisposalRemovesAllocatedDisksAndReplays` and `TestColdContainedRecoveryJournalAndPublicationReplay` do in
+the same container. They need the privileged matrix environment.
+
+Mutants: not run. Fourteen were prepared, covering the scope checks of the checkpoint, snapshot-export, reboot-preparation
+and warm verifiers; the abort operation binding; the cleanup route's strict decoder (unknown fields and a trailing value);
+the export-read generation check; a fixed reboot-preparation nonce; qualification expiry checked only after the record read;
+export release with another decision; abort with another operation id; the collection grant checked at its issue time; and
+the guest release without its recorded-receipt early return. The lab host first had less free disk than the runner's
+threshold (116 to 117 GiB, threshold 120 GiB), and then the gate closed. Result: 0 of 14 run.
 
 ## 8. Still not covered (why SEC-15 stays partial)
 
