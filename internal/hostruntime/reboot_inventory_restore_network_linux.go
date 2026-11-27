@@ -52,7 +52,7 @@ func restorePoolShape(id string, phases map[string]poolClaim) (bool, error) {
 	released, hasReleased := phases["released"]
 	switch {
 	case !hasIntent:
-		return false, refuse(restorePoolLatest(id, phases))
+		return false, refuse(restorePoolLatest(phases))
 	case intent != poolBase(intent) || intent.Namespace != "ac-persistent-"+id:
 		return false, refuse("intent")
 	case !hasStaged:
@@ -70,7 +70,7 @@ func restorePoolShape(id string, phases map[string]poolClaim) (bool, error) {
 }
 
 // restorePoolLatest names the last record of a set in writer order.
-func restorePoolLatest(id string, phases map[string]poolClaim) string {
+func restorePoolLatest(phases map[string]poolClaim) string {
 	latest := ""
 	for _, phase := range restorePoolPhases {
 		if _, ok := phases[phase]; ok {
@@ -112,7 +112,7 @@ func (s *recoveryInventorySnapshot) inspectRestoreNetwork(owner RecoveryOwnerPro
 		return nil, inventoryFailure("network route missing")
 	}
 	if !complete {
-		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedRestoreNetwork, Path: restorePoolPath(id, restorePoolLatest(id, phases))}, nil
+		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedRestoreNetwork, Path: restorePoolPath(id, restorePoolLatest(phases))}, nil
 	}
 	if route.Owner != owner.OwnerOperationID {
 		return nil, nil
