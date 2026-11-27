@@ -267,7 +267,7 @@ func TestQualificationAnchorLedgerGuards(t *testing.T) {
 		t.Fatal("anchor with its pair in the ledger under another challenge and spelling refused", e)
 	}
 	// Immutability and TRUNCATE, directly and through every CASCADE path.
-	// Since 0081 a CASCADE from qualifications or nodes also reaches retained
+	// Since 0082 a CASCADE from qualifications or nodes also reaches retained
 	// checkpoint history, whose guard may refuse first.
 	for name, tc := range map[string]struct {
 		q          string

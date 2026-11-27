@@ -23,9 +23,7 @@ var truncateGuardExemptTables = map[string]string{
 	"node_qualifications":                "UPDATE guard pins evidence columns only; retention deletes rows (0069), tombstones refuse TRUNCATE",
 	"node_certificates":                  "UPDATE guard pins issuer_sha256 only (0076); DELETE is allowed",
 	"node_certificate_recoveries":        "UPDATE guard pins cancelled_at only (0073); DELETE is allowed",
-	"snapshot_publications":              "UPDATE fence applies to retired records only; rows are current state",
-	"snapshot_publication_dispatch":      "conditional fence: DELETE is refused only after journal retirement, whose history refuses TRUNCATE",
-	"snapshot_publication_cancellations": "conditional fence: DELETE is refused only after journal retirement, whose history refuses TRUNCATE",
+	"snapshot_publications":              "UPDATE fence applies to retired records only; rows are current state, and a CASCADE reaches the dispatch receipts, which refuse TRUNCATE",
 }
 
 // TestRowRefusalTablesRefuseTruncate lists every table carrying a row-level

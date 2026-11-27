@@ -13,9 +13,9 @@ import (
 
 // retainedHistoryTruncateGuardVersion is this migration's number. If another
 // migration takes it first, renumber the file and this constant together.
-const retainedHistoryTruncateGuardVersion = 81
+const retainedHistoryTruncateGuardVersion = 82
 
-// SEC-83 (migration 0081): retained history that refuses DELETE now refuses
+// SEC-83 (migration 0082): retained history that refuses DELETE now refuses
 // TRUNCATE too, including a TRUNCATE ... CASCADE reaching it from a parent,
 // and an upgrade keeps existing rows.
 func TestRetainedHistoryTruncateGuardMigration(t *testing.T) {
@@ -51,7 +51,7 @@ func TestRetainedHistoryTruncateGuardMigration(t *testing.T) {
 	if err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_ca_rotation),(SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE c.relnamespace=current_schema()::regnamespace AND t.tgname LIKE '%\_no\_truncate' AND t.tgfoid='refuse_retained_history_truncate'::regproc)`).Scan(&after, &guards); err != nil {
 		t.Fatal(err)
 	}
-	if after != before || guards != 31 {
+	if after != before || guards != 33 {
 		t.Fatalf("rows %d->%d, %d guards", before, after, guards)
 	}
 	for _, stmt := range []string{
@@ -61,6 +61,10 @@ func TestRetainedHistoryTruncateGuardMigration(t *testing.T) {
 		`TRUNCATE machine_reboot_collection_grants`,
 		// A parent's CASCADE reaches the retained child and is refused there.
 		`TRUNCATE machine_checkpoints CASCADE`,
+		// 0070 retired publication receipts, whose DELETE fence is conditional.
+		`TRUNCATE snapshot_publication_cancellations`,
+		`TRUNCATE snapshot_publication_dispatch CASCADE`,
+		`TRUNCATE snapshot_publications CASCADE`,
 	} {
 		_, err = db.ExecContext(ctx, stmt)
 		var pg *pgconn.PgError

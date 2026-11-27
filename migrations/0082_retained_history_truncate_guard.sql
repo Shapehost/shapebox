@@ -3,9 +3,21 @@
 -- rows are retained authority or history. TRUNCATE fires no row trigger, so
 -- until now a TRUNCATE (or TRUNCATE ... CASCADE of a referenced table) by a
 -- role allowed to truncate removed that history silently. A statement-level
--- BEFORE TRUNCATE trigger now refuses it, as 0069, 0071 and 0078 already do
--- for their tables. No row, column, constraint or existing trigger changes.
--- migrations/truncate_guard_integration_test.go keeps the list complete.
+-- BEFORE TRUNCATE trigger now refuses it, as 0069, 0070, 0071 and 0078
+-- already do for their tables. No row, column, constraint or existing trigger
+-- changes. migrations/truncate_guard_integration_test.go keeps the list
+-- complete.
+--
+-- The 0070 publication fence refuses DELETE of a dispatch or cancellation
+-- receipt only once the publication's journal record is retired. Nothing
+-- references those receipts from the retirement, so a TRUNCATE of
+-- snapshot_publication_cancellations, or of snapshot_publication_dispatch
+-- with CASCADE, removed retired receipts that DELETE refuses. No product path
+-- deletes or truncates either table, so both now refuse every TRUNCATE; their
+-- DELETE fence is unchanged.
+--
+-- The tables' owner (the control plane role) and a superuser can still
+-- disable these triggers, as for every guard here (SEC-07 Q12 role split).
 CREATE FUNCTION refuse_retained_history_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  RAISE EXCEPTION '% history is retained and cannot be truncated', TG_TABLE_NAME USING ERRCODE='23514',CONSTRAINT='retained_history_truncate';
@@ -31,7 +43,9 @@ BEGIN
   'machine_reboot_collections','machine_reboot_collection_repairs','machine_reboot_collection_grants',
   'machine_reboot_collection_copy_releases',
   -- 0079 node CA rotation
-  'node_ca_rotation','node_ca_retired']
+  'node_ca_rotation','node_ca_retired',
+  -- 0070 retired publication receipts
+  'snapshot_publication_dispatch','snapshot_publication_cancellations']
  LOOP
   EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION refuse_retained_history_truncate()', t||'_no_truncate', t);
  END LOOP;
