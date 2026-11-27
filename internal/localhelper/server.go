@@ -237,6 +237,10 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			serveGenerationMetrics(w, r, metrics)
 			return
 		}
+		if r.URL.Path == ProcessMetricsPath {
+			serveProcessMetrics(w, r)
+			return
+		}
 		r = r.WithContext(context.WithValue(helperRequestContext(r), generationOperationKey{}, generationMetricOperation(r.URL.Path)))
 
 		if strings.HasPrefix(r.URL.Path, "/v1/linux-runtime/") {

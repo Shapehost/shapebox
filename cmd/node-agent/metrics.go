@@ -56,6 +56,17 @@ type nodeMetrics struct {
 	fsSize        *metrics.GaugeVec
 	fsInodes      *metrics.GaugeVec
 	cgroup        cgroupValues
+
+	// Helper-side metrics (OPS-10, helper_metrics.go).
+	helperProcess    helperProcessValues
+	helperLaunch     helperLaunchState
+	launchStages     *metrics.HistogramVec
+	launchFailures   *metrics.CounterVec
+	launches         *metrics.CounterVec
+	relayBytes       *metrics.CounterVec
+	relayConns       *metrics.GaugeVec
+	relayByteHandles map[string][2]*metrics.Counter
+	relayConnHandles map[string]*metrics.Gauge
 	seen          *seenSet
 	// volumes maps bounded volume names to monitored paths (never labels).
 	volumes map[string]string
