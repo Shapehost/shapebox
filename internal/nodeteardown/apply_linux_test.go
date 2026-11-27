@@ -799,3 +799,75 @@ func TestReceiptSteps(t *testing.T) {
 		t.Fatal("step records", len(names))
 	}
 }
+
+// Every journal record, anchor owner record and the receipt is fsynced, and
+// so is every directory that gained or lost an entry (journal, steps, each
+// anchor and each archived object's old parent).
+func TestApplyFsyncs(t *testing.T) {
+	f := newApplyFixture(t, applyOptions{forwarding: true})
+	synced := map[string]bool{}
+	fsync = func(fd int) error {
+		if p, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd)); err == nil {
+			// Records written inside a .creating directory count for the
+			// committed name.
+			synced[strings.ReplaceAll("/"+strings.TrimPrefix(strings.TrimPrefix(p, f.root), "/"), ".creating", "")] = true
+		}
+		return syscall.Fsync(fd)
+	}
+	defer func() { fsync = syscall.Fsync }()
+	r, err := f.apply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := fxData + "/" + JournalDirName + "/" + f.planSHA
+	want := []string{fxData, fxData + "/" + JournalDirName, journal, journal + "/plan.json", journal + "/steps", journal + "/receipt.json"}
+	for _, a := range f.plan.Actions {
+		want = append(want, journal+"/steps/"+stepName(a, "intent"), journal+"/steps/"+stepName(a, "result"))
+	}
+	for _, anc := range r.Receipt.Anchors {
+		want = append(want, anc.Path, anc.Path+"/"+AnchorOwnerName, anc.Root)
+	}
+	for _, x := range r.Receipt.Archived {
+		want = append(want, filepath.Dir(x.From))
+	}
+	for _, w := range want {
+		if !synced[w] {
+			t.Error("not fsynced:", w)
+		}
+	}
+}
+
+// The archive rename never replaces: a name planted in the anchor between
+// the checks and the rename makes the step fail, and the planted object
+// survives.
+func TestApplyRenameNoReplace(t *testing.T) {
+	f := newApplyFixture(t, applyOptions{})
+	var step Action
+	for _, a := range f.plan.Actions {
+		if a.Kind == ActionArchive && a.Object == serviceinstall.TeardownConfigRoot {
+			step = a
+		}
+	}
+	planted := ""
+	f.env.Fault = func(p string) error {
+		if p == "archive:"+stepName(step, "intent")[:3]+":before-rename" {
+			a := &applier{sha: f.planSHA, layout: serviceinstall.TeardownLayoutOf(f.ip)}
+			planted = a.target(step)
+			f.mkdir(planted, 0700, 0, 0)
+			f.write(planted+"/planted", []byte("keep"), 0600, 0, 0)
+		}
+		return nil
+	}
+	if _, err := f.apply(); err == nil {
+		t.Fatal("rename replaced a planted target")
+	}
+	if planted == "" {
+		t.Fatal("fault point not reached")
+	}
+	if b, err := os.ReadFile(f.host(planted + "/planted")); err != nil || string(b) != "keep" {
+		t.Fatal("planted target replaced", err)
+	}
+	if _, err := os.Lstat(f.host(serviceinstall.TeardownConfigRoot + "/server-ca.pem")); err != nil {
+		t.Fatal("object moved despite the refusal")
+	}
+}

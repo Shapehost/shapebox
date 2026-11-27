@@ -33,6 +33,9 @@ import (
 
 const maxStepRecord = 1 << 16
 
+// fsync is unix.Fsync; tests record which objects are synced.
+var fsync = unix.Fsync
+
 type stepRecord struct {
 	Version    int       `json:"version"`
 	PlanSHA256 string    `json:"plan_sha256"`
@@ -334,7 +337,7 @@ func (a *applier) commitJournal(planBytes []byte, state journalStatus) error {
 			return err
 		}
 	}
-	if err = unix.Fsync(dir); err != nil {
+	if err = fsync(dir); err != nil {
 		return err
 	}
 	if err = a.fault("journal:before-commit"); err != nil {
@@ -343,10 +346,10 @@ func (a *applier) commitJournal(planBytes []byte, state journalStatus) error {
 	if err = unix.Renameat2(root, tmp, root, a.sha, unix.RENAME_NOREPLACE); err != nil {
 		return err
 	}
-	if err = unix.Fsync(root); err != nil {
+	if err = fsync(root); err != nil {
 		return err
 	}
-	return unix.Fsync(data)
+	return fsync(data)
 }
 
 func (a *applier) checkJournalPlan(planBytes []byte) error {
@@ -1038,16 +1041,19 @@ func (a *applier) archive(act Action) error {
 		return refused(RefusalCrossFilesystem, act.Object)
 	}
 	name := filepath.Base(a.target(act))
+	if err = a.fault(fmt.Sprintf("archive:%03d:before-rename", act.Step)); err != nil {
+		return err
+	}
 	if err = unix.Renameat2(parent, base, anchor, name, unix.RENAME_NOREPLACE); err != nil {
 		if errors.Is(err, unix.EXDEV) {
 			return refused(RefusalCrossFilesystem, act.Object)
 		}
 		return refused(RefusalRecoveryRequired, act.Object)
 	}
-	if err = unix.Fsync(anchor); err != nil {
+	if err = fsync(anchor); err != nil {
 		return err
 	}
-	return unix.Fsync(parent)
+	return fsync(parent)
 }
 
 func mountIDAt(dirfd int, name string) (uint64, error) {
@@ -1089,7 +1095,7 @@ func (a *applier) ensureAnchor(root string) (int, error) {
 		if err = mkdirOwned(parent, tmp, a.env.RootUID, a.env.RootGID); err != nil {
 			return -1, refused(RefusalRecoveryRequired, root+"/"+tmp)
 		}
-		if err = unix.Fsync(parent); err != nil {
+		if err = fsync(parent); err != nil {
 			return -1, err
 		}
 		if err = a.fault("anchor:" + root + ":after-mkdir"); err != nil {
@@ -1118,7 +1124,7 @@ func (a *applier) ensureAnchor(root string) (int, error) {
 	if err = unix.Renameat2(parent, tmp, parent, name, unix.RENAME_NOREPLACE); err != nil {
 		return -1, refused(RefusalRecoveryRequired, root+"/"+name)
 	}
-	if err = unix.Fsync(parent); err != nil {
+	if err = fsync(parent); err != nil {
 		return -1, err
 	}
 	return a.openAnchor(root+"/"+name, owner, true)
@@ -1346,7 +1352,7 @@ func mkdirOwned(dirfd int, name string, uid, gid uint32) error {
 	if err = unix.Fchmod(fd, 0700); err != nil {
 		return err
 	}
-	return unix.Fsync(fd)
+	return fsync(fd)
 }
 
 // writeNewAt writes one record exclusively (O_EXCL|O_NOFOLLOW, 0600),
@@ -1375,12 +1381,12 @@ func writeNewAt(dirfd int, name string, b []byte, uid, gid uint32) error {
 		}
 		written += n
 	}
-	if err = unix.Fsync(fd); err != nil {
+	if err = fsync(fd); err != nil {
 		return err
 	}
 	closed = true
 	if err = unix.Close(fd); err != nil {
 		return err
 	}
-	return unix.Fsync(dirfd)
+	return fsync(dirfd)
 }
