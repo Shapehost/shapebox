@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **64** · medium: **266** · low: **291**
-- Status: open: **164** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **371**
+- Status: open: **164** · needs-lab-evidence: **47** · accepted-risk-proposed: **49** · fixed: **372**
 - Category: security: **144** · reliability: **249** · operability: **96** · test-infra: **143**
 - Found by review and fixed: **152**. Found by review and not yet fixed: **12**.
 
@@ -99,7 +99,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 11 | 0 | 1 | 5 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 40 | 1 | 6 | 22 | 11 | 17 | 2 | 4 | 17 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
-| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 13 | 41 |
+| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 12 | 42 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 26 | 7 | 3 | 68 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **632** | **11** | **64** | **266** | **291** | **164** | **47** | **50** | **371** |
+| **Total** | **632** | **11** | **64** | **266** | **291** | **164** | **47** | **49** | **372** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -745,7 +745,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="brw-37"></a>**BRW-37** | Failed rename after commit intent retains uncertain hold | reliability | low — No automatic retry/release; capacity held until operator action | accepted-risk-proposed | `docs/reports/m3-file-stream-foundation-2026-11-14.md:62` | document operator recovery |
 | <a name="brw-38"></a>**BRW-38** | Guest-root attacker outside guest journal trust boundary | security | low — Tenant root can only tamper with its own guest's journal | accepted-risk-proposed | `docs/reports/m3-owned-guest-files-2026-11-13.md:13`; `docs/reports/m3-file-stream-foundation-2026-11-14.md:14` | confirm acceptance |
 | <a name="brw-39"></a>**BRW-39** | No durable shell restoration across agent restart or cold restart | reliability | low — Shell sessions are lost (by design) on restart; no data loss beyond session | accepted-risk-proposed | `docs/reports/m3-bounded-guest-pty-2026-11-13.md:13`; `docs/reports/m3-owned-guest-pty-2026-11-13.md:11`; `docs/reports/m3-owned-guest-pty-2026-11-13.md:25` | confirm acceptance |
-| <a name="brw-40"></a>**BRW-40** | Pinned browser-dependency versions may vanish, blocking rebuild | operability | low — Rebuild fails rather than silent substitution | accepted-risk-proposed | `docs/reports/m3-browser-trust-preparation-2026-11-17.md:20` | archive packages if needed |
+| <a name="brw-40"></a>**BRW-40** | Pinned browser-dependency versions may vanish, blocking rebuild — Fixed (2026-11-27, not accepted, per the decision brief): the exact `libnss3` and `libnss3-tools` `2:3.98-1ubuntu0.3` arm64 packages are now archived by digest. Ubuntu's snapshot service does not serve `ubuntu-ports`, so `scripts/lab/browser-deps-archive.json` pins each file's size and SHA-256. The pins come from the gpgv-verified noble-updates InRelease → Packages.xz chain, and the Launchpad librarian copy is byte-identical; both are listed as sources. `scripts/lab/browser_deps_archive.py` fetches and verifies the archive. It keeps only the locked bytes and refuses substitutes, symlinks, extra entries and existing mismatches. It falls back across sources and reads at most one byte past the pin. The two files are archived beside the private recipe (`nss-archive/`), and the hashed recipe files are unchanged. They installed offline (`--network none`) with `dpkg -i` in the digest-pinned Playwright base image. Nine of nine mutants killed. Independent review on #762 re-traced both pins from the gpgv-verified noble-updates and noble-security InRelease, added symlinked-directory and download-race tests (12 of 12 review mutants killed), and documented the off-git archive location and an offline `--network none` recovery build in the tool header. and the npm-locked Playwright module are outside this row and stay as cached locally | operability | low — Rebuild fails rather than silent substitution | fixed ([#762](https://github.com/ccycv/agents-cloud/pull/762)) | `docs/reports/m3-browser-trust-preparation-2026-11-17.md:20`; `scripts/lab/browser-deps-archive.json:19`; `scripts/lab/browser-deps-archive.json:31`; `scripts/lab/browser_deps_archive.py:107`; `scripts/lab/browser_deps_archive.py:148`; `scripts/lab/test_browser_deps_archive.py:67`; `scripts/lab/test_browser_deps_archive.py:96` | none |
 | <a name="brw-41"></a>**BRW-41** | Terminal CSP allows unsafe-inline element styles | security | low — Initial CSP failure fixed by permitting style-src-elem unsafe-inline; scripts stay self-only | accepted-risk-proposed ([#57](https://github.com/ccycv/agents-cloud/pull/57)) | `docs/reports/m3-browser-terminal-2026-11-13.md:21` | confirm acceptance of narrowed CSP relaxation |
 | <a name="brw-42"></a>**BRW-42** | Desktop DELETE revocation returned 405 via global method allowlist | security | high — Users could not revoke active desktop access through API | fixed (d597c15 ([#90](https://github.com/ccycv/agents-cloud/pull/90))) | `docs/reports/m3-desktop-integration-2026-11-14.md:265`; `docs/reports/m3-desktop-integration-2026-11-14.md:274` | none |
 | <a name="brw-43"></a>**BRW-43** | Adapter TLS verification disableable via NODE_TLS_REJECT_UNAUTHORIZED | security | medium — Default rejectUnauthorized overridable even with explicit CA | fixed ([#396](https://github.com/ccycv/agents-cloud/pull/396) f5240336) · review | [#396](https://github.com/ccycv/agents-cloud/pull/396) review comment (7df174ce) | None |
