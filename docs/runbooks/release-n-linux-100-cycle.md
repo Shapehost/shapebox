@@ -70,6 +70,14 @@ plan's "LW1–LW5 passed" prerequisite existed because a failure would end
 install A early, which does not apply in S0. LW1 records the same decision
 ([LW1 B.4](release-n-lab02-install.md#b4-the-lw8-disk-run-comes-before-d-h-slot)).
 
+**Relation to D100.** [Checkpoint fault gates, D100](checkpoint-fault-gates.md#d100-release-n-100-cycle-disk-run-ckp-30-ckp-31-ckp-04-part)
+describes a different driver for the same rows: `soak-harness` against install A.
+It is not this page's run and does not replace it. D100 does not run until
+`soak-harness` can keep a failed run's machine instead of draining it (its own
+MISSING item). The coordinator's H-SLOT decision chooses this page in S0. One
+reported 100-cycle pass closes CKP-30 and CKP-31 under whichever page produced
+it. Never run both against one release-N window without a new decision.
+
 ## Prerequisites
 
 | ID | Prerequisite | State |
