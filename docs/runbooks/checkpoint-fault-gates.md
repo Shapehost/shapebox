@@ -126,11 +126,17 @@ the holds stay.
 
 ### K3 (CKP-36): lost reply on a partial transfer across suspend
 
-Inject: start a partial upload (`scripts/lab/file-stream-fault-client`, which
-sends Commit and never reads the reply, with `--origin`, `--ca-file`,
-`--state-dir`, `--project`, `--machine`, `--request`, `--input`, `--name`).
-Then suspend and resume, and replay with `vmctl user file-result` on the same
-request.
+Inject: an upload whose Commit reply is lost (`scripts/lab/file-stream-fault-client`,
+which uploads, sends Commit and never reads the reply, with `--origin`,
+`--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`,
+`--name`; close its stdin after `commit_sent`). Then suspend and resume, and
+replay once with `vmctl user file-upload` and the same `--state-dir`,
+`--request`, `--input` and `--name`. Read the exact transfer with
+`vmctl user file-transfer --transfer-id <ID>`, as in
+[fault matrix L2](m3-installed-fault-matrix.md#crash-lost-response-and-unknown).
+(`vmctl user file-result` is the `file-put`/`file-get` path and does not apply.)
+The genuinely partial upload across suspend (stopped before Commit) has no
+installed driver: **MISSING**.
 
 Expected: an exact replay of the committed result, or the transfer's typed
 terminal state; stale data tickets denied; staging released exactly once; a
@@ -170,17 +176,20 @@ Driver: `soak-harness` on lab02, built and placed as in the
 configuration change from the soak example:
 
 ```json
-"duration": "<1.3 × 100 × the mean checkpoint_cycle seconds from L0>",
+"duration": "<1.3 × 100 × 20 min ÷ checkpoint_cycle successes in the 20-minute smoke below>",
 "workers": 1, "session_workers": 1, "max_machines": 1,
 "mix": {"create": 1, "stop_start": 0, "delete": 0, "snapshot": 0, "checkpoint_cycle": 1, "storage_pressure": 1},
 "session_argv": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]
 ```
 
-With `max_machines` 1, the one machine is long-lived: once it exists,
-`create` has no qualifying pick and the worker picks between
-`checkpoint_cycle` and `storage_pressure` (`dd … conv=fsync`, 256 MiB). Check
-that pattern in `events.jsonl` of a 20-minute smoke with the same config
-before the full run. The
+With `max_machines` 1, the one machine is long-lived: once it exists, a
+`create` pick does nothing (it has no fallback action,
+`internal/soak/runner.go:380-382`), so about a third of the picks are idle,
+a third are `checkpoint_cycle` and a third are `storage_pressure`
+(`dd … conv=fsync`, 256 MiB), each followed by the 5 s think time. One cycle
+therefore costs far more than one `checkpoint_cycle` duration. Run a 20-minute
+smoke with the same config first, check that pattern in its `events.jsonl`,
+and set `duration` from its measured cycle rate (formula above). The
 session worker adds exec traffic between cycles. That is the long-running
 pattern in which CKP-30's retained-request budget ran out.
 
