@@ -137,6 +137,12 @@ Record the pin in the LW4 run report: source commit, Go version
 (`go 1.27.3`, from `go.mod`), the flags above and the SHA-256. The PR that adds
 the tool records the hash of its own head. A later code change needs a new pin.
 
+Recorded for PR #770: two builds in `golang:1.27.3` (linux/amd64) on the lab
+host gave the same SHA-256,
+`2f6fdec5312cf2433fce38ebdf854a5fb003753557072ab7d59bd9c0a14e9a41`. This hash
+is for the PR's source before review. Rebuild and re-pin from the reviewed
+merge commit.
+
 Delivery to lab02 follows the earlier lab tools
 ([retained D03 teardown, procedure step 3](retained-d03-installation-teardown.md#procedure-for-the-reviewed-lab-run)):
 

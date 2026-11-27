@@ -74,16 +74,16 @@ func TestWindowDetection(t *testing.T) {
 
 func TestNamesRefuseHostileIDs(t *testing.T) {
 	for _, op := range []string{"", "..", "../" + tOP[3:], strings.ToUpper(tOP), tOP + "0", tOP[:31] + "/"} {
-		if _, e := NewNames(tWS, tCG, op, ""); e == nil {
+		if _, e := NewNames(tWS, op, ""); e == nil {
 			t.Errorf("operation %q accepted", op)
 		}
 	}
 	for _, ws := range []string{"", "rel", "/", "/a/../b", "/a/"} {
-		if _, e := NewNames(ws, tCG, tOP, ""); e == nil {
+		if _, e := NewNames(ws, tOP, ""); e == nil {
 			t.Errorf("workspace %q accepted", ws)
 		}
 	}
-	if _, e := NewNames(tWS, tCG, tOP, "../x"); e == nil {
+	if _, e := NewNames(tWS, tOP, "../x"); e == nil {
 		t.Error("owner accepted")
 	}
 	if _, _, e := InboxNames(tNS, "../"+tCMD[3:]); e == nil {
@@ -339,23 +339,23 @@ func TestTriggerAnyOtherSupervisorProcessIsAMiss(t *testing.T) {
 
 func TestTriggerRefusals(t *testing.T) {
 	cases := map[string]func(h *fakeHost, q *Request){
-		"lab_confirm":                func(_ *fakeHost, q *Request) { q.Confirm = "other-run-1" },
-		"lab_confirm empty":          func(_ *fakeHost, q *Request) { q.Confirm, q.RunID = "", "" },
-		"unknown_kill":               func(_ *fakeHost, q *Request) { q.Kill = "K13" },
-		"step 8 is not a kill":       func(_ *fakeHost, q *Request) { q.Kill = "K8.5" },
-		"target_differs_from_row":    func(_ *fakeHost, q *Request) { q.Target = "node" },
-		"operation":                  func(_ *fakeHost, q *Request) { q.Operation = "../x" },
-		"command_only_for_inbox_row": func(_ *fakeHost, q *Request) { q.Command = tCMD },
-		"timeout":                    func(_ *fakeHost, q *Request) { q.Timeout = 0 },
-		"not_root":                   func(h *fakeHost, _ *Request) { h.euid = 1000 },
-		"install_identity":           func(h *fakeHost, _ *Request) { h.id.BootID = "b2" },
-		"install_identity empty":     func(h *fakeHost, q *Request) { h.id, q.Expect = Identity{}, Identity{} },
-		"names":                      func(_ *fakeHost, q *Request) { q.Workspace = "rel" },
-		"unit_not_running":           func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveState"] = "activating" },
-		"unit_pacing":                func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveEnterTimestampMonotonic"] = "990000000" },
-		"cgroup_not_thawed":          func(h *fakeHost, _ *Request) { h.put(tCG+"/supervisor/cgroup.freeze", "1\n") },
+		"lab_confirm":                   func(_ *fakeHost, q *Request) { q.Confirm = "other-run-1" },
+		"lab_confirm empty":             func(_ *fakeHost, q *Request) { q.Confirm, q.RunID = "", "" },
+		"unknown_kill":                  func(_ *fakeHost, q *Request) { q.Kill = "K13" },
+		"step 8 is not a kill":          func(_ *fakeHost, q *Request) { q.Kill = "K8.5" },
+		"target_differs_from_row":       func(_ *fakeHost, q *Request) { q.Target = "node" },
+		"operation":                     func(_ *fakeHost, q *Request) { q.Operation = "../x" },
+		"command_only_for_inbox_row":    func(_ *fakeHost, q *Request) { q.Command = tCMD },
+		"timeout":                       func(_ *fakeHost, q *Request) { q.Timeout = 0 },
+		"not_root":                      func(h *fakeHost, _ *Request) { h.euid = 1000 },
+		"install_identity":              func(h *fakeHost, _ *Request) { h.id.BootID = "b2" },
+		"install_identity empty":        func(h *fakeHost, q *Request) { h.id, q.Expect = Identity{}, Identity{} },
+		"names":                         func(_ *fakeHost, q *Request) { q.Workspace = "rel" },
+		"unit_not_running":              func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveState"] = "activating" },
+		"unit_pacing":                   func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveEnterTimestampMonotonic"] = "990000000" },
+		"cgroup_not_thawed":             func(h *fakeHost, _ *Request) { h.put(tCG+"/supervisor/cgroup.freeze", "1\n") },
 		"node_state_only_for_node_rows": func(_ *fakeHost, q *Request) { q.NodeState = tNS },
-		"main_pid_cgroup":            func(h *fakeHost, _ *Request) { h.cgroups[100] = "/system.slice/other.service" },
+		"main_pid_cgroup":               func(h *fakeHost, _ *Request) { h.cgroups[100] = "/system.slice/other.service" },
 	}
 	for name, mutate := range cases {
 		h := newHost()

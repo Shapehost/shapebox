@@ -38,7 +38,7 @@ func main() {
 
 // workspace reads $WS from the installed helper's trusted config and its
 // fleet profile (runbook G3).
-var workspace = func(helperConfig string) (string, error) {
+func helperWorkspace(helperConfig string) (string, error) {
 	c, e := localhelper.LoadConfig(helperConfig)
 	if e != nil || c.SmokeProfileFile == "" {
 		return "", errors.New("trusted helper configuration rejected")
@@ -76,7 +76,7 @@ func run(args []string, out io.Writer, host func(metrics string) *createkill.Lin
 		return errors.New("invalid arguments")
 	}
 	expect := createkill.Identity{MachineID: *machine, ProductUUID: *product, BootID: *boot}
-	ws, e := workspace(*helper)
+	ws, e := helperWorkspace(*helper)
 	if e != nil {
 		return e
 	}

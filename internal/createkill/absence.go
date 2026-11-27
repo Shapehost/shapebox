@@ -32,7 +32,6 @@ type AbsenceRequest struct {
 	Owner       string
 	NetworkMode string // isolated_no_nic or restricted_ipv4_egress
 	Workspace   string
-	CgroupRoot  string
 	// C0 is the CP reservation baseline per resource; nil skips the CP
 	// class, which then reads "not_checked" and blocks both verdicts.
 	C0 map[string]float64
@@ -181,10 +180,11 @@ func vmmPIDs(o Observer, op string) ([]string, bool) {
 	}
 	var out []string
 	for _, n := range names {
-		if _, e := strconv.Atoi(n); e != nil {
+		pid, e := strconv.Atoi(n)
+		if e != nil || pid <= 0 {
 			continue
 		}
-		p, e := hostpath.Join("/proc", n, "cmdline")
+		p, e := hostpath.Join("/proc", strconv.Itoa(pid), "cmdline")
 		if e != nil {
 			continue
 		}
@@ -207,7 +207,7 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 	if q.NetworkMode != "isolated_no_nic" && q.NetworkMode != "restricted_ipv4_egress" {
 		return nil, errors.New("network mode")
 	}
-	n, e := NewNames(q.Workspace, q.CgroupRoot, q.Operation, q.Owner)
+	n, e := NewNames(q.Workspace, q.Operation, q.Owner)
 	if e != nil || q.Owner == "" {
 		return nil, errors.New("invalid identity")
 	}
@@ -254,7 +254,7 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 		}
 		return class(name, !present, present && created, detail...)
 	}
-	var released, active Record
+	released, active := Record{State: Absent}, Record{State: Absent}
 	claimsOK := true
 	for _, r := range ob.Claims {
 		switch {

@@ -68,17 +68,11 @@ var errNames = errors.New("invalid create identity")
 
 // NewNames validates the ids and the workspace and builds every name. owner
 // may be empty before the route is read; owner-relative names are then empty.
-func NewNames(workspace, cgroupRoot, operation, owner string) (Names, error) {
+func NewNames(workspace, operation, owner string) (Names, error) {
 	if hostpath.ID(operation) != nil || owner != "" && hostpath.ID(owner) != nil {
 		return Names{}, errNames
 	}
 	if !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace || workspace == "/" {
-		return Names{}, errNames
-	}
-	if cgroupRoot == "" {
-		cgroupRoot = hostruntime.DelegatedCgroupRoot
-	}
-	if !filepath.IsAbs(cgroupRoot) || filepath.Clean(cgroupRoot) != cgroupRoot || cgroupRoot == "/" {
 		return Names{}, errNames
 	}
 	n := Names{Operation: operation, Owner: owner, Claims: map[string]string{},
@@ -100,8 +94,8 @@ func NewNames(workspace, cgroupRoot, operation, owner string) (Names, error) {
 	}
 	n.Netns = j("/run/netns", n.NetnsName)
 	n.HostVeth = j("/sys/class/net", n.VethName)
-	n.Cgroup = j(cgroupRoot, "persistent", operation)
-	n.Supervisor = j(cgroupRoot, "supervisor")
+	n.Cgroup = j(hostruntime.DelegatedCgroupRoot, "persistent", operation)
+	n.Supervisor = j(hostruntime.DelegatedCgroupRoot, "supervisor")
 	if owner != "" {
 		n.OwnerDir = j(workspace, "fleet", owner)
 		n.JournalDir = j(workspace, "fleet", owner, "persistent")

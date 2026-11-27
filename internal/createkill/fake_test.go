@@ -90,7 +90,7 @@ func (f *fakeFS) List(p string) ([]string, error) {
 }
 
 func names(owner string) Names {
-	n, e := NewNames(tWS, tCG, tOP, owner)
+	n, e := NewNames(tWS, tOP, owner)
 	if e != nil {
 		panic(e)
 	}
@@ -247,7 +247,7 @@ func (h *fakeHost) Metrics() (string, error) {
 const nodeCG = "/sys/fs/cgroup/system.slice/agents-cloud-node.service"
 
 func request(kill, target string) Request {
-	q := Request{RunID: tRun, Confirm: tRun, Expect: tID, Kill: kill, Target: target, Operation: tOP, Workspace: tWS, CgroupRoot: tCG, Timeout: time.Minute}
+	q := Request{RunID: tRun, Confirm: tRun, Expect: tID, Kill: kill, Target: target, Operation: tOP, Workspace: tWS, Timeout: time.Minute}
 	if target == "node" {
 		q.NodeState = tNS
 	}

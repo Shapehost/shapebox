@@ -19,7 +19,7 @@ const (
 )
 
 func absenceRequest(mode string) AbsenceRequest {
-	return AbsenceRequest{RunID: tRun, Operation: tOP, Owner: tOWN, NetworkMode: mode, Workspace: tWS, CgroupRoot: tCG,
+	return AbsenceRequest{RunID: tRun, Operation: tOP, Owner: tOWN, NetworkMode: mode, Workspace: tWS,
 		C0: map[string]float64{"vcpu": 0, "memory_mib": 0}}
 }
 
@@ -108,15 +108,15 @@ func TestAbsenceFindsEveryResidue(t *testing.T) {
 			delete(h.files, n.Claims[".released.json"])
 			h.put(n.Claims[".active.json"], `{"id":"x"}`)
 		},
-		"claim_empty":       func(h *fakeHost) { h.put(n.Claims[".intent.json"], ``) },
-		"netns":             func(h *fakeHost) { h.put(n.Netns, ""); h.netLinks[nsLinks] = "[]"; h.netLinks[nsNFT] = noTables },
-		"host_veth":         func(h *fakeHost) { h.put(n.HostVeth, "") },
-		"nft_host":          func(h *fakeHost) { h.netLinks[hostNFT] = hostTable },
-		"cgroup_and_vmm":    func(h *fakeHost) { h.mkdir(n.Cgroup); h.put(n.Cgroup+"/cgroup.procs", "") },
-		"vmm_only":          func(h *fakeHost) { h.put("/proc/77/cmdline", "firecracker\x00--id\x00"+tOP) },
-		"cp_capacity":       func(h *fakeHost) { h.metrics = busyText },
-		"cp_unavailable":    func(h *fakeHost) { h.metrics = "" },
-		"nft_unavailable":   func(h *fakeHost) { delete(h.netLinks, hostNFT) },
+		"claim_empty":     func(h *fakeHost) { h.put(n.Claims[".intent.json"], ``) },
+		"netns":           func(h *fakeHost) { h.put(n.Netns, ""); h.netLinks[nsLinks] = "[]"; h.netLinks[nsNFT] = noTables },
+		"host_veth":       func(h *fakeHost) { h.put(n.HostVeth, "") },
+		"nft_host":        func(h *fakeHost) { h.netLinks[hostNFT] = hostTable },
+		"cgroup_and_vmm":  func(h *fakeHost) { h.mkdir(n.Cgroup); h.put(n.Cgroup+"/cgroup.procs", "") },
+		"vmm_only":        func(h *fakeHost) { h.put("/proc/77/cmdline", "firecracker\x00--id\x00"+tOP) },
+		"cp_capacity":     func(h *fakeHost) { h.metrics = busyText },
+		"cp_unavailable":  func(h *fakeHost) { h.metrics = "" },
+		"nft_unavailable": func(h *fakeHost) { delete(h.netLinks, hostNFT) },
 	}
 	for name, add := range residue {
 		h := fullCleanup(true)
@@ -132,20 +132,24 @@ func TestAbsenceFullCreateNeedsEveryObject(t *testing.T) {
 	n := names(tOWN)
 	missing := map[string]func(h *fakeHost){
 		// #705: the namespace's arp table is part of the restricted create.
-		"arp table":    func(h *fakeHost) { h.netLinks[nsNFT] = strings.Replace(tableJSON, `"arp"`, `"ip"`, 1) },
-		"inet table":   func(h *fakeHost) { h.netLinks[nsNFT] = strings.Replace(tableJSON, `"family":"inet"`, `"family":"ip6"`, 1) },
-		"host table":   func(h *fakeHost) { h.netLinks[hostNFT] = noTables },
-		"tap":          func(h *fakeHost) { h.netLinks[nsLinks] = `[{"ifname":"acpi0123456789"}]` },
-		"veth":         func(h *fakeHost) { delete(h.files, n.HostVeth) },
-		"vmm":          func(h *fakeHost) { delete(h.files, "/proc/4242/cmdline") },
-		"vmm escaped":  func(h *fakeHost) { h.put(n.Cgroup+"/cgroup.procs", "") },
-		"started":      func(h *fakeHost) { delete(h.files, n.Started) },
-		"launched":     func(h *fakeHost) { delete(h.files, n.Launched) },
-		"jail":         func(h *fakeHost) { delete(h.dirs, n.JailDir) },
-		"released":     func(h *fakeHost) { h.put(n.Claims[".released.json"], `{"id":"x"}`) },
-		"stopped":      func(h *fakeHost) { h.put(n.Stopped, `{"id":"x"}`) },
-		"mode differs": func(h *fakeHost) { h.put(n.Route, `{"owner":"`+tOWN+`","operation_id":"`+tOP+`","network_mode":"isolated_no_nic"}`) },
-		"capacity c0":  func(h *fakeHost) { h.metrics = c0Text },
+		"arp table": func(h *fakeHost) { h.netLinks[nsNFT] = strings.Replace(tableJSON, `"arp"`, `"ip"`, 1) },
+		"inet table": func(h *fakeHost) {
+			h.netLinks[nsNFT] = strings.Replace(tableJSON, `"family":"inet"`, `"family":"ip6"`, 1)
+		},
+		"host table":  func(h *fakeHost) { h.netLinks[hostNFT] = noTables },
+		"tap":         func(h *fakeHost) { h.netLinks[nsLinks] = `[{"ifname":"acpi0123456789"}]` },
+		"veth":        func(h *fakeHost) { delete(h.files, n.HostVeth) },
+		"vmm":         func(h *fakeHost) { delete(h.files, "/proc/4242/cmdline") },
+		"vmm escaped": func(h *fakeHost) { h.put(n.Cgroup+"/cgroup.procs", "") },
+		"started":     func(h *fakeHost) { delete(h.files, n.Started) },
+		"launched":    func(h *fakeHost) { delete(h.files, n.Launched) },
+		"jail":        func(h *fakeHost) { delete(h.dirs, n.JailDir) },
+		"released":    func(h *fakeHost) { h.put(n.Claims[".released.json"], `{"id":"x"}`) },
+		"stopped":     func(h *fakeHost) { h.put(n.Stopped, `{"id":"x"}`) },
+		"mode differs": func(h *fakeHost) {
+			h.put(n.Route, `{"owner":"`+tOWN+`","operation_id":"`+tOP+`","network_mode":"isolated_no_nic"}`)
+		},
+		"capacity c0": func(h *fakeHost) { h.metrics = c0Text },
 	}
 	for name, drop := range missing {
 		h := fullCreate(true)

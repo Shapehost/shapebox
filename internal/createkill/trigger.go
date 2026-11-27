@@ -50,7 +50,6 @@ type Request struct {
 	Operation      string
 	Command        string // K1 only
 	Workspace      string
-	CgroupRoot     string
 	NodeState      string // node rows only
 	Timeout        time.Duration
 }
@@ -157,7 +156,7 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 	if e != nil || !q.Expect.complete() || id != q.Expect {
 		return refuse(r, "install_identity")
 	}
-	names, e := NewNames(q.Workspace, q.CgroupRoot, q.Operation, "")
+	names, e := NewNames(q.Workspace, q.Operation, "")
 	if e != nil {
 		return refuse(r, "names")
 	}
@@ -185,11 +184,7 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 	case e != nil || enter <= 0 || h.Now()-time.Duration(enter)*time.Microsecond < MinUptime:
 		return refuse(r, "unit_pacing")
 	}
-	root := q.CgroupRoot
-	if root == "" {
-		root = hostruntime.DelegatedCgroupRoot
-	}
-	wantCgroup := unitCgroup(root, k.Target)
+	wantCgroup := unitCgroup(hostruntime.DelegatedCgroupRoot, k.Target)
 	// The frozen cgroup: the helper's supervisor (VMMs are elsewhere), or the
 	// node unit's own cgroup (runbook G1 items 3 and 6).
 	frozenCG := names.Supervisor
@@ -213,7 +208,7 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 			if e != nil || hostpath.ID(owner) != nil {
 				return false
 			}
-			if names, e = NewNames(q.Workspace, q.CgroupRoot, q.Operation, owner); e != nil {
+			if names, e = NewNames(q.Workspace, q.Operation, owner); e != nil {
 				return false
 			}
 			r.Owner = owner
@@ -301,7 +296,7 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 		if k.Target == HelperUnit {
 			r.Decision = decideHelper(h, k, names, &o, r, pid, observe)
 		} else {
-			r.Decision = decideNode(h, k, &o, r, inboxDir, inbox, observe)
+			r.Decision = decideNode(h, k, &o, r, q.NodeState, inboxDir, inbox, observe)
 		}
 	}
 	if r.Decision == "" && h.Now()-t0 > killDeadline {
@@ -358,7 +353,7 @@ func decideHelper(h Host, k Kill, names Names, o *Observation, r *Receipt, pid i
 // decideNode returns "" when a frozen node agent may be killed. Every inbox
 // record must be complete: writeCommandImmutable creates before it writes,
 // and one empty file fails the restarted agent's whole inbox read.
-func decideNode(h Host, k Kill, o *Observation, r *Receipt, dir string, inbox func() (Record, Record), observe func() bool) string {
+func decideNode(h Host, k Kill, o *Observation, r *Receipt, state, dir string, inbox func() (Record, Record), observe func() bool) string {
 	observe()
 	r.Observed, r.StepReached = o, o.Reached()
 	d := readDir(h, dir)
@@ -366,12 +361,24 @@ func decideNode(h Host, k Kill, o *Observation, r *Receipt, dir string, inbox fu
 		return "missed:hostile"
 	}
 	for _, name := range d.Names {
-		p, e := hostpath.Join(dir, name)
+		kind := ".command.json"
+		if strings.HasSuffix(name, ".receipt.json") {
+			kind = ".receipt.json"
+		}
+		id := strings.TrimSuffix(name, kind)
+		if !strings.HasSuffix(name, kind) || hostpath.ID(id) != nil {
+			r.InboxEmpty = append(r.InboxEmpty, Record{Path: name, State: Hostile})
+			continue
+		}
+		cmd, receipt, e := InboxNames(state, id)
 		if e != nil {
 			return "missed:hostile"
 		}
-		rec := ReadRecord(h, p)
-		if strings.HasSuffix(name, ".json") && rec.State != Complete || rec.State == Hostile {
+		p := cmd
+		if kind == ".receipt.json" {
+			p = receipt
+		}
+		if rec := ReadRecord(h, p); rec.State != Complete {
 			r.InboxEmpty = append(r.InboxEmpty, rec)
 		}
 	}
