@@ -274,6 +274,38 @@ and M9. The consumed replay accepted a refusal even when the replayed preparatio
 (`existing_result_sha256`). For the seven scopes with that field, the test now requires the announcement and requires
 the execution to return exactly the recorded result, which kills M10.
 
+Review (independent, lab container as root, not privileged) made three test changes. The crash test now fixes the
+outcome per scope: the four ordinary-resume families must refuse and the other seven must finish once (before, either
+outcome passed). A refused replay after the crash must also write nothing to the journal. And the replayed preparation on the
+restarted helper must leave the workspace and fleet directory unchanged. Before and after the change, all `TestSEC15*` tests
+passed, with the 4 refused and 7 completed outcomes shown above.
+
+Review read the generation binding and the preparations. A preparation only inspects: the ambiguous disposal preparation
+runs its resource check with `drain` false (`internal/hostruntime/checkpoint_transition_ambiguous_drain_linux.go:55`), and
+the other preparations compute an inventory and open a session. A destructive step runs only in an execution, and that needs
+a fresh execution grant bound to the new session id. So accepting a replayed historical-generation preparation grant on a
+current helper cannot repeat a destructive action or bring anything back. Its only effect is availability: a captured grant,
+replayed inside its window on the root-owned helper socket, opens a session that holds the owner lock until that window ends
+(at most 10 minutes).
+
+Review mutants (`-timeout 280s` each): 6 of 9 killed. The 3 survivors are redundant checks, not gaps in the tests.
+
+| Mutant | Result |
+|---|---|
+| R1 transition predecessor disposal: fixed session id | killed (the replayed preparation reused the session id) |
+| R2 resume disposal execution: drop the preparation-expiry time check | survived, redundant: the session is closed when its deadline context ends (`checkpoint_resume_disposal_linux.go:240`), and the execution checks `closed` and `ctx.Err()` |
+| R3 resume disposal request: drop the expiry from `ValidAt` | killed (expired request) |
+| R4 transition predecessor disposal: no `existing_result_sha256` announcement | killed |
+| R5 ordinary disposal execution: take any session, without the preparation comparison | killed (the old execution was accepted after the replayed preparation) |
+| R6 helper transition terminal route: check the grant at its issue time, not now | survived, redundant: the route checks the request window first, and a request may not outlive its grant (`internal/localhelper/runtime_checkpoint_transition_terminal.go:84`, `:92`) |
+| R7 ordinary repair request: drop the inner request window | survived, redundant: the bound preparation checks the same request again (`ordinary_resume_recovery_linux.go:238`) |
+| R8 transition ambiguous disposal: no `existing_result_sha256` announcement | R8_RESULT |
+| R9 ordinary recovery execution: take any session, without the preparation comparison | R9_RESULT |
+
+The refactored `prepareTransitionAmbiguousWith` builds the same request (1 minute from now) and passes it on unchanged, so the
+fault matrices that replay through it keep their behaviour. On the final head, review re-ran their transition-ambiguous
+sequence: NEIGH_RESULT.
+
 ## 7. Still not covered (why SEC-15 stays partial)
 
 - Grant kinds with no SEC-15 restart-replay test yet (found by the review of #743 by listing every scope in
