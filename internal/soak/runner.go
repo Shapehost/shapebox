@@ -10,6 +10,7 @@ import (
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -127,6 +128,17 @@ func (f *fleet) release(m *fleetMachine, state string, remove bool) {
 		m.state = state
 	}
 	m.busy = false
+}
+
+// observe applies a state a wait returned before the action is recorded, so
+// a recovery record written at a failure carries the state that failed.
+func (f *fleet) observe(m *fleetMachine, state string) {
+	if state == "" {
+		return
+	}
+	f.mu.Lock()
+	m.state = state
+	f.mu.Unlock()
 }
 
 func (f *fleet) isKept(m *fleetMachine) bool {
@@ -423,6 +435,7 @@ func (r *Runner) actAs(ctx context.Context, worker int, label, apiAction string,
 	if err == nil {
 		state, err = r.wait(ctx, m.id, start, target...)
 	}
+	r.fleet.observe(m, state)
 	r.record(worker, label, m, op, start, err)
 	return state, err
 }
@@ -478,6 +491,7 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		}
 		m := r.fleet.addCreated(id)
 		state, err := r.wait(ctx, id, start, "running")
+		r.fleet.observe(m, state)
 		r.record(w, "create", m, op, start, err)
 		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
 	case "stop_start":
@@ -605,24 +619,37 @@ func (r *Runner) sessionWorker(runCtx, steady context.Context, w int) {
 func (r *Runner) drain(ctx context.Context) int {
 	ctx, cancel := context.WithTimeout(ctx, r.Cfg.DrainTimeout.Duration)
 	defer cancel()
+	type tracked struct {
+		id    string
+		owner *fleetMachine // nil once the owner was deleted
+	}
 	r.fleet.mu.Lock()
-	snapshots := make([]string, 0, len(r.fleet.snapshots))
+	snapshots := make([]tracked, 0, len(r.fleet.snapshots))
 	for id, owner := range r.fleet.snapshots {
-		if o := r.fleet.machines[owner]; o != nil && o.kept {
-			continue
-		}
-		snapshots = append(snapshots, id)
+		snapshots = append(snapshots, tracked{id, r.fleet.machines[owner]})
 	}
 	r.fleet.mu.Unlock()
+	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].id < snapshots[j].id })
 	remaining := 0
-	for _, id := range snapshots {
-		start := time.Now()
-		op, err := r.API.DeleteSnapshot(ctx, id)
-		if err == nil {
-			err = r.waitSnapshot(ctx, id, "deleted")
+	for _, s := range snapshots {
+		// A kept machine's snapshots stay, including those of a machine kept
+		// by an earlier drain snapshot failure.
+		if s.owner != nil && r.fleet.isKept(s.owner) {
+			continue
 		}
-		r.record(0, "drain_snapshot_delete", nil, op, start, err)
-		if err != nil {
+		start := time.Now()
+		op, err := r.API.DeleteSnapshot(ctx, s.id)
+		if err == nil {
+			err = r.waitSnapshot(ctx, s.id, "deleted")
+		}
+		// Under preserve_on_failure the failure is the owner's, which is then
+		// kept; without it the event stays machine-less as before.
+		var owner *fleetMachine
+		if r.Cfg.PreserveOnFailure {
+			owner = s.owner
+		}
+		r.record(0, "drain_snapshot_delete", owner, op, start, err)
+		if err != nil && (s.owner == nil || !r.fleet.isKept(s.owner)) {
 			remaining++
 		}
 	}

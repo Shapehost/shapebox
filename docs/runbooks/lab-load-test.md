@@ -22,7 +22,7 @@ From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:105` (LW11).
 
 | Tool | Facts that bound its use |
 | --- | --- |
-| `cmd/soak-harness` (`run`, `report`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle` and `storage_pressure` (`internal/soak/config.go:50-57`, picked at `internal/soak/runner.go:435`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:181-182`); `mix.create` must be positive (`internal/soak/config.go:190-191`). Each action is one event, `success` or `failure` with a category (`internal/soak/runner.go:326`, `:331`). It reads only the user API and the metrics listeners |
+| `cmd/soak-harness` (`run`, `report`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle` and `storage_pressure` (`internal/soak/config.go:50-57`, picked at `internal/soak/runner.go:448`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:181-182`); `mix.create` must be positive (`internal/soak/config.go:190-191`). Each action is one event, `success` or `failure` with a category (`internal/soak/runner.go:338`, `:343`). It reads only the user API and the metrics listeners |
 | `vmctl user user-create`, `project-create`, `member-set`, `project-quota-set`, `template-register` (`cmd/vmctl/user.go:68`) | create the tenants, as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions) |
 | Metrics listeners | CP `"metrics": {"listen": "127.0.0.1:9464"}`, node `"metrics_listen": "127.0.0.1:9465"` and `"metrics_filesystems"` ([soak runbook, what it needs](soak.md#what-it-needs)) |
 | Alert rules and dashboards (#676, #695, #734) | `packaging/prometheus/*-alerts.yml` and `packaging/grafana/{control-plane,node-agent,backup}.json`; their drift tests prove every panel names an exported family ([observability, dashboards](../observability.md#dashboards)). No installed Grafana has rendered them. They are **not** evidence here; the harness samples are |
@@ -159,7 +159,7 @@ From each `report.json`. The families are the CP and node exports listed in
   not a load result).
 - A machine reaches `recovery_required` or `resume_refused`. Do not run the
   next step. The harness's drain will still try to resume and delete it
-  (`internal/soak/runner.go:629-652`); record the drain's answer, and
+  (`internal/soak/runner.go:656-679`); record the drain's answer, and
   diagnose whatever remains with
   [checkpoint resume diagnostics](checkpoint-resume-diagnostics.md). The
   load ladder does not set `preserve_on_failure`, so it does not preserve
@@ -216,7 +216,7 @@ limit.
 | Machines per node, fixture shape | last passing step's peak running machines | 75 % of the measured capacity point | headroom for checkpoint resume copies and staging | |
 | Concurrent tenants per node | last passing step's tenant count | that count | — | |
 | Lifecycle latency SLO (create to running, p99) | client p99 at the proposed load | measured p99 × 2, rounded up | nested-VM numbers are not reference hardware | |
-| Suspend and resume latency (p99) | client p99 of the `suspend` and `resume` events (a `checkpoint_cycle` pick records those two, `internal/soak/runner.go:515-524`) | measured × 2 | as above | |
+| Suspend and resume latency (p99) | client p99 of the `suspend` and `resume` events (a `checkpoint_cycle` pick records those two, `internal/soak/runner.go:529-538`) | measured × 2 | as above | |
 | CP API p99 per route class | server-side p99 | measured × 2 | bucket upper bounds are conservative | |
 | CP and node RSS at the proposed load | peak | alert at 1.5 × peak | — | |
 | `gc_pause_p99` | worst sample | the soak tolerance if below it | — | |

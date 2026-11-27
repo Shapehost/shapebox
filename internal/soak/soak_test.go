@@ -50,6 +50,8 @@ type fakeCluster struct {
 	// hideBad reports recovery_required machines as "suspending" for this
 	// many listings (a listing that predates the failure).
 	hideBad int
+	// onSnapshot runs (with mu held) when a snapshot is created.
+	onSnapshot func()
 }
 
 func newFakeCluster() *fakeCluster {
@@ -125,10 +127,16 @@ func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (strin
 	if f.snapshotStuck {
 		f.snapshots[id] = "creating"
 	}
+	if f.onSnapshot != nil {
+		f.onSnapshot()
+	}
 	return id, "", nil
 }
 
 func (f *fakeCluster) DeleteSnapshot(ctx context.Context, id string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failSnapshotDelete {

@@ -165,7 +165,8 @@ func TestPreserveRecordWrittenBeforeDrain(t *testing.T) {
 	_, _ = runPreserve(t, context.Background(), f, true, func(c *Config) { dir = c.OutputDirectory })
 	mu.Lock()
 	defer mu.Unlock()
-	if interim == nil || interim.DrainFinished || len(interim.Kept) != 1 || interim.Kept[0].MachineID != "m0001" {
+	// The interim record carries the state the failed action observed.
+	if interim == nil || interim.DrainFinished || len(interim.Kept) != 1 || interim.Kept[0].MachineID != "m0001" || interim.Kept[0].State != "recovery_required" {
 		t.Fatalf("no record before the drain: %+v", interim)
 	}
 }
@@ -361,6 +362,44 @@ func TestPreserveFailureSeenOnlyAfterSignalKeepsMachine(t *testing.T) {
 	checkKeptOnly(t, f, "m0001")
 	if ch := check(rep, "run_complete"); ch == nil || ch.Status != "fail" {
 		t.Fatalf("signalled run must fail run_complete: %+v", ch)
+	}
+}
+
+func TestPreserveDrainSnapshotFailureKeepsOwner(t *testing.T) {
+	f := newFakeCluster()
+	// The signal cuts a snapshot cycle, so its snapshot is still tracked at
+	// the drain; the drain's delete of it then fails for a platform reason.
+	// That failure belongs to the snapshot's machine, which is kept.
+	f.snapshotStuck = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.onSnapshot = func() {
+		f.failSnapshotDelete = true
+		cancel()
+	}
+	rep, c := runPreserve(t, ctx, f, true, func(c *Config) {
+		c.Workers, c.MaxMachines, c.SessionWorkers = 1, 1, 0
+		c.Mix = Mix{Create: 1, Snapshot: 1000}
+	})
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Failure.Action != "drain_snapshot_delete" || p.Failure.Machine == "" || len(p.Kept) != 1 || p.Kept[0].MachineID != "m0001" || len(p.Kept[0].Snapshots) != 1 {
+		t.Fatalf("record: %+v", p)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.machines["m0001"] == nil {
+		t.Fatal("owner of the failed drain snapshot was deleted")
+	}
+	for _, a := range f.actLog {
+		if a == "delete:m0001" {
+			t.Fatalf("delete sent to kept machine: %v", f.actLog)
+		}
+	}
+	if ch := check(rep, "drain_complete"); ch == nil || ch.Status != "pass" {
+		t.Fatalf("kept snapshot must not count as remaining: %+v", ch)
 	}
 }
 
