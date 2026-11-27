@@ -74,7 +74,7 @@ else
 fi
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
-[ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
+[ "$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 [ "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" = "$BOOT_ID" ] || refuse 'not the boot BOOT_ID names (lab02 rebooted?)'
 python3 -I - "$RUN" "$CASE" "$MODE" "$VM" "$VMS" "${VALUE:-0}" "${HOLD_S:-0}" <<'PY'
 import errno, json, os, re, signal, subprocess, sys, time

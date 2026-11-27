@@ -23,13 +23,15 @@ if [ -n "${DB+set}" ]; then
 fi
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
-[ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
+[ "$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 dbs=$(runuser -u postgres -- psql -XAtq -d postgres -c "SELECT datname FROM pg_database WHERE datname LIKE 'ac\_rn\_%'" < /dev/null) || refuse 'database list unreadable'
 if [ -n "${DB+set}" ]; then
   [ "$(printf '%s\n' "$dbs" | grep -cxF "$DB")" -eq 1 ] || refuse "database $DB not found"
   db=$DB
 else
-  [ "$(printf '%s\n' "$dbs" | grep -c .)" -eq 1 ] && printf '%s\n' "$dbs" | grep -Eqx 'ac_rn_[0-9a-f]{12}' || refuse 'expected exactly one ac_rn_ database (prepend DB=<database.name> to select one)'
+  if [ "$(printf '%s\n' "$dbs" | grep -c .)" -ne 1 ] || ! printf '%s\n' "$dbs" | grep -Eqx 'ac_rn_[0-9a-f]{12}'; then
+    refuse 'expected exactly one ac_rn_ database (prepend DB=<database.name> to select one)'
+  fi
   db=$dbs
 fi
 rows=$(runuser -u postgres -- psql -XAtq -v ON_ERROR_STOP=1 -v machines="{$MACHINES}" -d "$db" <<'SQL' 2>&1

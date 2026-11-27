@@ -35,7 +35,7 @@ refuse() { echo "refused: $*"; exit 2; }
 [ "${IDS%%,*}" != "${IDS#*,}" ] || [[ $IDS != *,* ]] || refuse 'IDS names the same claim twice'
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
-[ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
+[ "$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 python3 -I - "$IDS" /etc/agents-cloud-services/smoke-profile.json <<'PY'
 import hashlib, json, os, re, stat, subprocess, sys, time
 

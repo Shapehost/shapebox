@@ -418,9 +418,9 @@ it is sent or run.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw_lab02/lw7-observe.sh` (read-only) | `f7f51dd753c09be3f3d30ce6f44ccce54eb6125eb27d41aeab607e601d8a6663` |
-| `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `c4803f69a928a9fad90c5595d9248ff6087d792e528085f42236baa5afcc6614` |
-| `scripts/lab/lw_lab02/lw7-cp-vmm-exit.sh` (read-only SQL) | `a2793ae6624f70e367bbb8c69f3ae1bba0fba1014aac9751dfa04e44a319b43a` |
+| `scripts/lab/lw_lab02/lw7-observe.sh` (read-only) | `7458610232a90624424c68b0cfab3fcb3cc8dff6aba25cdcd2e53838178147bb` |
+| `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `e4ff5e4c3a229c6d1f87c230592f99aceb8c02fa487a3ff0d8c01f0e5d138e7f` |
+| `scripts/lab/lw_lab02/lw7-cp-vmm-exit.sh` (read-only SQL) | `30813ccfa9a8ef131ef04199fecfcc3e6180e2f42e44e1904cc26adb0ed83adb` |
 | `scripts/lab/lw_lab02/lw7_guest_fill.py` (Mac-side exec-job generator) | `66037b01af5cb1c4216a7d8f681c88895eedce19d40c4c6ad58bd0673a03d8fc` |
 | `scripts/lab/test_lw_lab02_payloads.py` (tests) | `9170d4c1abf34a14465cb75c6b39b740d86581d4c9af7fb32ae7a2aca0bbf799` |
 
