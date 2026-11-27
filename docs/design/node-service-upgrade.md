@@ -1239,6 +1239,9 @@ is historical.
   treat a `recovery_only` member as a full root (`internal/nodeclient/rotation.go:122-126`).
   A JSON document is not PEM, so such an agent fails closed at its first pin comparison
   (`internal/nodeclient/client.go:714-717`; `internal/nodeclient/rotation.go:109-113`).
+  That holds because a JSON string cannot carry a raw newline, so no `-----BEGIN` line in the
+  document ends a PEM header line and `pem.Decode` finds no block. The K3 writer emits the
+  canonical compact form, and a K3 test pins `pem.Decode` returning nil on it (§7.8).
 
 **Allowed steps.** Every step is one of these, checked against the installed set (from the
 chain's newest record) and against the issuer of the installed leaf, read only from the
@@ -1254,8 +1257,14 @@ agent state:
 **Invariants, for every step.**
 
 - At least one `active` member, and the issuer of the installed leaf is an `active` member
-  (`installed_issuer_required`). This keeps the startup self-check passing
-  (`internal/nodeclient/client.go:436`).
+  (`installed_issuer_required`). This keeps the start-time leaf check passing
+  (`EnsureEnrolled`, `internal/nodeclient/client.go:858`).
+- The tool reads only the `certificate_pem` of the agent state, never logs or journals it,
+  and never reads the key. A compromised agent can lie in its own state, but the only
+  effect is that its own node fails closed.
+- **Preflight** (`trust_format_unsupported`): the installed release's `compat.json` lists
+  format 2 in `node_ca_trust_formats` (§7.6). Otherwise the tool refuses before any side
+  effect, instead of letting a pre-K3 agent fail at the restart and roll back.
 - An added CA is currently valid and covers at least one leaf (`now + 1h` before `NotAfter`).
   Members kept from the installed set are not re-checked for validity: recovery has its own
   validity rule (`internal/nodeclient/certificate_recovery.go:80-81`).
@@ -1266,6 +1275,12 @@ agent state:
 - **Never** remove or demote the installed leaf's issuer. A node with a C1 leaf that missed
   R2 gets `stage` (C2 beside C1), then expired-certificate recovery under C2, then a later
   `demote` or `drop` (OPS-05 §2.5).
+- **A compromised issuing CA** is no exception. The way off it is the OPS-05 §5.2 sequence:
+  `stage` the replacement, get a leaf under it (rotation, or recovery), then `drop` the old
+  CA. A node that cannot get a leaf under the replacement is re-enrolled. No step lets a node
+  drop the CA that its own leaf chains to, because the node would refuse its own identity at
+  the next start. Until the drop, the node still trusts the old CA, but only for its own
+  leaf, which the CP also checks by fingerprint (OPS-05 §1.6).
 
 **Node-side validation and atomic replace.** `vmctl node trust-stage --plan P --plan-sha256 H`
 runs as root. `trust-stage` has the plan-then-apply shape of §3.1, and the plan names the step.
@@ -1275,7 +1290,7 @@ runs as root. `trust-stage` has the plan-then-apply shape of §3.1, and the plan
 | 1 | — | Under the lock, re-run the step check above and the chain check (§3.8) |
 | 2 | `intent` | Record the from and to set digests and a backup of the old bytes (mode, owner) |
 | 3 | `staged` | Write `node-ca.pem.upgrade-<digest>` exclusively, `fsync`, re-read and re-validate it |
-| 4 | `rebind_intent` | Write `service-upgrade-pending.json` (§3.7) with a new field `node_ca_rebind: {from_sha256, to_sha256}`. The running agent ignores it, because the file on disk still has the bound hash |
+| 4 | `rebind_intent` | Write `service-upgrade-pending.json` (§3.7) with a new field `node_ca_rebind: {from_sha256, to_sha256, from_set}`. `from_set` is the old file's bytes (public certificates only). The record has no `authorization_sha256`, because trust applies need none, so the U2 `service_upgrade` reader accepts its absence for (i-T). The running agent ignores the record, because the file on disk still has the bound hash |
 | 5 | `swapped` | Rename over `node-ca.pem` and `fsync` the directory. Then `systemctl restart agents-cloud-node.service` once, checking the helper's `MainPID` and `InvocationID` before and after |
 | 6 | `node_verified` | Health stage 2 (§3.5), which now also requires the agent's `node_ca_trust` report digest to equal `to_sha256` |
 | 7 | `completed` | Receipt and pending record, as stage 14 |
@@ -1286,12 +1301,25 @@ files. Instead the **agent** rebinds. At open, if the file's hash differs from t
 (`internal/nodeclient/client.go:391-392`), the agent accepts it only if all of these hold:
 
 - the pending record names exactly `from_sha256` (the bound hash) and `to_sha256` (the
-  file's hash);
-- the new set passes the same step check from the old set;
+  file's hash), and its `from_set` hashes to `from_sha256`. The agent cannot read the old
+  file any more, so it takes the old set from the record;
+- the new set passes the step check from `from_set`, except `trust_member_reused`, which
+  needs the chain and only the tool checks;
 - the installed leaf's issuer is `active` in the new set.
 
-The agent then rewrites `identity.json` with the new hash atomically and continues. In every
-other case it refuses as today, so drift, a hand edit and a replayed old record still stop it.
+The agent then rewrites `identity.json` with the new hash atomically (write, `fsync`, rename,
+`fsync` the directory) and continues. A crash before the rename leaves the old binding and
+the same record, so the next open repeats the rebind. In every other case it refuses as
+today, so drift, a hand edit without a matching record and a replayed old record still stop
+it.
+
+The record is **not** an authenticator. The agent's UID owns its state directory, so it can
+write the record, and it can already write `identity.json` itself. Neither gives it trust:
+`node-ca.pem` is root-owned, mode 0600 under the config root, and reaches the agent only as
+a systemd credential (`internal/serviceinstall/apply.go:365-366`;
+`internal/serviceinstall/units.go:27`). The rebind only decides whether the agent accepts a
+file that root put there. It is an anti-drift check, the same role the hash binding has
+today.
 
 **Rollback.** §2.1's one automatic restore-and-restart applies, with one extra check. Before
 the restore, the tool re-reads the installed leaf from the agent state. If that leaf's issuer
