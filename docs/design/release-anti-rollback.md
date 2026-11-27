@@ -5,7 +5,7 @@ on-disk format has changed. Decisions that belong to the human owner are in §6,
 section that depends on one is marked **HUMAN**.
 
 Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
-citation is against that commit.
+citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744).
 
 Finding: [REL-05](../security/findings-register.md#rel-05) (medium), "Release verification
 has no freshness or anti-rollback check". Sources: `docs/operator/known-gaps.md:18`,
@@ -25,8 +25,9 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
   `compat.json` (record version 2), and every binary carries the same number compiled in.
   The epoch rises only when a release fixes a flaw that makes older releases unsafe to run.
   Node and CP each keep a durable, monotonic **security floor**: the highest epoch that has
-  run there. A release below the floor is refused at the node-agent start, the CP start and
-  the upgrade tools. Lowering the floor is an explicit, typed, audited override. The data
+  run there. A node floor rises only once an upgrade completes (stage 14, after health
+  stage 2), so INS-01's automatic rollback never meets it. A release below the floor is
+  refused at the node-agent start, the CP start and the upgrade tools. Lowering the floor is an explicit, typed, audited override. The data
   floor of INS-01 (`node_rollback_floor`) is unchanged and never overridable.
 - **Not covered.** Freshness: telling an operator that a newer release exists needs a signed,
   time-stamped statement and a distribution channel (Q6). Node or CP host root bypasses any
@@ -93,8 +94,9 @@ interlock against mistakes and misdirection, not a boundary against root.
 ### 3.1 The epoch
 
 - **Record version 2.** `compat.json` version 2 is version 1 plus `security_epoch`, an
-  integer from 0 to 65535, placed after `node_rollback_floor`. The reader accepts the canonical
-  bytes of version 1 or 2. A version 1 record and a release without a record both mean
+  integer from 0 to 65535, placed after `node_rollback_floor`. A version 2 record always
+  carries the field, even at 0, and a version 1 record never does. The reader accepts the
+  canonical bytes of version 1 or 2. A version 1 record and a release without a record both mean
   epoch 0. An older verifier refuses a version 2 record (F4). That does no harm, because each
   release is verified with its own authenticated `vmctl` companion
   (`docs/signed-release-archives.md:69-71`).
@@ -119,13 +121,30 @@ The floor is the highest epoch that has run.
 - `security-floor.json` (version, epoch) in the node agent's state directory (F14), written
   atomically like `revoked.json`.
 - At start, the node agent refuses if its compiled epoch is below the file. The error names
-  both epochs, and the agent exits with a distinct code. If its epoch is higher, the agent
-  raises the file before its first heartbeat. It never lowers it.
-- The node agent and helper are one executable, so the refusal covers both. A helper without
-  a running node agent gets no grants.
+  both epochs, and the agent exits with a distinct code. The node unit is not changed (C3):
+  only the revocation status is in `RestartPreventExitStatus`
+  (`internal/serviceinstall/units.go:32-33`), so systemd retries the refusal up to the start
+  limit (`StartLimitBurst=5` in 300 s, `:17-18`) and then leaves the unit failed. That is
+  fail-closed. A unit change that stops the retries belongs to an INS-01 upgrade.
+- If its epoch is higher, the agent raises the file. It never lowers it. **When:** while
+  `service-upgrade-pending.json` (INS-01 §3.7) exists without the outcome `completed`, the
+  agent checks but does not raise. It raises on the first heartbeat cycle that finds no
+  pending record, or one with outcome `completed` (stage 14, after health stage 2). With no
+  pending record, for a fresh install or a binary swapped by hand, that is the first start.
+- The node agent and helper are one executable, but only the node agent reads the file. The
+  helper still starts. A helper without a running node agent gets no grants.
 - The upgrade tools also derive the floor from the chain: the highest `security_epoch` over
-  every receipt whose journal reached stage 11 (F9). This is the INS-01 rule (F6) applied to
-  a second field. The effective floor is the maximum of the chain and the file.
+  every receipt with outcome `completed` (`docs/design/node-service-upgrade.md:869`). That
+  differs from the INS-01 data floor on purpose. The data floor counts every release whose
+  helper ran, because that helper may have written bytes. The security floor counts only a
+  release that passed health stage 2. The effective floor is the maximum of the chain and
+  the file.
+- **Lifetime.** The file lives only as long as the agent state directory. Re-using a host
+  after revocation removes the whole directory (`docs/operator/nodes.md:207-211`), and a
+  fresh install starts a new chain. So a re-enrolled node starts at floor 0, whatever ran
+  there before. That includes every node after a fenced CP restore, which revokes all
+  nodes (§3.4). After that, only an operator `--min-security-epoch` (A6) or the CP (Q3) can
+  assert a floor.
 
 **CP.**
 
@@ -162,18 +181,63 @@ Nothing lowers the floor implicitly. The proposed override:
 
 ### 3.4 The upgrade window (consistent with INS-01 Q2)
 
-- The node floor rises only once the new node agent runs, that is, at stage 12 or later. An
-  automatic rollback happens before stage 11, so it never meets a raised floor. Receipts that
-  end `rolled_back` or `rollback_failed` do not count.
+- The node floor rises only once the apply reaches `completed` (stage 14), that is, after
+  the new node agent ran and passed health stage 2 (§3.2). An automatic rollback happens
+  before stage 11, so it never meets a raised floor. That stays true if INS-01 Q2 adds an
+  automatic rollback on a failed stage 2 (`docs/design/node-service-upgrade.md:860-862`),
+  because a failed stage 2 never reaches `completed`. Receipts that end `rolled_back`,
+  `node_unverified` or `rollback_failed` do not count.
 - After stage 11, a way back needs an operator downgrade plan (INS-01). The plan must pass
   two checks:
   - the data floor of every newer release in the chain, with no override;
   - the security floor, which only §3.3 can lower.
+- **A new agent that fails.** If the new agent crash-loops or fails health stage 2, the apply
+  stops `node_unverified` and no floor rose. The INS-01 downgrade plan needs only the data
+  floor, and no override. If the agent fails later, after `completed`, the floor has risen.
+  The way back is a downgrade plan plus the §3.3 override, or a fixed release at or above
+  the floor. That is intended. Once a release has passed stage 2, going back to a release
+  that is known to be unsafe is the exact decision the override records.
 - The CP floor rises at the first start of the newer CP. The CP's way back (F12) restores a
   pre-upgrade backup, and that brings back the older floor. This design does not block that
   path. Q5 asks whether it should.
+- **CP restore.** `control-plane-recovery` restores into a separate fresh installation
+  (#682, #726). The floor row is ordinary data in the backup, so a restore brings back the
+  floor at backup time. A `pg_dump` archive loads table data before it creates
+  triggers, so the "only rises" trigger does not block the restore. A backup taken with the
+  current release before an upgrade (`docs/operator/upgrade.md:199-203`) therefore holds
+  the lower floor, and a DR restore of it runs the older CP, as today. Starting a newer CP on the
+  restored database raises the row again. A fenced restore also revokes every node and
+  writes fresh authority keys (K1, #698), so every node re-enrolls and starts at floor 0
+  (§3.2, lifetime). The CP floor does not reach the nodes in this design (Q3, Q5).
 
-### 3.5 Enforcement points
+### 3.5 Who can move a floor
+
+Every floor is an interlock against mistakes (§2), not a boundary against any of these:
+
+- **The node agent itself.** `DATA/service-agent` is owned by UID 61002 with mode 0700
+  (`internal/serviceinstall/apply.go:238`), and the agent runs as that user
+  (`internal/serviceinstall/units.go:21-22`). So a compromised node agent can rewrite
+  `security-floor.json`:
+  - It can raise it, even to 65535. Every later release then refuses to start on that
+    node until the §3.3 override runs. That is a lasting self-denial of service. A
+    compromised agent can already stop serving, so this adds only persistence, and host root
+    recovers it.
+  - It can lower it or delete it. An older binary still needs host root to be installed. The
+    chain floor comes from receipts under the root-owned data directory (mode 0700,
+    `internal/serviceinstall/apply.go:130`, journals `:204`), so the upgrade tools still
+    enforce it.
+  - It can report any epoch in its heartbeat. A CP check on the reported epoch (Q3) is only
+    as good as the agent's honesty. Artifact-policy revocation (F15) pins hashes and does not
+    depend on it.
+- **A tenant.** A guest has no path to the host state directory or to the heartbeat. Its
+  only route is a host compromise, which is the case above.
+- **The CP database.** The trigger binds the CP's queries. It does not bind the role that
+  owns the table, which is the role that runs migrations: that role can disable or drop the
+  trigger. Nor does it bind a database superuser. Either can lower the row with no audit
+  event. As on the node, that is out of scope.
+- **Host root.** Out of scope (§2).
+
+### 3.6 Enforcement points
 
 | Point | Check | Without `compat.json` (REV_S3 and older) |
 | --- | --- | --- |
@@ -195,12 +259,12 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 
 | Slice | Content | Tests |
 | --- | --- | --- |
-| **A0** facts | Test-only. Pin F2 and F3: a wrong expected version refuses, an older release named explicitly verifies | each fails on a mutation of `internal/release/archive.go:52` |
+| **A0** facts | Test-only. Pin F2 and F3: a wrong expected version, OS or arch refuses (the version case exists, `internal/release/release_test.go:116-121`), an older release named explicitly verifies | each refusal fails on a mutation of its comparison at `internal/release/archive.go:52` |
 | **A1** record and constant | compat version 2, compiled constant, epoch history and its test, build check, `--min-security-epoch` on verify and extract | golden bytes for both versions; version 1 and absent records give byte-identical receipts; an epoch mismatch refuses the build; fuzz the reader |
-| **A2** node floor, report only | node agent writes and raises `security-floor.json`, logs a refusal it would make, sends the heartbeat capability; CP stores and shows it, plus the gauge | crash between check and raise; capability skew both ways |
+| **A2** node floor, report only | node agent writes and raises `security-floor.json` with the §3.2 pending-record rule, logs a refusal it would make, sends the heartbeat capability; CP stores and shows it. The gauge needs the CP floor, so it lands with A3 | crash between check and raise; no raise while a pending record lacks `completed`; capability skew both ways |
 | **A3** CP floor, report only | migration, raise at start, status read, `vmctl diagnostics` shows both epochs | PG: monotonic trigger; concurrent starts under the advisory lock |
 | **A4** enforcing start | turns the A2 and A3 refusals on, with the §3.3 override and its audit events | needs Q2 |
-| **A5** upgrade tools | §3.5 rows for `upgrade-plan` and apply stage 1, receipt epoch | lands with U3; INS-01's R1 → R2 → R3 example extended with epochs |
+| **A5** upgrade tools | §3.6 rows for `upgrade-plan` and apply stage 1, receipt epoch | lands with U3; INS-01's R1 → R2 → R3 example extended with epochs |
 | **A6** fresh install pin | optional `release` pin and `--min-security-epoch` on `service-apply` | plan without the pin is byte-identical |
 | **A7** fleet enforcement | per the Q3 and Q4 answers | — |
 
@@ -232,12 +296,15 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
    - keep nodes below the floor out of `Ready` and placement;
    - also refuse U2 authorizations to targets below the floor.
    INS-01 Q2 still decides whether the CP enforces the *data* floor. This question is only
-   about the security floor.
+   about the security floor. A reported epoch is only as honest as the agent (§3.5). The
+   answer also decides whether enrollment carries the CP floor to a re-enrolled node, which
+   otherwise starts at 0 (§3.2, lifetime).
 4. **Releases without an epoch.** Once the floor is 1 or more, should REV_S3 and older nodes
    be refused by any fleet enforcement from Q3, or exempted while the M5 sequence uses them?
 5. **CP rollback by restore.** Should restoring a backup whose floor is below a later CP's
    floor need the same override? Should nodes remember the highest CP epoch they have seen
-   and refuse a lower CP?
+   and refuse a lower CP? A node memory in the agent state directory would not survive the
+   re-enrollment that a fenced restore forces (§3.4).
 6. **Freshness.** Does beta need a signed, time-stamped "current release and minimum epoch"
    statement, as TUF's timestamp role provides? It needs a signing key (REL-02) and a
    publication location. Without it REL-05 stays partly open after A1–A7.
