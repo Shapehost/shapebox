@@ -306,6 +306,7 @@ func TestPlanUnattributedObjects(t *testing.T) {
 			syscall.Mkfifo(f.host(cfg+"/ticket"), 0600)
 		}, cfg + "/ticket", ReasonNonRegular},
 		"secret foreign owner": {func(f *fixture) { os.Chown(f.host(cfg+"/ticket"), 1234, 0) }, cfg + "/ticket", ReasonIdentityMismatch},
+		"secret foreign group": {func(f *fixture) { os.Chown(f.host(cfg+"/ticket"), 0, 1234) }, cfg + "/ticket", ReasonIdentityMismatch},
 		"config root symlink": {func(f *fixture) {
 			os.Rename(f.host(cfg), f.host("/etc/real-config"))
 			os.Symlink(f.host("/etc/real-config"), f.host(cfg))

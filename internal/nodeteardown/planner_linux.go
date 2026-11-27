@@ -396,7 +396,7 @@ func (p *planner) classifyFiles() {
 			p.refuse(f.Path, ReasonHardLink, kind)
 			continue
 		}
-		if id.UID != p.env.RootUID || id.Mode != f.Mode {
+		if id.UID != p.env.RootUID || id.GID != p.env.RootGID || id.Mode != f.Mode {
 			o.close()
 			p.refuse(f.Path, ReasonIdentityMismatch, kind)
 			continue
