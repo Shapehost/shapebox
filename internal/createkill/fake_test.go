@@ -148,6 +148,8 @@ type fakeHost struct {
 	cgroups  map[int]string
 	writes   []string
 	onFreeze func()
+	thawFail bool   // writes of "0" fail and leave the cgroup frozen
+	killHook func() // runs after a kill (systemd removing the cgroup)
 	killed   []int
 	killErr  error
 	noProof  bool
@@ -181,6 +183,9 @@ func (h *fakeHost) WriteControl(p, v string) error {
 	h.writes = append(h.writes, p+"="+v)
 	if !strings.HasSuffix(p, "/cgroup.freeze") {
 		return errors.New("unexpected write")
+	}
+	if v == "0" && h.thawFail {
+		return errors.New("thaw refused")
 	}
 	h.files[p] = []byte(v + "\n")
 	ev := path.Dir(p) + "/cgroup.events"
@@ -218,6 +223,9 @@ func (h *fakeHost) Kill(pid int, verify func() error) error {
 		return e
 	}
 	h.killed = append(h.killed, pid)
+	if h.killHook != nil {
+		h.killHook()
+	}
 	for u, p := range h.show {
 		if p["MainPID"] == strconv.Itoa(pid) && !h.noProof {
 			p["ExecMainCode"], p["ExecMainStatus"], p["ActiveState"] = "2", "9", "activating"

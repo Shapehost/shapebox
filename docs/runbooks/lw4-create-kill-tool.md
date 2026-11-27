@@ -52,16 +52,25 @@ It then takes the record set. While the cgroup is frozen, it decides:
 | `missed:passed` | the records are already past the row's step |
 | `missed:freeze`, `missed:deadline`, `missed:pid` | no frozen confirmation within 1 s; more than 4 s since the freeze; `MainPID` changed or left its cgroup between the pidfd open and the signal |
 | `missed:hostile` | a name of the record set is a link or cannot be read |
+| `missed:signal` | `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT` reached the tool while the cgroup was frozen (the tool exits non-zero) |
 | `killed` | otherwise: one `SIGKILL` through a pidfd opened on `MainPID`, sent while the cgroup is still frozen |
 
-The tool then thaws the cgroup, on every path. After a kill it waits up to
+The tool then thaws the cgroup, on every path. The thaw is deferred before
+the freeze write, so it also runs on a panic. From just before the freeze until
+after the thaw, the tool holds off `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT`,
+whose default action would skip the thaw. `SIGKILL` of the tool itself while
+frozen cannot be caught: check `cgroup.freeze` reads `0` after every
+invocation (runbook procedure step 4). After a miss the tool reads
+`cgroup.freeze` back into `freeze_after`, and a value other than `0` makes it
+exit non-zero. After a kill it waits up to
 15 s for systemd to show `ExecMainPID` = the killed PID, `ExecMainCode=2` and
 `ExecMainStatus=9`. It also checks that `cgroup.freeze` reads `0` again.
 Without both proofs it exits non-zero and prints the receipt.
 
 The tool makes three kinds of effect, and no others:
 
-- the writes of `cgroup.freeze`;
+- the writes of `cgroup.freeze` (`WriteControl` refuses any other file, any
+  path outside `/sys/fs/cgroup/` and any value other than `0` or `1`);
 - the one signal;
 - reads.
 
@@ -102,9 +111,11 @@ absent) or `mixed`:
 
 - `route`;
 - `owner_workspace`;
-- `lifecycle_records`;
+- `lifecycle_records` (any other `<OP>.*` name in `persistent/`, such as a
+  stop intent, is mixed);
 - `disks_and_jail`;
-- `ownership_records`;
+- `ownership_records` (any other `<OP>.*` name in `persistent-ownership/`,
+  such as a containment record, is mixed);
 - `network_claim` (a complete `.released.json` counts as gone);
 - `netns`;
 - `host_veth`;
@@ -140,8 +151,11 @@ the tool records the hash of its own head. A later code change needs a new pin.
 Recorded for PR #770: two builds in `golang:1.27.3` (linux/amd64) on the lab
 host gave the same SHA-256,
 `2f6fdec5312cf2433fce38ebdf854a5fb003753557072ab7d59bd9c0a14e9a41`. This hash
-is for the PR's source before review. Rebuild and re-pin from the reviewed
-merge commit.
+is for the PR's source **before review**. The review changed the source, so this
+hash is **not a pin** and must not be delivered to lab02. Before the first LW4
+use, rebuild from the reviewed merge commit of PR #770 (two builds, same hash),
+and record that hash with the merge commit SHA in the LW4 run report. Only that
+hash is the pin.
 
 Delivery to lab02 follows the earlier lab tools
 ([retained D03 teardown, procedure step 3](retained-d03-installation-teardown.md#procedure-for-the-reviewed-lab-run)):

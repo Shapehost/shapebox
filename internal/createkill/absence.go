@@ -235,12 +235,25 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 	add(class("route", ob.Route.State == Absent && len(extra) == 0 && !fleet.Hostile,
 		ob.Route.State == Complete && routeMode && len(extra) == 0, append(describe(ob.Route), extra...)...))
 	add(class("owner_workspace", !ob.OwnerDir.Exists, ob.OwnerDir.Exists && !ob.OwnerDir.Hostile, ob.OwnerDir.Names...))
-	add(class("lifecycle_records", allState(Absent, ob.Intent, ob.Started, ob.Stopped),
-		allState(Complete, ob.Intent, ob.Started) && ob.Stopped.State == Absent, describe(ob.Intent, ob.Started, ob.Stopped)...))
+	// Any other record of the operation in the journal or ownership
+	// directory (a stop intent, a checkpoint record) is neither outcome.
+	others := func(d Dir, known ...string) []string {
+		var out []string
+		for _, name := range d.Names {
+			if strings.HasPrefix(name, q.Operation+".") && !has(known, strings.TrimPrefix(name, q.Operation)) {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	journalExtra := others(ob.JournalDir, ".intent.json", ".started.json", ".stopped.json")
+	ownershipExtra := others(ob.OwnershipDir, ".prepared.json", ".launched.json", ".receipt.json")
+	add(class("lifecycle_records", allState(Absent, ob.Intent, ob.Started, ob.Stopped) && len(journalExtra) == 0,
+		allState(Complete, ob.Intent, ob.Started) && ob.Stopped.State == Absent && len(journalExtra) == 0, append(describe(ob.Intent, ob.Started, ob.Stopped), journalExtra...)...))
 	jail, jailBad := exists(o, n.JailDir)
 	add(class("disks_and_jail", !ob.DisksDir.Exists && !jail, ob.DisksDir.Exists && jail && !jailBad && !ob.DisksDir.Hostile, ob.DisksDir.Names...))
-	add(class("ownership_records", allState(Absent, ob.Prepared, ob.Launched, ob.Receipt),
-		allState(Complete, ob.Prepared, ob.Launched) && ob.Receipt.State == Absent, describe(ob.Prepared, ob.Launched, ob.Receipt)...))
+	add(class("ownership_records", allState(Absent, ob.Prepared, ob.Launched, ob.Receipt) && len(ownershipExtra) == 0,
+		allState(Complete, ob.Prepared, ob.Launched) && ob.Receipt.State == Absent && len(ownershipExtra) == 0, append(describe(ob.Prepared, ob.Launched, ob.Receipt), ownershipExtra...)...))
 
 	// Network classes. Isolated mode makes only the namespace
 	// (internal/hostruntime/persistent_linux.go:237-262): every other network

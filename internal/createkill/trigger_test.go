@@ -2,7 +2,9 @@ package createkill
 
 import (
 	"errors"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -383,5 +385,77 @@ func TestTriggerSignalsAtMostOnce(t *testing.T) {
 	r, e := Trigger(h, request("K5", "helper"))
 	if !errors.Is(e, ErrRefused) || len(h.killed) != 1 {
 		t.Fatalf("second: %q %v killed %v", r.Decision, e, h.killed)
+	}
+}
+
+// A panic between the freeze and the decision still thaws (the thaw is
+// deferred before the freeze write).
+func TestTriggerThawsOnPanic(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	h.onFreeze = func() { panic("boom") }
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("no panic")
+			}
+		}()
+		_, _ = Trigger(h, request("K5", "helper"))
+	}()
+	if len(h.killed) != 0 {
+		t.Fatalf("killed %v", h.killed)
+	}
+	frozenAtEnd(t, h)
+}
+
+// A miss whose thaw fails leaves the cgroup frozen: that is an error, not a
+// quiet miss.
+func TestTriggerMissWithFailedThawIsAnError(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 9, false)
+	h.thawFail = true
+	h.onFreeze = func() { h.put(tCG+"/supervisor/cgroup.procs", "100\n101\n") }
+	r, e := Trigger(h, request("K7", "helper"))
+	if e == nil || r.Decision != "missed:child" || r.FreezeAfter != "1" || len(h.killed) != 0 {
+		t.Fatalf("decision %q err %v freeze_after %q", r.Decision, e, r.FreezeAfter)
+	}
+}
+
+// A termination signal while frozen cancels the kill, thaws, and fails.
+func TestTriggerSignalWhileFrozenCancelsTheKill(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	h.onFreeze = func() {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
+		time.Sleep(100 * time.Millisecond)
+	}
+	r, e := Trigger(h, request("K5", "helper"))
+	if e == nil || r.Decision != "missed:signal" || len(h.killed) != 0 {
+		t.Fatalf("decision %q err %v killed %v", r.Decision, e, h.killed)
+	}
+	frozenAtEnd(t, h)
+}
+
+// After the kill systemd may remove the unit cgroup: a gone cgroup is thawed.
+func TestTriggerGoneCgroupAfterKillIsThawed(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 12, true)
+	h.thawFail = true
+	r, e := Trigger(h, request("K12", "node"))
+	// thaw failed and the file still reads 1: not gone, so an error.
+	if e == nil || r.FreezeAfter != "1" {
+		t.Fatalf("decision %q err %v freeze_after %q", r.Decision, e, r.FreezeAfter)
+	}
+	h2 := newHost()
+	step(h2.fakeFS, 12, true)
+	h2.thawFail = true
+	h2.killHook = func() {
+		delete(h2.files, nodeCG+"/cgroup.freeze")
+		delete(h2.files, nodeCG+"/cgroup.events")
+		delete(h2.dirs, nodeCG)
+	}
+	r, e = Trigger(h2, request("K12", "node"))
+	if e != nil || r.Decision != Killed || r.FreezeAfter != "gone" || len(r.Errors) != 0 {
+		t.Fatalf("decision %q err %v freeze_after %q errors %v", r.Decision, e, r.FreezeAfter, r.Errors)
 	}
 }

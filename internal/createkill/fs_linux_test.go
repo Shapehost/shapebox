@@ -55,6 +55,20 @@ func TestRootFSRefusesLinksAndReadsBelowRoot(t *testing.T) {
 	if e := fs.WriteControl("/ws/fleet/link.json", "1"); e == nil {
 		t.Error("wrote through a link")
 	}
+	must(os.MkdirAll(filepath.Join(root, "sys/fs/cgroup/x"), 0o700))
+	must(os.WriteFile(filepath.Join(root, "sys/fs/cgroup/x/cgroup.freeze"), []byte("0\n"), 0o600))
+	must(os.WriteFile(filepath.Join(root, "sys/fs/cgroup/x/cgroup.procs"), []byte("1\n"), 0o600))
+	for _, w := range [][2]string{{"/ws/fleet/ok.json", "1"}, {"/sys/fs/cgroup/x/cgroup.procs", "1"}, {"/sys/fs/cgroup/x/cgroup.freeze", "2"}} {
+		if e := fs.WriteControl(w[0], w[1]); e == nil {
+			t.Errorf("wrote %s=%s", w[0], w[1])
+		}
+	}
+	if e := fs.WriteControl("/sys/fs/cgroup/x/cgroup.freeze", "1"); e != nil {
+		t.Errorf("freeze write: %v", e)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "ws/fleet/ok.json")); string(b) != `{"a":1}` {
+		t.Error("record changed")
+	}
 	if b, _ := os.ReadFile(filepath.Join(root, "outside.json")); string(b) != `{"b":2}` {
 		t.Error("outside file changed")
 	}

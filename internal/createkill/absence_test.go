@@ -104,6 +104,8 @@ func TestAbsenceFindsEveryResidue(t *testing.T) {
 		"lifecycle_records": func(h *fakeHost) { h.put(n.Stopped, `{"id":"x"}`) },
 		"disks_and_jail":    func(h *fakeHost) { h.mkdir(n.JailDir) },
 		"ownership_records": func(h *fakeHost) { h.put(n.Receipt, `{"id":"x"}`) },
+		"journal_extra":     func(h *fakeHost) { h.put(n.JournalDir+"/"+tOP+".stop-intent.json", `{"id":"x"}`) },
+		"ownership_extra":   func(h *fakeHost) { h.put(n.OwnershipDir+"/"+tOP+".containment.json", `{"id":"x"}`) },
 		"network_claim": func(h *fakeHost) {
 			delete(h.files, n.Claims[".released.json"])
 			h.put(n.Claims[".active.json"], `{"id":"x"}`)
@@ -146,6 +148,7 @@ func TestAbsenceFullCreateNeedsEveryObject(t *testing.T) {
 		"jail":        func(h *fakeHost) { delete(h.dirs, n.JailDir) },
 		"released":    func(h *fakeHost) { h.put(n.Claims[".released.json"], `{"id":"x"}`) },
 		"stopped":     func(h *fakeHost) { h.put(n.Stopped, `{"id":"x"}`) },
+		"stop intent": func(h *fakeHost) { h.put(n.JournalDir+"/"+tOP+".stop-intent.json", `{"id":"x"}`) },
 		"mode differs": func(h *fakeHost) {
 			h.put(n.Route, `{"owner":"`+tOWN+`","operation_id":"`+tOP+`","network_mode":"isolated_no_nic"}`)
 		},

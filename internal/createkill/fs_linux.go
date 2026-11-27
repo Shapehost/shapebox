@@ -103,6 +103,9 @@ func (r RootFS) List(path string) ([]string, error) {
 // WriteControl writes value to an existing cgroup control file. It is the
 // only write the payload makes (cgroup.freeze).
 func (r RootFS) WriteControl(path, value string) error {
+	if !strings.HasPrefix(path, "/sys/fs/cgroup/") || filepath.Base(path) != "cgroup.freeze" || value != "0" && value != "1" {
+		return errors.New("only cgroup.freeze 0 or 1 below /sys/fs/cgroup may be written")
+	}
 	f, e := r.open(path, unix.O_WRONLY)
 	if e != nil {
 		return e

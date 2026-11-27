@@ -2,10 +2,13 @@ package createkill
 
 import (
 	"errors"
+	"os"
+	"os/signal"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/hostpath"
@@ -275,23 +278,41 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 		r.Decision, r.KilledPID = Killed, pid
 	}
 
-	r.Froze = true
-	t0 := h.Now()
-	if e := h.WriteControl(freeze, "1"); e != nil {
-		r.Errors = append(r.Errors, "freeze: "+e.Error())
+	// Hold off SIGINT, SIGTERM, SIGHUP and SIGQUIT from just before the
+	// freeze until after the thaw: their default action would end the process
+	// without running the deferred thaw and leave the cgroup frozen. A signal
+	// received in the window cancels the kill and fails the run.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	defer signal.Stop(sigs)
+	interrupted := func() bool {
+		select {
+		case <-sigs:
+			return true
+		default:
+			return false
+		}
 	}
 	thawed := false
+	var t0 time.Duration
 	thaw := func() {
 		if thawed {
 			return
 		}
 		thawed = true
-		if e := h.WriteControl(freeze, "0"); e != nil {
+		if e := h.WriteControl(freeze, "0"); e != nil && thawState(h, freeze) != "gone" {
 			r.Errors = append(r.Errors, "thaw: "+e.Error())
 		}
 		r.FrozenMS = int64((h.Now() - t0) / time.Millisecond)
 	}
+	// Registered before the freeze write, so even a panic between the
+	// write and the decision thaws.
 	defer thaw()
+	r.Froze = true
+	t0 = h.Now()
+	if e := h.WriteControl(freeze, "1"); e != nil {
+		r.Errors = append(r.Errors, "freeze: "+e.Error())
+	}
 	if r.Decision = awaitFrozen(h, events, t0); r.Decision == "" {
 		if k.Target == HelperUnit {
 			r.Decision = decideHelper(h, k, names, &o, r, pid, observe)
@@ -302,6 +323,9 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 	if r.Decision == "" && h.Now()-t0 > killDeadline {
 		r.Decision = "missed:deadline"
 	}
+	if r.Decision == "" && interrupted() {
+		r.Decision = "missed:signal"
+	}
 	if r.Decision == "" {
 		// cgroup v2 delivers SIGKILL to a frozen task (runbook G1 item 7).
 		kill()
@@ -310,10 +334,37 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 	if h.Now()-t0 > MaxFreeze {
 		r.Errors = append(r.Errors, "freeze exceeded 5s")
 	}
+	signal.Stop(sigs)
+	if r.Decision == "missed:signal" || interrupted() {
+		r.Errors = append(r.Errors, "signal received while frozen")
+	}
 	if r.Decision != Killed {
-		return r, nil
+		// A miss is not an error, but a cgroup left frozen is.
+		r.FreezeAfter = thawState(h, freeze)
+		var errs []error
+		if r.FreezeAfter != "0" && r.FreezeAfter != "gone" {
+			errs = append(errs, errors.New("cgroup still frozen after the thaw"))
+		}
+		if r.Decision == "missed:signal" {
+			errs = append(errs, errors.New("signal received while frozen"))
+		}
+		return r, errors.Join(errs...)
 	}
 	return r, proveKill(h, k.Target, pid, r, freeze)
+}
+
+// thawState reads cgroup.freeze: "0", "1", "gone" when the cgroup no longer
+// exists (systemd removed the empty unit cgroup after the kill; nothing is
+// frozen), or "unreadable".
+func thawState(h Reader, freeze string) string {
+	if st, e := h.Stat(freeze); e == nil && !st.Exists {
+		return "gone"
+	}
+	b, e := h.ReadFile(freeze, 16)
+	if e != nil {
+		return "unreadable"
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // awaitFrozen waits up to 1 s for cgroup.events to report frozen.
@@ -332,7 +383,9 @@ func awaitFrozen(h Host, events string, t0 time.Duration) string {
 
 // decideHelper returns "" when a frozen helper may be killed, or the miss.
 func decideHelper(h Host, k Kill, names Names, o *Observation, r *Receipt, pid int, observe func() bool) string {
-	observe()
+	if !observe() {
+		return "missed:route_owner"
+	}
 	r.Observed, r.StepReached = o, o.Reached()
 	procs, e := readProcs(h, names.Supervisor+"/cgroup.procs")
 	r.Supervisor = procs
@@ -354,7 +407,9 @@ func decideHelper(h Host, k Kill, names Names, o *Observation, r *Receipt, pid i
 // record must be complete: writeCommandImmutable creates before it writes,
 // and one empty file fails the restarted agent's whole inbox read.
 func decideNode(h Host, k Kill, o *Observation, r *Receipt, state, dir string, inbox func() (Record, Record), observe func() bool) string {
-	observe()
+	if !observe() {
+		return "missed:route_owner"
+	}
 	r.Observed, r.StepReached = o, o.Reached()
 	d := readDir(h, dir)
 	if d.Hostile {
@@ -434,12 +489,8 @@ func proveKill(h Host, unit string, pid int, r *Receipt, freeze string) error {
 		}
 		h.Sleep(50 * time.Millisecond)
 	}
-	if b, e := h.ReadFile(freeze, 16); e == nil {
-		r.FreezeAfter = strings.TrimSpace(string(b))
-	} else {
-		r.FreezeAfter = "unreadable"
-	}
-	if r.FreezeAfter != "0" {
+	r.FreezeAfter = thawState(h, freeze)
+	if r.FreezeAfter != "0" && r.FreezeAfter != "gone" {
 		return errors.New("cgroup still frozen after the kill")
 	}
 	return nil
