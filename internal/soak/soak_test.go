@@ -51,7 +51,8 @@ type fakeCluster struct {
 	// many listings (a listing that predates the failure).
 	hideBad int
 	// onSnapshot runs (with mu held) when a snapshot is created.
-	onSnapshot func()
+	onSnapshot  func()
+	snapDeletes atomic.Int64
 }
 
 func newFakeCluster() *fakeCluster {
@@ -134,6 +135,7 @@ func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (strin
 }
 
 func (f *fakeCluster) DeleteSnapshot(ctx context.Context, id string) (string, error) {
+	f.snapDeletes.Add(1)
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

@@ -328,8 +328,8 @@ func TestPreserveKeepsSnapshotWhoseCreateFailed(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if st := f.snapshots[p.Kept[0].Snapshots[0]]; st != "creating" {
-		t.Fatalf("kept snapshot was deleted: %q", st)
+	if st := f.snapshots[p.Kept[0].Snapshots[0]]; st != "creating" || f.snapDeletes.Load() != 0 {
+		t.Fatalf("kept snapshot was deleted: %q, %d delete calls", st, f.snapDeletes.Load())
 	}
 }
 
