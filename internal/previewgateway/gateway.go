@@ -252,8 +252,28 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		security(w)
 		http.Error(w, "preview upstream unavailable", 502)
 	}}
-	proxy.ServeHTTP(w, r)
+	proxy.ServeHTTP(noInformational{w}, r)
 }
+
+// noInformational drops the guest's informational (1xx) answers, such as 103
+// Early Hints. httputil.ReverseProxy copies a 1xx answer's headers to the
+// client before ModifyResponse runs, so a forwarded 1xx would carry a guest
+// Set-Cookie, Clear-Site-Data or Alt-Svc past sanitizeResponse. The headers
+// the proxy copied for the dropped answer are cleared, so none of them can
+// reach the final response either. 101 is not an informational answer here:
+// the proxy hands an upgrade over after ModifyResponse.
+type noInformational struct{ http.ResponseWriter }
+
+func (w noInformational) WriteHeader(code int) {
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		clear(w.ResponseWriter.Header())
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach Flush and Hijack.
+func (w noInformational) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func securityHeader(h http.Header) {
 	h.Set("Strict-Transport-Security", hsts)
 	h.Set("Cache-Control", "no-store")
@@ -280,7 +300,7 @@ func stripRequest(h http.Header) {
 func sanitizeResponse(r *http.Response) error {
 	for _, raw := range r.Header.Values("Set-Cookie") {
 		c, e := http.ParseSetCookie(raw)
-		if e != nil || c.Domain != "" || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+		if e != nil || c.Domain != "" || setCookieDomain(raw) || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
 			return errUnavailable
 		}
 	}
@@ -288,6 +308,22 @@ func sanitizeResponse(r *http.Response) error {
 		r.Header.Del(key)
 	}
 	return nil
+}
+
+// setCookieDomain reports whether a browser would read a Domain attribute
+// in a Set-Cookie value. Browsers trim whitespace around attribute names and
+// values (RFC 6265 section 5.2); http.ParseSetCookie does not, and files
+// "domain = x" as an unparsed attribute, so its Domain stays empty
+// (SEC-77, found by FuzzSanitizeResponse).
+func setCookieDomain(raw string) bool {
+	attributes := strings.Split(raw, ";")
+	for _, attribute := range attributes[1:] {
+		name, value, _ := strings.Cut(attribute, "=")
+		if strings.EqualFold(strings.TrimSpace(name), "domain") && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 func (g *Gateway) bootstrap(w http.ResponseWriter, r *http.Request, host string) {
 	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != g.policy.DashboardOrigin()) || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {

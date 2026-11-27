@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -37,10 +39,9 @@ type operationBody struct {
 }
 
 // helperRoutes lists every helper route that decodes a node-agent JSON body
-// with MaxBytesReader and a strict decoder. Not listed: the four reboot routes
-// (their handlers need a real RebootRecoveryPolicy and preparation manager;
-// the graph they carry is FuzzDecodeRecoveryGraph's), the publication restore
-// write framing (FuzzPublicationRestoreWrite), and the routes without a body.
+// with MaxBytesReader and a strict decoder. Not listed: the publication
+// restore write framing (FuzzPublicationRestoreWrite) and the routes without a
+// body.
 func helperRoutes() []helperRoute {
 	const (
 		kib       = 1 << 10
@@ -88,6 +89,15 @@ func helperRoutes() []helperRoute {
 	add(72*kib, newOf[FileStreamWarmCleanupRequest](), fileStreamWarmPath)
 	add(72*kib, newOf[QualificationProvenanceRequest](), qualificationProvenancePath)
 	add(64*kib, newOf[hostruntime.TransitionEvidenceRequest](), transitionEvidencePath)
+	// Reboot recovery, served with a policy that holds no state directory;
+	// the fuzz generation observation fails, so a valid execution stops
+	// before authorization and before any host state is opened. The
+	// preparation manager is the zero value: it refuses a preparation before
+	// starting its worker (no observer) and a commit for want of an active
+	// session, the same answer for every input.
+	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootRetirementExecution](), rebootRetirementPath, rebootPreparePath)
+	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootCollectionExecution](), rebootCollectionPath)
+	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootPreparedCommit](), rebootCommitPath)
 	// Checkpoint lifecycle.
 	add(256*kib, newOf[hostruntime.CheckpointCleanupCommand](), ckp+"cleanup-lookup")
 	add(256*kib, newOf[RuntimeCheckpointCleanupRequest](), ckp+"cleanup")
@@ -230,8 +240,11 @@ type helperRouteResult struct {
 
 func fuzzHelperHandler(fake *fuzzRuntime, trust RuntimeTrust) *runtimeHandler {
 	return &runtimeHandler{
-		manager: fake,
-		trust:   trust,
+		manager:        fake,
+		trust:          trust,
+		rebootRecovery: &hostruntime.RebootRecoveryPolicy{NodeID: trust.NodeID, PublicKey: trust.PublicKey},
+		// The zero manager never starts a worker (see helperRoutes).
+		rebootPreparations: &hostruntime.RebootPreparationManager{},
 		generation: func(context.Context) (hostruntime.GenerationObservation, error) {
 			return hostruntime.GenerationObservation{}, errFuzzRuntime
 		},
@@ -272,8 +285,9 @@ func strictDecode(body []byte, dst any) bool {
 }
 
 // helperSeeds returns, for one route, the zero request (every member name the
-// strict decoder accepts) and the request filled with fixture values.
-func helperSeeds(rt helperRoute) [][]byte {
+// strict decoder accepts), the request filled with fixture values, and the
+// route's valid request from helperRouteRequests, if it has one.
+func helperSeeds(rt helperRoute, requests map[string]any) [][]byte {
 	zero, _ := json.Marshal(rt.in())
 	seeds := [][]byte{zero}
 	if _, ok := rt.in().(*operationBody); ok {
@@ -287,7 +301,33 @@ func helperSeeds(rt helperRoute) [][]byte {
 			seeds = append(seeds, raw)
 		}
 	}
+	if q, ok := requests[rt.path]; ok {
+		if raw, e := json.Marshal(q); e == nil {
+			seeds = append(seeds, raw)
+		}
+	}
 	return seeds
+}
+
+// grantCarrying reports whether the route's request carries an execution
+// grant. Such a route must check the grant before it calls the manager at all,
+// even for a lookup or inspection: no input can carry a valid grant, so any
+// call it makes is one the CP did not authorize. Lookup and progress routes
+// that share a request type with their mutating route take no grant by design.
+func grantCarrying(rt helperRoute) bool {
+	if strings.HasSuffix(rt.path, "lookup") || strings.HasSuffix(rt.path, "-progress") {
+		return false
+	}
+	t := reflect.TypeOf(rt.in()).Elem()
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	for i := 0; i < t.NumField(); i++ {
+		if t.Field(i).Type == reflect.TypeOf(executiongrant.Grant{}) {
+			return true
+		}
+	}
+	return false
 }
 
 func fuzzHelperTrust(tb testing.TB) RuntimeTrust {
@@ -303,6 +343,17 @@ func fuzzHelperTrust(tb testing.TB) RuntimeTrust {
 		tb.Fatal(e)
 	}
 	return RuntimeTrust{NodeID: resume.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}
+}
+
+// sameRefusal lists the routes whose handler gives a body it cannot decode
+// and a grant it cannot verify the same answer, so no seed can show by the
+// answer that it decoded. transition-resume checks both in one
+// TransitionExecutionAuthorization.ValidAt. For these, a seed counts as
+// decoded when the request without its grant is valid.
+var sameRefusal = map[string]func(any) bool{
+	checkpointPrefix + "transition-resume": func(v any) bool {
+		return v.(*hostruntime.TransitionExecutionAuthorization).Execution.Valid()
+	},
 }
 
 // decodeRefusal is the route's answer to a body its strict decoder refuses
@@ -332,6 +383,9 @@ func checkHelperRoute(t *testing.T, rt helperRoute, trust RuntimeTrust, body []b
 		if !ungrantedCall(rt.path, name) {
 			t.Fatalf("%s reached %s without a valid grant", rt.path, name)
 		}
+	}
+	if grantCarrying(rt) && len(got.calls) != 0 {
+		t.Fatalf("%s reached %v before refusing its grant", rt.path, got.calls)
 	}
 	var v any = rt.in()
 	accepted := !endless && int64(len(body)) <= rt.limit && strictDecode(body, v)
@@ -385,6 +439,7 @@ func checkHelperRoute(t *testing.T, rt helperRoute, trust RuntimeTrust, body []b
 // route's request type.
 func TestHelperRouteBodyBounds(t *testing.T) {
 	trust := fuzzHelperTrust(t)
+	requests := helperRouteRequests(t, trust.NodeID)
 	seen, exercised, deep := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, rt := range helperRoutes() {
 		if seen[rt.path] {
@@ -395,7 +450,7 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 		if got.read != rt.limit+1 || len(got.calls) != 0 || (got.status != 400 && got.status != 403) {
 			t.Errorf("%s: unbounded body read %d (limit %d), status %d %q, calls %v", rt.path, got.read, rt.limit, got.status, got.body, got.calls)
 		}
-		for _, seed := range helperSeeds(rt) {
+		for _, seed := range helperSeeds(rt, requests) {
 			if !strictDecode(seed, rt.in()) {
 				t.Errorf("%s: seed does not decode: %.200s", rt.path, seed)
 			}
@@ -403,6 +458,10 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 			checkHelperRoute(t, rt, trust, seed, false, got)
 			if refused := decodeRefusal(rt, trust); got.status != refused.status || got.body != refused.body {
 				deep[rt.path] = true
+			} else if valid, ok := sameRefusal[rt.path]; ok {
+				if v := rt.in(); strictDecode(seed, v) && valid(v) {
+					deep[rt.path] = true
+				}
 			}
 			for _, name := range got.calls {
 				if knownUngranted[rt.path] == name || designUngranted[rt.path] == name {
@@ -420,11 +479,21 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 			}
 		}
 	}
-	// Routes with a seed the handler decodes (an answer other than its decode
-	// refusal); the others' seeds are refused by the decoder, so their deeper
-	// checks are reached only by fuzzing (seeds for them: SEC-14 part 2).
-	if len(deep) < 61 {
-		t.Errorf("only %d routes have a seed the handler decodes, want at least 61", len(deep))
+	// Every route has a seed the handler decodes (an answer other than its
+	// decode refusal, or a valid request for sameRefusal), so the checks after
+	// decoding are in the seed corpus.
+	if len(deep) < 105 {
+		t.Errorf("only %d routes have a seed the handler decodes, want at least 105", len(deep))
+	}
+	var shallow []string
+	for path := range seen {
+		if !deep[path] {
+			shallow = append(shallow, path)
+		}
+	}
+	sort.Strings(shallow)
+	if len(shallow) != 0 {
+		t.Errorf("routes without a seed the handler decodes: %v", shallow)
 	}
 	t.Logf("%d of %d routes have a seed the handler decodes", len(deep), len(seen))
 	if len(seen) < 90 {
@@ -442,13 +511,14 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 // re-encodes stably and refuses an unknown member and a trailing value.
 func FuzzHelperRoutes(f *testing.F) {
 	routes := helperRoutes()
+	trust := fuzzHelperTrust(f)
+	requests := helperRouteRequests(f, trust.NodeID)
 	for i, rt := range routes {
-		for _, seed := range helperSeeds(rt) {
+		for _, seed := range helperSeeds(rt, requests) {
 			f.Add(uint8(i), seed, false)
 		}
 		f.Add(uint8(i), []byte(`{"command":{}}`), true)
 	}
-	trust := fuzzHelperTrust(f)
 	log.SetOutput(io.Discard) // the generic runtime routes log every refused manager call
 	f.Cleanup(func() { log.SetOutput(os.Stderr) })
 	f.Fuzz(func(t *testing.T, which uint8, body []byte, endless bool) {
