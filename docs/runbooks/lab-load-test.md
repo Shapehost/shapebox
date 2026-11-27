@@ -157,9 +157,13 @@ From each `report.json`. The families are the CP and node exports listed in
 - Any harness exits 2.
 - `helper_oom_kills` or `host_oom_kills` above zero (that is LW7's OOM drill,
   not a load result).
-- A machine reaches `recovery_required` or `resume_refused`. Keep it, do not
-  run the next step, and diagnose with
-  [checkpoint resume diagnostics](checkpoint-resume-diagnostics.md).
+- A machine reaches `recovery_required` or `resume_refused`. Do not run the
+  next step. The harness's drain will still try to resume and delete it
+  (`internal/soak/runner.go:551-566`); record the drain's answer, and
+  diagnose whatever remains with
+  [checkpoint resume diagnostics](checkpoint-resume-diagnostics.md). The
+  load ladder does not preserve failed machines; a failure that must be
+  preserved belongs in a gate with its own driver.
 - `drain_complete` fails. Clean up through the typed path before any next
   step.
 - Node `Validating`, a boot ID change, or an unequal parent comparison.
@@ -211,7 +215,7 @@ limit.
 | Machines per node, fixture shape | last passing step's peak running machines | 75 % of the measured capacity point | headroom for checkpoint resume copies and staging | |
 | Concurrent tenants per node | last passing step's tenant count | that count | — | |
 | Lifecycle latency SLO (create to running, p99) | client p99 at the proposed load | measured p99 × 2, rounded up | nested-VM numbers are not reference hardware | |
-| Suspend and resume latency (p99) | client p99 of `checkpoint_cycle` | measured × 2 | as above | |
+| Suspend and resume latency (p99) | client p99 of the `suspend` and `resume` events (a `checkpoint_cycle` pick records those two, `internal/soak/runner.go:441-450`) | measured × 2 | as above | |
 | CP API p99 per route class | server-side p99 | measured × 2 | bucket upper bounds are conservative | |
 | CP and node RSS at the proposed load | peak | alert at 1.5 × peak | — | |
 | `gc_pause_p99` | worst sample | the soak tolerance if below it | — | |

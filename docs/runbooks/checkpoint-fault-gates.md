@@ -30,7 +30,7 @@ do not repeat them.
 | CKP-35 | LW5 | K2 | K2 passes |
 | CKP-36 | LW5 | K3, K4 | both pass |
 | CKP-33 part (helper and ownership interruption; the active-I/O power-loss case is LW13) | LW5 | K5, K6 | both pass |
-| CKP-30, CKP-31 | LW8 disk half | D100 | D100 passes with retention and cleanup observed |
+| CKP-30, CKP-31 | LW8 disk half | D100 | D100 passes with retention and cleanup observed; D100 needs the missing preserve-on-failure option first |
 | CKP-34 | LW8 network half | the witness runbook | not this page; needs H-WIT |
 | CKP-03 remainder ("lab fault injection under disk/network load") | LW5 | K5, K6 under the I/O writer | part only: fsync-error injection on a real disk is **MISSING**, and power loss is LW13 |
 | CKP-04 remainder (product-path Linux 100 cycles) | LW8 | D100 | part only: the managed network run is CKP-34 |
@@ -66,7 +66,7 @@ do not repeat them.
 | Stale still-valid Resume grant after an abort fence | **MISSING**: no installed injector |
 | Helper busy during a file transfer | **MISSING** |
 | fsync errors on a real disk | **MISSING** (would need a reviewed device-mapper fault target; not proposed here) |
-| 100-cycle product-path driver | exists: `soak-harness` with a checkpoint-only mix (below) |
+| 100-cycle product-path driver | partly: `soak-harness` with a checkpoint-only mix (below). **MISSING:** a preserve-on-failure option, because its drain deletes a failed machine ([D100](#d100-release-n-100-cycle-disk-run-ckp-30-ckp-31-ckp-04-part)) |
 
 ## Prerequisites
 
@@ -176,7 +176,7 @@ Driver: `soak-harness` on lab02, built and placed as in the
 configuration change from the soak example:
 
 ```json
-"duration": "<1.3 × 100 × 20 min ÷ checkpoint_cycle successes in the 20-minute smoke below>",
+"duration": "<1.3 × 100 × 20 min ÷ completed cycles in the 20-minute smoke below>",
 "workers": 1, "session_workers": 1, "max_machines": 1,
 "mix": {"create": 1, "stop_start": 0, "delete": 0, "snapshot": 0, "checkpoint_cycle": 1, "storage_pressure": 1},
 "session_argv": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]
@@ -185,9 +185,13 @@ configuration change from the soak example:
 With `max_machines` 1, the one machine is long-lived: once it exists, a
 `create` pick does nothing (it has no fallback action,
 `internal/soak/runner.go:380-382`), so about a third of the picks are idle,
-a third are `checkpoint_cycle` and a third are `storage_pressure`
+a third are a checkpoint cycle and a third are `storage_pressure`
 (`dd … conv=fsync`, 256 MiB), each followed by the 5 s think time. One cycle
-therefore costs far more than one `checkpoint_cycle` duration. Run a 20-minute
+therefore costs far more than one suspend plus one resume. A cycle has no
+event of its own: the harness records it as a `suspend` event followed, only
+if that succeeded, by a `resume` event on the same machine
+(`internal/soak/runner.go:441-450`). A **completed cycle** is such a pair with
+both outcomes `success`. Run a 20-minute
 smoke with the same config first, check that pattern in its `events.jsonl`,
 and set `duration` from its measured cycle rate (formula above). The
 session worker adds exec traffic between cycles. That is the long-running
@@ -195,8 +199,9 @@ pattern in which CKP-30's retained-request budget ran out.
 
 Pass:
 
-- at least 100 `checkpoint_cycle` events with outcome `success` and **zero**
-  failures of any action in the steady phase (count in `events.jsonl`);
+- at least 100 completed cycles (`suspend` then `resume` successes on the
+  machine) and **zero** failures of any action in the steady phase (count in
+  `events.jsonl`);
 - no budget refusal from the CLI, CP or node in any event's error category or
   the journals (CKP-30). An installed observer of the retained-request counts
   against the 1,024 bound is **MISSING**, so the report records the refusals
@@ -206,8 +211,17 @@ Pass:
   PR #161 cleanup priority);
 - the report's `drain_complete`, `leak_checks` and `holds_*` checks pass.
 
-If D100 fails, keep the machine and its checkpoints for typed recovery. Per
-the plan, a failed run is preserved and ends install A early (CKP-02).
+If D100 fails, the machine and its checkpoints must be kept for typed
+recovery. Per the plan, a failed run is preserved and ends install A early
+(CKP-02). **The harness cannot do that today.** After the steady phase it
+always drains: it resumes a suspended machine and deletes every machine it
+created, whatever failed before, and a SIGINT or SIGTERM does not skip the
+drain (`internal/soak/runner.go:229-233`, `:551-566`). The operator cannot
+step in between a failure and the drain. **MISSING:** a reviewed harness
+option that skips the drain (no resume, no delete) once any steady-phase
+action has failed, and reports the machine as retained. D100 does not run
+until that option exists. Its smoke runs only on a throwaway machine whose
+loss is acceptable.
 
 ## Stop conditions
 
