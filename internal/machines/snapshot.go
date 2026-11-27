@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
 )
@@ -300,7 +301,7 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 	if e = insertSnapshotOperation(ctx, tx, cmd); e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "snapshot.create", audit.OutcomeAccepted).Target(project, snapshot).Operation(op).With("machine_id", machine))
 }
 func snapshotNodeReady(ctx context.Context, tx *sql.Tx, c Command) error {
 	var ready bool
