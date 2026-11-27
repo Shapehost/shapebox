@@ -74,10 +74,10 @@ type controlPlaneMetrics struct {
 	revokedHoldDisk    *metrics.GaugeVec
 	databaseReadOnly   *metrics.Gauge
 	// Retention table sizes and the opt-in outbox size threshold (OPS-12).
-	tableBytes        *metrics.GaugeVec
-	tableRows         *metrics.GaugeVec
-	tableStatsAge     *metrics.GaugeVec
-	outboxAlertBytes  atomic.Uint64 // float64 bits; NaN when unset
+	tableBytes       *metrics.GaugeVec
+	tableRows        *metrics.GaugeVec
+	tableStatsAge    *metrics.GaugeVec
+	outboxAlertBytes atomic.Uint64 // float64 bits; NaN when unset
 	// Authority expiry (OPS-05 K0), read from the loaded material.
 	authority *authorityMetrics
 	// Preview certificate expiry and reload (SEC-74).

@@ -224,9 +224,13 @@ func TestOutboxClaimAndAckHaveNoProductionCaller(t *testing.T) {
 // Shell, Python and SQL outside migrations never name it either.
 func TestOutboxSchemaAndScriptsHaveNoOtherReader(t *testing.T) {
 	allowed := map[string]bool{
-		"migrations/0001_operations.sql":           true,
+		"migrations/0001_operations.sql":            true,
 		"migrations/0002_operation_transitions.sql": true,
 		"migrations/0011_runtime_observations.sql":  true,
+		// Lab SSE proof fixture: inserts synthetic requested and transitioned
+		// rows and reads lease columns to show the event stream never leases.
+		// It reads no runtime row.
+		"scripts/lab/operation_events_smoke.py": true,
 	}
 	seen := map[string]bool{}
 	err := filepath.WalkDir(guardRepoRoot, func(path string, d fs.DirEntry, err error) error {
