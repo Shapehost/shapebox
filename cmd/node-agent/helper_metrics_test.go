@@ -106,7 +106,7 @@ func TestHelperPollDeltas(t *testing.T) {
 	nilMetrics.observeHelper(helperReply(t0, 1, a), nil)
 }
 
-// The poll loop polls at once, then on its interval, and ends with ctx.
+// The poll loop polls at once, before its first interval, and ends with ctx.
 func TestHelperPollLoop(t *testing.T) {
 	m, err := newNodeMetrics()
 	if err != nil {
@@ -117,13 +117,20 @@ func TestHelperPollLoop(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		m.pollHelper(ctx, time.Millisecond, func(context.Context) (localhelper.ProcessMetrics, error) {
+		// An hour-long interval: only the immediate first poll can happen.
+		m.pollHelper(ctx, time.Hour, func(context.Context) (localhelper.ProcessMetrics, error) {
 			calls <- struct{}{}
 			return helperReply(time.Unix(1, 0), 77, hostruntime.LaunchStageSnapshot{}), nil
 		})
 	}()
-	<-calls
-	<-calls
+	select {
+	case <-calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no poll at start")
+	}
+	for i := 0; i < 100 && !strings.Contains(scrapeNode(t, m), "agents_cloud_node_helper_open_fds 77"); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 	cancel()
 	select {
 	case <-done:
