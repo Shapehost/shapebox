@@ -30,6 +30,7 @@ package hostruntime
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -47,6 +48,8 @@ import (
 
 // sec65Fixture is one reader over a valid state tree below root.
 type sec65Fixture struct {
+	// root is the reader's state root; its parent becomes the layout base.
+	root string
 	// target is the record file the reader opens.
 	target string
 	// read calls the reader the way the product does.
@@ -62,16 +65,38 @@ type sec65Reader struct {
 	name string
 	// root is set when the reader requires root-owned ancestors.
 	root  bool
-	build func(t *testing.T, root string) sec65Fixture
+	build func(t *testing.T) sec65Fixture
 }
 
-// sec65Recovery is the refusal of readers that answer ErrRecoveryRequired for
-// a record that is not a private regular file. A symlink refused by
-// O_NOFOLLOW (ELOOP), a directory component that is not one (ENOTDIR) or a
-// missing record after a moved directory (ENOENT) is also typed: the reader
-// returns the kernel's refusal unchanged.
+// sec65Root makes an empty private state root in a fresh private directory.
+func sec65Root(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	root := filepath.Join(base, "state")
+	if err := os.Chmod(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// sec65Recovery is the refusal of the helper's readers: ErrRecoveryRequired
+// for a record that is not a private regular file, trusted's refusal of a
+// planted link or foreign root, or the kernel's refusal returned unchanged:
+// a symlink refused by O_NOFOLLOW or RESOLVE_NO_SYMLINKS (ELOOP), a component
+// that is no longer a directory (ENOTDIR), a record missing after a moved
+// directory (ENOENT), a socket opened by path (ENXIO), and a device the
+// container's device cgroup refuses to open (EPERM, EACCES; on a host the
+// open succeeds and the descriptor's type check refuses it).
 func sec65Recovery(err error) bool {
-	return errors.Is(err, ErrRecoveryRequired) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, os.ErrNotExist)
+	for _, want := range []error{ErrRecoveryRequired, errUntrustedNamespace, syscall.ELOOP, syscall.ENOTDIR, os.ErrNotExist, syscall.ENXIO, syscall.EPERM, syscall.EACCES} {
+		if errors.Is(err, want) {
+			return true
+		}
+	}
+	return false
 }
 
 type sec65Case struct {
@@ -226,7 +251,7 @@ func sec65Exchange(t *testing.T, fx sec65Fixture, alt string, fifos ...string) s
 	return strings.Join(bad, "; ")
 }
 
-func sec65Cases(t *testing.T, fx sec65Fixture, root string) []sec65Case {
+func sec65Cases(t *testing.T, fx sec65Fixture) []sec65Case {
 	cases := []sec65Case{
 		{name: "symlink-record", plant: func(t *testing.T, l *hostpathtest.Layout, fx sec65Fixture) {
 			copy := sec65Attacker(t, l, fx)
@@ -234,10 +259,10 @@ func sec65Cases(t *testing.T, fx sec65Fixture, root string) []sec65Case {
 		}},
 		{name: "foreign-root", plant: func(t *testing.T, l *hostpathtest.Layout, fx sec65Fixture) {
 			moved := filepath.Join(l.Outside, "s65-root")
-			if err := os.Rename(l.Root, moved); err != nil {
+			if err := os.Rename(fx.root, moved); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(moved, l.Root); err != nil {
+			if err := os.Symlink(moved, fx.root); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -315,10 +340,10 @@ func sec65Cases(t *testing.T, fx sec65Fixture, root string) []sec65Case {
 			sec65Replace(t, fx.target, func(p string) error { return os.Link(copy, p) })
 		}})
 	}
-	for i, a := range sec65Ancestors(root, fx.target) {
-		rel, _ := filepath.Rel(root, a)
+	for i, a := range sec65Ancestors(fx.root, fx.target) {
+		rel, _ := filepath.Rel(fx.root, a)
 		cases = append(cases, sec65Case{name: fmt.Sprintf("symlink-ancestor-%d-%s", i, filepath.Base(a)), plant: func(t *testing.T, l *hostpathtest.Layout, fx sec65Fixture) {
-			d := filepath.Join(l.Root, rel)
+			d := filepath.Join(fx.root, rel)
 			moved := filepath.Join(l.Outside, fmt.Sprintf("s65-dir-%d", i))
 			if err := os.Rename(d, moved); err != nil {
 				t.Fatal(err)
@@ -331,40 +356,40 @@ func sec65Cases(t *testing.T, fx sec65Fixture, root string) []sec65Case {
 	return cases
 }
 
-// sec65Layout makes a layout whose base is a root-owned, protected
-// directory when the reader needs it (TMPDIR must then be a protected
-// namespace, as in the lab runs).
-func sec65Layout(t *testing.T, r sec65Reader) *hostpathtest.Layout {
+// sec65Build builds the reader's tree and a layout beside its root: the
+// sentinel tree is a sibling of the root on the same filesystem.
+func sec65Build(t *testing.T, r sec65Reader) (*hostpathtest.Layout, sec65Fixture) {
 	t.Helper()
 	if r.root && os.Geteuid() != 0 {
-		t.Skip("reader requires root-owned ancestors")
+		t.Skip("reader requires root")
 	}
-	l := hostpathtest.NewLayout(t)
-	for _, d := range []string{l.Base, l.Root, l.Outside} {
+	fx := r.build(t)
+	// The control read settles any record the reader itself publishes on
+	// first access, so a later tree change is the hostile case's.
+	if err, hung := sec65Call(fx.read); hung || err != nil {
+		t.Fatalf("control read = %v (blocked %v)", err, hung)
+	}
+	l := hostpathtest.NewLayoutAt(t, filepath.Dir(fx.root))
+	for _, d := range []string{l.Root, l.Outside} {
 		if err := os.Chmod(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return l
+	return l, fx
 }
 
 func sec65Run(t *testing.T, readers []sec65Reader) {
 	for _, r := range readers {
 		t.Run(r.name, func(t *testing.T) {
-			l := sec65Layout(t, r)
-			fx := r.build(t, l.Root)
-			if err, hung := sec65Call(fx.read); hung || err != nil {
-				t.Fatalf("control read = %v (blocked %v)", err, hung)
-			}
+			l, fx := sec65Build(t, r)
 			l.Close()
-			for _, c := range sec65Cases(t, fx, l.Root) {
+			for _, c := range sec65Cases(t, fx) {
 				t.Run(c.name, func(t *testing.T) {
 					if c.root && os.Geteuid() != 0 {
 						t.Skip("needs root")
 					}
-					l := sec65Layout(t, r)
+					l, fx := sec65Build(t, r)
 					defer l.Close()
-					fx := r.build(t, l.Root)
 					if c.race != nil {
 						if bad := c.race(t, l, fx); bad != "" {
 							t.Errorf("%s: %s", c.name, bad)
@@ -392,7 +417,8 @@ func sec65Run(t *testing.T, readers []sec65Reader) {
 
 // sec65PoolReader reads the network pool claims (readPool, the reader every
 // pool transaction and the tenant prune start from) over one intent record.
-func sec65PoolReader(t *testing.T, root string) sec65Fixture {
+func sec65PoolReader(t *testing.T) sec65Fixture {
+	root := sec65Root(t)
 	owner, err := poolOwner()
 	if err != nil {
 		t.Fatal(err)
@@ -403,6 +429,7 @@ func sec65PoolReader(t *testing.T, root string) sec65Fixture {
 		t.Fatal(err)
 	}
 	return sec65Fixture{
+		root:   root,
 		target: filepath.Join(root, "persistent-network", id+".intent.json"),
 		read: func() error {
 			records, err := readPool(root)
@@ -415,9 +442,98 @@ func sec65PoolReader(t *testing.T, root string) sec65Fixture {
 	}
 }
 
+// sec65GuestExecReader reads the guest exec journal the way Exec does
+// (execDirectory, then execInventory) over one intent.
+func sec65GuestExecReader(t *testing.T) sec65Fixture {
+	root := sec65Root(t)
+	id := hostpathtest.ValidID
+	now := time.Now().UTC()
+	in := guestExecIntent{Version: 1, ExecID: id, CommandSHA256: sec16Hash, StartOperationID: id[:31] + "1", StartedAt: now, RetainUntil: now.Add(time.Hour)}
+	dir, err := execDirectory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeExclusive(dir, id+".intent.json", in); err != nil {
+		t.Fatal(err)
+	}
+	return sec65Fixture{root: root, target: filepath.Join(dir, id+".intent.json"), nlink: true, refused: sec65Recovery, read: func() error {
+		dir, err := execDirectory(root)
+		if err != nil {
+			return err
+		}
+		records, err := execInventory(dir, time.Now().UTC())
+		if err == nil && (records[id].CommandSHA256 != in.CommandSHA256 || records[id].StartOperationID != in.StartOperationID) {
+			return fmt.Errorf("exec journal read a different intent: %+v", records[id])
+		}
+		return err
+	}}
+}
+
+// sec65GuestFileReader reads the guest file journal the way the file
+// operations do (fileDirectory, then fileInventory) over one intent.
+func sec65GuestFileReader(t *testing.T) sec65Fixture {
+	root := sec65Root(t)
+	id := hostpathtest.ValidID
+	now := time.Now().UTC()
+	in := guestFileIntent{Version: 1, FileID: id, CommandSHA256: sec16Hash, StartOperationID: id[:31] + "1", StartedAt: now, RetainUntil: now.Add(time.Hour)}
+	dir, err := fileDirectory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeExclusive(dir, id+".intent.json", in); err != nil {
+		t.Fatal(err)
+	}
+	return sec65Fixture{root: root, target: filepath.Join(dir, id+".intent.json"), nlink: true, refused: sec65Recovery, read: func() error {
+		dir, err := fileDirectory(root)
+		if err != nil {
+			return err
+		}
+		records, err := fileInventory(context.Background(), dir, time.Now().UTC())
+		if err == nil && (records[id].CommandSHA256 != in.CommandSHA256 || records[id].StartOperationID != in.StartOperationID) {
+			return fmt.Errorf("file journal read a different intent: %+v", records[id])
+		}
+		return err
+	}}
+}
+
+// sec65OrdinaryCleanupReader reads an ordinary resume cleanup journal record
+// the way the cleanup lookups do: the workspace opened without following,
+// then ordinaryCleanupRead below its family directory.
+func sec65OrdinaryCleanupReader(t *testing.T) sec65Fixture {
+	root := sec65Root(t)
+	name := hostpathtest.ValidID + ".completed.json"
+	record := map[string]any{"version": 1, "operation_id": hostpathtest.ValidID}
+	open := func() (int, error) {
+		return unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	}
+	fd, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err = ordinaryCleanupWrite(fd, name, record); err != nil {
+		t.Fatal(err)
+	}
+	return sec65Fixture{root: root, target: filepath.Join(root, ordinaryCleanupJournalDirectory, name), nlink: true, refused: sec65Recovery, read: func() error {
+		fd, err := open()
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		var out map[string]any
+		if err = ordinaryCleanupRead(fd, name, &out); err == nil && out["operation_id"] != hostpathtest.ValidID {
+			return fmt.Errorf("cleanup journal read a different record: %v", out)
+		}
+		return err
+	}}
+}
+
 func sec65Readers() []sec65Reader {
 	return []sec65Reader{
 		{name: "network-pool-claims", build: sec65PoolReader},
+		{name: "guest-exec-intents", root: true, build: sec65GuestExecReader},
+		{name: "guest-file-intents", root: true, build: sec65GuestFileReader},
+		{name: "ordinary-cleanup-journal", root: true, build: sec65OrdinaryCleanupReader},
 	}
 }
 
