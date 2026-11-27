@@ -13,6 +13,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 )
 
 // Route classes are a closed enumeration: paths, project, machine, node and
@@ -67,6 +68,10 @@ type controlPlaneMetrics struct {
 	heartbeatStale     *metrics.Gauge
 	certMinRemaining   atomic.Uint64 // float64 bits; NaN when unknown
 	hostStack          *metrics.GaugeVec
+	// Release security floor (REL-05 A3), report only.
+	securityFloor      *metrics.Gauge
+	nodesSecurity      *metrics.GaugeVec
+	nodesBelowFloor    *metrics.Gauge
 	resumeFailures     *metrics.GaugeVec
 	retirementsPending *metrics.Gauge
 	retirementOldest   *metrics.Gauge
@@ -175,6 +180,18 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.hostStack, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes_host_stack", Help: "Non-revoked nodes by reported host-stack guard state (nodes that report none are not counted).", Labels: []string{"state"}, MaxSeries: len(machines.HostStackStates) + 1}); err != nil {
 		return nil, err
 	}
+	if err = r.NewGaugeFunc("agents_cloud_release_security_epoch", "Security epoch compiled into this control plane (REL-05).", func() float64 { return float64(securityepoch.Current) }); err != nil {
+		return nil, err
+	}
+	if m.securityFloor, err = gauge("agents_cloud_release_security_floor", "The control plane's release security floor as of the last snapshot (REL-05)."); err != nil {
+		return nil, err
+	}
+	if m.nodesSecurity, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes_security_epoch", Help: "Non-revoked nodes by reported security epoch against the control plane's floor (unknown: no or unreadable report).", Labels: []string{"state"}, MaxSeries: len(machines.SecurityEpochStates)}); err != nil {
+		return nil, err
+	}
+	if m.nodesBelowFloor, err = gauge("agents_cloud_nodes_below_security_floor", "Non-revoked nodes below the control plane's security floor, counting an unknown epoch as 0 (REL-05, report only)."); err != nil {
+		return nil, err
+	}
 	if m.resumeFailures, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_checkpoint_resume_failures_recent", Help: "Typed checkpoint resume failure causes recorded within the last hour, by cause class.", Labels: []string{"class"}, MaxSeries: len(machines.ResumeFailureClasses) + 1}); err != nil {
 		return nil, err
 	}
@@ -265,6 +282,9 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	}
 	m.certMinRemaining.Store(math.Float64bits(minRemaining))
 	states(m.hostStack, s.NodesHostStack)
+	m.securityFloor.Set(float64(s.ReleaseSecurityFloor))
+	states(m.nodesSecurity, s.NodesSecurityEpoch)
+	m.nodesBelowFloor.Set(float64(s.NodesBelowSecurityFloor()))
 	states(m.resumeFailures, s.CheckpointResumeFailuresRecent)
 	m.retirementsPending.Set(float64(s.CheckpointResumeRetirementsPending))
 	m.retirementOldest.Set(s.CheckpointResumeRetirementOldestPendingSeconds)

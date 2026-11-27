@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/migrations"
 	"github.com/jackc/pgx/v5"
 )
@@ -83,7 +84,11 @@ func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
 	}
 	assertNoDiagnosticsSecrets(t, out.String(), parsed.Password, schema)
 	var bundle struct {
-		Database   map[string]string `json:"database"`
+		Database map[string]string `json:"database"`
+		Release  struct {
+			SecurityEpoch *int `json:"security_epoch"`
+			SecurityFloor *int `json:"security_floor"`
+		} `json:"release"`
 		Aggregates *struct {
 			Operations []map[string]any `json:"operations"`
 			Nodes      []map[string]any `json:"nodes"`
@@ -95,6 +100,10 @@ func TestDiagnosticsPostgreSQLExcludesTenantData(t *testing.T) {
 	}
 	if bundle.Database["status"] != "reachable" || bundle.Database["schema"] != "current" || bundle.Database["server_version"] == "unknown" {
 		t.Fatalf("database section: %v", bundle.Database)
+	}
+	// REL-05 A3: both epochs, the compiled one and the CP floor.
+	if bundle.Release.SecurityEpoch == nil || *bundle.Release.SecurityEpoch != securityepoch.Current || bundle.Release.SecurityFloor == nil || *bundle.Release.SecurityFloor != securityepoch.Current {
+		t.Fatalf("release section:\n%s", out.String())
 	}
 	if bundle.Aggregates == nil || len(bundle.Aggregates.Operations) != 2 || len(bundle.Recent) != 2 {
 		t.Fatalf("aggregates or recent operations missing:\n%s", out.String())

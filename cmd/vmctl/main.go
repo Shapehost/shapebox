@@ -16,6 +16,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/bootstrapfile"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -96,8 +97,14 @@ func run(args []string, out io.Writer) error {
 	if err = db.PingContext(ctx); err != nil {
 		return fmt.Errorf("database unavailable")
 	}
-	if err = migrations.Apply(ctx, db); err != nil {
+	// REL-05 A3: bootstrap applies migrations too, so it makes the same floor check
+	// as a control-plane start (report only).
+	floor, err := migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
+	if err != nil {
 		return fmt.Errorf("database migration failed")
+	}
+	if m := floor.Message(); m != "" {
+		fmt.Fprintln(os.Stderr, m)
 	}
 	// File durability precedes database issue. Preserve the file on every error;
 	// a retry must use its identical token rather than silently rotate identity.
