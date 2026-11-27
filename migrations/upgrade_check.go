@@ -84,8 +84,9 @@ type TableReport struct {
 	Name string `json:"name"`
 	// EstimatedRows is the larger of pg_class.reltuples (planner estimate,
 	// -1 before the first VACUUM/ANALYZE) and pg_stat_user_tables.n_live_tup.
-	// Neither scans the table. -1 means no estimate exists; 0 for a table a
-	// pending migration has yet to create.
+	// Neither scans the table. -1 means no estimate exists for a non-empty
+	// table (never analyzed, activity statistics lost); pre-building is then
+	// recommended. 0 for a table a pending migration has yet to create.
 	EstimatedRows int64 `json:"estimated_rows"`
 	RowThreshold  int64 `json:"row_threshold"`
 	OverThreshold bool  `json:"over_threshold"`
@@ -172,15 +173,20 @@ func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []Slow
 		}
 		rep := SlowMigrationReport{Version: s.Version, Name: plan[s.Version-1].name, Doc: s.Doc, Tables: []TableReport{}, Indexes: []IndexReport{}}
 		over := false
+		var unknown []string
 		for _, t := range s.Tables {
 			tr := TableReport{Name: t.Name, EstimatedRows: -1, RowThreshold: t.RowThreshold}
 			// reltuples is the planner's estimate: no table scan. A table that
 			// does not exist yet (created by another pending migration) is empty.
+			// A never-analyzed table (reltuples -1) whose activity counters
+			// were lost (crash recovery, stats reset) shows n_live_tup 0 at
+			// any size; pg_relation_size (no scan) tells it from an empty one.
 			var est sql.NullFloat64
 			var live sql.NullInt64
-			if err = tx.QueryRowContext(ctx, `SELECT c.reltuples::float8, s.n_live_tup FROM pg_class c
+			var bytes int64
+			if err = tx.QueryRowContext(ctx, `SELECT c.reltuples::float8, s.n_live_tup, pg_relation_size(c.oid) FROM pg_class c
  JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_stat_user_tables s ON s.relid=c.oid
- WHERE n.nspname=$1 AND c.relname=$2 AND c.relkind IN ('r','p')`, r.Schema, t.Name).Scan(&est, &live); errors.Is(err, sql.ErrNoRows) {
+ WHERE n.nspname=$1 AND c.relname=$2 AND c.relkind IN ('r','p')`, r.Schema, t.Name).Scan(&est, &live, &bytes); errors.Is(err, sql.ErrNoRows) {
 				tr.EstimatedRows = 0
 			} else if err != nil {
 				return r, err
@@ -190,6 +196,10 @@ func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []Slow
 				}
 				if live.Valid && live.Int64 > tr.EstimatedRows {
 					tr.EstimatedRows = live.Int64
+				}
+				if tr.EstimatedRows <= 0 && bytes > 0 && !(est.Valid && est.Float64 >= 0) {
+					tr.EstimatedRows = -1
+					unknown = append(unknown, t.Name)
 				}
 			}
 			tr.OverThreshold = tr.EstimatedRows > t.RowThreshold
@@ -224,6 +234,11 @@ func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []Slow
 			rep.Advice = fmt.Sprintf("migration %04d would refuse (SQLSTATE 42P07): index %s is invalid or differs; drop and rebuild it with the statements below, as the table owner in schema %s", s.Version, strings.Join(bad, ", "), r.Schema)
 		case len(absent) == 0:
 			rep.Advice = fmt.Sprintf("all indexes of migration %04d are pre-built and valid; the migration will skip them", s.Version)
+		case len(unknown) > 0:
+			// Fail safe: a CONCURRENTLY build is harmless on a small table.
+			rep.PrebuildRecommended = true
+			rep.Statements = absent
+			rep.Advice = fmt.Sprintf("no row estimate for %s (never analyzed and no activity statistics): run ANALYZE on it and check again, or pre-build the indexes with the statements below while the current release runs, as the table owner in schema %s, before migration %04d runs", strings.Join(unknown, ", "), r.Schema, s.Version)
 		case over:
 			rep.PrebuildRecommended = true
 			rep.Statements = absent

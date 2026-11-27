@@ -114,6 +114,21 @@ func TestUpgradeCheckSlowMigration(t *testing.T) {
 	if !r.PrebuildRecommended || s.Tables[1].EstimatedRows != 25_000_000 || !s.Tables[1].OverThreshold || s.Tables[0].EstimatedRows != 500 || s.Tables[0].OverThreshold || !slices.Equal(s.Statements, want) {
 		t.Fatalf("estimates %+v", s)
 	}
+	// Never analyzed and its activity counters lost (crash recovery or a
+	// stats reset): n_live_tup is 0 whatever the size. No estimate is not
+	// "empty": pre-building is recommended, with an ANALYZE hint.
+	if _, err = db.ExecContext(ctx, `UPDATE pg_class SET reltuples=-1 WHERE oid IN ('operations'::regclass,'operation_transitions'::regclass);
+ SELECT pg_stat_reset_single_table_counters('operations'::regclass)`); err != nil {
+		t.Fatal(err)
+	}
+	r, err = UpgradeCheck(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = r.SlowMigrations[0]
+	if !r.PrebuildRecommended || s.Tables[0].EstimatedRows != -1 || s.Tables[0].OverThreshold || s.Tables[1].EstimatedRows != 0 || !slices.Equal(s.Statements, want) || !strings.Contains(s.Advice, "no row estimate for operations (") || !strings.Contains(s.Advice, "ANALYZE") {
+		t.Fatalf("no estimate %+v", s)
+	}
 	if _, err = db.ExecContext(ctx, `ANALYZE operations; ANALYZE operation_transitions`); err != nil {
 		t.Fatal(err)
 	}
