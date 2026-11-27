@@ -27,6 +27,10 @@ const helperPollInterval = 30 * time.Second
 // (no reply yet, the last poll failed, or a helper without the route).
 type helperProcessValues struct {
 	openFDs, maxFDs, goroutines atomic.Uint64 // float64 bits
+	// up is 1 after a valid poll, 0 after a failed or invalid one, NaN
+	// before the first poll or without a helper socket. NaN gauges make
+	// the fd alert quiet, so up == 0 is the signal that it is blind.
+	up atomic.Uint64
 }
 
 func (h *helperProcessValues) set(fds, max, goroutines float64) {
@@ -51,6 +55,7 @@ func knownCount(v int64) float64 {
 
 func registerHelperMetrics(r *metrics.Registry, m *nodeMetrics) error {
 	m.helperProcess.set(math.NaN(), math.NaN(), math.NaN())
+	m.helperProcess.up.Store(math.Float64bits(math.NaN()))
 	for _, d := range []struct {
 		name, help string
 		v          *atomic.Uint64
@@ -58,6 +63,7 @@ func registerHelperMetrics(r *metrics.Registry, m *nodeMetrics) error {
 		{"agents_cloud_node_helper_open_fds", "Open file descriptors of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.openFDs},
 		{"agents_cloud_node_helper_max_fds", "Soft RLIMIT_NOFILE of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.maxFDs},
 		{"agents_cloud_node_helper_goroutines", "Goroutines of the privileged helper process, from its last poll (NaN when unknown).", &m.helperProcess.goroutines},
+		{"agents_cloud_node_helper_process_metrics_up", "1 when the last helper process metrics poll succeeded, 0 when it failed (NaN before the first poll or without a helper socket).", &m.helperProcess.up},
 	} {
 		v := d.v
 		if err := r.NewGaugeFunc(d.name, d.help, func() float64 { return math.Float64frombits(v.Load()) }); err != nil {
@@ -147,8 +153,10 @@ func (m *nodeMetrics) observeHelper(p localhelper.ProcessMetrics, err error) {
 	}
 	if err != nil || !p.Valid() {
 		m.helperProcess.set(math.NaN(), math.NaN(), math.NaN())
+		m.helperProcess.up.Store(math.Float64bits(0))
 		return
 	}
+	m.helperProcess.up.Store(math.Float64bits(1))
 	m.helperProcess.set(knownCount(p.OpenFDs), knownCount(p.MaxFDs), knownCount(p.Goroutines))
 	s := &m.helperLaunch
 	s.mu.Lock()

@@ -38,6 +38,7 @@ func TestHelperPollDeltas(t *testing.T) {
 		"agents_cloud_node_helper_open_fds NaN",
 		"agents_cloud_node_helper_max_fds NaN",
 		"agents_cloud_node_helper_goroutines NaN",
+		"agents_cloud_node_helper_process_metrics_up NaN",
 		`agents_cloud_node_helper_launches_total{path="resume",outcome="canceled"} 0`,
 		`agents_cloud_node_helper_launch_stage_failures_total{path="start",stage="guest_ready"} 0`,
 		`agents_cloud_node_helper_launch_stage_seconds_count{path="resume",stage="snapshot_load"} 0`,
@@ -55,6 +56,7 @@ func TestHelperPollDeltas(t *testing.T) {
 		"agents_cloud_node_helper_open_fds 40",
 		"agents_cloud_node_helper_max_fds 1024",
 		"agents_cloud_node_helper_goroutines 12",
+		"agents_cloud_node_helper_process_metrics_up 1",
 		`agents_cloud_node_helper_launches_total{path="start",outcome="success"} 0`,
 		`agents_cloud_node_helper_launch_stage_seconds_count{path="start",stage="guest_ready"} 0`,
 	)
@@ -93,10 +95,10 @@ func TestHelperPollDeltas(t *testing.T) {
 	// A REV_S3 helper answers the unknown route with 400: unknown, nothing counted.
 	m.observeHelper(localhelper.ProcessMetrics{}, errors.New("invalid probe request"))
 	out := scrapeNode(t, m)
-	mustContain(t, out, "agents_cloud_node_helper_open_fds NaN", "agents_cloud_node_helper_max_fds NaN", `agents_cloud_node_helper_launches_total{path="start",outcome="success"} 3`)
+	mustContain(t, out, "agents_cloud_node_helper_open_fds NaN", "agents_cloud_node_helper_max_fds NaN", "agents_cloud_node_helper_process_metrics_up 0", `agents_cloud_node_helper_launches_total{path="start",outcome="success"} 3`)
 	// An invalid reply is unknown too; -1 from the helper is NaN.
 	m.observeHelper(localhelper.ProcessMetrics{Version: 2}, nil)
-	mustContain(t, scrapeNode(t, m), "agents_cloud_node_helper_goroutines NaN")
+	mustContain(t, scrapeNode(t, m), "agents_cloud_node_helper_goroutines NaN", "agents_cloud_node_helper_process_metrics_up 0")
 	m.observeHelper(localhelper.ProcessMetrics{Version: 1, Scope: "helper_process", StartedAt: t0.Add(time.Hour), OpenFDs: 3, MaxFDs: -1, Goroutines: 2, Launch: c}, nil)
 	mustContain(t, scrapeNode(t, m), "agents_cloud_node_helper_max_fds NaN", "agents_cloud_node_helper_open_fds 3")
 	if m.registry.Refused() != 0 {

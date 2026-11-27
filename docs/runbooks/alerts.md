@@ -724,7 +724,11 @@ files or sockets.
    to hide a leak.
 
 The alert stays quiet when the values are unknown (NaN), for example when the
-helper predates the metrics route (REV_S3) or the last poll failed.
+helper predates the metrics route (REV_S3) or the last poll failed. A blind
+alert is visible as `agents_cloud_node_helper_process_metrics_up == 0` (the
+*Helper goroutines* panel charts it); on a REV_S3 helper that is expected until
+the helper is upgraded, otherwise check the helper socket and the helper's
+journal.
 
 ### AgentsCloudNodeWorkerErrors
 

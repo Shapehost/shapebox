@@ -1283,6 +1283,15 @@
           },
           "expr": "agents_cloud_node_helper_goroutines{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
           "legendFormat": "{{instance}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_node_helper_process_metrics_up{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "legendFormat": "{{instance}} poll up"
         }
       ],
       "options": {

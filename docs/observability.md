@@ -230,6 +230,7 @@ override. If the listener stops later, node work continues.
 | `agents_cloud_node_host_oom_kills_total` | counter | kernel-wide `oom_kill` from `/proc/vmstat` |
 | `agents_cloud_node_helper_open_fds`, `agents_cloud_node_helper_max_fds` | gauge | open fds and soft `RLIMIT_NOFILE` of the helper process, from the [helper poll](#helper-side-metrics) (NaN when unknown) |
 | `agents_cloud_node_helper_goroutines` | gauge | goroutines of the helper process, from the helper poll (NaN when unknown) |
+| `agents_cloud_node_helper_process_metrics_up` | gauge | 1 when the last helper poll succeeded, 0 when it failed or the helper predates the route (REV_S3); NaN before the first poll or without `helper_socket`. While it is 0 the helper gauges are NaN and `AgentsCloudNodeHelperFDsNearLimit` cannot fire |
 | `agents_cloud_node_helper_launch_stage_seconds` | histogram | `path` (start, resume), `stage` (runtime_cgroup, runtime_workspace, runtime_artifacts, runtime_network, runtime_preparation, runtime_spawn, runtime_api, runtime_launch_receipt, snapshot_load, guest_ready, clock_sync, guest_identity, network_rebind, block_probe, network_probe, runtime_inspect): completed host-observed launch stages, timed by the helper |
 | `agents_cloud_node_helper_launch_stage_failures_total` | counter | `path`, `stage` (as above): launches that failed in that stage (cancellations excluded) |
 | `agents_cloud_node_helper_launches_total` | counter | `path`, `outcome` (success, failure, canceled) |
