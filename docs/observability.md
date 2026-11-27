@@ -122,9 +122,23 @@ How to read some of these:
   `GROUP BY` without an index, so its cost grows with table size. That is
   acceptable at 30s intervals for current volumes; revisit it when
   operation-history retention is defined.
-- **Outbox backlog:** no outbox dispatcher runs in the shipped binaries yet,
-  so this backlog grows over time. That is the backlog metric working, not a
-  fault in it.
+- **Outbox "pending" is not a queue backlog.** `outbox_events` is the
+  operation event history the events API replays, the store of each
+  operation's original node command, and a log of `machine.runtime_observed`
+  rows that nothing reads ([OPS-12 design](design/outbox-retention.md) §1).
+  No production code claims or acknowledges rows, so almost every row ever
+  written counts as pending, and the oldest pending age is about the age of
+  the installation. Rising values are expected and are not a fault. A row's
+  `delivered_at` does not mean it can be pruned. The count visits every
+  pending row, so its cost grows with the table. For size, use
+  `agents_cloud_database_table_bytes` (below).
+- **Table size** (`agents_cloud_database_table_*`) is read from the
+  PostgreSQL catalog at constant cost for the two tables that grow without
+  bound: `outbox_events` and `machine_runtime_observations` (one row per
+  runtime report, at most about 2,880 rows a day per running machine). The
+  row count is the planner estimate (`pg_class.reltuples`), absent before the
+  first `ANALYZE`, and `..._stats_age_seconds` says how old that estimate is.
+  Nothing prunes either table yet (OPS-12, OPS-14).
 - **Reserved vs. allocatable:** reserved capacity on maintenance or revoked
   nodes still counts as reserved, so reserved can exceed allocatable.
 - **Holds** follow admission accounting (`usageWhere`) table by table. The
