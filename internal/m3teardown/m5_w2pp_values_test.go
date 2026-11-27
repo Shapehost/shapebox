@@ -94,7 +94,8 @@ func m5W2ppProblems(in *Installation, w2pp, w1pp string) []string {
 	// The SSH fields from r3's route-account receipt (not W2′'s): the report
 	// says step 9 must bind them from it.
 	was := map[bool]string{true: "active", false: "inactive"}[in.SSHActive]
-	row("SSHActive/RelayProjectPercent", fmt.Sprintf("| `SSHActive`, `RelayProjectPercent` | **`route-account` printed `ssh_service_was: %s`, `reloaded: %t`, `run_sshd_created: %t`** (W2′: `active`, `true`); `%d`.", was, in.SSHActive, !in.SSHActive, in.RelayProjectPercent), w2pp)
+	row("SSHActive/RelayProjectPercent", fmt.Sprintf("| `SSHActive`, `RelayProjectPercent` | **`route-account` printed `ssh_service_was: %s`, `reloaded: %t`, `run_sshd_created: %t`** (W2′: `active`, `true`), so **`SSHActive` = `%t`** (r4's inactive shape, as for the M3 18 November install), not W2′'s `true`; `%d` |",
+		was, in.SSHActive, !in.SSHActive, in.SSHActive, in.RelayProjectPercent), w2pp)
 	row("SSHActive (route-account)", fmt.Sprintf("| `ssh_service_was`, `reloaded`, `run_sshd_created` | **`%s`, `%t`, `%t`**", was, in.SSHActive, !in.SSHActive), w2pp)
 	row("RelayProjectPercent (node-prepare)", fmt.Sprintf("| `relay_project_percent` | %d |", in.RelayProjectPercent), w2pp)
 	row("Layout.ForwardUID/GID", fmt.Sprintf("| `Layout.ForwardUID`/`ForwardGID` | `%d`/`%d` |", in.Layout.ForwardUID, in.Layout.ForwardGID), w2pp)
