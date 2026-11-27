@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -141,7 +142,7 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	}
 	r.State = "collecting"
 	r.CollectCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.dispose", "machine.checkpoint.collect", project, machine, operation))
 }
 
 func (s *Store) AuthorizeCheckpointCollect(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
