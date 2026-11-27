@@ -576,12 +576,48 @@ func sec65RuntimeContextReader(t *testing.T) sec65Fixture {
 	}}
 }
 
+// sec65ResumeRetirementPlanReader reads a prior resume retirement plan
+// (readResumeRetirementPlan, the replay step of PrepareCheckpointResume-
+// Retirement) published by the plan writer, retirementWriteExact.
+func sec65ResumeRetirementPlanReader(t *testing.T) sec65Fixture {
+	root := sec65Root(t)
+	id := hostpathtest.ValidID
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	dir, err := retirementEnsureDirectory(fd, "checkpoint-resume-retirements")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(dir)
+	plan := map[string]any{"version": 1, "operation_id": id}
+	if err = retirementWriteExact(fd, "checkpoint-resume-retirements", id+".json", plan); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "checkpoint-resume-retirements", id+".json")
+	want, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sec65Fixture{root: root, target: target, refused: sec65Recovery, read: func() error {
+		var stage string
+		raw, err := readResumeRetirementPlan(root, id, &stage)
+		if err == nil && !bytes.Equal(raw, want) {
+			return fmt.Errorf("plan reader read different bytes")
+		}
+		return err
+	}}
+}
+
 func sec65Readers() []sec65Reader {
 	return []sec65Reader{
 		{name: "network-pool-claims", build: sec65PoolReader},
 		{name: "guest-exec-intents", root: true, build: sec65GuestExecReader},
 		{name: "guest-file-intents", root: true, build: sec65GuestFileReader},
 		{name: "ordinary-cleanup-journal", root: true, build: sec65OrdinaryCleanupReader},
+		{name: "resume-retirement-plan", root: true, build: sec65ResumeRetirementPlanReader},
 		{name: "reboot-inventory", root: true, build: sec65RebootInventoryReader},
 		{name: "recovery-runtime-context", root: true, build: sec65RuntimeContextReader},
 	}
