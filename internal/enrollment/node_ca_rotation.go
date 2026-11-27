@@ -62,7 +62,7 @@ var (
 	ErrNodeCARetired = rotationRefusal("ca_retired")
 	// ErrNodeCACutoverUnavailable: cut-over is not built (K2b). It needs
 	// K3's node trust-set report and the laggard policy (Q7).
-	ErrNodeCACutoverUnavailable = rotationRefusal("cutover_not_available_until_k3")
+	ErrNodeCACutoverUnavailable = rotationRefusal("cutover_unavailable")
 	// ErrNodeCATrustUnknown: the store was built without the loaded trust
 	// set, so it cannot check a rotation precondition.
 	ErrNodeCATrustUnknown = rotationRefusal("trust_set_unknown")
@@ -338,9 +338,6 @@ func (s *Store) beginRotation(ctx context.Context, actor string) (*sql.Tx, rotat
 	if !text(actor, 128) {
 		return nil, rotationRow{}, ErrInvalid
 	}
-	if s.trust == nil {
-		return nil, rotationRow{}, ErrNodeCATrustUnknown
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, rotationRow{}, err
@@ -348,6 +345,10 @@ func (s *Store) beginRotation(ctx context.Context, actor string) (*sql.Tx, rotat
 	if err = admin(ctx, tx, actor); err != nil {
 		tx.Rollback()
 		return nil, rotationRow{}, err
+	}
+	if s.trust == nil {
+		tx.Rollback()
+		return nil, rotationRow{}, ErrNodeCATrustUnknown
 	}
 	r, err := readRotation(ctx, tx, true)
 	if err != nil {
@@ -374,15 +375,15 @@ func (s *Store) finishRotation(ctx context.Context, tx *sql.Tx) (NodeCARotationS
 // of its certificate DER, as its successor. Repeating a stage that already
 // succeeded for the same CA returns the current state.
 func (s *Store) StageNodeCA(ctx context.Context, actor, verifyCASHA256 string) (NodeCARotationStatus, error) {
-	want, err := hex.DecodeString(verifyCASHA256)
-	if err != nil || len(want) != 32 || hex.EncodeToString(want) != verifyCASHA256 {
-		return NodeCARotationStatus{}, ErrInvalid
-	}
 	tx, r, err := s.beginRotation(ctx, actor)
 	if err != nil {
 		return NodeCARotationStatus{}, err
 	}
 	defer tx.Rollback()
+	want, err := hex.DecodeString(verifyCASHA256)
+	if err != nil || len(want) != 32 || hex.EncodeToString(want) != verifyCASHA256 {
+		return NodeCARotationStatus{}, ErrInvalid
+	}
 	if r.phase == NodeCAPhaseStaged && bytes.Equal(r.toCA, want) && bytes.Equal(r.fromCA, s.trust.Active.CertSHA256[:]) {
 		return s.finishRotation(ctx, tx)
 	}
@@ -461,6 +462,11 @@ func (s *Store) CutOverNodeCA(ctx context.Context, actor string) error {
 // Retiring a CA that is already retired, in steady, returns the current
 // state.
 func (s *Store) RetireNodeCA(ctx context.Context, actor string, caPEM []byte) (NodeCARotationStatus, error) {
+	tx, r, err := s.beginRotation(ctx, actor)
+	if err != nil {
+		return NodeCARotationStatus{}, err
+	}
+	defer tx.Rollback()
 	if len(caPEM) == 0 || len(caPEM) > nodepki.MaxPEMBytes {
 		return NodeCARotationStatus{}, ErrInvalid
 	}
@@ -472,11 +478,6 @@ func (s *Store) RetireNodeCA(ctx context.Context, actor string, caPEM []byte) (N
 	if err != nil {
 		return NodeCARotationStatus{}, ErrInvalid
 	}
-	tx, r, err := s.beginRotation(ctx, actor)
-	if err != nil {
-		return NodeCARotationStatus{}, err
-	}
-	defer tx.Rollback()
 	for _, loaded := range append([]nodepki.CAIdentity{s.trust.Active}, s.trust.VerifyOnly...) {
 		if loaded.CertSHA256 == id.CertSHA256 || loaded.SPKISHA256 == id.SPKISHA256 {
 			return NodeCARotationStatus{}, ErrNodeCAStillLoaded
