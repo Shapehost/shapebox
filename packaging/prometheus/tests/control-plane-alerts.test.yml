@@ -573,7 +573,7 @@ tests:
       - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="unset",table="outbox_events"}'
         values: '1e15x30'
       - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="unset"}'
-        values: 'NaNx30'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
       - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="outbox_events"}'
         values: '1073741824x30'
       - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="machine_runtime_observations"}'
