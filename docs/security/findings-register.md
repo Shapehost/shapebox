@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **64** · medium: **266** · low: **291**
-- Status: open: **164** · needs-lab-evidence: **47** · accepted-risk-proposed: **51** · fixed: **370**
+- Status: open: **164** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **371**
 - Category: security: **144** · reliability: **249** · operability: **96** · test-infra: **143**
 - Found by review and fixed: **152**. Found by review and not yet fixed: **12**.
 
@@ -99,7 +99,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 11 | 0 | 1 | 5 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 40 | 1 | 6 | 22 | 11 | 17 | 2 | 4 | 17 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
-| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 14 | 40 |
+| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 13 | 41 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 26 | 7 | 3 | 68 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **632** | **11** | **64** | **266** | **291** | **164** | **47** | **51** | **370** |
+| **Total** | **632** | **11** | **64** | **266** | **291** | **164** | **47** | **50** | **371** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -739,7 +739,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="brw-31"></a>**BRW-31** | PTY close does not reap descendants escaping process group | security | medium — Escaped processes may survive shell close/agent restart inside tenant guest; limited to own guest | accepted-risk-proposed | `docs/reports/m3-bounded-guest-pty-2026-11-13.md:11`; `docs/reports/m3-owned-guest-pty-2026-11-13.md:11`; `docs/reports/m3-terminal-guest-crash-2026-11-13.md:9`; `docs/reports/m3-terminal-guest-crash-2026-11-13.md:23`; `docs/reports/m3-terminal-guest-crash-2026-11-13.md:29` | confirm acceptance or add cgroup-based cleanup |
 | <a name="brw-32"></a>**BRW-32** | Browser download buffers whole file in memory | reliability | low — Bounded by 64 MiB file limit | accepted-risk-proposed | `docs/reports/m3-file-stream-ui-2026-11-14.md:16`; `docs/reports/m3-file-stream-ui-2026-11-14.md:157` | confirm acceptance |
 | <a name="brw-33"></a>**BRW-33** | Control-plane restart loses transient terminal replies | reliability | low — Ambiguous results become UNKNOWN; exact replay only within same epoch | accepted-risk-proposed | `docs/reports/m3-terminal-websocket-relay-2026-11-13.md:15` | confirm acceptance |
-| <a name="brw-34"></a>**BRW-34** | Desktop bridge retired attachment IDs are in-memory only | security | low — Replay protection lost on manager recreation unless epoch rotates | accepted-risk-proposed | `docs/reports/m3-desktop-authority-2026-11-14.md:15` | ensure epoch rotation on recreation |
+| <a name="brw-34"></a>**BRW-34** | Desktop bridge retired attachment IDs are in-memory only — Fixed (2026-11-27, not accepted, per the decision brief): `guestdesktopbridge.New` now mints its own random agent epoch and substitutes it into every epoch observation, ignoring any provider-supplied one. A bridge recreated on the same guest boot and display therefore always presents a new authority epoch. Open and Renew reject an attachment bound to the old bridge before dialing, so the retired-ID set no longer needs to outlive the bridge. The X11 and Android supervisors no longer mint the agent epoch themselves. Six of six mutants killed: dropping the override, a constant epoch, skipping or weakening the Open epoch comparison, validating the raw provider result, and storing the raw provider (that one by hang/timeout). Independent review on #761 added per-construction entropy and renew-after-epoch-change tests; 7 of 7 review mutants killed (including a one-byte-entropy draw and a dropped Renew epoch check). | security | low — Replay protection lost on manager recreation unless epoch rotates | fixed ([#761](https://github.com/ccycv/agents-cloud/pull/761)) | `docs/reports/m3-desktop-authority-2026-11-14.md:15`; `internal/guestdesktopbridge/bridge.go:54`; `internal/guestdesktopbridge/bridge.go:65`; `internal/guestdesktopbridge/bridge_test.go:353`; `internal/guestdesktopbridge/bridge_test.go:415` | none |
 | <a name="brw-35"></a>**BRW-35** | Download spool capture not atomic; no byte-offset resume | reliability | low — Best-effort source capture; full replay only | accepted-risk-proposed | `docs/reports/m3-file-stream-foundation-2026-11-14.md:60`; `docs/reports/m3-file-stream-replay-2026-11-14.md:19`; `docs/reports/m3-file-stream-replay-2026-11-14.md:88`; `docs/reports/m3-file-stream-transport-2026-11-14.md:15`; `docs/reports/m3-file-stream-ui-2026-11-14.md:157` | confirm acceptance |
 | <a name="brw-36"></a>**BRW-36** | Failed download write leaves partial file; kernel I/O not cancellable | reliability | low — Operator must inspect partial file; fsync/read have no hard cancellation; bounded impact | accepted-risk-proposed | `docs/reports/m3-authenticated-guest-files-2026-11-13.md:13`; `docs/reports/m3-owned-guest-files-2026-11-13.md:13`; `docs/reports/m3-bounded-guest-pty-2026-11-13.md:11` | document operator recovery |
 | <a name="brw-37"></a>**BRW-37** | Failed rename after commit intent retains uncertain hold | reliability | low — No automatic retry/release; capacity held until operator action | accepted-risk-proposed | `docs/reports/m3-file-stream-foundation-2026-11-14.md:62` | document operator recovery |
