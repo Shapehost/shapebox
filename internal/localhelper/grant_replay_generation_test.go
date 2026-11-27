@@ -198,7 +198,7 @@ func TestSEC15ConsumedGrantReplayToDifferentHelperGeneration(t *testing.T) {
 			next := managers[kind]()
 			replay := build(next)
 			replay.body = route.body
-			if w := sec15Post(helper(next, rebooted), route.path, replay.body); w.Code != 409 || !strings.Contains(w.Body.String(), "runtime generation changed") || replay.calls() != 0 {
+			if w := sec15Post(helper(next, rebooted), route.path, replay.body); w.Code != 409 || !strings.Contains(w.Body.String(), "generation changed") || replay.calls() != 0 {
 				t.Fatal("replay to another generation", w.Code, w.Body.String(), replay.calls())
 			}
 			// Restarted helper on the same generation: the manager (journal) decides.

@@ -146,7 +146,31 @@ design (`internal/localhelper/runtime_snapshot.go:64`) and relies on its journal
 
 ### 5.3 Lab results and mutants
 
-LABRESULTS
+Lab host, container run as root and not privileged (golang:1.27.3, 8 CPU, 12 GB). Vet passes for `localhelper`,
+`executiongrant` and `hostruntime`. These pass: all `TestSEC15*` tests; the neighbouring hostruntime `TestGuestJob*`,
+`TestGuestExec*`, `TestGuestFile*`, `TestPersistentDelete*`, `TestPersistentTerminal*`, `TestSnapshot*`, `TestPublication*`,
+`TestRebootRetirement*`, `TestOwnedPTY*`, `TestTransitionLaunch*` and `TestAuthorizedStop*`; the full `localhelper`,
+`executiongrant` and `docscheck` packages; `TestHostPathInventoryGuard`; and `guestfilestream` `TestSEC15*` and `TestEngine*`.
+
+Mutants (`-timeout 4m` each): 14 of 15 killed, 1 equivalent.
+
+| Mutant | Result |
+|---|---|
+| M1 exec-job observe and cancel ignore the durable start intent | killed |
+| M2 `VerifyExecJobFor` ignores expiry | killed |
+| M3 exec retirement: drop the recorded-receipt replay | killed |
+| M4 `VerifyExecRetirementFor` ignores expiry | killed |
+| M5 snapshot create: drop the ready-receipt replay | killed |
+| M6 snapshot delete: accept another delete operation | killed |
+| M7 snapshot create: accept a snapshot that has a delete record | killed |
+| M8 publication seal: drop the prepared-status replay | equivalent. The replayed seal recomputes read-only seals (`sealRetainedPair`), and the publication writer returns early for an identical record (`publicationAtomicWrite`). The test compares disk, workspace and journal bytes and sees no change |
+| M9 publication write: accept a chunk after the seal | killed |
+| M10 PTY: drop the helper's guest agent epoch check | killed |
+| M11 guest PTY: drop the input sequence replay | killed |
+| M12 exec-job route: drop the generation binding | killed |
+| M13 PTY route: drop the generation binding | killed |
+| M14 snapshot create route: drop the generation binding | killed |
+| M15 exec-retirement route: drop the generation binding | killed |
 
 ## 6. Still not covered (why SEC-15 stays partial)
 

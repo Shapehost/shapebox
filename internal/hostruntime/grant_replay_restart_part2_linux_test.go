@@ -480,9 +480,14 @@ func TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart(t *testing.T) {
 			n := restarted()
 			var sealed PublicationImportStatus
 			for i := 0; i < 2; i++ {
+				// The publication writer bypasses durableHook, so compare bytes too.
+				disksBefore, workspaceBefore := snapshot(), readFiles(t, m.p.Workspace)
 				trace, stop := durableTrace(t, nil)
 				again, e := n.SealPublicationRestore(ctx, s)
 				stop()
+				if !(crash && i == 0) && (!sameFiles(disksBefore, snapshot()) || !sameFiles(workspaceBefore, readFiles(t, m.p.Workspace))) {
+					t.Fatal("seal replay changed the import", i)
+				}
 				if e != nil || again.State != "prepared" || !again.ValidFor(s) || (!crash && !sameJSON(t, first, again)) {
 					t.Fatal("seal replay", i, again, e)
 				}
