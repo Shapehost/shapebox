@@ -405,6 +405,17 @@ If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
 interrupted concurrent build leaves an invalid index. Drop it
 (`DROP INDEX CONCURRENTLY <name>`) and build it again.
 
+Migration `0081` (retained history TRUNCATE guard, register SEC-83) adds a
+`BEFORE TRUNCATE` trigger, `<table>_no_truncate`, to the 31 tables whose row
+trigger already refuses DELETE: the 0048–0068 checkpoint resume, transition and
+ordinary recovery history, the 0063 reboot collection history, and the 0079
+`node_ca_rotation` and `node_ca_retired` tables. A `TRUNCATE` of any of them,
+or a `TRUNCATE … CASCADE` that reaches one, now fails with SQLSTATE `23514`
+(`… history is retained and cannot be truncated`). It changes no row, column or
+existing trigger. Nothing in the product truncates these tables. A manual
+cleanup that relied on `TRUNCATE` must drop the schema instead. An older
+control plane cannot start against the upgraded database.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
