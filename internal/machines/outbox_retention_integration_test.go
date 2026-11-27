@@ -125,6 +125,16 @@ func TestObservabilityTableSizesFromCatalog(t *testing.T) {
 		t.Fatal(e)
 	}
 	after := sizes()
+	// The size includes indexes and TOAST, not only the heap.
+	for _, name := range RetentionTables {
+		var total, heap int64
+		if e = db.QueryRowContext(ctx, `SELECT pg_total_relation_size(to_regclass($1)),pg_relation_size(to_regclass($1))`, name).Scan(&total, &heap); e != nil {
+			t.Fatal(e)
+		}
+		if after[name].Bytes != total || total <= heap {
+			t.Fatalf("%s: bytes %d, total %d, heap %d", name, after[name].Bytes, total, heap)
+		}
+	}
 	for name, want := range map[string]float64{"outbox_events": outboxRows, "machine_runtime_observations": observationRows} {
 		tb := after[name]
 		if tb.Bytes <= before[name].Bytes || tb.RowsEstimated == nil || *tb.RowsEstimated != want || tb.StatsAgeSeconds == nil || *tb.StatsAgeSeconds < 0 || *tb.StatsAgeSeconds > 60 {
