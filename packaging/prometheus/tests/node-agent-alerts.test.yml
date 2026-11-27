@@ -171,3 +171,35 @@ tests:
               summary: "The publication bucket versioning configuration is not readable"
               description: "The node could not read the bucket's versioning configuration for two hours (missing read permission, unsupported provider operation or outage)."
               runbook_url: "docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection"
+  # OPS-10: helper fds above 90 % of the limit for 10m fire; below the
+  # limit, or unknown (NaN from a helper without the route), stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'agents_cloud_node_helper_open_fds{job="agents-cloud-node-agent",instance="n1"}'
+        values: '100 950x20'
+      - series: 'agents_cloud_node_helper_max_fds{job="agents-cloud-node-agent",instance="n1"}'
+        values: '1024x21'
+      - series: 'agents_cloud_node_helper_open_fds{job="agents-cloud-node-agent",instance="n2"}'
+        values: '900x20'
+      - series: 'agents_cloud_node_helper_max_fds{job="agents-cloud-node-agent",instance="n2"}'
+        values: '1024x20'
+      - series: 'agents_cloud_node_helper_open_fds{job="agents-cloud-node-agent",instance="n3"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_node_helper_max_fds{job="agents-cloud-node-agent",instance="n3"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudNodeHelperFDsNearLimit
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AgentsCloudNodeHelperFDsNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: node-agent
+              job: agents-cloud-node-agent
+              instance: n1
+            exp_annotations:
+              summary: "The privileged helper is close to its open-file limit"
+              description: "The helper has had more than 90 % of its RLIMIT_NOFILE open for 10 minutes; at the limit, launches, relays and guest calls fail to open files or sockets."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodehelperfdsnearlimit"

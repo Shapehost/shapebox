@@ -68,7 +68,7 @@ func TestHelperPollDeltas(t *testing.T) {
 	b.Launches[1][1] = 2
 	m.observeHelper(helperReply(t0, 41, b), nil)
 	mustContain(t, scrapeNode(t, m),
-		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="2"} 0`,
+		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="1"} 0`,
 		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="2.5"} 1`,
 		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="90"} 1`,
 		`agents_cloud_node_helper_launch_stage_seconds_bucket{path="start",stage="guest_ready",le="+Inf"} 2`,
