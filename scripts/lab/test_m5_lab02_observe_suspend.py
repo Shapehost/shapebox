@@ -196,6 +196,12 @@ class Shipped(unittest.TestCase):
 
 
 class Fields(Suspend):
+    def test_suspend_op_must_not_be_the_owner(self):
+        p = self.start(dict(VALUES, SUSPEND_OP=OWNER))
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual((p.returncode, out), (2, 'refused: SUSPEND_OP must be prepended as an operation other than OWNER\n'))
+        self.assertEqual(self.calls(), '')
+
     def test_the_diagnosis_as_expected(self):
         out = self.run_payload()
         lines = out.splitlines()
@@ -228,6 +234,8 @@ class Fields(Suspend):
             ({'checkpoint_id': 'ee' * 16}, 'checkpoint_matches=no start_op_matches=yes issued_at=' + ISSUED),
             ({'checkpoint_id': CK.upper()}, 'checkpoint_matches=no start_op_matches=yes issued_at=' + ISSUED),
             ({'source': {'start_operation_id': SUSPEND}}, 'checkpoint_matches=yes start_op_matches=no issued_at=' + ISSUED),
+            ({'source': {'start_operation_id': OWNER}}, 'checkpoint_matches=yes start_op_matches=yes issued_at=' + ISSUED),
+            ({'source': {'start_operation_id': OWNER, 'suspend_operation_id': 'ee' * 16}}, 'checkpoint_matches=yes start_op_matches=yes issued_at=' + ISSUED),
             ({'source': OWNER}, 'checkpoint_matches=yes start_op_matches=no issued_at=' + ISSUED),
             ({'source': None, 'checkpoint_id': None}, 'checkpoint_matches=no start_op_matches=no issued_at=' + ISSUED),
             ({'issued_at': '2026-11-27 16:32:30Z'}, 'checkpoint_matches=yes start_op_matches=yes issued_at=invalid'),
@@ -419,6 +427,11 @@ class Fields(Suspend):
         out = self.run_payload(code=3)
         self.assertIn('\nartifact_store present=unsafe reason=symlink\n', out)
         self.refused(out, 'artifact_store_symlink')
+        self.store.unlink()
+        self.mkdir(self.store, 0o777)
+        out = self.run_payload(code=3)
+        self.assertIn('\nartifact_store present=unsafe reason=owner_or_mode\n', out)
+        self.refused(out, 'artifact_store_owner_or_mode')
 
     def test_workspace(self):
         profile = self.at('/etc/agents-cloud-services/smoke-profile.json')
