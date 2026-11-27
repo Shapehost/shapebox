@@ -2,6 +2,7 @@ package securityepoch
 
 import (
 	"os"
+	"strconv"
 	"regexp"
 	"testing"
 )
@@ -103,6 +104,49 @@ func TestParseCurrentRefuses(t *testing.T) {
 	} {
 		if v, e := ParseCurrent([]byte(src)); e == nil {
 			t.Errorf("%s accepted as %d", name, v)
+		}
+	}
+}
+
+func TestParseReport(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"version":1,"epoch":0,"floor":0}`:         "0/0",
+		`{"version":1,"epoch":3,"floor":5}`:         "3/5",
+		`{"version":1,"epoch":65535,"floor":null}`:  "65535/null",
+		`{"floor":2,"epoch":2,"version":1}`:         "2/2",
+	} {
+		r, e := ParseReport([]byte(raw))
+		if e != nil {
+			t.Fatal(raw, e)
+		}
+		got := strconv.Itoa(r.Epoch) + "/null"
+		if r.Floor != nil {
+			got = strconv.Itoa(r.Epoch) + "/" + strconv.Itoa(*r.Floor)
+		}
+		if got != want {
+			t.Fatal(raw, got)
+		}
+	}
+	for _, raw := range []string{
+		``, `null`, `[]`, `1`, `{}`,
+		`{"version":1,"epoch":0}`,
+		`{"version":1,"floor":0}`,
+		`{"epoch":0,"floor":0}`,
+		`{"version":2,"epoch":0,"floor":0}`,
+		`{"version":1,"epoch":null,"floor":0}`,
+		`{"version":null,"epoch":0,"floor":0}`,
+		`{"version":1,"epoch":-1,"floor":0}`,
+		`{"version":1,"epoch":65536,"floor":0}`,
+		`{"version":1,"epoch":0,"floor":-1}`,
+		`{"version":1,"epoch":0,"floor":65536}`,
+		`{"version":1,"epoch":1.5,"floor":0}`,
+		`{"version":1,"epoch":"1","floor":0}`,
+		`{"version":1,"epoch":0,"floor":0,"extra":1}`,
+		`{"version":1,"epoch":0,"floor":0} {}`,
+		`{"version":1,"EPOCH":0,"floor":0}`,
+	} {
+		if r, e := ParseReport([]byte(raw)); e == nil {
+			t.Errorf("%s accepted as %+v", raw, r)
 		}
 	}
 }
