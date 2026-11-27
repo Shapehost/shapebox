@@ -1,0 +1,329 @@
+package createkill
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestReadRecordStates(t *testing.T) {
+	f := newFS()
+	f.put("/a/empty", "")
+	f.put("/a/partial", `{"id":"x"`)
+	f.put("/a/two", `{} {}`)
+	f.put("/a/array", `[1]`)
+	f.put("/a/ok", `{"id":"x"}`)
+	f.mkdir("/a/dir")
+	f.put("/a/link", "x")
+	f.hostile["/a/link"] = true
+	for p, want := range map[string]State{"/a/none": Absent, "/a/empty": Empty, "/a/partial": Partial, "/a/two": Partial,
+		"/a/array": Partial, "/a/ok": Complete, "/a/dir": Hostile, "/a/link": Hostile, "": Absent} {
+		if got := ReadRecord(f, p).State; got != want {
+			t.Errorf("%q: %s, want %s", p, got, want)
+		}
+	}
+}
+
+func TestReachedEveryStep(t *testing.T) {
+	for _, s := range []int{0, 3, 4, 5, 6, 7, 8, 9, 10, 12} {
+		for _, restricted := range []bool{false, true} {
+			f := newFS()
+			step(f, s, restricted)
+			n := names("")
+			if s >= 3 {
+				n = names(tOWN)
+			}
+			if got := Observe(f, n).Reached(); got != s {
+				t.Errorf("step %d restricted %v: reached %d", s, restricted, got)
+			}
+		}
+	}
+}
+
+func TestWindowDetection(t *testing.T) {
+	n := names(tOWN)
+	cases := []struct {
+		name string
+		set  func(f *fakeFS)
+		want string
+	}{
+		{"complete step 6", func(f *fakeFS) { step(f, 6, false) }, ""},
+		{"complete step 9", func(f *fakeFS) { step(f, 9, true) }, ""},
+		{"empty route", func(f *fakeFS) { f.put(n.Route, "") }, "W2"},
+		{"empty intent", func(f *fakeFS) { step(f, 5, false); f.put(n.Intent, "") }, "W2"},
+		{"partial intent", func(f *fakeFS) { step(f, 5, false); f.put(n.Intent, `{"id"`) }, "W2"},
+		{"empty started", func(f *fakeFS) { step(f, 10, false); f.put(n.Started, "") }, "W2"},
+		{"empty prepared", func(f *fakeFS) { step(f, 8, false); f.put(n.Prepared, "") }, "W2"},
+		{"empty claim", func(f *fakeFS) { step(f, 7, true); f.put(n.Claims[".intent.json"], "") }, "W2"},
+		{"netns before prepared", func(f *fakeFS) { step(f, 8, false) }, "W1"},
+		{"cgroup only", func(f *fakeFS) { step(f, 7, false); f.mkdir(n.Cgroup) }, "W1"},
+		{"veth only", func(f *fakeFS) { step(f, 7, true); f.put(n.HostVeth, "") }, "W1"},
+		{"claim only", func(f *fakeFS) { step(f, 7, true); f.put(n.Claims[".intent.json"], "{}") }, "W1"},
+		{"hostile netns", func(f *fakeFS) { step(f, 7, false); f.hostile[n.Netns] = true }, "hostile"},
+		{"hostile intent", func(f *fakeFS) { step(f, 6, false); f.hostile[n.Intent] = true }, "hostile"},
+	}
+	for _, c := range cases {
+		f := newFS()
+		c.set(f)
+		if got := Observe(f, n).Window(); got != c.want {
+			t.Errorf("%s: window %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestNamesRefuseHostileIDs(t *testing.T) {
+	for _, op := range []string{"", "..", "../" + tOP[3:], strings.ToUpper(tOP), tOP + "0", tOP[:31] + "/"} {
+		if _, e := NewNames(tWS, tCG, op, ""); e == nil {
+			t.Errorf("operation %q accepted", op)
+		}
+	}
+	for _, ws := range []string{"", "rel", "/", "/a/../b", "/a/"} {
+		if _, e := NewNames(ws, tCG, tOP, ""); e == nil {
+			t.Errorf("workspace %q accepted", ws)
+		}
+	}
+	if _, e := NewNames(tWS, tCG, tOP, "../x"); e == nil {
+		t.Error("owner accepted")
+	}
+	if _, _, e := InboxNames(tNS, "../"+tCMD[3:]); e == nil {
+		t.Error("command accepted")
+	}
+	n := names(tOWN)
+	if n.VethName != "acpo0123456789" || n.Table != "acpn_0123456789ab" || n.NetnsName != "ac-persistent-"+tOP || n.Cgroup != tCG+"/persistent/"+tOP {
+		t.Errorf("names %+v", n)
+	}
+}
+
+func frozenAtEnd(t *testing.T, h *fakeHost) {
+	t.Helper()
+	if got := string(h.files[tCG+"/supervisor/cgroup.freeze"]); got != "0\n" {
+		t.Fatalf("supervisor left frozen: %q (writes %v)", got, h.writes)
+	}
+}
+
+func TestTriggerKillsAtCompleteIntent(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	r, e := Trigger(h, request("K5", "helper"))
+	if e != nil || r.Decision != Killed || len(h.killed) != 1 || h.killed[0] != 100 {
+		t.Fatalf("decision %q err %v killed %v errors %v", r.Decision, e, h.killed, r.Errors)
+	}
+	if !r.Froze || !r.KillProved || r.StepReached != 6 || r.Owner != tOWN || r.FreezeAfter != "0" {
+		t.Fatalf("receipt %+v", r)
+	}
+	if len(h.writes) != 2 || !strings.HasSuffix(h.writes[0], "=1") || !strings.HasSuffix(h.writes[1], "=0") {
+		t.Fatalf("writes %v", h.writes)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerEveryHelperRowKillsOnlyAtItsStep(t *testing.T) {
+	at := map[string]int{"K2": 3, "K3": 4, "K4": 5, "K5": 6, "K6": 7, "K7": 9, "K8": 10, "K9": 10, "K10": 12}
+	for kill, s := range at {
+		h := newHost()
+		step(h.fakeFS, s, true)
+		r, e := Trigger(h, request(kill, "helper"))
+		if e != nil || r.Decision != Killed {
+			t.Errorf("%s at %d: %q %v %v", kill, s, r.Decision, e, r.Errors)
+		}
+		frozenAtEnd(t, h)
+	}
+}
+
+func TestTriggerThawsWithoutKillWhenRecordEmptyWhileFrozen(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	n := names(tOWN)
+	// The marker was complete, but a retry's writeExclusive is caught empty
+	// under the freeze: never kill in W2.
+	h.onFreeze = func() { h.put(n.Started, "") }
+	r, e := Trigger(h, request("K5", "helper"))
+	if e != nil || r.Decision != "missed:W2" || len(h.killed) != 0 {
+		t.Fatalf("decision %q err %v killed %v", r.Decision, e, h.killed)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerNeverKillsInNetnsWindow(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 7, true)
+	n := names(tOWN)
+	h.onFreeze = func() { h.put(n.Netns, "ns") }
+	r, e := Trigger(h, request("K6", "helper"))
+	if e != nil || r.Decision != "missed:W1" || len(h.killed) != 0 {
+		t.Fatalf("decision %q err %v killed %v", r.Decision, e, h.killed)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerWaitsForMarkerAndReportsPassedAndTimeout(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 9, false)
+	r, e := Trigger(h, request("K5", "helper"))
+	if e != nil || r.Decision != "missed:passed" || r.Froze || len(h.killed) != 0 {
+		t.Fatalf("passed: %q %v froze %v", r.Decision, e, r.Froze)
+	}
+	h = newHost()
+	step(h.fakeFS, 5, false)
+	r, e = Trigger(h, request("K5", "helper"))
+	if e != nil || r.Decision != "missed:timeout" || r.Froze || len(h.killed) != 0 {
+		t.Fatalf("timeout: %q %v", r.Decision, e)
+	}
+	// An empty intent is never a K5 marker... it is W2 once frozen.
+	h = newHost()
+	step(h.fakeFS, 5, false)
+	h.put(names(tOWN).Intent, "")
+	r, _ = Trigger(h, request("K5", "helper"))
+	if r.Decision != "missed:W2" || len(h.killed) != 0 {
+		t.Fatalf("empty intent: %q", r.Decision)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerRowConditions(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 5, false)
+	h.put(names(tOWN).JournalDir+"/other.intent.json", "{}")
+	if r, _ := Trigger(h, request("K4", "helper")); r.Decision == Killed {
+		t.Fatal("K4 killed with a non-empty journal directory")
+	}
+	h = newHost()
+	step(h.fakeFS, 6, false)
+	h.mkdir(names(tOWN).DisksDir)
+	if r, _ := Trigger(h, request("K6", "helper")); r.Decision == Killed {
+		t.Fatal("K6 killed with an empty disks directory")
+	}
+}
+
+func TestTriggerChildInFlightIsAMiss(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	h.put(tCG+"/supervisor/cgroup.procs", "100\n101\n")
+	r, _ := Trigger(h, request("K5", "helper"))
+	if r.Decision != "missed:child" || len(h.killed) != 0 {
+		t.Fatalf("decision %q", r.Decision)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerFreezeNotConfirmedIsAMiss(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	h.onFreeze = func() { h.put(tCG+"/supervisor/cgroup.events", "populated 1\nfrozen 0\n") }
+	r, _ := Trigger(h, request("K5", "helper"))
+	if r.Decision != "missed:freeze" || len(h.killed) != 0 {
+		t.Fatalf("decision %q", r.Decision)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerSlowFreezeIsAMiss(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	h.freezeMS = 4500 * time.Millisecond
+	r, _ := Trigger(h, request("K5", "helper"))
+	if r.Decision != "missed:deadline" || len(h.killed) != 0 {
+		t.Fatalf("decision %q", r.Decision)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerPIDChangedIsAMiss(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	h.onFreeze = func() { h.show[HelperUnit]["MainPID"] = "300" }
+	r, _ := Trigger(h, request("K5", "helper"))
+	if r.Decision != "missed:pid" || len(h.killed) != 0 {
+		t.Fatalf("decision %q", r.Decision)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerNoSystemdProofIsAnError(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	h.noProof = true
+	r, e := Trigger(h, request("K5", "helper"))
+	if e == nil || r.KillProved || r.Decision != Killed {
+		t.Fatalf("decision %q err %v", r.Decision, e)
+	}
+	frozenAtEnd(t, h)
+}
+
+func TestTriggerNodeRowsDoNotFreeze(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 12, true)
+	r, e := Trigger(h, request("K12", "node"))
+	if e != nil || r.Decision != Killed || r.Froze || len(h.writes) != 0 || h.killed[0] != 200 {
+		t.Fatalf("decision %q err %v writes %v killed %v", r.Decision, e, h.writes, h.killed)
+	}
+	h = newHost()
+	step(h.fakeFS, 7, true)
+	r, e = Trigger(h, request("K11", "node"))
+	if e != nil || r.Decision != Killed || r.Froze {
+		t.Fatalf("K11: %q %v", r.Decision, e)
+	}
+	h = newHost()
+	cmd, receipt, _ := InboxNames(tNS, tCMD)
+	h.put(cmd, `{"id":"`+tCMD+`"}`)
+	q := request("K1", "node")
+	q.Command, q.NodeState = tCMD, tNS
+	if r, e = Trigger(h, q); e != nil || r.Decision != Killed || r.StepReached != 1 {
+		t.Fatalf("K1: %q %v", r.Decision, e)
+	}
+	h = newHost()
+	h.put(cmd, `{"id":"`+tCMD+`"}`)
+	h.put(receipt, `{}`)
+	if r, _ = Trigger(h, q); r.Decision != "missed:passed" || len(h.killed) != 0 {
+		t.Fatalf("K1 acked: %q", r.Decision)
+	}
+}
+
+func TestTriggerRefusals(t *testing.T) {
+	cases := map[string]func(h *fakeHost, q *Request){
+		"lab_confirm":                func(_ *fakeHost, q *Request) { q.Confirm = "other-run-1" },
+		"lab_confirm empty":          func(_ *fakeHost, q *Request) { q.Confirm, q.RunID = "", "" },
+		"unknown_kill":               func(_ *fakeHost, q *Request) { q.Kill = "K13" },
+		"step 8 is not a kill":       func(_ *fakeHost, q *Request) { q.Kill = "K8.5" },
+		"target_differs_from_row":    func(_ *fakeHost, q *Request) { q.Target = "node" },
+		"operation":                  func(_ *fakeHost, q *Request) { q.Operation = "../x" },
+		"command_only_for_inbox_row": func(_ *fakeHost, q *Request) { q.Command = tCMD },
+		"timeout":                    func(_ *fakeHost, q *Request) { q.Timeout = 0 },
+		"not_root":                   func(h *fakeHost, _ *Request) { h.euid = 1000 },
+		"install_identity":           func(h *fakeHost, _ *Request) { h.id.BootID = "b2" },
+		"install_identity empty":     func(h *fakeHost, q *Request) { h.id, q.Expect = Identity{}, Identity{} },
+		"names":                      func(_ *fakeHost, q *Request) { q.Workspace = "rel" },
+		"unit_not_running":           func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveState"] = "activating" },
+		"unit_pacing":                func(h *fakeHost, _ *Request) { h.show[HelperUnit]["ActiveEnterTimestampMonotonic"] = "990000000" },
+		"supervisor_not_thawed":      func(h *fakeHost, _ *Request) { h.put(tCG+"/supervisor/cgroup.freeze", "1\n") },
+		"main_pid_cgroup":            func(h *fakeHost, _ *Request) { h.cgroups[100] = "/system.slice/other.service" },
+	}
+	for name, mutate := range cases {
+		h := newHost()
+		step(h.fakeFS, 6, false)
+		q := request("K5", "helper")
+		mutate(h, &q)
+		r, e := Trigger(h, q)
+		if !errors.Is(e, ErrRefused) || !strings.HasPrefix(r.Decision, "refused:") || len(h.killed) != 0 || len(h.writes) != 0 {
+			t.Errorf("%s: decision %q err %v killed %v writes %v", name, r.Decision, e, h.killed, h.writes)
+		}
+		if want := strings.Fields(name)[0]; !strings.HasSuffix(r.Decision, want) && name != "step 8 is not a kill" {
+			t.Errorf("%s: decision %q", name, r.Decision)
+		}
+	}
+}
+
+func TestTriggerSignalsAtMostOnce(t *testing.T) {
+	h := newHost()
+	step(h.fakeFS, 6, false)
+	if _, e := Trigger(h, request("K5", "helper")); e != nil {
+		t.Fatal(e)
+	}
+	// The first kill moved the unit out of active: a second invocation in the
+	// same run refuses on pacing and state, never signals again.
+	r, e := Trigger(h, request("K5", "helper"))
+	if !errors.Is(e, ErrRefused) || len(h.killed) != 1 {
+		t.Fatalf("second: %q %v killed %v", r.Decision, e, h.killed)
+	}
+}

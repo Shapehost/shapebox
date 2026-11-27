@@ -321,12 +321,13 @@ func Trigger(h Host, q Request) (*Receipt, error) {
 // decideFrozen returns "" when the kill may proceed, or the miss.
 func decideFrozen(h Host, k Kill, names Names, o *Observation, r *Receipt, events string, t0 time.Duration, pid int, observe func() bool) string {
 	frozen := false
-	for !frozen && h.Now()-t0 < time.Second {
+	for {
 		b, e := h.ReadFile(events, 4096)
 		frozen = e == nil && strings.Contains("\n"+string(b), "\nfrozen 1")
-		if !frozen {
-			h.Sleep(pollEvery)
+		if frozen || h.Now()-t0 >= time.Second {
+			break
 		}
+		h.Sleep(pollEvery)
 	}
 	if !frozen {
 		return "missed:freeze"

@@ -63,6 +63,9 @@ type AbsenceReport struct {
 	Owner     string  `json:"owner"`
 	Mode      string  `json:"network_mode"`
 	Classes   []Class `json:"classes"`
+	// Hostile lists names that are links or unreadable; any makes the
+	// verdict mixed.
+	Hostile []string `json:"hostile_names,omitempty"`
 	// Verdict is full_cleanup, full_create or mixed.
 	Verdict string `json:"verdict"`
 }
@@ -342,7 +345,13 @@ func Absence(o Observer, q AbsenceRequest) (*AbsenceReport, error) {
 		gone = gone && (c.State == Gone || c.State == NotApplicable)
 		created = created && (c.State == Created || c.State == NotApplicable)
 	}
+	rep.Hostile = ob.HostileNames
+	if fleet.Hostile {
+		rep.Hostile = append(rep.Hostile, fleet.Path)
+	}
 	switch {
+	case len(rep.Hostile) > 0:
+		rep.Verdict = Mixed
 	case gone:
 		rep.Verdict = "full_cleanup"
 	case created:
