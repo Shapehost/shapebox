@@ -435,3 +435,78 @@ func TestNodeCARotationAudit(t *testing.T) {
 		t.Fatalf("audit chain: %+v %v", receipt, err)
 	}
 }
+
+// A predecessor whose certificates are all drained (expired, retired) is
+// still a predecessor: stage refuses any CA that ever signed a node
+// certificate, not only one with a usable certificate.
+func TestNodeCAStageRefusesDrainedPredecessor(t *testing.T) {
+	_, db, ctx := fixture(t)
+	c1, c2 := newRotationCA(t), newRotationCA(t)
+	s1 := restart(t, db, c1)
+	node := enrollNode(t, s1, ctx, "drained-predecessor")
+	drain(t, db, ctx, node.NodeID, c1.id.CertSHA256)
+	s2 := restart(t, db, c2, c1.pem)
+	if st, err := s2.NodeCARotationStatus(ctx, "admin"); err != nil || len(st.ByIssuer) != 0 {
+		t.Fatalf("drained status %+v %v", st, err)
+	}
+	_, err := s2.StageNodeCA(ctx, "admin", hexID(c1.id.CertSHA256))
+	wantRefusal(t, err, ErrNodeCAVerifyHasCertificates)
+	if phase, err := NodeCARotationPhase(ctx, db); err != nil || phase != NodeCAPhaseSteady {
+		t.Fatalf("phase %q %v", phase, err)
+	}
+}
+
+// Concurrent commands serialize on the rotation row: of two stages naming
+// different successors one wins and the other gets a typed conflict; two
+// identical stages move the generation once and write one audit event.
+func TestNodeCARotationConcurrentStage(t *testing.T) {
+	_, db, ctx := fixture(t)
+	c1, c2, c3 := newRotationCA(t), newRotationCA(t), newRotationCA(t)
+	sa, sb := restart(t, db, c1, c2.pem), restart(t, db, c1, c3.pem)
+	errs := make(chan error, 2)
+	for _, c := range []struct {
+		s  *Store
+		to rotationCA
+	}{{sa, c2}, {sb, c3}} {
+		go func(s *Store, to rotationCA) {
+			_, err := s.StageNodeCA(ctx, "admin", hexID(to.id.CertSHA256))
+			errs <- err
+		}(c.s, c.to)
+	}
+	var won, conflict int
+	for i := 0; i < 2; i++ {
+		switch err := <-errs; {
+		case err == nil:
+			won++
+		case errors.Is(err, ErrNodeCAPhase):
+			conflict++
+		default:
+			t.Fatalf("concurrent stage: %v", err)
+		}
+	}
+	if won != 1 || conflict != 1 {
+		t.Fatalf("won %d conflict %d", won, conflict)
+	}
+
+	_, db2, ctx2 := fixture(t)
+	d1, d2 := newRotationCA(t), newRotationCA(t)
+	s1, s2 := restart(t, db2, d1, d2.pem), restart(t, db2, d1, d2.pem)
+	for _, s := range []*Store{s1, s2} {
+		go func(s *Store) {
+			_, err := s.StageNodeCA(ctx2, "admin", hexID(d2.id.CertSHA256))
+			errs <- err
+		}(s)
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("identical concurrent stage: %v", err)
+		}
+	}
+	var generation, events int64
+	if err := db2.QueryRowContext(ctx2, `SELECT generation FROM node_ca_rotation WHERE id=1`).Scan(&generation); err != nil || generation != 1 {
+		t.Fatalf("generation %d %v", generation, err)
+	}
+	if err := db2.QueryRowContext(ctx2, `SELECT count(*) FROM audit_events WHERE action='authority.node_ca.stage'`).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("stage events %d %v", events, err)
+	}
+}

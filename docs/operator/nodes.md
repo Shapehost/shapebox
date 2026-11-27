@@ -1073,8 +1073,9 @@ vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PRO
   `node_ca_verify_cert_files`. Restart the control plane with it first. It
   refuses with:
   `verify_ca_not_loaded` (not the loaded verify-only CA);
-  `verify_ca_has_certificates` (it already signed a usable certificate, so it
-  is a predecessor, for example the old CA after the interim replacement);
+  `verify_ca_has_certificates` (it already signed a node certificate, usable
+  or not, so it is a predecessor, for example the old CA after the interim
+  replacement, even once every certificate under it has expired);
   `unattributed_certificates` (a usable certificate predates migration 0076;
   this clears within an hour as nodes rotate);
   `ca_retired`; `rotation_phase_conflict`.

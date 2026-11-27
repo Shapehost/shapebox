@@ -46,7 +46,8 @@ var (
 	// plane's verify-only CA. Restart with it in node_ca_verify_cert_files.
 	ErrNodeCAVerifyNotLoaded = rotationRefusal("verify_ca_not_loaded")
 	// ErrNodeCAVerifyHasCertificates: the verify-only CA already signed a
-	// usable certificate, so it is a predecessor, not a successor.
+	// node certificate (usable or not), so it is a predecessor, not a
+	// successor.
 	ErrNodeCAVerifyHasCertificates = rotationRefusal("verify_ca_has_certificates")
 	// ErrNodeCAUnattributed: a usable certificate has no issuer_sha256
 	// (issued before migration 0076). It clears within an hour of the
@@ -425,9 +426,14 @@ func (s *Store) StageNodeCA(ctx context.Context, actor, verifyCASHA256 string) (
 			return NodeCARotationStatus{}, ErrNodeCARetired
 		}
 	}
-	if n, err := usableCount(ctx, tx, to.CertSHA256[:]); err != nil {
+	// A successor has never signed: only the active CA issues, and
+	// node_certificates rows are never deleted. Any row under it, usable,
+	// expired, retired or of a revoked node, makes it a predecessor, so a
+	// drained old CA cannot be staged as the successor.
+	var signed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_certificates WHERE issuer_sha256=$1)`, to.CertSHA256[:]).Scan(&signed); err != nil {
 		return NodeCARotationStatus{}, err
-	} else if n > 0 {
+	} else if signed {
 		return NodeCARotationStatus{}, ErrNodeCAVerifyHasCertificates
 	}
 	if n, err := usableCount(ctx, tx, nil); err != nil {

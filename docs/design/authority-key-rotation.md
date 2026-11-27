@@ -32,7 +32,7 @@ It deviates from §2.7 in four places:
 - `retire` takes the CA certificate, because the CP no longer loads it.
 - `retire` also works in `steady` (the old CA of the interim replacement) and in `staged`, where
   it abandons the rotation.
-- `stage` also refuses a verify-only CA that already signed a usable certificate.
+- `stage` also refuses a verify-only CA that already signed a node certificate, usable or not.
 
 Not built:
 - `cutover`. It answers a typed `cutover_unavailable`, because it needs K3's
