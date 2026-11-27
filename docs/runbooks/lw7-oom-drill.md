@@ -32,9 +32,9 @@ From the [plan, LW7 row](../lab-evidence-plan.md#group-a-release-n-on-lab02):
 | [INS-39](../security/findings-register.md#ins-39) | The journal and header observed on a real host ("None in source; journal/header observed in the INS-04 drill") | — |
 | [INS-40](../security/findings-register.md#ins-40) part | "report observed in the INS-04 drill" | whether a recorded exit may release compute, and auto-restart (human) |
 
-Not covered here, although the plan puts them in LW7: SNP-29 (helper side)
-and OPS-02 (nested-host baselines for boot, checkpoint and restore timings).
-They need their own steps.
+Not covered here, although the plan puts them in LW7: SNP-29 (helper side),
+which still needs its own steps, and OPS-02 (nested-host baselines), which
+the [multi-process load test](lab-load-test.md) covers.
 
 ## Prerequisites
 
