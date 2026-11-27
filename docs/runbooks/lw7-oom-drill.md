@@ -92,11 +92,12 @@ report says which variant ran.
   `LAB_CONFIRM=--lab-confirm=<CASE>:<VM>:<RUN>`; it records the value before
   (`/run/agents-cloud-lab/lw7/<RUN>/<CASE>.lower.json`), writes one value to
   one fixed file, restores the recorded value itself and prints both, and
-  `MODE=restore` is the restore path after an interruption. The original
-  requirement stands: each mutating step is one pinned payload that records the value it changes, makes the one write, and prints the value it
-  restored. Each mutating step must be one pinned payload that
-  records the value it changes, makes the one write, and prints the value it
-  restored. The [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
+  `MODE=restore` is the restore path after an interruption. A `SIGHUP`,
+  `SIGINT` or `SIGTERM` during a lowering restores the value before the
+  payload exits 4, and `MODE=lower` also refuses while any process runs under
+  `$H/smoke` (P-3). The original requirement stands: each mutating step must
+  be one pinned payload that records the value it changes, makes the one
+  write, and prints the value it restored. The [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
   apply: pinned QGA runner, no retry of a mutating payload. The older lab01
   OOM fixtures (`scripts/lab/node_memory_pressure.py`,
   `scripts/lab/node_memory_recovery.py`) are pinned to lab01's SMBIOS UUID and
@@ -418,10 +419,10 @@ it is sent or run.
 | File | SHA-256 |
 | --- | --- |
 | `scripts/lab/lw_lab02/lw7-observe.sh` (read-only) | `f7f51dd753c09be3f3d30ce6f44ccce54eb6125eb27d41aeab607e601d8a6663` |
-| `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `295e51e609fd666bebb90d5c1bd8a5a6d04c5649e6f29b5769dd6e2a87a4da7f` |
+| `scripts/lab/lw_lab02/lw7-memory-max.sh` (mutating; lab fault injection) | `c4803f69a928a9fad90c5595d9248ff6087d792e528085f42236baa5afcc6614` |
 | `scripts/lab/lw_lab02/lw7-cp-vmm-exit.sh` (read-only SQL) | `a2793ae6624f70e367bbb8c69f3ae1bba0fba1014aac9751dfa04e44a319b43a` |
 | `scripts/lab/lw_lab02/lw7_guest_fill.py` (Mac-side exec-job generator) | `66037b01af5cb1c4216a7d8f681c88895eedce19d40c4c6ad58bd0673a03d8fc` |
-| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `942577e1d643be447d91c53b834951e2225a6bd2b2e10e1da04ca4b2e1978c4b` |
+| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `9170d4c1abf34a14465cb75c6b39b740d86581d4c9af7fb32ae7a2aca0bbf799` |
 
 ## Validation of this page
 

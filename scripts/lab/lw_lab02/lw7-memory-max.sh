@@ -26,7 +26,8 @@
 #
 # MODE=lower refuses (exit 2, nothing written) unless: the values match their
 # forms and LAB_CONFIRM; root on lab02 in BOOT_ID; the leaves under persistent are
-# exactly VMS and each holds a process; the helper unit is active/running (for
+# exactly VMS and each holds a process; no process runs under $H/smoke; the
+# helper unit is active/running (for
 # supervisor: its cgroup holds exactly the helper's MainPID); the lowered value
 # is below the recorded one; for leaf and persistent, no active swap device can
 # take the memory instead (A.5: "not reached: swap available"); and no lowering
@@ -45,11 +46,14 @@
 #                     exists; then waits up to 60 s for the restarted helper and
 #                     reads $H/supervisor/memory.max again (F.3: it must be the
 #                     recorded value).
-# If anything fails after the write, the recorded value is written back before
-# exit. MODE=restore is the restore path after an interrupted lower: it reads the
-# record and, once per CASE and RUN, writes the recorded value back if the file
-# still exists and differs. Exit 0: restored and verified; 2: refused (nothing
-# written); 4: a write or the restore check failed (a stop condition).
+# If anything fails after the write, or SIGHUP, SIGINT or SIGTERM arrives, the
+# recorded value is written back and the payload exits 4 (a signal during the
+# restore is recorded as "signal" and does not cut it short). MODE=restore is
+# the restore path after an interrupted lower: ignoring those signals, it reads
+# the record and, once per CASE and RUN, writes the recorded value back if the
+# file still exists and differs. Exit 0: restored and verified; 2: refused
+# (nothing written); 4: a write or the restore check failed, or a signal came
+# (a stop condition).
 # Output: one JSON document, with "injected_fault" naming the file. It never
 # writes memory.swap.max, runs swapoff, systemctl set-property, daemon-reload or
 # a restart, and never touches another file.
@@ -73,7 +77,7 @@ fi
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 [ "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" = "$BOOT_ID" ] || refuse 'not the boot BOOT_ID names (lab02 rebooted?)'
 python3 -I - "$RUN" "$CASE" "$MODE" "$VM" "$VMS" "${VALUE:-0}" "${HOLD_S:-0}" <<'PY'
-import json, os, re, subprocess, sys, time
+import errno, json, os, re, signal, subprocess, sys, time
 
 run_id, case, mode, vm, vms, value_arg, hold_s = sys.argv[1:6] + [int(sys.argv[6]), int(sys.argv[7])]
 vms = vms.split(',')
@@ -92,6 +96,19 @@ UNIT_PROPS = ('MainPID', 'ExecMainPID', 'ExecMainCode', 'ExecMainStatus', 'Activ
 doc = {'payload': 'lw7-memory-max', 'version': 1, 'run': run_id, 'case': case, 'mode': mode, 'vm': vm, 'vms': vms, 'file': FILE,
        'injected_fault': 'LW7 lab fault injection: one lowering of %s (case %s), restored by this payload; not a natural OOM' % (FILE, case),
        'utc_start': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+guard = {'quiet': 0}  # > 0 while restoring or closing: a signal is recorded, not raised
+
+
+class Interrupted(KeyboardInterrupt):
+    pass
+
+
+def on_signal(signum, _frame):
+    name = signal.Signals(signum).name
+    doc.setdefault('signal', name)
+    if not guard['quiet']:
+        raise Interrupted(name)
 
 
 def finish(code, verdict):
@@ -181,7 +198,16 @@ def record(name, content):
 
 
 def restore(before):
-    """Write the recorded value back if the cgroup still exists; True when it reads back as recorded."""
+    """Write the recorded value back if the cgroup still exists; True when it reads back as recorded.
+    A signal during the restore is recorded and does not interrupt it."""
+    guard['quiet'] += 1
+    try:
+        return restore_once(before)
+    finally:
+        guard['quiet'] -= 1
+
+
+def restore_once(before):
     if not os.path.isdir(GROUP):
         doc['restore'] = 'not_needed_cgroup_gone'
         return True
@@ -190,9 +216,13 @@ def restore(before):
         if now != before:
             write_limit(FILE, before)
         doc['restored_readback'] = limit_of(FILE)
-    except FileNotFoundError:
-        doc['restore'] = 'not_needed_cgroup_gone'
-        return True
+    except OSError as e:
+        # ENODEV: the cgroup was removed between the open and the write.
+        if e.errno in (errno.ENOENT, errno.ENODEV) and not os.path.isdir(GROUP):
+            doc['restore'] = 'not_needed_cgroup_gone'
+            return True
+        doc['restore'] = 'write_failed %s' % type(e).__name__
+        return False
     except Exception as e:
         doc['restore'] = 'write_failed %s' % type(e).__name__
         return False
@@ -203,6 +233,8 @@ def restore(before):
 
 # ---------- restore path ----------
 if mode == 'restore':
+    for s in SIGNALS:
+        signal.signal(s, signal.SIG_IGN)  # the restore path runs once per CASE and RUN: never cut it short
     try:
         lowered = json.loads(read(os.path.join(STATE, run_id, case + '.lower.json')))
     except Exception as e:
@@ -235,6 +267,9 @@ try:
     for v in vms:
         if not procs(H + '/persistent/' + v):
             refuse('leaf %s holds no process' % v)
+    for d, _, _ in os.walk(H + '/smoke'):
+        if procs(d):
+            refuse('a process runs under %s (P-3: only the VMS fixture machines)' % d[len(H) + 1:][:120])
     unit = show()
     doc['unit_before'] = unit
     if unit.get('ActiveState') != 'active' or unit.get('SubState') != 'running' or unit.get('MainPID', '0') in ('', '0'):
@@ -277,6 +312,8 @@ if not record(case + '.lower.json', {'run': run_id, 'case': case, 'vm': vm, 'vms
 # ---------- the one write, the window, the restore ----------
 restored = False
 try:
+    for s in SIGNALS:
+        signal.signal(s, on_signal)
     try:
         write_limit(FILE, doc['target'])
         doc['lowered_readback'] = limit_of(FILE)
@@ -349,14 +386,16 @@ try:
         else:
             outcome = 'no_kill_proof_within_%ds' % KILL_WAIT_S
     doc['outcome'] = outcome
-except Exception as e:
-    # Any unexpected failure in the window: restore (below), report, exit 4.
-    doc['outcome'] = 'window_error %s' % type(e).__name__
+except (Exception, KeyboardInterrupt) as e:
+    # Any unexpected failure or a signal in the window: restore (below), report, exit 4.
+    guard['quiet'] += 1
+    doc['outcome'] = ('interrupted %s' % doc.get('signal', 'SIGINT')) if isinstance(e, KeyboardInterrupt) else 'window_error %s' % type(e).__name__
     if 'restore' not in doc:
         restore(before)
     record(case + '.result.json', {k: doc.get(k) for k in ('before', 'target', 'outcome', 'restore', 'restored_readback')})
     finish(4, 'window_FAILED')
 finally:
+    guard['quiet'] += 1
     if not restored and 'restore' not in doc:
         restored = restore(before)
 record(case + '.result.json', {k: doc.get(k) for k in ('before', 'target', 'outcome', 'restore', 'restored_readback')})

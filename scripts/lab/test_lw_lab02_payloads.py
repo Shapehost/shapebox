@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -729,6 +730,46 @@ class LW7MemoryMax(unittest.TestCase):
         self.assertEqual((r.returncode, d['verdict'], d['restore']), (4, 'window_FAILED', 'verified'))
         self.assertEqual(d['outcome'], 'window_error ValueError')
         self.assertEqual((f2.h / 'persistent' / OPA / 'memory.max').read_text().strip(), str(1152 * MIB))
+
+    def test_a_signal_in_the_window_restores_reports_and_exits_4(self):
+        # SIGTERM (a runner timeout) or SIGHUP/SIGINT during the hold must not leave the lowered value behind.
+        body = python_body('lw7-memory-max.sh')
+        self.assertIn('signal.signal(s, on_signal)', body)
+        self.assertIn('signal.signal(s, signal.SIG_IGN)', body)  # the once-only restore path is never cut short
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            f = LW7Fixture(self)
+            proc = subprocess.Popen([BASH, '-c', f.compose('lw7-memory-max.sh', values('helper', VALUE=str(764 * MIB), HOLD_S='300'))],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=f.env)
+            def term(sig=sig, proc=proc):
+                child = subprocess.run(['pgrep', '-P', str(proc.pid)], capture_output=True, text=True).stdout.split()
+                os.kill(int(child[0]), sig)
+            w = Watcher(f.h / 'memory.max', term)
+            w.start()
+            try:
+                out, err = proc.communicate(timeout=60)
+            finally:
+                w.stop.set()
+            self.assertTrue(w.fired)
+            d = json.loads(out)
+            self.assertEqual((proc.returncode, d['verdict'], d['restore']), (4, 'window_FAILED', 'verified'), err)
+            self.assertEqual((d['outcome'], d['signal']), ('interrupted ' + sig.name, sig.name))
+            self.assertEqual([x['value'] for x in d['writes']], [str(764 * MIB), 'max'])
+            self.assertLess(d.get('held_s', 0), 5)
+            self.assertEqual((f.h / 'memory.max').read_text().strip(), 'max')
+            self.assertEqual(self.state(f), ['helper.lower.json', 'helper.result.json'])
+
+    def test_a_process_under_smoke_is_refused(self):
+        f = LW7Fixture(self)
+        write(f.h / 'smoke' / ('s' + OPC[1:]) / 'cgroup.procs', '')
+        write(f.h / 'smoke' / ('s' + OPC[1:]) / 'inner' / 'cgroup.procs', '6100\n')
+        before = f.tree()
+        for case in ('leaf', 'persistent', 'supervisor'):
+            d = self.go(f, values(case), code=2)
+            self.assertIn('a process runs under smoke/', d['refused'])
+        self.assertEqual((f.tree(), self.state(f)), (before, []))
+        write(f.h / 'smoke' / ('s' + OPC[1:]) / 'inner' / 'cgroup.procs', '')
+        d = self.go(f, values('supervisor'))
+        self.assertEqual(d['verdict'], 'restored')
 
     def test_restore_path(self):
         f = LW7Fixture(self)

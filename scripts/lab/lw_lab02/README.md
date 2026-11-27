@@ -39,13 +39,18 @@ itself before it exits:
 
 It refuses (nothing written) unless `LAB_CONFIRM` is exactly
 `--lab-confirm=<CASE>:<VM>:<RUN>`, `VMS` is exactly the set of leaves under
-`$H/persistent` (each holding a process), the helper unit is active/running,
+`$H/persistent` (each holding a process), no process runs under `$H/smoke`
+(P-3), the helper unit is active/running,
 the value goes down, no active swap can take the memory (`leaf`, `persistent`:
 A.5), and no lowering of that `CASE` is recorded for that `RUN`. The value
 before is recorded with `O_EXCL` in
 `/run/agents-cloud-lab/lw7/<RUN>/<CASE>.lower.json` **before** the write.
+A `SIGHUP`, `SIGINT` or `SIGTERM` after the write (a runner timeout, an
+operator's interrupt) restores the recorded value and exits 4; a signal during
+the restore is recorded and does not cut it short. Only `SIGKILL` (or a lost
+host) needs `MODE=restore`.
 `MODE=restore` is the restore path after an interrupted run: once per `CASE`
-and `RUN`, it writes the recorded value back if the file still exists and
+and `RUN`, ignoring those signals, it writes the recorded value back if the file still exists and
 differs. Exit 0: restored and verified; 2: refused; 4: a write or the restore
 check failed (a stop condition).
 
