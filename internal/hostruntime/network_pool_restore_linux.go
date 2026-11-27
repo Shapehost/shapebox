@@ -357,3 +357,37 @@ func VerifyReleasedPersistentNetworkHistory(workspace string) error {
 	}
 	return nil
 }
+
+// VerifyReleasedPersistentNetworkHistoryExcept is
+// VerifyReleasedPersistentNetworkHistory with exactly one allocation, held,
+// still held by a live session: active (its intent and active records), not
+// staged, no activation intent, not released. Every other allocation must be
+// released, and held must be present. It exists for one reviewed lab
+// teardown (the M5 r4 abandon mode w3pp-e4), whose abandoned source VMM still
+// runs, paused, and so still holds its claim when the teardown plans; the
+// unmodified verifier runs after the helper's stop released it. Read-only,
+// lock-free like VerifyReleasedPersistentNetworkHistory, and never a
+// substitute for it.
+func VerifyReleasedPersistentNetworkHistoryExcept(workspace, held string) error {
+	if !operationPattern.MatchString(held) {
+		return ErrInvalid
+	}
+	entries, e := readPool(workspace)
+	if e != nil {
+		return e
+	}
+	found := false
+	for id, r := range entries {
+		if r.Released {
+			continue
+		}
+		if id != held || r.Claim.ID != held || !r.Active || r.Staged || r.ActivationIntent {
+			return ErrRecoveryRequired
+		}
+		found = true
+	}
+	if !found {
+		return ErrRecoveryRequired
+	}
+	return nil
+}

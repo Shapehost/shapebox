@@ -35,6 +35,8 @@ type M5Manifest struct {
 	RevokedExit string `json:"revoked_node_exit,omitempty"`
 	// DeadNode is the dead node form's binding (nil otherwise).
 	DeadNode *DeadNodeManifest `json:"dead_node,omitempty"`
+	// LiveVMM is the live VMM form's binding (w3pp-e4; nil otherwise).
+	LiveVMM *LiveVMMManifest `json:"live_vmm,omitempty"`
 	// Abandon is the abandon mode's binding (nil on the success path).
 	Abandon *AbandonManifest `json:"abandon,omitempty"`
 }
@@ -55,6 +57,15 @@ func faultRecords(s *M5Spec) ([]FaultRecord, error) {
 		seen[r.Checkpoint] = true
 	}
 	return out, nil
+}
+
+// faultRecordPath is the proof's G4 record directory, "" when the
+// installation set no fault (the w3pp-e4 shape: F.2 never ran).
+func faultRecordPath(s *M5Spec) string {
+	if s.FaultCheckpoint == "" && s.FaultOwner == "" {
+		return ""
+	}
+	return s.FaultState + "/" + s.FaultCheckpoint
 }
 
 func faultSettledPaths(s *M5Spec) []string {
@@ -743,9 +754,14 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 			}
 		}
 	}
-	m.M5.FaultRecord = m5().FaultState + "/" + m5().FaultCheckpoint
+	m.M5.FaultRecord = faultRecordPath(m5())
 	m.M5.FaultSettled = faultSettledPaths(m5())
-	if m5Abandon() != nil {
+	if a := m5Abandon(); a != nil {
+		if !a.stagesRan() {
+			if err = e.abandonNoStages(a); err != nil {
+				return err
+			}
+		}
 		return e.abandonPlan(ctx, m, specials)
 	}
 	return nil
@@ -814,7 +830,7 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if !m5HandoffRan() {
 		handoffs = 0
 	}
-	if !abandonConsistent(x) {
+	if !abandonConsistent(x) || !liveVMMConsistent(x) {
 		return false
 	}
 	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || m5TransitionSettled(x.Transition) != nil || len(x.Handoff) != handoffs || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
@@ -828,7 +844,7 @@ func m5ManifestConsistent(m *Manifest) bool {
 	} else if (revoked && x.RevokedExit != revokedNodeExit(x.NodeDetail)) || (revoked && x.RevokedExit == "") || (!revoked && x.RevokedExit != "") || revoked != x.RevokedSeen {
 		return false
 	}
-	if x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {
+	if x.FaultRecord != faultRecordPath(s) || (x.FaultRecord == "" && (m5Abandon() == nil || m5Abandon().stagesRan())) || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {
 		return false
 	}
 	for _, c := range x.Handoff {

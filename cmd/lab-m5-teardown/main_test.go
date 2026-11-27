@@ -130,30 +130,32 @@ func TestPlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 	}
 }
 
-// TestAbandonBindsTheAbandonInstallation: --abandon w5-i2 binds the W5
-// shape of the W2′ install (the W4 handoff, the W3′ G4 record, the W5 rows,
-// nothing pending); without it the command binds the success-path
-// installation, which W5's counts left pending.
+// TestAbandonBindsTheAbandonInstallation: --abandon w3pp-e4 binds the W3″
+// shape of the W2″ install (no handoff, no stage, no G4 record, the W3″ rows,
+// the live paused VMM, nothing pending); without it the command binds the
+// success-path installation, which W3″-W5″ left pending. M-B's w5-i2 refuses.
 func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
 	var out bytes.Buffer
-	if err := run([]string{"allowlist", "--abandon", "w5-i2"}, &out); err != nil {
+	if err := run([]string{"allowlist", "--abandon", "w5-i2"}, &out); err == nil || !strings.Contains(err.Error(), `"w3pp-e4"`) {
+		t.Fatalf("--abandon w5-i2 (M-B, a record) must refuse: %v", err)
+	}
+	out.Reset()
+	if err := run([]string{"allowlist", "--abandon", "w3pp-e4"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if m3teardown.Selected() != m3teardown.CurrentM5Abandon || m3teardown.CurrentM5Abandon != m3teardown.InstallM5W5Abandon {
-		t.Fatal("--abandon did not bind the W5 abandon installation")
+	if m3teardown.Selected() != m3teardown.CurrentM5Abandon || m3teardown.CurrentM5Abandon != m3teardown.InstallM5W3ppAbandon {
+		t.Fatal("--abandon did not bind the W3″ abandon installation")
 	}
 	text := out.String()
-	for _, want := range []string{"installation: m5-20261122\n", "ABANDON w5-i2", "83ca84e4c5b84e494f96a61a5bff2064", "c7fdb7962ba19753bab256c40b70fb46 resume_retryable",
-		"e1f688a6753f362cdbbea4cdb91ba3bb", "d659864bd577f6b43907a0ec8b20d182", "b48da1380d3f76383928c37b4ffff3dc", "abandoned-w5-i2", "ac_m5_77b353e6872a",
-		"/opt/agents-cloud-lab/m5-g4-fault/c7fdb7962ba19753bab256c40b70fb46", "/opt/agents-cloud-lab/m5-handoff-407fc408-20261122", "/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261122",
-		"handoff-stage", "249d8f642c716f76360e34bab9b287bb46d8d959664dee637bddf401380ea1fa", "8b69db50121b2cc997318bf129dfbca996b5bd0e7d53482693b4e731c7547012",
-		"[retire dispose evidence-r1 evidence-r2]"} {
+	for _, want := range []string{"installation: m5-20261127\n", "ABANDON w3pp-e4", "18e165293dc108eebe67b43ae7f0e966", "1189de3d0c794ec624593da772dc2cd2 suspending",
+		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "abandoned-w3pp-e4", "ac_m5_4a3825f4b439", "pid 5890 start 1826518",
+		"ac-persistent-833f57058976630f998b5fa73aa01e71", "no G4 fault record, delivery or handoff stage", "suspend-intent.json"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist lacks %q:\n%s", want, text)
 		}
 	}
-	for _, not := range []string{"PENDING", "m5-20261120", "w3c-f4", "62315312", "077b6672"} {
+	for _, not := range []string{"PENDING", "m5-20261120", "m5-20261122", "w3c-f4", "w5-i2", "handoff-stage", "delivery-stage", "g4-fault\n", "-pending"} {
 		if strings.Contains(text, not) {
 			t.Fatalf("abandon allowlist names %q", not)
 		}
