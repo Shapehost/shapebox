@@ -18,7 +18,12 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,8 +31,9 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
 )
 
-// sec15AllScopes lists every scope constant in the package. The test fails if
-// a scope is added without being listed here (see the count below).
+// sec15AllScopes lists every scope constant in the package. The test parses
+// the package source and fails if a scope constant is added without being
+// listed here.
 var sec15AllScopes = []string{
 	Scope, StopScope, DeleteScope, ExecScope, FileScope, PTYScope, PTYDiscoveryScope,
 	ExecJobStartScope, ExecJobObserveScope, ExecJobCancelScope, ExecRetirementScope,
@@ -49,6 +55,55 @@ var sec15AllScopes = []string{
 	CheckpointRecoveryProbeScope, CheckpointResumeRefusalProbeScope, CheckpointAbortScope,
 	CheckpointResumeDisposalScope, CheckpointResumeDisposalPrepareScope, CheckpointResumeRetirementScope, CheckpointResumeRetirementPrepareScope,
 	CheckpointColdRecoveryScope, CheckpointColdDisposalScope, CheckpointColdLaunchRecoveryScope, CheckpointColdContainedRecoveryScope,
+}
+
+// sec15DeclaredScopes returns the value of every string constant whose name
+// ends in Scope in the package's non-test sources.
+func sec15DeclaredScopes(t *testing.T) map[string]bool {
+	t.Helper()
+	entries, e := os.ReadDir(".")
+	if e != nil {
+		t.Fatal(e)
+	}
+	out := map[string]bool{}
+	fs := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, e := parser.ParseFile(fs, name, nil, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || g.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range g.Specs {
+				v := spec.(*ast.ValueSpec)
+				for i, id := range v.Names {
+					if !strings.HasSuffix(id.Name, "Scope") || i >= len(v.Values) {
+						continue
+					}
+					lit, ok := v.Values[i].(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Fatal("scope constant is not a string literal", id.Name)
+					}
+					value, e := strconv.Unquote(lit.Value)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if out[value] {
+						t.Fatal("duplicate scope value", value)
+					}
+					out[value] = true
+				}
+			}
+		}
+	}
+	return out
 }
 
 // sec15Binding is what one verifier binds: a command hash, node, node
@@ -136,8 +191,14 @@ func sec15Part4Verifiers(t *testing.T) []sec15Verifier {
 }
 
 func TestSEC15Part4EveryScopeIsRefusedByEveryOtherFamily(t *testing.T) {
-	if len(sec15AllScopes) != 79 {
-		t.Fatal("scope list out of date", len(sec15AllScopes))
+	declared := sec15DeclaredScopes(t)
+	if len(declared) != len(sec15AllScopes) {
+		t.Fatal("scope list out of date: declared", len(declared), "listed", len(sec15AllScopes))
+	}
+	for _, s := range sec15AllScopes {
+		if !declared[s] {
+			t.Fatal("listed scope is not declared", s)
+		}
 	}
 	seen := map[string]bool{}
 	for _, s := range sec15AllScopes {
