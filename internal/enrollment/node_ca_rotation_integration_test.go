@@ -118,11 +118,11 @@ func enrollNode(t *testing.T, s *Store, ctx context.Context, key string) Identit
 	return id
 }
 
-// drain ends every usable certificate under issuer, as an hour of leaf
+// drain ends a node's usable certificates under issuer, as an hour of leaf
 // expiry would (status retired is what a fenced restore writes).
-func drain(t *testing.T, db *sql.DB, ctx context.Context, issuer [32]byte) {
+func drain(t *testing.T, db *sql.DB, ctx context.Context, node string, issuer [32]byte) {
 	t.Helper()
-	if _, err := db.ExecContext(ctx, `UPDATE node_certificates SET status='retired',overlap_until=NULL WHERE issuer_sha256=$1`, issuer[:]); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE node_certificates SET status='retired',overlap_until=NULL WHERE node_id=$1 AND issuer_sha256=$2`, node, issuer[:]); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -304,7 +304,9 @@ func TestNodeCARetireRequiresDrain(t *testing.T) {
 	}
 	_, err = s3.RetireNodeCA(ctx, "admin", c1.pem)
 	wantRefusal(t, err, ErrNodeCANotDrained) // node's C1 overlap row
-	drain(t, db, ctx, c1.id.CertSHA256)
+	// Only node's rows end: the revoked second node keeps its usable C1
+	// certificate, which must not count.
+	drain(t, db, ctx, node.NodeID, c1.id.CertSHA256)
 
 	// A usable certificate with no issuer (before 0076) blocks too.
 	if _, err = db.ExecContext(ctx, `INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('legacy','pool','9',decode(repeat('09',32),'hex'),clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour')`); err != nil {
