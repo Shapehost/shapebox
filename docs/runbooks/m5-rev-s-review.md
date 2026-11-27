@@ -1664,6 +1664,9 @@ guarded runner (gate `open` since 18:22Z, 107 GB free at the start, kernel
 `7.0.0-44-generic`), 20:57Z–21:04Z, one container at a time. There was no
 lab02 or lab01 access, and no Mac or Colima build.
 
+Its sections F1–F8 follow the plan's E1–E8 form. Where the plan names
+"the delta's E4" (the REV_S4 value re-pins), it means F4 here.
+
 | | |
 | --- | --- |
 | **`REV_S4`** | **`1931f0d5bb5c7caeed8efe70b5a6de0a7a27c350`** (merge of PR #786 into `release/m5-rev-s4-base`), reviewed at that commit |
@@ -1909,7 +1912,7 @@ binding check (condition 1).
 | Condition | Against `1931f0d5` | Evidence |
 | --- | --- | --- |
 | REV_S3 1. W1″ release binding | **Replaced** by the W1‴ binding (condition 1 below), with F4's values. `bin/guest-agent` stays `656c6a33…` | F4, F5 |
-| REV_S3 2. Step 6b: value re-pins only | **Carries over.** No `scripts/` file, `internal/serviceinstall` file or embedded file changed, so no G3 or G5 payload, unit (`6178afe7…`) or sysusers (`648519ac…`) row changes bytes. The REV_S4 re-pins are values: `bin/control-plane`, `bin/control-plane-recovery`, `bin/node-agent`, `bin/vmctl`/`RELEASE_COMPANION_SHA`, plus the W1‴ archive, manifest and key values. `observe-suspend.sh` is a new file (#787, #789), not a re-pin | F1 |
+| REV_S3 2. Step 6b: value re-pins only | **Carries over.** No `scripts/` file, `internal/serviceinstall` file or embedded file changed, so no G3 or G5 payload, unit (`6178afe7…`) or sysusers (`648519ac…`) row changes bytes. The REV_S4 G3 re-pins are values: `RELEASE_VERSION`, `RELEASE_PINS` `bin/control-plane`, `bin/vmctl`/`RELEASE_COMPANION_SHA` and `bin/node-agent` (`HELPER_A4`), `HELPER_B4`, plus the W1‴ archive, manifest, key and directory values. `bin/control-plane-recovery` is not a G3 pin (`RELEASE_PINS` has no such key). It is bound only by the W1‴ manifest binding (condition 1), as `bin/guest-agent` is. `observe-suspend.sh` is a new file (#787, #789), not a re-pin | F1 |
 | REV_S3 3. N3, the retention observation rule | **Carries over unchanged.** `hostruntime/qualification_retention_report.go`, `localhelper/qualification_retention_log.go` and `hostruntime/qualification_provenance_retention.go` have no diff. The G5 observers are not in the delta | `git diff` empty |
 | REV_S3 4. N4, deferred renewal lines as a stop before a step that needs `Ready` | **Carries over unchanged.** `cmd/node-agent/main.go` and `internal/nodeclient` (incl. `qualification.go`) have no diff. The sibling stop row stays | `git diff` empty |
 | REV_S3 5. R6 in step 6b | **Done.** #623 merged at `e18e4755`. The install test is not in the delta | — |
@@ -1956,7 +1959,7 @@ runner are kept on the Mac under
 
 | ID | Severity | Where | Evidence |
 | --- | --- | --- | --- |
-| N5 | note: re-pin values, not a defect | `bin/control-plane`, `bin/control-plane-recovery`, `bin/vmctl` (= `RELEASE_COMPANION_SHA`) | F4: new hashes from one DWARF constant entry. Loaded sections and symbols are identical. The REV_S4 re-pins take F4's values, never A3's |
+| N5 | note: new binding values, not a defect | `bin/control-plane`, `bin/control-plane-recovery`, `bin/vmctl` (= `RELEASE_COMPANION_SHA`) | F4: new hashes from one DWARF constant entry. Loaded sections and symbols are identical. The W1‴ binding (all three) and the G3 re-pins (`bin/control-plane`, `bin/vmctl`) take F4's values, never A3's |
 | N6 | note: test gap, follow-up on the base, not in `REV_S4` | `client_test.go` | No test asserts that `c.snapshot` shares `c.http`'s transport, or that the snapshot client keeps the no-redirect policy. These are #786's surviving mutants P and Q. The code does both (`client.go:78-81`, read directly). A test-only follow-up can assert `c.snapshot.Transport == c.http.Transport` and run the redirect case against `CreateFullSnapshot` |
 | N7 | note: residual, covered by the runbook | `checkpoint_backend_linux.go:162-178` | The fix moves the ceiling from 2 s to the grant's remaining time (about 28 s). A slower create still leaves the checkpoint `suspending` with a paused VMM, and A4's helper logs no reason. That is the E.4 rule's case (condition 3) and open follow-up D5 |
 
