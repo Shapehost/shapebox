@@ -62,7 +62,7 @@ change that runbook.
 | H-PWR | Authorize hypervisor power control (destroy/start) of lab02 for drills | [resilience drills, scope](runbooks/resilience-drills.md#scope-and-authority) | LW13 |
 | H-KEY | Authority key custody for the drills (node CA, execution, wrapping keys) | brief 2 (blocks the OPS-36 drill and OPS-19) | LW10 key rotation, LW12 |
 | H-SOAK | Book the 72 h soak window and accept the measured concurrency ("you generate, I confirm") | D-06; brief 7 | LW11 |
-| H-CKP02 | CKP-02 design §8 questions (failed-installation teardown) | CKP-02 row | LW14 (T3 drill) |
+| H-CKP02 | CKP-02 design §8 questions (failed-installation teardown) | CKP-02 row | Slices T4–T8 only; the LW14 T3 drill needs T3 source, not this decision |
 | H-AND | Written run scope naming an Android-capable node; capacity contract met | [Android runbook, precondition 1](runbooks/android-managed-acceptance.md#preconditions-all-required-stop-if-any-is-missing) | LW15 |
 | H-LAB01 | Authorize changes to lab01's preserved retained root | execution order, evidence boundaries | LW16 |
 | H-DNS | Preview domain, DNS, CAA and certificate (checklist N4) and a public deployment | D-04; [preview domain](runbooks/preview-domain.md) | LW17 |
@@ -105,7 +105,7 @@ named in the cell.
 | **LW11** 72 h soak | OPS-01; OPS-02 part (p99, memory growth, GC baselines on the nested host); OPS-04 part (rules evaluated and tuned; receiver and on-call are human, O1) | LW1–LW10 passed; release N contains #632 and #633; H-SOAK; H-OBJ for snapshot concurrency | lab02 (+ lab03) | ~3.5 days (30-min smoke, review, 72 h, report) | No | [Soak](runbooks/soak.md#multi-day-soak-procedure-lab-hosts), [report template](lab-qualification-report-template.md), [alerts](runbooks/alerts.md) | Sanitized `report.md`, leak checks, latency and process trends, `gc_pause_p99`, alert firings | No: H-SOAK |
 | **LW12** DR drill and node CA replacement drill | OPS-19 part (installed drill; D-05 and D-06 objectives are proposed from the measurements); OPS-03 part (installed drill; off-site destination and retention policy are human); OPS-09 (restore with a non-superuser role on a separate PostgreSQL, as a managed service would run it); OPS-36 part (drill of the interim procedure; K3–K8 rotation is not built) | LW11 (backup job healthy for days); H-KEY; H-VM2 (≥2 nodes) and a scratch node for the restored variant | lab02 + lab03 + scratch PostgreSQL | 1–1.5 days | **Yes**: every node is re-enrolled under the new CA; the restored target is destroyed at the end | [CP DR drill](runbooks/control-plane-dr-drill.md), [disaster recovery](runbooks/disaster-recovery.md), [backup schedule](runbooks/control-plane-backup-schedule.md), [node CA replacement, lab drill checklist](runbooks/node-ca-replacement.md#lab-drill-checklist) | RPO and RTO measured, verify-only restore check, fenced mode, fresh keys on the target, every checklist item with UTC times and digests | No: H-KEY, H-VM2 |
 | **LW13** Reboot and power loss | SEC-15 part (replay across a real reboot; the other grant kinds stay source work); OPS-20 part (power-loss drill); BRW-18 part (reboot windows); CKP-33 part (active-I/O crash consistency) | LW12, or before LW12 if the CA drill is deferred; H-PWR. Checkpoints stranded by the reboot are refused, since multi-generation reboot steps 3+ are not built | lab02 | 4–6 h | **Yes**: stranded checkpoints stay refused; the install goes to LW14 | [Resilience drills, power loss](runbooks/resilience-drills.md), [SEC-15 report](reports/sec-15-grant-replay-restart-2026-11-27.md) (section 6). **Missing:** a reboot-replay procedure | Boot IDs, new node generation, refused replays, fsynced journals intact, file-stream journal repair, power-off proof | No: H-PWR |
-| **LW14** Revocation and teardown | INS-17 (clean revoked-node stop, #472); CKP-02 part (T3 lab drill) | LW13; H-CKP02 and slices T0–T3 merged. Without them the teardown needs a run-specific tool again, which CKP-02 exists to stop | lab02 (+ lab03) | 4–6 h | **Yes**: ends install A | CKP-02 design (`docs/design/failed-installation-teardown.md`); precedents [M3 teardown](runbooks/m3-lab02-teardown.md) and [M5 runbook §M](runbooks/m5-lab02-installed-transition.md#m-teardown-window-w6) | `node-revoke` output, node-agent stop in the journal with no restart loop, teardown plan and receipt, absence observation, parent comparison | No: H-CKP02 |
+| **LW14** Revocation and teardown | INS-17 (clean revoked-node stop, #472); CKP-02 part (T3 lab drill) | LW13; slice T3 (drained archive-only apply and verify) merged. T0–T2, the read-only `vmctl node teardown-plan`, merged in #746; T3 is not built. Without T3 the teardown needs a run-specific tool again, which CKP-02 exists to stop. The design §8 decisions (H-CKP02) gate T4–T8, not this window | lab02 (+ lab03) | 4–6 h | **Yes**: ends install A | CKP-02 design (`docs/design/failed-installation-teardown.md`), [node teardown plan](operator/node-teardown-plan.md); precedents [M3 teardown](runbooks/m3-lab02-teardown.md) and [M5 runbook §M](runbooks/m5-lab02-installed-transition.md#m-teardown-window-w6) | `node-revoke` output, node-agent stop in the journal with no restart loop, teardown plan and receipt, absence observation, parent comparison | No human input once T3 exists; blocked on T3 source |
 
 ### Groups B to E
 
@@ -175,7 +175,7 @@ LW1**.
   (Android 100 cycles, H-AND) → LW18 (two dedicated hosts, matrix and report;
   H-HOST). Cannot close without H-HOST.
 - **M1:** LW1 → LW12 (CA replacement drill; H-KEY, H-VM2) → LW14 (clean
-  revoked-node stop; H-CKP02). The upgrade, rollback and uninstall path (INS-01)
+  revoked-node stop; blocked on CKP-02 T3 source). The upgrade, rollback and uninstall path (INS-01)
   is source work first.
 - **M2:** LW1 → LW4 (LNX-01, LNX-04) → LW6 (single-host isolation) → LW7
   (INS-04) → LW18 (LNX-05, LNX-17, two-host exit; H-HOST). LNX-18 and LNX-19
@@ -197,4 +197,4 @@ LNX-01, LNX-04, SEC-25, CKP-30 to CKP-32, CKP-35, CKP-36), plus parts of
 BRW-18, CKP-33, SEC-02, SEC-28, LNX-03, SNP-29, SNP-32, OPS-10, INS-04 and
 OPS-02. Ask for H-OBJ, H-VM2, H-KEY, H-WIT
 and H-SOAK while they run: those five inputs unblock LW9–LW12, and LW13–LW14
-then need only H-PWR and H-CKP02.
+then need only H-PWR and the CKP-02 T3 slice.

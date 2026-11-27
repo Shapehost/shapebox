@@ -178,7 +178,7 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 			return result, errors.New("foreign forwarding service")
 		}
 	}
-	for _, path := range []string{configRoot, releaseRoot, state, unitPath(nodeUnitName), unitPath(helperUnitName), filepath.Join(p.Config.Installer.DataDir, "install-journal"), filepath.Join(p.Config.Installer.DataDir, "node-agent"), "/opt/agents-cloud-node", "/etc/agents-cloud-node", "/run/agents-cloud-helper", "/var/lib/agents-cloud-node"} {
+	for _, path := range existingInstallationPaths(p) {
 		if _, e = os.Lstat(path); !os.IsNotExist(e) {
 			return result, errors.New("existing installation path requires explicit reconciliation")
 		}
@@ -207,21 +207,12 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e = syncDir(filepath.Dir(journal)); e != nil {
 		return result, e
 	}
-	intent, _ := json.Marshal(struct {
-		Version    int    `json:"version"`
-		PlanDigest string `json:"plan_sha256"`
-		UID        uint32 `json:"uid"`
-		GID        uint32 `json:"gid"`
-	}{1, p.Digest, UID, GID})
-	if e = exclusive(filepath.Join(journal, "intent.json"), intent, 0600); e != nil {
+	if e = exclusive(filepath.Join(journal, "intent.json"), installIntentBytes(p), 0600); e != nil {
 		return result, e
 	}
 	// From this point any error intentionally retains intent and owned resources.
 	// A retry refuses an incomplete intent; it never guesses ownership or rolls back identity.
-	for _, dir := range []struct {
-		path string
-		mode os.FileMode
-	}{{releaseRoot, 0755}, {releaseRoot + "/releases", 0755}, {releaseRoot + "/releases/" + p.Agent.SHA256, 0755}, {configRoot, 0700}, {state, 0700}, {"/var/lib/agents-cloud-node", 0700}} {
+	for _, dir := range installDirectories(p) {
 		if e = mkdirOwned(dir.path, dir.mode); e != nil {
 			return result, e
 		}
@@ -291,6 +282,69 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 		return result, e
 	}
 	return result, nil
+}
+
+// installIntentBytes is the whole durable intent: the plan digest and the
+// service account IDs. It names no file (CKP-02 T0 pins this).
+func installIntentBytes(p Plan) []byte {
+	b, _ := json.Marshal(struct {
+		Version    int    `json:"version"`
+		PlanDigest string `json:"plan_sha256"`
+		UID        uint32 `json:"uid"`
+		GID        uint32 `json:"gid"`
+	}{1, p.Digest, UID, GID})
+	return b
+}
+
+// existingInstallationPaths are the paths whose presence makes a fresh Apply
+// refuse. DATA/service-teardown is deliberately not among them (CKP-02 §3.4).
+func existingInstallationPaths(p Plan) []string {
+	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
+	return []string{configRoot, releaseRoot, state, unitPath(nodeUnitName), unitPath(helperUnitName), filepath.Join(p.Config.Installer.DataDir, "install-journal"), filepath.Join(p.Config.Installer.DataDir, "node-agent"), "/opt/agents-cloud-node", "/etc/agents-cloud-node", "/run/agents-cloud-helper", "/var/lib/agents-cloud-node"}
+}
+
+type installDirectory struct {
+	path string
+	mode os.FileMode
+}
+
+// installDirectories are the directories Apply creates after the intent, in
+// creation order. All are root:root except service-agent (chowned to 61002).
+func installDirectories(p Plan) []installDirectory {
+	state := filepath.Join(p.Config.Installer.DataDir, "service-agent")
+	return []installDirectory{{releaseRoot, 0755}, {releaseRoot + "/releases", 0755}, {releaseRoot + "/releases/" + p.Agent.SHA256, 0755}, {configRoot, 0700}, {state, 0700}, {"/var/lib/agents-cloud-node", 0700}}
+}
+
+// installedPreflight rewrites the operator's helper preflight configuration
+// to the installed paths, exactly as Apply writes preflight.json.
+func installedPreflight(p Plan, preflight installer.Config) ([]byte, error) {
+	for i := range preflight.Artifacts {
+		if preflight.Artifacts[i].Kind == "node-agent" {
+			if preflight.Artifacts[i].SHA256 != p.Agent.SHA256 {
+				return nil, errors.New("helper node-agent pin differs")
+			}
+			preflight.Artifacts[i].Path = releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent"
+		}
+	}
+	preflight.NodeConfigFile = configRoot + "/node.json"
+	b, _ := json.MarshalIndent(preflight, "", "  ")
+	return b, nil
+}
+
+// installedNodeConfig rewrites the operator's node configuration to the
+// installed credential, state and socket paths, exactly as Apply writes node.json.
+func installedNodeConfig(p Plan, nc nodeclient.Config) []byte {
+	prefix := "/run/credentials/agents-cloud-node.service/"
+	nc.ServerCAFile = prefix + "server-ca.pem"
+	nc.NodeCAFile = prefix + "node-ca.pem"
+	nc.TicketFile = prefix + "ticket"
+	nc.StateDirectory = "/var/lib/agents-cloud-node"
+	nc.HelperSocket = "/run/agents-cloud-helper/helper.sock"
+	if p.Publication != nil {
+		nc.PublicationBackendFile = servicecredentials.PublicationBackendPath
+	}
+	b, _ := json.MarshalIndent(nc, "", "  ")
+	return b
 }
 
 type inputFile struct {
@@ -387,16 +441,9 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	if e = decode(preflightBytes, &preflight); e != nil {
 		return nil, e
 	}
-	for i := range preflight.Artifacts {
-		if preflight.Artifacts[i].Kind == "node-agent" {
-			if preflight.Artifacts[i].SHA256 != p.Agent.SHA256 {
-				return nil, errors.New("helper node-agent pin differs")
-			}
-			preflight.Artifacts[i].Path = releaseRoot + "/releases/" + p.Agent.SHA256 + "/node-agent"
-		}
+	if preflightBytes, e = installedPreflight(p, preflight); e != nil {
+		return nil, e
 	}
-	preflight.NodeConfigFile = configRoot + "/node.json"
-	preflightBytes, _ = json.MarshalIndent(preflight, "", "  ")
 	files = append(files, inputFile{configRoot + "/preflight.json", preflightBytes, 0600, false})
 	b, e := readPinned(p.NodeConfig, maxJSON)
 	if e != nil {
@@ -451,16 +498,7 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 	if e != nil {
 		return nil, e
 	}
-	prefix := "/run/credentials/agents-cloud-node.service/"
-	nc.ServerCAFile = prefix + "server-ca.pem"
-	nc.NodeCAFile = prefix + "node-ca.pem"
-	nc.TicketFile = prefix + "ticket"
-	nc.StateDirectory = "/var/lib/agents-cloud-node"
-	nc.HelperSocket = "/run/agents-cloud-helper/helper.sock"
-	if p.Publication != nil {
-		nc.PublicationBackendFile = servicecredentials.PublicationBackendPath
-	}
-	node, _ := json.MarshalIndent(nc, "", "  ")
+	node := installedNodeConfig(p, nc)
 	if p.Forwarding != nil {
 		cfg, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
 		files = append(files, inputFile{networkConfigPath, cfg, 0600, false}, inputFile{unitPath(networkUnitName), []byte(p.Forwarding.Unit), 0644, false})
