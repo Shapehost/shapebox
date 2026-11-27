@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -267,6 +268,9 @@ func TestSnapshotCreateOutlivesPerCallTimeout(t *testing.T) {
 	const perCall = 80 * time.Millisecond
 	var snapshots atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// Consume the body so the server notices the client hang up and the
+		// handlers below end with the request rather than outliving the test.
+		_, _ = io.Copy(io.Discard, r.Body)
 		switch {
 		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
 			snapshots.Add(1)
@@ -338,6 +342,8 @@ func TestSnapshotCreateCancelAbortsExchange(t *testing.T) {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			return
 		}
+		// With the body consumed, the server observes the client hang up.
+		_, _ = io.Copy(io.Discard, r.Body)
 		close(started)
 		select {
 		case <-r.Context().Done():
