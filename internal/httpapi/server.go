@@ -168,7 +168,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !nodeInventoryQuery(r) {
+	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !nodeInventoryQuery(r) && !publicationHolderQuery(r) {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
 	}

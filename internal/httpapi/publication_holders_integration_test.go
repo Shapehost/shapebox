@@ -1,0 +1,135 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/machines"
+)
+
+// SNP-06/SNP-13 S1: the holder routes are administrator only, answer typed
+// refusals as 409 with the reason, accept only the node filter as a query,
+// and the node's collection-next accepts an optional credential_role that is
+// recorded as evidence only.
+func TestPublicationCredentialHolderRoutes(t *testing.T) {
+	f := newAuthzFixture(t)
+	call := func(method, path, body, session string) authzResult {
+		q := authzRequest{method: method, path: path, body: body, session: session}
+		if method != "GET" {
+			q.origin, q.contentType, q.csrf = authzOrigin, "application/json", auth.CSRF(session)
+		}
+		return f.do(t, q)
+	}
+	admin, owner := f.admin.token, f.owner.token
+	backend := machines.PublicationBackend{ID: "lab", ConfigSHA256: strings.Repeat("a", 64), Scope: "local"}
+	// Unconfigured first; the fixture's own destination is replaced below.
+	f.h.publicationBackend = machines.PublicationBackend{}
+	explicit := `{"node_id":"node-a","role":"publisher","backend":{"id":"other","config_sha256":"` + strings.Repeat("b", 64) + `","scope":"local"}}`
+	for _, c := range []struct {
+		method, path, body, session string
+		status                      int
+		want                        string
+	}{
+		{"GET", "/v1/publication-credential-holders", "", owner, 403, `{"error":"unauthorized"}`},
+		{"POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector"}`, owner, 403, `{"error":"unauthorized"}`},
+		{"POST", "/v1/publication-credential-holders/revoke", `{"holder_id":"` + strings.Repeat("1", 32) + `"}`, owner, 403, `{"error":"unauthorized"}`},
+		{"GET", "/v1/publication-credential-holders", "", admin, 200, `{"holders":[],"truncated":false}`},
+		{"GET", "/v1/publication-credential-holders?node=node-a", "", admin, 200, `{"holders":[],"truncated":false}`},
+		{"GET", "/v1/publication-credential-holders?node=", "", admin, 400, `{"error":"invalid_request"}`},
+		{"GET", "/v1/publication-credential-holders?pool=lab", "", admin, 400, `{"error":"invalid_request"}`},
+		{"GET", "/v1/publication-credential-holders?node=a&node=b", "", admin, 400, `{"error":"invalid_request"}`},
+		{"GET", "/v1/publication-credential-holders/revoke?node=a", "", admin, 400, `{"error":"query_not_supported"}`},
+		{"POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector"}`, admin, 409, `{"error":"publication_backend_unconfigured"}`},
+		{"POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"owner"}`, admin, 400, `{"error":"invalid_request"}`},
+		{"POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector","credential":"x"}`, admin, 400, `{"error":"invalid_request"}`},
+		{"POST", "/v1/publication-credential-holders/revoke", `{"holder_id":"` + strings.Repeat("1", 32) + `"}`, admin, 409, `{"error":"holder_not_found"}`},
+		{"POST", "/v1/publication-credential-holders/revoke", `{}`, admin, 400, `{"error":"invalid_request"}`},
+		{"GET", "/v1/publication-credential-holders/revoke", "", admin, 405, ""},
+		{"DELETE", "/v1/publication-credential-holders", `{}`, admin, 405, ""},
+		{"POST", "/v1/publication-credential-holders/x/revoke", `{}`, admin, 404, ""},
+	} {
+		got := call(c.method, c.path, c.body, c.session)
+		if got.status != c.status || (c.want != "" && strings.TrimSpace(got.body) != c.want) {
+			t.Errorf("%s %s as %s: %s, want %d %s", c.method, c.path, map[string]string{admin: "admin", owner: "owner"}[c.session], got, c.status, c.want)
+		}
+	}
+	// With a configured destination, a grant without a backend names it.
+	f.h.publicationBackend = backend
+	f.h.publicationBackend.Enabled = true
+	var granted struct {
+		Holder   machines.PublicationCredentialHolder `json:"holder"`
+		Replayed bool                                 `json:"replayed"`
+	}
+	decodeInto := func(r authzResult) {
+		t.Helper()
+		granted.Holder, granted.Replayed = machines.PublicationCredentialHolder{}, false
+		if r.status != 200 || json.Unmarshal([]byte(r.body), &granted) != nil {
+			t.Fatal(r)
+		}
+	}
+	decodeInto(call("POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector"}`, admin))
+	if granted.Replayed || granted.Holder.Backend.ID != "lab" || granted.Holder.Role != "collector" || granted.Holder.ReportStatus != machines.HolderReportNotReporting {
+		t.Fatalf("grant %+v", granted)
+	}
+	id := granted.Holder.ID
+	decodeInto(call("POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector"}`, admin))
+	if !granted.Replayed || granted.Holder.ID != id {
+		t.Fatalf("repeated grant %+v", granted)
+	}
+	if got := call("POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"publisher"}`, admin); got.status != 409 || strings.TrimSpace(got.body) != `{"error":"holder_role_conflict"}` {
+		t.Fatal("role conflict", got)
+	}
+	if got := call("POST", "/v1/publication-credential-holders", `{"node_id":"missing","role":"publisher"}`, admin); got.status != 409 || strings.TrimSpace(got.body) != `{"error":"node_unknown"}` {
+		t.Fatal("unknown node", got)
+	}
+	decodeInto(call("POST", "/v1/publication-credential-holders", explicit, admin))
+	if granted.Replayed || granted.Holder.Backend.ID != "other" || granted.Holder.Role != "publisher" {
+		t.Fatalf("explicit backend %+v", granted)
+	}
+
+	// The node reports its role with collection-next. An unknown role, or a
+	// role without an identity, is refused; no role keeps the REV_S3 body.
+	node := func(body string) authzResult {
+		return f.do(t, authzRequest{method: "POST", path: "/v1/nodes/publications/collection-next", body: body, contentType: "application/json", clientCert: f.nodeCert})
+	}
+	identity := `"backend":{"id":"lab","config_sha256":"` + strings.Repeat("a", 64) + `","scope":"local"}`
+	for body, status := range map[string]int{
+		`{` + identity + `,"paged":true,"credential_role":"owner"}`:     400,
+		`{"paged":true,"credential_role":"collector"}`:                  400,
+		`{` + identity + `,"paged":true,"credential_role":"publisher"}`: 200,
+	} {
+		if got := node(body); got.status != status {
+			t.Errorf("collection-next %s: %s, want %d", body, got, status)
+		}
+	}
+	var list machines.PublicationHolderList
+	got := call("GET", "/v1/publication-credential-holders?node=node-a", "", admin)
+	if json.Unmarshal([]byte(got.body), &list) != nil || len(list.Holders) != 2 {
+		t.Fatal(got)
+	}
+	for _, h := range list.Holders {
+		want := map[string]string{"lab": machines.HolderReportRoleMismatch, "other": machines.HolderReportIdentityMismatch}[h.Backend.ID]
+		if h.ReportStatus != want || h.ReportedRole != "publisher" {
+			t.Errorf("holder %s: %s reported %q, want %s", h.Backend.ID, h.ReportStatus, h.ReportedRole, want)
+		}
+	}
+	if got = node(`{` + identity + `,"paged":true}`); got.status != 200 {
+		t.Fatal(got)
+	}
+	if got = call("GET", "/v1/publication-credential-holders?node=node-a", "", admin); !strings.Contains(got.body, `"report_status":"role_unreported"`) {
+		t.Fatal("unreported role", got)
+	}
+
+	decodeInto(call("POST", "/v1/publication-credential-holders/revoke", `{"holder_id":"`+id+`"}`, admin))
+	if granted.Replayed || granted.Holder.RevokedAt == nil || granted.Holder.RevokedBy == "" {
+		t.Fatalf("withdraw %+v", granted)
+	}
+	decodeInto(call("POST", "/v1/publication-credential-holders/revoke", `{"holder_id":"`+id+`"}`, admin))
+	if !granted.Replayed {
+		t.Fatal("repeated withdrawal")
+	}
+}

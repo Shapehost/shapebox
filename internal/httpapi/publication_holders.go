@@ -3,7 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
-	"strings"
+	"net/url"
 
 	"github.com/ccycv/agents-cloud/internal/machines"
 )
@@ -15,13 +15,39 @@ import (
 // selection in this slice.
 //
 //	GET  /v1/publication-credential-holders[?node=ID]
-//	POST /v1/publication-credential-holders            {"node_id","role"[,"backend"]}
-//	POST /v1/publication-credential-holders/{id}/revoke {}
-const publicationHoldersPath = "/v1/publication-credential-holders"
+//	POST /v1/publication-credential-holders        {"node_id","role"[,"backend"]}
+//	POST /v1/publication-credential-holders/revoke {"holder_id"}
+const (
+	publicationHoldersPath       = "/v1/publication-credential-holders"
+	publicationHoldersRevokePath = "/v1/publication-credential-holders/revoke"
+)
+
+// publicationHolderQuery reports whether r is the one holder route that
+// accepts a query string (the listing's node filter, parsed strictly by
+// publicationHolderNode).
+func publicationHolderQuery(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == publicationHoldersPath && r.URL.RawQuery != "" && !r.URL.ForceQuery
+}
+
+// publicationHolderNode parses "node=ID": exactly one non-empty node, no
+// other parameter.
+func publicationHolderNode(raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	if len(raw) > 256 {
+		return "", false
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil || len(values) != 1 || len(values["node"]) != 1 || values["node"][0] == "" {
+		return "", false
+	}
+	return values["node"][0], true
+}
 
 func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	path := r.URL.Path
-	if path != publicationHoldersPath && !strings.HasPrefix(path, publicationHoldersPath+"/") {
+	if path != publicationHoldersPath && path != publicationHoldersRevokePath {
 		return false
 	}
 	if h.machines == nil {
@@ -31,18 +57,12 @@ func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Reques
 	if path == publicationHoldersPath {
 		switch r.Method {
 		case http.MethodGet:
-			query := r.URL.Query()
-			for k := range query {
-				if k != "node" {
-					failure(w, 400, "invalid_request")
-					return true
-				}
-			}
-			if len(query["node"]) > 1 {
+			node, ok := publicationHolderNode(r.URL.RawQuery)
+			if !ok {
 				failure(w, 400, "invalid_request")
 				return true
 			}
-			v, e := h.machines.ListPublicationCredentialHolders(r.Context(), actor, query.Get("node"))
+			v, e := h.machines.ListPublicationCredentialHolders(r.Context(), actor, node)
 			if e != nil {
 				publicationHolderError(w, e)
 				return true
@@ -59,12 +79,13 @@ func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Reques
 			if !decode(w, r, &in) {
 				return true
 			}
-			backend := h.publicationBackend
+			// An unconfigured destination is refused by the store, after
+			// the administrator check.
+			var backend machines.PublicationBackend
 			if in.Backend != nil {
 				backend = *in.Backend
-			} else if !backend.Enabled {
-				failure(w, 409, machines.HolderRefusalBackendUnavailable)
-				return true
+			} else if h.publicationBackend.Enabled {
+				backend = h.publicationBackend
 			}
 			v, replay, e := h.machines.GrantPublicationCredentialHolder(r.Context(), actor, in.NodeID, backend, in.Role)
 			if e != nil {
@@ -77,20 +98,17 @@ func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Reques
 		}
 		return true
 	}
-	parts := strings.Split(strings.TrimPrefix(path, publicationHoldersPath+"/"), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] != "revoke" {
-		failure(w, 404, "not_found")
-		return true
-	}
 	if r.Method != http.MethodPost {
 		failure(w, 405, "method_not_allowed")
 		return true
 	}
-	var in struct{}
+	var in struct {
+		HolderID string `json:"holder_id"`
+	}
 	if !decode(w, r, &in) {
 		return true
 	}
-	v, replay, e := h.machines.RevokePublicationCredentialHolder(r.Context(), actor, parts[0])
+	v, replay, e := h.machines.RevokePublicationCredentialHolder(r.Context(), actor, in.HolderID)
 	if e != nil {
 		publicationHolderError(w, e)
 		return true

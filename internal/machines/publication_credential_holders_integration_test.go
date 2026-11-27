@@ -73,6 +73,14 @@ func TestPublicationCredentialHolderRecordAndReport(t *testing.T) {
 			t.Errorf("%s: %v", name, e)
 		}
 	}
+	// No destination named and none configured: refused after the
+	// administrator check.
+	if _, _, e := s.GrantPublicationCredentialHolder(ctx, "operator", "node-a", PublicationBackend{}, PublicationRoleCollector); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("non-administrator unconfigured grant", e)
+	}
+	if _, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", PublicationBackend{}, PublicationRoleCollector); holderRefusalReason(e) != HolderRefusalBackendUnavailable {
+		t.Fatal("unconfigured grant", e)
+	}
 	if _, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "missing", backend, PublicationRoleCollector); holderRefusalReason(e) != HolderRefusalNodeUnknown || !errors.Is(e, ErrConflict) {
 		t.Fatal("unknown node", e)
 	}

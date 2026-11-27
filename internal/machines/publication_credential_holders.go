@@ -174,6 +174,8 @@ func holderEvent(actor, action string, h PublicationCredentialHolder) audit.Even
 
 // GrantPublicationCredentialHolder records that node holds the credential of
 // role for the destination identity backend. Platform administrators only.
+// A zero backend (none named, none configured) is refused after the
+// administrator check.
 // The node must be enrolled and not revoked. Granting the role a live row
 // already records changes nothing and is reported as a replay; a live row of
 // the other role is a conflict (withdraw it first). Each new row records
@@ -181,7 +183,8 @@ func holderEvent(actor, action string, h PublicationCredentialHolder) audit.Even
 func (s *Store) GrantPublicationCredentialHolder(ctx context.Context, actor, node string, backend PublicationBackend, role string) (_ PublicationCredentialHolder, _ bool, err error) {
 	defer unknownIsUnauthorized(&err)
 	var empty PublicationCredentialHolder
-	if !text(actor, 128) || !text(node, 128) || !backend.valid() || !ValidPublicationCredentialRole(role) {
+	unconfigured := backend == PublicationBackend{}
+	if !text(actor, 128) || !text(node, 128) || (!unconfigured && !backend.valid()) || !ValidPublicationCredentialRole(role) {
 		return empty, false, ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -191,6 +194,10 @@ func (s *Store) GrantPublicationCredentialHolder(ctx context.Context, actor, nod
 	defer tx.Rollback()
 	if e = admin(ctx, tx, actor); e != nil {
 		return empty, false, e
+	}
+	if unconfigured {
+		// No destination was named and this control plane has none.
+		return empty, false, holderRefusal(HolderRefusalBackendUnavailable)
 	}
 	// The node row is locked as node revocation locks it, so a grant and a
 	// revocation of the same node serialize and no live row survives a

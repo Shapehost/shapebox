@@ -224,6 +224,10 @@ func (c *Client) GrantPublicationHolder(ctx context.Context, node, role string, 
 
 // RevokePublicationHolder withdraws one holder row by its ID.
 func (c *Client) RevokePublicationHolder(ctx context.Context, holder string) (json.RawMessage, error) {
-	data, _, e := c.request(ctx, "/v1/publication-credential-holders/"+url.PathEscape(holder)+"/revoke", "POST", []byte(`{}`), true)
+	body, e := json.Marshal(map[string]string{"holder_id": holder})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/publication-credential-holders/revoke", "POST", body, true)
 	return data, e
 }
