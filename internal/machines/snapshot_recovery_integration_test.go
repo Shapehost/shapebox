@@ -72,6 +72,11 @@ func TestSnapshotRecoveryReleasedPublicationRemainsChargedAfterLocalDelete(t *te
 	if _, _, e = s.CompleteSnapshot(ctx, cert, result); e != nil {
 		t.Fatal(e)
 	}
+	var node string
+	if e = db.QueryRowContext(ctx, `SELECT node_id FROM snapshot_operations WHERE operation_id=$1`, op.OperationID).Scan(&node); e != nil {
+		t.Fatal(e)
+	}
+	wantCompletion(t, ctx, db, "snapshot.delete", snap.ID, op.OperationID, node)
 	v, e = s.SnapshotRecovery(ctx, "operator", "project", backend)
 	if e != nil {
 		t.Fatal(e)

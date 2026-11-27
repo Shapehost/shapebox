@@ -30,17 +30,20 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 M5 = LAB / 'm5_lab02'
 BASH = '/bin/bash'
-PAYLOADS = ('observe-qualification.sh', 'observe-ownership.sh', 'observe-runtime.sh', 'observe-holds.sh')
+# observe-suspend.sh's own fields, files and /proc sampling are tested in test_m5_lab02_observe_suspend.py;
+# here it gets the common refusal, host-check and read-only tests.
+PAYLOADS = ('observe-qualification.sh', 'observe-ownership.sh', 'observe-runtime.sh', 'observe-holds.sh', 'observe-suspend.sh')
 CP = 'c0' * 16
 MACHINE = 'aac5b946bdeb3406f10c5590e30fb93c'
 DBNAME = 'ac_m5_0123456789ab'
 REQUIRED = {'observe-ownership.sh': {'CHECKPOINT': CP}, 'observe-holds.sh': {'MACHINE': MACHINE},
-            'observe-qualification.sh': {}, 'observe-runtime.sh': {}}
+            'observe-qualification.sh': {}, 'observe-runtime.sh': {},
+            'observe-suspend.sh': {'OWNER': 'ab' * 16, 'CHECKPOINT': CP, 'SUSPEND_OP': 'cd' * 16}}
 STATE_M3 = '/var/lib/agents-cloud/service-agent'
 STATE_M5 = '/var/lib/agents-cloud/m5-desktop-runtime/service-agent'
 OWNER = 'ab' * 16
 OPTIONAL = {'observe-qualification.sh': {'DB': DBNAME, 'CHECKPOINT': CP, 'OWNER': OWNER, 'STATE': STATE_M5}, 'observe-holds.sh': {'DB': DBNAME},
-            'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {'OWNER': OWNER}}
+            'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {'OWNER': OWNER}, 'observe-suspend.sh': {}}
 BAD_ID = ['', 'X', CP[:31], CP + '0', CP.upper(), 'c0' * 15 + 'g0', CP + ' x', CP + '\nx', "c0c0'; id", '../' + CP[3:]]
 BAD_DB = ['', 'ac_m3_', 'ac_m4_0123456789ab', 'ac_m3_0123456789AB', 'ac_m3_0123456789a', 'ac_m3_0123456789abc', 'postgres',
           "ac_m3_0123456789ab' -c 'x", 'ac_m3_0123456789ab\nac_m5_0123456789ab']

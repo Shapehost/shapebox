@@ -467,6 +467,7 @@ func TestRebootCleanedOwnerCollectionReleasesNothing(t *testing.T) {
 	if e != nil || replay.SHA256For(next.Graph) != command.SHA256For(next.Graph) {
 		t.Fatal("unstable cleaned admission replay", e)
 	}
+	wantOperatorAdmissions(t, ctx, f.db, "machine.reboot.collect", "operator", false)
 	if _, e = s.AdmitRebootCollection(ctx, "operator", execProject, f.machine, id, "second", true); !errors.Is(e, ErrConflict) {
 		t.Fatal("second collection of one cleaned machine", e)
 	}
