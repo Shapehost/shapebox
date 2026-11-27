@@ -31,6 +31,7 @@ At `3b1d4a15ef854dbf599ecd4c497ab776b26a3de1`, focused native race tests passed 
 - Concurrent Resume/Stop/Delete and challenge replacement cannot convert a claimed or launched attempt into a pre-launch refusal.
 - Missing files alone never establish no-launch proof; partial claim/intent/prepared/launched evidence remains held.
 - Lost observation or recovery-action acknowledgments replay exact durable results without duplicate launch, double release or implicit cold fallback.
+  The read-only refusal observation is durable on the CP only ([CKP-29](security/findings-register.md#ckp-29)). An identical re-post replays the stored result with `replay=true`. The node keeps no copy, so after a lost acknowledgement its next attempt requests a new probe and receives 409 because the observation already exists; a fresh re-observation is refused the same way. Neither request changes the classification, probe, observed revision, outbox or holds, and the node neither probes the helper again nor treats the conflict as evidence. The explicit abort is unaffected. Tests: `TestCheckpointRefusalObservationAckLossReplayIsIdempotent` (PostgreSQL) and `TestCheckpointRefusalAckLossRetryFailsClosedWithoutSecondObservation` (node client).
 - Older ordinary observations cannot overwrite the refusal state. A separate explicit action is required to retry or delete.
 - Historical completed checkpoints and unrelated machines retain their reservations and artifacts.
 
