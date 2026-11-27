@@ -75,6 +75,15 @@ var Actions = map[string]Spec{
 	"snapshot.restore":   {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
 	"publication.create": {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"snapshot_id": String}},
 
+	// User cancels and aborts (design §1.4). A cancel of an undispatched
+	// publication completes in its transaction; a dispatched one is admitted
+	// and completes on the node's drain receipt.
+	"publication.cancel":          {TargetKind: "publication", Actors: userActor, Outcomes: []Outcome{OutcomeAccepted, OutcomeSucceeded}, Details: map[string]Kind{"publication_operation_id": String}},
+	"publication.restore.abort":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String}},
+	"checkpoint.discovery.cancel": {TargetKind: "checkpoint", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machine_id": String, "suspend_operation_id": String}},
+	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
+	"checkpoint.machine.delete":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
+
 	// Guest access whose record is pruned or overwritten today (design §1.3).
 	"exec.start":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
 	"terminal.attach": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},

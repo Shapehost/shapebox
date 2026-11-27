@@ -17,7 +17,9 @@ import (
 // audit action that records it, or to "pending: <why>" (design §2.2: the
 // registry guard starts by allowlisting every existing site). The key is
 // the file and the operations.action literal ("*" when the action is not a
-// literal at the site).
+// literal at the site). An insert in a helper that does not commit maps to
+// "<action> via <file> <helper>": that file calls the helper and records the
+// action.
 var operationSites = map[string]string{
 	"internal/machines/admission.go machine.create":               "machine.create",
 	"internal/machines/stop.go machine.stop":                      "machine.stop",
@@ -33,13 +35,13 @@ var operationSites = map[string]string{
 	"internal/operations/store.go *":               "pending: generic operation store; each caller is audited at its own site",
 	"internal/machines/publication_retention.go *": "pending: publication tombstone and revoke, slice S4",
 
-	"internal/machines/checkpoint_cancel.go machine.checkpoint.cancel":                                                   "pending: user cancel, slice S4",
-	"internal/machines/checkpoint_prelaunch.go machine.checkpoint.abort":                                                 "pending: user abort, slice S4",
-	"internal/machines/checkpoint_cleanup.go machine.checkpoint.delete":                                                  "pending: checkpoint machine delete, slice S4",
-	"internal/machines/publication_restore_abort.go machine.restore.abort":                                               "pending: publication restore abort, slice S4",
+	"internal/machines/checkpoint_cancel.go machine.checkpoint.cancel":                                                   "checkpoint.discovery.cancel",
+	"internal/machines/checkpoint_prelaunch.go machine.checkpoint.abort":                                                 "checkpoint.resume.abort",
+	"internal/machines/checkpoint_cleanup.go machine.checkpoint.delete":                                                  "checkpoint.machine.delete",
+	"internal/machines/publication_restore_abort.go machine.restore.abort":                                               "publication.restore.abort",
 	"internal/machines/publication_restore.go machine.restore.publication":                                               "pending: publication restore (issuer recorded), slice S4",
-	"internal/machines/publication_cancel.go snapshot.publish.cancel":                                                    "pending: publication cancel, slice S4",
-	"internal/machines/publication_cancellation.go snapshot.publish.cancel":                                              "pending: publication cancel, slice S4",
+	"internal/machines/publication_cancel.go snapshot.publish.cancel":                                                    "publication.cancel",
+	"internal/machines/publication_cancellation.go snapshot.publish.cancel":                                              "publication.cancel via internal/machines/publication_cancel.go requestPublicationCancellation",
 	"internal/machines/checkpoint.go machine.suspend":                                                                    "pending: suspend (issuer recorded), slice S4",
 	"internal/machines/checkpoint_resume.go machine.resume":                                                              "pending: resume (issuer recorded), slice S4",
 	"internal/machines/checkpoint_collect.go machine.checkpoint.collect":                                                 "pending: checkpoint operator family, slice S4",
@@ -138,7 +140,8 @@ func productFiles(t *testing.T) map[string]string {
 func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 	seen := map[string]int{}
 	total, unread := 0, 0
-	for path, src := range productFiles(t) {
+	files := productFiles(t)
+	for path, src := range files {
 		actions, n := operationInsertKeys(src)
 		total += len(actions) + n
 		if n != 0 {
@@ -162,7 +165,15 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 			if seen[key] > 1 {
 				t.Errorf("second operations insert %s: operationSites maps one audited site per file and action; record the new path and extend the guard", key)
 			}
-			if _, ok = Actions[want]; !ok || !strings.Contains(src, `audit.RecordAndCommit(`) || !strings.Contains(src, `"`+want+`"`) {
+			recorder := src
+			if action, via, ok := strings.Cut(want, " via "); ok {
+				file, helper, _ := strings.Cut(via, " ")
+				want, recorder = action, files[file]
+				if helper == "" || !strings.Contains(recorder, helper+"(") || !strings.Contains(src, "func "+helper+"(") {
+					t.Errorf("%s is mapped to %s, which does not call a helper of this file", key, via)
+				}
+			}
+			if _, ok = Actions[want]; !ok || !strings.Contains(recorder, `audit.RecordAndCommit(`) || !strings.Contains(recorder, `"`+want+`"`) {
 				t.Errorf("%s is mapped to %s but does not record it", key, want)
 			}
 		}
