@@ -17,13 +17,18 @@ stays open. A case never runs with an improvised, uncommitted payload.
 Every earlier M3 fault qualifier (13–14 Nov: gateway, node and guest-agent
 crash, file-stream faults, replay, integrity and retention) ran through
 `scripts/lab/service_split_smoke.py`. That tool builds its **own disposable
-real-process installation**. Its docstring limits it to `agents-cloud-m0-01`
-(`scripts/lab/service_split_smoke.py:2`). It calls `require_lab()`
-(`scripts/lab/service_split_smoke.py:538`) and accepts only the isolated
-`agents_cloud_test` database (`scripts/lab/service_split_smoke.py:557-559`).
-Its fault flags are `scripts/lab/service_split_smoke.py:379-383`. It never
+real-process installation**. Its docstring names `agents-cloud-m0-01`
+(`scripts/lab/service_split_smoke.py:2`), but its `require_lab()` call
+(`scripts/lab/service_split_smoke.py:538`) admits both pinned labs, lab02
+included (`scripts/lab/lab_identity.py:6-7`). The host check is therefore not
+what keeps it off lab02. What does is that the tool accepts only the isolated
+`agents_cloud_test` database (`scripts/lab/service_split_smoke.py:557-559`)
+and refuses to start when any installation path or the node unit already
+exists (`scripts/lab/service_split_smoke.py:560-566`). Install A owns those
+paths. Its fault flags are `scripts/lab/service_split_smoke.py:379-383`. It never
 touches an installed release, so its results cannot qualify release N on
-lab02, and it must not run beside install A. This page uses only:
+lab02. Never try to make it run beside install A (for example by moving
+install A's paths aside). This page uses only:
 
 - the installed units, through the reviewed M3 QGA payload pattern;
 - the user CLI (`vmctl user …`, the action list at `cmd/vmctl/user.go:68`);
@@ -149,10 +154,10 @@ retry it.
 | **H1** | terminal and desktop on a running machine (BRW-19 helper) | **MISSING** payload; needs FM-H1. Under the default unit a helper restart kills live VMMs | typed machine failure, never a silent cold boot; streams close 4503 or 4412; VMM exit class journaled; recovery only through typed commands | — |
 | **B1** | browser (BRW-19 browser) | **MISSING**: kill the browser process the executor drives, mid-stream | the attachment lease lapses; a new attach after the lease is allowed (4409 `attachment_busy` before it lapses) | — |
 | **L1** | exec (BRW-21) | kill the `vmctl user exec … --request lw2-l1` client process after the request is sent; run the same command with the **same** `--request` once | the second run returns the original result (exact replay), with one side effect (marker count 1) | both CLI outputs, guest marker count |
-| **L2** | file stream Commit (BRW-21) | `scripts/lab/file-stream-fault-client` (sends Commit, never reads the reply), through the tunnel with `--origin https://127.0.0.1:18443`, `--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`, `--name`; then the same transfer with `vmctl user file-result` | one file with the exact digest, no duplicate; the replay reports the committed result | client JSON, digest in the guest |
+| **L2** | file stream Commit (BRW-21) | `scripts/lab/file-stream-fault-client` (uploads, sends Commit, never reads the reply; input at most 1 MiB), through the tunnel with `--origin https://127.0.0.1:18443`, `--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`, `--name`. It holds the socket until its standard input closes, so close stdin only after `commit_sent`. Then replay once with `vmctl user file-upload` and the **same** `--state-dir`, `--request`, `--input` and `--name` (an exact retry returns the committed transfer without streaming: `cmd/vmctl/user_file_stream.go:112-115`), and read it with `vmctl user file-transfer --transfer-id <ID from commit_sent>`. (`vmctl user file-result` is the older `file-put`/`file-get` path and does not apply) | one file with the exact digest, no duplicate; the replay reports phase `committed` with a committed receipt | client JSON, replay JSON, digest in the guest |
 | **L3** | PTY | **MISSING** | — | — |
 | **U1** | terminal (BRW-25) | **MISSING**: a deterministic in-flight crash | an explicit UNKNOWN answer, no automatic replacement input or shell | — |
-| **J1** | file-stream read spool (BRW-18) | `scripts/lab/file-stream-replay-client --mode partial`, then R2, then `--mode read` and `--mode release` with the same `--request` | the spool replays from its journal; bytes equal; release frees the hold | client JSON per mode, node journal |
+| **J1** | file-stream read spool (BRW-18) | `scripts/lab/file-stream-replay-client` (same `--origin`, `--ca-file`, `--state-dir`, `--project`, `--machine` each time): `--mode prepare --request <name> --name <guest file larger than one chunk>` prints the transfer ID; then `--mode partial --transfer-id <ID>`; then R2; then `--mode read --transfer-id <ID>` and `--mode release --transfer-id <ID>`. Every mode but `prepare` refuses `--request` and `--name` (`scripts/lab/file-stream-replay-client/main.go:81-99`) | the spool replays from its journal; `read` prints `streamed` with the descriptor's size and SHA-256; `release` prints `released` and frees the hold | client JSON per mode, node journal |
 | **J2** | file-stream journal (BRW-18) | **MISSING**: a reviewed payload that writes a malformed journal record | typed refusal, no partial file adopted | — |
 | **P1** | guest parser (BRW-20) | **MISSING** on an installed host: a direct signed guest-path malformed-stream client | the guest refuses independently of the gateway | — |
 | **S1** | terminal relay stress (BRW-24) | **MISSING** | 4429 `capacity` at the bound; other projects' streams continue | — |
