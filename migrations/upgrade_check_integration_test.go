@@ -243,4 +243,17 @@ func TestUpgradeCheckLedger(t *testing.T) {
 	if _, err = upgradeCheck(ctx, db, plan, nil); !errors.Is(err, ErrDrift) {
 		t.Fatalf("drift %v", err)
 	}
+	// A gap in the ledger is drift too, as Apply would refuse it.
+	if _, err = db.ExecContext(ctx, `UPDATE schema_migrations SET sha256=CASE version WHEN 2 THEN $1 ELSE sha256 END, name=CASE version WHEN 3 THEN $2 ELSE name END`, plan[1].checksum, plan[2].name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = upgradeCheck(ctx, db, plan, nil); err != nil {
+		t.Fatalf("repaired ledger %v", err)
+	}
+	if _, err = db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version=2`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = upgradeCheck(ctx, db, plan, nil); !errors.Is(err, ErrDrift) {
+		t.Fatalf("gap %v", err)
+	}
 }
