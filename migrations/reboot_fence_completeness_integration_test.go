@@ -75,6 +75,10 @@ var rebootFenceExemptTables = map[string]string{
 	// its own failed attempt. The only writer goes through checkpointNode,
 	// which already refuses a reboot-fenced machine.
 	"checkpoint_resume_failures": "typed diagnostic cause of a failed resume attempt; evidence only, grants and changes nothing",
+	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
+	// its own machine's current incarnation. The only writer calls
+	// rebootUnfenced, which refuses a reboot-fenced machine.
+	"machine_vmm_exits": "typed exit class of a dead VMM; evidence only, grants, starts and releases nothing",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

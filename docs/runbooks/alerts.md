@@ -369,8 +369,9 @@ and nothing renews it. One hour before it expires the issuer refuses every
 node certificate (see
 [AgentsCloudNodeCACannotIssue](#agentscloudnodecacannotissue)). From then on
 enrollment, certificate rotation and expired-certificate recovery fail, and
-every node is refused as its one-hour certificate runs out. A fenced restore
-copies the CA, so a restored installation has the same expiry date.
+every node is refused as its one-hour certificate runs out. A takeover
+restore keeps the source's CA, and with it the source's expiry date. A fenced
+restore gives the target a new one-year CA (OPS-05 K1).
 
 1. Confirm the date on the control-plane host:
    `openssl x509 -noout -enddate -in NODE_CA_CERT_FILE` (the
@@ -386,53 +387,45 @@ copies the CA, so a restored installation has the same expiry date.
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:374-375`). A node that keeps the old file
+   (`internal/nodeclient/client.go:387-388`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:697-700`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:710-713`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
    `TestNodeStateBindsBothCAFileHashes` and `TestNodeCAPinIsExactAndReadOnce`
    pin both refusals.
 3. The only way the product can move to a new CA today is to create a new
-   issuer and **re-enroll every node with a new node ID**. That has not been
-   written up or drilled as one procedure. It is assembled from existing
-   steps, and it has to start **while the old CA still issues**, because the
-   typed teardown needs nodes that can still reach the control plane:
-   1. For each node, the typed workload teardown
-      ([uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)),
-      then revoke the node
-      ([revocation](../operator/nodes.md#revocation)). The agent stops itself
-      when it sees the revocation.
-   2. A new issuer (`vmctl node-ca-init --directory NEW_DIR`,
-      [trust inputs](../operator/nodes.md#control-plane-trust-inputs)),
-      configured as `node_ca_cert_file` and `node_ca_key_file`, with the old
-      `ca.pem` moved to `node_ca_verify_cert_files` (OPS-05 K2), and loaded by
-      a control-plane restart. The control plane then issues under the new CA
-      only. A node still on the old CA keeps authenticating with its current
-      certificate, because the old CA is still verified, until its next
-      rotation. That rotation is due 15 minutes before the certificate
-      expires (`internal/nodeclient/rotation.go:287`) and returns the new CA,
-      which the node refuses (`issuer pin mismatch`). The same rotation has
-      already moved the old certificate into its five-minute overlap
-      (`internal/enrollment/rotation.go:194`), so the node drops off about
-      five minutes later, about ten minutes before its certificate would
-      have expired. Each node therefore keeps working for between about five
-      and about fifty minutes after the switch, depending on its certificate's
-      age; a teardown or revocation that needs the node must finish inside
-      that window, and the window does not reach the certificate's expiry. On a **restored
-      installation** the old CA must stay listed: the recovery receipt, which
-      must stay configured, names it, and the control plane starts only if
-      the receipt's CA is the active or the verify-only CA
-      (`internal/cprecovery/receipt_ca_set.go`). Before K2 no path existed
-      for that case. An expired verify-only CA is accepted and verifies
-      nothing.
-   3. For each host, a full teardown, a fresh ticket and a fresh install
-      whose service plan carries the **new** `ca.pem`
-      ([re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
+   issuer and **re-enroll every node with a new node ID**. The written,
+   **not yet drilled** procedure is
+   [node CA replacement](node-ca-replacement.md). It has to start **while
+   the old CA still issues**, because the typed workload teardown needs nodes
+   that can still reach the control plane. In outline:
+   1. Per node: drain, evacuate disks by publication or accept their loss,
+      do the typed workload teardown, cordon, then revoke
+      ([§3](node-ca-replacement.md#3-per-node-before-the-switch)).
+   2. The switch: the new CA from `vmctl node-ca-init` becomes
+      `node_ca_cert_file` and `node_ca_key_file`, the old `ca.pem` moves to
+      `node_ca_verify_cert_files` (OPS-05 K2a), and the control plane
+      restarts ([§4](node-ca-replacement.md#4-the-switch)). A node still on
+      the old CA keeps authenticating for between about five and about
+      fifty minutes after the switch. It is refused after its next rotation,
+      which is due 15 minutes before its certificate expires
+      (`internal/nodeclient/rotation.go:287`). That rotation returns the
+      new CA, which the node refuses (`issuer pin mismatch`), and the old
+      certificate is already in its five-minute overlap
+      (`internal/enrollment/rotation.go:194`). On a **restored
+      installation**, the receipt's CA must stay loaded as active or
+      verify-only (`internal/cprecovery/receipt_ca_set.go`,
+      [§7](node-ca-replacement.md#7-restored-installations)).
+   3. Per host: a full teardown, a fresh ticket and a fresh install whose
+      service plan carries the **new** `ca.pem`
+      ([§5](node-ca-replacement.md#5-per-host-after-the-switch)).
 
-   RAM checkpoints and node-local state do not survive it. Plan it while the
-   warning is the only alert, and escalate the OPS-05 rotation work.
+   No rolling path exists: every node is out of service at the switch, and
+   capacity comes back only as hosts are re-enrolled. RAM checkpoints and node-local state do not survive it. Plan it
+   while the warning is the only alert, and escalate the OPS-05 rotation
+   work.
 4. Do not wait for the critical alert: at 14 days the re-enrollment of the
    whole fleet has to be scheduled now.
 
@@ -452,8 +445,8 @@ node CA … cannot cover a node certificate` at startup in this state.
 2. If the CA has reached its last hour or expired, nothing in the product
    extends it. Expired-certificate recovery needs a valid CA too
    ([expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery)).
-   The way back is the re-enrollment of every node under a new CA described
-   in [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring), step 3. Once
+   The way back is the re-enrollment of every node under a new CA
+   ([node CA replacement](node-ca-replacement.md), not drilled). Once
    a node's certificate has expired it cannot receive the typed teardown.
    Revoking it still works (a control-plane action), but its machines,
    checkpoints and holds then stay on the control plane with no typed way to
