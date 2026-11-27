@@ -26,6 +26,7 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | [Long-running guest exec jobs](guest-exec-jobs.md) | `vmctl user exec-job-*`, job API, states, limits, stop/delete/suspend/checkpoint semantics, compatibility and the rootfs rebuilds it needs |
 | [Guest network limits](guest-network-limits.md) | Per-guest bandwidth, packet-rate, new-connection and concurrent-connection limits: profile fields, defaults and bounds, mechanism, where effective limits are shown, upgrade/rollback |
 | [Browser stream close reasons](stream-close-reasons.md) | Typed WebSocket close codes and reasons of the desktop, terminal and file stream gateways, the HTTP refusals before the upgrade, dashboard reconnect rules, troubleshooting `attachment_busy` |
+| [Audit log](audit.md) | What the SEC-07 audit chain records, `vmctl audit verify` and its receipt, `audit_head_lock_timeout_ms`, and what the chain cannot detect yet |
 | [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
 | [Known gaps](known-gaps.md) | Operator capabilities that are missing in source |
 

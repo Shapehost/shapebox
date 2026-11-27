@@ -1,0 +1,168 @@
+package audit
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+)
+
+// Kind is the type of one details value.
+type Kind int
+
+const (
+	// String is an opaque token: printable ASCII without spaces, quotes or
+	// backslashes, at most 128 bytes. Free text is never a details value
+	// (design §2.3 rule 3).
+	String Kind = iota + 1
+	// Int is an integer within ±2^53, so JSON numbers round-trip exactly.
+	Int
+	// Bool is a boolean.
+	Bool
+)
+
+// Spec is the registry entry of one action (design §2.2). Outcomes and
+// Reasons are closed; Details lists every key an event may carry.
+type Spec struct {
+	TargetKind string
+	Actors     []ActorKind
+	Outcomes   []Outcome
+	Reasons    []string
+	Details    map[string]Kind
+}
+
+var (
+	userActor = []ActorKind{ActorUser}
+	nodeActor = []ActorKind{ActorNode}
+	succeeded = []Outcome{OutcomeSucceeded}
+	accepted  = []Outcome{OutcomeAccepted}
+)
+
+// Actions is the closed action registry. A slice that adds a producer adds
+// its entry here; an unknown action is refused at write time.
+var Actions = map[string]Spec{
+	// Authentication (design §1.1). Login success and logout are lost today
+	// when sessions are pruned at the next login. Refused logins need the
+	// subject commitments of §4.4 (Q1) and the refusal policy (Q7).
+	"auth.login":  {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
+	"auth.logout": {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
+
+	// Administration with no actor today (design §1.2).
+	"quota.machine.set":      {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machines": Int, "vcpus": Int, "memory_mib": Int, "disk_mib": Int, "pool_changed": Bool, "previous_machines": Int, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int}},
+	"quota.publication.set":  {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"remote_mib": Int, "pending_limit": Int, "previous_remote_mib": Int, "previous_pending_limit": Int}},
+	"node.capacity.set":      {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"vcpus": Int, "memory_mib": Int, "disk_mib": Int, "maintenance": Bool, "resource_policy_sha256": String, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int, "previous_maintenance": Bool, "previous_resource_policy_sha256": String}},
+	"artifact_policy.revoke": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded},
+
+	// Nodes (design §1.6). Node revoke is the highest-value single gap.
+	"node.revoke":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String}},
+	"qualification.accept": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
+
+	// Machine lifecycle admissions (design §1.3). The node-receipt completion
+	// events (§4.1, two linked events) are a later slice.
+	"machine.create": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"template_id": String}},
+	"machine.stop":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted},
+	"machine.start":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted},
+	"machine.delete": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"stop_operation_id": String}},
+
+	// Snapshots and publications (design §1.4).
+	"snapshot.create":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
+	"snapshot.delete":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted},
+	"snapshot.restore":   {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
+	"publication.create": {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"snapshot_id": String}},
+
+	// Guest access whose record is pruned or overwritten today (design §1.3).
+	"exec.start":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
+	"terminal.attach": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
+	"preview.attach":  {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
+}
+
+// Node revoke reason codes. The set is closed; none is the empty code.
+const (
+	RevokeCompromised  = "compromised"
+	RevokeDecommission = "decommission"
+	RevokeOther        = "other"
+)
+
+// NodeRevokeReasons is the closed set of optional node revoke reasons.
+var NodeRevokeReasons = []string{RevokeCompromised, RevokeDecommission, RevokeOther}
+
+var (
+	actionPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+	keyPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	tokenPattern  = regexp.MustCompile(`^[A-Za-z0-9_.:/@+=-]{0,128}$`)
+	reasonPattern = regexp.MustCompile(`^[a-z0-9_.]{0,64}$`)
+)
+
+const maxSafeInt = 1<<53 - 1
+
+// validate checks one filled event against the registry.
+func validate(e Event) (Spec, error) {
+	spec, ok := Actions[e.Action]
+	if !ok || len(e.Action) > 64 || !actionPattern.MatchString(e.Action) {
+		return Spec{}, fmt.Errorf("%w: unknown action", ErrInvalidEvent)
+	}
+	if !slices.Contains(spec.Actors, e.ActorKind) || !slices.Contains(spec.Outcomes, e.Outcome) {
+		return Spec{}, fmt.Errorf("%w: %s actor or outcome", ErrInvalidEvent, e.Action)
+	}
+	if e.ActorKind == ActorAnonymous {
+		if e.ActorID != "" {
+			return Spec{}, fmt.Errorf("%w: anonymous actor with an ID", ErrInvalidEvent)
+		}
+	} else if e.ActorID == "" {
+		return Spec{}, fmt.Errorf("%w: %s without actor", ErrInvalidEvent, e.Action)
+	}
+	if e.ReasonCode != "" && (!reasonPattern.MatchString(e.ReasonCode) || !slices.Contains(spec.Reasons, e.ReasonCode)) {
+		return Spec{}, fmt.Errorf("%w: %s reason", ErrInvalidEvent, e.Action)
+	}
+	switch e.AuthnMethod {
+	case AuthnPassword, AuthnOIDC, AuthnBootstrap, AuthnSession, AuthnNodeMTLS, AuthnTicket, AuthnLocalCLI, AuthnAPIKey, AuthnNone:
+	default:
+		return Spec{}, fmt.Errorf("%w: authn method", ErrInvalidEvent)
+	}
+	if (e.ActorKind == ActorNode) != (len(e.NodeCertFingerprint) == 32) || (len(e.NodeCertFingerprint) != 0 && len(e.NodeCertFingerprint) != 32) {
+		return Spec{}, fmt.Errorf("%w: node fingerprint", ErrInvalidEvent)
+	}
+	for _, f := range []struct {
+		v   string
+		max int
+	}{{e.ActorID, 128}, {e.AuthSessionID, 128}, {e.ProjectID, 128}, {e.TargetID, 257}, {e.OperationID, 128}, {e.RequestID, 128}} {
+		if !validText(f.v, f.max) {
+			return Spec{}, fmt.Errorf("%w: %s field", ErrInvalidEvent, e.Action)
+		}
+	}
+	if e.TargetID == "" {
+		return Spec{}, fmt.Errorf("%w: %s without target", ErrInvalidEvent, e.Action)
+	}
+	for k, v := range e.Details {
+		kind, ok := spec.Details[k]
+		if !ok || !keyPattern.MatchString(k) {
+			return Spec{}, fmt.Errorf("%w: %s details key %q", ErrInvalidEvent, e.Action, k)
+		}
+		switch kind {
+		case String:
+			s, ok := v.(string)
+			if !ok || !tokenPattern.MatchString(s) {
+				return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
+			}
+		case Int:
+			var n int64
+			switch x := v.(type) {
+			case int:
+				n = int64(x)
+			case int64:
+				n = x
+			default:
+				return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
+			}
+			if n > maxSafeInt || n < -maxSafeInt {
+				return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
+			}
+		case Bool:
+			if _, ok := v.(bool); !ok {
+				return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
+			}
+		default:
+			return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
+		}
+	}
+	return spec, nil
+}

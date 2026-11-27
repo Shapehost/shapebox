@@ -86,6 +86,12 @@ func TestTerminalTicketAtomicConsumeAndAttachmentCAS(t *testing.T) {
 	if _, e = s.ConsumeTerminalTicket(ctx, p, second.Token); !errors.Is(e, ErrConflict) {
 		t.Fatal("competing attachment", e)
 	}
+	// SEC-07: one terminal.attach for the one winner, by the ticket's auth
+	// session, and no ticket bytes in the audit log.
+	attached := wantAudit(t, ctx, db, "terminal.attach", p.User.ID, execProject, start.MachineID, "")
+	if attached.Authn != "ticket" || attached.Session != p.SessionID || detail(attached, "attachment_id") != a.ID || detail(attached, "terminal_session_id") != r.ID || auditMentions(t, ctx, db, ticket.Token) || auditMentions(t, ctx, db, second.Token) {
+		t.Fatal("terminal attach event", attached)
+	}
 	renewed, e := s.RenewTerminalAttachment(ctx, p, execProject, start.MachineID, r.ID, a.ID)
 	if e != nil || renewed.ExpiresAt.After(time.Now().Add(61*time.Second)) {
 		t.Fatal("renew", renewed, e)
