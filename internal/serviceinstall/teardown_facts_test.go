@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/installer"
+	"github.com/ccycv/agents-cloud/internal/nodeclient"
 )
 
 // CKP-02 slice T0 (docs/design/failed-installation-teardown.md §6): the facts
@@ -374,4 +376,35 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// TestTeardownFactInstalledConfigPaths pins the installed paths Apply writes
+// into preflight.json and node.json. The planner re-derives both files with
+// the same helpers, so this is what keeps the derivation equal to the
+// installed node's real configuration.
+func TestTeardownFactInstalledConfigPaths(t *testing.T) {
+	p := fixturePlan()
+	other := installer.Artifact{Kind: "helper", SHA256: strings.Repeat("c", 64), Path: "/srv/helper"}
+	b, err := installedPreflight(p, installer.Config{Artifacts: []installer.Artifact{other, {Kind: "node-agent", SHA256: p.Agent.SHA256, Path: "/srv/node-agent"}}, NodeConfigFile: "/srv/node.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preflight installer.Config
+	if err = json.Unmarshal(b, &preflight); err != nil {
+		t.Fatal(err)
+	}
+	if preflight.NodeConfigFile != configRoot+"/node.json" || preflight.Artifacts[1].Path != releaseRoot+"/releases/"+p.Agent.SHA256+"/node-agent" || preflight.Artifacts[0].Path != "/srv/helper" {
+		t.Fatalf("installed preflight paths changed: %+v", preflight)
+	}
+	if _, err = installedPreflight(p, installer.Config{Artifacts: []installer.Artifact{{Kind: "node-agent", SHA256: strings.Repeat("d", 64)}}}); err == nil {
+		t.Fatal("a different helper node-agent pin was accepted")
+	}
+	var nc nodeclient.Config
+	if err = json.Unmarshal(installedNodeConfig(p, nodeclient.Config{StateDirectory: "/srv/state"}), &nc); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "/run/credentials/agents-cloud-node.service/"
+	if nc.ServerCAFile != prefix+"server-ca.pem" || nc.NodeCAFile != prefix+"node-ca.pem" || nc.TicketFile != prefix+"ticket" || nc.StateDirectory != "/var/lib/agents-cloud-node" || nc.HelperSocket != "/run/agents-cloud-helper/helper.sock" {
+		t.Fatalf("installed node config paths changed: %+v", nc)
+	}
 }

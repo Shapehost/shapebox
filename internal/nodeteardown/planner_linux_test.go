@@ -257,6 +257,14 @@ func TestPlanRefusesTamperedJournal(t *testing.T) {
 			}
 		})
 	}
+	t.Run("extra file beside a valid complete.json", func(t *testing.T) {
+		f := newFixture(t, fixtureOptions{})
+		f.complete()
+		f.write(fxData+"/service-install/notes", []byte("x"), 0600, 0, 0)
+		if _, err := f.build(); refusalOf(err) != RefusalJournalTampered {
+			t.Fatalf("got %v, want %s", err, RefusalJournalTampered)
+		}
+	})
 }
 
 // Every object the planner cannot attribute is listed by name, and the plan
