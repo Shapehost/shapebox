@@ -264,6 +264,7 @@ class BuildTests(unittest.TestCase):
         cases = [(dict(differ=True), 'two release builds differ'),
                  (dict(extra={'./release-signing-test.key': b'k'}), 'unexpected output entry'),
                  (dict(extra={'./build-a/k.pem': b'-----BEGIN PRIVATE KEY-----\n'}), 'private key'),
+                 (dict(extra={'./build-a/release-signing-test.key': b'raw'}), 'private key in the output'),
                  (dict(source_commit='f' * 40), 'source_commit'),
                  (dict(version='v0.0.0-lab+m5.ffffffff'), 'manifest version'),
                  (dict(drop=('bin/control-plane-recovery',)), 'lacks bin/control-plane-recovery'),
