@@ -41,12 +41,14 @@ var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/tenant_network_retention_linux.go:PersistentFleet.pruneTenantNetworkHistoryLocked":                "the tenant prune itself (pool lock)",
 	"internal/hostruntime/reboot_retirement.go:RecoveryGraph.wellFormed":                                                    "R14 graph: network directory identity",
 	"internal/hostruntime/reboot_retirement.go:qualificationPoolRecordPath":                                                 "R18 qualification graph classifier",
-	"internal/hostruntime/reboot_inventory_linux.go:recoveryInventorySnapshot.walk":                                         "R13 inventory capture",
+	"internal/hostruntime/reboot_inventory_linux.go:inventoryPathRefusal":                                                   "R13 inventory capture: the walk's name-only root-family verdict (admits persistent-network, refuses a nested namespace); reads no record, inspectRetainedNetwork validates the content",
 	"internal/hostruntime/reboot_inventory_linux.go:inspectRecoveryInventoryPinned":                                         "R13 inventory: network directory node",
 	"internal/hostruntime/reboot_inventory_network_linux.go:recoveryInventorySnapshot.inspectRetainedNetwork":               "R13 inventory: pool records and tombstones",
 	"internal/hostruntime/reboot_inventory_qualification_pool_linux.go:recoveryInventorySnapshot.validateQualificationPool": "R18 qualification pool records only",
 	"internal/hostruntime/reboot_inventory_retired_routes_linux.go:recoveryInventorySnapshot.networkRecordsNamed":           "R13 inventory: a retired restricted route has no pool record (K8, fleet-route-retention.md §5)",
 	"internal/serviceinstall/forwarding_runtime_linux.go:drainedWorkspaceWalk":                                              "R17 drain walk: skips the pool, ignores tombstones",
+	"internal/nodeteardown/workspace_linux.go:planner.classifyWorkspace":                                                    "R17/R13 node teardown: name-only root-child admission of an owner-less root after the R17 drain verifier passed; reads no record, an owned root goes through the R13 inventory reader",
+	"internal/createkill/names.go:NewNames":                                                                                 "R19 lab observer (LW4 create-kill payload, lab-only): names one live create operation's own claim records; Observe reads them read-only while the helper's supervisor cgroup is frozen, and absent is an accepted state",
 }
 
 // tenantRecoveryCallers lists every non-test call of inspectRecoveryResources*
