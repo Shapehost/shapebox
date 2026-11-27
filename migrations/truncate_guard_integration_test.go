@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// truncateGuardExemptTables lists tables with a row-level BEFORE UPDATE or
+// truncateGuardExemptTables lists tables with a row-level UPDATE or
 // DELETE trigger that may still be truncated, each with the reason. A row
 // trigger never fires for TRUNCATE, so any table whose design forbids losing
 // rows needs a statement-level BEFORE TRUNCATE refusal as well.
@@ -27,7 +27,8 @@ var truncateGuardExemptTables = map[string]string{
 }
 
 // TestRowRefusalTablesRefuseTruncate lists every table carrying a row-level
-// BEFORE UPDATE or DELETE trigger. Each one that refuses DELETE must also
+// UPDATE or DELETE trigger (BEFORE, AFTER or constraint trigger: each can
+// refuse the write). Each one that refuses DELETE must also
 // refuse TRUNCATE, unless it is exempt above with a reason. Every exemption
 // must still match a table, and every TRUNCATE trigger must really refuse.
 func TestRowRefusalTablesRefuseTruncate(t *testing.T) {
@@ -35,17 +36,18 @@ func TestRowRefusalTablesRefuseTruncate(t *testing.T) {
 	if e := Apply(ctx, db); e != nil {
 		t.Fatal(e)
 	}
-	// tgtype bits: 1 ROW, 2 BEFORE, 8 DELETE, 16 UPDATE, 32 TRUNCATE.
+	// tgtype bits: 1 ROW, 2 BEFORE, 8 DELETE, 16 UPDATE, 32 TRUNCATE. A TRUNCATE
+	// refusal must be BEFORE: it then fires before any table is emptied.
 	// Reboot fences (reboot_fence_*, 0047/0062) refuse a write only while the
 	// machine is reboot fenced, so they are not permanence and are skipped.
 	rows, err := db.QueryContext(ctx, `SELECT c.relname,
- bool_or(t.tgtype&3=3 AND t.tgtype&8=8 AND t.tgname NOT LIKE 'reboot\_fence\_%'),
+ bool_or(t.tgtype&1=1 AND t.tgtype&8=8 AND t.tgname NOT LIKE 'reboot\_fence\_%'),
  bool_or(t.tgtype&3=2 AND t.tgtype&32=32 AND t.tgenabled IN ('O','A')),
- string_agg(t.tgname, ',' ORDER BY t.tgname) FILTER (WHERE t.tgtype&3=3 AND t.tgtype&(8|16)<>0 AND t.tgname NOT LIKE 'reboot\_fence\_%')
+ string_agg(t.tgname, ',' ORDER BY t.tgname) FILTER (WHERE t.tgtype&1=1 AND t.tgtype&(8|16)<>0 AND t.tgname NOT LIKE 'reboot\_fence\_%')
 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
 WHERE NOT t.tgisinternal AND c.relnamespace=current_schema()::regnamespace
 GROUP BY c.relname
-HAVING bool_or(t.tgtype&3=3 AND t.tgtype&(8|16)<>0 AND t.tgname NOT LIKE 'reboot\_fence\_%')
+HAVING bool_or(t.tgtype&1=1 AND t.tgtype&(8|16)<>0 AND t.tgname NOT LIKE 'reboot\_fence\_%')
 ORDER BY c.relname`)
 	if err != nil {
 		t.Fatal(err)
