@@ -3747,14 +3747,34 @@ released reservation means someone acted: stop and re-plan.
    `teardown-run.sh` and the five G10 rows, sets `AWAITING = False` with
    `G10_MERGE`/`TEARDOWN_SHA` in `test_m5_g10_pins.py`, and records the fill
    here in the form that test checks. `SUPERSEDED_SHA` stays `1dc47bd4…`
-   (the new stage `m5-teardown-20261127` never held a binary). No M-C step
-   stages r4 before that pins PR merges.
-2. A pinned read-only observer prints, for owner `833f5705…`, the entries of
-   `persistent-checkpoints/` and `checkpoint-captures/1189de3d…/`, and the
-   jail's `checkpoint-1189de3d…-*` files with their sizes and owners
-   (`observe-suspend.sh`, its own PR, or an equivalent reviewed payload). M-C.1
-   needs it **before** the revoke: r4's plan is read-only and would refuse a
-   different shape, but it runs after M5-H7.
+   (the new stage `m5-teardown-20261127` never held a binary). The same PR
+   is REV_S3 step 9's pins PR (#783 merged with `AWAITING = True`). It also
+   fills the G5 `test_m5_lab02_observe.py` row, which step 9 set back to
+   `<pinned at merge>`, names that merge in `test_m5_g11b_pins.py` and
+   empties `AWAITING_PINS`. No M-C step stages r4 before that pins PR merges.
+2. The pinned read-only observer for M-C.1 is the G5 `observe-suspend.sh`
+   (#787, its row pinned at `7ae4f376` by #789: `8b3b12df…`), sent with
+   `OWNER=833f57058976630f998b5fa73aa01e71
+   CHECKPOINT=1189de3d0c794ec624593da772dc2cd2
+   SUSPEND_OP=7faf37bd7b187cfb0e5e26c2032c681f`. It already ran on this
+   install, release A3, in the m5-obs-e4 window
+   (`m5-lab02-obs-e4-20261127/suspend-obs/output.txt` `8380faf1…`, 18:20:51Z,
+   boot `462f4777…`). Its six lines were the predicted ones:
+   ```
+   suspend_intent present=yes size=2451 mode=600 uid=0 checkpoint_matches=yes start_op_matches=yes issued_at=2026-11-27T16:32:26.163986Z
+   suspend_receipt present=no
+   capture_dir present=yes entries=none
+   jail_snapshot memory_bytes=536870912 state_bytes=14749
+   vmm_paused pid=5890 vcpu_threads=1 utime_stime_delta=0
+   artifact_store ck_present=no ownership_present=no
+   ```
+   M-C.1 needs these lines **before** the revoke: r4's plan is read-only and
+   would refuse a different shape, but it runs after M5-H7. The intent's
+   2451 B is the length of release A3's `json.Marshal` of
+   `w3ppSuspendCommand`, which decodes strictly into A3's `SuspendCommand`.
+   Three things are not in the observer's lines: the other entries of
+   `persistent-checkpoints/`, the snapshot outputs' owner, and the intent's
+   bytes. r4's plan binds all three (the table above).
 3. The lab02 boot is still `462f4777…` (the lab filesystem does not survive a
    reboot; r4 refuses another boot), and the VMM is still pid 5890 with start
    ticks 1826518.
@@ -3765,7 +3785,7 @@ released reservation means someone acted: stop and re-plan.
 
 | Step | Action | Pass |
 | --- | --- | --- |
-| M-C.1 | A (every pre-check, A.P under M-C's M5-H5), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=18e16529…`, `observe-runtime.sh OPERATION=7faf37bd…`, `observe-ownership.sh CHECKPOINT=1189de3d… OWNER=833f5705…`, the M-C.0 item 2 observer, `observe-state.sh`, `node-journal.sh` | boot `462f4777…`; holds and rows exactly the table (`OPEN-HOLDS` `1 3584 10944 0 0 0`, every attempt, retirement, disposal and transition section empty); `runtime-*`: `vmm_processes=1`, pid 5890, `start_ticks=1826518`, uid 200000, the bound cgroup and argv, `fleet entries=2`; `ownership`: `owner=none`; the observer: the intent alone, the capture empty, the memory file 536,870,912 B and the state file at most 64 MiB, both 200000:200000; the node and helper `active/running`, `NRestarts=0`; no `m5-delivery-*`, `m5-handoff-*` or `m5-g4-fault`. Anything else: stop, **no revoke** |
+| M-C.1 | A (every pre-check, A.P under M-C's M5-H5), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=18e16529…`, `observe-runtime.sh OPERATION=7faf37bd…`, `observe-ownership.sh CHECKPOINT=1189de3d… OWNER=833f5705…`, `observe-suspend.sh` with the M-C.0 item 2 inputs, `observe-state.sh`, `node-journal.sh` | boot `462f4777…`; holds and rows exactly the table (`OPEN-HOLDS` `1 3584 10944 0 0 0`, every attempt, retirement, disposal and transition section empty); `runtime-*`: `vmm_processes=1`, pid 5890, `start_ticks=1826518`, uid 200000, the bound cgroup and argv, `fleet entries=2`; `ownership`: `owner=none`; `observe-suspend.sh`: exactly the six M-C.0 item 2 lines, except that `state_bytes` may be any value from 1 to 67108864 and `utime_stime_delta` must be 0 (the intent `size=2451 mode=600 uid=0`, both matches `yes`, `issued_at` the bound one; no receipt; `capture_dir present=yes entries=none`; `memory_bytes=536870912`; `pid=5890 vcpu_threads=1`; `ck_present=no ownership_present=no`); the node and helper `active/running`, `NRestarts=0`; no `m5-delivery-*`, `m5-handoff-*` or `m5-g4-fault`. Anything else: stop, **no revoke** |
 | M-C.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): `vmctl user node-revoke --node 0eabb6edc0672556cb4795cbfb0a2277 --confirm 0eabb6edc0672556cb4795cbfb0a2277` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form about 80 s later) and `revoked.json` (#472); `observe-runtime.sh` again: the VMM unchanged (pid 5890, the same start ticks). **Never revoke twice**: a resumed M-C starts at M-C.2b |
 | M-C.2b | **Close the CP tunnel**, as M-A.2b | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent. No CP API call follows the revoke |
 | M-C.3 | [M.2](#m2m6-run) staging: `teardown-stage.sh WHAT=dirs` (the new stage `m5-teardown-20261127`), `upload.py` of the pinned binary, `WHAT=binary` | `teardown_r4_stage_dirs_done`; binary pin `OK`, root 0500 single-link |
