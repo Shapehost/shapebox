@@ -15,9 +15,31 @@ verify-only CA, and only the active CA signs; the enrollment store also refuses 
 active CA did not sign. `node_certificates.issuer_sha256` (migration 0076) is set at every
 insert, is never backfilled, and cannot be changed later. The restored-installation CA pin is
 rotation-aware: the receipt's CA must be exactly one member of the set, and after a fenced
-restore no member may be the source's CA. The rest of K2 is not built: the rotation state, the
-`node-ca-rotation` commands, the audit events and the startup refusal of a retired CA. Its
-`cutover` precondition needs K3's `node_ca_trust` report and the laggard policy (Q7). **The
+restore no member may be the source's CA. **K2b is built**
+([#725](https://github.com/ccycv/agents-cloud/pull/725)), except `cutover`:
+- Migration 0079 adds a durable rotation row (`steady`, `staged`, `cut_over`, with a
+  compare-and-set generation) and an append-only list of retired CAs keyed by SPKI.
+- `vmctl user node-ca-rotation status|stage|retire` drive it.
+- Startup refuses an active or verify-only CA whose key is retired, even re-signed.
+- `status` counts usable certificates by `issuer_sha256`.
+- An `agents_cloud_node_ca_rotation_phase` gauge reports the phase.
+- The `authority.node_ca.stage` and `.retire` audit events (§6.1) are written with SEC-07's
+  `audit.RecordAndCommit` in the command's transaction.
+
+It deviates from §2.7 in four places:
+- The read command is `status`, not `plan`, and it has no per-node trust reports, which come
+  with K3.
+- `retire` takes the CA certificate, because the CP no longer loads it.
+- `retire` also works in `steady` (the old CA of the interim replacement) and in `staged`, where
+  it abandons the rotation.
+- `stage` also refuses a verify-only CA that already signed a node certificate, usable or not.
+
+Not built:
+- `cutover`. It answers a typed `cutover_unavailable`, because it needs K3's
+  `node_ca_trust` report and the laggard policy (Q7).
+- Releasing the restored-installation receipt pin for a retired CA.
+
+K2b alone does not make the rotation rolling. **The
 identity part of K6 is built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `KeyIdentity` records the node CA's public-key identity
 (`node_ca_spki_sha256`, SHA-256 of the SubjectPublicKeyInfo re-encoded from the parsed key) in manifests, bundle headers and
 receipts, and after a fenced restore the startup gate refuses any loaded CA, active or
