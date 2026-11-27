@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -196,5 +197,5 @@ func (s *Store) CleanupOrdinaryResume(ctx context.Context, actor, project, machi
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return o, false, tx.Commit()
+	return o, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.dispose", "machine.checkpoint.ordinary-resume-cleanup", project, machine, operation))
 }
