@@ -85,39 +85,53 @@ func restorePoolPath(id, phase string) string {
 }
 
 // inspectRestoreNetwork classifies one restore pool set for owner. It returns
-// a refusal for a set that is not the writer's, a set of an unknown or
-// unrestricted route and an unfinished set, and it reports a complete set of
-// this owner, once bound to the prepared runtime, as unbound (the caller
-// refuses it after every other pool rule passed). A set of another owner is
-// classified in that owner's pass. slots and links are the pool-wide
-// collision sets: an unreleased restore claim holds its slot as an ordinary
-// one does.
-func (s *recoveryInventorySnapshot) inspectRestoreNetwork(owner RecoveryOwnerProfile, id string, phases map[string]poolClaim, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute, slots map[int]bool, links map[string]bool) (unbound bool, err error) {
+// an error for a set that is not the writer's and for a set of an unknown or
+// unrestricted route. It returns, as pending, the typed refusal of a writer
+// state: unfinished for a set without its active record, and unbound for a
+// complete set of this owner once it is bound to the prepared runtime. The
+// caller refuses a pending refusal only after every other pool rule passed,
+// so the reason does not depend on map order. A complete set of another
+// owner is classified in that owner's pass (pending nil). slots and links
+// are the pool-wide collision sets: an unreleased restore claim holds its
+// slot as an ordinary one does.
+func (s *recoveryInventorySnapshot) inspectRestoreNetwork(owner RecoveryOwnerProfile, id string, phases map[string]poolClaim, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute, slots map[int]bool, links map[string]bool) (pending *RecoveryInventoryRefusal, err error) {
 	complete, err := restorePoolShape(id, phases)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	staged := phases["staged"]
 	if _, released := phases["released"]; !released {
 		link := "acpo" + id[:10]
 		if slots[staged.Slot] || links[link] {
-			return false, inventoryFailure("network allocation collision")
+			return nil, inventoryFailure("network allocation collision")
 		}
 		slots[staged.Slot], links[link] = true, true
 	}
 	route, ok := routes[id]
 	if !ok || route.NetworkMode != "restricted_ipv4_egress" {
-		return false, inventoryFailure("network route missing")
+		return nil, inventoryFailure("network route missing")
 	}
 	if !complete {
-		return false, &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedRestoreNetwork, Path: restorePoolPath(id, restorePoolLatest(id, phases))}
+		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedRestoreNetwork, Path: restorePoolPath(id, restorePoolLatest(id, phases))}, nil
 	}
 	if route.Owner != owner.OwnerOperationID {
-		return false, nil
+		return nil, nil
 	}
 	p, ok := prepared[id]
 	if !ok || p.NetworkMode != "restricted_ipv4_egress" || p.NetworkClaimSHA256 != s.files[restorePoolPath(id, "staged")].node.ContentSHA256 || staged.Owner != recoveryOwner(p) || staged.CreatedAt.After(p.PreparedAtUTC) {
-		return false, inventoryFailure("network prepared provenance")
+		return nil, inventoryFailure("network prepared provenance")
 	}
-	return true, nil
+	return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnboundRestoreNetwork, Path: restorePoolPath(id, "active")}, nil
+}
+
+// restorePendingFirst orders pending restore refusals: an unfinished set
+// before an unbound one, then by path.
+func restorePendingFirst(a, b *RecoveryInventoryRefusal) bool {
+	if b == nil {
+		return true
+	}
+	if (a.Reason == RecoveryRefusalUnfinishedRestoreNetwork) != (b.Reason == RecoveryRefusalUnfinishedRestoreNetwork) {
+		return a.Reason == RecoveryRefusalUnfinishedRestoreNetwork
+	}
+	return a.Path < b.Path
 }

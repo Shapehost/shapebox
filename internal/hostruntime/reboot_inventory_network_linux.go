@@ -46,18 +46,18 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 		return err
 	}
 	slots, links := map[int]bool{}, map[string]bool{}
-	unbound := ""
+	var pending *RecoveryInventoryRefusal
 	for id, phases := range records {
 		if restorePoolSet(phases) {
 			// A restore's stage-shaped set (CKP-06 N1). It is classified
 			// and bound here, and refused below until N2 or R1 binds its
 			// provenance.
-			ok, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links)
+			refusal, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links)
 			if e != nil {
 				return e
 			}
-			if ok && (unbound == "" || id < unbound) {
-				unbound = id
+			if refusal != nil && restorePendingFirst(refusal, pending) {
+				pending = refusal
 			}
 			continue
 		}
@@ -196,8 +196,8 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			return inventoryFailure("no-NIC runtime has network claim")
 		}
 	}
-	if unbound != "" {
-		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnboundRestoreNetwork, Path: restorePoolPath(unbound, "active")}
+	if pending != nil {
+		return pending
 	}
 	return nil
 }

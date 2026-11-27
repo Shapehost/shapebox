@@ -314,6 +314,22 @@ func TestRebootInventoryRestoreNetworkPoolRules(t *testing.T) {
 			t.Fatalf("refusal %v", err)
 		}
 	})
+	t.Run("unfinished_before_unbound", func(t *testing.T) {
+		for range 8 {
+			c, id := newRestoreNetworkCase(full[:2]...)
+			second := strings.Repeat("9", 32)
+			p := c.prepared[id]
+			p.OperationID = second
+			staged := restoreStageClaim(second, 2, p)
+			raw, _ := json.Marshal(staged)
+			p.NetworkClaimSHA256 = generationDigest(raw)
+			c.prepared[second] = p
+			c.routes[second] = RecoveryFleetRoute{Owner: c.owner, NetworkMode: "restricted_ipv4_egress"}
+			c.claims[second] = map[string]poolClaim{"intent": poolBase(staged), "staged": staged, "activation-intent": staged, "active": staged}
+			_, err := c.inspect()
+			restoreRefusal(t, err, RecoveryRefusalUnfinishedRestoreNetwork, restorePoolPath(id, "staged"))
+		}
+	})
 	t.Run("smallest_unbound", func(t *testing.T) {
 		for range 8 {
 			c, id := newRestoreNetworkCase(full...)
