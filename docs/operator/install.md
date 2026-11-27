@@ -32,9 +32,13 @@ The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recover
 notices, and two reviewed text files under `share/`: the control-plane unit and
 its optional `sysusers.d` account file. Extraction installs nothing.
 
-The verifier has no freshness or anti-rollback check. It accepts any validly
-signed version that you name explicitly. Keep the manifest and verification
-output as provenance.
+The verifier has no freshness or automatic anti-rollback check. It accepts any
+validly signed version that you name explicitly. If you know the security epoch
+of the newest release that has run in this installation, add
+`--min-security-epoch N`: a release with a lower epoch is refused with
+`release_below_security_floor`, and one without `share/agents-cloud/compat.json`
+counts as epoch 0 ([REL-05](../security/findings-register.md#rel-05)). Keep the
+manifest and verification output as provenance.
 
 ## 2. Control plane
 

@@ -1,8 +1,14 @@
 # Release anti-rollback (design, REL-05)
 
-Status: **Proposed.** This is a design only. No code, migration, wire format, record or
-on-disk format has changed. Decisions that belong to the human owner are in §6, and every
+Status: **Proposed.** Decisions that belong to the human owner are in §6, and every
 section that depends on one is marked **HUMAN**.
+
+Implementation: slices A0–A3 (§4), which need no decision, are implemented in
+[#751](https://github.com/ccycv/agents-cloud/pull/751), report only. `compat.json` version
+2, `internal/securityepoch`, the build epoch check and `--min-security-epoch` (A1); the node
+`security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0080, the
+start raise, the gauges and the diagnostics field (A3). No start refuses yet: that is A4,
+which needs Q2. The `path:line` citations below still refer to the base commit named here.
 
 Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
 citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744).
