@@ -280,7 +280,7 @@ func (s *Store) ListPublicationCredentialHolders(ctx context.Context, actor, nod
 	if !text(actor, 128) || (node != "" && !text(node, 128)) {
 		return empty, ErrInvalid
 	}
-	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return empty, e
 	}

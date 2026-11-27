@@ -1,0 +1,237 @@
+//go:build integration
+
+package machines
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func holderRefusalReason(e error) string {
+	var r *PublicationHolderRefusal
+	if errors.As(e, &r) {
+		return r.Reason
+	}
+	return ""
+}
+
+func holderByID(t *testing.T, l PublicationHolderList, id string) PublicationCredentialHolder {
+	t.Helper()
+	for _, h := range l.Holders {
+		if h.ID == id {
+			return h
+		}
+	}
+	t.Fatalf("holder %s not listed in %+v", id, l)
+	return PublicationCredentialHolder{}
+}
+
+// SNP-06/SNP-13 S1/S2: administrators record and withdraw credential holders,
+// each change is audited once, the node's own reported role is shown next to
+// the record as a mismatch, and neither the record nor the report changes
+// which collection the node is handed.
+func TestPublicationCredentialHolderRecordAndReport(t *testing.T) {
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+	certB := reassignmentFixture(t, db, ctx)
+	other := backend
+	other.ConfigSHA256 = strings.Repeat("b", 64)
+
+	// Administrators only; validation before any lookup.
+	if _, _, e := s.GrantPublicationCredentialHolder(ctx, "operator", "node-a", backend, PublicationRoleCollector); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("non-administrator grant", e)
+	}
+	if _, e := s.ListPublicationCredentialHolders(ctx, "operator", ""); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("non-administrator list", e)
+	}
+	if _, _, e := s.RevokePublicationCredentialHolder(ctx, "operator", strings.Repeat("1", 32)); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("non-administrator revoke", e)
+	}
+	bad := backend
+	bad.Scope = "remote"
+	for name, call := range map[string]func() error{
+		"role": func() error {
+			_, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, "owner")
+			return e
+		},
+		"empty role": func() error {
+			_, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, "")
+			return e
+		},
+		"backend": func() error {
+			_, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", bad, PublicationRoleCollector)
+			return e
+		},
+		"node": func() error {
+			_, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "", backend, PublicationRoleCollector)
+			return e
+		},
+		"holder id": func() error { _, _, e := s.RevokePublicationCredentialHolder(ctx, "admin", "nope"); return e },
+	} {
+		if e := call(); !errors.Is(e, ErrInvalid) {
+			t.Errorf("%s: %v", name, e)
+		}
+	}
+	if _, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "missing", backend, PublicationRoleCollector); holderRefusalReason(e) != HolderRefusalNodeUnknown || !errors.Is(e, ErrConflict) {
+		t.Fatal("unknown node", e)
+	}
+	events := auditCount(t, ctx, db)
+	a, replay, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRoleCollector)
+	if e != nil || replay || a.NodeID != "node-a" || a.Role != PublicationRoleCollector || a.Backend.ID != backend.ID || a.GrantedBy != "admin" || a.RevokedAt != nil || a.ReportStatus != HolderReportNotReporting {
+		t.Fatalf("grant %+v %v %v", a, replay, e)
+	}
+	r := wantAudit(t, ctx, db, "publication.holder.grant", "admin", "", a.ID, "")
+	if detail(r, "node_id") != "node-a" || detail(r, "role") != "collector" || detail(r, "backend_id") != backend.ID || detail(r, "backend_config_sha256") != backend.ConfigSHA256 || detail(r, "backend_scope") != backend.Scope || !r.Admin {
+		t.Fatalf("grant event %+v", r)
+	}
+	again, replay, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRoleCollector)
+	if e != nil || !replay || again.ID != a.ID || auditCount(t, ctx, db) != events+1 {
+		t.Fatal("repeated grant", again, replay, e)
+	}
+	if _, _, e = s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRolePublisher); holderRefusalReason(e) != HolderRefusalRoleConflict {
+		t.Fatal("role change without withdrawal", e)
+	}
+	o, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", other, PublicationRolePublisher)
+	if e != nil {
+		t.Fatal(e)
+	}
+
+	// The node's own report: evidence next to the record.
+	status := func(id string) string {
+		t.Helper()
+		l, e := s.ListPublicationCredentialHolders(ctx, "admin", "node-a")
+		if e != nil {
+			t.Fatal(e)
+		}
+		return holderByID(t, l, id).ReportStatus
+	}
+	report := func(reported *PublicationBackend, role string) {
+		t.Helper()
+		if _, e := s.NextPublicationCollectionPageWithRole(ctx, cert, backend, reported, role); e != nil {
+			t.Fatal(e)
+		}
+	}
+	reportedRole := func() *string {
+		t.Helper()
+		var role *string
+		if e := db.QueryRowContext(ctx, `SELECT credential_role FROM snapshot_publication_collector_reports WHERE node_id='node-a'`).Scan(&role); e != nil {
+			t.Fatal(e)
+		}
+		return role
+	}
+	report(&backend, PublicationRolePublisher)
+	if got := status(a.ID); got != HolderReportRoleMismatch {
+		t.Fatal("collector holder reporting publisher", got)
+	}
+	if got := status(o.ID); got != HolderReportIdentityMismatch {
+		t.Fatal("holder of another identity", got)
+	}
+	// A changed role is written at once, inside the one-minute refresh.
+	report(&backend, PublicationRoleCollector)
+	if got := status(a.ID); got != HolderReportConsistent {
+		t.Fatal("consistent holder", got)
+	}
+	report(&backend, "")
+	if got := status(a.ID); got != HolderReportRoleUnreported || reportedRole() != nil {
+		t.Fatal("no role reported", got, reportedRole())
+	}
+	// A role without an identity is not recorded.
+	report(nil, PublicationRoleCollector)
+	if got := status(a.ID); got != HolderReportIdentityUnreported || reportedRole() != nil {
+		t.Fatal("role without identity", got, reportedRole())
+	}
+	if _, e = s.NextPublicationCollectionPageWithRole(ctx, cert, backend, &backend, "owner"); !errors.Is(e, ErrInvalid) {
+		t.Fatal("unknown role", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE snapshot_publication_collector_reports SET backend_id=$1,backend_config_sha256=$2,backend_scope=$3,credential_role='collector',reported_at=clock_timestamp()-interval '2 hours' WHERE node_id='node-a'`, backend.ID, backend.ConfigSHA256, backend.Scope); e != nil {
+		t.Fatal(e)
+	}
+	if got := status(a.ID); got != HolderReportNotReporting {
+		t.Fatal("stale report", got)
+	}
+
+	// Never a grant: node-b reports collector with no holder row; node-a
+	// reports publisher against its collector row. Selection is unchanged:
+	// node-a is still handed its own source's collection.
+	if _, _, e = s.TombstonePublication(ctx, "operator", "project", p.ID, "delete-p", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, p.ID)
+	if _, e = s.NextPublicationCollectionPageWithRole(ctx, certB, backend, &backend, PublicationRoleCollector); e != nil {
+		t.Fatal(e)
+	}
+	tomb, e := s.GetPublicationTombstone(ctx, "operator", "project", p.ID)
+	if e != nil || tomb.CollectorHolderRole != PublicationRoleCollector || tomb.CollectorReportedRole != PublicationRoleCollector || tomb.CollectorHolders == nil || *tomb.CollectorHolders != 1 {
+		t.Fatalf("tombstone holder evidence %+v %v", tomb, e)
+	}
+	page, e := s.NextPublicationCollectionPageWithRole(ctx, cert, backend, &backend, PublicationRolePublisher)
+	if e != nil || page == nil {
+		t.Fatal("hand-out changed by the reported role", page, e)
+	}
+	tomb, _ = s.GetPublicationTombstone(ctx, "operator", "project", p.ID)
+	if tomb.CollectorReportedRole != PublicationRolePublisher || tomb.CollectorHolderRole != PublicationRoleCollector {
+		t.Fatalf("mismatch not shown %+v", tomb)
+	}
+	// Pool collector count: a holder of node-b counts until node-b is revoked.
+	b, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-b", backend, PublicationRoleCollector)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if tomb, _ = s.GetPublicationTombstone(ctx, "operator", "project", p.ID); *tomb.CollectorHolders != 2 {
+		t.Fatal("collector holders", *tomb.CollectorHolders)
+	}
+	if _, _, e = s.GrantPublicationCredentialHolder(ctx, "admin", "node-b", other, PublicationRoleCollector); e != nil {
+		t.Fatal(e)
+	}
+	if tomb, _ = s.GetPublicationTombstone(ctx, "operator", "project", p.ID); *tomb.CollectorHolders != 2 {
+		t.Fatal("holder of another identity counted", *tomb.CollectorHolders)
+	}
+	revokeNode(t, db, ctx, "node-b")
+	if tomb, _ = s.GetPublicationTombstone(ctx, "operator", "project", p.ID); *tomb.CollectorHolders != 1 {
+		t.Fatal("revoked node counted", *tomb.CollectorHolders)
+	}
+	l, e := s.ListPublicationCredentialHolders(ctx, "admin", "node-b")
+	if e != nil || len(l.Holders) != 2 || holderByID(t, l, b.ID).ReportStatus != HolderReportNodeRevoked || !holderByID(t, l, b.ID).NodeRevoked {
+		t.Fatalf("revoked node's holders %+v %v", l, e)
+	}
+	if _, _, e = s.GrantPublicationCredentialHolder(ctx, "admin", "node-b", backend, PublicationRolePublisher); holderRefusalReason(e) != HolderRefusalNodeRevoked {
+		t.Fatal("grant to revoked node", e)
+	}
+
+	// Withdrawal.
+	if _, _, e = s.RevokePublicationCredentialHolder(ctx, "admin", strings.Repeat("f", 32)); holderRefusalReason(e) != HolderRefusalNotFound {
+		t.Fatal("unknown holder", e)
+	}
+	w, replay, e := s.RevokePublicationCredentialHolder(ctx, "admin", a.ID)
+	if e != nil || replay || w.RevokedBy != "admin" || w.RevokedAt == nil || w.ReportStatus != "" {
+		t.Fatal("withdraw", w, replay, e)
+	}
+	wantAudit(t, ctx, db, "publication.holder.revoke", "admin", "", a.ID, "")
+	if _, replay, e = s.RevokePublicationCredentialHolder(ctx, "admin", a.ID); e != nil || !replay || len(auditEvents(t, ctx, db, "publication.holder.revoke", a.ID)) != 1 {
+		t.Fatal("repeated withdrawal", replay, e)
+	}
+	if tomb, _ = s.GetPublicationTombstone(ctx, "operator", "project", p.ID); tomb.CollectorHolderRole != "" || *tomb.CollectorHolders != 0 {
+		t.Fatalf("withdrawn holder shown %+v", tomb)
+	}
+	n, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", "node-a", backend, PublicationRolePublisher)
+	if e != nil || n.ID == a.ID {
+		t.Fatal("grant after withdrawal", n, e)
+	}
+	l, e = s.ListPublicationCredentialHolders(ctx, "admin", "")
+	if e != nil || len(l.Holders) != 5 || l.Truncated {
+		t.Fatalf("listing %+v %v", l, e)
+	}
+	for i, h := range l.Holders {
+		if live := h.RevokedAt == nil; i > 0 && live && l.Holders[i-1].RevokedAt != nil {
+			t.Fatal("live rows not listed first", l.Holders)
+		}
+	}
+	if withdrawn := holderByID(t, l, a.ID); withdrawn.RevokedAt == nil || withdrawn.ReportStatus != "" {
+		t.Fatalf("withdrawn row %+v", withdrawn)
+	}
+	// The node's report never reaches the audit chain.
+	if auditMentions(t, ctx, db, "credential_role") {
+		t.Fatal("audit mentions report or secret")
+	}
+}
