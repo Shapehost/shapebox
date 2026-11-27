@@ -45,12 +45,13 @@ Every object key is under the store's installation prefix
 |---|---|
 | `TestCrossProjectPublicationIDNeverReadsForeignPrefix` | Project B names A's v1 and v2 publication IDs and pins in every engine read (lookup, verify, restore, pinned restore, versioned). Each answers `ErrNotFound` after exactly one backend call, and no call is under A's prefix |
 | `TestCrossProjectCraftedManifestNeverReferencesForeignChunks` | A's manifest is copied under B's prefix: `ErrConflict`, and a sweep also refuses it. A canonical manifest for B that names chunks stored only under A: `ErrNotFound`, no A key is opened and no foreign bytes reach the output |
-| `TestCrossProjectDedupeIsPerProjectAndNoOracle` | B's publish makes the same calls, with the same keys and sizes, whether or not A already holds identical chunks. Each project stores its own copy |
+| `TestCrossProjectDedupeIsPerProjectAndNoOracle` | B's publish makes the same calls, with the same keys, sizes and results, whether or not A already holds identical chunks. The results matter because a conditional PUT that finds an object answers differently from one that creates it. Each project stores its own copy |
 | `TestCrossProjectCollectionNeverRemovesForeignObjects` | A pinned collection and a sweep of B's identical v1 and v2 publications delete only B keys. A's objects are unchanged and restore pinned |
+| `TestCrossProjectHostileProjectIDRefusedBeforeIO` | A project ID with `/`, `.` or `..` segments, `%2F`, `\`, NUL, a newline, spaces, a Cyrillic look-alike, a zero-width space, a full-width slash, a combining accent, or 129 characters is invalid at publish (v1, v2), lookup, verify, pinned restore and sweep, before any backend call |
 | `TestCrossProjectCollectionPlanRefusedBeforeIO` | A plan that mixes projects is invalid, and makes no backend call |
-| `TestContractCrossProjectObjectsIsolatedOnRealS3` | The same checks on local MinIO: reads of foreign IDs and pins, copied manifests, an identical publish with per-project object sizes, and a collection and sweep |
+| `TestContractCrossProjectObjectsIsolatedOnRealS3` | The same checks on local MinIO: reads of foreign IDs and pins, copied manifests, an identical publish in which every conditional PUT creates a new object (no 412 or 409) and object sizes match per project, and a collection and sweep |
 | `TestCrossProjectCollectionPlanNeverNamesForeignPublication` (PostgreSQL) | B's collection of content identical to A's (same backend and manifest digest) plans only B publications. A's publication is not tombstoned and its reservation is still held |
-| `TestCrossProjectTamperedPublicationSourceRefused` (PostgreSQL) | A B row whose source names A is refused by get, list, restore, tombstone and collection planning, and leaves no operation or tombstone |
+| `TestCrossProjectTamperedPublicationSourceRefused` (PostgreSQL) | A B row whose source names A is refused by get, list, restore, tombstone and collection planning (as a protector and as the due target), and leaves no operation or tombstone |
 | `TestPublicationCollectionBindsTargetToItsProject` | A collection, or its result, whose target belongs to another project is invalid |
 | `TestPublicationRestoreForeignProjectCommandNeverReadsForeignObjects` | A node command that mixes projects is invalid before the backend opens. A consistent B command that names A's publication reads B's manifest key only and answers `ErrNotFound` before any grant, helper call or write (v1 and v2) |
 
@@ -79,7 +80,31 @@ Existing tests that cover the same paths:
 - **Equivalent (1):** dropping only the command's binding (`command.go:131`).
   The restore spec re-checks it (`hostruntime/publication_restore.go:30`).
 
+### Review mutation pass (#723 review, lab host, PostgreSQL 16)
+
+10 more mutants; 9 killed and 1 equivalent:
+
+- **Killed (9):** project pattern widened to anything without `/` (killed by
+  `TestCrossProjectHostileProjectIDRefusedBeforeIO`, added in review); project
+  dropped from `matches`; shared project in the v2 chunk key; project check
+  dropped from `ManifestRef.valid`; `scanPublication`'s source-project check
+  dropped; `PublicationCollection.Valid`'s target-project check dropped; both
+  node-side restore bindings dropped together; sweep chunk prefix widened to
+  `projects/`; delivery's `RestoreProjectID` check removed.
+- **Equivalent (1):** the command-only binding again. Both checks stay: the
+  command check refuses at delivery and decode, the restore spec at the
+  helper boundary.
+
 ## Residuals
+
+- **Multipart cleanup is per installation, not per project.** The hourly
+  sweep (`internal/snapshotstore/maintenance.go:148`, run from
+  `internal/nodeclient/publication_collection.go:246`) aborts incomplete
+  multipart uploads older than an hour under any project's publication keys
+  in the installation. The engine never creates multipart uploads (each object
+  is one conditional `PutObject`), so this cannot remove a committed object or
+  a live publish of another project. It is covered by
+  `TestContractMultipartCleanupOwnedOnlyOnRealS3`.
 
 - **Bucket credentials.** Isolation in the bucket is enforced by code, not by
   the provider. Every node's publication credential can read, and as
@@ -87,7 +112,7 @@ Existing tests that cover the same paths:
   compromised node is not contained by project. The least-privilege split
   stays the [SEC-04](findings-register.md#sec-04) proposal; a split per
   project is not proposed.
-- **Timing.** Wall-clock timing on a shared provider was not measured. No
+- **Timing.** Wall-clock timing on a shared provider was not measured; it is not measurable in these tests. No
   object is shared between projects, so an existing object of another project
   cannot make one project's PUT or read faster. The provider's own caching and
   load are not modelled.
