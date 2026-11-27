@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **64** · medium: **266** · low: **291**
-- Status: open: **167** · needs-lab-evidence: **47** · accepted-risk-proposed: **51** · fixed: **367**
+- Status: open: **166** · needs-lab-evidence: **47** · accepted-risk-proposed: **51** · fixed: **368**
 - Category: security: **144** · reliability: **249** · operability: **96** · test-infra: **143**
 - Found by review and fixed: **152**. Found by review and not yet fixed: **12**.
 
@@ -99,7 +99,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 11 | 0 | 1 | 5 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 40 | 1 | 6 | 22 | 11 | 17 | 2 | 4 | 17 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
-| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 15 | 12 | 14 | 38 |
+| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 14 | 12 | 14 | 39 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 26 | 7 | 3 | 68 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **632** | **11** | **64** | **266** | **291** | **167** | **47** | **51** | **367** |
+| **Total** | **632** | **11** | **64** | **266** | **291** | **166** | **47** | **51** | **368** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -715,7 +715,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="brw-07"></a>**BRW-07** | Terminal broader failure and lifetime gates open | reliability | medium — Scoped process-loss checks only | open | `docs/implementation-tracker.md:459` | broader failure/lifetime tests |
 | <a name="brw-08"></a>**BRW-08** | Terminal relay is single-control-plane broker; no multi-gateway operation | reliability | medium — Single gateway is availability SPOF; distributed relay unimplemented | open | `docs/reports/m3-terminal-websocket-relay-2026-11-13.md:7`; `docs/reports/m3-terminal-websocket-relay-2026-11-13.md:41`; `docs/reports/m3-browser-terminal-2026-11-13.md:23`; `docs/reports/m3-terminal-gateway-crash-2026-11-13.md:15` | design/qualify multi-gateway relay before HA claims |
 | <a name="brw-09"></a>**BRW-09** | Browser sandbox certification not established | security | low — Only Seccomp mode observed; Playwright container launch not Chromium sandbox evidence | open | `docs/reports/m3-desktop-integration-2026-11-14.md:225`; `docs/reports/m3-desktop-integration-2026-11-14.md:580`; `docs/reports/m3-browser-trust-preparation-2026-11-17.md:46` | decide whether certification needed |
-| <a name="brw-10"></a>**BRW-10** | Gateway-owned preview data connection cleanup boundary untested — Gateway report states cleanup joins owned I/O; no dedicated test of this boundary is cited. | reliability | low — Broker cannot close connections handed to receiver; HTTP integration must test | open | `docs/reports/m3-private-preview-authority-2026-11-14.md:25`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:13` | explicit test of Data.Ready ownership cleanup |
+| <a name="brw-10"></a>**BRW-10** | Gateway-owned preview data connection cleanup boundary untested — Gateway report states cleanup joins owned I/O; no dedicated test of this boundary is cited. Fixed (test only, 2026-11-27): two tests drive `Gateway.attach` over a real broker and a fake node. After `Data.Ready` hands the connection over, `finish` closes it, joins a blocked reader and only then sends the node Close; ending the request closes the owned connection without `finish`. Both leave no stream slot, pending pairing or unreleased attachment. Two of three mutants killed: removing the request-end close, and sending Close before the local close; the third, a delayed cancel in `finish`, is timing-equivalent through the request-context close. | reliability | low — Broker cannot close connections handed to receiver; HTTP integration must test | fixed | `docs/reports/m3-private-preview-authority-2026-11-14.md:25`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:13`; `internal/previewgateway/attachment.go:196`; `internal/previewgateway/handoff_cleanup_test.go:128`; `internal/previewgateway/handoff_cleanup_test.go:187` | none |
 | <a name="brw-11"></a>**BRW-11** | Helper child processes send rejected systemd notifications | reliability | low — Log noise; helper started normally | open | `docs/reports/m3-lab02-install-2026-11-18.md:60` | investigate NotifyAccess |
 | <a name="brw-12"></a>**BRW-12** | Helper restart changes host generation forcing re-qualification | operability | low — About 50s Validating after helper restart | open | `docs/reports/m3-lab02-persistent-m1-2026-11-18.md:63`; `docs/reports/m3-lab02-persistent-m1-2026-11-18.md:76` | decide if expected |
 | <a name="brw-13"></a>**BRW-13** | Native IME and terminal latency SLOs not qualified | operability | low — Usability gap; no security impact | open | `docs/reports/m3-browser-terminal-2026-11-13.md:62`; `docs/reports/m3-browser-terminal-2026-11-13.md:74`; `docs/reports/m3-terminal-end-state-2026-11-13.md:9`; `docs/reports/m3-terminal-end-state-2026-11-13.md:44`; `docs/reports/m3-terminal-guest-crash-2026-11-13.md:15` | define latency SLO and IME tests |
