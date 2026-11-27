@@ -109,10 +109,22 @@ func TestRebootInventoryRestoreNetworkForms(t *testing.T) {
 			want, writer := writerStates[name]
 			switch {
 			case !writer:
-				var refusal *RecoveryInventoryRefusal
-				if !errors.As(err, &refusal) || refusal.Reason != RecoveryRefusalRestoreNetworkRecord || !strings.HasPrefix(refusal.Path, "persistent-network/"+id+".") {
-					t.Fatalf("refusal %v", err)
+				// Every record holds the writer's value, so the first
+				// broken record in writer order is a missing
+				// predecessor: without the intent the latest record,
+				// without the staged claim its activation intent,
+				// otherwise the active record without its activation
+				// intent.
+				_, intent := c.claims[id]["intent"]
+				_, staged := c.claims[id]["staged"]
+				at := "active"
+				switch {
+				case !intent:
+					at = phases[len(phases)-1]
+				case !staged:
+					at = "activation-intent"
 				}
+				restoreRefusal(t, err, RecoveryRefusalRestoreNetworkRecord, restorePoolPath(id, at))
 			case want == RecoveryRefusalUnboundRestoreNetwork:
 				restoreRefusal(t, err, want, restorePoolPath(id, "active"))
 			default:
