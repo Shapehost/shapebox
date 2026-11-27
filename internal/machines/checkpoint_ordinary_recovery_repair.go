@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -205,7 +206,7 @@ func (s *Store) RequestOrdinaryResumeRecoveryRepair(ctx context.Context, actor, 
 		return out, false, err
 	}
 	out = OrdinaryResumeRecoveryRepairOperation{CheckpointID: o.CheckpointID, Command: command, IssuerID: actor, Sequence: count + 1}
-	return out, false, tx.Commit()
+	return out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-resume-recovery-repair", project, machine, repairID))
 }
 func (s *Store) NextOrdinaryResumeRecoveryRepair(ctx context.Context, leaf *x509.Certificate, id, hash string) (out OrdinaryResumeRecoveryRepairOperation, err error) {
 	if !commandID.MatchString(id) || !commandHash.MatchString(hash) {

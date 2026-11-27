@@ -44,6 +44,7 @@ func otherProjectPublication(t *testing.T, s *Store, db *sql.DB, ctx context.Con
 	if _, _, e = s.CompleteSnapshot(ctx, cert, result); e != nil {
 		t.Fatal(e)
 	}
+	wantCompletion(t, ctx, db, "snapshot.create", r.ID, r.CreateOperationID, c.NodeID)
 	p, _, e := s.CreatePublication(ctx, "operator", project, r.ID, name+"-publish", backend)
 	if e != nil {
 		t.Fatal(e)
@@ -56,6 +57,7 @@ func otherProjectPublication(t *testing.T, s *Store, db *sql.DB, ctx context.Con
 	if e != nil {
 		t.Fatal(e)
 	}
+	wantCompletion(t, ctx, db, "publication.create", p.ID, p.OperationID, c.NodeID)
 	receipt := hostruntime.ExportStatus{Version: 1, Command: *export, CommandSHA256: export.SHA256(), State: "released", Decision: &completion.Decision}
 	if _, _, e = s.CompletePublicationRelease(ctx, cert, receipt); e != nil {
 		t.Fatal(e)

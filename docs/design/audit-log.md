@@ -866,6 +866,54 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   when a file outside `internal/audit` names an audit table, or when code calls `Commit`
   after `RecordAndCommit`.
 
+- **S1b producers**, built by
+  [#750](https://github.com/ccycv/agents-cloud/pull/750). Each is written in its action's
+  transaction by `RecordAndCommit`, after the action's own locks. Replays and refusals
+  record nothing.
+  - **The user cancels and aborts.** `checkpoint.discovery.cancel` is synchronous, so its
+    outcome is `succeeded`. `checkpoint.resume.abort`, `checkpoint.machine.delete` and
+    `publication.restore.abort` are `accepted`, with the operation ID.
+    `publication.cancel` is `succeeded` when the publication was not yet dispatched, and
+    `accepted` when the node must drain it.
+  - **The checkpoint operator routes.** There is one action per route family:
+    `checkpoint.dispose`, `checkpoint.repair`, `checkpoint.retire`,
+    `checkpoint.cold_recover`, `checkpoint.transition` and `reboot.collect`. The exact
+    operations action goes in `details.family`. The outcome is `accepted`, the target is
+    the machine, and `platform_admin` is set when the route requires an administrator.
+  - **Node-receipt completion events** (§4.1). The registry marks an action
+    completion-audited with `Spec.Completion`. A node-actor event for such an action
+    takes its outcomes and details from that entry only, and it must name an operation.
+    `machine.stop`, `machine.delete`, `snapshot.create`, `snapshot.delete` and
+    `publication.create` record a second event in the receipt transaction. That event
+    has the node actor, the certificate fingerprint, `succeeded` and the receipt's
+    SHA-256, and it is linked to the admission by `operation_id`. The stop implied by a
+    delete has no `machine.stop` admission: its completion links to the
+    `machine.delete` admission through `details.stop_operation_id`. A receipt whose
+    completion event cannot be written does not settle the operation (the test
+    `TestAuditCompletionRollsBackWithItsReceipt`): the node gets the retryable
+    `503 temporarily_unavailable` of any store failure, keeps its receipt and posts it
+    again, and the operation settles once the event can be written. A test races
+    concurrent quota changes against copies of one delete receipt: one copy settles,
+    the others replay without an event, and the chain verifies
+    (`TestAuditMixedProducersConcurrently`).
+  - **Provisioning** through the admin API: `user.create`, `user.disable`,
+    `project.create`, `member.set` and `member.remove`. The operation is the
+    provisioning receipt. `member.set` and `member.remove` carry `previous_role`, read
+    under the project lock. The email and the project name are not recorded; they wait
+    for the side table (§2.3 rule 3).
+  - **Enrollment:** `enrollment.ticket.issue` (ticket ID, reserved node ID and TTL) and
+    `enrollment.ticket.cancel` (typed reason). `enrollment.redeem` has the new node as
+    actor, with its certificate fingerprint, the `ticket` authentication method, the
+    ticket ID and the CSR digest. Tokens, their hashes and pool names are never recorded.
+  - **The guard** now reads an operations insert in any letter case and spacing, quoted
+    or prefixed with `public.`. Spacing includes SQL comments and the escaped `\n` and
+    `\t` of a Go string, and a quote may be escaped. It fails on any spelling whose
+    action key it cannot read, and on any insert whose table is built by concatenation,
+    a format verb or a template.
+    A test pins the spelling variants. An insert inside a helper that does not commit
+    maps to `<action> via <file> <helper>`, the caller that records it. A site whose
+    action is a variable maps to `a|b|…`.
+
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
@@ -876,11 +924,18 @@ blocker:
 - **Q1:** CLI writers (bootstrap issue and renew, OIDC bind, local recovery, provisioning).
   §4.1 makes them need the MAC secret.
 - **S3/S4 remainder, no human answer needed:**
-  - node-receipt completion events (§4.1, the second of two linked events);
-  - provisioning with `previous_role`;
-  - the user cancels and aborts;
-  - the checkpoint operator families and `reboot.*`;
-  - the other S3 producers;
+  - completion events for the remaining completion-audited admissions: create, start and
+    restore settle through runtime observations; the checkpoint operator families settle
+    through their own receipts; a dispatched `publication.cancel` settles on the node's
+    drain receipt;
+  - `machine.suspend` and `machine.resume`. The idle controller suspends on the issuer's
+    behalf, so it needs a `system` actor;
+  - publication tombstone, collection reassign and publication restore;
+  - the other S3 producers: password change, OIDC unbind, certificate rotation and
+    recovery, artifact and transition policy create, transition policy revoke,
+    `template.register`, and the `auth.session.revoke_all` that goes with a disable or a
+    password change;
+  - the cross-node matrix assertion for node routes that write events (§6, S3);
   - `node.host_stack.changed`.
 - **S5 (Q5):** the read API and export.
 - **S6 (Q3):** retention and partitions.

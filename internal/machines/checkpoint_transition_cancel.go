@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // Cancellation of an admitted, never-authorized transition (gap G18 of
@@ -331,7 +333,7 @@ func (s *Store) cancelCheckpointTransition(ctx context.Context, actor, project, 
 			return zero, false, err
 		}
 	}
-	return out, false, tx.Commit()
+	return out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-cancel", project, machine, operation))
 }
 
 // valid checks the recorded pre-admission state against the admission's own

@@ -22,13 +22,30 @@ const (
 
 // Spec is the registry entry of one action (design §2.2). Outcomes and
 // Reasons are closed; Details lists every key an event may carry.
+//
+// Completion marks the action completion-audited (§4.1): besides the
+// admission by one of Actors, the node that settles the operation records
+// the terminal outcome in its receipt transaction, as a second event linked
+// by operation_id. A node event takes its outcome and details from
+// Completion, never from Outcomes and Details.
 type Spec struct {
 	TargetKind string
 	Actors     []ActorKind
 	Outcomes   []Outcome
 	Reasons    []string
 	Details    map[string]Kind
+	Completion *Completion
 }
+
+// Completion is the node-actor terminal event of a completion-audited action.
+type Completion struct {
+	Outcomes []Outcome
+	Details  map[string]Kind
+}
+
+// receiptCompletion is the completion of an action settled by one node
+// receipt, identified by the receipt's SHA-256.
+var receiptCompletion = &Completion{Outcomes: []Outcome{OutcomeSucceeded}, Details: map[string]Kind{"receipt_sha256": String}}
 
 var (
 	userActor = []ActorKind{ActorUser}
@@ -46,6 +63,15 @@ var Actions = map[string]Spec{
 	"auth.login":  {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
 	"auth.logout": {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
 
+	// Provisioning (design §1.2) through the admin API; each change commits
+	// with its provisioning receipt, the event's operation. The email at
+	// user.create and project names wait for the subject side table (Q1, Q3).
+	"user.create":    {TargetKind: "user", Actors: userActor, Outcomes: succeeded},
+	"user.disable":   {TargetKind: "user", Actors: userActor, Outcomes: succeeded},
+	"project.create": {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"owner_id": String}},
+	"member.set":     {TargetKind: "membership", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"role": String, "previous_role": String}},
+	"member.remove":  {TargetKind: "membership", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"previous_role": String}},
+
 	// Administration with no actor today (design §1.2).
 	"quota.machine.set":      {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machines": Int, "vcpus": Int, "memory_mib": Int, "disk_mib": Int, "pool_changed": Bool, "previous_machines": Int, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int}},
 	"quota.publication.set":  {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"remote_mib": Int, "pending_limit": Int, "previous_remote_mib": Int, "previous_pending_limit": Int}},
@@ -53,8 +79,11 @@ var Actions = map[string]Spec{
 	"artifact_policy.revoke": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
-	"node.revoke":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
-	"qualification.accept": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
+	"node.revoke":              {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
+	"enrollment.ticket.issue":  {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"reserved_node_id": String, "ttl_seconds": Int}},
+	"enrollment.ticket.cancel": {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}},
+	"enrollment.redeem":        {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"ticket_id": String, "csr_sha256": String}},
+	"qualification.accept":     {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
 
 	// Node CA rotation (OPS-05 K2b, docs/design/authority-key-rotation.md
 	// §6.1). Details hold public identities only: SHA-256 of the CA
@@ -68,24 +97,46 @@ var Actions = map[string]Spec{
 	"publication.holder.grant":  {TargetKind: "credential_holder", Actors: userActor, Outcomes: succeeded, Details: holderDetails},
 	"publication.holder.revoke": {TargetKind: "credential_holder", Actors: userActor, Outcomes: succeeded, Details: holderDetails},
 
-	// Machine lifecycle admissions (design §1.3). The node-receipt completion
-	// events (§4.1, two linked events) are a later slice.
+	// Machine lifecycle admissions (design §1.3). Stop and delete are also
+	// completion-audited: the node's receipt records the second, linked event.
 	"machine.create": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"template_id": String}},
-	"machine.stop":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted},
+	"machine.stop":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Completion: receiptCompletion},
 	"machine.start":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted},
-	"machine.delete": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"stop_operation_id": String}},
+	"machine.delete": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"stop_operation_id": String}, Completion: receiptCompletion},
 
 	// Snapshots and publications (design §1.4).
-	"snapshot.create":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
-	"snapshot.delete":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted},
+	"snapshot.create":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}, Completion: receiptCompletion},
+	"snapshot.delete":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Completion: receiptCompletion},
 	"snapshot.restore":   {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
-	"publication.create": {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"snapshot_id": String}},
+	"publication.create": {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"snapshot_id": String}, Completion: receiptCompletion},
+
+	// User cancels and aborts (design §1.4). A cancel of an undispatched
+	// publication completes in its transaction; a dispatched one is admitted
+	// and completes on the node's drain receipt.
+	"publication.cancel":          {TargetKind: "publication", Actors: userActor, Outcomes: []Outcome{OutcomeAccepted, OutcomeSucceeded}, Details: map[string]Kind{"publication_operation_id": String}},
+	"publication.restore.abort":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String}},
+	"checkpoint.discovery.cancel": {TargetKind: "checkpoint", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machine_id": String, "suspend_operation_id": String}},
+	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
+	"checkpoint.machine.delete":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
+
+	// Checkpoint operator route admissions (design §2.2): one action per
+	// route family, with the operations action in details.family. The node
+	// receipt that settles each one is a completion event (§4.1).
+	"checkpoint.dispose":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.repair":       {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.retire":       {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.cold_recover": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"checkpoint.transition":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
+	"reboot.collect":          {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: operatorDetails},
 
 	// Guest access whose record is pruned or overwritten today (design §1.3).
 	"exec.start":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
 	"terminal.attach": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
 	"preview.attach":  {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
 }
+
+// operatorDetails are the details of a checkpoint operator admission.
+var operatorDetails = map[string]Kind{"family": String}
 
 var holderDetails = map[string]Kind{"node_id": String, "backend_id": String, "backend_config_sha256": String, "backend_scope": String, "role": String}
 
@@ -114,7 +165,16 @@ func validate(e Event) (Spec, error) {
 	if !ok || len(e.Action) > 64 || !actionPattern.MatchString(e.Action) {
 		return Spec{}, fmt.Errorf("%w: unknown action", ErrInvalidEvent)
 	}
-	if !slices.Contains(spec.Actors, e.ActorKind) || !slices.Contains(spec.Outcomes, e.Outcome) {
+	outcomes, details := spec.Outcomes, spec.Details
+	if e.ActorKind == ActorNode && spec.Completion != nil && !slices.Contains(spec.Actors, ActorNode) {
+		outcomes, details = spec.Completion.Outcomes, spec.Completion.Details
+		if e.OperationID == "" {
+			return Spec{}, fmt.Errorf("%w: %s completion without operation", ErrInvalidEvent, e.Action)
+		}
+	} else if !slices.Contains(spec.Actors, e.ActorKind) {
+		return Spec{}, fmt.Errorf("%w: %s actor or outcome", ErrInvalidEvent, e.Action)
+	}
+	if !slices.Contains(outcomes, e.Outcome) {
 		return Spec{}, fmt.Errorf("%w: %s actor or outcome", ErrInvalidEvent, e.Action)
 	}
 	if e.ActorKind == ActorAnonymous {
@@ -147,7 +207,7 @@ func validate(e Event) (Spec, error) {
 		return Spec{}, fmt.Errorf("%w: %s without target", ErrInvalidEvent, e.Action)
 	}
 	for k, v := range e.Details {
-		kind, ok := spec.Details[k]
+		kind, ok := details[k]
 		if !ok || !keyPattern.MatchString(k) {
 			return Spec{}, fmt.Errorf("%w: %s details key %q", ErrInvalidEvent, e.Action, k)
 		}

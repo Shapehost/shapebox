@@ -249,6 +249,9 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if e != nil || !replay || same.CleanupCommand.SHA256() != r.CleanupCommand.SHA256() {
 		t.Fatal("delete admission replay", e)
 	}
+	if ev := wantAudit(t, ctx, db, "checkpoint.machine.delete", "operator", execProject, c.MachineID, r.CleanupCommand.OperationID); ev.Outcome != "accepted" || detail(ev, "checkpoint_id") != r.ID {
+		t.Fatal("checkpoint delete event", ev)
+	}
 	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp()`); e != nil {
 		t.Fatal(e)
 	}
