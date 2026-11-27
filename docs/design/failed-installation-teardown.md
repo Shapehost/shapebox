@@ -56,7 +56,8 @@ the code cited below.
   acts. Control-plane reconciliation comes **first**: typed workload teardown, then a
   readiness check. Revocation comes **last**, with reason `decommission`, because a revoke
   releases no holds (`docs/operator/nodes.md:126-127`) and holds left on a revoked node have
-  no release path (`internal/machines/observability.go:143-145`).
+  no release path (`internal/machines/observability.go:143-145`). An install that failed before
+  its ticket was redeemed has no node row; it cancels the ticket instead (§3.6).
 - **Frozen material is untouched.** The one-run tools, their pins and the r4 `TEARDOWN_SHA`
   stay as they are, and they remain the only tools for their own runs. The new package does
   not import them. §4 maps each of their features onto the generic model.
@@ -66,8 +67,9 @@ the code cited below.
   behind that decision. A pinned identity recorded before `netns add` would make it
   attributable by identity instead.
 - **Slices.** T0–T3 need no decision: facts pinned by tests, a read-only planner, and the
-  apply/verify for a **drained** installation with everything archived. T4–T8 wait on the
-  questions in §8.
+  apply/verify for a **drained** installation with everything archived. T3's CP interlock is
+  a reviewed decision record reporting `cp_unverified`; using it on production nodes waits on
+  Q4. T4–T8 wait on the questions in §8.
 
 ## 1. Today
 
@@ -128,10 +130,23 @@ So there are three shapes:
 | **upgraded** (after INS-01 U3) | plus `service-upgrade/` | Not defined yet; the frozen r4 refuses it (`docs/design/node-service-upgrade.md:898`) |
 
 The intent holds only a digest, so a teardown of an intent-only shape needs the plan file
-itself, and the plan's digest must equal the intent's. A plan fixes every path and every
-byte the installer would write. Unit bytes and generated configuration come from the plan
-(`internal/serviceinstall/apply.go:464-468`), and inputs are pinned by SHA-256
-(`internal/serviceinstall/plan.go:57-60`). That is the basis of "plan attribution" (§3.2).
+itself, and the plan's digest must equal the intent's. `ValidatePlan` recomputes that digest
+(`internal/serviceinstall/plan.go:231`, `:328`). A plan fixes every path the installer would
+write, and every byte **except two secrets**. Unit bytes and generated configuration come
+from the plan (`internal/serviceinstall/apply.go:464-468`), and inputs are pinned by SHA-256
+(`internal/serviceinstall/plan.go:57-60`). But the enrollment ticket and the publication
+credentials are read at apply time with `protected.ReadSecret`, not pinned
+(`internal/serviceinstall/apply.go:450`, `internal/serviceinstall/publication_config.go:109`).
+Both are recorded with `noHash`, so `complete.json` has no `sha256` for them either
+(`internal/serviceinstall/apply.go:468`, `internal/serviceinstall/publication_config.go:119`,
+`internal/serviceinstall/replay.go:15-26`). The first d03 teardown stopped on exactly this:
+its plan listed the ticket as `install_file_drift`
+(`docs/reports/retained-d03-installation-teardown-2026-11-17.md:274-293`). The node
+configuration and preflight file are derived from pinned *source* files
+(`internal/serviceinstall/apply.go:382-401`), so the planner can only re-derive their bytes
+while those sources still exist with their pinned hashes. Enablement links are made by
+`systemctl enable` and are never recorded, not even in `complete.json`
+(`internal/serviceinstall/apply.go:273-277`). That is the basis of "plan attribution" (§3.2).
 
 ### 1.3 What the runtime side proves
 
@@ -183,7 +198,7 @@ byte the installer would write. Unit bytes and generated configuration come from
 | Archive anchor per filesystem, root-owned 0700, `.creating` owner record | `internal/d03teardown/spec.go:113-118`, `internal/d03teardown/teardown.go:1493` |
 | `renameat2(RENAME_NOREPLACE)`, never unlink | `internal/d03teardown/rename_linux.go:13` |
 | Refuse every symlink except a reviewed fixture list; the first d03 run refused a busybox link before writing anything | `internal/d03teardown/spec.go:157-164`; `docs/reports/retained-d03-installation-teardown-2026-11-17.md:9-12` |
-| Planted secrets (the ticket) show up as drift; drift outside the runbook stops the operator | `docs/reports/retained-d03-installation-teardown-2026-11-17.md:22-25` |
+| A secret input with no recorded hash (the ticket) shows up as drift; drift outside the runbook stops the operator | `docs/reports/retained-d03-installation-teardown-2026-11-17.md:22-25`, `:274-293` |
 | Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:427-450` |
 | A revocation that cannot be reached needs a reviewed decision record | `internal/m3teardown/teardown.go:167-184` |
 | Secret purge is a later, separate step, derived from the teardown's own records | `internal/m5purge/spec.go:1-20`, `internal/m3purge/spec.go:1-10` |
@@ -244,15 +259,16 @@ Each planned object carries exactly one attribution. The planner tries them in t
 
 | Class | Applies to | Proof required at plan **and** apply |
 |---|---|---|
-| **J** journal | Files and directories in `complete.json` | Device, inode, owner, mode and hash equal to the record (as replay does, `internal/serviceinstall/replay.go:30-57`) |
-| **P** plan | Intent-only shape: each path the plan's apply would create | The plan's digest equals the intent's. The path is in the plan's derived path set. Its bytes equal the plan-derived bytes or the pinned hash. Owner and mode are as `Apply` sets them. Not a symlink. Its inode is recorded in the teardown plan and must be unchanged at apply. A planned path that is **absent** is recorded as `not_created` (apply stopped before it). A path present with **other** bytes is unattributed |
+| **J** journal | Files and directories in `complete.json` | Device, inode, owner, mode and, where the record has one, hash equal to the record (as replay does, `internal/serviceinstall/replay.go:30-57`). The ticket and publication credentials have no hash (§1.2): they are attributed by identity alone and marked `secret` in the plan |
+| **P** plan | Intent-only shape: each path the plan's apply would create | The plan's digest equals the intent's. The path is in the plan's derived path set. Its bytes equal the plan-derived bytes or the pinned hash; for the node configuration and preflight file that needs their pinned source files still present, otherwise the path is unattributed. The two secrets cannot be compared with anything: they are attributed by path, a regular root-owned `0600` file and inode only, marked `secret`, and never hashed into the plan. Owner and mode are as `Apply` sets them. Not a symlink. Its inode is recorded in the teardown plan and must be unchanged at apply. A planned path that is **absent** is recorded as `not_created` (apply stopped before it). A path present with **other** bytes is unattributed |
+| **D** directory content | Contents of a J- or P-attributed directory that the installer created empty and a service fills: `DATA/service-agent/` (node agent), `DATA/service-network/` (forwarding) | The directory itself is J or P. It is archived by **one** rename of the directory, so its contents move with it and are never walked for deletion. The walk is read-only, for the receipt: no mount point or other filesystem inside, no device or FIFO, and each entry's identity listed. Symlinks inside are recorded, not followed and not refused. A compromised node agent controls these bytes, so the purge (T6) never follows a path or name read from them |
 | **R** runtime | Runtime workspace content | Either the installer drain verifier passes (`internal/serviceinstall/upgrade_preflight.go:33-42`) and the inventory reader accepts the root, so every file belongs to an accepted family; or the workspace is absent. Any refused family makes the workspace unattributed |
 | **K** kernel | cgroups, netns, veth, nft table, TAP | An identity pinned in a prepared or launched ownership record (cgroup inode, netns inode) that equals the live object. Objects made before that record fall under §5 |
 | **E** evidence | Only what §5 and Q2 allow | A reviewed evidence record, bound into the plan digest, in the shape of `RevocationDecision` (`internal/m3teardown/teardown.go:167-176`) |
 
 Not attributed, and so refused: the account and the reboot-recovery directories
 (pre-provisioned; Q3); lab-only objects (loop filesystems, sshd fragments, CP databases);
-any path under the installer roots that is in neither the journal nor the plan; any
+any path under the installer roots that is in neither the journal nor the plan, other than D content; any
 `service-upgrade/` journal until INS-01 U3 defines its shape; and every symlink except the
 enablement links whose target equals the installed unit path.
 
@@ -267,8 +283,8 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
   `complete.json` (absent for intent-only), and the install plan digest.
 - `cp`: the readiness statement digest, or the decision record digest (§3.6).
 - `actions[]`, in apply order. Each has `kind` (`unit_stop`, `forwarding_rollback`,
-  `unit_stop_oneshot`, `archive`, `daemon_reload`, `kernel_remove`), `object` (path or kernel
-  name), `attribution` (J/P/R/K/E with its evidence), `identity` (device, inode, mode, owner
+  `unit_stop_oneshot`, `reset_failed`, `archive`, `daemon_reload`, `kernel_remove`), `object` (path or kernel
+  name), `attribution` (J/P/D/R/K/E with its evidence), `identity` (device, inode, mode, owner
   and hash, or the kernel identity), and `disposition` (`archive`, `rollback`, `stop`,
   `retain` or `remove`). `remove` exists only for kernel objects in v1.
 - `retained[]`: objects deliberately kept, with a reason. Examples: workspace disks under
@@ -288,17 +304,25 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
 3. Run each action as `steps/NN-<kind>.intent.json` → act → `steps/NN-<kind>.result.json`,
    both exclusive and fsynced. Before an action, re-check its `identity`. After it, check
    its postcondition.
-4. Stop order: node unit, then helper unit, both through systemd. Then require that the
-   helper unit cgroup is empty and `/run/agents-cloud-helper` is absent. Then roll back
+4. Stop order: node unit, then helper unit, both through systemd. A failed install often
+   leaves a unit `failed` or in its `Restart=on-failure` back-off
+   (`internal/serviceinstall/units.go:30`, `:69`). Stop cancels the back-off, and a unit
+   that is then `failed` with no process gets `reset-failed`, as d03 and m3 did
+   (`internal/d03teardown/teardown.go:337`, `internal/m3teardown/spec.go:637`). Then
+   require that the helper unit's cgroup subtree is unpopulated (`cgroup.events`
+   `populated 0` on `DelegatedCgroupRoot`, which covers the delegated children,
+   `internal/hostruntime/cgroup.go:3`) and `/run/agents-cloud-helper` is absent. Then roll back
    forwarding through `RecoverIPv4Forwarding` and stop the network oneshot
    (`docs/runbooks/node-ca-replacement.md:427-450`).
 5. Kernel actions (K, and E under §5) go through the existing typed removers. Apply has no
    new removal code for kernel objects.
-6. Archive with `renameat2(RENAME_NOREPLACE)` into one anchor per filesystem
-   (`/etc`, `/opt`, `DATA`), named by the plan digest. Each anchor has a `.creating` owner
+6. Archive with `renameat2(RENAME_NOREPLACE)` into one anchor per filesystem that holds a
+   planned object, named by the plan digest. d03 needed four, `/etc`, `/opt`, `/var/lib`
+   (for the bind target) and `DATA` (`internal/d03teardown/spec.go:113-118`). Each anchor has a `.creating` owner
    record, as in d03. A cross-filesystem move is refused. The r4 copy-then-verify of a lab
    filesystem is out of scope.
-7. `daemon-reload`. Each unit must be `not-found` and `inactive`.
+7. `daemon-reload`. Each unit must be `not-found` and `inactive` with no fragment path, as in d03's
+   final check (`internal/d03teardown/teardown.go:1765-1772`).
 8. Write `receipt.json`: the plan digest, each step's result, each archived object's old
    path, new path and identity, the forwarding result, and the CP digest. Fsync it.
 
@@ -331,6 +355,17 @@ step 2.
 
 Proposed order. Q4 decides whether step b may be replaced.
 
+**A failed install may never have enrolled.** The CP creates the `nodes` row only when the
+agent redeems its ticket (`internal/enrollment/store.go:303`). If the install failed before
+the node agent redeemed (for example before `start`, `internal/serviceinstall/apply.go:278-283`),
+there is no node to drain, cordon or revoke, but the ticket on disk is still a live,
+single-use secret. The planner tells the two shapes apart by the node identity in
+`DATA/service-agent/`. For the **never-enrolled** shape, steps a, b and d become one step:
+cancel the unredeemed ticket with `vmctl user enrollment-ticket-cancel --reason withdrawn`
+(`docs/operator/nodes.md:43-49`), and bind the cancellation (ticket ID and its
+`reserved_node_id`) into the plan's `cp` block instead of a readiness statement. A ticket the
+CP reports as redeemed while the host has no node identity is refused as unattributed.
+
 a. **Typed workload teardown** through the CP (`docs/operator/uninstall.md:15-24`): stop and
    delete machines, delete or dispose of checkpoints, delete snapshots, cancel publications.
    Then cordon.
@@ -340,7 +375,9 @@ b. **Readiness.** `vmctl user node-decommission-status --node ID` (T5) returns a
    checkpoint, snapshot or publication, and zero unreleased holds of every kind in
    `RevokedNodeHoldKinds` and its siblings. `teardown-plan --decision` binds its digest.
    Without T5 (beta, or a dead CP), a reviewed decision record replaces it, as
-   `RevocationDecision` does. The receipt then reports `cp_unverified`.
+   `RevocationDecision` does. The receipt then reports `cp_unverified`. Until T5, this
+   record is the only form, so T3 ships it and always reports `cp_unverified`. Whether it
+   may stay a production path is Q4.
 
 c. **Host teardown** (`teardown-apply`). It stops the node agent itself, so no revocation
    has to reach the agent. That avoids the r4 dead-node problem.
@@ -402,7 +439,7 @@ under conditions the planner can check:
 
 1. The operation has a start intent in this installation's workspace and no prepared
    record. That is the W1 shape (`docs/lnx-01-interrupted-create.md:99-108`).
-2. The helper unit is stopped and its cgroup is empty. Systemd's `control-group` stop
+2. The helper unit is stopped and its cgroup subtree is unpopulated (§3.4 step 4). Systemd's `control-group` stop
    killed every process in the unit, the orphan `ip` child included (§1.3). The race in
    LNX-18 needs a live helper restarted on top of the orphan, and that cannot happen during
    teardown.
@@ -435,10 +472,10 @@ at its implementation time. This design reserves none.
 
 | Slice | Content | Decision? | Lab? | Tests |
 |---|---|---|---|---|
-| **T0** facts | Test-only. Pins: intent before files and records only in `complete.json`; the path set derived from a plan; a `DATA/service-teardown` path does not block `service-apply`; the helper unit's default `KillMode`; the boot source for §5.3 | none | source (root parts in the Colima VM) | each fails on a mutation of the cited code |
+| **T0** facts | Test-only. Pins: intent before files and records only in `complete.json`; the ticket and publication credentials recorded without a hash; the path set derived from a plan; a `DATA/service-teardown` path does not block `service-apply`; the helper unit's default `KillMode`; the boot source for §5.3 | none | source (root parts in the Colima VM) | each fails on a mutation of the cited code |
 | **T1** model and planner | `internal/nodeteardown` types, strict reader and canonical plan; J and P attribution; `teardown-plan` read-only; the import-isolation test | none | source | golden plans for complete and intent-only fixtures; each unattributed class refuses; hostile cases (§3.5); the planner writes only `--output` (tree snapshot) |
 | **T2** R attribution | Workspace through the drain verifier and `InspectRecoveryInventory`; an unsupported family is unattributed | none | source | per family: accepted, typed, generic; SEC-65 hostile cases for the new readers |
-| **T3** apply and verify, drained, archive-only | §3.4 without kernel actions; forwarding rollback; receipt; `teardown-verify` | none (account and disks retained by default) | source + **lab** drill on a fresh lab02 install that was failed on purpose | crash at every step (before and after each record), then re-run reaches the receipt or `teardown_recovery_required`; real systemd in the disposable container; ≥ 15 named mutants (lock removed, identity re-check skipped, rename without NOREPLACE, fsync missing, wrong stop order) all killed |
+| **T3** apply and verify, drained, archive-only | §3.4 without kernel actions; forwarding rollback; receipt; `teardown-verify` | none for the code and the lab drill (account and disks retained by default; CP interlock is the decision record with `cp_unverified`, §3.6 b). Production use waits on Q4 | source + **lab** drill on a fresh lab02 install that was failed on purpose | crash at every step (before and after each record), then re-run reaches the receipt or `teardown_recovery_required`; real systemd in the disposable container; ≥ 15 named mutants (lock removed, identity re-check skipped, rename without NOREPLACE, fsync missing, wrong stop order) all killed |
 | **T4** K attribution | Kernel objects pinned by ownership records, removed through the typed removers | none | source + lab | fake kernel side as in the LNX-01 matrices |
 | **T5** CP half | `node-decommission-status` statement; receipt report table; audit event | Q4, Q6 | source (PG on the lab host) | authorization matrix; a statement voided by a placement; replay |
 | **T6** purge | `teardown-purge-*` derived from the receipt, like m5purge | Q1 | source + lab | records-only derivation; drift refuses |
