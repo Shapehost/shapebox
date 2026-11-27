@@ -14,12 +14,12 @@ import (
 // has no matrix row for them (findings register SEC-21).
 var authzProbeMethods = []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPut, http.MethodPatch, http.MethodHead, http.MethodOptions}
 
-// authzUnroutedAnswers are the exact answers, other than 405
-// method_not_allowed and the router's 404 not_found, that the dispatcher gives
-// a method without a matrix row on a matrix or node path, each with the reason
-// it is a refusal rather than a served route. An entry that no longer
-// reproduces fails the test, so the list stays exact.
-var authzUnroutedAnswers = map[string]struct{ answer, reason string }{}
+// authzSocketRefusal is the exact answer of every WebSocket gate (browser
+// attach and stream routes, node relay sockets) to a method other than GET:
+// desktop.go, terminal.go, file_stream.go and the preview relay refuse a
+// non-GET upgrade as invalid input before authentication. A socket path is
+// therefore held to this one answer for every unregistered method.
+const authzSocketRefusal = `400 {"error":"invalid_request"}`
 
 // authzBodyMethod reports whether a probe of method m carries a JSON body and
 // the mutation headers, so the answer is the router's, not a gate's.
@@ -30,8 +30,8 @@ func authzBodyMethod(m string) bool {
 // methodsMatchDispatcher derives the served method+path pairs from the real
 // dispatcher: every matrix path and every node path is probed, by an actor
 // the route authorizes, with each method that has no matrix row. The answer
-// must be the router's refusal (405 method_not_allowed or 404 not_found) or
-// a documented authzUnroutedAnswers entry, so registering a new method on an
+// must be the router's refusal (405 method_not_allowed or 404 not_found; on a
+// WebSocket path the gate's authzSocketRefusal), so registering a new method on an
 // existing path without a matrix row fails here (SEC-21). The probes must
 // not change persistent state.
 func (f *authzFixture) methodsMatchDispatcher(t *testing.T, counts map[string]int) {
@@ -46,25 +46,21 @@ func (f *authzFixture) methodsMatchDispatcher(t *testing.T, counts map[string]in
 		registered[r.Path][r.Method] = true
 	}
 	notFound := authzResult{404, `{"error":"not_found"}`}
-	seen := map[string]bool{}
-	check := func(name string, got authzResult) {
+	check := func(name string, socket bool, got authzResult) {
 		counts["methods"]++
-		if x, ok := authzUnroutedAnswers[name]; ok && got.String() == x.answer {
-			seen[name] = true
-			return
+		switch {
+		case socket && got.String() == authzSocketRefusal:
+		case !socket && ((got.status == 405 && got.code() == "method_not_allowed") || got == notFound):
+		default:
+			t.Errorf("%s answers %s: the dispatcher serves a method that has no authorization matrix row; add the row (SEC-21)", name, got)
 		}
-		if (got.status == 405 && got.code() == "method_not_allowed") || got == notFound {
-			return
-		}
-		t.Errorf("%s answers %s: the dispatcher serves a method that has no authorization matrix row; add the row (SEC-21) or justify the refusal in authzUnroutedAnswers", name, got)
 	}
 	for _, route := range paths {
+		// Public routes are probed with a session too, so a method served
+		// after authentication is not hidden behind 401.
 		session := f.owner.token
 		if route.Class == authzAdmin || route.AdminMember {
 			session = f.admin.token
-		}
-		if route.Class == authzPublic {
-			session = ""
 		}
 		for _, m := range authzProbeMethods {
 			if registered[route.Path][m] {
@@ -73,14 +69,13 @@ func (f *authzFixture) methodsMatchDispatcher(t *testing.T, counts map[string]in
 			probe := route
 			probe.Method = m
 			q := f.request(probe, f.real(route, authzHex(t)), session)
-			q.body = ""
+			// The exact Origin is valid on every browser request, so an
+			// Origin gate cannot stand in for the router's answer.
+			q.body, q.origin, q.csrf, q.contentType = "", authzOrigin, "", ""
 			if authzBodyMethod(m) {
-				q.body, q.origin, q.contentType = authzEmpty, authzOrigin, "application/json"
-				if session != "" {
-					q.csrf = auth.CSRF(session)
-				}
+				q.body, q.contentType, q.csrf = authzEmpty, "application/json", auth.CSRF(session)
 			}
-			check(m+" "+route.Path, f.do(t, q))
+			check(m+" "+route.Path, route.Socket != "", f.do(t, q))
 		}
 	}
 	for _, path := range authzNodePaths(t) {
@@ -97,12 +92,7 @@ func (f *authzFixture) methodsMatchDispatcher(t *testing.T, counts map[string]in
 			if authzBodyMethod(m) {
 				q.body, q.contentType = authzEmpty, "application/json"
 			}
-			check(m+" "+path, f.do(t, q))
-		}
-	}
-	for name := range authzUnroutedAnswers {
-		if !seen[name] {
-			t.Errorf("authzUnroutedAnswers entry %q no longer reproduces; remove it", name)
+			check(m+" "+path, socket, f.do(t, q))
 		}
 	}
 	authzSameDigest(t, "unregistered method probes", before, f.digest(t))

@@ -173,23 +173,22 @@ func TestAuthzIdempotentActionsComplete(t *testing.T) {
 // transitiontest fixtures so that every actor's answer is the route's
 // authorization decision rather than an input refusal; none was observed on
 // a host. {policy} and {checkpoint} are filled by the integration fixture.
-var (
-	authzTransitionPolicyBody, authzTransitionPrepareBody = authzTransitionPreparationBodies()
-	authzTransitionAmbiguousBody                          = authzJSON(authzTransitionAmbiguousInput())
-	authzOrdinaryRecoverBody                              = authzJSON(authzOrdinaryRecoverInput())
-)
+var authzTransitionPolicyBody, authzTransitionPrepareBody = authzTransitionPreparationBodies()
+var authzTransitionAmbiguousBody = authzJSON(authzTransitionAmbiguousInput())
+var authzOrdinaryRecoverBody = authzJSON(authzOrdinaryRecoverInput())
 
 // authzSEC19Routes are the routes whose matrix bodies replaced an input
 // refusal (SEC-19), with the exact answer their authorized actor gets:
 // approval succeeds; the prepare, ambiguous and ordinary-recovery
-// admissions reach the state checks behind authorization (the running
-// fixture machine is not suspended, the checkpoint is not transitioning, the
-// fixture holds no such resume) and conflict.
+// admissions reach the state checks behind authorization (the fixture node
+// holds no target qualification capacity for the preparation, the checkpoint
+// is not transitioning, the fixture holds no such resume) and are refused
+// with a state answer, never the unknown answer.
 var authzSEC19Routes = map[string]string{
-	"POST /v1/checkpoint-transition-policies":                         "200",
-	"POST " + authzMachine("checkpoint-transition-prepare"):           `409 {"error":"conflict"}`,
-	"POST " + authzMachine("checkpoint-transition-ambiguous"):         `409 {"error":"conflict"}`,
-	"POST " + authzMachine("checkpoint-ordinary-resume-recover"):      `409 {"error":"conflict"}`,
+	"POST /v1/checkpoint-transition-policies":                    "200",
+	"POST " + authzMachine("checkpoint-transition-prepare"):      `409 {"error":"no_capacity"}`,
+	"POST " + authzMachine("checkpoint-transition-ambiguous"):    `409 {"error":"conflict"}`,
+	"POST " + authzMachine("checkpoint-ordinary-resume-recover"): `409 {"error":"conflict"}`,
 }
 
 func authzJSON(v any) string {
