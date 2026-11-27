@@ -94,7 +94,8 @@ var rebootInventoryRootContextAudit = map[string]string{
 	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
+	// Accepted as unbound root context (CKP-06 P1).
+	"qualification-provenance": "",
 	// The legacy single-manager smoke journal (fence.go, journal.go).
 	"operations": "unsupported_root_context",
 	"runs":       "unsupported_root_context",
