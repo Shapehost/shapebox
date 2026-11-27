@@ -38,6 +38,9 @@ workspace with the old one. The live-session variants also give the new helper a
 | `TestSEC15DeleteReplayAcrossHelperRestart` | delete | identical; another delete id; crash before the receipt | same receipt; `ErrProfileConflict`; completes once |
 | `TestSEC15CheckpointTransitionGrantReplayAcrossHelperRestart` | checkpoint-transition preparation and execution | execution after restart; replayed preparation; preparation after the route is consumed | `transition_session`; new session id, still refused; `transition_route` |
 | `TestSEC15TransitionLaunchClaimRefusesReplayAfterRestart` | checkpoint-transition execution | recorded authorization and another one on a fresh manager | `ErrRecoveryRequired`, 0 starts |
+| `TestSEC15StopGrantReplayAcrossHelperRestart` (review) | stop | identical, ×2; another stop id | recorded terminal record with its shutdown proof, 0 backend calls; `ErrProfileConflict` |
+| `TestSEC15ExecJobStartGrantReplayAcrossHelperRestart` (review) | exec-job start | identical start grant to a live session for the same guest; crash after the durable job intent and before the start frame | observes the running job; `job_not_found`; never a second `exec_job_start` frame |
+| `TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution` (review addition) | checkpoint-transition execution | a valid, newly signed authorization for another session while the claim is still free | `ErrRecoveryRequired` at `manager_receipt`, 0 starts |
 
 `internal/localhelper/grant_replay_generation_test.go` (`TestSEC15ConsumedGrantReplayToDifferentHelperGeneration`) covers
 start, exec and file. A consumed grant replayed to a helper on a new generation (new boot id) gets 409 "runtime generation
@@ -68,7 +71,8 @@ the full `localhelper` and `executiongrant` packages pass.
 
 ## 4. Not covered (why SEC-15 stays partial)
 
-- Stop, PTY, desktop, preview, file-stream, snapshot, publication-restore, exec-job and retirement grants.
+- PTY, desktop, preview, file-stream, snapshot, publication-restore and retirement grants, and the exec-job observe and cancel grants
+  (they never start anything; the start grant is covered).
 - The other checkpoint preparation scopes (ordinary-resume, disposal, ambiguous, terminal and retirement preparation).
 - A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
   and the generation change is tested.
