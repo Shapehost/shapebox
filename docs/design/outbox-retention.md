@@ -144,7 +144,11 @@ An oldest-row age is not exported. For the outbox, the existing oldest-pending g
 already gives it (F13). For `machine_runtime_observations` no index on `received_at`
 exists, so it would need a scan. The query reads only `pg_class` and
 `pg_stat_user_tables`, and a test pins that the estimate does not move without an
-`ANALYZE`.
+`ANALYZE`. `pg_total_relation_size` opens each table with `AccessShareLock`, the lock
+the pending-count query already takes on `outbox_events`. Behind a migration's
+`ACCESS EXCLUSIVE` lock it waits, and the 5 s snapshot timeout cancels it. That
+snapshot fails and the metrics go stale. It never takes a lock that conflicts with
+writers.
 
 ### 4.2 Opt-in alert (O2)
 
