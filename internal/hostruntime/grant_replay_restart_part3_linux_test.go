@@ -168,6 +168,10 @@ type sec15PrepCase struct {
 	execute func(f *PersistentFleet, e any) (string, error)
 	lookup  func(f *PersistentFleet) (string, bool, error)
 	session func(e any) string
+	// existing, when set, reports the recorded result a preparation
+	// announces (existing_result_sha256); its execution must return exactly
+	// that result.
+	existing func(e any) string
 	// rebooted, when set, prepares the same request on a host whose current
 	// compatibility observation has another boot id.
 	rebooted func(f *PersistentFleet, issued, expires time.Time) error
@@ -309,7 +313,8 @@ func sec15TransitionAmbiguousCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupTransitionAmbiguous(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(TransitionAmbiguousExecution).Preparation.SessionID },
+		session:  func(x any) string { return x.(TransitionAmbiguousExecution).Preparation.SessionID },
+		existing: func(x any) string { return x.(TransitionAmbiguousExecution).Preparation.ExistingResultSHA256 },
 	}
 }
 
@@ -342,7 +347,8 @@ func sec15TransitionAmbiguousDisposalCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupTransitionAmbiguousDisposal(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(TransitionAmbiguousDisposalExecution).Preparation.SessionID },
+		session:  func(x any) string { return x.(TransitionAmbiguousDisposalExecution).Preparation.SessionID },
+		existing: func(x any) string { return x.(TransitionAmbiguousDisposalExecution).Preparation.ExistingResultSHA256 },
 	}
 }
 
@@ -365,7 +371,8 @@ func sec15TransitionDisposalCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupTransitionDisposal(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(TransitionDisposalExecution).Preparation.SessionID },
+		session:  func(x any) string { return x.(TransitionDisposalExecution).Preparation.SessionID },
+		existing: func(x any) string { return x.(TransitionDisposalExecution).Preparation.ExistingResultSHA256 },
 	}
 }
 
@@ -388,7 +395,8 @@ func sec15TransitionPredecessorCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupTransitionPredecessorDisposal(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(TransitionPredecessorDisposalExecution).Preparation.SessionID },
+		session:  func(x any) string { return x.(TransitionPredecessorDisposalExecution).Preparation.SessionID },
+		existing: func(x any) string { return x.(TransitionPredecessorDisposalExecution).Preparation.ExistingResultSHA256 },
 	}
 }
 
@@ -415,7 +423,8 @@ func sec15TransitionTerminalCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupTransitionTerminal(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(TransitionTerminalExecution).Preparation.SessionID },
+		session:  func(x any) string { return x.(TransitionTerminalExecution).Preparation.SessionID },
+		existing: func(x any) string { return x.(TransitionTerminalExecution).Preparation.ExistingResultSHA256 },
 		rebooted: func(f *PersistentFleet, issued, expires time.Time) error {
 			_, err := prepareWith(f, issued, expires, sec15RebootedCompatibility(c.Resume.CurrentCompatibility))
 			return err
@@ -442,7 +451,8 @@ func sec15ResumeDisposalCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupCheckpointResumeDisposal(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(CheckpointResumeDisposalExecution).Preparation.SessionID },
+		session:  func(x any) string { return x.(CheckpointResumeDisposalExecution).Preparation.SessionID },
+		existing: func(x any) string { return x.(CheckpointResumeDisposalExecution).Preparation.ExistingResultSHA256 },
 	}
 }
 
@@ -469,7 +479,8 @@ func sec15ResumeRetirementCase(t *testing.T) *sec15PrepCase {
 			r, found, err := f.LookupCheckpointResumeRetirement(context.Background(), c)
 			return r.SHA256(), found, err
 		},
-		session: func(x any) string { return x.(CheckpointResumeRetirementExecution).Preparation.SessionID },
+		session:  func(x any) string { return x.(CheckpointResumeRetirementExecution).Preparation.SessionID },
+		existing: func(x any) string { return x.(CheckpointResumeRetirementExecution).Preparation.ExistingResultSHA256 },
 		rebooted: func(f *PersistentFleet, issued, expires time.Time) error {
 			_, err := prepareWith(f, issued, expires, sec15RebootedCompatibility(c.Resume.CurrentCompatibility))
 			return err
@@ -522,10 +533,13 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 			now := time.Now().UTC()
 			issued, expires := now, now.Add(4*time.Minute)
 
-			// Expiry: an expired request, and an execution whose preparation
+			// Expiry: a request that expired (and is otherwise valid: it does
+			// not predate its command), and an execution whose preparation
 			// lapsed before it was used.
 			before := sec15TreeDigest(t, c.roots...)
-			if _, err := c.prepare(c.f, now.Add(-5*time.Minute), now.Add(-time.Second)); !errors.Is(err, ErrInvalid) {
+			at := time.Now().UTC()
+			time.Sleep(time.Until(at.Add(200*time.Millisecond)) + 50*time.Millisecond)
+			if _, err := c.prepare(c.f, at, at.Add(200*time.Millisecond)); !errors.Is(err, ErrInvalid) {
 				t.Fatal("expired preparation request", err)
 			}
 			requireSameTree(t, "expired preparation", before, sec15TreeDigest(t, c.roots...))
@@ -583,7 +597,13 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 				if err != nil {
 					continue // refused outright
 				}
+				if c.existing != nil && c.existing(e3) == "" {
+					t.Fatal("replayed preparation of a consumed operation announced no recorded result", i)
+				}
 				again, err := c.execute(h, e3)
+				if c.existing != nil && (err != nil || again != result) {
+					t.Fatal("recorded-result replay did not return the recorded result", i, err)
+				}
 				if err == nil && again != result {
 					t.Fatal("replay produced another result", i)
 				}
