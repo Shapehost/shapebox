@@ -57,8 +57,8 @@ them is a finding: stop, preserve, report.
 | ID | Prerequisite |
 | --- | --- |
 | P-LW12 | LW12 passed, or the coordinator deferred LW12 in writing (the plan allows LW13 first). LW1–LW11 that ran on install A are closed with their reports |
-| P-SHAPE | install A was installed with [H-N2](release-n-lab02-install.md#c1-install-shape-decisions-h-n2) (1) services enabled, (2) the data XFS as `data_dir`, (3) `reboot_recovery` present. With any of them otherwise, this page measures an operator restart or an unmounted root; the report must say which, and the R.5 inventory cannot run |
-| P-P1 | CKP-06 P1 in release N (see the [LW1 note](release-n-lab02-install.md#what-rev_n-must-contain)). Without it, R.5 records the refusal and stops there |
+| P-SHAPE | install A was installed with [H-N2](release-n-lab02-install.md#c1-install-shape-decisions-h-n2) (1) services enabled, (2) the data XFS as `data_dir`, (3) `reboot_recovery` present. With any of them otherwise, this page measures an operator restart or an unmounted root; the report must say which, and the R.6 inventory cannot run |
+| P-P1 | CKP-06 P1 in release N (see the [LW1 note](release-n-lab02-install.md#what-rev_n-must-contain)); in progress in #756 (open, partial), not merged on 27 November. Without it, R.6 records the `qualification_provenance_history` refusal and stops there |
 | P-BOOT | lab02 is on `BOOT_A` (LW1), with no reboot since |
 | P-REL | install A runs release N unchanged |
 
@@ -75,9 +75,9 @@ them is a finding: stop, preserve, report.
 
 | ID | Item | State |
 | --- | --- | --- |
-| S-1 | `reboot-inventory-inspect --request --request-sha256 [--registration-output --current-observation --current-observation-sha256 --registration-id --graph-output] [--deadline]` (root, read-only diagnostic) | exists: `cmd/reboot-inventory-inspect/main.go:47-56`. **Not in the release** (`internal/releasebuild/build.go:32`): built from `REV_N` in the LW1 B.1 container and pinned |
+| S-1 | `reboot-inventory-inspect --request --request-sha256 [--registration-output --current-observation --current-observation-sha256 --registration-id --graph-output] [--deadline]` (root, read-only diagnostic) | exists: `cmd/reboot-inventory-inspect/main.go:47-56`; `--deadline` 1 s..10 min, default 120 s (`:56-57`). **Not in the release** (`internal/releasebuild/build.go:32`): built from `REV_N` in the [LW1 B.1](release-n-lab02-install.md#b1-build-and-sign-release-n-mac) container (linux/amd64, beside `guest-bootstrap`), its hash recorded there and pinned by G-R5 |
 | S-2 | `node-agent reboot-observe\|reboot-confirm\|reboot-retire\|reboot-retire-prepared\|reboot-receipt\|reboot-collect\|reboot-collect-receipt --config [--operation\|--registration --registration-sha256]` | exists: `cmd/node-agent/main.go:105`, `cmd/node-agent/reboot_retirement.go:15-20` |
-| S-3 | `vmctl user recovery-root-register --request --input --input-sha256`, `reboot-retire --project --machine --registration --acknowledge-process-loss`, `reboot-collect … --acknowledge-storage-loss`, `reboot-collect-repair --operation --generation` | exists: `cmd/vmctl/user.go:61`, `cmd/vmctl/user_reboot.go:23-38` |
+| S-3 | `vmctl user recovery-root-register --request --input --input-sha256`, `reboot-retire --project --machine --registration --acknowledge-process-loss`, `reboot-collect … --acknowledge-storage-loss`, `reboot-collect-repair --operation --generation`; every one also needs `--request` and the `--origin`/`--ca-file`/`--state-dir` set | exists: `cmd/vmctl/user.go:61`, `cmd/vmctl/user_reboot.go:23-38`; `--request` is required (`cmd/vmctl/user_reboot.go:39`) |
 | S-4 | `vmctl user node-maintenance-plan --node`, `machines`, `status`, `resume`, `exec`, `exec-result`, `nodes` | exists ([resilience drills, common procedure](resilience-drills.md#common-procedure)) |
 | S-5 | `go run ./cmd/lab-resilience-drill template m7-host-power-loss` and `validate RECORD.json` | exists: `cmd/lab-resilience-drill/main.go:31`, `:42` |
 | **G-R1** | **Inventory request composer.** `reboot-inventory-inspect` takes a `RecoveryInventoryRequest` (`NodeID`, `Root`, `FleetProfile`, `FleetLimits`, `OldGeneration`, `Owners`: `internal/hostruntime/reboot_inventory.go:220-239`). Nothing in the tree builds one from the CP rows and the pre-reboot generation; the 442922 plan used a hand-pinned request. A reviewed read-only payload that writes the request from the pre-reboot `reboot-observe` output and the CP owners, and prints its SHA-256 | **gap** |
@@ -105,8 +105,10 @@ go run ./cmd/lab-resilience-drill template m7-host-power-loss > "$E/drill-record
 "$V" user nodes "${C[@]}" "${A[@]}" > "$E/nodes-before.json"
 ```
 
-Record `revision` (`REV_N`, every binary hash) and `environment` (lab02 single
-host, CP co-located, `BOOT_A`). Then `observe-state.sh`, `parent-before.json`,
+Record `revision` = `REV_N` (the field accepts exactly 40 lowercase hex:
+`internal/resiliencedrill/record.go:48`) and `environment` (lab02 single host,
+CP co-located, `BOOT_A`); every binary hash goes in the evidence index, not in
+`revision`. Then `observe-state.sh`, `parent-before.json`,
 `node-agent reboot-observe --config <installed node config>` through a
 read-only payload (the old generation, saved as `$E/generation-before.json`),
 and G-R2's inventory (`$E/journals-before.json`).
@@ -292,7 +294,8 @@ then the CKP-02 teardown). Nothing is deleted to make a check pass.
 ## Validation of this page
 
 Checked without lab access: every `path:line` citation was read in the tree at
-`996f27c4` and checked with the `internal/docscheck` citation logic; each
+`996f27c4` and checked with the `internal/docscheck` citation logic (re-read
+at `41da46d4` by the independent review of #766, 27 November); each
 `vmctl`, `node-agent` and `reboot-inventory-inspect` command and flag was read
 in the source. The request composer, journal inventory, replay payload and
 crash-consistency observer are gaps. Not drilled.

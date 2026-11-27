@@ -103,13 +103,23 @@ The migrations on this base are 0001–0080; the last five are 0076–0080:
 | 0079 | node CA rotation state (OPS-05 K2b) | `migrations/0079_node_ca_rotation.sql:1-6` |
 | 0080 | operation scan indexes (OPS-14/OPS-17), the one registered slow migration | `migrations/0080_operation_scan_indexes.sql:1-6`; `migrations/upgrade_check.go:39-50` |
 
-**No 0081 is in this tree.** Two unmerged branches each carry a different 0081
-(`codex/rel-05-a0-a3`: `0081_release_security_floor.sql`; `codex/snp-06-holders-s1`:
-`0081_publication_credential_holders.sql`). Release N gets whichever one merged
-before `REV_N`, or none. B.1 records the embedded list from the ledger, not from
-this table. Migrations must be contiguous: the runner and `upgrade-check` both
-refuse a gap or a drifted name or checksum (`migrations/upgrade_check.go:149-153`).
-If `REV_N` holds two migrations with the same number, stop before B.1 and report.
+**No 0081 is in this tree.** On 27 November three unmerged branches each carry
+a **different** 0081:
+
+| Branch | PR | Head | File |
+| --- | --- | --- | --- |
+| `codex/snp-06-holders-s1` | #747 (open) | `a8692936` | `0081_publication_credential_holders.sql` |
+| `codex/rel-05-a0-a3` | #751 (open) | `4912039c` | `0081_release_security_floor.sql` |
+| `codex/append-only-truncate-guards` | none yet | `daa0dcdd` | `0081_retained_history_truncate_guard.sql` |
+
+At most one of them can keep 0081; the others must renumber (0082, …) in their
+own review. This table is not the list release N gets: the embedded list is
+`migrationPlan()` and `const Version` in `migrations/migrate.go` (`:256`, `:354`),
+one `//go:embed` per file (`migrations/migrate.go:253`), and B.1 records it from
+`REV_N` itself. Migrations must be contiguous: the runner and `upgrade-check`
+both refuse a gap or a drifted name or checksum (`migrations/upgrade_check.go:149-153`).
+B.1 stops before the build if `REV_N` has two files with one number, a gap, a
+file that is not embedded, or a `Version` that differs from the file count.
 
 ### What `REV_N` must contain
 
@@ -134,7 +144,8 @@ loop). The PRs are the ones the plan names for release N:
 | #161 | `4288d6d4` | lifecycle cleanup priority (CKP-31, LW8) |
 
 **CKP-06 P1** ([design](../design/reboot-inventory-remaining-families.md#4-slices),
-`qualification-provenance` adapter) is not merged on this base. Every install with
+`qualification-provenance` adapter) is not merged on this base; it is in
+progress in #756 (`codex/ckp-06-p1-provenance`, open, partial). Every install with
 a resource envelope writes provenance captures into the registered root, so
 without P1 every reboot inventory of install A refuses
 `qualification_provenance_history`
@@ -198,15 +209,24 @@ values:
 
 ```bash
 REV=<H-N1, 40 hex>; REV8=${REV:0:8}; VER=v0.0.0-lab+m5.$REV8
-KEY_MODE=<H-KEY: disposable-lab>      # any other value: stop here
+KEY_MODE=<H-KEY answer, verbatim>
+[ "$KEY_MODE" = disposable-lab ] || echo "STOP: H-KEY is not disposable-lab"         # any output: stop here
 R=$TOOLS/release-n-$REV8-$DAY; mkdir -m 0700 "$R" "$R/tools"
 SRC=$R/src; git -C "$K" worktree add --detach "$SRC" "$REV"
 for m in f65dd189 1c12f362 1ff10d9d 16124d53 1b00d1c1 f4255907 04ccf5d5 81947b8f dff229db a4e0b846 \
          5a6de38d d71a7d09 6b0a4316 0b475a81 f8fe7706 35b6afcb 940dde02 ea2af34e 78a9fc05 4288d6d4; do
   git -C "$SRC" merge-base --is-ancestor "$m" HEAD || echo "MISSING $m"; done        # must print nothing
-ls "$SRC/migrations" | grep -E '^[0-9]{4}_.*\.sql$' | cut -c1-4 | sort | uniq -d       # must print nothing
-ls "$SRC/migrations" | grep -E '^[0-9]{4}_.*\.sql$' > "$R/migrations.txt"; tail -3 "$R/migrations.txt"
+ls "$SRC/migrations" | grep -E '^[0-9]{4}_.*\.sql$' > "$R/migrations.txt"
+MV=$(sed -n 's/^const Version int64 = \([0-9]*\)$/\1/p' "$SRC/migrations/migrate.go"); echo "Version=$MV"
+cut -c1-4 "$R/migrations.txt" | uniq -d                                                # duplicate numbers: must print nothing
+diff <(cut -c1-4 "$R/migrations.txt") <(seq -f %04g 1 "$MV")                           # gap or count != Version: must print nothing
+diff "$R/migrations.txt" <(sed -n 's|^//go:embed \([0-9]\{4\}_.*\.sql\)$|\1|p' "$SRC/migrations/migrate.go" | sort)   # must print nothing
+tail -3 "$R/migrations.txt"
 ```
+
+Any output from the three checks stops B.1 before the build: report the list
+and the branches involved (see the 0081 table above). Record `Version` and the
+full list in the report; D.3b compares with it.
 
 Then the M3 C.1 module, pack and `build.sh` blocks, with `VER` as above and the
 `release-build` call unchanged:
@@ -216,24 +236,32 @@ With `KEY_MODE=disposable-lab` the key is generated in the container by
 with it. The delegate never writes a private key to the Mac, a volume or the
 output tar.
 
-The build container also builds `guest-bootstrap` once, for the snapshot initrd
-that [LW8](release-n-linux-100-cycle.md) needs (it is not in the release:
-`internal/releasebuild/build.go:32`). Add to `build.sh`, after the two
-`release-build` runs:
+The build container also builds two Linux tools that are not in the release
+(`internal/releasebuild/build.go:32`): `guest-bootstrap`, for the snapshot
+initrd that [LW8](release-n-linux-100-cycle.md) needs, and
+`reboot-inventory-inspect`, the read-only diagnostic of
+[LW13](release-n-reboot-replay.md) (S-1). Both are `//go:build linux`. Add to
+`build.sh`, after the `diff -r /out/build-a /out/build-b` line and before the
+final `git status` check:
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o /out/guest-bootstrap ./cmd/guest-bootstrap
+for t in guest-bootstrap reboot-inventory-inspect; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o /out/$t ./cmd/$t; done
 ```
+
+The `tar -tvf` listing of M3 C.1 then also shows `guest-bootstrap` and
+`reboot-inventory-inspect`, and still nothing else.
 
 Pass: as M3 C.1 (no `MISSING`, clean worktree before and after, `build_exit=0`,
 `go version go1.27.3`, no private key in the listing, `diff -r` of the two builds
-empty) plus: no duplicated migration number; `source_commit` in the manifest is
+empty) plus: the three migration checks empty; `source_commit` in the manifest is
 `REV`; the unit `share/systemd/agents-cloud-control-plane.service` and the
 sysusers file keep the pins of `scripts/lab/m5_lab02_install.py:159-160`
 (`6178afe7…`, `648519ac…`). A different unit or sysusers hash stops B (the tool
 and the LW14 teardown assumptions would need review). Record the archive,
-manifest, signature, companion, public-key, `guest-bootstrap`, `build.sh` and
-`src.pack` hashes and the manifest's file values (M3 C.1's reader).
+manifest, signature, companion, public-key, `guest-bootstrap`,
+`reboot-inventory-inspect`, `build.sh` and `src.pack` hashes and the manifest's
+file values (M3 C.1's reader).
 
 ### B.2 Deliver and verify on lab02
 
@@ -271,6 +299,17 @@ outputs.
 Then parent comparison (`parent-after.json` equal to `parent-before.json`),
 close the gate, and remove the release worktree from `K` (keep `$R`).
 
+### B.4 The LW8 disk run comes before D (H-SLOT)
+
+**H-SLOT = S0, approved by the coordinator on 27 November 2026 under the user's
+22 November delegation** ([LW8, the slot](release-n-linux-100-cycle.md#the-slot-this-run-cannot-share-lab02-with-install-a)).
+The disk-half 100-cycle harness refuses to run beside any installation
+(`scripts/lab/service_split_smoke.py:560-563`, `:564-566`, `:577-581`), so it
+runs after B and **before D**. D does not start until the LW8 disk report is
+merged with either a pass (its E.3 observation shows no installation left) or,
+after a failure, a completed typed recovery and reviewed teardown of the
+retained run. Re-run A.4 with the pre-D pass before D.
+
 ## C. The install-shape decisions and the install-tool pin PR (no lab access)
 
 ### C.1 Install-shape decisions (H-N2)
@@ -284,7 +323,7 @@ three of its choices conflict with LW13 (a real reboot) and LW2 (desktop):
 | --- | --- | --- | --- | --- |
 | 1 | Services enabled at boot | `ENABLE_SERVICE = False` (`scripts/lab/m5_lab02_install.py:189`) | **`true`** | LW13 must observe what a real reboot brings back without an operator start; with `false` the node and helper stay down after the reboot and the window measures the operator, not the product |
 | 2 | Installer `data_dir` | a loop-mounted 64 GiB XFS image with no fstab entry or unit, so "after a reboot the image is present with no loop device or mount" ([M5, nested mount](m5-lab02-installed-transition.md#g3-the-m5-install-tool)) | **lab02's data XFS directly** (`/var/lib/agents-cloud`, the M3 shape), with a fixed workspace directory | the reboot inventory registers the old fleet workspace root; an unmounted root after the reboot has no typed path. The data XFS came back `rw` after the 17 November reboot ([report](../reports/lab02-reboot-149-2026-11-17.md)) |
-| 3 | `reboot_recovery` in the service-install config | absent; `plan-review` refuses it (`scripts/lab/m5_lab02_install.py:1232`) | **present**: `state_directory` and `allowed_parents` (`internal/serviceinstall/reboot_recovery.go:12-15`), pre-provisioned root `0700` directories | the recovery-only root opening needs it; adding it later is a re-plan of a live install |
+| 3 | `reboot_recovery` in the service-install config | absent; `plan-review` refuses it (`scripts/lab/m5_lab02_install.py:1232`) | **present**: `state_directory` and `allowed_parents` (`internal/serviceinstall/reboot_recovery.go:12-15`), pre-provisioned: the state directory owned `0:61002` mode `0700` (`internal/serviceinstall/reboot_recovery.go:50`); each allowed parent root-owned and not group- or other-writable (`:60`), 1–16 parents, sorted, none nested in another or in the state directory (`:21-38`) | the recovery-only root opening needs it; adding it later is a re-plan of a live install |
 | 4 | Templates | `m5-linux-minimal` only | **both**: `linux-desktop` (desktop candidate) and the minimal template, on one artifact policy each | LW2 needs desktop; LW4, LW5, LW7 and LW13 the minimal shape |
 
 Kept from G3: `resource_envelope: true` with the same resource policy (LW4,
@@ -299,6 +338,18 @@ Capacity is a new derivation for the union of LW2–LW13 workloads, not the G3
 chain figure (25472 MiB). The pin PR derives it from the admission checks, as
 [M5 sizing](m5-lab02-installed-transition.md#sizing-derivation) did, and
 records it in its description. The delegate does not choose it.
+
+**Who answers H-N2.** The four answers are install-shape choices of a lab
+install, like the M3 and M5 shapes the coordinator wrote. None needs hardware,
+a new host disk, key custody or parent power control. The user's M5-H3
+(minimal profile) and M5-H11 (no new host disk) decisions covered the G3
+transition proof only ([M5](m5-lab02-installed-transition.md#minimal-profile-m5-h3-and-the-image-location-m5-h11)),
+and answer (2) needs no image and no new disk. So H-N2 is the **coordinator's**
+decision, recorded in the C pin PR. Two outcomes make it an **owner** question
+instead, and the delegate stops C there: the capacity derivation does not fit
+lab02's existing data XFS without freeing space or adding a disk (D-01/D-02:
+"no additional hardware, VMs only"), or an answer would change the parent or
+another VM.
 
 ### C.2 The release-N install tool pin PR
 
@@ -340,13 +391,16 @@ What differs:
 | D.4–D.8 | as M5 D.4–D.8, then E | as there, plus the H-N2 rows |
 
 **Upgrade-check before the first start (D.3b).** `cp-prepare` creates an empty
-database; the control plane applies migrations only at its start
-(`cmd/control-plane/main.go:102`). Expected JSON on a fresh database:
+database (`scripts/lab/m5_lab02_install.py:787-788`). In the G3 tool the first
+apply is `vmctl bootstrap` inside `cp-start` (`scripts/lab/m5_lab02_install.py:843`,
+`cmd/vmctl/main.go:102`), before the unit starts; the control plane also
+applies at its own start (`cmd/control-plane/main.go:102`). So D.3b must run
+after `cp-prepare` and before `cp-start`. Expected JSON on a fresh database:
 
 - `applied_version: 0` (no `schema_migrations` table yet), `embedded_version`
-  equal to the number of lines in `$R/migrations.txt`;
+  equal to B.1's `Version` and to the number of lines in `$R/migrations.txt`;
 - `pending_migrations` lists every migration in order, names and SHA-256s; the
-  last entries are 0076–0080 (and 0081 only if `REV_N` has one);
+  last entries are 0076–0080, then every later migration B.1 listed, and nothing else;
 - `slow_migrations` holds exactly one entry, version 80, with
   `operations` and `operation_transitions` at `estimated_rows: 0` (a table that
   does not exist yet is empty: `migrations/upgrade_check.go:189-190`), every index
@@ -487,4 +541,7 @@ the report or the repository.
 This page was checked without lab access: each `path:line` citation was read
 in the tree at `996f27c4` and checked with the `internal/docscheck` citation
 logic; each command named here exists at the cited line or is listed as a gap.
-It has not been drilled.
+The independent review of #766 re-read every citation and command in the tree
+of `codex/network-retention-integration` at `41da46d4` (27 November), and
+re-ran the citation check in a `golang:1.27.3` container. It has not been
+drilled.

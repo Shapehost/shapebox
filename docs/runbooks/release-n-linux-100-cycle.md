@@ -61,23 +61,27 @@ A's API would be a new tool and a new review; it is not proposed here.
 | S1 | after LW14 (install A torn down) | no interaction with install A at all | LW14 is blocked on CKP-02 T3 source, so S1 is blocked too |
 | S2 | on lab03 (H-VM2) | parallel with group A | lab03 is not a pinned lab: `scripts/lab/lab_identity.py:6-7` admits only `agents-cloud-m0-01` and `agents-cloud-m0-02`; needs a source change and its own review |
 
-**H-SLOT** (coordinator) chooses. Recommendation: **S0**, accepting that a
-failure delays LW1 D. This changes the plan's order (LW8 disk before LW1–LW5);
-the plan's "LW1–LW5 passed" prerequisite existed because a failure would end
-install A early, which does not apply in S0.
+**H-SLOT: S0, APPROVED.** The coordinator decided on 27 November 2026, under
+the user's 22 November delegation: run the LW8 disk-half harness after release
+N is built (LW1 B) and **before install A is created** (LW1 D), accepting that
+a failure blocks LW1 D until its typed recovery and reviewed teardown are done.
+This changes the plan's order (LW8 disk before LW1 D–F and LW2–LW5); the
+plan's "LW1–LW5 passed" prerequisite existed because a failure would end
+install A early, which does not apply in S0. LW1 records the same decision
+([LW1 B.4](release-n-lab02-install.md#b4-the-lw8-disk-run-comes-before-d-h-slot)).
 
 ## Prerequisites
 
 | ID | Prerequisite | State |
 | --- | --- | --- |
 | P-LW1B | [LW1 B](release-n-lab02-install.md#b-release-n-and-candidates) passed: release N verified and extracted on lab02, minimal candidate `CANDIDATE_OK`, `guest-bootstrap` built from `REV_N` | LW1 |
-| P-SLOT | H-SLOT answered; for S0, no install A yet (LW1 A.4's pre-D pass) | coordinator |
+| P-SLOT | H-SLOT = S0 (approved, see above): no install A yet (LW1 A.4's pre-D pass) | answered |
 | P-DB | the disposable test database: `/opt/agents-cloud-lab/secrets/postgres-test.env` on lab02, naming a localhost database `agents_cloud_test` (the harness refuses any other: `scripts/lab/service_split_smoke.py:557-559`) | pre-check C.1; the network launcher reads the same file (`scripts/lab/checkpoint_network_two_cycle_launcher.py:107`) |
 | P-DISK | ≥ 64 GiB free on `/var/lib/agents-cloud` before the install (`scripts/lab/managed_checkpoint_fixture.py:23`, `:25-27`) | pre-check C.1 |
 | **G-L1** | **A disk-only launcher.** The only launcher is the network one: it always passes `--checkpoint-network --checkpoint-network-config` (`scripts/lab/checkpoint_network_two_cycle_launcher.py:69-70`) and takes `--cycles` 2 or 100 (`:140`). A reviewed `checkpoint_disk_cycle_launcher.py` derived from it: same source-manifest verification of the bundle, same `lab.BIN=root/'bin'`, same refusal to relay fixture output, same post-run re-hash of the bundle; argv without the two network flags; the result check requires `managed_checkpoint.completed: true` and 100 cycles (the network check's first half, `scripts/lab/checkpoint_network_cycle_count.py:5-9`), `passed`, `cleanup_verified` and `reservations_released` | **gap** |
 | **G-L2** | **A read-only progress payload** for E.2: reads `checkpoint-io-progress.json` under the run's work directory and counts `request-*` files in the harness's CLI state directory, with no guest exec | **gap** (the 15 November count was a coordinator's ad hoc read) |
 | G-L3 | Pins PR for G-L1, G-L2 and the bundle's `source-sha256.json` | gap |
-| H-WIN | window approval in the brief; for S0, also the explicit "a failure blocks LW1 D" acceptance | coordinator |
+| H-WIN | window approval in the brief (the "a failure blocks LW1 D" acceptance is part of the H-SLOT decision above) | coordinator |
 
 No other human input. H-WIT is only for the network half.
 
@@ -221,7 +225,7 @@ index:
 
 - `REV_N`, the bundle's `MANIFEST_SHA`, the three binary hashes, candidate pins,
   initrd hash, launcher and payload pins;
-- the H-SLOT answer;
+- the H-SLOT answer (S0, the coordinator's, 27 November, under the user's 22 November delegation);
 - the result's id, its SHA-256, `passed`, `cleanup_verified`, the 100 cycle
   records' durations (suspend, resume, collection) and resource measurements;
 - `helper_exec_budget` at start and end, every E.2 reading of the CLI request
@@ -255,5 +259,7 @@ It does not close M0-09: that needs dedicated hosts (LW18).
 
 Checked without lab access: every `path:line` citation was read in the tree at
 `996f27c4` and checked with the `internal/docscheck` citation logic; the
-harness flags and refusals were read in the source. The launcher command in D
-and the progress payload are gaps, named as such. Not drilled.
+harness flags and refusals were read in the source. The independent review of
+#766 re-read them at `41da46d4` (27 November) and re-ran the citation check in
+a `golang:1.27.3` container. The launcher command in D and the progress
+payload are gaps, named as such. Not drilled.
