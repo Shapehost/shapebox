@@ -3,6 +3,7 @@ package previewgateway
 import (
 	"context"
 	"crypto/x509"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
@@ -11,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,6 +43,19 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 		}
 		if r.Header.Get("Authorization") != "" || strings.Contains(r.Header.Get("Cookie"), CookieName) || r.Header.Get("X-Forwarded-Host") != "" {
 			http.Error(w, "credential leak", 500)
+			return
+		}
+		if r.URL.Path == "/early" {
+			// A guest 103 Early Hints carrying headers sanitizeResponse
+			// would refuse or strip on a final answer.
+			w.Header().Set("Set-Cookie", "app=x; Domain=preview.test")
+			w.Header().Set("Clear-Site-Data", `"*"`)
+			w.Header().Set("Link", "</a.css>; rel=preload")
+			w.WriteHeader(http.StatusEarlyHints)
+			for _, k := range []string{"Set-Cookie", "Clear-Site-Data", "Link"} {
+				w.Header().Del(k)
+			}
+			io.WriteString(w, "guest-marker")
 			return
 		}
 		if r.URL.Path == "/redirect" {
@@ -119,12 +135,17 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	defer server.Close()
 	client := server.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	paths := []string{"/", "/redirect"}
+	paths := []string{"/", "/redirect", "/early"}
 	if revokeDuringOpen {
 		paths = []string{"/"}
 	}
 	for _, path := range paths {
-		req, _ := http.NewRequestWithContext(ctx, "GET", server.URL+path, nil)
+		var informational []string
+		trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, h textproto.MIMEHeader) error {
+			informational = append(informational, fmt.Sprint(code, h))
+			return nil
+		}}
+		req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), "GET", server.URL+path, nil)
 		req.AddCookie(&http.Cookie{Name: CookieName, Value: "private"})
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		req.Header.Set("Authorization", "dashboard-secret")
@@ -146,6 +167,14 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 		}
 		if path == "/" && (resp.StatusCode != 200 || string(body) != "guest-marker") {
 			t.Fatal(resp.StatusCode, string(body))
+		}
+		// The gateway forwards no informational answer: ReverseProxy would
+		// copy its headers before ModifyResponse runs.
+		if len(informational) != 0 {
+			t.Fatal("forwarded a guest 1xx", path, informational)
+		}
+		if path == "/early" && (resp.StatusCode != 200 || string(body) != "guest-marker" || resp.Header.Get("Set-Cookie") != "" || resp.Header.Get("Clear-Site-Data") != "" || resp.Header.Get("Link") != "" || resp.Header.Get("Strict-Transport-Security") != hsts) {
+			t.Fatal("early hints leaked into the final answer", resp.StatusCode, string(body), resp.Header)
 		}
 		if path == "/redirect" && (resp.StatusCode != 302 || resp.Header.Get("Location") != "https://unrelated.invalid/") {
 			t.Fatal("redirect followed")

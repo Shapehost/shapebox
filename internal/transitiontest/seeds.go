@@ -1,6 +1,7 @@
 package transitiontest
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -9,14 +10,11 @@ import (
 // seedValues runs the fixture builders once and indexes every struct value
 // reachable from their results by type. Fuzz targets use it to seed request
 // bodies with real, self-consistent commands, executions and receipts
-// (SEC-14). A builder that refuses its own fixture is skipped, not fatal: the
-// lifecycle and transition builder tests own their validity.
+// (SEC-14). A builder that panics (refuses its own fixture) fails every
+// caller, so a broken builder cannot silently shrink the seed corpus.
 var seedValues = sync.OnceValue(func() map[reflect.Type]reflect.Value {
 	var roots []any
-	try := func(build func() []any) {
-		defer func() { _ = recover() }()
-		roots = append(roots, build()...)
-	}
+	try := func(build func() []any) { roots = append(roots, runSeedBuilder(len(roots), build)...) }
 	r := OrdinaryResume()
 	r.MachineCommandSHA256 = strings.Repeat("9", 64) // bound, as the CP issues it
 	try(func() []any { c, v := Resume(); return []any{c, v} })
@@ -86,6 +84,17 @@ var seedValues = sync.OnceValue(func() map[reflect.Type]reflect.Value {
 	}
 	return out
 })
+
+// runSeedBuilder runs one seed builder and re-panics with its position if the
+// builder panics.
+func runSeedBuilder(at int, build func() []any) []any {
+	defer func() {
+		if r := recover(); r != nil {
+			panic(fmt.Sprintf("transitiontest: seed builder after %d roots panicked: %v", at, r))
+		}
+	}()
+	return build()
+}
 
 // FillSeed sets dst (a pointer to a struct) to a fixture value of its type,
 // or else sets each of its exported fields, and pointers to them, that has a
