@@ -72,6 +72,23 @@ func TestTerminalGrantsBoundIdentityAndAuthorityExpiry(t *testing.T) {
 	if _, e = s.AuthorizeTerminalRequest(ctx, p, execProject, start.MachineID, r.ID, attachment.ID, changed); e == nil {
 		t.Fatal("foreign incarnation signed")
 	}
+	// An account disabled directly in SQL with its sessions left unrevoked
+	// no longer authorizes terminal requests or tickets (principal recheck).
+	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id=$1`, p.User.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeTerminalRequest(ctx, p, execProject, start.MachineID, r.ID, attachment.ID, q); e == nil {
+		t.Fatal("disabled account signed")
+	}
+	if _, e = s.IssueTerminalTicket(ctx, p, execProject, start.MachineID, r.ID, "control"); e == nil {
+		t.Fatal("disabled account ticketed")
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET disabled_at=NULL WHERE id=$1`, p.User.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeTerminalRequest(ctx, p, execProject, start.MachineID, r.ID, attachment.ID, q); e != nil {
+		t.Fatal("re-enabled account refused", e)
+	}
 	if _, e = db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, p.SessionID); e != nil {
 		t.Fatal(e)
 	}

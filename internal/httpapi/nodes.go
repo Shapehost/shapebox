@@ -193,6 +193,27 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"receipt": receipt, "replayed": replayed})
 		return
 	}
+	if r.URL.Path == "/v1/nodes/commands/vmm-exit" {
+		// INS-40: the helper's typed exit class of the node's own machine's
+		// dead VMM. Recorded only; the answer carries no machine state, and
+		// nothing is restarted or released.
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		var input machines.VMMExitReport
+		if !decode(w, r, &input) {
+			return
+		}
+		replayed, err := h.machines.RecordVMMExit(r.Context(), r.TLS.PeerCertificates[0], input)
+		if err != nil {
+			machineError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"recorded": true, "replayed": replayed})
+		return
+	}
 	if r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")

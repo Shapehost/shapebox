@@ -210,7 +210,7 @@ service:
    another identity still stops the agent, with `revocation marker names node
    …, not the installed identity`.
 3. Issue a new enrollment ticket and install again with a fresh service plan.
-   The node gets a **new** node ID.
+   The node gets a **new** node ID. To move every node to a new node CA this way, see [node CA replacement](../runbooks/node-ca-replacement.md) (not drilled).
 
 ## Certificate rotation (renewal)
 
@@ -1057,3 +1057,9 @@ restore. RAM checkpoints never move. No live migration exists.
   the helper restart, is only a drill specification
   ([resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)).
   No product command rotates the key ([known gaps](known-gaps.md#trust-and-keys)).
+- Node CA replacement before the CA expires
+  ([OPS-36](../security/findings-register.md#ops-36)): until the rotation of
+  OPS-05 K2b and K3 reaches every node, the only path is to re-enroll every
+  node under a new CA. The written procedure is
+  [node CA replacement](../runbooks/node-ca-replacement.md). It has **not been
+  drilled**.

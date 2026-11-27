@@ -88,3 +88,59 @@ func TestProvisioningPrivateMetadataAndServerReplay(t *testing.T) {
 		t.Fatal("invalid input reached server")
 	}
 }
+
+func TestProvisionUserDisableRouteAndTarget(t *testing.T) {
+	var paths, keys []string
+	var specs []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		var b struct {
+			Key      string          `json:"key"`
+			Spec     json.RawMessage `json:"spec"`
+			Password string          `json:"password"`
+		}
+		json.NewDecoder(r.Body).Decode(&b)
+		if b.Password != "" {
+			t.Error("password sent for disable")
+		}
+		paths, keys, specs = append(paths, r.URL.Path), append(keys, b.Key), append(specs, string(b.Spec))
+		w.Write([]byte(`{"id":"receipt","action":"user.disable"}`))
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	ctx := context.Background()
+	if e := c.Login(ctx, "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	user := strings.Repeat("ab", 16)
+	if _, e := c.Provision(ctx, "disable-one", "user-disable", "", user, []byte(`{}`)); e != nil {
+		t.Fatal(e)
+	}
+	if len(paths) != 1 || paths[0] != "/v1/admin/users/"+user+"/disable" || specs[0] != `{}` {
+		t.Fatal("disable request", paths, specs)
+	}
+	// Another target under the same request name is a different operation.
+	other := strings.Repeat("cd", 16)
+	if _, e := c.Provision(ctx, "disable-one", "user-disable", "", other, []byte(`{}`)); e == nil {
+		t.Fatal("request name reused for another account")
+	}
+	for _, bad := range []struct{ project, user, raw string }{
+		{"", "", `{}`},
+		{"", "not-an-id", `{}`},
+		{user, user, `{}`},
+		{"", user, `{"role":"viewer"}`},
+		{"", user, `{"email":"a@b.test"}`},
+		{"", user, `{"password":"never for disable"}`},
+	} {
+		if _, e := c.Provision(ctx, "bad", "user-disable", bad.project, bad.user, []byte(bad.raw)); e == nil {
+			t.Fatal("invalid disable accepted", bad)
+		}
+	}
+	if len(paths) != 1 {
+		t.Fatal("invalid input reached server", paths)
+	}
+}
