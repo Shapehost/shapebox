@@ -222,7 +222,7 @@ func tenantNetworkTombstonePath(owner, id string) string {
 // tenantNetworkTombstones parses owner's tenant network tombstones from the
 // captured inventory. Each is a root-owned 0600 canonical pool claim named
 // <id>.json in a root-owned 0700 directory, of the active shape (a stage
-// shape refuses as unsupported, exactly as staged pool phases do), for a
+// shape refuses as unsupported: the prune never tombstones a restore), for a
 // restricted route of this owner.
 func (s *recoveryInventorySnapshot) tenantNetworkTombstones(owner RecoveryOwnerProfile, routes map[string]RecoveryFleetRoute) (map[string]poolClaim, error) {
 	dir := "fleet/" + owner.OwnerOperationID + "/" + tenantNetworkReleasedFamily
