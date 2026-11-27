@@ -278,6 +278,7 @@ def container_build(cfg, run):
 
 
 # Everything build.sh puts into /out (M3 C.1's listing plus guest-bootstrap and the dry step).
+ED25519_PKCS8_PREFIX = bytes.fromhex('302e020100300506032b657004220420')
 OUT_NAMES = frozenset({'.', './release-signing-test.pub.pem', './guest-bootstrap', './reboot-inventory-inspect', './upgrade-check-dry.txt',
                        './build-a', './build-b', './build-a.result.json', './build-b.result.json'})
 
@@ -294,8 +295,11 @@ def extract(release):
             require(not re.search(r'(^|/)[^/]*\.key$|PRIVATE', m.name), 'private key in the output: ' + m.name)
         for m in members:
             if m.isfile():
-                data = tar.extractfile(m).read(64)
-                require(b'PRIVATE KEY' not in data, 'private key material in the output: ' + m.name)
+                # The whole file, not only its head: a PEM block or the PKCS#8 DER prefix of
+                # an Ed25519 private key anywhere in an output refuses.
+                data = tar.extractfile(m).read()
+                require(b'PRIVATE KEY' not in data and ED25519_PKCS8_PREFIX not in data,
+                        'private key material in the output: ' + m.name)
         for m in members:
             if m.name == '.':
                 continue

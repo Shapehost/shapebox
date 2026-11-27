@@ -268,6 +268,9 @@ class BuildTests(unittest.TestCase):
                  (dict(extra={'./release-signing-test.key': b'k'}), 'unexpected output entry'),
                  (dict(extra={'./build-a/k.pem': b'-----BEGIN PRIVATE KEY-----\n'}), 'private key'),
                  (dict(extra={'./build-a/release-signing-test.key': b'raw'}), 'private key in the output'),
+                 # past the first 64 bytes (the original check read only those)
+                 (dict(extra={'./build-a.result.json': b'{' + b' ' * 4096 + b'"k":"-----BEGIN PRIVATE KEY-----"}'}), 'private key material'),
+                 (dict(extra={'./build-a/x.bin': b'\0' * 100 + bytes.fromhex('302e020100300506032b657004220420') + b'\1' * 32}), 'private key material'),
                  (dict(source_commit='f' * 40), 'source_commit'),
                  (dict(version='v0.0.0-lab+m5.ffffffff'), 'manifest version'),
                  (dict(drop=('bin/control-plane-recovery',)), 'lacks bin/control-plane-recovery'),
