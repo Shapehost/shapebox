@@ -45,7 +45,7 @@ func TestPlanFreshFailedInstall(t *testing.T) {
 	if strings.Join(archives, ",") != fxData+"/service-install" {
 		t.Fatalf("archives %q", archives)
 	}
-	if p.CP.Enrollment != EnrollmentNeverEnrolled || p.CP.RequiredStep != "enrollment_ticket_cancel" || p.CP.Binding != "unbound" {
+	if p.CP.Enrollment != EnrollmentNeverEnrolled || p.CP.RequiredStep != "enrollment_ticket_cancel" || p.CP.Binding != BindingUnbound {
 		t.Fatalf("cp %+v", p.CP)
 	}
 }
@@ -149,6 +149,7 @@ func TestPlanCompletedInstall(t *testing.T) {
 	want := []string{
 		"unit_stop:unit:" + serviceinstall.NodeUnitName, "unit_stop:unit:" + serviceinstall.HelperUnitName,
 		"reset_failed:unit:" + serviceinstall.NodeUnitName, "reset_failed:unit:" + serviceinstall.HelperUnitName,
+		"verify_stopped:cgroup:" + serviceinstall.HelperUnitName,
 		"archive:" + cfg, "archive:" + serviceinstall.TeardownUnitDir + "/" + serviceinstall.HelperUnitName,
 		"archive:" + serviceinstall.TeardownWantsDir + "/" + serviceinstall.HelperUnitName,
 		"archive:" + serviceinstall.TeardownWantsDir + "/" + serviceinstall.NodeUnitName,
@@ -156,7 +157,7 @@ func TestPlanCompletedInstall(t *testing.T) {
 		"archive:" + serviceinstall.TeardownReleaseRoot, "archive:" + fxData + "/service-agent",
 		"archive:" + serviceinstall.TeardownMountTarget, "archive:" + fxData + "/service-install", "daemon_reload:systemd",
 	}
-	sort.Strings(want[4:12])
+	sort.Strings(want[5:13])
 	if strings.Join(kinds, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("actions:\n%s\nwant:\n%s", strings.Join(kinds, "\n"), strings.Join(want, "\n"))
 	}
