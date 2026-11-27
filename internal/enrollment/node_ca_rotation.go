@@ -103,16 +103,16 @@ type NodeCARetiredView struct {
 
 // NodeCARotationStatus is the read-only rotation view.
 type NodeCARotationStatus struct {
-	Phase      string              `json:"phase"`
-	Generation int64               `json:"generation"`
-	From       *NodeCAIdentityView `json:"from,omitempty"`
-	To         *NodeCAIdentityView `json:"to,omitempty"`
-	StagedAt   *time.Time          `json:"staged_at,omitempty"`
-	StagedBy   string              `json:"staged_by,omitempty"`
-	CutOverAt  *time.Time          `json:"cut_over_at,omitempty"`
-	CutOverBy  string              `json:"cut_over_by,omitempty"`
-	UpdatedAt  time.Time           `json:"updated_at"`
-	Active     *NodeCAIdentityView `json:"active,omitempty"`
+	Phase      string               `json:"phase"`
+	Generation int64                `json:"generation"`
+	From       *NodeCAIdentityView  `json:"from,omitempty"`
+	To         *NodeCAIdentityView  `json:"to,omitempty"`
+	StagedAt   *time.Time           `json:"staged_at,omitempty"`
+	StagedBy   string               `json:"staged_by,omitempty"`
+	CutOverAt  *time.Time           `json:"cut_over_at,omitempty"`
+	CutOverBy  string               `json:"cut_over_by,omitempty"`
+	UpdatedAt  time.Time            `json:"updated_at"`
+	Active     *NodeCAIdentityView  `json:"active,omitempty"`
 	VerifyOnly []NodeCAIdentityView `json:"verify_only"`
 	// ByIssuer counts usable certificates of non-revoked nodes by
 	// issuer_sha256, at most maxIssuerRows rows (most certificates first).
@@ -184,13 +184,13 @@ func NodeCARotationPhase(ctx context.Context, db *sql.DB) (string, error) {
 }
 
 type rotationRow struct {
-	phase                string
-	generation           int64
-	fromCA, fromSPKI     []byte
-	toCA, toSPKI         []byte
-	stagedAt, cutOverAt  sql.NullTime
-	stagedBy, cutOverBy  sql.NullString
-	updatedAt            time.Time
+	phase               string
+	generation          int64
+	fromCA, fromSPKI    []byte
+	toCA, toSPKI        []byte
+	stagedAt, cutOverAt sql.NullTime
+	stagedBy, cutOverBy sql.NullString
+	updatedAt           time.Time
 }
 
 func readRotation(ctx context.Context, q interface {
