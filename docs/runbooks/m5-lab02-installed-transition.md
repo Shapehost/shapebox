@@ -6847,34 +6847,35 @@ a W2′ value):
 The G3 tool and the driver are Python files sealed by their hash, so nothing
 is built twice.
 
-**Step 6b preparation (24 November).** The re-pin PR was drafted before
-M5-H2 and W1″, and it stays a draft until both are done. What it fills now
-comes from the G12 REV_S3 delta (E4, reproduced twice) and the REV_S3 audit
+**Step 6b values (prepared 24 November, completed 27 November).** The re-pin
+PR was drafted before M5-H2 and W1″. M5-H2 for the REV_S3 pair was given on
+24 November (after condition 6, #641), and the W1″ report
+([`m5-lab02-w1pp-2026-11-27.md`](../reports/m5-lab02-w1pp-2026-11-27.md),
+#768, merged `0fad8fae`) records B.2 passed and C.2 passed in re-run r3. The
+values come from the G12 REV_S3 delta (E4, reproduced twice), the REV_S3 audit
 (`audit_evidence_sha256`
 `9728bf92e17d259324a9bfd04d3cd5bb9e910ac2545334604444a10df3465960`;
-`7a9bf7f1…` is void):
+`7a9bf7f1…` is void) and that report:
 
-| Value | Filled now | Waits for |
+| Value | REV_S3 value | Source |
 | --- | --- | --- |
-| `RELEASE_VERSION` | `v0.0.0-lab+m5.3cadf7d1` | — |
-| `RELEASE_PINS` `bin/control-plane` | `1df716aee489c20d9587e59c85d9e6f96cf174178c1974fbf8e6c6159c2d1e13` | W1″'s signed manifest confirms (condition 1) |
-| `RELEASE_PINS` `bin/vmctl`, `RELEASE_COMPANION_SHA` | `8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8` | the same |
-| `RELEASE_PINS` `bin/node-agent` (`HELPER_A3`) | `6f5f440d0e42118dfc2aec1133aae92c6b4b8614ce205680cb56ffb7517abfa8` | the same |
-| `HELPER_B3` (install test, H.1, I.1) | `6859487caeadd309ae51c188dafd530bf7173611079eb299fb7dd39252430c65` | — |
-| unit, sysusers, `GUEST_AGENT_SHA`, `CANDIDATE_*` | unchanged (`6178afe7…`, `648519ac…`, `656c6a33…`, `candidate-aXSTmFd4`) | W1″'s guest-agent binding check |
+| `RELEASE_VERSION` | `v0.0.0-lab+m5.3cadf7d1` | E4; W1″ B.2 `VER` |
+| `RELEASE_PINS` `bin/control-plane` | `1df716aee489c20d9587e59c85d9e6f96cf174178c1974fbf8e6c6159c2d1e13` | E4; W1″ release bindings (equal) |
+| `RELEASE_PINS` `bin/vmctl`, `RELEASE_COMPANION_SHA` | `8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8` | E4; W1″ release bindings and B.2 companion |
+| `RELEASE_PINS` `bin/node-agent` (`HELPER_A3`) | `6f5f440d0e42118dfc2aec1133aae92c6b4b8614ce205680cb56ffb7517abfa8` | audit A3.2; W1″ release bindings |
+| `HELPER_B3` (install test, H.1, I.1) | `6859487caeadd309ae51c188dafd530bf7173611079eb299fb7dd39252430c65` | audit A3.2; W1″ release bindings (B3) |
+| unit, sysusers, `GUEST_AGENT_SHA`, `CANDIDATE_*` | unchanged (`6178afe7…`, `648519ac…`, `656c6a33…`, `candidate-aXSTmFd4`) | W1″ release bindings and C.2's guest-agent reuse check |
 | `AUDIT`, `AUDIT_EVIDENCE_SHA` (install test) | `m5-helper-pair-audit-rev-s3.md`, `9728bf92…` | M5-H2 (step 5) |
-| `RELEASE_ARCHIVE_SHA`, `RELEASE_MANIFEST_SHA`, `RELEASE_KEY_ID` | `PLACEHOLDER` (`require_pins` refuses) | W1″ B.2 |
-| `RELEASE_DIR_NAME` (`release-m3-3cadf7d1-<DAY1>`) | `PLACEHOLDER` | W1″ C.2 |
-| `W1PP_REPORT` (install test) | `None` | the W1″ report |
-| `RA`, `V`, the G14 `vmctl_sha256` | — | W1″ B.2 (`vmctl-darwin`) |
+| `RELEASE_ARCHIVE_SHA` | `bdaf753278515e18b6e2f01b2cfb2b2182fcda6e81fd9d8a1fc542c21dba2894` | W1″ B.2 archive |
+| `RELEASE_MANIFEST_SHA` | `05edceb2e0f1777a26229d028eda6fce3ca3dc4679d9f4434fe32364fc27d982` | W1″ B.2 manifest; the appendix's verbatim manifest |
+| `RELEASE_KEY_ID` | `7c09a3613a1bfb9abadbea53320aaee7d61f7fe7d195babcd3102a8d2d31762a` | W1″ B.2 `key_id` |
+| `RELEASE_DIR_NAME` | `release-m3-3cadf7d1-20261124` (`DAY1` `20261124`) | W1″ frozen inputs (`DAY1`); C.2 r3 release dir on lab02 |
+| `W1PP_REPORT` (install test) | `docs/reports/m5-lab02-w1pp-2026-11-27.md` | #768 |
+| `RA`, `V`, the G14 `vmctl_sha256` | runbook values only, not in this PR: `RA=~/.local/share/agents-cloud-tools/m3-release-3cadf7d1-20261124`, `V=$RA/tools/vmctl-darwin` `89b1e70a…c951` | W1″ B.2 (`vmctl-darwin`) |
 | `TOOL_SHA`, the two G3 pin rows | `<pinned at merge>` | the pins PR after the re-pin merges |
 
-Until W1″ fills them, four install tests fail by design: the three that read
-the W1″ report (they fail in `w1pp_report()`) and
-`test_preflight_reports_pins_sizes_and_lab_paths_without_changes` (real pins
-must be complete). `TestM5InstallInputsAreFrozen` also refuses the tool's
-release block while it holds `PLACEHOLDER` statements, where the frozen copy
-holds values.
+W2″ and later windows use lab02 boot `462f4777-1321-45d4-9d3e-eb7388c580bf`,
+which the W1″ report records as accepted.
 
 ### REV_S3 G5 change: the preflight digest print
 
