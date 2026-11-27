@@ -100,12 +100,15 @@ func sec15PrepRoutes(issued, expires time.Time) map[string]sec15PrepRoute {
 
 func TestSEC15PreparationGrantReplayToAnotherGenerationAndAfterExpiry(t *testing.T) {
 	s := sec15Signer(t)
-	now := time.Now().UTC()
+	// The fixture commands are stamped when they are built and a request may
+	// not predate its command, so the window starts just after them.
+	now := time.Now().UTC().Add(300 * time.Millisecond)
 	window := 1500 * time.Millisecond
 	routes := sec15PrepRoutes(now, now.Add(window))
 	if len(routes) != 11 {
 		t.Fatal("preparation scopes", len(routes))
 	}
+	time.Sleep(time.Until(now) + 10*time.Millisecond)
 	type replay struct {
 		r    sec15PrepRoute
 		body any
