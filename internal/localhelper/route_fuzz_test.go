@@ -39,8 +39,9 @@ type operationBody struct {
 }
 
 // helperRoutes lists every helper route that decodes a node-agent JSON body
-// with MaxBytesReader and a strict decoder. Not listed: the four reboot routes
-// (their handlers need a real RebootRecoveryPolicy and preparation manager;
+// with MaxBytesReader and a strict decoder. Not listed: the reboot prepare and
+// commit routes (their preparation manager runs a background worker with one
+// process-wide session, so an input's answer depends on the ones before it;
 // the graph they carry is FuzzDecodeRecoveryGraph's), the publication restore
 // write framing (FuzzPublicationRestoreWrite), and the routes without a body.
 func helperRoutes() []helperRoute {
@@ -90,6 +91,11 @@ func helperRoutes() []helperRoute {
 	add(72*kib, newOf[FileStreamWarmCleanupRequest](), fileStreamWarmPath)
 	add(72*kib, newOf[QualificationProvenanceRequest](), qualificationProvenancePath)
 	add(64*kib, newOf[hostruntime.TransitionEvidenceRequest](), transitionEvidencePath)
+	// Reboot recovery, served with a policy that holds no state directory;
+	// the fuzz generation observation fails, so a valid execution stops
+	// before authorization and before any host state is opened.
+	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootRetirementExecution](), rebootRetirementPath)
+	add(hostruntime.MaxRebootAuthorityBytes, newOf[hostruntime.RebootCollectionExecution](), rebootCollectionPath)
 	// Checkpoint lifecycle.
 	add(256*kib, newOf[hostruntime.CheckpointCleanupCommand](), ckp+"cleanup-lookup")
 	add(256*kib, newOf[RuntimeCheckpointCleanupRequest](), ckp+"cleanup")
@@ -232,8 +238,9 @@ type helperRouteResult struct {
 
 func fuzzHelperHandler(fake *fuzzRuntime, trust RuntimeTrust) *runtimeHandler {
 	return &runtimeHandler{
-		manager: fake,
-		trust:   trust,
+		manager:        fake,
+		trust:          trust,
+		rebootRecovery: &hostruntime.RebootRecoveryPolicy{NodeID: trust.NodeID, PublicKey: trust.PublicKey},
 		generation: func(context.Context) (hostruntime.GenerationObservation, error) {
 			return hostruntime.GenerationObservation{}, errFuzzRuntime
 		},
@@ -471,8 +478,8 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 	// Every route has a seed the handler decodes (an answer other than its
 	// decode refusal, or a valid request for sameRefusal), so the checks after
 	// decoding are in the seed corpus.
-	if len(deep) < 101 {
-		t.Errorf("only %d routes have a seed the handler decodes, want at least 101", len(deep))
+	if len(deep) < 103 {
+		t.Errorf("only %d routes have a seed the handler decodes, want at least 103", len(deep))
 	}
 	var shallow []string
 	for path := range seen {

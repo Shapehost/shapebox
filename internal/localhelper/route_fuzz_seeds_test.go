@@ -173,5 +173,11 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	out[ckp+"ordinary-resume-recovery-prepare"] = ordinaryResumeRecoveryPrepareRequest{Request: orq, Grant: ck(executiongrant.OrdinaryResumeRecoveryPrepareScope, orq.SHA256())}
 	orrq := hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{Version: 1, Repair: repair, Request: hostruntime.OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: repair.Command, IssuedAt: now, ExpiresAt: until}}
 	out[ckp+"ordinary-resume-recovery-repair-prepare"] = ordinaryResumeRecoveryRepairPrepareRequest{Request: orrq, Grant: ck(executiongrant.OrdinaryResumeRecoveryRepairPrepareScope, orrq.SHA256())}
+	// Reboot recovery: no package fixture builds a valid graph-bound command,
+	// so the seeds are version 3 executions, which decode and then get the
+	// handler's typed version 3 refusal.
+	v3 := hostruntime.RebootRegistrationVersion3
+	out[rebootRetirementPath] = hostruntime.RebootRetirementExecution{Command: hostruntime.RebootRetirementCommand{Version: 2, Registration: hostruntime.RecoveryRootRegistration{Version: v3}}}
+	out[rebootCollectionPath] = hostruntime.RebootCollectionExecution{Command: hostruntime.RebootCollectionCommand{Version: 1, Registration: hostruntime.RecoveryRootRegistration{Version: v3}}}
 	return out
 }
