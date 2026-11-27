@@ -267,6 +267,11 @@ func TestQualificationAnchorLedgerGuards(t *testing.T) {
 		t.Fatal("anchor with its pair in the ledger under another challenge and spelling refused", e)
 	}
 	// Immutability and TRUNCATE, directly and through every CASCADE path.
+	// Since 0081 and 0082 a CASCADE from qualifications or nodes also reaches
+	// the publication credential holders and retained checkpoint history,
+	// whose guards may refuse first. Each guard alone is proven by
+	// TestQualificationAnchorGuardBypassAttempts
+	// (truncate_cascade_each_guard_alone).
 	for name, tc := range map[string]struct {
 		q          string
 		constraint []string
@@ -275,8 +280,8 @@ func TestQualificationAnchorLedgerGuards(t *testing.T) {
 		"delete":                          {`DELETE FROM node_qualification_anchors`, []string{"node_qualification_anchor_immutable"}},
 		"truncate":                        {`TRUNCATE node_qualification_anchors`, []string{"node_qualification_anchor_immutable"}},
 		"truncate_tombstones_cascade":     {`TRUNCATE node_qualification_tombstones CASCADE`, []string{"node_qualification_tombstone_immutable", "node_qualification_anchor_immutable"}},
-		"truncate_qualifications_cascade": {`TRUNCATE node_qualifications CASCADE`, []string{"node_qualification_tombstone_immutable", "node_qualification_anchor_immutable"}},
-		"truncate_nodes_cascade":          {`TRUNCATE nodes CASCADE`, []string{"node_qualification_tombstone_immutable", "node_qualification_anchor_immutable"}},
+		"truncate_qualifications_cascade": {`TRUNCATE node_qualifications CASCADE`, []string{"node_qualification_tombstone_immutable", "node_qualification_anchor_immutable", "retained_history_truncate", "snapshot_publication_credential_holders_kept"}},
+		"truncate_nodes_cascade":          {`TRUNCATE nodes CASCADE`, []string{"node_qualification_tombstone_immutable", "node_qualification_anchor_immutable", "retained_history_truncate", "snapshot_publication_credential_holders_kept"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, e := db.ExecContext(ctx, tc.q)
