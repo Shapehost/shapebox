@@ -75,7 +75,8 @@ func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicK
 // Verify authenticates compressed bytes before decompressing and validates every
 // regular file against the signed list. No files are written. A release that carries
 // a compatibility record (CompatPath) verifies only if the record passes the strict
-// reader; VerifyWithCompat also returns it.
+// reader; VerifyWithCompat also returns it. A FormatSBOM manifest verifies only if
+// every binary's SBOM is present and describes that binary (see FormatSBOM).
 func Verify(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, error) {
 	m, _, e := VerifyWithCompat(ctx, mp, sp, ap, pub, want)
 	return m, e
@@ -93,17 +94,21 @@ func VerifyWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.Public
 	if e != nil {
 		return Manifest{}, nil, e
 	}
-	var captured []byte
-	// Without a record, unpack keeps its own verify-only path.
+	captured := map[string][]byte{}
+	paths := capturedPaths(m, entry)
+	// Without a record or required SBOMs, unpack keeps its own verify-only path.
 	var put func(Entry, io.Reader) error
-	if entry != nil {
-		put = captureCompat(nil, &captured)
+	if len(paths) != 0 {
+		put = captureFiles(nil, paths, captured)
 	}
 	if e = unpack(ctx, f, m, put); e != nil {
 		return Manifest{}, nil, e
 	}
-	record, e := decodeCaptured(m, entry, captured)
+	record, e := decodeCaptured(m, entry, captured[CompatPath])
 	if e != nil {
+		return Manifest{}, nil, e
+	}
+	if e = checkCaptured(m, captured); e != nil {
 		return Manifest{}, nil, e
 	}
 	return m, record, nil
@@ -314,12 +319,15 @@ func extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want
 		}
 		return e
 	}
-	var captured []byte
-	if e = unpack(ctx, f, m, captureCompat(put, &captured)); e != nil {
+	captured := map[string][]byte{}
+	if e = unpack(ctx, f, m, captureFiles(put, capturedPaths(m, entry), captured)); e != nil {
 		return Manifest{}, nil, e
 	}
-	record, e := decodeCaptured(m, entry, captured)
+	record, e := decodeCaptured(m, entry, captured[CompatPath])
 	if e != nil {
+		return Manifest{}, nil, e
+	}
+	if e = checkCaptured(m, captured); e != nil {
 		return Manifest{}, nil, e
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
