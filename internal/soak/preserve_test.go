@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -498,18 +499,7 @@ func TestPreserveRecordOmitsSnapshotsTheDrainDeleted(t *testing.T) {
 		t.Fatalf("snapshots %q %q: %v %v", s1, s2, err1, err2)
 	}
 	api := refuseOneSnapshot{f, s2}
-	c := testConfig(t, Target{Name: "control-plane", URL: "http://127.0.0.1:1/metrics"})
-	c.DrainTimeout = Duration{5 * time.Second}
-	c.PreserveOnFailure = true
-	rec, err := OpenRecorder(c.OutputDirectory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rec.Close()
-	r := &Runner{Cfg: c, API: api, Rec: rec}
-	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{s1: mid, s2: mid}}
-	m := r.fleet.addCreated(mid)
-	r.fleet.release(m, "stopped", false)
+	r, c := drainRunner(t, api, true, map[string]string{mid: "stopped"}, map[string]string{s1: mid, s2: mid})
 	if left := r.drain(ctx); left != 0 {
 		t.Fatalf("remaining %d", left)
 	}
@@ -550,18 +540,7 @@ func TestPreserveFailedDrainResumeKeepsMachine(t *testing.T) {
 	mid, _, _ := f.Create(ctx)
 	f.machines[mid].Observed = "suspended"
 	f.failAct = func(_ *fakeCluster, action, _ string) bool { return action == "resume" }
-	c := testConfig(t, Target{Name: "control-plane", URL: "http://127.0.0.1:1/metrics"})
-	c.DrainTimeout = Duration{5 * time.Second}
-	c.PreserveOnFailure = true
-	rec, err := OpenRecorder(c.OutputDirectory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rec.Close()
-	r := &Runner{Cfg: c, API: f, Rec: rec}
-	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
-	m := r.fleet.addCreated(mid)
-	r.fleet.release(m, "suspended", false)
+	r, c := drainRunner(t, f, true, map[string]string{mid: "suspended"}, nil)
 	if left := r.drain(ctx); left != 0 {
 		t.Fatalf("remaining %d", left)
 	}
@@ -576,4 +555,133 @@ func TestPreserveFailedDrainResumeKeepsMachine(t *testing.T) {
 	if err != nil || p.Failure.Action != "drain_resume" || len(p.Kept) != 1 || p.Kept[0].State != "recovery_required" {
 		t.Fatalf("record %+v: %v", p, err)
 	}
+}
+
+// drainRunner returns a runner whose fleet holds the given harness machines
+// (ID -> state) and snapshots (ID -> machine ID), ready for a direct drain.
+func drainRunner(t *testing.T, api API, preserve bool, machines, snapshots map[string]string) (*Runner, Config) {
+	t.Helper()
+	c := testConfig(t, Target{Name: "control-plane", URL: "http://127.0.0.1:1/metrics"})
+	c.DrainTimeout = Duration{5 * time.Second}
+	c.PreserveOnFailure = preserve
+	rec, err := OpenRecorder(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rec.Close() })
+	r := &Runner{Cfg: c, API: api, Rec: rec}
+	if snapshots == nil {
+		snapshots = map[string]string{}
+	}
+	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: snapshots}
+	ids := make([]string, 0, len(machines))
+	for id := range machines {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		r.fleet.release(r.fleet.addCreated(id), machines[id], false)
+	}
+	return r, c
+}
+
+func TestPreserveKeptMachineIsNeverClaimed(t *testing.T) {
+	// A worker that passed its steady check just before the failure must
+	// not pick the kept machine for another action.
+	f := &fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
+	m := f.addCreated("m0001")
+	f.release(m, "running", false)
+	m.kept = true
+	if got := f.claim(func(int) int { return 0 }, "running", "stopped", "suspended"); got != nil {
+		t.Fatalf("claimed kept machine %s", got.id)
+	}
+}
+
+func TestPreserveFailedDrainDeleteKeepsAndIsNotRemaining(t *testing.T) {
+	// The first failure is a drain delete: its machine is kept, so it is
+	// not counted in drain_remaining. A second machine whose delete also
+	// fails is not kept (only the first failure keeps) and does count.
+	f := newFakeCluster()
+	ctx := context.Background()
+	a, _, _ := f.Create(ctx)
+	b, _, _ := f.Create(ctx)
+	f.failAct = func(_ *fakeCluster, action, _ string) bool { return action == "delete" }
+	r, c := drainRunner(t, f, true, map[string]string{a: "running", b: "running"}, nil)
+	if left := r.drain(ctx); left != 1 {
+		t.Fatalf("drain remaining %d, want 1 (the second, unkept failure)", left)
+	}
+	if err := r.finishPreserved(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil || p.Failure.Action != "drain_delete" || len(p.Kept) != 1 || p.Kept[0].Label != p.Failure.Machine {
+		t.Fatalf("record must name the first failure only: %+v %v", p, err)
+	}
+	if kept := r.keptLabels(); len(kept) != 1 {
+		t.Fatalf("kept labels %v", kept)
+	}
+}
+
+func TestPreserveOffDrainSnapshotEventHasNoMachine(t *testing.T) {
+	// Without the option a failed drain snapshot delete stays machine-less
+	// in events.jsonl, as before the option existed.
+	f := newFakeCluster()
+	ctx := context.Background()
+	mid, _, _ := f.Create(ctx)
+	f.machines[mid].Observed = "stopped"
+	sid, _, _ := f.CreateSnapshot(ctx, mid)
+	f.failSnapshotDelete = true
+	r, c := drainRunner(t, f, false, map[string]string{mid: "stopped"}, map[string]string{sid: mid})
+	if left := r.drain(ctx); left != 1 {
+		t.Fatalf("drain remaining %d, want the refused snapshot", left)
+	}
+	r.Rec.Close()
+	evs, err := ReadEvents(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, e := range evs {
+		if e.Action == "drain_snapshot_delete" {
+			seen = true
+			if e.Machine != "" {
+				t.Fatalf("default drain snapshot event names a machine: %+v", e)
+			}
+		}
+	}
+	if !seen {
+		t.Fatalf("no drain_snapshot_delete event: %+v", evs)
+	}
+	if f.machines[mid] != nil {
+		t.Fatal("default drain must still delete the machine")
+	}
+}
+
+func TestPreserveOffCutWaitStaysCanceled(t *testing.T) {
+	// Without the option a wait the signal cuts short is recorded as
+	// cancelled, even when the machine had already failed: no extra listing.
+	f := newFakeCluster()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.failAct = func(f *fakeCluster, action, machine string) bool {
+		if action == "suspend" && machine == "m0001" {
+			f.hideBad = 1
+			cancel()
+			return true
+		}
+		return false
+	}
+	rep, _ := runPreserve(t, ctx, f, false, func(c *Config) {
+		c.Workers, c.MaxMachines, c.SessionWorkers = 1, 1, 0
+		c.Mix = Mix{Create: 1, CheckpointCycle: 1000}
+	})
+	for _, a := range rep.Actions {
+		if a.Action == "suspend" {
+			if a.Errors["canceled"] != 1 || a.Errors["bad_state"] != 0 {
+				t.Fatalf("default suspend errors %v, want one canceled", a.Errors)
+			}
+			return
+		}
+	}
+	t.Fatalf("no suspend recorded: %+v", rep.Actions)
 }
