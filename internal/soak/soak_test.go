@@ -33,6 +33,18 @@ type fakeCluster struct {
 	failSuspend       bool
 	actions           atomic.Int64
 	strandedSnapshots int
+	// failAct, when it returns true, sends the machine to
+	// recovery_required instead of applying action. Called with mu held.
+	failAct func(f *fakeCluster, action, machine string) bool
+	// failSnapshotDelete refuses snapshot deletes.
+	failSnapshotDelete bool
+	// actLog records every Act call as "action:machine".
+	actLog []string
+	// onAct runs (without mu) before every Act call.
+	onAct func(action, machine string)
+	// blockSuspend makes suspend wait for ctx and return its error.
+	blockSuspend bool
+	blocked      int
 }
 
 func newFakeCluster() *fakeCluster {
@@ -54,12 +66,27 @@ func (f *fakeCluster) Create(ctx context.Context) (string, string, error) {
 }
 
 func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, error) {
+	if f.onAct != nil {
+		f.onAct(action, machine)
+	}
+	if f.blockSuspend && action == "suspend" {
+		f.mu.Lock()
+		f.blocked++
+		f.mu.Unlock()
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.actions.Add(1)
+	f.actLog = append(f.actLog, action+":"+machine)
 	m := f.machines[machine]
 	if m == nil {
 		return "", errors.New("not found")
+	}
+	if f.failAct != nil && f.failAct(f, action, machine) {
+		m.Observed = "recovery_required"
+		return "", nil
 	}
 	switch action {
 	case "start", "resume":
@@ -96,6 +123,9 @@ func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (strin
 func (f *fakeCluster) DeleteSnapshot(ctx context.Context, id string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failSnapshotDelete {
+		return "", errors.New("refused")
+	}
 	f.snapshots[id] = "deleted"
 	return "", nil
 }

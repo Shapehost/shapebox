@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	mathrand "math/rand/v2"
 	"os"
@@ -163,6 +164,8 @@ type Runner struct {
 
 	actions, failures atomic.Int64
 
+	// signal is Run's caller context (cancelled by SIGINT/SIGTERM).
+	signal context.Context
 	// stopSteady ends the steady phase early; preserve calls it.
 	stopSteady  context.CancelFunc
 	keepMu      sync.Mutex
@@ -233,6 +236,7 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	if r.Rand == nil {
 		r.Rand = func(n int) int { return mathrand.IntN(n) }
 	}
+	r.signal = ctx
 	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
 	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure}
 	for _, t := range r.Cfg.Targets {
@@ -335,7 +339,10 @@ func (r *Runner) record(worker int, action string, m *fleetMachine, op string, s
 		m.lastOK = &e
 		r.fleet.mu.Unlock()
 	}
-	if err != nil && r.Cfg.PreserveOnFailure {
+	// An action the operator's signal cancelled is not a failure to keep a
+	// machine for; the drain treats its machine as it always has.
+	signalled := errors.Is(err, context.Canceled) && r.signal != nil && r.signal.Err() != nil
+	if err != nil && r.Cfg.PreserveOnFailure && !signalled {
 		r.preserve(ev, m)
 	}
 }

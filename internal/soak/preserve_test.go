@@ -1,0 +1,380 @@
+package soak
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// runPreserve runs the fake cluster under ctx with a long steady phase, so a
+// run that is not ended by a failure or ctx times the test out.
+func runPreserve(t *testing.T, ctx context.Context, f *fakeCluster, preserve bool, mutate func(*Config)) (Report, Config) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(f.cpMetrics()))
+	}))
+	defer srv.Close()
+	c := testConfig(t, Target{Name: "control-plane", URL: srv.URL + "/metrics"})
+	c.Duration = Duration{time.Hour}
+	c.Workers, c.MaxMachines, c.SessionWorkers = 3, 3, 1
+	c.Mix = Mix{Create: 1, CheckpointCycle: 3}
+	c.DrainTimeout = Duration{5 * time.Second}
+	c.PreserveOnFailure = preserve
+	if mutate != nil {
+		mutate(&c)
+	}
+	rec, err := OpenRecorder(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Cfg: c, API: f, Rec: rec, Scraper: NewScraper(c.KeepBucketsFor)}
+	done := make(chan struct{})
+	var rep Report
+	go func() {
+		defer close(done)
+		rep, err = r.Run(ctx, "keep")
+	}()
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("run did not end: the failure did not stop the steady phase")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep, c
+}
+
+// failFirstSuspendOnceFull fails m0001's suspend once three machines exist,
+// so healthy machines are present when the failure happens.
+func failFirstSuspendOnceFull(f *fakeCluster, action, machine string) bool {
+	return action == "suspend" && machine == "m0001" && len(f.machines) >= 3
+}
+
+// actsAfterFailure returns m0001's Act calls after its failing suspend.
+func actsAfterFailure(t *testing.T, f *fakeCluster) []string {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	last := -1
+	for i, a := range f.actLog {
+		if a == "suspend:m0001" {
+			last = i
+		}
+	}
+	if last < 0 {
+		t.Fatalf("m0001 was never suspended: %v", f.actLog)
+	}
+	var out []string
+	for _, a := range f.actLog[last+1:] {
+		if strings.HasSuffix(a, ":m0001") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func checkKeptOnly(t *testing.T, f *fakeCluster, id string) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.machines) != 1 || f.machines[id] == nil {
+		ids := []string{}
+		for k := range f.machines {
+			ids = append(ids, k)
+		}
+		t.Fatalf("want only %s left, have %v", id, ids)
+	}
+	if got := f.machines[id].Observed; got != "recovery_required" {
+		t.Fatalf("kept machine was changed: %s", got)
+	}
+}
+
+func TestPreserveKeepsOnlyTheFailedMachine(t *testing.T) {
+	f := newFakeCluster()
+	f.failAct = failFirstSuspendOnceFull
+	rep, c := runPreserve(t, context.Background(), f, true, nil)
+	if extra := actsAfterFailure(t, f); len(extra) != 0 {
+		t.Fatalf("failed machine got more actions: %v", extra)
+	}
+	checkKeptOnly(t, f, "m0001")
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.DrainFinished || p.RunID != "keep" || len(p.Kept) != 1 {
+		t.Fatalf("record: %+v", p)
+	}
+	k := p.Kept[0]
+	if k.MachineID != "m0001" || !strings.HasPrefix(k.Label, "m") || k.State != "recovery_required" {
+		t.Fatalf("kept: %+v", k)
+	}
+	if p.Failure.Action != "suspend" || p.Failure.Outcome != "failure" || p.Failure.Error != "bad_state" || p.Failure.Machine != k.Label {
+		t.Fatalf("failure event: %+v", p.Failure)
+	}
+	if k.LastSuccess == nil || k.LastSuccess.Outcome != "success" || k.LastSuccess.Machine != k.Label || k.LastSuccess.Time.After(p.Failure.Time) {
+		t.Fatalf("last success: %+v", k.LastSuccess)
+	}
+	if fi, err := os.Stat(filepath.Join(c.OutputDirectory, PreservedFile)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("record mode: %v %v", fi, err)
+	}
+	if rep.Pass {
+		t.Fatalf("preserved failure passed:\n%s", Markdown(rep))
+	}
+	if ch := check(rep, "preserved_on_failure"); ch == nil || ch.Status != "fail" || !strings.Contains(ch.Detail, k.Label) || strings.Contains(ch.Detail, "m0001") {
+		t.Fatalf("preserved check: %+v", ch)
+	}
+	if ch := check(rep, "drain_complete"); ch == nil || ch.Status != "pass" {
+		t.Fatalf("healthy machines must drain: %+v", ch)
+	}
+	// Healthy machines were drained by the drain phase.
+	var drained int
+	for _, a := range rep.Actions {
+		if a.Action == "drain_delete" {
+			drained = a.Count
+		}
+	}
+	if drained != 2 {
+		t.Fatalf("want 2 drain deletes, got %d: %+v", drained, rep.Actions)
+	}
+}
+
+func TestPreserveRecordWrittenBeforeDrain(t *testing.T) {
+	f := newFakeCluster()
+	f.failAct = failFirstSuspendOnceFull
+	var dir string
+	var mu sync.Mutex
+	var interim *Preserved
+	f.onAct = func(action, machine string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if action == "delete" && interim == nil && dir != "" {
+			if p, err := ReadPreserved(dir); err == nil {
+				interim = &p
+			}
+		}
+	}
+	_, _ = runPreserve(t, context.Background(), f, true, func(c *Config) { dir = c.OutputDirectory })
+	mu.Lock()
+	defer mu.Unlock()
+	if interim == nil || interim.DrainFinished || len(interim.Kept) != 1 || interim.Kept[0].MachineID != "m0001" {
+		t.Fatalf("no record before the drain: %+v", interim)
+	}
+}
+
+func TestPreserveDefaultUnchanged(t *testing.T) {
+	f := newFakeCluster()
+	f.failAct = failFirstSuspendOnceFull
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		// Without the option the failure does not end the run; stop it.
+		for {
+			f.mu.Lock()
+			failed := false
+			if m := f.machines["m0001"]; m != nil && m.Observed == "recovery_required" {
+				failed = true
+			}
+			f.mu.Unlock()
+			if failed {
+				time.Sleep(20 * time.Millisecond)
+				cancel()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	rep, c := runPreserve(t, ctx, f, false, nil)
+	f.mu.Lock()
+	left := len(f.machines)
+	f.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("default drain must delete every machine, %d left", left)
+	}
+	if _, err := os.Stat(filepath.Join(c.OutputDirectory, PreservedFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("default run wrote %s: %v", PreservedFile, err)
+	}
+	if check(rep, "preserved_on_failure") != nil {
+		t.Fatal("default report gained a preserve check")
+	}
+	b, _ := os.ReadFile(filepath.Join(c.OutputDirectory, RunFile))
+	if strings.Contains(string(b), "preserve") {
+		t.Fatalf("default run.json changed: %s", b)
+	}
+}
+
+func TestPreserveHonouredAfterSignal(t *testing.T) {
+	f := newFakeCluster()
+	f.failAct = failFirstSuspendOnceFull
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The signal arrives as soon as the failure has happened, while the
+	// steady phase is winding down and before the drain.
+	f.onAct = func(action, machine string) {
+		f.mu.Lock()
+		m := f.machines["m0001"]
+		failed := m != nil && m.Observed == "recovery_required"
+		f.mu.Unlock()
+		if failed {
+			cancel()
+		}
+	}
+	rep, c := runPreserve(t, ctx, f, true, nil)
+	if extra := actsAfterFailure(t, f); len(extra) != 0 {
+		t.Fatalf("signal path touched the failed machine: %v", extra)
+	}
+	checkKeptOnly(t, f, "m0001")
+	if p, err := ReadPreserved(c.OutputDirectory); err != nil || !p.DrainFinished || len(p.Kept) != 1 {
+		t.Fatalf("record: %+v %v", p, err)
+	}
+	if ch := check(rep, "preserved_on_failure"); ch == nil || ch.Status != "fail" {
+		t.Fatalf("preserved check: %+v", ch)
+	}
+}
+
+func TestPreserveSignalWithoutFailureDrainsAll(t *testing.T) {
+	f := newFakeCluster()
+	// Suspends hang until the signal, so the signal cancels actions in
+	// flight; a cancellation the operator caused keeps nothing.
+	f.blockSuspend = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for {
+			f.mu.Lock()
+			n, blocked := len(f.machines), f.blocked
+			f.mu.Unlock()
+			if n >= 3 && blocked > 0 {
+				cancel()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	rep, c := runPreserve(t, ctx, f, true, nil)
+	f.mu.Lock()
+	left := len(f.machines)
+	f.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("a signal alone must not keep machines: %d left", left)
+	}
+	if _, err := os.Stat(filepath.Join(c.OutputDirectory, PreservedFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no failure, but %s written: %v", PreservedFile, err)
+	}
+	if ch := check(rep, "preserved_on_failure"); ch == nil || ch.Status != "pass" {
+		t.Fatalf("preserved check: %+v", ch)
+	}
+	var canceled int
+	for _, a := range rep.Actions {
+		canceled += a.Errors["canceled"]
+	}
+	if canceled == 0 {
+		t.Fatalf("no action was cancelled by the signal: %+v", rep.Actions)
+	}
+}
+
+func TestPreserveKeepsSnapshotsOfFailedMachine(t *testing.T) {
+	f := newFakeCluster()
+	f.failSnapshotDelete = true
+	rep, c := runPreserve(t, context.Background(), f, true, func(c *Config) {
+		c.Workers, c.MaxMachines, c.SessionWorkers = 1, 1, 0
+		c.Mix = Mix{Create: 1, Snapshot: 3}
+	})
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Failure.Action != "snapshot_delete" || len(p.Kept) != 1 || len(p.Kept[0].Snapshots) != 1 {
+		t.Fatalf("record: %+v", p)
+	}
+	sid := p.Kept[0].Snapshots[0]
+	f.mu.Lock()
+	state := f.snapshots[sid]
+	machines := len(f.machines)
+	f.mu.Unlock()
+	if state != "ready" || machines != 1 {
+		t.Fatalf("snapshot %s state %q, machines %d", sid, state, machines)
+	}
+	for _, a := range rep.Actions {
+		if a.Action == "drain_snapshot_delete" || a.Action == "drain_delete" {
+			t.Fatalf("drain touched the kept machine or snapshot: %+v", rep.Actions)
+		}
+	}
+}
+
+func TestPreserveRealFailureAfterSignalKeepsMachine(t *testing.T) {
+	f := newFakeCluster()
+	// The signal arrives during m0001's suspend; the resume that follows
+	// still runs and fails for a platform reason, which is the run's first
+	// failure, so the machine is kept although the run was signalled.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.failAct = func(f *fakeCluster, action, machine string) bool {
+		if action == "suspend" && machine == "m0001" {
+			cancel()
+		}
+		return action == "resume" && machine == "m0001" && ctx.Err() != nil
+	}
+	_, c := runPreserve(t, ctx, f, true, func(c *Config) {
+		c.Workers, c.MaxMachines, c.SessionWorkers = 1, 1, 0
+		c.Mix = Mix{Create: 1, CheckpointCycle: 1000}
+	})
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Kept) != 1 || p.Kept[0].MachineID != "m0001" {
+		t.Fatalf("record: %+v", p)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.machines["m0001"] == nil {
+		t.Fatal("machine whose resume failed was deleted")
+	}
+	for _, a := range f.actLog {
+		if a == "delete:m0001" {
+			t.Fatalf("delete sent to kept machine: %v", f.actLog)
+		}
+	}
+}
+
+func TestWriteFileAtomicKeepsOldRecordOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFileAtomic(dir, PreservedFile, []byte("old\n")); err != nil {
+		t.Fatal(err)
+	}
+	defer func(old func(*os.File) error) { syncFile = old }(syncFile)
+	syncFile = func(*os.File) error { return errors.New("injected") }
+	if err := writeFileAtomic(dir, PreservedFile, []byte("new partial")); err == nil {
+		t.Fatal("sync failure not reported")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, PreservedFile))
+	if err != nil || string(b) != "old\n" {
+		t.Fatalf("old record replaced: %q %v", b, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("temporary file left behind: %v", entries)
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, PreservedFile)); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+}
+
+func TestPreserveConfigKey(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "c.json")
+	body := `{"origin":"https://cp.example.test","state_directory":"/tmp/s","email":"a@b","password_file":"/tmp/pw","project":"p","template":"t","output_directory":"/tmp/o","duration":"1h","workers":1,"max_machines":1,"mix":{"create":1},"targets":[{"name":"cp","url":"http://127.0.0.1:9464/metrics"}],"preserve_on_failure":true}`
+	os.WriteFile(p, []byte(body), 0o600)
+	c, err := LoadConfig(p)
+	if err != nil || !c.PreserveOnFailure {
+		t.Fatalf("preserve_on_failure not loaded: %v %+v", err, c.PreserveOnFailure)
+	}
+}
