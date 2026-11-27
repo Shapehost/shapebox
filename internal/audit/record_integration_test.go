@@ -403,6 +403,17 @@ func TestAuditTablesRefuseChanges(t *testing.T) {
 	if r := verify(t, ctx, db); r.Events != 4 {
 		t.Fatal(r)
 	}
+	// The head moves only onto the newest event: with seq 5 appended past
+	// it, moving the head to seq 4 is refused, and moving it to 5 is not.
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_events SELECT 5,repeat('d',32),schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details,row_hash,sha256(sha256(row_hash)) FROM audit_events WHERE seq=4`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE audit_chain_head SET seq=4,row_hash=(SELECT row_hash FROM audit_events WHERE seq=4)`); err == nil {
+		t.Fatal("head moved behind the newest event")
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE audit_chain_head SET seq=5,row_hash=(SELECT row_hash FROM audit_events WHERE seq=5)`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Tampering by the table owner, with the triggers disabled, is reported by
