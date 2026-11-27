@@ -72,7 +72,7 @@ func wantAudit(t *testing.T, ctx context.Context, db *sql.DB, action, actor, pro
 // and naming the receipt.
 func wantCompletion(t *testing.T, ctx context.Context, db *sql.DB, action, target, operation, node string) {
 	t.Helper()
-	rows, e := db.QueryContext(ctx, `SELECT actor_kind,actor_id,outcome,authn_method,length(node_cert_fingerprint),coalesce(details->>'receipt_sha256','') FROM audit_events WHERE action=$1 AND target_id=$2 AND operation_id=$3 ORDER BY seq`, action, target, operation)
+	rows, e := db.QueryContext(ctx, `SELECT actor_kind,actor_id,outcome,authn_method,CASE WHEN EXISTS(SELECT 1 FROM node_certificates c WHERE c.node_id=a.actor_id AND c.fingerprint=a.node_cert_fingerprint) THEN 32 ELSE -1 END,coalesce(details->>'receipt_sha256','') FROM audit_events a WHERE action=$1 AND target_id=$2 AND operation_id=$3 ORDER BY seq`, action, target, operation)
 	if e != nil {
 		t.Fatal(e)
 	}

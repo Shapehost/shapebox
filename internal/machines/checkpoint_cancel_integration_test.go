@@ -160,6 +160,16 @@ func TestCheckpointDiscoveryCancellationRaces(t *testing.T) {
 			} else if state != "suspending" || !issued || !held {
 				t.Fatal("issued mutation not held")
 			}
+			// Exactly the winning cancel is recorded, and the concurrent
+			// writers leave a verifiable chain.
+			want := 0
+			if state == "retired" {
+				want = 1
+			}
+			if n := len(auditEvents(t, ctx, db, "checkpoint.discovery.cancel", r.ID)); n != want {
+				t.Fatal("cancel events", n, want)
+			}
+			auditChainVerifies(t, ctx, db)
 		})
 	}
 }
