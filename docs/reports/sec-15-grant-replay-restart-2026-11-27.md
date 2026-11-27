@@ -50,7 +50,7 @@ Lab container (root, not privileged): vet passes for `localhelper`, `executiongr
 pass. The neighbouring `TestGuestExec*`, `TestGuestFile*`, `TestPersistentDelete*` and `TestPersistentTerminal*` tests pass, and
 the full `localhelper` and `executiongrant` packages pass.
 
-## 3. Mutants (13 of 14 killed)
+## 3. Mutants (14 of 14 killed after review)
 
 | Mutant | Result |
 |---|---|
@@ -63,11 +63,17 @@ the full `localhelper` and `executiongrant` packages pass.
 | M7 start: drop the terminal-history replay | killed |
 | M8 delete: drop the delete-operation binding | killed |
 | M9 transition preparation: drop the consumed-route check | killed |
-| M10 transition launch: drop the recorded-authorization comparison | survived: the durable claim and source fence still refuse the replay (defence in depth) |
+| M10 transition launch: drop the recorded-authorization comparison | survived the first pass; killed after review. In production the comparison is redundant (the only caller writes the same authorization with `O_EXCL` just before it), so the review test calls the launch core with another valid authorization while the claim is still free |
 | M11 exec route: skip the generation binding | killed |
 | M12 file route: skip the generation binding | killed |
 | M13 start route: skip the generation binding | killed |
 | M14 `executiongrant.Verify`: drop the expiry check | killed |
+
+Review pass (lab container as root, not privileged, `-timeout 4m` per mutant): 14 of 14 killed. M1 exec consumed check, M2
+file consumed check, M3 no data fsync, M4 no directory fsync, M5 and M6 exec and file grant check moved after the journal
+read, M7 to M9 exec, file and start route generation binding, M10 the recorded-authorization comparison, M11 the stop
+operation binding of the historical stop replay, M12 the exec-job start journal lookup, M13 the start terminal-history replay,
+M14 the expiry check in `executiongrant.Verify`.
 
 ## 4. Not covered (why SEC-15 stays partial)
 
