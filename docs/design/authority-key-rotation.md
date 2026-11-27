@@ -314,7 +314,7 @@ within a deadline is **HUMAN** (Q3).
   (i-T) apply. The node service is not stopped first; the apply restarts the node unit once,
   with the helper kept. The tool never writes `identity.json`. It writes a `node_ca_rebind`
   record into `service-upgrade-pending.json`, and the agent rebinds `node_ca_sha256` at open
-  only when that record names exactly the bound hash and the new file's hash.
+  only when that record names exactly the bound hash and the new file's hash, and carries the old set whose hash is the bound one.
 - **Accepting a leaf.** The returned `ca_pem` must equal one *active* CA of the trust set
   (today: the first block of the pin, `internal/nodeclient/rotation.go:109-111`), and the leaf
   must verify under that CA alone. Today the root pool takes every certificate in the file
