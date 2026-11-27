@@ -130,7 +130,9 @@ row: "mTLS client certificate verified against node CA and current DB identity"
 The node's node-CA pin is a **self-check** on what the CP hands it. It is not the boundary
 that protects the node from a false CP; the server CA and the execution key are. Changing the
 pinned file today has exactly one outcome: the agent refuses to start. The only way forward
-is re-enrollment with a new node ID (`docs/operator/nodes.md:199-213`).
+is re-enrollment with a new node ID (`docs/operator/nodes.md:199-213`). For a whole fleet, that
+is written up, not drilled, as the interim
+[node CA replacement](../runbooks/node-ca-replacement.md) runbook (OPS-36).
 
 ### 1.3 The execution signing key
 
@@ -752,7 +754,9 @@ Items marked **[security design]** decide security properties.
      only CAs created after the change. An installation whose CA expires before K2 and K3
      reach its nodes has one supported path: a new CA, then revoke, teardown and
      re-enrollment of every node before the expiry. Is that acceptable as the interim
-     procedure, and who tracks each installation's date?
+     procedure, and who tracks each installation's date? The procedure is written, using
+     K2a's verify-only CA for the switch, but not drilled:
+     [node CA replacement](../runbooks/node-ca-replacement.md).
 4. **[security design] How a new CA reaches nodes.** Operator-delivered by a node-local
    command (proposed; keeps "never fetch trust roots")? Or CP-delivered, signed by the old
    CA key? CP delivery removes a node visit, but lets a CA-key holder push a CA of its own.
