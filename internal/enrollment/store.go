@@ -38,6 +38,11 @@ type Store struct {
 	// the issuer exposes it (nodepki.Issuer does). Every certificate the
 	// store records must then be signed by that CA (issuedBy).
 	active []byte
+	// trust is the loaded node CA trust set (SetNodeCATrust), for the
+	// rotation commands of node_ca_rotation.go; onPhase is the rotation-stage
+	// metric callback.
+	trust   *NodeCATrust
+	onPhase func(phase string)
 }
 
 // activeCA is implemented by nodepki.Issuer.

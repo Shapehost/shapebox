@@ -111,3 +111,45 @@ func (i *Issuer) Certificate() *x509.Certificate {
 }
 
 func sha256Of(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
+
+// CAIdentity is the public identity of a node CA (OPS-05 K2b): CertSHA256 is
+// the SHA-256 of the certificate's DER, the value node_certificates
+// .issuer_sha256 holds; SPKISHA256 is the SHA-256 of the SubjectPublicKeyInfo
+// re-encoded from the parsed key (x509.MarshalPKIXPublicKey), the key
+// identity of cprecovery (node_ca_spki_sha256). A CA re-signed with the same
+// key has another CertSHA256 and the same SPKISHA256, so retirement compares
+// SPKISHA256.
+type CAIdentity struct {
+	CertSHA256 [32]byte
+	SPKISHA256 [32]byte
+}
+
+// IdentityOf returns the identity of a node CA certificate.
+func IdentityOf(cert *x509.Certificate) (CAIdentity, error) {
+	if cert == nil {
+		return CAIdentity{}, errors.New("no node CA certificate")
+	}
+	key, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if err != nil {
+		return CAIdentity{}, err
+	}
+	return CAIdentity{CertSHA256: sha256.Sum256(cert.Raw), SPKISHA256: sha256.Sum256(key)}, nil
+}
+
+// Identities returns the identities of the active CA and of each verify-only
+// CA, in that order.
+func (t *TrustSet) Identities() (CAIdentity, []CAIdentity, error) {
+	active, err := IdentityOf(t.active.certificate)
+	if err != nil {
+		return CAIdentity{}, nil, err
+	}
+	var verify []CAIdentity
+	for _, c := range t.verify {
+		id, err := IdentityOf(c)
+		if err != nil {
+			return CAIdentity{}, nil, err
+		}
+		verify = append(verify, id)
+	}
+	return active, verify, nil
+}

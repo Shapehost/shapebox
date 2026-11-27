@@ -84,6 +84,10 @@ var rebootFenceExemptTables = map[string]string{
 	// fenced action that rolls back takes its event with it.
 	"audit_events":     "append-only audit record of actions; grants and changes nothing",
 	"audit_chain_head": "audit chain tip; grants and changes nothing",
+	// Node CA rotation state (0079, OPS-05 K2b) is installation scoped: the
+	// control plane's rotation phase and the node CAs it retired.
+	"node_ca_rotation": "installation-scoped node CA rotation phase; no machine lineage",
+	"node_ca_retired":  "retired node CA identities; installation scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

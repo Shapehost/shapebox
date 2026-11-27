@@ -1090,9 +1090,18 @@
           },
           "expr": "agents_cloud_authority_key_info{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
           "legendFormat": "{{authority}} {{sha256_prefix}}"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_node_ca_rotation_phase{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} == 1",
+          "legendFormat": "rotation {{phase}}"
         }
       ],
-      "description": "can issue: AgentsCloudNodeCACannotIssue pages at 0. not after: the node CA expiry date. authority key info: SHA-256 prefixes of the loaded node CA file and execution key_id.",
+      "description": "can issue: AgentsCloudNodeCACannotIssue pages at 0. not after: the node CA expiry date. authority key info: SHA-256 prefixes of the loaded node CA file and execution key_id. rotation: the current node CA rotation phase (steady, staged, cut_over; OPS-05 K2b).",
       "options": {
         "showHeader": true
       }
