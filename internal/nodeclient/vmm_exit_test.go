@@ -416,3 +416,21 @@ func TestReconcileRuntimesPrunesVMMExitRecord(t *testing.T) {
 		t.Fatal("current operation's record dropped")
 	}
 }
+
+// #713 review: the lifecycle lookup's budget may already be spent when the
+// helper answers; the report gets its own bound and is still delivered.
+func TestReportVMMExitOutlivesExpiredLookupContext(t *testing.T) {
+	command := testAssignedCommand()
+	lookup := error(&vmmExitLookupError{class: hostruntime.VMMExitOOMOwnLimit})
+	cp := &vmmExitCP{status: 200}
+	c := vmmExitClient(t, command, &lookup, cp)
+	spent, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.lifecycleMu.Lock()
+	c.reportVMMExit(spent, command, lookup)
+	a := c.vmmExits[command.OperationID]
+	c.lifecycleMu.Unlock()
+	if n := len(cp.reports()); n != 1 || a.outcome != "recorded" || !a.done {
+		t.Fatalf("reports %d, attempt %+v", n, a)
+	}
+}
