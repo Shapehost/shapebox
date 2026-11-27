@@ -120,7 +120,7 @@ disk, and it is already treated as a fence.
   (`docs/reports/m5-lab02-w3pp-2026-11-27.md:277`, `:815`).
 - m5-obs-e4 found the intent present, no receipt, an empty capture directory, a 536,870,912 B
   memory file and a 14,749 B state file in the jail, a vCPU time delta of 0 (paused) and nothing in
-  the store (`docs/reports/m5-lab02-w3pp-2026-11-27.md:635-638`). Whether the two files form a
+  the store (`docs/reports/m5-lab02-w3pp-2026-11-27.md:634-639`). Whether the two files form a
   complete snapshot "is not observed" (`:658`).
 - From 16:34:24.7Z the node never reached the helper again. `runtime_current` needs `observed_at`
   to be less than 2 minutes old (`migrations/0014_machine_incarnations.sql:28`). A paused VM never
@@ -137,7 +137,7 @@ disk, and it is already treated as a fence.
 | Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:460-463`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:12-27`; `internal/hostruntime/persistent.go:94`, `:272` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
-| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:936-938` (the suspend records are read at `:633-648`; the neighbouring `:872-876` is the started-record closure) |
+| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:936-938` (the suspend records are read at `:633-648`; the neighbouring `:872-876` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:872` |
 | Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:716-718`, `:905`; `internal/machines/checkpoint_delivery.go:405` |
 
 ### 1.4 Facts the design relies on
