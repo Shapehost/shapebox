@@ -72,11 +72,14 @@ type contractSettings struct {
 	endpoint, bucket, region string
 	tls                      bool
 	rootCAPEM                []byte
-	creds                    contractCredentials
+	// Creds is exported only so fmt honours its redacting Formatter when a
+	// contractSettings value is printed (fmt cannot call methods through
+	// unexported fields).
+	Creds contractCredentials
 }
 
 func (s contractSettings) provider() aws.CredentialsProvider {
-	creds := s.creds
+	creds := s.Creds
 	return aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: creds.access, SecretAccessKey: creds.secret, SessionToken: creds.session, Source: "contract-test"}, nil
 	})
@@ -150,7 +153,7 @@ func loopbackSettings(getenv func(string) string, endpoint, bucket string) (cont
 	if access == "" || secret == "" {
 		return contractSettings{}, errors.New("contract requires " + envAccessKey + " and " + envSecretKey)
 	}
-	return contractSettings{endpoint: endpoint, bucket: bucket, region: "us-east-1", creds: contractCredentials{access: access, secret: secret}}, nil
+	return contractSettings{endpoint: endpoint, bucket: bucket, region: "us-east-1", Creds: contractCredentials{access: access, secret: secret}}, nil
 }
 
 func tlsSettings(getenv func(string) string, endpoint, bucket string, needBucket bool) (contractSettings, error) {
@@ -176,7 +179,7 @@ func tlsSettings(getenv func(string) string, endpoint, bucket string, needBucket
 	if e != nil {
 		return contractSettings{}, e
 	}
-	s := contractSettings{endpoint: strings.TrimSuffix(endpoint, "/"), bucket: bucket, region: region, tls: true, creds: creds}
+	s := contractSettings{endpoint: strings.TrimSuffix(endpoint, "/"), bucket: bucket, region: region, tls: true, Creds: creds}
 	if ca := getenv(envCAFile); ca != "" {
 		raw, e := readBoundedRegular(ca, maxCAFile, false)
 		if e != nil {
