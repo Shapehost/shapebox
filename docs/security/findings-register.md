@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **64** · medium: **266** · low: **291**
-- Status: open: **166** · needs-lab-evidence: **47** · accepted-risk-proposed: **51** · fixed: **368**
+- Status: open: **165** · needs-lab-evidence: **47** · accepted-risk-proposed: **51** · fixed: **369**
 - Category: security: **144** · reliability: **249** · operability: **96** · test-infra: **143**
 - Found by review and fixed: **152**. Found by review and not yet fixed: **12**.
 
@@ -99,7 +99,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 11 | 0 | 1 | 5 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 40 | 1 | 6 | 22 | 11 | 17 | 2 | 4 | 17 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
-| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 14 | 12 | 14 | 39 |
+| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 14 | 40 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 104 | 0 | 21 | 61 | 22 | 26 | 7 | 3 | 68 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **632** | **11** | **64** | **266** | **291** | **166** | **47** | **51** | **368** |
+| **Total** | **632** | **11** | **64** | **266** | **291** | **165** | **47** | **51** | **369** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -719,7 +719,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="brw-11"></a>**BRW-11** | Helper child processes send rejected systemd notifications | reliability | low — Log noise; helper started normally | open | `docs/reports/m3-lab02-install-2026-11-18.md:60` | investigate NotifyAccess |
 | <a name="brw-12"></a>**BRW-12** | Helper restart changes host generation forcing re-qualification | operability | low — About 50s Validating after helper restart | open | `docs/reports/m3-lab02-persistent-m1-2026-11-18.md:63`; `docs/reports/m3-lab02-persistent-m1-2026-11-18.md:76` | decide if expected |
 | <a name="brw-13"></a>**BRW-13** | Native IME and terminal latency SLOs not qualified | operability | low — Usability gap; no security impact | open | `docs/reports/m3-browser-terminal-2026-11-13.md:62`; `docs/reports/m3-browser-terminal-2026-11-13.md:74`; `docs/reports/m3-terminal-end-state-2026-11-13.md:9`; `docs/reports/m3-terminal-end-state-2026-11-13.md:44`; `docs/reports/m3-terminal-guest-crash-2026-11-13.md:15` | define latency SLO and IME tests |
-| <a name="brw-14"></a>**BRW-14** | Old terminal denial after agent loss lacks wire-level reason proof | reliability | low — Denial observed but exact reason not proven | open | `docs/reports/m3-terminal-guest-crash-2026-11-13.md:25` | capture denial reason in fixture |
+| <a name="brw-14"></a>**BRW-14** | Old terminal denial after agent loss lacks wire-level reason proof — fixed in a source fixture (2026-11-27): an integration test over the real gateway, relay and PostgreSQL control plane restarts the owning guest agent (new epoch, no sessions, same generation). On the still-attached socket, input, read and resize each get a `rejected` frame with `error_code` `stale_epoch` for the old session and epoch, with no lease or bytes. Reattaching with a fresh ticket makes the guest answer the original open `stale_epoch`, and the browser gets the typed close 4422 `session_unavailable`. The new agent holds no session and the row keeps the old epoch. The guest-side code is pinned by the existing `guestprotocol` test. Not re-run on an installed host. | reliability | low — Denial observed but exact reason not proven | fixed | `docs/reports/m3-terminal-guest-crash-2026-11-13.md:25`; `internal/guestprotocol/pty_linux.go:185`; `internal/guestprotocol/pty_linux_test.go:200`; `internal/httpapi/terminal.go:474-475`; `internal/httpapi/terminal_agent_loss_integration_test.go:36` | none |
 | <a name="brw-15"></a>**BRW-15** | Preview suspend/wake not implemented or qualified | operability | low — Open gate | open | `docs/reports/m3-private-preview-authority-2026-11-14.md:50`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:77`; `docs/reports/m3-private-preview-helper-2026-11-14.md:64`; `docs/reports/m3-private-preview-foundation-2026-11-14.md:16` | suspend/wake work |
 | <a name="brw-16"></a>**BRW-16** | Installed cross-project denial and membership revocation unverified — Source/PostgreSQL tests (PR181) cover isolation and revocation races; no installed or browser cross-project evidence recorded. | security | blocker — Tenant isolation on installed terminal/desktop/file/preview paths has only local source/DB test evidence | needs-lab-evidence | `docs/runbooks/project-membership.md:110-115`; `docs/runbooks/project-membership.md:115-122`; `docs/runbooks/linux-user-workflow.md:5-8`; `docs/runbooks/linux-user-workflow.md:204-219`; `docs/runbooks/m3-persistent-workflow-preparation.md:3-7`; `docs/runbooks/milestone-execution-order.md:289-290` | Installed run with two ordinary accounts in distinct projects plus live membership revocation (M3 step 3 / M1 revocation) |
 | <a name="brw-17"></a>**BRW-17** | Combined persistent user workflow (M3 exit) not yet passed | reliability | high — Core user journey (install, desktop, reconnect, stop/start persistence) unproven end-to-end | needs-lab-evidence | `docs/implementation-tracker.md:465`; `docs/implementation-tracker.md:371`; `docs/implementation-tracker.md:388`; `docs/implementation-tracker.md:627`; `docs/implementation-tracker.md:444`; [#387](https://github.com/ccycv/agents-cloud/pull/387) body; [#394](https://github.com/ccycv/agents-cloud/pull/394) body; `docs/reports/m3-lab02-step3-run-2026-11-18.md:13`; `docs/reports/m3-lab02-step3-run-2026-11-18.md:59`; `docs/reports/m3-lab02-step3-rerun-2026-11-18.md:15`; `docs/reports/m3-lab02-step3-rerun-2026-11-18.md:69` | rerun step 3 on a quiet Docker VM |
