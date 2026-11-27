@@ -325,7 +325,14 @@ reservation or capacity state, and nothing restarts the machine. Capacity is
 still released only by the stop, delete and recovery proofs. Rows of
 incarnations that are no longer current are deleted as new reports arrive.
 
-Migration `0080` (publication credential holders, SNP-06/SNP-13 S1 and S2;
+Migration `0080` (operation scan indexes, register OPS-14 and OPS-17) adds
+three indexes for the metrics and diagnostics reads:
+`operations_action_status` and `operations_created` on `operations`, and
+`operation_transitions_created` on `operation_transitions`. It changes no row
+and removes nothing. Both tables still grow without bound, because
+operation-history retention is decision D-06.
+
+Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
 [publications](publications.md#credential-holders)) adds the empty
 `snapshot_publication_credential_holders` table, its two indexes and a guard
 trigger, a nullable `credential_role` column on
@@ -344,6 +351,48 @@ Nodes, helpers and control planes of either version interoperate:
   and does not retry it.
 
 An older control plane cannot start against the upgraded database.
+
+The runner applies every migration in one transaction, so these are plain
+`CREATE INDEX` builds, not `CONCURRENTLY`. From the first build until the
+migration commits, writes to `operations` and `operation_transitions` wait.
+Reads continue. Measured on the lab host (PostgreSQL 16, 8 CPUs,
+`maintenance_work_mem` 64 MB, 2 parallel maintenance workers): with 1M
+operations (347 MB) and 5M transitions (1.6 GB), the three builds took 0.9 s,
+0.3 s and 1.4 s, about 2.6 s together. Build time grows roughly with table
+size. All pending migrations share one 30-second ceiling. If they run past it,
+the transaction rolls back and records nothing, and no index is left behind.
+The newer control plane then logs `database migration timed out` and does not
+start (systemd restarts it, and each attempt runs the builds again), while the
+current release still can start. A write transaction
+left open on either table also makes the build wait; an open read does not.
+
+Check the table sizes before the upgrade:
+
+```sql
+SELECT relname, n_live_tup, pg_size_pretty(pg_total_relation_size(relid))
+FROM pg_stat_user_tables WHERE relname IN ('operations','operation_transitions');
+```
+
+With 5M operations (2.1 GB) and 25M transitions (8.6 GB) the same builds took
+24 s on a cold start and 18 s warm, most of it the `operation_transitions`
+index (13 s). Build time grows roughly linearly. If `operation_transitions`
+holds more than about 10M rows (3.5 GB), or the database host is slower than
+the lab host, build the indexes beforehand, outside a transaction, while the
+current release runs. Each takes seconds at these sizes and blocks no writes:
+
+```sql
+CREATE INDEX CONCURRENTLY operations_action_status ON operations(action, status);
+CREATE INDEX CONCURRENTLY operations_created ON operations(created_at, id);
+CREATE INDEX CONCURRENTLY operation_transitions_created ON operation_transitions(created_at, operation_id, transition_key);
+```
+
+Run these in the control plane's schema, as the role that owns the tables.
+The current release ignores extra indexes. Migration `0080` then skips each
+index that already exists, if it is valid and matches this definition exactly.
+If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
+`index … is invalid or differs from migration 0080`, and records nothing. An
+interrupted concurrent build leaves an invalid index. Drop it
+(`DROP INDEX CONCURRENTLY <name>`) and build it again.
 
 ## Rollback limits
 

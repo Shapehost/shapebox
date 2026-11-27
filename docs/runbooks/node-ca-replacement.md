@@ -27,7 +27,7 @@ What it costs, in short:
 - **The whole fleet is out of service for the window.** No rolling path
   exists. A node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
   `internal/nodeclient/client.go:710-713`), and only the active CA issues
-  (`cmd/control-plane/main.go:135`), and enrollment, rotation and recovery all
+  (`cmd/control-plane/main.go:141`), and enrollment, rotation and recovery all
   return that one CA as `ca_pem` (`internal/enrollment/store.go:55-77`). So no
   node can work under the old CA and the new CA at the same time. A host cannot
   be enrolled under the new CA before the switch: the old CA's `ca_pem` fails
@@ -201,11 +201,11 @@ as a clean absolute path, separate from every other configured file, and needs
 a configured issuer (`internal/config/config.go:57`, `:154-168`). Startup
 refuses a verify-only CA that is the active CA or has its key, or has the
 execution key, and a non-CA certificate (`internal/nodepki/trust.go:57-58`,
-`cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:144-145`).
+`cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:150-151`).
 Its validity is not checked; an expired one verifies nothing
 (`internal/nodepki/trust.go:31-33`). Only the active CA signs. TLS
 `ClientCAs` holds both (`internal/nodepki/trust.go:94-101`,
-`cmd/control-plane/main.go:135-136`).
+`cmd/control-plane/main.go:141-142`).
 
 Why keep the old CA as verify-only, when [§3](#3-per-node-before-the-switch)
 revokes every node before the switch anyway: it keeps any node that is still
@@ -349,7 +349,7 @@ recorded, for each one that has not, that you accept what happens to it below.
    certificate` or a configuration error (`cmd/control-plane/node_ca_trust.go:19`,
    `internal/config/config.go:156-165`). A restored installation that fails
    its key check stops with `restored installation keys are missing, …`
-   (`cmd/control-plane/main.go:427-428`). In either case, put
+   (`cmd/control-plane/main.go:433-434`). In either case, put
    `CONFIG.pre-ops36` back and restart ([§8](#8-abort-and-rollback-points-what-is-irreversible)).
 
 2. **Check the switch:**
@@ -645,7 +645,7 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
 - **The receipt's CA must stay loaded.** With a verify-only CA configured, the
   receipt's CA must be exactly one of the two loaded CAs, and startup refuses
   otherwise (`internal/cprecovery/receipt_ca_set.go:25-50`,
-  `cmd/control-plane/main.go:427-428`). After the switch, the receipt's CA is
+  `cmd/control-plane/main.go:433-434`). After the switch, the receipt's CA is
   normally the old one, so `node_ca_verify_cert_files` must name it. A
   configuration that drops the receipt's CA is refused
   (`internal/cprecovery/receipt_ca_set.go:21-24`). K2b does not change that:

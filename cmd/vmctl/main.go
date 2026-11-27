@@ -96,7 +96,9 @@ func run(args []string, out io.Writer) error {
 	if err = db.PingContext(ctx); err != nil {
 		return fmt.Errorf("database unavailable")
 	}
-	if err = migrations.Apply(ctx, db); err != nil {
+	if err = migrations.Apply(ctx, db); errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
+	} else if err != nil {
 		return fmt.Errorf("database migration failed")
 	}
 	// File durability precedes database issue. Preserve the file on every error;

@@ -1,7 +1,7 @@
 # Publication credential holders (design, SNP-06 / SNP-13 / SEC-04)
 
 Status: **Proposed; slices S1 and S2 implemented** by
-[#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0080`, the holder table,
+[#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0081`, the holder table,
 `vmctl user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
 publisher sweep skip; see [publications](../operator/publications.md#credential-holders)).

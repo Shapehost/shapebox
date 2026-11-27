@@ -11,9 +11,9 @@ import (
 
 // publicationCredentialHoldersVersion is this migration's number. If another
 // migration takes it first, renumber the file and this constant together.
-const publicationCredentialHoldersVersion = 80
+const publicationCredentialHoldersVersion = 81
 
-// SNP-06/SNP-13 S1/S2 (migration 0080): the holder table and its guards, the
+// SNP-06/SNP-13 S1/S2 (migration 0081): the holder table and its guards, the
 // nullable reported role, and the named assignment disposition CHECK. A report
 // written before the migration keeps its identity and reports no role.
 func TestPublicationCredentialHoldersMigration(t *testing.T) {
