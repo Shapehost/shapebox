@@ -104,10 +104,13 @@ func (f *authzFixture) methodsMatchDispatcher(t *testing.T, counts map[string]in
 // route's documented answer, so the same body is told apart by authorization
 // alone (SEC-19). The policy route runs first (authzRoutes order) and
 // approves the policy the prepare body names, so the prepare admission's
-// state checks are reachable. First, with the platform admin's membership
+// state checks are reachable. Then, with the platform admin's membership
 // of A lowered to viewer, the project-scoped routes must refuse it exactly
-// like an unknown id: they require write membership, not just platform
-// admin (a read-only membership check survived the matrix otherwise).
+// like an unknown id, and answer the state answer again once the admin role
+// is restored: they require write membership, not just platform admin (a
+// read-only membership check survived the matrix otherwise). This runs
+// after the policy approval so the prepare admission's own membership check,
+// not the missing policy, is what refuses.
 func (f *authzFixture) validBodyDecisions(t *testing.T, counts map[string]int) {
 	refused := authzResult{403, `{"error":"unauthorized"}`}
 	setRole := func(role string) {
@@ -116,23 +119,6 @@ func (f *authzFixture) validBodyDecisions(t *testing.T, counts map[string]int) {
 			t.Fatal("set platform admin role in A", role, e)
 		}
 	}
-	setRole("viewer")
-	for _, route := range authzRoutes {
-		if _, ok := authzSEC19Routes[route.name()]; !ok || route.Class != authzProject {
-			continue
-		}
-		counts["valid-body"]++
-		q := f.request(route, f.real(route, authzHex(t)), f.admin.token)
-		if got := f.do(t, q); got != refused {
-			t.Errorf("%s by a platform admin who is only a viewer of A, with a valid body: %s, want %s (SEC-19)", route.name(), got, refused)
-		}
-		if reused, ok := authzReuseKey(q); ok {
-			if got := f.do(t, reused); got != refused {
-				t.Errorf("%s by a platform admin who is only a viewer of A, with a reused key: %s, want %s (SEC-19)", route.name(), got, refused)
-			}
-		}
-	}
-	setRole("admin")
 	done := 0
 	for _, route := range authzRoutes {
 		want, ok := authzSEC19Routes[route.name()]
@@ -177,6 +163,30 @@ func (f *authzFixture) validBodyDecisions(t *testing.T, counts map[string]int) {
 	}
 	if done != len(authzSEC19Routes) {
 		t.Fatalf("probed %d SEC-19 routes, want %d", done, len(authzSEC19Routes))
+	}
+	setRole("viewer")
+	for _, route := range authzRoutes {
+		if _, ok := authzSEC19Routes[route.name()]; !ok || route.Class != authzProject {
+			continue
+		}
+		counts["valid-body"]++
+		q := f.request(route, f.real(route, authzHex(t)), f.admin.token)
+		if got := f.do(t, q); got != refused {
+			t.Errorf("%s by a platform admin who is only a viewer of A, with a valid body: %s, want %s (SEC-19)", route.name(), got, refused)
+		}
+		if reused, ok := authzReuseKey(q); ok {
+			if got := f.do(t, reused); got != refused {
+				t.Errorf("%s by a platform admin who is only a viewer of A, with a reused key: %s, want %s (SEC-19)", route.name(), got, refused)
+			}
+		}
+	}
+	setRole("admin")
+	for _, route := range authzRoutes {
+		if want, ok := authzSEC19Routes[route.name()]; ok && route.Class == authzProject {
+			if got := f.do(t, f.request(route, f.real(route, authzHex(t)), f.admin.token)); got.String() != want {
+				t.Errorf("%s by the platform admin with its admin role in A restored: %s, want %s (SEC-19)", route.name(), got, want)
+			}
+		}
 	}
 }
 
