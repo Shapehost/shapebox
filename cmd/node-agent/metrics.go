@@ -67,7 +67,7 @@ type nodeMetrics struct {
 	relayConns       *metrics.GaugeVec
 	relayByteHandles map[string][2]*metrics.Counter
 	relayConnHandles map[string]*metrics.Gauge
-	seen          *seenSet
+	seen             *seenSet
 	// volumes maps bounded volume names to monitored paths (never labels).
 	volumes map[string]string
 }
