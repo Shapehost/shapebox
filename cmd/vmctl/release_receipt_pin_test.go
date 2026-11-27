@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -132,8 +133,13 @@ func TestReleaseMinSecurityEpochFlag(t *testing.T) {
 			}
 		})
 	}
-	args, _ := signedReceiptRelease(t, []receiptFile{agent})
-	for _, bad := range []string{"-1", "65536", "01", "1.0", "0x1", "+1", " 1", "one", "99999999999999999999"} {
+	// A release at the largest epoch passes every well-formed floor, so each refusal
+	// below is the flag's form and not the floor.
+	args, _ := signedReceiptRelease(t, []receiptFile{agent, {release.CompatPath, 0644, compatV2Record(t, 65535)}})
+	if e := releaseCommand(append(append([]string{}, args...), "--min-security-epoch", "65535"), io.Discard); e != nil {
+		t.Fatal(e)
+	}
+	for _, bad := range []string{"-1", "65536", "01", "00", "1.0", "0x1", "+1", " 1", "one", "99999999999999999999"} {
 		var out bytes.Buffer
 		if e := releaseCommand(append(append([]string{}, args...), "--min-security-epoch", bad), &out); e == nil || out.Len() != 0 {
 			t.Fatalf("--min-security-epoch %q accepted", bad)

@@ -55,6 +55,13 @@ func TestSecurityEpochReportAndCounts(t *testing.T) {
 	if c, _ := counts(); c["at_or_above_floor"] != 1 {
 		t.Fatal("epoch 2 at floor 0", c)
 	}
+	// An epoch equal to the floor is not below it.
+	if _, e := db.ExecContext(ctx, `UPDATE release_security_floor SET security_floor=2`); e != nil {
+		t.Fatal(e)
+	}
+	if c, got := counts(); c["at_or_above_floor"] != 1 || got.NodesBelowSecurityFloor() != 0 {
+		t.Fatal("epoch 2 at floor 2", c)
+	}
 	if _, e := db.ExecContext(ctx, `UPDATE release_security_floor SET security_floor=3`); e != nil {
 		t.Fatal(e)
 	}
