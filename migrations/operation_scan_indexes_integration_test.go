@@ -250,7 +250,8 @@ func TestOperationScanIndexesLockWait(t *testing.T) {
 		short, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		e = Apply(short, db)
-		if e == nil || short.Err() == nil {
+		// The binaries report this case by errors.Is(context.DeadlineExceeded).
+		if !errors.Is(e, context.DeadlineExceeded) || short.Err() == nil {
 			t.Fatalf("apply beside an open writer: %v", e)
 		}
 		writer.Rollback()

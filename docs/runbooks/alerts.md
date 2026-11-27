@@ -152,7 +152,10 @@ start, or its metrics listener is unreachable.
    `database initialization failed` means the database was unreachable or
    `migrations.Apply` refused (checksum or identity drift, or a database
    with a migration version this binary does not know); other refusals name
-   the configuration or listener.
+   the configuration or listener. `database migration timed out` means the
+   pending migrations ran past their 30-second ceiling and rolled back; for
+   migration `0080`, build its indexes beforehand
+   ([upgrade](../operator/upgrade.md#control-plane)).
 2. Run `vmctl diagnostics --config …` (without `--offline`) for the `schema`
    state (`current`, `incomplete`, `drift`, `unknown`) and the database
    category (`credential_unreadable`, `configuration_invalid`, `unavailable`).

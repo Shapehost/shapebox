@@ -349,8 +349,11 @@ Reads continue. Measured on the lab host (PostgreSQL 16, 8 CPUs,
 operations (347 MB) and 5M transitions (1.6 GB), the three builds took 0.9 s,
 0.3 s and 1.4 s, about 2.6 s together. Build time grows roughly with table
 size. All pending migrations share one 30-second ceiling. If they run past it,
-the transaction rolls back and records nothing. The newer control plane then
-does not start, and the current release still can.
+the transaction rolls back and records nothing, and no index is left behind.
+The newer control plane then logs `database migration timed out` and does not
+start (systemd restarts it, and each attempt runs the builds again), while the
+current release still can start. A write transaction
+left open on either table also makes the build wait; an open read does not.
 
 Check the table sizes before the upgrade:
 
