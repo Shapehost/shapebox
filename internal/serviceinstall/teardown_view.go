@@ -257,3 +257,16 @@ func LockInstallData(dataDir string) (*os.File, error) { return lockData(dataDir
 func VerifyRuntimeWorkspaceDrained(ctx context.Context, workspace string) error {
 	return runtimeUpgradePreflight(ctx, workspace)
 }
+
+// ParsePlan strictly decodes and validates plan bytes the caller read with
+// its own protected opener (the teardown planner binds their SHA-256).
+func ParsePlan(b []byte) (Plan, error) {
+	var p Plan
+	if len(b) > maxJSON {
+		return p, errors.New("plan exceeds protected file bound")
+	}
+	if e := decode(b, &p); e != nil {
+		return p, e
+	}
+	return p, ValidatePlan(p)
+}
