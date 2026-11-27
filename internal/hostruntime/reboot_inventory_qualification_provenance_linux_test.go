@@ -372,6 +372,11 @@ func TestRebootInventoryRefusesTamperedQualificationProvenance(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"directory_owner", "", func(t *testing.T, r *inventoryProvenance) {
+			if e := os.Chown(filepath.Join(r.q.FleetProfile.Workspace, qualificationProvenanceDirectory), 65536, 65536); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"capture_mode", capture(1), func(t *testing.T, r *inventoryProvenance) {
 			if e := os.Chmod(r.path(capture(1)), 0640); e != nil {
 				t.Fatal(e)
@@ -422,6 +427,20 @@ func TestRebootInventoryRefusesTamperedQualificationProvenance(t *testing.T) {
 		{"capture_of_another_root_device", capture(2), func(t *testing.T, r *inventoryProvenance) {
 			editCapture(t, r, capture(2), func(p *QualificationProvenance) { p.Root.WorkspaceDevice++ })
 		}},
+		// Consistent in itself (Valid), but of a root on another filesystem.
+		{"capture_of_another_root_filesystem", capture(2), func(t *testing.T, r *inventoryProvenance) {
+			editCapture(t, r, capture(2), func(p *QualificationProvenance) {
+				p.Root.WorkspaceDevice++
+				p.Lane.WorkspaceDevice++
+				lane := p.Lane
+				p.Receipt.HostGeneration = &lane
+				p.Receipt.GenerationSHA256 = lane.hash()
+				p.ReceiptSHA256 = snapshotHash(p.Receipt)
+				if !p.Valid() {
+					t.Fatal("edited capture is not Valid: the case would not isolate the root binding")
+				}
+			})
+		}},
 		{"capture_oversize", capture(2), func(t *testing.T, r *inventoryProvenance) {
 			r.write(t, capture(2), append(r.read(t, capture(2)), bytes.Repeat([]byte(" "), qualificationCaptureMaxBytes)...))
 		}},
@@ -465,6 +484,14 @@ func TestRebootInventoryRefusesTamperedQualificationProvenance(t *testing.T) {
 		}},
 		{"acceptance_oversize", accepted(0), func(t *testing.T, r *inventoryProvenance) {
 			r.write(t, accepted(0), append(r.read(t, accepted(0)), bytes.Repeat([]byte(" "), qualificationAcceptanceMaxBytes)...))
+		}},
+		// Canonical and structurally valid, but larger than the writer's
+		// 4 KiB bound: its grant is not verified, so only the bound refuses it.
+		{"orphan_acceptance_oversize", accepted(0), func(t *testing.T, r *inventoryProvenance) {
+			os.Remove(r.path(capture(0)))
+			editAcceptance(t, r, accepted(0), func(a *AcceptedQualificationProvenance) {
+				a.Grant.Signature = strings.Repeat("A", qualificationAcceptanceMaxBytes)
+			})
 		}},
 		{"capture_ceiling", "", func(t *testing.T, r *inventoryProvenance) {
 			raw := r.read(t, capture(2))
