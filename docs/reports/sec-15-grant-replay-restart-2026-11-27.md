@@ -3,6 +3,7 @@
 This report covers [SEC-15](../security/findings-register.md#sec-15) and threat model §5 item 9. It adds tests only. No replay
 was accepted, so there is no product change. Status: partial. Part 1 is [#724](https://github.com/ccycv/agents-cloud/pull/724).
 Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the guest-session, retirement, snapshot and publication-restore grant kinds.
+Part 3 ([#753](https://github.com/ccycv/agents-cloud/pull/753), section 6) covers the checkpoint preparation scopes and the executions they lead to.
 
 ## 1. How a helper refuses reuse of a signed grant
 
@@ -79,7 +80,7 @@ M14 the expiry check in `executiongrant.Verify`.
 ## 4. Not covered after part 1
 
 Part 1 did not cover the PTY, desktop, preview, file-stream, snapshot, publication-restore and retirement grants, or the
-exec-job observe and cancel grants. Part 2 (section 5) covers them. What is still not covered is listed in section 6.
+exec-job observe and cancel grants. Part 2 (section 5) covers them. What is still not covered is listed in section 7.
 
 ## 5. Part 2: guest-session, retirement, snapshot and publication-restore grants
 
@@ -201,16 +202,70 @@ mutants, 11: 10 killed, 1 equivalent.
 | R10 reboot retirement: verify the grant against the registered, not the observed, generation | killed |
 | R11 publication seal: drop the prepared-status replay (M8) | killed by the new disk-change step |
 
-## 6. Still not covered (why SEC-15 stays partial)
+## 6. Part 3: the checkpoint preparation scopes
 
-- The other checkpoint preparation scopes (ordinary-resume, disposal, ambiguous, terminal and retirement preparation).
+Part 3 ([#753](https://github.com/ccycv/agents-cloud/pull/753)) covers the 11 preparation scopes and the executions they
+lead to. Ordinary-resume recovery, recovery repair, disposal and cleanup preparation grants live up to 5 minutes. Transition
+ambiguous, ambiguous disposal, disposal, predecessor disposal and terminal preparation, and resume disposal and resume
+retirement preparation grants live up to 10 minutes (`internal/executiongrant/checkpoint.go:68`). No replay was accepted, so
+there is no product change.
+
+### 6.1 How a preparation refuses reuse
+
+| Mechanism | Where | Survives helper restart |
+|---|---|---|
+| A preparation is an in-memory session with a random 16-byte id. It holds the owner flock until it is used or expires. The execution grant binds the preparation, so it binds the session id | for example `internal/hostruntime/checkpoint_transition_disposal_linux.go:173`, `:243`; `checkpoint_transition_terminal_session.go:156`, `:191`; `ordinary_resume_disposal_linux.go:174`, `:269` | no, on purpose. A restarted helper has no session, so every execution grant prepared before the restart is refused with `ErrRecoveryRequired` before any write |
+| The execution looks up the session and requires the identical preparation, command and an unexpired preparation. The session is closed when its signed expiry passes | `checkpoint_transition_disposal_linux.go:258`; `ordinary_resume_disposal_linux.go:277` | n/a |
+| A consumed operation has a durable result. A replayed preparation either refuses (the ordinary families need an explicit repair of the next generation bound to the last execution digest) or prepares a recorded-result replay (`existing_result_sha256`) that returns the recorded result and writes nothing | `ordinary_resume_disposal_linux.go:101` to `:106`; `checkpoint_transition_disposal_linux.go:182`, `:294` | yes (the result is in the owner workspace) |
+| Request expiry: `ValidAt` refuses a request outside its signed window before any lock or read | each `...PreparationRequest.ValidAt`, for example `checkpoint_transition_disposal.go:57` | yes |
+| Host compatibility: resume retirement and transition terminal preparation compare the current host observation (boot id included) with the recorded one | `checkpoint_resume_retirement_linux.go:209`; `checkpoint_transition_never_linux.go:193` | a reboot changes the boot id, so the preparation is refused |
+| Generation at the route: the grant binds the generation of the machine being recovered, which after a reboot is a historical one. A current helper accepts it, because recovery has to work across a reboot. A helper started for historical recovery of one generation refuses every other generation before the manager | `internal/localhelper/runtime.go:100`; each preparation route, for example `runtime_checkpoint_transition_terminal.go:51` | yes |
+
+### 6.2 Tests
+
+`internal/hostruntime/grant_replay_restart_part3_linux_test.go` (Linux; lab container as root, not privileged).
+`restartedCheckpointFleet` closes every prepared session of all 12 session kinds, releases the owner flocks and returns a fleet
+that shares only the fleet directory, the owner workspaces and the configured recovery policies. Each step compares the type,
+mode, size and SHA-256 of every file under the owner workspace and the fleet directory.
+
+| Test | Scopes | Replay | Expected and observed |
+|---|---|---|---|
+| `TestSEC15CheckpointPreparationReplayAcrossHelperRestart` | all 11 | an expired request; an execution after its 3 s preparation lapsed; for retirement and terminal, a host with another boot id; an execution prepared before a restart; the identical preparation request replayed inside its window on the restarted helper; after the operation is consumed, both old executions and the identical preparation ×2 on another restarted helper | `ErrInvalid`; refused; refused; refused with no byte changed and no result; a new session id, and the old execution is still refused; refused or the recorded result, with no create, write, rename or unlink in the journal trace and the tree unchanged |
+| `TestSEC15CheckpointPreparationReplayAfterCrashAcrossHelperRestart` | all 11 | a crash right after the first published record of the execution (an exclusive create, or the rename or link that publishes a staged record; the commit is ambiguous), then the identical preparation and execution on a restarted helper, then again on another one | the four ordinary-resume families (recovery, repair, disposal, cleanup) refuse with `ErrRecoveryRequired` and change nothing: a recorded execution is continued only by an explicit repair of the next generation. The other seven finish the same operation once without republishing the crashed record, and the next replay returns the same result and writes nothing |
+
+`internal/localhelper/grant_replay_preparation_generation_test.go`
+(`TestSEC15PreparationGrantReplayToAnotherGenerationAndAfterExpiry`) runs all 11 preparation routes. An accepted grant
+replayed identically reaches the manager again: a preparation is not one-shot at the route, and it only opens a new
+session. Replayed to a helper started for historical recovery of another generation (an unrelated digest and a rebooted
+boot id), it is refused with 0 manager calls. The same historical generation reaches the manager. Once expired, it is
+refused with 0 manager calls. The existing route tests already refuse an expired grant with a valid request
+(`expired`) and a mismatched historical generation (`historical_wrong`) for both the preparation and the execution of each
+scope.
+
+A replayed preparation grant on a current helper after a real reboot is accepted by design. It changes nothing on disk,
+and the execution still needs a fresh execution grant over the new session id. Resume retirement and transition terminal
+also refuse at the host compatibility check.
+
+### 6.3 Lab results and mutants
+
+Lab host, container run as root and not privileged (golang:1.27.3, 8 CPU, 12 GB). Vet passes for `localhelper`, `executiongrant` and `hostruntime`. These pass: all `TestSEC15*` tests (localhelper 5 of 5 runs); the neighbouring hostruntime `TestOrdinaryRecovery*`, `TestOrdinaryRepair*`, `TestOrdinaryDisposal*`, `TestOrdinaryCleanup*`, `TestTransitionAmbiguous*`, `TestTransitionDisposal*`, `TestTransitionPredecessor*`, `TestTransitionNever*`, `TestTransitionDead*`, `TestResumeDisposal*`, `TestResumeRetirement*`, `TestCurrentRetirement*` and `TestTransitionLaunch*` tests; HJ_LINE the full `localhelper`, `executiongrant` and `docscheck` packages; and `TestHostPathInventoryGuard`.
+
+Mutants (`-timeout 4m` each): MUTANT_SUMMARY.
+
+| Mutant | Result |
+|---|---|
+MUTANT_ROWS
+
+## 7. Still not covered (why SEC-15 stays partial)
+
 - Grant kinds with no SEC-15 restart-replay test yet (found by the review of #743 by listing every scope in
-  `internal/executiongrant`): the checkpoint execution scopes other than the transition launch (suspend, resume,
-  abort, cleanup, collect, discovery, recovery and refusal probes, cold recovery, launch, contained recovery and
-  disposal, resume disposal and retirement, the transition ambiguous, cleanup, collect, disposal, predecessor
-  disposal, terminal and ownership-observation scopes); ordinary-resume cleanup, disposal, recovery and repair;
-  snapshot export begin, read and release; publication-restore abort (begin is argued from
-  `TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort`); reboot collection, inventory preparation and prepared
-  retirement; qualification provenance acceptance; and the warm file-stream lookup and release.
+  `internal/executiongrant`): the checkpoint execution scopes outside the preparation families (suspend, resume, abort,
+  cleanup, collect, discovery, recovery and refusal probes, cold recovery, launch, contained recovery and disposal, and the
+  transition cleanup, collect and ownership-observation scopes); snapshot export begin, read and release;
+  publication-restore abort (begin is argued from `TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort`); reboot
+  collection, inventory preparation and prepared retirement; qualification provenance acceptance; and the warm
+  file-stream lookup and release. Part 3 covers the preparation scopes and the executions they lead to: ordinary-resume
+  recovery, repair, disposal and cleanup; transition ambiguous, ambiguous disposal, disposal, predecessor disposal and
+  terminal; resume disposal and resume retirement.
 - A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
   and the generation change is tested for every route that binds it.
