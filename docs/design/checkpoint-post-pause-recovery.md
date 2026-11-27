@@ -465,9 +465,10 @@ It writes:
 2. Re-classify. The class, runtime identity and residue set must equal the observation. Otherwise
    refuse with 409 and the cause `observation_stale`. **Replay exception:** when this command's
    abort intent already exists, the residue may be any subset of the observed residue (an earlier
-   attempt removed part of it), the VM may be `Paused` or `Running`, and the class and runtime
-   identity must still equal the observation. Without that exception the replay rows of §4.5 would
-   always refuse as stale.
+   attempt removed part of it), the VM may be `Paused` or `Running`, the class may move from the
+   observed R1 to R0 (the earlier attempt's `Resume` took effect), and never the other way, and the
+   runtime identity must still equal the observation. Without that exception the replay rows of
+   §4.5 would always refuse as stale.
 3. Check that the store has no trace for the checkpoint ID (R2 rule). If one exists, stop before
    writing anything, with the cause `publication_traced`. The check comes **before** any removal:
    for an R2 case the capture staging is the input a later typed collection or roll-forward (Q4)
