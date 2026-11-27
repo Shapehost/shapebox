@@ -135,7 +135,7 @@ the run (`internal/soak/runner.go:342-347`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:584-631`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:605-652`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -157,7 +157,11 @@ label, not the ID, in reports.
 A signal does not override the option. After a kept failure, SIGINT or
 SIGTERM still drains only the other machines. An action that the signal
 itself cancelled is not a failure to keep a machine for: a signal with no
-earlier failure drains everything, as without the option. A failure after the
+earlier failure drains everything, as without the option. Before a wait cut
+short by the signal (or by `action_timeout`) counts as cancelled, the harness
+lists the machines once more without the cut; a machine already in a bad
+state such as `recovery_required` is then a failure and is kept
+(`internal/soak/runner.go:396-412`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 

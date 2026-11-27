@@ -385,9 +385,30 @@ func (r *Runner) wait(ctx context.Context, id string, since time.Time, states ..
 			}
 		}
 		if !sleepCtx(ctx, r.Cfg.PollInterval.Duration) {
+			if s, bad := r.lastLook(ctx, id); bad {
+				return s, errBadState
+			}
 			return "", ctx.Err()
 		}
 	}
+}
+
+// lastLook runs under preserve_on_failure when a wait is cut short (a signal
+// or the action timeout): one fresh listing that the cut cannot cancel, so a
+// machine that already reached a bad state counts as a failure and is kept,
+// rather than as a cancellation and drained.
+func (r *Runner) lastLook(ctx context.Context, id string) (string, bool) {
+	if !r.Cfg.PreserveOnFailure {
+		return "", false
+	}
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	list, err := r.API.Machines(c)
+	if err != nil {
+		return "", false
+	}
+	m, ok := list[id]
+	return m.Observed, ok && badStates[m.Observed]
 }
 
 func (r *Runner) act(ctx context.Context, worker int, action string, m *fleetMachine, target ...string) (string, error) {

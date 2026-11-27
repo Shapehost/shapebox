@@ -47,6 +47,9 @@ type fakeCluster struct {
 	// blockSuspend makes suspend wait for ctx and return its error.
 	blockSuspend bool
 	blocked      int
+	// hideBad reports recovery_required machines as "suspending" for this
+	// many listings (a listing that predates the failure).
+	hideBad int
 }
 
 func newFakeCluster() *fakeCluster {
@@ -147,6 +150,14 @@ func (f *fakeCluster) Machines(ctx context.Context) (map[string]MachineState, er
 	out := map[string]MachineState{}
 	for k, v := range f.machines {
 		out[k] = *v
+		if f.hideBad > 0 && v.Observed == "recovery_required" {
+			st := *v
+			st.Observed = "suspending"
+			out[k] = st
+		}
+	}
+	if f.hideBad > 0 {
+		f.hideBad--
 	}
 	return out, nil
 }

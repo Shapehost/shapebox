@@ -332,6 +332,38 @@ func TestPreserveKeepsSnapshotWhoseCreateFailed(t *testing.T) {
 	}
 }
 
+func TestPreserveFailureSeenOnlyAfterSignalKeepsMachine(t *testing.T) {
+	f := newFakeCluster()
+	// The suspend sends m0001 to recovery_required and the signal arrives
+	// before the harness's listing shows it: the wait is cancelled, but the
+	// machine had already failed, so it is kept.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.failAct = func(f *fakeCluster, action, machine string) bool {
+		if action == "suspend" && machine == "m0001" {
+			f.hideBad = 1
+			cancel()
+			return true
+		}
+		return false
+	}
+	rep, c := runPreserve(t, ctx, f, true, func(c *Config) {
+		c.Workers, c.MaxMachines, c.SessionWorkers = 1, 1, 0
+		c.Mix = Mix{Create: 1, CheckpointCycle: 1000}
+	})
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Failure.Action != "suspend" || p.Failure.Error != "bad_state" || len(p.Kept) != 1 || p.Kept[0].MachineID != "m0001" {
+		t.Fatalf("record: %+v", p)
+	}
+	checkKeptOnly(t, f, "m0001")
+	if ch := check(rep, "run_complete"); ch == nil || ch.Status != "fail" {
+		t.Fatalf("signalled run must fail run_complete: %+v", ch)
+	}
+}
+
 func TestPreserveRealFailureAfterSignalKeepsMachine(t *testing.T) {
 	f := newFakeCluster()
 	// The signal arrives during m0001's suspend; the resume that follows
