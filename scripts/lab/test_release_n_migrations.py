@@ -28,24 +28,41 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def fixture(root, names, plan=None, embeds=None, version=None, checksums=None):
-    """A minimal source tree: migrations/<names> and a migrate.go naming them."""
+def fixture(root, names, plan=None, embeds=None, version=None, checksums=None, consts=None, newest_bare=False):
+    """A minimal source tree: migrations/<names> and a migrate.go naming them, laid out
+    as migrations/migrate.go is (//go:embed + var, VersionNSHA256 constants, plan
+    entries {N, "name", checksum, sql}). checksums overrides VersionNSHA256 values;
+    consts adds or overrides raw constants; newest_bare names the last entry's
+    checksum SHA256, as migrate.go does for the newest migration."""
     directory = Path(root) / 'migrations'
     directory.mkdir(parents=True)
+    hashes = {}
     for name in names:
-        (directory / name).write_bytes(('-- %s\nSELECT 1;\n' % name).encode())
+        data = ('-- %s\nSELECT 1;\n' % name).encode()
+        (directory / name).write_bytes(data)
+        hashes.setdefault(int(name[:4]), sha(data))
     if embeds is None:
         embeds = names
     if plan is None:
         plan = [(int(n[:4]), n[5:-4]) for n in names]
-    go = ['package migrations', '', 'const Version int64 = %d' % (len(names) if version is None else version)]
+    last = max(v for v, *_ in plan) if plan else 0
+    entries = []
+    for item in plan:
+        v, n = item[:2]
+        chk = item[2] if len(item) > 2 else ('SHA256' if newest_bare and v == last else 'Version%dSHA256' % v)
+        var = item[3] if len(item) > 3 else 'x%04d' % v
+        entries.append((v, n, chk, var))
+    constants = {('SHA256' if newest_bare and v == last else 'Version%dSHA256' % v): h for v, h in hashes.items()}
     for v, h in (checksums or {}).items():
-        go.append('const Version%dSHA256 = "%s"' % (v, h))
+        constants['Version%dSHA256' % v] = h
+    constants.update(consts or {})
+    go = ['package migrations', '', 'const Version int64 = %d' % (len(names) if version is None else version)]
+    go += ['const %s = "%s"' % (k, h) for k, h in constants.items()]
     go.append('')
     for name in embeds:
         go += ['//go:embed %s' % name, 'var x%s string' % name[:4]]
     go += ['', 'func migrationPlan() []migration {',
-           '\treturn []migration{' + ', '.join('{%d, "%s", Version%dSHA256, x}' % (v, n, v) for v, n in plan) + '}', '}', '']
+           '\treturn []migration{' + ', '.join('{%d, "%s", %s, %s}' % e for e in entries) + '}', '}', '']
     (directory / 'migrate.go').write_text('\n'.join(go))
     return Path(root)
 
@@ -130,6 +147,27 @@ class SourceListTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 fixture(d, NAMES, **case)
                 with self.assertRaisesRegex(tool.Refused, message):
+                    tool.source_list(d)
+
+    def test_plan_entries_bind_their_own_checksum_constant_and_sql(self):
+        # migrate.go names the newest checksum SHA256, not Version<N>SHA256.
+        with tempfile.TemporaryDirectory() as d:
+            fixture(d, NAMES, newest_bare=True)
+            self.assertEqual(len(tool.source_list(d)), 3)
+        for case, message in (
+                # the newest entry's bare SHA256 drifted
+                (dict(newest_bare=True, consts={'SHA256': '0' * 64}), 'entry 0003 checksum SHA256 differs'),
+                # entry 2 points at entry 1's checksum constant
+                (dict(plan=[(1, 'operations'), (2, 'auth', 'Version1SHA256'), (3, 'node_ca')]), 'entry 0002 checksum Version1SHA256'),
+                # entry 3 points at entry 2's SQL
+                (dict(plan=[(1, 'operations'), (2, 'auth'), (3, 'node_ca', 'Version3SHA256', 'x0002')]), 'entry 0003 uses x0002'),
+                # a malformed entry the strict pattern would otherwise skip
+                (dict(plan=[(1, 'operations'), (2, 'auth'), (3, 'node_ca', 'Version3SHA256', 'x0003, extra')]), 'is not \\{version'),
+                # a referenced constant that is not declared
+                (dict(plan=[(1, 'operations'), (2, 'auth'), (3, 'node_ca', 'Missing')]), 'entry 0003 checksum Missing')):
+            with tempfile.TemporaryDirectory() as d:
+                fixture(d, NAMES, **case)
+                with self.assertRaisesRegex(tool.Refused, message, msg=str(case)):
                     tool.source_list(d)
 
     def test_list_writes_a_new_file_only(self):

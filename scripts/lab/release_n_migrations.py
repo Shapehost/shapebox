@@ -18,7 +18,9 @@ Subcommands (each prints one JSON object; exit 0 pass, 2 refused):
                 gap or a list not starting at 0001, an unexpected .sql name, and
                 a list that differs from migrate.go's //go:embed lines, its
                 migrationPlan() versions and names, its const Version (the file
-                count) or a Version<N>SHA256 constant (the file's checksum).
+                count) or a Version<N>SHA256 constant (the file's checksum); and a
+                plan entry whose checksum constant (Version<N>SHA256, or the bare
+                SHA256 the newest entry uses) or SQL variable is not its own file's.
   check-report  --list FILE --report JSON --phase before-start|after-start
                 the upgrade-check JSON against the recorded list:
                 before-start: applied_version 0, embedded_version = count,
@@ -49,9 +51,14 @@ from pathlib import Path
 FILE_RE = re.compile(r'^([0-9]{4})_([a-z0-9_]+)\.sql$')
 SHA_RE = re.compile(r'^[0-9a-f]{64}$')
 EMBED_RE = re.compile(r'^//go:embed ([^\s]+)$', re.M)
-PLAN_ENTRY_RE = re.compile(r'\{([0-9]+), "([a-z0-9_]+)", ')
+# //go:embed FILE immediately followed by the string variable it fills.
+EMBED_VAR_RE = re.compile(r'^//go:embed ([^\s]+)\nvar ([A-Za-z_][A-Za-z0-9_]*) string$', re.M)
+PLAN_ENTRY_RE = re.compile(r'\{([0-9]+), "([a-z0-9_]+)", ([A-Za-z_][A-Za-z0-9_]*), ([A-Za-z_][A-Za-z0-9_]*)\}')
+PLAN_OPEN_RE = re.compile(r'\{[0-9]+,')
 VERSION_RE = re.compile(r'^const Version int64 = ([0-9]+)$', re.M)
 CHECKSUM_RE = re.compile(r'^const Version([0-9]+)SHA256 = "([0-9a-f]{64})"$', re.M)
+# Every 64-hex string constant: VersionNSHA256 and the bare SHA256 the newest entry uses.
+HASH_CONST_RE = re.compile(r'^const ([A-Za-z_][A-Za-z0-9_]*) = "([0-9a-f]{64})"$', re.M)
 MAX_SQL_BYTES = 4 << 20
 MAX_REPORT_BYTES = 4 << 20
 
@@ -78,24 +85,36 @@ def duplicates(numbers):
 
 
 def migrate_go_identity(source):
-    """(embedded file names, [(version, name)] of migrationPlan(), const Version,
-    {version: VersionNSHA256}) from migrate.go."""
+    """(embedded file names, [(version, name, checksum constant, SQL variable)] of
+    migrationPlan(), const Version, {version: VersionNSHA256}, {constant: hash},
+    {SQL variable: embedded file}) from migrate.go."""
     path = Path(source) / 'migrations' / 'migrate.go'
     require(path.is_file() and not path.is_symlink(), 'migrations/migrate.go missing')
     text = path.read_text(encoding='utf-8')
     embeds = [m for m in EMBED_RE.findall(text) if m.endswith('.sql')]
+    variables = {}
+    for name, var in EMBED_VAR_RE.findall(text):
+        require(var not in variables, 'migrate.go embeds into %s twice' % var)
+        variables[var] = name
+    require(sorted(variables.values()) == sorted(embeds), 'a migrate.go //go:embed line is not followed by its string variable')
     start = text.find('func migrationPlan() []migration {')
     require(start >= 0, 'migrationPlan() not found in migrations/migrate.go')
     end = text.find('\n}\n', start)
     require(end > start, 'migrationPlan() body not found')
-    plan = [(int(v), n) for v, n in PLAN_ENTRY_RE.findall(text[start:end])]
+    body = text[start:end]
+    plan = [(int(v), n, c, q) for v, n, c, q in PLAN_ENTRY_RE.findall(body)]
+    require(len(plan) == len(PLAN_OPEN_RE.findall(body)), 'a migrationPlan() entry is not {version, "name", checksum, sql}')
     versions = VERSION_RE.findall(text)
     require(len(versions) == 1, 'migrate.go must declare exactly one const Version int64')
     checksums = {}
     for v, h in CHECKSUM_RE.findall(text):
         require(int(v) not in checksums, 'migrate.go declares Version%sSHA256 twice' % v)
         checksums[int(v)] = h
-    return embeds, plan, int(versions[0]), checksums
+    constants = {}
+    for name, h in HASH_CONST_RE.findall(text):
+        require(name not in constants, 'migrate.go declares %s twice' % name)
+        constants[name] = h
+    return embeds, plan, int(versions[0]), checksums, constants, variables
 
 
 def source_list(source):
@@ -126,15 +145,21 @@ def source_list(source):
     versions = [e['version'] for e in found]
     missing = sorted(set(range(1, versions[-1] + 1)) - set(versions))
     require(not missing, 'migration list is not contiguous from 0001; missing %s' % ','.join('%04d' % m for m in missing))
-    embeds, plan, version, checksums = migrate_go_identity(source)
+    embeds, plan, version, checksums, constants, variables = migrate_go_identity(source)
     require(version == len(found), 'migrate.go const Version %d differs from the %d migration files' % (version, len(found)))
     dup_embeds = duplicates(embeds)
     require(not dup_embeds, 'migrate.go embeds a file more than once: ' + ','.join(dup_embeds))
     require(sorted(embeds) == [e['file'] for e in found], 'migrate.go //go:embed files differ from migrations/*.sql')
-    require(not duplicates(v for v, _ in plan), 'migrationPlan() repeats a version')
-    require(plan == [(e['version'], e['name']) for e in found], 'migrationPlan() versions or names differ from the files')
+    require(not duplicates(p[0] for p in plan), 'migrationPlan() repeats a version')
+    require([p[:2] for p in plan] == [(e['version'], e['name']) for e in found], 'migrationPlan() versions or names differ from the files')
     drift = sorted(v for v, h in checksums.items() if v > len(found) or found[v - 1]['sha256'] != h)
     require(not drift, 'migrate.go Version<N>SHA256 differs from the file at %s' % ','.join('%04d' % d for d in drift))
+    # apply(): each plan entry's checksum must be sha256 of its own SQL. Resolve the
+    # entry's checksum constant (VersionNSHA256, or the bare SHA256 of the newest)
+    # and its SQL variable's //go:embed file, as the Go compiler does.
+    for (v, _, checksum, sql), e in zip(plan, found):
+        require(variables.get(sql) == e['file'], 'migrationPlan() entry %04d uses %s, which does not embed %s' % (v, sql, e['file']))
+        require(constants.get(checksum) == e['sha256'], 'migrationPlan() entry %04d checksum %s differs from the file' % (v, checksum))
     return found
 
 
