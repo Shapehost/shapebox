@@ -11,7 +11,7 @@
 --
 -- The administrator commands of internal/machines/publication_credential_holders.go
 -- are the only writers, apart from node revocation, which withdraws the node's
--- live rows in its own transaction. Rows are never deleted. Identity, role
+-- live rows in its own transaction. Rows are never deleted or truncated. Identity, role
 -- and grant columns never change; a withdrawal and a rotation mark are each
 -- written once. Role changes are a withdrawal and a new grant.
 --
@@ -46,7 +46,7 @@ CREATE INDEX snapshot_publication_credential_holders_identity ON snapshot_public
 
 CREATE FUNCTION guard_snapshot_publication_credential_holders() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF TG_OP='DELETE' THEN
+ IF TG_OP IN ('DELETE','TRUNCATE') THEN
   RAISE EXCEPTION 'publication credential holders are never deleted' USING ERRCODE='23514',CONSTRAINT='snapshot_publication_credential_holders_kept';
  END IF;
  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.node_id IS DISTINCT FROM OLD.node_id OR NEW.backend_id IS DISTINCT FROM OLD.backend_id
@@ -59,6 +59,7 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER snapshot_publication_credential_holders_guard BEFORE UPDATE OR DELETE ON snapshot_publication_credential_holders FOR EACH ROW EXECUTE FUNCTION guard_snapshot_publication_credential_holders();
+CREATE TRIGGER snapshot_publication_credential_holders_truncate BEFORE TRUNCATE ON snapshot_publication_credential_holders FOR EACH STATEMENT EXECUTE FUNCTION guard_snapshot_publication_credential_holders();
 
 -- The role a collector's own backend file names (slice S2). NULL is a node
 -- that names none, including every REV_S3 node.

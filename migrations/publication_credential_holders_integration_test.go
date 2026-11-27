@@ -95,6 +95,7 @@ func TestPublicationCredentialHoldersMigration(t *testing.T) {
 		`UPDATE snapshot_publication_credential_holders SET node_id='other' WHERE node_id='node'`:                                              "snapshot_publication_credential_holders_immutable",
 		`UPDATE snapshot_publication_credential_holders SET granted_by='other' WHERE node_id='node'`:                                           "snapshot_publication_credential_holders_immutable",
 		`DELETE FROM snapshot_publication_credential_holders`:                                                                                  "snapshot_publication_credential_holders_kept",
+		`TRUNCATE snapshot_publication_credential_holders`:                                                                                     "snapshot_publication_credential_holders_kept",
 		`UPDATE snapshot_publication_collector_reports SET credential_role='owner'`:                                                            "snapshot_publication_collector_reports_credential_role",
 	}
 	for q, constraint := range refused {

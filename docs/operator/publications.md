@@ -262,7 +262,7 @@ agent first, and only then set `role` in any backend file.
 publication's destination identity: `collector_holder_role` (its live holder
 row, if any), `collector_reported_role` (the role it last reported) and
 `collector_holders` (live `collector` holders of the identity on non-revoked
-nodes of the project's pool; `0` is omitted). These are evidence only.
+nodes of the project's pool, shown also when it is `0`). These are evidence only.
 
 ## Node publication journal retention
 

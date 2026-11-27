@@ -354,8 +354,8 @@ operation-history retention is decision D-06.
 
 Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
 [publications](publications.md#credential-holders)) adds the empty
-`snapshot_publication_credential_holders` table, its two indexes and a guard
-trigger, a nullable `credential_role` column on
+`snapshot_publication_credential_holders` table, its two indexes and guard
+triggers that refuse DELETE, TRUNCATE and changes to a grant, a nullable `credential_role` column on
 `snapshot_publication_collector_reports`, and replaces the unnamed
 `snapshot_publication_collection_assignments` disposition CHECK by a named one
 that also allows `source_not_collector`. It changes no row and backfills no
