@@ -22,7 +22,7 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			continue
 		}
 		parts := strings.Split(strings.TrimPrefix(name, base+"/"), ".")
-		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "intent" && parts[1] != "active" && parts[1] != "released") || file.node.Size > 65536 {
+		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || !retainedPoolPhase(parts[1]) || file.node.Size > 65536 {
 			return inventoryFailure("unsupported retained network phase")
 		}
 		var claim poolClaim
@@ -46,7 +46,21 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 		return err
 	}
 	slots, links := map[int]bool{}, map[string]bool{}
+	unbound := ""
 	for id, phases := range records {
+		if restorePoolSet(phases) {
+			// A restore's stage-shaped set (CKP-06 N1). It is classified
+			// and bound here, and refused below until N2 or R1 binds its
+			// provenance.
+			ok, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links)
+			if e != nil {
+				return e
+			}
+			if ok && (unbound == "" || id < unbound) {
+				unbound = id
+			}
+			continue
+		}
 		intent, hasIntent := phases["intent"]
 		active, hasActive := phases["active"]
 		if released, ok := phases["released"]; ok && (!hasIntent || !hasActive) && released.Namespace == "ac-qualification-"+id && s.qualificationRetiring[id] {
@@ -182,7 +196,21 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			return inventoryFailure("no-NIC runtime has network claim")
 		}
 	}
+	if unbound != "" {
+		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnboundRestoreNetwork, Path: restorePoolPath(unbound, "active")}
+	}
 	return nil
+}
+
+// retainedPoolPhase reports whether phase is a record name a pool writer
+// leaves: the ordinary intent, active and released records, and a restore's
+// staged and activation-intent records (CKP-06 N1).
+func retainedPoolPhase(phase string) bool {
+	switch phase {
+	case "intent", "staged", "activation-intent", "active", "released":
+		return true
+	}
+	return false
 }
 
 // tenantNetworkTombstonePath is the inventory path of owner's tombstone for
