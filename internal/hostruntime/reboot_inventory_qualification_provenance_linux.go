@@ -121,9 +121,13 @@ func (s *recoveryInventorySnapshot) validateQualificationProvenance(q RecoveryIn
 		}
 		// readQualificationAcceptanceData's rule: structurally bound to its
 		// capture, signature unverified. An orphan (its capture already
-		// pruned) still names its challenge and this node.
+		// pruned) still names its challenge and this node. The grant lies
+		// inside the acceptance window, as AcceptQualificationProvenance
+		// requires (AcceptedQualificationProvenance.ValidFor) before it
+		// writes; that bound needs no key.
 		var a AcceptedQualificationProvenance
-		if decode(raw, &a) != nil || a.Version != 1 || !a.Acceptance.Valid() || a.Acceptance.ChallengeID != id || a.Acceptance.NodeID != q.NodeID || !canonical(raw, a) {
+		if decode(raw, &a) != nil || a.Version != 1 || !a.Acceptance.Valid() || a.Acceptance.ChallengeID != id || a.Acceptance.NodeID != q.NodeID ||
+			a.Grant.Payload.IssuedAt.Before(a.Acceptance.AcceptedAt) || a.Grant.Payload.ExpiresAt.After(a.Acceptance.ValidUntil) || !canonical(raw, a) {
 			return refuse(RecoveryRefusalQualificationProvenanceRecord, name)
 		}
 		if p, ok := read[id]; ok && !a.Acceptance.ValidFor(p) {

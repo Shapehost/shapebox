@@ -479,6 +479,19 @@ func TestRebootInventoryRefusesTamperedQualificationProvenance(t *testing.T) {
 			os.Remove(r.path(capture(0)))
 			editAcceptance(t, r, accepted(0), func(a *AcceptedQualificationProvenance) { a.Version = 2 })
 		}},
+		// The writer refuses a grant outside the acceptance window; that
+		// bound needs no key, so the unverified grant is held to it.
+		{"acceptance_grant_after_window", accepted(0), func(t *testing.T, r *inventoryProvenance) {
+			editAcceptance(t, r, accepted(0), func(a *AcceptedQualificationProvenance) {
+				a.Grant.Payload.ExpiresAt = a.Acceptance.ValidUntil.Add(time.Second)
+			})
+		}},
+		{"orphan_acceptance_grant_before_window", accepted(0), func(t *testing.T, r *inventoryProvenance) {
+			os.Remove(r.path(capture(0)))
+			editAcceptance(t, r, accepted(0), func(a *AcceptedQualificationProvenance) {
+				a.Grant.Payload.IssuedAt = a.Acceptance.AcceptedAt.Add(-time.Second)
+			})
+		}},
 		{"orphan_acceptance_named_for_another", accepted(8), func(t *testing.T, r *inventoryProvenance) {
 			r.write(t, accepted(8), r.read(t, accepted(0)))
 		}},

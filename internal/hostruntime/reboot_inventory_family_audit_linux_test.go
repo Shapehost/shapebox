@@ -184,7 +184,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 	for family, reason := range rebootInventoryOwnerFamilyAudit {
 		supported := inventorySupportedFamily(family)
 		switch {
-		case reason == "" && !supported && !strings.HasSuffix(family, ".json"):
+		case reason == "" && !supported:
 			t.Errorf("%s audited as accepted but not inventoried", family)
 		case reason != "" && supported:
 			t.Errorf("%s audited as refused but inventoried", family)
