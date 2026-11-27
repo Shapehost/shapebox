@@ -141,8 +141,9 @@ func upgradeWindowOpen(dir string) bool {
 	return *pending.Outcome != "completed"
 }
 
-// securityFloorWrite is the atomic write; tests replace it to inject a crash.
-var securityFloorWrite = writeSecurityFloor
+// securityFloorBeforeRename, when set (tests only), runs after the temporary record
+// is written and synced and before the rename; its error stands for a crash there.
+var securityFloorBeforeRename func() error
 
 // writeSecurityFloor installs the record atomically: a crash leaves the old record or
 // the new one, never a partial file.
@@ -165,6 +166,9 @@ func writeSecurityFloor(dir string, epoch int) error {
 	}
 	if closeErr := f.Close(); e == nil {
 		e = closeErr
+	}
+	if e == nil && securityFloorBeforeRename != nil {
+		e = securityFloorBeforeRename()
 	}
 	if e != nil {
 		return e
@@ -194,7 +198,7 @@ func observeSecurityFloor(dir string, epoch int) (SecurityFloorStatus, error) {
 		s.Deferred = true
 		return s, nil
 	}
-	if e = securityFloorWrite(dir, epoch); e != nil {
+	if e = writeSecurityFloor(dir, epoch); e != nil {
 		return s, fmt.Errorf("security floor not raised: %w", e)
 	}
 	s.Floor, s.Raised = epoch, true

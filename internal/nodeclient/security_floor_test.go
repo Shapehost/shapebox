@@ -173,24 +173,15 @@ func TestSecurityFloorUnreadableIsKept(t *testing.T) {
 	}
 }
 
-// TestSecurityFloorCrashBetweenCheckAndRaise injects a failure of the atomic write
-// (a crash after the check): the old floor stays complete, no temporary file is
-// left, and the next observation raises.
+// TestSecurityFloorCrashBetweenCheckAndRaise injects a crash after the temporary
+// record is written and synced and before the rename: the old floor stays complete,
+// no temporary file is left, and the next observation raises.
 func TestSecurityFloorCrashBetweenCheckAndRaise(t *testing.T) {
 	dir := floorDir(t)
 	writePrivate(t, filepath.Join(dir, SecurityFloorFile), `{"version":1,"epoch":1}`+"\n", 0600)
 	crash := errors.New("crash before rename")
-	securityFloorWrite = func(dir string, epoch int) error {
-		f, e := os.CreateTemp(dir, ".security-floor-*")
-		if e != nil {
-			return e
-		}
-		f.WriteString(`{"version":1,"ep`)
-		f.Close()
-		os.Remove(f.Name())
-		return crash
-	}
-	t.Cleanup(func() { securityFloorWrite = writeSecurityFloor })
+	securityFloorBeforeRename = func() error { return crash }
+	t.Cleanup(func() { securityFloorBeforeRename = nil })
 	s, e := observeSecurityFloor(dir, 4)
 	if !errors.Is(e, crash) || s.Raised || s.Floor != 1 {
 		t.Fatalf("crashed raise: %+v %v", s, e)
@@ -198,7 +189,7 @@ func TestSecurityFloorCrashBetweenCheckAndRaise(t *testing.T) {
 	if floorOnDisk(t, dir) != `{"version":1,"epoch":1}`+"\n" {
 		t.Fatal("crash left a partial floor", floorOnDisk(t, dir))
 	}
-	securityFloorWrite = writeSecurityFloor
+	securityFloorBeforeRename = nil
 	if s, e = observeSecurityFloor(dir, 4); e != nil || !s.Raised || s.Floor != 4 {
 		t.Fatalf("retry after crash: %+v %v", s, e)
 	}
