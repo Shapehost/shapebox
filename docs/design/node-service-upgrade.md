@@ -3,6 +3,7 @@
 Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit
 or on-disk format. Several decisions belong to the human owner. §6 lists them, and every
 section that depends on one marks it **HUMAN**. §7 (2026-11-27, Proposed) amends §2.1 for trust staging (OPS-05 K3, K4).
+§7.9 (2026-11-27) records that no substantive part of slice U3a is decision-free yet.
 
 Base: `codex/network-retention-integration` at `ab472fdb` (after #678). Every `path:line`
 citation is against that commit. Review re-checked them at `4b974971`, which changes only
@@ -1542,3 +1543,27 @@ reports unread, the K3 and K4 CP readers and agents can land in either order.
     the emergency `revoke` must not wait on a CP that may be compromised. The cost: a node
     root can change node trust with no CP record until the next heartbeat report. The
     owner decides.
+
+### 7.9 U3a: nothing substantive is decision-free yet (2026-11-27)
+
+Status: **finding, no code.** An attempt to implement the decision-free part of U3a (§7.8)
+found that U3a has no input it can change without a human or design decision. The journal,
+chain, `upgrade-verify`, `ErrUpgradedInstallation` and ack file are mechanisms for class (i).
+Without a class (i) input that may change, nothing would ever write a journal, so the code
+would be unused and would fix the journal format before its first real user (K3 or K4)
+exists. U3a stays unimplemented. Here is why each class (i) input is blocked.
+
+| Input | Why it cannot change today | Needs |
+|---|---|---|
+| `server-ca.pem` (§2.1) | The agent binds the SHA-256 of the server CA bytes in `identity.json`, as it binds the node CA (`server_ca_sha256`, set at first open, `internal/nodeclient/client.go:376`). At every open it refuses other bytes with `node state trust mismatch` (`internal/nodeclient/client.go:391`). `TestNodeStateBindsBothCAFileHashes` pins this for the case "server CA replaced" (`internal/nodeclient/ca_pin_test.go:59`, `:92`). §2.1 missed this, and §7.3 designs a rebind only for `node-ca.pem`. A class (i) apply would restart the agent into that refusal. The tool may not write `identity.json` (§4.1), so it would need an agent-side rebind like `node_ca_rebind`. The server CA is what authenticates the CP to the node (`docs/design/authority-key-rotation.md` §1.2), so changing it with no CP authorization is a **[security design]** choice | a server-CA rebind design (a §7.3 analogue), then INS-01 **Q1** |
+| `publication-credentials.json` (§2.1) | The plan and receipts never hash credentials, and the installer promises "no in-place rotation" (`internal/serviceinstall/plan.go:441`). A journal could back the old file up only by copying the secret, and no design covers that | its own design |
+| `node-ca.pem`, `runtime-trust.json` | Classes (i-T) and (i-R) are K3 and K4, not U3a (§7.8) | K3, K4; OPS-05 **Q4**, **Q7**; INS-01 **Q1** |
+| any input, without a CP authorization | §2.1 and §7.2 propose that class (i) needs none. That is the open part of Q1, "Is class (i) exempt?" (§6) | INS-01 **Q1** |
+
+A failed stage 2 also has no decided handling. §2.1 proposes one automatic
+restore-and-restart, and Q2 decides rollback policy.
+
+**What unblocks U3a.** Q1 answered for class (i) and trust applies, plus either (a) a
+server-CA rebind design, reviewed, which makes `server-ca.pem` the first class (i) input,
+or (b) K3 or K4 landing together with U3a's journal, so the first real user fixes the
+journal format. Classes (ii)–(iv) stay in U3 and U5.
