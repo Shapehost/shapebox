@@ -217,6 +217,7 @@ func TestSEC15CheckpointExecutionReplayAcrossHelperRestart(t *testing.T) {
 	t.Run("cold-disposal", func(t *testing.T) {
 		for _, crash := range []bool{false, true} {
 			t.Run(map[bool]string{false: "completed", true: "crash-before-source-receipt"}[crash], func(t *testing.T) {
+				ckp100CopyWithoutReflink(t) // the fixture reflinks disks; tmpfs and overlay cannot
 				f, c, _ := coldAllocatedFixture(t)
 				first, e := f.disposeCheckpointCold(ctx, c, disposalObserve(c))
 				if e != nil || !first.ValidFor(c) {
@@ -242,7 +243,27 @@ func TestSEC15CheckpointExecutionReplayAcrossHelperRestart(t *testing.T) {
 			})
 		}
 	})
+	// Cold recovery itself: the launch needs a VM, so, as in
+	// TestColdRecoveryReplayIsMarked (CKP-100), the fixture writes the
+	// target's completed receipt and the first call publishes the source
+	// receipt. A restarted fleet then answers the identical command with the
+	// recorded result and writes nothing.
+	t.Run("cold-recovery", func(t *testing.T) {
+		ckp100CopyWithoutReflink(t)
+		f, c, p := coldAllocatedFixture(t)
+		result := ckp100CompletedColdWinner(t, p, c.Cold)
+		if first, e := f.ColdRecoverCheckpoint(ctx, c.Cold); e != nil || snapshotHash(first) != snapshotHash(result) {
+			t.Fatal("cold recovery", e)
+		}
+		roots := []string{f.p.Workspace, f.dir}
+		n := restartedCheckpointFleet(t, f)
+		sec15ReplayUnchanged(t, "cold recovery", roots, snapshotHash(result), func() (string, error) {
+			r, e := n.ColdRecoverCheckpoint(ctx, c.Cold)
+			return snapshotHash(r), e
+		})
+	})
 	t.Run("cold-launch-recovery", func(t *testing.T) {
+		ckp100CopyWithoutReflink(t) // the fixture reflinks disks; tmpfs and overlay cannot
 		f, c, _, _, _ := coldLaunchedFixture(t)
 		first, e := f.recoverCheckpointColdLaunch(ctx, c, noColdLaunchResources, noColdLaunchResources)
 		if e != nil || !first.ValidFor(c) {
@@ -261,6 +282,7 @@ func TestSEC15CheckpointExecutionReplayAcrossHelperRestart(t *testing.T) {
 		})
 	})
 	t.Run("cold-contained-recovery", func(t *testing.T) {
+		ckp100CopyWithoutReflink(t) // the fixture reflinks disks; tmpfs and overlay cannot
 		f, c, _, _, _ := coldContainedFixture(t)
 		first, e := f.recoverCheckpointColdContained(ctx, c, noContainedResources, recordedContainedDrain)
 		if e != nil || !first.ValidFor(c) {
