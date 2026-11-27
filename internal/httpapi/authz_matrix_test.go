@@ -349,6 +349,13 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: "/v1/node-ca-rotation/retire", Class: authzAdmin, Body: `{"ca_pem":""}`},
 	{Method: "POST", Path: "/v1/node-ca-rotation/cutover", Class: authzAdmin, Body: authzEmpty},
 	{Method: "POST", Path: "/v1/nodes/{node}/maintenance-mode", Class: authzAdmin, Body: `{"from":"active","to":"draining"}`},
+	// Publication credential holders (publication_holders.go, SNP-06/SNP-13
+	// S1). The fixture configures no publication destination and holds no
+	// holder, so grant and revoke refuse with a typed 409 after the
+	// administrator check.
+	{Method: "GET", Path: "/v1/publication-credential-holders", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/publication-credential-holders", Class: authzAdmin, Body: `{"node_id":"{node}","role":"collector"}`},
+	{Method: "POST", Path: "/v1/publication-credential-holders/revoke", Class: authzAdmin, Body: `{"holder_id":"` + hex32a + `"}`},
 	// Machine admission (machines.go).
 	{Method: "GET", Path: "/v1/projects/{project}/machine-templates", Class: authzProject},
 	{Method: "GET", Path: "/v1/projects/{project}/machines", Class: authzProject},

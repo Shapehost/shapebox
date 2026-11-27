@@ -405,6 +405,17 @@ If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
 interrupted concurrent build leaves an invalid index. Drop it
 (`DROP INDEX CONCURRENTLY <name>`) and build it again.
 
+Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
+[publications](publications.md#credential-holders)) adds the empty
+`snapshot_publication_credential_holders` table, its two indexes and guard
+triggers that refuse DELETE, TRUNCATE and changes to a grant, a nullable `credential_role` column on
+`snapshot_publication_collector_reports`, and replaces the unnamed
+`snapshot_publication_collection_assignments` disposition CHECK by a named one
+that also allows `source_not_collector`. It changes no row and backfills no
+holder. Older node agents send no role and are unaffected. Do not set `role`
+in a backend file until the control plane, `control-plane-recovery` and the
+node agent are upgraded.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
