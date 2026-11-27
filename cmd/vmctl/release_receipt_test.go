@@ -30,6 +30,12 @@ type receiptFile struct {
 // arguments and the signed manifest.
 func signedReceiptRelease(t *testing.T, files []receiptFile) ([]string, release.Manifest) {
 	t.Helper()
+	return signedReceiptReleaseFormat(t, files, 1)
+}
+
+// signedReceiptReleaseFormat is signedReceiptRelease with an explicit manifest format.
+func signedReceiptReleaseFormat(t *testing.T, files []receiptFile, format int) ([]string, release.Manifest) {
+	t.Helper()
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
 		t.Fatal(e)
@@ -60,7 +66,7 @@ func signedReceiptRelease(t *testing.T, files []receiptFile) ([]string, release.
 		t.Fatal(e)
 	}
 	sum := sha256.Sum256(b.Bytes())
-	m := release.Manifest{Format: 1, Product: "agents-cloud", Version: "v1.2.3", SourceCommit: strings.Repeat("a", 40), GoVersion: "go1.27.3", OS: "linux", Arch: "amd64", KeyID: release.KeyID(pub), Archive: release.Archive{Name: "release.tar.gz", Size: int64(b.Len()), SHA256: hex.EncodeToString(sum[:])}, Files: entries}
+	m := release.Manifest{Format: format, Product: "agents-cloud", Version: "v1.2.3", SourceCommit: strings.Repeat("a", 40), GoVersion: "go1.27.3", OS: "linux", Arch: "amd64", KeyID: release.KeyID(pub), Archive: release.Archive{Name: "release.tar.gz", Size: int64(b.Len()), SHA256: hex.EncodeToString(sum[:])}, Files: entries}
 	raw, sig, e := release.Sign(m, key)
 	if e != nil {
 		t.Fatal(e)
