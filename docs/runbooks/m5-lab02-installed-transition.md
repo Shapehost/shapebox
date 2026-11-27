@@ -6625,7 +6625,7 @@ step 8 (W2″).
 | 14 | **W6** (M.1–M.6, the success path) on `InstallM5<DAY2>`, with the [W6 decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9) | first run | 13 | 1 h |
 | 15 | **Final purge**: the [W6 binding](#w6-binding-checklist) PR from the W6 receipt, `PURGE_SHA` pins, part L (`TEARDOWN=w6`), then part M (`m5-lab02-install-<DAY2>/private`) | new | 14 | 2–3 h plus two short runs |
 
-**Superseded from W3″ (step 10) on** by the [REV_S4 re-freeze revision](#re-freeze-revision-27-november-rev_s4-after-the-snapshot-create-fix) (proposed, pending coordinator review), after W3″ stopped at E.4 on 27 November.
+**Superseded from W3″ (step 10) on** by the [REV_S4 re-freeze revision](#re-freeze-revision-27-november-rev_s4-after-the-snapshot-create-fix) (in force from its merge in #785), after W3″ stopped at E.4 on 27 November.
 
 #### M-B attempt-2 route (step 0)
 
@@ -7750,19 +7750,26 @@ other pin changes.
 
 ## Re-freeze revision (27 November): REV_S4 after the snapshot-create fix
 
-**Status: proposed, pending coordinator review.** Nothing in this section
-has run. Every `<…>` value is filled by the step that produces it. Until the
-coordinator's review approves this section, the REV_S3 revision stays in
-force as written.
+**Status: in force from its merge (#785, reviewed 27 November).** This
+section is the runbook authority for the REV_S4 cycle. Every `<…>` value is
+filled by the step that produces it.
+
+**Progress (27 November, about 21:05Z).**
+- Done: step 1 (the fix PR #786), step 1b (#787, #789) and step 2 (`REV_S4`
+  frozen, [below](#rev_s4-and-rev_t4)).
+- In review: M-C (#788) by rv788. #783 merged at `e7abe3ec`.
+- Not started: step 3 onwards, and every lab action of the ‴ windows.
 
 **Why.** W3″ stopped at E.4 on 27 November
-([W3″ report](../reports/m5-lab02-w3pp-2026-11-27.md), draft PR #782). The
+([W3″ report](../reports/m5-lab02-w3pp-2026-11-27.md), #782, merged at
+`a7446def`). The
 suspend of machine `18e16529…` was admitted at 16:32:23Z and never finished.
 Checkpoint `1189de3d…` stays `suspending`, and the helper call
 `checkpoint_suspend` for operation `7faf37bd…` failed 33 times.
 
-The cause is inferred from the source in draft PR #784 (head `a16b2edd`,
-based on `fc5730fd`):
+The cause was inferred from the source in #784 (read at head `a16b2edd`,
+based on `fc5730fd`; merged since as `6a969415`, head `ff9f4ad5`, whose
+`client.go` is the same blob). The lines below are at `3cadf7d1`:
 - Every persistent session builds its Firecracker client with a 2 s
   per-call bound (`internal/hostruntime/persistent_linux.go:299`), and
   `PUT /snapshot/create` used the same bound
@@ -7793,9 +7800,10 @@ factor, but the evidence does not show it.
   fix stays on the main base for later releases."
 
 So `REV_S4` is `REV_S3` plus one small fix. It is not the integration tip.
-The base keeps #784 (the same bound, plus the helper's suspend-failure
-logging in `internal/hostruntime/failure_cause.go`) for later releases. That
-logging is not in `REV_S4`.
+The base keeps #784 for later releases: the same `client.go`, plus host-only
+failure details in `internal/hostruntime` (`checkpoint_backend_linux.go`,
+`failure_cause.go`) and the helper's bounded `checkpoint_suspend_failure`
+event (`internal/localhelper`). Those diagnostics are not in `REV_S4`.
 
 | Item | Name used here |
 | --- | --- |
