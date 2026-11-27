@@ -27,6 +27,7 @@ commands:
   generate-wrapping-key --output FILE
   export-keys   --config SERVER.json --wrapping-key FILE --output FILE
   backup        --config SERVER.json --output NEW-DIR --postgres-bin DIR [--timeout 30m]
+  upgrade-check --config SERVER.json [--timeout 30s]   (read-only; run from the new release)
   verify-backup --backup DIR [--publication-backend FILE ...]
   verify-restore --backup DIR --scratch-database-url FILE --postgres-bin DIR [--timeout 30m]
   decrypt-backup --sealed FILE --encryption-key FILE --output NEW-DIR
@@ -131,6 +132,16 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 			return nil, err
 		}
 		return m, nil
+	case "upgrade-check":
+		cfg, err := loadConfig()
+		if err != nil {
+			return nil, err
+		}
+		r, err := cprecovery.UpgradeCheck(ctx, cfg, timeout)
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
 	case "verify-backup":
 		v, err := cprecovery.VerifyBackup(backup)
 		if err != nil {
