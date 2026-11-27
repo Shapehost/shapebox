@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -244,5 +245,5 @@ func (s *Store) requestTransitionTerminalRecovery(ctx context.Context, actor, pr
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return TransitionTerminalOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, tx.Commit()
+	return TransitionTerminalOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-terminal", project, machine, operation))
 }

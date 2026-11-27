@@ -829,7 +829,7 @@ func TestM5JournalIsTheG3Sequence(t *testing.T) {
 			t.Fatalf("%s: %d lines, want %d", k, counts[k], v)
 		}
 	}
-	if lines[0].Target != InstallState || lines[5].Kind != "loop-device" || lines[5].Target != "/dev/loop1" || lines[8].Kind != "mount" {
+	if lines[0].Target != InstallState || lines[5].Kind != "loop-device" || lines[5].Target != selected.M5.LoopDevice || selected.M5.LoopDevice != CurrentM5.M5.LoopDevice || lines[8].Kind != "mount" {
 		t.Fatalf("data-fs order %+v", lines[:9])
 	}
 }

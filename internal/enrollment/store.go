@@ -178,7 +178,9 @@ func (s *Store) Issue(ctx context.Context, actor, pool, key string, ttl time.Dur
 	if err != nil {
 		return Ticket{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	// The ticket ID and reserved node ID only: never the token or its hash,
+	// and not the pool name, which is free text.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "enrollment.ticket.issue", audit.OutcomeSucceeded).Target("", t.ID).With("reserved_node_id", t.ReservedNodeID, "ttl_seconds", int64(ttl/time.Second))); err != nil {
 		return Ticket{}, err
 	}
 	return t, nil
@@ -316,7 +318,9 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if err != nil {
 		return Identity{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	// The new node is the actor, identified by the certificate just issued
+	// to it; it authenticated with the one-shot ticket.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Node(newID, fingerprint[:], "enrollment.redeem", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, "").Target("", newID).With("ticket_id", id, "csr_sha256", hex.EncodeToString(csrHash[:]))); err != nil {
 		return Identity{}, err
 	}
 	return Identity{newID, pool, certPEM, caPEM, leaf.NotAfter}, nil
@@ -344,6 +348,10 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 			return Node{}, ErrInvalid
 		}
 	}
+	// REL-05 A2: the optional security epoch report (securityepoch.CapabilityKey)
+	// is stored like any other capability and never refuses a heartbeat, so a newer
+	// agent's report form cannot cut a node off. Its readers use
+	// securityepoch.ParseReport and count a value they cannot read as unknown.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Node{}, err

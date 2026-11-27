@@ -44,6 +44,12 @@ type Config struct {
 	// fail-closed question Q11, so there is no default. Explicit values must
 	// lie in 100..60000.
 	AuditHeadLockTimeoutMS int64 `json:"audit_head_lock_timeout_ms,omitempty"`
+	// OutboxAlertTableBytes is the outbox_events size above which
+	// AgentsCloudOutboxTableLarge fires (OPS-12 O2,
+	// docs/design/outbox-retention.md §4.2). Zero (the default) sets no
+	// threshold and the alert stays off: the right size depends on the
+	// installation (design Q5). Explicit values must lie in 1 MiB..64 TiB.
+	OutboxAlertTableBytes int64 `json:"outbox_alert_table_bytes,omitempty"`
 	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
 	// (base64url, unpadded) of execution signing keys replaced by a scheduled
 	// rotation. They re-verify CP-retained grant records only.
@@ -71,6 +77,12 @@ type Config struct {
 	// X-Forwarded-For (see TrustedProxies). Empty trusts no proxy.
 	TrustedProxyCIDRs []string `json:"trusted_proxies,omitempty"`
 }
+
+// Bounds of an explicit outbox_alert_table_bytes.
+const (
+	MinOutboxAlertTableBytes int64 = 1 << 20
+	MaxOutboxAlertTableBytes int64 = 1 << 46
+)
 
 func Load(path string) (Config, error) {
 	var c Config
@@ -136,6 +148,9 @@ func (c Config) Validate() error {
 	}
 	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
 		return errors.New("audit head lock timeout must be between 100 and 60000 ms")
+	}
+	if c.OutboxAlertTableBytes != 0 && (c.OutboxAlertTableBytes < MinOutboxAlertTableBytes || c.OutboxAlertTableBytes > MaxOutboxAlertTableBytes) {
+		return errors.New("outbox alert table bytes must be between 1 MiB and 64 TiB")
 	}
 	if c.ExecJobMaxRuntimeSeconds != 0 && (c.ExecJobMaxRuntimeSeconds < 60 || c.ExecJobMaxRuntimeSeconds > 21600) {
 		return errors.New("exec job maximum runtime must be between 60 and 21600 seconds")

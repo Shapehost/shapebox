@@ -21,7 +21,7 @@ import (
 // must leave nothing at the destination and no staging directory, report a typed
 // *ExtractError that wraps the injected errno, and leave the call retryable.
 
-var faultWant = Expectation{"v1.2.3", "linux", "amd64"}
+var faultWant = Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 
 // faultRelease has nested directories and a file large enough for several writes of
 // extract's 32 KiB copy buffer.

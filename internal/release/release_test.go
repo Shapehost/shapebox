@@ -83,7 +83,7 @@ func (f fixture) sign(t *testing.T) {
 	}
 }
 func (f fixture) verify() error {
-	_, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"})
+	_, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
 	return e
 }
 func TestVerifyAuthenticatedCanonicalArchive(t *testing.T) {
@@ -114,7 +114,7 @@ func TestVerifyAuthenticatedCanonicalArchive(t *testing.T) {
 				b = bytes.Replace(b, []byte(`{"format":1,`), []byte(`{"extra":1,"format":1,`), 1)
 				os.WriteFile(g.mp, b, 0600)
 			case "expectation":
-				_, e := Verify(context.Background(), g.mp, g.sp, g.ap, g.pub, Expectation{"v1.2.4", "linux", "amd64"})
+				_, e := Verify(context.Background(), g.mp, g.sp, g.ap, g.pub, Expectation{Version: "v1.2.4", OS: "linux", Arch: "amd64"})
 				if e == nil {
 					t.Fatal("wrong version accepted")
 				}
@@ -206,7 +206,7 @@ func TestExtractionNewDestinationCancellationAndCleanup(t *testing.T) {
 	f := releaseFixture(t, nil)
 	parent := protectedTestParent(t)
 	dest := filepath.Join(parent, "release")
-	want := Expectation{"v1.2.3", "linux", "amd64"}
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 	if _, e := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, want, dest); e != nil {
 		t.Fatal(e)
 	}
@@ -322,7 +322,7 @@ func TestExtractionRefusesSymlinkDestinationAndUnsafeParent(t *testing.T) {
 	if e := os.Symlink(outside, dest); e != nil {
 		t.Fatal(e)
 	}
-	want := Expectation{"v1.2.3", "linux", "amd64"}
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 	if _, e := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, want, dest); e == nil {
 		t.Fatal("symlink destination replaced")
 	}
@@ -358,7 +358,7 @@ func TestCanonicalSemVerBuildMetadataArchive(t *testing.T) {
 
 func TestVerifiedArchivePinsOpenedFileAcrossPathReplacement(t *testing.T) {
 	f := releaseFixture(t, nil)
-	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"})
+	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestVerifiedArchivePinsOpenedFileAcrossPathReplacement(t *testing.T) {
 
 func TestVerifiedArchiveRejectsInPlaceMutationBeforeUnpack(t *testing.T) {
 	f := releaseFixture(t, nil)
-	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"})
+	m, opened, err := verifiedArchive(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ func TestUnpackCancellationAfterFirstFileStopsFurtherPayload(t *testing.T) {
 	f.sign(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m, opened, err := verifiedArchive(ctx, f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"})
+	m, opened, err := verifiedArchive(ctx, f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -145,6 +145,9 @@ func run(args []string) error {
 		return err
 	}
 	defer client.Close()
+	if args[0] == "run" {
+		logSecurityFloor(client, os.Stderr)
+	}
 	// observability is assigned before any worker starts; helper wrappers read
 	// it at call time and every nodeMetrics method is nil-safe.
 	var observability *nodeMetrics

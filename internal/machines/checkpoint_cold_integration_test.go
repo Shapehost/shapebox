@@ -98,6 +98,7 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool)
 	if e != nil || !replayed || same.Command.SHA256() != cold.Command.SHA256() {
 		t.Fatal("replay", e)
 	}
+	wantOperatorAdmissions(t, ctx, db, "machine.checkpoint.cold-recover", "operator", false)
 	if _, _, e = s.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "different", true); !errors.Is(e, ErrConflict) {
 		t.Fatal("duplicate", e)
 	}

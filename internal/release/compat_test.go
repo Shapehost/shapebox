@@ -212,7 +212,7 @@ func compatRelease(t *testing.T, compat []byte, mode int64) fixture {
 }
 
 func TestVerifyReportsCompatRecord(t *testing.T) {
-	want := Expectation{"v1.2.3", "linux", "amd64"}
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 	f := compatRelease(t, []byte(compatGolden), 0644)
 	m, record, e := VerifyWithCompat(context.Background(), f.mp, f.sp, f.ap, f.pub, want)
 	if e != nil || record == nil || record.SHA256 != digest([]byte(compatGolden)) || record.Record.Release != m.Version || record.Record.TransitionFrom[1] != strings.Repeat("2", 64) {
@@ -229,7 +229,7 @@ func TestVerifyReportsCompatRecord(t *testing.T) {
 }
 
 func TestVerifyRefusesInvalidSignedCompat(t *testing.T) {
-	want := Expectation{"v1.2.3", "linux", "amd64"}
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 	for name, f := range map[string]fixture{
 		// Signed and hash-consistent, but refused by the strict reader.
 		"noncanonical":     compatRelease(t, []byte(strings.Replace(compatGolden, `"version":1`, `"version": 1`, 1)), 0644),
@@ -263,7 +263,7 @@ func TestVerifyRefusesInvalidSignedCompat(t *testing.T) {
 }
 
 func TestExtractPublishesNothingOnInvalidCompat(t *testing.T) {
-	want := Expectation{"v1.2.3", "linux", "amd64"}
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 	bad := compatRelease(t, []byte(strings.Replace(compatGolden, `"release":"v1.2.3"`, `"release":"v1.2.2"`, 1)), 0644)
 	parent := protectedTestParent(t)
 	dest := filepath.Join(parent, "release")
