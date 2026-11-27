@@ -57,6 +57,14 @@ type PublicationTombstone struct {
 	// derived when read from the collector's last collection request; it is
 	// set only by GetPublicationTombstone and is never stored.
 	StrandedReason string `json:"stranded_reason,omitempty"`
+	// Credential holder evidence (SNP-06/SNP-13 S1), also set only by
+	// GetPublicationTombstone: the collector's live holder role for the
+	// publication's identity, the role it last reported from its own backend
+	// file, and the number of live collector holders of that identity on
+	// non-revoked nodes of the project's pool. None of them changes selection.
+	CollectorHolderRole   string `json:"collector_holder_role,omitempty"`
+	CollectorReportedRole string `json:"collector_reported_role,omitempty"`
+	CollectorHolders      *int   `json:"collector_holders,omitempty"`
 }
 
 // PublicationCollection is node work. It names objects only through publication
@@ -403,6 +411,9 @@ func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, pub
 		return empty, e
 	}
 	t.StrandedReason = reason.String
+	if e = tombstoneHolders(ctx, tx, &t); e != nil {
+		return empty, e
+	}
 	return &t, tx.Commit()
 }
 
@@ -562,7 +573,7 @@ func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certif
 // evidence that the node can reach the same destination identity. Every
 // hand-out renews the collection lease that fences reassignment.
 func (s *Store) NextPublicationCollectionFor(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend) (*PublicationCollection, error) {
-	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, 0)
+	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, "", 0)
 	return c, e
 }
 

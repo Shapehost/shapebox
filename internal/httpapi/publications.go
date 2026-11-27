@@ -349,15 +349,24 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 		// contains no endpoint or secret. Older nodes send an empty body.
 		// Paged nodes receive the first bounded page of the plan; nodes that
 		// cannot fetch pages receive only plans that fit one page.
+		// CredentialRole is the role the node's own backend file names
+		// (SNP-06/SNP-13 S2). Nodes send it only when their file sets one, so
+		// a REV_S3 node's body is unchanged. It is recorded as evidence next
+		// to the administrator's holder record and grants nothing.
 		var in struct {
-			Backend *machines.PublicationBackend `json:"backend,omitempty"`
-			Paged   bool                         `json:"paged,omitempty"`
+			Backend        *machines.PublicationBackend `json:"backend,omitempty"`
+			Paged          bool                         `json:"paged,omitempty"`
+			CredentialRole string                       `json:"credential_role,omitempty"`
 		}
 		if !decodeFile(w, r, &in) {
 			return true
 		}
+		if in.CredentialRole != "" && (!machines.ValidPublicationCredentialRole(in.CredentialRole) || in.Backend == nil) {
+			failure(w, 400, "invalid_request")
+			return true
+		}
 		if in.Paged {
-			v, e := h.machines.NextPublicationCollectionPage(r.Context(), leaf, h.publicationBackend, in.Backend)
+			v, e := h.machines.NextPublicationCollectionPageWithRole(r.Context(), leaf, h.publicationBackend, in.Backend, in.CredentialRole)
 			if e != nil {
 				machineError(w, e)
 			} else {
@@ -365,7 +374,7 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 			}
 			return true
 		}
-		v, e := h.machines.NextPublicationCollectionSinglePage(r.Context(), leaf, h.publicationBackend, in.Backend)
+		v, e := h.machines.NextPublicationCollectionSinglePageWithRole(r.Context(), leaf, h.publicationBackend, in.Backend, in.CredentialRole)
 		if e != nil {
 			machineError(w, e)
 		} else {
