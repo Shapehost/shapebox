@@ -614,6 +614,7 @@ class LW7MemoryMax(unittest.TestCase):
         write(f.h / 'supervisor' / 'cgroup.procs', '4100\n4101\n')
         check(f, values('supervisor'), 'exactly the helper MainPID')
         check(f, values('helper', VALUE=str(600 * MIB), HOLD_S='30'), 'at least memory.current + 64 MiB')
+        check(f, values('helper', VALUE=str(732 * MIB), HOLD_S='30'), 'at least memory.current + 64 MiB')  # above current, inside the margin
         check(f, values('helper', VALUE=str(764 * MIB + 1), HOLD_S='30'), 'multiple of 4096')
 
     def test_persistent_case_writes_only_the_persistent_file(self):
