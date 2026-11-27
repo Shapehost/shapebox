@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -255,5 +256,115 @@ func TestSnapshotNetworkOverrideKeepsGuestPaused(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatal("rejected input reached API")
+	}
+}
+
+// A full snapshot is answered only after Firecracker wrote the guest memory
+// file, so it outlives the short per-call bound (W3″: 2 s per call left a
+// 512 MiB guest paused with a retained suspend intent). Every other request,
+// including Pause, keeps the per-call bound, and the caller's context still
+// bounds the snapshot.
+func TestSnapshotCreateOutlivesPerCallTimeout(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	var snapshots atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// Consume the body so the server notices the client hang up and the
+		// handlers below end with the request rather than outliving the test.
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			snapshots.Add(1)
+			select {
+			case <-time.After(6 * perCall):
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			<-r.Context().Done()
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}, perCall)
+	paths := SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"}
+	if err := c.CreateFullSnapshot(context.Background(), paths); err != nil {
+		t.Fatalf("snapshot within SnapshotCreateTimeout failed: %v", err)
+	}
+	started := time.Now()
+	var timeout net.Error
+	if err := c.Pause(context.Background()); !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("pause must keep the per-call bound; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("per-call bound not enforced for pause")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), perCall)
+	defer cancel()
+	started = time.Now()
+	if err := c.CreateFullSnapshot(ctx, paths); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("snapshot must honor the caller's deadline; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("caller deadline not enforced for snapshot")
+	}
+	if snapshots.Load() != 2 {
+		t.Fatalf("snapshot requests = %d, want 2 (never retried)", snapshots.Load())
+	}
+}
+
+func TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout(t *testing.T) {
+	c, err := New("/tmp/fc-unused.sock", 2*SnapshotCreateTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != 2*SnapshotCreateTimeout || c.http.Timeout != 2*SnapshotCreateTimeout {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+	c, err = New("/tmp/fc-unused.sock", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != SnapshotCreateTimeout || c.http.Timeout != 2*time.Second {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+}
+
+// Cancelling the caller's context aborts an in-flight snapshot create at once,
+// even though SnapshotCreateTimeout is far longer, and the exchange is torn
+// down on the Firecracker side too: the API server observes the request end
+// rather than keeping a connection open behind the caller.
+func TestSnapshotCreateCancelAbortsExchange(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	started, ended := make(chan struct{}), make(chan struct{})
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/snapshot/create" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			return
+		}
+		// With the body consumed, the server observes the client hang up.
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(ended)
+		case <-time.After(10 * time.Second):
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}, perCall)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; time.Sleep(2 * perCall); cancel() }()
+	begun := time.Now()
+	err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot must stop on cancel; got %v", err)
+	}
+	if time.Since(begun) > 2*time.Second {
+		t.Fatal("cancel did not abort the snapshot exchange")
+	}
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Firecracker side never observed the aborted exchange")
 	}
 }

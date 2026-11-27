@@ -37,12 +37,27 @@ func (e *APIError) Error() string {
 }
 
 type Client struct {
-	http      *http.Client
+	http *http.Client
+	// snapshot carries only PUT /snapshot/create. Firecracker answers it after
+	// it has written the whole guest memory file and the state file, so its
+	// duration grows with guest memory and host storage throughput; the short
+	// per-call bound of every other request does not apply to it.
+	snapshot  *http.Client
 	transport *http.Transport
 }
 
+// SnapshotCreateTimeout bounds one PUT /snapshot/create exchange, including
+// its body. The caller's context still applies and is normally shorter (the
+// helper runs a suspend under its checkpoint grant, at most 30 s). It is not
+// the client's per-call timeout: a full snapshot of a 512 MiB guest on lab02
+// took longer than the 2 s every persistent session passes to New, which left
+// the guest paused with a retained suspend intent (W3″, 27 November).
+const SnapshotCreateTimeout = 60 * time.Second
+
 // New binds all requests to one protected Unix socket, ignoring proxy environment
-// variables and redirects. timeout bounds the entire exchange, including its body.
+// variables and redirects. timeout bounds the entire exchange, including its
+// body, of every request except PUT /snapshot/create, which
+// SnapshotCreateTimeout (or a larger timeout) bounds instead.
 func New(socketPath string, timeout time.Duration) (*Client, error) {
 	if !filepath.IsAbs(socketPath) || strings.ContainsRune(socketPath, 0) {
 		return nil, errors.New("absolute Unix socket path required")
@@ -50,15 +65,29 @@ func New(socketPath string, timeout time.Duration) (*Client, error) {
 	if timeout <= 0 {
 		return nil, errors.New("positive request timeout required")
 	}
+	snapshotTimeout := SnapshotCreateTimeout
+	if timeout > snapshotTimeout {
+		snapshotTimeout = timeout
+	}
 	dialer := &net.Dialer{Timeout: timeout}
+	// The shared transport's header bound is the longest exchange's; each
+	// http.Client's Timeout bounds its own requests' whole exchange.
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "unix", socketPath)
-	}, MaxConnsPerHost: 1, MaxIdleConns: 1, MaxIdleConnsPerHost: 1, MaxResponseHeaderBytes: 16 << 10, ResponseHeaderTimeout: timeout, IdleConnTimeout: 30 * time.Second}
-	return &Client{http: &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, transport: transport}, nil
+	}, MaxConnsPerHost: 1, MaxIdleConns: 1, MaxIdleConnsPerHost: 1, MaxResponseHeaderBytes: 16 << 10, ResponseHeaderTimeout: snapshotTimeout, IdleConnTimeout: 30 * time.Second}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{
+		http:      &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: noRedirect},
+		snapshot:  &http.Client{Transport: transport, Timeout: snapshotTimeout, CheckRedirect: noRedirect},
+		transport: transport,
+	}, nil
 }
 func (c *Client) Close() { c.transport.CloseIdleConnections() }
 
 func (c *Client) do(ctx context.Context, method, endpoint string, input, output any, expected int) error {
+	return c.doWith(ctx, c.http, method, endpoint, input, output, expected)
+}
+func (c *Client) doWith(ctx context.Context, client *http.Client, method, endpoint string, input, output any, expected int) error {
 	var data []byte
 	var err error
 	if input != nil {
@@ -75,7 +104,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, input, output 
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	response, err := c.http.Do(req)
+	response, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("firecracker %s %s: %w", method, endpoint, err)
 	}
@@ -223,7 +252,7 @@ func (c *Client) CreateFullSnapshot(ctx context.Context, cfg SnapshotPaths) erro
 		State  string `json:"snapshot_path"`
 		Type   string `json:"snapshot_type"`
 	}{cfg.MemoryPath, cfg.StatePath, "Full"}
-	return c.do(ctx, http.MethodPut, "/snapshot/create", request, nil, http.StatusNoContent)
+	return c.doWith(ctx, c.snapshot, http.MethodPut, "/snapshot/create", request, nil, http.StatusNoContent)
 }
 func (c *Client) LoadSnapshot(ctx context.Context, cfg LoadSnapshot) error {
 	if len(cfg.NetworkOverrides) > 1 || (len(cfg.NetworkOverrides) == 1 && (cfg.NetworkOverrides[0].IfaceID != "eth0" || cfg.NetworkOverrides[0].HostDevName != "tap0")) {

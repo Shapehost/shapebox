@@ -348,6 +348,10 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 			return Node{}, ErrInvalid
 		}
 	}
+	// REL-05 A2: the optional security epoch report (securityepoch.CapabilityKey)
+	// is stored like any other capability and never refuses a heartbeat, so a newer
+	// agent's report form cannot cut a node off. Its readers use
+	// securityepoch.ParseReport and count a value they cannot read as unknown.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Node{}, err
