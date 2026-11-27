@@ -32,30 +32,39 @@ type contractEnv struct {
 
 func contract(t *testing.T) contractEnv {
 	t.Helper()
-	endpoint, bucket := os.Getenv("AGENTS_CLOUD_TEST_S3_ENDPOINT"), os.Getenv("AGENTS_CLOUD_TEST_S3_BUCKET")
-	access, secret := os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID"), os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY")
-	if endpoint == "" {
-		t.Skip("AGENTS_CLOUD_TEST_S3_ENDPOINT not set; S3 contract not exercised")
+	settings, e := loadContractSettings(os.Getenv, true)
+	if errors.Is(e, errContractNotConfigured) {
+		t.Skip(e.Error())
 	}
-	if !strings.HasPrefix(endpoint, "http://127.0.0.1:") || bucket == "" || access == "" || secret == "" {
-		t.Fatal("contract requires an explicit loopback endpoint, bucket and credentials")
+	if e != nil {
+		t.Fatal(e)
 	}
-	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-		return aws.Credentials{AccessKeyID: access, SecretAccessKey: secret, Source: "contract-test"}, nil
-	})
+	bucket := settings.bucket
 	var run [8]byte
 	rand.Read(run[:])
-	prefix := "m4-retention-contract/" + hex.EncodeToString(run[:])
-	store, e := New(Config{Bucket: bucket, Prefix: prefix, Region: "us-east-1", Endpoint: endpoint, AllowLoopbackHTTP: true}, provider)
+	prefix := strings.TrimSuffix(contractRetentionRoot, "/") + "/" + hex.EncodeToString(run[:])
+	store, e := New(settings.storeConfig(bucket, prefix), settings.provider())
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(store.Close)
-	raw := s3.New(s3.Options{Region: "us-east-1", Credentials: provider, BaseEndpoint: aws.String(endpoint), UsePathStyle: true})
+	raw, e := settings.rawClient()
+	if e != nil {
+		t.Fatal(e)
+	}
 	ctx := context.Background()
 	if _, e = raw.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)}); e != nil {
+		if settings.tls {
+			// A real provider's bucket is created by its administrator.
+			t.Fatal("contract bucket not reachable over TLS (check endpoint, CA file and permissions)")
+		}
 		if _, e = raw.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)}); e != nil {
 			t.Fatal("create contract bucket", e)
+		}
+	}
+	if settings.tls {
+		if e := requireDedicatedBucket(ctx, raw, bucket, contractRetentionRoot); e != nil {
+			t.Fatal(e)
 		}
 	}
 	env := contractEnv{store: store, raw: raw, bucket: bucket, root: prefix + "/"}
