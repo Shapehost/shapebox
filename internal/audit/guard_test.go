@@ -19,7 +19,7 @@ import (
 // the file and the operations.action literal ("*" when the action is not a
 // literal at the site). An insert in a helper that does not commit maps to
 // "<action> via <file> <helper>": that file calls the helper and records the
-// action.
+// action. A site whose action is a variable maps to "<a>|<b>|...".
 var operationSites = map[string]string{
 	"internal/machines/admission.go machine.create":               "machine.create",
 	"internal/machines/stop.go machine.stop":                      "machine.stop",
@@ -31,7 +31,7 @@ var operationSites = map[string]string{
 	"internal/machines/snapshot_restore.go machine.restore":       "snapshot.restore",
 	"internal/machines/publication_admission.go snapshot.publish": "publication.create",
 
-	"internal/auth/provisioning.go *":              "pending: user, project and member provisioning keep their admin:<actor> receipt; events with previous_role are slice S3",
+	"internal/auth/provisioning.go *":              "user.create|user.disable|project.create|member.set|member.remove",
 	"internal/operations/store.go *":               "pending: generic operation store; each caller is audited at its own site",
 	"internal/machines/publication_retention.go *": "pending: publication tombstone and revoke, slice S4",
 
@@ -173,8 +173,12 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 					t.Errorf("%s is mapped to %s, which does not call a helper of this file", key, via)
 				}
 			}
-			if _, ok = Actions[want]; !ok || !strings.Contains(recorder, `audit.RecordAndCommit(`) || !strings.Contains(recorder, `"`+want+`"`) {
-				t.Errorf("%s is mapped to %s but does not record it", key, want)
+			// A site whose action is not a literal records one of several
+			// actions; each must be registered and named by the recorder.
+			for _, want := range strings.Split(want, "|") {
+				if _, ok = Actions[want]; !ok || !strings.Contains(recorder, `audit.RecordAndCommit(`) || !strings.Contains(recorder, `"`+want+`"`) {
+					t.Errorf("%s is mapped to %s but does not record it", key, want)
+				}
 			}
 		}
 	}

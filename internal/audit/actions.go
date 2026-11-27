@@ -63,6 +63,15 @@ var Actions = map[string]Spec{
 	"auth.login":  {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
 	"auth.logout": {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
 
+	// Provisioning (design §1.2) through the admin API; each change commits
+	// with its provisioning receipt, the event's operation. The email at
+	// user.create and project names wait for the subject side table (Q1, Q3).
+	"user.create":    {TargetKind: "user", Actors: userActor, Outcomes: succeeded},
+	"user.disable":   {TargetKind: "user", Actors: userActor, Outcomes: succeeded},
+	"project.create": {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"owner_id": String}},
+	"member.set":     {TargetKind: "membership", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"role": String, "previous_role": String}},
+	"member.remove":  {TargetKind: "membership", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"previous_role": String}},
+
 	// Administration with no actor today (design §1.2).
 	"quota.machine.set":      {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machines": Int, "vcpus": Int, "memory_mib": Int, "disk_mib": Int, "pool_changed": Bool, "previous_machines": Int, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int}},
 	"quota.publication.set":  {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"remote_mib": Int, "pending_limit": Int, "previous_remote_mib": Int, "previous_pending_limit": Int}},
