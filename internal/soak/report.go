@@ -290,6 +290,17 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 	if info.Interrupted {
 		add(Check{Name: "run_complete", Status: "fail", Detail: "steady phase interrupted before duration elapsed"})
 	}
+	if info.PreserveOnFailure {
+		c := Check{Name: "preserved_on_failure", Status: "pass", Detail: "no action failed; nothing kept"}
+		if info.PreservedFailure {
+			c.Status, c.Final = "fail", float64(len(info.Preserved))
+			c.Detail = "first failure ended the run; kept for recovery: " + strings.Join(info.Preserved, ", ") + " (see " + PreservedFile + ")"
+			if len(info.Preserved) == 0 {
+				c.Detail = "first failure ended the run; it involved no machine (see " + PreservedFile + ")"
+			}
+		}
+		add(c)
+	}
 	add(Check{Name: "phases_recorded", Status: statusOf(phases[PhaseBaseline] > 0 && phases[PhaseSteady] > 0 && phases[PhaseFinal] > 0), Detail: fmt.Sprintf("baseline=%d steady=%d final=%d", phases[PhaseBaseline], phases[PhaseSteady], phases[PhaseFinal])})
 
 	accounting := false
