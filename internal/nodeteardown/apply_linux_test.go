@@ -739,6 +739,9 @@ func TestVerifyDetectsTampering(t *testing.T) {
 			os.Rename(f.host(x.To), f.host("/etc/other/gone"))
 			os.Mkdir(f.host(x.To), 0700)
 		},
+		"recreated": func(f *applyFixture, r Receipt) {
+			f.mkdir(serviceinstall.TeardownConfigRoot, 0700, 0, 0)
+		},
 		"unit back": func(f *applyFixture, r Receipt) {
 			f.units[serviceinstall.HelperUnitName] = serviceinstall.ServiceState{LoadState: "loaded", ActiveState: "active", MainPID: 9}
 		},
@@ -844,7 +847,7 @@ func TestApplyRenameNoReplace(t *testing.T) {
 	f := newApplyFixture(t, applyOptions{})
 	var step Action
 	for _, a := range f.plan.Actions {
-		if a.Kind == ActionArchive && a.Object == serviceinstall.TeardownConfigRoot {
+		if a.Kind == ActionArchive && a.Object == serviceinstall.TeardownUnitDir+"/"+serviceinstall.NodeUnitName {
 			step = a
 		}
 	}
@@ -853,8 +856,9 @@ func TestApplyRenameNoReplace(t *testing.T) {
 		if p == "archive:"+stepName(step, "intent")[:3]+":before-rename" {
 			a := &applier{sha: f.planSHA, layout: serviceinstall.TeardownLayoutOf(f.ip)}
 			planted = a.target(step)
-			f.mkdir(planted, 0700, 0, 0)
-			f.write(planted+"/planted", []byte("keep"), 0600, 0, 0)
+			// A plain file: rename(2) without RENAME_NOREPLACE would
+			// silently replace it.
+			f.write(planted, []byte("keep"), 0600, 0, 0)
 		}
 		return nil
 	}
@@ -864,10 +868,10 @@ func TestApplyRenameNoReplace(t *testing.T) {
 	if planted == "" {
 		t.Fatal("fault point not reached")
 	}
-	if b, err := os.ReadFile(f.host(planted + "/planted")); err != nil || string(b) != "keep" {
+	if b, err := os.ReadFile(f.host(planted)); err != nil || string(b) != "keep" {
 		t.Fatal("planted target replaced", err)
 	}
-	if _, err := os.Lstat(f.host(serviceinstall.TeardownConfigRoot + "/server-ca.pem")); err != nil {
+	if _, err := os.Lstat(f.host(step.Object)); err != nil {
 		t.Fatal("object moved despite the refusal")
 	}
 }
