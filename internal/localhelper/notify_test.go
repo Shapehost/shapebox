@@ -2,7 +2,6 @@ package localhelper
 
 import (
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -10,12 +9,7 @@ import (
 
 func TestHelperReadinessNotification(t *testing.T) {
 	// Unix socket paths are limited to 104 bytes on macOS; t.TempDir() can exceed that.
-	dir, err := os.MkdirTemp("/tmp", "ac-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	path := filepath.Join(dir, "ready.sock")
+	path := filepath.Join(shortSocketDir(t), "ready.sock")
 	listener, err := net.ListenPacket("unixgram", path)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +31,9 @@ func TestHelperNotificationFailsClosed(t *testing.T) {
 	if notifyReady() == nil {
 		t.Fatal("accepted relative notification destination")
 	}
-	t.Setenv("NOTIFY_SOCKET", filepath.Join(t.TempDir(), "missing.sock"))
+	// A short directory makes the failure come from the missing socket rather
+	// than from an over-long macOS temporary path.
+	t.Setenv("NOTIFY_SOCKET", filepath.Join(shortSocketDir(t), "missing.sock"))
 	if notifyReady() == nil {
 		t.Fatal("ignored failed notification")
 	}

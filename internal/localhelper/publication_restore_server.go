@@ -74,7 +74,7 @@ func (h *runtimeHandler) servePublicationRestore(w http.ResponseWriter, r *http.
 		var in struct {
 			Command machines.Command `json:"command"`
 		}
-		if !snapshotExportDecode(w, r, &in) {
+		if !publicationRestoreDecode(w, r, &in) {
 			return
 		}
 		c := in.Command
@@ -111,7 +111,7 @@ func (h *runtimeHandler) servePublicationRestore(w http.ResponseWriter, r *http.
 		return
 	}
 	var in RuntimePublicationRestoreRequest
-	if !snapshotExportDecode(w, r, &in) {
+	if !publicationRestoreDecode(w, r, &in) {
 		return
 	}
 	spec, err := in.Command.PublicationRestoreSpec()
