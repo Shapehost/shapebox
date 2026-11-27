@@ -775,19 +775,14 @@ func (a *applier) observeArchive(act Action) observation {
 	if _, ok := a.archiveRoot(act.Object); !ok || act.Identity == nil {
 		return observedOther
 	}
+	// Identity only (fstatat): nothing is opened.
 	target := a.target(act)
-	src, serr := a.fs.lookup(act.Object)
-	if serr == nil {
-		defer src.close()
-	}
-	dst, derr := a.fs.lookup(target)
-	if derr == nil {
-		defer dst.close()
-	}
+	src, serr := a.fs.stat(act.Object)
+	dst, derr := a.fs.stat(target)
 	switch {
-	case serr == nil && errors.Is(derr, errAbsent) && sameIdentity(src.st, act.Identity):
+	case serr == nil && errors.Is(derr, errAbsent) && sameIdentity(src, act.Identity):
 		return observedPre
-	case errors.Is(serr, errAbsent) && derr == nil && sameIdentity(dst.st, act.Identity):
+	case errors.Is(serr, errAbsent) && derr == nil && sameIdentity(dst, act.Identity):
 		return observedPost
 	}
 	return observedOther
@@ -896,6 +891,9 @@ func (a *applier) precheckArchive(act Action) error {
 	if err := a.checkObject(act.Object, act.Identity, a.objects[act.Object]); err != nil {
 		return err
 	}
+	if err := a.checkSameMount(act); err != nil {
+		return err
+	}
 	if act.Identity.Type != "directory" || a.isContentDirectory(act.Object) {
 		return nil
 	}
@@ -972,6 +970,17 @@ func (a *applier) isContentDirectory(path string) bool {
 // checkObject re-checks one object's identity without following it.
 // Secrets are only fstatat'd; other files with a planned hash are re-hashed.
 func (a *applier) checkObject(path string, want *Identity, o Object) error {
+	if want == nil {
+		return refused(RefusalRecoveryRequired, path)
+	}
+	if o.Secret {
+		// Never opened: identity by fstatat alone.
+		st, err := a.fs.stat(path)
+		if err != nil || !sameIdentity(st, want) {
+			return refused(RefusalRecoveryRequired, path)
+		}
+		return nil
+	}
 	obs, err := a.fs.lookup(path)
 	if err != nil {
 		return refused(RefusalRecoveryRequired, path)
@@ -985,7 +994,7 @@ func (a *applier) checkObject(path string, want *Identity, o Object) error {
 			return refused(RefusalRecoveryRequired, path)
 		}
 	}
-	if want.Type == "file" && want.SHA256 != "" && !o.Secret {
+	if want.Type == "file" && want.SHA256 != "" {
 		if got, err := obs.sha256(limitFor(path)); err != nil || got != want.SHA256 {
 			return refused(RefusalRecoveryRequired, path)
 		}
@@ -1056,7 +1065,37 @@ func (a *applier) archive(act Action) error {
 	return fsync(parent)
 }
 
-func mountIDAt(dirfd int, name string) (uint64, error) {
+// checkSameMount refuses, before anything changes, an object that is not on
+// the mount of its archive root (where the anchor is made): the rename
+// would fail with EXDEV, or, for an object that is itself a mount point,
+// move a mount. archive() repeats the check against the opened anchor.
+func (a *applier) checkSameMount(act Action) error {
+	root, ok := a.archiveRoot(act.Object)
+	if !ok {
+		return refused(RefusalRecoveryRequired, act.Object)
+	}
+	rootFD, err := a.fs.openDir(root)
+	if err != nil {
+		return refused(RefusalRecoveryRequired, root)
+	}
+	defer unix.Close(rootFD)
+	parent, err := a.fs.openDir(filepath.Dir(act.Object))
+	if err != nil {
+		return refused(RefusalRecoveryRequired, act.Object)
+	}
+	defer unix.Close(parent)
+	src, serr := mountIDAt(parent, filepath.Base(act.Object))
+	dst, derr := mountIDAt(rootFD, "")
+	if serr != nil || derr != nil || src != dst {
+		return refused(RefusalCrossFilesystem, act.Object)
+	}
+	return nil
+}
+
+// mountIDAt is statxMountID; tests substitute it to model a second mount.
+var mountIDAt = statxMountID
+
+func statxMountID(dirfd int, name string) (uint64, error) {
 	var stx unix.Statx_t
 	flags := unix.AT_SYMLINK_NOFOLLOW
 	if name == "" {
@@ -1299,22 +1338,19 @@ func verifyReceipt(ctx context.Context, env Environment, fs *fsys, r Receipt) Ve
 	}
 	for _, x := range r.Archived {
 		report.Checked++
-		if o, err := fs.lookup(x.From); !errors.Is(err, errAbsent) {
-			if err == nil {
-				o.close()
-			}
+		// Identity only (fstatat): no archived object is opened.
+		if _, err := fs.stat(x.From); !errors.Is(err, errAbsent) {
 			problem("still_present:" + x.From)
 		}
-		o, err := fs.lookup(x.To)
+		st, err := fs.stat(x.To)
 		if err != nil {
 			problem("archive_missing:" + x.To)
 			continue
 		}
 		id := x.Identity
-		if !sameIdentity(o.st, &id) {
+		if !sameIdentity(st, &id) {
 			problem("archive_changed:" + x.To)
 		}
-		o.close()
 	}
 	for _, name := range r.Units {
 		report.Checked++

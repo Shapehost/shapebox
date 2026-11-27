@@ -382,7 +382,17 @@ func (p *planner) checkChildren() {
 
 func (p *planner) classifyFiles() {
 	for _, f := range p.layout.Files {
-		o, err := p.fs.lookup(f.Path)
+		var o *observed
+		var err error
+		if f.Secret {
+			// A secret is never opened, only fstatat'd.
+			var st unix.Stat_t
+			if st, err = p.fs.stat(f.Path); err == nil {
+				o = &observed{st: st, fd: -1, parent: -1}
+			}
+		} else {
+			o, err = p.fs.lookup(f.Path)
+		}
 		if err != nil {
 			p.missing(f.Path, err)
 			continue

@@ -111,6 +111,11 @@ func bindDecision(cp CP, host Host, installDigest string, d *Decision, sha strin
 	if !hexDigest.MatchString(sha) {
 		return cp, &Refusal{Reason: RefusalInvalidDecision}
 	}
+	// Q4: a record that is not for the lab drill is never bound, even when
+	// a caller hands Build a Decision that did not come from DecodeDecision.
+	if d.Use != UseLabDrill {
+		return cp, &Refusal{Reason: RefusalDecisionProductionUse}
+	}
 	mismatch := &Refusal{Reason: RefusalDecisionMismatch}
 	if d.Hostname != host.Hostname || d.MachineIDHash != host.MachineIDHash || d.InstallPlanDigest != installDigest || d.Enrollment != cp.Enrollment {
 		return cp, mismatch
