@@ -513,6 +513,35 @@ func TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart(t *testing.T) {
 			if !sameFiles(before, snapshot()) || len(before) == 0 || !sameFiles(workspace, readFiles(t, m.p.Workspace)) {
 				t.Fatal("refused write replay changed the import")
 			}
+			// The seal replay answers from the recorded prepared status and does
+			// not seal the disks again: once the restored disks change (the
+			// restored machine runs), the replay still returns the same status.
+			changed := 0
+			for path := range before {
+				if filepath.Base(path) != "root.ext4" {
+					continue
+				}
+				changed++
+				f, e := os.OpenFile(path, os.O_RDWR, 0)
+				if e != nil {
+					t.Fatal(e)
+				}
+				_, e = f.WriteAt([]byte{before[path][0] ^ 0xff}, 0)
+				f.Close()
+				if e != nil {
+					t.Fatal(e)
+				}
+			}
+			if changed != 1 {
+				t.Fatal("restored root disk not found", changed)
+			}
+			want := first
+			if crash {
+				want = sealed
+			}
+			if again, e := restarted().SealPublicationRestore(ctx, s); e != nil || !sameJSON(t, want, again) {
+				t.Fatal("seal replay re-sealed the changed disks", again, e)
+			}
 		})
 	}
 }
@@ -666,11 +695,12 @@ func TestSEC15PTYGrantReplayAcrossHelperRestart(t *testing.T) {
 	if got, _ := os.ReadFile(counter); string(got) != "x" {
 		t.Fatal("replayed input grant ran again", string(got))
 	}
-	// Another open id for the same session is refused by the guest.
+	// Another open id for the same session is refused by the guest, and the
+	// refusal carries no writer lease.
 	other := open
 	other.Identity.OpenID = strings.Repeat("9", 32)
-	if r, e := n.PTY(context.Background(), other, ptyGrant(t, other, s), s.PublicKey()); e == nil && r.Status != "rejected" {
-		t.Fatalf("second open for the session: %+v", r)
+	if r, e := n.PTY(context.Background(), other, ptyGrant(t, other, s), s.PublicKey()); e != nil || r.Status != "rejected" || r.ErrorCode != "conflict" || r.WriterLease != "" {
+		t.Fatalf("second open for the session: %+v %v", r, e)
 	}
 
 	// Expired: refused before the guest is asked.

@@ -2,7 +2,7 @@
 
 This report covers [SEC-15](../security/findings-register.md#sec-15) and threat model §5 item 9. It adds tests only. No replay
 was accepted, so there is no product change. Status: partial. Part 1 is [#724](https://github.com/ccycv/agents-cloud/pull/724).
-Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the remaining grant kinds.
+Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the guest-session, retirement, snapshot and publication-restore grant kinds.
 
 ## 1. How a helper refuses reuse of a signed grant
 
@@ -81,7 +81,7 @@ M14 the expiry check in `executiongrant.Verify`.
 Part 1 did not cover the PTY, desktop, preview, file-stream, snapshot, publication-restore and retirement grants, or the
 exec-job observe and cancel grants. Part 2 (section 5) covers them. What is still not covered is listed in section 6.
 
-## 5. Part 2: the remaining grant kinds
+## 5. Part 2: guest-session, retirement, snapshot and publication-restore grants
 
 The restart model and crash points are the ones from part 1. A restart is a new `PersistentManager` or `PersistentFleet`
 over the same profile, workspace and fleet directory, with an optional live session for the same start. Crashes are
@@ -89,7 +89,7 @@ injected with `durableHook` at an exact journal boundary, or with the package's 
 asserts that the action is not repeated: backend or guest frame counts, and byte-identical journal, disk and workspace
 files before and after.
 
-### 5.1 How each remaining kind refuses reuse
+### 5.1 How each kind refuses reuse
 
 | Kind | One-shot record | Where | Survives helper restart |
 |---|---|---|---|
@@ -110,10 +110,18 @@ The kinds without a helper journal are bounded as follows:
 - Binding. Each grant binds the request digest, node, node generation and start operation. The identities also bind the
   session or attachment id and the guest boot id and agent epoch. A restarted guest agent therefore refuses the old
   identity, and a rebooted host refuses at the generation check.
-- What a reuse can do inside its window. A replayed open reaches the guest, which refuses it: PTY and desktop/preview
-  attachments are single-use. A replayed input, resize, write, commit, cancel or renew has no second effect. A replayed
-  read or observe returns the same data the original grant was issued for, and the transfer or job stays bound to the
-  same descriptor and command digest.
+- What a reuse can do inside its window. A replayed desktop or preview open reaches the guest bridge, which refuses it:
+  the `seen` set of attachment ids is never pruned while the bridge runs (after 1024 ids every new open is refused, so no
+  id is recycled), and a restarted bridge has a new random agent epoch, so the old identity no longer matches. A
+  replayed open therefore cannot attach to, or take over, the live session, and the identical renew is refused because
+  it does not extend the recorded expiry. An identical PTY open is the reconnect case by design: it returns the same
+  session and writer lease and starts nothing; another open id for the session is refused (`conflict`), and every
+  input needs its own grant over its exact bytes and sequence. A replayed input, resize, write, commit, cancel or renew
+  has no second effect. A replayed read or observe returns the same data the original grant was issued for, and the
+  transfer or job stays bound to the same descriptor and command digest.
+- Residual. A grant that leaks before its first use can be spent by whoever holds it first (the legitimate request then
+  fails). That is grant confidentiality between the control plane, node agent and helper socket, not replay; the 30 s
+  or 90 s lifetime bounds it.
 
 ### 5.2 Tests
 
@@ -163,7 +171,7 @@ Mutants (`-timeout 4m` each): 14 of 15 killed, 1 equivalent.
 | M5 snapshot create: drop the ready-receipt replay | killed |
 | M6 snapshot delete: accept another delete operation | killed |
 | M7 snapshot create: accept a snapshot that has a delete record | killed |
-| M8 publication seal: drop the prepared-status replay | equivalent. The replayed seal recomputes read-only seals (`sealRetainedPair`), and the publication writer returns early for an identical record (`publicationAtomicWrite`). The test compares disk, workspace and journal bytes and sees no change |
+| M8 publication seal: drop the prepared-status replay | equivalent in the first pass, killed after review (see below). The replayed seal recomputes read-only seals (`sealRetainedPair`), and the publication writer returns early for an identical record (`publicationAtomicWrite`). The test compares disk, workspace and journal bytes and sees no change |
 | M9 publication write: accept a chunk after the seal | killed |
 | M10 PTY: drop the helper's guest agent epoch check | killed |
 | M11 guest PTY: drop the input sequence replay | killed |
@@ -172,8 +180,37 @@ Mutants (`-timeout 4m` each): 14 of 15 killed, 1 equivalent.
 | M14 snapshot create route: drop the generation binding | killed |
 | M15 exec-retirement route: drop the generation binding | killed |
 
+Review of #743 (lab container as root, not privileged, `-timeout 5m` per mutant). M8 is not equivalent once the restored
+disks change after the seal, which is what a running restored machine does: the mutant re-seals them and answers
+`ErrRecoveryRequired`. `TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart` now changes the restored root disk
+after the seal and requires the replay to return the same prepared status, which kills M8. The PTY test now requires
+the second open id to be a guest `conflict` with no writer lease (it accepted any helper error before). Reviewer
+mutants, 11: 10 killed, 1 equivalent.
+
+| Mutant | Result |
+|---|---|
+| R1 desktop bridge: drop the `seen` attachment check | killed (`TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen`) |
+| R2 preview bridge: drop the `seen` attachment check | killed (same test, preview) |
+| R3 preview renew: drop the must-extend-expiry check | killed (`TestBridgeRenewExactLeaseAndRejectReplay`) |
+| R4 desktop renew: drop the local deadline must-extend check | equivalent for replay: the identical renew is refused first by the must-extend-expiry check |
+| R5 guest file-stream write: accept a transfer that is not at `intent` | killed (`TestSEC15FileStreamWriteReplayIsRefusedByTheGuestJournal`) |
+| R6 guest PTY: accept another open hash for a live session | killed (`TestSEC15PTYGrantReplayAcrossHelperRestart`) |
+| R7 guest PTY: accept a used open id for a new session | killed (`TestPTYSessionLimitAndOpenIdentityReplay`) |
+| R8 publication write: accept a chunk after the seal | killed |
+| R9 exec job: let observe or cancel of an unjournaled job reach the start path | killed (`TestGuestJobAuthorityAndBinding`) |
+| R10 reboot retirement: verify the grant against the registered, not the observed, generation | killed |
+| R11 publication seal: drop the prepared-status replay (M8) | killed by the new disk-change step |
+
 ## 6. Still not covered (why SEC-15 stays partial)
 
 - The other checkpoint preparation scopes (ordinary-resume, disposal, ambiguous, terminal and retirement preparation).
+- Grant kinds with no SEC-15 restart-replay test yet (found by the review of #743 by listing every scope in
+  `internal/executiongrant`): the checkpoint execution scopes other than the transition launch (suspend, resume,
+  abort, cleanup, collect, discovery, recovery and refusal probes, cold recovery, launch, contained recovery and
+  disposal, resume disposal and retirement, the transition ambiguous, cleanup, collect, disposal, predecessor
+  disposal, terminal and ownership-observation scopes); ordinary-resume cleanup, disposal, recovery and repair;
+  snapshot export begin, read and release; publication-restore abort (begin is argued from
+  `TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort`); reboot collection, inventory preparation and prepared
+  retirement; qualification provenance acceptance; and the warm file-stream lookup and release.
 - A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
   and the generation change is tested for every route that binds it.
