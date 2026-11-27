@@ -135,6 +135,14 @@ func drainedWorkspaceExceptHeld(ctx context.Context, workspace string, skip map[
 	if len(seen) != len(skip) {
 		return fmt.Errorf("%w: an exempted workspace path is missing", ErrRecoveryRequired)
 	}
+	if held != "" {
+		// The walk verifies the pool only if its directory exists. The held
+		// claim must be there: a missing pool (or claim) refuses here, at
+		// plan, not after the helper stop has fenced the VMM. Read-only.
+		if e := hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(workspace, held); e != nil {
+			return e
+		}
+	}
 	return nil
 }
 

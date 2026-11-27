@@ -137,8 +137,13 @@ func TestWorkspaceDrainExceptHeldBindsOnlyTheWorkspacePool(t *testing.T) {
 		t.Fatal(e)
 	}
 	ctx := context.Background()
-	if e = drainedWorkspaceExceptHeld(ctx, ws, skip, owner); e != nil {
-		t.Fatalf("an empty pool with the exemption: %v", e)
+	// The held claim must exist: a workspace without a pool refuses (the
+	// walk alone never reaches the pool verifier).
+	if e = drainedWorkspaceExceptHeld(ctx, ws, skip, owner); e == nil {
+		t.Fatal("a missing pool passed under the held exemption")
+	}
+	if e = drainedWorkspaceExcept(ctx, ws, skip); e != nil {
+		t.Fatalf("the same workspace without the exemption: %v", e)
 	}
 	// A pool directory nested below another path is never the held one's.
 	nested := filepath.Join(ws, "qualification", "persistent-network")
