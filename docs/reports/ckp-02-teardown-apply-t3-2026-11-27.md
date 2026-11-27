@@ -87,8 +87,42 @@ Systemd was the fake seam, never real systemd.
   NOREPLACE and verify presence. Tightened tests now kill both.
 - **Not covered locally:**
   - real systemd;
-  - the `cross_filesystem_archive` refusal, because the container has one filesystem
-    (the mount-ID check is in place but untested);
+  - a real second mount below an archive root (the container cannot mount). The review
+    below covers the refusal through a mount-ID seam and the mechanism on real
+    filesystems;
   - power-loss partial writes, which a re-run reports as `teardown_recovery_required`.
 
   The lab drill covers real systemd.
+
+## Independent review (2026-11-27)
+
+The review of #760 found and fixed these defects on the PR branch:
+
+- **Cross-filesystem refusal came after a change.** `cross_filesystem_archive` was only
+  checked inside `archive()`, after the journal, the unit stops and earlier archives.
+  `precheckArchive` now compares the `statx` mount ID of each object with its archive
+  root. A fresh run and `--check` therefore refuse before the journal exists, and a resume
+  refuses before any further step acts. `archive()` still checks against the opened
+  anchor.
+- **Secrets were opened.** The planner and apply observed the ticket and the publication
+  credentials through the safe opener, which opens a regular file (`O_RDONLY|O_NONBLOCK`)
+  without reading it. They are now only `fstatat`'d. `observeArchive` and `Verify` use
+  `fstatat` as well.
+- **Lab binding without decoding.** `bindDecision` set `use: lab_drill` for any
+  `Decision` it was handed. It now refuses every other `use` itself, so a library caller
+  that skips `DecodeDecision` cannot bind a production record.
+
+New tests:
+
+- the cross-filesystem refusal through a mount-ID seam (fresh, `--check`, resume, each
+  with the tree unchanged);
+- real `statx` mount IDs and `renameat2` `EXDEV` across two tmpfs mounts;
+- a full apply and verify with a write lease held on each secret, which any open would
+  break;
+- a non-lab `Decision` refused at binding;
+- plans of another scope (including `read_only_plan_t1_t2`) refused before any change;
+- a re-digested plan that forges the lab binding refused as `plan_changed`;
+- six kinds of planted anchor, at the anchor and its `.creating` name.
+
+The gate stays an attestation: the tool cannot tell a lab host from a production host,
+and the operator page says so.

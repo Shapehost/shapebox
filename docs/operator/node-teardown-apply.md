@@ -6,7 +6,9 @@ Status: DRAFT. This is CKP-02 slice T3 of the
 record stand in for a control-plane readiness statement on production nodes? Until
 it is, `teardown-apply` takes only a decision record with `"use": "lab_drill"`. It
 refuses every other value with `decision_production_use_refused`, and every receipt
-reports `cp_unverified`. On a production node, follow
+reports `cp_unverified`. The command cannot tell a lab host from a production host:
+`"use": "lab_drill"` is the operator's attestation in the reviewed record, so writing it
+for a production node is a misuse, not a supported path. On a production node, follow
 [uninstall and teardown](uninstall.md) instead.
 
 `vmctl node teardown-apply` applies one reviewed [teardown plan](node-teardown-plan.md)
@@ -90,7 +92,9 @@ What apply refuses, before it changes anything:
   that is still restarting can change its state directory. Wait until it stays
   `failed` (it gives up after its start limit), then plan again;
 - another plan's journal in `DATA/service-teardown` (`teardown_journal_foreign`), or
-  a busy installer lock (`installer_lock_busy`).
+  a busy installer lock (`installer_lock_busy`);
+- an archived object on another mount than its root (`cross_filesystem_archive`), or a
+  mount at or below one (`mount_inside_archived_tree`).
 
 ### What apply does
 
@@ -105,10 +109,12 @@ What apply refuses, before it changes anything:
    anchor of its root: `/etc`, `/opt`, `/var/lib` or `DATA`, each
    `<root>/.agents-cloud-node-teardown-<plan_sha256>/`. Every anchor is root-owned
    `0700` with an `.owner.json` record. The archived name is `NNN-<basename>`, so
-   inodes and bytes are kept. A move across mounts is refused
-   (`cross_filesystem_archive`), and so is a mount at or below an archived object
-   (`mount_inside_archived_tree`).
-   - The ticket and the publication credentials are only `fstatat`'d, never opened.
+   inodes and bytes are kept. An object on another mount than its root is refused
+   (`cross_filesystem_archive`, by `statx` mount ID), and so is a mount at or below an
+   archived object (`mount_inside_archived_tree`). Both are checked for every archive
+   before the journal is created (and by `--check`), and again before each rename.
+   - The ticket and the publication credentials are only `fstatat`'d, never opened,
+     by the planner, by apply and by verify.
    - `DATA/service-agent` and `DATA/service-network` move with one rename, and no
      name inside them is opened.
    - Before a directory moves, every planned child keeps its identity (non-secret
