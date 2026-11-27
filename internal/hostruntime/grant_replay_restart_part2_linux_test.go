@@ -179,7 +179,7 @@ func execRetirementFixture(t *testing.T) (*PersistentManager, guestexec.Retireme
 	t.Helper()
 	m, _, c, signer := execFixture(t)
 	now := time.Now().UTC()
-	c.IssuedAt = now.Add(-time.Hour)
+	c.IssuedAt = now.Add(-2 * time.Hour)
 	c.ExpiresAt = c.IssuedAt.Add(5 * time.Minute)
 	c.RequestWindowUnix = c.IssuedAt.Unix()
 	hash, _ := c.SHA256()
@@ -199,17 +199,18 @@ func execRetirementFixture(t *testing.T) (*PersistentManager, guestexec.Retireme
 	if e = preserveExecTerminal(dir, in); e != nil {
 		t.Fatal(e)
 	}
-	// The unrelated, still-retained exec.
-	other := c
-	other.ExecID = strings.Repeat("7", 32)
-	other.IssuedAt, other.ExpiresAt = now, now.Add(5*time.Minute)
-	otherHash, _ := other.SHA256()
-	if e = writeExclusive(dir, other.ExecID+".intent.json", guestExecIntent{Version: 2, ExecID: other.ExecID, CommandSHA256: otherHash, StartOperationID: other.StartOperationID, StartedAt: now, RetainUntil: other.ExpiresAt.Add(guestexec.ResultLifetime), RequestWindowUnix: now.Unix()}); e != nil {
+	var entry guestexec.RetirementEntry
+	if e = execRead(filepath.Join(dir, c.ExecID+".terminal.json"), &entry); e != nil {
 		t.Fatal(e)
 	}
-	rh, _ := guestexec.ResultSHA256(r)
-	entry := guestexec.RetirementEntry{ExecID: c.ExecID, CommandSHA256: hash, StartOperationID: c.StartOperationID, RequestWindowUnix: c.RequestWindowUnix, ExpiresAt: c.ExpiresAt, ResultSHA256: rh, Status: "completed"}
-	command := guestexec.RetirementCommand{Version: 1, RetirementID: c.ExecID, OwnerOperationID: c.StartOperationID, NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGenerationSHA256, Sequence: 1, RejectThroughUnix: now.Add(-30 * time.Minute).Unix(), Entries: []guestexec.RetirementEntry{entry}}
+	// The unrelated, still-retained exec, through the real writer.
+	other := c
+	other.ExecID = strings.Repeat("7", 32)
+	other.IssuedAt, other.ExpiresAt, other.RequestWindowUnix = now, now.Add(5*time.Minute), now.Unix()
+	if _, e = m.Exec(context.Background(), other, execGrant(t, other, signer), signer.PublicKey()); e != nil {
+		t.Fatal("other exec", e)
+	}
+	command := guestexec.RetirementCommand{Version: 1, RetirementID: strings.Repeat("4", 32), OwnerOperationID: c.StartOperationID, NodeID: c.NodeID, NodeGenerationSHA256: c.NodeGenerationSHA256, Sequence: 1, RejectThroughUnix: now.Add(-31 * time.Minute).Unix(), Entries: []guestexec.RetirementEntry{entry}}
 	ch, _ := command.SHA256()
 	grant, e := signer.SignExecRetirement(ch, c.NodeID, c.NodeGenerationSHA256, c.StartOperationID, command.RetirementID, now)
 	if e != nil {
@@ -254,8 +255,13 @@ func TestSEC15ExecRetirementGrantReplayAcrossHelperRestart(t *testing.T) {
 				}
 			}
 			retained := readFiles(t, dir)
-			if len(retained) != 1 || retained[other+".intent.json"] == nil {
-				t.Fatal("retirement removed the wrong records", len(retained))
+			for name := range retained {
+				if !strings.HasPrefix(name, other+".") {
+					t.Fatal("retirement left a retired record", name)
+				}
+			}
+			if retained[other+".intent.json"] == nil || retained[other+".result.json"] == nil {
+				t.Fatal("retirement removed an unrelated record", len(retained))
 			}
 			n := restartedHelper(t, m, false, nil)
 			var receipt guestexec.RetirementReceipt
@@ -276,6 +282,7 @@ func TestSEC15ExecRetirementGrantReplayAcrossHelperRestart(t *testing.T) {
 			foreign := command
 			foreign.RetirementID = strings.Repeat("8", 32)
 			foreign.Sequence = 2
+			foreign.RetiredBefore = receipt.RetiredCount
 			fh, _ := foreign.SHA256()
 			fg, e := signer.SignExecRetirement(fh, foreign.NodeID, foreign.NodeGenerationSHA256, foreign.OwnerOperationID, foreign.RetirementID, time.Now().UTC())
 			if e != nil {
@@ -293,6 +300,121 @@ func TestSEC15ExecRetirementGrantReplayAcrossHelperRestart(t *testing.T) {
 			}
 			if !sameFiles(retained, readFiles(t, dir)) || !sameFiles(state, readFiles(t, filepath.Join(m.p.Workspace, "exec-retirement"))) {
 				t.Fatal("refused retirement changed the journal")
+			}
+		})
+	}
+}
+
+// noJournalWrites reports any create, write or rename in a trace: a replay
+// answered from the journal must not write anything.
+func noJournalWrites(t *testing.T, trace []string, what string) {
+	t.Helper()
+	for _, op := range trace {
+		if strings.HasPrefix(op, "create ") || strings.HasPrefix(op, "write ") || strings.HasPrefix(op, "rename ") || strings.HasPrefix(op, "unlink ") {
+			t.Fatalf("%s wrote the journal: %q", what, trace)
+		}
+	}
+}
+
+// A snapshot grant (create or delete) names one operation; the localhelper
+// route verifies it and the fleet's paired-snapshot journal makes the
+// operation one-shot. A restarted helper (a new fleet over the same
+// workspace) answers an identical create replay with the recorded ready
+// receipt and never clones again. A delete replay returns the recorded
+// deleted receipt and removes nothing more; after a crash between the delete
+// intent and the deleted record, the replay completes the same delete once.
+// Another delete operation for the snapshot is refused, and a deleted
+// snapshot is never recreated by a replayed create. Expiry and the generation
+// binding of create are checked by the localhelper route
+// (TestSEC15ConsumedGrantReplayToDifferentHelperGeneration).
+func TestSEC15SnapshotGrantReplayAcrossHelperRestart(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(map[bool]string{false: "completed", true: "crash-before-deleted"}[crash], func(t *testing.T) {
+			dir, p, r := snapshotPairFixture(t)
+			ctx := context.Background()
+			workspace := filepath.Dir(dir)
+			if e := snapshotWrite(dir, r.Command.SnapshotID+".intent.json", r); e != nil {
+				t.Fatal(e)
+			}
+			if e := publishSnapshotPairWithClone(ctx, dir, p, r, snapshotCopyClone); e != nil {
+				t.Fatal(e)
+			}
+			if e := snapshotWrite(dir, r.Command.SnapshotID+".ready.json", r); e != nil {
+				t.Fatal(e)
+			}
+			first := &PersistentFleet{ctx: ctx, p: Profile{Workspace: workspace}}
+			created, e := first.Snapshot(ctx, r.Command)
+			if e != nil || created.ValidateFor(r.Command) != nil {
+				t.Fatal("create", created, e)
+			}
+			// Restart: a new fleet over the same workspace.
+			n := &PersistentFleet{ctx: ctx, p: Profile{Workspace: workspace}}
+			trace, stop := durableTrace(t, nil)
+			for i := 0; i < 2; i++ {
+				again, e := n.Snapshot(ctx, r.Command)
+				if e != nil || !sameJSON(t, created, again) {
+					t.Fatal("create replay", i, again, e)
+				}
+			}
+			stop()
+			noJournalWrites(t, *trace, "create replay")
+
+			del := r.Command
+			del.Action = "delete"
+			del.OperationID = strings.Repeat("e", 32)
+			del.SnapshotManifestSHA256 = r.Manifest.SHA256()
+			var deleted SnapshotResult
+			if crash {
+				crashed := false
+				_, stop := durableTrace(t, func(op durableOp) error {
+					if !crashed && !op.Done && op.Kind == "create" && op.Label == "exclusive:"+del.SnapshotID+".deleted.json" {
+						crashed = true
+						return errors.New("simulated crash")
+					}
+					return nil
+				})
+				if _, e = n.Snapshot(ctx, del); e == nil || !crashed {
+					t.Fatal("crash not reported", e, crashed)
+				}
+				stop()
+			} else if deleted, e = n.Snapshot(ctx, del); e != nil || deleted.ValidateFor(del) != nil {
+				t.Fatal("delete", deleted, e)
+			}
+			if _, e = os.Lstat(filepath.Join(dir, r.Command.SnapshotID, "root.ext4")); !os.IsNotExist(e) {
+				t.Fatal("pair not deleted", e)
+			}
+			m := &PersistentFleet{ctx: ctx, p: Profile{Workspace: workspace}}
+			for i := 0; i < 2; i++ {
+				trace, stop := durableTrace(t, nil)
+				again, e := m.Snapshot(ctx, del)
+				stop()
+				if e != nil || again.ValidateFor(del) != nil || again.State != "deleted" || (!crash && !sameJSON(t, deleted, again)) {
+					t.Fatal("delete replay", i, again, e)
+				}
+				if crash && i == 0 {
+					want := 0
+					for _, op := range *trace {
+						if op == "create exclusive:"+del.SnapshotID+".deleted.json" {
+							want++
+						}
+					}
+					if want != 1 {
+						t.Fatal("crashed delete not completed exactly once", *trace)
+					}
+					continue
+				}
+				noJournalWrites(t, *trace, "delete replay")
+			}
+			other := del
+			other.OperationID = strings.Repeat("f", 32)
+			if _, e = m.Snapshot(ctx, other); !errors.Is(e, ErrProfileConflict) {
+				t.Fatal("another delete operation accepted", e)
+			}
+			if _, e = m.Snapshot(ctx, r.Command); !errors.Is(e, ErrProfileConflict) {
+				t.Fatal("deleted snapshot recreated by a replayed create", e)
+			}
+			if _, e = os.Lstat(filepath.Join(dir, r.Command.SnapshotID, "root.ext4")); !os.IsNotExist(e) {
+				t.Fatal("replay resurrected the pair", e)
 			}
 		})
 	}
