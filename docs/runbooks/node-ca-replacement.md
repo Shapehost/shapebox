@@ -9,9 +9,14 @@
 
 The node CA that `vmctl node-ca-init` creates is valid for one year, and
 nothing renews it ([OPS-36](../security/findings-register.md#ops-36)). A
-rotation that keeps nodes enrolled is designed but not built
-([OPS-05](../security/findings-register.md#ops-05) K2b–K8,
-[design](../design/authority-key-rotation.md) §2). Until it reaches every
+rotation that keeps nodes enrolled is designed but only partly built
+([OPS-05](../security/findings-register.md#ops-05),
+[design](../design/authority-key-rotation.md) §2). K2b, the control plane's
+rotation state and `vmctl user node-ca-rotation status|stage|retire`
+([nodes](../operator/nodes.md#node-ca-rotation)), is built. **K2b alone does
+not make the rotation rolling.** Nodes still pin one CA, and `cutover` is
+refused until K3 (the node trust set) is built, so nothing on this page
+changes. K3–K8 are not built. Until they reach every
 node, the only way to move an installation to a new CA is the one on this
 page: **create a new CA, then take every node out of service, revoke it,
 tear its host down, and enroll the host again with a new node ID under the
@@ -602,11 +607,27 @@ flags at `cmd/vmctl/user.go:102-103`.)
    (about 65 minutes after the last old-CA node's rotation). Keeping it is
    harmless: it verifies nothing once it has expired. **Restored
    installation:** keep it ([§7](#7-restored-installations)).
-4. The old CA key (the old `node_ca_key_file`) and every bundle that wraps it are
+4. **Non-restored installation, optional:** once the old CA is no longer in
+   `node_ca_verify_cert_files` and the control plane has restarted, record
+   it as retired, so that no later configuration can load it again, as
+   active or verify-only, even re-signed
+   ([nodes](../operator/nodes.md#node-ca-rotation)):
+
+   ```sh
+   vmctl user node-ca-rotation retire --origin ORIGIN --ca-file CA --state-dir PROFILE \
+     --ca-cert OLD_CA.pem --confirm OLD_CA_DER_SHA256
+   ```
+
+   It refuses with `ca_not_drained` while a non-revoked node still has a
+   usable certificate under the old CA, and with `ca_still_loaded` while it is
+   loaded. There is no un-retire. A rollback to the old CA
+   ([§8](#8-abort-and-rollback-points-what-is-irreversible)) is impossible
+   after it, so retire only once you no longer need that rollback.
+5. The old CA key (the old `node_ca_key_file`) and every bundle that wraps it are
    custody items (D-04). Keep them until you no longer need the rollback in
    [§8](#8-abort-and-rollback-points-what-is-irreversible), then destroy them by
    your custody rules.
-5. Record the new CA's `NotAfter` in the installation record. This procedure
+6. Record the new CA's `NotAfter` in the installation record. This procedure
    comes back one year after [§2.4](#24-create-the-new-ca) unless the rotation
    (OPS-05 K2b and K3) has reached every node by then.
 
@@ -626,9 +647,11 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
   otherwise (`internal/cprecovery/receipt_ca_set.go:25-50`,
   `cmd/control-plane/main.go:427-428`). After the switch, the receipt's CA is
   normally the old one, so `node_ca_verify_cert_files` must name it. A
-  configuration that drops the receipt's CA is refused until K2b records a
-  retired CA (`internal/cprecovery/receipt_ca_set.go:21-24`). **Do not**
-  [drop it in §6](#6-after-the-last-host).
+  configuration that drops the receipt's CA is refused
+  (`internal/cprecovery/receipt_ca_set.go:21-24`). K2b does not change that:
+  its rotation state does not release the receipt's pin, and `retire` refuses
+  a CA that is still loaded. **Do not**
+  [drop it in §6](#6-after-the-last-host), and do not retire it.
 - **A second replacement has no window.** The single verify-only slot then stays
   held by the receipt's CA. On a later replacement, the CA that is active then
   cannot also be verify-only, so its nodes fail mutual TLS at the switch.
@@ -654,11 +677,13 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
 | After a node's revocation, before the switch | None for that node. Its host can still be re-enrolled under the **old** CA, while the old CA issues, with [§5](#5-per-host-after-the-switch) and the old `ca.pem`. That restores capacity until the old CA's cliff, and then this procedure is needed again | The revocation and the node ID |
 | During [§5](#5-per-host-after-the-switch), for one host | Stop at the failed step and keep the archive. The host stays out of service; the archived identity is revoked and cannot come back. A refusal before apply changes anything needs only its cause fixed. After apply has written its journal, never delete the journal to retry: run the same plan again, which replays it ([uninstall](../operator/uninstall.md)). A redeemed ticket under the wrong CA pin needs revocation, teardown and a new ticket ([§5.3](#53-plan-check-the-plan-apply)) | Nothing beyond that host. The other hosts and the switch are unaffected |
 | After the switch | `cp -p CONFIG.pre-ops36 CONFIG` and restart, **only while the old CA still issues** | Every node enrolled under the new CA refuses the old CA at its next rotation, and drops off the same way as in [§4](#4-the-switch) step 3. It then needs re-enrollment. A restored installation's rollback configuration must still load the receipt's CA, which `CONFIG.pre-ops36` does |
+| After `node-ca-rotation retire` of the old CA ([§6](#6-after-the-last-host) step 4) | None. Startup refuses a configuration that loads the old CA's key | The retired record (no un-retire). Only forward |
 | After `NotAfter` − 1 h of the old CA | None | The old CA can no longer issue. Only forward |
 
 **Irreversible:** revocation (no un-revoke); typed deletion of machines,
 checkpoints and snapshots; RAM state; old node IDs (new IDs are issued);
-destroying the old CA key; the old CA's expiry date. A takeover restore of B0
+destroying the old CA key; retiring the old CA (`node-ca-rotation retire`);
+the old CA's expiry date. A takeover restore of B0
 would bring the old CA and the revoked nodes back, not the running fleet. Use
 B0 only to roll the database back, and only before any new node has enrolled.
 
