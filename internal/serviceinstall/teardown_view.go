@@ -253,6 +253,36 @@ func InspectUnit(ctx context.Context, unit string) (ServiceState, error) {
 	return inspect(ctx, unit)
 }
 
+// TeardownSystemctl is the CKP-02 T3 teardown's only systemd mutation: stop,
+// reset-failed or daemon-reload, for the three installation units only. It
+// never enables, starts, disables or masks a unit (disabling is the archive
+// of the enablement link, a rename).
+func TeardownSystemctl(ctx context.Context, action string, units ...string) error {
+	switch action {
+	case "daemon-reload":
+		if len(units) != 0 {
+			return errors.New("daemon-reload takes no unit")
+		}
+	case "stop", "reset-failed":
+		if len(units) != 1 {
+			return errors.New("one unit required")
+		}
+	default:
+		return errors.New("unsupported teardown service action")
+	}
+	for _, u := range units {
+		if u != nodeUnitName && u != helperUnitName && u != networkUnitName {
+			return errors.New("unsupported service")
+		}
+	}
+	_, e := command(ctx, "/usr/bin/systemctl", append([]string{action}, units...)...)
+	return e
+}
+
+// TeardownNetworkConfigPath is the installed forwarding configuration the
+// product rollback (RecoverIPv4Forwarding) takes.
+const TeardownNetworkConfigPath = networkConfigPath
+
 // LockInstallData takes the installer's exclusive lock on DATA (non-blocking).
 func LockInstallData(dataDir string) (*os.File, error) { return lockData(dataDir) }
 
