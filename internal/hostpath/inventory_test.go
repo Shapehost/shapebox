@@ -50,11 +50,10 @@ var tables = inventoryTables{
 		"hostruntime.ExportStatus.State":          "every assignment is a constant (preparing, prepared, closing, released); readExports refuses other file names",
 		"hostruntime.resumeRetirementObject.Name": "plan objects are compared whole-struct with the helper's own readdir inventory (sameRetirementObjects) and opened with Fstatat(AT_SYMLINK_NOFOLLOW) below the held root",
 		"nodeclient.checkpointState.Phase":        "checkpointState.valid accepts only its constant phase set (switch default false); saveCheckpoint calls valid first",
+		"createkill.Dir.Names":                    "readdir names from createkill.RootFS.List; decideNode passes only the id left after stripping .command.json or .receipt.json, refuses it unless hostpath.ID holds, and opens with openat2 RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS",
 		"cprecovery.ScheduleStatus.Backup":        "the only assignment is \"cp-\" + StartedAt.Format(\"20060102T150405Z\") in ScheduleRun.Run: one fixed-form name component matching entryName",
 	},
 	reviewedSites: map[string]reviewedSite{
-		"hostpath.Join|path/filepath.Join": {"the central validator itself: root and every component are checked before the join",
-			[]string{"c:entry:parameter components of hostpath.Join[UNVALIDATED]", "c:entry:parameter root of hostpath.Join[UNVALIDATED]"}},
 		"releasebuild.readLicenseFiles|path/filepath.Join": {"release build tool: module directory under the build host's GOMODCACHE named from the repository's own go.mod (escapeModule)",
 			[]string{"?:unresolved:call (*strings.Builder).String"}},
 		"releasebuild.moduleComponent|path/filepath.Join": {"release build tool: GOMODCACHE path for a module of the repository's own go.mod, escaped by escapeModule; the directory's h1 sum must match go.sum",

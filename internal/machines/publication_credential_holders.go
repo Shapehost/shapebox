@@ -1,0 +1,345 @@
+package machines
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
+)
+
+// Publication credential holders (SNP-06 / SNP-13 slices S1 and S2,
+// docs/design/publication-credential-holders.md §3.1).
+//
+// A holder is a platform administrator's record that one node holds the
+// bucket credential of one role for one destination identity. The record is
+// the authority. The role a node reports from its own backend file is only a
+// consistency check: it is shown next to the record and never grants
+// anything. In these slices neither the record nor the report changes
+// collector selection, reassignment or the multipart sweep on the control
+// plane.
+
+// Credential roles (design §3.1).
+const (
+	PublicationRolePublisher = "publisher"
+	PublicationRoleCollector = "collector"
+)
+
+// ValidPublicationCredentialRole reports whether role is a named credential
+// role. The empty role (a node that names none) is not one.
+func ValidPublicationCredentialRole(role string) bool {
+	return role == PublicationRolePublisher || role == PublicationRoleCollector
+}
+
+// Holder report statuses, derived for a live holder from the node's last
+// collection request. Only "consistent" means the node's own backend file
+// agrees with the record; every other value is a configuration mismatch to
+// fix before credentials are narrowed. None of them grants or refuses work.
+const (
+	HolderReportConsistent         = "consistent"
+	HolderReportNodeRevoked        = "node_revoked"
+	HolderReportNotReporting       = "not_reporting"
+	HolderReportIdentityUnreported = "identity_unreported"
+	HolderReportIdentityMismatch   = "identity_mismatch"
+	HolderReportRoleUnreported     = "role_unreported"
+	HolderReportRoleMismatch       = "role_mismatch"
+)
+
+// PublicationHolderReportStatuses is the closed set, in precedence order.
+var PublicationHolderReportStatuses = []string{HolderReportNodeRevoked, HolderReportNotReporting, HolderReportIdentityUnreported, HolderReportIdentityMismatch, HolderReportRoleUnreported, HolderReportRoleMismatch, HolderReportConsistent}
+
+// PublicationHolderListLimit bounds one holder listing.
+const PublicationHolderListLimit = 500
+
+// PublicationCredentialHolder is one holder row with the node's state and
+// last report. Report fields are evidence only.
+type PublicationCredentialHolder struct {
+	ID        string             `json:"id"`
+	NodeID    string             `json:"node_id"`
+	Backend   PublicationBackend `json:"backend"`
+	Role      string             `json:"role"`
+	GrantedBy string             `json:"granted_by"`
+	GrantedAt time.Time          `json:"granted_at"`
+	RevokedBy string             `json:"revoked_by,omitempty"`
+	RevokedAt *time.Time         `json:"revoked_at,omitempty"`
+	RotatedBy string             `json:"rotated_by,omitempty"`
+	RotatedAt *time.Time         `json:"rotated_at,omitempty"`
+
+	NodeRevoked     bool                `json:"node_revoked"`
+	ReportedBackend *PublicationBackend `json:"reported_backend,omitempty"`
+	ReportedRole    string              `json:"reported_role,omitempty"`
+	ReportedAt      *time.Time          `json:"reported_at,omitempty"`
+	// ReportStatus is set for live rows only (PublicationHolderReportStatuses).
+	ReportStatus string `json:"report_status,omitempty"`
+}
+
+// PublicationHolderList is one bounded listing: live rows first, then
+// withdrawn ones, newest grant first.
+type PublicationHolderList struct {
+	Holders   []PublicationCredentialHolder `json:"holders"`
+	Truncated bool                          `json:"truncated"`
+}
+
+// PublicationHolderRefusal is a typed refusal of a holder command. It is a
+// conflict (409) with a reason.
+type PublicationHolderRefusal struct{ Reason string }
+
+func (r *PublicationHolderRefusal) Error() string {
+	return "publication credential holder: " + r.Reason
+}
+func (r *PublicationHolderRefusal) Unwrap() error { return ErrConflict }
+
+// Holder refusal reasons.
+const (
+	HolderRefusalNodeUnknown        = "node_unknown"
+	HolderRefusalNodeRevoked        = "node_revoked"
+	HolderRefusalRoleConflict       = "holder_role_conflict"
+	HolderRefusalNotFound           = "holder_not_found"
+	HolderRefusalBackendUnavailable = "publication_backend_unconfigured"
+)
+
+func holderRefusal(reason string) error { return &PublicationHolderRefusal{Reason: reason} }
+
+// holderReportStatus derives the report status of a live holder. A report
+// older than PublicationCollectorReportStale counts as not reporting, as for
+// stranded tombstones.
+func holderReportStatus(h PublicationCredentialHolder, now time.Time) string {
+	switch {
+	case h.NodeRevoked:
+		return HolderReportNodeRevoked
+	case h.ReportedAt == nil || now.Sub(*h.ReportedAt) > PublicationCollectorReportStale:
+		return HolderReportNotReporting
+	case h.ReportedBackend == nil:
+		return HolderReportIdentityUnreported
+	case !samePublicationIdentity(*h.ReportedBackend, h.Backend):
+		return HolderReportIdentityMismatch
+	case h.ReportedRole == "":
+		return HolderReportRoleUnreported
+	case h.ReportedRole != h.Role:
+		return HolderReportRoleMismatch
+	}
+	return HolderReportConsistent
+}
+
+func samePublicationIdentity(a, b PublicationBackend) bool {
+	return a.ID == b.ID && a.ConfigSHA256 == b.ConfigSHA256 && a.Scope == b.Scope
+}
+
+const holderColumns = `h.id,h.node_id,h.backend_id,h.backend_config_sha256,h.backend_scope,h.role,h.granted_by,h.granted_at,h.revoked_by,h.revoked_at,h.rotated_by,h.rotated_at,
+ n.revoked_at IS NOT NULL OR n.state='Revoked',cr.backend_id,cr.backend_config_sha256,cr.backend_scope,cr.credential_role,cr.reported_at`
+
+const holderJoins = ` FROM snapshot_publication_credential_holders h JOIN nodes n ON n.id=h.node_id LEFT JOIN snapshot_publication_collector_reports cr ON cr.node_id=h.node_id`
+
+func scanHolder(row scanner, now time.Time) (PublicationCredentialHolder, error) {
+	var h PublicationCredentialHolder
+	var revokedBy, rotatedBy, reportedID, reportedConfig, reportedScope, reportedRole sql.NullString
+	var revokedAt, rotatedAt, reportedAt sql.NullTime
+	if e := row.Scan(&h.ID, &h.NodeID, &h.Backend.ID, &h.Backend.ConfigSHA256, &h.Backend.Scope, &h.Role, &h.GrantedBy, &h.GrantedAt, &revokedBy, &revokedAt, &rotatedBy, &rotatedAt,
+		&h.NodeRevoked, &reportedID, &reportedConfig, &reportedScope, &reportedRole, &reportedAt); e != nil {
+		return h, e
+	}
+	h.GrantedAt = h.GrantedAt.UTC()
+	h.RevokedBy, h.RotatedBy, h.ReportedRole = revokedBy.String, rotatedBy.String, reportedRole.String
+	if revokedAt.Valid {
+		t := revokedAt.Time.UTC()
+		h.RevokedAt = &t
+	}
+	if rotatedAt.Valid {
+		t := rotatedAt.Time.UTC()
+		h.RotatedAt = &t
+	}
+	if reportedAt.Valid {
+		t := reportedAt.Time.UTC()
+		h.ReportedAt = &t
+	}
+	if reportedID.Valid {
+		h.ReportedBackend = &PublicationBackend{ID: reportedID.String, ConfigSHA256: reportedConfig.String, Scope: reportedScope.String}
+	}
+	if h.RevokedAt == nil {
+		h.ReportStatus = holderReportStatus(h, now)
+	}
+	return h, nil
+}
+
+func holderNow(ctx context.Context, tx *sql.Tx) (time.Time, error) {
+	var now time.Time
+	e := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now)
+	return now.UTC(), e
+}
+
+func holderEvent(actor, action string, h PublicationCredentialHolder) audit.Event {
+	return audit.Admin(actor, action, audit.OutcomeSucceeded).Target("", h.ID).With("node_id", h.NodeID, "backend_id", h.Backend.ID, "backend_config_sha256", h.Backend.ConfigSHA256, "backend_scope", h.Backend.Scope, "role", h.Role)
+}
+
+// GrantPublicationCredentialHolder records that node holds the credential of
+// role for the destination identity backend. Platform administrators only.
+// A zero backend (none named, none configured) is refused after the
+// administrator check.
+// The node must be enrolled and not revoked. Granting the role a live row
+// already records changes nothing and is reported as a replay; a live row of
+// the other role is a conflict (withdraw it first). Each new row records
+// publication.holder.grant in the same transaction.
+func (s *Store) GrantPublicationCredentialHolder(ctx context.Context, actor, node string, backend PublicationBackend, role string) (_ PublicationCredentialHolder, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
+	var empty PublicationCredentialHolder
+	unconfigured := backend == PublicationBackend{}
+	if !text(actor, 128) || !text(node, 128) || (!unconfigured && !backend.valid()) || !ValidPublicationCredentialRole(role) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return empty, false, e
+	}
+	if unconfigured {
+		// No destination was named and this control plane has none.
+		return empty, false, holderRefusal(HolderRefusalBackendUnavailable)
+	}
+	// The node row is locked as node revocation locks it, so a grant and a
+	// revocation of the same node serialize and no live row survives a
+	// revocation.
+	var revoked bool
+	if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NOT NULL OR state='Revoked' FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&revoked); errors.Is(e, sql.ErrNoRows) {
+		return empty, false, holderRefusal(HolderRefusalNodeUnknown)
+	} else if e != nil {
+		return empty, false, e
+	}
+	if revoked {
+		return empty, false, holderRefusal(HolderRefusalNodeRevoked)
+	}
+	now, e := holderNow(ctx, tx)
+	if e != nil {
+		return empty, false, e
+	}
+	existing, e := scanHolder(tx.QueryRowContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE h.node_id=$1 AND h.backend_id=$2 AND h.backend_config_sha256=$3 AND h.backend_scope=$4 AND h.revoked_at IS NULL FOR UPDATE OF h`, node, backend.ID, backend.ConfigSHA256, backend.Scope), now)
+	if e == nil {
+		if existing.Role != role {
+			return empty, false, holderRefusal(HolderRefusalRoleConflict)
+		}
+		return existing, true, tx.Commit()
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return empty, false, e
+	}
+	holder, e := id()
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_credential_holders(id,node_id,backend_id,backend_config_sha256,backend_scope,role,granted_by,granted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, holder, node, backend.ID, backend.ConfigSHA256, backend.Scope, role, actor, now); e != nil {
+		return empty, false, e
+	}
+	h, e := scanHolder(tx.QueryRowContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE h.id=$1`, holder), now)
+	if e != nil {
+		return empty, false, e
+	}
+	return h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.grant", h))
+}
+
+// RevokePublicationCredentialHolder withdraws one holder row. Platform
+// administrators only. Withdrawing a withdrawn row changes nothing and is
+// reported as a replay. Withdrawal records publication.holder.revoke. It does
+// not touch the bucket credential, which stays valid at the provider until
+// it is rotated (design §3.3, F9).
+func (s *Store) RevokePublicationCredentialHolder(ctx context.Context, actor, holder string) (_ PublicationCredentialHolder, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
+	var empty PublicationCredentialHolder
+	if !text(actor, 128) || !commandID.MatchString(holder) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return empty, false, e
+	}
+	now, e := holderNow(ctx, tx)
+	if e != nil {
+		return empty, false, e
+	}
+	h, e := scanHolder(tx.QueryRowContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE h.id=$1 FOR UPDATE OF h`, holder), now)
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, holderRefusal(HolderRefusalNotFound)
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if h.RevokedAt != nil {
+		return h, true, tx.Commit()
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_credential_holders SET revoked_by=$2,revoked_at=$3 WHERE id=$1 AND revoked_at IS NULL`, holder, actor, now); e != nil {
+		return empty, false, e
+	}
+	h.RevokedBy, h.RevokedAt, h.ReportStatus = actor, &now, ""
+	return h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.revoke", h))
+}
+
+// ListPublicationCredentialHolders lists holder rows, optionally of one node,
+// with each node's state and last report. Platform administrators only.
+func (s *Store) ListPublicationCredentialHolders(ctx context.Context, actor, node string) (_ PublicationHolderList, err error) {
+	defer unknownIsUnauthorized(&err)
+	var empty PublicationHolderList
+	if !text(actor, 128) || (node != "" && !text(node, 128)) {
+		return empty, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return empty, e
+	}
+	now, e := holderNow(ctx, tx)
+	if e != nil {
+		return empty, e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE ($1='' OR h.node_id=$1) ORDER BY h.revoked_at IS NOT NULL,h.granted_at DESC,h.id LIMIT $2`, node, PublicationHolderListLimit+1)
+	if e != nil {
+		return empty, e
+	}
+	defer rows.Close()
+	out := PublicationHolderList{Holders: []PublicationCredentialHolder{}}
+	for rows.Next() {
+		h, e := scanHolder(rows, now)
+		if e != nil {
+			return empty, e
+		}
+		if len(out.Holders) == PublicationHolderListLimit {
+			out.Truncated = true
+			break
+		}
+		out.Holders = append(out.Holders, h)
+	}
+	if e = rows.Err(); e != nil {
+		return empty, e
+	}
+	rows.Close()
+	return out, tx.Commit()
+}
+
+// tombstoneHolderSQL derives, for tombstone t, the live holder role of its
+// collector for the publication's identity, the role the collector last
+// reported, and the number of live collector holders of that identity on
+// non-revoked nodes of the project's pool. Evidence only (S1).
+const tombstoneHolderSQL = `SELECT
+ (SELECT h.role FROM snapshot_publication_credential_holders h WHERE h.node_id=t.collector_node_id AND h.backend_id=p.backend_id AND h.backend_config_sha256=p.backend_config_sha256 AND h.backend_scope=p.backend_scope AND h.revoked_at IS NULL),
+ (SELECT cr.credential_role FROM snapshot_publication_collector_reports cr WHERE cr.node_id=t.collector_node_id),
+ (SELECT count(*) FROM snapshot_publication_credential_holders h JOIN nodes n ON n.id=h.node_id JOIN project_quotas q ON q.project_id=t.project_id AND q.pool=n.pool
+   WHERE h.backend_id=p.backend_id AND h.backend_config_sha256=p.backend_config_sha256 AND h.backend_scope=p.backend_scope AND h.role='collector' AND h.revoked_at IS NULL AND n.revoked_at IS NULL AND n.state<>'Revoked')
+ FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.operation_id=$1`
+
+func tombstoneHolders(ctx context.Context, tx *sql.Tx, t *PublicationTombstone) error {
+	var role, reported sql.NullString
+	var holders int
+	if e := tx.QueryRowContext(ctx, tombstoneHolderSQL, t.OperationID).Scan(&role, &reported, &holders); e != nil {
+		return e
+	}
+	t.CollectorHolderRole, t.CollectorReportedRole, t.CollectorHolders = role.String, reported.String, &holders
+	return nil
+}
