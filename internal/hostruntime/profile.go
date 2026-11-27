@@ -28,6 +28,7 @@ func decode(b []byte, out any) error {
 	}
 	return nil
 }
+
 // errUntrustedNamespace is trusted's refusal of a component that is not a
 // root-owned, unwritable non-symlink (a planted link or a foreign root).
 var errUntrustedNamespace = errors.New("root-owned protected namespace required")
