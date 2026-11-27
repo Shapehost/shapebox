@@ -103,6 +103,10 @@ journal entry is extra, missing, a symlink or FIFO, the wrong owner or mode, or
 does not decode exactly), `upgrade_journal_unsupported` (`service-upgrade/` until
 INS-01 U3), `host_changed`, `unsafe_data_directory`, `installer_lock_busy`,
 `unit_state_unavailable`, `observation_failed`, `invalid_inventory_request`.
+The command itself also refuses with `invalid_arguments`, `root_required`,
+`unsafe_install_plan` (the `--install-plan` file fails the protected-file rules
+above) and `unsafe_output` (the `--output` path fails its rules, or the file
+cannot be created).
 
 Unattributed reasons include `unplanned_path`, `recorded_object_missing`,
 `symlink`, `nonregular`, `hard_link`, `identity_mismatch`, `content_mismatch`,
@@ -110,12 +114,12 @@ Unattributed reasons include `unplanned_path`, `recorded_object_missing`,
 is gone or changed), `unsafe_ancestor`, `foreign_enable_link`,
 `enable_link_unplanned`, `foreign_unit`, `foreign_drop_in`,
 `legacy_installation_path`, `foreign_anchor`, `teardown_journal_present`,
-`mount_inside_archived_tree`, `special_file_inside_archived_tree`,
+`mount_inside_archived_tree`, `special_file_inside_archived_tree`, `archived_tree_bound`,
 `node_identity_unreadable`, `forwarding_outside_contract`,
 `kernel_object_requires_t4`, `unplanned_cgroup`, `workspace_profile_unavailable`,
 `workspace_overlaps_installation`, `runtime_not_drained`,
 `checkpoint_dependency`, `drain_unverified`, `inventory_request_required`,
-`inventory_request_mismatch`, `inventory_refused`, and the inventory reader's own
+`inventory_request_mismatch`, `inventory_refused`, `workspace_bound`, and the inventory reader's own
 family reasons (`unsupported_family`, `unsupported_root_context`,
 `deleted_owner_history`, …).
 

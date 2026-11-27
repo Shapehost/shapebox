@@ -103,3 +103,29 @@ These are slice T3 or later: apply and verify; the CP binding (decision record o
 cancellation, which stays `binding: unbound`); and K and E attribution. Kernel objects are
 listed unattributed (`kernel_object_requires_t4`). The production planner has not been run
 on a real lab installation. T3's lab drill does that.
+
+## Independent review (2026-11-27)
+
+An independent review of #746 found and fixed these:
+
+- **`--output` through a symlinked ancestor.** The forbidden-tree check compared the
+  path text only. `--output /tmp/x/plan.json`, with `/tmp/x` a symlink to `DATA`,
+  wrote the plan into the observed tree. `WritePlanFile` now walks the parent from `/`
+  with `O_NOFOLLOW` and creates the file relative to that descriptor. A symlink on any
+  component is refused as `unsafe_output`. `TestPlannerWritesOnlyOutput` covers it.
+- **Group of a planned file.** A `P` file was checked for owner and mode but not
+  group. It must now be `root:root`, as `Apply` creates it (new case `secret foreign group`).
+- **Two surviving mutants** in the reviewer's own set of 20: an extra journal entry
+  beside a valid `complete.json`, and the installed `preflight.json`/`node.json` paths
+  (`TestTeardownFactInstalledConfigPaths`). Both are now killed. The remaining survivor,
+  removing the inode re-check in `lookup` after the open, needs a swap between
+  `fstatat` and `openat`, which a deterministic test cannot produce. It is kept as defence.
+- The operator page now lists the command's own refusal reasons.
+
+The review ran on the Mac's local Colima, because the lab gate was closed (`m5-w1pp`):
+`golang:1.27.3` as root in an unprivileged container. It ran `go vet`, the full
+`nodeteardown`, `serviceinstall` and `cmd/vmctl` packages, `TestHostPathInventoryGuard`
+and `docscheck`, and all passed. The `cmd/vmctl` PG suites skip without a database.
+The `hostruntime` inventory tests were **not** re-run: they wait for the lab gate. The
+inventory change is a verbatim move of the name checks into `inventoryPathRefusal`, plus a
+read-only export, and the review checked that diff line by line.
