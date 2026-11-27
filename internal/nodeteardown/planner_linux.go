@@ -609,7 +609,7 @@ func (p *planner) classifyExtraPaths() {
 		for _, n := range names {
 			path := filepath.Join(dir, n)
 			switch {
-			case strings.HasPrefix(n, ".agents-cloud-recovery-"), strings.HasPrefix(n, ".agents-cloud-teardown-"), dir == data && strings.HasPrefix(n, ".recovery-"):
+			case strings.HasPrefix(n, ".agents-cloud-recovery-"), strings.HasPrefix(n, ".agents-cloud-teardown-"), strings.HasPrefix(n, AnchorPrefix), dir == data && strings.HasPrefix(n, ".recovery-"):
 				p.refuse(path, ReasonForeignAnchor, "")
 			case dir == data && n == JournalDirName:
 				if !p.onlyOwnJournal(path) {

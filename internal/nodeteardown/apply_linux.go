@@ -174,6 +174,9 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 		if err = a.loadResults(); err != nil {
 			return res, err
 		}
+		if err = a.precheckAll(); err != nil {
+			return res, err
+		}
 		if in.Check {
 			res.Status = StatusChecked
 			return res, nil
@@ -488,18 +491,14 @@ func (a *applier) runStep(act Action) error {
 		return err
 	}
 	point := fmt.Sprintf("step:%03d:", act.Step)
-	// Unit and check steps are idempotent: already in the post-state with no
-	// intent (a unit that was already inactive) is fine. An archive or a
-	// rollback found done without our intent was done by someone else.
+	// Unit and check steps are idempotent, so they always act (a stop also
+	// cancels a pending restart and lets systemd remove the RuntimeDirectory
+	// of a unit that looks stopped). An archive or a rollback found done
+	// without our intent was done by someone else.
 	idempotent := act.Kind != ActionArchive && act.Kind != ActionForwardingRollback
 	switch obs := a.observe(act); {
-	case obs == observedPost && (intent || idempotent):
-		if !intent {
-			if err = a.writeStep(act, "intent", stepRecord{Identity: act.Identity}); err != nil {
-				return err
-			}
-		}
-	case obs == observedPre:
+	case obs == observedPost && intent && !idempotent:
+	case obs == observedPre || (obs == observedPost && idempotent):
 		if err = a.precheck(act); err != nil {
 			return err
 		}
@@ -695,8 +694,17 @@ func (a *applier) unitsGone() bool {
 
 // observeForwarding reads the current-boot transaction's entry names only.
 func (a *applier) observeForwarding() observation {
+	// The journal may already be in its anchor: archived with a result
+	// (locate), or renamed by an archive interrupted before its result.
 	dir := a.locate(filepath.Join(a.layout.NetworkJournal, a.plan.Host.BootID))
 	fd, err := a.fs.openDir(dir)
+	if errors.Is(err, errAbsent) {
+		for _, act := range a.plan.Actions {
+			if act.Kind == ActionArchive && act.Object == a.layout.NetworkJournal {
+				fd, err = a.fs.openDir(a.target(act) + "/" + a.plan.Host.BootID)
+			}
+		}
+	}
 	if err != nil {
 		return observedOther
 	}
@@ -768,18 +776,72 @@ func (a *applier) observeArchive(act Action) observation {
 
 // precheckAll runs every pre-state identity check of a fresh run before the
 // journal exists (and is all --check does past the re-derivation).
+// On a resume it covers every archive without a result, so a hostile change
+// found anywhere stops the run before any further step acts.
 func (a *applier) precheckAll() error {
+	roots := map[string]bool{}
 	for _, act := range a.plan.Actions {
-		if act.Kind == ActionArchive {
-			if a.observe(act) != observedPre {
-				return refused(RefusalRecoveryRequired, act.Object)
-			}
-			if err := a.precheck(act); err != nil {
+		if _, done := a.results[act.Step]; act.Kind != ActionArchive || done {
+			continue
+		}
+		root, ok := a.archiveRoot(act.Object)
+		if !ok {
+			return refused(RefusalRecoveryRequired, act.Object)
+		}
+		if !roots[root] {
+			roots[root] = true
+			if err := a.checkAnchor(root); err != nil {
 				return err
 			}
 		}
 	}
+	for _, act := range a.plan.Actions {
+		if _, done := a.results[act.Step]; act.Kind != ActionArchive || done {
+			continue
+		}
+		switch a.observe(act) {
+		case observedPre:
+			if err := a.precheck(act); err != nil {
+				return err
+			}
+		case observedPost:
+			// Renamed by an interrupted run of this plan: the intent must
+			// exist (checked when the step runs).
+		default:
+			return refused(RefusalRecoveryRequired, act.Object)
+		}
+	}
 	return nil
+}
+
+// checkAnchor is the read-only form of ensureAnchor: the anchor and its
+// .creating form are absent or this plan's own.
+func (a *applier) checkAnchor(root string) error {
+	parent, err := a.fs.openDir(root)
+	if err != nil {
+		return refused(RefusalRecoveryRequired, root)
+	}
+	unix.Close(parent)
+	owner := a.ownerRecord(root)
+	name := root + "/" + AnchorPrefix + a.sha
+	fd, err := a.openAnchor(name, owner, true)
+	if err == nil {
+		unix.Close(fd)
+	} else if !errors.Is(err, errAbsent) {
+		return err
+	}
+	fd, err = a.openAnchor(name+".creating", owner, false)
+	if err == nil {
+		unix.Close(fd)
+	} else if !errors.Is(err, errAbsent) {
+		return err
+	}
+	return nil
+}
+
+func (a *applier) ownerRecord(root string) []byte {
+	owner, _ := json.Marshal(anchorOwner{Version: 1, Kind: "agents-cloud-node-teardown-anchor", PlanSHA256: a.sha, Root: root})
+	return append(owner, '\n')
 }
 
 // precheck re-checks an action's identity right before it acts.
@@ -818,6 +880,9 @@ func (a *applier) precheckArchive(act Action) error {
 	if act.Identity.Type != "directory" || a.isContentDirectory(act.Object) {
 		return nil
 	}
+	if act.Object == a.layout.Journal {
+		return a.checkInstallJournal()
+	}
 	children := map[string][]string{}
 	for path, o := range a.objects {
 		if o.State != "present" || o.Class == ClassDirectory {
@@ -851,6 +916,31 @@ func (a *applier) precheckArchive(act Action) error {
 		sort.Strings(want)
 		if strings.Join(names, "/") != strings.Join(want, "/") {
 			return refused(RefusalRecoveryRequired, dir)
+		}
+	}
+	return nil
+}
+
+// checkInstallJournal: the install journal still holds exactly the records
+// the plan bound, with the bound SHA-256s.
+func (a *applier) checkInstallJournal() error {
+	want := map[string]string{"intent.json": a.plan.Install.IntentSHA256}
+	if a.plan.Install.Shape == ShapeComplete {
+		want["complete.json"] = a.plan.Install.CompleteSHA256
+	}
+	o, err := a.fs.lookup(a.layout.Journal)
+	if err != nil {
+		return refused(RefusalRecoveryRequired, a.layout.Journal)
+	}
+	names, err := o.names(4)
+	o.close()
+	if err != nil || len(names) != len(want) {
+		return refused(RefusalRecoveryRequired, a.layout.Journal)
+	}
+	for _, n := range names {
+		b, err := a.readRecord(a.layout.Journal+"/"+n, 1<<20)
+		if sum, ok := want[n]; !ok || err != nil || FileSHA256(b) != sum {
+			return refused(RefusalRecoveryRequired, a.layout.Journal+"/"+n)
 		}
 	}
 	return nil
@@ -971,8 +1061,7 @@ func (a *applier) ensureAnchor(root string) (int, error) {
 	}
 	defer unix.Close(parent)
 	name := AnchorPrefix + a.sha
-	owner, _ := json.Marshal(anchorOwner{Version: 1, Kind: "agents-cloud-node-teardown-anchor", PlanSHA256: a.sha, Root: root})
-	owner = append(owner, '\n')
+	owner := a.ownerRecord(root)
 	if fd, err := a.openAnchor(root+"/"+name, owner, true); err == nil {
 		return fd, nil
 	} else if !errors.Is(err, errAbsent) {
