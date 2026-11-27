@@ -370,7 +370,9 @@ func TestM5W3ppAbandonPlanRefusesMutations(t *testing.T) {
 		{"suspend receipt file", owner("persistent-checkpoints/"+susp+".suspended.json", "{}"), "not exactly the retained suspend intent"},
 		{"a resume intent", owner("persistent-checkpoints/"+strings.Repeat("7", 32)+".resume-intent.json", "{}"), "not exactly the retained suspend intent"},
 		{"no intent", func(wf *w3ppFixture) { os.Remove(wf.env.path(wf.owner + "/" + suspendIntentRel(wf.a))) }, "abandoned shape differs"},
-		{"a capture file", owner("checkpoint-captures/"+cpID+"/root.ext4", "x"), "not the one empty directory"},
+		{"a capture file", owner("checkpoint-captures/"+cpID+"/memory.snap", "x"), "not the one empty directory"},
+		// A capture file with an artifact's name is refused by the in-place check first.
+		{"a capture artifact", owner("checkpoint-captures/"+cpID+"/root.ext4", "x"), "differs from the manifest's"},
 		{"no capture", func(wf *w3ppFixture) { os.Remove(wf.env.path(wf.owner + "/" + suspendCaptureRel(wf.a))) }, "not the one empty directory"},
 		{"another capture", func(wf *w3ppFixture) { wf.dir(wf.owner+"/checkpoint-captures/"+strings.Repeat("8", 32), 0o700) }, "not the one empty directory"},
 		{"a manifest", owner("checkpoint-artifacts/"+cpID+"/manifest.json", "{}"), "beyond the bound shape"},
@@ -382,7 +384,7 @@ func TestM5W3ppAbandonPlanRefusesMutations(t *testing.T) {
 			m, _ := snapshotOutputs(wf.a)
 			wf.file(wf.jail()+"/"+m, "jail x", 0o600)
 			wf.chown(wf.jail()+"/"+m, jailUID, jailUID)
-		}, "not Firecracker's"},
+		}, "from the guest's memory size"}, // the in-place check refuses it first
 		{"memory output owner", func(wf *w3ppFixture) {
 			m, _ := snapshotOutputs(wf.a)
 			wf.chown(wf.jail()+"/"+m, 0, 0)
@@ -438,7 +440,7 @@ func TestM5W3ppAbandonPlanRefusesMutations(t *testing.T) {
 		{"drain refuses the rest", func(wf *w3ppFixture) { wf.host.lab.exceptErr = errors.New("another owner") }, "without the abandoned"},
 		// The jail held by a process other than the VMM.
 		{"a jail device held by another process", func(wf *w3ppFixture) {
-			fd, err := unix.Open(wf.env.path(wf.jail()+"/dev/kvm"), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+			fd, err := unix.Open(wf.env.path(wf.jail()+"/dev/urandom"), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 			if err != nil {
 				wf.t.Fatal(err)
 			}
@@ -476,7 +478,7 @@ func TestM5W3ppAbandonLiveHolderProbe(t *testing.T) {
 	delete(wf.host.exeSHA, l.PID)
 	l.PID, p.PID = os.Getpid(), os.Getpid()
 	wf.host.procs[l.PID], wf.host.exeSHA[l.PID] = p, FirecrackerSHA256
-	fd, err := unix.Open(wf.env.path(wf.jail()+"/dev/kvm"), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(wf.env.path(wf.jail()+"/dev/urandom"), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +532,7 @@ func TestM5W3ppAbandonApplyRefusesDrift(t *testing.T) {
 				stop()
 				wf.api = api
 			}
-		}, false, "connection"},
+		}, false, "has a live listener"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			wf := newM5W3ppAbandonFixture(t)
