@@ -22,13 +22,30 @@ const (
 
 // Spec is the registry entry of one action (design §2.2). Outcomes and
 // Reasons are closed; Details lists every key an event may carry.
+//
+// Completion marks the action completion-audited (§4.1): besides the
+// admission by one of Actors, the node that settles the operation records
+// the terminal outcome in its receipt transaction, as a second event linked
+// by operation_id. A node event takes its outcome and details from
+// Completion, never from Outcomes and Details.
 type Spec struct {
 	TargetKind string
 	Actors     []ActorKind
 	Outcomes   []Outcome
 	Reasons    []string
 	Details    map[string]Kind
+	Completion *Completion
 }
+
+// Completion is the node-actor terminal event of a completion-audited action.
+type Completion struct {
+	Outcomes []Outcome
+	Details  map[string]Kind
+}
+
+// receiptCompletion is the completion of an action settled by one node
+// receipt, identified by the receipt's SHA-256.
+var receiptCompletion = &Completion{Outcomes: []Outcome{OutcomeSucceeded}, Details: map[string]Kind{"receipt_sha256": String}}
 
 var (
 	userActor = []ActorKind{ActorUser}
@@ -62,18 +79,18 @@ var Actions = map[string]Spec{
 	"authority.node_ca.stage":  {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String}},
 	"authority.node_ca.retire": {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "previous_phase": String, "ca_sha256": String, "spki_sha256": String}},
 
-	// Machine lifecycle admissions (design §1.3). The node-receipt completion
-	// events (§4.1, two linked events) are a later slice.
+	// Machine lifecycle admissions (design §1.3). Stop and delete are also
+	// completion-audited: the node's receipt records the second, linked event.
 	"machine.create": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"template_id": String}},
-	"machine.stop":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted},
+	"machine.stop":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Completion: receiptCompletion},
 	"machine.start":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted},
-	"machine.delete": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"stop_operation_id": String}},
+	"machine.delete": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"stop_operation_id": String}, Completion: receiptCompletion},
 
 	// Snapshots and publications (design §1.4).
-	"snapshot.create":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
-	"snapshot.delete":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted},
+	"snapshot.create":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}, Completion: receiptCompletion},
+	"snapshot.delete":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Completion: receiptCompletion},
 	"snapshot.restore":   {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
-	"publication.create": {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"snapshot_id": String}},
+	"publication.create": {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"snapshot_id": String}, Completion: receiptCompletion},
 
 	// User cancels and aborts (design §1.4). A cancel of an undispatched
 	// publication completes in its transaction; a dispatched one is admitted
@@ -128,7 +145,16 @@ func validate(e Event) (Spec, error) {
 	if !ok || len(e.Action) > 64 || !actionPattern.MatchString(e.Action) {
 		return Spec{}, fmt.Errorf("%w: unknown action", ErrInvalidEvent)
 	}
-	if !slices.Contains(spec.Actors, e.ActorKind) || !slices.Contains(spec.Outcomes, e.Outcome) {
+	outcomes, details := spec.Outcomes, spec.Details
+	if e.ActorKind == ActorNode && spec.Completion != nil && !slices.Contains(spec.Actors, ActorNode) {
+		outcomes, details = spec.Completion.Outcomes, spec.Completion.Details
+		if e.OperationID == "" {
+			return Spec{}, fmt.Errorf("%w: %s completion without operation", ErrInvalidEvent, e.Action)
+		}
+	} else if !slices.Contains(spec.Actors, e.ActorKind) {
+		return Spec{}, fmt.Errorf("%w: %s actor or outcome", ErrInvalidEvent, e.Action)
+	}
+	if !slices.Contains(outcomes, e.Outcome) {
 		return Spec{}, fmt.Errorf("%w: %s actor or outcome", ErrInvalidEvent, e.Action)
 	}
 	if e.ActorKind == ActorAnonymous {
@@ -161,7 +187,7 @@ func validate(e Event) (Spec, error) {
 		return Spec{}, fmt.Errorf("%w: %s without target", ErrInvalidEvent, e.Action)
 	}
 	for k, v := range e.Details {
-		kind, ok := spec.Details[k]
+		kind, ok := details[k]
 		if !ok || !keyPattern.MatchString(k) {
 			return Spec{}, fmt.Errorf("%w: %s details key %q", ErrInvalidEvent, e.Action, k)
 		}

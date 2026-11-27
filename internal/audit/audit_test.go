@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,6 +174,44 @@ func TestRegistryWellFormed(t *testing.T) {
 				t.Fatal(action, r)
 			}
 		}
+		if c := spec.Completion; c != nil {
+			if len(c.Outcomes) == 0 || slices.Contains(spec.Actors, ActorNode) || slices.Contains(c.Outcomes, OutcomeAccepted) || slices.Contains(c.Outcomes, OutcomeRefused) {
+				t.Fatal(action, "completion")
+			}
+			for k, kind := range c.Details {
+				if !keyPattern.MatchString(k) || kind < String || kind > Bool {
+					t.Fatal(action, k)
+				}
+			}
+		}
+	}
+}
+
+// A completion-audited action takes a node event only as its terminal
+// outcome, linked to an operation, with the completion details; the user
+// admission keeps its own outcomes and details (design §4.1).
+func TestCompletionEvents(t *testing.T) {
+	ctx := context.Background()
+	fp := make([]byte, 32)
+	done := Node("node-1", fp, "machine.stop", OutcomeSucceeded).Target("p", "m").Operation("op").With("receipt_sha256", "ab")
+	if _, err := validate(done.fill(ctx)); err != nil {
+		t.Fatal("completion", err)
+	}
+	for name, e := range map[string]Event{
+		"no operation":         Node("node-1", fp, "machine.stop", OutcomeSucceeded).Target("p", "m").With("receipt_sha256", "ab"),
+		"accepted by node":     Node("node-1", fp, "machine.stop", OutcomeAccepted).Target("p", "m").Operation("op"),
+		"admission details":    Node("node-1", fp, "machine.delete", OutcomeSucceeded).Target("p", "m").Operation("op").With("stop_operation_id", "x"),
+		"user completion":      User("u", "machine.stop", OutcomeSucceeded).Target("p", "m").Operation("op"),
+		"user receipt details": User("u", "machine.stop", OutcomeAccepted).Target("p", "m").Operation("op").With("receipt_sha256", "ab"),
+		"node, not completion": Node("node-1", fp, "machine.start", OutcomeSucceeded).Target("p", "m").Operation("op"),
+		"no fingerprint":       Node("node-1", nil, "machine.stop", OutcomeSucceeded).Target("p", "m").Operation("op"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Error(name, err)
+		}
+	}
+	if _, err := validate(User("u", "machine.delete", OutcomeAccepted).Target("p", "m").Operation("op").With("stop_operation_id", "x").fill(ctx)); err != nil {
+		t.Fatal("admission", err)
 	}
 }
 
