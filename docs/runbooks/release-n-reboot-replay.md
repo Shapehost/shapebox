@@ -15,7 +15,7 @@ goes to LW14 afterwards. Nothing here is a cleanup.
 
 | Register row | LW13 result | Remainder |
 | --- | --- | --- |
-| [SEC-15](../security/findings-register.md#sec-15) | **part**: "a real host reboot on a lab host", the remainder of its report (`docs/reports/sec-15-grant-replay-restart-2026-11-27.md:215-216`): grants recorded before the power loss, replayed after it, refused | the grant kinds with no restart-replay test yet (same report, §6) stay source work |
+| [SEC-15](../security/findings-register.md#sec-15) | **part**: "a real host reboot on a lab host", the remainder of its report (`docs/reports/sec-15-grant-replay-restart-2026-11-27.md:215-216`): grants recorded before the power loss, replayed after it, refused at expiry (403). This does **not** exercise generation binding or the durable one-shot journal replay through the helper: an expired grant is refused before either (see [R.5](#r5-replay-and-refusal-checks)); F-EXEC's `exec-result` read (R.5 row 4) is the journal evidence | the grant kinds with no restart-replay test yet (same report, §6) stay source work |
 | [OPS-20](../security/findings-register.md#ops-20) | **part**: the power-loss drill on a single host, recorded with `cmd/lab-resilience-drill` | the drill as specified needs the CP outside the powered-off host (`docs/runbooks/resilience-drills.md:63`); on install A the CP runs on lab02. Full credit needs [part P](#part-p-optional-power-loss-of-a-second-node-lab03) on lab03 (H-VM2) |
 | [BRW-18](../security/findings-register.md#brw-18) | **part**: the reboot windows (a file transfer in flight at the power loss; journal state after boot) | the crash and malformed-journal cases are LW2 |
 | [CKP-33](../security/findings-register.md#ckp-33) | **part**: active-I/O crash consistency of a running machine's disks across a real power loss | helper and ownership interruption boundaries are LW5 |
@@ -39,7 +39,7 @@ second reboot before retirement completes.
 
 | Must be refused after the boot | Source |
 | --- | --- |
-| a start, exec or file grant signed for the old node generation (HTTP 409 at the helper) | `internal/localhelper/runtime.go:257`, `internal/localhelper/runtime_exec.go:56`, `internal/localhelper/runtime_file.go:56` |
+| a start, exec or file grant recorded before the power loss: after R.3's ≥ 5 minutes off it has expired (start and exec grants live at most 90 s, file-stream grants 30 s: `internal/executiongrant/grant.go:30`, `internal/executiongrant/file_stream.go:21`), so the helper answers **HTTP 403** at grant verification, before any generation check or journal read (`internal/localhelper/runtime.go:246-248`, `internal/localhelper/runtime_exec.go:45`, `internal/localhelper/runtime_file.go:45`). The generation-binding 409 (`internal/localhelper/runtime.go:257`, `internal/localhelper/runtime_exec.go:56`, `internal/localhelper/runtime_file.go:56`) needs an unexpired grant, which no replay after this fault can carry; it stays source-test evidence | as cited |
 | any expired grant, before any journal read | `internal/executiongrant/grant.go:215` |
 | a transition preparation grant (its in-memory session is gone) | `internal/hostruntime/checkpoint_transition_launch_linux.go:196` |
 | resume of the stranded local-only checkpoint, with no silent cold boot | `docs/runbooks/resilience-drills.md:79-80` |
@@ -82,7 +82,7 @@ them is a finding: stop, preserve, report.
 | S-5 | `go run ./cmd/lab-resilience-drill template m7-host-power-loss` and `validate RECORD.json` | exists: `cmd/lab-resilience-drill/main.go:31`, `:42` |
 | **G-R1** | **Inventory request composer.** `reboot-inventory-inspect` takes a `RecoveryInventoryRequest` (`NodeID`, `Root`, `FleetProfile`, `FleetLimits`, `OldGeneration`, `Owners`: `internal/hostruntime/reboot_inventory.go:220-239`). Nothing in the tree builds one from the CP rows and the pre-reboot generation; the 442922 plan used a hand-pinned request. A reviewed read-only payload that writes the request from the pre-reboot `reboot-observe` output and the CP owners, and prints its SHA-256 | **gap** |
 | **G-R2** | **Pre-fault journal inventory.** A read-only payload listing every file under the fleet workspace with size, mode, link count and SHA-256 (no content), run before R.3 and after R.4. With P1 the inventory graph's raw-record hashes can stand in for the after-reading, not for the before-reading | **gap** |
-| **G-R3** | **Grant replay payload.** Root-only. It resubmits to the helper socket exactly one request recorded before the power loss (the node's `command-inbox/<op>.command.json` and its grant: `internal/nodeclient/commands.go:29`), prints the HTTP status and body length, and never sends anything not recorded before R.3. Expected 409 or the recorded receipt | **gap** |
+| **G-R3** | **Grant replay payload.** Root-only. It resubmits to the helper socket exactly one request recorded before the power loss (the node's `command-inbox/<op>.command.json` and its grant: `internal/nodeclient/commands.go:29`), prints the HTTP status and body length, and never sends anything not recorded before R.3. Expected 403 (expired grant) | **gap** |
 | **G-R4** | **Crash-consistency observer.** Read-only for the original: `FICLONE` the retained data disk of the running fixture into a lab scratch directory, `e2fsck -n` the clone and read the writer's acknowledged prefix (the writer acknowledges only after both disk records are synced: `scripts/lab/checkpoint_io_reliability_fixture.py:1-5`). Never mounts or opens the original for write | **gap** |
 | G-R5 | Pins PR for G-R1–G-R4 and the S-1 binary | gap |
 
@@ -192,9 +192,9 @@ Each check is one request. None is retried.
 
 | # | Check | Pass |
 | --- | --- | --- |
-| 1 | G-R3: the recorded **start** grant resubmitted | 409 `runtime generation changed`, or the recorded receipt; never a new runtime |
-| 2 | G-R3: the recorded **exec** grant | 409, or the recorded result; never a second execution in the guest |
-| 3 | G-R3: the recorded **file** grant | 409, or the recorded result |
+| 1 | G-R3: the recorded **start** grant resubmitted | 403 `invalid start grant` (expired); never a new runtime |
+| 2 | G-R3: the recorded **exec** grant | 403 `invalid exec authority` (expired); never a second execution in the guest |
+| 3 | G-R3: the recorded **file** grant | 403 `invalid file authority` (expired) |
 | 4 | `vmctl user exec-result` for F-EXEC's request | the recorded result, unchanged |
 | 5 | `vmctl user resume` of F-CKP's checkpoint | refused; F-CKP stays suspended and charged; no cold boot |
 | 6 | F-FILE's state | the CP row is pending or unknown, never completed; the node's file journal has the intent with no result, or a tombstone (BRW-18) |
@@ -202,7 +202,10 @@ Each check is one request. None is retried.
 | 8 | G-R4 on F-RUN's retained data disk | the clone passes `e2fsck -n`; every acknowledged writer record up to the last acknowledgment is present and intact (CKP-33) |
 
 Checks 1–3 and 5 are SEC-15 and the drill's "resume is refused without a silent
-cold boot". Check 7 shows the node is usable after a power loss; it is not a
+cold boot". Checks 1–3 show only that a pre-fault grant is refused at expiry
+after a real power loss; a 409, a recorded receipt or any 2xx on them is
+unexpected (a 2xx is a finding). Record them as expiry evidence, never as
+generation-binding or journal-replay evidence. Check 7 shows the node is usable after a power loss; it is not a
 recovery of F-RUN.
 
 ## R.6 Reboot inventory and typed retirement
