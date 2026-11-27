@@ -277,3 +277,36 @@ func TestRecordVMMExitRefusesRebootFencedMachine(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// #713 review: retention only drops rows whose incarnation is no longer
+// current. Another machine's current row survives every report of this
+// machine, including class changes, and stays shown on that machine.
+func TestRecordVMMExitRetentionKeepsOtherMachinesCurrentRow(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	template := vmmExitTemplate(t, db, ctx, c.MachineID)
+	if _, _, e := s.Create(ctx, "operator", "project", strings.Repeat("6", 32), template); e != nil {
+		t.Fatal(e)
+	}
+	second, e := s.NextCommand(ctx, cert)
+	if e != nil || second == nil {
+		t.Fatal(second, e)
+	}
+	if _, e = s.AckCommand(ctx, cert, second.OperationID, second.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.RecordVMMExit(ctx, cert, vmmExitReport(*second, hostruntime.VMMExitOOMAncestor)); e != nil {
+		t.Fatal(e)
+	}
+	for _, class := range []string{hostruntime.VMMExitOOMOwnLimit, hostruntime.VMMExitOOMOwnLimit, hostruntime.VMMExitExited} {
+		if _, e = s.RecordVMMExit(ctx, cert, vmmExitReport(c, class)); e != nil {
+			t.Fatal(class, e)
+		}
+	}
+	var mine, others int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE operation_id=$1),count(*) FILTER (WHERE operation_id=$2 AND machine_id=$3 AND class=$4) FROM machine_vmm_exits`, c.OperationID, second.OperationID, second.MachineID, hostruntime.VMMExitOOMAncestor).Scan(&mine, &others); e != nil || mine != 1 || others != 1 {
+		t.Fatal("retention dropped another machine's current row", mine, others, e)
+	}
+	if m := vmmExitListed(t, s, ctx, second.MachineID); m.VMMExit == nil || m.VMMExit.Class != hostruntime.VMMExitOOMAncestor {
+		t.Fatal("other machine's class not shown", m.VMMExit)
+	}
+}
