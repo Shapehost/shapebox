@@ -8,9 +8,11 @@ production restore is credited.
 
 - **Tool.** `control-plane-recovery` (`cmd/control-plane-recovery`), with the
   subcommands `generate-wrapping-key`, `export-keys`, `backup`, `verify-backup`,
-  `verify-restore`, `decrypt-backup`, `scheduled-backup` and `restore`. It ships in the signed release archive as
-  `bin/control-plane-recovery`; use the one from the same release as the
-  installed control plane.
+  `verify-restore`, `decrypt-backup`, `scheduled-backup` and `restore`, plus
+  the read-only `upgrade-check` ([upgrade](upgrade.md#control-plane)). It ships
+  in the signed release archive as `bin/control-plane-recovery`; use the one
+  from the same release as the installed control plane (for `upgrade-check`,
+  the newer release).
 - **Version match.** `backup` refuses when the release's embedded migrations
   differ from the database's `schema_migrations`. Take the backup *before* you
   start a newer control plane ([upgrade](upgrade.md#control-plane)).
