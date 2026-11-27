@@ -1,7 +1,8 @@
 # SEC-15: signed-grant replay across helper restarts (27 November 2026)
 
 This report covers [SEC-15](../security/findings-register.md#sec-15) and threat model §5 item 9. It adds tests only. No replay
-was accepted, so there is no product change. Status: partial.
+was accepted, so there is no product change. Status: partial. Part 1 is [#724](https://github.com/ccycv/agents-cloud/pull/724).
+Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the remaining grant kinds.
 
 ## 1. How a helper refuses reuse of a signed grant
 
@@ -75,10 +76,80 @@ read, M7 to M9 exec, file and start route generation binding, M10 the recorded-a
 operation binding of the historical stop replay, M12 the exec-job start journal lookup, M13 the start terminal-history replay,
 M14 the expiry check in `executiongrant.Verify`.
 
-## 4. Not covered (why SEC-15 stays partial)
+## 4. Not covered after part 1
 
-- PTY, desktop, preview, file-stream, snapshot, publication-restore and retirement grants, and the exec-job observe and cancel grants
-  (they never start anything; the start grant is covered).
+Part 1 did not cover the PTY, desktop, preview, file-stream, snapshot, publication-restore and retirement grants, or the
+exec-job observe and cancel grants. Part 2 (section 5) covers them. What is still not covered is listed in section 6.
+
+## 5. Part 2: the remaining grant kinds
+
+The restart model and crash points are the ones from part 1. A restart is a new `PersistentManager` or `PersistentFleet`
+over the same profile, workspace and fleet directory, with an optional live session for the same start. Crashes are
+injected with `durableHook` at an exact journal boundary, or with the package's own per-call publish seam. Every replay
+asserts that the action is not repeated: backend or guest frame counts, and byte-identical journal, disk and workspace
+files before and after.
+
+### 5.1 How each remaining kind refuses reuse
+
+| Kind | One-shot record | Where | Survives helper restart |
+|---|---|---|---|
+| exec-job observe, cancel | None by design: neither starts anything. Each binds one job id, and the durable start intent binds the command and the guest agent epoch. An unknown job gets `job_not_found` with no frame. Cancel is idempotent in the guest | `internal/hostruntime/guest_exec_job.go:170`, `:175`, `:258`, `:275` | yes (the intent is in the workspace) |
+| exec retirement | The pending command is durable before any removal; the receipt is durable after it. The identical command returns the receipt; another command needs the previous receipt and a valid successor | `internal/hostruntime/guest_exec_retirement.go:196`, `:199`, `:230`, `:257` | yes |
+| runtime (reboot) retirement | Root-owned recovery journal (root, intent, result). The grant and the current generation are checked before the lock or journal | `internal/hostruntime/reboot_retirement_authority.go:37`; `reboot_retirement_executor_linux.go` | yes: the call keeps no memory |
+| snapshot create, delete | Paired-snapshot journal: `intent`, `ready`, `delete`, `deleted`. Ready returns the receipt without cloning; deleted returns the receipt without unlinking; another delete operation or a create after a delete is a conflict | `internal/hostruntime/persistent_snapshot_store.go:209`, `:212`, `:238`, `:241` | yes |
+| publication restore (begin, write, seal) | Import status in the owner workspace. A prepared import returns the status; a write after the seal is refused. Begin is resumable by design (a crashed begin completes the same allocation) | `internal/hostruntime/publication_import.go:225`, `:263` | yes |
+| PTY | None in the helper by design: it stores no terminal bytes or leases (`internal/hostruntime/guest_pty.go:13`). The guest PTY manager makes each request one-shot: an open id is used once, input and resize replay the recorded result for their writer lease and sequence, and a request for another agent epoch is refused. The helper refuses before the PTY frame when the guest agent epoch changed | `internal/guestprotocol/pty_linux.go:184`, `:270`, `:366`; `internal/hostruntime/guest_pty.go:102` | yes (the guest process outlives the helper) |
+| desktop, preview | None in the helper by design. The guest bridge records each attachment id it opened and refuses a second open (`seen`). A renew must extend the recorded expiry, so the identical renew is refused. The identity binds the guest boot id and agent epochs | `internal/guestdesktopbridge/bridge.go:107`, `:199`; `internal/guestpreviewbridge/bridge.go:124`, `:246`; `internal/hostruntime/desktop.go:167`; `preview.go:118` | yes (the bridge is in the guest) |
+| file stream | None in the helper by design. The guest journal per transfer id makes a write one-shot (the transfer must still be `intent`) and commit replays its receipt. A read is read-only and repeatable while the transfer is `prepared` | `internal/guestfilestream/engine_linux.go:611`, `:738`; `internal/guestfilestreambridge/bridge.go:284` | yes (the journal is on the guest disk) |
+
+The kinds without a helper journal are bounded as follows:
+
+- Lifetime. Desktop, preview and file-stream grants live at most 30 s (`internal/executiongrant/desktop.go:14`,
+  `preview.go:14`, `file_stream.go:21`). PTY and exec-job grants live at most 90 s (`MaxLifetime`). Expiry is checked
+  before the guest is asked.
+- Binding. Each grant binds the request digest, node, node generation and start operation. The identities also bind the
+  session or attachment id and the guest boot id and agent epoch. A restarted guest agent therefore refuses the old
+  identity, and a rebooted host refuses at the generation check.
+- What a reuse can do inside its window. A replayed open reaches the guest, which refuses it: PTY and desktop/preview
+  attachments are single-use. A replayed input, resize, write, commit, cancel or renew has no second effect. A replayed
+  read or observe returns the same data the original grant was issued for, and the transfer or job stays bound to the
+  same descriptor and command digest.
+
+### 5.2 Tests
+
+`internal/hostruntime/grant_replay_restart_part2_linux_test.go` (Linux, root; lab container as root, not privileged):
+
+| Test | Kind | Replay | Expected and observed |
+|---|---|---|---|
+| `TestSEC15ExecJobObserveAndCancelReplayAcrossHelperRestart` | exec-job observe, cancel | identical, ×2, after a restart without a live session and with one; crash after the start intent and before the start frame; expired | `ErrProfileConflict` with no frame; one status or cancel frame each and never a start frame; `job_not_found`; `ErrInvalid` with no frame; job journal unchanged |
+| `TestSEC15ExecRetirementGrantReplayAcrossHelperRestart` | exec retirement | identical, ×2; crash before the receipt; another retirement of the consumed entries; expired | recorded receipt, nothing else removed; completes once; `ErrProfileConflict`; `ErrInvalid`; exec and retirement journals unchanged |
+| `TestSEC15SnapshotGrantReplayAcrossHelperRestart` | snapshot create, delete | create ×2; delete ×2; crash between the delete intent and the deleted record; another delete operation; create after delete | ready receipt with no journal write; deleted receipt; completes once and writes `deleted` once; `ErrProfileConflict` ×2; the pair stays absent |
+| `TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart` | publication-restore seal, write | seal ×2; crash between the two prepared records; write grants after the seal | prepared status with no journal write; finishes the seal once; `ErrProfileConflict` and unchanged disks and workspace |
+| `TestSEC15PTYGrantReplayAcrossHelperRestart` | PTY open, input | identical open and input ×2 to a restarted helper over the same real guest `PTYManager`; another open id; expired; a restarted guest agent | same session and lease; recorded input result, and the command wrote its marker once; refused; `ErrInvalid` with no frame; `ErrProfileConflict` and no PTY frame |
+| `TestSEC15RebootRetirementGrantReplayAcrossHelperRestart` | runtime (reboot) retirement | identical ×2; after another generation change; expired | recorded receipt; refused; refused; recovery journal and retained graph unchanged |
+
+The guest side has its own tests. `internal/guestfilestream/sec15_replay_linux_test.go`
+(`TestSEC15FileStreamWriteReplayIsRefusedByTheGuestJournal`) checks that a write replayed for a staged transfer is
+refused, also after the commit and by a reopened engine, and that the payload and published file do not change. Existing
+guest tests: the desktop and preview bridge refuse to reopen an attachment and refuse a renew replay
+(`TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen`, `TestBridgeRenewExactLeaseAndRejectReplay`). PTY input retry
+has one side effect, and an open identity replay is refused (`TestPTYReconnectRetainsCwdAndInputRetryHasOneSideEffect`,
+`TestPTYSessionLimitAndOpenIdentityReplay`). The reboot retirement replays exactly after a real process death at every
+journal boundary (`TestRebootRetirementCrashReplayAtJournalBoundaries`). Publication begin is reopened after a SIGKILL
+(`TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort`).
+
+`internal/localhelper/grant_replay_generation_test.go` now also covers exec-job observe and cancel, exec retirement, PTY
+and snapshot create. A consumed grant replayed to a helper on a new generation is refused with 409 before the manager. On
+the same generation it reaches the manager. Desktop, preview, file-stream and publication restore check the generation in
+their own route tests (the `generation` scenarios). Snapshot delete, like delete, skips the current-generation check by
+design (`internal/localhelper/runtime_snapshot.go:64`) and relies on its journal.
+
+### 5.3 Lab results and mutants
+
+LABRESULTS
+
+## 6. Still not covered (why SEC-15 stays partial)
+
 - The other checkpoint preparation scopes (ordinary-resume, disposal, ambiguous, terminal and retirement preparation).
 - A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
-  and the generation change is tested.
+  and the generation change is tested for every route that binds it.
