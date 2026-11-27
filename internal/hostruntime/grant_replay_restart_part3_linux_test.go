@@ -176,6 +176,11 @@ type sec15PrepCase struct {
 	// rebooted, when set, prepares the same request on a host whose current
 	// compatibility observation has another boot id.
 	rebooted func(f *PersistentFleet, issued, expires time.Time) error
+	// crashRefuses: after a crash past the first record, the replayed
+	// preparation and execution refuse (the ordinary-resume families continue
+	// a recorded execution only through an explicit repair); otherwise they
+	// finish the same operation once.
+	crashRefuses bool
 }
 
 func sec15Roots(f *PersistentFleet, owner string) []string {
@@ -208,6 +213,7 @@ func sec15OrdinaryRecoveryCase(t *testing.T) *sec15PrepCase {
 			return r.SHA256(), found, err
 		},
 		session: func(x any) string { return x.(OrdinaryResumeRecoveryExecution).Preparation.SessionID },
+		crashRefuses: true,
 	}
 }
 
@@ -245,6 +251,7 @@ func sec15OrdinaryRepairCase(t *testing.T) *sec15PrepCase {
 		session: func(x any) string {
 			return x.(OrdinaryResumeRecoveryRepairExecution).Preparation.Preparation.SessionID
 		},
+		crashRefuses: true,
 	}
 }
 
@@ -269,6 +276,7 @@ func sec15OrdinaryDisposalCase(t *testing.T) *sec15PrepCase {
 			return r.SHA256(), found, err
 		},
 		session: func(x any) string { return x.(OrdinaryResumeDisposalExecution).Preparation.SessionID },
+		crashRefuses: true,
 	}
 }
 
@@ -293,6 +301,7 @@ func sec15OrdinaryCleanupCase(t *testing.T) *sec15PrepCase {
 			return r.SHA256(), found, err
 		},
 		session: func(x any) string { return x.(OrdinaryResumeCleanupExecution).Preparation.SessionID },
+		crashRefuses: true,
 	}
 }
 
@@ -567,10 +576,12 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 			if _, found, err := c.lookup(g); err != nil || found {
 				t.Fatal("refused execution recorded a result", found, err)
 			}
+			before = sec15TreeDigest(t, c.roots...)
 			e2, err := c.prepare(g, issued, expires)
 			if err != nil {
 				t.Fatal("replayed preparation", err)
 			}
+			requireSameTree(t, "replayed preparation after restart", before, sec15TreeDigest(t, c.roots...))
 			if c.session(e2) == c.session(e1) {
 				t.Fatal("replayed preparation reused the session id")
 			}
@@ -664,7 +675,11 @@ func TestSEC15CheckpointPreparationReplayAfterCrashAcrossHelperRestart(t *testin
 				result, err = c.execute(g, e2)
 			}
 			stop()
+			if (err != nil) != c.crashRefuses {
+				t.Fatalf("replay after the crash at %s: refused=%v, want %v: %v", crashed, err != nil, c.crashRefuses, err)
+			}
 			if err != nil {
+				noJournalWrites(t, *trace, "refused replay after crash")
 				requireSameTree(t, "refused replay after crash", post, sec15TreeDigest(t, c.roots...))
 				if _, found, _ := c.lookup(g); found {
 					t.Fatal("refused replay recorded a result")
