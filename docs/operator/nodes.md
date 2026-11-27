@@ -1027,7 +1027,7 @@ restore. RAM checkpoints never move. No live migration exists.
 ## Node CA rotation
 
 OPS-05 K2b ([design](../design/authority-key-rotation.md) §2.2, §2.7) keeps
-the control plane's node CA rotation state in its database (migration 0078):
+the control plane's node CA rotation state in its database (migration 0079):
 a phase, the two CA identities, who staged it and when, and the list of
 retired node CAs. A CA identity is two public SHA-256 values: `ca_sha256`, of
 the CA certificate's DER (the value `node_certificates.issuer_sha256` holds),
@@ -1106,10 +1106,11 @@ The gauge `agents_cloud_node_ca_rotation_phase{phase}` is 1 for the current
 phase ([observability](../observability.md)). No alert uses it yet: the
 stall threshold is an open question (Q3).
 
-Not built in K2b: audit events. The commands are recorded only in the
-rotation row (`staged_by`, `generation`) and in the retired list
-(`retired_by`). They will write `authority.node_ca.*` audit events once
-SEC-07 S1 ([#715](https://github.com/ccycv/agents-cloud/pull/715)) merges.
+Audit: a successful `stage` records `authority.node_ca.stage`, and a
+successful `retire` records `authority.node_ca.retire`. Each event is written
+in the command's transaction, with the generation and public CA identities
+only ([audit](audit.md)). A replay or a refusal records nothing. `cutover`
+records nothing because it is not built.
 
 ## Control-plane trust inputs
 

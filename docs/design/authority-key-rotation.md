@@ -17,12 +17,14 @@ insert, is never backfilled, and cannot be changed later. The restored-installat
 rotation-aware: the receipt's CA must be exactly one member of the set, and after a fenced
 restore no member may be the source's CA. **K2b is built**
 ([#725](https://github.com/ccycv/agents-cloud/pull/725)), except `cutover`:
-- Migration 0078 adds a durable rotation row (`steady`, `staged`, `cut_over`, with a
+- Migration 0079 adds a durable rotation row (`steady`, `staged`, `cut_over`, with a
   compare-and-set generation) and an append-only list of retired CAs keyed by SPKI.
 - `vmctl user node-ca-rotation status|stage|retire` drive it.
 - Startup refuses an active or verify-only CA whose key is retired, even re-signed.
 - `status` counts usable certificates by `issuer_sha256`.
 - An `agents_cloud_node_ca_rotation_phase` gauge reports the phase.
+- The `authority.node_ca.stage` and `.retire` audit events (§6.1) are written with SEC-07's
+  `audit.RecordAndCommit` in the command's transaction.
 
 It deviates from §2.7 in four places:
 - The read command is `status`, not `plan`, and it has no per-node trust reports, which come
@@ -35,8 +37,6 @@ It deviates from §2.7 in four places:
 Not built:
 - `cutover`. It answers a typed `cutover_unavailable`, because it needs K3's
   `node_ca_trust` report and the laggard policy (Q7).
-- The audit events. They are a TODO hook until SEC-07 S1
-  ([#715](https://github.com/ccycv/agents-cloud/pull/715)) merges.
 - Releasing the restored-installation receipt pin for a retired CA.
 
 K2b alone does not make the rotation rolling. **The
