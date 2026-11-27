@@ -216,6 +216,7 @@ func TestFormatSBOMRefusesSBOMNotDescribingItsBinary(t *testing.T) {
 		"two_describes": func(d *sbomDoc) {
 			d.Relationships = append(d.Relationships, sbomRel{"SPDXRef-DOCUMENT", "DESCRIBES", "SPDXRef-Component-sys"})
 		},
+		"describes_twice":   func(d *sbomDoc) { d.Relationships = append(d.Relationships, d.Relationships[0]) },
 		"describes_missing": func(d *sbomDoc) { d.Relationships[0].Related = "SPDXRef-Package-ghost" },
 		"duplicate_root":    func(d *sbomDoc) { d.Packages = append(d.Packages, d.Packages[0]) },
 		"second_bin_claim":  func(d *sbomDoc) { d.Packages[1].Name = "bin/node-agent" },
