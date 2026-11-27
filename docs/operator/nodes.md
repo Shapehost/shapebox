@@ -188,33 +188,6 @@ therefore:
 
 Do not use `ExecMainStatus=77` as that evidence.
 
-### Security floor (report only)
-
-The node agent keeps `security-floor.json` (mode `0600`) in its state directory:
-the highest release security epoch that has run on the node
-([REL-05](../security/findings-register.md#rel-05), design
-[`release-anti-rollback.md`](../design/release-anti-rollback.md) §3.2). At
-`run` start and at every heartbeat the agent compares its compiled epoch with
-the file. It raises the file to its own epoch and never lowers it, except while
-`service-upgrade-pending.json` exists without the outcome `completed`, so an
-automatic rollback of a node-service upgrade never meets a raised floor. A file
-that is not the canonical record is kept, not replaced.
-
-The agent does not refuse to start yet. A start an enforcing agent would refuse
-logs one line, `security floor: node agent security epoch E is below this
-node's floor F; …` (or `… is unreadable; …`), and the agent keeps running.
-Every heartbeat sends the optional capability `security_epoch`
-(`{"version":1,"epoch":E,"floor":F}`, `floor` null when the file is
-unreadable). The control plane stores it like any other capability and never
-refuses a heartbeat for it. Tearing the host down removes the file with the
-rest of the state directory, so a re-enrolled node starts at floor 0.
-
-The floor is an interlock against mistakes, not a boundary (design §3.5). The
-state directory belongs to the agent user (UID 61002, mode `0700`), so a
-compromised agent can rewrite the file: raise it to deny later releases on
-this node until host root repairs it, or lower or delete it. Installing an
-older binary still needs host root.
-
 Releases before this change exit 1 on revocation (`node agent failed:
 control-plane request failed`). systemd then restarts the agent until the start
 limit (`Start request repeated too quickly`) leaves the unit `failed`; systemd
@@ -1180,3 +1153,30 @@ records nothing because it is not built.
   node under a new CA. The written procedure is
   [node CA replacement](../runbooks/node-ca-replacement.md). It has **not been
   drilled**.
+
+## Security floor (report only)
+
+The node agent keeps `security-floor.json` (mode `0600`) in its state directory:
+the highest release security epoch that has run on the node
+([REL-05](../security/findings-register.md#rel-05), design
+[`release-anti-rollback.md`](../design/release-anti-rollback.md) §3.2). At
+`run` start and at every heartbeat the agent compares its compiled epoch with
+the file. It raises the file to its own epoch and never lowers it, except while
+`service-upgrade-pending.json` exists without the outcome `completed`, so an
+automatic rollback of a node-service upgrade never meets a raised floor. A file
+that is not the canonical record is kept, not replaced.
+
+The agent does not refuse to start yet. A start an enforcing agent would refuse
+logs one line, `security floor: node agent security epoch E is below this
+node's floor F; …` (or `… is unreadable; …`), and the agent keeps running.
+Every heartbeat sends the optional capability `security_epoch`
+(`{"version":1,"epoch":E,"floor":F}`, `floor` null when the file is
+unreadable). The control plane stores it like any other capability and never
+refuses a heartbeat for it. Tearing the host down removes the file with the
+rest of the state directory, so a re-enrolled node starts at floor 0.
+
+The floor is an interlock against mistakes, not a boundary (design §3.5). The
+state directory belongs to the agent user (UID 61002, mode `0700`), so a
+compromised agent can rewrite the file: raise it to deny later releases on
+this node until host root repairs it, or lower or delete it. Installing an
+older binary still needs host root.
