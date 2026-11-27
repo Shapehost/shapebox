@@ -30,7 +30,7 @@ do not repeat them.
 | CKP-35 | LW5 | K2 | K2 passes |
 | CKP-36 | LW5 | K3, K4 | both pass |
 | CKP-33 part (helper and ownership interruption; the active-I/O power-loss case is LW13) | LW5 | K5, K6 | both pass |
-| CKP-30, CKP-31 | LW8 disk half | D100 | D100 passes with retention and cleanup observed; D100 needs the missing preserve-on-failure option first |
+| CKP-30, CKP-31 | LW8 disk half | D100 | D100 passes with retention and cleanup observed; a failed D100 keeps its machine through the harness's `preserve_on_failure` |
 | CKP-34 | LW8 network half | the witness runbook | not this page; needs H-WIT |
 | CKP-03 remainder ("lab fault injection under disk/network load") | LW5 | K5, K6 under the I/O writer | part only: fsync-error injection on a real disk is **MISSING**, and power loss is LW13 |
 | CKP-04 remainder (product-path Linux 100 cycles) | LW8 | D100 | part only: the managed network run is CKP-34 |
@@ -66,7 +66,7 @@ do not repeat them.
 | Stale still-valid Resume grant after an abort fence | **MISSING**: no installed injector |
 | Helper busy during a file transfer | **MISSING** |
 | fsync errors on a real disk | **MISSING** (would need a reviewed device-mapper fault target; not proposed here) |
-| 100-cycle product-path driver | partly: `soak-harness` with a checkpoint-only mix (below). **MISSING:** a preserve-on-failure option, because its drain deletes a failed machine ([D100](#d100-release-n-100-cycle-disk-run-ckp-30-ckp-31-ckp-04-part)) |
+| 100-cycle product-path driver | exists: `soak-harness` with a checkpoint-only mix and `preserve_on_failure` (below), which keeps the first failed machine out of the drain and writes `preserved.json` (`internal/soak/preserve.go:93-111`; [soak runbook](soak.md#preserving-a-failed-machine)) |
 
 ## Prerequisites
 
@@ -179,18 +179,23 @@ configuration change from the soak example:
 "duration": "<1.3 × 100 × 20 min ÷ completed cycles in the 20-minute smoke below>",
 "workers": 1, "session_workers": 1, "max_machines": 1,
 "mix": {"create": 1, "stop_start": 0, "delete": 0, "snapshot": 0, "checkpoint_cycle": 1, "storage_pressure": 1},
-"session_argv": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]
+"session_argv": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"],
+"preserve_on_failure": true
 ```
+
+Build the harness from a revision that has `preserve_on_failure`. An older
+build refuses this configuration as an unknown field, so `check-config`
+catches a wrong build before the run.
 
 With `max_machines` 1, the one machine is long-lived: once it exists, a
 `create` pick does nothing (it has no fallback action,
-`internal/soak/runner.go:380-382`), so about a third of the picks are idle,
+`internal/soak/runner.go:433-435`), so about a third of the picks are idle,
 a third are a checkpoint cycle and a third are `storage_pressure`
 (`dd … conv=fsync`, 256 MiB), each followed by the 5 s think time. One cycle
 therefore costs far more than one suspend plus one resume. A cycle has no
 event of its own: the harness records it as a `suspend` event followed, only
 if that succeeded, by a `resume` event on the same machine
-(`internal/soak/runner.go:441-450`). A **completed cycle** is such a pair with
+(`internal/soak/runner.go:494-503`). A **completed cycle** is such a pair with
 both outcomes `success`. Run a 20-minute
 smoke with the same config first, check that pattern in its `events.jsonl`,
 and set `duration` from its measured cycle rate (formula above). The
@@ -209,19 +214,39 @@ Pass:
 - the drain deletes the machine, and `observe-holds.sh` then shows zero open
   holds for it, with the CP checkpoint and resume-copy holds released (CKP-31,
   PR #161 cleanup priority);
-- the report's `drain_complete`, `leak_checks` and `holds_*` checks pass.
+- the report's `drain_complete`, `leak_checks` and `holds_*` checks pass,
+  `preserved_on_failure` passes, and the output directory has no
+  `preserved.json`.
 
 If D100 fails, the machine and its checkpoints must be kept for typed
 recovery. Per the plan, a failed run is preserved and ends install A early
-(CKP-02). **The harness cannot do that today.** After the steady phase it
-always drains: it resumes a suspended machine and deletes every machine it
-created, whatever failed before, and a SIGINT or SIGTERM does not skip the
-drain (`internal/soak/runner.go:229-233`, `:551-566`). The operator cannot
-step in between a failure and the drain. **MISSING:** a reviewed harness
-option that skips the drain (no resume, no delete) once any steady-phase
-action has failed, and reports the machine as retained. D100 does not run
-until that option exists. Its smoke runs only on a throwaway machine whose
-loss is acceptable.
+(CKP-02). `preserve_on_failure` does that. The first failed action of any
+kind ends the steady phase. The harness then sends that machine nothing more:
+no resume, stop or delete, in the steady phase or the drain, and also not
+after a SIGINT or SIGTERM. Any other harness machine is still drained
+([soak runbook](soak.md#preserving-a-failed-machine)). With `max_machines` 1,
+the failed machine is the only one, so the drain has nothing to do.
+
+On a failure:
+
+1. Wait for the harness to exit (code 1). Do not send a second signal: that
+   aborts without the final record.
+2. Read `preserved.json` in the output directory: `drain_finished` must be
+   true. `kept[0].machine_id`, `label`, `state`, `last_success` and
+   `failure` say which machine stopped where. If `kept` is empty, the failure
+   was a `create` the API refused, and nothing was kept.
+3. Check that `events.jsonl` has no event for that label after the
+   `failure` event, and that `observe-holds.sh` still shows its holds.
+4. Hand the machine to typed recovery (CKP-02). Do not delete it through
+   `vmctl user delete` until the recovery step has finished with it.
+5. The report records the failure, the `preserved.json` contents with the
+   label in place of the platform ID, and the hold observation.
+
+The option has so far been exercised only against the harness's in-memory
+fakes (`internal/soak/preserve_test.go`), not on an installed host. Run the
+20-minute smoke with the same configuration first. Its machine is
+throwaway: if the smoke fails, the machine is kept the same way, and its
+recovery or removal is decided before D100 starts.
 
 ## Stop conditions
 
