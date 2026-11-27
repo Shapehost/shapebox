@@ -314,7 +314,13 @@ func TestPlanUnattributedObjects(t *testing.T) {
 			os.Rename(f.host(cfg), f.host("/etc/real-config"))
 			os.Symlink(f.host("/etc/real-config"), f.host(cfg))
 		}, cfg + "/helper.json", ReasonUnsafeAncestor},
-		"writable ancestor":   {func(f *fixture) { os.Chmod(f.host(serviceinstall.TeardownReleaseRoot+"/releases"), 0777) }, serviceinstall.TeardownReleaseRoot + "/releases", ReasonIdentityMismatch},
+		"writable ancestor":            {func(f *fixture) { os.Chmod(f.host(serviceinstall.TeardownReleaseRoot+"/releases"), 0777) }, serviceinstall.TeardownReleaseRoot + "/releases", ReasonIdentityMismatch},
+		"writable unit directory":      {func(f *fixture) { os.Chmod(f.host(serviceinstall.TeardownUnitDir), 0777) }, serviceinstall.TeardownUnitDir + "/" + serviceinstall.NodeUnitName, ReasonUnsafeAncestor},
+		"foreign-owned unit directory": {func(f *fixture) { os.Chown(f.host(serviceinstall.TeardownUnitDir), 1234, 0) }, serviceinstall.TeardownUnitDir + "/" + serviceinstall.HelperUnitName, ReasonUnsafeAncestor},
+		"service-owned directory below config root": {func(f *fixture) {
+			f.mkdir(cfg+"/nested", 0700, int(serviceinstall.UID), int(serviceinstall.GID))
+			f.write(cfg+"/nested/x", nil, 0600, 0, 0)
+		}, cfg + "/nested", ReasonUnplannedPath},
 		"state foreign owner": {func(f *fixture) { os.Chown(f.host(fxData+"/service-agent"), 1234, 1234) }, fxData + "/service-agent", ReasonIdentityMismatch},
 		"state fifo content":  {func(f *fixture) { syscall.Mkfifo(f.host(fxData+"/service-agent/inbox"), 0600) }, fxData + "/service-agent/inbox", ReasonContentSpecial},
 		"state mount":         {func(f *fixture) { f.mounts = []string{f.root + "/nothing", fxData + "/service-agent/mnt"} }, fxData + "/service-agent/mnt", ReasonContentMount},

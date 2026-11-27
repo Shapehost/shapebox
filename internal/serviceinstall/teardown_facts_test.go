@@ -350,7 +350,17 @@ func TestTeardownDecodersMatchReplay(t *testing.T) {
 	short.Files = done.Files[1:]
 	state := done
 	state.State.UID = 0
-	for _, bad := range []completion{extra, short, state} {
+	mode := done
+	mode.Files = append([]record(nil), done.Files...)
+	mode.Files[0].Mode = 0777
+	hashed := done
+	hashed.Files = append([]record(nil), done.Files...)
+	for i := range hashed.Files {
+		if hashed.Files[i].Path == configRoot+"/ticket" {
+			hashed.Files[i].SHA256 = strings.Repeat("a", 64)
+		}
+	}
+	for _, bad := range []completion{extra, short, state, mode, hashed} {
 		if _, err := DecodeInstallCompletion(p, mustJSON(t, bad)); err == nil {
 			t.Fatal("accepted tampered completion")
 		}
