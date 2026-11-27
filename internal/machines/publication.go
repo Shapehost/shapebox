@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 )
@@ -149,10 +150,21 @@ func (s *Store) ConfigurePublicationQuota(ctx context.Context, actor, project st
 	if q.RemoteMiB < remote || q.PendingLimit < pending {
 		return ErrConflict
 	}
+	var previous PublicationQuota
+	e = tx.QueryRowContext(ctx, `SELECT remote_mib,pending_limit FROM snapshot_publication_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&previous.RemoteMiB, &previous.PendingLimit)
+	existed := e == nil
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return e
+	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_quotas(project_id,remote_mib,pending_limit) VALUES($1,$2,$3) ON CONFLICT(project_id) DO UPDATE SET remote_mib=EXCLUDED.remote_mib,pending_limit=EXCLUDED.pending_limit`, project, q.RemoteMiB, q.PendingLimit); e != nil {
 		return e
 	}
-	return tx.Commit()
+	// SEC-07: no actor and no previous value before.
+	ev := audit.Admin(actor, "quota.publication.set", audit.OutcomeSucceeded).Target(project, project).With("remote_mib", q.RemoteMiB, "pending_limit", q.PendingLimit)
+	if existed {
+		ev = ev.With("previous_remote_mib", previous.RemoteMiB, "previous_pending_limit", previous.PendingLimit)
+	}
+	return audit.RecordAndCommit(ctx, tx, ev)
 }
 func (s *Store) GetPublication(ctx context.Context, actor, project, id string) (SnapshotPublication, error) {
 	var empty SnapshotPublication

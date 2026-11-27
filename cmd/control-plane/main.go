@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/cprecovery"
@@ -104,6 +105,8 @@ func run() error {
 	if err != nil {
 		return errors.New("database initialization failed")
 	}
+	// SEC-07: the audit chain head lock timeout; zero sets none (Q11).
+	audit.Configure(audit.Recorder{LockTimeout: time.Duration(cfg.AuditHeadLockTimeoutMS) * time.Millisecond})
 	var nodeStore *enrollment.Store
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string

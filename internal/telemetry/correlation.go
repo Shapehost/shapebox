@@ -269,3 +269,12 @@ func LogSuffix(ctx context.Context) string {
 	}
 	return out
 }
+
+// RequestID returns the request correlation ID carried by ctx (the
+// RequestHeader value), or "" outside a request.
+func RequestID(ctx context.Context) string {
+	if r := requestFrom(ctx); r != nil {
+		return r.id
+	}
+	return ""
+}

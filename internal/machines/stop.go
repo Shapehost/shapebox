@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexecjob"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -123,7 +124,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
 		return empty, false, e
 	}
-	return d, false, tx.Commit()
+	return d, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.stop", audit.OutcomeAccepted).Target(project, machine).Operation(op))
 }
 func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, operation, hash string) (StopAuthorization, error) {
 	var empty StopAuthorization
