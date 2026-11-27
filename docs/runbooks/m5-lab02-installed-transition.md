@@ -8517,11 +8517,20 @@ Read again, at `3cadf7d1` and `1931f0d5`:
   `node-journal.sh` at most 3600 s), and W3″'s and m5-obs-e4's
   `observe-qualification.sh` exit 3 on the stuck checkpoint;
 - the A.P and time-bound arithmetic, recomputed, and one `df` of the lab
-  host (read-only, no lab02 or lab01 access).
+  host (read-only, no lab02 or lab01 access);
+- the guest-agent closure at `REV_S4`, on the lab-host runner
+  (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go list -deps`, run `rv785-closure`):
+  `cmd/guest-agent` and 19 internal packages, without
+  `internal/vmm/firecracker`, and `git diff --name-only 3cadf7d1 <REV_S4>`
+  over them, `go.mod` and `go.sum` prints nothing. The other four release
+  commands each import `internal/vmm/firecracker`. The delta still runs the
+  early check itself.
 
 Anchors: every in-file anchor link in this section resolves, and so do the
 links to `m5-rev-s-review.md`, `m5-helper-pair-audit-rev-s3.md`, the W3″
-report (merged at `a7446def`), the findings register and the #791 design
-(`docscheck`). Tests: `go test ./internal/docscheck/` on the lab-host
+report (merged at `a7446def`), the findings register and the #791 design: an
+anchor check of the section's 40 links and of the superseded pointer
+(GitHub heading slugs), 0 unresolved. `docscheck` itself checks the
+findings register. Tests: `go test ./internal/docscheck/` on the lab-host
 runner, and every `scripts/lab/test_m5_*.py` under Python 3.11; results in
 #785's review comment.
