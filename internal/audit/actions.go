@@ -79,8 +79,11 @@ var Actions = map[string]Spec{
 	"artifact_policy.revoke": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
-	"node.revoke":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String}},
-	"qualification.accept": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
+	"node.revoke":              {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String}},
+	"enrollment.ticket.issue":  {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"reserved_node_id": String, "ttl_seconds": Int}},
+	"enrollment.ticket.cancel": {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}},
+	"enrollment.redeem":        {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"ticket_id": String, "csr_sha256": String}},
+	"qualification.accept":     {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
 
 	// Node CA rotation (OPS-05 K2b, docs/design/authority-key-rotation.md
 	// §6.1). Details hold public identities only: SHA-256 of the CA
