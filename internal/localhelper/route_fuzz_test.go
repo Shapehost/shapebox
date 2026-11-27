@@ -305,9 +305,15 @@ func fuzzHelperTrust(tb testing.TB) RuntimeTrust {
 	return RuntimeTrust{NodeID: resume.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}
 }
 
+// decodeRefusal is the route's answer to a body its strict decoder refuses
+// (a JSON array where an object is expected).
+func decodeRefusal(rt helperRoute, trust RuntimeTrust) helperRouteResult {
+	return serveHelperRoute(rt, trust, []byte(`[]`), false)
+}
+
 // checkHelperRoute asserts the properties every helper route must keep,
 // whatever body the node agent sends.
-func checkHelperRoute(t *testing.T, rt helperRoute, body []byte, endless bool, got helperRouteResult) {
+func checkHelperRoute(t *testing.T, rt helperRoute, trust RuntimeTrust, body []byte, endless bool, got helperRouteResult) {
 	t.Helper()
 	// The bound holds while reading: at most one byte past the limit is read.
 	if got.read > rt.limit+1 {
@@ -359,6 +365,14 @@ func checkHelperRoute(t *testing.T, rt helperRoute, body []byte, endless bool, g
 		if strictDecode(extended, rt.in()) {
 			t.Fatalf("%s: unknown member accepted", rt.path)
 		}
+		// The handler itself is strict: a body it decodes (an answer other
+		// than its decode refusal) gets the decode refusal once it carries an
+		// unknown member.
+		if refused := decodeRefusal(rt, trust); got.status != refused.status || got.body != refused.body {
+			if ext := serveHelperRoute(rt, trust, extended, false); ext.status != refused.status || ext.body != refused.body || len(ext.calls) != 0 {
+				t.Fatalf("%s: handler answered %d %q (calls %v) to an unknown member, want its decode refusal %d %q", rt.path, ext.status, ext.body, ext.calls, refused.status, refused.body)
+			}
+		}
 	}
 	if strictDecode(append(append([]byte{}, body...), []byte(" {}")...), rt.in()) {
 		t.Fatalf("%s: trailing value accepted", rt.path)
@@ -371,7 +385,7 @@ func checkHelperRoute(t *testing.T, rt helperRoute, body []byte, endless bool, g
 // route's request type.
 func TestHelperRouteBodyBounds(t *testing.T) {
 	trust := fuzzHelperTrust(t)
-	seen, exercised := map[string]bool{}, map[string]bool{}
+	seen, exercised, deep := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, rt := range helperRoutes() {
 		if seen[rt.path] {
 			t.Fatalf("duplicate route %s", rt.path)
@@ -386,7 +400,10 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 				t.Errorf("%s: seed does not decode: %.200s", rt.path, seed)
 			}
 			got := serveHelperRoute(rt, trust, seed, false)
-			checkHelperRoute(t, rt, seed, false, got)
+			checkHelperRoute(t, rt, trust, seed, false, got)
+			if refused := decodeRefusal(rt, trust); got.status != refused.status || got.body != refused.body {
+				deep[rt.path] = true
+			}
 			for _, name := range got.calls {
 				if knownUngranted[rt.path] == name || designUngranted[rt.path] == name {
 					exercised[rt.path] = true
@@ -403,6 +420,13 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 			}
 		}
 	}
+	// Routes with a seed the handler decodes (an answer other than its decode
+	// refusal); the others' seeds are refused by the decoder, so their deeper
+	// checks are reached only by fuzzing (seeds for them: SEC-14 part 2).
+	if len(deep) < 61 {
+		t.Errorf("only %d routes have a seed the handler decodes, want at least 61", len(deep))
+	}
+	t.Logf("%d of %d routes have a seed the handler decodes", len(deep), len(seen))
 	if len(seen) < 90 {
 		t.Fatalf("only %d helper routes listed", len(seen))
 	}
@@ -429,6 +453,6 @@ func FuzzHelperRoutes(f *testing.F) {
 	f.Cleanup(func() { log.SetOutput(os.Stderr) })
 	f.Fuzz(func(t *testing.T, which uint8, body []byte, endless bool) {
 		rt := routes[int(which)%len(routes)]
-		checkHelperRoute(t, rt, body, endless, serveHelperRoute(rt, trust, body, endless))
+		checkHelperRoute(t, rt, trust, body, endless, serveHelperRoute(rt, trust, body, endless))
 	})
 }

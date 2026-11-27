@@ -76,10 +76,19 @@ first input.
   no route answers 2xx or calls a manager method other than a lookup or
   inspection (and the transition evidence assembly, which only reads host
   state). The one exception is the plain stop route
-  ([SEC-76](../security/findings-register.md#sec-76), found by this target). A body that the route's own request
-  type refuses must never reach the manager. `TestHelperRouteBodyBounds` pins
-  the table to the handlers: an unbounded body is read to exactly one byte
-  past each route's bound. The four reboot routes are not in the table: their
+  ([SEC-76](../security/findings-register.md#sec-76), found by this target).
+  Three more take no grant by design and are listed in `designUngranted`: the
+  qualification smoke and its fence (root-controlled smoke profile, operation
+  ID only; [helper Linux smoke](../architecture/helper-linux-smoke.md)) and
+  operator recovery (root-only operator socket). Their stubs record the call,
+  and `TestHelperRouteBodyBounds` requires a seed to reach every exception. A
+  body that the route's own request type refuses must never reach the
+  manager. `TestHelperRouteBodyBounds` pins the table to the handlers: an
+  unbounded body is read to exactly one byte past each route's bound.
+  `TestHelperRouteTableCoversHandlers` derives the route set from the
+  handler source (every path compared with `URL.Path`, directly or after
+  `strings.TrimPrefix`) and fails when a dispatched route is neither in the
+  table nor in `helperRoutesNotFuzzed` (109 routes: 101 fuzzed, 8 excluded). The four reboot routes are not in the table: their
   handlers need a real recovery policy and preparation manager, and the graph
   they carry is `FuzzDecodeRecoveryGraph`'s.
 - `FuzzCPRouteDecoders` decodes into the named body types of each decoder's
@@ -92,8 +101,16 @@ first input.
   `TestCPDecoderBounds` checks that a body of exactly the bound is accepted
   and one byte more is refused.
 - Both seed from real values: `transitiontest.FillSeed` fills each request
-  type with values from the transition and lifecycle fixture builders, so the
-  seeds pass decoding and validation and stop at the grant check.
+  type with values from the transition and lifecycle fixture builders where
+  it has them. On 61 of the 101 helper routes a seed gets an answer other
+  than the route's decode refusal; on 54 it reaches an authority check or a
+  manager lookup (403 or 409). The other 40 routes have only the zero
+  request, which their handlers refuse with the same answer as a decode
+  failure (start, exec, file, PTY, desktop, preview, publication restore and
+  the `*-prepare` routes among them), so their checks after decoding are
+  reached only by what the fuzzer builds; `TestHelperRouteBodyBounds` pins
+  the 61. On every route with a decoded seed, the handler itself must give
+  its decode refusal to that seed plus an unknown member.
 - Two harness defects in `FuzzCPRouteDecoders` were found by its first lab
   runs and fixed in the target, not the product
   ([#722](https://github.com/ccycv/agents-cloud/pull/722)). An exact-mode
