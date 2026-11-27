@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+
+	"github.com/ccycv/agents-cloud/internal/machines"
 )
 
 // NodePageSize is the page size the CLI requests. Each node carries at most
@@ -190,5 +192,42 @@ func (c *Client) RetireNodeCA(ctx context.Context, caPEM []byte) (json.RawMessag
 // cutover_not_available_until_k3.
 func (c *Client) CutOverNodeCA(ctx context.Context) (json.RawMessage, error) {
 	data, _, e := c.request(ctx, "/v1/node-ca-rotation/cutover", "POST", []byte(`{}`), true)
+	return data, e
+}
+
+// PublicationHolders lists publication credential holder rows (SNP-06/SNP-13
+// S1), optionally of one node, with each node's last reported role.
+func (c *Client) PublicationHolders(ctx context.Context, node string) (json.RawMessage, error) {
+	path := "/v1/publication-credential-holders"
+	if node != "" {
+		path += "?node=" + url.QueryEscape(node)
+	}
+	data, _, e := c.request(ctx, path, "GET", nil, true)
+	return data, e
+}
+
+// GrantPublicationHolder records that node holds the credential of role for
+// a destination identity. A nil backend means the control plane's configured
+// destination.
+func (c *Client) GrantPublicationHolder(ctx context.Context, node, role string, backend *machines.PublicationBackend) (json.RawMessage, error) {
+	in := map[string]any{"node_id": node, "role": role}
+	if backend != nil {
+		in["backend"] = backend
+	}
+	body, e := json.Marshal(in)
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/publication-credential-holders", "POST", body, true)
+	return data, e
+}
+
+// RevokePublicationHolder withdraws one holder row by its ID.
+func (c *Client) RevokePublicationHolder(ctx context.Context, holder string) (json.RawMessage, error) {
+	body, e := json.Marshal(map[string]string{"holder_id": holder})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/publication-credential-holders/revoke", "POST", body, true)
 	return data, e
 }

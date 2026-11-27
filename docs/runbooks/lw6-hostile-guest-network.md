@@ -60,7 +60,7 @@ This window records evidence for that decision. It does not make it.
 | P-3 | Two ordinary accounts in two projects, `P1` (hostile) and `P2` (victim), each with write membership | delegate | created with `vmctl user user-create`, `project-create` and `member-set` as in LW3 |
 | P-4 | A machine template with `restricted_ipv4_egress` and the default limits, registered for the node's qualified shape | delegate | the template returns `effective_network_limits` ([guest network limits](../operator/guest-network-limits.md#where-the-effective-limits-are-shown)) |
 | P-5 | **Gap G1 closed** for the cases marked *G1* below | delegate drafts, independent review | see [Gaps](#gaps-before-this-window-can-run) |
-| P-6 | **Gap G2 closed**: the host-side read payloads below committed under `scripts/lab/` and pinned | delegate drafts, independent review | read-only nft, `ip` and `/proc` reads |
+| P-6 | **Gap G2 closed** for the reads: [`lw6-net-observe.sh`](../../scripts/lab/lw_lab02/README.md) committed and pinned ([pins](#pins-of-the-lw6-payloads)); B11's host probe is still missing | delegate drafts, independent review | read-only nft, `ip` and `/proc` reads; the payload is unreviewed in a lab until this window runs |
 
 No human input is needed (plan, LW6 row: "Starts after W6 with no human
 input: yes"). The standing operator rule applies: the Mac is on AC power with
@@ -84,11 +84,13 @@ the tools it has.
   neighbour solicitation from a chosen source. **It does not exist.** Cases
   marked *G1* cannot run until it is written, reviewed, built twice
   reproducibly and pinned. Do not improvise it in the window.
-- **G2: host read payloads.** The commands under "Host reads" below are the
-  bodies of read-only payloads. They are not committed scripts yet. Before
-  the window, commit them under `scripts/lab/` with tests, pin their SHA-256
-  as the [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
-  do, and send them only through the pinned QGA runner.
+- **G2: host read payloads.** **Reads: committed** as
+  `scripts/lab/lw_lab02/lw6-net-observe.sh` (tests
+  `scripts/lab/test_lw_lab02_payloads.py`), pinned in
+  [Pins of the LW6 payloads](#pins-of-the-lw6-payloads), sent only through
+  the pinned QGA runner as the [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
+  say. Not run on any host. **Still missing:** B11's host-side connection
+  probe (below), and a transit-veth capture for F2.
 - **G3: BusyBox applets.** The applet set of the pinned BusyBox is not
   recorded in the repository. [§A.3](#a3-guest-tool-inventory) records it.
   A case whose applet is missing moves to G1. It is not replaced by another
@@ -134,6 +136,19 @@ exactly the same start.
 
 ### Host reads (payload bodies for G2)
 
+The payload `lw6-net-observe.sh` runs exactly these reads and prints one JSON
+document (named and anonymous counters, a rule digest without counter values,
+the neighbour tables, tap0's link and IPv6 state, the conntrack counts, and the
+netns, veth and claim-file listing):
+
+```bash
+compose "$E/net-<case>-before.sh" "$K/scripts/lab/lw_lab02/lw6-net-observe.sh" IDS="$ID1,$ID2"
+send "$E/net-<case>-before" "$E/net-<case>-before.sh"   # pass: qga exit 0, "observation":"complete"
+```
+
+A missing namespace or table, or a failed read, gives `"observation":"refused"`
+and exit 3: a stop, not a zero counter.
+
 These only read. None changes a table, a namespace or a sysctl. The table
 digest is re-verified on every preflight, recovery and teardown
 ([guest network limits, mechanism](../operator/guest-network-limits.md#why-nftables-policing-rather-than-tc-or-the-firecracker-rate-limiter)),
@@ -157,7 +172,8 @@ uname -r; /usr/sbin/nft --version
 
 One host-side probe is not a read and needs its own pinned G2 payload: B11's
 connection attempt from the host namespace (`nc -w 1 <guest IP of M1> 22`).
-It sends one packet and changes no table, namespace or sysctl.
+It sends one packet and changes no table, namespace or sysctl. **Missing:**
+this payload is not committed; until it is, B11 is not run.
 
 Named counters of the inet table: `private_drops`, `host_drops`,
 `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`
@@ -426,7 +442,20 @@ before and after. The report states, per case, pass, fail or *G1, not run*.
 
 The install survives (plan: LW6 is not destructive).
 
+## Pins of the LW6 payloads
+
+Checked by `scripts/lab/test_lw_lab02_pins.py`: each row equals the SHA-256
+of the file in this checkout. A changed file needs review and a new row before
+it is sent.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/lw_lab02/lw6-net-observe.sh` (read-only) | `3be2574ae6ca933338f7ac4019249d2d4bbbed5b0a2f91b020824a860f991cc5` |
+| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `db68b67deeca76ca26638570223d0e3666d9ec72d53e1cd019740a76a2c1591d` |
+
 ## Validation of this page
 
 The `path:line` citations were checked with the `internal/docscheck`
-citation logic against this branch. Nothing was run on any host.
+citation logic against this branch. Nothing was run on any host. The G2
+read payload and its tests ran only on a Mac against fakes
+(`scripts/lab/test_lw_lab02_payloads.py`).

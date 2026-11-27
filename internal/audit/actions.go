@@ -53,7 +53,7 @@ var Actions = map[string]Spec{
 	"artifact_policy.revoke": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
-	"node.revoke":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String}},
+	"node.revoke":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
 	"qualification.accept": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
 
 	// Node CA rotation (OPS-05 K2b, docs/design/authority-key-rotation.md
@@ -61,6 +61,12 @@ var Actions = map[string]Spec{
 	// certificate DER and of its SPKI. ".cutover" comes with K3.
 	"authority.node_ca.stage":  {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String}},
 	"authority.node_ca.retire": {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "previous_phase": String, "ca_sha256": String, "spki_sha256": String}},
+
+	// Publication credential holders (SNP-06/SNP-13 S1,
+	// docs/design/publication-credential-holders.md §3.1). Details hold the
+	// node, the public destination identity and the role; never a credential.
+	"publication.holder.grant":  {TargetKind: "credential_holder", Actors: userActor, Outcomes: succeeded, Details: holderDetails},
+	"publication.holder.revoke": {TargetKind: "credential_holder", Actors: userActor, Outcomes: succeeded, Details: holderDetails},
 
 	// Machine lifecycle admissions (design §1.3). The node-receipt completion
 	// events (§4.1, two linked events) are a later slice.
@@ -80,6 +86,8 @@ var Actions = map[string]Spec{
 	"terminal.attach": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
 	"preview.attach":  {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
 }
+
+var holderDetails = map[string]Kind{"node_id": String, "backend_id": String, "backend_config_sha256": String, "backend_scope": String, "role": String}
 
 // Node revoke reason codes. The set is closed; none is the empty code.
 const (

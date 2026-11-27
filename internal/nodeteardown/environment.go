@@ -44,10 +44,46 @@ type Environment struct {
 	// CgroupRoot is the helper unit's delegated cgroup; NetnsDir is /run/netns.
 	CgroupRoot string
 	NetnsDir   string
+
+	// Apply seams (T3). Systemctl is the only systemd mutation (stop,
+	// reset-failed, daemon-reload); RecoverForwarding is the product's
+	// same-boot forwarding rollback. Fault is a test-only crash injector:
+	// a non-nil error at a named point aborts Apply as a crash would.
+	Systemctl         func(ctx context.Context, action string, units ...string) error
+	RecoverForwarding func(ctx context.Context) error
+	Fault             func(point string) error
 }
 
 // Input is one planning request.
 type Input struct {
 	InstallPlan           serviceinstall.Plan
 	InstallPlanFileSHA256 string
+	// Decision is the optional reviewed CP decision record (§3.6 b) and the
+	// SHA-256 of its file. Without it the plan's CP binding is "unbound" and
+	// Apply refuses.
+	Decision       *Decision
+	DecisionSHA256 string
+	// ownJournal is set by Apply when it re-derives the plan after a crash
+	// that left only its own, still-uncommitted journal (<sha>.creating).
+	ownJournal string
+}
+
+// ApplyInput is one teardown-apply request: the reviewed plan file's bytes,
+// the SHA-256 the operator typed, the hostname confirmation, and the inputs
+// the plan was built from (so Apply can re-derive it).
+type ApplyInput struct {
+	Input
+	PlanBytes  []byte
+	PlanSHA256 string
+	Confirm    string
+	// Check runs every identity check under the lock and stops before the
+	// teardown journal is created (teardown-apply --check).
+	Check bool
+}
+
+// ApplyResult is what Apply reports.
+type ApplyResult struct {
+	Status      string
+	ReceiptPath string
+	Receipt     *Receipt
 }
