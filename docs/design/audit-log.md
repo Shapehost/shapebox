@@ -1,7 +1,7 @@
 # Tamper-evident audit log (design, SEC-07)
 
-Status: **Proposed.** Design only. This PR changes no code, migration, wire format or
-on-disk format. Several decisions belong to the human owner. §7 lists them, and every
+Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify` and the first S3/S4 producers are built (§8).
+Everything else is still design only. Several decisions belong to the human owner. §7 lists them, and every
 section that depends on one marks it **HUMAN**.
 
 Base: `codex/network-retention-integration` at `0e94fbd9` (after #676 and #635). Every `path:line`
@@ -798,3 +798,91 @@ operational.
     superuser and table owner, with a separate migration role owning `audit_*` and the CP
     granted append-only privileges (§3.5)? Without it, A1 through the CP's own credential can
     run code as the database server's OS account, and the S1 triggers stop only bugs.
+
+## 8. Implementation status
+
+Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
+`codex/network-retention-integration`). These parts need no answer to §7:
+
+- **Schema** (`migrations/0078_audit_events.sql`). It adds the `audit_events` table with the
+  §2.1 columns except `source` and `row_mac`, which join with S2 as schema 2. It also adds
+  `audit_chain_head`, a single row the migration inserts at seq 0 with 32 zero bytes. That
+  row is the genesis: the first event links to it. Earlier actions are pre-chain. They stay
+  in their own state tables and are not backfilled, because most of them have no actor. The
+  triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on both tables. They also require each
+  insert to link to `seq-1` (seq 1 links to genesis), and they let the head move only
+  forward, onto the newest event. As §1 says, they stop bugs, not the role that owns the
+  tables.
+- **Not yet in the schema:**
+  - partitions, which are needed only for prune (S6, Q3). The backup inventory also refuses
+    a partitioned table (`internal/cprecovery/inventory.go`). A plain table can later be
+    attached as the first partition without a rewrite;
+  - `audit_checkpoints` (S2, Q1, Q4) and `audit_event_subjects` (S6, Q1, Q3).
+- **Library** (`internal/audit`):
+  - the closed registry (`actions.go`), with a typed details value per key. Strings are
+    tokens of at most 128 bytes; integers must be within ±2^53;
+  - RFC 8785 canonical details and the §2.4 canonical row and hash, pinned by a golden
+    vector that an independent implementation computed.
+- **`RecordAndCommit`** follows §4.1 and the #678 review. It checks the transaction is READ
+  COMMITTED and that it has not already taken the head. It runs `SET CONSTRAINTS ALL
+  IMMEDIATE`, so a deferred foreign key cannot wait on a row lock while the head is held. It
+  then takes the head `FOR UPDATE`, appends every event with one `clock_timestamp()`,
+  advances the head and commits. Any refusal rolls the action back.
+- **Lock timeout.** `audit_head_lock_timeout_ms` is optional, from 100 to 60,000 ms, and has
+  **no default**. The 2 s in §4.1 belongs to Q11. Unset, a waiter is bounded by its request
+  deadline. On timeout the action rolls back with `audit.ErrHeadBusy`, which the API answers
+  as `503 temporarily_unavailable`. Failing closed is the only mode built. It keeps "no
+  action without its event", and it is how any database error in the action's transaction
+  behaves today. A fail-open mode would need Q11 answered "open".
+- **Verifier.** `vmctl audit verify (--config F | --database-url-file F) [--from-seq N]
+  [--allow-writer]` recomputes every hash. It also checks that `seq` is contiguous, that
+  each `prev_hash` names the row before it, and that the head names the last row, all in one
+  read-only `REPEATABLE READ` snapshot. Its typed receipt carries its SHA-256 and states the
+  limits: `mac: unchecked`, `signatures: none`, `anchor: none`. The result is
+  `pass_unanchored_tail` or `fail`, with the first `seq` and a `kind`: `hash_mismatch`,
+  `chain_break`, `seq_gap`, `schema_unknown`, `row_invalid` or `head_mismatch`. The exit code
+  is 0, 4 or 1. It refuses a role that can write the audit tables unless `--allow-writer` is
+  given.
+- **Producers**, each in its action's transaction. Idempotent replays, refusals and no-op
+  repeats record nothing:
+  - `node.revoke` names the administrator and the node's previous state, with an optional
+    reason (`compromised`, `decommission` or `other`). It comes from the revoke route's
+    optional `reason` and from `vmctl user node-revoke --reason`;
+  - `artifact_policy.revoke`;
+  - `quota.machine.set`, `quota.publication.set` and `node.capacity.set`, with the previous
+    values. The pool name is free text, so only `pool_changed` is kept;
+  - the admissions of `machine.create`, `machine.stop`, `machine.start`, `machine.delete`
+    (naming any implied stop), `snapshot.create`, `snapshot.delete`, `snapshot.restore` and
+    `publication.create`, with outcome `accepted` and the operation ID;
+  - `auth.login` (password, OIDC or bootstrap) and `auth.logout`. Logout is now one
+    transaction;
+  - `exec.start`, with the command digest only;
+  - `terminal.attach` and `preview.attach`;
+  - `qualification.accept`, with the node as actor and the SHA-256 of its certificate.
+
+  An HTTP request adds the authenticated user's auth session to the user's own events. Every
+  event carries the request ID. The registry guard (`internal/audit/guard_test.go`) maps
+  every `INSERT INTO operations` site to its action or to a pending slice. It also fails
+  when a file outside `internal/audit` names an audit table, or when code calls `Commit`
+  after `RecordAndCommit`.
+
+**Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
+deletion, insertion or reorder only when the writer does not re-hash every later row. A
+deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
+blocker:
+
+- **Q1, Q2, Q4:** the per-row MAC, signed checkpoints, off-host anchors and key custody.
+- **Q1, Q3, Q7:** the subject side table, refused logins and refusal events.
+- **Q1:** CLI writers (bootstrap issue and renew, OIDC bind, local recovery, provisioning).
+  §4.1 makes them need the MAC secret.
+- **S3/S4 remainder, no human answer needed:**
+  - node-receipt completion events (§4.1, the second of two linked events);
+  - provisioning with `previous_role`;
+  - the user cancels and aborts;
+  - the checkpoint operator families and `reboot.*`;
+  - the other S3 producers;
+  - `node.host_stack.changed`.
+- **S5 (Q5):** the read API and export.
+- **S6 (Q3):** retention and partitions.
+- **Q12:** the role split.
+- **Q11:** fail closed or open.

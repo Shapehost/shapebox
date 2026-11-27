@@ -34,6 +34,7 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"guest-exec":                    "",
 	"guest-exec-jobs":               "",
 	execRetirementFamily:            "",
+	guestFileFamily:                 "",
 	fleetRetiredRouteFamily:         "",
 	resumeRetirementFamily:          "",
 	resumeQuarantineFamily:          "",
@@ -45,7 +46,6 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	ordinaryCleanupFamily:           "",
 	persistentDeletionFamily:        RecoveryRefusalDeletedOwnerHistory,
 	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
-	"guest-files":                   RecoveryRefusalGuestFileHistory,
 	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
 	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery

@@ -79,6 +79,11 @@ var rebootFenceExemptTables = map[string]string{
 	// its own machine's current incarnation. The only writer calls
 	// rebootUnfenced, which refuses a reboot-fenced machine.
 	"machine_vmm_exits": "typed exit class of a dead VMM; evidence only, grants, starts and releases nothing",
+	// The SEC-07 audit chain (0078) records actions; each is written in the
+	// transaction of an action whose own tables carry the fence, and a
+	// fenced action that rolls back takes its event with it.
+	"audit_events":     "append-only audit record of actions; grants and changes nothing",
+	"audit_chain_head": "audit chain tip; grants and changes nothing",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

@@ -88,6 +88,11 @@ func TestExecAdmissionReplayAndPrivateIsolation(t *testing.T) {
 	if e != nil || !replay || !reflect.DeepEqual(r, again) {
 		t.Fatal("unstable canonical replay", again, e)
 	}
+	// SEC-07: exec rows are pruned by retention; the event keeps who ran
+	// which command digest, and never argv, environment or output.
+	if ev := wantAudit(t, ctx, db, "exec.start", "operator", execProject, c.MachineID, ""); detail(ev, "exec_id") != r.ID || detail(ev, "command_sha256") != r.CommandSHA256 || len(r.CommandSHA256) != 64 || auditMentions(t, ctx, db, "A=first") || auditMentions(t, ctx, db, "private-value") {
+		t.Fatal("exec event", ev)
+	}
 	input.Argv = []string{"/bin/true"}
 	if _, _, e = s.AdmitExec(ctx, "operator", execProject, c.MachineID, "exec-key", input); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed key accepted", e)
