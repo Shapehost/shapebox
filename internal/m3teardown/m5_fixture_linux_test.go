@@ -52,6 +52,9 @@ type fakeLab struct {
 	exceptHeld     []string
 	exceptErr      error
 	runtimeDrained func() error
+	// onStop runs after the fake stop of a unit (the w3pp-e4 helper's
+	// shutdown fence of its live VMM).
+	onStop map[string]func()
 	// The dead node form: the evidence DeadNodeState returns and its reads.
 	deadNode      DeadNodeEvidence
 	deadNodeReads int

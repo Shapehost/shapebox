@@ -306,3 +306,127 @@ func TestAbandonQueryW5Shape(t *testing.T) {
 		[]any{`UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1`, a.Machine},
 		[]any{`UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, a.Machine})
 }
+
+// TestAbandonQueryW3ppShape: the W3″ rows (holds-g 16:41:25Z: the machine
+// desired suspended and observed running on its create operation, its
+// reservation with nothing released, the checkpoint suspending with its
+// command issued and no receipt, its reservation) read as the bound shape on
+// the migrated schema, and as w3ppAbandonTransition; a suspend receipt, a
+// released reservation, an abort, a resume attempt or a second checkpoint
+// differs.
+func TestAbandonQueryW3ppShape(t *testing.T) {
+	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+	}
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid test database configuration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin := stdlib.OpenDB(*config)
+	defer admin.Close()
+	var random [6]byte
+	rand.Read(random[:])
+	name := "m3ab3_" + hex.EncodeToString(random[:])
+	if _, err = admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Skip("test role cannot create a database: ", err)
+	}
+	defer admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	dbConfig := config.Copy()
+	dbConfig.Database = name
+	db := stdlib.OpenDB(*dbConfig)
+	defer db.Close()
+	if err = migrations.Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	query := func(q string, out any) {
+		t.Helper()
+		var raw []byte
+		if err := db.QueryRowContext(ctx, q).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := decodeOne(raw, out); err != nil {
+			t.Fatalf("%v: %s", err, raw)
+		}
+	}
+	replica := func(stmts ...[]any) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+			t.Skip("seeding needs a superuser test role: ", err)
+		}
+		for _, s := range stmts {
+			if _, err = tx.ExecContext(ctx, s[0].(string), s[1:]...); err != nil {
+				t.Fatal(s[0], err)
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := w3ppAbandon
+	replica(
+		[]any{`INSERT INTO machines(id,project_id,node_id,template_id,desired_state,observed_state,generation,assignment_id,assignment_epoch,operation_id,current_operation_id,node_generation_sha256) VALUES($1,'p',$2,'tpl','suspended','running',$3,'892348997a376fedcc61cd84455fa350',1,$4,$4,repeat('9',64))`, a.Machine, a.Node, a.MachineGeneration, a.Owner},
+		[]any{`INSERT INTO machine_reservations(machine_id,node_id,project_id,vcpus,memory_mib,disk_mib) VALUES($1,'n','p',$2,$3,$4)`, a.Machine, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB},
+		[]any{`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,discovery_result,suspend_command) VALUES($1,'p',$2,'n','u',$3,$4,'suspending','{}',clock_timestamp(),'{}',$5::jsonb)`, a.Checkpoint, a.Machine, a.Owner, a.SuspendOp, a.SuspendCommand},
+		[]any{`INSERT INTO machine_checkpoint_reservations(checkpoint_id,project_id,node_id,disk_mib) VALUES($1,'p','n',$2)`, a.Checkpoint, a.CheckpointMiB},
+	)
+	want := expectedAbandonCP(&a)
+	var got AbandonCP
+	query(abandonQuery, &got)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("abandon snapshot\n got %+v\nwant %+v", got, want)
+	}
+	var ts TransitionState
+	query(transitionQuery, &ts)
+	if ts != w3ppAbandonTransition {
+		t.Fatalf("transition snapshot %+v, want %+v", ts, w3ppAbandonTransition)
+	}
+	var cp ControlPlaneState
+	query(controlPlaneQuery, &cp)
+	if cp.MachinesNotDeleted != 1 || cp.MachineHolds != 1 || cp.CheckpointHolds != 1 || cp.CheckpointsOpen != 1 || cp.SnapshotHolds+cp.PublicationHolds+cp.TransferReferences != 0 {
+		t.Fatalf("r3 counts %+v", cp)
+	}
+	differs := func(what string, apply, undo []any) {
+		t.Helper()
+		replica(apply)
+		got := AbandonCP{}
+		query(abandonQuery, &got)
+		if reflect.DeepEqual(got, want) {
+			t.Fatalf("%s still matched: %+v", what, got)
+		}
+		replica(undo)
+		got = AbandonCP{}
+		query(abandonQuery, &got)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("restored after %s differs: %+v", what, got)
+		}
+	}
+	differs("a suspend receipt",
+		[]any{`UPDATE machine_checkpoints SET suspend_receipt='{}' WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET suspend_receipt=NULL WHERE id=$1`, a.Checkpoint})
+	differs("the checkpoint suspended",
+		[]any{`UPDATE machine_checkpoints SET state='suspended' WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET state='suspending' WHERE id=$1`, a.Checkpoint})
+	differs("the machine observed suspended",
+		[]any{`UPDATE machines SET observed_state='suspended' WHERE id=$1`, a.Machine},
+		[]any{`UPDATE machines SET observed_state='running' WHERE id=$1`, a.Machine})
+	differs("compute released",
+		[]any{`UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, a.Machine},
+		[]any{`UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1`, a.Machine})
+	differs("an abort issued",
+		[]any{`UPDATE machine_checkpoints SET abort_operation_id=repeat('a',32) WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET abort_operation_id=NULL WHERE id=$1`, a.Checkpoint})
+	differs("a resume attempt",
+		[]any{`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) VALUES(repeat('b',32),$1,'p',$2,$3,'u','{}')`, a.Checkpoint, a.Machine, a.Node},
+		[]any{`DELETE FROM checkpoint_resume_attempts WHERE operation_id=repeat('b',32)`})
+	differs("a released checkpoint reservation",
+		[]any{`UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp() WHERE checkpoint_id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoint_reservations SET released_at=NULL WHERE checkpoint_id=$1`, a.Checkpoint})
+}

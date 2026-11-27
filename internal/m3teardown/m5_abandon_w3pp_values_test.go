@@ -91,11 +91,11 @@ func m5W3ppAbandonProblems(in *Installation, mc, w3pp string) []string {
 	row("in place", fmt.Sprintf("the jail's `root.ext4` (%s B) and `data.ext4` (%s B) and the snapshot memory", thousands(a.Artifacts["root.ext4"].Bytes), thousands(a.Artifacts["data.ext4"].Bytes)), mc)
 	// The suspend command (checkpoint-1.json suspend_command).
 	var cmd struct {
-		Version      int    `json:"version"`
-		CheckpointID string `json:"checkpoint_id"`
-		IssuedAt     string `json:"issued_at"`
+		Version      int            `json:"version"`
+		CheckpointID string         `json:"checkpoint_id"`
+		IssuedAt     string         `json:"issued_at"`
 		Src          map[string]any `json:"source"`
-		Resources map[string]any `json:"resources"`
+		Resources    map[string]any `json:"resources"`
 	}
 	if err := json.Unmarshal([]byte(a.SuspendCommand), &cmd); err != nil {
 		out = append(out, "suspend command: "+err.Error())
@@ -177,45 +177,59 @@ func TestM5W3ppAbandonValueMutants(t *testing.T) {
 	mc, w3pp := mcSection(t)
 	other := w5Abandon
 	for name, mutate := range map[string]func(a *AbandonSpec){
-		"machine W5":           func(a *AbandonSpec) { a.Machine = other.Machine },
-		"generation 2":         func(a *AbandonSpec) { a.MachineGeneration = 2 },
-		"node W2′":             func(a *AbandonSpec) { a.Node = other.Node },
-		"vcpus 2":              func(a *AbandonSpec) { a.VCPUs = 2 },
-		"memory 512":           func(a *AbandonSpec) { a.MemoryMiB = 512 },
-		"disk 3072":            func(a *AbandonSpec) { a.MachineDiskMiB = 3072 },
-		"checkpoint W5":        func(a *AbandonSpec) { a.Checkpoint = other.Checkpoint },
-		"suspend W5":           func(a *AbandonSpec) { a.SuspendOp = other.SuspendOp },
-		"checkpoint MiB W5":    func(a *AbandonSpec) { a.CheckpointMiB = other.CheckpointMiB },
-		"owner W5":             func(a *AbandonSpec) { a.Owner = other.Owner },
-		"resume op":            func(a *AbandonSpec) { a.ResumeOp = a.SuspendOp },
-		"retirement":           func(a *AbandonSpec) { a.Retirement = other.Retirement },
-		"manifest":             func(a *AbandonSpec) { a.ManifestSHA256 = other.ManifestSHA256 },
-		"policy":               func(a *AbandonSpec) { a.Policies = other.Policies },
-		"delivery":             func(a *AbandonSpec) { a.Delivery = other.Delivery },
-		"dead node":            func(a *AbandonSpec) { a.DeadNode = other.DeadNode },
-		"kind retryable":       func(a *AbandonSpec) { a.Kind = AbandonRetryable },
-		"name":                 func(a *AbandonSpec) { a.Name = "w3pp-e5" },
-		"quarantine":           func(a *AbandonSpec) { a.Quarantine = "abandoned-w3pp" },
-		"counts W5":            func(a *AbandonSpec) { a.Transition = w5AbandonTransition },
-		"owner records one":    func(a *AbandonSpec) { a.OwnerRecords = a.OwnerRecords[:1] },
-		"memory bytes":         func(a *AbandonSpec) { a.SnapshotMemoryBytes = 1 << 30 },
-		"state bound":          func(a *AbandonSpec) { a.SnapshotStateMaxBytes = 128 << 20 },
-		"artifact digest":      func(a *AbandonSpec) { a.Artifacts["root.ext4"] = AbandonArtifact{Bytes: 2147483648, SHA256: other.Artifacts["root.ext4"].SHA256} },
-		"command issued":       func(a *AbandonSpec) { a.SuspendCommand = strings.Replace(a.SuspendCommand, "16:32:26.163986Z", "16:32:26.163987Z", 1) },
-		"command generation":   func(a *AbandonSpec) { a.SuspendCommand = strings.Replace(a.SuspendCommand, `"generation":1`, `"generation":2`, 1) },
-		"command source key":   func(a *AbandonSpec) { a.SuspendCommand = strings.Replace(a.SuspendCommand, `"guest_boot_id"`, `"guest_boot"`, 1) },
-		"vmm pid":              func(a *AbandonSpec) { a.LiveVMM.PID = 5891 },
-		"vmm start":            func(a *AbandonSpec) { a.LiveVMM.StartTicks = 1826519 },
-		"vmm uid":              func(a *AbandonSpec) { a.LiveVMM.UID = 200001 },
-		"vmm gid":              func(a *AbandonSpec) { a.LiveVMM.GID = 200001 },
-		"vmm cgroup":           func(a *AbandonSpec) { a.LiveVMM.Cgroup = "/system.slice/agents-cloud-helper.service/persistent" },
-		"vmm argv":             func(a *AbandonSpec) { a.LiveVMM.Cmdline = append(a.LiveVMM.Cmdline[:10:10], "/api.sock") },
-		"vmm netns":            func(a *AbandonSpec) { a.LiveVMM.Netns = "ac-persistent-" + other.Owner },
-		"vmm held claim":       func(a *AbandonSpec) { a.LiveVMM.HeldClaim = other.Owner },
-		"no vmm":               func(a *AbandonSpec) { a.LiveVMM = nil },
-		"command checkpoint":   func(a *AbandonSpec) { a.SuspendCommand = strings.Replace(a.SuspendCommand, `"checkpoint_id":"1189`, `"checkpoint_id":"2189`, 1) },
-		"command memory":       func(a *AbandonSpec) { a.SuspendCommand = strings.Replace(a.SuspendCommand, `"memory_mib":512`, `"memory_mib":1024`, 1) },
-		"command receipt hash": func(a *AbandonSpec) { a.SuspendCommand = strings.Replace(a.SuspendCommand, `"suspend_command_sha256":""`, `"suspend_command_sha256":"x"`, 1) },
+		"machine W5":        func(a *AbandonSpec) { a.Machine = other.Machine },
+		"generation 2":      func(a *AbandonSpec) { a.MachineGeneration = 2 },
+		"node W2′":          func(a *AbandonSpec) { a.Node = other.Node },
+		"vcpus 2":           func(a *AbandonSpec) { a.VCPUs = 2 },
+		"memory 512":        func(a *AbandonSpec) { a.MemoryMiB = 512 },
+		"disk 3072":         func(a *AbandonSpec) { a.MachineDiskMiB = 3072 },
+		"checkpoint W5":     func(a *AbandonSpec) { a.Checkpoint = other.Checkpoint },
+		"suspend W5":        func(a *AbandonSpec) { a.SuspendOp = other.SuspendOp },
+		"checkpoint MiB W5": func(a *AbandonSpec) { a.CheckpointMiB = other.CheckpointMiB },
+		"owner W5":          func(a *AbandonSpec) { a.Owner = other.Owner },
+		"resume op":         func(a *AbandonSpec) { a.ResumeOp = a.SuspendOp },
+		"retirement":        func(a *AbandonSpec) { a.Retirement = other.Retirement },
+		"manifest":          func(a *AbandonSpec) { a.ManifestSHA256 = other.ManifestSHA256 },
+		"policy":            func(a *AbandonSpec) { a.Policies = other.Policies },
+		"delivery":          func(a *AbandonSpec) { a.Delivery = other.Delivery },
+		"dead node":         func(a *AbandonSpec) { a.DeadNode = other.DeadNode },
+		"kind retryable":    func(a *AbandonSpec) { a.Kind = AbandonRetryable },
+		"name":              func(a *AbandonSpec) { a.Name = "w3pp-e5" },
+		"quarantine":        func(a *AbandonSpec) { a.Quarantine = "abandoned-w3pp" },
+		"counts W5":         func(a *AbandonSpec) { a.Transition = w5AbandonTransition },
+		"owner records one": func(a *AbandonSpec) { a.OwnerRecords = a.OwnerRecords[:1] },
+		"memory bytes":      func(a *AbandonSpec) { a.SnapshotMemoryBytes = 1 << 30 },
+		"state bound":       func(a *AbandonSpec) { a.SnapshotStateMaxBytes = 128 << 20 },
+		"artifact digest": func(a *AbandonSpec) {
+			a.Artifacts["root.ext4"] = AbandonArtifact{Bytes: 2147483648, SHA256: other.Artifacts["root.ext4"].SHA256}
+		},
+		"command issued": func(a *AbandonSpec) {
+			a.SuspendCommand = strings.Replace(a.SuspendCommand, "16:32:26.163986Z", "16:32:26.163987Z", 1)
+		},
+		"command generation": func(a *AbandonSpec) {
+			a.SuspendCommand = strings.Replace(a.SuspendCommand, `"generation":1`, `"generation":2`, 1)
+		},
+		"command source key": func(a *AbandonSpec) {
+			a.SuspendCommand = strings.Replace(a.SuspendCommand, `"guest_boot_id"`, `"guest_boot"`, 1)
+		},
+		"vmm pid":        func(a *AbandonSpec) { a.LiveVMM.PID = 5891 },
+		"vmm start":      func(a *AbandonSpec) { a.LiveVMM.StartTicks = 1826519 },
+		"vmm uid":        func(a *AbandonSpec) { a.LiveVMM.UID = 200001 },
+		"vmm gid":        func(a *AbandonSpec) { a.LiveVMM.GID = 200001 },
+		"vmm cgroup":     func(a *AbandonSpec) { a.LiveVMM.Cgroup = "/system.slice/agents-cloud-helper.service/persistent" },
+		"vmm argv":       func(a *AbandonSpec) { a.LiveVMM.Cmdline = append(a.LiveVMM.Cmdline[:10:10], "/api.sock") },
+		"vmm netns":      func(a *AbandonSpec) { a.LiveVMM.Netns = "ac-persistent-" + other.Owner },
+		"vmm held claim": func(a *AbandonSpec) { a.LiveVMM.HeldClaim = other.Owner },
+		"no vmm":         func(a *AbandonSpec) { a.LiveVMM = nil },
+		"command checkpoint": func(a *AbandonSpec) {
+			a.SuspendCommand = strings.Replace(a.SuspendCommand, `"checkpoint_id":"1189`, `"checkpoint_id":"2189`, 1)
+		},
+		"command memory": func(a *AbandonSpec) {
+			a.SuspendCommand = strings.Replace(a.SuspendCommand, `"memory_mib":512`, `"memory_mib":1024`, 1)
+		},
+		"command receipt hash": func(a *AbandonSpec) {
+			a.SuspendCommand = strings.Replace(a.SuspendCommand, `"suspend_command_sha256":""`, `"suspend_command_sha256":"x"`, 1)
+		},
 	} {
 		a := w3ppAbandon
 		a.OwnerRecords = append([]string(nil), w3ppAbandon.OwnerRecords...)
