@@ -68,7 +68,29 @@ var operationSites = map[string]string{
 	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "pending: system collection (reboot.*), slice S4",
 }
 
-var operationInsert = regexp.MustCompile(`INSERT INTO operations\([^)]*\)\s*VALUES\s*\(\$1,\s*\$2,\s*(?:'([a-z0-9_.-]+)')?`)
+// operationInsert matches an operations insert in any letter case and
+// spacing, optionally schema-qualified or quoted, and captures the action
+// literal when the third value is one. anyOperationInsert counts every
+// spelling of "insert into operations" so a site the first pattern misses
+// (another column order, a reformatted VALUES list) still fails the guard.
+var (
+	operationInsert    = regexp.MustCompile(`(?i)\bINSERT\s+INTO\s+(?:"?public"?\s*\.\s*)?"?operations"?\s*\([^)]*\)\s*VALUES\s*\(\s*\$1\s*,\s*\$2\s*,\s*(?:'([a-z0-9_.-]+)')?`)
+	anyOperationInsert = regexp.MustCompile(`(?i)\bINSERT\s+INTO\s+(?:"?public"?\s*\.\s*)?"?operations"?(?:[^A-Za-z0-9_"]|$)`)
+)
+
+// operationInsertKeys returns the guard key suffix (the action literal, or
+// "*") of every operations insert in src, and how many inserts the key
+// pattern could not read.
+func operationInsertKeys(src string) (actions []string, unread int) {
+	for _, m := range operationInsert.FindAllStringSubmatch(src, -1) {
+		action := m[1]
+		if action == "" {
+			action = "*"
+		}
+		actions = append(actions, action)
+	}
+	return actions, len(anyOperationInsert.FindAllStringIndex(src, -1)) - len(actions)
+}
 
 func repoRoot(t *testing.T) string {
 	t.Helper()
@@ -115,12 +137,15 @@ func productFiles(t *testing.T) map[string]string {
 // a site mapped to an action stops recording it.
 func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 	seen := map[string]int{}
+	total, unread := 0, 0
 	for path, src := range productFiles(t) {
-		for _, m := range operationInsert.FindAllStringSubmatch(src, -1) {
-			action := m[1]
-			if action == "" {
-				action = "*"
-			}
+		actions, n := operationInsertKeys(src)
+		total += len(actions) + n
+		if n != 0 {
+			unread += n
+			t.Errorf("%s: %d operations inserts the guard cannot read; spell them INSERT INTO operations(...) VALUES($1,$2,'action',...)", path, n)
+		}
+		for _, action := range actions {
 			key := path + " " + action
 			seen[key]++
 			want, ok := operationSites[key]
@@ -152,14 +177,45 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 	if len(stale) != 0 {
 		t.Errorf("operationSites entries with no site: %v", stale)
 	}
-	// Every insert must be seen by the pattern; a reformatted one is not.
-	literal, matched := 0, 0
-	for _, src := range productFiles(t) {
-		literal += strings.Count(src, "INSERT INTO operations")
-		matched += len(operationInsert.FindAllString(src, -1))
+	// The guard must be seeing the product's inserts at all.
+	if total-unread < 40 {
+		t.Errorf("%d operations inserts read by the guard pattern; it is not seeing the product", total-unread)
 	}
-	if literal != matched || matched < 40 {
-		t.Errorf("%d operations inserts, %d matched by the guard pattern", literal, matched)
+}
+
+// TestOperationInsertPatternCatchesSpellingVariants pins that the guard
+// reads or counts every spelling of an operations insert, so a site cannot
+// escape it by letter case, spacing, quoting or a schema prefix.
+func TestOperationInsertPatternCatchesSpellingVariants(t *testing.T) {
+	for _, c := range []struct {
+		src    string
+		action string
+		unread int
+	}{
+		{"`INSERT INTO operations(id,project_id,action) VALUES($1,$2,'machine.stop')`", "machine.stop", 0},
+		{"`insert into operations(id,project_id,action) values($1,$2,'machine.stop')`", "machine.stop", 0},
+		{"`INSERT  INTO\n\toperations (id, project_id, action)\n VALUES ( $1 , $2 , 'machine.stop' )`", "machine.stop", 0},
+		{"`InSeRt InTo public.operations(id,project_id,action) VALUES($1,$2,'machine.stop')`", "machine.stop", 0},
+		{"`INSERT INTO \"operations\"(id,project_id,action) VALUES($1,$2,'machine.stop')`", "machine.stop", 0},
+		{"`INSERT INTO \"public\".\"operations\"(id,project_id,action) VALUES($1,$2,'machine.stop')`", "machine.stop", 0},
+		{"`INSERT INTO operations(id,project_id,action) VALUES($1,$2,$3)`", "*", 0},
+		{"`INSERT INTO operations(action,id,project_id) VALUES('machine.stop',$1,$2)`", "", 1},
+		{"`insert into operations select * from staged`", "", 1},
+		{"`INSERT INTO operations\nSELECT $1,$2,'machine.stop'`", "", 1},
+		{"`INSERT INTO operation_events(id) VALUES($1,$2,'x')`", "", 0},
+		{"`INSERT INTO checkpoint_operations(id) VALUES($1,$2,'x')`", "", 0},
+		{"`INSERT INTO operations_archive(id) VALUES($1,$2,'x')`", "", 0},
+	} {
+		actions, unread := operationInsertKeys(c.src)
+		got := ""
+		if len(actions) == 1 {
+			got = actions[0]
+		} else if len(actions) > 1 {
+			t.Errorf("%s: %d keys", c.src, len(actions))
+		}
+		if got != c.action || unread != c.unread {
+			t.Errorf("%s: key %q unread %d, want %q and %d", c.src, got, unread, c.action, c.unread)
+		}
 	}
 }
 
