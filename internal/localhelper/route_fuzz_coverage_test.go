@@ -21,6 +21,7 @@ var helperRoutesNotFuzzed = map[string]string{
 	rebootCollectionPath:               "reboot family: needs a real preparation manager",
 	publicationRestorePrefix + "write": "binary write framing: FuzzPublicationRestoreWrite",
 	generationMetricsPath:              "GET without a body",
+	ProcessMetricsPath:                 "GET without a body (OPS-10)",
 	"/v1/linux-smoke/generation":       "GET without a body",
 	"/v1/probe":                        "GET without a body",
 }
