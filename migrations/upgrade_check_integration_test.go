@@ -24,7 +24,8 @@ func fillOperations(t *testing.T, ctx context.Context, db *sql.DB, n int) {
  SELECT 'op-'||g,'p','a','k'||g,decode(repeat('ab',32),'hex'),'{}' FROM generate_series(1,$1) g`, n); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `ANALYZE operations; ANALYZE operation_transitions`); err != nil {
+	// Flush this backend's counters so n_live_tup is visible to the check.
+	if _, err := db.ExecContext(ctx, `ANALYZE operations; ANALYZE operation_transitions; SELECT pg_stat_force_next_flush()`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -85,6 +86,26 @@ func TestUpgradeCheckSlowMigration(t *testing.T) {
 		t.Fatalf("default registry %+v %v", r, err)
 	}
 
+	// Estimates come from catalog statistics, not a count. A planner estimate
+	// of 25M transitions (the measured 24 s case) crosses the default
+	// threshold with an empty table; a never-analyzed table (reltuples -1)
+	// falls back to n_live_tup.
+	if _, err = db.ExecContext(ctx, `UPDATE pg_class SET reltuples=25e6 WHERE oid='operation_transitions'::regclass;
+ UPDATE pg_class SET reltuples=-1 WHERE oid='operations'::regclass`); err != nil {
+		t.Fatal(err)
+	}
+	r, err = UpgradeCheck(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = r.SlowMigrations[0]
+	if !r.PrebuildRecommended || s.Tables[1].EstimatedRows != 25_000_000 || !s.Tables[1].OverThreshold || s.Tables[0].EstimatedRows != 500 || s.Tables[0].OverThreshold || !slices.Equal(s.Statements, want) {
+		t.Fatalf("estimates %+v", s)
+	}
+	if _, err = db.ExecContext(ctx, `ANALYZE operations; ANALYZE operation_transitions`); err != nil {
+		t.Fatal(err)
+	}
+
 	// The documented statements, run as an operator would; then the check
 	// reports them pre-built and needs nothing.
 	for _, st := range want {
@@ -120,6 +141,23 @@ func TestUpgradeCheckSlowMigration(t *testing.T) {
 	}
 	if e := Apply(ctx, db); e == nil || !strings.Contains(e.Error(), "differs from migration 0080") {
 		t.Fatalf("migration accepted what the check refused: %v", e)
+	}
+
+	// An invalid index with the right definition (an interrupted
+	// CONCURRENTLY build) is refused by the migration, so reported too.
+	if _, err = db.ExecContext(ctx, `DROP INDEX operations_created; CREATE INDEX operations_created ON operations(created_at, id);
+ UPDATE pg_index SET indisvalid=false WHERE indexrelid='operations_created'::regclass`); err != nil {
+		t.Fatal(err)
+	}
+	r, err = upgradeCheck(ctx, db, plan, smallSlow(1_000_000, 1_000_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s = r.SlowMigrations[0]; !r.PrebuildRecommended || s.Indexes[1].State != "invalid_or_differs" {
+		t.Fatalf("invalid %+v", s)
+	}
+	if e := Apply(ctx, db); e == nil || !strings.Contains(e.Error(), "differs from migration 0080") {
+		t.Fatalf("migration accepted an invalid index: %v", e)
 	}
 
 	// The check is read-only: the ledger and indexes are unchanged by it.
@@ -165,6 +203,12 @@ func TestUpgradeCheckLedger(t *testing.T) {
 	// A newer database than this binary: refused, as Apply would.
 	if _, err = upgradeCheck(ctx, db, plan[:2], nil); !errors.Is(err, ErrUnknownVersion) {
 		t.Fatalf("unknown %v", err)
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE schema_migrations SET name='renamed' WHERE version=3`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = upgradeCheck(ctx, db, plan, nil); !errors.Is(err, ErrDrift) {
+		t.Fatalf("name drift %v", err)
 	}
 	if _, err = db.ExecContext(ctx, `UPDATE schema_migrations SET sha256=repeat('0',64) WHERE version=2`); err != nil {
 		t.Fatal(err)
