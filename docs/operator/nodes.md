@@ -9,8 +9,8 @@ Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
 Every command below that takes `--origin --ca-file --state-dir` uses an
 authenticated administrator CLI profile (`vmctl user login`). Most mutations take
 a stable `--request NAME`. Keep it so you can replay the same request exactly.
-`node-revoke`, `enrollment-ticket-cancel` and `certificate-recovery-cancel` are
-idempotent on the server and take no `--request`.
+`node-revoke`, `enrollment-ticket-cancel`, `certificate-recovery-cancel` and
+`node-ca-rotation` are idempotent on the server and take no `--request`.
 
 ## Enrollment
 
@@ -113,7 +113,7 @@ dashboard pages the same way.
 
 ```sh
 vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
-  --node NODE_ID --confirm NODE_ID
+  --node NODE_ID --confirm NODE_ID [--reason compromised|decommission|other]
 ```
 
 The command wraps `POST /v1/nodes/{id}/revoke` (administrator, exact Origin and
@@ -122,7 +122,7 @@ CSRF), the same call as the **Revoke** control in the administrator dashboard.
 heartbeats and redemptions fail. Expired-certificate recovery refuses a revoked
 node. Revoking a revoked node succeeds again without change. **There is no
 un-revoke.** A revoked host must be re-enrolled with a new ticket and a new
-identity. Revocation does not stop runtimes on the host and does not release
+identity. The first revocation records a `node.revoke` [audit event](audit.md) with the administrator, the node's previous state and the optional reason (the route's optional `{"reason": ...}` body field); a repeated revoke records nothing. Revocation does not stop runtimes on the host and does not release
 control-plane reservations. Do the typed workload teardown first
 ([uninstall](uninstall.md#order-typed-workload-teardown-first)).
 
@@ -1024,6 +1024,95 @@ cordoned and what still blocks a drain ([maintenance plan](upgrade.md#maintenanc
 Disks move between nodes only through an explicit snapshot publication and
 restore. RAM checkpoints never move. No live migration exists.
 
+## Node CA rotation
+
+OPS-05 K2b ([design](../design/authority-key-rotation.md) §2.2, §2.7) keeps
+the control plane's node CA rotation state in its database (migration 0079):
+a phase, the two CA identities, who staged it and when, and the list of
+retired node CAs. A CA identity is two public SHA-256 values: `ca_sha256`, of
+the CA certificate's DER (the value `node_certificates.issuer_sha256` holds),
+and `spki_sha256`, of its public key (the `node_ca_spki_sha256` of
+[disaster recovery](../runbooks/disaster-recovery.md)). No key bytes are
+stored or returned.
+
+**This is the control-plane half only. Rotation is not rolling yet.** Nodes
+still pin one CA, and `cutover` is refused until K3 (the node trust set and
+its `node_ca_trust` report) and the laggard policy (Q7) are built. Until then,
+moving to a new CA is still the [node CA replacement](../runbooks/node-ca-replacement.md),
+and capacity reaches zero at its switch.
+
+| Phase | Meaning | Entered by |
+|---|---|---|
+| `steady` | No rotation in progress (design R0, and R4 after retire) | the migration; `retire` |
+| `staged` | The loaded verify-only CA is recorded as the active CA's successor (R1) | `stage` |
+| `cut_over` | The successor issues (R2). Not reachable in K2b | `cutover` (K3) |
+
+All four commands are administrator-only and step-up sensitive
+(`/v1/node-ca-rotation…`). Each mutation is a compare-and-set on the rotation
+row. Repeating one that succeeded returns the current state.
+
+```sh
+vmctl user node-ca-rotation status  --origin ORIGIN --ca-file CA --state-dir PROFILE
+vmctl user node-ca-rotation stage   --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --verify-ca-sha256 C2_DER_SHA256
+vmctl user node-ca-rotation retire  --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --ca-cert OLD_CA.pem --confirm OLD_CA_DER_SHA256
+vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PROFILE   # refused (K3)
+```
+
+`C2_DER_SHA256` is `openssl x509 -in ca.pem -outform DER | sha256sum`.
+
+- **`status`** prints the phase, generation, both identities, the loaded active
+  and verify-only CAs, and the usable certificates of non-revoked nodes by
+  `issuer_sha256` (`by_issuer`, with `loaded` = `active`, `verify_only`,
+  `none`, or `unknown` for a certificate with no issuer). A certificate is
+  usable while it authenticates: `active`, or `overlap` before its
+  `overlap_until`, and not expired. It also lists the newest 32 retired CAs.
+  `cutover_available` is `false`.
+- **`stage`** (`steady` → `staged`) names the CA loaded in
+  `node_ca_verify_cert_files`. Restart the control plane with it first. It
+  refuses with:
+  `verify_ca_not_loaded` (not the loaded verify-only CA);
+  `verify_ca_has_certificates` (it already signed a node certificate, usable
+  or not, so it is a predecessor, for example the old CA after the interim
+  replacement, even once every certificate under it has expired);
+  `unattributed_certificates` (a usable certificate predates migration 0076;
+  this clears within an hour as nodes rotate);
+  `ca_retired`; `rotation_phase_conflict`.
+- **`retire`** records a CA's key as retired. Startup then refuses any
+  configuration that loads a CA with that key, active or verify-only, even
+  under a re-signed certificate. It takes the CA's public certificate, and
+  `--confirm` must repeat its DER SHA-256. In `steady` it retires any CA that
+  is not loaded, for example the old CA after the [node CA replacement](../runbooks/node-ca-replacement.md#6-after-the-last-host).
+  In `staged` it retires only the staged successor, which abandons the
+  rotation. (In `cut_over` it would retire the old CA, which finishes the
+  rotation.) It refuses with:
+  `ca_still_loaded` (restart without it first; this includes a CA that has
+  the key of a loaded one);
+  `ca_not_drained` (a non-revoked node still has a usable certificate under it);
+  `unattributed_certificates`; `ca_retired`; `rotation_phase_conflict`.
+  **There is no un-retire.**
+- **`cutover`** always answers `cutover_unavailable` (vmctl: "not available
+  until OPS-05 K3 …").
+
+A fenced restore copies the rotation row. If the source was `staged`, the
+target shows the source's identities: `retire --ca-cert` the staged CA to
+return to `steady`.
+
+Startup refusals: `node CA configuration names a retired node CA as the
+active CA (node_ca_cert_file)` or `… as verify-only (node_ca_verify_cert_files)`.
+Restore the previous configuration and restart.
+
+The gauge `agents_cloud_node_ca_rotation_phase{phase}` is 1 for the current
+phase ([observability](../observability.md)). No alert uses it yet: the
+stall threshold is an open question (Q3).
+
+Audit: a successful `stage` records `authority.node_ca.stage`, and a
+successful `retire` records `authority.node_ca.retire`. Each event is written
+in the command's transaction, with the generation and public CA identities
+only ([audit](audit.md)). A replay or a refusal records nothing. `cutover`
+records nothing because it is not built.
+
 ## Control-plane trust inputs
 
 - Node issuer: `vmctl node-ca-init --directory NEW_DIR` creates `ca.pem` and
@@ -1039,8 +1128,9 @@ restore. RAM checkpoints never move. No live migration exists.
   verify-only CA equal to the active CA or sharing its key, one with the
   execution signing key, and a non-CA certificate. An empty list (the
   default) keeps one trusted CA. This is only the control-plane half of a
-  rotation. Nodes still pin one CA ([REV_S3 nodes cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)),
-  and no product command runs a rotation. On a restored installation, the
+  rotation. Nodes still pin one CA ([REV_S3 nodes cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)).
+  The [rotation commands](#node-ca-rotation) record the rotation state but
+  cannot cut over. On a restored installation, the
   recovery receipt's CA must be either the active CA or the verify-only CA
   (`cprecovery.Receipt.CheckKeySet`).
 - Execution signing key: the control plane signs runtime grants with

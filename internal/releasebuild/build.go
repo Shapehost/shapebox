@@ -49,7 +49,13 @@ const maxPackagedBytes = 64 << 10
 
 // Options.Compat names a tracked, repository-relative compatibility declaration
 // (compat.go). Empty ships no share/agents-cloud/compat.json, as before slice U1.
-type Options struct{ Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string }
+// Options.ManifestFormat selects the signed manifest format: 0 or 1 keeps format 1
+// (byte-identical to earlier builds); release.FormatSBOM makes the verifier require
+// the per-binary SBOMs the build always ships.
+type Options struct {
+	Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string
+	ManifestFormat                                                   int
+}
 type Result struct{ Archive, Manifest, Signature, Companion string }
 type runner func(context.Context, string, []string, []string, string) ([]byte, error)
 
@@ -145,6 +151,14 @@ func goEnvironment() []string {
 func build(ctx context.Context, o Options, run runner) (result Result, err error) {
 	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
 		return fail("invalid release version")
+	}
+	format := 1
+	switch o.ManifestFormat {
+	case 0, 1:
+	case release.FormatSBOM:
+		format = release.FormatSBOM
+	default:
+		return fail("unsupported manifest format")
 	}
 	repo, e := filepath.Abs(o.Repository)
 	if e != nil {
@@ -292,7 +306,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil {
 		return fail("release archive hash failed")
 	}
-	m := release.Manifest{Format: 1, Product: "agents-cloud", Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
+	m := release.Manifest{Format: format, Product: "agents-cloud", Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
 	if ctx.Err() != nil {
 		return fail("release build canceled")
 	}

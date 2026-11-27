@@ -14,9 +14,11 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
@@ -36,6 +38,11 @@ type Store struct {
 	// the issuer exposes it (nodepki.Issuer does). Every certificate the
 	// store records must then be signed by that CA (issuedBy).
 	active []byte
+	// trust is the loaded node CA trust set (SetNodeCATrust), for the
+	// rotation commands of node_ca_rotation.go; onPhase is the rotation-stage
+	// metric callback.
+	trust   *NodeCATrust
+	onPhase func(phase string)
 }
 
 // activeCA is implemented by nodepki.Issuer.
@@ -389,6 +396,17 @@ func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
 	return nodes, nil
 }
 func (s *Store) Revoke(ctx context.Context, actor, nodeID string) error {
+	return s.RevokeWithReason(ctx, actor, nodeID, "")
+}
+
+// RevokeWithReason revokes a node and records node.revoke (SEC-07) with the
+// administrator, the node's previous state and the optional reason code
+// (audit.NodeRevokeReasons), in the same transaction. Revoking a node that is
+// already revoked changes nothing and records nothing.
+func (s *Store) RevokeWithReason(ctx context.Context, actor, nodeID, reason string) error {
+	if reason != "" && !slices.Contains(audit.NodeRevokeReasons, reason) {
+		return ErrInvalid
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -397,16 +415,20 @@ func (s *Store) Revoke(ctx context.Context, actor, nodeID string) error {
 	if err = admin(ctx, tx, actor); err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked',revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", nodeID)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
+	var previous string
+	var revoked bool
+	err = tx.QueryRowContext(ctx, "SELECT state,revoked_at IS NOT NULL FROM nodes WHERE id=$1 FOR UPDATE", nodeID).Scan(&previous, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrUnavailable
 	}
-	return tx.Commit()
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked',revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", nodeID); err != nil {
+		return err
+	}
+	if revoked {
+		return tx.Commit()
+	}
+	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "node.revoke", audit.OutcomeSucceeded).Target("", nodeID).Reason(reason).With("previous_state", previous))
 }

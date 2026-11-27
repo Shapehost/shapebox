@@ -15,6 +15,10 @@ func TestSnapshotRecoveryProjectAuthorizationAndCurrentCharges(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// SEC-07: publication create had no actor.
+	if ev := wantAudit(t, ctx, db, "publication.create", "operator", "project", p.ID, p.OperationID); detail(ev, "snapshot_id") != snap.ID {
+		t.Fatal("publication event", ev)
+	}
 	for _, identity := range [][2]string{{"viewer", "project"}, {"foreign", "project"}, {"operator", "foreign-project"}} {
 		if _, e = s.SnapshotRecovery(ctx, identity[0], identity[1], backend); !errors.Is(e, ErrUnauthorized) {
 			t.Fatal("unauthorized projection", identity, e)
@@ -50,7 +54,7 @@ func TestSnapshotRecoveryProjectAuthorizationAndCurrentCharges(t *testing.T) {
 	}
 }
 func TestSnapshotRecoveryReleasedPublicationRemainsChargedAfterLocalDelete(t *testing.T) {
-	s, _, ctx, cert, snap, p, backend := publicationRestoreFixture(t)
+	s, db, ctx, cert, snap, p, backend := publicationRestoreFixture(t)
 	v, e := s.SnapshotRecovery(ctx, "operator", "project", backend)
 	if e != nil {
 		t.Fatal(e)
@@ -63,6 +67,7 @@ func TestSnapshotRecoveryReleasedPublicationRemainsChargedAfterLocalDelete(t *te
 	if e != nil {
 		t.Fatal(e)
 	}
+	wantAudit(t, ctx, db, "snapshot.delete", "operator", "project", snap.ID, op.OperationID)
 	result := hostruntime.SnapshotResult{Version: 1, OperationID: op.OperationID, CommandSHA256: op.CommandSHA256, SnapshotID: snap.ID, State: "deleted", Manifest: snap.Manifest, ManifestSHA256: snap.ManifestSHA256}
 	if _, _, e = s.CompleteSnapshot(ctx, cert, result); e != nil {
 		t.Fatal(e)
