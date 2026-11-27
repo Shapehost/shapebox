@@ -20,12 +20,24 @@ func smallSlow(opsThreshold, transitionsThreshold int64) []SlowMigration {
 
 func fillOperations(t *testing.T, ctx context.Context, db *sql.DB, n int) {
 	t.Helper()
-	if _, err := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err = conn.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state)
  SELECT 'op-'||g,'p','a','k'||g,decode(repeat('ab',32),'hex'),'{}' FROM generate_series(1,$1) g`, n); err != nil {
 		t.Fatal(err)
 	}
-	// Flush this backend's counters so n_live_tup is visible to the check.
-	if _, err := db.ExecContext(ctx, `ANALYZE operations; ANALYZE operation_transitions; SELECT pg_stat_force_next_flush()`); err != nil {
+	// Flush the insert counters before ANALYZE sets n_live_tup; a delta
+	// flushed afterwards would be added on top of ANALYZE's count.
+	if _, err = conn.ExecContext(ctx, `SELECT pg_stat_force_next_flush()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.ExecContext(ctx, `ANALYZE operations`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.ExecContext(ctx, `ANALYZE operation_transitions`); err != nil {
 		t.Fatal(err)
 	}
 }
