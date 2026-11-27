@@ -44,15 +44,12 @@ func RunSupervised(parent context.Context) error {
 	if e != nil {
 		return e
 	}
-	agent, e := epoch()
-	if e != nil {
-		return e
-	}
 	display, e := epoch()
 	if e != nil {
 		return e
 	}
-	epochs := guestdesktop.Epochs{GuestBootID: strings.TrimSpace(string(raw)), AgentEpoch: agent, DesktopEpoch: display}
+	// The bridge owns AgentEpoch; this placeholder only validates boot/display.
+	epochs := guestdesktop.Epochs{GuestBootID: strings.TrimSpace(string(raw)), AgentEpoch: display, DesktopEpoch: display}
 	if epochs.Validate() != nil {
 		return guestdesktop.ErrInvalid
 	}
