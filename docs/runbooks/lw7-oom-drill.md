@@ -112,8 +112,10 @@ Read set (payload body, read-only), run before and after every case:
 
 ```bash
 for d in "$H" "$H/supervisor" "$H/persistent" "$H/smoke" "$H/persistent/$OPA" "$H/persistent/$OPB"; do
-  printf '%s ' "$d"; cat "$d/memory.max" "$d/memory.current"; cat "$d/memory.events"
+  printf '%s ' "$d"; cat "$d/memory.max" "$d/memory.current" "$d/memory.swap.max"; cat "$d/memory.events"
+  grep -E '^(anon|file|shmem) ' "$d/memory.stat"
 done
+cat /proc/swaps
 cat /sys/fs/cgroup/system.slice/memory.max
 systemctl show agents-cloud-helper.service -p MainPID,ActiveState,SubState,Result,NRestarts,OOMPolicy,MemoryMax,ExecMainCode,ExecMainStatus
 systemctl show agents-cloud-node.service   -p MainPID,ActiveState,NRestarts
@@ -173,15 +175,30 @@ retried no sooner than every 10 minutes
    fleet as `admits` requires (`internal/hostruntime/ancestor_capacity.go:43-55`).
    Record the four values. Every lowered limit below is restored to exactly
    its recorded value.
+5. Swap. The helper sets no `memory.swap.max` on a leaf
+   (`internal/hostruntime/runtime_profile.go:33-34`). If `/proc/swaps` lists
+   an active device and the leaf's `memory.swap.max` is not `0`, a lowered
+   `memory.max` makes the kernel swap the guest's memory out instead of
+   killing it. Then B and C cannot produce a kill: record them as "not
+   reached: swap available" and do not write `memory.swap.max` or run
+   `swapoff` to force one. D and F still run.
 
 ## B. Own-limit kill (`VA`)
 
-1. In `VA`, as guest root, fill guest memory and hold it:
-   `dd if=/dev/zero of=/dev/shm/fill bs=1M count=<~80 % of MemoryMiB>` (exec job,
-   [guest exec jobs](../operator/guest-exec-jobs.md)). Wait until
+1. In `VA`, as guest root, fill guest memory and hold it (exec job,
+   [guest exec jobs](../operator/guest-exec-jobs.md)):
+   `mkdir -p /run/lw7 && mount -t tmpfs -o size=<F>m lw7 /run/lw7 && dd if=/dev/urandom of=/run/lw7/fill bs=1M count=<F>`
+   with `F` about 80 % of `MemoryMiB`. Use an explicit tmpfs: the guest's
+   `/dev/shm` is capped at half of guest RAM by default, and `/dev/urandom`
+   keeps the host from sharing zero pages. Wait until
    `$H/persistent/$OPA/memory.current` stops growing.
-2. Payload `oom-leaf-lower`: record `$H/persistent/$OPA/memory.max`, then write
-   `memory.current − 64 MiB` (rounded down to a page) to that file only.
+2. Payload `oom-leaf-lower`: record `$H/persistent/$OPA/memory.max` and the
+   leaf's `memory.stat` `anon`, then write `anon − 64 MiB` (rounded down to a
+   page) to that `memory.max` only. Use `anon`, not `memory.current`: the
+   overhead holds reclaimable page cache, and a target above the
+   unreclaimable part would only reclaim. The payload makes this one write.
+   If no kill follows within 30 s, record the leaf's `memory.events` (`high`,
+   `max`) and stop the case; do not lower again.
 3. Within 30 s, expect:
    - leaf `memory.events`: `oom` ≥ 1, `oom_kill` ≥ 1;
    - kernel log: one OOM kill in `…/persistent/$OPA`;
@@ -191,7 +208,9 @@ retried no sooner than every 10 minutes
 4. Within one node report pass, expect:
    - helper journal: `persistent_vmm_exit` with `class` `oom_killed_own_limit`;
    - node journal: `persistent_vmm_exit_observed` for `OPA`, then
-     `persistent_vmm_exit_report` with an accepted outcome;
+     `persistent_vmm_exit_report` with `outcome` `recorded`
+     (`internal/nodeclient/vmm_exit.go:68`; `not_recorded`, `unsupported`
+     or `invalid` is a stop condition);
    - `vmctl user machines`: `VA` still `running`, with
      `vmm_exit.class = oom_killed_own_limit`;
    - CP metrics equal to **C0**: nothing released
@@ -206,7 +225,8 @@ retried no sooner than every 10 minutes
    start a fresh `VA`. Fill it as in B.1. Keep `VB` small (nothing running in
    it), so the kernel's victim choice falls on `VA`, the largest process.
 2. Payload `oom-persistent-lower`: record `$H/persistent/memory.max` (expected
-   `max`), then write `memory.current(persistent) − 64 MiB`. This is a
+   `max`), then write `anon(persistent) − 64 MiB` from
+   `$H/persistent/memory.stat`, for the reason given in B.2, as one write. This is a
    helper-owned parent inside the delegated subtree. systemd does not manage
    it, and no drop-in is created.
 3. Expect within 30 s:
@@ -247,9 +267,18 @@ Source: the ancestor fence at every fresh admission
 
 The INS-04 map words this check as
 `systemctl set-property agents-cloud-helper.service MemoryMax=`. This page
-writes the kernel file instead, because `set-property` leaves a drop-in, and
-the install replay refuses foreign drop-ins (`internal/serviceinstall/plan.go:424`).
-The fence reads the kernel file in either case.
+writes the kernel file instead, because `set-property` leaves a drop-in
+(`--runtime` too, under `/run/systemd/system.control`), and the installed
+health check and replay refuse a helper unit with any drop-in
+(`internal/serviceinstall/replay.go:169`; a fresh install refuses them too,
+`internal/serviceinstall/apply.go:192`). The fence reads the kernel file in
+either case. This makes D an injected fault in a systemd-managed file, and
+the report says so. Between `fence-helper-lower` and `fence-helper-restore`
+run no `systemctl daemon-reload`, `set-property` or restart of the helper:
+systemd may write its own value back, and the restore check would then be
+comparing against systemd, not the payload. On the opt-in variant the
+install's memory check (`internal/serviceinstall/memory.go:272-278`) fails
+while D holds the lowered value; do not run a replay in that time.
 
 ## E. Recovery and capacity release
 
@@ -272,6 +301,13 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
 
 1. With `VA` and `VB` running, payload `oom-supervisor-lower`: record
    `$H/supervisor/memory.max`, then write `memory.current(supervisor) − 4 MiB`.
+   The same payload then waits for the systemd kill proof
+   (`ExecMainCode=2`, `ExecMainStatus=9`) and, inside the 10 s `RestartSec`,
+   writes the recorded value back if `$H/supervisor` still exists, and prints
+   both values. Empty owner leaves can keep the unit cgroup, and so
+   `supervisor` and its lowered limit, alive across the restart
+   ([INS-04 map (b) 2](../ins-04-oom-capacity.md#b-the-helper-itself-is-oom-killed)).
+   Without this the restarted helper would be killed again.
    This simulates a helper leak killed in its own leaf: the decision on a
    supervisor bound is [INS-04 option 5](../ins-04-oom-capacity.md#options-for-a-human-not-decided-here),
    and this step only observes what happens.
@@ -282,10 +318,10 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
      `internal/serviceinstall/units.go:69-70`);
    - every VMM in the unit stops (no `KillMode`);
    - the node agent restarts with the helper.
-3. After the restart, `$H/supervisor/memory.max` must read `max`. systemd
-   recreates the unit cgroup. **If it still holds the lowered value, stop**:
-   the helper would be killed again in a loop. Write the recorded value back
-   with the restore payload and report.
+3. After the restart, `$H/supervisor/memory.max` must read the recorded value
+   (normally `max`), whether systemd recreated the cgroup or the payload
+   restored it. **If it holds anything else, stop** and report: the helper
+   would be killed again in a loop.
 4. Expect every owner fenced: admission refuses until each is retired
    ([INS-04 map (b) 2](../ins-04-oom-capacity.md#b-the-helper-itself-is-oom-killed)).
 5. Recover each owner with the explicit operator recovery, as root on lab02:

@@ -88,8 +88,11 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
      pattern from the table in [§C](#c-kill-points)), and the operation ID once
      known. It refuses every other path.
   2. Watch for the marker with inotify `IN_CLOSE_WRITE` (files) or
-     `IN_CREATE` plus a non-empty listing (directories). Polling is
-     acceptable only if it checks size > 0 and that the bytes parse as JSON.
+     `IN_CREATE` (directories: `mkdir` has no empty-record window, and the
+     K3 and K4 markers are empty directories). Polling is acceptable only if
+     it checks size > 0 and that the bytes parse as JSON. The marker only
+     starts the check: by the time the trigger acts, the target may have
+     moved on and opened the next record, which step 4 judges.
   3. On the trigger, freeze the helper's own cgroup
      (`$H/supervisor/cgroup.freeze` = 1). The helper and the commands it runs
      (`ip`, `nft`, copies) are in `supervisor`; VMMs are not
@@ -98,16 +101,32 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
   4. While frozen, take the [§B record set](#b-names-and-reads). Then decide:
      - **thaw, do not kill**, if any route, intent, started or ownership
        record of the operation is zero-length (W2), or if
-       `ac-persistent-<OP>` exists and `prepared.json` is not committed (W1).
-       Record the case as `missed:<window>`;
+       `ac-persistent-<OP>` exists and `prepared.json` is absent or
+       zero-length (W1), or if `$H/supervisor/cgroup.procs` holds any PID
+       besides the helper's `MainPID`. The last rule closes the race in
+       [LNX-01 W1](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision):
+       an in-flight `ip netns add` child (`fixedCommand`) is frozen with the
+       helper, does not die with it, and could create the namespace after
+       this check. Record the case as `missed:<window>` (`missed:child` for
+       the last rule);
      - otherwise SIGKILL the target's `MainPID` through a pidfd, as the earlier
        helper crash fixture does (`scripts/lab/helper_crash_fixture.py:116-128`),
        and then thaw. The freeze is held at most 5 s.
   5. Prove the kill from systemd (`ExecMainCode=2`, `ExecMainStatus=9`) and
      print the step actually reached, judged from the records present, not
      from the marker.
-  6. For a node-agent kill, the helper is not frozen. The trigger watches the
-     node's command inbox and kills the node unit's `MainPID`.
+  6. For a node-agent kill, the helper is not frozen. The trigger freezes the
+     node unit's cgroup instead
+     (`/sys/fs/cgroup/system.slice/agents-cloud-node.service/cgroup.freeze`),
+     then applies the same rule to the inbox: thaw without a kill if any
+     `command-inbox/*.json` is zero-length. `writeCommandImmutable` also
+     creates with `O_EXCL` before it writes
+     (`internal/nodeclient/commands.go:236-272`), and an empty command or
+     receipt fails the whole inbox read (`internal/nodeclient/commands.go:198-220`),
+     so the restarted agent would refuse every command. Otherwise it kills the
+     node unit's `MainPID` and thaws.
+  7. cgroup v2 delivers a fatal signal to a frozen task, so the SIGKILL in
+     step 4 lands while the cgroup is still frozen.
 - **G2: absence-observation payload.** It runs the read set below, and it must
   not write. Precedent: `scripts/lab/observe_network_d03_absence.py`, which is
   bound to its own run and cannot be reused as is.
@@ -244,7 +263,8 @@ The [M3 fresh cycle stop conditions](m3-lab02-fresh-cycle.md#conventions-for-eve
 apply. In addition, stop, keep every file and report when:
 
 - a non-fixture machine exists on lab02;
-- the trigger killed in W1 or W2 (its own check failed), or recovery refuses
+- the trigger killed in W1 or W2 (its own check failed), the restarted node
+  agent refuses its command inbox, or recovery refuses
   an owner: the host is fenced. Do not remove anything by hand
   ([LNX-01](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision):
   "Any manual removal of the objects or records is outside the safety

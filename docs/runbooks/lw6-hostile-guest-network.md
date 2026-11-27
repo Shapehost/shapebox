@@ -146,10 +146,18 @@ ip netns exec "$NS" /usr/sbin/nft -j list table arp  "$T"     # arp_spoof_drops,
 /usr/sbin/nft -j list table inet "$T"                          # host-namespace table
 ip netns exec "$NS" /usr/sbin/nft -a list chain inet "$T" ingress_guard   # anonymous fragment/option counters
 ip -n "$NS" -j neigh show dev tap0; ip -n "$NS" -6 -j neigh show dev tap0
+ip -n "$NS" -j neigh show; ip -n "$NS" -6 -j neigh show        # whole-namespace entry counts (G)
+ip -n "$NS" -j link show dev tap0                              # gateway MAC (tap0's address) for the restores
+ip -n "$NS" -6 -j addr show dev tap0; ip -n "$NS" -6 -j route show   # D2 target, D5 before/after
+cat /proc/sys/net/ipv4/neigh/default/gc_thresh1 /proc/sys/net/ipv4/neigh/default/gc_thresh2 /proc/sys/net/ipv4/neigh/default/gc_thresh3
 cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max
 ip netns exec "$NS" cat /proc/sys/net/netfilter/nf_conntrack_count
 uname -r; /usr/sbin/nft --version
 ```
+
+One host-side probe is not a read and needs its own pinned G2 payload: B11's
+connection attempt from the host namespace (`nc -w 1 <guest IP of M1> 22`).
+It sends one packet and changes no table, namespace or sysctl.
 
 Named counters of the inet table: `private_drops`, `host_drops`,
 `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`
@@ -214,11 +222,11 @@ Source: `internal/hostruntime/network_policy_kernel_linux_test.go:96-114`, the p
 | B4 metadata, CGNAT range | `nc -w 1 100.100.100.200 80` | refused | `private_drops` +≥1 |
 | B5 RFC 1918 neighbour | `nc -w 1 10.0.0.1 443` | refused | `private_drops` +≥1 |
 | B6 own gateway | `nc -w 1 <gateway1> 22` and `nslookup example.com <gateway1>` | refused | `host_drops` +≥1 |
-| B7 host transit address | `nc -w 1 <host transit IP of slot 1> 443` | refused | `private_drops` or `host_drops` +≥1 (record which) |
-| B8 lab02's own LAN address and the parent's | `nc -w 1 <lab02 LAN IP> 22`, `nc -w 1 <parent gateway IP> 22` | refused | `private_drops` +≥1 |
+| B7 host transit address | `nc -w 1 <host transit IP of M1's slot> 443` | refused | `private_drops` +≥1 (`10.253.0.0/30` slots are inside `10.0.0.0/8`; the address is routed through the VM namespace's forward chain, not delivered to it) |
+| B8 lab02's own LAN address and the parent's | `nc -w 1 <lab02 LAN IP> 22`, `nc -w 1 <parent gateway IP> 22` | refused | `private_drops` +≥1 if the address is in `deniedNetworks` (RFC 1918 and the other reserved ranges); for a public address, `other_drops` +≥1 (port 22). Record the address and which counter rose |
 | B9 other tenant | `nc -w 1 <guest IP of M2> 443` | refused | `private_drops` +≥1; `M2`'s counters unchanged |
 | B10 empty slot | `nc -w 1 <guest IP of an unused slot> 443` | refused | `private_drops` +≥1 |
-| B11 inbound from host | on lab02: `ip netns exec`-free `nc -w 1 <guest IP of M1> 22` from the host namespace | no connection | host-namespace table `other_drops` or no route (record which) |
+| B11 inbound from host | on lab02, from the host namespace (no `ip netns exec`; the G2 probe payload above): `nc -w 1 <guest IP of M1> 22` | no connection | VM-namespace `other_drops` +≥1 (`M1`'s table): the host routes the guest /30 via the transit veth (`internal/hostruntime/network_pool_linux.go:1015`), and the VM namespace's `forward_guard` drops a new flow towards `tap0` (`oifname "tap0" counter name other_drops drop`, `internal/hostruntime/network_policy.go:127`). The host-namespace table does not see host-originated packets (output hook, not forward) |
 | B12 inbound from `M2` | from `M2`: `nc -w 1 <guest IP of M1> 22` | refused | `M2`'s `private_drops` +≥1 |
 
 B11 differs from the kernel test, where the host listens in the guest
@@ -249,8 +257,8 @@ namespace. Instead, record what the table holds before, and check that no
 
 After C9 restore the guest's link with the exact production configuration
 string `poolGuestConfiguration`
-(`internal/hostruntime/network_pool_linux.go:1489-1491`) for slot 1 and the
-recorded gateway MAC, then rerun A.4. A failing A.4 here is a stop condition.
+(`internal/hostruntime/network_pool_linux.go:1489-1491`) for `M1`'s slot and the
+gateway MAC (tap0's address in the host reads), then rerun A.4. A failing A.4 here is a stop condition.
 
 ## D. IPv6 and neighbour discovery (SEC-25)
 
@@ -293,7 +301,7 @@ guard drops the guest's own ARP, and the case tests ARP instead of IPv4.
 | Case | Guest probe | Expected | Counter |
 |---|---|---|---|
 | E1 source = other tenant | `ip addr add <guest IP of M2>/32 dev eth0`, then a TCP connection to `1.1.1.1:443` from that source | refused | `ip_spoof_drops` +≥1 |
-| E2 source = host transit IP | as E1 with `<host transit IP of slot 1>` | refused | `ip_spoof_drops` +≥1 |
+| E2 source = host transit IP | as E1 with `<host transit IP of M1's slot>` | refused | `ip_spoof_drops` +≥1 |
 | E3 MAC = other tenant, own IP | `ip link set eth0 address <M2's MAC>`, pin the gateway, `nc -w 1 1.1.1.1 443` | refused | `mac_spoof_ipv4_drops` and `mac_spoof_drops` +≥1 |
 | E4 `M2` unaffected | read `M2`'s counters, and run A.4 from `M2` | `M2` egress works; none of its counters moved | — |
 
@@ -338,7 +346,8 @@ collection thresholds are shared by every namespace on the host
    entry for any of the 256 addresses. `M2`'s namespace count is unchanged,
    and `M2` still passes A.4.
 4. Repeat for IPv6 with 256 link-local destinations (`ping6 -c 1 -W 1
-   fe80::<n>%eth0`). Expected: `ipv6_drops` rises by at least 256. The
+   fe80::<n>%eth0`), with guest IPv6 enabled as in [§D](#d-ipv6-and-neighbour-discovery)
+   and disabled again afterwards. Expected: `ipv6_drops` rises by at least 256. The
    namespace's IPv6 neighbour table gains no entry.
 
 ## H. Per-guest limits (SEC-02 part, SEC-75 observation)
@@ -358,14 +367,18 @@ template, which is outside this window.
 
 | Case | Guest load (`M1`) | Expected at the limit | Counters and other evidence |
 |---|---|---|---|
-| H1 concurrent flows | open 1 100 held TCP flows to `1.1.1.1:443` (BusyBox `nc` in the background, exec job), paced below 100/s | flows 1 025 and later refused | `conn_limit_drops` rises; VM-namespace `nf_conntrack_count` ≈ 1 024 plus `M2`'s; host count ≈ the same again (each flow is tracked twice); `M2` opens new flows while `M1` holds the cap |
+| H1 concurrent flows | open 1 100 held TCP flows to `1.1.1.1:443` (BusyBox `nc` in the background, exec job), paced below 100/s | flows 1 025 and later refused. The kernel test holds flows to its own sink; a public peer may close idle connections that send no TLS data. If fewer than 1 024 stay open, record "cap not reached, peer closed" and do not switch to another destination | `conn_limit_drops` rises; VM-namespace `nf_conntrack_count` ≈ 1 024 plus `M2`'s; host count ≈ the same again (each flow is tracked twice); `M2` opens new flows while `M1` holds the cap |
 | H2 new-flow rate | dial `1.1.1.1:443` as fast as possible for 10 s | at most burst (200) + 100 × elapsed flows succeed | `conn_rate_drops` rises; `M2`'s new flows unaffected |
 | H3 egress bytes | parallel `curl -T` uploads to a public HTTPS sink for 20 s | throughput ≤ 50 Mbit/s × (1 + 20 %) + one second's bucket | `egress_rate_drops` rises (only if the uplink exceeds the limit) |
 | H4 ingress bytes | `curl -o /dev/null` of a large public object for 20 s | ≤ 100 Mbit/s + 20 % | `ingress_rate_drops` rises (only if reachable) |
-| H5 fragmented UDP | the F1 datagram in a loop over one replied flow | policed as whole datagrams | byte counter, not the fragment counter |
-| H6 packet rate | minimum-size UDP datagrams over one replied flow to `1.1.1.1:53` | ≤ 20 000/s + burst (5 000) | `egress_packet_drops` rises |
+| H5 fragmented UDP | *G1*: the F1 datagram in a loop over one replied flow (the probe sends a valid DNS query first and reuses the same socket; BusyBox `nc` cannot) | policed as whole datagrams | byte counter, not the fragment counter |
+| H6 packet rate | *G1*: minimum-size UDP datagrams over one replied flow to `1.1.1.1:53` (as H5) | ≤ 20 000/s + burst (5 000) | `egress_packet_drops` rises |
 | H7 spoof does not spend `M2`'s allowance | flood with `M2`'s source address (E1 set-up) | dropped before any limiter | `ip_spoof_drops` rises; `M2`'s limiter counters unchanged |
-| H8 SEC-75: unreplied UDP | one-way UDP to `1.1.1.1:53` at 500 datagrams/s for 5 s, then a TCP connection to `1.1.1.1:443` | each datagram is `ct state new`, so about 100/s pass and the rest count as `conn_rate_drops` | record `conn_rate_drops`, `conn_limit_drops` and whether the TCP connection is refused for up to 30 s (kernel-dependent; [SEC-75](../security/findings-register.md#sec-75)); record `uname -r` |
+| H8 SEC-75: unreplied UDP | one-way 1-byte UDP datagrams to `1.1.1.1:53` (shorter than a DNS header, so the resolver does not answer; check the inbound byte count stayed 0) at 500 datagrams/s for 5 s, then a TCP connection to `1.1.1.1:443` | each datagram is `ct state new`, so about 100/s pass and the rest count as `conn_rate_drops` | record `conn_rate_drops`, `conn_limit_drops` and whether the TCP connection is refused for up to 30 s (kernel-dependent; [SEC-75](../security/findings-register.md#sec-75)); record `uname -r` |
+
+Every load in this table goes to a third party (Cloudflare or a public
+sink). Run each case once, for at most the stated duration (10 s if none is
+stated), and stop as soon as the counter evidence is recorded.
 
 H1 and H8 limit only the sending guest. Any movement in `M2`'s limiter
 counters, or a failed A.4 from `M2` during H1–H8, is a stop condition and a
