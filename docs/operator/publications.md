@@ -183,6 +183,87 @@ authority: the hand-out still checks the identity the node reports at that
 moment. The gauge `agents_cloud_publication_tombstones_stranded{reason}`
 counts the same tombstones ([observability](../observability.md)).
 
+## Credential holders
+
+SNP-06/SNP-13 slices S1 and S2
+([design](../design/publication-credential-holders.md)). A **holder** is a
+platform administrator's record that one node holds the bucket credential of
+one role (`publisher` or `collector`) for one destination identity. The record
+is the authority. In this release it is **recorded and shown only**: the
+collection hand-out, reassignment, the initial collector and the stranded
+reasons are unchanged, and nothing is enforced. Enforcement (S3) and its
+default are later slices, and the default is an open human question (design
+§7 Q6).
+
+```sh
+vmctl user publication-holder list [--node NODE]
+vmctl user publication-holder grant --node NODE --role publisher|collector \
+    [--backend-id ID --backend-config-sha256 HEX --backend-scope local|independent_unqualified]
+vmctl user publication-holder revoke --holder HOLDER_ID --confirm HOLDER_ID
+```
+
+- `grant` names this control plane's configured destination unless all three
+  `--backend-*` flags are given. It refuses a node that is unknown or revoked
+  (`409 node_unknown`, `409 node_revoked`). A node has at most one live row
+  per destination identity: repeating a grant with the same role answers
+  `"replayed": true`; another role is `409 holder_role_conflict` (revoke the
+  row first). With neither flags nor a configured destination it answers
+  `409 publication_backend_unconfigured`.
+- `revoke` withdraws one row (`409 holder_not_found` for an unknown ID). A
+  repeat answers `"replayed": true`. Withdrawing a row does not touch the
+  bucket credential, which stays valid at the provider until it is rotated.
+- Revoking a node (`vmctl user node-revoke`) withdraws its live rows in the
+  same transaction. A fenced restore's bulk revocation does not, so restored
+  nodes' rows stay live and `list` shows them as `node_revoked`.
+- Each grant and withdrawal records `publication.holder.grant` or `.revoke`
+  ([audit](audit.md)). Rows are never deleted, and a row's node, identity and
+  role never change.
+- Routes: `GET /v1/publication-credential-holders[?node=ID]`,
+  `POST /v1/publication-credential-holders`,
+  `POST /v1/publication-credential-holders/revoke`. Administrators only; the
+  POSTs are step-up sensitive.
+
+### The node's own role (consistency check)
+
+A node's publication backend file may name its credential role, outside
+`destination`, so the destination identity is unchanged:
+
+```json
+{"destination": {...}, "credentials_file": "/etc/agents-cloud/publication/credentials.json", "role": "collector"}
+```
+
+A node whose file names a role sends it with each collection request as
+`credential_role`. A node whose file names none sends exactly the request of
+`REV_S3`. The control plane records the role next to the reported identity and
+`list` compares them. **A reported role never grants anything**: a node that
+reports `collector` without a holder row is handed nothing more than before.
+
+| `report_status` (live rows) | Meaning |
+|---|---|
+| `consistent` | A request in the last hour reported this identity and this role |
+| `node_revoked` | The node is revoked |
+| `not_reporting` | No collection request for an hour |
+| `identity_unreported` / `identity_mismatch` | The node reports no or another destination identity |
+| `role_unreported` | The node's file names no role (every `REV_S3` node) |
+| `role_mismatch` | The node's file names the other role |
+
+A node whose file says `"role": "publisher"` skips the stale multipart sweep,
+because a narrowed publisher credential has no multipart abort permission. If
+no node is set to `collector`, nothing sweeps: stale uploads cost space, never
+data.
+
+**Upgrade order.** Backend files are decoded strictly, so an older binary
+refuses a file that sets `role`, and an older control plane refuses a
+collection request that carries `credential_role` (`400`). Upgrade the control
+plane, `control-plane-recovery` (it reads the same backend files) and the node
+agent first, and only then set `role` in any backend file.
+
+`publication-retention` also shows, for the tombstone's collector and the
+publication's destination identity: `collector_holder_role` (its live holder
+row, if any), `collector_reported_role` (the role it last reported) and
+`collector_holders` (live `collector` holders of the identity on non-revoked
+nodes of the project's pool; `0` is omitted). These are evidence only.
+
 ## Node publication journal retention
 
 A node keeps one journal record per publication it was handed. Until this
@@ -256,8 +337,9 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
   everything and the debt stays charged. There is no total chunk-key bound.
 - A plan names at most 1,024 other publications in the project (as before);
   a larger project keeps its tombstones uncollected.
-- The control plane does not record which nodes hold which destination
-  credentials. The target node's report at hand-out is the only check.
+- The control plane records which nodes hold which destination credentials
+  ([credential holders](#credential-holders)), but does not yet enforce the
+  record: the target node's report at hand-out is still the only check.
 - Lifetime counts (SNP-33): the control plane admits at most 1,024
   publications per node and per project, counting every row ever admitted,
   and the node helper keeps at most 1,024 export references, released ones

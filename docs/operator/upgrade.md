@@ -325,6 +325,17 @@ reservation or capacity state, and nothing restarts the machine. Capacity is
 still released only by the stop, delete and recovery proofs. Rows of
 incarnations that are no longer current are deleted as new reports arrive.
 
+Migration `0080` (publication credential holders, SNP-06/SNP-13 S1 and S2;
+[publications](publications.md#credential-holders)) adds the empty
+`snapshot_publication_credential_holders` table, its two indexes and a guard
+trigger, a nullable `credential_role` column on
+`snapshot_publication_collector_reports`, and replaces the unnamed
+`snapshot_publication_collection_assignments` disposition CHECK by a named one
+that also allows `source_not_collector`. It changes no row and backfills no
+holder. Older node agents send no role and are unaffected. Do not set `role`
+in a backend file until the control plane, `control-plane-recovery` and the
+node agent are upgraded.
+
 Nodes, helpers and control planes of either version interoperate:
 - an older helper sends no class, so the node reports nothing;
 - an older node never reports;

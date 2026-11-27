@@ -1,8 +1,19 @@
 # Publication credential holders (design, SNP-06 / SNP-13 / SEC-04)
 
-Status: **Proposed.** This is a design only. No code, migration, installer or credential
-layout has changed. Decisions that belong to the human owner are in §7, and every section
-that depends on one is marked **HUMAN**.
+Status: **Proposed; slices S1 and S2 implemented** by
+[#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0080`, the holder table,
+`vmctl user publication-holder list|grant|revoke`, holder evidence in
+`publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
+publisher sweep skip; see [publications](../operator/publications.md#credential-holders)).
+Nothing is enforced: selection, reassignment and the initial collector are unchanged. S3–S5
+and the installer are not implemented. Decisions that belong to the human owner are in §7,
+and every section that depends on one is marked **HUMAN**.
+
+Implementation notes (#747): the admin commands are under `vmctl user` (like
+`node-revoke`), not `vmctl node`. Withdrawal is `revoke --holder ID`. The `rotated_by` and
+`rotated_at` columns exist but S5's `rotated` command does not yet. `source_not_collector` is
+allowed by the CHECK, but nothing writes it before S4. A fenced restore's bulk revocation
+does not withdraw holder rows; `list` shows them as `node_revoked`.
 
 Base: `codex/network-retention-integration` at `b1fe4124`. Every `path:line` citation is
 against that commit, and was re-checked unchanged at `41da46d4` (the base when this note was
