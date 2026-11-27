@@ -43,6 +43,12 @@ func (f *prelaunchHelperFake) ProbeCheckpointResumeRefusal(_ context.Context, q 
 	}
 	return r, nil
 }
+
+// AbortCheckpointReceipt serves the handler; this fake's receipts are always fresh.
+func (f *prelaunchHelperFake) AbortCheckpointReceipt(ctx context.Context, c hostruntime.CheckpointAbortCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointAbortResult], error) {
+	r, e := f.AbortCheckpoint(ctx, c)
+	return hostruntime.ExecutedReceipt[hostruntime.CheckpointAbortResult]{Result: r}, e
+}
 func (f *prelaunchHelperFake) AbortCheckpoint(_ context.Context, c hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, error) {
 	f.calls++
 	r := hostruntime.CheckpointAbortResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), SourceExit: c.Refusal.SourceExit, OwnershipRevision: 1, CompletedAt: time.Now().UTC()}

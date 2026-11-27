@@ -1,0 +1,78 @@
+# Reviewed scheduled control-plane backup (OPS-03), shipped in the signed release
+# archive (share/systemd/agents-cloud-control-plane-backup.service) together with
+# its timer. Installing and enabling them is an explicit operator step; nothing in
+# the product copies, enables or starts these units.
+#
+# One run: control-plane-recovery scheduled-backup takes a consistent backup into a
+# new entry under /var/lib/agents-cloud-backup, checks its digests, restores it into
+# a random scratch database and compares the inventory, seals it when an encryption
+# key is configured, writes the verification record, runs the optional off-site
+# hook, applies bounded retention and rewrites status.json and the optional metrics
+# textfile. See docs/runbooks/control-plane-backup-schedule.md.
+#
+# Expected layout (in addition to the control-plane service's):
+#   /etc/agents-cloud/backup.json               schedule configuration, root-owned
+#                                               0644 (paths and bounds only)
+#   /etc/agents-cloud/backup-verify.url         scratch-server URL (role may CREATE
+#                                               DATABASE), owned by agents-cloud-cp, 0600
+#   /etc/agents-cloud/backup.key                optional backup encryption key,
+#                                               owned by agents-cloud-cp, 0600
+#   /var/lib/agents-cloud-backup                created by StateDirectory= below, 0700
+#   /var/lib/agents-cloud-backup-metrics        optional textfile directory, created
+#                                               by the operator, owned by
+#                                               agents-cloud-cp, 0755
+# The job runs as the control-plane account because the database URL file and the
+# authority key files must be owned by the user that reads them.
+[Unit]
+Description=Agents Cloud scheduled control-plane backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=agents-cloud-cp
+Group=agents-cloud-cp
+ExecStart=/opt/agents-cloud/bin/control-plane-recovery scheduled-backup --schedule /etc/agents-cloud/backup.json
+UMask=0077
+# Bounded by the schedule's own "timeout" (default 1h); this is the outer limit.
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle
+StateDirectory=agents-cloud-backup
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=-/var/lib/agents-cloud-backup-metrics
+InaccessiblePaths=-/etc/agents-cloud-services -/var/lib/agents-cloud-node -/run/agents-cloud-helper
+
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+PrivateIPC=yes
+KeyringMode=private
+
+# TCP and Unix sockets for PostgreSQL (and an off-site hook, if configured).
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM

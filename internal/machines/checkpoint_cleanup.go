@@ -30,6 +30,9 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-delete:"+project+":"+key); e != nil {
 		return empty, false, e
 	}
@@ -282,7 +285,9 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 	defer tx.Rollback()
 	var id string
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE cleanup_operation_id=$1`, input.Command.OperationID).Scan(&id); e != nil {
-		return empty, false, e
+		// An unknown cleanup gets the answer another node's gets from
+		// checkpointNode, not 503 (SEC-66, the SEC-61 rule).
+		return empty, false, nodeRecord(e)
 	}
 	r, e := checkpointNode(ctx, tx, leaf, id)
 	if e != nil {

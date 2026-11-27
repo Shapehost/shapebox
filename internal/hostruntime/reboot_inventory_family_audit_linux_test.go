@@ -1,0 +1,240 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// rebootInventoryOwnerFamilyAudit is the CKP-06 family audit
+// (docs/reboot-inventory-reader.md, "Family audit"): every directory a helper
+// writes under fleet/<owner>/, with the inventory's verdict. An empty value
+// means accepted by an adapter; any other value is the exact refusal reason
+// for that family directory.
+var rebootInventoryOwnerFamilyAudit = map[string]string{
+	"persistent":                    "",
+	"persistent-ownership":          "",
+	"persistent-lineage":            "",
+	"persistent-checkpoints":        "",
+	"persistent-disks":              "",
+	persistentShutdownFamily:        "",
+	tenantNetworkReleasedFamily:     "",
+	persistentRecoveryFamily:        "",
+	"checkpoint-artifacts":          "",
+	"checkpoint-captures":           "",
+	"checkpoint-collections":        "",
+	"checkpoint-cleanup-files":      "",
+	"guest-exec":                    "",
+	"guest-exec-jobs":               "",
+	execRetirementFamily:            "",
+	guestFileFamily:                 "",
+	fleetRetiredRouteFamily:         "",
+	resumeRetirementFamily:          "",
+	resumeQuarantineFamily:          "",
+	resumeDisposalFamily:            "",
+	resumeRetirementRefusalFamily:   "",
+	ordinaryRecoveryFamily:          "",
+	ordinaryDisposalFamily:          "",
+	ordinaryQuarantineFamily:        "",
+	ordinaryCleanupFamily:           "",
+	persistentDeletionFamily:        RecoveryRefusalDeletedOwnerHistory,
+	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
+	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
+	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery
+	// families wait for CKP-10 Q6, checkpoint-deletions for a
+	// checkpoint-deleted owner class.
+	checkpointCleanupFamily:              RecoveryRefusalCheckpointCleanupHistory,
+	"checkpoint-cold-recovery":           RecoveryRefusalColdRecoveryHistory,
+	"checkpoint-cold-disposal":           RecoveryRefusalColdRecoveryHistory,
+	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
+	"checkpoint-cold-contained-recovery": RecoveryRefusalColdRecoveryHistory,
+}
+
+// rebootInventoryOwnerFamilyRefusal is the reason the walker gives an owner
+// family directory it does not inventory, in its own order.
+func rebootInventoryOwnerFamilyRefusal(family string) string {
+	switch {
+	case inventoryTransitionFamily(family):
+		return RecoveryRefusalTransitionHistory
+	case family == persistentDeletionFamily:
+		return RecoveryRefusalDeletedOwnerHistory
+	case family == checkpointCleanupFamily:
+		return RecoveryRefusalCheckpointCleanupHistory
+	case inventoryColdRecoveryFamily(family):
+		return RecoveryRefusalColdRecoveryHistory
+	case inventoryRefusedOwnerFamilies[family] != "":
+		return inventoryRefusedOwnerFamilies[family]
+	}
+	return "unsupported_family"
+}
+
+// rebootInventoryRootContextAudit covers children of the registered root.
+var rebootInventoryRootContextAudit = map[string]string{
+	"fleet":                         "",
+	"persistent-network":            "",
+	"qualification":                 "",
+	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
+	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
+	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
+	// The legacy single-manager smoke journal (fence.go, journal.go).
+	"operations": "unsupported_root_context",
+	"runs":       "unsupported_root_context",
+}
+
+// rebootInventoryNonFamilyLiterals are matched by the source scan but are not
+// directories under an owner or the root.
+var rebootInventoryNonFamilyLiterals = map[string]string{
+	"quarantine-source": "durableSyncDir label of a quarantine source parent",
+}
+
+// TestRebootInventoryFamilyAuditCoversWriters scans the runtime sources for
+// every directory literal joined to a workspace, target or source directory
+// and requires each to be classified by the audit, and checks the audit
+// against the reader's own tables.
+func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := regexp.MustCompile(`(?:Workspace|workspace|target|source), "([a-z][a-z0-9-]*)"`)
+	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), "([a-z][a-z0-9-]*)"`)
+	// A family named by a constant (fleetRetiredRouteFamily,
+	// tenantNetworkReleasedFamily, ...) is joined by identifier, so the
+	// identifier forms are resolved through the package's string constants.
+	joinedName := regexp.MustCompile(`(?:Workspace|workspace|target|source), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	madeName := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([a-z][a-z0-9-]*)"\s*$`)
+	alias := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$`)
+	found := map[string]bool{}
+	constants := map[string]string{}
+	aliases := map[string]string{}
+	var names []string
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, re := range []*regexp.Regexp{joined, made} {
+			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+				found[m[1]] = true
+			}
+		}
+		for _, m := range constant.FindAllStringSubmatch(string(raw), -1) {
+			constants[m[1]] = m[2]
+		}
+		for _, m := range alias.FindAllStringSubmatch(string(raw), -1) {
+			aliases[m[1]] = m[2]
+		}
+		for _, re := range []*regexp.Regexp{joinedName, madeName} {
+			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+				names = append(names, m[1])
+			}
+		}
+	}
+
+	for _, identifier := range names {
+		for hops := 0; hops < 4 && constants[identifier] == ""; hops++ {
+			identifier = aliases[identifier]
+		}
+		if literal := constants[identifier]; literal != "" {
+			found[literal] = true
+
+		}
+	}
+	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily} {
+		if !found[family] {
+			t.Errorf("constant-named family %s not found by the source scan", family)
+		}
+	}
+	for literal := range found {
+		_, owner := rebootInventoryOwnerFamilyAudit[literal]
+		_, root := rebootInventoryRootContextAudit[literal]
+		_, other := rebootInventoryNonFamilyLiterals[literal]
+		if !owner && !root && !other && !inventoryTransitionFamily(literal) {
+			t.Errorf("runtime directory literal %q is not in the family audit", literal)
+		}
+	}
+	for family, reason := range rebootInventoryOwnerFamilyAudit {
+		supported := inventorySupportedFamily(family)
+		switch {
+		case reason == "" && !supported:
+			t.Errorf("%s audited as accepted but not inventoried", family)
+		case reason != "" && supported:
+			t.Errorf("%s audited as refused but inventoried", family)
+		case reason != "" && rebootInventoryOwnerFamilyRefusal(family) != reason:
+			t.Errorf("%s: reader refuses %q, audit %q", family, rebootInventoryOwnerFamilyRefusal(family), reason)
+		}
+	}
+	for family := range inventoryRefusedOwnerFamilies {
+		if _, ok := rebootInventoryOwnerFamilyAudit[family]; !ok {
+			t.Errorf("refused family %s missing from the audit", family)
+		}
+	}
+	for child, reason := range inventoryRefusedRootContexts {
+		if rebootInventoryRootContextAudit[child] != reason {
+			t.Errorf("root context %s: table %q, audit %q", child, reason, rebootInventoryRootContextAudit[child])
+		}
+	}
+}
+
+// TestRebootInventoryRefusesUnadaptedFamiliesByName places each refused
+// family and root context, as an empty directory, in an otherwise valid root
+// and requires its typed refusal at exactly that path.
+func TestRebootInventoryRefusesUnadaptedFamiliesByName(t *testing.T) {
+	type place struct{ name, relative, reason string }
+	var places []place
+	for family, reason := range rebootInventoryOwnerFamilyAudit {
+		if reason != "" {
+			places = append(places, place{"owner/" + family, "fleet/%/" + family, reason})
+		}
+	}
+	for _, family := range []string{"checkpoint-transition-retirements", "checkpoint-transition-quarantine"} {
+		places = append(places, place{"owner/" + family, "fleet/%/" + family, RecoveryRefusalTransitionHistory})
+	}
+	for child, reason := range rebootInventoryRootContextAudit {
+		if reason != "" {
+			places = append(places, place{"root/" + child, child, reason})
+		}
+	}
+	sort.Slice(places, func(i, j int) bool { return places[i].name < places[j].name })
+	for _, p := range places {
+		t.Run(p.name, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			owner := strings.Repeat("a", 32)
+			add(owner, owner, 65536)
+			q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+			if _, e := InspectRecoveryInventory(context.Background(), q); e != nil {
+				t.Fatal("baseline refused", e)
+			}
+			relative := strings.ReplaceAll(p.relative, "%", owner)
+			if e := os.Mkdir(filepath.Join(q.FleetProfile.Workspace, relative), 0700); e != nil {
+				t.Fatal(e)
+			}
+			_, e := InspectRecoveryInventory(context.Background(), q)
+			var refusal *RecoveryInventoryRefusal
+			if !errors.As(e, &refusal) || !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatalf("not refused: %v", e)
+			}
+			if refusal.Path != relative {
+				t.Fatalf("refusal at %q, want %q", refusal.Path, relative)
+			}
+			if refusal.Reason != p.reason {
+				t.Fatalf("refusal %q, want %q", refusal.Reason, p.reason)
+			}
+		})
+	}
+}

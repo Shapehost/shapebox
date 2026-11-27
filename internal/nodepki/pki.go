@@ -23,6 +23,10 @@ import (
 
 const MaxPEMBytes = 16384
 
+// CertificateLifetime is the validity of every issued node certificate. The
+// issuer refuses to issue once the CA cannot cover a whole one (CanCover).
+const CertificateLifetime = time.Hour
+
 var nodeIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
 type Issuer struct {
@@ -183,7 +187,7 @@ func (i *Issuer) issueAt(csr *x509.CertificateRequest, nodeID, pool string, now 
 	if !supported(checked.PublicKey) {
 		return nil, nil, errors.New("unsupported CSR key")
 	}
-	if now.Before(i.certificate.NotBefore) || !now.Add(time.Hour).Before(i.certificate.NotAfter) {
+	if !i.CanCover(now) {
 		return nil, nil, errors.New("CA validity cannot cover node certificate")
 	}
 	id, err := serial()
@@ -191,13 +195,24 @@ func (i *Issuer) issueAt(csr *x509.CertificateRequest, nodeID, pool string, now 
 		return nil, nil, err
 	}
 	identity := &url.URL{Scheme: "spiffe", Host: "agents-cloud", Path: "/nodes/" + nodeID}
-	cert := &x509.Certificate{SerialNumber: id, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), URIs: []*url.URL{identity}, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	cert := &x509.Certificate{SerialNumber: id, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(CertificateLifetime), URIs: []*url.URL{identity}, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, cert, i.certificate, checked.PublicKey, i.key)
 	if err != nil {
 		return nil, nil, err
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), append([]byte(nil), i.caPEM...), nil
 }
+
+// CanCover reports whether the CA is valid at now and still valid when a node
+// certificate issued at now expires: the rule issueAt enforces. Once it is
+// false, enrollment, rotation and expired-certificate recovery all fail.
+func (i *Issuer) CanCover(now time.Time) bool {
+	return !now.Before(i.certificate.NotBefore) && now.Add(CertificateLifetime).Before(i.certificate.NotAfter)
+}
+
+// NotBefore and NotAfter are the CA certificate's validity bounds.
+func (i *Issuer) NotBefore() time.Time { return i.certificate.NotBefore }
+func (i *Issuer) NotAfter() time.Time  { return i.certificate.NotAfter }
 
 // Convenience APIs keep key generation on the agent and CA loading on the server.
 func LoadIssuer(certPEM, keyPEM []byte) (*Issuer, error) { return NewIssuer(certPEM, keyPEM) }

@@ -33,7 +33,6 @@ record.
 | --- | --- |
 | The shipped control-plane unit (`share/systemd/agents-cloud-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The unit has only static checks: source tests, plus `systemd-analyze verify` (no warnings) and `systemd-analyze security` (exposure 1.4) with Debian 13's systemd, not Ubuntu 24.04's. It has not been started on an installed host. | `packaging/systemd/`, [install](install.md#control-plane-service-unit) |
 | The node `agents-cloud` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. The control-plane `agents-cloud-cp` account has a shipped `sysusers.d` file, but nothing applies it. | `internal/serviceinstall/account.go`, `packaging/sysusers.d/` |
-| Expired-certificate recovery tickets cannot be cancelled (enrollment tickets can). They expire after at most 600 seconds. | `internal/enrollment/certificate_recovery.go` |
 | Fresh persistent-install workflow qualification is pending, and native amd64 runtime is unqualified. | [linux-user-workflow](../runbooks/linux-user-workflow.md), tracker M1-03 |
 
 ## Upgrade and maintenance
@@ -53,7 +52,7 @@ record.
 | Gap | Evidence |
 | --- | --- |
 | Execution-key rotation is unqualified. Since [PR #368](https://github.com/ccycv/agents-cloud/pull/368) (`15f485d3`), the helper runtime trust accepts `retired_public_keys` (at most four, verification only) and picks the key named by each grant's `key_id`, so the cut-over itself needs no helper restart. Staging the retired key still needs one helper restart before the rotation, side-effecting helper operations re-verify retained records only under the current request's key (mixed-key history fails closed), no product command performs the rotation, and the rotation drill has not run on an installed node. | `internal/serviceinstall/runtime_config.go`, `internal/machines/execution_key_rotation.go`, [resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation) |
-| No node CA or execution-key rotation feature. After a fenced restore, both installations hold the same keys. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes) |
+| No node CA or execution-key rotation feature ([OPS-05](../security/findings-register.md#ops-05) K2–K8). A fenced restore now gives the target fresh keys (K1); after a takeover the restored installation still holds the source's keys. Before a node CA expires, the only path is the interim, undrilled [node CA replacement](../runbooks/node-ca-replacement.md) (OPS-36): re-enroll every node under a new CA. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes) |
 | Development TLS certificates (30 days) are not rotated, and the initializer cannot renew them. | [Compose](../control-plane-compose.md) |
 
 ## Uninstall
@@ -69,6 +68,7 @@ record.
 | Gap | Evidence |
 | --- | --- |
 | Remote retention, collection and multipart cleanup are not qualified on an independent provider (P0-11): delete/list consistency, versioning and object lock are untested. Evidence is local PostgreSQL and SeaweedFS only. | [publications](publications.md), [M4 report](../reports/m4-remote-retention-gc-2026-11-17.md) |
+| Every node holding the publication credential can delete any publication object. Readers refuse overwritten or rolled-back objects, but a deletion is found only when that publication is read, and is permanent without bucket versioning. Versioning and object lock are reported (opt-in `publication_bucket_check`) but not required by default (D-05). The narrowed per-role policy is a proposal. | [bucket protection](bucket-protection.md) |
 | The control plane does not record which nodes hold which destination credentials. A reassigned collector is checked only by the identity it reports when it asks for work. | `internal/machines/publication_collection_reassign.go` |
 | `source_declared_lost` is an unverified administrator declaration. There is no product "node lost" state. | [publications](publications.md#collection-when-the-collector-node-is-lost) |
 | Restore onto a second host with the source unavailable (M4-02) has no installed or second-host acceptance. | tracker M4-02 |
@@ -79,10 +79,10 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| No dashboards, alert rules or distributed tracing. Metrics listeners are unauthenticated plain HTTP. | [observability](../observability.md#remaining-work) |
+| Alert rules exist ([OPS-04](../security/findings-register.md#ops-04), partial), but nothing delivers an alert to a person: routing to a pager or channel needs an operator decision, and no installed Prometheus has evaluated the rules. Grafana dashboards and log-based trace context (`traceparent`) exist but are checked only against the source; no installed Grafana has rendered the dashboards, and no span exporter or tracing backend is chosen. Metrics listeners are unauthenticated plain HTTP. | [observability](../observability.md#alerting-minimum), [alerts runbook](../runbooks/alerts.md) |
 | No product log retention or shipping configuration. | [diagnostics](diagnostics.md) |
 | No multi-day soak has run. | [soak](../runbooks/soak.md) |
-| No backup scheduling, retention or off-site copies, and no installed DR drill. Node-side state is not backed up. | [disaster recovery](../runbooks/disaster-recovery.md#remaining-gates) |
+| Scheduled control-plane backups exist in source only ([OPS-03](../security/findings-register.md#ops-03), partial): a daily timer with a scratch-database restore check, optional sealing, bounded retention and alerts, never run on an installed host. There is no off-site copy (only an optional operator hook, no destination: D-05), no product retention policy (D-06) and no installed DR drill. Node-side state is not backed up; lost nodes are re-enrolled. | [scheduled backups](../runbooks/control-plane-backup-schedule.md#remaining-gates), [DR drill](../runbooks/control-plane-dr-drill.md), [disaster recovery](../runbooks/disaster-recovery.md#remaining-gates) |
 | No high availability for the control plane. | [Compose](../control-plane-compose.md) |
 | Long-running guest exec jobs are source-only. No shipped image has the job-capable guest agent: every job is refused `unsupported_by_guest` until the Linux and desktop rootfs are rebuilt and qualified. Jobs are not lab-qualified, have no output streaming, and refuse suspend/checkpoint while active. | [guest exec jobs](guest-exec-jobs.md#compatibility-and-rebuilds) |
 
@@ -99,3 +99,4 @@ with unit and PostgreSQL tests, not installed-host evidence.
 | Enrollment tickets could not be cancelled. | `vmctl user enrollment-ticket-cancel`, `POST /v1/node-enrollments/{id}/cancel` ([nodes](nodes.md#cancelling-a-ticket)). |
 | Node inventory failed above 1,000 nodes. | Cursor pagination: `GET /v1/nodes?limit=N&after=ID`, and `vmctl user nodes` follows it ([nodes](nodes.md#inventory)). |
 | Node revocation had no `vmctl` subcommand. | `vmctl user node-revoke --node ID --confirm ID` ([nodes](nodes.md#revocation)). |
+| Expired-certificate recovery tickets could not be cancelled (register INS-08). | `vmctl user certificate-recovery-cancel`, `POST /v1/nodes/{node}/certificate-recoveries/{id}/cancel` ([nodes](nodes.md#cancelling-a-certificate-recovery-ticket)). |

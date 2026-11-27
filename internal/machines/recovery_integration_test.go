@@ -6,16 +6,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -23,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -312,6 +316,68 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 	return recoverySource{dir: dir, db: db, ctx: ctx, schema: schema, cfg: cfg, caCert: caCert, backend: backend, mem: mem, pubBackend: pubBackend}
 }
 
+// compactedRecoveryAnchor is §5 item 9 of
+// docs/qualification-anchor-retention.md: one accepted generation of the
+// source's node, compacted into the anchor ledger before the backup.
+type compactedRecoveryAnchor struct {
+	node, generation string
+	host             hostruntime.HostGeneration
+	hostRaw          []byte
+}
+
+func seedCompactedRecoveryAnchor(t *testing.T, ctx context.Context, db *sql.DB) compactedRecoveryAnchor {
+	t.Helper()
+	var a compactedRecoveryAnchor
+	if err := db.QueryRowContext(ctx, `SELECT id FROM nodes ORDER BY id LIMIT 1`).Scan(&a.node); err != nil {
+		t.Fatal(err)
+	}
+	prior := restartReceiptFixture(t)
+	prior.HostGeneration.CgroupInode = 515151
+	prior.OperationID = strings.Repeat("d", 32)
+	raw, digest := sealRestartReceipt(t, &prior)
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until) VALUES($1,$2,$1,1,$3,clock_timestamp()-interval '3 days',clock_timestamp()-interval '3 days'+interval '5 minutes',$4,$5::jsonb,clock_timestamp()-interval '3 days'+interval '16 seconds',clock_timestamp()-interval '3 days'+interval '15 minutes')`, prior.OperationID, a.node, prior.GenerationSHA256, digest, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	compactQualificationForTest(t, ctx, db, prior.OperationID, 0)
+	a.generation, a.host = prior.GenerationSHA256, *prior.HostGeneration
+	a.hostRaw, _ = json.Marshal(prior.HostGeneration)
+	a.check(t, ctx, db)
+	return a
+}
+
+// check reads the compacted generation through every historical reader
+// (R1's ledger path, the R2/R3 pair reader, the R4 set) and checks that the
+// ledger row, its digest and tombstone, and the ledger guards are present.
+func (a compactedRecoveryAnchor) check(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if g, err := restartPriorGeneration(ctx, tx, a.node, a.generation); err != nil || !reflect.DeepEqual(g, a.host) {
+		t.Fatal("restart's ledger read of the compacted generation", err)
+	}
+	if pair, err := acceptedQualificationPair(ctx, tx, a.node, a.generation, a.hostRaw); err != nil || !pair {
+		t.Fatal("pair reader of the compacted generation", pair, err)
+	}
+	set, err := rebootOldBootGenerations(ctx, tx, a.node, a.host.BootID, a.host.WorkspaceDevice, a.host.WorkspaceInode)
+	found := false
+	for _, g := range set {
+		found = found || g == a.generation
+	}
+	if err != nil || !found {
+		t.Fatal("v3 set of the compacted generation", set, err)
+	}
+	var live, ledger, guards int
+	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2),(SELECT count(*) FROM node_qualification_anchors a JOIN node_qualification_tombstones t ON t.node_id=a.node_id AND t.id=a.challenge_id WHERE a.node_id=$1 AND a.generation_sha256=$2 AND a.host_generation_digest=encode(sha256(convert_to(a.host_generation::text,'UTF8')),'hex')),(SELECT count(*) FROM pg_trigger WHERE tgrelid='node_qualification_anchors'::regclass AND NOT tgisinternal AND tgenabled='O')`, a.node, a.generation).Scan(&live, &ledger, &guards); err != nil || live != 0 || ledger != 1 || guards != 4 {
+		t.Fatal("compacted generation's rows and guards", live, ledger, guards, err)
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM node_qualification_anchors`); err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatal("ledger delete accepted", err)
+	}
+}
+
 // TestControlPlaneDisasterRecovery takes a consistent backup with a wrapped
 // key export, then exercises refusals and fenced and takeover restores into
 // separate fresh databases.
@@ -323,6 +389,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	src := seedRecoverySource(t, recoveryDir(t))
 	db, ctx, schema, srcCfg, caCert, backend, mem, pubBackend := src.db, src.ctx, src.schema, src.cfg, src.caCert, src.backend, src.mem, src.pubBackend
 	var err error
+	anchor := seedCompactedRecoveryAnchor(t, ctx, db)
 
 	out := recoveryDir(t)
 	// OPS-15: a key-less installation's backup could never be restored, so it
@@ -338,6 +405,9 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	manifest, err := cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: srcCfg, Output: filepath.Join(out, "backup"), PostgresBin: pgBin, Timeout: 5 * time.Minute})
 	if err != nil {
 		t.Fatal("backup", err)
+	}
+	if !strings.HasPrefix(manifest.PgDump, "pg_dump (PostgreSQL) ") {
+		t.Fatal("manifest does not record the pg_dump version", manifest.PgDump)
 	}
 	if manifest.Artifacts.References != 1 || manifest.Inventory.Tables < 70 || manifest.Migrations.Version != migrations.Version || manifest.Keys.NodeCACertSHA256 == "" {
 		t.Fatal("backup manifest", manifest.Artifacts, manifest.Inventory, manifest.Migrations.Version)
@@ -363,15 +433,40 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	}
 	admin := stdlib.OpenDB(*adminCfg)
 	t.Cleanup(func() { admin.Close() })
+	// OPS-05 K1: a fenced restore takes no key bundle; it makes fresh keys.
 	opts := func(target freshTarget) cprecovery.RestoreOptions {
-		return cprecovery.RestoreOptions{Backup: backupDir, KeyBundle: bundle, WrappingKey: wrap, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: cprecovery.ModeFenced, Backends: backends, Timeout: 5 * time.Minute}
+		return cprecovery.RestoreOptions{Backup: backupDir, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: cprecovery.ModeFenced, Backends: backends, Timeout: 5 * time.Minute}
+	}
+	verified, err := cprecovery.VerifyBackup(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attest := filepath.Join(recoveryDir(t), "attestation.json")
+	rawAttest, _ := json.Marshal(cprecovery.Attestation{Version: 1, BackupManifestSHA256: verified.ManifestSHA256, OriginalOrigin: srcCfg.ExternalOrigin, OriginalFencedBy: "integration test: source database role closed to writers", OriginalFencedAt: time.Now().UTC(), NoWritesAfterBackup: true})
+	writePrivate(t, attest, rawAttest)
+	takeover := func(target freshTarget) cprecovery.RestoreOptions {
+		o := opts(target)
+		o.Mode, o.KeyBundle, o.WrappingKey, o.AttestationPath = cprecovery.ModeTakeover, bundle, wrap, attest
+		return o
+	}
+	srcCAKey, _ := os.ReadFile(srcCfg.NodeCAKeyFile)
+	srcExecKey, _ := os.ReadFile(srcCfg.ExecutionSigningKeyFile)
+	srcSigner, err := executiongrant.NewSigner(srcExecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := cprecovery.VerifyKeyBundle(backupDir, bundle, wrap); err != nil || id != manifest.Keys {
+		t.Fatal("key bundle does not verify in custody", err)
 	}
 
 	t.Run("refusals leave the target untouched", func(t *testing.T) {
 		target := newTarget(t, admin, restoreURL, schema, "https://restored.dr.test")
 		tdb := openTarget(t, target.dsn)
 		cases := map[string]func(*cprecovery.RestoreOptions){
-			"missing artifact backend": func(o *cprecovery.RestoreOptions) { o.Backends = nil },
+			"fenced with the source key bundle": func(o *cprecovery.RestoreOptions) { o.KeyBundle, o.WrappingKey = bundle, wrap },
+			"fenced with only a wrapping key":   func(o *cprecovery.RestoreOptions) { o.WrappingKey = wrap },
+			"unknown source key disposition":    func(o *cprecovery.RestoreOptions) { o.SourceExecutionKey = "kept" },
+			"missing artifact backend":          func(o *cprecovery.RestoreOptions) { o.Backends = nil },
 			"missing chunk": func(o *cprecovery.RestoreOptions) {
 				damaged := &recoveryMemoryBackend{objects: map[string][]byte{}}
 				skipped := false
@@ -384,7 +479,8 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 				}
 				o.Backends = map[cprecovery.BackendKey]snapshotpublication.Backend{{ID: pubBackend.ID, ConfigSHA256: pubBackend.ConfigSHA256}: damaged}
 			},
-			"keys of another installation": func(o *cprecovery.RestoreOptions) {
+			"takeover with keys of another installation": func(o *cprecovery.RestoreOptions) {
+				*o = takeover(target)
 				other := recoveryDir(t)
 				otherCfg := srcCfg
 				otherCfg.NodeCACertFile, otherCfg.NodeCAKeyFile, otherCfg.ExecutionSigningKeyFile = filepath.Join(other, "ca.crt"), filepath.Join(other, "ca.key"), filepath.Join(other, "exec.key")
@@ -398,8 +494,16 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			"missing key bundle":        func(o *cprecovery.RestoreOptions) { o.KeyBundle = filepath.Join(keyDir, "absent") },
-			"takeover without evidence": func(o *cprecovery.RestoreOptions) { o.Mode = cprecovery.ModeTakeover },
+			"takeover with a missing key bundle": func(o *cprecovery.RestoreOptions) {
+				*o = takeover(target)
+				o.KeyBundle = filepath.Join(keyDir, "absent")
+			},
+			"takeover without a key bundle": func(o *cprecovery.RestoreOptions) { *o = takeover(target); o.KeyBundle = "" },
+			"takeover with a disposition": func(o *cprecovery.RestoreOptions) {
+				*o = takeover(target)
+				o.SourceExecutionKey = cprecovery.SourceExecutionKeyCompromised
+			},
+			"takeover without evidence": func(o *cprecovery.RestoreOptions) { *o = takeover(target); o.AttestationPath = "" },
 		}
 		for name, edit := range cases {
 			o := opts(target)
@@ -410,11 +514,31 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			if schemaExists(t, tdb, schema) {
 				t.Fatal(name, "modified the target")
 			}
-			for _, p := range []string{target.cfg.RecoveryReceiptFile, target.cfg.NodeCAKeyFile} {
+			for _, p := range []string{target.cfg.RecoveryReceiptFile, target.cfg.NodeCACertFile, target.cfg.NodeCAKeyFile, target.cfg.ExecutionSigningKeyFile} {
 				if _, err := os.Lstat(p); err == nil {
 					t.Fatal(name, "wrote target files")
 				}
 			}
+		}
+		// pg_restore of another major than the target server is refused
+		// before pg_restore runs (#710 review: 17 into 16 fails part-way).
+		var server int
+		if err := tdb.QueryRow(`SELECT current_setting('server_version_num')::int/10000`).Scan(&server); err != nil {
+			t.Fatal(err)
+		}
+		o := opts(target)
+		o.PostgresBin = otherMajorTools(t, server+1)
+		_, err := cprecovery.Restore(ctx, o)
+		var mismatch *cprecovery.VersionMismatchError
+		if !errors.As(err, &mismatch) || !errors.Is(err, cprecovery.ErrRefused) || mismatch.Stage != "target_preflight" || mismatch.ToolMajor != server+1 || mismatch.AgainstMajor != server ||
+			!strings.Contains(err.Error(), fmt.Sprintf("use PostgreSQL %d client tools", server)) {
+			t.Fatal("other-major pg_restore not refused", err)
+		}
+		if schemaExists(t, tdb, schema) {
+			t.Fatal("other-major pg_restore modified the target")
+		}
+		if _, err := os.Lstat(target.cfg.RecoveryReceiptFile); err == nil {
+			t.Fatal("other-major refusal wrote a receipt")
 		}
 		if _, err := tdb.Exec(`CREATE SCHEMA ` + pgx.Identifier{schema}.Sanitize()); err != nil {
 			t.Fatal(err)
@@ -435,6 +559,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			t.Fatal("receipt", receipt)
 		}
 		tdb := openTarget(t, target.dsn)
+		anchor.check(t, ctx, tdb)
 		var active, sessions, bootstrap int
 		if err = tdb.QueryRow(`SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+(SELECT count(*) FROM node_certificates WHERE status<>'retired'),(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),(SELECT count(*) FROM auth_bootstrap WHERE consumed_at IS NULL AND expires_at>clock_timestamp())`).Scan(&active, &sessions, &bootstrap); err != nil || active != 0 || sessions != 0 || bootstrap != 0 {
 			t.Fatal("fencing incomplete", active, sessions, bootstrap, err)
@@ -455,8 +580,38 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		}
 		installedCA, _ := os.ReadFile(target.cfg.NodeCACertFile)
 		installedSigner, err := executiongrant.LoadSigner(target.cfg.ExecutionSigningKeyFile)
-		if err != nil || loaded.CheckKeys(installedCA, installedSigner.PublicKey()) != nil || !bytes.Equal(installedCA, caCert) {
+		if err != nil || loaded.CheckKeys(installedCA, installedSigner.PublicKey()) != nil {
 			t.Fatal("installed keys", err)
+		}
+		// OPS-05 K1: the target's authority is its own. Its CA and execution
+		// key differ from the source's, the receipt keeps the source identity as
+		// history, and no source private key material reaches the target.
+		installedCAKey, _ := os.ReadFile(target.cfg.NodeCAKeyFile)
+		if bytes.Equal(installedCA, caCert) || bytes.Equal(installedCAKey, srcCAKey) || installedSigner.PublicKey() == srcSigner.PublicKey() {
+			t.Fatal("fenced restore installed the source authority keys")
+		}
+		// The source CA's key identity travels from the manifest into the
+		// receipt, so the gate also refuses a CA re-signed with that key.
+		if loaded.SourceKeys == nil || *loaded.SourceKeys != manifest.Keys || manifest.Keys.NodeCASPKISHA256 == "" || loaded.Keys.NodeCASPKISHA256 == "" || loaded.Keys.NodeCASPKISHA256 == manifest.Keys.NodeCASPKISHA256 || loaded.Keys == manifest.Keys || loaded.Keys.NodeCACertSHA256 == manifest.Keys.NodeCACertSHA256 || loaded.Keys.ExecutionSigningPublicKey == manifest.Keys.ExecutionSigningPublicKey || loaded.SourceExecutionKey != cprecovery.SourceExecutionKeyRetained {
+			t.Fatal("receipt key history", loaded.Keys, loaded.SourceKeys, loaded.SourceExecutionKey)
+		}
+		assertNoKeyMaterial(t, target.dir, srcCAKey, srcExecKey)
+		// The startup gate refuses the source keys, alone or mixed in.
+		if loaded.CheckKeys(caCert, srcSigner.PublicKey()) == nil || loaded.CheckKeys(caCert, installedSigner.PublicKey()) == nil || loaded.CheckKeys(installedCA, srcSigner.PublicKey()) == nil {
+			t.Fatal("startup gate accepted the source keys")
+		}
+		// The source execution key is verification-only history, so retained
+		// records signed by it still verify for inspection and cleanup.
+		retired, err := loaded.ExecutionRetiredKeys(target.cfg.ExecutionRetiredPublicKeys)
+		if err != nil || !reflect.DeepEqual(retired, []string{srcSigner.PublicKey()}) {
+			t.Fatal("restored retired keys", retired, err)
+		}
+		restoredStore, err := NewStoreWithExecutionKeys(tdb, installedSigner, retired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !restoredStore.verifyRetainedGrant(sourceGrant(t, tdb, srcSigner)) {
+			t.Fatal("a retained source grant no longer verifies after a fenced restore")
 		}
 		if _, err = cprecovery.Restore(ctx, opts(target)); err == nil {
 			t.Fatal("second restore into the same installation accepted")
@@ -495,26 +650,141 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("takeover keeps node identities", func(t *testing.T) {
-		v, err := cprecovery.VerifyBackup(backupDir)
+	t.Run("fenced restore after a key compromise", func(t *testing.T) {
+		target := newTarget(t, admin, restoreURL, schema, "https://restored.dr.test")
+		// A target configuration that lists the compromised key is refused
+		// before the target is touched.
+		listing := target.cfg
+		listing.ExecutionRetiredPublicKeys = []string{srcSigner.PublicKey()}
+		o := opts(target)
+		o.SourceExecutionKey = cprecovery.SourceExecutionKeyCompromised
+		o.TargetConfigPath = writeServerConfig(t, recoveryDir(t), listing)
+		if _, err := cprecovery.Restore(ctx, o); !errors.Is(err, cprecovery.ErrRefused) || !strings.Contains(err.Error(), "compromised source execution key") {
+			t.Fatal("target listing the compromised key accepted", err)
+		}
+		tdb := openTarget(t, target.dsn)
+		if schemaExists(t, tdb, schema) {
+			t.Fatal("refusal modified the target")
+		}
+		o.TargetConfigPath = target.configPath
+		receipt, err := cprecovery.Restore(ctx, o)
+		if err != nil || receipt.SourceExecutionKey != cprecovery.SourceExecutionKeyCompromised {
+			t.Fatal("compromise restore", err)
+		}
+		loaded, err := cprecovery.LoadReceipt(target.cfg.RecoveryReceiptFile)
 		if err != nil {
 			t.Fatal(err)
 		}
+		installedSigner, err := executiongrant.LoadSigner(target.cfg.ExecutionSigningKeyFile)
+		if err != nil || installedSigner.PublicKey() == srcSigner.PublicKey() {
+			t.Fatal("compromise restore kept the source execution key", err)
+		}
+		assertNoKeyMaterial(t, target.dir, srcCAKey, srcExecKey)
+		retired, err := loaded.ExecutionRetiredKeys(target.cfg.ExecutionRetiredPublicKeys)
+		if err != nil || len(retired) != 0 {
+			t.Fatal("compromised source key listed as retired", retired, err)
+		}
+		if _, err = loaded.ExecutionRetiredKeys([]string{srcSigner.PublicKey()}); err == nil {
+			t.Fatal("startup accepts the compromised source key as a retired key")
+		}
+		restoredStore, err := NewStoreWithExecutionKeys(tdb, installedSigner, retired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if restoredStore.verifyRetainedGrant(sourceGrant(t, tdb, srcSigner)) {
+			t.Fatal("a retained grant under the compromised source key still verifies")
+		}
+	})
+
+	t.Run("takeover keeps node identities", func(t *testing.T) {
 		target := newTarget(t, admin, restoreURL, schema, srcCfg.ExternalOrigin)
-		attest := filepath.Join(recoveryDir(t), "attestation.json")
-		raw, _ := json.Marshal(cprecovery.Attestation{Version: 1, BackupManifestSHA256: v.ManifestSHA256, OriginalOrigin: srcCfg.ExternalOrigin, OriginalFencedBy: "integration test: source database role closed to writers", OriginalFencedAt: time.Now().UTC(), NoWritesAfterBackup: true})
-		writePrivate(t, attest, raw)
-		o := opts(target)
-		o.Mode, o.AttestationPath = cprecovery.ModeTakeover, attest
-		receipt, err := cprecovery.Restore(ctx, o)
+		receipt, err := cprecovery.Restore(ctx, takeover(target))
 		if err != nil || receipt.Fencing.RevokedNodes != 0 || receipt.Fencing.RevokedSessions < 1 || receipt.AttestationSHA256 == "" {
 			t.Fatal("takeover", err)
 		}
+		// Takeover is unchanged by OPS-05 K1: it installs the source keys, its
+		// receipt is v1 with no source history, and the retired keys are as
+		// configured.
+		installedCA, _ := os.ReadFile(target.cfg.NodeCACertFile)
+		installedSigner, err := executiongrant.LoadSigner(target.cfg.ExecutionSigningKeyFile)
+		if err != nil || !bytes.Equal(installedCA, caCert) || installedSigner.PublicKey() != srcSigner.PublicKey() || receipt.Keys != manifest.Keys || receipt.SourceKeys != nil || receipt.SourceExecutionKey != "" || receipt.Format != "agents-cloud-control-plane-restore-receipt-v1" {
+			t.Fatal("takeover keys changed", err)
+		}
+		loaded, err := cprecovery.LoadReceipt(target.cfg.RecoveryReceiptFile)
+		if err != nil || loaded.CheckKeys(installedCA, installedSigner.PublicKey()) != nil {
+			t.Fatal("takeover startup gate", err)
+		}
+		if retired, err := loaded.ExecutionRetiredKeys(nil); err != nil || len(retired) != 0 {
+			t.Fatal("takeover retired keys changed", retired, err)
+		}
 		var active int
-		if err = openTarget(t, target.dsn).QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&active); err != nil || active < 1 {
+		tdb := openTarget(t, target.dsn)
+		if err = tdb.QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&active); err != nil || active < 1 {
 			t.Fatal("takeover revoked node identities", err)
 		}
+		anchor.check(t, ctx, tdb)
 	})
+}
+
+// sourceGrant returns a retained-grant check for a grant the source signed
+// for one of the restored nodes.
+func sourceGrant(t *testing.T, db *sql.DB, source *executiongrant.Signer) func(string) bool {
+	t.Helper()
+	var node string
+	if err := db.QueryRow(`SELECT id FROM nodes ORDER BY id LIMIT 1`).Scan(&node); err != nil {
+		t.Fatal(err)
+	}
+	g, err := source.Sign(strings.Repeat("a", 64), node, strings.Repeat("b", 64), strings.Repeat("c", 32), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(publicKey string) bool { return executiongrant.Verify(publicKey, g, time.Now()) == nil }
+}
+
+// assertNoKeyMaterial scans every file under root for each private key: its
+// PEM text, every base64 body line, its DER bytes, and for Ed25519 keys the
+// raw seed in binary, hex and base64. It fails if any is found.
+func assertNoKeyMaterial(t *testing.T, root string, keys ...[]byte) {
+	t.Helper()
+	var needles [][]byte
+	for _, k := range keys {
+		block, _ := pem.Decode(k)
+		if block == nil {
+			t.Fatal("scan input is not PEM")
+		}
+		needles = append(needles, bytes.TrimSpace(k), block.Bytes)
+		for _, line := range strings.Split(string(k), "\n") {
+			if len(line) >= 16 && !strings.HasPrefix(line, "-----") {
+				needles = append(needles, []byte(line))
+			}
+		}
+		if parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+			if ed, ok := parsed.(ed25519.PrivateKey); ok {
+				seed := ed.Seed()
+				needles = append(needles, seed, []byte(hex.EncodeToString(seed)), []byte(base64.StdEncoding.EncodeToString(seed)), []byte(base64.RawURLEncoding.EncodeToString(seed)))
+			}
+		}
+	}
+	scanned := 0
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		scanned++
+		for _, n := range needles {
+			if bytes.Contains(raw, n) {
+				t.Fatalf("source private key material found in %s", filepath.Base(path))
+			}
+		}
+		return nil
+	})
+	if err != nil || scanned < 4 {
+		t.Fatal("target scan incomplete", scanned, err)
+	}
 }
 
 func selfSignedTLS(t *testing.T, host string) ([]byte, []byte) {
@@ -627,7 +897,30 @@ func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
 	wrongKeyCfg.ExecutionSigningKeyFile = filepath.Join(targetDir, "wrong-execution.key")
 	raw, _ = json.Marshal(wrongKeyCfg)
 	writePrivate(t, filepath.Join(targetDir, "server-wrong-key.json"), raw)
+	// OPS-05 K1: the restored installation must refuse the source's keys.
+	sourceKeysCfg := target
+	sourceKeysCfg.NodeCACertFile, sourceKeysCfg.NodeCAKeyFile, sourceKeysCfg.ExecutionSigningKeyFile = src.cfg.NodeCACertFile, src.cfg.NodeCAKeyFile, src.cfg.ExecutionSigningKeyFile
+	raw, _ = json.Marshal(sourceKeysCfg)
+	writePrivate(t, filepath.Join(targetDir, "server-source-keys.json"), raw)
 	timings["schema"] = src.schema
 	raw, _ = json.MarshalIndent(timings, "", "  ")
 	writePrivate(t, filepath.Join(root, "seed.json"), raw)
+}
+
+// otherMajorTools is a trusted directory whose pg_dump and pg_restore report
+// the given major and fail if asked to do anything else.
+func otherMajorTools(t *testing.T, major int) string {
+	t.Helper()
+	dir := recoveryDir(t)
+	for _, name := range []string{"pg_dump", "pg_restore"} {
+		body := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = --version ] && echo '%s (PostgreSQL) %d.1' && exit 0\nexit 99\n", name, major)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
 }

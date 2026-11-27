@@ -77,7 +77,7 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 	} else if err = writeExclusive(dir, "intent.json", c); err != nil {
 		return z, err
 	}
-	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, e := m.openOwnedCheckpointStore()
 	if e != nil {
 		return z, e
 	}
@@ -237,7 +237,12 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 			}
 		}
 	}
-	now := time.Now().UTC()
+	// CKP-18: the execution deadline is decided once, against the
+	// completion stamp, before the durable receipt.
+	now, e := receiptCompletionTime(ctx, time.Time{})
+	if e != nil {
+		return TransitionCleanupResult{}, e
+	}
 	deleted := DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: c.StartOperationID, CommandSHA256: c.StartCommandSHA256, DeleteOperationID: c.OperationID, ProfileSHA256: c.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}
 	z = TransitionCleanupResult{Version: 1, Command: c, Deleted: deleted, CompletedAt: now, ArtifactsRemoved: true}
 	if !z.ValidFor(c) {

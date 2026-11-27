@@ -35,6 +35,47 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   `vmctl user checkpoint-transition-cancel` (explicit `acknowledge_closed_unrun`;
   [execution](../checkpoint-transition-execution.md#cancelling-an-admission-that-was-never-launched)),
   never with a `never_launched` terminal request.
+- **Qualification history retention ships as one release on both sides.** The
+  release after REV_S3 adds control-plane row retention (A.1, migrations
+  `0069` and `0070`) and node-agent archive retention (A.2,
+  [design](../cp-qualification-row-retention.md) §6). Install both together:
+  with A.1 alone, a node still exits at its 1,025th local
+  `qualification-history` archive, about 10 days after its first challenge.
+  With A.2 alone (an older control plane), the agent behaves exactly as before
+  against it (it never sees the typed codes or `pruned`), except that its own
+  archive no longer fills, so the node then stays up but goes `Validating` for
+  good at the control plane's old 1,024-row cap. A node agent that replaces a
+  REV_S3 agent with a full or nearly full archive needs no operator step: its
+  next renewal, generation change or `qualification-recover` prunes 64 old
+  records first ([nodes](nodes.md#a-full-node-local-qualification-history)).
+
+- **The renewal smoke's allow-probe retry: control plane first, then an
+  opted-in install.** The release after REV_S3 can retry one failed
+  `dns-allow`, `http-allow` or `tcp443-allow` probe once in the renewal smoke
+  ([design](../renewal-smoke-probe-retry.md),
+  [what an operator sees](nodes.md#a-retried-allow-probe)). It is off unless
+  the smoke profile sets `"qualification_allow_probe_retry": true`.
+  1. **Upgrade the control plane first.** A control plane of this release
+     decodes and validates the receipt's `network.allow_retry` record. An
+     older one refuses a retried receipt with 400 `invalid_request` (the node
+     defers it, not Ready); its provenance authorization and restart path
+     would refuse the record too.
+  2. **Then set the opt-in at install time.** Set the field in the smoke
+     profile file that the `vmctl node service-apply` plan pins
+     (`smoke_profile_file`), and only for an install whose `node-agent`
+     artifact is this release or later; the node agent and the helper are one
+     executable, so they always move together. It needs
+     `"restricted_network": true`; without it the helper refuses the profile.
+     The REV_S3 lab install tool (`scripts/lab/m5_lab02_install.py`) is
+     byte-pinned and never sets it; its release successor sets it.
+  3. **It is a host change.** The profile digest is part of the host
+     generation, so setting or clearing the field on an existing installation
+     changes the generation (a fresh qualification, and the
+     [checkpoint restriction](#suspended-ram-checkpoints-restrict-host-changes)
+     below). With fresh installation as the only supported procedure, set it
+     when you install.
+  Without the opt-in, every receipt and profile is byte-identical to REV_S3's.
+  See the rollback notes below.
 
 ## Suspended RAM checkpoints restrict host changes
 
@@ -87,11 +128,45 @@ non-terminal checkpoint, the explicit choices that exist (for example
   `runtime_ambiguous_requires_verified_fencing`.
 - Stopped machines do not block an upgrade, but their disks stay on the host
   (`retained_disks`).
+- A machine that holds a `transition_running` checkpoint (a helper transition
+  resume launched on this node) has a `transition` object and the refusal
+  `transition_checkpoint_uncollected`. It blocks the drain and the upgrade
+  until the transition is collected or cleaned up. Both routes require the
+  node's current generation, so a host change first would strand the capture
+  and private copy. From the release after `REV_S3`, the plan offers the next
+  explicit step instead of only `wait`:
+
+  | `transition` facts | Choices | Next step |
+  |---|---|---|
+  | No `exit_proof`, `current`, machine running with a current observation | `suspend_same_host`, `stop`, `wait` | Suspend on the same host to record the exit in a successor checkpoint, then collect. A stop needs the ownership observation, then cleanup, which deletes the machine. Suspend is refused while the node is draining or cordoned, so suspend before you cordon. |
+  | No `exit_proof`, `current`, machine stopped | `transition_ownership_observation`, `wait` | `vmctl user checkpoint-transition-ownership-observation`. It is a read-only host observation. An accepted one is the exit record cleanup needs. |
+  | `exit_proof` set and `collectable: true` (collection admission's check, which itself requires the successor receipt naming the transitioned runtime; an accepted ownership observation can follow it) | `transition_collect`, `wait` | `vmctl user checkpoint-transition-collect`. It is the only release that keeps the machine. Collect **before** you stop the machine, because collection is refused once it is stopped. |
+  | `exit_proof` set, not collectable, machine stopped, suspended or still on the transition's operation | `transition_cleanup`, `wait` | `vmctl user checkpoint-transition-cleanup`. It **deletes the machine** and releases everything the transition held. |
+  | `exit_proof` set, a later runtime running | `stop`, `wait` | Stop it, then clean up. |
+  | Anything else: no exit record for a transition the machine no longer runs, more than one transition (`count` > 1), a later checkpoint operation in flight, an explicit recovery state, or an ambiguous runtime | `explicit_checkpoint_recovery` or `operator_verified_fencing`, `wait` | The plan fails closed. Resolve it with the typed recovery routes ([transition launch](../checkpoint-transition-launch.md)). |
+
+  `exit_proof` names an accepted typed record and nothing else:
+  `successor_suspend` (the successor's suspend receipt records the exit of the
+  exact transitioned runtime), `ownership_observation` (an accepted protected
+  observation) or `terminal_recovery`. Neither a stop request, the observed
+  state nor heartbeat silence counts. `collectable` is computed, whenever an
+  exit record exists, by the same check that collection admission runs, from
+  the plan's snapshot, and collection is offered ahead of cleanup whenever it
+  holds. The plan
+  never offers collection or cleanup while the transitioned runtime may still
+  run. All three commands take `--project` and a protected `--input-file`
+  containing `{}`. Collection and observation take `--checkpoint`, cleanup
+  takes `--machine`, and collection and cleanup take an admission key
+  (`--request`). Each command only admits the operation. The node then delivers
+  it (`node-agent checkpoint-transition-deliver`,
+  [transition launch](../checkpoint-transition-launch.md)), and admission
+  rechecks every precondition. Ordinary `delete` is never offered here: it is
+  refused while the transition holds its checkpoint reservation.
 
 `upgrade.allowed` is true only when no machine blocks, the node is cordoned and
 its heartbeat is current (within two minutes and not revoked). Otherwise
-`upgrade.reasons` lists why. A node with more than 1,000 machines is refused
-rather than summarised.
+`upgrade.reasons` lists why. A node with more than 1,000 machines, or more than
+2,000 `transition_running` checkpoints, is refused rather than summarised.
 
 The plan is advisory. **No installer path consults it**, and nothing stops a host
 change when `allowed` is false ([known gaps](known-gaps.md#upgrade-and-maintenance)).
@@ -121,8 +196,28 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
 
-Before you start a newer control-plane binary against an existing database, take
-a backup with the **current** release. `control-plane-recovery backup` refuses
+Before you start a newer control-plane binary against an existing database, run
+the **newer** release's read-only preflight against it
+(`cmd/control-plane-recovery/main.go`, `migrations/upgrade_check.go`):
+
+```sh
+control-plane-recovery upgrade-check --config SERVER.json
+```
+
+It reads the migration ledger, table-size estimates (`pg_class.reltuples` and
+`pg_stat_user_tables.n_live_tup`, no table scan) and the index catalog in one
+read-only snapshot, and never applies, creates or repairs anything. Its JSON
+lists `pending_migrations`, and for each pending migration whose build time
+grows with table size (today only `0080`, below): `estimated_rows` and
+`row_threshold` per table, each index's `state` (`absent`, `prebuilt`, or
+`invalid_or_differs`, which the migration would refuse), `advice`, and the
+exact `statements` to run first. `prebuild_recommended: true` means: run those
+statements before you start the newer control plane. It refuses a database
+with an unknown or drifted migration, as the control plane would. It exits 0
+whenever it could read the database; the decision is in the JSON. A migration
+that has already been applied is not listed.
+
+Then take a backup with the **current** release. `control-plane-recovery backup` refuses
 when its embedded migrations differ from the database's
 ([backup and restore](backup-restore.md)). The only way back after a schema
 upgrade is a restore of that backup into a separate fresh installation. No
@@ -130,6 +225,185 @@ in-place rollback exists.
 
 Development Compose is not an upgrade path. Its initializer refuses existing
 volumes ([Compose](../control-plane-compose.md)).
+
+Migration `0069` (qualification row retention, the release after `REV_S3`)
+adds the `node_qualification_tombstones` table, two indexes on
+`node_qualifications` and four triggers. It
+removes and rewrites nothing: each node's first challenges afterwards prune its
+old rows, 64 per challenge, so a node at the old 1,024-row cap qualifies again
+at its next challenge
+([nodes](nodes.md#control-plane-qualification-history)). An older control
+plane cannot start against the upgraded database (as for every migration), and
+a restore of an older backup brings the pruned rows back without their
+tombstones. Install it together with the node-side archive retention of the
+same release (see "Qualification history retention ships as one release on
+both sides" above).
+
+Migration `0070` (publication journal retention, the release after `REV_S3`)
+adds three empty tables (`snapshot_publication_journal_retirements`,
+`snapshot_publication_cancellation_refusals`,
+`snapshot_publication_collector_reports`), one index and five triggers. It
+changes no row. Nodes of the same release retire their old terminal journal
+records over their next polls, 64 per poll, down to 512
+([publications](publications.md#node-publication-journal-retention)). A node
+agent of an older release never calls the new endpoints. A newer node against
+an older control plane gets `404` for each retirement and keeps every record,
+as before.
+
+Migration `0071` (qualification anchor retention, the same release as `0069`;
+[design](../qualification-anchor-retention.md)) adds the
+`node_qualification_anchors` ledger, a `retirement_key` column on the
+tombstones, a replaced delete trigger and three ledger triggers. It also moves
+no row and changes no existing row, and an upgraded database answers every
+reader the same until a node's next challenge. From then on a challenge also
+compacts the node's generation anchors older than a day into the ledger and
+removes retired rows older than 7 days, so a node already at 1,024 live rows
+qualifies again in place; if it is also at the daily rate limit, it does so
+once the 24-h window rolls. `0071` is a release gate for `0069`: a control
+plane with `0069` alone never frees anchors, and a node that collects about
+1,024 anchors and retired rows stays `Validating` for good
+([nodes](nodes.md#control-plane-qualification-history)). Do not install one
+without the other. A restore of a version-69 backup brings back the compacted
+anchor rows without their ledger rows.
+
+Migration `0072` (qualification update guard, the same release as `0071`;
+[design](../qualification-anchor-retention.md) §2.5) adds one `BEFORE UPDATE`
+trigger, `node_qualification_update_guard`, on `node_qualifications`. It adds
+no row and changes no row. From then on the database refuses every UPDATE of a
+qualification row except the control plane's own two: accepting a pending
+row and retiring a row, each at the current time. Clearing or rewriting an
+accepted row's receipt, generation or times, moving a challenge window,
+back-dating a retirement or clearing one all fail with SQLSTATE `23514`
+and constraint `node_qualification_update_guard`. An anchor can therefore no
+longer leave the table except into the ledger, whatever statement is used.
+No supported operator procedure updates these rows. A hand-written repair
+that needs to must go through a reviewed migration; the table owner (the
+control plane's role) can still disable the trigger, as for the other
+qualification guards. As with every migration, an older control plane refuses
+to start against the version-72 schema (see "Rollback limits").
+
+Migration `0073` (certificate recovery ticket cancellation, register INS-08) adds a
+nullable `cancelled_at` column with an exclusivity CHECK and a finality
+trigger on `node_certificate_recoveries`, and the empty
+`node_certificate_recovery_cancellations` audit table. It changes no row and
+cancels nothing: outstanding tickets stay redeemable until they expire or are
+cancelled ([nodes](nodes.md#cancelling-a-certificate-recovery-ticket)). An
+older control plane cannot start against the upgraded database. A restore of an
+older backup brings cancelled tickets back uncancelled; a fenced restore
+expires every outstanding ticket anyway.
+
+Migration `0074` (resume failure causes, register CKP-12) adds the empty
+`checkpoint_resume_failures` table: one bounded diagnostic cause per failed
+ordinary resume attempt, written only by the attempt's own node through
+`/v1/nodes/checkpoints/resume-failure`
+([checkpoint resume diagnostics](../runbooks/checkpoint-resume-diagnostics.md)).
+It changes no row and no lifecycle state. Causes older than 30 days are
+deleted as new reports arrive. Nodes and helpers of either version work with
+either control plane: an older node never reports, and a newer node drops its
+report when an older control plane refuses the unrouted path
+(`403 invalid_origin`). An older control plane cannot start against the
+upgraded database. The helper's node-local guest console tail lives in
+`/var/lib/agents-cloud-helper/console`, which no teardown tool removes.
+
+Migration `0075` (resume retirement refusal, register CKP-103) adds a nullable
+`refusal` column to `checkpoint_resume_retirements`. It replaces the
+one-retirement-per-attempt unique constraint with a unique index over rows
+that are not refused, so a corrected retirement can follow a refused one. It
+also requires one outcome per settled row and keeps refused rows immutable. It
+changes no existing row. A helper that durably refuses an admitted retirement
+before any retirement intent exists lets the control plane settle it back to
+`resuming` without releasing anything
+([resume retirement refusal](../checkpoint-resume-retirement-refusal.md)).
+Nodes, helpers and control planes of either version interoperate: older
+components never send or accept a refusal and keep the old behaviour. A newer
+node retries an unacknowledged refusal without blocking other work. An older
+control plane cannot start against the upgraded database. The frozen r4
+teardown tooling does not know refused rows or the helper's
+`checkpoint-resume-retirement-refusals` directory and fails closed on them.
+
+Transition resume causes (CKP-12 remainder) need no migration: a transition
+attempt is a `checkpoint_resume_attempts` row, so its cause is stored in the
+same table, with the optional report fields `attempt_kind` and `phase`.
+Helpers, nodes and control planes of either version still interoperate: an
+older helper sends no cause header on a transition refusal (the node logs
+`cause=unavailable`), an older node ignores the header, and a newer node's
+transition report is refused by a #663 control plane (`400`, strict decoding)
+or a REV_S3 one (`403 invalid_origin`) and dropped. Ordinary reports are
+unchanged.
+
+Migration `0077` (dead-VMM observation, register INS-40) adds the empty
+`machine_vmm_exits` table. It holds at most one row per reported machine
+incarnation: the helper's fixed VMM exit class (`oom_killed_own_limit`,
+`oom_killed_ancestor`, `requested_stop`, `signaled`, `exited`, `unknown`).
+Only the machine's own node writes it, through
+`/v1/nodes/commands/vmm-exit`, after the helper answers that incarnation's
+lookup with `409` and the `X-Agents-Cloud-VMM-Exit` header
+([INS-04 map](../ins-04-oom-capacity.md)). The machine list then shows an
+optional `vmm_exit` object (`class`, `reported_at`) while that incarnation is
+current. The migration changes no row. A report changes no machine, operation,
+reservation or capacity state, and nothing restarts the machine. Capacity is
+still released only by the stop, delete and recovery proofs. Rows of
+incarnations that are no longer current are deleted as new reports arrive.
+
+Nodes, helpers and control planes of either version interoperate:
+- an older helper sends no class, so the node reports nothing;
+- an older node never reports;
+- a newer node sends each operation and class once. An older control plane
+  refuses the unrouted path (`403 invalid_origin`); the node logs that once
+  and does not retry it.
+
+An older control plane cannot start against the upgraded database.
+
+Migration `0080` (operation scan indexes, register OPS-14 and OPS-17) adds
+three indexes for the metrics and diagnostics reads:
+`operations_action_status` and `operations_created` on `operations`, and
+`operation_transitions_created` on `operation_transitions`. It changes no row
+and removes nothing. Both tables still grow without bound, because
+operation-history retention is decision D-06.
+
+The runner applies every migration in one transaction, so these are plain
+`CREATE INDEX` builds, not `CONCURRENTLY`. From the first build until the
+migration commits, writes to `operations` and `operation_transitions` wait.
+Reads continue. Measured on the lab host (PostgreSQL 16, 8 CPUs,
+`maintenance_work_mem` 64 MB, 2 parallel maintenance workers): with 1M
+operations (347 MB) and 5M transitions (1.6 GB), the three builds took 0.9 s,
+0.3 s and 1.4 s, about 2.6 s together. Build time grows roughly with table
+size. All pending migrations share one 30-second ceiling. If they run past it,
+the transaction rolls back and records nothing, and no index is left behind.
+The newer control plane then logs `database migration timed out` and does not
+start (systemd restarts it, and each attempt runs the builds again), while the
+current release still can start. A write transaction
+left open on either table also makes the build wait; an open read does not.
+
+Check the table sizes before the upgrade:
+
+```sql
+SELECT relname, n_live_tup, pg_size_pretty(pg_total_relation_size(relid))
+FROM pg_stat_user_tables WHERE relname IN ('operations','operation_transitions');
+```
+
+With 5M operations (2.1 GB) and 25M transitions (8.6 GB) the same builds took
+24 s on a cold start and 18 s warm, most of it the `operation_transitions`
+index (13 s). Build time grows roughly linearly. If `operation_transitions`
+holds more than about 10M rows (3.5 GB), or the database host is slower than
+the lab host, build the indexes beforehand. `upgrade-check` reports this: it
+recommends pre-building above 10M estimated transitions or 2M operations (the
+same 1:5 ratio as the measurement) and prints the statements below. Build
+them outside a transaction, while the current release runs. Each takes seconds at these sizes and blocks no writes:
+
+```sql
+CREATE INDEX CONCURRENTLY operations_action_status ON operations(action, status);
+CREATE INDEX CONCURRENTLY operations_created ON operations(created_at, id);
+CREATE INDEX CONCURRENTLY operation_transitions_created ON operation_transitions(created_at, operation_id, transition_key);
+```
+
+Run these in the control plane's schema, as the role that owns the tables.
+The current release ignores extra indexes. Migration `0080` then skips each
+index that already exists, if it is valid and matches this definition exactly.
+If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
+`index … is invalid or differs from migration 0080`, and records nothing. An
+interrupted concurrent build leaves an invalid index. Drop it
+(`DROP INDEX CONCURRENTLY <name>`) and build it again.
 
 ## Rollback limits
 
@@ -149,6 +423,34 @@ volumes ([Compose](../control-plane-compose.md)).
   completes the prune. In the helper's service journal, a
   `qualification_retention_incomplete` event with `"prune":"history"` after
   the last renewal means the prune has not completed yet.
+- Node agents with qualification history retention: an older agent run again
+  on the same state reads the pruned history without trouble (it only counts
+  entries), but it refuses its archive again at 1,024 records. A staged
+  `.staging-*` file a crash left counts as one entry for it.
+- **Tenant network pool retention is one-way for reboot registration**
+  ([design](../tenant-network-pool-retention.md#5-upgrade-and-downgrade)).
+  From this release, each qualification renewal relocates dead tenant
+  allocations out of the shared pool (`persistent-network`) into owner
+  tombstones (`fleet/<owner>/persistent-network-released/<id>.json`). Nothing
+  changes until the first prune. After any prune, an older helper:
+  - runs normally (after a completed prune the pool holds only complete sets,
+    and live sessions never read tombstones);
+  - **refuses reboot registration** of that root: its inventory refuses the
+    `persistent-network-released` family and a restricted prepared ownership
+    without a pool record. Registration then needs this release again;
+  - after an *interrupted* prune (a process death, power loss or I/O error
+    left a released record with some of its earlier records removed), refuses
+    every pool read, tenant and qualification alike, so the node blocks. Let
+    one qualification renewal finish under the newer helper first; it
+    resumes the prune. A `qualification_retention_incomplete` event with
+    `"prune":"tenant_network"` after the last renewal means a prune has not
+    completed yet;
+  - passes the service-install drain verifier (it ignores the tombstones).
+
+  Do not roll a node that may need reboot registration back below this
+  release. A `qualification_retention_pool_occupancy` event in the helper's
+  journal means the pool held at least 768 of its 1,024 allocations after a
+  renewal: launches are outpacing the 24-hour keep floor.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))
@@ -174,6 +476,41 @@ volumes ([Compose](../control-plane-compose.md)).
     their recorded values as history; ownership and receipts bind generation
     hashes, which a helper change replaces anyway.
   - Rolling back to a version 1 helper is the same break in reverse.
+- **Allow-probe retry records and the opt-in** (the release after REV_S3,
+  [design](../renewal-smoke-probe-retry.md) §4.5). Every older strict reader
+  refuses a receipt that carries `network.allow_retry`, and a REV_S3 helper
+  refuses an opted-in smoke profile:
+  - an older helper does not start with the opted-in profile (strict
+    `LoadProfile`), so a checkpoint transition to an older target stops at
+    the target helper start. The handoff never changes `smoke-profile.json`,
+    so clear the opt-in only by a fresh installation;
+  - an older helper refuses a retried receipt in its lane journal
+    (`scanJournal`), so the lane blocks, and it refuses provenance sidecars
+    and reboot-retirement records that embed one;
+  - an older node agent refuses `identity.json` that retains a retried
+    receipt (`invalid node state` at `Open`); node rollback is not supported
+    anyway (fresh install only);
+  - an older control plane refuses the result, the provenance authorization
+    and the restart path's re-read of such a receipt, which is why it is
+    upgraded first.
+  Receipts of smokes that did not retry are byte-identical, so none of this
+  applies to them.
+- **Fleet route retention, release N (readers and root history budget).**
+  This helper reads retired fleet routes
+  (`fleet/<owner>/retired-routes/<op>.json`,
+  [design](../fleet-route-retention.md#6-upgrade-and-downgrade)) and retires
+  none, so rolling it back changes nothing on disk. It adds one admission
+  refusal: a new launch (start, restart, warm or transition resume, cold
+  recovery, snapshot restore, publication import) is refused as busy once the
+  helper root holds 14,745 entries (90% of the reboot inventory's 16,384),
+  before a reboot registration of the root would fail. Replays of existing
+  operations and transition repairs are not refused.
+  **Order for the next release, which retires routes:** upgrade the control
+  plane to a release with this graph validator first. An older control plane
+  refuses a registration whose graph has a retired route node. Rolling a node
+  back past this release after any route was retired breaks reboot
+  registration of its root (the older inventory refuses `retired-routes`), and
+  the older start and restart writers no longer see retired operations.
 - Control plane: see above. A restore, not a rollback.
 - Releases: an older signed release still verifies if you name it explicitly.
   Nothing prevents you from installing it fresh, and nothing makes it safe

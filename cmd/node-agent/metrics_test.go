@@ -17,12 +17,17 @@ import (
 type fakeNodeSource struct {
 	notAfter          time.Time
 	commands, receipt int
+	journal, refused  int
+	journalKnown      bool
 	err               error
 }
 
 func (f fakeNodeSource) CertificateNotAfter() (time.Time, error) { return f.notAfter, f.err }
 func (f fakeNodeSource) CommandInboxRecords() (int, int, error) {
 	return f.commands, f.receipt, f.err
+}
+func (f fakeNodeSource) PublicationJournalRecords() (int, int, bool) {
+	return f.journal, f.refused, f.journalKnown
 }
 
 func nodeScrape(t *testing.T, m *nodeMetrics) string {
@@ -55,7 +60,10 @@ func TestNodeMetricsHeartbeatWorkersInboxAndCertificate(t *testing.T) {
 	report := 0
 	m.onWorkerError("exec", func() { report++ })()
 	m.workerError("lifecycle_reconcile")
-	m.observe(fakeNodeSource{notAfter: now.Add(90 * time.Minute), commands: 3, receipt: 2})
+	if out := nodeScrape(t, m); strings.Contains(out, "agents_cloud_node_publication_journal_records{") {
+		t.Fatalf("journal records exported before the first publication poll:\n%s", out)
+	}
+	m.observe(fakeNodeSource{notAfter: now.Add(90 * time.Minute), commands: 3, receipt: 2, journal: 520, refused: 8, journalKnown: true})
 	m.observe(fakeNodeSource{err: errors.New("state unreadable")})
 	out = nodeScrape(t, m)
 	for _, want := range []string{
@@ -68,6 +76,8 @@ func TestNodeMetricsHeartbeatWorkersInboxAndCertificate(t *testing.T) {
 		`agents_cloud_node_worker_errors_total{worker="terminal_relay"} 0`,
 		`agents_cloud_node_command_inbox_records{record="command"} 3`,
 		`agents_cloud_node_command_inbox_records{record="receipt"} 2`,
+		`agents_cloud_node_publication_journal_records{record="journal"} 520`,
+		`agents_cloud_node_publication_journal_records{record="retire_refused"} 8`,
 		`agents_cloud_node_certificate_expiry_seconds 5400`,
 		`agents_cloud_node_certificate_not_after_timestamp_seconds 1.8000054e+09`,
 	} {

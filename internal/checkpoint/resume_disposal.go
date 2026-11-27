@@ -62,7 +62,7 @@ func sameResumeDisposals(a, b []ResumeRetirementDisposalReference) bool {
 // only its authentic source exit; no resume exit is fabricated.
 func (s *Store) RetireAfterResumeDisposals(ctx context.Context, id, pin string, refs []ResumeRetirementDisposalReference) (Ownership, error) {
 	var out Ownership
-	err := s.withLocked(ctx, func(fd int) error {
+	err := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e

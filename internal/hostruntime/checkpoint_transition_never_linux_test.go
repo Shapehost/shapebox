@@ -85,7 +85,7 @@ func TestTransitionNeverQuarantinesExactCopyAndRepairs(t *testing.T) {
 	if err != nil || again.SHA256() != result.SHA256() {
 		t.Fatal("repair", err)
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}

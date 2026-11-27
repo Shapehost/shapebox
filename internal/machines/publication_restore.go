@@ -7,24 +7,50 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"time"
+
 	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 // RestorePublication admits a new machine from verified publication bytes. Source
 // node availability and local snapshot lifetime are deliberately irrelevant.
+//
+// Target placement locks node rows with SKIP LOCKED, so admission never waits
+// on a node row. A node skipped only because another transaction holds its
+// row lock (a node RPC, a concurrent admission) is not proof of exhaustion:
+// the attempt reports errPlacementContended and the whole transaction is
+// retried within restorePlacementBudget, exactly like Create (SNP-19).
 func (s *Store) RestorePublication(ctx context.Context, actor, project, publication, key string, backend PublicationBackend) (_ Machine, _ bool, err error) {
 	defer unknownIsUnauthorized(&err)
-	var empty Machine
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) {
-		return empty, false, ErrInvalid
+		return Machine{}, false, ErrInvalid
 	}
+	return retryContendedPlacement(ctx, restorePlacementBudget, func() (Machine, bool, error) {
+		return s.restorePublicationOnce(ctx, actor, project, publication, key, backend)
+	})
+}
+
+// restorePlacementBudget bounds whole-transaction retries of a contended
+// publication restore placement (see createPlacementBudget).
+var restorePlacementBudget = 5 * time.Second
+
+func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publication, key string, backend PublicationBackend) (Machine, bool, error) {
+	var empty Machine
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return empty, false, e
 	}
 	defer tx.Rollback()
 	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	// An unknown publication, or one of another project, is refused like
+	// an unknown id (403) before the idempotency record, so reusing a key
+	// cannot turn the refusal into a changed-request 409 (SEC-58).
+	// Publication rows are never deleted or moved, so a replay always
+	// passes.
+	if e = publicationInProject(ctx, tx, project, publication); e != nil {
 		return empty, false, e
 	}
 	old, raw, h, e := publicationRequest(ctx, tx, project, "machine.restore.publication", key, map[string]string{"publication_id": publication, "backend_id": backend.ID, "backend_config_sha256": backend.ConfigSHA256, "backend_scope": backend.Scope})
@@ -122,63 +148,91 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 	if len(candidates) > 1000 {
 		return empty, false, ErrNoCapacity
 	}
+	// fits evaluates one candidate. With locked=true it is authoritative: the
+	// caller holds the node identity and capacity row locks. With locked=false
+	// it is only a latest-committed hint used to decide whether a skipped node
+	// is worth retrying for; it never admits.
+	fits := func(candidate string, locked bool) (string, bool, error) {
+		lock := ""
+		if locked {
+			lock = " FOR UPDATE"
+		}
+		var cap Capacity
+		e := tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance FROM node_capacities WHERE node_id=$1`+lock, candidate).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance)
+		if errors.Is(e, sql.ErrNoRows) || (e == nil && cap.Maintenance) {
+			return "", false, nil
+		}
+		if e != nil {
+			return "", false, e
+		}
+		// Fresh view evaluation occurs after both locks, including any lock wait.
+		var generation string
+		e = tx.QueryRowContext(ctx, `SELECT n.reported_generation FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1 AND n.pool=$2 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND q.receipt->'host_generation'->'artifacts'=$3::jsonb`, candidate, spec.Pool, string(manifest)).Scan(&generation)
+		if errors.Is(e, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		if e != nil {
+			return "", false, e
+		}
+		if e = qualifiedRuntimeProfile(ctx, tx, candidate, spec); errors.Is(e, ErrNoCapacity) {
+			return "", false, nil
+		} else if e != nil {
+			return "", false, e
+		}
+		if e = qualifiedNetwork(ctx, tx, candidate, spec.NetworkMode); errors.Is(e, ErrNoCapacity) {
+			return "", false, nil
+		} else if e != nil {
+			return "", false, e
+		}
+		u, e := usage(ctx, tx, "node_id", candidate)
+		if e != nil {
+			return "", false, e
+		}
+		if spec.VCPUs > cap.VCPUs-u.VCPUs || memory > cap.MemoryMiB-u.MemoryMiB || disk+PublicationStagingMiB > cap.DiskMiB-u.DiskMiB {
+			return "", false, nil
+		}
+		var imports int
+		if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM publication_restore_references WHERE node_id=$1 AND released_at IS NULL`, candidate).Scan(&imports); e != nil {
+			return "", false, e
+		}
+		if imports >= 1 {
+			return "", false, nil
+		}
+		return generation, true, nil
+	}
 	var node, generation string
+	var skipped []string
 	for _, candidate := range candidates {
 		var locked string
 		e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE SKIP LOCKED`, candidate).Scan(&locked)
 		if errors.Is(e, sql.ErrNoRows) {
+			skipped = append(skipped, candidate)
 			continue
 		}
 		if e != nil {
 			return empty, false, e
 		}
-		var cap Capacity
-		e = tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, candidate).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance)
-		if errors.Is(e, sql.ErrNoRows) {
-			continue
-		}
+		g, ok, e := fits(candidate, true)
 		if e != nil {
 			return empty, false, e
 		}
-		if cap.Maintenance {
-			continue
+		if ok {
+			node, generation = candidate, g
+			break
 		}
-		// Fresh view evaluation occurs after both locks, including any lock wait.
-		e = tx.QueryRowContext(ctx, `SELECT n.reported_generation FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1 AND n.pool=$2 AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND q.receipt->'host_generation'->'artifacts'=$3::jsonb`, candidate, spec.Pool, string(manifest)).Scan(&generation)
-		if errors.Is(e, sql.ErrNoRows) {
-			continue
-		}
-		if e != nil {
-			return empty, false, e
-		}
-		if e = qualifiedRuntimeProfile(ctx, tx, candidate, spec); errors.Is(e, ErrNoCapacity) {
-			continue
-		} else if e != nil {
-			return empty, false, e
-		}
-		if e = qualifiedNetwork(ctx, tx, candidate, spec.NetworkMode); errors.Is(e, ErrNoCapacity) {
-			continue
-		} else if e != nil {
-			return empty, false, e
-		}
-		u, e := usage(ctx, tx, "node_id", candidate)
-		if e != nil {
-			return empty, false, e
-		}
-		if spec.VCPUs > cap.VCPUs-u.VCPUs || memory > cap.MemoryMiB-u.MemoryMiB || disk+PublicationStagingMiB > cap.DiskMiB-u.DiskMiB {
-			continue
-		}
-		var imports int
-		if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM publication_restore_references WHERE node_id=$1 AND released_at IS NULL`, candidate).Scan(&imports); e != nil {
-			return empty, false, e
-		}
-		if imports >= 1 {
-			continue
-		}
-		node = candidate
-		break
 	}
 	if node == "" {
+		// A skipped node is not proof of exhaustion. Retry the whole
+		// transaction (dropping all locks) while any skipped node could fit.
+		for _, candidate := range skipped {
+			_, ok, e := fits(candidate, false)
+			if e != nil {
+				return empty, false, e
+			}
+			if ok {
+				return empty, false, errPlacementContended
+			}
+		}
 		return empty, false, ErrNoCapacity
 	}
 	// Target locks precede publication locks. Admission never locks or queries

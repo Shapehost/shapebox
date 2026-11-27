@@ -96,7 +96,7 @@ func (o Ownership) validRetryOwnership(m Manifest) bool {
 func (s *Store) RecordUnlaunchedResumeRetirement(ctx context.Context, id, pin string, receipt UnlaunchedResumeRetirement) (Ownership, error) {
 	var out Ownership
 	receipt.RetiredAt = receipt.RetiredAt.UTC()
-	err := s.withLocked(ctx, func(fd int) error {
+	err := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e

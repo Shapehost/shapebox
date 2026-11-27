@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -21,12 +22,44 @@ type rebootRequestState struct {
 	Response   json.RawMessage `json:"response,omitempty"`
 }
 
+// RebootIdentifierRequestBytes is the control plane's ingress bound for the
+// reboot requests that carry only identifiers (httpapi
+// rebootCollectionBodyLimit): retirement and collection admission and
+// collection repair.
+const RebootIdentifierRequestBytes = 16 << 10
+
+// rebootRequestLimit is the bound this client sends to each reboot route.
+// Only the registration carries contract artifacts; the control plane stores
+// its canonical encoding and refuses one over MaxRebootRegistrationBytes
+// (CKP-19).
+func rebootRequestLimit(path string) int {
+	if path == "/v1/recovery/roots" {
+		return hostruntime.MaxRebootRegistrationBytes
+	}
+	return RebootIdentifierRequestBytes
+}
+
+// RequestTooLargeError is a reboot request the client refused to send
+// because it is over the control plane's bound for that route. Nothing was
+// sent and no durable request state was written.
+type RequestTooLargeError struct {
+	Path        string
+	Size, Limit int
+}
+
+func (e *RequestTooLargeError) Error() string {
+	return fmt.Sprintf("recovery request to %s of %d bytes is over its %d-byte bound; not sent", e.Path, e.Size, e.Limit)
+}
+
 func (c *Client) rebootMutation(ctx context.Context, name, path string, body []byte) (json.RawMessage, error) {
 	if e := c.authenticated(); e != nil {
 		return nil, e
 	}
-	if !identifier.MatchString(name) || len(body) > 2*hostruntime.MaxRebootContractBytes {
+	if !identifier.MatchString(name) {
 		return nil, errors.New("invalid recovery mutation")
+	}
+	if limit := rebootRequestLimit(path); len(body) > limit {
+		return nil, &RequestTooLargeError{Path: path, Size: len(body), Limit: limit}
 	}
 	sum := sha256.Sum256(body)
 	pin := hex.EncodeToString(sum[:])

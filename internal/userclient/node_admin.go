@@ -73,13 +73,32 @@ func (c *Client) allNodes(ctx context.Context) (json.RawMessage, error) {
 // RevokeNode permanently revokes a node through the administrator API. The API
 // has no un-revoke; a revoked node must enroll again with a fresh ticket.
 func (c *Client) RevokeNode(ctx context.Context, node string) (json.RawMessage, error) {
+	return c.RevokeNodeWithReason(ctx, node, "")
+}
+
+// RevokeNodeWithReason revokes a node and gives the audit log an optional
+// reason code: compromised, decommission or other. An empty reason sends the
+// same body as RevokeNode always did.
+func (c *Client) RevokeNodeWithReason(ctx context.Context, node, reason string) (json.RawMessage, error) {
 	if !recoveryNode.MatchString(node) {
 		return nil, errors.New("invalid node ID")
 	}
-	if _, _, e := c.request(ctx, "/v1/nodes/"+node+"/revoke", "POST", []byte(`{}`), true); e != nil {
+	body := []byte(`{}`)
+	switch reason {
+	case "":
+	case "compromised", "decommission", "other":
+		body = []byte(`{"reason":"` + reason + `"}`)
+	default:
+		return nil, errors.New("invalid revoke reason")
+	}
+	if _, _, e := c.request(ctx, "/v1/nodes/"+node+"/revoke", "POST", body, true); e != nil {
 		return nil, e
 	}
-	return json.Marshal(map[string]any{"node_id": node, "revoked": true})
+	out := map[string]any{"node_id": node, "revoked": true}
+	if reason != "" {
+		out["reason"] = reason
+	}
+	return json.Marshal(out)
 }
 
 // CancelEnrollment cancels an unredeemed enrollment ticket. Repeating it with the
@@ -106,4 +125,70 @@ func (c *Client) CancelEnrollment(ctx context.Context, ticket, reason string) (j
 		return nil, errors.New("invalid cancellation response")
 	}
 	return raw, nil
+}
+
+// CancelCertificateRecovery cancels an unconsumed expired-certificate recovery
+// ticket of node. Repeating it with the same reason returns the original audit
+// record with "replayed":true. ticket_state is "pending" or "expired".
+func (c *Client) CancelCertificateRecovery(ctx context.Context, node, ticket, reason string) (json.RawMessage, error) {
+	if !recoveryNode.MatchString(node) {
+		return nil, errors.New("invalid node ID")
+	}
+	if !recoveryNode.MatchString(ticket) {
+		return nil, errors.New("invalid certificate recovery ticket ID")
+	}
+	switch reason {
+	case "issuance_reply_lost", "withdrawn", "compromised":
+	default:
+		return nil, errors.New("reason must be issuance_reply_lost, withdrawn or compromised")
+	}
+	body, _ := json.Marshal(map[string]string{"reason": reason})
+	raw, _, e := c.request(ctx, "/v1/nodes/"+node+"/certificate-recoveries/"+ticket+"/cancel", "POST", body, true)
+	if e != nil {
+		return nil, e
+	}
+	var record struct {
+		RecoveryID  string `json:"recovery_id"`
+		NodeID      string `json:"node_id"`
+		Reason      string `json:"reason"`
+		TicketState string `json:"ticket_state"`
+	}
+	if json.Unmarshal(raw, &record) != nil || record.RecoveryID != ticket || record.NodeID != node || record.Reason != reason || (record.TicketState != "pending" && record.TicketState != "expired") {
+		return nil, errors.New("invalid cancellation response")
+	}
+	return raw, nil
+}
+
+// NodeCARotationStatus reads the node CA rotation state (OPS-05 K2b).
+func (c *Client) NodeCARotationStatus(ctx context.Context) (json.RawMessage, error) {
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation", "GET", nil, true)
+	return data, e
+}
+
+// StageNodeCA records the loaded verify-only node CA, named by the SHA-256 of
+// its certificate DER, as the successor of the active CA.
+func (c *Client) StageNodeCA(ctx context.Context, verifyCASHA256 string) (json.RawMessage, error) {
+	body, e := json.Marshal(map[string]string{"verify_ca_sha256": verifyCASHA256})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation/stage", "POST", body, true)
+	return data, e
+}
+
+// RetireNodeCA retires the node CA of a public CA certificate PEM.
+func (c *Client) RetireNodeCA(ctx context.Context, caPEM []byte) (json.RawMessage, error) {
+	body, e := json.Marshal(map[string]string{"ca_pem": string(caPEM)})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation/retire", "POST", body, true)
+	return data, e
+}
+
+// CutOverNodeCA asks for a cut-over. K2b refuses it with
+// cutover_not_available_until_k3.
+func (c *Client) CutOverNodeCA(ctx context.Context) (json.RawMessage, error) {
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation/cutover", "POST", []byte(`{}`), true)
+	return data, e
 }

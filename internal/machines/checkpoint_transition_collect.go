@@ -51,6 +51,9 @@ func (s *Store) requestTransitionCollect(ctx context.Context, actor, project, ch
 	}
 	raw, _ := json.Marshal(map[string]string{"checkpoint_id": checkpointID})
 	hash := sha256.Sum256(raw)
+	if e = checkpointInProject(ctx, tx, project, checkpointID); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-transition-collect:"+project+":"+key); e != nil {
 		return empty, false, e
 	}
@@ -86,48 +89,17 @@ func (s *Store) requestTransitionCollect(ctx context.Context, actor, project, ch
 	if e != nil {
 		return empty, false, e
 	}
-	if !((m.DesiredState == "running" && m.ObservedState == "running") || (m.DesiredState == "suspended" && m.ObservedState == "suspended")) {
-		return empty, false, ErrConflict
-	}
 	r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, checkpointID))
 	if e != nil {
 		return empty, false, e
 	}
-	if r.State != "transition_running" || r.SuspendReceipt == nil || r.ResumeCommand == nil || r.ResumeCommand.CheckpointTransition == nil || r.CleanupCommand != nil {
-		return empty, false, ErrConflict
-	}
-	transitioned, e := readTransitionOperation(ctx, tx, r.ResumeCommand.OperationID)
-	if e != nil || transitioned.Result == nil || !transitioned.Result.ValidFor(*r.ResumeCommand.CheckpointTransition) {
-		return empty, false, ErrConflict
-	}
-	var authorized bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n JOIN project_quotas q ON q.project_id=$1 WHERE n.id=$2 AND n.pool=q.pool AND n.reported_generation=$3 AND n.revoked_at IS NULL)`, project, node, r.ResumeCommand.NodeGeneration).Scan(&authorized); e != nil || !authorized {
-		return empty, false, ErrConflict
+	transitioned, successor, e := transitionCollectEligible(ctx, tx, project, node, m, r, " FOR UPDATE")
+	if e != nil {
+		return empty, false, e
 	}
 	disposals, e := checkpointDisposalReferences(ctx, tx, r)
 	if e != nil {
 		return empty, false, e
-	}
-	var busy bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, machine).Scan(&busy); e != nil {
-		return empty, false, e
-	}
-	if busy {
-		return empty, false, ErrConflict
-	}
-	successor, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 AND source_operation_id=$2 AND suspend_receipt IS NOT NULL AND state IN ('suspended','running') FOR UPDATE`, machine, r.ResumeCommand.OperationID))
-	if e != nil {
-		return empty, false, ErrConflict
-	}
-	if successor.SuspendReceipt == nil || successor.ID == r.ID {
-		return empty, false, ErrConflict
-	}
-	currentMatches := m.DesiredState == "suspended" && successor.Discovery.Source.StartOperationID == m.CurrentOperationID
-	if m.DesiredState == "running" && successor.ResumeCommand != nil && successor.ResumeCommand.CheckpointResume != nil && successor.ResumeCommand.Valid() && successor.ResumeReceipt != nil && successor.ResumeCommand.OperationID == m.CurrentOperationID && successor.ResumeReceipt.ValidFor(*successor.ResumeCommand.CheckpointResume) {
-		currentMatches = true
-	}
-	if !currentMatches {
-		return empty, false, ErrConflict
 	}
 	operation, e = id()
 	if e != nil {
@@ -146,13 +118,6 @@ func (s *Store) requestTransitionCollect(ctx context.Context, actor, project, ch
 	if !command.Valid() {
 		return empty, false, ErrConflict
 	}
-	var held bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$1 AND released_at IS NULL)`, r.ID).Scan(&held); e != nil {
-		return empty, false, e
-	}
-	if !held {
-		return empty, false, ErrConflict
-	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.checkpoint-transition-collect',$3,$4,$5)`, operation, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e
 	}
@@ -167,4 +132,65 @@ func (s *Store) requestTransitionCollect(ctx context.Context, actor, project, ch
 		return empty, false, e
 	}
 	return TransitionCollectOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, tx.Commit()
+}
+
+// transitionCollectEligible checks the durable facts that make a
+// transition_running checkpoint collectable: an accepted transition result,
+// a successor suspend receipt whose source exit is that exact transitioned
+// runtime, the machine's current operation bound to that successor, the
+// current node generation and pool, no in-flight checkpoint operation and a
+// still-held capture reservation. A transition whose runtime may still run
+// never passes: only a successor suspension carries its exit.
+//
+// Collection admission passes lock " FOR UPDATE"; the read-only maintenance
+// plan passes "" so that it offers transition_collect exactly when admission
+// would accept it from the same snapshot.
+func transitionCollectEligible(ctx context.Context, tx *sql.Tx, project, node string, m Machine, r CheckpointOperation, lock string) (TransitionOperation, CheckpointOperation, error) {
+	var transitioned TransitionOperation
+	var successor CheckpointOperation
+	if !((m.DesiredState == "running" && m.ObservedState == "running") || (m.DesiredState == "suspended" && m.ObservedState == "suspended")) {
+		return transitioned, successor, ErrConflict
+	}
+	if r.MachineID != m.ID || r.NodeID != node || r.State != "transition_running" || r.SuspendReceipt == nil || r.ResumeCommand == nil || r.ResumeCommand.CheckpointTransition == nil || r.CleanupCommand != nil {
+		return transitioned, successor, ErrConflict
+	}
+	transitioned, e := readTransitionOperation(ctx, tx, r.ResumeCommand.OperationID)
+	if e != nil || transitioned.Result == nil || !transitioned.Result.ValidFor(*r.ResumeCommand.CheckpointTransition) {
+		return transitioned, successor, ErrConflict
+	}
+	var authorized bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n JOIN project_quotas q ON q.project_id=$1 WHERE n.id=$2 AND n.pool=q.pool AND n.reported_generation=$3 AND n.revoked_at IS NULL)`, project, node, r.ResumeCommand.NodeGeneration).Scan(&authorized); e != nil || !authorized {
+		return transitioned, successor, ErrConflict
+	}
+	var busy bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, m.ID).Scan(&busy); e != nil {
+		return transitioned, successor, e
+	}
+	if busy {
+		return transitioned, successor, ErrConflict
+	}
+	successor, e = scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 AND source_operation_id=$2 AND suspend_receipt IS NOT NULL AND state IN ('suspended','running')`+lock, m.ID, r.ResumeCommand.OperationID))
+	if e != nil {
+		return transitioned, successor, ErrConflict
+	}
+	// The successor receipt must record the exit of the exact runtime the
+	// transition launched; any other exit is not evidence that it stopped.
+	if successor.SuspendReceipt == nil || successor.ID == r.ID || successor.SuspendReceipt.SourceExit.Runtime != transitioned.Result.Runtime {
+		return transitioned, successor, ErrConflict
+	}
+	currentMatches := m.DesiredState == "suspended" && successor.Discovery.Source.StartOperationID == m.CurrentOperationID
+	if m.DesiredState == "running" && successor.ResumeCommand != nil && successor.ResumeCommand.CheckpointResume != nil && successor.ResumeCommand.Valid() && successor.ResumeReceipt != nil && successor.ResumeCommand.OperationID == m.CurrentOperationID && successor.ResumeReceipt.ValidFor(*successor.ResumeCommand.CheckpointResume) {
+		currentMatches = true
+	}
+	if !currentMatches {
+		return transitioned, successor, ErrConflict
+	}
+	var held bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$1 AND released_at IS NULL)`, r.ID).Scan(&held); e != nil {
+		return transitioned, successor, e
+	}
+	if !held {
+		return transitioned, successor, ErrConflict
+	}
+	return transitioned, successor, nil
 }

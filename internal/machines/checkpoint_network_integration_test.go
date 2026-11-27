@@ -5,6 +5,7 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +20,8 @@ func TestCheckpointNetworkCapabilityAndDiscoveryBinding(t *testing.T) {
 	setQualification := func(enabled bool) {
 		t.Helper()
 		raw, _ := json.Marshal(fullNetworkProof())
-		if _, err := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(jsonb_set(receipt,'{evidence,network}',$1::jsonb),'{evidence,network_rebind}',$2::jsonb)`, string(raw), enabled); err != nil {
-			t.Fatal(err)
-		}
+		requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(jsonb_set(q.receipt,'{evidence,network}',$2::jsonb),'{evidence,network_rebind}',$3::jsonb)`, Args: []any{string(raw), enabled}})
+
 	}
 	setQualification(true)
 	spec := base.Spec

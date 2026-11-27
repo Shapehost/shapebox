@@ -40,7 +40,7 @@ func TestStoreKilledWriterRetainsUncertainStage(t *testing.T) {
 		if err := json.Unmarshal([]byte(os.Getenv("CHECKPOINT_STORE_CRASH_MANIFEST")), &m); err != nil {
 			t.Fatal(err)
 		}
-		s, err := Open(root)
+		s, err := Open(root, testOwner())
 		if err != nil {
 			t.Fatal(err)
 		}

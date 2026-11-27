@@ -9,8 +9,8 @@ Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
 Every command below that takes `--origin --ca-file --state-dir` uses an
 authenticated administrator CLI profile (`vmctl user login`). Most mutations take
 a stable `--request NAME`. Keep it so you can replay the same request exactly.
-`node-revoke` and `enrollment-ticket-cancel` are idempotent on the server and take
-no `--request`.
+`node-revoke`, `enrollment-ticket-cancel`, `certificate-recovery-cancel` and
+`node-ca-rotation` are idempotent on the server and take no `--request`.
 
 ## Enrollment
 
@@ -58,8 +58,42 @@ same reason returns the original record with `"replayed": true`. A different
 reason is a `409 conflict`, and so is cancelling a ticket that was already
 redeemed: revoke the node instead. An unknown ticket is `409 unavailable`.
 Expired, unredeemed tickets can still be cancelled for the record. There is no
-un-cancel. Expired-certificate recovery tickets cannot be cancelled
-([known gaps](known-gaps.md#install)).
+un-cancel. Expired-certificate recovery tickets have their own cancel
+([below](#cancelling-a-certificate-recovery-ticket)).
+
+### Cancelling a certificate recovery ticket
+
+```sh
+vmctl user certificate-recovery-cancel --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --node NODE_ID --ticket TICKET_ID --reason issuance_reply_lost|withdrawn|compromised
+```
+
+An outstanding [expired-certificate recovery](../node-certificate-recovery.md)
+ticket can be cancelled by any platform administrator
+(`POST /v1/nodes/{node}/certificate-recoveries/{id}/cancel` with
+`{"reason":…}`, exact Origin and CSRF). Use it when the issuance reply was lost
+(`vmctl user certificate-recovery-ticket` then names the ticket), when the
+recovery is abandoned, or when the ticket file may have leaked. The historical
+recovery server accepts the same call.
+
+- A cancelled ticket can never be redeemed. The node's redemption answers
+  `403 unauthorized`, as for an expired ticket, and the CA never signs for it.
+  Cancellation and redemption lock the node row and then the ticket row, and
+  the database keeps them exclusive, so exactly one wins a race. Issue a fresh
+  ticket (new `--request`) to recover the node afterwards.
+- The node and ticket must match. An unknown node, an unknown or malformed
+  ticket ID and another node's ticket all answer the same `403 unauthorized`,
+  so the call tells nothing about tickets of other nodes.
+- The response is the audit record
+  (`node_certificate_recovery_cancellations`: ticket, node, administrator,
+  reason, time, never the token or its hash). `ticket_state` is `pending` (the
+  ticket was live) or `expired` (it was already unusable; cancelled for the
+  record). Repeating the call with the same reason returns the original record
+  with `"replayed": true`. A different reason is `409 conflict`.
+- A redeemed ticket is `409 recovery_redeemed`: the replacement certificate is
+  already installed. Revoke the node if it must not be trusted.
+- A revoked node's outstanding tickets can still be cancelled for the record.
+  There is no un-cancel.
 
 ### Inventory
 
@@ -79,7 +113,7 @@ dashboard pages the same way.
 
 ```sh
 vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
-  --node NODE_ID --confirm NODE_ID
+  --node NODE_ID --confirm NODE_ID [--reason compromised|decommission|other]
 ```
 
 The command wraps `POST /v1/nodes/{id}/revoke` (administrator, exact Origin and
@@ -88,7 +122,7 @@ CSRF), the same call as the **Revoke** control in the administrator dashboard.
 heartbeats and redemptions fail. Expired-certificate recovery refuses a revoked
 node. Revoking a revoked node succeeds again without change. **There is no
 un-revoke.** A revoked host must be re-enrolled with a new ticket and a new
-identity. Revocation does not stop runtimes on the host and does not release
+identity. The first revocation records a `node.revoke` [audit event](audit.md) with the administrator, the node's previous state and the optional reason (the route's optional `{"reason": ...}` body field); a repeated revoke records nothing. Revocation does not stop runtimes on the host and does not release
 control-plane reservations. Do the typed workload teardown first
 ([uninstall](uninstall.md#order-typed-workload-teardown-first)).
 
@@ -176,7 +210,7 @@ service:
    another identity still stops the agent, with `revocation marker names node
    …, not the installed identity`.
 3. Issue a new enrollment ticket and install again with a fresh service plan.
-   The node gets a **new** node ID.
+   The node gets a **new** node ID. To move every node to a new node CA this way, see [node CA replacement](../runbooks/node-ca-replacement.md) (not drilled).
 
 ## Certificate rotation (renewal)
 
@@ -185,6 +219,123 @@ expiry and retries with a backoff capped at 30 s. `node-agent rotate --config FI
 rotates immediately. The old identity overlaps for at most five minutes and is
 retired on acknowledgement. Node ID, generation, assignments and holds are
 preserved. An agent outside the overlap or expiry window fails closed.
+
+## Control-plane qualification history
+
+Each qualification renewal is one `node_qualifications` row, about 100 a day
+per node. Up to `REV_S3` nothing removes them, and at 1,024 rows the control
+plane refuses every new challenge, so a node stays `Validating` for good about
+10.3 days after its first challenge
+([design](../cp-qualification-row-retention.md)).
+
+From the release after `REV_S3` (migrations `0069` and `0071`), every new
+challenge first prunes the node's old rows, in the same transaction and under
+the same node lock (`internal/enrollment/qualification_retention.go`). A row is
+removed only if all of these hold:
+- it is not the node's current qualification (`nodes.qualification_id`);
+- it is not among the node's 40 newest rows (the node holds only its newest
+  request key, and `observe-qualification.sh` reads the newest 40);
+- it is settled: accepted, or unaccepted and expired;
+- its newest timestamp is more than 24 h old;
+- if it is retired, its retirement is more than 7 days old.
+
+A **generation anchor**, the newest accepted row of its generation and
+`host_generation`, is no longer kept live
+([anchor retention](../qualification-anchor-retention.md)). Before it is
+removed, its generation, its full `host_generation`, its challenge ID, its
+receipt hash and its acceptance time are copied into the body-less ledger
+`node_qualification_anchors`, in the same transaction. Restart, reboot
+ownership, transition preparation and delivery, and the multi-generation
+generation set read the live rows and then the ledger, so they answer the
+same as before. Only the receipt body of an anchor more than a day old is
+gone. Restart honours a prior generation only if its stored `host_generation`
+decodes strictly, hashes to the recorded generation, passes today's
+host-generation checks and equals the current Ready row apart from the
+delegated cgroup inode. It does not re-check the prior receipt's smoke
+evidence, live or compacted, so compaction never changes its answer.
+
+One challenge removes at most 64 rows, oldest first, so the node lock (which
+admission takes with `SKIP LOCKED`) is held briefly. In steady state a node
+keeps about 100–170 live rows at normal to hourly restart rates, and at most about 300 at the daily rate limit (a crash loop). After an upgrade, a
+node with a long history loses 64 rows per challenge until it reaches that
+level; a node already at 1,024 rows qualifies again at its next challenge. If
+that node is also at the daily rate limit (a crash loop that just ended), each
+challenge is refused `qualification_rate_limited` and its prune rolls back
+with it; once the 24-h window rolls, the next heartbeat's challenge compacts
+and is issued, with no operator step.
+
+Each removed row moves into `node_qualification_tombstones`, with every field
+except the receipt body (`retirement_key` included, from `0071`). The database
+refuses a row removed without its exact tombstone, any change to a tombstone
+or a ledger row (`TRUNCATE` included, also through `CASCADE` from `nodes`,
+`node_qualifications` or the tombstones), a ledger row that does not copy a
+live accepted row removed in the same transaction, and any new or renamed row
+with a tombstoned key or ID. It also keeps the keep-rules that protect a
+reader, whatever code path deletes: it refuses to remove an unsettled row or
+one under 24 h old, a retired row under 7 days old, and an anchor whose pair
+is not in the ledger. A pruned key is refused like an expired one (409
+`unavailable`, or 409 `conflict` for an earlier epoch), so it never gets a new
+challenge. Its status reply (`/v1/nodes/qualification/status`) is `found:
+false` with the tombstone under `pruned`, not a plain absence; a pruned
+retirement's fields stay in the database only.
+
+Two limits remain, each with its own 409 code:
+- `qualification_history_full`: the node has 1,024 live rows. With `0071`
+  this is transient: it needs hundreds of operator retirements within 7 days,
+  and it heals as rows age past 24 h, or 7 days for retired rows. A control
+  plane with `0069` but without `0071` never frees anchors, so there it is
+  permanent once anchors and retired rows are near 1,024 (below).
+- `qualification_rate_limited`: the node was issued 256 challenges in the last
+  24 h. Normal renewal issues about 100. A node that requalifies on every loop
+  (for example a sustained `linux_smoke_current=false`) reaches it in a few
+  hours and then waits for the window.
+
+Both are ordinary refusals for the agent. It repeats the same key at each
+heartbeat and logs its own constant text, which is true against every control
+plane because the reply carries only the code:
+
+```
+… qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; see the operator guide, control-plane qualification history)
+```
+
+To see the node's history:
+
+```sql
+SELECT count(*) AS live, count(*) FILTER (WHERE issued_at > now() - interval '24 hours') AS last_24h FROM node_qualifications WHERE node_id = '<node>';
+SELECT count(*) AS pruned, max(removed_at) AS last_prune FROM node_qualification_tombstones WHERE node_id = '<node>';
+SELECT count(*) AS anchors_compacted, count(DISTINCT host_generation->>'boot_id') AS boots FROM node_qualification_anchors WHERE node_id = '<node>';
+```
+
+To tell the transient case from the permanent one (a control plane without
+`0071`), count the live anchors and retired rows:
+
+```sql
+SELECT count(*) AS live,
+ count(*) FILTER (WHERE retired_at IS NOT NULL) AS retired,
+ count(*) FILTER (WHERE accepted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM node_qualifications n WHERE n.node_id=q.node_id AND n.generation_sha256=q.generation_sha256 AND n.accepted_at IS NOT NULL AND (n.accepted_at>q.accepted_at OR (n.accepted_at=q.accepted_at AND n.id<q.id)) AND n.receipt->'host_generation'=q.receipt->'host_generation')) AS anchors,
+ count(DISTINCT q.receipt->'host_generation'->>'boot_id') AS boots
+FROM node_qualifications q WHERE q.node_id = '<node>';
+```
+
+With `0071`, live anchors older than a day are compacted at the next
+challenge, so `anchors` stays small. Without `0071`, the case is permanent
+when `anchors + retired` is close to 1,024; if `live` is 1,024 but
+`anchors + retired` is well below it, the node heals as rows age past 24 h.
+There is no supported way to free anchors on a control plane without `0071`:
+`qualification-recover` only retires, and a manual `DELETE` is refused by the
+triggers, which must not be disabled (that would change reboot and transition
+answers). Watch `anchors` and warn above about 800; install `0071`, whose
+first challenge compacts the anchors in place, or re-enroll the node through
+the [revoked-host procedure](#re-using-a-revoked-host). `0071` ships in the
+same release as `0069`, so no released control plane has `0069` alone.
+
+**The node agent's own archive.** The node-side archive retention of the same
+release prunes the agent's `qualification-history` too, and a full history is
+a deferral, not an exit ([a full node-local qualification
+history](#a-full-node-local-qualification-history)). Run both sides from the
+same release. Nodes on `REV_S3` keep the node-age limits in the
+[M5 runbook](../runbooks/m5-lab02-installed-transition.md#rev_s3-time-bound)
+and the [soak runbook](../runbooks/soak.md).
 
 ## Qualification awaiting explicit recovery
 
@@ -203,10 +354,10 @@ for each:
 
 | Reason | Cause |
 | --- | --- |
-| `qualification smoke failed; retained receipt requires recovery` | The smoke completed with verified cleanup but failed. A short loss of the guest's internet egress is enough: the network probe needs `nslookup example.com 1.1.1.1`, `wget http://example.com` and `nc 1.1.1.1 443` to succeed. The helper returns this clean failed receipt and writes no qualification capture for it. |
+| `qualification smoke failed; retained receipt requires recovery` | The smoke completed with verified cleanup but failed. A short loss of the guest's internet egress is enough: the network probe needs `nslookup example.com 1.1.1.1`, `wget http://example.com` and `nc 1.1.1.1 443` to succeed. The helper returns this clean failed receipt and writes no qualification capture for it. With the allow-probe retry opt-in, one such blip is retried once ([a retried allow probe](#a-retried-allow-probe)); read the helper's `qualification_probe_retry` event before recovering an allow-stage failure. |
 | `qualification challenge expired; retained progress requires recovery` | The challenge expired, five minutes after issue, before its result was accepted. This takes precedence over the failed-smoke reason. |
-| `qualification recovery pending; explicit recovery required` | A `qualification-recover` started but did not finish. |
-| `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. |
+| `qualification recovery pending; explicit recovery required (<condition>)` | A `qualification-recover` started but did not finish. From the release after REV_S3, `<condition>` names what the retained progress waits on, so the marker no longer hides it. It is one of the other reasons in this table, or `no challenge retained for the request key`, `started smoke has no retained receipt`, `started smoke fenced as absent`, `retained receipt not accepted`, `accepted qualification retained` or `challenge retained, smoke not started`. Earlier releases log the reason without the condition. |
+| `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. From the release after REV_S3, the agent first reads the helper's history for that operation (read-only) at each heartbeat. A clean receipt there ends the attempt by itself ([generation change during a smoke](#other-qualification-states-that-keep-the-agent-up)). This reason remains only when the helper has no record, the lookup fails, or cleanup was not verified. |
 
 **What the node looks like.** The agent keeps running. Every 30 s it
 heartbeats, runs lifecycle reconciliation and checks for revocation. Each
@@ -238,6 +389,10 @@ exclusive state-directory lock.
    real fault, such as a broken guest network, broken storage or a cgroup
    mismatch, makes the next renewal fail the same way. Fix it before you
    recover.
+   When `failed_stage` is `dns-allow`, `http-allow` or `tcp443-allow` on an
+   opted-in install, also read the helper's `qualification_probe_retry` event
+   for that operation ID: a `counters_changed` refusal means inspect the host
+   before you recover ([a retried allow probe](#a-retried-allow-probe)).
 2. Stop the node unit.
 3. Run `node-agent qualification-recover --config FILE` under the unit's own
    service credentials and sandbox. Do not copy credentials or run a second
@@ -249,7 +404,9 @@ exclusive state-directory lock.
    - clears current progress.
 
    It launches no guest. If it stops with an error, the progress is kept, and
-   repeating the command is safe.
+   repeating the command is safe. The exception, from the release after
+   REV_S3, is a request key the control plane has no challenge for: see
+   [No row exists](#other-qualification-states-that-keep-the-agent-up) below.
 4. Start the node unit. The next heartbeat starts a fresh qualification with a
    new request key, challenge and operation ID.
 
@@ -269,14 +426,90 @@ The challenge expires five minutes after issue. After that, the expiry check
 runs before the receipt check, so a `systemctl reset-failed` and `start` of such a release stays up, in the
 expired-challenge state.
 
+### A retried allow probe
+
+From the release after REV_S3, a smoke profile with
+`"qualification_allow_probe_retry": true`
+([upgrade](upgrade.md#node-services), [design](../renewal-smoke-probe-retry.md))
+lets the renewal smoke retry **one** failed allow probe (`dns-allow`,
+`http-allow` or `tcp443-allow`) **once**, after a fixed 1 s pause, in the same
+microVM and operation. A single short loss of the guest's internet egress then
+no longer needs `qualification-recover`. The helper retries only when all of
+these hold:
+
+- the first attempt returned a command failure (an exit status or the guest's
+  own timeout) within 3,500 ms; a guest-connection, transport or malformed
+  reply, a cancelled or truncated command, or a slower result is final;
+- no other allow probe was retried in this smoke;
+- at least 30 s are left on the smoke's 90 s deadline;
+- every drop counter of the claim's two `acpn_<id12>` tables (the VM
+  namespace's and the host's) is unchanged between a read after
+  `net-config` and a read after the pause: the same keys and values. A missing
+  key, a decrease, a failed read or a read slower than 500 ms counts as a
+  change.
+
+Deny probes and configuration steps never retry. Sessions and checkpoint
+resume never retry either.
+
+**A retried acceptance** looks like an ordinary one, plus:
+
+- the receipt's `evidence.network.allow_retry` record: the stage, the pause
+  (`backoff_ms: 1000`), both counter snapshots (`counters_baseline`,
+  `counters_at_retry`, keys `ns/<counter>` and `host/<counter>`) and both
+  attempts (`exit_code`, `timed_out`, `duration_ms`, `passed`). It is kept in
+  the helper journal, the node's progress and history, and the control
+  plane's `node_qualifications.receipt`;
+- one node-agent line:
+  `Qualification accepted after allow-probe retry: stage=dns-allow first_exit=1 first_timed_out=false`;
+- `agents_cloud_node_qualification_allow_retries_total{stage,result}` rises
+  (`result` is `accepted`, or `failed` when the retried receipt was retained
+  as a clean failure).
+
+A per-node rate of retried acceptances is the signal of flaky egress.
+
+**The helper's `qualification_probe_retry` event.** The helper logs one JSON
+line per retry decision to its service journal
+(`journalctl -u agents-cloud-helper.service | grep qualification_probe_retry`):
+
+```
+{"version":1,"event":"qualification_probe_retry","operation_id":"<challenge id>","stage":"dns-allow","outcome":"refused","refusal":"counters_changed","changed_counters":["ns/other_drops"],"first_exit_code":1,"first_duration_ms":3012}
+```
+
+`outcome` is `passed`, `failed` (the retry ran and failed), `refused` or
+`not_needed` (no allow probe failed; `changed_counters` then lists the
+counters that moved across the allow probes, normally none). `refusal` is
+`transport`, `slow_attempt`, `budget_spent`, `deadline`, `canceled` or
+`counters_changed` (with `counters_unavailable: true` when a read failed).
+The event carries counter names, never values or guest output.
+
+**Read this event before you recover an allow-stage failure.** A refused
+retry leaves **no** record in the receipt: its failed receipt is
+byte-identical to one without the opt-in. The event is the only evidence of
+why. A `counters_changed` refusal means the claim's own firewall dropped
+traffic during probes that should send only allowed traffic: a policy fault
+or unexplained guest traffic, not an internet blip. **Inspect the host first**
+(the helper's network policy, the guest image, what the counters named), and
+run `qualification-recover` only once you know the cause. The stray-drop
+residual this retry makes more likely is
+[SEC-59](../security/findings-register.md#sec-59).
+
+These still need explicit recovery, as before: two allow failures in one
+smoke, an outage longer than about 4.5 s, any refused retry, and any
+non-network failure.
+
 ### Other qualification states that keep the agent up
 
-Three more qualification outcomes used to make `node-agent run` exit 1 at
-every start until systemd's start limit stopped the unit. The third, a
-malformed challenge, is fixed only in the release after REV_S3. They now keep the agent
+Four more qualification outcomes used to make `node-agent run` exit 1 at
+every start until systemd's start limit stopped the unit. The last two, a
+malformed challenge and a malformed acceptance, are fixed only in the release
+after REV_S3. So are three related cases further down: a [host generation
+change during a smoke](#a-host-generation-change-during-a-smoke), [control-plane
+replies over 64 KiB](#control-plane-replies-over-64-kib) to other requests, and
+[recovery status replies](#recovery-status-replies-that-cannot-be-retained)
+that cannot be retained. They now keep the agent
 running in the same way: it heartbeats every 30 s, runs lifecycle
 reconciliation, stays `Validating` (nothing is accepted, so no `valid_until`
-is set), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
+is set; for a malformed acceptance, see the exception below), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
 still stops with exit 77 and `revoked.json` on a revocation, including one
 answered to the qualification request itself. None of these states launches
 new qualification work. A one-shot `node-agent heartbeat` logs the reason line,
@@ -290,13 +523,32 @@ above is followed by:
 Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat: qualification <challenge|result> refused by control plane (HTTP <status>)
 ```
 
+From the release after REV_S3, the agent also recognizes the two typed 409
+codes of a control plane with qualification row retention
+([design](../cp-qualification-row-retention.md) §6 A.1) and names them with
+its own constant text. It never logs the control plane's reply:
+
+```
+… qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; see the operator guide, control-plane qualification history)
+… qualification challenge refused by control plane (HTTP 409, control-plane qualification challenge rate limit; it clears as the 24-h window rolls)
+```
+
+Both are deferred exactly like the untyped refusal: the agent repeats the same
+request key at each heartbeat, and goes on by itself once the control plane
+issues the challenge. Any other body, and any status other than 409, keeps the
+untyped line.
+
 This covers every 4xx except 401, 403 and 429. 429 and 5xx stay retryable, and
 401 and 403 (identity) stay fatal. The control plane's answers
 (`internal/enrollment/qualification.go`) are:
 - 409 `unavailable`: the node's last heartbeat is stale or reported no
-  generation; the request key's challenge expired or was retired; another
-  unexpired challenge is pending for this epoch; the node already has 1,024
-  challenges; or the result is outside the challenge's time bounds.
+  generation; the request key's challenge expired, was retired or was pruned;
+  another unexpired challenge is pending for this epoch; up to `REV_S3`, the
+  node already has 1,024 challenges; or the result is outside the challenge's
+  time bounds.
+- 409 `qualification_history_full` and `qualification_rate_limited` (from the
+  release after `REV_S3`): see
+  [Control-plane qualification history](#control-plane-qualification-history).
 - 409 `conflict`: the generation or epoch changed, or a different receipt was
   already accepted for this challenge.
 - 400 `invalid_request`: for a result, the control plane does not accept the
@@ -312,7 +564,8 @@ and the node then waits in the expired-challenge state above, so
 `qualification-recover` retires it.
 
 For a challenge that keeps being refused, first check whether the control plane
-has a `node_qualifications` row for this node with the agent's request key.
+has a `node_qualifications` row for this node with the agent's request key
+(from the release after `REV_S3`, also look in `node_qualification_tombstones`).
 The key is `.qualification.key` in the agent's `identity.json`. That file also
 holds the node's private key, so print only this field, for example with
 `jq -r .qualification.key`.
@@ -320,16 +573,99 @@ holds the node's private key, so print only this field, for example with
   then expired or was retired. Stop the unit and run `qualification-recover` as
   above. It retires that challenge, and the next start qualifies with a new
   key.
-- **No row exists.** Causes are the 1,024-challenge cap, a stale heartbeat,
-  another pending challenge or a generation conflict. **Do not run
-  `qualification-recover`.** Fix the control-plane cause instead, for example
-  with retention below the cap. The next heartbeat then gets a challenge for
-  the same key, and the agent goes on by itself. Recovery cannot prove that a
-  challenge is absent. It stops with `qualification challenge absence is
-  unresolved; progress retained` and leaves its retirement marker. From then
-  on the agent reports `qualification recovery pending; explicit recovery
-  required` and no longer asks for the challenge. No later recovery or
-  generation change clears that marker. This behaviour predates this release.
+- **No row exists.** Causes are the 1,024-challenge cap (from the release after
+  `REV_S3`, `qualification_history_full`), the daily challenge rate
+  (`qualification_rate_limited`), a stale heartbeat, another pending challenge
+  or a generation conflict. Fix the control-plane
+  cause, for example with retention below the cap. The next heartbeat then
+  gets a challenge for the same key, and the agent goes on by itself.
+  Recovery has nothing to retire here. From the release after REV_S3, if you
+  run it anyway, it exits 1 with:
+
+  ```
+  node agent failed: qualification recovery: control plane has no qualification for the request key; nothing retired, recovery marker cleared; the next heartbeat repeats the challenge request for the same key
+  ```
+
+  It retires and archives nothing and keeps the request key. It clears only
+  its own retirement marker, which it writes before asking the control plane.
+  No retirement was ever sent with that marker, because retirement needs a
+  stored challenge. After the next start the agent again logs the refusal
+  line above, or goes on with the same key once the control plane issues its
+  challenge. A challenge the control plane issues late for the key, from an
+  earlier request, is the one the node then runs. If that late challenge has
+  already expired when the node asks for it, the control plane refuses the
+  same key with 409 from then on. A row now exists, so handle it as **A row
+  exists** above: recovery retires that challenge, and the next start
+  qualifies with a new key.
+  While the control plane still has no row, running recovery again gives the
+  same result.
+
+  **Releases up to REV_S3** handle this differently. Recovery stops with
+  `qualification challenge absence is unresolved; progress retained` and
+  leaves its retirement marker. From then on the agent reports
+  `qualification recovery pending; explicit recovery required` and no longer
+  asks for the challenge. No later recovery on such a release, and no
+  generation change, clears that marker, so do not run `qualification-recover`
+  there for a key without a row. A node already stuck in this way recovers
+  after an upgrade to the release after REV_S3. The marked start reports
+  `qualification recovery pending; explicit recovery required (no challenge
+  retained for the request key)`. Stop the unit, run `qualification-recover`
+  once (it gives the result above), and start the unit.
+- **No row exists, but `.qualification.challenge` is set.** The control plane
+  issued that challenge. Up to `REV_S3` it never deletes these rows, so this
+  means a different or restored control-plane database. From the release
+  after `REV_S3`, first look for the key in `node_qualification_tombstones`:
+  a tombstone means the control plane pruned that settled challenge, and the
+  node's state directory was restored or rolled back (the control plane keeps
+  a node's 40 newest rows, and a node holds only its newest key). The status
+  reply then carries `pruned`, which this agent does not read yet, so it still
+  prints the message below. From the release after
+  REV_S3, recovery refuses it with `qualification recovery refused: control
+  plane has no record of retained challenge <ID>; progress and recovery marker
+  retained; control-plane inspection required`. It retires, archives and
+  launches nothing. The agent then reports recovery pending with the retained
+  condition. Restore the control plane's `node_qualifications` row, or
+  re-enroll the node after inspecting the host.
+- **The key's challenge was pruned (release after REV_S3, on both sides).** A
+  control plane with row retention moves settled rows older than 24 h, outside
+  a node's 40 newest, into `node_qualification_tombstones`, and answers the
+  status of such a key with `found: false` and the tombstone under `pruned`.
+  The node holds only its newest key, so it can hold a pruned one only after
+  its state directory was restored or rolled back. Recovery reads the
+  tombstone:
+  - With `.qualification.challenge` set, and the tombstone naming the same
+    challenge, epoch and issue time, recovery exits 1 with `qualification
+    recovery refused: control plane pruned retained challenge <ID> (settled
+    over 24 h ago; only its tombstone remains, it cannot be retired); this node
+    state was restored or rolled back; progress and recovery marker retained;
+    state directory inspection required`. It retires, archives and launches
+    nothing; the control plane can neither retire nor accept the challenge.
+    Find out how the state directory was restored, then re-enroll the node
+    after inspecting the host. Before, this case printed the record-missing
+    message above ("another or restored control-plane database"), which was
+    wrong. A tombstone naming another challenge, epoch, issue time or
+    generation is refused as `qualification recovery refused: control-plane
+    status reply not retained: <reason>; progress and recovery marker
+    retained`.
+  - With key-only progress (the node never stored the challenge), recovery
+    exits 1 with `qualification recovery: control plane pruned the request
+    key's challenge, which this node never retained; the key is never issued
+    again; progress archived as control_plane_pruned and cleared; the next
+    heartbeat qualifies with a new key`. No smoke can have run for a challenge
+    the node never stored. Start the unit; it qualifies with a new key.
+    Keeping the key, as for a key without a row, would repeat a challenge the
+    control plane refuses forever.
+
+  An older control plane never sends `pruned`, so these cases do not arise
+  there.
+
+A status reply that is neither a found challenge nor a plain `found: false`
+stops recovery with `invalid qualification status reply; progress retained`
+(`invalid control-plane response` if it does not decode), and the marker
+stays. A found reply that cannot be retained is refused before any of it is
+copied; see [recovery status replies](#recovery-status-replies-that-cannot-be-retained). A failed status request (429, 5xx, a timeout) keeps the
+marker too, and repeating recovery is safe. 401 and 403 stay fatal, and a
+revocation still ends the agent with exit 77 and `revoked.json`.
 
 While no retirement marker is set, a host generation change archives the
 key-only progress as `generation_changed` and starts afresh.
@@ -342,7 +678,12 @@ Qualification blocked; not Ready, no further smoke for this challenge: qualifica
 ```
 
 The variant ending `receipt names another operation or host generation; host
-inspection required` means the receipt does not belong to the attempt. The
+inspection required` means the receipt does not belong to the attempt. From
+the release after REV_S3, a receipt with verified cleanup that names only
+another host generation is not this state: see [a host generation change
+during a smoke](#a-host-generation-change-during-a-smoke). A receipt without
+verified cleanup reports the cleanup reason even when its generation differs
+too. The
 receipt is never stored, submitted or archived, so the node's progress keeps
 the started attempt with no receipt. The agent asks the helper for that
 operation once per process: each restart repeats the lost-reply resume, and
@@ -360,7 +701,8 @@ a helper outside its contract.
 There is no agent-side way forward from this state:
 - `qualification-recover` refuses the same receipt with the reason above. It
   leaves its retirement marker, so the next starts report `qualification
-  recovery pending; explicit recovery required`.
+  recovery pending; explicit recovery required (started smoke has no retained
+  receipt)` (without the condition before the release after REV_S3).
 - A host generation change turns the attempt into `unresolved qualification on
   previous generation; recovery required`, which recovery refuses the same way.
 
@@ -373,24 +715,30 @@ release after REV_S3). The first log line above is followed by:
 Qualification challenge malformed; not Ready, repeating the same request at the next heartbeat: qualification challenge from control plane not retained: <reason>
 ```
 
-The reason is one of `reply undecodable`, `invalid challenge ID`, `names
-another node`, `invalid epoch`, `names another host generation` or `invalid
-validity window` (issue time missing, expiry not after issue, or more than six
-minutes after it). The node checks the reply with the same rule it applies to
+The reason is one of `reply undecodable`, `reply over 64 KiB`, `invalid
+challenge ID`, `names another node`, `invalid epoch`, `names another host
+generation` or `invalid validity window` (issue time missing, expiry not after
+issue, or more than six minutes after it). The node checks the reply with the same rule it applies to
 stored progress, before it stores anything, so it never accepts such a
 challenge: its progress keeps only the request key, and no smoke runs. A
 released control plane does not send such a reply, so this line means a
-control-plane defect, or, for `reply undecodable`, something between the node
-and the control plane answering 200 itself. Investigate it there.
+control-plane defect, or, for `reply undecodable` or `reply over 64 KiB`,
+something between the node and the control plane answering 200 itself.
+Investigate it there.
 
 The agent repeats the same request key at each heartbeat and after a restart,
 as for a refused challenge. A host generation change archives the key-only
 progress as `generation_changed` and starts afresh. Fix the control plane
 first, and do not run `qualification-recover` while the reply is still
 malformed. Recovery reads the challenge again, from the status request. If that
-copy is malformed too, recovery refuses it and leaves its retirement marker,
+copy is malformed too, recovery refuses it (from the release after REV_S3 with
+`qualification recovery refused: control-plane status reply not retained:
+challenge <reason>; …`, see [recovery status
+replies](#recovery-status-replies-that-cannot-be-retained)) and leaves its
+retirement marker,
 and the agent then reports `qualification recovery pending; explicit recovery
-required` and no longer asks for the challenge.
+required` (from the release after REV_S3, followed by `(no challenge retained
+for the request key)`) and no longer asks for the challenge.
 
 Once the control plane answers correctly, what happens depends on whether it
 had issued a challenge for the key:
@@ -403,8 +751,207 @@ had issued a challenge for the key:
   above: stop the unit and run `qualification-recover`. The next start
   qualifies with a new key.
 
-**Releases before these changes** exit 1 in these states, at every restart, until
-the start limit:
+**The control plane sent an acceptance the node cannot retain** (from the
+release after REV_S3). The first log line above is followed by:
+
+```
+Qualification acceptance malformed; not Ready, re-sending the same receipt at the next heartbeat: qualification acceptance of challenge <challenge ID> from control plane not retained: <reason>
+```
+
+The reason is one of `reply undecodable`, `reply over 64 KiB`, `names another
+challenge`, `names another epoch`, `names another host generation`, `names
+another receipt`, `invalid scope`, `claims readiness` or `invalid validity
+window` (acceptance time missing, `valid_until` not after it, or more than 16
+minutes after it).
+The node checks the reply of the result request with the same rule it applies
+to stored progress, before it stores anything, so it is never qualified on
+such a reply: its progress keeps the challenge and the receipt without an
+acceptance, no `valid_until` is set in its state and no new smoke runs. The
+control plane's own record is separate. If the control plane itself stored the
+acceptance before it sent the bad reply, `vmctl user nodes …` can show the
+node `Ready` (given an approved artifact policy) until that acceptance's
+`valid_until`, 15 minutes after it was accepted, and the control plane may
+place machines on it in that time. A
+re-sent receipt gets the same stored acceptance back and does not extend it,
+so the node then returns to `Validating`. A released control plane does not
+send such a reply, so this line means a control-plane defect,
+or, for `reply undecodable` or `reply over 64 KiB`, something between the node
+and the control plane answering 200 itself. Investigate it there.
+
+The agent re-sends the same retained receipt at each heartbeat and after a
+restart, as for a refused result. A host generation change archives the
+attempt, with its receipt and without an acceptance, as `generation_changed`
+and starts afresh. Fix the control plane first, and do not run
+`qualification-recover` while the reply is still malformed. Recovery takes the
+acceptance, if the control plane has one, from the status request. If that
+copy is malformed too, recovery stops and leaves its retirement marker: with
+`invalid persisted qualification progress` up to REV_S3, and from the release
+after REV_S3 with `qualification recovery refused: control-plane status
+reply not retained: acceptance <reason>; …`, before anything of the reply is
+stored ([recovery status replies](#recovery-status-replies-that-cannot-be-retained)), and the agent then reports
+`qualification recovery pending; explicit recovery required` (from the
+release after REV_S3, followed by `(retained receipt not accepted)`, or by
+the expired-challenge reason once the challenge has expired).
+
+Once the control plane answers correctly, what happens depends on the
+challenge, which expires five minutes after issue:
+- **The challenge is still unexpired:** the agent records the acceptance for
+  the same challenge and receipt by itself.
+- **The challenge expired**, as it does when the fix takes longer: the agent
+  stops sending the receipt, and the malformed line is replaced by the
+  expired-challenge state above (`qualification challenge expired; retained
+  progress requires recovery`). Stop the unit and run `qualification-recover`.
+  It retires the attempt, and the next start qualifies with a new key.
+
+#### A host generation change during a smoke
+
+From the release after REV_S3. The node probes the host generation, and the helper observes it
+again when it starts the smoke. If the generation changes in between (a
+helper, artifact or profile change, for example), the helper runs and
+journals the operation under the new generation, with verified cleanup. Such a
+receipt can never qualify the attempt, whose challenge names the old
+generation, but it proves that the operation finished and was cleaned up. The
+agent therefore ends the attempt: it archives it as `generation_changed`, with
+that receipt in the record's `other_generation_receipt` field, clears its
+progress, and logs, after the first line above:
+
+```
+Qualification attempt abandoned after host generation change; not Ready, re-qualifying at the next heartbeat: qualification attempt <challenge ID> abandoned after a host generation change; archived as generation_changed, the next heartbeat qualifies afresh
+```
+
+The next heartbeat reports the new generation and starts a fresh
+qualification with a new request key. Nothing is submitted or retired for the
+abandoned challenge; the control plane's challenge names the old generation and
+expires. The same happens after a restart, or when the smoke reply was lost:
+once the node reports the new generation, the agent reads the helper's history
+for the started operation (read-only, once per heartbeat). A clean receipt for
+another generation ends the attempt as above. A clean receipt for the attempt's
+own generation (a finished smoke whose reply was lost) is first retained, and
+then archived with the attempt in the same way. Without a clean receipt (no
+record, a lookup error, unverified cleanup) the attempt waits as `unresolved
+qualification on previous generation` as before. `qualification-recover` also
+accepts such a clean other-generation receipt as safe-retirement evidence. It
+retires the challenge and archives the attempt as `explicit_retirement` with
+the receipt. A node that an earlier recovery left with its marker set
+(recovery pending) therefore recovers with one more `qualification-recover`.
+Before this change the receipt was refused as unusable (`Qualification
+blocked`), the attempt then waited as `unresolved qualification on previous
+generation` on every heartbeat, and recovery refused the same receipt, so the
+node stayed `Validating` for good.
+
+#### Control-plane replies over 64 KiB
+
+From the release after REV_S3. The agent never reads a reply over its response bound (64 KiB for these
+requests). For a 200 reply to a request that is safe to repeat, it now logs:
+
+```
+Control-plane reply not read; repeating the same request: control-plane <request> reply over the response bound; not read, the same request is safe to repeat
+```
+
+| Request | `<request>` | What happens |
+| --- | --- | --- |
+| heartbeat | `heartbeat` | `run` treats it like an unreachable control plane (`Control plane unavailable; retrying with bounded backoff`) and sends the next heartbeat, with a new sequence, after the backoff. |
+| certificate rotation, and its acknowledgement | `rotation`, `rotation acknowledgement` | The pending rotation is kept with the same rotation key and CSR, which the control plane answers with the same identity. `run` repeats it after the backoff. |
+| enrollment (`run --ensure-enrolled`) | `enrollment` | The stored CSR is redeemed again, with the same answer. |
+| qualification provenance authorization, after an acceptance | `qualification provenance authorization` | The heartbeat is accepted and the authorization (read-only on the control plane) is repeated at the next heartbeat. |
+| `qualification-recover` status and retirement | `qualification status`, `qualification retirement` | Recovery exits 1 with that line's reason. Progress and the marker are unchanged, and running the same recovery again is safe (the retirement replays for the same retirement key). |
+
+Qualification challenge and result replies over 64 KiB are the malformed
+challenge and acceptance cases above. An oversize reply with any other status,
+including 401 and 403, is still fatal (`node agent failed: response exceeds
+bound`) and is never read, so it is never taken for a revocation. Every other
+request keeps its existing handling of a failed request, which this reply is:
+inside `run`, lifecycle, runtime, exec, file and checkpoint work is non-fatal
+and keeps its durable state for the next iteration, and the one-shot reboot,
+certificate-recovery and checkpoint commands exit 1. A released control plane does not send such a
+reply, so this line means a control-plane defect or something between the node
+and the control plane answering 200 itself.
+
+#### Recovery status replies that cannot be retained
+
+From the release after REV_S3. `qualification-recover` now checks the whole status reply, and later
+the retirement acknowledgement, before it copies any of it into progress. A
+reply that cannot be retained, or that contradicts the retained attempt or the
+helper's evidence, stops recovery with:
+
+```
+node agent failed: qualification recovery refused: control-plane <status|retirement> reply not retained: <reason>; progress and recovery marker retained
+```
+
+The reasons are `found without a challenge`, `challenge <challenge reason>`
+(the malformed-challenge reasons above), `names another challenge than the
+retained one`, `acceptance <acceptance reason>` (the malformed-acceptance
+reasons above), `acceptance differs from the retained one`, `acceptance
+without a completed helper receipt for this generation`, `acceptance
+contradicts the durable absence fence`, `acceptance of a smoke that never
+started`, `acceptance of a receipt that is not qualification evidence`,
+`retired by a different recovery`, `retirement key without retirement time`,
+`invalid retirement time`, `not retired by this recovery` and `acceptance
+lost`. Nothing is copied and no helper fence is requested. At the status stage
+nothing is retired either. The marker stays, so the agent reports recovery
+pending, and the same recovery completes once the control plane answers
+correctly. Before this change, recovery stored the status reply's challenge
+first and checked the rest afterwards. It could also store the helper's
+receipt, or even have the helper write a durable fence, before it refused the
+reply, often with the bare `invalid persisted qualification progress`.
+
+#### A full node-local qualification history
+
+Each superseded qualification attempt (an accepted renewal, a generation
+change, an explicit retirement) is archived as
+`<state>/qualification-history/<request key>.json` before the agent clears it.
+Up to REV_S3 nothing removes these records, and the 1,025th archive is a plain
+error: `node-agent run` exits 1 with `node agent failed: qualification history
+retention required`, every restart meets the same directory, systemd's start
+limit stops the unit, and the 1-h certificate expires. At about 100 renewals a
+day that is about 10.3 days after the node's first challenge, or earlier after
+generation changes ([design](../cp-qualification-row-retention.md) §3).
+
+From the release after REV_S3 (`internal/nodeclient/qualification_history.go`),
+each new archive first removes records that meet **all** of these:
+- written more than 24 h ago (the record's modification time);
+- not among the 16 newest records;
+- not the record being written, and not the current progress's key.
+
+At most 64 records go per archive, oldest first. Only regular `0600` files of
+the agent's user with a record's name are removed; any other entry is kept and
+counted. Kept entries count toward the 1,024 cap, so more than 1,024 of them
+keep the history full until an operator removes them. A node therefore keeps about one day of renewals plus the keep window
+(about 115 records). A REV_S3 node at 1,024 records archives again at its next
+renewal, generation change or recovery, with no operator step, and drains to
+that level 64 records per renewal. The newest records, which `qualification-recover`
+and the lab smoke read, are always kept. Retired attempts stay on the control
+plane for 7 days, and their tombstones keep the retirement for good.
+
+A record is written whole: staged as `.staging-<random>`, fsynced, linked to
+its name and the directory fsynced. A process death or power loss leaves every
+record either unchanged or gone, and the new one absent or complete; the next
+start writes the same record and goes on. A staged file left by a crash is
+removed by the next archive. A record that a REV_S3 agent left incomplete (a
+crash during its in-place write) is completed atomically, instead of being
+refused as `qualification history collision; retained for inspection` at
+every start. A record that differs in any other way is still that refusal.
+
+If more than 1,024 records were written within 24 h (only a node that
+requalifies on almost every heartbeat does this), nothing is prunable yet. The
+agent then keeps heartbeating, keeps its progress, and logs:
+
+```
+Qualification history full; not Ready, repeating the archive at the next heartbeat: qualification history full: 1,024 archived attempts and none prunable yet (each under 24 h old or among the 16 newest); progress retained, the next heartbeat repeats the archive
+```
+
+The node goes `Validating` once its acceptance expires, revocation still stops
+it with exit 77, and the same archive succeeds once the oldest records are
+24 h old. Find out why the node requalifies so often (the control plane's
+`qualification_rate_limited` bounds it to 256 challenges a day). Do not delete
+records by hand. `qualification-recover` has 64 records of headroom above the
+cap, so an explicit retirement is not refused by a history the automatic path
+filled.
+
+#### Releases before these changes
+
+These releases exit 1 in most of these states, at every restart, until the
+start limit:
 - for a refusal, with `node agent failed: control-plane request failed`;
 - for an unusable receipt, with `node agent failed: invalid persisted
   qualification progress` on the same generation. After a generation change,
@@ -413,7 +960,27 @@ the start limit:
 - for a malformed challenge (REV_S3 too), with `node agent failed: invalid
   persisted qualification progress`. If the same process saved any other state
   after that, the malformed challenge is stored, and every later start fails
-  with the same message while it opens the state, before its first heartbeat.
+  with the same message while it opens the state, before its first heartbeat;
+- for a malformed acceptance (REV_S3 too), with `node agent failed: invalid
+  persisted qualification progress`, or `node agent failed: invalid
+  control-plane response` if the reply does not decode. In REV_S3 the
+  malformed acceptance stays in memory, and a later save of other state in the
+  same process stores it, so every later start fails the same way while it
+  opens the state;
+- for a full node-local qualification history (REV_S3 too), with `node agent
+  failed: qualification history retention required`; see [a full node-local
+  qualification history](#a-full-node-local-qualification-history);
+- for a 200 challenge or result reply over 64 KiB (REV_S3 too), with
+  `node agent failed: response exceeds bound`. Nothing is stored, and each
+  start sends the same request again and exits. The same holds for a 200
+  heartbeat, rotation, enrollment or provenance-authorization reply over
+  64 KiB, until the release after REV_S3;
+- for a generation change during a smoke (REV_S3 too) they do not exit, but
+  they never recover by themselves: after the
+  `Qualification blocked … receipt names another operation or host
+  generation` line, the agent stays up but reports `unresolved qualification
+  on previous generation; recovery required` for good, and
+  `qualification-recover` refuses the receipt.
 
 ## Expired-certificate recovery
 
@@ -457,10 +1024,115 @@ cordoned and what still blocks a drain ([maintenance plan](upgrade.md#maintenanc
 Disks move between nodes only through an explicit snapshot publication and
 restore. RAM checkpoints never move. No live migration exists.
 
+## Node CA rotation
+
+OPS-05 K2b ([design](../design/authority-key-rotation.md) §2.2, §2.7) keeps
+the control plane's node CA rotation state in its database (migration 0079):
+a phase, the two CA identities, who staged it and when, and the list of
+retired node CAs. A CA identity is two public SHA-256 values: `ca_sha256`, of
+the CA certificate's DER (the value `node_certificates.issuer_sha256` holds),
+and `spki_sha256`, of its public key (the `node_ca_spki_sha256` of
+[disaster recovery](../runbooks/disaster-recovery.md)). No key bytes are
+stored or returned.
+
+**This is the control-plane half only. Rotation is not rolling yet.** Nodes
+still pin one CA, and `cutover` is refused until K3 (the node trust set and
+its `node_ca_trust` report) and the laggard policy (Q7) are built. Until then,
+moving to a new CA is still the [node CA replacement](../runbooks/node-ca-replacement.md),
+and capacity reaches zero at its switch.
+
+| Phase | Meaning | Entered by |
+|---|---|---|
+| `steady` | No rotation in progress (design R0, and R4 after retire) | the migration; `retire` |
+| `staged` | The loaded verify-only CA is recorded as the active CA's successor (R1) | `stage` |
+| `cut_over` | The successor issues (R2). Not reachable in K2b | `cutover` (K3) |
+
+All four commands are administrator-only and step-up sensitive
+(`/v1/node-ca-rotation…`). Each mutation is a compare-and-set on the rotation
+row. Repeating one that succeeded returns the current state.
+
+```sh
+vmctl user node-ca-rotation status  --origin ORIGIN --ca-file CA --state-dir PROFILE
+vmctl user node-ca-rotation stage   --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --verify-ca-sha256 C2_DER_SHA256
+vmctl user node-ca-rotation retire  --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --ca-cert OLD_CA.pem --confirm OLD_CA_DER_SHA256
+vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PROFILE   # refused (K3)
+```
+
+`C2_DER_SHA256` is `openssl x509 -in ca.pem -outform DER | sha256sum`.
+
+- **`status`** prints the phase, generation, both identities, the loaded active
+  and verify-only CAs, and the usable certificates of non-revoked nodes by
+  `issuer_sha256` (`by_issuer`, with `loaded` = `active`, `verify_only`,
+  `none`, or `unknown` for a certificate with no issuer). A certificate is
+  usable while it authenticates: `active`, or `overlap` before its
+  `overlap_until`, and not expired. It also lists the newest 32 retired CAs.
+  `cutover_available` is `false`.
+- **`stage`** (`steady` → `staged`) names the CA loaded in
+  `node_ca_verify_cert_files`. Restart the control plane with it first. It
+  refuses with:
+  `verify_ca_not_loaded` (not the loaded verify-only CA);
+  `verify_ca_has_certificates` (it already signed a node certificate, usable
+  or not, so it is a predecessor, for example the old CA after the interim
+  replacement, even once every certificate under it has expired);
+  `unattributed_certificates` (a usable certificate predates migration 0076;
+  this clears within an hour as nodes rotate);
+  `ca_retired`; `rotation_phase_conflict`.
+- **`retire`** records a CA's key as retired. Startup then refuses any
+  configuration that loads a CA with that key, active or verify-only, even
+  under a re-signed certificate. It takes the CA's public certificate, and
+  `--confirm` must repeat its DER SHA-256. In `steady` it retires any CA that
+  is not loaded, for example the old CA after the [node CA replacement](../runbooks/node-ca-replacement.md#6-after-the-last-host).
+  In `staged` it retires only the staged successor, which abandons the
+  rotation. (In `cut_over` it would retire the old CA, which finishes the
+  rotation.) It refuses with:
+  `ca_still_loaded` (restart without it first; this includes a CA that has
+  the key of a loaded one);
+  `ca_not_drained` (a non-revoked node still has a usable certificate under it);
+  `unattributed_certificates`; `ca_retired`; `rotation_phase_conflict`.
+  **There is no un-retire.**
+- **`cutover`** always answers `cutover_unavailable` (vmctl: "not available
+  until OPS-05 K3 …").
+
+A fenced restore copies the rotation row. If the source was `staged`, the
+target shows the source's identities: `retire --ca-cert` the staged CA to
+return to `steady`.
+
+Startup refusals: `node CA configuration names a retired node CA as the
+active CA (node_ca_cert_file)` or `… as verify-only (node_ca_verify_cert_files)`.
+Restore the previous configuration and restart.
+
+The gauge `agents_cloud_node_ca_rotation_phase{phase}` is 1 for the current
+phase ([observability](../observability.md)). No alert uses it yet: the
+stall threshold is an open question (Q3).
+
+Audit: a successful `stage` records `authority.node_ca.stage`, and a
+successful `retire` records `authority.node_ca.retire`. Each event is written
+in the command's transaction, with the generation and public CA identities
+only ([audit](audit.md)). A replay or a refusal records nothing. `cutover`
+records nothing because it is not built.
+
 ## Control-plane trust inputs
 
 - Node issuer: `vmctl node-ca-init --directory NEW_DIR` creates `ca.pem` and
   `ca-key.pem`. Only `ca.pem` goes to nodes.
+- Verify-only node CA (OPS-05 K2, [design](../design/authority-key-rotation.md)
+  §2.3): the optional control-plane field `node_ca_verify_cert_files` lists at
+  most one more CA certificate, as a clean absolute path, with no key. Node
+  client certificates that chain to it pass TLS. The control plane never signs
+  with it: `node_ca_cert_file` and `node_ca_key_file` stay the only issuer,
+  and every certificate the control plane records names the CA that signed it
+  (`node_certificates.issuer_sha256`, migration 0076, never backfilled). The
+  database check of each certificate is unchanged. Startup refuses a
+  verify-only CA equal to the active CA or sharing its key, one with the
+  execution signing key, and a non-CA certificate. An empty list (the
+  default) keeps one trusted CA. This is only the control-plane half of a
+  rotation. Nodes still pin one CA ([REV_S3 nodes cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)).
+  The [rotation commands](#node-ca-rotation) record the rotation state but
+  cannot cut over. On a restored installation, the
+  recovery receipt's CA must be either the active CA or the verify-only CA
+  (`cprecovery.Receipt.CheckKeySet`).
 - Execution signing key: the control plane signs runtime grants with
   `execution_signing_key_file`. Each node's runtime trust document pins one
   current public key and, since
@@ -475,3 +1147,9 @@ restore. RAM checkpoints never move. No live migration exists.
   the helper restart, is only a drill specification
   ([resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)).
   No product command rotates the key ([known gaps](known-gaps.md#trust-and-keys)).
+- Node CA replacement before the CA expires
+  ([OPS-36](../security/findings-register.md#ops-36)): until the rotation of
+  OPS-05 K2b and K3 reaches every node, the only path is to re-enroll every
+  node under a new CA. The written procedure is
+  [node CA replacement](../runbooks/node-ca-replacement.md). It has **not been
+  drilled**.

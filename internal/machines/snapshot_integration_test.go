@@ -11,6 +11,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"sync"
 	"testing"
@@ -21,9 +22,7 @@ func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.C
 	t.Helper()
 	s, db, ctx, policy := admissionFixture(t)
 	// The base qualification profile differs from each fleet owner's profile.
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64)))`); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64)))`})
 	key, e := executiongrant.GenerateKey()
 	if e != nil {
 		t.Fatal(e)
@@ -36,11 +35,10 @@ func snapshotFixture(t *testing.T, gate, clean bool) (*Store, *sql.DB, context.C
 		t.Fatal(e)
 	}
 	if gate {
-		for _, q := range []string{`UPDATE node_artifact_policies SET manifest=manifest||jsonb_build_object('initrd',repeat('9',64))`, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,artifacts,initrd}',to_jsonb(repeat('9',64)))`} {
-			if _, e := db.ExecContext(ctx, q); e != nil {
-				t.Fatal(e)
-			}
+		if _, e := db.ExecContext(ctx, `UPDATE node_artifact_policies SET manifest=manifest||jsonb_build_object('initrd',repeat('9',64))`); e != nil {
+			t.Fatal(e)
 		}
+		requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation,artifacts,initrd}',to_jsonb(repeat('9',64)))`})
 	}
 	template := admissionTemplate(t, s, ctx, policy)
 	cert := deliveryCert(t, db, ctx, "node-a")
@@ -132,6 +130,15 @@ func TestSnapshotCaptureLocksQuotaReplayAndDeletion(t *testing.T) {
 		if _, e = s.GetSnapshot(ctx, actor, "project", r.ID); !errors.Is(e, ErrUnauthorized) {
 			t.Fatal("snapshot metadata role", actor, e)
 		}
+	}
+	// Another node's valid certificate naming this pending capture gets the
+	// unknown-operation answer and no grant (SEC-05).
+	other := crossNodeCert(t, db, ctx)
+	if _, e = s.AuthorizeSnapshot(ctx, other, r.CreateOperationID, r.Command.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("other node's pending capture", e)
+	}
+	if _, e = s.AuthorizeSnapshot(ctx, other, strings.Repeat("e", 32), r.Command.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("unknown capture", e)
 	}
 	grant, e := s.AuthorizeSnapshot(ctx, cert, r.CreateOperationID, r.Command.SHA256())
 	if e != nil {
@@ -258,6 +265,12 @@ func TestSnapshotRestoreFreshIdentityReferenceAndColdStart(t *testing.T) {
 	again, replay, e := s.RestoreSnapshot(ctx, "operator", "project", r.ID, "restore")
 	if e != nil || !replay || again.ID != m.ID {
 		t.Fatal("restore retry", e)
+	}
+	// SEC-07: snapshot create and restore name their actor; the replay adds
+	// no event.
+	wantAudit(t, ctx, db, "snapshot.create", "operator", "project", r.ID, r.CreateOperationID)
+	if ev := wantAudit(t, ctx, db, "snapshot.restore", "operator", "project", r.ID, m.CurrentOperationID); detail(ev, "machine_id") != m.ID {
+		t.Fatal("restore event", ev)
 	}
 	if _, _, e = s.DeleteSnapshot(ctx, "operator", "project", r.ID, "inflight-delete"); !errors.Is(e, ErrConflict) {
 		t.Fatal("deleted referenced snapshot", e)
@@ -452,18 +465,15 @@ func TestSnapshotPinsQualifiedBaseProfileNotOwnerProfile(t *testing.T) {
 	if _, e = s.AuthorizeSnapshot(ctx, cert, r.CreateOperationID, r.Command.SHA256()); e != nil {
 		t.Fatal("base-profile capture not authorized", e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('8',64)))`); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('8',64)))`})
 	if _, e = s.AuthorizeSnapshot(ctx, cert, r.CreateOperationID, r.Command.SHA256()); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed qualification profile authorized", e)
 	}
 }
 func TestSnapshotRejectsMissingQualifiedBaseProfile(t *testing.T) {
 	s, db, ctx, _, c := snapshotFixture(t, false, true)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt #- '{host_generation,profile_sha256}'`); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `q.receipt #- '{host_generation,profile_sha256}'`})
+
 	if _, _, e := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "missing-base-profile"); !errors.Is(e, ErrConflict) {
 		t.Fatal("missing base profile admitted", e)
 	}

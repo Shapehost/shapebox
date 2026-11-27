@@ -64,6 +64,12 @@ func (s *Store) CheckpointRefusalProbe(ctx context.Context, leaf *x509.Certifica
 	if r.State != "resuming" || r.ResumeCommand.SHA256() != hash || r.RefusalObservation != nil {
 		return q, grant, ErrConflict
 	}
+	// CKP-22: on an unsanctioned host stack the helper would observe an
+	// incompatibility that restoring the sanctioned stack removes. No probe is
+	// issued, so the machine is never recorded resume_refused for it.
+	if e = hostStackResumeAdmissible(ctx, tx, r.NodeID); e != nil {
+		return q, grant, e
+	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
 		return q, grant, e
@@ -154,6 +160,9 @@ func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machi
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return zero, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-abort:"+project+":"+key); e != nil {
 		return zero, false, e
 	}

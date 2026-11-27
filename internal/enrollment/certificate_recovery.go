@@ -135,16 +135,9 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if e != nil {
 		return out, e
 	}
-	if len(request) > 16384 {
-		return out, ErrInvalid
-	}
-	b, rest := pem.Decode(request)
-	if b == nil || b.Type != "CERTIFICATE REQUEST" || len(bytes.TrimSpace(rest)) != 0 {
-		return out, ErrInvalid
-	}
-	csr, e := x509.ParseCertificateRequest(b.Bytes)
-	if e != nil || csr.CheckSignature() != nil {
-		return out, ErrInvalid
+	csr, e := parseCSR(request)
+	if e != nil {
+		return out, e
 	}
 	ch := sha256.Sum256(csr.Raw)
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -168,8 +161,8 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 		return out, e
 	}
 	var prior, want, cert, ca, newfp []byte
-	var consumed, expired bool
-	e = tx.QueryRowContext(ctx, `SELECT prior_fingerprint,csr_sha256,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),certificate_pem,ca_pem,new_fingerprint FROM node_certificate_recoveries WHERE token_hash=$1 FOR UPDATE`, hash).Scan(&prior, &want, &consumed, &expired, &cert, &ca, &newfp)
+	var consumed, expired, cancelled bool
+	e = tx.QueryRowContext(ctx, `SELECT prior_fingerprint,csr_sha256,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),cancelled_at IS NOT NULL,certificate_pem,ca_pem,new_fingerprint FROM node_certificate_recoveries WHERE token_hash=$1 FOR UPDATE`, hash).Scan(&prior, &want, &consumed, &expired, &cancelled, &cert, &ca, &newfp)
 	if e != nil {
 		return out, e
 	}
@@ -190,7 +183,9 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 		}
 		return Identity{node, pool, cert, ca, until}, tx.Commit()
 	}
-	if expired {
+	// A cancelled ticket (CancelCertificateRecovery) is refused exactly like
+	// an expired one; the database keeps it from ever being consumed.
+	if expired || cancelled {
 		return out, ErrUnauthorized
 	}
 	if !bytes.Equal(fp, prior) {
@@ -228,11 +223,15 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if e != nil {
 		return out, e
 	}
+	issuer, e := s.issuedBy(leaf, ca)
+	if e != nil {
+		return out, e
+	}
 	nf := sha256.Sum256(leaf.Raw)
 	if _, e = tx.ExecContext(ctx, `UPDATE node_certificates SET status='retired',overlap_until=NULL WHERE node_id=$1 AND status IN ('active','overlap')`, node); e != nil {
 		return out, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, nf[:], node, leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256) VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, nf[:], node, leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter, issuer); e != nil {
 		return out, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE node_rotation_receipts SET superseded_at=clock_timestamp() WHERE node_id=$1 AND acknowledged_at IS NULL AND superseded_at IS NULL`, node); e != nil {
@@ -242,7 +241,7 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 		return out, e
 	}
 	var consumedID string
-	e = tx.QueryRowContext(ctx, `UPDATE node_certificate_recoveries SET consumed_at=clock_timestamp(),certificate_pem=$2,ca_pem=$3,new_fingerprint=$4 WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp() RETURNING id`, hash, cert, ca, nf[:]).Scan(&consumedID)
+	e = tx.QueryRowContext(ctx, `UPDATE node_certificate_recoveries SET consumed_at=clock_timestamp(),certificate_pem=$2,ca_pem=$3,new_fingerprint=$4 WHERE token_hash=$1 AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>clock_timestamp() RETURNING id`, hash, cert, ca, nf[:]).Scan(&consumedID)
 	if errors.Is(e, sql.ErrNoRows) {
 		return out, ErrUnauthorized
 	}

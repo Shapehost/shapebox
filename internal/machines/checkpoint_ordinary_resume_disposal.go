@@ -57,7 +57,7 @@ func readOrdinaryResumeDisposal(ctx context.Context, tx *sql.Tx, operation strin
 func ordinaryDisposalNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (OrdinaryResumeDisposalOperation, CheckpointOperation, error) {
 	o, err := readOrdinaryResumeDisposal(ctx, tx, operation)
 	if err != nil {
-		return o, CheckpointOperation{}, err
+		return o, CheckpointOperation{}, nodeRecord(err)
 	}
 	cp, err := checkpointNode(ctx, tx, leaf, o.CheckpointID)
 	return o, cp, err
@@ -110,6 +110,9 @@ func (s *Store) DisposeOrdinaryResume(ctx context.Context, actor, project, machi
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine, "recovery_operation_id": recoveryID, "helper_sha256": helperSHA})
 	hash := sha256.Sum256(raw)
+	if err = machineInProject(ctx, tx, project, machine); err != nil {
+		return zero, false, err
+	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "ordinary-resume-disposal:"+project+":"+key); err != nil {
 		return zero, false, err
 	}

@@ -24,14 +24,25 @@ var nodeWorkerKinds = []string{
 
 var heartbeatResults = []string{"success", "degraded", "failure"}
 
+// The allow-probe retry series are closed enumerations too: the three allow
+// stages (any other stage in a failed receipt counts as "invalid") and the
+// two results.
+var (
+	allowRetryStages  = []string{"dns-allow", "http-allow", "tcp443-allow", "invalid"}
+	allowRetryResults = []string{"accepted", "failed"}
+)
+
 const nodeSeriesCap = 512
 
 type nodeMetrics struct {
 	registry         *metrics.Registry
 	heartbeats       *metrics.CounterVec
 	heartbeatLatency *metrics.Histogram
+	allowRetries     *metrics.CounterVec
 	workerErrors     *metrics.CounterVec
 	inbox            *metrics.GaugeVec
+	journal          *metrics.GaugeVec
+	bucket           *metrics.GaugeVec
 	notAfter         atomic.Int64 // unix seconds; 0 when unknown
 	now              func() time.Time
 
@@ -45,7 +56,18 @@ type nodeMetrics struct {
 	fsSize        *metrics.GaugeVec
 	fsInodes      *metrics.GaugeVec
 	cgroup        cgroupValues
-	seen          *seenSet
+
+	// Helper-side metrics (OPS-10, helper_metrics.go).
+	helperProcess    helperProcessValues
+	helperLaunch     helperLaunchState
+	launchStages     *metrics.HistogramVec
+	launchFailures   *metrics.CounterVec
+	launches         *metrics.CounterVec
+	relayBytes       *metrics.CounterVec
+	relayConns       *metrics.GaugeVec
+	relayByteHandles map[string][2]*metrics.Counter
+	relayConnHandles map[string]*metrics.Gauge
+	seen             *seenSet
 	// volumes maps bounded volume names to monitored paths (never labels).
 	volumes map[string]string
 }
@@ -74,6 +96,14 @@ func newNodeMetrics() (*nodeMetrics, error) {
 		return nil, err
 	}
 	m.heartbeatLatency = latency.With()
+	if m.allowRetries, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_qualification_allow_retries_total", Help: "Qualification receipts whose smoke retried one allow probe, by stage and result (accepted by the control plane, or retained as a clean failure).", Labels: []string{"stage", "result"}, MaxSeries: len(allowRetryStages) * len(allowRetryResults)}); err != nil {
+		return nil, err
+	}
+	for _, stage := range allowRetryStages {
+		for _, result := range allowRetryResults {
+			m.allowRetries.With(stage, result).Add(0)
+		}
+	}
 	if m.workerErrors, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_worker_errors_total", Help: "Incomplete worker or reconciliation iterations by worker kind.", Labels: []string{"worker"}, MaxSeries: len(nodeWorkerKinds)}); err != nil {
 		return nil, err
 	}
@@ -81,6 +111,12 @@ func newNodeMetrics() (*nodeMetrics, error) {
 		m.workerErrors.With(kind).Add(0)
 	}
 	if m.inbox, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_command_inbox_records", Help: "Durable command-inbox records by kind.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
+		return nil, err
+	}
+	if m.journal, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_publication_journal_records", Help: "Publication journal records (journal), and those whose retirement the control plane refused within the last hour (retire_refused), as of the last publication poll.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
+		return nil, err
+	}
+	if m.bucket, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_publication_bucket_protection", Help: "Publication destination bucket protection as last reported by the provider, by control (versioning, object_lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only when publication_bucket_check or require_bucket_versioning is set.", Labels: []string{"control"}, MaxSeries: len(bucketControls)}); err != nil {
 		return nil, err
 	}
 	if err = r.NewGaugeFunc("agents_cloud_node_certificate_expiry_seconds", "Seconds until the node certificate expires; negative when expired, NaN before the first read.", func() float64 {
@@ -114,6 +150,20 @@ func (m *nodeMetrics) heartbeat(ctx context.Context, start time.Time, err error)
 	m.heartbeatLatency.Observe(time.Since(start).Seconds())
 }
 
+// allowRetry counts one retried qualification receipt.
+func (m *nodeMetrics) allowRetry(e nodeclient.QualificationAllowRetry) {
+	if m == nil || (e.Result != "accepted" && e.Result != "failed") {
+		return
+	}
+	stage := "invalid"
+	for _, known := range allowRetryStages[:3] {
+		if e.Stage == known {
+			stage = known
+		}
+	}
+	m.allowRetries.With(stage, e.Result).Inc()
+}
+
 func (m *nodeMetrics) workerError(kind string) {
 	if m != nil {
 		m.workerErrors.With(kind).Inc()
@@ -134,6 +184,7 @@ func (m *nodeMetrics) onWorkerError(kind string, report func()) func() {
 type nodeObservationSource interface {
 	CertificateNotAfter() (time.Time, error)
 	CommandInboxRecords() (int, int, error)
+	PublicationJournalRecords() (int, int, bool)
 }
 
 // observe refreshes local values between loop iterations; failures keep the
@@ -147,6 +198,9 @@ func (m *nodeMetrics) observe(source nodeObservationSource) {
 	}
 	if commands, receipts, err := source.CommandInboxRecords(); err == nil {
 		m.inbox.Replace([]metrics.Sample{{Labels: []string{"command"}, Value: float64(commands)}, {Labels: []string{"receipt"}, Value: float64(receipts)}})
+	}
+	if records, refused, ok := source.PublicationJournalRecords(); ok {
+		m.journal.Replace([]metrics.Sample{{Labels: []string{"journal"}, Value: float64(records)}, {Labels: []string{"retire_refused"}, Value: float64(refused)}})
 	}
 	m.observeFilesystems()
 	m.observeCgroup()

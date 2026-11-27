@@ -48,8 +48,15 @@ type checkpointLookup[T any] struct {
 }
 
 func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongrant.Grant, scope, hash, operation string, source checkpoint.Source, shape runtimeprofile.Shape) error {
+	return h.checkpointAuthorityAt(ctx, g, scope, hash, operation, source, shape, time.Now().UTC())
+}
+
+// checkpointAuthorityAt is checkpointAuthority with the grant verified at at,
+// so a durable receipt can be bound at its own completion time (CKP-18). The
+// generation qualification is always observed now.
+func (h *runtimeHandler) checkpointAuthorityAt(ctx context.Context, g executiongrant.Grant, scope, hash, operation string, source checkpoint.Source, shape runtimeprofile.Shape, at time.Time) error {
 	verify := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, source.NodeID, source.NodeGenerationSHA256, operation, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, source.NodeID, source.NodeGenerationSHA256, operation, at)
 	}
 	if source.NodeID != h.trust.NodeID || verify() != nil || h.generation == nil {
 		return executiongrant.ErrInvalid
@@ -122,7 +129,7 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		h.serveOrdinaryResumeRecovery(w, r)
 		return
 	}
-	if r.URL.Path == checkpointPrefix+"resume-retirement" || r.URL.Path == checkpointPrefix+"resume-retirement-prepare" || r.URL.Path == checkpointPrefix+"resume-retirement-lookup" {
+	if r.URL.Path == checkpointPrefix+"resume-retirement" || r.URL.Path == checkpointPrefix+"resume-retirement-prepare" || r.URL.Path == checkpointPrefix+"resume-retirement-lookup" || r.URL.Path == checkpointPrefix+"resume-retirement-refusal-lookup" {
 		h.serveCheckpointResumeRetirement(w, r)
 		return
 	}
@@ -230,7 +237,9 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		defer cancel()
 		result, err := manager.Resume(ctx, c)
 		if err != nil || !result.ValidFor(c) {
-			logCheckpointResumeFailure(c, err)
+			cause := hostruntime.CheckpointResumeFailureCause(err)
+			logCheckpointResumeFailure(c, cause)
+			setFailureCause(w, cause)
 			unavailable()
 			return
 		}

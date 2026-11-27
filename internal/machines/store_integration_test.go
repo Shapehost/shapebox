@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"os"
 	"strings"
 	"sync"
@@ -292,7 +293,8 @@ func TestAdmissionRequiresCurrentPolicyAndNode(t *testing.T) {
 			case "wrong-pool":
 				query = `UPDATE nodes SET pool='other'`
 			case "artifact":
-				query = `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,artifacts,helper}',to_jsonb(repeat('0',64)))`
+				requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation,artifacts,helper}',to_jsonb(repeat('0',64)))`})
+
 			case "heartbeat":
 				query = `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '3 minutes'`
 			case "qualification":

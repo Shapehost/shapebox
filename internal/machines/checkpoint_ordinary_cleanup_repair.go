@@ -93,6 +93,9 @@ func (s *Store) RepairOrdinaryResumeCleanup(ctx context.Context, actor, project,
 		OrdinaryCleanupRepairAdmission
 	}{machine, in})
 	hash := sha256.Sum256(raw)
+	if err = machineInProject(ctx, tx, project, machine); err != nil {
+		return zero, false, err
+	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "ordinary-cleanup-repair:"+project+":"+key); err != nil {
 		return zero, false, err
 	}
@@ -199,7 +202,7 @@ func (s *Store) RepairOrdinaryResumeCleanup(ctx context.Context, actor, project,
 func ordinaryCleanupRepairNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, repairID string) (OrdinaryCleanupRepairOperation, OrdinaryResumeCleanupOperation, CheckpointOperation, error) {
 	r, d, err := readOrdinaryCleanupRepair(ctx, tx, repairID)
 	if err != nil {
-		return r, d, CheckpointOperation{}, err
+		return r, d, CheckpointOperation{}, nodeRecord(err)
 	}
 	cp, err := checkpointNode(ctx, tx, leaf, d.CheckpointID)
 	return r, d, cp, err

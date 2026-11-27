@@ -28,7 +28,7 @@ parent or anywhere inside a Git work tree.
 | Part | Command | Contents | Sensitivity |
 |---|---|---|---|
 | Metadata backup directory | `backup` | `metadata.dump` (custom-format `pg_dump` of the application schema at the snapshot), `inventory.json`, `artifacts.json`, and `manifest.json` written last | Whole metadata database: tenant metadata, password hashes, token hashes. Store on encrypted, access-controlled storage |
-| Wrapped key bundle | `export-keys` | Node enrollment CA certificate and key, execution-grant signing key, sealed with AES-256-GCM. Only a public header (key fingerprints, source origin, wrapping-key id) is readable | Ciphertext; useless without the wrapping key |
+| Wrapped key bundle | `export-keys` | Node enrollment CA certificate and key, execution-grant signing key, sealed with AES-256-GCM. Only a public header (key fingerprints, source origin, wrapping-key id) is readable. Needed only for a **takeover** restore; a fenced restore never opens it (OPS-05 K1) | Ciphertext; useless without the wrapping key |
 | Wrapping key and object-store access | `generate-wrapping-key`; publication backend file and credentials | 32-byte random key; the publication destination identity and its credentials | Secret. Hold in separate custody from both of the above (D-04) |
 
 `manifest.json` records only public identities: the node CA certificate
@@ -56,9 +56,23 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
-PostgreSQL client tools must be at least the server's major version and live
-in a real (non-symlink) directory owned by root or the operator that is not
-group/world writable.
+PostgreSQL client tools must live in a real (non-symlink) directory owned by
+root or the operator that is not group/world writable, and use the server's
+major version. Every command checks the majors before it writes anything
+([`internal/cprecovery/pgversion.go`](../../internal/cprecovery/pgversion.go)):
+
+| Command | Rule | Why (measured: PG 16.16 server, pgdg 16.16 and 17.12 tools) |
+|---|---|---|
+| `backup` | `pg_dump` major ≥ source server major | `pg_dump` refuses a newer server. A newer `pg_dump` dumps an older server, but its archive (format 1.16 from 17) is unreadable by an older `pg_restore` |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major = target (or scratch) server major | `pg_restore` 17 into a 16 server stops at `SET transaction_timeout` ([#710](https://github.com/ccycv/agents-cloud/pull/710) review) |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major ≥ the major of the `pg_dump` that wrote the backup (`pg_dump_version` in the manifest) | `pg_restore` 16 refuses a 17 archive ("unsupported version (1.16) in file header") |
+
+So use the source server's major for backups: a backup written by a newer
+`pg_dump` restores only into a server of at least that major. A refusal names
+both versions, for example `restore_check: pg_restore 17.12 (major 17) does not
+match the target server 16.16 (major 16); use PostgreSQL 16 client tools`.
+Manifests written before `pg_dump_version` was recorded have it empty; for
+those, restore first asks `pg_restore --list` to read the archive.
 
 ```sh
 # Once per key-custody rotation, by the custodian:
@@ -73,13 +87,19 @@ control-plane-recovery backup --config /etc/agents-cloud/server.json \
 # Verify integrity and full artifact readability at any time:
 control-plane-recovery verify-backup --backup /PROTECTED/backups/cp-... \
   --publication-backend /CUSTODY/publication-backend.json
+
+# Inside custody, prove the bundle still opens and holds the keys this backup
+# records (installs and writes nothing):
+control-plane-recovery verify-key-bundle --backup /PROTECTED/backups/cp-... \
+  --keys /CUSTODY/keys-....bundle --wrapping-key /CUSTODY/wrapping.key
 ```
 
 The backup refuses, before creating its output directory, an installation
 that configures no authority keys (no node enrollment CA and no execution
-signing key). A restore always needs a wrapped key bundle whose identity equals
-the one in `manifest.json`, and `export-keys` refuses an installation without
-keys, so such a backup would seal but could never be restored. Configure the
+signing key). A takeover restore needs a wrapped key bundle whose identity
+equals the one in `manifest.json`, a fenced restore replaces each recorded key
+with a fresh one, and `export-keys` refuses an installation without keys, so
+such a backup would seal but could never be restored. Configure the
 keys first. A key-less backup sealed by an older release is refused by
 `restore` at its `keys` stage, before the attestation or target configuration
 is read.
@@ -98,24 +118,36 @@ writer), so its cost is linear in the referenced logical bytes.
 1. **Declare the disaster and record `t0`** (UTC) in the incident record.
 2. **Decide the identity mode** (next section). Default is `fenced`.
 3. Provision the target: a separate PostgreSQL database with the same
-   encoding and collation as the backup, a role able to create the schema, and
-   a target `server.json` with:
+   encoding and collation as the backup, owned by the restoring role (no
+   superuser needed: [managed role](#managed-postgresql-role)), a `server.json`:
    - its own `database_url_file` whose URL `search_path` selects the backed-up
      schema name (the schema must not exist; for `public` it must be empty);
    - a new `external_origin` (required for `fenced`);
    - `node_ca_cert_file`, `node_ca_key_file`, `execution_signing_key_file`
-     paths that do not exist yet, under protected directories;
+     paths that do not exist yet, under protected directories (the restore
+     creates the keys there: fresh ones for `fenced`, the source's for
+     `takeover`);
+   - for `fenced`, any `execution_retired_public_keys` the target needs of its
+     own (at most three; the restore adds the source key itself, see below).
+     After a key compromise it must not list the source execution key;
    - `recovery_receipt_file`: a new path under a protected directory;
    - fresh TLS (and, if used, OIDC/preview) material for the target.
-4. Run the restore:
+4. Run the restore. A fenced restore takes **no key bundle and no wrapping
+   key**; it refuses them, so neither travels to the target:
 
    ```sh
    control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
-     --keys /CUSTODY/keys-....bundle --wrapping-key /CUSTODY/wrapping.key \
      --target-config /etc/agents-cloud-restored/server.json \
      --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
+     [--source-execution-key compromised] \
      --publication-backend /CUSTODY/publication-backend.json
    ```
+
+   Use `--source-execution-key compromised` when the restore is made because
+   the source's execution key (or the source CP host) may be compromised. A
+   takeover adds `--keys /CUSTODY/keys-....bundle --wrapping-key
+   /CUSTODY/wrapping.key --attestation FILE` and takes no
+   `--source-execution-key`.
 
 5. Start the control plane with the target configuration and record when it
    reports serving (`t_serving`). Then follow the node and user steps below.
@@ -123,15 +155,23 @@ writer), so its cost is linear in the referenced logical bytes.
 The restore verifies, in order, and refuses **before touching the target** if
 any check fails:
 
+- identity mode and its key inputs, before the backup is read (fenced: no
+  bundle or wrapping key, and a `retained` or `compromised` source execution
+  key; takeover: a bundle and a wrapping key);
 - backup directory protection and every sealed file digest; migration
   identities equal to this release; the manifest records at least one
-  authority key;
-- identity mode and, for takeover, the attestation;
+  authority key; for takeover, the attestation;
 - target configuration: receipt and key paths new, origin separation, the
-  same set of authority keys as the backup;
-- the key bundle decrypts with the wrapping key, its authenticated header and
-  decrypted material match, the CA certificate and key form a valid issuer and
-  both keys equal the identities recorded in `manifest.json`;
+  same set of authority keys as the backup; for fenced, the retired execution
+  keys follow the source-key disposition (below);
+- **fenced:** a fresh node CA (`nodepki.CreateCA`, one year, the same as
+  `vmctl node-ca-init`) and a fresh execution signing key are generated in
+  memory, one for each key the backup records, and each must differ from the
+  source's. The source's private keys are never read, decrypted or written;
+- **takeover:** the key bundle decrypts with the wrapping key, its
+  authenticated header and decrypted material match, the CA certificate and
+  key form a valid issuer and both keys equal the identities recorded in
+  `manifest.json`;
 - **every referenced artifact** is present and matches its pinned manifest
   digest, chunk digests and both full disk digests on a backend whose identity
   equals the one recorded at publication time;
@@ -156,7 +196,21 @@ attestation present for takeover), its target origin equals the configured
 `external_origin` (and a fenced restore differs from the original origin), the
 selected schema and the leading `schema_migrations` rows match the restored
 plan before migrations run, and the loaded node CA certificate and execution
-signing public key equal the restored identities. Keep the field for the life
+signing public key equal the restored identities.
+
+A fenced restore writes receipt format **v2**: `keys` holds the target's fresh
+identities and `source_keys` the source's (from `manifest.json`), with
+`source_execution_key` set to `retained` or `compromised`. The gate refuses a
+v2 receipt whose target keys share a key with `source_keys`, and refuses to
+start when the loaded CA certificate or execution key is the source's, even
+mixed with a target key. When `source_keys` records `node_ca_spki_sha256` (backups from this release on), any CA certificate for the source CA's key is refused too, active or verify-only; an older receipt compares the certificate hash only. The field is hashed from the parsed public key, and a release without it refuses such manifests, bundles and receipts as malformed, so roll back only to a release that has it. With `retained`, the control plane adds the source
+execution public key to `execution_retired_public_keys` itself (verify-only:
+retained records signed by the source still verify for inspection and
+cleanup; no new execution is authorized under it). With `compromised`, it is
+never added, and the control plane refuses to start if the configuration
+lists it, so the source's retained records fail closed. A takeover, and a
+fenced restore made by an older release, writes v1 and keeps the checks
+described above. Keep the field for the life
 of the restored installation. The gate is configuration-driven: the restored
 database carries no marker of its own, so a configuration without the field
 starts as an ordinary installation. Removing the field does not undo
@@ -164,10 +218,20 @@ fencing already committed in the database, but it disables the receipt,
 origin and key checks; never remove it, and treat a target whose receipt is
 incomplete as unusable.
 
+With a verify-only node CA configured (`node_ca_verify_cert_files`, OPS-05
+K2, [trust inputs](../operator/nodes.md#control-plane-trust-inputs)), the
+node CA check is rotation-aware: the receipt's node CA must be exactly one of
+the active CA and the verify-only CA, so a restored installation can move to
+a new active CA while it keeps the receipt's CA listed as verify-only
+(`internal/cprecovery/receipt_ca_set.go`). The execution key check is
+unchanged. A configuration that no longer lists the receipt's CA is still
+refused; dropping it needs the rotation state of K2's later part.
+
 ## Identity, fencing and nodes
 
-A restored database plus restored keys is a second copy of the original's
-authority. Two installations must never both command the same nodes.
+A restored database is a second copy of the original's metadata. Two
+installations must never both command the same nodes, and since OPS-05 K1 a
+fenced restore no longer shares the original's authority keys.
 
 **Fenced (default)** — for drills, for standing up a replacement while the
 original's state is unknown, and whenever writes after the backup are
@@ -177,12 +241,18 @@ discards in-flight OIDC flows and expires unconsumed enrollment,
 certificate-recovery and administrator bootstrap tokens. The original's nodes therefore cannot
 authenticate to the restored installation and receive no commands from it;
 the original (if alive) is unaffected and stays authoritative for them. The
-restored installation must use a different `external_origin`.
+restored installation must use a different `external_origin`. It holds a new
+node CA and a new execution signing key, so it can neither mint certificates
+that chain to the original's CA nor sign grants the original's nodes accept,
+and a leak of the target's keys (often a drill host) does not reach the
+original. Grants the original has in flight stay valid there.
 
 To make a fenced installation primary after the original is decommissioned,
 **re-enroll** each host: confirm the original control plane is stopped and its
 database credentials revoked, then use a fresh one-use enrollment ticket from
-the restored installation (new node identity). Workloads that were running on
+the restored installation (new node identity). The fresh install writes the
+restored installation's `node-ca.pem` and runtime trust (its execution public
+key: `vmctl execution-key-public` on the target key). Workloads that were running on
 the original's nodes are not adopted; treat them as ambiguous runtimes and
 follow the fencing rule in plan §13 (no relaunch elsewhere without trusted
 evidence of power-off/termination). Remote publications listed in the backup
@@ -209,11 +279,14 @@ moved; sessions, OIDC flows and unconsumed tickets are still revoked, and the
 same origin may be served. If writes after the backup are possible, nodes may
 hold newer state than the restored metadata: use fenced mode and re-enrollment.
 
-Both installations hold the same CA and signing keys after a fenced restore.
-There is no CA or execution-key rotation feature yet; a long-lived parallel
-installation is therefore a custody risk and must not be operated beyond the
-drill or the decommissioning window (D-04). Node certificates are short-lived
-(one hour), so revoked identities also expire quickly. The restored
+Takeover is unchanged by OPS-05 K1: it installs the **source's** CA and
+signing keys from the bundle, because the nodes keep their identities and
+pins, and writes a v1 receipt. After a takeover only one live installation
+should hold the keys (the original is attested fenced), but the bundle has
+left custody. There is no CA or execution-key rotation feature yet (OPS-05
+K2–K8), so plan a re-install of the nodes with new keys if the takeover
+follows a key compromise (D-04). Node certificates are short-lived (one hour),
+so revoked identities also expire quickly. The restored
 installation holds no object-store credentials and its nodes are revoked, so
 it cannot delete artifacts the original still references.
 
@@ -256,21 +329,97 @@ seeded through the product admission/snapshot/publication flows, the CLI
 exports keys and takes the backup, a marker row is written, the source schema
 and server are destroyed, and the CLI restores into the separate target server,
 after which the real control plane is started and the startup gate is probed
-with impersonating origin, wrong execution key, tampered receipt and missing
-receipt. `... test WORKDIR` runs the integration test with negative cases.
+with impersonating origin, wrong execution key, the source's keys, tampered
+receipt and missing receipt. The key bundle is checked with
+`verify-key-bundle` on the custody side and is not given to the restore. `... test WORKDIR` runs the integration test with negative cases.
 Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
 
 ## Remaining gates
 
 - Installed lab drill on the reviewed release with a realistic metadata volume
-  and the lab object store, recorded with the measurement template above.
-- Key custody decision (D-04): who holds the wrapping key and bundle, rotation,
-  and a CA/execution-key rotation feature so a fenced parallel installation
-  can stop sharing authority.
-- Object-store durability and the product's stated objectives (D-05/D-06);
-  backup scheduling, retention and off-site copies of backup directories.
-- Restore with a non-superuser application role on a managed PostgreSQL
-  (`--no-owner` is used; the local drill used the server superuser).
+  and the lab object store, recorded with the measurement template above
+  ([installed drill procedure](control-plane-dr-drill.md)).
+- Key custody decision (D-04): who holds the wrapping key and bundle, and
+  rotation. A fenced restore no longer shares authority (OPS-05 K1); scheduled
+  and emergency CA/execution-key rotation (OPS-05 K2–K8,
+  [design](../design/authority-key-rotation.md)) and operator-supplied
+  pre-generated target keys are not built.
+- Object-store durability and the product's stated objectives (D-05/D-06),
+  and off-site copies of backup directories. Scheduling, a restore check and
+  local retention are now the [scheduled backup job](control-plane-backup-schedule.md)
+  (source only); its off-site step is an operator hook with no destination.
+- A restore as the [managed role](#managed-postgresql-role) on an actual
+  managed PostgreSQL service (tested on PostgreSQL 16.16 only).
 - Artifact verification cost at scale (full re-read of every referenced
   logical byte); a sampled or parallel mode would be a separate, explicit
   decision.
+
+## Managed PostgreSQL role
+
+Restore, `verify-restore` and the scheduled restore check need **no
+superuser** (OPS-09, OPS-18; evidence:
+[non-superuser restore report](../reports/ops-09-nonsuperuser-restore-2026-11-27.md)).
+A backup archive holds one schema's tables, rows, `plpgsql` functions,
+ordinary table triggers, constraints, indexes and views. It holds no
+extension, event trigger, large object, grant, role or
+`session_replication_role` setting. `pg_restore --no-owner --no-privileges`
+makes the restoring role the owner of every restored object and gives no
+other role any grant.
+
+On the target server, as an administrator (on a managed service, the
+service's administrative role):
+
+```sql
+CREATE ROLE agents_cloud_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING 'UTF8'
+  LC_COLLATE '<backup collation>' LC_CTYPE '<backup ctype>' OWNER agents_cloud_cp;
+```
+
+That is the whole model: the role owns the target database and nothing
+else. Owning the database gives it `CREATE` on the database (for `CREATE
+SCHEMA <name>`) and, on PostgreSQL 15 and later, ownership of its `public`
+schema through `pg_database_owner` (for a `public`-schema backup). `USAGE` on
+language `plpgsql` is granted to `PUBLIC` by default. The restored
+installation then runs as the same role, which owns its schema; no `GRANT`
+is needed. If the control plane must run as a different role than the
+restore, that is outside this model: grant it yourself afterwards.
+
+Before it writes anything, the restore checks these privileges as the
+role in `database_url_file`. A missing one is refused with a typed
+`PrivilegeError` (wrapping the usual refusal). The error names the role,
+the privilege and the statement to run:
+
+| Missing | Refusal names | Fix |
+| --- | --- | --- |
+| `CREATE` on the target database (named schema) | `CREATE on database "<db>"` | `ALTER DATABASE "<db>" OWNER TO "<role>"` |
+| Ownership of `public` (`public`-schema backup) | `OWNER on schema "public"` | the same `ALTER DATABASE … OWNER TO` (or `ALTER SCHEMA public OWNER TO` if `public` is not owned by `pg_database_owner`) |
+| `USAGE` on `plpgsql` | `USAGE on language plpgsql` | `GRANT USAGE ON LANGUAGE plpgsql TO "<role>"` |
+
+The restore check's role needs `CREATEDB` and nothing else. It is refused
+with `CREATEDB on role` before any scratch database is created; see the
+[backup-schedule runbook](control-plane-backup-schedule.md#1-scratch-server-role).
+
+A `public`-schema backup (an installation whose URL sets no `search_path`)
+used to fail for every role, the superuser included, at `CREATE SCHEMA
+public`, because every database already has `public` (OPS-38). The restore
+now skips that one table-of-contents entry (`pg_restore --use-list`) and
+keeps every other entry, including `COMMENT ON SCHEMA public`. Named-schema
+restores run exactly the `pg_restore` arguments they always did. A superuser
+restore is unchanged.
+
+Limits:
+
+- Tested with PostgreSQL 16.16 server and client tools on the lab host
+  (`TestManagedRoleRestore`). The test requires the managed-role restore to
+  equal the superuser restore: catalog definitions, per-table row digests
+  and sequences, for both a named-schema and a `public` backup. No actual
+  managed service (RDS, Cloud SQL, Azure) was used. Such a service may
+  revoke `PUBLIC`'s `plpgsql` usage or `CREATE` on `public`; the pre-flight
+  then names what is missing.
+- Ownership of `public` through `pg_database_owner` exists from PostgreSQL
+  15. On 14 and older, `public` belongs to the bootstrap superuser, so a
+  `public`-schema backup needs `ALTER SCHEMA public OWNER TO` the role first
+  (the refusal names that statement). The tool restores into the backed-up
+  schema name and cannot rename it.
+- Original object owners and grants are not reproduced (`--no-owner
+  --no-privileges`, as before). A superuser restore drops them too.

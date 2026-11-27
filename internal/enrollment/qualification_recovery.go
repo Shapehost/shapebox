@@ -14,6 +14,10 @@ type QualificationStatus struct {
 	Accepted      *QualificationResult    `json:"accepted,omitempty"`
 	RetiredAt     *time.Time              `json:"retired_at,omitempty"`
 	RetirementKey string                  `json:"retirement_key,omitempty"`
+	// Pruned is set, with Found false, when the key's challenge was pruned
+	// (migration 0069): the control plane issued it, it was settled, and only
+	// its body-less tombstone remains. It cannot be retired or reissued.
+	Pruned *QualificationTombstone `json:"pruned,omitempty"`
 }
 type QualificationRetirement struct {
 	Key              string `json:"key"`
@@ -63,6 +67,13 @@ func (s *Store) QualificationStatus(ctx context.Context, leaf *x509.Certificate,
 	out, e = readQualificationStatus(ctx, tx, node, key)
 	if e != nil {
 		return out, e
+	}
+	if !out.Found {
+		// A pruned key is not "no record": the control plane says so
+		// typed, so the node does not report another database.
+		if out.Pruned, e = readQualificationTombstone(ctx, tx, node, key); e != nil {
+			return out, e
+		}
 	}
 	return out, tx.Commit()
 }

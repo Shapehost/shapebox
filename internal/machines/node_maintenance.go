@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
 // MaxMaintenancePlanMachines bounds one plan. A node holding more is refused
@@ -27,6 +28,21 @@ const (
 	ChoiceDelete                 = "delete"
 	ChoiceExplicitRecovery       = "explicit_checkpoint_recovery"
 	ChoiceVerifiedFencing        = "operator_verified_fencing"
+	// Helper-transition lifecycle routes (vmctl user
+	// checkpoint-transition-collect, -ownership-observation, -cleanup). The
+	// plan offers each only when the durable state it reads satisfies that
+	// route's own precondition; admission rechecks everything.
+	ChoiceTransitionCollect     = "transition_collect"
+	ChoiceTransitionObservation = "transition_ownership_observation"
+	ChoiceTransitionCleanup     = "transition_cleanup"
+)
+
+// Durable records that prove a transitioned runtime exited. Silence, heartbeat
+// age, a stop request or the machine's observed state are never one.
+const (
+	TransitionExitSuccessorSuspend     = "successor_suspend"
+	TransitionExitOwnershipObservation = "ownership_observation"
+	TransitionExitTerminalRecovery     = "terminal_recovery"
 )
 
 // Refusal reasons. Each is a safety rule the drain/upgrade workflow must not
@@ -50,6 +66,42 @@ const (
 	// node to draining (vmctl user node-maintenance-set) to resume and stop
 	// suspended machines on this host while new placement stays refused.
 	RefuseResumeWhileCordoned = "resume_refused_while_cordoned"
+	// A helper transition launched from a checkpoint on this node and its
+	// capture and private copy are still held (transition_running).
+	// Collection and cleanup both require the current node generation, so a
+	// host change before them strands that debt.
+	RefuseTransitionUncollected = "transition_checkpoint_uncollected"
+)
+
+// Node-level choices while the CKP-22 host-stack guard refuses RAM-checkpoint
+// resumes. Each names an existing explicit operation or operator procedure
+// (docs/runbooks/host-stack-upgrades.md); the plan performs none of them and
+// nothing deletes or alters a checkpoint automatically.
+const (
+	// Reinstall or boot back into the sanctioned kernel, microcode and
+	// Firecracker/jailer. The node clears the guard by itself on its next
+	// heartbeat, and the held suspended machines resume normally.
+	HostStackChoiceRestore = "restore_sanctioned_host_stack"
+	// Cordon the node and stop its running machines. Suspension is refused
+	// while the guard refuses resumes (a new RAM checkpoint would be held
+	// too); running machines keep running.
+	HostStackChoiceDrain = "drain_node"
+	// Explicit checkpoint recovery (cold restart from the checkpoint's
+	// disks) or deletion of each affected machine. It discards the RAM state.
+	// The recovery starts from resume_refused, which only a resume refused
+	// outside the hold records, so it follows HostStackChoiceDisarm; deletion
+	// of a suspended machine does not need it.
+	HostStackChoiceColdRestart = "cold_restart_affected_machines"
+	// Remove the baseline (vmctl node host-stack-sanction --disarm, root, on
+	// the host) when the sanctioned stack cannot be restored. The node then
+	// reports unbaselined and every resume, including a held admitted one, is
+	// decided by the generation binding and the helper's exact compatibility
+	// check alone, as without the guard; an incompatible one ends
+	// resume_refused. It blesses no stack and needs no drain; re-arming does.
+	HostStackChoiceDisarm = "disarm_host_stack_guard"
+	// After the node is drained (upgrade preflight allowed), record the new
+	// stack as sanctioned: vmctl node host-stack-sanction (root, on the host).
+	HostStackChoiceRequalify = "requalify_host_stack"
 )
 
 // Upgrade-only reasons that are not per-machine refusals.
@@ -59,6 +111,41 @@ const (
 	UpgradeHeartbeatNotCurrent = "node_heartbeat_not_current"
 	UpgradeRuntimeNotDrained   = "runtime_not_drained"
 )
+
+// NodeMaintenanceHostStack is the node's last reported CKP-22 host-stack
+// guard state (heartbeat capability host_stack). It carries digests and the
+// names of the changed fields only.
+type NodeMaintenanceHostStack struct {
+	State          string   `json:"state"`
+	BaselineSHA256 string   `json:"baseline_sha256,omitempty"`
+	CurrentSHA256  string   `json:"current_sha256,omitempty"`
+	ChangedFields  []string `json:"changed_fields"`
+	// ResumeRefusal is the typed reason every RAM-checkpoint resume on this
+	// node is refused with (host_stack_changed or host_stack_unverified), or
+	// empty when resumes stay admissible.
+	ResumeRefusal string `json:"resume_refusal,omitempty"`
+	// AffectedMachines are the machines whose suspended RAM checkpoint is
+	// held by the guard.
+	AffectedMachines []string `json:"affected_machines"`
+	Choices          []string `json:"choices"`
+}
+
+func maintenanceHostStack(raw []byte) *NodeMaintenanceHostStack {
+	if raw == nil {
+		return nil
+	}
+	h := &NodeMaintenanceHostStack{}
+	s, e := hoststack.ParseStatus(raw)
+	if e != nil {
+		// Validated at heartbeat; anything else is never reported as
+		// sanctioned.
+		s = hoststack.Status{Version: 1, State: hoststack.StateUnverified}
+	}
+	h.State, h.BaselineSHA256, h.CurrentSHA256 = s.State, s.BaselineSHA256, s.CurrentSHA256
+	h.ChangedFields = append([]string{}, s.ChangedFields...)
+	h.ResumeRefusal = s.RefusalReason()
+	return h
+}
 
 type NodeMaintenanceCheckpoint struct {
 	ID                         string                    `json:"id"`
@@ -70,6 +157,30 @@ type NodeMaintenanceCheckpoint struct {
 	Stranded bool `json:"stranded"`
 }
 
+// NodeMaintenanceTransitionCheckpoint describes the transition_running
+// checkpoint of one machine: a helper transition resume launched on this
+// node whose capture and private copy stay held until an explicit transition
+// collection or cleanup.
+type NodeMaintenanceTransitionCheckpoint struct {
+	CheckpointID string `json:"checkpoint_id"`
+	// Count is the number of transition_running checkpoints of the machine.
+	// The plan assesses only one; more are left to explicit recovery.
+	Count int `json:"count"`
+	// Current means the machine's current operation is this transition's
+	// launch, so its runtime is (or was) the transitioned one.
+	Current bool `json:"current"`
+	// ExitProof names the accepted typed record proving that the transitioned
+	// runtime exited (successor_suspend, ownership_observation or
+	// terminal_recovery). Empty means none is recorded and the runtime may
+	// still run.
+	ExitProof string `json:"exit_proof,omitempty"`
+	// Collectable means transition collection admission's durable
+	// preconditions hold in this snapshot (which include a successor
+	// suspend receipt naming the transitioned runtime). It is evaluated
+	// only when ExitProof is set.
+	Collectable bool `json:"collectable"`
+}
+
 type NodeMaintenanceMachine struct {
 	MachineID            string                     `json:"machine_id"`
 	ProjectID            string                     `json:"project_id"`
@@ -78,8 +189,11 @@ type NodeMaintenanceMachine struct {
 	RuntimeCurrent       bool                       `json:"runtime_current"`
 	NodeGenerationSHA256 string                     `json:"node_generation_sha256"`
 	Checkpoint           *NodeMaintenanceCheckpoint `json:"checkpoint,omitempty"`
-	Choices              []string                   `json:"choices"`
-	Refusals             []string                   `json:"refusals"`
+	// Transition is set when the machine holds a transition_running
+	// checkpoint on this node, which may be older than Checkpoint.
+	Transition *NodeMaintenanceTransitionCheckpoint `json:"transition,omitempty"`
+	Choices    []string                             `json:"choices"`
+	Refusals   []string                             `json:"refusals"`
 	// BlocksRuntimeDrain marks machines that still hold (or may hold) a
 	// runtime or checkpoint on this node.
 	BlocksRuntimeDrain bool `json:"blocks_runtime_drain"`
@@ -123,11 +237,13 @@ type NodeMaintenancePlan struct {
 	HeartbeatCurrent          bool                             `json:"heartbeat_current"`
 	LastHeartbeat             *time.Time                       `json:"last_heartbeat,omitempty"`
 	ReportedGenerationSHA256  string                           `json:"reported_generation_sha256,omitempty"`
-	Machines                  []NodeMaintenanceMachine         `json:"machines"`
-	RuntimeDrained            bool                             `json:"runtime_drained"`
-	RetainedDisks             int                              `json:"retained_disks"`
-	Upgrade                   NodeUpgradePreflight             `json:"upgrade"`
-	GeneratedAt               time.Time                        `json:"generated_at"`
+	// HostStack is absent when the node does not report the guard.
+	HostStack      *NodeMaintenanceHostStack `json:"host_stack,omitempty"`
+	Machines       []NodeMaintenanceMachine  `json:"machines"`
+	RuntimeDrained bool                      `json:"runtime_drained"`
+	RetainedDisks  int                       `json:"retained_disks"`
+	Upgrade        NodeUpgradePreflight      `json:"upgrade"`
+	GeneratedAt    time.Time                 `json:"generated_at"`
 }
 
 // Checkpoint states with no remaining runtime, artifact hold or mid-flight
@@ -159,7 +275,8 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	var heartbeat sql.NullTime
 	var generation sql.NullString
 	var cordoned, drain sql.NullBool
-	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &plan.GeneratedAt)
+	var hostStack []byte
+	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,n.capabilities->'host_stack',clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &hostStack, &plan.GeneratedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return plan, ErrInvalid
 	} else if e != nil {
@@ -171,6 +288,7 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 		plan.LastHeartbeat = &t
 	}
 	plan.ReportedGenerationSHA256 = generation.String
+	plan.HostStack = maintenanceHostStack(hostStack)
 	// A node without a capacity row cannot receive work, so it is cordoned.
 	plan.Cordoned = !cordoned.Valid || cordoned.Bool
 	plan.MaintenanceMode = NodeModeCordoned
@@ -210,6 +328,12 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	if len(plan.Machines) > MaxMaintenancePlanMachines {
 		return NodeMaintenancePlan{}, ErrConflict
 	}
+	if e = maintenanceTransitions(ctx, tx, plan.NodeID, plan.Machines); e != nil {
+		if errors.Is(e, errMaintenancePlanTooLarge) {
+			return NodeMaintenancePlan{}, ErrConflict
+		}
+		return plan, e
+	}
 	if e = tx.Commit(); e != nil {
 		return plan, e
 	}
@@ -242,6 +366,11 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 	plan.RetainedDisks = 0
 	reasons := map[string]bool{}
 	plan.Upgrade = NodeUpgradePreflight{Blockers: []string{}, Reasons: []string{}}
+	stackRefusal := ""
+	if plan.HostStack != nil {
+		stackRefusal = plan.HostStack.ResumeRefusal
+		plan.HostStack.AffectedMachines, plan.HostStack.Choices = []string{}, []string{}
+	}
 	for i := range plan.Machines {
 		m := &plan.Machines[i]
 		m.Choices, m.Refusals = []string{}, []string{}
@@ -249,12 +378,25 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		active := m.Checkpoint != nil && !terminalCheckpointStates[m.Checkpoint.State]
 		explicit := !ordinaryObservedStates[m.ObservedState]
 		switch {
+		case m.Transition != nil:
+			assessTransition(m)
 		case active && !explicit && m.ObservedState == "suspended" && (m.Checkpoint.State == "suspended" || m.Checkpoint.State == "resume_retryable"):
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
 			m.Refusals = append(m.Refusals, RefuseRAMCheckpointRelocation)
+			if stackRefusal != "" {
+				// CKP-22: no resume is admitted on this stack. Restoring the
+				// sanctioned stack (wait) makes it resumable again.
+				m.Refusals = append(m.Refusals, stackRefusal)
+				plan.HostStack.AffectedMachines = append(plan.HostStack.AffectedMachines, m.MachineID)
+			}
 			if m.Checkpoint.Stranded {
 				m.Refusals = append(m.Refusals, RefuseCheckpointIncompatible)
 				m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceDelete)
+				if stackRefusal != "" {
+					m.Choices = append(m.Choices, ChoiceWait)
+				}
+			} else if stackRefusal != "" {
+				m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait)
 			} else {
 				if plan.Cordoned && plan.MaintenanceMode != NodeModeDraining {
 					m.Refusals = append(m.Refusals, RefuseResumeWhileCordoned)
@@ -270,10 +412,21 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		case active:
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
 			m.Refusals = append(m.Refusals, RefuseCheckpointInProgress)
+			if stackRefusal != "" && m.Checkpoint.State == "resuming" {
+				// An admitted resume gets no launch authority (and no
+				// refusal probe) until the sanctioned stack is restored.
+				m.Refusals = append(m.Refusals, stackRefusal)
+				plan.HostStack.AffectedMachines = append(plan.HostStack.AffectedMachines, m.MachineID)
+			}
 			m.Choices = append(m.Choices, ChoiceWait)
 		case m.ObservedState == "running" && m.RuntimeCurrent:
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
-			m.Choices = append(m.Choices, ChoiceStop, ChoiceSuspendSameHost, ChoiceWait)
+			if stackRefusal != "" {
+				// CKP-22: suspension is refused on an unsanctioned stack.
+				m.Choices = append(m.Choices, ChoiceStop, ChoiceWait)
+			} else {
+				m.Choices = append(m.Choices, ChoiceStop, ChoiceSuspendSameHost, ChoiceWait)
+			}
 		case m.ObservedState == "running" || m.ObservedState == "pending" || m.ObservedState == "resuming":
 			// No current observation: the runtime may still execute on a
 			// partitioned host. Only fresh node evidence or verified
@@ -320,6 +473,13 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		// CP does not know about.
 		reasons[UpgradeHeartbeatNotCurrent] = true
 	}
+	if stackRefusal != "" {
+		plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceDisarm)
+		if len(plan.HostStack.AffectedMachines) > 0 {
+			plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceColdRestart)
+		}
+		plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceRequalify)
+	}
 	for r := range reasons {
 		plan.Upgrade.Reasons = append(plan.Upgrade.Reasons, r)
 	}
@@ -327,5 +487,156 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 	plan.Upgrade.Allowed = len(plan.Upgrade.Reasons) == 0
 	if plan.Machines == nil {
 		plan.Machines = []NodeMaintenanceMachine{}
+	}
+}
+
+// errMaintenancePlanTooLarge refuses a node whose transition checkpoints
+// exceed the plan bound rather than assessing only some of them.
+var errMaintenancePlanTooLarge = errors.New("maintenance plan bound exceeded")
+
+// maintenanceTransitions attaches each machine's transition_running
+// checkpoint and the durable facts that decide its lifecycle choices. It
+// reads the plan's snapshot without locking. Exit proof comes only from the
+// accepted typed records final cleanup itself consumes, and collectability
+// from the collection admission check, so the plan never offers collection
+// or cleanup for a transition whose runtime may still run.
+func maintenanceTransitions(ctx context.Context, tx *sql.Tx, node string, machines []NodeMaintenanceMachine) error {
+	limit := 2*MaxMaintenancePlanMachines + 1
+	rows, e := tx.QueryContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE node_id=$1 AND state='transition_running' ORDER BY machine_id,created_at,id LIMIT $2`, node, limit)
+	if e != nil {
+		return e
+	}
+	by := map[string][]CheckpointOperation{}
+	n := 0
+	for rows.Next() {
+		cp, e := scanCheckpoint(rows)
+		if e != nil {
+			rows.Close()
+			return e
+		}
+		by[cp.MachineID] = append(by[cp.MachineID], cp)
+		n++
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	if n >= limit {
+		return errMaintenancePlanTooLarge
+	}
+	for i := range machines {
+		list := by[machines[i].MachineID]
+		if len(list) == 0 {
+			continue
+		}
+		t := &NodeMaintenanceTransitionCheckpoint{CheckpointID: list[0].ID, Count: len(list)}
+		machines[i].Transition = t
+		if len(list) != 1 {
+			continue
+		}
+		cp := list[0]
+		m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1`, cp.MachineID))
+		if e != nil {
+			return e
+		}
+		t.Current = cp.ResumeCommand != nil && cp.ResumeCommand.CheckpointTransition != nil && cp.ResumeCommand.OperationID == m.CurrentOperationID
+		if t.ExitProof, e = transitionExitProof(ctx, tx, cp); e != nil {
+			return e
+		}
+		// Collectability is evaluated for every exit record, not only when
+		// the successor receipt is the record cleanup would consume: an
+		// accepted ownership observation can follow a successor suspension,
+		// and collection (which keeps the machine) then stays admissible.
+		// Eligibility itself requires the successor receipt naming this
+		// exact runtime.
+		if t.ExitProof == "" {
+			continue
+		}
+		if _, _, e = transitionCollectEligible(ctx, tx, m.ProjectID, node, m, cp, ""); e == nil {
+			t.Collectable = true
+		} else if !errors.Is(e, ErrConflict) {
+			return e
+		}
+	}
+	return nil
+}
+
+// transitionExitProof names the accepted typed record that proves the
+// transitioned runtime of cp exited, or "" when there is none. It uses the
+// same edge reader as final transition cleanup.
+func transitionExitProof(ctx context.Context, tx *sql.Tx, cp CheckpointOperation) (string, error) {
+	edge, e := transitionCleanupEdge(ctx, tx, cp)
+	if errors.Is(e, ErrConflict) || errors.Is(e, sql.ErrNoRows) {
+		return "", nil
+	} else if e != nil {
+		return "", e
+	}
+	if edge.Terminal != nil || edge.Ambiguous != nil {
+		return TransitionExitTerminalRecovery, nil
+	}
+	var observed bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_transition_owner_observations WHERE resume_operation_id=$1 AND result IS NOT NULL)`, cp.ResumeCommand.OperationID).Scan(&observed); e != nil {
+		return "", e
+	}
+	if observed {
+		return TransitionExitOwnershipObservation, nil
+	}
+	return TransitionExitSuccessorSuspend, nil
+}
+
+// assessTransition replaces the ordinary assessment of a machine holding a
+// transition_running checkpoint. It offers a transition route only when the
+// recorded facts meet that route's precondition, and otherwise fails closed
+// to wait, verified fencing or explicit recovery. Every case blocks the
+// drain and the upgrade: the transition's capture and copy are still held.
+func assessTransition(m *NodeMaintenanceMachine) {
+	t, newest := m.Transition, m.Checkpoint
+	m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
+	m.Refusals = append(m.Refusals, RefuseTransitionUncollected)
+	successor := newest != nil && newest.ID != t.CheckpointID
+	if successor && newest.State == "suspended" {
+		m.Refusals = append(m.Refusals, RefuseRAMCheckpointRelocation)
+	}
+	settled := func(state string) bool { return m.DesiredState == state && m.ObservedState == state }
+	switch {
+	case t.Count != 1 || newest == nil || !ordinaryObservedStates[m.ObservedState]:
+		m.Refusals = append(m.Refusals, RefuseRecoveryPending)
+		m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceWait)
+	case successor && newest.State != "suspended" && newest.State != "running":
+		// A later checkpoint operation is mid-flight; its terminal record
+		// comes first.
+		m.Refusals = append(m.Refusals, RefuseCheckpointInProgress)
+		m.Choices = append(m.Choices, ChoiceWait)
+	case t.Collectable && t.ExitProof != "":
+		// Only collection keeps the machine. It needs the machine running
+		// or suspended, so it comes before any stop.
+		m.Choices = append(m.Choices, ChoiceTransitionCollect, ChoiceWait)
+	case t.ExitProof != "" && (t.Current || settled("stopped") || settled("suspended")):
+		// Exit is proven but collection is not admissible: the transition
+		// cleanup (which deletes the machine) is the only release.
+		m.Choices = append(m.Choices, ChoiceTransitionCleanup, ChoiceWait)
+	case t.ExitProof != "" && m.ObservedState == "running" && m.RuntimeCurrent:
+		// A later runtime runs; cleanup admission needs it stopped first.
+		m.Choices = append(m.Choices, ChoiceStop, ChoiceWait)
+	case t.ExitProof == "" && (!t.Current || successor):
+		// No record proves where this transition's runtime went.
+		m.Refusals = append(m.Refusals, RefuseRecoveryPending)
+		m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceWait)
+	case t.ExitProof == "" && m.ObservedState == "running" && m.RuntimeCurrent:
+		// The transitioned runtime is the machine's current, observed
+		// runtime. A same-host suspension records its exit for collection;
+		// a stop needs a protected ownership observation before cleanup.
+		m.Choices = append(m.Choices, ChoiceSuspendSameHost, ChoiceStop, ChoiceWait)
+	case t.ExitProof == "" && settled("stopped"):
+		// Stopped, but no accepted record yet binds the exit. The protected
+		// observation is read-only and records it if the host proves it.
+		m.Choices = append(m.Choices, ChoiceTransitionObservation, ChoiceWait)
+	case m.ObservedState == "running" || m.ObservedState == "pending" || m.ObservedState == "resuming":
+		m.Refusals = append(m.Refusals, RefuseAmbiguousRuntime)
+		m.Choices = append(m.Choices, ChoiceWait, ChoiceVerifiedFencing)
+	default:
+		m.Refusals = append(m.Refusals, RefuseRecoveryPending)
+		m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceWait)
 	}
 }

@@ -17,14 +17,17 @@ import (
 )
 
 type Config struct {
-	OIDC                     *OIDCConfig          `json:"oidc,omitempty"`
-	Preview                  *PreviewConfig       `json:"preview,omitempty"`
-	Metrics                  *MetricsConfig       `json:"metrics,omitempty"`
-	Streams                  *StreamSharesConfig  `json:"stream_shares,omitempty"`
-	Limits                   *RequestLimitsConfig `json:"request_limits,omitempty"`
-	PublicationBackendID     string               `json:"publication_backend_id,omitempty"`
-	PublicationBackendSHA256 string               `json:"publication_backend_sha256,omitempty"`
-	PublicationBackendScope  string               `json:"publication_backend_scope,omitempty"`
+	OIDC *OIDCConfig `json:"oidc,omitempty"`
+	// AuthenticationPolicy is the optional MFA/step-up policy (INS-02);
+	// nil keeps authentication unchanged.
+	AuthenticationPolicy     *AuthenticationPolicyConfig `json:"authentication_policy,omitempty"`
+	Preview                  *PreviewConfig              `json:"preview,omitempty"`
+	Metrics                  *MetricsConfig              `json:"metrics,omitempty"`
+	Streams                  *StreamSharesConfig         `json:"stream_shares,omitempty"`
+	Limits                   *RequestLimitsConfig        `json:"request_limits,omitempty"`
+	PublicationBackendID     string                      `json:"publication_backend_id,omitempty"`
+	PublicationBackendSHA256 string                      `json:"publication_backend_sha256,omitempty"`
+	PublicationBackendScope  string                      `json:"publication_backend_scope,omitempty"`
 	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
 	// Zero selects the default; explicit values must stay within store bounds.
 	PublicationRetentionGraceSeconds int64 `json:"publication_retention_grace_seconds,omitempty"`
@@ -33,6 +36,14 @@ type Config struct {
 	// 60..21600 (the guest protocol ceiling is six hours).
 	ExecJobMaxRuntimeSeconds int64  `json:"exec_job_max_runtime_seconds,omitempty"`
 	ExecutionSigningKeyFile  string `json:"execution_signing_key_file,omitempty"`
+	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
+	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
+	// the action fails with a retryable 503 and rolls back. Zero (the
+	// default) sets no timeout: the wait is bounded only by the request
+	// deadline. The design proposes 2000, but the value belongs to the open
+	// fail-closed question Q11, so there is no default. Explicit values must
+	// lie in 100..60000.
+	AuditHeadLockTimeoutMS int64 `json:"audit_head_lock_timeout_ms,omitempty"`
 	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
 	// (base64url, unpadded) of execution signing keys replaced by a scheduled
 	// rotation. They re-verify CP-retained grant records only.
@@ -45,6 +56,13 @@ type Config struct {
 	DevLoopback                bool     `json:"dev_loopback"`
 	NodeCACertFile             string   `json:"node_ca_cert_file"`
 	NodeCAKeyFile              string   `json:"node_ca_key_file"`
+	// NodeCAVerifyCertFiles are verify-only node CA certificates (OPS-05 K2,
+	// docs/design/authority-key-rotation.md §2.3): node client certificates
+	// may chain to them, but the control plane never signs with them and
+	// holds no key for them. node_ca_cert_file stays the only issuer. At most
+	// one entry, because two live predecessors would mean a rotation started
+	// before the last one finished. Empty (the default) keeps one trusted CA.
+	NodeCAVerifyCertFiles []string `json:"node_ca_verify_cert_files,omitempty"`
 	// RecoveryReceiptFile marks an installation created by a control-plane
 	// restore. Startup refuses unless the protected receipt is complete and
 	// matches the database, configuration and loaded authority keys.
@@ -83,6 +101,9 @@ func (c Config) Validate() error {
 	if e := c.validateOIDC(); e != nil {
 		return e
 	}
+	if e := c.validateAuthenticationPolicy(); e != nil {
+		return e
+	}
 	if e := c.validatePreview(); e != nil {
 		return e
 	}
@@ -113,6 +134,9 @@ func (c Config) Validate() error {
 	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
 		return errors.New("publication retention grace must be between one hour and one year")
 	}
+	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
+		return errors.New("audit head lock timeout must be between 100 and 60000 ms")
+	}
 	if c.ExecJobMaxRuntimeSeconds != 0 && (c.ExecJobMaxRuntimeSeconds < 60 || c.ExecJobMaxRuntimeSeconds > 21600) {
 		return errors.New("exec job maximum runtime must be between 60 and 21600 seconds")
 	}
@@ -136,6 +160,21 @@ func (c Config) Validate() error {
 	if c.NodeCACertFile != "" || c.NodeCAKeyFile != "" {
 		if c.DevLoopback || !filepath.IsAbs(c.NodeCACertFile) || !filepath.IsAbs(c.NodeCAKeyFile) {
 			return errors.New("node enrollment requires TLS and both absolute issuer paths")
+		}
+	}
+	if len(c.NodeCAVerifyCertFiles) > 0 {
+		if c.NodeCACertFile == "" || len(c.NodeCAVerifyCertFiles) > 1 {
+			return errors.New("verify-only node CAs require a node issuer and at most one entry")
+		}
+		for _, p := range c.NodeCAVerifyCertFiles {
+			if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+				return errors.New("verify-only node CA paths must be clean absolute paths")
+			}
+			for _, other := range []string{c.DatabaseURLFile, c.TLSCertFile, c.TLSKeyFile, c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile, c.RecoveryReceiptFile} {
+				if other == p {
+					return errors.New("verify-only node CA paths must be separate from other installation files")
+				}
+			}
 		}
 	}
 	host, port, err := net.SplitHostPort(c.Listen)

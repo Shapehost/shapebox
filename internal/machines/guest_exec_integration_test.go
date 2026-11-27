@@ -88,6 +88,11 @@ func TestExecAdmissionReplayAndPrivateIsolation(t *testing.T) {
 	if e != nil || !replay || !reflect.DeepEqual(r, again) {
 		t.Fatal("unstable canonical replay", again, e)
 	}
+	// SEC-07: exec rows are pruned by retention; the event keeps who ran
+	// which command digest, and never argv, environment or output.
+	if ev := wantAudit(t, ctx, db, "exec.start", "operator", execProject, c.MachineID, ""); detail(ev, "exec_id") != r.ID || detail(ev, "command_sha256") != r.CommandSHA256 || len(r.CommandSHA256) != 64 || auditMentions(t, ctx, db, "A=first") || auditMentions(t, ctx, db, "private-value") {
+		t.Fatal("exec event", ev)
+	}
 	input.Argv = []string{"/bin/true"}
 	if _, _, e = s.AdmitExec(ctx, "operator", execProject, c.MachineID, "exec-key", input); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed key accepted", e)
@@ -105,6 +110,15 @@ func TestExecAdmissionReplayAndPrivateIsolation(t *testing.T) {
 		t.Fatal(command, e)
 	}
 	hash, _ := command.SHA256()
+	// Another node's valid certificate naming this pending exec gets the
+	// unknown-exec answer and no grant (SEC-05).
+	other := crossNodeCert(t, db, ctx)
+	if _, e = s.AuthorizeExec(ctx, other, r.ID, hash); !errors.Is(e, ErrConflict) {
+		t.Fatal("other node's pending exec", e)
+	}
+	if _, e = s.AuthorizeExec(ctx, other, strings.Repeat("e", 32), hash); !errors.Is(e, ErrConflict) {
+		t.Fatal("unknown exec", e)
+	}
 	grant, e := s.AuthorizeExec(ctx, cert, r.ID, hash)
 	if e != nil {
 		t.Fatal(e)

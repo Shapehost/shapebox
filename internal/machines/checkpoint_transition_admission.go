@@ -34,6 +34,9 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine, "preparation_id": preparation})
 	hash := sha256.Sum256(raw)
+	if e := machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-checkpoint-transition:"+project+":"+key); e != nil {
 		return empty, false, e
 	}
@@ -59,6 +62,10 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 		return empty, false, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+		return empty, false, e
+	}
+	// CKP-22: a transition resume restores a RAM checkpoint too.
+	if e = hostStackResumeAdmissible(ctx, tx, node); e != nil {
 		return empty, false, e
 	}
 	var cap Capacity

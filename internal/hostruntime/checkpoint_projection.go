@@ -385,7 +385,7 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		if !r.ValidFor(c) {
 			return g, ErrRecoveryRequired
 		}
-		store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+		store, err := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 		if err != nil {
 			return g, err
 		}

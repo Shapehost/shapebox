@@ -30,11 +30,19 @@ var nonOwnerLockSites = map[string]string{
 	"internal/hostruntime/reboot_collection_linux.go:collectRegisteredRoot":                        "recovery collection: configured recovery state directory; requires an existing root fence",
 	"internal/hostruntime/reboot_collection_linux.go:advanceRebootCollection":                      "recovery collection: exclusive lock on a registered root of a fenced, retired or a cleaned ordinary owner; never an ordinary owner writer",
 	// Outside hostruntime. Only the checkpoint store lives inside an owner
-	// workspace; hostruntime opens it from managers that already hold the
-	// owner lock (not proven by this scan).
-	"internal/checkpoint/store.go:Store.withLocked":         "nested checkpoint-artifacts store lock inside an owner workspace",
+	// workspace. Its lock serializes store handles; it is not the owner lock.
+	// Every store mutation additionally requires a checkpoint.OwnerLock that
+	// the kernel proves is the held owner workspace lock (CKP-16; see
+	// TestCheckpointStoreOwnerLockSources).
+	"internal/checkpoint/store.go:Reader.withLockedAfter":   "nested checkpoint-artifacts store lock inside an owner workspace; mutations also prove the owner lock",
 	"internal/androidorientation/store_linux.go:Store.lock": "Android orientation state file",
 	"internal/androidruntime/startup_linux.go:Run":          "Android runtime startup lock file",
+	// OPS-03 scheduled control-plane backup (control-plane-recovery
+	// scheduled-backup, agents-cloud-cp, control-plane host): single-writer
+	// lock on <backup root>/.lock after guardBackupRoot proves a 0700 root
+	// owned by the job's user; the unit makes /var/lib/agents-cloud-node
+	// inaccessible. Never a node owner workspace.
+	"internal/cprecovery/schedule.go:lockRoot":              "scheduled backup root single-writer lock (own StateDirectory), not a workspace",
 	"internal/d03teardown/platform_unix.go:lockFile":        "d03 teardown tool state file",
 	"internal/m3teardown/platform_unix.go:lockFile":         "M3 teardown tool state file",
 	"internal/m3purge/plan_linux.go:Env.lock":               "M3 archived-secret purge tool run lock (its own state directory), not a workspace",

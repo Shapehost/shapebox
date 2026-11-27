@@ -1,0 +1,166 @@
+package hostruntime
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+// Launch stage metrics (OPS-10). The helper times the host-observed stages of
+// every persistent runtime launch: a fresh start and a checkpoint restore
+// share one boot sequence (startPersistentSessionGuardedBoot). Only the
+// stage name, the path and the outcome are recorded, all from closed sets;
+// no machine, operation or project identifier is kept. The guest itself is
+// unchanged: "guest_ready" is the host waiting for the guest agent's ready
+// reply over vsock, not a guest-side measurement.
+
+// LaunchPaths are the closed launch path labels.
+var LaunchPaths = [2]string{"start", "resume"}
+
+// LaunchStages are the closed stage labels, in launch order. They are the
+// boot stages CheckpointResumeFailure already names (resumeDiagnosticStages).
+var LaunchStages = [16]string{
+	"runtime_cgroup", "runtime_workspace", "runtime_artifacts", "runtime_network", "runtime_preparation", "runtime_spawn", "runtime_api", "runtime_launch_receipt",
+	"snapshot_load", "guest_ready", "clock_sync", "guest_identity", "network_rebind", "block_probe", "network_probe", "runtime_inspect",
+}
+
+// LaunchOutcomes are the closed outcome labels of a whole launch.
+var LaunchOutcomes = [3]string{"success", "failure", "canceled"}
+
+// LaunchStageBuckets are the finite upper bounds, in seconds, of the stage
+// duration histograms. The node agent re-exports the counts with exactly
+// these bounds.
+var LaunchStageBuckets = [12]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 45, 90}
+
+// LaunchStageMetric is one (path, stage) histogram. Buckets[i] counts the
+// completed stages whose duration was at most LaunchStageBuckets[i] and above
+// the previous bound (not cumulative); Overflow counts the rest.
+type LaunchStageMetric struct {
+	Buckets     [12]uint64 `json:"buckets"`
+	Overflow    uint64     `json:"overflow"`
+	Nanoseconds uint64     `json:"nanoseconds"`
+	// Failures counts launches that failed (not canceled) in this stage.
+	Failures uint64 `json:"failures"`
+}
+
+// LaunchStageSnapshot is a copy of the helper's cumulative launch counts
+// since the helper process started.
+type LaunchStageSnapshot struct {
+	Stages   [2][16]LaunchStageMetric `json:"stages"`
+	Launches [2][3]uint64             `json:"launches"`
+}
+
+// LaunchStageMetrics accumulates launch stage timings. The zero value is
+// ready to use and safe for concurrent launches.
+type LaunchStageMetrics struct {
+	mu   sync.Mutex
+	snap LaunchStageSnapshot
+}
+
+// Snapshot returns a copy of the cumulative counts.
+func (m *LaunchStageMetrics) Snapshot() LaunchStageSnapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.snap
+}
+
+// DefaultLaunchStageMetrics is the helper process's collector.
+var DefaultLaunchStageMetrics = &LaunchStageMetrics{}
+
+func launchStageIndex(stage string) int {
+	for i, s := range LaunchStages {
+		if s == stage {
+			return i
+		}
+	}
+	return -1
+}
+
+// launchStageTimer times one launch. A nil timer does nothing.
+type launchStageTimer struct {
+	m     *LaunchStageMetrics
+	path  int
+	stage int
+	at    time.Time
+	now   func() time.Time
+	done  bool
+}
+
+func (m *LaunchStageMetrics) begin(restore bool, now func() time.Time) *launchStageTimer {
+	if m == nil {
+		return nil
+	}
+	if now == nil {
+		now = time.Now
+	}
+	t := &launchStageTimer{m: m, stage: -1, now: now}
+	if restore {
+		t.path = 1
+	}
+	return t
+}
+
+// enter ends the current stage, recording its duration, and starts stage.
+// It returns stage so call sites read "stage = timer.enter(...)".
+func (t *launchStageTimer) enter(stage string) string {
+	if t == nil || t.done {
+		return stage
+	}
+	now := t.now()
+	t.m.mu.Lock()
+	t.completeLocked(now)
+	t.m.mu.Unlock()
+	t.stage, t.at = launchStageIndex(stage), now
+	return stage
+}
+
+func (t *launchStageTimer) completeLocked(now time.Time) {
+	if t.stage < 0 {
+		return
+	}
+	d := now.Sub(t.at)
+	if d < 0 {
+		d = 0
+	}
+	s := &t.m.snap.Stages[t.path][t.stage]
+	seconds := d.Seconds()
+	placed := false
+	for i, upper := range LaunchStageBuckets {
+		if seconds <= upper {
+			s.Buckets[i]++
+			placed = true
+			break
+		}
+	}
+	if !placed {
+		s.Overflow++
+	}
+	s.Nanoseconds += uint64(d)
+}
+
+// finish records the launch outcome. On success the current (last) stage is
+// completed; on failure the stage the launch was in counts one failure and
+// its partial duration is not recorded. A canceled launch counts no stage
+// failure.
+func (t *launchStageTimer) finish(err error) {
+	if t == nil || t.done {
+		return
+	}
+	t.done = true
+	now := t.now()
+	t.m.mu.Lock()
+	defer t.m.mu.Unlock()
+	switch {
+	case err == nil:
+		t.completeLocked(now)
+		t.m.snap.Launches[t.path][0]++
+	case errors.Is(err, context.Canceled):
+		t.m.snap.Launches[t.path][2]++
+	default:
+		if t.stage >= 0 {
+			t.m.snap.Stages[t.path][t.stage].Failures++
+		}
+		t.m.snap.Launches[t.path][1]++
+	}
+}

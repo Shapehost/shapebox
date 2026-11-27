@@ -32,30 +32,39 @@ type contractEnv struct {
 
 func contract(t *testing.T) contractEnv {
 	t.Helper()
-	endpoint, bucket := os.Getenv("AGENTS_CLOUD_TEST_S3_ENDPOINT"), os.Getenv("AGENTS_CLOUD_TEST_S3_BUCKET")
-	access, secret := os.Getenv("AGENTS_CLOUD_TEST_S3_ACCESS_KEY_ID"), os.Getenv("AGENTS_CLOUD_TEST_S3_SECRET_ACCESS_KEY")
-	if endpoint == "" {
-		t.Skip("AGENTS_CLOUD_TEST_S3_ENDPOINT not set; S3 contract not exercised")
+	settings, e := loadContractSettings(os.Getenv, true)
+	if errors.Is(e, errContractNotConfigured) {
+		t.Skip(e.Error())
 	}
-	if !strings.HasPrefix(endpoint, "http://127.0.0.1:") || bucket == "" || access == "" || secret == "" {
-		t.Fatal("contract requires an explicit loopback endpoint, bucket and credentials")
+	if e != nil {
+		t.Fatal(e)
 	}
-	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-		return aws.Credentials{AccessKeyID: access, SecretAccessKey: secret, Source: "contract-test"}, nil
-	})
+	bucket := settings.bucket
 	var run [8]byte
 	rand.Read(run[:])
-	prefix := "m4-retention-contract/" + hex.EncodeToString(run[:])
-	store, e := New(Config{Bucket: bucket, Prefix: prefix, Region: "us-east-1", Endpoint: endpoint, AllowLoopbackHTTP: true}, provider)
+	prefix := strings.TrimSuffix(contractRetentionRoot, "/") + "/" + hex.EncodeToString(run[:])
+	store, e := New(settings.storeConfig(bucket, prefix), settings.provider())
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(store.Close)
-	raw := s3.New(s3.Options{Region: "us-east-1", Credentials: provider, BaseEndpoint: aws.String(endpoint), UsePathStyle: true})
+	raw, e := settings.rawClient()
+	if e != nil {
+		t.Fatal(e)
+	}
 	ctx := context.Background()
 	if _, e = raw.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)}); e != nil {
+		if settings.tls {
+			// A real provider's bucket is created by its administrator.
+			t.Fatal("contract bucket not reachable over TLS (check endpoint, CA file and permissions)")
+		}
 		if _, e = raw.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)}); e != nil {
 			t.Fatal("create contract bucket", e)
+		}
+	}
+	if settings.tls {
+		if e := requireDedicatedBucket(ctx, raw, bucket, contractRetentionRoot); e != nil {
+			t.Fatal(e)
 		}
 	}
 	env := contractEnv{store: store, raw: raw, bucket: bucket, root: prefix + "/"}
@@ -179,45 +188,68 @@ func TestContractCollectionRetainsSharedChunksOnRealS3(t *testing.T) {
 	}
 }
 
+// Provider-neutral: MinIO matches a multipart listing prefix only as an exact
+// object name (SNP-55), so uploads are found and cleaned up by exact key.
 func TestContractMultipartCleanupOwnedOnlyOnRealS3(t *testing.T) {
 	env := contract(t)
 	ctx := context.Background()
-	create := func(key string) string {
+	ids := map[string]string{}
+	create := func(key string) {
 		out, e := env.raw.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(env.bucket), Key: aws.String(key)})
 		if e != nil {
 			t.Fatal("create multipart", e)
 		}
-		return aws.ToString(out.UploadId)
+		ids[key] = aws.ToString(out.UploadId)
+		t.Cleanup(func() {
+			env.raw.AbortMultipartUpload(context.Background(), &s3.AbortMultipartUploadInput{Bucket: aws.String(env.bucket), Key: aws.String(key), UploadId: out.UploadId})
+		})
 	}
-	owned := env.root + "projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	present := func(key string) bool {
+		out, e := env.raw.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(env.bucket), Prefix: aws.String(key)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, u := range out.Uploads {
+			if aws.ToString(u.Key) == key && aws.ToString(u.UploadId) == ids[key] {
+				return true
+			}
+		}
+		return false
+	}
+	rel := "projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	base := strings.TrimSuffix(env.root, "/")
+	owned := env.root + rel
 	unknown := env.root + "projects/project/scratch/file"
-	sibling := strings.TrimSuffix(env.root, "/") + "-sibling/projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	// Publication-shaped keys of other installations whose prefixes share
+	// text with this one (install-abc vs install-abcd), never owned.
+	foreign := []string{base + "-sibling/" + rel, base + "d/" + rel, base + rel, strings.ToUpper(env.root) + rel, "other-installation/" + env.root + rel}
+	// Under this prefix but not publication-shaped: an upper-case digest and
+	// another installation nested below this one.
+	lookalike := []string{env.root + "projects/project/chunks/raw/" + strings.Repeat("C", 64), env.root + env.root + rel}
 	create(owned)
 	create(unknown)
-	create(sibling)
+	for _, key := range append(append([]string(nil), foreign...), lookalike...) {
+		create(key)
+	}
 	// Fresh uploads are never aborted at the real clock.
 	report, e := env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
-	if e != nil || report.Aborted != 0 || report.SkippedRecent != 1 || report.SkippedForeign != 1 {
+	if e != nil || report.Aborted != 0 || report.SkippedRecent != 1 || report.SkippedForeign != 3 || report.Listed != 4 || report.Truncated {
 		t.Fatalf("fresh sweep %+v %v", report, e)
 	}
 	// Advance only this store's clock past the minimum age.
 	env.store.now = func() time.Time { return time.Now().Add(2 * MinMultipartAge) }
 	report, e = env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
-	if e != nil || report.Aborted != 1 || report.SkippedForeign != 1 || report.Listed != 2 {
+	if e != nil || report.Aborted != 1 || report.SkippedForeign != 3 || report.Listed != 4 || report.Truncated {
 		t.Fatalf("stale sweep %+v %v", report, e)
 	}
-	remaining := map[string]bool{}
-	for _, prefix := range []string{env.root, strings.TrimSuffix(env.root, "/") + "-sibling/"} {
-		out, e := env.raw.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(env.bucket), Prefix: aws.String(prefix)})
-		if e != nil {
-			t.Fatal(e)
-		}
-		for _, u := range out.Uploads {
-			remaining[aws.ToString(u.Key)] = true
-		}
+	t.Logf("stale sweep %+v", report)
+	if present(owned) || !present(unknown) {
+		t.Fatal("owned stale upload not aborted, or unknown shape aborted")
 	}
-	if remaining[owned] || !remaining[unknown] || !remaining[sibling] {
-		t.Fatal("wrong uploads aborted", remaining)
+	for _, key := range append(append([]string(nil), foreign...), lookalike...) {
+		if !present(key) {
+			t.Fatal("foreign upload aborted", key)
+		}
 	}
 }
 

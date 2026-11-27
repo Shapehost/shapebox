@@ -282,7 +282,7 @@ func TestCheckpointCollectArtifactsPartialRemovalReplayAndCharges(t *testing.T) 
 			if err != nil || string(data) != "newer runtime must survive historical collection" {
 				t.Fatal("successor runtime touched", err)
 			}
-			store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+			store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 			if err != nil {
 				t.Fatal(err)
 			}

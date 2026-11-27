@@ -38,6 +38,168 @@ const RecoveryRefusalTransitionHistory = "transition_history_cross_generation"
 // family by name (docs/reports/reboot-inventory-shutdown-deletions-2026-11-23.md).
 const RecoveryRefusalDeletedOwnerHistory = "deleted_owner_history"
 
+// RecoveryRefusalColdRecoveryHistory is the typed refusal for every cold
+// recovery record: the source-side persistent-checkpoints records
+// (.cold-claim, .cold-completed and the cold launch, contained and disposal
+// intents and receipts) and the target-side checkpoint-cold-* families.
+// Registering any of them on a new boot means deciding whether a disk pair
+// derived from a pre-reboot checkpoint may keep booting, or boot again, a
+// fresh owner after the reboot: CKP-10 open question Q6 (old-boot cold
+// recovery, docs/design/checkpoint-damaged-recovery.md §6). The control plane
+// also refuses a machine with machine_checkpoint_cold_recoveries rows
+// (validateRebootOwnership). Until Q6 is decided the root stays held (fail
+// closed).
+const RecoveryRefusalColdRecoveryHistory = "cold_recovery_history_ckp10_q6"
+
+// RecoveryRefusalDamageFence is the typed refusal for the reserved CKP-10
+// damage fence name (persistent-checkpoints/<resume>.damage-fenced.json,
+// design §2.2). No writer exists yet. After a reboot a fence's only remaining
+// authority is an old-boot cold restart or typed damaged collection, so its
+// inventory semantics wait for CKP-10 Q6 and slice S6a.
+const RecoveryRefusalDamageFence = "damage_fence_ckp10_q6"
+
+// RecoveryRefusalCheckpointCleanupHistory is the typed refusal for an owner
+// directory holding checkpoint-deletions. Only a completed checkpoint delete
+// (CheckpointCleanupCommand) writes it, and after an abort it is the only
+// writer of an integrity-marked collection receipt (CollectDamaged, called
+// only by CleanupCheckpoint). The
+// control plane completes the delete by deleting the machine and releasing
+// its holds, so the owner is a deleted owner with checkpoint history: like
+// persistent-deletions (decision B of docs/reboot-deleted-owner-registration.md)
+// it has no control-plane registration class or storage-only collection
+// variant. CKP-102 remainder.
+const RecoveryRefusalCheckpointCleanupHistory = "checkpoint_cleanup_history"
+
+// Refusal reasons of the completed checkpoint abort adapter
+// (reboot_inventory_checkpoint_abort_linux.go).
+const (
+	// RecoveryRefusalCheckpointAbortRecord: an abort intent or receipt that
+	// does not validate as the live projection reader validates it, or a
+	// receipt that is not the receipt of its intent.
+	RecoveryRefusalCheckpointAbortRecord = "checkpoint_abort_record"
+	// RecoveryRefusalIncompleteCheckpointAbort: an intent without its
+	// receipt, or a receipt without its intent.
+	RecoveryRefusalIncompleteCheckpointAbort = "incomplete_checkpoint_abort"
+	// RecoveryRefusalCheckpointAbortMultiple: more than one abort for one
+	// owner, which the live refusal probe and cleanup never allow.
+	RecoveryRefusalCheckpointAbortMultiple = "checkpoint_abort_multiple"
+	// RecoveryRefusalCheckpointAbortBinding: the abort does not name this
+	// owner, node, old generation and boot, or an exact retained suspended
+	// checkpoint and its source exit.
+	RecoveryRefusalCheckpointAbortBinding = "checkpoint_abort_binding"
+	// RecoveryRefusalCheckpointAbortLaunch: a claim, launch, status, lineage
+	// or runtime storage record exists for the aborted resume.
+	RecoveryRefusalCheckpointAbortLaunch = "checkpoint_abort_launch_record"
+	// RecoveryRefusalCheckpointAbortRoute: the aborted resume's alias route
+	// is not the exact warm route of its source, or the abort operation is
+	// itself routed.
+	RecoveryRefusalCheckpointAbortRoute = "checkpoint_abort_route"
+	// RecoveryRefusalCheckpointAbortOwnership: the aborted checkpoint is not
+	// exactly the unclaimed source_exited revision 1 ownership the abort
+	// fenced, or it was collected or cleaned.
+	RecoveryRefusalCheckpointAbortOwnership = "checkpoint_abort_ownership"
+	// RecoveryRefusalCheckpointAbortIntegrity: the retained bytes are not
+	// exactly the bytes the abort's integrity evidence observed, or the
+	// evidence does not verify against the retained publication provenance.
+	RecoveryRefusalCheckpointAbortIntegrity = "checkpoint_abort_integrity"
+)
+
+// Refusal reasons of the guest exec retention fence adapter
+// (reboot_inventory_exec_retirement_linux.go).
+const (
+	// RecoveryRefusalExecRetirementRecord: a file other than the writer's
+	// state.json, a nested directory, a foreign directory or file identity,
+	// or a state that does not validate as readExecRetirement validates it.
+	RecoveryRefusalExecRetirementRecord = "exec_retirement_record"
+	// RecoveryRefusalUnfinishedExecRetirement: a batch without its receipt
+	// (a committed command without receipt, a pending successor, or an
+	// empty fence directory). Only a live RetireExec replay finishes it.
+	RecoveryRefusalUnfinishedExecRetirement = "unfinished_exec_retirement"
+	// RecoveryRefusalExecRetirementBinding: the fence names another owner,
+	// node or generation, or a record of a retired entry remains.
+	RecoveryRefusalExecRetirementBinding = "exec_retirement_binding"
+)
+
+// Refusal reasons of the guest file journal adapter
+// (reboot_inventory_guest_files_linux.go).
+const (
+	// RecoveryRefusalGuestFileRecord: a name, directory, file identity or
+	// record that is not the writer's, a record that is not its type's
+	// canonical encoding, or a result shape guestfile.Result.ValidateFor
+	// would refuse.
+	RecoveryRefusalGuestFileRecord = "guest_file_record"
+	// RecoveryRefusalUnfinishedGuestFile: an intent without a result or
+	// expiry tombstone, an unknown outcome without a tombstone, or a record
+	// an interrupted exclusive write left empty. The outcome is not known;
+	// the control plane also refuses a pending or unknown machine_files row.
+	RecoveryRefusalUnfinishedGuestFile = "unfinished_guest_file"
+	// RecoveryRefusalGuestFileBinding: an intent that names no start route
+	// of this owner with a prepared runtime of the old boot, a result or
+	// tombstone for another file or command or without its intent, or a
+	// tombstone other than the one fileExpire derives.
+	RecoveryRefusalGuestFileBinding = "guest_file_binding"
+)
+
+// Refusal reasons of the dead-owner recovery adapter
+// (reboot_inventory_persistent_recovery_linux.go).
+const (
+	// RecoveryRefusalDeadOwnerRecoveryRecord: a record that is not exactly
+	// what RecoverStopped writes for a retained start of this owner.
+	RecoveryRefusalDeadOwnerRecoveryRecord = "dead_owner_recovery_record"
+	// RecoveryRefusalUnfinishedDeadOwnerRecovery: an intent without its
+	// receipt, or a receipt without the stopped record it publishes.
+	RecoveryRefusalUnfinishedDeadOwnerRecovery = "unfinished_dead_owner_recovery"
+)
+
+// Typed refusals for record families no adapter accepts yet, each naming the
+// decision or finding that blocks it (docs/reboot-inventory-reader.md, family
+// audit). Transition families, persistent-deletions and the families the
+// CKP-102 adapter (#675) types are handled before these tables.
+const (
+	// RecoveryRefusalRestrictedCheckpointNetwork: checkpoint-network, the
+	// network rebind journal of a restricted-network warm checkpoint. Its
+	// records bind tenant pool claims across suspend and resume; no adapter
+	// composes them with the persistent-network pool yet (CKP-06 remainder).
+	RecoveryRefusalRestrictedCheckpointNetwork = "restricted_checkpoint_network_history"
+	// RecoveryRefusalRestartOwnershipHistory: persistent-restarts. No writer
+	// exists in this tree; live readers (cold launch, cold contained, cold
+	// disposal, forwarding teardown) refuse any entry, so a present one is
+	// pre-lineage restart ownership needing explicit reconciliation.
+	RecoveryRefusalRestartOwnershipHistory = "restart_ownership_history"
+	// RecoveryRefusalSnapshotPublicationHistory: paired-snapshots,
+	// snapshot-exports, snapshot-restores, publication-import-aborts and
+	// publication-import-allocation. These records bind fleet-wide paired
+	// snapshot and publication state that the control plane tracks per
+	// publication; reboot registration has no class for it (CKP-06
+	// remainder).
+	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
+	// RecoveryRefusalQualificationProvenance: the root
+	// qualification-provenance directory. Accepting it means asserting the
+	// helper PID-to-binary linkage this reader explicitly does not assert
+	// (docs/reboot-inventory-reader.md, released qualification network-pool
+	// context); CKP-06 remainder.
+	RecoveryRefusalQualificationProvenance = "qualification_provenance_history"
+)
+
+// inventoryRefusedOwnerFamilies maps an owner-directory family with no
+// adapter to its typed refusal.
+var inventoryRefusedOwnerFamilies = map[string]string{
+	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
+	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
+	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+}
+
+// inventoryRefusedRootContexts maps a registered-root child with no adapter
+// to its typed refusal. Other unknown names refuse as unsupported_root_context.
+var inventoryRefusedRootContexts = map[string]string{
+	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
+	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
+	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
+}
+
 // Refusal reasons of the persistent-shutdown adapter
 // (reboot_inventory_shutdown_linux.go).
 const (

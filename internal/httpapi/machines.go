@@ -190,6 +190,14 @@ func machineError(w http.ResponseWriter, err error) {
 			return
 		}
 	}
+	// CKP-22: a RAM-checkpoint resume refused on an unsanctioned host stack
+	// keeps the conflict class and names the reason (host_stack_changed or
+	// host_stack_unverified).
+	var stack *machines.HostStackRefusal
+	if errors.As(err, &stack) {
+		writeJSON(w, 409, map[string]string{"error": "conflict", "reason": stack.Reason})
+		return
+	}
 	switch {
 	case errors.Is(err, machines.ErrExecJobActive):
 		writeJSON(w, 409, map[string]any{"error": "exec_job_active", "retryable": true})

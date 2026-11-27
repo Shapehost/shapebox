@@ -327,7 +327,8 @@ class MainTests(unittest.TestCase):
     def test_observe_requires_root_and_writes_one_exclusive_private_file(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve(); out = root / 'out'; out.mkdir(mode=0o700); h = clean_host(root / 'host')
-            with self.assertRaises(ValueError): o.main(['observe', '--output', str(out / 'a.json')], h)  # not root on this test host
+            with patch.object(o, 'is_root', return_value=False), self.assertRaises(ValueError):  # refusal even when the runner is root
+                o.main(['observe', '--output', str(out / 'a.json')], h)
             self.assertEqual(list(out.iterdir()), [])
             with patch.object(o, 'is_root', return_value=True):
                 self.assertEqual(o.main(['observe', '--output', str(out / 'a.json')], h), 0)

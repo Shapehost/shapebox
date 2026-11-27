@@ -62,6 +62,16 @@ type PersistentNetwork struct {
 	staged                                                          bool
 	namespaceIdentity                                               func() (ObjectIdentity, error)
 	namespaceTableOwned, tapOwned, namespaceUncertain, tapUncertain bool
+	// allowRetry enables the bounded allow-probe retry. Only the
+	// qualification lane's network sets it, and only when the smoke profile
+	// opts in (newProfilePersistentNetwork); sessions and checkpoint resume
+	// keep single-shot probes.
+	allowRetry bool
+	// probeExec and probeSleep replace the guest exec and the retry pause
+	// in tests; nil means poolProbeExec (guestExec for restore-network) and
+	// sleepContext.
+	probeExec  func(context.Context, string, string, []string) ([]byte, error)
+	probeSleep func(context.Context, time.Duration) error
 }
 
 func NewPersistentNetwork(workspace, id, namespace string) (*PersistentNetwork, error) {
@@ -111,6 +121,7 @@ func newProfilePersistentNetwork(p Profile, id, namespace string) (*PersistentNe
 	if e = n.SetLimits(limits); e != nil {
 		return nil, e
 	}
+	n.allowRetry = allowRetryEnabled(p)
 	return n, nil
 }
 
@@ -218,18 +229,24 @@ func readPool(workspace string) (map[string]poolEntry, error) {
 	return out, e
 }
 
-// poolRetiringQualification accepts the record sets a qualification history
-// prune leaves while it removes a released qualification allocation
-// (qualification_history_retention_linux.go). The prune removes the intent
-// and active records first and the released record last, with a directory
-// fsync between, so every set it can leave (process death or power loss)
-// still holds the released record. That record is written only after the
-// allocation's kernel objects were verified gone, so it alone proves the claim
-// holds no slot. Only qualification claims (which never stage) qualify, and
-// every record still present must be the one the full set would hold.
-func poolRetiringQualification(id string, parts map[string]poolClaim) (poolEntry, bool) {
+// poolRetiring accepts the record sets a retention prune leaves while it
+// removes a released allocation: the qualification history prune
+// (qualification_history_retention_linux.go) and the tenant network prune
+// (tenant_network_retention_linux.go). Both remove every earlier record first
+// and the released record last, with a directory fsync between, so every set
+// they can leave (process death or power loss) still holds the released
+// record. That record is written only after the allocation's kernel objects
+// were verified gone, so it alone proves the claim holds no slot. Only claims
+// with the active shape qualify (qualification claims never stage, and the
+// tenant prune never removes a restore's stage-shaped set), and every record
+// still present must be the one the full set would hold: the intent is the
+// released claim's base, and the active record equals the released one. A
+// complete set is not a midpoint and is read by the ordinary rules. readPool
+// never looks for the tenant prune's tombstone (the pool has no owner); the
+// tenant readers that need the claim do.
+func poolRetiring(id string, parts map[string]poolClaim) (poolEntry, bool) {
 	released, ok := parts[".released.json"]
-	if !ok || released.Namespace != "ac-qualification-"+id {
+	if !ok || !validPoolNamespace(id, released.Namespace) {
 		return poolEntry{}, false
 	}
 	_, intent := parts[".intent.json"]
@@ -260,26 +277,35 @@ func poolRetiringQualification(id string, parts map[string]poolClaim) (poolEntry
 // readPoolRecords is readPool that also reports which record names each
 // allocation has on disk (the retention prune removes exactly those).
 func readPoolRecords(workspace string) (map[string]poolEntry, map[string][]string, error) {
+	out, present, _, e := readPoolRecordBytes(workspace)
+	return out, present, e
+}
+
+// readPoolRecordBytes is readPoolRecords that also returns every record's
+// exact bytes by ID and record name (the tenant prune compares and copies
+// them; readPoolRecords compares decoded claims only).
+func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]string, map[string]map[string][]byte, error) {
 	out := map[string]poolEntry{}
 	present := map[string][]string{}
+	raws := map[string]map[string][]byte{}
 	dir, e := poolDirectory(workspace, false)
 	if os.IsNotExist(e) {
-		return out, present, nil
+		return out, present, raws, nil
 	}
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	f, e := os.Open(dir)
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	entries, e := f.ReadDir(persistentNetworkRecords*5 + 1)
 	f.Close()
 	if e != nil && e != io.EOF {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	if len(entries) > persistentNetworkRecords*5 {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, nil, ErrRecoveryRequired
 	}
 	records := map[string]map[string]poolClaim{}
 	for _, entry := range entries {
@@ -293,80 +319,84 @@ func readPoolRecords(workspace string) (map[string]poolEntry, map[string][]strin
 		}
 		id := strings.TrimSuffix(name, kind)
 		if kind == "" || !operationPattern.MatchString(id) {
-			return nil, nil, ErrRecoveryRequired
+			return nil, nil, nil, ErrRecoveryRequired
 		}
 		raw, e := readJournalFile(filepath.Join(dir, name), true)
 		if e != nil {
-			return nil, nil, e
+			return nil, nil, nil, e
 		}
 		var claim poolClaim
 		if decode(raw, &claim) != nil || !claim.valid() || claim.ID != id {
-			return nil, nil, ErrRecoveryRequired
+			return nil, nil, nil, ErrRecoveryRequired
 		}
 		present[id] = append(present[id], kind)
+		if raws[id] == nil {
+			raws[id] = map[string][]byte{}
+		}
+		raws[id][kind] = raw
 		if records[id] == nil {
 			records[id] = map[string]poolClaim{}
 		}
 		records[id][kind] = claim
 	}
 	if len(records) > persistentNetworkRecords {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, nil, ErrRecoveryRequired
 	}
 	slots := map[int]bool{}
 	links := map[string]bool{}
 	for id, parts := range records {
-		if r, ok := poolRetiringQualification(id, parts); ok {
+		if r, ok := poolRetiring(id, parts); ok {
 			out[id] = r
 			continue
 		}
 		intent, ok := parts[".intent.json"]
 		if !ok || intent != poolBase(intent) {
-			return nil, nil, ErrRecoveryRequired
+			return nil, nil, nil, ErrRecoveryRequired
 		}
 		r := poolEntry{Claim: intent}
 		for _, claim := range parts {
 			if poolBase(claim) != intent {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 		}
 		if staged, ok := parts[".staged.json"]; ok {
 			if !staged.stageValid() {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.Claim = staged
 			r.Staged = true
 		}
 		if activation, ok := parts[".activation-intent.json"]; ok {
 			if !r.Staged || activation != r.Claim {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.ActivationIntent = true
 		}
 		if active, ok := parts[".active.json"]; ok {
 			if r.Staged {
 				if !r.ActivationIntent || active != r.Claim {
-					return nil, nil, ErrRecoveryRequired
+					return nil, nil, nil, ErrRecoveryRequired
 				}
 			} else if active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 || active.TapMAC != "" {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 
 			if !digestPattern.MatchString(active.HostPolicySHA256) || !digestPattern.MatchString(active.NamespacePolicySHA256) || active.HostIfIndex < 1 {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.Claim = active
 			r.Active = true
 		}
 		if released, ok := parts[".released.json"]; ok {
 			if released != r.Claim {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			r.Released = true
 		}
 		if !r.Released {
 			link := "acpo" + id[:10]
 			if slots[intent.Slot] || links[link] {
-				return nil, nil, ErrRecoveryRequired
+				return nil, nil, nil, ErrRecoveryRequired
 			}
 			slots[intent.Slot] = true
 			links[link] = true
@@ -377,9 +407,9 @@ func readPoolRecords(workspace string) (map[string]poolEntry, map[string][]strin
 		sort.Strings(present[id])
 	}
 	if e = syncDir(dir); e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
-	return out, present, nil
+	return out, present, raws, nil
 }
 func writePool(workspace, suffix string, c poolClaim) error {
 	dir, e := poolDirectory(workspace, true)
@@ -402,15 +432,33 @@ func writePool(workspace, suffix string, c poolClaim) error {
 // canonicalPoolTable removes only volatile observation fields. Every policy
 // expression, chain hook/policy, set, interface, and address remains bound.
 func canonicalPoolTable(data []byte, table string) (string, error) {
+	selected, e := canonicalPoolObjects(data, "inet", table)
+	if e != nil {
+		return "", e
+	}
+	return poolObjectsDigest(selected)
+}
+func poolObjectsDigest(selected []any) (string, error) {
+	raw, e := json.Marshal(selected)
+	if e != nil {
+		return "", e
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// canonicalPoolObjects selects one family's table and its objects from an nft
+// JSON listing, without volatile observation fields.
+func canonicalPoolObjects(data []byte, family, table string) ([]any, error) {
 	var doc map[string]any
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.UseNumber()
 	if decoder.Decode(&doc) != nil {
-		return "", ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
 	objects, ok := doc["nftables"].([]any)
 	if !ok {
-		return "", ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
 	selected := []any{}
 	found := false
@@ -438,7 +486,7 @@ func canonicalPoolTable(data []byte, table string) (string, error) {
 	for _, object := range objects {
 		m, ok := object.(map[string]any)
 		if !ok {
-			return "", ErrRecoveryRequired
+			return nil, ErrRecoveryRequired
 		}
 		for kind, value := range m {
 			if kind == "metainfo" {
@@ -446,11 +494,11 @@ func canonicalPoolTable(data []byte, table string) (string, error) {
 			}
 			v, ok := value.(map[string]any)
 			if !ok {
-				return "", ErrRecoveryRequired
+				return nil, ErrRecoveryRequired
 			}
-			belongs := v["family"] == "inet" && v["table"] == table
+			belongs := v["family"] == family && v["table"] == table
 			if kind == "table" {
-				belongs = v["family"] == "inet" && v["name"] == table
+				belongs = v["family"] == family && v["name"] == table
 				if belongs {
 					found = true
 				}
@@ -461,14 +509,9 @@ func canonicalPoolTable(data []byte, table string) (string, error) {
 		}
 	}
 	if !found {
-		return "", ErrRecoveryRequired
+		return nil, ErrRecoveryRequired
 	}
-	raw, e := json.Marshal(selected)
-	if e != nil {
-		return "", e
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return selected, nil
 }
 func (n *PersistentNetwork) policyDigest(ctx context.Context, namespace bool) (string, error) {
 	var data []byte
@@ -481,7 +524,47 @@ func (n *PersistentNetwork) policyDigest(ctx context.Context, namespace bool) (s
 	if e != nil {
 		return "", e
 	}
-	return canonicalPoolTable(data, n.net.table)
+	selected, e := canonicalPoolObjects(data, "inet", n.net.table)
+	if e != nil {
+		return "", e
+	}
+	if !namespace {
+		return poolObjectsDigest(selected)
+	}
+	// SEC-06: a namespace installed by this helper also holds the arp-family
+	// guard with the same name, loaded in the same transaction; its objects
+	// are appended so NamespacePolicySHA256 binds both tables. A namespace
+	// installed before the ARP guard holds only the inet table and keeps its
+	// recorded digest, which covers exactly that table.
+	arp, e := n.namespaceARPGuard(ctx)
+	if e != nil {
+		return "", e
+	}
+	if arp {
+		if data, e = n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "table", "arp", n.net.table); e != nil {
+			return "", e
+		}
+		guard, e := canonicalPoolObjects(data, "arp", n.net.table)
+		if e != nil {
+			return "", e
+		}
+		selected = append(selected, guard...)
+	}
+	return poolObjectsDigest(selected)
+}
+
+func poolNamespaceDelete(table string) string {
+	return fmt.Sprintf("delete table inet %[1]s\ndelete table arp %[1]s\n", table)
+}
+
+// namespaceARPGuard reports whether the VM namespace holds this claim's
+// arp-family guard table (guestARPPolicy).
+func (n *PersistentNetwork) namespaceARPGuard(ctx context.Context) (bool, error) {
+	raw, e := n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "tables")
+	if e != nil {
+		return false, e
+	}
+	return familyTablePresent(raw, "arp", n.net.table)
 }
 
 type poolLink struct {
@@ -529,7 +612,7 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 	stage := "forwarding"
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("persistent network preflight %s: %w", stage, err)
+			err = withHostDetail("network preflight "+stage, fmt.Errorf("persistent network preflight %s: %w", stage, err))
 		}
 	}()
 	forward, e := os.ReadFile("/proc/sys/net/ipv4/ip_forward")
@@ -784,7 +867,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	stage := "request"
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("persistent network setup %s: %w", stage, err)
+			err = withHostDetail("network setup "+stage, fmt.Errorf("persistent network setup %s: %w", stage, err))
 		}
 	}()
 	n.mu.Lock()
@@ -806,6 +889,17 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	if _, exists := entries[n.claim.ID]; exists {
 		return ErrRecoveryRequired
 	}
+	// Defense in depth (tenant network retention, design R2): an allocation
+	// the tenant prune removed from the pool left its owner's tombstone, and
+	// its ID is never set up again. The owner's persistent history and the
+	// exclusive route write are the primary reuse guards.
+	stage = "pruned-allocation"
+	if pruned, e := tenantNetworkTombstoned(n.workspace, n.claim.ID); e != nil {
+		return e
+	} else if pruned {
+		return ErrRecoveryRequired
+	}
+	stage = "allocation-journal"
 	if len(entries) >= persistentNetworkRecords {
 		return ErrRecoveryRequired
 	}
@@ -841,7 +935,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	n.allocated = true
 	stage = "namespace-policy"
 	a := persistentPoolAddresses(slot)
-	if _, e = n.net.ns(ctx, poolPolicy(n.net.table, "tap0", n.net.inner, false, a, n.claim.Limits), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e = n.net.ns(ctx, poolNamespacePolicy(n.net.table, n.net.inner, a, n.claim.Limits), "/usr/sbin/nft", "-f", "-"); e != nil {
 		n.namespaceUncertain = true
 		return e
 	}
@@ -987,6 +1081,9 @@ func (n *PersistentNetwork) namespacePresent(ctx context.Context) (bool, error) 
 	return false, nil
 }
 func tablePresent(data []byte, name string) (bool, error) {
+	return familyTablePresent(data, "inet", name)
+}
+func familyTablePresent(data []byte, family, name string) (bool, error) {
 	var doc struct {
 		Objects []map[string]json.RawMessage `json:"nftables"`
 	}
@@ -999,7 +1096,7 @@ func tablePresent(data []byte, name string) (bool, error) {
 			if json.Unmarshal(raw, &v) != nil {
 				return false, ErrRecoveryRequired
 			}
-			if v.Family == "inet" && v.Name == name {
+			if v.Family == family && v.Name == name {
 				return true, nil
 			}
 		}
@@ -1072,6 +1169,10 @@ func (n *PersistentNetwork) verifyGoneLocked(ctx context.Context) error {
 		return e
 	}
 	present, e = tablePresent(raw, n.net.table)
+	if e != nil || present {
+		return ErrRecoveryRequired
+	}
+	present, e = familyTablePresent(raw, "arp", n.net.table)
 	if e != nil || present {
 		return ErrRecoveryRequired
 	}
@@ -1155,7 +1256,17 @@ func (n *PersistentNetwork) Close(ctx context.Context) error {
 		if e != nil || digest != n.claim.NamespacePolicySHA256 {
 			return ErrRecoveryRequired
 		}
-		if _, e = n.net.ns(ctx, "", "/usr/sbin/nft", "delete", "table", "inet", n.net.table); e != nil {
+		arp, e := n.namespaceARPGuard(ctx)
+		if e != nil {
+			return e
+		}
+		if arp {
+			// One transaction removes both tables, as one installed them.
+			_, e = n.net.ns(ctx, poolNamespaceDelete(n.net.table), "/usr/sbin/nft", "-f", "-")
+		} else {
+			_, e = n.net.ns(ctx, "", "/usr/sbin/nft", "delete", "table", "inet", n.net.table)
+		}
+		if e != nil {
 			return e
 		}
 		n.namespaceTableOwned = false
@@ -1202,9 +1313,13 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 		limits := n.claim.Limits
 		result.Limits = &limits
 	}
+	exec, restore := poolProbeExec, guestExec
+	if n.probeExec != nil {
+		exec, restore = n.probeExec, n.probeExec
+	}
 	call := func(id string, args ...string) error {
 		result.FailedStage = id
-		_, e := poolProbeExec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))
+		_, e := exec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))
 		return e
 	}
 	result.FailedStage = "gateway-mac-observation"
@@ -1223,21 +1338,29 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	defer func() {
 		restoreCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, e := guestExec(restoreCtx, vsock, "restore-network", []string{"/bin/busybox", "sh", "-c", configure + "; /bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=1"})
+		_, e := restore(restoreCtx, vsock, "restore-network", []string{"/bin/busybox", "sh", "-c", configure + "; /bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=1"})
 		if e != nil {
 			result.FailedStage = "restore-network"
 			err = errors.Join(err, e)
 		}
 	}()
-	for _, probe := range []struct {
-		id     string
-		args   []string
-		passed *bool
-	}{{"dns-allow", []string{"nslookup", "example.com", "1.1.1.1"}, &result.DNS}, {"http-allow", []string{"wget", "-T", "2", "-q", "-O", "/dev/null", "http://example.com"}, &result.HTTP}, {"tcp443-allow", []string{"nc", "-w", "1", "1.1.1.1", "443"}, &result.TCP443}} {
-		if e := call(probe.id, probe.args...); e != nil {
-			return result, e
-		}
-		*probe.passed = true
+	// The allow probes, in order. Only they may retry, and only on an
+	// opted-in qualification network (network_allow_probe.go).
+	sleep := n.probeSleep
+	if sleep == nil {
+		sleep = sleepContext
+	}
+	if e := runAllowProbes(ctx, result, n.claim.ID, n.allowRetry, allowProbeSeams{
+		exec: func(c context.Context, stage string) error {
+			_, e := exec(c, vsock, stage, append([]string{"/bin/busybox"}, poolAllowProbeArgs[stage]...))
+			return e
+		},
+		counters: n.allowProbeCounters,
+		now:      time.Now,
+		sleep:    sleep,
+		report:   allowProbeRetryReport(ctx),
+	}); e != nil {
+		return result, e
 	}
 	negative := func(id, counter string, args ...string) error {
 		before, e := n.net.counters(ctx)
@@ -1300,6 +1423,36 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	result.Counters["inter_vm_drops"] = interVM
 	result.FailedStage = ""
 	return result, nil
+}
+
+var poolAllowProbeArgs = map[string][]string{
+	"dns-allow":    {"nslookup", "example.com", "1.1.1.1"},
+	"http-allow":   {"wget", "-T", "2", "-q", "-O", "/dev/null", "http://example.com"},
+	"tcp443-allow": {"nc", "-w", "1", "1.1.1.1", "443"},
+}
+
+// allowProbeCounters reads every named counter of both claim tables named
+// acpn_<id12>: the VM-namespace table ("ns/") and the host-namespace table
+// ("host/"). The retry precondition compares the full map.
+func (n *PersistentNetwork) allowProbeCounters(ctx context.Context) (map[string]uint64, error) {
+	out := map[string]uint64{}
+	for _, table := range []struct {
+		prefix string
+		read   func(context.Context, string, string, ...string) ([]byte, error)
+	}{{"ns/", n.net.ns}, {"host/", n.net.run}} {
+		data, e := table.read(ctx, "", "/usr/sbin/nft", "-j", "list", "table", "inet", n.net.table)
+		if e != nil {
+			return nil, e
+		}
+		counters, e := parseNetworkCounters(data)
+		if e != nil {
+			return nil, e
+		}
+		for name, value := range counters {
+			out[table.prefix+name] = value
+		}
+	}
+	return out, nil
 }
 
 // Pin the known namespace TAP destination so a spoof test sends an IP packet
@@ -1369,7 +1522,13 @@ func poolProbeResultError(response guestprotocol.Response) error {
 		return fmt.Errorf("network guest result missing (response_error=%s)", poolDiagnosticText([]byte(response.Error), 256))
 	}
 	if e.ExitCode != 0 || e.TimedOut || e.Canceled || e.Truncated || len(e.Stdout)+len(e.Stderr) > 4096 {
-		return fmt.Errorf("network guest execution failed (exit=%d, timed_out=%t, canceled=%t, truncated=%t, stderr=%s)", e.ExitCode, e.TimedOut, e.Canceled, e.Truncated, poolDiagnosticText(e.Stderr, 1024))
+		failure := fmt.Errorf("network guest execution failed (exit=%d, timed_out=%t, canceled=%t, truncated=%t, stderr=%s)", e.ExitCode, e.TimedOut, e.Canceled, e.Truncated, poolDiagnosticText(e.Stderr, 1024))
+		if e.Canceled || e.Truncated || len(e.Stdout)+len(e.Stderr) > 4096 {
+			return failure
+		}
+		// Only a complete, well-formed command failure is typed: it is the
+		// one failure an allow probe may retry.
+		return &allowProbeCommandFailure{ExitCode: e.ExitCode, TimedOut: e.TimedOut, err: failure}
 	}
 	return nil
 }

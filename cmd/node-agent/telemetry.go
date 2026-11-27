@@ -98,10 +98,12 @@ func boundedLabel(v string, allowed []string) string {
 }
 
 // helperCall times one helper call, records it and logs one correlated
-// event. Error text is never logged: helper client errors are fixed strings,
-// but the event stays bounded regardless.
+// event. The call gets its own span, so the helper's records name the event's
+// span_id as their parent_span_id. Error text is never logged: helper client
+// errors are fixed strings, but the event stays bounded regardless.
 func helperCall[T any](m *nodeMetrics, ctx context.Context, call string, c telemetry.Correlation, fn func(context.Context) (T, error)) (T, time.Time, time.Duration, error) {
 	ctx = telemetry.With(ctx, c)
+	ctx = telemetry.StartSpan(ctx, telemetry.Operation(ctx))
 	start := time.Now()
 	v, err := fn(ctx)
 	d := time.Since(start)
@@ -189,6 +191,10 @@ func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 	if m.helperCalls, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_helper_call_duration_seconds", Help: "Privileged helper call latency by bounded call and outcome.", Labels: []string{"call", "outcome"}, MaxSeries: (len(helperCalls) + 1) * len(callOutcomes)}, helperBuckets); err != nil {
 		return err
 	}
+	// Exported at 0 from start: AgentsCloudNodeCheckpointResumeFailed uses
+	// increase() on this count, which never sees the first failure of a
+	// series that is created by that failure (OPS-04).
+	m.helperCalls.With("checkpoint_resume", "failure")
 	if m.readiness, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_node_vm_readiness_seconds", Help: "VM readiness stage timings from fresh helper start and resume receipts.", Labels: []string{"path", "stage"}, MaxSeries: len(readinessPaths) * len(readinessStages)}, readinessBuckets); err != nil {
 		return err
 	}
@@ -224,6 +230,9 @@ func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 		return err
 	}
 	if m.fsInodes, err = fs("agents_cloud_node_filesystem_free_inodes", "Free inodes on a monitored node filesystem."); err != nil {
+		return err
+	}
+	if err = registerHelperMetrics(r, m); err != nil {
 		return err
 	}
 	return registerCgroupMetrics(r, m)

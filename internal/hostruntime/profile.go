@@ -98,6 +98,10 @@ func validateProfile(ctx context.Context, p Profile) error {
 	if p.PersistentNetworkMode == "restricted_ipv4_egress" && (!p.RestrictedNetwork || p.networkWorkspace == "") {
 		return ErrInvalid
 	}
+	// The allow-probe retry exists only for the restricted network's probes.
+	if p.QualificationAllowProbeRetry && !p.RestrictedNetwork {
+		return ErrInvalid
+	}
 	if p.Version != 1 || p.UID == 0 || p.GID == 0 {
 		return errors.New("version1 and reserved nonzero UID/GID required")
 	}

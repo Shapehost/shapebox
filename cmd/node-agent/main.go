@@ -173,6 +173,12 @@ func run(args []string) error {
 		return *r.Receipt, r.Found, nil
 	})
 	client.SetQualificationFence(localhelper.Fence)
+	client.SetQualificationAllowRetryObserver(func(e nodeclient.QualificationAllowRetry) {
+		if e.Result == "accepted" {
+			fmt.Fprintf(os.Stderr, "Qualification accepted after allow-probe retry: stage=%s first_exit=%d first_timed_out=%t\n", e.Stage, e.FirstExitCode, e.FirstTimedOut)
+		}
+		observability.allowRetry(e)
+	})
 	if overrideQualificationHelpers != nil {
 		overrideQualificationHelpers(client)
 	}
@@ -216,7 +222,7 @@ func run(args []string) error {
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
 		TransitionResumePrepare: localhelper.PrepareTransitionResume, TransitionResumeExecute: localhelper.ExecuteTransitionResume, TransitionResumeLookup: localhelper.LookupTransitionResume,
 		ResumeDisposalPrepare: localhelper.PrepareCheckpointResumeDisposal, ResumeDisposalExecute: localhelper.DisposeCheckpointResume, ResumeDisposalLookup: localhelper.LookupCheckpointResumeDisposal,
-		ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement,
+		ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement, ResumeRetirementRefusalLookup: localhelper.LookupCheckpointResumeRetirementRefusal,
 		Collect: func(ctx context.Context, path string, c hostruntime.CheckpointCollectCommand, g executiongrant.Grant) (hostruntime.CheckpointCollectResult, error) {
 			r, _, _, e := helperCall(observability, ctx, "checkpoint_collect", telemetry.Correlation{Operation: c.OperationID, Machine: c.MachineID}, func(ctx context.Context) (hostruntime.CheckpointCollectResult, error) {
 				return localhelper.RuntimeCheckpointCollect(ctx, path, localhelper.RuntimeCheckpointCollectRequest{Command: c, Grant: g})
@@ -260,11 +266,13 @@ func run(args []string) error {
 		SuspendLookup: localhelper.RuntimeCheckpointSuspendLookup, ResumeLookup: localhelper.RuntimeCheckpointResumeLookup,
 	})
 
+	var publicationIdentity machines.PublicationBackend
 	if cfg.PublicationReconciliation {
 		identity, e := publicationconfig.ReadIdentity(cfg.PublicationBackendFile)
 		if e != nil {
 			return e
 		}
+		publicationIdentity = identity
 		if e = client.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
 			actual, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
 			if err != nil {
@@ -373,6 +381,14 @@ func run(args []string) error {
 		defer stopMetrics()
 		nodeclient.SetRelayObserver(observability.relay)
 		defer nodeclient.SetRelayObserver(nil)
+		nodeclient.SetRelayTrafficObserver(observability.relayTraffic())
+		defer nodeclient.SetRelayTrafficObserver(nodeclient.RelayTrafficObserver{})
+		if cfg.HelperSocket != "" {
+			socket := cfg.HelperSocket
+			go observability.pollHelper(ctx, helperPollInterval, func(ctx context.Context) (localhelper.ProcessMetrics, error) {
+				return localhelper.ProcessMetricsOf(ctx, socket)
+			})
+		}
 	}
 	if args[0] == "runtime-delete" {
 		receipt, e := client.DeleteRuntime(ctx, *operation)
@@ -418,6 +434,21 @@ func run(args []string) error {
 	}
 	if args[0] == "rotate" {
 		return client.Rotate(ctx)
+	}
+	if args[0] == "run" && (cfg.PublicationBucketCheck || cfg.RequireBucketVersioning) {
+		// SEC-04: report (and optionally require) bucket versioning and object
+		// lock before any publication worker can write or delete.
+		read := bucketProtectionFromFile(cfg.PublicationBackendFile, publicationIdentity)
+		if _, e := checkBucketProtection(ctx, read, cfg.RequireBucketVersioning, observability); e != nil {
+			return e
+		}
+		checkCtx, cancelCheck := context.WithCancel(ctx)
+		checkDone := make(chan struct{})
+		go func() {
+			defer close(checkDone)
+			runBucketProtectionChecks(checkCtx, read, cfg.RequireBucketVersioning, observability, bucketCheckInterval)
+		}()
+		defer func() { cancelCheck(); <-checkDone }()
 	}
 	if args[0] == "run" && cfg.PublicationReconciliation {
 		workerCtx, cancelWorker := context.WithCancel(ctx)
@@ -584,6 +615,14 @@ func run(args []string) error {
 		if nodeclient.QualificationRefused(err) {
 			fmt.Fprintln(os.Stderr, "Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat:", errors.Unwrap(err))
 		}
+		// A full node-local qualification history (nothing prunable yet)
+		// keeps progress; the next heartbeat repeats the same archive. It
+		// used to be a plain error: `run` exited, every restart met the same
+		// directory, and the certificate expired once the start limit
+		// stopped the unit.
+		if nodeclient.QualificationHistoryFull(err) {
+			fmt.Fprintln(os.Stderr, "Qualification history full; not Ready, repeating the archive at the next heartbeat:", errors.Unwrap(err))
+		}
 		if nodeclient.QualificationReceiptUnusable(err) {
 			fmt.Fprintln(os.Stderr, "Qualification blocked; not Ready, no further smoke for this challenge:", errors.Unwrap(err))
 		}
@@ -591,6 +630,23 @@ func run(args []string) error {
 		// next heartbeat repeats the same idempotent request.
 		if nodeclient.QualificationChallengeMalformed(err) {
 			fmt.Fprintln(os.Stderr, "Qualification challenge malformed; not Ready, repeating the same request at the next heartbeat:", errors.Unwrap(err))
+		}
+		// Likewise for a result reply that could not be retained as the
+		// acceptance: the next heartbeat re-sends the same retained receipt.
+		if nodeclient.QualificationAcceptanceMalformed(err) {
+			fmt.Fprintln(os.Stderr, "Qualification acceptance malformed; not Ready, re-sending the same receipt at the next heartbeat:", errors.Unwrap(err))
+		}
+		// An attempt whose smoke ran on another host generation is archived
+		// as generation_changed; the next heartbeat qualifies afresh.
+		if nodeclient.QualificationAbandoned(err) {
+			fmt.Fprintln(os.Stderr, "Qualification attempt abandoned after host generation change; not Ready, re-qualifying at the next heartbeat:", errors.Unwrap(err))
+		}
+		// A 200 reply over the response bound to a request whose repetition
+		// is safe was not read; the same request is repeated (with bounded
+		// backoff, or at the next heartbeat when the heartbeat itself was
+		// accepted).
+		if o := nodeclient.OversizedReply(err); o != nil {
+			fmt.Fprintln(os.Stderr, "Control-plane reply not read; repeating the same request:", o)
 		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			err = nil

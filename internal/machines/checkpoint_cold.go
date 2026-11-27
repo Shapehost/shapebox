@@ -108,6 +108,9 @@ func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machi
 		Acknowledge bool   `json:"acknowledge_process_loss"`
 	}{machine, true})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-cold:"+project+":"+key); e != nil {
 		return empty, false, e
 	}

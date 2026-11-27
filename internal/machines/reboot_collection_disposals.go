@@ -20,7 +20,7 @@ import (
 // refused here too rather than substituted for the resume disposal receipt;
 // so is a pending one, which still holds authority over the same copy.
 func rebootTypedResumeDisposals(ctx context.Context, tx *sql.Tx, cp CheckpointOperation) ([]hostruntime.CheckpointResumeDisposalResult, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result,t.operation_id IS NOT NULL FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id LEFT JOIN checkpoint_transition_lifecycle t ON t.retired_resume_operation_id=r.resume_operation_id AND t.kind='predecessor_disposal' WHERE r.checkpoint_id=$1 LIMIT $2`, cp.ID, checkpoint.MaxRetiredResumeAttempts+1)
+	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result,t.operation_id IS NOT NULL FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id LEFT JOIN checkpoint_transition_lifecycle t ON t.retired_resume_operation_id=r.resume_operation_id AND t.kind='predecessor_disposal' WHERE r.checkpoint_id=$1 AND r.refusal IS NULL LIMIT $2`, cp.ID, checkpoint.MaxRetiredResumeAttempts+1)
 	if err != nil {
 		return nil, err
 	}

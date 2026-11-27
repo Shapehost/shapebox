@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexecjob"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -55,6 +56,9 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-stop:"+project+":"+key); e != nil {
 		return empty, false, e
 	}
@@ -120,7 +124,7 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
 		return empty, false, e
 	}
-	return d, false, tx.Commit()
+	return d, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.stop", audit.OutcomeAccepted).Target(project, machine).Operation(op))
 }
 func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, operation, hash string) (StopAuthorization, error) {
 	var empty StopAuthorization

@@ -11,12 +11,30 @@ import (
 	"github.com/ccycv/agents-cloud/internal/config"
 )
 
-const receiptFormat = "agents-cloud-control-plane-restore-receipt-v1"
+// Receipt formats. A v1 receipt (takeover, or a fenced restore by an older
+// release) names one key identity: the source's, installed on the target. A
+// v2 receipt (fenced restore, OPS-05 K1) names the fresh target keys and,
+// separately, the source keys the target must never load.
+const (
+	receiptFormat   = "agents-cloud-control-plane-restore-receipt-v1"
+	receiptFormatV2 = "agents-cloud-control-plane-restore-receipt-v2"
+)
+
+// Source execution key dispositions for a fenced restore. Retained lists the
+// source's execution public key as a verification-only retired key, so the
+// source's retained records still verify for inspection and cleanup. A
+// restore made because of a key compromise sets compromised: the key is never
+// listed, and the source's retained records fail closed.
+const (
+	SourceExecutionKeyRetained    = "retained"
+	SourceExecutionKeyCompromised = "compromised"
+)
 
 // Fencing modes. Fenced is the default: the restored installation keeps the
-// metadata and keys but cannot command, or be reached by, any node enrolled in
-// the original. Takeover keeps node identities for an original that has been
-// fenced by trusted out-of-band evidence and wrote nothing after the backup.
+// metadata, gets fresh authority keys of its own, and cannot command, or be
+// reached by, any node enrolled in the original. Takeover keeps node
+// identities and the source keys for an original that has been fenced by
+// trusted out-of-band evidence and wrote nothing after the backup.
 const (
 	ModeFenced   = "fenced"
 	ModeTakeover = "takeover"
@@ -39,6 +57,8 @@ type Receipt struct {
 	Schema               string                `json:"schema"`
 	Migrations           MigrationSummary      `json:"migrations"`
 	Keys                 KeyIdentity           `json:"keys"`
+	SourceKeys           *KeyIdentity          `json:"source_keys,omitempty"`
+	SourceExecutionKey   string                `json:"source_execution_key,omitempty"`
 	Artifacts            *ArtifactVerification `json:"artifacts,omitempty"`
 	Fencing              *FencingResult        `json:"fencing,omitempty"`
 	AttestationSHA256    string                `json:"attestation_sha256,omitempty"`
@@ -62,6 +82,10 @@ type FencingResult struct {
 	ExpiredCertRecovery   int64 `json:"expired_certificate_recoveries"`
 }
 
+// maxRetiredExecutionKeys equals machines.MaxRetiredExecutionKeys and the
+// configuration bound on execution_retired_public_keys.
+const maxRetiredExecutionKeys = 4
+
 var errStartup = errors.New("restored installation verification failed")
 
 // LoadReceipt reads a protected receipt for control-plane startup.
@@ -73,7 +97,7 @@ func LoadReceipt(path string) (Receipt, error) {
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if d.Decode(&r) != nil || r.Format != receiptFormat || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
+	if d.Decode(&r) != nil || (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
 		return Receipt{}, errStartup
 	}
 	if r.Mode == ModeTakeover && !hex64.MatchString(r.AttestationSHA256) {
@@ -82,7 +106,57 @@ func LoadReceipt(path string) (Receipt, error) {
 	if r.Fencing == nil || r.Artifacts == nil || len(r.Artifacts.Failures) != 0 || r.Artifacts.Verified != r.Artifacts.References {
 		return Receipt{}, errStartup
 	}
+	if !r.Keys.spkiWellFormed() || (r.SourceKeys != nil && !r.SourceKeys.spkiWellFormed()) {
+		return Receipt{}, errStartup
+	}
+	if r.Format == receiptFormat {
+		if r.SourceKeys != nil || r.SourceExecutionKey != "" {
+			return Receipt{}, errStartup
+		}
+		return r, nil
+	}
+	if r.Mode != ModeFenced || r.SourceKeys == nil || r.SourceKeys.empty() || !r.SourceKeys.sameComponents(r.Keys) || r.Keys.sharesKey(*r.SourceKeys) {
+		return Receipt{}, errStartup
+	}
+	if r.SourceExecutionKey != SourceExecutionKeyRetained && r.SourceExecutionKey != SourceExecutionKeyCompromised {
+		return Receipt{}, errStartup
+	}
 	return r, nil
+}
+
+// sameComponents reports whether both identities configure the same keys.
+func (k KeyIdentity) sameComponents(o KeyIdentity) bool {
+	return (k.NodeCACertSHA256 != "") == (o.NodeCACertSHA256 != "") && (k.ExecutionSigningPublicKey != "") == (o.ExecutionSigningPublicKey != "")
+}
+
+// sharesKey reports whether any configured key of k is also a key of o: the
+// same CA certificate, a CA certificate for the same key (when both record
+// the CA key identity), or the same execution key. An identity written
+// before node_ca_spki_sha256 existed is compared by certificate hash only, so
+// a CA re-signed with its key is not recognised (OPS-05 K6 residual).
+func (k KeyIdentity) sharesKey(o KeyIdentity) bool {
+	return (k.NodeCACertSHA256 != "" && k.NodeCACertSHA256 == o.NodeCACertSHA256) ||
+		(k.NodeCASPKISHA256 != "" && k.NodeCASPKISHA256 == o.NodeCASPKISHA256) ||
+		(k.ExecutionSigningPublicKey != "" && k.ExecutionSigningPublicKey == o.ExecutionSigningPublicKey)
+}
+
+// spkiWellFormed requires an optional CA key identity to be a SHA-256 and to
+// belong to a recorded CA certificate.
+func (k KeyIdentity) spkiWellFormed() bool {
+	return k.NodeCASPKISHA256 == "" || (hex64.MatchString(k.NodeCASPKISHA256) && k.NodeCACertSHA256 != "")
+}
+
+// loadedCA derives the public identity of a node CA the control plane loaded.
+func loadedCA(certPEM []byte) (KeyIdentity, error) {
+	cert, err := caCertificate(certPEM)
+	if err != nil {
+		return KeyIdentity{}, err
+	}
+	spki, err := caKeyIdentity(cert)
+	if err != nil {
+		return KeyIdentity{}, err
+	}
+	return KeyIdentity{NodeCACertSHA256: sha256Hex(cert.Raw), NodeCASPKISHA256: spki}, nil
 }
 
 // CheckConfig enforces identity separation: a fenced restore must serve a
@@ -117,18 +191,62 @@ func (r Receipt) CheckDatabase(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// CheckKeys compares the keys the control plane actually loaded.
+// CheckKeys compares the keys the control plane actually loaded. After a
+// fenced restore (v2 receipt) it also refuses the source installation's keys,
+// even if they were named as target keys: the two installations must never
+// share an authority key. A receipt that records the source CA's key
+// identity also refuses any CA certificate for that key.
 func (r Receipt) CheckKeys(nodeCACertPEM []byte, executionSigningPublicKey string) error {
-	if r.Keys.NodeCACertSHA256 != "" {
-		cert, err := caCertificate(nodeCACertPEM)
-		if err != nil || sha256Hex(cert.Raw) != r.Keys.NodeCACertSHA256 {
+	var loaded KeyIdentity
+	if len(nodeCACertPEM) != 0 {
+		var err error
+		if loaded, err = loadedCA(nodeCACertPEM); err != nil {
 			return errStartup
 		}
-	} else if len(nodeCACertPEM) != 0 {
+	}
+	loaded.ExecutionSigningPublicKey = executionSigningPublicKey
+	if loaded.NodeCACertSHA256 != r.Keys.NodeCACertSHA256 || loaded.ExecutionSigningPublicKey != r.Keys.ExecutionSigningPublicKey {
 		return errStartup
 	}
-	if executionSigningPublicKey != r.Keys.ExecutionSigningPublicKey {
+	// A recorded CA key identity must be the loaded CA's.
+	if r.Keys.NodeCASPKISHA256 != "" && loaded.NodeCASPKISHA256 != r.Keys.NodeCASPKISHA256 {
+		return errStartup
+	}
+	if r.SourceKeys != nil && loaded.sharesKey(*r.SourceKeys) {
 		return errStartup
 	}
 	return nil
+}
+
+// ExecutionRetiredKeys returns the verification-only execution keys the
+// control plane must load. A v1 receipt leaves the configured list as it is.
+// A v2 receipt adds the source's execution public key when the restore kept
+// it as history, and refuses a configuration that lists it after a restore
+// made because of a compromise.
+func (r Receipt) ExecutionRetiredKeys(configured []string) ([]string, error) {
+	out := append([]string(nil), configured...)
+	if r.SourceKeys == nil || r.SourceKeys.ExecutionSigningPublicKey == "" {
+		return out, nil
+	}
+	source := r.SourceKeys.ExecutionSigningPublicKey
+	listed := false
+	for _, k := range configured {
+		listed = listed || k == source
+	}
+	switch r.SourceExecutionKey {
+	case SourceExecutionKeyCompromised:
+		if listed {
+			return nil, errStartup
+		}
+	case SourceExecutionKeyRetained:
+		if !listed {
+			out = append(out, source)
+		}
+	default:
+		return nil, errStartup
+	}
+	if len(out) > maxRetiredExecutionKeys {
+		return nil, errStartup
+	}
+	return out, nil
 }

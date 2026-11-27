@@ -211,7 +211,7 @@ func TestDesktopTokenDomainAndMalformed(t *testing.T) {
 }
 
 func TestDesktopLiveRevocationAndOneMachineStream(t *testing.T) {
-	for _, cause := range []string{"membership", "auth", "certificate", "generation"} {
+	for _, cause := range []string{"membership", "auth", "disabled", "certificate", "generation"} {
 		t.Run(cause, func(t *testing.T) {
 			s, db, ctx, cert, start, _ := execStoreFixture(t)
 			p := terminalTestPrincipal(t, db, ctx, "operator")
@@ -259,6 +259,10 @@ func TestDesktopLiveRevocationAndOneMachineStream(t *testing.T) {
 				_, e = db.ExecContext(ctx, `UPDATE project_memberships SET role='viewer' WHERE project_id=$1 AND user_id='operator'`, execProject)
 			case "auth":
 				_, e = db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, p.SessionID)
+			case "disabled":
+				// Disabled directly in SQL with its sessions left unrevoked:
+				// the per-path principal recheck must refuse the account.
+				_, e = db.ExecContext(ctx, `UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id=$1`, p.User.ID)
 			case "certificate":
 				_, e = db.ExecContext(ctx, `UPDATE node_certificates SET status='retired' WHERE node_id='node-a'`)
 			case "generation":

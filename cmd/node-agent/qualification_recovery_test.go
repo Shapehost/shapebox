@@ -37,11 +37,25 @@ type renewalAgentCP struct {
 	heartbeats atomic.Int64
 	challenges atomic.Int64
 	results    atomic.Int64
+	statuses   atomic.Int64
+	retires    atomic.Int64
 	mu         sync.Mutex
 	challenge  map[string]any
 	revoked    bool
-	// refuseChallenge, when set, answers the challenge with this status.
+	// refuseChallenge, when set, answers the challenge with this status, and
+	// refuseBody, when set, with this body instead of {"error":"unavailable"}.
 	refuseChallenge int
+	refuseBody      string
+	// acceptance, when set, answers the result with 200 and this body
+	// instead of 409.
+	acceptance map[string]any
+	// oversize answers the named path with this status and a
+	// revocation-shaped body padded past the 64 KiB response bound (the
+	// heartbeat is still counted).
+	oversize map[string]int
+	// currentAfterResult reports linux_smoke_current once a result was
+	// answered, as the control plane does after an acceptance.
+	currentAfterResult bool
 }
 
 func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
@@ -84,6 +98,14 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 			w.Write([]byte(`{"error":"node_revoked","node_id":"` + agentTestNode + `"}`))
 			return
 		}
+		if status, ok := cp.oversize[r.URL.Path]; ok {
+			if r.URL.Path == "/v1/nodes/heartbeat" {
+				cp.heartbeats.Add(1)
+			}
+			w.WriteHeader(status)
+			w.Write([]byte(`{"error":"node_revoked","node_id":"` + agentTestNode + `","pad":"` + strings.Repeat("x", 70000) + `"}`))
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/nodes/heartbeat":
 			cp.heartbeats.Add(1)
@@ -91,11 +113,15 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 				Sequence int64 `json:"sequence"`
 			}
 			json.NewDecoder(r.Body).Decode(&in)
-			json.NewEncoder(w).Encode(map[string]any{"id": agentTestNode, "sequence": in.Sequence, "state": "Validating", "linux_smoke_current": false})
+			json.NewEncoder(w).Encode(map[string]any{"id": agentTestNode, "sequence": in.Sequence, "state": "Validating", "linux_smoke_current": cp.currentAfterResult && cp.results.Load() > 0})
 		case "/v1/nodes/qualification/challenge":
 			cp.challenges.Add(1)
 			if cp.refuseChallenge != 0 {
 				w.WriteHeader(cp.refuseChallenge)
+				if cp.refuseBody != "" {
+					w.Write([]byte(cp.refuseBody))
+					return
+				}
 				w.Write([]byte(`{"error":"unavailable"}`))
 				return
 			}
@@ -106,7 +132,20 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 			json.NewEncoder(w).Encode(cp.challenge)
 		case "/v1/nodes/qualification/result":
 			cp.results.Add(1)
+			if cp.acceptance != nil {
+				json.NewEncoder(w).Encode(cp.acceptance)
+				return
+			}
 			w.WriteHeader(409)
+		case "/v1/nodes/qualification/status":
+			// No row for any request key (the challenge is only refused or
+			// answered here, never recorded).
+			cp.statuses.Add(1)
+			w.Write([]byte(`{"found":false}`))
+		case "/v1/nodes/qualification/retire":
+			cp.retires.Add(1)
+			w.WriteHeader(409)
+			w.Write([]byte(`{"error":"unavailable"}`))
 		default:
 			w.WriteHeader(404)
 		}

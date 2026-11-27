@@ -14,7 +14,13 @@ import (
 
 // checkpointResumeEligible admits and delivers an ordinary same-host resume.
 // A draining node permits it: the checkpoint is already bound to this host.
+// The CKP-22 host-stack guard comes first, so an out-of-band host change is
+// refused with its typed reason rather than the generation mismatch it also
+// causes.
 func checkpointResumeEligible(ctx context.Context, tx *sql.Tx, c Command) error {
+	if e := hostStackResumeAdmissible(ctx, tx, c.NodeID); e != nil {
+		return e
+	}
 	return checkpointLaunchEligible(ctx, tx, c, true)
 }
 
@@ -71,6 +77,9 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-resume:"+project+":"+key); e != nil {
 		return empty, false, e
 	}
@@ -101,7 +110,7 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 			return empty, false, ErrConflict
 		}
 		var retirementID string
-		err := tx.QueryRowContext(ctx, `SELECT operation_id FROM checkpoint_resume_retirements WHERE resume_operation_id=$1`, op).Scan(&retirementID)
+		err := tx.QueryRowContext(ctx, `SELECT operation_id FROM checkpoint_resume_retirements WHERE resume_operation_id=$1 AND refusal IS NULL`, op).Scan(&retirementID)
 		if err == nil {
 			r, e = retirementOperation(ctx, tx, retirementID)
 			if e != nil {

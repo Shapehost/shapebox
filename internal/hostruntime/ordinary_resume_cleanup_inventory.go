@@ -30,7 +30,7 @@ func ordinaryCleanupParentInventory(ctx context.Context, workspace string, c Ord
 			return err
 		}
 	}
-	store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return err
 	}

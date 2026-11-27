@@ -144,6 +144,13 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return z, false, e
 	}
+	// An unknown machine, or one of another project, is refused like an
+	// unknown id (403) before the idempotency record, so reusing a key cannot
+	// turn the refusal into a changed-request 409 (SEC-58). Machine rows are
+	// never deleted or moved, so a replay always passes.
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return z, false, e
+	}
 	prior, raw, hash, e := publicationRequest(ctx, tx, project, "machine.restore.abort", key, map[string]string{"machine_id": machine})
 	if e != nil {
 		return z, false, e

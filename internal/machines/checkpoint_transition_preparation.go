@@ -136,8 +136,10 @@ func transitionQualificationsFresh(ctx context.Context, tx *sql.Tx, r Transition
 	source, _ := json.Marshal(r.Evidence.Source.Qualification)
 	target, _ := json.Marshal(r.Evidence.Target.Qualification)
 	artifacts, _ := json.Marshal(r.Evidence.Target.Qualification.Artifacts)
-	var valid bool
-	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb)`, r.Evidence.NodeID, r.Evidence.SourceNodeGenerationSHA256, string(source)).Scan(&valid)
+	// Preparation and delivery (checkpoint_transition_delivery.go) both
+	// call this: a source prepared while live may be compacted into the
+	// anchor ledger (migration 0071) by delivery.
+	valid, e := acceptedQualificationPair(ctx, tx, r.Evidence.NodeID, r.Evidence.SourceNodeGenerationSHA256, source)
 	if e != nil {
 		return e
 	}
@@ -212,6 +214,13 @@ func (s *Store) PrepareCheckpointTransition(ctx context.Context, actor, project,
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return zero, false, e
 	}
+	// SEC-58: an unknown or foreign machine is refused like an unknown id
+	// (403) before the preparation record the key names, so a reused key
+	// cannot turn the refusal into a changed-request 409. Machine rows are
+	// never deleted or moved, so a replay always passes.
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return zero, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-transition-prepare:"+actor+":"+key); e != nil {
 		return zero, false, e
 	}
@@ -280,9 +289,13 @@ func (s *Store) AcceptCheckpointTransitionPreparation(ctx context.Context, leaf 
 	}
 	r, e := readTransitionPreparation(ctx, tx, id)
 	if e != nil {
-		return zero, e
+		return zero, nodeRecord(e)
 	}
-	if r.Evidence.NodeID != node || r.Evidence.SHA256() != hash {
+	// Another node's preparation answers like an unknown one (SEC-61).
+	if r.Evidence.NodeID != node {
+		return zero, ErrUnauthorized
+	}
+	if r.Evidence.SHA256() != hash {
 		return zero, ErrConflict
 	}
 	if e = transitionPreparationFresh(ctx, tx, r); e != nil {

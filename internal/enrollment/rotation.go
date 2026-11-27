@@ -184,6 +184,10 @@ func (s *Store) Rotate(ctx context.Context, presented *x509.Certificate, key str
 	if err != nil {
 		return Identity{}, err
 	}
+	issuer, err := s.issuedBy(leaf, caPEM)
+	if err != nil {
+		return Identity{}, err
+	}
 	sum := sha256.Sum256(leaf.Raw)
 	// Fresh expiry predicate also covers time spent inside the signer.
 	var previous []byte
@@ -194,7 +198,7 @@ func (s *Store) Rotate(ctx context.Context, presented *x509.Certificate, key str
 	if err != nil {
 		return Identity{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, sum[:], id, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter)
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256) VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, sum[:], id, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter, issuer)
 	if err != nil {
 		return Identity{}, err
 	}

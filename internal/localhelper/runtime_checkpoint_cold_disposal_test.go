@@ -19,6 +19,11 @@ type coldDisposerFake struct {
 	bad   bool
 }
 
+// DisposeCheckpointColdReceipt serves the handler; this fake's receipts are always fresh.
+func (f *coldDisposerFake) DisposeCheckpointColdReceipt(ctx context.Context, c hostruntime.CheckpointColdDisposalCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointColdDisposalResult], error) {
+	r, e := f.DisposeCheckpointCold(ctx, c)
+	return hostruntime.ExecutedReceipt[hostruntime.CheckpointColdDisposalResult]{Result: r}, e
+}
 func (f *coldDisposerFake) DisposeCheckpointCold(_ context.Context, c hostruntime.CheckpointColdDisposalCommand) (hostruntime.CheckpointColdDisposalResult, error) {
 	f.calls++
 	r := hostruntime.CheckpointColdDisposalResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: c.Cold.SHA256(), NoLaunchVerified: true, ArtifactsRemoved: true, CompletedAt: time.Now().UTC()}

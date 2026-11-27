@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,9 @@ func provenanceTestReceipt(g hostruntime.HostGeneration, qid string, now time.Ti
 }
 func TestQualificationProvenanceAuthorityBindsCurrentAcceptedReceipt(t *testing.T) {
 	s, db, ctx, cert, _, _, ev, _ := transitionPreparationFixture(t)
-	qid := strings.Repeat("b", 32)
+	// The receipt names its challenge, so the node's next accepted
+	// challenge gets that ID.
+	qid := strings.Repeat("c", 32)
 	now := time.Now().UTC().Add(-time.Second)
 	receipt := provenanceTestReceipt(ev.Target.Qualification, qid, now)
 	p := hostruntime.QualificationProvenance{Version: 1, Root: ev.Target.Root, Lane: ev.Target.Qualification, RootCompatibility: ev.Target.Compatibility, LaneCompatibility: ev.Target.Compatibility, Receipt: receipt, ReceiptSHA256: transitionTestHash(receipt), StartedAt: now, CompletedAt: now.Add(time.Millisecond * 3)}
@@ -24,9 +27,8 @@ func TestQualificationProvenanceAuthorityBindsCurrentAcceptedReceipt(t *testing.
 		t.Fatal("capture fixture")
 	}
 	raw, _ := json.Marshal(receipt)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=$2,receipt_sha256=$3,accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes' WHERE id=$1`, qid, string(raw), p.ReceiptSHA256); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{ID: qid, Receipt: `$2::jsonb`, ReceiptSHA256: `$3`, Args: []any{string(raw), p.ReceiptSHA256}})
+
 	authorization, e := s.AuthorizeQualificationProvenance(ctx, cert, p)
 	if e != nil {
 		t.Fatal("authorize exact accepted receipt", e)

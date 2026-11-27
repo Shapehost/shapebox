@@ -198,3 +198,28 @@ func TestRunKeepsHeartbeatingWithMalformedQualificationChallenge(t *testing.T) {
 		t.Fatal("malformed challenge persisted", e)
 	}
 }
+
+// A malformed acceptance (here one naming another receipt). The commit
+// backstop already kept it out of memory and state, but the heartbeat
+// returned the bare validation error, so `run` exited at once and each
+// restart re-sent the retained receipt and met the same reply. Now it is
+// never retained and the agent stays up with the node not Ready: the same
+// receipt is re-sent at each heartbeat and across the restart, the smoke
+// runs once, and a revocation still stops it.
+func TestRunKeepsHeartbeatingWithMalformedQualificationAcceptance(t *testing.T) {
+	g := renewalTestGeneration()
+	cp := newRenewalAgentCP(t, g.SHA256)
+	id := strings.Repeat("1", 32)
+	now := time.Now().UTC()
+	cp.acceptance = map[string]any{"challenge_id": id, "epoch": 1, "generation_sha256": g.SHA256, "receipt_sha256": strings.Repeat("0", 64), "accepted_at": now, "valid_until": now.Add(15 * time.Minute), "scope": "linux_smoke_only", "ready": false}
+	smokes := setRenewalHelpers(t, g, func(id string) hostruntime.Receipt { return validRenewalReceipt(g, id) })
+	want := "Qualification acceptance malformed; not Ready, re-sending the same receipt at the next heartbeat: qualification acceptance of challenge " + id + " from control plane not retained: names another receipt"
+	runTwoStartsUntilRevoked(t, cp, want, nil)
+	if smokes.Load() != 1 || cp.challenges.Load() != 1 || cp.results.Load() < 5 {
+		t.Fatal("receipt not re-sent, or qualification work reran", smokes.Load(), cp.challenges.Load(), cp.results.Load())
+	}
+	raw, e := os.ReadFile(filepath.Join(cp.state, "identity.json"))
+	if e != nil || bytes.Contains(raw, []byte(`"accepted"`)) || !bytes.Contains(raw, []byte(`"receipt"`)) {
+		t.Fatal("malformed acceptance persisted, or receipt not retained", e)
+	}
+}

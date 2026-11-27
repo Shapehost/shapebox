@@ -193,6 +193,27 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"receipt": receipt, "replayed": replayed})
 		return
 	}
+	if r.URL.Path == "/v1/nodes/commands/vmm-exit" {
+		// INS-40: the helper's typed exit class of the node's own machine's
+		// dead VMM. Recorded only; the answer carries no machine state, and
+		// nothing is restarted or released.
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		var input machines.VMMExitReport
+		if !decode(w, r, &input) {
+			return
+		}
+		replayed, err := h.machines.RecordVMMExit(r.Context(), r.TLS.PeerCertificates[0], input)
+		if err != nil {
+			machineError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"recorded": true, "replayed": replayed})
+		return
+	}
 	if r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")
@@ -337,7 +358,8 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	path := r.URL.Path
 	ticketCancel := strings.HasPrefix(path, "/v1/node-enrollments/") && strings.HasSuffix(path, "/cancel")
-	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !ticketCancel && !(strings.HasPrefix(path, "/v1/nodes/") && (strings.HasSuffix(path, "/revoke") || strings.HasSuffix(path, "/certificate-recovery"))) {
+	recoveryCancel := isRecoveryCancelPath(path)
+	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !ticketCancel && !recoveryCancel && !(strings.HasPrefix(path, "/v1/nodes/") && (strings.HasSuffix(path, "/revoke") || strings.HasSuffix(path, "/certificate-recovery"))) {
 		return false
 	}
 	if h.enrollment == nil {
@@ -393,6 +415,21 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			response["reserved_node_id"] = ticket.ReservedNodeID
 		}
 		writeJSON(w, 200, response)
+	case recoveryCancel && r.Method == http.MethodPost:
+		// /v1/nodes/{node}/certificate-recoveries/{id}/cancel (INS-08).
+		parts := strings.Split(strings.TrimPrefix(path, "/v1/nodes/"), "/")
+		var input struct {
+			Reason string `json:"reason"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		cancelled, err := h.enrollment.CancelCertificateRecovery(r.Context(), actor, parts[0], parts[2], input.Reason)
+		if err != nil {
+			nodeError(w, err)
+			return true
+		}
+		writeJSON(w, 200, cancelled)
 	case ticketCancel && r.Method == http.MethodPost:
 		parts := strings.Split(strings.TrimPrefix(path, "/v1/node-enrollments/"), "/")
 		if len(parts) != 2 || parts[0] == "" || parts[1] != "cancel" {
@@ -440,11 +477,14 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			failure(w, 404, "not_found")
 			return true
 		}
-		var input struct{}
+		// The reason is optional (SEC-07): an empty body revokes as before.
+		var input struct {
+			Reason string `json:"reason,omitempty"`
+		}
 		if !decode(w, r, &input) {
 			return true
 		}
-		if err := h.enrollment.Revoke(r.Context(), actor, parts[0]); err != nil {
+		if err := h.enrollment.RevokeWithReason(r.Context(), actor, parts[0], input.Reason); err != nil {
 			nodeError(w, err)
 			return true
 		}
@@ -459,6 +499,18 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 	}
 	return true
 }
+
+// isRecoveryCancelPath reports whether path is
+// /v1/nodes/{node}/certificate-recoveries/{id}/cancel with non-empty segments.
+// The identifiers are validated by the store, after the administrator check.
+func isRecoveryCancelPath(path string) bool {
+	if !strings.HasPrefix(path, "/v1/nodes/") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/v1/nodes/"), "/")
+	return len(parts) == 4 && parts[0] != "" && parts[1] == "certificate-recoveries" && parts[2] != "" && parts[3] == "cancel"
+}
+
 func nodeError(w http.ResponseWriter, err error) {
 	var revoked *enrollment.RevokedError
 	switch {
@@ -474,6 +526,15 @@ func nodeError(w http.ResponseWriter, err error) {
 		failure(w, 403, "unauthorized")
 	case errors.Is(err, enrollment.ErrUnavailable):
 		failure(w, 409, "unavailable")
+	case errors.Is(err, enrollment.ErrQualificationHistoryFull):
+		// Typed, never the shared "unavailable" body: a non-retryable 4xx
+		// the node agent defers on, which the operator can tell apart.
+		failure(w, 409, "qualification_history_full")
+	case errors.Is(err, enrollment.ErrQualificationRateLimited):
+		failure(w, 409, "qualification_rate_limited")
+	case errors.Is(err, enrollment.ErrRecoveryRedeemed):
+		// Typed: cancellation cannot undo a redemption; revoke the node.
+		failure(w, 409, "recovery_redeemed")
 	case errors.Is(err, enrollment.ErrStaleSequence):
 		failure(w, 409, "stale_sequence")
 	case errors.Is(err, enrollment.ErrConflict):

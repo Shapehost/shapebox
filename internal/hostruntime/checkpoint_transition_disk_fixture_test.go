@@ -283,7 +283,7 @@ func transitionExecutionOnDiskFixtureWith(t *testing.T, opts checkpointFixtureOp
 }
 func TestTransitionDiskFixtureVerifiesPayloadAndHistory(t *testing.T) {
 	m, r, o := transitionExecutionOnDiskFixture(t)
-	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, e := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}

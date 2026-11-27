@@ -62,7 +62,7 @@ func VerifyCollectedCheckpointHistory(ctx context.Context, workspace string) (Ch
 	if err = checkpointCleanupInventory(workspace, "checkpoint-deletions", map[string]bool{"intent.json": true, "completed.json": true}); err != nil {
 		return z, err
 	}
-	store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return z, err
 	}

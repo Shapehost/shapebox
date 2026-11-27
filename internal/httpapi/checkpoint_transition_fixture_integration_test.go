@@ -11,6 +11,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"strings"
@@ -54,9 +55,8 @@ func transitionHTTPFixtureWithDisk(t *testing.T, diskMiB int64) (*eventFixture, 
 	g := hostruntime.HostGeneration{Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdee", MachineIDHash: h, Architecture: "amd64", Kernel: "6.8", CPUIdentitySHA256: h, HelperSHA256: strings.Repeat("1", 64), ProfileSHA256: h, WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 1, CgroupDevice: 1, CgroupInode: 3, PreflightPolicySHA256: h, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), ResourceEnvelope: &envelope, Artifacts: &hostruntime.RuntimeArtifacts{Architecture: "amd64", Helper: strings.Repeat("1", 64), Firecracker: strings.Repeat("2", 64), Jailer: strings.Repeat("3", 64), Kernel: strings.Repeat("4", 64), RootFS: strings.Repeat("5", 64), DataDisk: strings.Repeat("6", 64)}}
 	sourceRaw, _ := json.Marshal(g)
 	sourceSHA := transitionTestHash(g)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$1,receipt=jsonb_set(receipt,'{host_generation}',$2::jsonb) WHERE node_id='node-a'`, sourceSHA, string(sourceRaw)); e != nil {
-		t.Fatal("bind source qualification preimage", e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Generation: `$2`, Receipt: `jsonb_set(q.receipt,'{host_generation}',$3::jsonb)`, Args: []any{sourceSHA, string(sourceRaw)}})
+
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, sourceSHA); e != nil {
 		t.Fatal("bind reported source generation", e)
 	}

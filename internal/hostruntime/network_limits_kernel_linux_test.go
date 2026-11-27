@@ -196,26 +196,47 @@ func TestPoolPolicyKernelGuestLimits(t *testing.T) {
 	// 5. Fragmented datagrams are policed as reassembled packets: an 8000-byte
 	// UDP flood (six fragments each on a 1500-byte link) stays within the byte
 	// limit.
+	//
+	// Steps 5 and 6 flood over a replied (established) flow, so only the
+	// byte and packet limiters police them (TST-135). An unreplied UDP flow
+	// stays "ct state new" for every packet, so each datagram would also be
+	// charged to the flow limiters; on kernel 6.8 a burst inside one jiffy then
+	// adds one connlimit entry per packet for the same flow, and the entries
+	// live as long as the conntrack entry (30 s). Step 5's flood left the
+	// count over MaxConnections and step 6's new flow was refused outright.
 	udpBytes, udpCount := k.serveUDPSink(w, "1.1.1.1:53")
 	before := k.counter("V1", "egress_rate_drops")
+	flowRate, flowLimit := k.counter("V1", "conn_rate_drops"), k.counter("V1", "conn_limit_drops")
+	flow := k.establishUDP(t, "G1", "1.1.1.1:53")
+	udpBytes.Store(0)
 	start = time.Now()
-	k.flood(t, "G1", "", "1.1.1.1:53", 8000, start.Add(2*time.Second))
+	floodConn(flow, 8000, start.Add(2*time.Second))
+	flow.Close()
 	time.Sleep(200 * time.Millisecond)
 	elapsed = time.Since(start).Seconds()
-	if got, max := float64(udpBytes.Load()), egressRate*(elapsed+1)*1.2; got > max || got == 0 || k.counter("V1", "egress_rate_drops") <= before {
+	if got, max := float64(udpBytes.Load()), egressRate*(elapsed+1)*1.2; got > max || got < egressRate*0.25*2 || k.counter("V1", "egress_rate_drops") <= before {
 		t.Fatalf("fragmented flood %.0f bytes in %.2fs, ceiling %.0f", got, elapsed, max)
 	}
+	t.Logf("fragmented flood: %d bytes in %.2fs", udpBytes.Load(), elapsed)
 	time.Sleep(1500 * time.Millisecond) // refill the byte bucket
 
 	// 6. Packet rate: minimum-size datagrams cannot exceed the packet limit even
 	// though they stay far below the byte limit.
+	flow = k.establishUDP(t, "G1", "1.1.1.1:53")
 	udpCount.Store(0)
 	start = time.Now()
-	k.flood(t, "G1", "", "1.1.1.1:53", 1, start.Add(time.Second))
+	floodConn(flow, 1, start.Add(time.Second))
+	flow.Close()
 	time.Sleep(200 * time.Millisecond)
 	elapsed = time.Since(start).Seconds()
-	if got, max := float64(udpCount.Load()), (float64(l.PacketBurst())+float64(l.EgressPacketsPerSecond)*elapsed)*1.2; got > max || got == 0 || k.counter("V1", "egress_packet_drops") == 0 {
+	if got, max := float64(udpCount.Load()), (float64(l.PacketBurst())+float64(l.EgressPacketsPerSecond)*elapsed)*1.2; got > max || got < float64(l.EgressPacketsPerSecond)*0.25 || k.counter("V1", "egress_packet_drops") == 0 {
 		t.Fatalf("packet flood %.0f datagrams in %.2fs, ceiling %.0f", got, elapsed, max)
+	}
+	t.Logf("packet flood: %d datagrams in %.2fs", udpCount.Load(), elapsed)
+	// Established datagrams are not charged as new flows. The two probes
+	// opened two flows, well inside the rate burst and the cap.
+	if r, c := k.counter("V1", "conn_rate_drops"), k.counter("V1", "conn_limit_drops"); r != flowRate || c != flowLimit {
+		t.Fatalf("established floods charged to the flow limiters: conn_rate_drops %d -> %d, conn_limit_drops %d -> %d", flowRate, r, flowLimit, c)
 	}
 
 	// 7. Spoofing the other tenant's address does not spend that tenant's
@@ -323,6 +344,8 @@ func (k *kernelLab) serveSource(ns, addr string) {
 	})
 }
 
+// serveUDPSink counts the datagrams and bytes received and answers each
+// datagram with one byte, so the sender's flow becomes a replied conntrack flow.
 func (k *kernelLab) serveUDPSink(ns, addr string) (*atomic.Int64, *atomic.Int64) {
 	k.t.Helper()
 	var bytes, count atomic.Int64
@@ -335,12 +358,13 @@ func (k *kernelLab) serveUDPSink(ns, addr string) (*atomic.Int64, *atomic.Int64)
 		go func() {
 			buf := make([]byte, 65536)
 			for {
-				n, _, e := u.ReadFrom(buf)
+				n, from, e := u.ReadFrom(buf)
 				if e != nil {
 					return
 				}
 				bytes.Add(int64(n))
 				count.Add(1)
+				u.WriteTo(buf[:1], from)
 			}
 		}()
 		return nil
@@ -411,10 +435,38 @@ func (k *kernelLab) flood(t *testing.T, ns, source, addr string, size int, stop 
 		t.Fatalf("%s flood dial: %v", ns, e)
 	}
 	defer c.Close()
+	floodConn(c, size, stop)
+}
+
+// floodConn sends size-byte datagrams on c as fast as possible until stop.
+func floodConn(c net.Conn, size int, stop time.Time) {
 	buf := make([]byte, size)
 	for time.Now().Before(stop) {
 		c.Write(buf) // drops and ENOBUFS are expected under policing
 	}
+}
+
+// establishUDP opens a UDP flow from ns to a serveUDPSink and returns it once
+// the sink's answer has arrived. Conntrack then holds the flow as replied, so
+// later datagrams on it are "ct state established", not new flows.
+func (k *kernelLab) establishUDP(t *testing.T, ns, addr string) net.Conn {
+	t.Helper()
+	c, e := k.dial(ns, "udp", addr, time.Second)
+	if e != nil {
+		t.Fatalf("%s udp dial %s: %v", ns, addr, e)
+	}
+	buf := make([]byte, 16)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		c.Write([]byte("probe"))
+		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		if n, e := c.Read(buf); e == nil && n > 0 {
+			c.SetReadDeadline(time.Time{})
+			return c
+		}
+	}
+	c.Close()
+	t.Fatalf("%s udp flow to %s was never answered", ns, addr)
+	return nil
 }
 
 // tableDigest is the production canonical digest of the test namespace table.

@@ -95,6 +95,10 @@ type persistentSession struct {
 	processExited                                  bool
 	processWaitErr                                 error
 	forceSignalRequested                           bool
+	// exitRequested is set once the helper has asked the guest to shut
+	// down; exitClass is the last reported VMM exit class (INS-04).
+	exitRequested bool
+	exitClass     string
 	// checkpointExit is the exact runtime identity CheckpointExit proved gone.
 	checkpointExit *checkpoint.RuntimeIdentity
 }
@@ -118,7 +122,11 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, prepared, restore, containment, nil)
 }
 func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
-	stage := "runtime_cgroup"
+	launch := DefaultLaunchStageMetrics.begin(restore != nil, nil)
+	// Registered first, so it runs last and sees the error the other defers
+	// settle (OPS-10).
+	defer func() { launch.finish(err) }()
+	stage := launch.enter("runtime_cgroup")
 	defer func() {
 		if restore != nil {
 			err = checkpointResumeFailure(stage, err)
@@ -139,7 +147,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, errors.New("persistent cgroup delegation missing")
 		}
 	}
-	stage = "runtime_workspace"
+	stage = launch.enter("runtime_workspace")
 	parent := filepath.Dir(s.work)
 	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
 		return nil, e
@@ -187,7 +195,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			}
 		}
 	}()
-	stage = "runtime_artifacts"
+	stage = launch.enter("runtime_artifacts")
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
 	for _, item := range []struct {
 		a    Artifact
@@ -225,7 +233,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		return nil, e
 	}
-	stage = "runtime_network"
+	stage = launch.enter("runtime_network")
 	if e = fixedCommand(ctx, "netns", "add", s.namespace); e != nil {
 		return nil, e
 	}
@@ -261,7 +269,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
-	stage = "runtime_preparation"
+	stage = launch.enter("runtime_preparation")
 	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {
@@ -282,7 +290,10 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 
-	stage = "runtime_spawn"
+	stage = launch.enter("runtime_spawn")
+	// CKP-12: keep a durable, bounded, escaped console tail of this runtime.
+	// Set before the spawn, so no copy goroutine observes the field change.
+	s.serial.tail = openConsoleTail(p.Workspace, id)
 	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn)
 	cgFile.Close()
 	if e != nil {
@@ -300,7 +311,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		return nil, e
 	}
-	stage = "runtime_api"
+	stage = launch.enter("runtime_api")
 	ready, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	for {
@@ -311,11 +322,11 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
-	stage = "runtime_launch_receipt"
+	stage = launch.enter("runtime_launch_receipt")
 	if e = s.recordLaunchedOwnership(); e != nil {
 		return nil, e
 	}
-	stage = "snapshot_load"
+	stage = launch.enter("snapshot_load")
 	if restore != nil {
 		verify := s.checkpointPaused
 		var overrides []firecracker.NetworkOverride
@@ -361,7 +372,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 
 	}
-	stage = "guest_ready"
+	stage = launch.enter("guest_ready")
 	guestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	var checkpointReady guestprotocol.Response
@@ -378,7 +389,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
-	stage = "clock_sync"
+	stage = launch.enter("clock_sync")
 	if restore != nil {
 		clockCtx, clockCancel := context.WithTimeout(ctx, 3*time.Second)
 		e = checkpointSyncClock(clockCtx, func(c context.Context, q guestprotocol.Request) (guestprotocol.Response, error) {
@@ -389,7 +400,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, fmt.Errorf("checkpoint guest clock synchronization: %w", e)
 		}
 	}
-	stage = "guest_identity"
+	stage = launch.enter("guest_identity")
 	boot, e := guestExec(ctx, s.vsock, "boot-id", []string{"/bin/busybox", "cat", "/proc/sys/kernel/random/boot_id"})
 	if e != nil {
 		return nil, e
@@ -400,19 +411,19 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if restore != nil && s.evidence.GuestBootID != restore.Source.GuestBootID {
 		return nil, ErrRecoveryRequired
 	}
-	stage = "network_rebind"
+	stage = launch.enter("network_rebind")
 	if restore != nil && restore.Network != nil {
 		if e = s.activateCheckpointNetwork(ctx, checkpointReady, *restore); e != nil {
 			return nil, e
 		}
 	}
-	stage = "block_probe"
+	stage = launch.enter("block_probe")
 	out, e := guestExec(ctx, s.vsock, "persistent-block", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {f=1} END {exit !f}' /proc/mounts; printf '%s\n' "$1" > /data/persistent-probe; /bin/busybox sync; /bin/busybox cat /data/persistent-probe`, "probe", id})
 	if e != nil || string(out) != id+"\n" {
 		return nil, errors.New("persistent block probe failed")
 	}
 	s.evidence.BlockProbeVerified = true
-	stage = "network_probe"
+	stage = launch.enter("network_probe")
 	if s.network != nil {
 		s.evidence.Network, e = s.network.Probe(ctx, s.vsock)
 		if e != nil || !persistentNetworkPassed(s.evidence.Network) {
@@ -427,7 +438,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, failure
 		}
 	}
-	stage = "runtime_inspect"
+	stage = launch.enter("runtime_inspect")
 	if _, e = s.Inspect(ctx); e != nil {
 		return nil, e
 	}
@@ -439,8 +450,12 @@ func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
 	}
 	poll := []unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}
 	n, e := unix.Poll(poll, 0)
-	if e != nil || n != 0 {
+	if e != nil {
 		return s.evidence, ErrRecoveryRequired
+	}
+	if n != 0 {
+		// A readable pidfd is an exited owner: classify it, still fail closed.
+		return s.evidence, s.vmmExitError()
 	}
 	instance, e := s.client.Inspect(ctx)
 	if e != nil || instance.State != "Running" || instance.VMMVersion != "1.16.0" {
@@ -453,8 +468,10 @@ func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
 	if s.serial.over() {
 		return s.evidence, errors.New("serial output bound exceeded")
 	}
-	if n, e = unix.Poll(poll, 0); e != nil || n != 0 {
+	if n, e = unix.Poll(poll, 0); e != nil {
 		return s.evidence, ErrRecoveryRequired
+	} else if n != 0 {
+		return s.evidence, s.vmmExitError()
 	}
 	return s.evidence, nil
 }
@@ -482,6 +499,10 @@ func (s *persistentSession) stopOwnedProcess() error {
 				}
 			}
 		}
+	}
+	if s.processExited {
+		// The owner is reaped and its leaf still exists: record why it ended.
+		s.vmmExit()
 	}
 	if s.pidfd >= 0 {
 		unix.Close(s.pidfd)

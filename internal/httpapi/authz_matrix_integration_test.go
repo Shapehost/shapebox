@@ -37,6 +37,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 )
 
 const (
@@ -70,6 +71,7 @@ type authzFixture struct {
 	resources   map[string]string
 	nodeCert    *x509.Certificate
 	fingerprint string
+	signer      *executiongrant.Signer // the store's execution-grant signer
 	cases       int
 }
 
@@ -147,7 +149,11 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	if _, e = db.ExecContext(ctx, `INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES($1,$2,$1,'lab',$3,repeat('e',64))`, f.policy, f.admin.id, string(raw)); e != nil {
 		t.Fatal(e)
 	}
-	terminalQualifiedNode(t, db, ctx, "node-a", strings.Repeat("a", 32), "aa", string(raw))
+	// The node reports the generation of its accepted qualification's lane,
+	// whose receipt digest is that of a valid provenance record, so the
+	// cross-node matrix's provenance row reaches an exact acceptance (SEC-63).
+	provenance := transitiontest.QualificationProvenance(strings.Repeat("a", 32))
+	qualifiedNodeAt(t, db, ctx, "node-a", strings.Repeat("a", 32), "aa", string(raw), transitiontest.QualificationGeneration(), provenance.ReceiptSHA256)
 	f.nodeCert = terminalNodeCert(t, db, ctx, "node-a")
 	sum := sha256.Sum256(f.nodeCert.Raw)
 	f.fingerprint = hex.EncodeToString(sum[:])
@@ -159,6 +165,7 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	if e != nil {
 		t.Fatal(e)
 	}
+	f.signer = signer
 	store := machines.NewStoreWithSigner(db, signer)
 	if e = store.ConfigureCapacity(ctx, f.admin.id, "node-a", machines.Capacity{VCPUs: 8, MemoryMiB: 4096, DiskMiB: 8192}); e != nil {
 		t.Fatal(e)
@@ -217,6 +224,13 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 		t.Fatal("ticket", e)
 	}
 	f.resources["ticket"] = ticket.ID
+	// An outstanding certificate recovery ticket of the fixture node for the
+	// administrator cancellation route (INS-08). The row is a fixture: the
+	// node's certificate is not expired, so the store would not issue one.
+	f.resources["recovery"] = strings.Repeat("7", 32)
+	if _, e = db.ExecContext(ctx, `INSERT INTO node_certificate_recoveries(id,node_id,issuer_user_id,request_key,prior_fingerprint,csr_sha256,token_hash,ttl_seconds,expires_at) VALUES($1,'node-a',$2,'authz-matrix-recovery',decode($3,'hex'),decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),300,clock_timestamp()+interval '5 minutes')`, f.resources["recovery"], f.admin.id, f.fingerprint); e != nil {
+		t.Fatal("recovery", e)
+	}
 	policy, e := previeworigin.New(authzOrigin, authzPreviewBase)
 	if e != nil {
 		t.Fatal(e)
@@ -344,6 +358,7 @@ func (f *authzFixture) seedRecords(t *testing.T, store *machines.Store, owner au
 		t.Fatal("checkpoint", e)
 	}
 	f.resources["checkpoint"] = checkpoint.ID
+	f.resources["checkpoint-machine"] = m.ID
 
 	// A ready snapshot of that machine and a pending publication of it on the
 	// handler's configured backend.
@@ -400,6 +415,17 @@ func (f *authzFixture) seedRecords(t *testing.T, store *machines.Store, owner au
 	}
 	exec(`INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private,request_window_unix) SELECT $2,project_id,machine_id,requester_user_id,'fixture-android',request_sha256,node_id,start_operation_id,assignment_id,$3,issued_at,expires_at,private_until,$4,request_window_unix FROM machine_execs WHERE id=$1`, f.resources["exec"], android.ExecID, hash, string(encoded))
 	f.resources["android"] = android.ExecID
+
+	// Every project the matrix probes from already used authzReusedKey for
+	// every idempotent action, with a request no matrix body produces. A
+	// refusal for an unknown or foreign id under that key must still be the
+	// unknown answer, not the changed-request 409 the stored record would
+	// give (SEC-58): ownership is checked before the idempotency record.
+	for _, project := range []string{f.projectA, f.projectB, f.home, f.bare} {
+		for _, action := range authzIdempotentActions {
+			exec(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES($1,$2,$3,$4,decode(repeat('b',64),'hex'),'{}','failed')`, authzHex(t), project, action, authzReusedKey)
+		}
+	}
 }
 
 // authzRequest is one synthetic HTTP request against the dispatcher.
@@ -473,11 +499,22 @@ func (f *authzFixture) do(t *testing.T, q authzRequest) authzResult {
 	return authzResult{w.Code, strings.TrimSpace(w.Body.String())}
 }
 
+// authzReuseKey returns q with its idempotency key replaced by
+// authzReusedKey, for a mutation whose body carries the matrix key.
+func authzReuseKey(q authzRequest) (authzRequest, bool) {
+	const key = `"key":"authz-matrix"`
+	if !strings.Contains(q.body, key) {
+		return q, false
+	}
+	q.body = strings.Replace(q.body, key, `"key":"`+authzReusedKey+`"`, 1)
+	return q, true
+}
+
 // authzValues are path/body placeholder substitutions for one variant.
 type authzValues struct{ project, machine, id, op string }
 
 func (f *authzFixture) render(route authzRoute, v authzValues) (string, string) {
-	replacer := strings.NewReplacer("{project}", v.project, "{machine}", v.machine, "{id}", v.id, "{op}", v.op, "{user}", f.viewer.id, "{node}", "node-a", "{policy}", f.policy, "{template}", f.template, "{fingerprint}", f.fingerprint)
+	replacer := strings.NewReplacer("{project}", v.project, "{machine}", v.machine, "{id}", v.id, "{op}", v.op, "{user}", f.viewer.id, "{node}", "node-a", "{policy}", f.policy, "{template}", f.template, "{fingerprint}", f.fingerprint, "{checkpoint}", f.resources["checkpoint"])
 	return replacer.Replace(route.Path), replacer.Replace(route.Body)
 }
 
@@ -489,7 +526,14 @@ func (f *authzFixture) real(route authzRoute, ghost string) authzValues {
 			panic("missing fixture resource " + route.Resource)
 		}
 	}
-	return authzValues{f.projectA, f.machine, id, f.operation}
+	machine := f.machine
+	if route.Machine != "" {
+		var ok bool
+		if machine, ok = f.resources[route.Machine]; !ok {
+			panic("missing fixture machine " + route.Machine)
+		}
+	}
+	return authzValues{f.projectA, machine, id, f.operation}
 }
 
 // request builds a well-formed browser request for a session; mutations carry
@@ -688,16 +732,9 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			if route.Class != authzAdmin {
 				continue
 			}
-			var adminAnswer authzResult
-			if route.PreAuthInput != "" {
-				adminAnswer = f.do(t, f.request(route, f.real(route, ghostID), f.admin.token))
-			}
 			for _, s := range []authzSession{f.owner, f.viewer, f.foreign} {
 				got := f.do(t, f.request(route, f.real(route, ghostID), s.token))
 				counts["admin"]++
-				if route.PreAuthInput != "" && got.status == 400 && got == adminAnswer {
-					continue // input refused before authorization, identically for the admin
-				}
 				if got.status != 401 && got.status != 403 {
 					t.Errorf("%s by non-admin: %s", route.name(), got)
 				}
@@ -734,9 +771,6 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			want := authzUnknownAnswer(route)
 			check := func(actor, variant string, got authzResult) {
 				counts["isolation"]++
-				if got.status == 400 && route.PreAuthInput != "" {
-					return // input refused before authorization; compared below
-				}
 				if got == want {
 					return
 				}
@@ -780,7 +814,6 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 					"cross-ghost": {a.project, ghost.machine, ghost.id, ghost.op},
 					"own-ghost":   {a.project, ghost.machine, ghost.id, ghost.op},
 				}
-				results := map[string]authzResult{}
 				for _, name := range a.variants {
 					if strings.HasSuffix(name, "ghost") && name != "ghost" && !scoped {
 						continue
@@ -788,19 +821,10 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 					if name == "cross-real" && !scoped {
 						continue
 					}
-					got := f.do(t, f.request(route, byName[name], a.s.token))
-					results[name] = got
-					check(a.name, name, got)
-				}
-				if route.PreAuthInput != "" {
-					var first authzResult
-					for _, got := range results {
-						if first.status == 0 {
-							first = got
-						} else if got != first {
-							t.Errorf("%s by %s: input refusal differs across ids: %v", route.name(), a.name, results)
-							break
-						}
+					q := f.request(route, byName[name], a.s.token)
+					check(a.name, name, f.do(t, q))
+					if reused, ok := authzReuseKey(q); ok {
+						check(a.name, name+" reused-key", f.do(t, reused))
 					}
 				}
 			}
@@ -815,15 +839,6 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			q := f.request(route, f.real(route, ghostID), f.viewer.token)
 			got := f.do(t, q)
 			counts["viewer"]++
-			if route.PreAuthInput != "" {
-				// Same body as the owner gets: the refusal must not depend on role.
-				owner := q
-				owner.session, owner.csrf = f.owner.token, auth.CSRF(f.owner.token)
-				if want := f.do(t, owner); got.status != 400 || got != want {
-					t.Errorf("%s by viewer: %s, owner %s", route.name(), got, want)
-				}
-				continue
-			}
 			if got.status != 403 {
 				t.Errorf("%s by viewer: %s", route.name(), got)
 			}
@@ -837,7 +852,7 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			}
 			got := f.do(t, f.request(route, f.real(route, ghostID), f.owner.token))
 			counts["admin-member"]++
-			if got.status != 403 && !(got.status == 400 && route.PreAuthInput != "") {
+			if got.status != 403 {
 				t.Errorf("%s by non-admin owner: %s", route.name(), got)
 			}
 		}
@@ -923,6 +938,11 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 	if _, e := f.svc.Provision(f.ctx, f.admin.token, authzHex(t), "member.set", auth.ProvisionSpec{ProjectID: f.projectA, UserID: f.admin.id, Role: "admin"}, ""); e != nil {
 		t.Fatal(e)
 	}
+	// Run with the platform admin a member of A, so an AdminMember route's
+	// unregistered method is probed by an actor its handler authorizes.
+	t.Run("methods-match-dispatcher", func(t *testing.T) { f.methodsMatchDispatcher(t, counts) })
+	t.Run("valid-body-decisions", func(t *testing.T) { f.validBodyDecisions(t, counts) })
+	t.Run("viewer-view-desktop", func(t *testing.T) { f.viewerViewDesktop(t, counts) })
 	t.Run("authorized-probes", func(t *testing.T) {
 		ordered := append([]authzRoute(nil), authzRoutes...)
 		// Reads first, then mutations, then the ones that retire the fixture
@@ -933,7 +953,7 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 				return 0
 			// Draining the node would answer every later admission
 			// no_capacity before it reached its handler.
-			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke" || r.Path == "/v1/nodes/{node}/maintenance-mode":
+			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke" || r.Path == "/v1/nodes/{node}/maintenance-mode" || r.Path == "/v1/admin/users/{user}/disable":
 				return 2
 			}
 			return 1

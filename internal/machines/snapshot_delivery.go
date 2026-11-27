@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -60,6 +61,9 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 	}
 	defer tx.Rollback()
 	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	if e = snapshotInProject(ctx, tx, project, snapshot); e != nil {
 		return empty, false, e
 	}
 	old, raw, h, e := snapshotRequest(ctx, tx, project, "snapshot.delete", key, snapshot)
@@ -116,7 +120,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 	if e != nil {
 		return empty, false, e
 	}
-	return result, false, tx.Commit()
+	return result, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "snapshot.delete", audit.OutcomeAccepted).Target(project, snapshot).Operation(op))
 }
 
 // Called with authenticated node and snapshot row locked. Capture never follows

@@ -1,0 +1,566 @@
+# promtool unit tests for control-plane-alerts.yml (OPS-04):
+#   promtool test rules packaging/prometheus/tests/*.test.yml
+# Each alert is checked to fire on its incident and to stay quiet on the
+# matching healthy or startup state.
+rule_files:
+  - ../control-plane-alerts.yml
+evaluation_interval: 30s
+tests:
+  # Before the first snapshot (and with no non-revoked node) the minimum
+  # certificate lifetime is NaN, which never compares below the threshold.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts: []
+
+  # A certificate running down in real time: quiet at 10 minutes left, firing
+  # two minutes after it crossed 600 s, and still firing once expired.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '900-30x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A node certificate expires in under 10 minutes (or has expired)"
+              description: "Smallest remaining node certificate lifetime is 7m 0s. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A node certificate expires in under 10 minutes (or has expired)"
+              description: "Smallest remaining node certificate lifetime is -10m 0s. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring"
+
+  # A healthy fleet renews at 15 minutes left and never gets near 600 s.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_certificate_min_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '3600-30x90 3600-30x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: AgentsCloudFleetNodeCertificateExpiring
+        exp_alerts: []
+
+  # A node goes silent at 1.5 minutes and pages after five more; a short
+  # restart (stale for under five minutes) does not page.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_heartbeat_stale{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0 0 0 1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudFleetNodeHeartbeatStale
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: AgentsCloudFleetNodeHeartbeatStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "1 non-revoked node(s) have not heartbeated for 2 minutes"
+              description: "A node agent is down, crash-looping, partitioned from the control plane or refused (for example with an expired certificate). The node is no longer Ready."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodeheartbeatstale"
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes_heartbeat_stale{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0 1x7 0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudFleetNodeHeartbeatStale
+        exp_alerts: []
+
+  # The oldest pending retirement ages past an hour at 6.5 minutes and fires
+  # five minutes later; none pending (0) never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 3400+30x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AgentsCloudCheckpointRetirementStuck
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AgentsCloudCheckpointRetirementStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A checkpoint resume retirement has been unsettled for over an hour"
+              description: "The oldest admitted retirement that is neither completed nor refused is 1h 6m 10s old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointretirementstuck"
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AgentsCloudCheckpointRetirementStuck
+        exp_alerts: []
+
+  # A revocation fires once and resolves by itself: a node revoked on purpose
+  # does not page forever.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_nodes{job="agents-cloud-control-plane",instance="cp",state="Revoked"}'
+        values: '0x10 1x80'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AgentsCloudFleetNodeRevoked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+              state: Revoked
+            exp_annotations:
+              summary: "A node was revoked in the last 15 minutes"
+              description: "Confirm the revocation was intended. Its agent stops (exit 77) and its checkpoint holds cannot be released by the node any more."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnoderevoked"
+      - eval_time: 30m
+        alertname: AgentsCloudFleetNodeRevoked
+        exp_alerts: []
+
+  # Background loops: one transient failure and a counter reset at a restart
+  # stay quiet; a loop failing on every 30 s run fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="metrics_snapshot"}'
+        values: '0x10 1x30'
+      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="idle_reconcile"}'
+        values: '7x10 0x30'
+      - series: 'agents_cloud_background_loop_failures_total{job="agents-cloud-control-plane",instance="cp",loop="file_private_purge"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AgentsCloudBackgroundLoopFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+              loop: file_private_purge
+            exp_annotations:
+              summary: "Control-plane background loop file_private_purge is failing"
+              description: "file_private_purge failed 30 times in 15 minutes (every loop runs every 30 s; one transient failure does not fire)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackgroundloopfailing"
+
+  # The control plane is down (up == 0), or not scraped at all (absent).
+  - interval: 30s
+    input_series:
+      - series: 'up{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1x4 0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AgentsCloudControlPlaneDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AgentsCloudControlPlaneDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "Control-plane metrics are not being scraped"
+              description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcontrolplanedown"
+  - interval: 30s
+    input_series:
+      - series: 'up{job="other",instance="x"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudControlPlaneDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+            exp_annotations:
+              summary: "Control-plane metrics are not being scraped"
+              description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcontrolplanedown"
+
+  # The snapshot timestamp follows time() while healthy and freezes at 300 s;
+  # it is stale after 480 s and fires two minutes later.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_observability_snapshot_timestamp_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0+30x10 300x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AgentsCloudDatabaseSnapshotStale
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: AgentsCloudDatabaseSnapshotStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The control plane has not read PostgreSQL for over 3 minutes"
+              description: "The 30 s read-only aggregate snapshot has not succeeded for 6m 0s. PostgreSQL is unreachable or too slow; every other database-derived gauge is frozen."
+              runbook_url: "docs/runbooks/alerts.md#agentsclouddatabasesnapshotstale"
+
+  # Read-only PostgreSQL: the snapshot keeps succeeding, so only the
+  # writability gauge shows it. 0 before the first snapshot never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_database_read_only{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 1x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AgentsCloudDatabaseReadOnly
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AgentsCloudDatabaseReadOnly
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "PostgreSQL refuses writes"
+              description: "The control plane's database session is in recovery or defaults transactions to read-only, so every mutation fails while reads (and the metrics snapshot) still succeed."
+              runbook_url: "docs/runbooks/alerts.md#agentsclouddatabasereadonly"
+
+  # Node CA expiry (OPS-05 K0). Without a node CA every authority gauge is
+  # NaN, which never fires; a CA with a year left is quiet too.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '31536000-30x60'
+      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudNodeCAExpiring
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudNodeCAExpiryCritical
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudNodeCACannotIssue
+        exp_alerts: []
+
+  # The thresholds are strict: exactly 60 days (and exactly 14 days) left
+  # stays quiet; one second less fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="at60d"}'
+        values: '5184000x60'
+      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="at14d"}'
+        values: '1209600x60'
+      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="under14d"}'
+        values: '1209599x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudNodeCAExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: at14d
+            exp_annotations:
+              summary: "The node CA expires in under 60 days"
+              description: "The node CA expires in 14d 0h 0m 0s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under14d
+            exp_annotations:
+              summary: "The node CA expires in under 60 days"
+              description: "The node CA expires in 13d 23h 59m 59s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudNodeCAExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under14d
+            exp_annotations:
+              summary: "The node CA expires in under 14 days"
+              description: "The node CA expires in 13d 23h 59m 59s. One hour before that enrollment, certificate rotation and recovery stop and the whole fleet drops off. Start the replacement now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+
+  # A CA running down in real time through 60 days: pending for 10 minutes
+  # after it crosses (at 10m30s), then a warning only.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '5184600-30x120'
+      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudNodeCAExpiring
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudNodeCAExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The node CA expires in under 60 days"
+              description: "The node CA expires in 59d 23h 49m 0s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+      - eval_time: 21m
+        alertname: AgentsCloudNodeCAExpiryCritical
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudNodeCACannotIssue
+        exp_alerts: []
+
+  # Through 14 days: the critical alert fires alongside the warning.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_ca_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1210200-30x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudNodeCAExpiryCritical
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudNodeCAExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The node CA expires in under 14 days"
+              description: "The node CA expires in 13d 23h 49m 0s. One hour before that enrollment, certificate rotation and recovery stop and the whole fleet drops off. Start the replacement now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+      - eval_time: 21m
+        alertname: AgentsCloudNodeCAExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The node CA expires in under 60 days"
+              description: "The node CA expires in 13d 23h 49m 0s. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecaexpiring"
+
+  # The issuer stops covering a one-hour certificate (CA in its last hour):
+  # pending for one minute, then a page.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_node_ca_can_issue_node_certificate{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1x10 0x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AgentsCloudNodeCACannotIssue
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AgentsCloudNodeCACannotIssue
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: AgentsCloudNodeCACannotIssue
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The node CA can no longer issue node certificates: fleet outage within an hour"
+              description: "The loaded node CA is not valid for a full one-hour node certificate from now (it expires within the hour, has expired, or is not yet valid). Enrollment, certificate rotation and expired-certificate recovery all fail; each node is refused when its current certificate expires."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecacannotissue"
+
+  # Preview certificate (SEC-74). Without the preview gateway every preview
+  # certificate gauge is NaN, which never fires; a certificate with 80 days
+  # left and a reload that is not failing are quiet too.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '6912000-30x60'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts: []
+
+  # The thresholds are strict and in days: exactly 21 days (and exactly 7
+  # days) left stays quiet; one second less fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at21d"}'
+        values: '1814400x60'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at7d"}'
+        values: '604800x60'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="under7d"}'
+        values: '604799x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: at7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 7d 0h 0m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 7 days"
+              description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. Every preview stops when it does. Renew it now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+
+  # A certificate running down in real time through 21 days: pending for 10
+  # minutes after it crosses (at 10m30s), then a warning only.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1815000-30x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 20d 23h 49m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+
+  # A renewal reloaded: the remaining time steps up from 6 days to 89 days
+  # and both expiry alerts resolve.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '518400x40 7689600x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 7 days"
+              description: "The certificate the preview gateway serves expires in 6d 0h 0m 0s. Every preview stops when it does. Renew it now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+
+  # Refused changed files: pending for 15 minutes, then a warning. A refusal
+  # that clears within 15 minutes (a renewal written in two steps) is quiet.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x10 1x40'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="brief"}'
+        values: '0x10 1x20 0x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview gateway refuses its changed TLS files"
+              description: "The preview certificate or key on disk changed but fails a startup check, so the gateway still serves the previous certificate. The control-plane log names the check."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []

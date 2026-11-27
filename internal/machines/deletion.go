@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"math"
@@ -60,6 +61,9 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-delete:"+project+":"+key); e != nil {
 		return empty, false, e
 	}
@@ -119,6 +123,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	}
 	// Serialize with user stop requests on the locked machine head. The stop
 	// operation remains independently replayable while deletion owns desired state.
+	var stopOperation string
 	if m.ObservedState == "running" {
 		var existing string
 		e = tx.QueryRowContext(ctx, `SELECT operation_id FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2`, m.ID, m.CurrentOperationID).Scan(&existing)
@@ -140,6 +145,7 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 			if e = observationEvent(ctx, tx, stopID, "operation.requested", 0, payload); e != nil {
 				return empty, false, e
 			}
+			stopOperation = stopID
 		} else if e != nil {
 			return empty, false, e
 		}
@@ -157,7 +163,11 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
 		return empty, false, e
 	}
-	return d, false, tx.Commit()
+	ev := audit.User(actor, "machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op)
+	if stopOperation != "" {
+		ev = ev.With("stop_operation_id", stopOperation)
+	}
+	return d, false, audit.RecordAndCommit(ctx, tx, ev)
 }
 func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, operation, hash string) (DeleteAuthorization, error) {
 	var empty DeleteAuthorization

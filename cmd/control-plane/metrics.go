@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -58,7 +60,23 @@ type controlPlaneMetrics struct {
 	holds             *metrics.GaugeVec
 	holdDisk          *metrics.GaugeVec
 	sessions          *metrics.GaugeVec
+	strandedTombs     *metrics.GaugeVec
+	refusedCancels    *metrics.GaugeVec
 	steps             *metrics.HistogramVec
+	// Alerting-minimum gauges (OPS-04, docs/runbooks/alerts.md).
+	heartbeatStale     *metrics.Gauge
+	certMinRemaining   atomic.Uint64 // float64 bits; NaN when unknown
+	hostStack          *metrics.GaugeVec
+	resumeFailures     *metrics.GaugeVec
+	retirementsPending *metrics.Gauge
+	retirementOldest   *metrics.Gauge
+	revokedHolds       *metrics.GaugeVec
+	revokedHoldDisk    *metrics.GaugeVec
+	databaseReadOnly   *metrics.Gauge
+	// Authority expiry (OPS-05 K0), read from the loaded material.
+	authority *authorityMetrics
+	// Preview certificate expiry and reload (SEC-74).
+	previewCert *previewCertMetrics
 
 	stepMu     sync.Mutex
 	stepCursor machines.StepCursor
@@ -136,7 +154,49 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.sessions, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_sessions_active", Help: "Unexpired, unrevoked interactive sessions by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.SessionKinds) + 1}); err != nil {
 		return nil, err
 	}
+	if m.strandedTombs, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_tombstones_stranded", Help: "Live, uncollected publication tombstones past grace that the collection hand-out will not give their collector, by derived reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationStrandedReasons) + 1}); err != nil {
+		return nil, err
+	}
+	if m.refusedCancels, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_cancellations_refused", Help: "Canceling publications whose node refused to journal the cancellation, by typed reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationCancellationRefusalReasons) + 1}); err != nil {
+		return nil, err
+	}
 	if m.steps, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_operation_step_duration_seconds", Help: "Operation step durations from recorded transitions (queue, progress, execute, direct, total) by bounded class and outcome.", Labels: []string{"op_class", "step", "outcome"}, MaxSeries: len(machines.OperationClasses) * 11}, stepBuckets); err != nil {
+		return nil, err
+	}
+	if m.heartbeatStale, err = gauge("agents_cloud_nodes_heartbeat_stale", "Non-revoked nodes whose last heartbeat is missing or older than two minutes."); err != nil {
+		return nil, err
+	}
+	// A gauge function, because Gauge.Set ignores NaN and a zero before the
+	// first snapshot would read as an expired certificate.
+	m.certMinRemaining.Store(math.Float64bits(math.NaN()))
+	if err = r.NewGaugeFunc("agents_cloud_nodes_certificate_min_remaining_seconds", "Smallest node certificate remaining lifetime over non-revoked nodes as of the last snapshot; negative when one has expired, NaN when there is none or before the first snapshot.", func() float64 { return math.Float64frombits(m.certMinRemaining.Load()) }); err != nil {
+		return nil, err
+	}
+	if m.hostStack, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes_host_stack", Help: "Non-revoked nodes by reported host-stack guard state (nodes that report none are not counted).", Labels: []string{"state"}, MaxSeries: len(machines.HostStackStates) + 1}); err != nil {
+		return nil, err
+	}
+	if m.resumeFailures, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_checkpoint_resume_failures_recent", Help: "Typed checkpoint resume failure causes recorded within the last hour, by cause class.", Labels: []string{"class"}, MaxSeries: len(machines.ResumeFailureClasses) + 1}); err != nil {
+		return nil, err
+	}
+	if m.retirementsPending, err = gauge("agents_cloud_checkpoint_resume_retirements_pending", "Admitted checkpoint resume retirements not yet settled (neither completed nor refused)."); err != nil {
+		return nil, err
+	}
+	if m.retirementOldest, err = gauge("agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds", "Age of the oldest admitted checkpoint resume retirement not yet settled; 0 when none."); err != nil {
+		return nil, err
+	}
+	if m.revokedHolds, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_revoked_node", Help: "Unreleased checkpoint holds on revoked nodes, by kind; no node receipt can release them.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
+		return nil, err
+	}
+	if m.revokedHoldDisk, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_revoked_node_disk_mib", Help: "Disk MiB of unreleased checkpoint holds on revoked nodes, by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
+		return nil, err
+	}
+	if m.databaseReadOnly, err = gauge("agents_cloud_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
+		return nil, err
+	}
+	if m.authority, err = registerAuthorityMetrics(r, time.Now); err != nil {
+		return nil, err
+	}
+	if m.previewCert, err = registerPreviewCertMetrics(r, time.Now); err != nil {
 		return nil, err
 	}
 	if m.snapshotTimestamp, err = gauge("agents_cloud_observability_snapshot_timestamp_seconds", "Unix time of the last successful PostgreSQL aggregate snapshot; 0 before the first."); err != nil {
@@ -188,6 +248,8 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	states(m.checkpointStates, s.Checkpoints)
 	states(m.snapshotStates, s.Snapshots)
 	states(m.sessions, s.Sessions)
+	states(m.strandedTombs, s.PublicationTombstonesStranded)
+	states(m.refusedCancels, s.PublicationCancellationsRefused)
 	holds := make([]metrics.Sample, 0, len(s.Holds))
 	disk := make([]metrics.Sample, 0, len(s.Holds))
 	for _, h := range s.Holds {
@@ -196,6 +258,29 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	}
 	m.holds.Replace(holds)
 	m.holdDisk.Replace(disk)
+	m.heartbeatStale.Set(float64(s.NodesHeartbeatStale))
+	minRemaining := math.NaN()
+	if s.NodesCertificateMinRemainingSeconds != nil {
+		minRemaining = *s.NodesCertificateMinRemainingSeconds
+	}
+	m.certMinRemaining.Store(math.Float64bits(minRemaining))
+	states(m.hostStack, s.NodesHostStack)
+	states(m.resumeFailures, s.CheckpointResumeFailuresRecent)
+	m.retirementsPending.Set(float64(s.CheckpointResumeRetirementsPending))
+	m.retirementOldest.Set(s.CheckpointResumeRetirementOldestPendingSeconds)
+	revoked := make([]metrics.Sample, 0, len(s.HoldsRevokedNode))
+	revokedDisk := make([]metrics.Sample, 0, len(s.HoldsRevokedNode))
+	for _, h := range s.HoldsRevokedNode {
+		revoked = append(revoked, metrics.Sample{Labels: []string{h.Kind}, Value: float64(h.Count)})
+		revokedDisk = append(revokedDisk, metrics.Sample{Labels: []string{h.Kind}, Value: float64(h.DiskMiB)})
+	}
+	m.revokedHolds.Replace(revoked)
+	m.revokedHoldDisk.Replace(revokedDisk)
+	readOnly := 0.0
+	if s.DatabaseReadOnly {
+		readOnly = 1
+	}
+	m.databaseReadOnly.Set(readOnly)
 	m.snapshotTimestamp.Set(float64(now.Unix()))
 }
 

@@ -39,13 +39,23 @@ type packagedFile struct{ Source, Path string }
 // ordinary signed-manifest entries; installing them is an explicit operator step.
 var packaged = []packagedFile{
 	{"packaging/systemd/agents-cloud-control-plane.service", "share/systemd/agents-cloud-control-plane.service"},
+	{"packaging/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.service"},
+	{"packaging/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane-backup.timer"},
 	{"packaging/sysusers.d/agents-cloud-control-plane.conf", "share/sysusers.d/agents-cloud-control-plane.conf"},
 }
 
 // maxPackagedBytes bounds one packaged text file.
 const maxPackagedBytes = 64 << 10
 
-type Options struct{ Repository, OutputDir, Version, SigningKeyFile, GoBinary string }
+// Options.Compat names a tracked, repository-relative compatibility declaration
+// (compat.go). Empty ships no share/agents-cloud/compat.json, as before slice U1.
+// Options.ManifestFormat selects the signed manifest format: 0 or 1 keeps format 1
+// (byte-identical to earlier builds); release.FormatSBOM makes the verifier require
+// the per-binary SBOMs the build always ships.
+type Options struct {
+	Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string
+	ManifestFormat                                                   int
+}
 type Result struct{ Archive, Manifest, Signature, Companion string }
 type runner func(context.Context, string, []string, []string, string) ([]byte, error)
 
@@ -142,6 +152,14 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
 		return fail("invalid release version")
 	}
+	format := 1
+	switch o.ManifestFormat {
+	case 0, 1:
+	case release.FormatSBOM:
+		format = release.FormatSBOM
+	default:
+		return fail("unsupported manifest format")
+	}
 	repo, e := filepath.Abs(o.Repository)
 	if e != nil {
 		return fail("invalid source path")
@@ -224,7 +242,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e = os.Mkdir(filepath.Join(stage, "bin"), 0700); e != nil {
 		return fail("private build directory unavailable")
 	}
-	entries := make([]release.Entry, 0, len(names)+len(names)+1+len(packaged))
+	entries := make([]release.Entry, 0, len(names)+len(names)+2+len(packaged))
 	infos := make([]binaryInfo, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(stage, "bin", name)
@@ -263,6 +281,11 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 		return Result{}, e
 	}
 	entries = append(entries, shipped...)
+	compat, e := compatFile(repo, stage, o.Compat, o.Version, head)
+	if e != nil {
+		return Result{}, e
+	}
+	entries = append(entries, compat...)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	after, e := cleanHead(ctx, run, repo)
 	if e != nil || after != head {
@@ -283,7 +306,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil {
 		return fail("release archive hash failed")
 	}
-	m := release.Manifest{Format: 1, Product: "agents-cloud", Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
+	m := release.Manifest{Format: format, Product: "agents-cloud", Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
 	if ctx.Err() != nil {
 		return fail("release build canceled")
 	}

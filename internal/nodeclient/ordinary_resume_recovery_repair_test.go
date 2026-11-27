@@ -48,7 +48,7 @@ func TestOrdinaryRepairDurableGenerationDelivery(t *testing.T) {
 				r := ordinaryRecoveryNodeResult(original)
 				remote = &r
 			}
-			polls, prepares, executes, acks, lookups := 0, 0, 0, 0, 0
+			polls, prepares, executes, acks, lookups, repairLookups := 0, 0, 0, 0, 0, 0
 			var client *Client
 			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				now := time.Now().UTC()
@@ -104,6 +104,7 @@ func TestOrdinaryRepairDurableGenerationDelivery(t *testing.T) {
 					return hostruntime.OrdinaryResumeRecoveryResult{}, false, nil
 				},
 				OrdinaryRecoveryRepairLookup: func(context.Context, string, hostruntime.OrdinaryResumeRecoveryRepairCommand) (hostruntime.OrdinaryResumeRecoveryRepairResult, bool, error) {
+					repairLookups++
 					if durable != nil {
 						return *durable, true, nil
 					}
@@ -136,8 +137,13 @@ func TestOrdinaryRepairDurableGenerationDelivery(t *testing.T) {
 			}
 			client.SetCheckpointRuntime(runtime)
 			err := client.DeliverOrdinaryRecoveryRepair(context.Background(), q.RepairID, q.SHA256())
-			if (err == nil) != (mode == "prior_terminal") {
+			// CKP-100: a lost execute response whose repair receipt is durable
+			// is reconciled by one repair lookup in the same delivery.
+			if (err == nil) != (mode == "prior_terminal" || mode == "lost_execute_response") {
 				t.Fatal("first delivery", err)
+			}
+			if mode == "lost_execute_response" && (repairLookups != 1 || acks != 1) {
+				t.Fatal("lost execute response not reconciled by one lookup", repairLookups, acks)
 			}
 			cfg := client.cfg
 			client.Close()

@@ -10,6 +10,7 @@ import (
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
@@ -30,9 +31,8 @@ func networkCleanupResumeProof(c hostruntime.ResumeCommand) *hostruntime.Checkpo
 func TestFileTransferNetworkWarmCleanupDecodedHistoryAndHolds(t *testing.T) {
 	s, db, ctx, cert, _, base := execStoreFixture(t)
 	proof, _ := json.Marshal(fullNetworkProof())
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(jsonb_set(receipt,'{evidence,network}',$1::jsonb),'{evidence,network_rebind}','true'::jsonb)`, string(proof)); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(jsonb_set(q.receipt,'{evidence,network}',$2::jsonb),'{evidence,network_rebind}','true'::jsonb)`, Args: []any{string(proof)}})
+
 	spec := base.Spec
 	spec.Name = "warm-network-cleanup"
 	spec.NetworkMode = "restricted_ipv4_egress"

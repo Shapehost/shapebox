@@ -113,7 +113,7 @@ func (f *PersistentFleet) assembleTransitionEvidenceObserved(ctx context.Context
 	if m := f.managers[entry.Owner]; m != nil {
 		workspace = m.p.Workspace
 	}
-	store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return zero, err
 	}

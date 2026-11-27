@@ -92,10 +92,13 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 		if err = drain(ctx, m.p, prepared, launched); err != nil {
 			return zero, err
 		}
-		if err = ctx.Err(); err != nil {
+		// CKP-18: the deadline is decided once, against the completion
+		// stamp, before the durable receipt. The exit record that completes
+		// the receipt below may not then fail on the deadline.
+		now, err := receiptCompletionTime(ctx, e.Preparation.ExpiresAt)
+		if err != nil {
 			return zero, err
 		}
-		now := time.Now().UTC()
 		result = TransitionTerminalResult{Version: 1, Command: c, Preparation: e.Preparation, PreparedSHA256: hash, LaunchedSHA256: snapshotHash(launched), Exit: &checkpoint.ExitProof{Runtime: runtime, ExitedAt: now}, CompletedAt: now}
 		result.Exit.ReceiptSHA256 = result.exitReceiptSHA256()
 		if !result.ValidFor(c) {
@@ -105,18 +108,17 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 			return zero, err
 		}
 	}
-	if err = drain(ctx, m.p, prepared, launched); err != nil {
+	commit, cancelCommit := afterReceiptContext(ctx)
+	defer cancelCommit()
+	if err = drain(commit, m.p, prepared, launched); err != nil {
 		return zero, err
 	}
-	if err = ctx.Err(); err != nil {
-		return zero, err
-	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return zero, err
 	}
 	defer store.Close()
-	if _, err = store.RecordTransitionExit(ctx, c.Resume.Manifest.CheckpointID, c.Resume.ManifestSHA256, c.Resume.ResumeIdentity(), *result.Exit); err != nil {
+	if _, err = store.RecordTransitionExit(commit, c.Resume.Manifest.CheckpointID, c.Resume.ManifestSHA256, c.Resume.ResumeIdentity(), *result.Exit); err != nil {
 		return zero, err
 	}
 	name := id + ".resume-exited.json"

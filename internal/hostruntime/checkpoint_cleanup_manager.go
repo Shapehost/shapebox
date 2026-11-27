@@ -3,7 +3,6 @@ package hostruntime
 import (
 	"context"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -316,7 +315,7 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	} else if err = writeExclusive(dir, "intent.json", c); err != nil {
 		return z, err
 	}
-	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, e := m.openOwnedCheckpointStore()
 	if e != nil {
 		return z, e
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strconv"
 	"strings"
 	"testing"
@@ -71,9 +72,8 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `UPDATE node_artifact_policies SET manifest=jsonb_set(manifest,'{kernel}',to_jsonb($1::text)) WHERE id=$2`, hostruntime.AndroidKernelSHA256, legacy.Spec.ArtifactPolicyID); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation}',(receipt->'host_generation') || jsonb_build_object('runtime_profile',$1::jsonb,'runtime_profile_sha256',$2::text,'artifacts',(SELECT manifest FROM node_artifact_policies WHERE id=$3))) WHERE id=(SELECT qualification_id FROM nodes WHERE id='node-a')`, string(raw), shape.SHA256(), legacy.Spec.ArtifactPolicyID); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation}',(q.receipt->'host_generation') || jsonb_build_object('runtime_profile',$2::jsonb,'runtime_profile_sha256',$3::text,'artifacts',(SELECT manifest FROM node_artifact_policies WHERE id=$4)))`, Args: []any{string(raw), shape.SHA256(), legacy.Spec.ArtifactPolicyID}})
+
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles',jsonb_build_array($1::text),'runtime_profiles_generation_sha256',reported_generation) WHERE id='node-a'`, shape.SHA256()); e != nil {
 		t.Fatal(e)
 	}

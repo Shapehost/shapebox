@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,9 +69,38 @@ type renewalCP struct {
 	// revokeQualification answers only the qualification requests with the
 	// typed revocation (the heartbeat itself is still accepted).
 	revokeQualification bool
+	// revokedQualification lists the qualification paths answered with the
+	// revocation.
+	revokedQualification []string
 	// mangleChallenge, when set, edits the JSON form of the issued challenge
 	// on the wire; the stored challenge for the key stays well formed.
 	mangleChallenge func(map[string]any)
+	// mangleAcceptance, when set, edits the JSON form of the acceptance on
+	// the wire.
+	mangleAcceptance func(map[string]any)
+	// retires counts retirement requests; refuseStatus answers the status
+	// request with this status, and statusBody, when set, replaces the
+	// status reply of an unknown key with this raw body.
+	retires      int
+	refuseStatus int
+	statusBody   string
+	// mangleStatus, when set, edits the JSON form of a found status or
+	// retirement reply on the wire (path names which).
+	mangleStatus func(path string, m map[string]any)
+	// oversize answers the named path with this status and a body over the
+	// 64 KiB response bound: a revocation-shaped JSON object padded past it.
+	// requests counts every request by path.
+	oversize map[string]int
+	requests map[string]int
+	// hexIDs issues challenge n with the ID fmt.Sprintf("%032x", n), so a
+	// long run gets distinct, valid IDs; refuseBody, when set, is the body
+	// of a refused challenge (default {"error":"unavailable"}).
+	hexIDs     bool
+	refuseBody string
+	// rotations holds the certificate issued per rotation key, so a
+	// repeated rotation request gets the same identity (as the real
+	// control plane's rotation receipt does).
+	rotations map[string][]byte
 }
 
 func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP, Config) {
@@ -83,7 +113,7 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 	if e != nil {
 		t.Fatal(e)
 	}
-	cp := &renewalCP{t: t, node: "0123456789abcdef0123456789abcdef", g: g, retired: map[string]string{}}
+	cp := &renewalCP{t: t, node: "0123456789abcdef0123456789abcdef", g: g, retired: map[string]string{}, oversize: map[string]int{}, requests: map[string]int{}, rotations: map[string][]byte{}}
 	cp.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cp.mu.Lock()
 		defer cp.mu.Unlock()
@@ -91,7 +121,17 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 			http.Error(w, "unauthorized", 401)
 			return
 		}
+		cp.requests[r.URL.Path]++
+		if status, ok := cp.oversize[r.URL.Path]; ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			w.Write([]byte(`{"error":"node_revoked","node_id":"` + cp.node + `","pad":"` + strings.Repeat("x", 70000) + `"}`))
+			return
+		}
 		if (cp.revoked && r.URL.Path != "/v1/node-enrollments/redeem") || (cp.revokeQualification && strings.HasPrefix(r.URL.Path, "/v1/nodes/qualification/")) {
+			if strings.HasPrefix(r.URL.Path, "/v1/nodes/qualification/") {
+				cp.revokedQualification = append(cp.revokedQualification, r.URL.Path)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(403)
 			w.Write([]byte(`{"error":"node_revoked","node_id":"` + cp.node + `"}`))
@@ -112,6 +152,25 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]string{"node_id": cp.node, "certificate_pem": string(cert), "ca_pem": string(ca)})
+		case "/v1/nodes/rotate":
+			var input map[string]string
+			json.NewDecoder(r.Body).Decode(&input)
+			cert, ok := cp.rotations[input["rotation_key"]]
+			if !ok {
+				csr, e := nodepki.ParseCSR([]byte(input["csr_pem"]))
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				if cert, _, e = issuer.Issue(csr, cp.node, "lab"); e != nil {
+					t.Error(e)
+					return
+				}
+				cp.rotations[input["rotation_key"]] = cert
+			}
+			json.NewEncoder(w).Encode(map[string]string{"node_id": cp.node, "certificate_pem": string(cert), "ca_pem": string(ca)})
+		case "/v1/nodes/rotate/ack":
+			json.NewEncoder(w).Encode(map[string]bool{"acknowledged": true})
 		case "/v1/nodes/heartbeat":
 			var input struct {
 				Sequence int64 `json:"sequence"`
@@ -125,6 +184,10 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 			if cp.refuseChallenge != 0 {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(cp.refuseChallenge)
+				if cp.refuseBody != "" {
+					w.Write([]byte(cp.refuseBody))
+					return
+				}
 				w.Write([]byte(`{"error":"unavailable"}`))
 				return
 			}
@@ -146,6 +209,9 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 				}
 			}
 			id := strings.Repeat(string(rune('1'+len(cp.issued))), 32)
+			if cp.hexIDs {
+				id = fmt.Sprintf("%032x", len(cp.issued)+1)
+			}
 			q := qualificationChallenge{ID: id, NodeID: cp.node, Epoch: 1, GenerationSHA256: cp.g.SHA256, IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute)}
 			cp.keys, cp.issued = append(cp.keys, input["key"]), append(cp.issued, q)
 			reply(q)
@@ -164,12 +230,29 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 				return
 			}
 			q := cp.issued[len(cp.issued)-1]
-			json.NewEncoder(w).Encode(qualificationAccepted{ChallengeID: q.ID, Epoch: q.Epoch, GenerationSHA256: q.GenerationSHA256, ReceiptSHA256: receiptDigest(receipt), AcceptedAt: time.Now().UTC(), ValidUntil: time.Now().UTC().Add(15 * time.Minute), Scope: "linux_smoke_only"})
+			a := qualificationAccepted{ChallengeID: q.ID, Epoch: q.Epoch, GenerationSHA256: q.GenerationSHA256, ReceiptSHA256: receiptDigest(receipt), AcceptedAt: time.Now().UTC(), ValidUntil: time.Now().UTC().Add(15 * time.Minute), Scope: "linux_smoke_only"}
+			if cp.mangleAcceptance == nil {
+				json.NewEncoder(w).Encode(a)
+				return
+			}
+			var m map[string]any
+			b, _ := json.Marshal(a)
+			json.Unmarshal(b, &m)
+			cp.mangleAcceptance(m)
+			json.NewEncoder(w).Encode(m)
 		case "/v1/nodes/qualification/status", "/v1/nodes/qualification/retire":
 			var input map[string]any
 			json.NewDecoder(r.Body).Decode(&input)
 			if r.URL.Path == "/v1/nodes/qualification/status" {
 				cp.statuses++
+				if cp.refuseStatus != 0 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(cp.refuseStatus)
+					w.Write([]byte(`{"error":"unavailable"}`))
+					return
+				}
+			} else {
+				cp.retires++
 			}
 			for i, k := range cp.keys {
 				if k != input["key"] {
@@ -190,7 +273,27 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 					at := time.Now().UTC()
 					status.RetiredAt, status.RetirementKey = &at, rk
 				}
-				json.NewEncoder(w).Encode(status)
+				if cp.mangleStatus == nil {
+					json.NewEncoder(w).Encode(status)
+					return
+				}
+				var m map[string]any
+				b, _ := json.Marshal(status)
+				json.Unmarshal(b, &m)
+				cp.mangleStatus(r.URL.Path, m)
+				json.NewEncoder(w).Encode(m)
+				return
+			}
+			if cp.statusBody != "" && r.URL.Path == "/v1/nodes/qualification/status" {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(cp.statusBody))
+				return
+			}
+			if r.URL.Path == "/v1/nodes/qualification/retire" {
+				// The real control plane: no row for the key.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(409)
+				w.Write([]byte(`{"error":"unavailable"}`))
 				return
 			}
 			json.NewEncoder(w).Encode(qualificationStatus{})
@@ -510,8 +613,13 @@ func TestQualificationRecoveryRequiredClass(t *testing.T) {
 		if c.state.Qualification != p || string(before) != string(after) {
 			t.Fatal(tc.name, "retained progress changed")
 		}
-		if e.(*QualificationDeferred).Unwrap().Error() != tc.want.Error() {
-			t.Fatal(tc.name, "message changed")
+		want := tc.want.Error()
+		if tc.want == errQualificationRecoveryPending {
+			// The marker names the retained condition it waits on.
+			want += " (started smoke has no retained receipt)"
+		}
+		if e.(*QualificationDeferred).Unwrap().Error() != want {
+			t.Fatal(tc.name, "message changed", e.(*QualificationDeferred).Unwrap())
 		}
 	}
 	// The messages are what operators and the lab journal observer match.

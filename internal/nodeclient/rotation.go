@@ -21,7 +21,9 @@ type RequestError struct {
 	Status    int
 	Retryable bool
 	// Reason is a typed control-plane refusal reason that node logic acts on;
-	// only reasons a caller recognizes are kept (checkpointPost).
+	// only reasons a caller recognizes are kept (checkpointPost, and the
+	// node's constant text for the typed qualification refusals,
+	// qualificationRefusalReason).
 	Reason string
 }
 
@@ -31,7 +33,8 @@ func (e *RequestError) Error() string { return "control-plane request failed" }
 // because the state it started from changed (errStateChanged).
 func Retryable(err error) bool {
 	var e *RequestError
-	return (errors.As(err, &e) && e.Retryable) || errors.Is(err, errStateChanged)
+	var o *oversizedReply
+	return (errors.As(err, &e) && e.Retryable) || errors.Is(err, errStateChanged) || errors.As(err, &o)
 }
 
 type pendingRotation struct {
@@ -198,8 +201,10 @@ func (c *Client) installRotation(ctx context.Context) ([]byte, error) {
 	rotationKey, keyPEM, csrPEM := p.Key, p.KeyPEM, p.CSRPEM
 	c.mu.Unlock()
 	var result issuedIdentity
+	// The persisted rotation key and CSR make the issuance idempotent: the
+	// control plane returns the same identity for them.
 	if err := c.post(ctx, "/v1/nodes/rotate", map[string]string{"rotation_key": rotationKey, "csr_pem": string(csrPEM)}, &result, true); err != nil {
-		return nil, err
+		return nil, oversizedRetry("rotation", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -245,7 +250,7 @@ func (c *Client) acknowledgeRotation(ctx context.Context) error {
 		Acknowledged bool `json:"acknowledged"`
 	}
 	if err := c.post(ctx, "/v1/nodes/rotate/ack", map[string]string{"rotation_key": rotationKey}, &result, true); err != nil {
-		return err
+		return oversizedRetry("rotation acknowledgement", err)
 	}
 	if !result.Acknowledged {
 		return errors.New("rotation not acknowledged")

@@ -48,7 +48,7 @@ func (f *publicationImportFake) StartPublicationRestore(context.Context, hostrun
 	return hostruntime.PersistentStatus{}, hostruntime.ErrRecoveryRequired
 }
 
-func publicationImportFixture(t *testing.T) (machines.Command, hostruntime.GenerationObservation) {
+func publicationImportFixture(t testing.TB) (machines.Command, hostruntime.GenerationObservation) {
 	t.Helper()
 	g := runtimeObservation()
 	g.Generation.Artifacts.Initrd = strings.Repeat("9", 64)
@@ -220,5 +220,22 @@ func TestPublicationImportUnixWriterMatchesFramedServer(t *testing.T) {
 	spec, _ := c.PublicationRestoreSpec()
 	if err != nil || !found || !status.ValidFor(spec) {
 		t.Fatal("Unix import lookup", found, err)
+	}
+}
+
+// The publication restore and abort routes refuse an undecodable body with
+// their own message (it read "snapshot export" before SEC-14 part 2).
+func TestPublicationRestoreDecodeRefusalMessage(t *testing.T) {
+	trust := fuzzHelperTrust(t)
+	for _, p := range []string{"lookup", "begin", "seal", "abort", "abort-lookup"} {
+		rt := helperRoute{path: publicationRestorePrefix + p, limit: 65536, in: newOf[struct{}]()}
+		got := decodeRefusal(rt, trust)
+		if got.status != 400 || got.body != "invalid publication restore request\n" {
+			t.Errorf("%s: %d %q", rt.path, got.status, got.body)
+		}
+	}
+	got := decodeRefusal(helperRoute{path: snapshotExportPrefix + "begin", limit: 65536, in: newOf[struct{}]()}, trust)
+	if got.status != 400 || got.body != "invalid snapshot export request\n" {
+		t.Errorf("snapshot export: %d %q", got.status, got.body)
 	}
 }

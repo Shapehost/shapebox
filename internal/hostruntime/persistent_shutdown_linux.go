@@ -66,6 +66,7 @@ func (s *persistentSession) Shutdown(ctx context.Context, e ShutdownEvidence, re
 		return e, s.Stop()
 	}
 	// The readiness probe and shutdown ACK use the exact live owner's socket.
+	s.exitRequested = true
 	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	next, protocolErr := shutdownProtocol(requestCtx, e, s.Exec, record)
 	e = next

@@ -2,6 +2,7 @@ package previewgateway
 
 import (
 	"context"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"net"
@@ -11,11 +12,44 @@ import (
 
 // attach owns the pairing, claimed connection, authority watcher and terminal release.
 func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm admission, token, host string) (net.Conn, func(), error) {
+	// Request limits charge the authenticated user (once for an anonymous
+	// admission), then the stream slot and the relay's pending-pairing
+	// reservation are taken for the stored route's user and project, never
+	// the request's. All run inside the attach after authentication and the
+	// open grant's authorization (reboot fence), and before the attachment
+	// row is inserted: a refusal creates no durable attachment (SEC-10,
+	// SEC-60) and a failed authentication charges nothing. The pairing table
+	// is shared per user and project, and each node's in-flight calls per
+	// project, so one tenant's pending pairings (a guest that never accepts
+	// the port) cannot refuse another tenant's attaches.
+	var slot func()
+	var pairing *previewrelay.Pairing
+	var admittedUser, admittedProject string
+	admit := func(user, project, node string) (func(), error) {
+		if e := g.admitPrincipal(adm, token, user); e != nil {
+			return nil, e
+		}
+		release, scope, ok := g.slots.Acquire(user, project)
+		if !ok {
+			return nil, busyError{scope}
+		}
+		pair, scope, ok := g.broker.Reserve(node, user, project)
+		if !ok {
+			release()
+			return nil, busyError{scope}
+		}
+		slot, pairing, admittedUser, admittedProject = release, pair, user, project
+		return func() { pair.Release(); release() }, nil
+	}
 	call, end := context.WithTimeout(ctx, 8*time.Second)
-	a, e := g.store.AttachPreview(call, token, host)
+	a, e := g.store.AttachPreviewAdmitted(call, token, host, admit)
 	end()
+	var limited rateLimitedError
+	var busy busyError
 	if e != nil {
-		g.forgetSession(token)
+		if !errors.As(e, &limited) && !errors.As(e, &busy) {
+			g.forgetSession(token)
+		}
 		return nil, nil, e
 	}
 	release := func() {
@@ -23,41 +57,44 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 		defer end()
 		g.store.ReleasePreviewAttachment(clean, token, host, a.Identity.AttachmentID)
 	}
-	// Request limits: charge the authenticated user (once for an anonymous
-	// admission) before any slot or relay work.
-	if e = g.admitPrincipal(adm, token, a.UserID); e != nil {
-		release()
-		return nil, nil, e
-	}
-	// The project comes from the stored route, never from the request.
-	slot, scope, ok := g.slots.Acquire(a.UserID, a.Identity.Runtime.ProjectID)
-	if !ok {
-		release()
-		return nil, nil, busyError{scope}
+	// discard removes an attachment whose open never reached a node, so it
+	// does not count toward the route's retained bound (SEC-60).
+	discard := func() {
+		clean, end := context.WithTimeout(context.Background(), 5*time.Second)
+		defer end()
+		if g.store.DiscardPreviewAttachment(clean, token, host, a.Identity.AttachmentID) != nil {
+			// Never leave it live: revoked, it is at least not renewable.
+			g.store.ReleasePreviewAttachment(clean, token, host, a.Identity.AttachmentID)
+		}
 	}
 	handedOff := false
 	defer func() {
-		if !handedOff {
+		if !handedOff && slot != nil {
 			slot()
 		}
 	}()
+	// Fail closed: the attachment must belong to the owner that was charged
+	// and admitted.
+	if slot == nil || pairing == nil || a.UserID != admittedUser || a.Identity.Runtime.ProjectID != admittedProject {
+		if pairing != nil {
+			pairing.Release()
+		}
+		release()
+		return nil, nil, errUnavailable
+	}
 	q := guestpreview.Open{Version: 1, Identity: a.Identity, ExpiresAt: a.ExpiresAt}
-	call, end = context.WithTimeout(ctx, 8*time.Second)
-	grant, e := g.store.AuthorizePreviewRequest(call, token, host, q.Request())
-	end()
-	if e != nil {
-		release()
-		return nil, nil, e
-	}
 	hash, _ := q.SHA256()
-	nonce, data, cleanup, e := g.broker.Prepare(ctx, a.Identity.NodeID, a.Identity.AttachmentID, hash)
+	nonce, data, cleanup, e := pairing.Prepare(ctx, a.Identity.NodeID, a.Identity.AttachmentID, hash)
 	if e != nil {
-		release()
+		discard()
 		return nil, nil, e
 	}
-	_, _, e = g.broker.Call(ctx, a.Identity.NodeID, previewrelay.Request{Open: &q, Grant: grant, Nonce: nonce})
+	_, _, e = g.broker.Call(ctx, a.Identity.NodeID, previewrelay.Request{Open: &q, Grant: a.OpenGrant, Nonce: nonce})
 	if e != nil {
 		cleanup()
+		if previewrelay.Unsent(e) {
+			discard()
+		}
 		return nil, nil, e
 	}
 	var raw net.Conn

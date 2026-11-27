@@ -275,10 +275,14 @@ func TestRefusedQualificationChallengeRepeatsSameKey(t *testing.T) {
 // challenge, the reply was lost, and the challenge expired (the real control
 // plane then answers 409 unavailable for that key forever); recovery retires
 // it and a fresh qualification follows. "Unknown key" (the 1,024 cap, or any
-// refusal before a row exists): recovery cannot prove absence, refuses, and
-// leaves its retirement marker, so the agent stops asking for the challenge
-// even after the control plane would issue it. That is why the page says not
-// to run recovery for a key the control plane does not know.
+// refusal before a row exists): nothing was issued for the key, so there is
+// nothing to retire. Recovery used to stop with "absence is unresolved" and
+// leave its retirement marker, so the agent reported "recovery pending" for
+// good and never asked for the challenge again (the #606 trap). Now it clears
+// its own marker, keeps the key (a delayed challenge for it stays idempotent)
+// and returns the typed qualificationKeyUnknown: the refusal is visible again
+// at the next heartbeat, and the same key heals once the control plane issues
+// it.
 func TestRefusedQualificationChallengeRecovery(t *testing.T) {
 	g := testQualificationObservation()
 	for _, known := range []bool{true, false} {
@@ -310,20 +314,40 @@ func TestRefusedQualificationChallengeRecovery(t *testing.T) {
 			}
 			e := c.RecoverQualification(context.Background())
 			if !known {
-				if e == nil || e.Error() != "qualification challenge absence is unresolved; progress retained" {
+				if !QualificationKeyUnknown(e) || QualificationRecoveryRequired(e) || Retryable(e) || e.Error() != errQualificationKeyUnknown.Error() {
 					t.Fatal("recovery of an unknown key", e)
 				}
+				if p := c.state.Qualification; p == nil || p.Key != key || p.Challenge != nil || p.RetirementKey != "" || p.Retirement != nil {
+					t.Fatal("unknown key: marker kept or key replaced")
+				}
 				cp.mu.Lock()
-				cp.refuseChallenge = 0
+				if cp.retires != 0 || len(cp.retired) != 0 {
+					t.Fatal("retirement requested for an unknown key")
+				}
 				before := cp.challenges
 				cp.mu.Unlock()
-				if e := c.Heartbeat(context.Background()); !HeartbeatAccepted(e) || !errors.Is(e, errQualificationRecoveryPending) {
-					t.Fatal("after refused recovery", e)
+				// The original reason is visible again, and the same request
+				// (same key) is repeated.
+				if e := c.Heartbeat(context.Background()); !HeartbeatAccepted(e) || !QualificationRefused(e) || errors.Is(e, errQualificationRecoveryPending) {
+					t.Fatal("after unknown-key recovery", e)
+				}
+				cp.mu.Lock()
+				if cp.challenges != before+1 || cp.keys != nil {
+					t.Fatal("refused challenge not repeated", cp.challenges-before)
+				}
+				cp.refuseChallenge = 0
+				cp.mu.Unlock()
+				// Repeating recovery is idempotent.
+				if e := c.RecoverQualification(context.Background()); !QualificationKeyUnknown(e) {
+					t.Fatal("repeated unknown-key recovery", e)
+				}
+				if e := c.Heartbeat(context.Background()); e != nil {
+					t.Fatal("same key after the control plane is fixed", e)
 				}
 				cp.mu.Lock()
 				defer cp.mu.Unlock()
-				if p := c.state.Qualification; cp.challenges != before || smokes != 0 || p.Key != key || p.Challenge != nil || p.RetirementKey == "" {
-					t.Fatal("refused recovery did not leave key-only progress behind its marker", cp.challenges-before, smokes)
+				if p := c.state.Qualification; p.Key != key || p.Accepted == nil || smokes != 1 || len(cp.keys) != 1 || cp.keys[0] != key || cp.retires != 0 {
+					t.Fatal("unknown key did not heal with the same key", smokes)
 				}
 				return
 			}
@@ -491,8 +515,10 @@ func TestUnverifiedCleanupReceiptNeverRetained(t *testing.T) {
 	if smokes != 2 {
 		t.Fatal("expected one replay per process", smokes)
 	}
-	// A generation change does not finish the attempt: it waits as the
-	// previous generation's unresolved attempt, and nothing runs.
+	// A generation change does not finish the attempt: the helper's history
+	// is read once (read-only) and holds only the unverified receipt, so the
+	// attempt waits as the previous generation's unresolved attempt, and
+	// nothing runs.
 	mu.Lock()
 	current = g2
 	mu.Unlock()
@@ -506,7 +532,7 @@ func TestUnverifiedCleanupReceiptNeverRetained(t *testing.T) {
 	c.Close()
 	c = open()
 	e := c.RecoverQualification(context.Background())
-	if !QualificationReceiptUnusable(e) || !strings.Contains(e.Error(), unusableCleanupUnverified) || lookups != 1 {
+	if !QualificationReceiptUnusable(e) || !strings.Contains(e.Error(), unusableCleanupUnverified) || lookups != 2 {
 		t.Fatal("recovery accepted an unverified receipt", e, lookups)
 	}
 	p := c.state.Qualification
@@ -586,9 +612,16 @@ func TestQualificationRefusedAndUnusableClass(t *testing.T) {
 		"unclean":      {uncleanFailedReceipt(q, g), unusableCleanupUnverified},
 		"other gen":    {testQualificationReceipt(q, other), unusableMismatch},
 		"other op":     {wrongOp, unusableMismatch},
-		"unclean, gen": {uncleanFailedReceipt(q, other), unusableMismatch},
+		// Unverified cleanup outranks the generation mismatch: it is the
+		// condition that needs host inspection.
+		"unclean, gen": {uncleanFailedReceipt(q, other), unusableCleanupUnverified},
 	} {
 		u := unusableReceipt(p, tc.r)
+		// Only a clean receipt for the operation that differs in its host
+		// generation is the abandonable other-generation receipt.
+		if otherGenerationReceipt(p, tc.r) != (name == "other gen") {
+			t.Fatal(name, "other-generation predicate")
+		}
 		if (u == nil) != (tc.want == "") || (u != nil && (u.reason != tc.want || u.challenge != q.ID)) {
 			t.Fatal(name, u)
 		}

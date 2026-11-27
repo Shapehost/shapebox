@@ -31,6 +31,9 @@ type qualificationLane struct {
 	residue  func(context.Context, Profile) error
 	// retention counts the retention prunes' outcomes (guarded by f.mu).
 	retention qualificationRetentionState
+	// probeRetryReport receives the smoke's allow-probe retry decisions
+	// (guarded by f.mu); nil drops them.
+	probeRetryReport func(AllowProbeRetryEvent)
 }
 
 func laneJournalClean(ctx context.Context, p Profile) error {
@@ -131,6 +134,7 @@ func (f *PersistentFleet) qualificationCapacity(active, retained int64) error {
 	return f.qualificationResourceCapacity(active*768, retained*768)
 }
 func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64) error {
+	tenantMiB, qualificationMiB := memoryMiB, int64(0)
 	if f.qualification != nil {
 		if f.qualification.blocked {
 			return ErrRecoveryRequired
@@ -144,8 +148,13 @@ func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64
 				return e
 			}
 		}
-		memoryMiB += f.qualification.reserve.MemoryMiB
+		qualificationMiB = f.qualification.reserve.MemoryMiB
+		memoryMiB += qualificationMiB
 		diskMiB += f.qualification.reserve.DiskMiB
+	}
+	// Qualification runtimes live in the smoke parent, not under persistent.
+	if e := f.ancestorCapacity(tenantMiB, qualificationMiB); e != nil {
+		return e
 	}
 	check := fleetHostResourceCapacity
 	if f.qualification != nil && f.qualification.capacity != nil {
@@ -228,7 +237,16 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 	} else {
 		events = append(events, lane.retention.record(retentionHistory, nil, true))
 	}
+	// The tenant network prune (tenant_network_retention_linux.go) runs after
+	// the history prune released the lane and pool locks. It reads no
+	// qualification record, so it runs whatever the other prunes did.
+	pool, tenantErr := f.pruneTenantNetworkHistoryLocked(ctx)
+	events = append(events, lane.retention.record(retentionTenantNetwork, tenantErr, false), lane.retention.observePool(pool.Occupancy))
+	if pruneErr == nil {
+		pruneErr = tenantErr
+	}
 	report := lane.retention.report
+	probeRetryReport := lane.probeRetryReport
 	lane.done = make(chan struct{})
 	done := lane.done
 	p := lane.profile
@@ -238,7 +256,7 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 			report(*event)
 		}
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(withAllowProbeRetryReport(ctx, probeRetryReport))
 	stop := context.AfterFunc(f.ctx, cancel)
 	var receipt Receipt
 	runErr := lane.clean(runCtx)

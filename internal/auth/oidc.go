@@ -7,8 +7,11 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 const oidcFlowLock int64 = 4703805602101185878
@@ -113,6 +116,22 @@ func (s *Service) UnbindOIDC(ctx context.Context, issuer, subject string) error 
 // LoginOIDC accepts only a subject already authenticated by the configured
 // provider verifier. It does not validate remote tokens itself.
 func (s *Service) LoginOIDC(ctx context.Context, issuer, subject string) (LoginResult, error) {
+	return s.LoginOIDCWith(ctx, issuer, subject, OIDCLoginOptions{})
+}
+
+// OIDCLoginOptions carry the authentication_policy decision for one verified
+// OIDC login. The zero value is the unrestricted login of LoginOIDC.
+type OIDCLoginOptions struct {
+	// RefusePlatformAdmin refuses the login (ErrAuthenticationStrength) when
+	// the mapped account is a platform administrator: the token failed the
+	// stricter platform_admin requirement.
+	RefusePlatformAdmin bool
+	// AuthenticatedAt is the token's auth_time; when set it becomes the
+	// session's created_at (capped at now) for max_auth_age step-up.
+	AuthenticatedAt time.Time
+}
+
+func (s *Service) LoginOIDCWith(ctx context.Context, issuer, subject string, o OIDCLoginOptions) (LoginResult, error) {
 	if !validOIDCIdentity(issuer, subject) {
 		return LoginResult{}, ErrUnauthorized
 	}
@@ -125,11 +144,14 @@ func (s *Service) LoginOIDC(ctx context.Context, issuer, subject string) (LoginR
 	if e != nil {
 		return LoginResult{}, e
 	}
-	result, e := s.newSession(ctx, tx, user)
+	if o.RefusePlatformAdmin && user.PlatformAdmin {
+		return LoginResult{}, ErrAuthenticationStrength
+	}
+	result, e := s.newSessionAt(ctx, tx, user, o.AuthenticatedAt)
 	if e != nil {
 		return LoginResult{}, e
 	}
-	if e = tx.Commit(); e != nil {
+	if e = audit.RecordAndCommit(ctx, tx, loginEvent(user, audit.AuthnOIDC, result.SessionID)); e != nil {
 		return LoginResult{}, e
 	}
 	return result, nil

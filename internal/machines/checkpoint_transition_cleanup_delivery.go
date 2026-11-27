@@ -13,7 +13,7 @@ import (
 func transitionCleanupNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (CheckpointOperation, TransitionCleanupOperation, error) {
 	op, err := readTransitionCleanup(ctx, tx, operation)
 	if err != nil {
-		return CheckpointOperation{}, op, err
+		return CheckpointOperation{}, op, nodeRecord(err)
 	}
 	cp, err := checkpointNode(ctx, tx, leaf, op.CheckpointID)
 	if err != nil {

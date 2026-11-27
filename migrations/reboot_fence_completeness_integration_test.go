@@ -55,6 +55,39 @@ var rebootFenceExemptTables = map[string]string{
 	// Transition cancellations (0068) resolve the canceled attempt's machine
 	// like the generic history fence.
 	"checkpoint_transition_cancellations": "cancellation of an admitted, never-authorized transition attempt; own reboot fence trigger",
+	// Qualification tombstones (0069) are body-less records of pruned
+	// node_qualifications rows: node scoped, like the rows they replace.
+	"node_qualification_tombstones": "pruned node qualification challenges; node scoped, no machine lineage",
+	// Publication journal retention (0070). A retirement confirms an already
+	// settled outcome so the node can free its journal record; it changes no
+	// outcome, hold or charge, and the receipts it binds (0022/0023) are not
+	// fenced either. Tombstones and collection stay fenced as before.
+	"snapshot_publication_journal_retirements":   "node journal retirement of a settled publication; changes no outcome, hold or charge",
+	"snapshot_publication_cancellation_refusals": "typed node refusal of a cancellation; evidence only, grants and changes nothing",
+	"snapshot_publication_collector_reports":     "destination identity a collector last reported; node scoped, no machine lineage",
+	// Qualification anchors (0071) are the body-less ledger of compacted
+	// generation anchors: node scoped, like the tombstones they point to.
+	"node_qualification_anchors": "compacted generation anchors; node scoped, no machine lineage",
+	// Certificate recovery cancellations (INS-08) audit administrator
+	// cancellation of a node's recovery ticket: node scoped.
+	"node_certificate_recovery_cancellations": "cancelled node certificate recovery tickets; node scoped, no machine lineage",
+	// Resume failure causes (0074, CKP-12) are a node's typed diagnostic of
+	// its own failed attempt. The only writer goes through checkpointNode,
+	// which already refuses a reboot-fenced machine.
+	"checkpoint_resume_failures": "typed diagnostic cause of a failed resume attempt; evidence only, grants and changes nothing",
+	// Dead-VMM observations (0077, INS-40) are a node's typed exit class of
+	// its own machine's current incarnation. The only writer calls
+	// rebootUnfenced, which refuses a reboot-fenced machine.
+	"machine_vmm_exits": "typed exit class of a dead VMM; evidence only, grants, starts and releases nothing",
+	// The SEC-07 audit chain (0078) records actions; each is written in the
+	// transaction of an action whose own tables carry the fence, and a
+	// fenced action that rolls back takes its event with it.
+	"audit_events":     "append-only audit record of actions; grants and changes nothing",
+	"audit_chain_head": "audit chain tip; grants and changes nothing",
+	// Node CA rotation state (0079, OPS-05 K2b) is installation scoped: the
+	// control plane's rotation phase and the node CAs it retired.
+	"node_ca_rotation": "installation-scoped node CA rotation phase; no machine lineage",
+	"node_ca_retired":  "retired node CA identities; installation scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
@@ -159,7 +192,7 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw

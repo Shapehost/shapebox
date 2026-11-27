@@ -54,6 +54,10 @@ func (r *Registry) MustCounter(o Opts) *CounterVec {
 // With returns the counter for the label values, or nil when refused.
 func (c *CounterVec) With(values ...string) *Counter { return c.with(values) }
 
+func (c *CounterVec) info() FamilyInfo {
+	return FamilyInfo{Name: c.opts.Name, Kind: "counter", Labels: append([]string(nil), c.opts.Labels...)}
+}
+
 func (c *CounterVec) write(b *bytes.Buffer) {
 	writeHeader(b, c.opts.Name, c.opts.Help, "counter")
 	for _, e := range c.sorted() {
@@ -149,6 +153,10 @@ func (g *GaugeVec) Replace(samples []Sample) int {
 	return refused
 }
 
+func (g *GaugeVec) info() FamilyInfo {
+	return FamilyInfo{Name: g.opts.Name, Kind: "gauge", Labels: append([]string(nil), g.opts.Labels...)}
+}
+
 func (g *GaugeVec) write(b *bytes.Buffer) {
 	writeHeader(b, g.opts.Name, g.opts.Help, "gauge")
 	for _, e := range g.sorted() {
@@ -228,6 +236,10 @@ func (r *Registry) MustHistogram(o Opts, buckets []float64) *HistogramVec {
 // With returns the histogram for the label values, or nil when refused.
 func (h *HistogramVec) With(values ...string) *Histogram { return h.with(values) }
 
+func (h *HistogramVec) info() FamilyInfo {
+	return FamilyInfo{Name: h.opts.Name, Kind: "histogram", Labels: append([]string(nil), h.opts.Labels...)}
+}
+
 func (h *HistogramVec) write(b *bytes.Buffer) {
 	name := h.opts.Name
 	writeHeader(b, name, h.opts.Help, "histogram")
@@ -246,3 +258,27 @@ func (h *HistogramVec) write(b *bytes.Buffer) {
 		writeSample(b, name+"_count", h.opts.Labels, e.values, "", "", float64(count))
 	}
 }
+
+// AddBucketed merges observations that were already counted into this
+// histogram's buckets elsewhere (for example by the privileged helper, whose
+// counts the node agent re-exports). counts[i] is the number of new
+// observations in finite bucket i alone (not cumulative), overflow the number
+// above the last finite bound, and sum their total. It refuses, changing
+// nothing, when the bucket layout differs or sum is negative or not finite.
+func (h *Histogram) AddBucketed(counts []uint64, overflow uint64, sum float64) bool {
+	if h == nil || len(counts) != len(h.upper) || math.IsNaN(sum) || math.IsInf(sum, 0) || sum < 0 {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, n := range counts {
+		h.counts[i] += n
+		h.count += n
+	}
+	h.count += overflow
+	h.sum += sum
+	return true
+}
+
+// Buckets returns the histogram's finite upper bounds.
+func (h *HistogramVec) Buckets() []float64 { return append([]float64(nil), h.upper...) }
