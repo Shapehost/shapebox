@@ -252,6 +252,7 @@ func run() error {
 			return errors.New("metrics initialization failed")
 		}
 		handler = observability.http.Wrap(handler)
+		observability.setOutboxAlertTableBytes(cfg.OutboxAlertTableBytes)
 	}
 	reportAuthority(os.Stderr, observability, authority, time.Now())
 	if observability != nil && nodeStore != nil {

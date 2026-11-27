@@ -80,8 +80,12 @@ read-only.
 | `agents_cloud_capacity_allocatable` | gauge | `resource` (vcpu, memory_mib, disk_mib); summed over non-revoked nodes that are not in maintenance |
 | `agents_cloud_capacity_reserved` | gauge | `resource`; uses the same accounting as admission (`usageWhere`), summed over all nodes |
 | `agents_cloud_capacity_reserved_machines` | gauge | — |
-| `agents_cloud_outbox_pending_events` | gauge | — |
-| `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | — |
+| `agents_cloud_outbox_pending_events` | gauge | —: rows with `delivered_at` unset, which is almost every row ever written (see below) |
+| `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | —: age of the oldest such row, about the age of the installation |
+| `agents_cloud_database_table_bytes` | gauge | `table` (outbox_events, machine_runtime_observations, other): `pg_total_relation_size` of the table, with its indexes and TOAST (OPS-12) |
+| `agents_cloud_database_table_rows_estimated` | gauge | `table`: planner row estimate `pg_class.reltuples`; absent before the table's first `ANALYZE` |
+| `agents_cloud_database_table_stats_age_seconds` | gauge | `table`: seconds since the last `ANALYZE` or autoanalyze, so the age of the estimate; absent when never analyzed |
+| `agents_cloud_outbox_alert_table_bytes` | gauge | —: the configured `outbox_alert_table_bytes`; NaN while unset, so `AgentsCloudOutboxTableLarge` is off |
 | `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, metrics_snapshot) |
 | `agents_cloud_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
 | `agents_cloud_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
@@ -128,9 +132,23 @@ How to read some of these:
   with table size: about 49 ms at 1M operations on the lab host (84 ms
   without the index). That is acceptable at 30s intervals; operation-history
   retention is decision D-06 (OPS-14).
-- **Outbox backlog:** no outbox dispatcher runs in the shipped binaries yet,
-  so this backlog grows over time. That is the backlog metric working, not a
-  fault in it.
+- **Outbox "pending" is not a queue backlog.** `outbox_events` is the
+  operation event history the events API replays, the store of each
+  operation's original node command, and a log of `machine.runtime_observed`
+  rows that nothing reads ([OPS-12 design](design/outbox-retention.md) §1).
+  No production code claims or acknowledges rows, so almost every row ever
+  written counts as pending, and the oldest pending age is about the age of
+  the installation. Rising values are expected and are not a fault. A row's
+  `delivered_at` does not mean it can be pruned. The count visits every
+  pending row, so its cost grows with the table. For size, use
+  `agents_cloud_database_table_bytes` (below).
+- **Table size** (`agents_cloud_database_table_*`) is read from the
+  PostgreSQL catalog at constant cost for the two tables that grow without
+  bound: `outbox_events` and `machine_runtime_observations` (one row per
+  runtime report, at most about 2,880 rows a day per running machine). The
+  row count is the planner estimate (`pg_class.reltuples`), absent before the
+  first `ANALYZE`, and `..._stats_age_seconds` says how old that estimate is.
+  Nothing prunes either table yet (OPS-12, OPS-14).
 - **Reserved vs. allocatable:** reserved capacity on maintenance or revoked
   nodes still counts as reserved, so reserved can exceed allocatable.
 - **Holds** follow admission accounting (`usageWhere`) table by table. The
@@ -496,6 +514,7 @@ not tuned on an installed system.
 | Control plane down; migration drift (refused start) | [`AgentsCloudControlPlaneDown`](runbooks/alerts.md#agentscloudcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
 | PostgreSQL unreachable | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
 | PostgreSQL read-only (OPS-07 condition) | [`AgentsCloudDatabaseReadOnly`](runbooks/alerts.md#agentsclouddatabasereadonly) | `agents_cloud_database_read_only` (CP) | = 1 for 2m | critical |
+| Outbox table size (OPS-12, opt-in) | [`AgentsCloudOutboxTableLarge`](runbooks/alerts.md#agentscloudoutboxtablelarge) | `agents_cloud_database_table_bytes{table="outbox_events"}` vs `agents_cloud_outbox_alert_table_bytes` (CP) | above the configured `outbox_alert_table_bytes` for 1h; never while unset (no default) | warning |
 | | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | > 2 in 15m (30 s loops), for 5m | warning |
 | API 5xx rate | [`AgentsCloudAPIErrorRateHigh`](runbooks/alerts.md#agentscloudapierrorratehigh) | `agents_cloud_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
 | | `AgentsCloudAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
