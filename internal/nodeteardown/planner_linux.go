@@ -67,6 +67,7 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 	}
 	defer fs.close()
 	p := &planner{ctx: ctx, env: env, fs: fs, ip: ip, layout: serviceinstall.TeardownLayoutOf(ip), objects: map[string]Object{}}
+	fs.owned = map[string]uint32{p.layout.State: env.ServiceUID}
 	data := p.layout.DataDir
 	dataObs, err := fs.lookup(data)
 	if err != nil {

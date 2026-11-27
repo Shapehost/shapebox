@@ -29,6 +29,10 @@ var errAbsent = errors.New("absent")
 type fsys struct {
 	root    int
 	rootUID uint32
+	// owned names directories (absolute, plan constants) that the
+	// service account owns instead of root: DATA/service-agent. Only that
+	// exact directory may be owned by that UID; its ancestors stay root's.
+	owned map[string]uint32
 }
 
 type observed struct {
@@ -83,12 +87,18 @@ func cleanAbs(p string) bool {
 	return true
 }
 
-func (f *fsys) checkAncestor(fd int) error {
+func (f *fsys) checkAncestor(fd int, abs string) error {
 	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != f.rootUID || st.Mode&0022 != 0 {
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0022 != 0 {
 		return errUnsafeAncestor
 	}
-	return nil
+	if st.Uid == f.rootUID {
+		return nil
+	}
+	if uid, ok := f.owned[abs]; ok && st.Uid == uid {
+		return nil
+	}
+	return errUnsafeAncestor
 }
 
 // openDir opens the directory abs itself (every component checked as an
@@ -102,7 +112,7 @@ func (f *fsys) openDir(abs string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	for _, c := range parts {
+	for i, c := range parts {
 		next, err := unix.Openat(fd, c, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		unix.Close(fd)
 		if errors.Is(err, unix.ENOENT) {
@@ -113,7 +123,7 @@ func (f *fsys) openDir(abs string) (int, error) {
 			return -1, errUnsafeAncestor
 		}
 		fd = next
-		if err = f.checkAncestor(fd); err != nil {
+		if err = f.checkAncestor(fd, "/"+strings.Join(parts[:i+1], "/")); err != nil {
 			unix.Close(fd)
 			return -1, err
 		}

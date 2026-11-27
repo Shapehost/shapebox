@@ -238,6 +238,9 @@ func DecodeInstallCompletion(p Plan, b []byte) (InstallCompletion, error) {
 // SealPlan recomputes the derived fields of p (unit bytes, action list and
 // digest). It grants nothing: ValidatePlan still checks the result.
 func SealPlan(p Plan) Plan {
+	if p.Forwarding != nil {
+		p.Forwarding.Unit = networkUnit(p)
+	}
 	p.NodeUnit, p.HelperUnit = renderUnits(p)
 	p.ProposedActions = actions(p)
 	p.Digest = planHash(p)
@@ -269,4 +272,26 @@ func ParsePlan(b []byte) (Plan, error) {
 		return p, e
 	}
 	return p, ValidatePlan(p)
+}
+
+// InstalledFileBytes returns the bytes Apply writes for a file the plan alone
+// fixes (units, helper.json, network.json, publication-backend.json). Pinned
+// inputs, derived files and secrets are not returned.
+func InstalledFileBytes(p Plan, path string) ([]byte, bool) {
+	switch {
+	case path == unitPath(nodeUnitName):
+		return []byte(p.NodeUnit), true
+	case path == unitPath(helperUnitName):
+		return []byte(p.HelperUnit), true
+	case path == configRoot+"/helper.json":
+		return helperConfigBytes(p), true
+	case path == unitPath(networkUnitName) && p.Forwarding != nil:
+		return []byte(p.Forwarding.Unit), true
+	case path == networkConfigPath && p.Forwarding != nil:
+		b, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
+		return b, true
+	case path == configRoot+"/publication-backend.json" && p.Publication != nil:
+		return generatedPublicationBackend(p.Publication), true
+	}
+	return nil, false
 }

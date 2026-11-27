@@ -119,7 +119,12 @@ func (p *planner) classifyWorkspace() {
 			}
 			return
 		}
-		evidence = "drain verifier passed; inventory reader accepted the root: request sha256 " + p.env.InventoryRequestSHA256 + ", graph sha256 " + graph.SHA256()
+		graphSHA := graph.SHA256()
+		if graphSHA == "" || !sha256Text(p.env.InventoryRequestSHA256) {
+			p.refuse(ws, ReasonInventoryRefused, "")
+			return
+		}
+		evidence = "drain verifier passed; inventory reader accepted the root: request sha256 " + p.env.InventoryRequestSHA256 + ", graph sha256 " + graphSHA
 	}
 	p.objects[ws] = Object{Path: ws, Class: ClassRuntime, Evidence: evidence, State: "present", Disposition: DispositionRetain, Identity: id}
 	p.retained = append(p.retained, Retained{Object: ws, Reason: "runtime workspace retained until the data-retention decision (Q1)"})
@@ -234,4 +239,16 @@ func (p *planner) workspaceFamilies(ws string) ([]string, []string, bool) {
 	}
 	walk(fd, "", 0)
 	return owners, rootChildren, ok
+}
+
+func sha256Text(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
