@@ -137,6 +137,7 @@ func (c *Client) terminalRelayOnce(parent context.Context, link relayLink) error
 	if e != nil {
 		return errors.New("terminal relay identity unavailable")
 	}
+	countRelayTraffic(transport, RelayTerminal)
 	defer transport.CloseIdleConnections()
 	block, _ := pem.Decode(cert)
 	if block == nil {

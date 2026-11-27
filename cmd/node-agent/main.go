@@ -381,6 +381,14 @@ func run(args []string) error {
 		defer stopMetrics()
 		nodeclient.SetRelayObserver(observability.relay)
 		defer nodeclient.SetRelayObserver(nil)
+		nodeclient.SetRelayTrafficObserver(observability.relayTraffic())
+		defer nodeclient.SetRelayTrafficObserver(nodeclient.RelayTrafficObserver{})
+		if cfg.HelperSocket != "" {
+			socket := cfg.HelperSocket
+			go observability.pollHelper(ctx, helperPollInterval, func(ctx context.Context) (localhelper.ProcessMetrics, error) {
+				return localhelper.ProcessMetricsOf(ctx, socket)
+			})
+		}
 	}
 	if args[0] == "runtime-delete" {
 		receipt, e := client.DeleteRuntime(ctx, *operation)
