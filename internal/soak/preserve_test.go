@@ -309,6 +309,28 @@ func TestPreserveKeepsSnapshotsOfFailedMachine(t *testing.T) {
 	}
 }
 
+func TestPreserveKeepsSnapshotWhoseCreateFailed(t *testing.T) {
+	f := newFakeCluster()
+	f.snapshotStuck = true
+	_, c := runPreserve(t, context.Background(), f, true, func(c *Config) {
+		c.Workers, c.MaxMachines, c.SessionWorkers = 1, 1, 0
+		c.Mix = Mix{Create: 1, Snapshot: 1000}
+		c.ActionTimeout = Duration{200 * time.Millisecond}
+	})
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Failure.Action != "snapshot_create" || p.Failure.Error != "timeout" || len(p.Kept) != 1 || len(p.Kept[0].Snapshots) != 1 {
+		t.Fatalf("record: %+v", p)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st := f.snapshots[p.Kept[0].Snapshots[0]]; st != "creating" {
+		t.Fatalf("kept snapshot was deleted: %q", st)
+	}
+}
+
 func TestPreserveRealFailureAfterSignalKeepsMachine(t *testing.T) {
 	f := newFakeCluster()
 	// The signal arrives during m0001's suspend; the resume that follows

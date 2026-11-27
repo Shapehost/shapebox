@@ -36,8 +36,10 @@ type fakeCluster struct {
 	// failAct, when it returns true, sends the machine to
 	// recovery_required instead of applying action. Called with mu held.
 	failAct func(f *fakeCluster, action, machine string) bool
-	// failSnapshotDelete refuses snapshot deletes.
+	// failSnapshotDelete refuses snapshot deletes; snapshotStuck leaves new
+	// snapshots "creating".
 	failSnapshotDelete bool
+	snapshotStuck      bool
 	// actLog records every Act call as "action:machine".
 	actLog []string
 	// onAct runs (without mu) before every Act call.
@@ -117,6 +119,9 @@ func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (strin
 	}
 	id := f.id("s")
 	f.snapshots[id] = "ready"
+	if f.snapshotStuck {
+		f.snapshots[id] = "creating"
+	}
 	return id, "", nil
 }
 
