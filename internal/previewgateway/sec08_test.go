@@ -1,6 +1,7 @@
 package previewgateway
 
 import (
+	"bufio"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -193,6 +194,55 @@ func TestSEC08GuestCookiesStayHostOnly(t *testing.T) {
 	for _, cookie := range []string{"app=x; domain=preview.test", "app=x; Domain=.preview.test", "app=x; Domain=" + host, "__HOST-agents-cloud-preview=x; Secure; Path=/", "Agents-Cloud-Session=x; Secure", "__host-agents-other=x; Secure; Path=/", "app=x;  domain = .preview.test", "app=x; Domain =preview.test", "app=x;\tDOMAIN\t=\tpreview.test"} {
 		if sanitizeResponse(&http.Response{Header: http.Header{"Set-Cookie": {"ok=1; Secure", cookie}}}) == nil {
 			t.Fatal("accepted", cookie)
+		}
+	}
+	// SEC-77: a browser splits the attributes at ';', trims SP and HTAB around
+	// each name and value and matches the name case-insensitively (RFC 6265
+	// section 5.2); the last Domain wins and a leading dot is dropped. Any
+	// non-empty Domain in any attribute position is refused, quoted or not.
+	for _, cookie := range []string{
+		"app=x; dOmAiN=preview.test",
+		"app=x;Domain=preview.test",
+		"app=x; Domain=preview.test;",
+		"app=x; Domain=; Domain=preview.test",
+		"app=x; Domain=preview.test; Domain=",
+		"app=x; Domain=preview.test; Domain=" + host,
+		`app=x; Domain="preview.test"`,
+		"app=x; Domain=..preview.test",
+		"app=x; junk; a=b=c; ;; Domain =preview.test",
+		"app=x; Secure; HttpOnly; SameSite=None; \tDomain\t= preview.test \t",
+		"app=x; Domain=pr\u00e9view.test",
+		"app=x; Domain=preview.test\u00a0",
+		"app=x; Domain==preview.test",
+		" __Host-Agents-Cloud-Preview =x; Secure; Path=/",
+		"AGENTS-CLOUD=x",
+		"=x",
+		"noequals",
+		"",
+	} {
+		if sanitizeResponse(&http.Response{Header: http.Header{"Set-Cookie": {"ok=1; Secure", cookie}}}) == nil {
+			t.Fatalf("accepted %q", cookie)
+		}
+	}
+	// A folded header line arrives joined; it is refused like any other.
+	folded, e := http.ReadResponse(bufio.NewReader(strings.NewReader("HTTP/1.1 200 OK\r\nSet-Cookie: ok=1\r\nSet-Cookie: app=x;\r\n Domain=preview.test\r\nContent-Length: 0\r\n\r\n")), nil)
+	if e == nil && sanitizeResponse(folded) == nil {
+		t.Fatal("accepted a folded Domain attribute", folded.Header.Values("Set-Cookie"))
+	}
+	// Host-only cookies stay usable: a missing or empty Domain is ignored by
+	// browsers, and the guest may use its own __Host- and __Secure- names.
+	for _, cookie := range []string{
+		"app=x",
+		"app=x; Domain=",
+		"app=x; Domain",
+		"app=x; Domain= \t",
+		"app=x; Path=/a; Secure; HttpOnly; SameSite=Lax; Max-Age=60",
+		"__Host-app=x; Secure; Path=/",
+		"__Secure-app=x; Secure",
+		"app=x; mydomain=preview.test",
+	} {
+		if e := sanitizeResponse(&http.Response{Header: http.Header{"Set-Cookie": {"ok=1; Secure", cookie}}}); e != nil {
+			t.Fatalf("refused host-only %q: %v", cookie, e)
 		}
 	}
 	h := http.Header{"Cookie": {"__HOST-AGENTS-CLOUD-PREVIEW=a; AGENTS-CLOUD-x=b; app=c"}}

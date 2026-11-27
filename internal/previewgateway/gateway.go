@@ -252,8 +252,28 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		security(w)
 		http.Error(w, "preview upstream unavailable", 502)
 	}}
-	proxy.ServeHTTP(w, r)
+	proxy.ServeHTTP(noInformational{w}, r)
 }
+
+// noInformational drops the guest's informational (1xx) answers, such as 103
+// Early Hints. httputil.ReverseProxy copies a 1xx answer's headers to the
+// client before ModifyResponse runs, so a forwarded 1xx would carry a guest
+// Set-Cookie, Clear-Site-Data or Alt-Svc past sanitizeResponse. The headers
+// the proxy copied for the dropped answer are cleared, so none of them can
+// reach the final response either. 101 is not an informational answer here:
+// the proxy hands an upgrade over after ModifyResponse.
+type noInformational struct{ http.ResponseWriter }
+
+func (w noInformational) WriteHeader(code int) {
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		clear(w.ResponseWriter.Header())
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach Flush and Hijack.
+func (w noInformational) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func securityHeader(h http.Header) {
 	h.Set("Strict-Transport-Security", hsts)
 	h.Set("Cache-Control", "no-store")
