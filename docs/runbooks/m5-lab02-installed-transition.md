@@ -6973,8 +6973,8 @@ form. r4 gets a new `Installation`, `InstallM520261127`
 `InstallM520261122` (the W2′ install) and `InstallM5W5Abandon` (M-B, derived
 from it, still `CurrentM5Abandon`) are unchanged records, as are
 `InstallM520261120` and `InstallM5W3cAbandon`. The values come from the
-[W2″ report](../reports/m5-lab02-w2pp-2026-11-27.md) (PR #777, head
-`5766f0f8`; re-run r3, its "What step 9 needs from D" table) and the
+[W2″ report](../reports/m5-lab02-w2pp-2026-11-27.md) (PR #777, merged
+`126645da`, head `a272293b`; re-run r3, its "What step 9 needs from D" table) and the
 [W1″ report](../reports/m5-lab02-w1pp-2026-11-27.md). The command starts and
 the route-account receipt were also read from the raw evidence
 `m5-lab02-install-20261127/` outside `private/`. No lab access was used, and
