@@ -31,6 +31,9 @@ func readFiles(t *testing.T, dir string) map[string][]byte {
 		t.Fatal(e)
 	}
 	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
 		raw, e := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if e != nil {
 			t.Fatal(e)
@@ -415,6 +418,93 @@ func TestSEC15SnapshotGrantReplayAcrossHelperRestart(t *testing.T) {
 			}
 			if _, e = os.Lstat(filepath.Join(dir, r.Command.SnapshotID, "root.ext4")); !os.IsNotExist(e) {
 				t.Fatal("replay resurrected the pair", e)
+			}
+		})
+	}
+}
+
+// Publication-restore grants (begin, write, seal) all bind one restore
+// operation. A restarted helper (a new fleet and manager over the same fleet
+// directory and owner workspace) answers an identical seal replay with the
+// recorded prepared status and writes nothing. A replayed write grant after
+// the seal is refused by the late-write fence and leaves the disks
+// unchanged. After a crash between the two prepared records, the seal replay
+// finishes the same seal once. Begin is resumable by design; its crash and
+// reopen are covered by TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort.
+func TestSEC15PublicationRestoreGrantReplayAcrossHelperRestart(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(map[bool]string{false: "sealed", true: "crash-between-prepared-records"}[crash], func(t *testing.T) {
+			f, m, s, a, b := importTestPair(t)
+			ctx := context.Background()
+			for _, w := range []struct {
+				role string
+				data []byte
+			}{{"root", a}, {"data", b}} {
+				if e := f.WritePublicationRestoreChunk(ctx, s, w.role, 0, w.data); e != nil {
+					t.Fatal(e)
+				}
+			}
+			var first PublicationImportStatus
+			var e error
+			if crash {
+				writes := 0
+				first, e = f.sealPublicationRestore(ctx, s, func(dir, name string, v any) error {
+					if writes++; name == "publication-import-prepared.json" {
+						return errors.New("simulated crash")
+					}
+					return publicationAdmissionWrite(dir, name, v)
+				})
+				if e == nil || writes != 2 {
+					t.Fatal("crash not reported", e, writes)
+				}
+			} else if first, e = f.SealPublicationRestore(ctx, s); e != nil || first.State != "prepared" {
+				t.Fatal("seal", first, e)
+			}
+			restarted := func() *PersistentFleet {
+				return &PersistentFleet{p: f.p, dir: f.dir, limits: f.limits, managers: map[string]*PersistentManager{s.Restore.OperationID: {p: m.p}}}
+			}
+			disks := filepath.Join(m.p.Workspace, "persistent-disks")
+			snapshot := func() map[string][]byte {
+				out := map[string][]byte{}
+				filepath.Walk(disks, func(path string, info os.FileInfo, err error) error {
+					if err == nil && info.Mode().IsRegular() {
+						raw, _ := os.ReadFile(path)
+						out[path] = raw
+					}
+					return nil
+				})
+				return out
+			}
+			n := restarted()
+			var sealed PublicationImportStatus
+			for i := 0; i < 2; i++ {
+				trace, stop := durableTrace(t, nil)
+				again, e := n.SealPublicationRestore(ctx, s)
+				stop()
+				if e != nil || again.State != "prepared" || !again.ValidFor(s) || (!crash && !sameJSON(t, first, again)) {
+					t.Fatal("seal replay", i, again, e)
+				}
+				if crash && i == 0 {
+					sealed = again
+					continue
+				}
+				if crash && !sameJSON(t, sealed, again) {
+					t.Fatal("seal receipt not stable")
+				}
+				noJournalWrites(t, *trace, "seal replay")
+			}
+			before := snapshot()
+			workspace := readFiles(t, m.p.Workspace)
+			for _, w := range []struct {
+				role string
+				data []byte
+			}{{"root", a}, {"data", b}, {"root", b}} {
+				if e := restarted().WritePublicationRestoreChunk(ctx, s, w.role, 0, w.data); !errors.Is(e, ErrProfileConflict) {
+					t.Fatal("write replay after seal", w.role, e)
+				}
+			}
+			if !sameFiles(before, snapshot()) || len(before) == 0 || !sameFiles(workspace, readFiles(t, m.p.Workspace)) {
+				t.Fatal("refused write replay changed the import")
 			}
 		})
 	}
