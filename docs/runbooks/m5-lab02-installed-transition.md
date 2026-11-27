@@ -7819,29 +7819,48 @@ which stays as the record of the third pass (W1″–W3″).
 
 ### REV_S4 and REV_T4
 
-- **The release branch** `release/m5-rev-s4-base` points at `REV_S3`
-  `3cadf7d139225b77975d1ff7a94beeb27099c567` (read on 27 November). Its only
-  intended change is the fix PR. It is kept as the release record: it is
-  never deleted or force-pushed.
-- **The fix PR** `codex/rev-s4-snapshot-timeout`, into that branch, is being
-  prepared by another delegate and was not yet pushed when this was written.
-  It carries only the minimal Firecracker `PUT /snapshot/create` timeout
-  fix:
-  - the create gets its own 60 s bound;
+- **The release branch** `release/m5-rev-s4-base` pointed at `REV_S3`
+  `3cadf7d139225b77975d1ff7a94beeb27099c567` until the fix merged. It is
+  kept as the release record: it is never deleted or force-pushed.
+- **The fix PR, #786** (`codex/rev-s4-snapshot-timeout` into that branch,
+  head `312521b5`), carries only the minimal Firecracker
+  `PUT /snapshot/create` timeout fix:
+  - the create gets its own `http.Client` on the same transport, bounded by
+    `SnapshotCreateTimeout` (60 s, or the per-call timeout if larger);
+  - the transport's `ResponseHeaderTimeout` is raised to that bound;
   - the caller's context (the checkpoint grant) still bounds it;
-  - there is no `failure_cause.go` logging and no other hunk of #784.
-- **`REV_S4`** is the merge commit of that PR into `release/m5-rev-s4-base`,
-  recorded as a full SHA. The freeze checks:
-  - `git rev-parse <REV_S4>^1` prints `3cadf7d1…` (no other commit reached the
-    branch first);
-  - `git diff --name-only 3cadf7d1 <REV_S4>` lists only files under
-    `internal/vmm/firecracker/` (expected: `client.go` and `client_test.go`).
-    Any other path is a stop. Every "unchanged" in this section rests on
-    this check, so a wider diff means the plan is redone.
-  - Nothing merged into `codex/network-retention-integration` after
-    `3cadf7d1` is in `REV_S4`, by construction. No merge hold is needed
-    there, and a later PR into the release branch does not change the
-    recorded SHA.
+  - there is no diagnostics hunk of #784: its `client.go` is the same blob
+    as #784's (`b4457e9a…`).
+- **Step 1 done (27 November, 20:51Z): #786 merged** after its independent
+  review (rv786, recorded on #786):
+  - `gofmt -l`, and `go vet ./internal/vmm/... ./internal/hostruntime/...`:
+    clean. `go test -v ./internal/vmm/... -count=3` and `-race -count=3`:
+    pass.
+  - `go test -run 'Persistent|Checkpoint' ./internal/hostruntime/` at the
+    head and at `3cadf7d1` fails identically on both: the same 13
+    top-level `TestCheckpointCold*` tests, with `operation not supported`
+    (ext4 on the lab host, no reflink). Nothing else fails.
+  - The reviewer's 19 mutants: 15 killed, 2 equivalent (`ResponseHeaderTimeout: 0`,
+    `>` → `>=`). The 2 non-equivalent survivors are test gaps, not defects:
+    the snapshot client on a separate transport (`transport.Clone()`), and
+    the snapshot client without the no-redirect policy. A follow-up test PR
+    can pin both (`c.snapshot.Transport == c.http.Transport`, and the
+    redirect case against `CreateFullSnapshot`). It is not in `REV_S4` and
+    does not change it.
+- **Step 2 done: `REV_S4` = `1931f0d5bb5c7caeed8efe70b5a6de0a7a27c350`**, the
+  merge commit of #786 into `release/m5-rev-s4-base`. The four freeze checks
+  were recorded in the rv786 review comment on #786, and all held:
+  - before the merge, the base was at `3cadf7d1`;
+  - `git diff 3cadf7d1 <REV_S4> --stat` lists only
+    `internal/vmm/firecracker/client.go` (+35 −6) and `client_test.go`
+    (+184). Any other path would have been a stop. Every "unchanged" in this
+    section rests on this check;
+  - `client.go` at `<REV_S4>` is byte-equal to `a16b2edd`'s;
+  - `<REV_S4>^1` = `3cadf7d1…` and `<REV_S4>^2` = `312521b5…`.
+
+  Nothing merged into `codex/network-retention-integration` after
+  `3cadf7d1` is in `REV_S4`, by construction. No merge hold is needed there,
+  and a later PR into the release branch does not change the recorded SHA.
 - **`REV_T4`** is one commit on `REV_S4`, built like `REV_T3`. It adds exactly
   `cmd/node-agent/build_marker.go` and `build_marker_test.go`, the blobs
   `9d289932…` and `a8a1cbe7…`, byte-identical to `REV_T`, `REV_T2` and
@@ -7863,14 +7882,15 @@ The `REV_S`, `REV_S2` and `REV_S3` reviews carry over, because `3cadf7d1` is
 the first parent.
 
 **Who reaches the changed code** (read at `3cadf7d1`):
-- Outside its own tests, `internal/vmm/firecracker` is imported only by:
+- Outside test files, `internal/vmm/firecracker` is imported only by:
   - `internal/hostruntime`: `checkpoint_backend_linux.go`,
     `persistent_boot.go`, `persistent_linux.go`,
     `persistent_snapshot_restore.go` and `runner_linux.go`;
   - `cmd/lab-runtime`, which is not a release command.
-- The only caller of `CreateFullSnapshot` is `CaptureCheckpoint`
+- The only release caller of `CreateFullSnapshot` is `CaptureCheckpoint`
   (`checkpoint_backend_linux.go:176`, after `Pause` at `:163` and the paused
-  check at `:166`). The clients are built with 2 s at
+  check at `:166`). `cmd/lab-runtime/main.go:94` also calls it, with a
+  caller-chosen timeout. The release clients are built with 2 s at
   `persistent_linux.go:299` and `runner_linux.go:252`.
 - The only path to it is the helper's `checkpoint_suspend` handler
   (`localhelper/runtime_checkpoint.go:212`), then
@@ -7890,10 +7910,11 @@ new behaviour.
    under the checkpoint grant, at most 30 s, so the effective ceiling is
    about 28 s. The [E.4 rule](#e4-under-rev_s4-a-suspend-that-fails-after-pause)
    covers a create that still runs past it.
-3. The shared transport. If the fix raises the transport's
-   `ResponseHeaderTimeout` to the snapshot bound, as #784 does, that must
-   be inert for every other request, because each `http.Client.Timeout`
-   bounds its whole exchange.
+3. The shared transport. The fix raises the transport's
+   `ResponseHeaderTimeout` to the snapshot bound, as #784 does. That must be
+   inert for every other request, because each `http.Client.Timeout` bounds
+   its whole exchange (rv786 found the `ResponseHeaderTimeout: 0` mutant
+   equivalent for this reason).
 4. The single connection. The transport keeps `MaxConnsPerHost: 1`, so
    while a create is in flight any other request on the same client waits
    for it under its own 2 s bound. The delta confirms that the suspend
@@ -7910,17 +7931,25 @@ new behaviour.
 **Tests** (lab-host runner):
 - `go test -count=1 ./internal/vmm/firecracker/` at `3cadf7d1` and at
   `<REV_S4>`. The FAIL/SKIP lists must be identical by name. The fix's new
-  tests must pass, also under `-count=5`. In #784 these are
-  `TestSnapshotCreateOutlivesPerCallTimeout` and
-  `TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout`.
+  tests must pass, also under `-count=5`. At `REV_S4` these are
+  `TestSnapshotCreateOutlivesPerCallTimeout`,
+  `TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout`,
+  `TestSnapshotCreateCancelAbortsExchange`,
+  `TestSnapshotCreateCancelFreesConnection` and
+  `TestOtherRequestsKeepPerCallTimeout`. #786's review ran them
+  `-count=3` and under `-race`; the delta runs them itself.
 - `go vet ./...` at `<REV_S4>` in the release environment
   (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`). This compiles every package and
   its tests against the changed client.
 - **No new full `internal/hostruntime`, `localhelper` or `nodeclient` run.**
   Their sources are byte-identical to `3cadf7d1`, where REV_S3 condition
-  6's full run is recorded complete (E7 note, reviewed in #641). None of
-  their tests reaches `/snapshot/create`. If the fix PR's review finds a
-  test that does, its package joins this list.
+  6's full run is recorded complete (E7 note, reviewed in #641). No test
+  outside the package serves `/snapshot/create`. The only one that reaches
+  it, `TestManagedCheckpointActualRAMContinuity` (through `Suspend`, with a
+  real Firecracker), skips without the explicit protected lab profile, so it
+  does not run in the lab-host runner. #786's review also ran the
+  hostruntime `Persistent|Checkpoint` tests at both trees, with identical
+  results (above).
 
 These runs are a hard gate before step 5 (M5-H2).
 
