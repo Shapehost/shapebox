@@ -166,7 +166,10 @@ start, or its metrics listener is unreachable.
    `database initialization failed` means the database was unreachable or
    `migrations.Apply` refused (checksum or identity drift, or a database
    with a migration version this binary does not know); other refusals name
-   the configuration or listener.
+   the configuration or listener. `database migration timed out` means the
+   pending migrations ran past their 30-second ceiling and rolled back; for
+   migration `0080`, build its indexes beforehand
+   ([upgrade](../operator/upgrade.md#control-plane)).
 2. Run `vmctl diagnostics --config …` (without `--offline`) for the `schema`
    state (`current`, `incomplete`, `drift`, `unknown`) and the database
    category (`credential_unreadable`, `configuration_invalid`, `unavailable`).
@@ -502,7 +505,7 @@ node CA … cannot cover a node certificate` at startup in this state.
 
 The three node CA gauges are NaN only when no node CA is configured. A
 configured CA that cannot be read or loaded stops the control plane at
-startup (`cmd/control-plane/main.go:114-137`), so
+startup (`cmd/control-plane/main.go:120-143`), so
 [AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
 configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
 nodes then fail mutual TLS and

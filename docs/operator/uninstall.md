@@ -4,6 +4,8 @@ Status: DRAFT. **The product has no uninstall command.** Neither installer front
 end (`vmctl node service-apply`, `vmctl node install --apply-plan`) removes
 anything, on success or on failure. This page states what exists so an operator
 can take a node out of service without stranding tenant state.
+The read-only [node teardown plan](node-teardown-plan.md) lists what a teardown
+of one installation would act on. It changes nothing, and nothing applies it yet.
 
 ## Order: typed workload teardown first
 

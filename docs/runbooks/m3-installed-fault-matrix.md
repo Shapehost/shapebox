@@ -1,0 +1,226 @@
+# M3 installed fault matrix: browser, terminal, file, desktop and preview faults (LW2, LW3)
+
+Status: **NOT DRILLED.** Reviewed source and plan only; nothing on this page
+has run on an installed host, and it credits no register row. It is the
+fault-matrix runbook that the [lab evidence plan](../lab-evidence-plan.md)
+lists as missing for **LW2** (ordinary workflow and session/file fault matrix)
+and the fault half of **LW3** (authorization, revocation and request limits).
+The request-limit load half of LW3 is in the
+[multi-process load test](lab-load-test.md).
+
+It decides nothing that belongs to a human. Where a case has no committed,
+pinned driver for an installed host, it says so (**MISSING**) and the case
+stays open. A case never runs with an improvised, uncommitted payload.
+
+## Why a separate installed matrix is needed
+
+Every earlier M3 fault qualifier (13–14 Nov: gateway, node and guest-agent
+crash, file-stream faults, replay, integrity and retention) ran through
+`scripts/lab/service_split_smoke.py`. That tool builds its **own disposable
+real-process installation**. Its docstring names `agents-cloud-m0-01`
+(`scripts/lab/service_split_smoke.py:2`), but its `require_lab()` call
+(`scripts/lab/service_split_smoke.py:538`) admits both pinned labs, lab02
+included (`scripts/lab/lab_identity.py:6-7`). The host check is therefore not
+what keeps it off lab02. What does is that the tool accepts only the isolated
+`agents_cloud_test` database (`scripts/lab/service_split_smoke.py:557-559`)
+and refuses to start when any installation path or the node unit already
+exists (`scripts/lab/service_split_smoke.py:560-566`). Install A owns those
+paths. Its fault flags are `scripts/lab/service_split_smoke.py:379-383`. It never
+touches an installed release, so its results cannot qualify release N on
+lab02. Never try to make it run beside install A (for example by moving
+install A's paths aside). This page uses only:
+
+- the installed units, through the reviewed M3 QGA payload pattern;
+- the user CLI (`vmctl user …`, the action list at `cmd/vmctl/user.go:68`);
+- the M3 browser executor and persistent workflow runner;
+- the lab-only Go clients under `scripts/lab/*-client` that take an origin, a
+  CA file and a CLI state directory.
+
+## Rows this window can close
+
+From the plan's LW2 and LW3 rows (`docs/lab-evidence-plan.md:96-97`). A row
+closes only when **every** case listed for it passed with its evidence, and the
+window report is merged and cited in the register row.
+
+| Row | Cases | Driver status |
+| --- | --- | --- |
+| BRW-17 combined persistent workflow | W1 | exists |
+| LAB-21 agent+release pair | W1 (agent version check) | exists |
+| LAB-23 product relay use across restart | R1, R2 | exists for restarts; product use after restart needs a second W1 run |
+| BRW-27 cold-phase Firefox navigation | W1 (desktop `firefox_launched` check) | exists only if the cold-phase capture is part of W1's desktop checks; otherwise **MISSING** |
+| BRW-19 helper and browser crash | H1, B1 | **MISSING** (both) |
+| BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 **MISSING** |
+| BRW-25 UNKNOWN branch, in-flight crash | U1 | **MISSING** |
+| BRW-24 relay failure and stress | S1 | **MISSING** (no stream load driver; see the [load test](lab-load-test.md#what-is-missing)) |
+| BRW-26 browser absolute lifetime | T2 | **MISSING** (no scripted long-held browser session) |
+| BRW-20 guest-parser adversarial rejection | P1 | **MISSING** on an installed host |
+| BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 **MISSING** |
+| BRW-16 cross-project denial and live membership revocation | A1, A2 | exists |
+| BRW-22 membership removal during active file I/O | A3 | exists |
+| BRW-23 preview hostile guest and revocation | V1, V2 | V2 exists if the install enables preview; V1 **MISSING** |
+| BRW-14 (fixed in source; optional installed re-run) | G1 | partly: the reviewed kill text exists, its installed exec adapter and the browser-side wire read are **MISSING** |
+
+So with today's tools this window closes at most BRW-16, BRW-17, BRW-22 and
+LAB-21. It can also close LAB-23 if a second W1 run follows the restarts. It
+records progress on BRW-18, BRW-21, BRW-23 and BRW-14. The plan's LW2
+claim of ten rows needs the missing drivers first.
+
+## Prerequisites
+
+| Item | Requirement |
+| --- | --- |
+| Window | LW1 passed: release N installed on lab02 (install A), node Ready, the release-N guest agent in the desktop candidate |
+| Lab rules | Every LW window starts after M5 W6 and the M5-H9 purge. lab02 must not reboot ([M5 runbook](m5-lab02-installed-transition.md#why-lab02-must-not-reboot)) |
+| Accounts | Three ordinary accounts as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions): operator (target project), viewer (target project, viewer role), foreign (another project) |
+| Human inputs | None beyond the standing operator rule (Mac on AC, lid open). The coordinator writes the run scope. H1 below is needed only for H1/B1 |
+| Mac | The A.1–A.3 pre-checks of the [M3 fresh cycle](m3-lab02-fresh-cycle.md#a-pre-checks-before-each-lab-window) pass |
+
+| ID | Human decision | Needed by |
+| --- | --- | --- |
+| **FM-H1** | Whether to restart the helper while a VMM runs. The default helper unit (`internal/serviceinstall/units.go:54-72`) keeps the default `KillMode=control-group`, so a helper restart kills every live VMM. The M3 node-restart payload therefore restarts the helper only when no VMM runs (`scripts/lab/m3_lab02_qga/m1-restart-node.sh:2-6`, `:10-12`). | H1 |
+
+## Conventions
+
+Use the [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
+unchanged: `/bin/bash`, no network sandbox, the pinned `qga.py`, `upload.py`
+and `parent-observe.py`, and the `compose` and `send` helpers. Every QGA
+payload is committed and pinned before use. The M3 payloads named here
+(`m1-restart-cp.sh`, `m1-restart-node.sh`, `observe-*.sh`) are pinned to the
+M3 installation layout. Re-pin them against release N's install receipt (LW1)
+in a pins PR before this window. If a path differs, that is a stop.
+
+Evidence directory: `$TOOLS/lw2-fault-matrix-$DAY/` (`0700`), one subdirectory
+per case ID. Record UTC times from the Mac (`date -u +%FT%T.%NZ`) and from
+lab02 (inside each payload).
+
+## Expected user-visible answers (the contract)
+
+Every browser stream (desktop, terminal, file stream) ends with exactly one
+typed close after the upgrade (`internal/httpapi/stream_close.go:39-54`;
+operator table in [stream close reasons](../operator/stream-close-reasons.md)).
+A refusal before the upgrade is an HTTP status the page cannot read (close
+1006 in the browser). Preview has no typed closes: the guest application owns
+its WebSocket, and every preview refusal is an HTTP answer. The cases below
+pass only on the code **and** reason shown, plus the dashboard rule from that
+table (retry or no retry).
+
+| Code / reason | Where this matrix expects it |
+| --- | --- |
+| 1001 `server_shutdown` | R1: every open stream when the control plane stops |
+| 1006 (no frame) | N2: browser tunnel drop |
+| 4003 `relay_ended` | G1: desktop or file stream whose guest side closed |
+| 4401 `unauthorized` | A2, A3: membership removed or role lowered during a live stream |
+| 4403 `revoked` | desktop **Close access**; lapsed attachment lease |
+| 4410 `ticket_expired` | T1: a ticket presented after its `expires_at` (returned at issue: `internal/httpapi/terminal.go:141`, `internal/httpapi/desktop.go:120`) |
+| 4412 `generation_mismatch` | H1: a stream reopened after its machine was restarted cold |
+| 4422 `session_unavailable` | G1: terminal reattach after guest-agent loss (BRW-14 fixture: `internal/httpapi/terminal_agent_loss_integration_test.go:21-35`) |
+| 4503 `node_unavailable` / 4504 `node_timeout` | R2, N1: node agent restart or node↔CP partition while a stream opens or renews |
+| 4000 `session_ended` | T2: terminal past its absolute lifetime |
+
+BRW-14's source fixture fixes the still-attached terminal answer: every input,
+read and resize frame after agent loss gets a `rejected` frame with
+`error_code` `stale_epoch` for the old session and old epoch, with no writer
+lease and no bytes. A reattach with a fresh ticket closes 4422
+`session_unavailable`. No new agent adopts the old session.
+
+## Matrix
+
+"Inject" names the only allowed mechanism. Every injection is one-shot. Never
+retry it.
+
+### Workflow and restarts
+
+| ID | Surface | Inject | Expected | Evidence |
+| --- | --- | --- | --- | --- |
+| **W1** | all (desktop, terminal, files, exec, packages, stop/start persistence) | none: the M3 step-3 runner, exactly as [M3 fresh cycle §E](m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9) with release N values | `run.sh` exits 0, `result.json` complete, cleaned and accepted; every browser check in `scripts/lab/persistent_workflow_browser.mjs` (`commonChecks`) passes | `run.pins`, `result.json`, gate and rotation logs, the guest agent's SHA-256 read in the guest equal to release N's agent (LAB-21) |
+| **R1** | every open stream | `m1-restart-cp.sh` once (`scripts/lab/m3_lab02_qga/m1-restart-cp.sh:6`) | open streams close 1001 `server_shutdown`; `/healthz` 200 again within 30 s; node relay reconnects; no machine changes state; a fresh ticket reattaches the same terminal | payload output, CP `MainPID` before/after, node journal 60 s, `ss` to `:18443`, VMM list unchanged |
+| **R2** | every open stream | `m1-restart-node.sh` once; it prints `helper_restart=skipped_live_vmm` when a VMM runs (`scripts/lab/m3_lab02_qga/m1-restart-node.sh:10-12`) | streams relayed by the node close 4503 (or 4504 on a pending call); the VMM PID and start time are unchanged; after the node is back, a fresh ticket reattaches | as R1, plus node `NRestarts` and identity hash unchanged |
+| **LAB-23 follow-up** | all | none: a second W1 run on a new config after R1 and R2 | as W1 | as W1 |
+
+### Guest agent, network, tickets
+
+| ID | Surface | Inject | Expected | Evidence |
+| --- | --- | --- | --- | --- |
+| **G1** | terminal (BRW-14), desktop, file stream | SIGKILL of the guest agent's main process through guest exec. **MISSING:** a small committed adapter that imports `SNAPSHOT`, `KILL` and `parse_snapshot` from `scripts/lab/guest_agent_crash_fixture.py` (`KILL` is `:29-37`), runs the snapshot through `vmctl user exec`, then sends the kill exactly once as `{"argv":["/bin/sh","-c",KILL,"sh",PID,STARTTIME],"env":[],"cwd":"/","timeout_ms":30000,"max_output_bytes":16384}` to `vmctl user exec … --command-stdin --request lw2-g1-kill --wait=true --interval 1s` (the payload shape the workflow runner uses, `scripts/lab/persistent_user_workflow.py:322`), with `PID` and `STARTTIME` from the parsed snapshot, and snapshots again. Never hand-copy the script texts into a JSON payload | the kill exec answers `completed` or `unknown` (`scripts/lab/guest_agent_crash_fixture.py:71`) and is **not** retried; guest `NRestarts` +1, same guest boot ID; the old shell is gone; a reattach closes 4422 `session_unavailable`; only an explicitly created new terminal works | exec answer, guest snapshots before and after (the fixture's `SNAPSHOT` script, same file), browser close code. **MISSING:** a browser-side reader for the still-attached `rejected`/`stale_epoch` frames on an installed host |
+| **N1** | streams being opened or renewed | **MISSING**: a reviewed, pinned QGA payload that adds an owned nftables table `agents_cloud_drill` on lab02, dropping only the node agent's own traffic to the CP listener (match the node unit's UID; never the SSH or browser path), and removes it. Pattern: [resilience drills, scope](resilience-drills.md#scope-and-authority) | 4503 `node_unavailable` or 4504 `node_timeout` for new opens; no machine marked stopped from heartbeat age; after removal, reconnect with no duplicate runtime | table listing before, during and after; node journal; VMM list |
+| **N2** | browser | stop the Mac's owned SSH tunnel supervisor (the M3 tunnel, a new supervisor name per window) | the page sees 1006 with no frame; after the tunnel is back, a reconnect works within the dashboard's rule | supervisor log, the page's status text |
+| **T1** | terminal, desktop | **MISSING**: a client that holds an issued ticket past `expires_at` and then presents it | 4410 `ticket_expired`; the ticket is not consumed by another session | — |
+| **T2** | terminal (BRW-26) | **MISSING**: a scripted browser session held past the terminal's absolute lifetime | 4000 `session_ended`, no automatic retry | — |
+
+### Crash, lost response and UNKNOWN
+
+| ID | Surface | Inject | Expected | Evidence |
+| --- | --- | --- | --- | --- |
+| **H1** | terminal and desktop on a running machine (BRW-19 helper) | **MISSING** payload; needs FM-H1. Under the default unit a helper restart kills live VMMs | typed machine failure, never a silent cold boot; streams close 4503 or 4412; VMM exit class journaled; recovery only through typed commands | — |
+| **B1** | browser (BRW-19 browser) | **MISSING**: kill the browser process the executor drives, mid-stream | the attachment lease lapses; a new attach after the lease is allowed (4409 `attachment_busy` before it lapses) | — |
+| **L1** | exec (BRW-21) | kill the `vmctl user exec … --request lw2-l1` client process after the request is sent; run the same command with the **same** `--request` once | the second run returns the original result (exact replay), with one side effect (marker count 1) | both CLI outputs, guest marker count |
+| **L2** | file stream Commit (BRW-21) | `scripts/lab/file-stream-fault-client` (uploads, sends Commit, never reads the reply; input at most 1 MiB), through the tunnel with `--origin https://127.0.0.1:18443`, `--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`, `--name`. It holds the socket until its standard input closes, so close stdin only after `commit_sent`. Then replay once with `vmctl user file-upload` and the **same** `--state-dir`, `--request`, `--input` and `--name` (an exact retry returns the committed transfer without streaming: `cmd/vmctl/user_file_stream.go:112-115`), and read it with `vmctl user file-transfer --transfer-id <ID from commit_sent>`. (`vmctl user file-result` is the older `file-put`/`file-get` path and does not apply) | one file with the exact digest, no duplicate; the replay reports phase `committed` with a committed receipt | client JSON, replay JSON, digest in the guest |
+| **L3** | PTY | **MISSING** | — | — |
+| **U1** | terminal (BRW-25) | **MISSING**: a deterministic in-flight crash | an explicit UNKNOWN answer, no automatic replacement input or shell | — |
+| **J1** | file-stream read spool (BRW-18) | `scripts/lab/file-stream-replay-client` (same `--origin`, `--ca-file`, `--state-dir`, `--project`, `--machine` each time): `--mode prepare --request <name> --name <guest file larger than one chunk>` prints the transfer ID; then `--mode partial --transfer-id <ID>`; then R2; then `--mode read --transfer-id <ID>` and `--mode release --transfer-id <ID>`. Every mode but `prepare` refuses `--request` and `--name` (`scripts/lab/file-stream-replay-client/main.go:81-99`) | the spool replays from its journal; `read` prints `streamed` with the descriptor's size and SHA-256; `release` prints `released` and frees the hold | client JSON per mode, node journal |
+| **J2** | file-stream journal (BRW-18) | **MISSING**: a reviewed payload that writes a malformed journal record | typed refusal, no partial file adopted | — |
+| **P1** | guest parser (BRW-20) | **MISSING** on an installed host: a direct signed guest-path malformed-stream client | the guest refuses independently of the gateway | — |
+| **S1** | terminal relay stress (BRW-24) | **MISSING** | 4429 `capacity` at the bound; other projects' streams continue | — |
+
+### Authorization and revocation (LW3)
+
+| ID | Surface | Inject | Expected | Evidence |
+| --- | --- | --- | --- | --- |
+| **A1** | all routes (BRW-16) | the foreign account requests the target project's machine, terminal, desktop, file and preview routes (W1's `foreign` profile) | HTTP 403/404 from every route class, indistinguishable for foreign and unknown resources; no stream opens | status code per route class |
+| **A2** | terminal and desktop (BRW-16) | `vmctl user member-remove` of the viewer while its stream is open, as in [project membership](project-membership.md) | the open stream closes 4401 `unauthorized`; the next ticket request is refused | close code, refusal status, time from removal to close |
+| **A3** | active file transfer (BRW-22) | `vmctl user member-remove` (or a role demotion with `member-set`) during a large `vmctl user file-upload` | the transfer ends refused; no partial file is committed; the revocation latency is recorded | CLI output, guest file absence, latency |
+| **V1** | preview (BRW-23 hostile guest) | **MISSING** | — | — |
+| **V2** | preview (BRW-23 revocation) | member removal during an open preview, on an install with the preview listener ([loopback origin](m3-loopback-origin.md)) | the preview gateway refuses the next request with an HTTP status; no guest content after removal | status codes, times |
+
+## Procedure
+
+1. Pre-checks A.1–A.4 of the M3 fresh cycle (power, port 18443, Docker, lab02
+   and parent baseline). Write the lab-gate file `closed: LW2 in progress`.
+2. Run **W1**. If it fails, stop the window: settle, report, run nothing else.
+3. Run **A1**, then **A2** and **A3** with fresh fixture machines.
+4. Run **L1**, **L2** and **J1** on one running fixture machine.
+5. Run **G1** (once its adapter is committed) on a fresh machine with an
+   open terminal, desktop and file stream.
+6. Run **R1**, then (after `observe-settled.sh` shows the node Ready) **R2**,
+   each with a terminal, desktop and file stream open. Then N2.
+7. Run the LAB-23 follow-up: a second W1 on a new config (never a second
+   `run.sh` on the same config).
+8. Settle: `observe-settled.sh`, `observe-tunnel-closed.sh` and
+   `observe-window.sh` for the window; the parent comparison.
+
+Cases marked **MISSING** are skipped and reported as `not run: driver
+missing`. They are never replaced by an improvised command.
+
+## Stop conditions
+
+The [M3 fresh cycle's general stop conditions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
+apply: a payload exiting non-zero or printing `refused:`, `check_FAILED`,
+`UNEXPECTED_ACCEPT` or `*_FAILED`; a boot ID change or `reboot-required`; an
+unequal parent comparison; a changed pin, hash or ID; an uncertain mutating
+outcome. Also stop when:
+
+- a close code or reason differs from the expected row (record it; do not
+  rerun the case);
+- a second runtime of one machine appears (`ps` shows two VMMs for one
+  machine);
+- a machine changes state without a typed operation;
+- `4429 capacity` appears outside S1;
+- the Mac sleeps during a case (`pmset -g log`).
+
+## Teardown
+
+Delete every fixture machine through `vmctl user delete` and wait for
+`deleted`. Remove the viewer's and foreign account's sessions
+(`vmctl user logout`). Verify with `observe-settled.sh`: no VMM, no TAP, no
+fixture cgroup and zero machine holds. Install A stays for LW3–LW14. Write
+`open: <outcome> (<UTC>)` to the lab-gate file.
+
+## Report
+
+`docs/reports/lw2-fault-matrix-<DAY>.md`, one PR against integration, with:
+release N commit and binary SHA-256s; the guest agent SHA-256 read in the
+guest; per case: injection time, the exact command or payload hash, the close
+code and reason, journal ranges, the replay outcome, the leak check; the
+**MISSING** cases listed as not run; the parent comparison. It states what it
+does not establish (one host, nested VM, test signing key). It does not edit
+the tracker or the register; the row updates are a separate reviewed PR.

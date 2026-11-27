@@ -100,6 +100,12 @@ func run() error {
 	}
 	if err == nil {
 		err = migrations.Apply(ctx, db)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// OPS-14/17: a migration that builds indexes on large tables can
+			// pass the deadline; its transaction rolls back.
+			cancel()
+			return errors.New("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
+		}
 	}
 	cancel()
 	if err != nil {

@@ -72,7 +72,7 @@ stop application bugs, not the role that owns the table.
 | Password change (self-service) | `server.go:355`, `internal/auth/password.go:21` | `auth_password_changes` (`password.go:136`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
 | Local administrator recovery | `cmd/vmctl/auth_recovery.go:112`, `password.go:90` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
 | OIDC bind and unbind | `cmd/vmctl/auth_oidc.go:75`, `:78`; `internal/auth/oidc.go:37`, `:77` | `auth_oidc_changes` (`oidc.go:172`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/vmctl/main.go:112`, `:114`; `auth.go:171`, `:416` | `auth_bootstrap` singleton row (`auth.go:207`, `:437`) | — | **state**: a single row is overwritten; no actor |
+| Bootstrap token issue and renew | `cmd/vmctl/main.go:114`, `:114`; `auth.go:171`, `:416` | `auth_bootstrap` singleton row (`auth.go:207`, `:437`) | — | **state**: a single row is overwritten; no actor |
 | Bootstrap redeem (first admin) | `server.go:293`, `auth.go:235` | `auth_bootstrap.consumed_at` (`auth.go:271`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:120`, `desktop_ticket.go:83`, `preview_session.go:123` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:53`, `desktop_ticket.go:63`, `preview_session.go:105`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
@@ -157,8 +157,8 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:366-372`). By design these lines carry **no user or project ID**
-(`docs/observability.md:353-355`). They go to stdout and the container log driver, so they
+(`docs/observability.md:377-383`). By design these lines carry **no user or project ID**
+(`docs/observability.md:360-362`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 
