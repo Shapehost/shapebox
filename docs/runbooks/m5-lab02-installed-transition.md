@@ -8254,8 +8254,8 @@ E.4 (`qual-e4`, the selection lines) is unchanged.
 | --- | --- | --- |
 | S0 | Send the suspend once. Record the admission time (CP 202) and the `df` line ([capacity](#lab-host-capacity-for-w2-and-w3)) | — |
 | S1 | At admission + 60 s, read `vmctl user checkpoint` (read-only) | `suspended` → go to S2. Otherwise go to S3 now; do not wait for the 5-minute `watch` |
-| S2 | `observe-runtime.sh`, `observe-holds.sh` and **`observe-suspend.sh`** with `OWNER=<OWNER> CHECKPOINT=<CHECKPOINT> SUSPEND_OP=<SUSPEND_OP>` (the observer takes no `OPERATION=`), and `node-journal.sh` for the `helper_call` lines | **Pass**, in addition to E.4's existing lines: the node's `helper_call … call=checkpoint_suspend` lines for the operation end in exactly one `outcome=success`, and the time from admission to `suspended` is recorded. Failures before the success came before Pause (fact 3). They are recorded as a deviation for the review. A time over 20 s is reported, because the 30 s grant is the next ceiling |
-| S3 | **Stop at once**, at the first of these: not `suspended` at S1; two consecutive node `checkpoint_suspend` failures for the operation in any read; a failure with no later success at S2; a `vmctl user watch` timeout | Send nothing that changes state: no resend, no restart of node, helper or CP, no VMM kill, no `checkpoint-delete`, no M5-H6 step. Take **one** read-only round: `observe-suspend.sh`, `observe-runtime.sh`, `observe-holds.sh MACHINE=`, `observe-qualification.sh` with `CHECKPOINT=`, one `node-journal.sh` send covering the admission to now, the lab01 check and `df`. Then close, reopen the gate with a line naming the operation and checkpoint, and report the node lines verbatim |
+| S2 | `observe-runtime.sh`, `observe-holds.sh` `MACHINE=<MACHINE>` and **`observe-suspend.sh`** with `OWNER=<OWNER> CHECKPOINT=<CHECKPOINT> SUSPEND_OP=<SUSPEND_OP>` (the observer takes no `OPERATION=`), and `node-journal.sh` with `SINCE=` at most 60 s before the admission and `UNTIL=` now (at most 3600 s apart, its own refusal) for the `helper_call` lines | **Pass**, in addition to E.4's existing lines: the node's `helper_call … call=checkpoint_suspend` lines for the operation end in exactly one `outcome=success`, and the time from admission to `suspended` is recorded. Failures before the success came before Pause (fact 3). They are recorded as a deviation for the review. A time over 20 s is reported, because the 30 s grant is the next ceiling |
+| S3 | **Stop at once**, at the first of these: not `suspended` at S1; two consecutive node `checkpoint_suspend` failures for the operation in any read; a failure with no later success at S2; a `vmctl user watch` timeout | Send nothing that changes state: no resend, no restart of node, helper or CP, no VMM kill, no `checkpoint-delete`, no M5-H6 step. Take **one** read-only round, with pinned payloads only: `observe-suspend.sh`, `observe-runtime.sh`, `observe-holds.sh MACHINE=`, `observe-qualification.sh` with `CHECKPOINT=`, one `node-journal.sh` send from at most 60 s before the admission to now (at most 3600 s; if more has passed, its last 3600 s, and the gap is reported), the lab01 check and `df`. On a checkpoint with no manifest, `observe-qualification.sh` with `CHECKPOINT=` exits 3 (`checkpoint_store_none`, the fail-closed refusal of W3″'s `qual-g` and m5-obs-e4's `qual-obs`). That is the expected answer, not a second stop, and it is not resent without `CHECKPOINT=`. Then close, reopen the gate with a line naming the operation and checkpoint, and report the node lines verbatim |
 | S4 | **Settlement** (the coordinator, not the operator) | No typed path exists after Pause. The install is abandoned with an M-C-style abandon teardown (r4's form for this state; M-C's revision covers it if it is general), then a fresh install. A failure with the guest provably still running is a review decision, because the stop table's E row fits neither case |
 
 Stop table row (proposed, added with this section's approval): "W3‴ E.4 or
@@ -8265,7 +8265,11 @@ action is none: stop, take the read-only round, and leave the settlement to
 the coordinator (an abandon teardown).
 
 **Follow-up (open, D5, not in `REV_S4`): a typed recovery for a post-Pause
-failure.** The candidate forms are:
+failure.** [CKP-105](../security/findings-register.md#ckp-105) stays
+`fixed (#784)`, and its open follow-up points to the design
+[checkpoint-post-pause-recovery.md](../design/checkpoint-post-pause-recovery.md)
+(#791, merged at `d080c192`, status **Proposed**, not implemented). That
+design belongs to D5. The candidate forms this plan started from:
 - **(a) Resume-from-paused.** The helper proves that the VMM is the same
   process (PID, start ticks, cgroup) and is paused. It removes the partial
   snapshot files, resumes, clears the intent, and reports a typed suspend
@@ -8275,8 +8279,12 @@ failure.** The candidate forms are:
   checkpoint. This loses the guest's memory state.
 
 Both need CP state, node reconciliation that survives the 2-minute
-`runtime_current` expiry, and crash tests. That is a design of its own, on
-the base, for a later release.
+`runtime_current` expiry, and crash tests. #791 proposes (a) as a typed
+suspend abort commanded by the CP, with its own grant scope instead of
+`runtime_current`, only when a signed read-only probe proves the exact live
+owner, and a held `suspend_recovery_required` state for every other residue.
+It is for a later release on the base. Nothing in it changes `REV_S4` or
+this plan's S3 stop.
 
 ### REV_S4 time bound
 
@@ -8296,8 +8304,10 @@ Re-derived, following the [REV_S3 time bound](#rev_s3-time-bound):
   `REV_S3`, nothing prunes the CP's `node_qualifications` table or the node's
   `qualification-history` directory.
 - **The rate is the same.**
-  - The renewal does not reach the changed call (no qualification source
-    calls the checkpoint suspend).
+  - The renewal does not reach the changed call. Its smoke builds its
+    client through the changed `New` (`runner_linux.go:252`, 2 s) but never
+    calls `CreateFullSnapshot`, and its other requests keep the 2 s bound
+    (re-check 3). No qualification source calls the checkpoint suspend.
   - So the cycle stays M-B's 867.5 s: 851.0 s from acceptance to the next
     challenge, plus a 16.6 s smoke.
   - 86,400 / 867.5 = 99.6 rows a day, so 1,024 rows take 1,024 / 99.6 ≈
@@ -8336,6 +8346,8 @@ writing; W2″ and W3″ attributed it to the fiscal-central-pilot postgres:
 | 16:30 | 117,346,418,688 B (109.3 GiB) | W3″ A.P |
 | 16:41:49 | 116,973,412,352 B (108.9 GiB) | W3″ close `df` |
 | 17:00 | about 109 GB | the coordinator; read here as `df -h`'s `109G`, consistent with 16:41's 108.9 GiB |
+| about 19:50 | about 109 GB | the coordinator, when it lowered the labci gate to 100 GB |
+| 21:05:15 | 113,585,061,888 B (105.8 GiB) | #785's review, `df -B1 --output=avail /` on the lab host |
 
 The fall is bursty. It was about 11 GB in the 27 minutes to 15:59, and about
 0.4 GB in the last 12 minutes of W3″. No rate can be predicted from it.
@@ -8359,18 +8371,21 @@ in-window stop : avail − G < 10 GiB, i.e. avail < 86,954,311,680 B (80.98 GiB)
 - **Actual writes are small.** lab02's allocations grew by about 1.5 MB
   between W2″ r3 and W3″. The `G` bound is the worst case, and
   `pause_on_enospc` is the backstop.
-- **The labci 120 GB gate is the tighter limit for the plan.** `labci-run.sh`
-  refuses below 120 GB free. At about 109, it blocks every Go run the plan
-  needs:
-  - #783's runs (step 0);
-  - the fix PR's firecracker runs (step 1);
-  - the delta's reproduction and `go vet` (step 3);
-  - A4.2's cold reproduction (step 4b).
-
-  The backport makes these runs short (no full-suite runs), but they still
-  need the runner. So the critical path waits on the parent's free space,
-  not on the A.P. The runs leave caches and images on the parent, and their
-  owners clean them up before step 7's arithmetic is read.
+- **The labci test guard no longer blocks the plan.** The coordinator
+  lowered `labci-run.sh`'s guard from 120 GB to 100 GB at about 19:50Z on
+  27 November. Other tenants hold the parent at about 109 GB, and test
+  containers are transient. The guard reads `df -BG`, so it refuses below
+  100 GiB (107,374,182,400 B), which is still under the A.P pass line
+  above. #783's runs (step 0) and #786's runs (step 1) have run under it.
+  The delta's reproduction and `go vet` (step 3) and A4.2's cold
+  reproduction (step 4b) need it too. The runs leave caches and images on
+  the parent, and their owners clean them up before step 7's arithmetic is
+  read.
+- **A.P before W2‴ and W3‴ is still the capacity gate.** At 21:05:15Z,
+  `avail − G` (with W3″'s `G`) was 37,368,168,448 B (34.80 GiB), so
+  5,155,913,728 B (4.80 GiB) above the pass line. Each A.P computes it again
+  from its own reads, under D2. A failed A.P is a stop before the window,
+  never a reason to lower the 30 GiB threshold inside one.
 
 **Where the user's decision is needed (D2, D3).**
 - **D2: M5-H5 for A.P.** This needs a **new approval**, not an extension.
@@ -8383,12 +8398,13 @@ in-window stop : avail − G < 10 GiB, i.e. avail < 86,954,311,680 B (80.98 GiB)
     W6.
 - **D3: parent free space.** Freeing space on the parent is outside this
   runbook. It means other tenants' data or more disk, which is the user's
-  call.
-  - Recommended: at least 120 GB free before the first Go run, and at least
-    108.43 GB at each A.P.
-  - A lower A.P threshold, or a lower labci gate, is not recommended. Either
-    would only be a window approval or a tooling change, never an action
-    inside a window.
+  call. Since the labci guard is 100 GB, D3 no longer blocks the Go runs.
+  It still decides whether each A.P can pass: about 4.8 GiB of headroom at
+  21:05Z is a few of the bursts seen on 27 November.
+  - Recommended: free or add space so that each A.P has clear headroom
+    above the pass line (`avail` ≥ 108,429,148,160 B with W3″'s `G`).
+  - A lower A.P threshold is not recommended. It would only be a window
+    approval (D2), never an action inside a window.
 
 ### What carries over from REV_S3
 
@@ -8408,22 +8424,34 @@ Tunnel names are new: `w3ppp`, `w4ppp`, `w5ppp`.
 
 ### Owner decisions (for docs/decisions-brief.md)
 
+**D1, D2, D3, D5 and D6 are the user's decisions, and none is taken here.**
+D4 is decided. The coordinator's decisions are listed after the table.
+
 | # | Decision | Blocks | Recommended | Cost |
 | --- | --- | --- | --- | --- |
 | D1 | **M5-H2 for `REV_S4`/`REV_T4`** (the user's, step 5): `REV_T4`, `HELPER_A4`/`HELPER_B4`, the REV_S4 audit and its `audit_evidence_sha256` | W1‴ C.2 and everything after | approve after reading A4.4 and the G12 REV_S4 verdict, once its runs are recorded | Cheap |
-| D2 | **M5-H5 A.P approval for W2‴ and W3‴**: a new lab01-exclusion approval, plus the `df` stop rule for W2‴–W6 | W2‴, W3‴ | the same six conditions, 30 GiB kept, one approval for both A.Ps | Cheap |
-| D3 | **Parent free space**: other tenants' writes leave about 109 GB, under the labci 120 GB gate and about 8 GB above the A.P pass line | every Go run (steps 0, 1, 3, 4b); A.P | free or add space to at least 120 GB, with the other tenant's owner; do not lower the gates | Mixed (another project's data) |
+| D2 | **M5-H5 A.P approval for W2‴ and W3‴** (the user's): a new lab01-exclusion approval, plus the `df` stop rule for W2‴–W6 | W2‴, W3‴ | the same six conditions, 30 GiB kept, one approval for both A.Ps | Cheap |
+| D3 | **Parent free space** (the user's): other tenants' writes leave about 106–109 GB. The labci guard is now 100 GB (the coordinator, about 19:50Z), so Go runs are not blocked; the A.P pass line is 100.98 GiB, about 4.8 GiB below `avail` at 21:05Z | each A.P (W2‴, W3‴) | free or add space with the other tenant's owner, for headroom at each A.P; do not lower the A.P threshold | Mixed (another project's data) |
 | D4 | **Decided (the user, 2026-11-27): "Backport onto REV_S3 (Recommended)".** `REV_S4` = `3cadf7d1` + the minimal snapshot-create timeout fix on `release/m5-rev-s4-base`; `REV_T4` = that plus the marker-only commit | — | — | — |
-| D5 | **Typed recovery for a suspend that fails after Pause**: resume-from-paused, or abort. Open | nothing in `REV_S4` | a design on the base after `REV_S4`; until then an S3 stop means an abandon teardown and a reinstall | Costly (CP state, wire) |
-| D6 | **A.1 under `disablesleep 1` for the ‴ windows** (the user's deviation of 27 November) | every ‴ window's A.1 | restate it once for W1‴–W6, or revert and keep the lid-open rule | Cheap |
+| D5 | **Typed recovery for a suspend that fails after Pause** (the user's): resume-from-paused, or abort. Open. The design is #791 (`docs/design/checkpoint-post-pause-recovery.md`, Proposed, merged at `d080c192`); its HUMAN items (§8) are this decision | nothing in `REV_S4` | review and decide #791's design for a release after `REV_S4`; until then an S3 stop means an abandon teardown and a reinstall | Costly (CP state, wire) |
+| D6 | **A.1 under `disablesleep 1` for the ‴ windows** (the user's; their deviation of 27 November) | every ‴ window's A.1 | restate it once for W1‴–W6, or revert and keep the lid-open rule | Cheap |
 
-Coordinator decisions, not the owner's, are recorded with this section's
-review:
-- whether `observe-suspend.sh` is required at E.4 and K.1 (proposed: yes);
-- the re-scope of #783 as M-C's installation binding, and one G10 pins PR
-  after M-C's r4 revision;
+Coordinator decisions, not the owner's.
+
+**Given (27 November):**
+- B.2 may run before M5-H2 (step 4). It is Mac-only, and its output is
+  discarded if M5-H2 is refused;
+- a single G10 pins PR after M-C, covering #783 and M-C (it also fills the
+  G5 `test_m5_lab02_observe.py` row);
+- CKP-105 stays `fixed (#784)`, with its follow-up pointing to the #791
+  design (D5);
+- the re-scope of #783 as M-C's installation binding (#783 merged with that
+  wording);
+- `observe-suspend.sh` is required at E.4 and K.1, as this section's
+  E.4 rule says (approved with this section's merge).
+
+**Still open:**
 - M-C's route, and whether W1‴ C.2 runs before M-C's r4 plan;
-- B.2 before M5-H2 (step 4);
 - the object-store D.1 waiver for W2‴, if the store is still inactive;
 - whether other tenants' container churn in the parent comparison (W3″'s
   fiscal-central-pilot `api-1`/`worker-1`) counts as attributed when A.G's
@@ -8433,9 +8461,9 @@ review:
 
 | Path | Estimate |
 | --- | --- |
-| Parent space for the lab-host runner (D3) | unknown; it blocks every Go run |
-| **Teardown chain**: #783 runs and review ‖ M-C design and review → M-C r4 revision + pins → M-C window → m-c binding, pins, part L | 1.5–2.5 d |
-| **Release chain**: fix PR review and runs → freeze → G12 delta ‖ `REV_T4` + B.2 → audit | 1–1.5 d |
+| Parent space (D3) | no longer blocks the Go runs (labci guard 100 GB); each A.P still needs its arithmetic |
+| **Teardown chain** (#783 merged): M-C review (#788) → the single G10 pins PR → M-C window → m-c binding, pins, part L | 1–2 d |
+| **Release chain** (fix PR and freeze done): G12 delta ‖ `REV_T4` + B.2 → audit | 0.5–1 d |
 | M5-H2 (the user) | the user's time |
 | W1‴ C.2 and its report → value re-pins + pins PR | 0.5 d |
 | Gate (step 7) → W2‴ → W3‴ (step 9 in parallel) | about 0.5 d |
@@ -8443,15 +8471,15 @@ review:
 | W6 pin PR, W6, final purge | 0.5 d |
 
 **Critical path: the teardown chain.** The release chain plus C.2 and the
-re-pins (about 1.5–2 d plus the user's time) finishes inside the teardown
-chain (1.5–2.5 d), if M5-H2 comes within about half a day of the delta. So,
-counted from the parent having 120 GB free:
-- step 7 is reached after about 1.5–2.5 working days;
-- W3‴ after about 2–3 days, as in the D4 option text;
-- the final purge after about 3.5–4 days.
+re-pins (about 1–1.5 d plus the user's time) finishes inside the teardown
+chain (1–2 d), if M5-H2 comes within about half a day of the delta. So,
+counted from 27 November evening (steps 1, 1b and 2 done, #783 merged):
+- step 7 is reached after about 1–2 working days;
+- W3‴ after about 1.5–2.5 days, inside the D4 option text's 2–3 days;
+- the final purge after about 3–3.5 days.
 
 The path grows if:
-- #783's runs or review find a defect;
+- #788's review finds a defect;
 - M-C needs more than one r4 revision (0.5 d each);
 - M5-H2 waits;
 - W3‴'s E.4 stops again at S3, which means another abandon teardown and a
@@ -8475,11 +8503,25 @@ Read at `fc5730fd`, and at `3cadf7d1` where noted:
 - `git ls-remote`: `release/m5-rev-s4-base` = `3cadf7d1…`, and
   `codex/rev-s4-snapshot-timeout` not yet pushed.
 
-Anchors: every in-file anchor link in this section resolves. The links to
-`m5-rev-s-review.md` and `m5-helper-pair-audit-rev-s3.md` resolve. The link
-to `docs/reports/m5-lab02-w3pp-2026-11-27.md` resolves only once #782
-merges.
+**Review (#785, 27 November, about 21:05Z).** The branch was brought up
+to `d080c192` with a merge commit, and the facts above were folded in.
+Read again, at `3cadf7d1` and `1931f0d5`:
+- the four freeze checks (`git rev-parse`, `git diff --stat`, the
+  `client.go` blob `b4457e9a…` at `a16b2edd`, `ff9f4ad5` and `REV_S4`);
+- every file:line this section cites, at `3cadf7d1`;
+- the importers of `internal/vmm/firecracker`, the callers of
+  `CreateFullSnapshot` and `firecracker.New`, and the tests that reach
+  `/snapshot/create`;
+- #786's and #783's reviews, and the #791 design's status;
+- the G5 payloads' inputs (`observe-holds.sh` requires `MACHINE=`,
+  `node-journal.sh` at most 3600 s), and W3″'s and m5-obs-e4's
+  `observe-qualification.sh` exit 3 on the stuck checkpoint;
+- the A.P and time-bound arithmetic, recomputed, and one `df` of the lab
+  host (read-only, no lab02 or lab01 access).
 
-`go test ./internal/docscheck/` was deferred. The gate reads `open`, but the
-lab host was last reported at about 109–110 GB free, below the 120 GB that
-`labci-run.sh` requires, and this task had no lab access to check it.
+Anchors: every in-file anchor link in this section resolves, and so do the
+links to `m5-rev-s-review.md`, `m5-helper-pair-audit-rev-s3.md`, the W3″
+report (merged at `a7446def`), the findings register and the #791 design
+(`docscheck`). Tests: `go test ./internal/docscheck/` on the lab-host
+runner, and every `scripts/lab/test_m5_*.py` under Python 3.11; results in
+#785's review comment.
