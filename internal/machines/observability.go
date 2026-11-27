@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 )
 
 // Observability exposes only aggregate, tenant-free values: no project, user,
@@ -211,9 +212,32 @@ type ObservabilityCounts struct {
 	// OPS-07). The snapshot transaction itself is read-only, so it keeps
 	// succeeding against such a database and staleness cannot show it.
 	DatabaseReadOnly bool `json:"database_read_only"`
+	// ReleaseSecurityFloor is the control plane's release security floor
+	// (migration 0083, REL-05 A3).
+	ReleaseSecurityFloor int64 `json:"release_security_floor"`
+	// NodesSecurityEpoch counts non-revoked nodes by their reported security epoch
+	// against ReleaseSecurityFloor (SecurityEpochStates). A node that reports no
+	// epoch (a REV_S3-era agent) or a report that no longer parses is unknown.
+	NodesSecurityEpoch []StateCount `json:"nodes_security_epoch"`
 	// Tables reports the catalog size of the RetentionTables, in that order
 	// (OPS-12, docs/design/outbox-retention.md §4.1).
 	Tables []TableSize `json:"tables"`
+}
+
+// SecurityEpochStates is the closed set of NodesSecurityEpoch states.
+var SecurityEpochStates = []string{"at_or_above_floor", "below_floor", "unknown"}
+
+// NodesBelowSecurityFloor counts the nodes that a floor check would refuse: those
+// below the floor, and, once the floor is 1 or more, those with an unknown epoch
+// (design §3.6: an unknown epoch counts as 0).
+func (c ObservabilityCounts) NodesBelowSecurityFloor() int64 {
+	var n int64
+	for _, s := range c.NodesSecurityEpoch {
+		if s.State == "below_floor" || (s.State == "unknown" && c.ReleaseSecurityFloor >= 1) {
+			n += s.Count
+		}
+	}
+	return n
 }
 
 // NodeHeartbeatStaleAfter mirrors the heartbeat bound of the node_inventory
@@ -616,6 +640,9 @@ func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts
 	if n, ok := stacks["other"]; ok {
 		out.NodesHostStack = append(out.NodesHostStack, StateCount{State: "other", Count: n})
 	}
+	if e = securityEpochCounts(ctx, tx, out); e != nil {
+		return e
+	}
 	if out.CheckpointResumeFailuresRecent, e = countStates(ctx, tx, `SELECT COALESCE(report->'cause'->>'class',''),count(*) FROM checkpoint_resume_failures WHERE recorded_at>clock_timestamp()-make_interval(secs=>`+strconv.Itoa(int(ResumeFailureRecentWindow.Seconds()))+`) GROUP BY 1 LIMIT 64`, ResumeFailureClasses); e != nil {
 		return e
 	}
@@ -679,4 +706,44 @@ func (s *Store) RecentOperations(ctx context.Context, limit int) ([]OperationSum
 		return nil, e
 	}
 	return out, tx.Commit()
+}
+
+// securityEpochCounts fills the REL-05 A3 floor and node counts. The reports group
+// by value, and each value is two small integers, so there are few groups.
+func securityEpochCounts(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts) error {
+	if e := tx.QueryRowContext(ctx, `SELECT security_floor FROM release_security_floor WHERE id=1`).Scan(&out.ReleaseSecurityFloor); e != nil {
+		return e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT capabilities->'`+securityepoch.CapabilityKey+`',count(*) FROM nodes WHERE state<>'Revoked' AND revoked_at IS NULL GROUP BY 1`)
+	if e != nil {
+		return e
+	}
+	counts := map[string]int64{}
+	for rows.Next() {
+		var raw []byte
+		var n int64
+		if e = rows.Scan(&raw, &n); e != nil {
+			rows.Close()
+			return e
+		}
+		state := "unknown"
+		if r, perr := securityepoch.ParseReport(raw); raw != nil && perr == nil {
+			state = "at_or_above_floor"
+			if int64(r.Epoch) < out.ReleaseSecurityFloor {
+				state = "below_floor"
+			}
+		}
+		counts[state] += n
+	}
+	if e = rows.Close(); e != nil {
+		return e
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	out.NodesSecurityEpoch = make([]StateCount, 0, len(SecurityEpochStates))
+	for _, st := range SecurityEpochStates {
+		out.NodesSecurityEpoch = append(out.NodesSecurityEpoch, StateCount{State: st, Count: counts[st]})
+	}
+	return nil
 }
