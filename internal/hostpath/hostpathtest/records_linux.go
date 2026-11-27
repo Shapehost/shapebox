@@ -340,7 +340,8 @@ func recordCases(t *testing.T, fx Record) []recordCase {
 		rel, _ := filepath.Rel(fx.Root, a)
 		cases = append(cases, recordCase{name: fmt.Sprintf("symlink-ancestor-%d-%s", i, filepath.Base(a)), plant: func(t *testing.T, l *Layout, fx Record) {
 			d := filepath.Join(fx.Root, rel)
-			moved := filepath.Join(l.Outside, fmt.Sprintf("s65-dir-%d", i))
+			// One ancestor is moved per case, so one name suffices.
+			moved := filepath.Join(l.Outside, "s65-dir")
 			if err := os.Rename(d, moved); err != nil {
 				t.Fatal(err)
 			}

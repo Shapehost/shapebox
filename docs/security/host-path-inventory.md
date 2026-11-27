@@ -78,6 +78,8 @@ first); the runtime suites below show that the entry points do call it.
 | `internal/release` | 1 | 0 | 0 | 1 | 0 |
 | **Total** | **915** | **323** | **44** | **546** | **2** |
 
+The SEC-65 harness (`hostpathtest.RunRecords` in `internal/hostpath/hostpathtest/records_linux.go`, imported only by test files) adds joins below a test's own `t.TempDir()` layout; the guard classifies the whole `hostpath/hostpathtest` package as category (a) through `configPackages`, with that reason.
+
 The two unresolved sites are in the release build tool (`releasebuild.readLicenseFiles` and
 `releasebuild.moduleComponent`): module cache paths built from the
 repository's own `go.mod` with `escapeModule`. Three (c) sites keep
