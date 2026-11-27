@@ -435,6 +435,20 @@ func TestPlannerWritesOnlyOutput(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(out, "target")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("symlink target created")
 	}
+	// A symlinked ancestor must not carry the file past the prefix check.
+	inside := filepath.Join(out, "inside")
+	if err = os.Mkdir(inside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(inside, filepath.Join(out, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if WritePlanFile(filepath.Join(out, "alias", "plan.json"), b, []string{inside}) != ErrOutputPath {
+		t.Fatal("wrote through a symlinked ancestor")
+	}
+	if _, err := os.Lstat(filepath.Join(inside, "plan.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("plan created inside a forbidden tree through a symlinked ancestor")
+	}
 	for _, bad := range []string{fxData + "/plan.json", fxData, "/etc/agents-cloud-services/plan.json", "relative.json", "/a/../b"} {
 		if WritePlanFile(bad, b, ForbiddenOutputRoots(fxData)) != ErrOutputPath {
 			t.Fatal("accepted output path", bad)

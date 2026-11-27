@@ -45,8 +45,8 @@ vmctl node teardown-plan \
 - `--install-plan` must be a root-owned regular file, not group- or
   world-writable, with no symlink on its path. Its digest must equal the one in
   `intent.json`.
-- `--output` must be a new path. It is created `0600` with `O_EXCL|O_NOFOLLOW`
-  and must not lie inside `DATA`, `/etc/agents-cloud-services`,
+- `--output` must be a new path with no symlink on any component. It is created
+  `0600` with `O_EXCL|O_NOFOLLOW` and must not lie inside `DATA`, `/etc/agents-cloud-services`,
   `/opt/agents-cloud-services`, `/etc/systemd`, `/var/lib/agents-cloud-node` or
   `/run/agents-cloud-helper`.
 - `--inventory-request FILE --inventory-request-sha256 SHA`: optional. Use it only

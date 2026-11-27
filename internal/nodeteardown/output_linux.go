@@ -4,7 +4,6 @@ package nodeteardown
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -15,8 +14,9 @@ import (
 var ErrOutputPath = errors.New("teardown plan output must be a new absolute path outside the installation")
 
 // WritePlanFile writes the plan exclusively (O_EXCL|O_NOFOLLOW, 0600), fsyncs
-// it and its directory. It refuses a path at or below any of forbidden, so
-// the planner never adds an object to the tree it observed.
+// it and its directory. It refuses a path at or below any of forbidden, and a
+// path with a symlink on any component, so the planner never adds an object
+// to the tree it observed.
 func WritePlanFile(path string, b []byte, forbidden []string) error {
 	if !cleanAbs(path) || path == "/" {
 		return ErrOutputPath
@@ -26,7 +26,27 @@ func WritePlanFile(path string, b []byte, forbidden []string) error {
 			return ErrOutputPath
 		}
 	}
-	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	// Walk the parent from "/" one component at a time with O_NOFOLLOW, so a
+	// symlinked ancestor (for example a planted /tmp/x -> DATA) cannot carry
+	// the file into a forbidden tree past the textual prefix check above.
+	dir, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { unix.Close(dir) }()
+	parts := strings.Split(path[1:], "/")
+	for _, c := range parts[:len(parts)-1] {
+		next, err := unix.Openat(dir, c, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+				return ErrOutputPath
+			}
+			return err
+		}
+		unix.Close(dir)
+		dir = next
+	}
+	fd, err := unix.Openat(dir, parts[len(parts)-1], unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return err
 	}
@@ -53,11 +73,6 @@ func WritePlanFile(path string, b []byte, forbidden []string) error {
 	if err = unix.Close(fd); err != nil {
 		return err
 	}
-	dir, err := unix.Open(filepath.Dir(path), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(dir)
 	return unix.Fsync(dir)
 }
 
