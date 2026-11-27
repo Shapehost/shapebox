@@ -204,9 +204,13 @@ func allZero(b []byte) bool {
 	return true
 }
 
-// Extract publishes a validated tree with 0755 directories. A parent fsync
-// failure after rename returns an error but retains the complete destination;
-// callers must inspect that outcome rather than overwrite or retry in place.
+// Extract publishes a validated tree with 0755 directories. Every failure before
+// publication, including a refused write (ENOSPC), a failed fsync and a failed
+// rename, removes the private staging directory and publishes nothing, so the call
+// can be retried. If the destination directory fsync fails after the rename, the
+// tree is moved back and removed too; only if that move also fails is the complete
+// tree left at the destination, reported as an ExtractError with Published set.
+// Filesystem failures are reported as *ExtractError.
 func Extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation, dest string) (Manifest, error) {
 	m, _, e := ExtractWithCompat(ctx, mp, sp, ap, pub, want, dest)
 	return m, e
@@ -244,17 +248,19 @@ func extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want
 		return Manifest{}, nil, e
 	}
 	stage := ".release-" + hex.EncodeToString(random[:])
-	if e = unix.Mkdirat(parent, stage, 0700); e != nil {
+	if e = step("stage", stage, func() error { return unix.Mkdirat(parent, stage, 0700) }); e != nil {
 		return Manifest{}, nil, e
 	}
 	fd, e := unix.Openat(parent, stage, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		unix.Unlinkat(parent, stage, unix.AT_REMOVEDIR)
-		return Manifest{}, nil, e
+		return Manifest{}, nil, &ExtractError{Op: "stage", Err: e}
 	}
 	defer unix.Close(fd)
 	var files, dirs []string
 	published := false
+	// Cleanup works through the staging directory's own descriptor, so it removes only
+	// what this invocation created, whatever name the directory has by then.
 	defer func() {
 		if !published {
 			for i := len(files) - 1; i >= 0; i-- {
@@ -276,32 +282,35 @@ func extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want
 			}
 			prefix = path.Join(prefix, part)
 			if !known[prefix] {
-				if e := unix.Mkdirat(fd, prefix, 0700); e != nil {
+				if e := step("mkdir", prefix, func() error { return unix.Mkdirat(fd, prefix, 0700) }); e != nil {
 					return e
 				}
 				dirs = append(dirs, prefix)
 				known[prefix] = true
 			}
 		}
-		outfd, e := unix.Openat(fd, entry.Path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
-		if e != nil {
+		var outfd int
+		if e := step("create", entry.Path, func() (e error) {
+			outfd, e = unix.Openat(fd, entry.Path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+			return e
+		}); e != nil {
 			return e
 		}
 		files = append(files, entry.Path)
 		out := os.NewFile(uintptr(outfd), entry.Path)
-		n, e := io.CopyBuffer(out, r, make([]byte, 32<<10))
+		n, e := io.CopyBuffer(extractWriter{out, entry.Path}, r, make([]byte, 32<<10))
 		if e == nil && n != entry.Size {
 			e = ErrInvalid
 		}
 		if e == nil {
-			e = out.Chmod(os.FileMode(entry.Mode))
+			e = step("chmod", entry.Path, func() error { return out.Chmod(os.FileMode(entry.Mode)) })
 		}
 		if e == nil {
-			e = out.Sync()
+			e = step("sync", entry.Path, out.Sync)
 		}
 		ce := out.Close()
-		if e == nil {
-			e = ce
+		if e == nil && ce != nil {
+			e = &ExtractError{Op: "close", Err: ce}
 		}
 		return e
 	}
@@ -314,34 +323,46 @@ func extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want
 		return Manifest{}, nil, e
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		d, e := unix.Openat(fd, dirs[i], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
-		if e != nil {
-			return Manifest{}, nil, e
-		}
-		e = unix.Fchmod(d, 0755)
-		if e == nil {
-			e = unix.Fsync(d)
-		}
-		unix.Close(d)
-		if e != nil {
+		if e = step("dirsync", dirs[i], func() error {
+			d, e := unix.Openat(fd, dirs[i], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+			if e != nil {
+				return e
+			}
+			e = unix.Fchmod(d, 0755)
+			if e == nil {
+				e = unix.Fsync(d)
+			}
+			unix.Close(d)
+			return e
+		}); e != nil {
 			return Manifest{}, nil, e
 		}
 	}
-	if e = unix.Fchmod(fd, 0755); e != nil {
-		return Manifest{}, nil, e
-	}
-	if e = unix.Fsync(fd); e != nil {
+	if e = step("stagesync", stage, func() error {
+		if e := unix.Fchmod(fd, 0755); e != nil {
+			return e
+		}
+		return unix.Fsync(fd)
+	}); e != nil {
 		return Manifest{}, nil, e
 	}
 	if e = ctx.Err(); e != nil {
 		return Manifest{}, nil, e
 	}
-	if e = renameExclusive(parent, stage, filepath.Base(dest)); e != nil {
+	base := filepath.Base(dest)
+	if e = step("rename", base, func() error { return renameExclusive(parent, stage, base) }); e != nil {
+		return Manifest{}, nil, e
+	}
+	if e = step("parentsync", base, func() error { return unix.Fsync(parent) }); e != nil {
+		// The rename may not be durable. Move the tree back under its private staging
+		// name (never replacing anything) so the deferred cleanup removes it and the
+		// call stays retryable; if that fails, the complete tree stays published.
+		if re := step("unpublish", base, func() error { return renameExclusive(parent, base, stage) }); re != nil {
+			published = true
+			e.(*ExtractError).Published = true
+		}
 		return Manifest{}, nil, e
 	}
 	published = true
-	if e = unix.Fsync(parent); e != nil {
-		return Manifest{}, nil, e
-	}
 	return m, record, nil
 }
