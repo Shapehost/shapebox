@@ -4,7 +4,7 @@ This report covers [SEC-15](../security/findings-register.md#sec-15) and threat 
 was accepted, so there is no product change. Status: partial. Part 1 is [#724](https://github.com/ccycv/agents-cloud/pull/724).
 Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the guest-session, retirement, snapshot and publication-restore grant kinds.
 Part 3 ([#753](https://github.com/ccycv/agents-cloud/pull/753), section 6) covers the checkpoint preparation scopes and the executions they lead to.
-Part 4 ([PART4_PR](PART4_URL), section 7) covers the grant families still untested after part 3.
+Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), section 7) covers the grant families still untested after part 3.
 
 ## 1. How a helper refuses reuse of a signed grant
 
@@ -309,7 +309,7 @@ sequence: NEIGH_RESULT.
 
 ## 7. Part 4: the remaining grant families
 
-Part 4 ([PART4_PR](PART4_URL), built on #753) covers the families listed as untested after part 3: the checkpoint
+Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), built on #753) covers the families listed as untested after part 3: the checkpoint
 executions outside the preparation families, snapshot export, publication-restore abort, reboot inventory preparation and
 prepared retirement, reboot collection, qualification provenance acceptance and the warm file-stream lookup and release.
 It adds tests only. No replay or cross-family grant was accepted, so there is no product change, no wire change and no
