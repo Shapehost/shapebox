@@ -158,3 +158,37 @@ func (c *Client) CancelCertificateRecovery(ctx context.Context, node, ticket, re
 	}
 	return raw, nil
 }
+
+// NodeCARotationStatus reads the node CA rotation state (OPS-05 K2b).
+func (c *Client) NodeCARotationStatus(ctx context.Context) (json.RawMessage, error) {
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation", "GET", nil, true)
+	return data, e
+}
+
+// StageNodeCA records the loaded verify-only node CA, named by the SHA-256 of
+// its certificate DER, as the successor of the active CA.
+func (c *Client) StageNodeCA(ctx context.Context, verifyCASHA256 string) (json.RawMessage, error) {
+	body, e := json.Marshal(map[string]string{"verify_ca_sha256": verifyCASHA256})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation/stage", "POST", body, true)
+	return data, e
+}
+
+// RetireNodeCA retires the node CA of a public CA certificate PEM.
+func (c *Client) RetireNodeCA(ctx context.Context, caPEM []byte) (json.RawMessage, error) {
+	body, e := json.Marshal(map[string]string{"ca_pem": string(caPEM)})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation/retire", "POST", body, true)
+	return data, e
+}
+
+// CutOverNodeCA asks for a cut-over. K2b refuses it with
+// cutover_not_available_until_k3.
+func (c *Client) CutOverNodeCA(ctx context.Context) (json.RawMessage, error) {
+	data, _, e := c.request(ctx, "/v1/node-ca-rotation/cutover", "POST", []byte(`{}`), true)
+	return data, e
+}

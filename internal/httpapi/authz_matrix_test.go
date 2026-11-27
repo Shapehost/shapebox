@@ -215,6 +215,13 @@ var authzRoutes = []authzRoute{
 	// Probed after certificate recovery: revocation retires the fixture node.
 	{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: authzEmpty},
 	{Method: "GET", Path: "/v1/nodes/{node}/maintenance-plan", Class: authzAdmin},
+	// Node CA rotation (node_ca_rotation.go, OPS-05 K2b). The fixture loads
+	// no verify-only CA and no retirable CA, so stage and retire refuse with
+	// a typed 409 after the administrator check; cutover always refuses.
+	{Method: "GET", Path: "/v1/node-ca-rotation", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/node-ca-rotation/stage", Class: authzAdmin, Body: `{"verify_ca_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: "/v1/node-ca-rotation/retire", Class: authzAdmin, Body: `{"ca_pem":""}`},
+	{Method: "POST", Path: "/v1/node-ca-rotation/cutover", Class: authzAdmin, Body: authzEmpty},
 	{Method: "POST", Path: "/v1/nodes/{node}/maintenance-mode", Class: authzAdmin, Body: `{"from":"active","to":"draining"}`},
 	// Machine admission (machines.go).
 	{Method: "GET", Path: "/v1/projects/{project}/machine-templates", Class: authzProject},
