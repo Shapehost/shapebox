@@ -2,6 +2,7 @@ package soak
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -399,4 +400,15 @@ func TestPreserveConfigKey(t *testing.T) {
 	if err != nil || !c.PreserveOnFailure {
 		t.Fatalf("preserve_on_failure not loaded: %v %+v", err, c.PreserveOnFailure)
 	}
+}
+
+// ReadPreserved loads preserved.json from a run directory. Test only: the
+// recovery step reads the JSON itself.
+func ReadPreserved(dir string) (Preserved, error) {
+	var p Preserved
+	b, err := os.ReadFile(filepath.Join(dir, PreservedFile))
+	if err != nil {
+		return p, err
+	}
+	return p, json.Unmarshal(b, &p)
 }

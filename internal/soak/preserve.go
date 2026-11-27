@@ -167,13 +167,3 @@ func (r *Runner) keptLabels() []string {
 	sort.Strings(out)
 	return out
 }
-
-// ReadPreserved loads preserved.json from a run directory.
-func ReadPreserved(dir string) (Preserved, error) {
-	var p Preserved
-	b, err := os.ReadFile(filepath.Join(dir, PreservedFile))
-	if err != nil {
-		return p, err
-	}
-	return p, json.Unmarshal(b, &p)
-}
