@@ -217,34 +217,6 @@ const (
 	RecoveryRefusalUnfinishedQualificationProvenance = "unfinished_qualification_provenance"
 )
 
-// Refusal reasons of the restore network pool form
-// (reboot_inventory_restore_network_linux.go, CKP-06 N1). A restore stages a
-// fresh pool claim (SetupForRestore) and activates it only after the guest
-// acknowledged the rebind (ActivateForRestore), so its pool set carries
-// staged and activation-intent records that an ordinary allocation never
-// writes.
-const (
-	// RecoveryRefusalRestoreNetworkRecord: a pool set with a staged or
-	// activation-intent record that is not exactly what the restore writer
-	// leaves: a missing intent or staged record, a staged claim without
-	// the kernel identities its writer records, an activation intent or
-	// active record without its predecessor, a record that differs from
-	// the staged claim, or a qualification namespace (qualification
-	// claims never stage).
-	RecoveryRefusalRestoreNetworkRecord = "restore_network_record"
-	// RecoveryRefusalUnfinishedRestoreNetwork: a restore pool set without
-	// its active record. The activation never completed, so no resume ran
-	// on this claim: the stage is still pending or its activation outcome
-	// is unknown, or the restore was abandoned and the claim released.
-	RecoveryRefusalUnfinishedRestoreNetwork = "unfinished_restore_network"
-	// RecoveryRefusalUnboundRestoreNetwork: a complete restore pool set
-	// (active, and possibly released), bound to its owner's prepared
-	// runtime by the staged claim digest, that no provenance binds yet.
-	// Design §3.2 accepts it only with the checkpoint-network journal of
-	// a completed warm resume (slice N2) or a restore marker (slice R1).
-	RecoveryRefusalUnboundRestoreNetwork = "unbound_restore_network"
-)
-
 // Refusal reasons of the persistent-shutdown adapter
 // (reboot_inventory_shutdown_linux.go).
 const (
@@ -288,3 +260,31 @@ type RecoveryInventoryRequest struct {
 func InspectRecoveryInventory(ctx context.Context, request RecoveryInventoryRequest) (RecoveryGraph, error) {
 	return inspectRecoveryInventory(ctx, request)
 }
+
+// Refusal reasons of the restore network pool form
+// (reboot_inventory_restore_network_linux.go, CKP-06 N1). A restore stages a
+// fresh pool claim (SetupForRestore) and activates it only after the guest
+// acknowledged the rebind (ActivateForRestore), so its pool set carries
+// staged and activation-intent records that an ordinary allocation never
+// writes.
+const (
+	// RecoveryRefusalRestoreNetworkRecord: a pool set with a staged or
+	// activation-intent record that is not exactly what the restore writer
+	// leaves: a missing intent or staged record, a staged claim without
+	// the kernel identities its writer records, an activation intent or
+	// active record without its predecessor, a record that differs from
+	// the staged claim, or a qualification namespace (qualification
+	// claims never stage).
+	RecoveryRefusalRestoreNetworkRecord = "restore_network_record"
+	// RecoveryRefusalUnfinishedRestoreNetwork: a restore pool set without
+	// its active record. The activation never completed, so no resume ran
+	// on this claim: the stage is still pending or its activation outcome
+	// is unknown, or the restore was abandoned and the claim released.
+	RecoveryRefusalUnfinishedRestoreNetwork = "unfinished_restore_network"
+	// RecoveryRefusalUnboundRestoreNetwork: a complete restore pool set
+	// (active, and possibly released), bound to its owner's prepared
+	// runtime by the staged claim digest, that no provenance binds yet.
+	// Design §3.2 accepts it only with the checkpoint-network journal of
+	// a completed warm resume (slice N2) or a restore marker (slice R1).
+	RecoveryRefusalUnboundRestoreNetwork = "unbound_restore_network"
+)
