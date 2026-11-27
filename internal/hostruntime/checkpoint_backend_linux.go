@@ -161,10 +161,10 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 	}
 	// From this point every failure retains the intent/capture and never resumes.
 	if e = s.client.Pause(ctx); e != nil {
-		return nil, e
+		return nil, withHostDetail("checkpoint pause", e)
 	}
 	if e = s.checkpointPaused(ctx); e != nil {
-		return nil, e
+		return nil, withHostDetail("checkpoint paused check", e)
 	}
 	memName, stateName := "checkpoint-"+id+"-memory.bin", "checkpoint-"+id+"-state.bin"
 	for _, n := range []string{memName, stateName} {
@@ -174,7 +174,7 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 		}
 	}
 	if e = s.client.CreateFullSnapshot(ctx, firecracker.SnapshotPaths{MemoryPath: "/" + memName, StatePath: "/" + stateName}); e != nil {
-		return nil, e
+		return nil, withHostDetail("checkpoint snapshot create", e)
 	}
 	out = &checkpointCapture{Network: networkState}
 	capture := out

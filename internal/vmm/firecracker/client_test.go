@@ -257,3 +257,71 @@ func TestSnapshotNetworkOverrideKeepsGuestPaused(t *testing.T) {
 		t.Fatal("rejected input reached API")
 	}
 }
+
+// A full snapshot is answered only after Firecracker wrote the guest memory
+// file, so it outlives the short per-call bound (W3″: 2 s per call left a
+// 512 MiB guest paused with a retained suspend intent). Every other request,
+// including Pause, keeps the per-call bound, and the caller's context still
+// bounds the snapshot.
+func TestSnapshotCreateOutlivesPerCallTimeout(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	var snapshots atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			snapshots.Add(1)
+			select {
+			case <-time.After(6 * perCall):
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			<-r.Context().Done()
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}, perCall)
+	paths := SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"}
+	if err := c.CreateFullSnapshot(context.Background(), paths); err != nil {
+		t.Fatalf("snapshot within SnapshotCreateTimeout failed: %v", err)
+	}
+	started := time.Now()
+	var timeout net.Error
+	if err := c.Pause(context.Background()); !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("pause must keep the per-call bound; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("per-call bound not enforced for pause")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), perCall)
+	defer cancel()
+	started = time.Now()
+	if err := c.CreateFullSnapshot(ctx, paths); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("snapshot must honor the caller's deadline; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("caller deadline not enforced for snapshot")
+	}
+	if snapshots.Load() != 2 {
+		t.Fatalf("snapshot requests = %d, want 2 (never retried)", snapshots.Load())
+	}
+}
+
+func TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout(t *testing.T) {
+	c, err := New("/tmp/fc-unused.sock", 2*SnapshotCreateTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != 2*SnapshotCreateTimeout || c.http.Timeout != 2*SnapshotCreateTimeout {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+	c, err = New("/tmp/fc-unused.sock", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != SnapshotCreateTimeout || c.http.Timeout != 2*time.Second {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+}

@@ -218,6 +218,7 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		defer cancel()
 		result, err := manager.Suspend(ctx, c)
 		if err != nil || !result.ValidFor(c) {
+			logCheckpointSuspendFailure(c, hostruntime.CheckpointSuspendFailureCause(err))
 			unavailable()
 			return
 		}

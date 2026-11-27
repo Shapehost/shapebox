@@ -96,6 +96,19 @@ func CheckpointResumeFailureCause(err error) FailureCause {
 	return failureCauseDetails(err, FailureCause{Version: FailureCauseVersion, Stage: stage, Class: class, Probe: probe})
 }
 
+// CheckpointSuspendFailureCause projects a failed Suspend onto a
+// FailureCause for the helper's diagnostic log. Suspend has no stage enum, so
+// Stage is "unknown"; Class, Errno and the host-authored Message (for example
+// "checkpoint snapshot create") locate the failure. err == nil with an invalid
+// result is the helper's response_validation case.
+func CheckpointSuspendFailureCause(err error) FailureCause {
+	if err == nil {
+		return FailureCause{Version: FailureCauseVersion, Stage: "response_validation", Class: "invalid_result"}
+	}
+	_, class, _ := CheckpointResumeDiagnostic(err)
+	return failureCauseDetails(err, FailureCause{Version: FailureCauseVersion, Stage: "unknown", Class: class})
+}
+
 // TransitionResumeFailureCause projects a failed transition resume
 // preparation or launch onto a FailureCause (CKP-12). It is
 // CheckpointResumeFailureCause with the transition-only stages also named:
