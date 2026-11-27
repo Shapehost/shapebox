@@ -425,3 +425,57 @@ func TestBridgeMintsAgentEpochWhenProviderOmitsIt(t *testing.T) {
 		t.Fatalf("bridge epochs: %+v %v", current, e)
 	}
 }
+
+// Every construction draws a full 128-bit epoch; a short or reused draw would
+// let a recreated bridge collide with an earlier one and revive its attachments.
+func TestBridgeAgentEpochsAreDistinctPerConstruction(t *testing.T) {
+	i := fixture()
+	provider := func(context.Context) (guestdesktop.Epochs, error) {
+		return guestdesktop.Epochs{GuestBootID: i.Epochs.GuestBootID, DesktopEpoch: i.Epochs.DesktopEpoch}, nil
+	}
+	seen := map[string]bool{}
+	for n := 0; n < 64; n++ {
+		b, e := New(context.Background(), provider)
+		if e != nil {
+			t.Fatal(e)
+		}
+		current, e := b.Epochs(context.Background())
+		if e != nil || len(current.AgentEpoch) != 32 || current.AgentEpoch == strings.Repeat("0", 32) || seen[current.AgentEpoch] {
+			t.Fatalf("construction %d: agent epoch %q reused or malformed (%v)", n, current.AgentEpoch, e)
+		}
+		seen[current.AgentEpoch] = true
+	}
+}
+
+// A live stream cannot be renewed once the authority epochs move under it.
+func TestBridgeRenewRejectsAfterEpochChange(t *testing.T) {
+	i := fixture()
+	b, _ := testBridge(&i)
+	server, display := net.Pipe()
+	defer display.Close()
+	b.dial = func(context.Context) (net.Conn, error) { return server, nil }
+	client, browser := net.Pipe()
+	defer browser.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	first := time.Now().UTC().Add(5 * time.Second)
+	go func() { done <- b.Open(ctx, guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: first}, client) }()
+	go func() { _, _ = browser.Write([]byte("x")) }()
+	var one [1]byte
+	if _, e := io.ReadFull(display, one[:]); e != nil {
+		t.Fatal(e)
+	}
+	moved := i.Epochs
+	moved.DesktopEpoch = strings.Repeat("7", 32)
+	b.epochs = func(context.Context) (guestdesktop.Epochs, error) { return moved, nil }
+	if e := b.Renew(context.Background(), guestdesktop.Renew{Version: 1, Identity: i, ExpiresAt: first.Add(time.Second)}); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("renewal after epoch change: %v", e)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stream failed to close")
+	}
+}
