@@ -23,7 +23,7 @@ type Identity struct {
 func (i Identity) complete() bool { return i.MachineID != "" && i.ProductUUID != "" && i.BootID != "" }
 
 // Host is everything Trigger touches. Besides reads, its only effects are
-// WriteControl on the supervisor's cgroup.freeze and one Kill.
+// WriteControl on one unit cgroup's cgroup.freeze and one Kill.
 type Host interface {
 	Reader
 	WriteControl(path, value string) error
@@ -51,7 +51,7 @@ type Request struct {
 	Command        string // K1 only
 	Workspace      string
 	CgroupRoot     string
-	NodeState      string // K1 only
+	NodeState      string // node rows only
 	Timeout        time.Duration
 }
 

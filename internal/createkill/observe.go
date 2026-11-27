@@ -40,6 +40,8 @@ type Record struct {
 
 const recordBound = 1 << 20
 
+var errHostile = errors.New("hostile path")
+
 // ReadRecord classifies path. Only a regular, non-empty file holding exactly
 // one JSON object is Complete.
 func ReadRecord(fs Reader, path string) Record {

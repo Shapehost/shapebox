@@ -18,8 +18,6 @@ import (
 // RESOLVE_NO_SYMLINKS from a descriptor of Root. Production uses Root "/".
 type RootFS struct{ Root string }
 
-var errHostile = errors.New("hostile path")
-
 func (r RootFS) open(path string, flags int) (*os.File, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexByte(path, 0) >= 0 {
 		return nil, errHostile
