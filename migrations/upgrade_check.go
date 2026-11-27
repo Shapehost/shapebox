@@ -82,8 +82,10 @@ type SlowMigrationReport struct {
 
 type TableReport struct {
 	Name string `json:"name"`
-	// EstimatedRows is pg_class.reltuples; -1 if the table was never vacuumed
-	// or analyzed (then pg_stat_user_tables.n_live_tup is used if non-zero).
+	// EstimatedRows is the larger of pg_class.reltuples (planner estimate,
+	// -1 before the first VACUUM/ANALYZE) and pg_stat_user_tables.n_live_tup.
+	// Neither scans the table. -1 means no estimate exists; 0 for a table a
+	// pending migration has yet to create.
 	EstimatedRows int64 `json:"estimated_rows"`
 	RowThreshold  int64 `json:"row_threshold"`
 	OverThreshold bool  `json:"over_threshold"`
@@ -182,10 +184,13 @@ func upgradeCheck(ctx context.Context, db *sql.DB, plan []migration, slow []Slow
 				tr.EstimatedRows = 0
 			} else if err != nil {
 				return r, err
-			} else if est.Valid && est.Float64 >= 0 {
-				tr.EstimatedRows = int64(est.Float64)
-			} else if live.Valid && live.Int64 > 0 {
-				tr.EstimatedRows = live.Int64
+			} else {
+				if est.Valid && est.Float64 >= 0 {
+					tr.EstimatedRows = int64(est.Float64)
+				}
+				if live.Valid && live.Int64 > tr.EstimatedRows {
+					tr.EstimatedRows = live.Int64
+				}
 			}
 			tr.OverThreshold = tr.EstimatedRows > t.RowThreshold
 			over = over || tr.OverThreshold
