@@ -121,16 +121,24 @@ func testServer(t *testing.T) pgServer {
 // shape of an installation whose URL sets no search_path.
 func publicSource(t *testing.T, s pgServer) string {
 	t.Helper()
+	path, _ := publicSourceDB(t, s)
+	return path
+}
+
+// publicSourceDB is publicSource that also runs setup on the migrated source
+// as the superuser and returns the source database's name.
+func publicSourceDB(t *testing.T, s pgServer, setup ...string) (string, string) {
+	t.Helper()
 	name := s.database("")
 	db := s.open(s.url(name, "", "", ""))
 	ctx := context.Background()
 	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{
+	for _, q := range append([]string{
 		`INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('admin','admin@example.test','unused',true)`,
 		`INSERT INTO projects(id,name) VALUES('project','Project'),('other','Other')`,
-	} {
+	}, setup...) {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +149,7 @@ func publicSource(t *testing.T, s pgServer) string {
 	raw, _ := json.Marshal(inst)
 	path := filepath.Join(dir, "server.json")
 	writeSecret(t, path, raw)
-	return path
+	return path, name
 }
 
 type restoreTarget struct {

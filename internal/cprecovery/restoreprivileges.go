@@ -137,19 +137,29 @@ func restoreList(ctx context.Context, t tools, v VerifiedBackup) (string, func()
 	if v.Manifest.Source.Schema != "public" {
 		return "", none, nil
 	}
-	out, _, err := runTool(ctx, t.restore, []string{"--list", filepath.Join(v.Dir, dumpFile)}, nil, time.Minute)
-	if err != nil {
-		return "", none, errors.New("backup archive table of contents unavailable")
-	}
-	list, skip, err := filterPublicSchema(string(out))
-	if err != nil || !skip {
-		return "", none, err
-	}
 	dir, err := os.MkdirTemp("", "agents-cloud-restore-list-")
 	if err != nil {
 		return "", none, errors.New("restore list directory unavailable")
 	}
 	cleanup := func() { os.RemoveAll(dir) }
+	// pg_restore writes the table of contents to a file, never through
+	// runTool's bounded stdout: a truncated list would be a valid --use-list
+	// that silently omits every entry after the cut.
+	full := filepath.Join(dir, "toc.full")
+	if _, _, err = runTool(ctx, t.restore, []string{"--list", "--file=" + full, filepath.Join(v.Dir, dumpFile)}, nil, time.Minute); err != nil {
+		cleanup()
+		return "", none, errors.New("backup archive table of contents unavailable")
+	}
+	out, err := os.ReadFile(full)
+	if err != nil {
+		cleanup()
+		return "", none, errors.New("backup archive table of contents unavailable")
+	}
+	list, skip, err := filterPublicSchema(string(out))
+	if err != nil || !skip {
+		cleanup()
+		return "", none, err
+	}
 	path := filepath.Join(dir, "toc.list")
 	if err = os.WriteFile(path, []byte(list), 0o600); err != nil {
 		cleanup()
