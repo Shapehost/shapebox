@@ -7978,7 +7978,7 @@ records it once.
 | 3. N3, the retention observation rule | **Carries over unchanged.** `qualification_retention_report.go`, `localhelper/qualification_retention_log.go` and the G5 observers are unchanged |
 | 4. N4, deferred renewal lines as a stop before a step that needs `Ready` | **Carries over unchanged.** `cmd/node-agent/main.go` and `internal/nodeclient` are unchanged. The sibling stop row stays |
 | 5. R6 in step 6b | **Done** (#623). The install test changes only in its pins section |
-| 6. Full `internal/hostruntime` run before M5-H2 | **Met for `REV_S3`** (E7 note, #641), and it carries over because `hostruntime` is unchanged. For `REV_S4` the delta's firecracker runs are the hard gate before M5-H2 |
+| 6. Full `internal/hostruntime` run before M5-H2 | **Met for `REV_S3`** (E7 note, #641). It carries over because the `hostruntime` sources are unchanged; their behaviour changes only through `CreateFullSnapshot`, which no runner test reaches (rv786's `Persistent|Checkpoint` run failed identically on both trees, the 13 reflink tests). For `REV_S4` the delta's firecracker runs are the hard gate before M5-H2 |
 | REV_S2 condition 3, the node journal rule (#541) | **Carries over unchanged** (`persistent_suspended_lookup.go`, `nodeclient` and `localhelper` are unchanged) |
 | REV_S2 condition 4, the capture-store check | **Carries over unchanged** |
 | The (b′) contract | **Carries over unchanged** (`checkpoint_transition.go`, `reboot_v3.go`, `installer/policy_digest.go`) |
@@ -7989,9 +7989,9 @@ records it once.
 ### Base drift and the source-text checks
 
 The integration branch kept moving after `REV_S3`. At `fc5730fd` it has 165
-first-parent merges more, including #635 (the `tenant_network` prune and the
-`owner_busy` class) and CKP-12 (the `enumSet` tables and
-`hostruntime/failure_cause.go`). None of this is in A4.
+first-parent merges more (176 at `d080c192`), including #635 (the
+`tenant_network` prune and the `owner_busy` class), CKP-12 (the `enumSet`
+tables and `hostruntime/failure_cause.go`) and #784. None of this is in A4.
 - **The payloads follow A4, and A4 has REV_S3's enums.** No G3 or G5 test
   or payload reads `internal/vmm/firecracker` (`grep` over `scripts/lab`).
   So A4's sources equal `REV_S3`'s for every file those tests read. The G5
@@ -8000,13 +8000,33 @@ first-parent merges more, including #635 (the `tenant_network` prune and the
   the REV_S4 pins merge on the integration branch: the drifted base.
   - The G3 install test already binds the rebind refusal in either
     spelling (step 6b).
-  - The G5 test `test_m5_lab02_observe.py`, pinned at `86812892`, fails at
-    the base: 1 FAIL (`tenant_network`) and 1 ERROR (the moved
-    `switch failure.Stage` block). It passes at `REV_S3`. #783 rewrites it in
-    either spelling: the payloads must print exactly A3's sets, and the base
-    may add only `tenant_network` and `owner_busy`, both or neither.
-  - So #783's G5 part, or an equivalent reviewed PR, must merge before
-    step 6b's pins PR. Otherwise that PR lands on a failing suite.
+  - The G5 test `test_m5_lab02_observe.py`, as pinned at `86812892` (and
+    at `7ae4f376`, #787), failed at the base: 1 FAIL
+    (`Retention.test_the_enums_are_the_sources`, `tenant_network`) and 1
+    ERROR (`Runtime.test_summary_enums_are_the_sources`, the moved
+    `switch failure.Stage` block). It passes at `REV_S3`.
+  - **#783 fixed it** (merged at `e7abe3ec`). The test now reads the
+    sources in either spelling, and the payloads must still print exactly
+    A3's sets:
+    - retention accepts exactly `({}, {})` or
+      `({tenant_network}, {owner_busy})`, both or neither;
+    - runtime accepts exactly one spelling, the REV_S3 switch cases or
+      CKP-12's `enumSet` tables;
+    - `response_validation`/`invalid_result` must be found in exactly one
+      place: `localhelper` at REV_S3, or hostruntime's `FailureCause` on
+      the base.
+
+    At `d080c192` all 104 observe tests pass. The file's G5 row is
+    `<pinned at merge>` again (`AWAITING_PINS`), and the single G10 pins PR
+    after M-C fills it (coordinator's decision, [step 9](#step-9-and-783-under-rev_s4)).
+    That PR merges before step 6b's pins PR.
+  - **What still fails at the base:** `scripts/lab/test_release_n_install_pins.py`,
+    3 tests, identical at `e7abe3ec^1` and at `d080c192` and untouched by
+    #783. It is G3 drift since step 6b: the A3 version is missing from its
+    forbidden list, its G3 test pin `43dc5494` is not the current
+    `96092f6e`, and the source-drift allow-list. It is not a `test_m5_*`
+    suite and no M5 window reads it. It is a pre-existing base failure, not
+    a gate of this plan.
 - **The check that matters is against `REV_S4`, not `K`:**
   `git diff --name-only 3cadf7d1 <REV_S4> -- <every product file the G3 and G5 tests read>`
   prints nothing. The freeze check makes it true.
@@ -8022,13 +8042,13 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
-| 0 | **M-C** abandon teardown of the W2″ install that W3″ left stuck. It is designed in its own PR, "M-C: abandon teardown of the W3″-stuck installation": the r4 form for a `suspending` checkpoint with a live, paused VMM, the node and CP state, and the route. It builds on #783's installation binding ([step 9 and #783](#step-9-and-783-under-rev_s4)). It runs on A3 with the REV_S3 payloads. `REV_S4` does not gate it. [Node unit failure](#node-unit-failure-during-a-window) and window hygiene apply | first run | #783 merged (its Go runs need the lab-host runner, D3), the M-C design PR, its r4 revision and pins, and the coordinator's route decision | #783 runs + review 0.5 d; M-C design + review 0.5–1 d (overlaps #783); r4 + pins 0.5 d; window about 1 h |
+| 0 | **M-C** abandon teardown of the W2″ install that W3″ left stuck. It is designed in its own PR, "M-C: abandon teardown of the W3″-stuck installation": the r4 form for a `suspending` checkpoint with a live, paused VMM, the node and CP state, and the route. It builds on #783's installation binding ([step 9 and #783](#step-9-and-783-under-rev_s4)). It runs on A3 with the REV_S3 payloads. `REV_S4` does not gate it. [Node unit failure](#node-unit-failure-during-a-window) and window hygiene apply. **Status (27 November):** #783 merged at `e7abe3ec`; the M-C design and r4 revision is #788 ("M-C: r4 abandon mode w3pp-e4…"), under review by rv788 | first run | #783 merged (**done**), #788 merged, the single G10 pins PR that covers #783 and M-C, and the coordinator's route decision | M-C review 0.5 d; G10 pins 0.5 d; window about 1 h |
 | 0b | **m-c purge, part L**, after M-C's last step has passed: the binding PR (`MC`, `Teardowns = {MA, MB, MC, W6}`, the `w6` row re-pointed to the REV_S4 install), a pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-c`, one run). **Part M** (`m5-lab02-install-20261127/private`) is step 8b, because M5-H9(c) allows it only once the reinstall has started from fresh keys | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
-| 1 | **The fix PR** (`codex/rev-s4-snapshot-timeout` into `release/m5-rev-s4-base`) merges after its independent review, with the delta's firecracker runs (base `3cadf7d1` against branch) recorded in its body | new (another delegate) | the lab-host runner: gate `open` **and** at least 120 GB free, **blocked now** (D3) | review + runs 0.5 d |
+| 1 | **The fix PR** (`codex/rev-s4-snapshot-timeout` into `release/m5-rev-s4-base`) merges after its independent review, with its runs recorded. **Done (27 November):** #786 merged at `1931f0d5`, rv786's runs and mutants recorded on #786 ([REV_S4 and REV_T4](#rev_s4-and-rev_t4)) | new | — | done |
 | 1b | **`observe-suspend.sh`**, a new G5 observer, with its pins PR and new G5 rows. It is required at E.4 and K.1 ([E.4 rule](#e4-under-rev_s4-a-suspend-that-fails-after-pause)). It is a lab payload, so it does not gate the freeze. It must be pinned before step 7. **Done (27 November):** #787 merged at `7ae4f376`, and its pins PR #789 pinned it there: `observe-suspend.sh` `8b3b12df…`, its test `fcc7f844…`. It ran read-only on the W2″ (A3) install in the m5-obs-e4 window, and its six lines were the predicted ones. It is also M-C.1's pinned observer (M-C.0 item 2) | new | — | done |
-| 2 | **Freeze `REV_S4`**: the merge commit of step 1, with the [freeze checks](#rev_s4-and-rev_t4) | new | 1 | 10 min |
+| 2 | **Freeze `REV_S4`**: the merge commit of step 1, with the [freeze checks](#rev_s4-and-rev_t4). **Done: `REV_S4` = `1931f0d5bb5c7caeed8efe70b5a6de0a7a27c350`**, all four checks held | new | 1 | done |
 | 3 | **G12 delta review `REV_S3..REV_S4`** ([what it reviews](#what-the-g12-rev_s4-delta-reviews)) | new, delta only | 2 | 3–5 h (the two cold reproductions on the lab-host runner, the re-read, the review) |
-| 4 | **G9 `REV_T4`** (the DO-NOT-MERGE PR), then **W1‴ B.2** on the Mac: build and sign A4 (`REV_S4`) and B4 (`REV_T4`), and rebuild `vmctl-darwin` from `REV_S4` (new `RA`/`V`). B.2 touches only the Mac and signs with disposable keys, and nothing from it reaches lab02 before step 5. If M5-H2 is refused, B.2's output is discarded. **B.3 is skipped** ([reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s4)) | redo (marker reused byte for byte) | 2 | `REV_T4` 15 min; B.2 1–1.5 h |
+| 4 | **G9 `REV_T4`** (the DO-NOT-MERGE PR), then **W1‴ B.2** on the Mac: build and sign A4 (`REV_S4`) and B4 (`REV_T4`), and rebuild `vmctl-darwin` from `REV_S4` (new `RA`/`V`). B.2 touches only the Mac and signs with disposable keys, and nothing from it reaches lab02 before step 5. If M5-H2 is refused, B.2's output is discarded (the coordinator's decision: B.2 may run before M5-H2). **B.3 is skipped** ([reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s4)) | redo (marker reused byte for byte) | 2 | `REV_T4` 15 min; B.2 1–1.5 h |
 | 4b | **The helper-pair audit `docs/runbooks/m5-helper-pair-audit-rev-s4.md`**, in the form of [the REV_S3 audit](m5-helper-pair-audit-rev-s3.md): A4.1 revisions and checks, A4.2 cold reproduction twice on the lab host (`HELPER_A4`, `HELPER_B4`, which B.2's `bin/node-agent` rows must equal), A4.3 the marker-only diff and the binary analysis, A4.4 what the M5-H2 approver checks. Its **`audit_evidence_sha256`** is the file's SHA-256 at its commit. The REV_S3 audit stays byte-identical at `9728bf92…`, because W1″–W3″, M-C and the install test until step 6b bind it | redo (every hash new) | 2, 4 (in parallel with 3) | 2–3 h incl. review |
 | 5 | **M5-H2: HUMAN STEP, the user's approval** (not under the coordinator's 2026-11-22 delegation). The user approves `REV_T4`, `HELPER_A4`/`HELPER_B4`, and the REV_S4 audit with its `audit_evidence_sha256`, having read A4.4 and the step 3 verdict. The approval is quoted verbatim in the W1‴ report. The W5‴ I.1 policy uses this hash, never `9728bf92…`, `baeb7650…` or `ee2eec9e…`. **Hard gate:** it is not asked before step 3's runs are recorded complete | redo | 3, 4b | the user's time |
 | 6 | **W1‴ C.2**: verify both releases on lab02 as `release-m3-<REV_S4_8>-<DAY1‴>` and `release-m3-<REV_T4_8>-<DAY1‴>`. The W1‴ report records the W1‴ release bindings, `manifest_cmp=0` and the guest-agent reuse check. **C.2 runs after M-C's last step, or before M-C's r4 plan by the coordinator's decision, never in between** ([why](#when-w1-c2-may-run-relative-to-m-b); M-C's r4 source needs that read repeated) | redo | 5; also 0 | C.2 45 min; W1‴ report PR 1–2 h |
@@ -8046,14 +8066,14 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 
 B.2 before M5-H2 differs from REV_S3, where B.2 waited for step 5. It costs
 nothing if M5-H2 is refused, and it takes about 1.5 h off the path. The
-coordinator's review may put it back after step 5.
+coordinator decided it (27 November): B.2 may run before M5-H2, Mac only,
+and its output is discarded if M5-H2 is refused.
 
 ### Step 9 and #783 under REV_S4
 
-**#783 today** (27 November): open, not a draft, head `440592f9`, based on
-`fc5730fd`. Codex's review completed with no findings. Its Go runs have not
-run, because labci refused at 109 GB free. It is the REV_S3 step 9 binding of
-the W2″ install:
+**#783: merged** (27 November, `e7abe3ec`, head `ff3861a2`), after its Go
+and Python runs on the lab host and its review (rv788, which also reviews
+M-C). It is the REV_S3 step 9 binding of the W2″ install:
 - `InstallM520261127` = `CurrentM5`;
 - the frozen copies `install-m5-20261127/` and a strict
   `TestM5InstallInputsAreFrozen`;
@@ -8071,9 +8091,9 @@ it down.
 - Its G5 part is again the right fix: A3 and A4 both have REV_S3's enums,
   and the base has drifted ([base drift](#base-drift-and-the-source-text-checks)).
   Step 6b depends on it.
-- Its G10 reset and M-C's r4 revision both change the r4 binary. Proposed:
-  one G10 pins PR after M-C's revision, not two. That is the coordinator's
-  decision.
+- Its G10 reset and M-C's r4 revision both change the r4 binary. **The
+  coordinator decided:** one G10 pins PR after M-C, covering #783 and M-C,
+  not two. It also fills the G5 `test_m5_lab02_observe.py` row.
 
 **REV_S4 step 9** is then the success-path binding of the W2‴ install, in the
 [REV_S2 step 9](#rev_s2-step-9-r4-binding-of-the-w2-install-22-november)
