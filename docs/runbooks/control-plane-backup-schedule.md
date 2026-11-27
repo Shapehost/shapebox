@@ -58,14 +58,31 @@ no credentials, URLs, key material or row data.
 
 ### 1. Scratch server role
 
-The restore check needs a PostgreSQL role that may create databases. Do not
-use the application role and do not use a superuser:
+The restore check needs a PostgreSQL role that may create databases, and
+nothing else. Do not use the application role and do not use a superuser:
 
 ```sql
 -- On the scratch server (the control-plane server itself is acceptable;
 -- the check only ever creates and drops its own random databases).
-CREATE ROLE agents_cloud_backup_verify LOGIN CREATEDB PASSWORD '<generated>';
+CREATE ROLE agents_cloud_backup_verify LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
 ```
+
+That is enough on a managed PostgreSQL service too (OPS-09, OPS-18). The role
+owns each scratch database it creates, which gives it everything the restore
+needs there. It drops that database `WITH (FORCE)` as its owner. The check
+runs the same privilege pre-flight as a real restore (see
+[managed PostgreSQL role](disaster-recovery.md#managed-postgresql-role)), so
+a passing check also proves the restore's statements apply as a
+non-superuser owner. A role without `CREATEDB` is refused before anything is
+created, with a typed `PrivilegeError`:
+`role "<role>" lacks CREATEDB on role, …; as an administrator run: ALTER
+ROLE "<role>" CREATEDB`. Before OPS-09 this failed at `CREATE DATABASE` with
+a misleading encoding-and-collation message.
+
+Scratch databases are created from `template0`, whose default `USAGE` on
+`plpgsql` for `PUBLIC` a service cannot remove. Tested with PostgreSQL 16.16 on
+the lab host only
+(`TestManagedRoleRestore`).
 
 The server needs the locale of the backed-up database (for example
 `en_US.utf8`); the check refuses otherwise. Write the URL of a maintenance
