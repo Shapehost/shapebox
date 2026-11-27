@@ -22,8 +22,11 @@ const ptyTombstones = 1024
 
 // PTYManager owns processes independently of request/connection lifetimes. Its
 // epoch is never persisted; a new agent cannot adopt an old PID or writer lease.
-// Guest root is not sandboxed by a PTY. Cleanup kills the original process group
-// and hangs up the terminal, not every descendant that moves to another group.
+// Guest root is not sandboxed by a PTY. Cleanup kills the original process group,
+// hangs up the terminal and kills the session's own cgroup leaf, which also holds
+// descendants that left the group or session (see pty_cgroup_linux.go). A
+// guest-root process that moves itself to another cgroup is not cleaned.
+// Without a usable cgroup v2 leaf, open fails closed with io_failed.
 // There are at most four live sessions and four retained 1MiB output buffers.
 // Closed output may be evicted for a new session; readers get an explicit gap.
 // Payload-free identity tombstones are bounded and retained for this epoch.
@@ -35,6 +38,7 @@ type PTYManager struct {
 	done     chan struct{}
 	sessions map[string]*ptySession
 	opens    map[string]string
+	cgroups  *ptyCgroups
 }
 
 type ptySession struct {
@@ -47,6 +51,8 @@ type ptySession struct {
 	masterFD          int
 	cmd               *exec.Cmd
 	pidfd             int
+	cgroups           *ptyCgroups
+	cgroup            string
 	stop              chan struct{}
 	stopOnce          sync.Once
 	done              chan struct{}
@@ -78,6 +84,12 @@ func NewPTYManager(parent context.Context) (*PTYManager, error) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m := &PTYManager{epoch: epoch, ctx: ctx, cancel: cancel, done: make(chan struct{}), sessions: map[string]*ptySession{}, opens: map[string]string{}}
+	// A missing cgroup does not stop the agent; each open then fails closed.
+	if cgroups, err := openPTYCgroups(); err == nil {
+		// Leaves from an earlier agent epoch are never adopted, only killed.
+		_ = cgroups.sweep()
+		m.cgroups = cgroups
+	}
 	go m.maintain()
 	return m, nil
 }
@@ -129,6 +141,10 @@ func (m *PTYManager) maintain() {
 				s.buf = nil
 				s.first = s.next
 				s.mu.Unlock()
+			}
+			// open rejects after cancellation, and every monitor has finished.
+			if m.cgroups != nil {
+				_ = unix.Close(m.cgroups.fd)
 			}
 			return
 		case now := <-ticker.C:
@@ -400,7 +416,7 @@ func (m *PTYManager) open(ctx context.Context, q guestpty.Request, hash string) 
 	if err != nil {
 		return ptyRejected(q, hash, "io_failed")
 	}
-	s := &ptySession{identity: q.Identity, spec: *q.Open, openHash: hash, lease: lease, created: time.Now(), timeUsed: time.Now(), rows: q.Open.Rows, cols: q.Open.Cols, buf: make([]byte, guestpty.MaxOutputBytes), stop: make(chan struct{}), done: make(chan struct{}), pumpDone: make(chan struct{})}
+	s := &ptySession{cgroups: m.cgroups, identity: q.Identity, spec: *q.Open, openHash: hash, lease: lease, created: time.Now(), timeUsed: time.Now(), rows: q.Open.Rows, cols: q.Open.Cols, buf: make([]byte, guestpty.MaxOutputBytes), stop: make(chan struct{}), done: make(chan struct{}), pumpDone: make(chan struct{})}
 	// Reserve the immutable IDs even if spawning fails: an ambiguous open cannot
 	// silently create a replacement process under the same identity.
 	m.sessions[q.Identity.SessionID] = s
@@ -425,6 +441,9 @@ func (m *PTYManager) open(ctx context.Context, q guestpty.Request, hash string) 
 // Sources: man7.org/linux/man-pages/man2/TIOCGPTPEER.2const.html and
 // man7.org/linux/man-pages/man2/TIOCSCTTY.2const.html.
 func (s *ptySession) start() error {
+	if s.cgroups == nil {
+		return errPTYCgroup
+	}
 	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
@@ -450,16 +469,28 @@ func (s *ptySession) start() error {
 	cmd.Stdin = slave
 	cmd.Stdout = slave
 	cmd.Stderr = slave
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err = cmd.Start(); err != nil {
+	leaf, leafFD, err := s.cgroups.create()
+	if err != nil {
+		return fail(err)
+	}
+	removeLeaf := func() { _ = s.cgroups.kill(leaf); _ = s.cgroups.drain(leaf, time.Now().Add(ptyCgroupDrain)) }
+	// CLONE_INTO_CGROUP: the shell never runs outside its leaf.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, UseCgroupFD: true, CgroupFD: leafFD}
+	err = cmd.Start()
+	unix.Close(leafFD)
+	if err != nil {
+		removeLeaf()
 		return fail(err)
 	}
 	pidfd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
 	if err != nil {
 		_ = unix.Kill(-cmd.Process.Pid, unix.SIGKILL)
+		_ = s.cgroups.kill(leaf)
 		_ = cmd.Wait()
+		removeLeaf()
 		return fail(err)
 	}
+	s.cgroup = leaf
 	s.master = master
 	s.masterFD = fd
 	s.cmd = cmd
@@ -522,6 +553,12 @@ finish:
 		s.cleanupError = true
 		s.mu.Unlock()
 	}
+	// Descendants that left the process group or session are still in the leaf.
+	if err := s.cgroups.kill(s.cgroup); err != nil {
+		s.mu.Lock()
+		s.cleanupError = true
+		s.mu.Unlock()
+	}
 	if natural {
 		select {
 		case <-s.pumpDone:
@@ -536,7 +573,13 @@ finish:
 	err := s.cmd.Wait()
 	_ = unix.Close(s.pidfd)
 	<-s.pumpDone
+	// A process blocked in the kernel can delay this; that is a cleanup error,
+	// not a false claim that every descendant was reaped.
+	drained := s.cgroups.drain(s.cgroup, time.Now().Add(ptyCgroupDrain))
 	s.mu.Lock()
+	if drained != nil {
+		s.cleanupError = true
+	}
 	s.finished = true
 	if s.cmd.ProcessState == nil {
 		s.cleanupError = true

@@ -95,6 +95,7 @@ func TestPTYWireCapabilitiesAndStrictPayloadIsolation(t *testing.T) {
 }
 
 func TestPTYServeOwnsOneManagerAcrossConnectionsAndReapsOnShutdown(t *testing.T) {
+	requirePTYCgroup(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
