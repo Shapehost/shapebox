@@ -23,6 +23,7 @@ no event.
 | `exec.start` | user | the command's SHA-256 only, never argv, environment or output |
 | `terminal.attach`, `preview.attach` | user | method `ticket`; IDs only, never the ticket |
 | `qualification.accept` | node | the SHA-256 of the node's certificate |
+| `authority.node_ca.stage`, `authority.node_ca.retire` | administrator | the rotation generation and public CA identities only (SHA-256 of the certificate DER and of its key); retire also records the phase it left ([nodes](nodes.md#node-ca-rotation)) |
 
 An HTTP event also carries the request's `X-Agents-Cloud-Request` ID and, for the user's own
 actions, the auth session that authorized it. Actions taken before migration 0078 are

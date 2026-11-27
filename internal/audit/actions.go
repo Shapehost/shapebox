@@ -56,6 +56,12 @@ var Actions = map[string]Spec{
 	"node.revoke":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String}},
 	"qualification.accept": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
 
+	// Node CA rotation (OPS-05 K2b, docs/design/authority-key-rotation.md
+	// §6.1). Details hold public identities only: SHA-256 of the CA
+	// certificate DER and of its SPKI. ".cutover" comes with K3.
+	"authority.node_ca.stage":  {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "from_ca_sha256": String, "from_spki_sha256": String, "to_ca_sha256": String, "to_spki_sha256": String}},
+	"authority.node_ca.retire": {TargetKind: "node_ca", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"generation": Int, "previous_phase": String, "ca_sha256": String, "spki_sha256": String}},
+
 	// Machine lifecycle admissions (design §1.3). The node-receipt completion
 	// events (§4.1, two linked events) are a later slice.
 	"machine.create": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"template_id": String}},
