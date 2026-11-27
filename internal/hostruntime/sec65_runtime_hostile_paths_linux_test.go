@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -170,28 +171,26 @@ func sec65Ancestors(root, target string) []string {
 	return out
 }
 
+// sec65Socket binds a listening socket at target through the parent's
+// descriptor (state paths can exceed sun_path).
 func sec65Socket(t *testing.T, target string) error {
-	dir, err := os.MkdirTemp("", "s")
+	dir, err := unix.Open(filepath.Dir(target), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer unix.Close(dir)
 	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	p := filepath.Join(dir, "s")
-	if err = unix.Bind(fd, &unix.SockaddrUnix{Name: p}); err != nil {
+	if err = unix.Bind(fd, &unix.SockaddrUnix{Name: "/proc/self/fd/" + strconv.Itoa(dir) + "/" + filepath.Base(target)}); err != nil {
 		return err
 	}
 	if err = unix.Listen(fd, 1); err != nil {
 		return err
 	}
-	if err = os.Chmod(p, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(p, target)
+	return os.Chmod(target, 0o600)
 }
 
 // sec65Exchange atomically swaps target with alt while read is called
@@ -528,12 +527,63 @@ func sec65OrdinaryCleanupReader(t *testing.T) sec65Fixture {
 	}}
 }
 
+// sec65Inventory is the reboot inventory's refusal: a typed
+// RecoveryInventoryRefusal, or a kernel refusal returned unchanged.
+func sec65Inventory(err error) bool {
+	var refusal *RecoveryInventoryRefusal
+	return errors.As(err, &refusal) || sec65Recovery(err)
+}
+
+// sec65RebootInventoryReader inspects a reboot inventory whose owner's
+// runtime was retired by the real recovery writer and targets the recovery
+// intent the inventory reads back.
+func sec65RebootInventoryReader(t *testing.T) sec65Fixture {
+	q, owner, _ := deadOwnerRecoveryFixture(t)
+	root := q.FleetProfile.Workspace
+	want, err := InspectRecoveryInventory(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sec65Fixture{root: root, target: filepath.Join(root, "fleet", owner, "persistent-recovery", owner+".intent.json"), nlink: true, refused: sec65Inventory, read: func() error {
+		g, err := InspectRecoveryInventory(context.Background(), q)
+		if err == nil && g.SHA256() != want.SHA256() {
+			return fmt.Errorf("inventory read a different graph")
+		}
+		return err
+	}}
+}
+
+// sec65RuntimeContextReader inspects an inventory with one qualified-lane
+// runtime context (special files in the owner's jail) and targets the
+// prepared ownership record the context's provenance is read from.
+func sec65RuntimeContextReader(t *testing.T) sec65Fixture {
+	q, _ := specialFixture(t)
+	owner := q.Owners[0].OwnerOperationID
+	root := q.FleetProfile.Workspace
+	want, err := InspectRecoveryInventory(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want.RuntimeContexts) != 1 {
+		t.Fatalf("fixture has %d runtime contexts", len(want.RuntimeContexts))
+	}
+	return sec65Fixture{root: root, target: filepath.Join(root, "fleet", owner, "persistent-ownership", owner+".prepared.json"), nlink: true, refused: sec65Inventory, read: func() error {
+		g, err := InspectRecoveryInventory(context.Background(), q)
+		if err == nil && (g.SHA256() != want.SHA256() || len(g.RuntimeContexts) != 1) {
+			return fmt.Errorf("inventory read a different graph")
+		}
+		return err
+	}}
+}
+
 func sec65Readers() []sec65Reader {
 	return []sec65Reader{
 		{name: "network-pool-claims", build: sec65PoolReader},
 		{name: "guest-exec-intents", root: true, build: sec65GuestExecReader},
 		{name: "guest-file-intents", root: true, build: sec65GuestFileReader},
 		{name: "ordinary-cleanup-journal", root: true, build: sec65OrdinaryCleanupReader},
+		{name: "reboot-inventory", root: true, build: sec65RebootInventoryReader},
+		{name: "recovery-runtime-context", root: true, build: sec65RuntimeContextReader},
 	}
 }
 
