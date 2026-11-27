@@ -8,13 +8,13 @@ import (
 )
 
 // Control-plane security floor, slice A3 of docs/design/release-anti-rollback.md
-// (REL-05), report only. Migration 0081 keeps one row with the highest release
+// (REL-05), report only. Migration 0083 keeps one row with the highest release
 // security epoch whose control plane has started on this database.
 
 // BelowSecurityFloorCode is the typed code of a start below the floor.
 const BelowSecurityFloorCode = "below_security_floor"
 
-// MaxSecurityEpoch bounds the floor (migration 0081's CHECK).
+// MaxSecurityEpoch bounds the floor (migration 0083's CHECK).
 const MaxSecurityEpoch = 65535
 
 // SecurityFloorObservation is the result of one start check.
@@ -85,7 +85,7 @@ type SecurityFloorStatus struct {
 }
 
 // ReadSecurityFloor reads the floor without changing it. It fails on a database
-// without migration 0081.
+// without migration 0083.
 func ReadSecurityFloor(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) (SecurityFloorStatus, error) {

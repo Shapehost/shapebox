@@ -271,11 +271,14 @@ func run(args []string) error {
 
 	var publicationIdentity machines.PublicationBackend
 	if cfg.PublicationReconciliation {
-		identity, e := publicationconfig.ReadIdentity(cfg.PublicationBackendFile)
+		identity, role, e := publicationconfig.ReadIdentityAndRole(cfg.PublicationBackendFile)
 		if e != nil {
 			return e
 		}
 		publicationIdentity = identity
+		if e = client.SetPublicationCredentialRole(role); e != nil {
+			return e
+		}
 		if e = client.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
 			actual, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
 			if err != nil {
