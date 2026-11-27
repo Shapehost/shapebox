@@ -272,24 +272,36 @@ func TestRebootInventoryRestoreNetworkPoolRules(t *testing.T) {
 	}
 	other := strings.Repeat("c", 32)
 	t.Run("slot_collision", func(t *testing.T) {
-		c, _ := newRestoreNetworkCase(full[:4]...)
-		ordinary(c, other, 1, false)
-		if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
-			t.Fatalf("refusal %v", err)
+		// Map order decides which set is read first; both orders must
+		// refuse.
+		for range 16 {
+			c, _ := newRestoreNetworkCase(full[:4]...)
+			ordinary(c, other, 1, false)
+			if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
+				t.Fatalf("refusal %v", err)
+			}
 		}
 	})
 	t.Run("link_collision", func(t *testing.T) {
-		c, _ := newRestoreNetworkCase(full[:4]...)
-		ordinary(c, strings.Repeat("a", 10)+strings.Repeat("c", 22), 2, false)
-		if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
-			t.Fatalf("refusal %v", err)
+		// Map order decides which set is read first; both orders must
+		// refuse.
+		for range 16 {
+			c, _ := newRestoreNetworkCase(full[:4]...)
+			ordinary(c, strings.Repeat("a", 10)+strings.Repeat("c", 22), 2, false)
+			if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
+				t.Fatalf("refusal %v", err)
+			}
 		}
 	})
 	t.Run("unfinished_holds_slot", func(t *testing.T) {
-		c, _ := newRestoreNetworkCase(full[:2]...)
-		ordinary(c, other, 1, false)
-		if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
-			t.Fatalf("refusal %v", err)
+		// Map order decides which set is read first; both orders must
+		// refuse.
+		for range 16 {
+			c, _ := newRestoreNetworkCase(full[:2]...)
+			ordinary(c, other, 1, false)
+			if _, err := c.inspect(); err == nil || err.Error() != "retained inventory network allocation collision" {
+				t.Fatalf("refusal %v", err)
+			}
 		}
 	})
 	t.Run("released_holds_no_slot", func(t *testing.T) {
