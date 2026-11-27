@@ -73,6 +73,11 @@ type controlPlaneMetrics struct {
 	revokedHolds       *metrics.GaugeVec
 	revokedHoldDisk    *metrics.GaugeVec
 	databaseReadOnly   *metrics.Gauge
+	// Retention table sizes and the opt-in outbox size threshold (OPS-12).
+	tableBytes       *metrics.GaugeVec
+	tableRows        *metrics.GaugeVec
+	tableStatsAge    *metrics.GaugeVec
+	outboxAlertBytes atomic.Uint64 // float64 bits; NaN when unset
 	// Authority expiry (OPS-05 K0), read from the loaded material.
 	authority *authorityMetrics
 	// Preview certificate expiry and reload (SEC-74).
@@ -193,6 +198,21 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.databaseReadOnly, err = gauge("agents_cloud_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
 		return nil, err
 	}
+	if m.tableBytes, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_bytes", Help: "Total size of a table that nothing prunes yet, with indexes and TOAST (pg_total_relation_size), as of the last snapshot.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+		return nil, err
+	}
+	if m.tableRows, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_rows_estimated", Help: "Planner row estimate (pg_class.reltuples) of a table that nothing prunes yet; absent before its first ANALYZE.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+		return nil, err
+	}
+	if m.tableStatsAge, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_stats_age_seconds", Help: "Seconds since the last ANALYZE or autoanalyze of a table that nothing prunes yet, the age of its row estimate; absent when never analyzed.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+		return nil, err
+	}
+	// A gauge function, because Gauge.Set ignores NaN: NaN (unset) makes the
+	// comparison in AgentsCloudOutboxTableLarge yield nothing.
+	m.outboxAlertBytes.Store(math.Float64bits(math.NaN()))
+	if err = r.NewGaugeFunc("agents_cloud_outbox_alert_table_bytes", "Configured outbox_alert_table_bytes threshold for AgentsCloudOutboxTableLarge; NaN when unset, so the alert is off.", func() float64 { return math.Float64frombits(m.outboxAlertBytes.Load()) }); err != nil {
+		return nil, err
+	}
 	if m.authority, err = registerAuthorityMetrics(r, time.Now); err != nil {
 		return nil, err
 	}
@@ -281,7 +301,35 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 		readOnly = 1
 	}
 	m.databaseReadOnly.Set(readOnly)
+	bytes := make([]metrics.Sample, 0, len(s.Tables))
+	rows := make([]metrics.Sample, 0, len(s.Tables))
+	ages := make([]metrics.Sample, 0, len(s.Tables))
+	for _, tb := range s.Tables {
+		bytes = append(bytes, metrics.Sample{Labels: []string{tb.Table}, Value: float64(tb.Bytes)})
+		if tb.RowsEstimated != nil {
+			rows = append(rows, metrics.Sample{Labels: []string{tb.Table}, Value: *tb.RowsEstimated})
+		}
+		if tb.StatsAgeSeconds != nil {
+			ages = append(ages, metrics.Sample{Labels: []string{tb.Table}, Value: *tb.StatsAgeSeconds})
+		}
+	}
+	m.tableBytes.Replace(bytes)
+	m.tableRows.Replace(rows)
+	m.tableStatsAge.Replace(ages)
 	m.snapshotTimestamp.Set(float64(now.Unix()))
+}
+
+// setOutboxAlertTableBytes exports the opt-in outbox_alert_table_bytes
+// threshold; zero (unset) exports NaN, which never compares true.
+func (m *controlPlaneMetrics) setOutboxAlertTableBytes(v int64) {
+	if m == nil {
+		return
+	}
+	threshold := math.NaN()
+	if v > 0 {
+		threshold = float64(v)
+	}
+	m.outboxAlertBytes.Store(math.Float64bits(threshold))
 }
 
 // observeSteps reads newly settled operation transitions in bounded batches.
