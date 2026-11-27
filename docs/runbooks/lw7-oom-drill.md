@@ -151,7 +151,7 @@ vmctl user machines --project "$P"          # observed_state and the optional vm
 ```
 
 The metric names are in `docs/observability.md:80-82` and
-`docs/observability.md:232-234`. `vmm_exit` is the optional field
+`docs/observability.md:250-252`. `vmm_exit` is the optional field
 `internal/machines/types.go:98`.
 
 ## Expected classes

@@ -11,11 +11,25 @@ import (
 )
 
 // m5FrozenInputs maps each M5 installation to the directory under testdata
-// that freezes the tool bytes it ran with: the first install (W2, release A)
-// and the W2′ reinstall (release A2, REV_S2 re-freeze step 9).
+// that freezes the tool bytes it ran with: the first install (W2, release A),
+// the W2′ reinstall (release A2, REV_S2 re-freeze step 9) and the W2″
+// reinstall (release A3, REV_S3 step 9).
 var m5FrozenInputs = map[*Installation]string{
 	InstallM520261120: "testdata/install-m5-20261121",
 	InstallM520261122: "testdata/install-m5-20261122",
+	InstallM520261127: "testdata/install-m5-20261127",
+}
+
+// m5FrozenHistory chains the frozen copies, oldest first: each copy may
+// differ from the next only inside the release-pin regions and, between the
+// W2′ and W2″ copies, by the two REV_S3 rewrites of the test
+// (m5REVS3Rewrites). The last one is CurrentM5's.
+var m5FrozenHistory = []*Installation{InstallM520261120, InstallM520261122, InstallM520261127}
+
+// m5FrozenRewrites are the rewrites outside the release-pin regions allowed
+// from the copy of installation `from` to the next one in m5FrozenHistory.
+var m5FrozenRewrites = map[*Installation]map[string][]struct{ frozen, live string }{
+	InstallM520261122: m5REVS3Rewrites,
 }
 
 // m5FrozenFiles are the frozen files and their live paths.
@@ -29,17 +43,19 @@ var m5FrozenFiles = map[string]string{
 // TestM5InstallInputsAreFrozen binds each M5 installation's frozen G3 tool
 // (the bytes its D ran), handoff tool and delivery wrapper to its r4
 // Installation. It requires the live files to equal the bound installation's
-// (CurrentM5's) copies byte for byte, except inside the release-pin regions
-// and the R6 rewrite while the REV_S3 re-pin (runbook step 6b) runs ahead of
-// step 9. It checks that the details r4 requires in the journal and receipts
-// are what the frozen tool writes.
+// (CurrentM5's, the W2″ install's) copies byte for byte, with no exception
+// (REV_S3 step 9 ends step 6b's allowances). It checks that the details r4
+// requires in the journal and receipts are what the frozen tool writes.
 //
-// The first install's copies are history. They stay bound to
-// InstallM520261120, and they may differ from the W2′ copies only where the
-// REV_S2 re-freeze (runbook step 7) re-pinned the G3 tool for release A2:
-// inside the release-pin regions. In the tool that region runs over the
-// constants from PLACEHOLDER to GUEST_AGENT_SHA, and only values and comments
-// may change there. In the test it is the pins section.
+// The earlier copies are history, each bound to its own installation
+// (m5FrozenHistory). The first install's may differ from the W2′ copies only
+// where the REV_S2 re-freeze (runbook step 7) re-pinned the G3 tool for
+// release A2: inside the release-pin regions. The W2′ copies may differ from
+// the W2″ copies only where REV_S3 step 6b re-pinned it for release A3:
+// inside the release-pin regions, and in the test by exactly the two
+// m5REVS3Rewrites. In the tool that region runs over the constants from
+// PLACEHOLDER to GUEST_AGENT_SHA, and only values and comments may change
+// there. In the test it is the pins section.
 func TestM5InstallInputsAreFrozen(t *testing.T) {
 	read := func(dir, name string) string {
 		t.Helper()
@@ -59,19 +75,18 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 		if (len(in.M5.Pending) != 0) != strings.Contains(read(dir, "README.md"), "M5Spec.Pending") {
 			t.Fatalf("%s: the README must describe the pending values while any is pending", dir)
 		}
-		if !strings.Contains(read(dir, "README.md"), "`"+map[bool]string{true: "InstallM520261120", false: "InstallM520261122"}[in == InstallM520261120]+"`") {
+		if !strings.Contains(read(dir, "README.md"), "`InstallM5"+strings.TrimPrefix(in.Name, "m5-")+"`") {
 			t.Fatalf("%s: the README does not name its installation", dir)
 		}
 	}
-	// The bound installation's copies are the live files, byte for byte,
-	// except where the REV_S3 re-pin (runbook step 6b) has re-pinned the live
-	// G3 tool for release A3 before step 9 moves CurrentM5: inside the
-	// release-pin regions (values and comments only in the tool) and the two
-	// rewrites of the test (m5REVS3Rewrites). Step 9 makes this strict again
-	// against the W2″ copies. A changed tool needs its own re-pin and a new
-	// frozen copy, and r4 is bound to what ran.
+	if len(m5FrozenHistory) != len(m5FrozenInputs) || m5FrozenHistory[len(m5FrozenHistory)-1] != CurrentM5 {
+		t.Fatal("the frozen history must list every frozen copy and end with CurrentM5's")
+	}
+	// The bound installation's copies are the live files, byte for byte (a
+	// changed tool needs its own re-pin and a new frozen copy, and r4 is
+	// bound to what ran).
 	current, ok := m5FrozenInputs[CurrentM5]
-	if !ok || current != "testdata/install-m5-20261122" {
+	if !ok || current != "testdata/install-m5-20261127" {
 		t.Fatalf("CurrentM5 %s has no frozen inputs of its own", CurrentM5.Name)
 	}
 	for name, repo := range m5FrozenFiles {
@@ -79,52 +94,25 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		live, frozen := string(b), read(current, name)
-		if region := m5RepinRegions[name]; region.re != nil {
-			l, lblock, lok := cutRegion(live, region.re)
-			f, fblock, fok := cutRegion(frozen, region.re)
-			if !lok || !fok {
-				t.Fatalf("%s: the release-pin region is not exactly once in both %s and the copy in %s", name, repo, current)
-			}
-			if region.valuesOnly && repinShape(lblock) != repinShape(fblock) {
-				t.Fatalf("%s: the live release-pin region changes more than pinned values and comments", name)
-			}
-			live, frozen = l, f
-		}
-		for _, r := range m5REVS3Rewrites[name] {
-			if strings.Count(frozen, r.frozen) != 1 || strings.Count(live, r.live) != 1 {
-				t.Fatalf("%s: the REV_S3 rewrite is not exactly once in the copy in %s and in %s", name, current, repo)
-			}
-			frozen = strings.Replace(frozen, r.frozen, r.live, 1)
-		}
-		if live != frozen {
+		if string(b) != read(current, name) {
 			t.Fatalf("%s: the frozen copy in %s differs from %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, current, repo)
 		}
 	}
-	// The first install's copies (history) differ from the W2′ copies only
-	// inside the release-pin regions (#567's check, now between the two
-	// frozen copies).
-	old := m5FrozenInputs[InstallM520261120]
-	for name := range m5FrozenFiles {
-		cur, hist := read(current, name), read(old, name)
-		if region := m5RepinRegions[name]; region.re != nil && cur != hist {
-			c, cblock, cok := cutRegion(cur, region.re)
-			h, hblock, hok := cutRegion(hist, region.re)
-			if !cok || !hok {
-				t.Fatalf("%s: the release-pin region is not exactly once in both frozen copies", name)
+	// Each earlier copy (history) differs from the next only inside the
+	// release-pin regions and by the rewrites listed for it (#567's check
+	// between the first two copies, step 6b's between the W2′ and W2″ ones).
+	for i := 0; i+1 < len(m5FrozenHistory); i++ {
+		from, to := m5FrozenHistory[i], m5FrozenHistory[i+1]
+		old, next := m5FrozenInputs[from], m5FrozenInputs[to]
+		for name := range m5FrozenFiles {
+			if p := frozenCopyDiffers(read(next, name), read(old, name), name, m5FrozenRewrites[from][name]); p != "" {
+				t.Fatalf("%s: the frozen copies in %s and %s %s", name, old, next, p)
 			}
-			if region.valuesOnly && repinShape(cblock) != repinShape(hblock) {
-				t.Fatalf("%s: the release-pin region changes more than pinned values and comments", name)
-			}
-			cur, hist = c, h
-		}
-		if cur != hist {
-			t.Fatalf("%s: the frozen copies in %s and %s differ outside the release-pin region", name, old, current)
 		}
 	}
 	// What r4 checks is read from the bound installation's frozen tool, in
-	// full (it is the live tool). It also holds for the first install's
-	// copy outside its release-pin region (the loop above).
+	// full (it is the live tool). It also holds for the earlier copies
+	// outside their release-pin regions (the loop above).
 	tool := read(current, "m5_lab02_install.py")
 	for _, want := range []string{
 		`journal('file', path, allocation='posix_fallocate', bytes=size)`,
@@ -185,6 +173,34 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 	}
 }
 
+// frozenCopyDiffers returns "" when the older frozen copy hist differs from
+// the newer copy cur only inside name's release-pin region (values and
+// comments only in the tool) and by exactly the rewrites (each once in hist,
+// its replacement once in cur), and otherwise what else differs.
+func frozenCopyDiffers(cur, hist, name string, rewrites []struct{ frozen, live string }) string {
+	if region := m5RepinRegions[name]; region.re != nil && cur != hist {
+		c, cblock, cok := cutRegion(cur, region.re)
+		h, hblock, hok := cutRegion(hist, region.re)
+		if !cok || !hok {
+			return "do not hold the release-pin region exactly once each"
+		}
+		if region.valuesOnly && repinShape(cblock) != repinShape(hblock) {
+			return "differ in the release-pin region by more than pinned values and comments"
+		}
+		cur, hist = c, h
+	}
+	for _, r := range rewrites {
+		if strings.Count(hist, r.frozen) != 1 || strings.Count(cur, r.live) != 1 {
+			return "do not hold the REV_S3 rewrite exactly once each"
+		}
+		hist = strings.Replace(hist, r.frozen, r.live, 1)
+	}
+	if cur != hist {
+		return "differ outside the release-pin region"
+	}
+	return ""
+}
+
 // m5RepinRegions: the only part of each re-pinned G3 file that may differ
 // from its frozen copy (REV_S2 re-freeze, runbook step 7). In the tool the
 // region may change only pinned values and comments (valuesOnly): a new
@@ -228,16 +244,18 @@ func repinShape(block string) string {
 }
 
 // m5REVS3Rewrites: the two changes to a G3 file outside its release-pin
-// region that the REV_S3 re-pin (runbook step 6b) makes before step 9 moves
-// CurrentM5. The first is condition 5 of the G12 REV_S3 delta (R6): #587
-// moved the helper's runtime workspace check into helperPreflightObserver,
-// so the live test binds that property in either spelling, while the W2′
-// copy keeps the REV_S2 one. The second is post-freeze source drift: d1c44ba4
-// moved checkpoint_network.go's rebind-evidence refusal into
-// qualificationRebindProof/sessionRebindProof, so the live test binds it in
-// REV_S3's and the base's spelling (runbook step 6b, "Source drift after the
-// freeze"). The test is not an r4 input beyond its frozen hash. Step 9
-// freezes the new bytes and drops these entries.
+// region that the REV_S3 re-pin (runbook step 6b) made. The first is
+// condition 5 of the G12 REV_S3 delta (R6): #587 moved the helper's runtime
+// workspace check into helperPreflightObserver, so the A3 test binds that
+// property in either spelling, while the W2′ copy keeps the REV_S2 one. The
+// second is post-freeze source drift: d1c44ba4 moved checkpoint_network.go's
+// rebind-evidence refusal into qualificationRebindProof/sessionRebindProof,
+// so the A3 test binds it in REV_S3's and the base's spelling (runbook step
+// 6b, "Source drift after the freeze"). The test is not an r4 input beyond
+// its frozen hash. Until step 9 they were allowed between the live test and
+// the W2′ copy. Step 9 froze the new bytes (install-m5-20261127) and dropped
+// that allowance: the live comparison is strict, and the two rewrites only
+// record how the W2′ copy differs from the W2″ one (m5FrozenRewrites).
 var m5REVS3Rewrites = map[string][]struct{ frozen, live string }{
 	"test_m5_lab02_install.py": {{frozen: m5R6Frozen, live: m5R6Live}, {frozen: m5RebindFrozen, live: m5RebindLive}},
 }

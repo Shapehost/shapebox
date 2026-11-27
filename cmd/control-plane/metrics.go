@@ -13,6 +13,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 )
 
 // Route classes are a closed enumeration: paths, project, machine, node and
@@ -64,15 +65,24 @@ type controlPlaneMetrics struct {
 	refusedCancels    *metrics.GaugeVec
 	steps             *metrics.HistogramVec
 	// Alerting-minimum gauges (OPS-04, docs/runbooks/alerts.md).
-	heartbeatStale     *metrics.Gauge
-	certMinRemaining   atomic.Uint64 // float64 bits; NaN when unknown
-	hostStack          *metrics.GaugeVec
+	heartbeatStale   *metrics.Gauge
+	certMinRemaining atomic.Uint64 // float64 bits; NaN when unknown
+	hostStack        *metrics.GaugeVec
+	// Release security floor (REL-05 A3), report only.
+	securityFloor      *metrics.Gauge
+	nodesSecurity      *metrics.GaugeVec
+	nodesBelowFloor    *metrics.Gauge
 	resumeFailures     *metrics.GaugeVec
 	retirementsPending *metrics.Gauge
 	retirementOldest   *metrics.Gauge
 	revokedHolds       *metrics.GaugeVec
 	revokedHoldDisk    *metrics.GaugeVec
 	databaseReadOnly   *metrics.Gauge
+	// Retention table sizes and the opt-in outbox size threshold (OPS-12).
+	tableBytes       *metrics.GaugeVec
+	tableRows        *metrics.GaugeVec
+	tableStatsAge    *metrics.GaugeVec
+	outboxAlertBytes atomic.Uint64 // float64 bits; NaN when unset
 	// Authority expiry (OPS-05 K0), read from the loaded material.
 	authority *authorityMetrics
 	// Preview certificate expiry and reload (SEC-74).
@@ -175,6 +185,18 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.hostStack, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes_host_stack", Help: "Non-revoked nodes by reported host-stack guard state (nodes that report none are not counted).", Labels: []string{"state"}, MaxSeries: len(machines.HostStackStates) + 1}); err != nil {
 		return nil, err
 	}
+	if err = r.NewGaugeFunc("agents_cloud_release_security_epoch", "Security epoch compiled into this control plane (REL-05).", func() float64 { return float64(securityepoch.Current) }); err != nil {
+		return nil, err
+	}
+	if m.securityFloor, err = gauge("agents_cloud_release_security_floor", "The control plane's release security floor as of the last snapshot (REL-05)."); err != nil {
+		return nil, err
+	}
+	if m.nodesSecurity, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_nodes_security_epoch", Help: "Non-revoked nodes by reported security epoch against the control plane's floor (unknown: no or unreadable report).", Labels: []string{"state"}, MaxSeries: len(machines.SecurityEpochStates)}); err != nil {
+		return nil, err
+	}
+	if m.nodesBelowFloor, err = gauge("agents_cloud_nodes_below_security_floor", "Non-revoked nodes below the control plane's security floor, counting an unknown epoch as 0 (REL-05, report only)."); err != nil {
+		return nil, err
+	}
 	if m.resumeFailures, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_checkpoint_resume_failures_recent", Help: "Typed checkpoint resume failure causes recorded within the last hour, by cause class.", Labels: []string{"class"}, MaxSeries: len(machines.ResumeFailureClasses) + 1}); err != nil {
 		return nil, err
 	}
@@ -191,6 +213,21 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 		return nil, err
 	}
 	if m.databaseReadOnly, err = gauge("agents_cloud_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
+		return nil, err
+	}
+	if m.tableBytes, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_bytes", Help: "Total size of a table that nothing prunes yet, with indexes and TOAST (pg_total_relation_size), as of the last snapshot.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+		return nil, err
+	}
+	if m.tableRows, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_rows_estimated", Help: "Planner row estimate (pg_class.reltuples) of a table that nothing prunes yet; absent before its first ANALYZE.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+		return nil, err
+	}
+	if m.tableStatsAge, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_database_table_stats_age_seconds", Help: "Seconds since the last ANALYZE or autoanalyze of a table that nothing prunes yet, the age of its row estimate; absent when never analyzed.", Labels: []string{"table"}, MaxSeries: len(machines.RetentionTables) + 1}); err != nil {
+		return nil, err
+	}
+	// A gauge function, because Gauge.Set ignores NaN: NaN (unset) makes the
+	// comparison in AgentsCloudOutboxTableLarge yield nothing.
+	m.outboxAlertBytes.Store(math.Float64bits(math.NaN()))
+	if err = r.NewGaugeFunc("agents_cloud_outbox_alert_table_bytes", "Configured outbox_alert_table_bytes threshold for AgentsCloudOutboxTableLarge; NaN when unset, so the alert is off.", func() float64 { return math.Float64frombits(m.outboxAlertBytes.Load()) }); err != nil {
 		return nil, err
 	}
 	if m.authority, err = registerAuthorityMetrics(r, time.Now); err != nil {
@@ -265,6 +302,9 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	}
 	m.certMinRemaining.Store(math.Float64bits(minRemaining))
 	states(m.hostStack, s.NodesHostStack)
+	m.securityFloor.Set(float64(s.ReleaseSecurityFloor))
+	states(m.nodesSecurity, s.NodesSecurityEpoch)
+	m.nodesBelowFloor.Set(float64(s.NodesBelowSecurityFloor()))
 	states(m.resumeFailures, s.CheckpointResumeFailuresRecent)
 	m.retirementsPending.Set(float64(s.CheckpointResumeRetirementsPending))
 	m.retirementOldest.Set(s.CheckpointResumeRetirementOldestPendingSeconds)
@@ -281,7 +321,35 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 		readOnly = 1
 	}
 	m.databaseReadOnly.Set(readOnly)
+	bytes := make([]metrics.Sample, 0, len(s.Tables))
+	rows := make([]metrics.Sample, 0, len(s.Tables))
+	ages := make([]metrics.Sample, 0, len(s.Tables))
+	for _, tb := range s.Tables {
+		bytes = append(bytes, metrics.Sample{Labels: []string{tb.Table}, Value: float64(tb.Bytes)})
+		if tb.RowsEstimated != nil {
+			rows = append(rows, metrics.Sample{Labels: []string{tb.Table}, Value: *tb.RowsEstimated})
+		}
+		if tb.StatsAgeSeconds != nil {
+			ages = append(ages, metrics.Sample{Labels: []string{tb.Table}, Value: *tb.StatsAgeSeconds})
+		}
+	}
+	m.tableBytes.Replace(bytes)
+	m.tableRows.Replace(rows)
+	m.tableStatsAge.Replace(ages)
 	m.snapshotTimestamp.Set(float64(now.Unix()))
+}
+
+// setOutboxAlertTableBytes exports the opt-in outbox_alert_table_bytes
+// threshold; zero (unset) exports NaN, which never compares true.
+func (m *controlPlaneMetrics) setOutboxAlertTableBytes(v int64) {
+	if m == nil {
+		return
+	}
+	threshold := math.NaN()
+	if v > 0 {
+		threshold = float64(v)
+	}
+	m.outboxAlertBytes.Store(math.Float64bits(threshold))
 }
 
 // observeSteps reads newly settled operation transitions in bounded batches.

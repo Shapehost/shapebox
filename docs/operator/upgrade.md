@@ -192,7 +192,14 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   know (`ErrUnknownVersion`), or whose recorded name or checksum differs
   (`ErrDrift`). So **starting a newer control plane upgrades the schema in place,
   and the older binary can no longer start against that database**. This is the
-  only downgrade protection that exists. Release verification has none.
+  only refusing downgrade protection that exists. Release verification refuses
+  an older release only when you assert `--min-security-epoch`.
+- In the same transaction, after the schema check, the binary compares its
+  compiled release security epoch with the database's floor (migration 0083,
+  [REL-05](../security/findings-register.md#rel-05)). It raises the floor to its
+  own epoch and never lowers it. A start below the floor is not refused yet: it
+  logs one line beginning `below_security_floor:` and continues. Restoring a
+  backup brings back the floor as of the backup.
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
 
@@ -415,6 +422,22 @@ that also allows `source_not_collector`. It changes no row and backfills no
 holder. Older node agents send no role and are unaffected. Do not set `role`
 in a backend file until the control plane, `control-plane-recovery` and the
 node agent are upgraded.
+
+Migration `0082` (retained history TRUNCATE guard, register SEC-83) adds a
+`BEFORE TRUNCATE` trigger, `<table>_no_truncate`, to 33 tables whose row
+trigger refuses DELETE: the 0048–0068 checkpoint resume, transition and
+ordinary recovery history, the 0063 reboot collection history, the 0079
+`node_ca_rotation` and `node_ca_retired` tables, and the 0070
+`snapshot_publication_dispatch` and `snapshot_publication_cancellations`
+receipts (DELETE of those stays refused only after journal retirement). A
+`TRUNCATE` of any of them, or a `TRUNCATE … CASCADE` that reaches one, now
+fails with SQLSTATE `23514` (`… history is retained and cannot be truncated`).
+It changes no row, column or existing trigger. Nothing in the product
+truncates these tables, and restore (`pg_restore` into an empty database)
+does not truncate. A manual cleanup that relied on `TRUNCATE` must drop the
+schema instead. The tables' owner, which is the control plane role, can still
+disable the triggers; that boundary is the SEC-07 role split (Q12). An older
+control plane cannot start against the upgraded database.
 
 ## Rollback limits
 

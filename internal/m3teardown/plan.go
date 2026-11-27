@@ -453,6 +453,10 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if err != nil {
 		return "", nil, err
 	}
+	// The w3pp-e4 abandon shape's live paused VMM (m5_abandon_live.go).
+	if err = e.liveVMMPlan(ctx, m, allowed); err != nil {
+		return "", nil, err
+	}
 	if err = e.processGuard(allowed); err != nil {
 		return "", nil, err
 	}
@@ -482,13 +486,17 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		if err != nil {
 			return "", nil, err
 		}
-		if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a)); err != nil {
+		if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a), heldClaim()); err != nil {
 			return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v) refused: %w", abandonSkip(a), err)
 		}
 	} else if err = e.Host.WorkspaceDrained(ctx); err != nil {
 		return "", nil, fmt.Errorf("runtime workspace drain verifier refused: %w", err)
 	}
-	if err = e.checkNetworkAbsence(ctx); err != nil {
+	var live *LiveVMMManifest
+	if m.M5 != nil {
+		live = m.M5.LiveVMM
+	}
+	if err = e.checkNetworkAbsenceFor(ctx, live); err != nil {
 		return "", nil, err
 	}
 	if err = e.checkMounts(); err != nil {
