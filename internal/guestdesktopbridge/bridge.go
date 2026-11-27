@@ -6,6 +6,8 @@ package guestdesktopbridge
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"io"
@@ -19,6 +21,8 @@ var ErrUnavailable = errors.New("desktop stream unavailable")
 
 const maxAttachments = 1024
 
+// EpochProvider reports the guest boot and desktop epochs. Its AgentEpoch is
+// ignored; the bridge substitutes the epoch it minted in New.
 type EpochProvider func(context.Context) (guestdesktop.Epochs, error)
 type stream struct {
 	identity       guestdesktop.Identity
@@ -38,23 +42,41 @@ type Bridge struct {
 	dialIdentity func(context.Context, guestdesktop.Identity) (net.Conn, error)
 	active       *stream
 	seen         map[string]bool
+	agentEpoch   string
 	closed       bool
 }
 
 // New requires epochs read from the actual boot and desktop supervisor. It
 // neither invents display epochs nor trusts discovery request epoch values.
+// The bridge mints its own agent epoch and replaces the provider's: retired
+// attachment IDs are manager-lifetime memory, so every recreated bridge must
+// carry a fresh authority epoch that rejects attachments bound to an older one.
 func New(ctx context.Context, epochs EpochProvider) (*Bridge, error) {
 	if ctx == nil || epochs == nil {
 		return nil, guestdesktop.ErrInvalid
 	}
-	current, e := epochs(ctx)
+	var raw [16]byte
+	if _, e := rand.Read(raw[:]); e != nil {
+		return nil, ErrUnavailable
+	}
+	agent := hex.EncodeToString(raw[:])
+	owned := func(ctx context.Context) (guestdesktop.Epochs, error) {
+		current, e := epochs(ctx)
+		current.AgentEpoch = agent
+		return current, e
+	}
+	current, e := owned(ctx)
 	if e != nil || current.Validate() != nil {
 		return nil, ErrUnavailable
 	}
-	return &Bridge{ctx: ctx, epochs: epochs, seen: map[string]bool{}, policy: guestdesktop.FixedPolicy(), dial: func(ctx context.Context) (net.Conn, error) {
+	return &Bridge{ctx: ctx, epochs: owned, agentEpoch: agent, seen: map[string]bool{}, policy: guestdesktop.FixedPolicy(), dial: func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp4", "127.0.0.1:5901")
 	}}, nil
 }
+
+// Epochs reports the current authority epochs, including this bridge's own
+// agent epoch.
+func (b *Bridge) Epochs(ctx context.Context) (guestdesktop.Epochs, error) { return b.epochs(ctx) }
 func (b *Bridge) Discover(ctx context.Context, d guestdesktop.Discovery) (guestdesktop.DiscoveryResult, error) {
 	var out guestdesktop.DiscoveryResult
 	h, e := d.SHA256()
