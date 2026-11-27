@@ -7789,7 +7789,7 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 | 0 | **M-C** abandon teardown of the W2″ install that W3″ left stuck. It is designed in its own PR, "M-C: abandon teardown of the W3″-stuck installation": the r4 form for a `suspending` checkpoint with a live, paused VMM, the node and CP state, and the route. It builds on #783's installation binding ([step 9 and #783](#step-9-and-783-under-rev_s4)). It runs on A3 with the REV_S3 payloads. `REV_S4` does not gate it. [Node unit failure](#node-unit-failure-during-a-window) and window hygiene apply | first run | #783 merged (its Go runs need the lab-host runner, D3), the M-C design PR, its r4 revision and pins, and the coordinator's route decision | #783 runs + review 0.5 d; M-C design + review 0.5–1 d (overlaps #783); r4 + pins 0.5 d; window about 1 h |
 | 0b | **m-c purge, part L**, after M-C's last step has passed: the binding PR (`MC`, `Teardowns = {MA, MB, MC, W6}`, the `w6` row re-pointed to the REV_S4 install), a pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-c`, one run). **Part M** (`m5-lab02-install-20261127/private`) is step 8b, because M5-H9(c) allows it only once the reinstall has started from fresh keys | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
 | 1 | **The fix PR** (`codex/rev-s4-snapshot-timeout` into `release/m5-rev-s4-base`) merges after its independent review, with the delta's firecracker runs (base `3cadf7d1` against branch) recorded in its body | new (another delegate) | the lab-host runner: gate `open` **and** at least 120 GB free, **blocked now** (D3) | review + runs 0.5 d |
-| 1b | **`observe-suspend.sh`**, a new G5 observer in its own PR, with its pins PR and a new G5 row. It is required at E.4 and K.1 ([E.4 rule](#e4-under-rev_s4-a-suspend-that-fails-after-pause)). It is a lab payload, so it does not gate the freeze. It must be pinned before step 7 | new | — | 3–4 h incl. review and pins |
+| 1b | **`observe-suspend.sh`**, a new G5 observer, with its pins PR and new G5 rows. It is required at E.4 and K.1 ([E.4 rule](#e4-under-rev_s4-a-suspend-that-fails-after-pause)). It is a lab payload, so it does not gate the freeze. It must be pinned before step 7. **Done (27 November):** #787 merged at `7ae4f376`, and its pins PR #789 pinned it there: `observe-suspend.sh` `8b3b12df…`, its test `fcc7f844…`. It ran read-only on the W2″ (A3) install in the m5-obs-e4 window, and its six lines were the predicted ones. It is also M-C.1's pinned observer (M-C.0 item 2) | new | — | done |
 | 2 | **Freeze `REV_S4`**: the merge commit of step 1, with the [freeze checks](#rev_s4-and-rev_t4) | new | 1 | 10 min |
 | 3 | **G12 delta review `REV_S3..REV_S4`** ([what it reviews](#what-the-g12-rev_s4-delta-reviews)) | new, delta only | 2 | 3–5 h (the two cold reproductions on the lab-host runner, the re-read, the review) |
 | 4 | **G9 `REV_T4`** (the DO-NOT-MERGE PR), then **W1‴ B.2** on the Mac: build and sign A4 (`REV_S4`) and B4 (`REV_T4`), and rebuild `vmctl-darwin` from `REV_S4` (new `RA`/`V`). B.2 touches only the Mac and signs with disposable keys, and nothing from it reaches lab02 before step 5. If M5-H2 is refused, B.2's output is discarded. **B.3 is skipped** ([reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s4)) | redo (marker reused byte for byte) | 2 | `REV_T4` 15 min; B.2 1–1.5 h |
@@ -7891,13 +7891,18 @@ item: #783 carried it.
 - **`observe-suspend.sh`** (step 1b) is a **required G5 observer at every
   suspend from W3‴ on**: E.4 and K.1, on pass and on stop. W3″ showed that no
   pinned payload prints anything about the suspend's helper call.
-  - A4's helper, like A3's, logs nothing about a failed suspend. So on both
-    releases the observer shows the node's `helper_call … call=checkpoint_suspend`
-    lines for the operation, and any read-only fact its own PR adds.
-  - Facts the rule needs: each call's outcome and `duration_ms`, the
-    checkpoint state, and if possible whether the suspend intent is
-    retained and the VMM is paused.
-  - The printed lines are defined in its own PR.
+  - A4's helper, like A3's, logs nothing about a failed suspend. Each call's
+    outcome and `duration_ms` therefore come from the node's
+    `helper_call … call=checkpoint_suspend` lines (`node-journal.sh`), not
+    from this observer.
+  - The observer (#787, inputs `OWNER=`, `CHECKPOINT=`, `SUSPEND_OP=`)
+    prints the helper-side state, in six lines: `suspend_intent` (present,
+    size, mode, uid, whether the checkpoint and start op match, `issued_at`),
+    `suspend_receipt present=`, `capture_dir present= entries=`,
+    `jail_snapshot memory_bytes= state_bytes=`,
+    `vmm_paused pid= vcpu_threads= utime_stime_delta=` and
+    `artifact_store ck_present= ownership_present=`. So it shows whether the
+    intent is retained and the VMM is paused.
 - **Kept on lab02 by M-C:** the Firecracker/jailer release, the kernel, the
   candidate, and the release directories of earlier passes, as evidence.
 - **The data XFS on `/dev/vdb`** (M5-H11) is kept. The lab XFS image is not
@@ -7960,7 +7965,6 @@ against `CurrentM5`'s copy: `install-m5-20261127` once #783 has merged, as
 
 **The pins PR** fills, from the merged bytes:
 - the two G3 rows (the tool's row is the new `TOOL_SHA`);
-- the `observe-suspend.sh` G5 row, if step 1b's own pins PR has not;
 - `G11B_FILES`, with the merges named;
 - `AWAITING_PINS`, emptied.
 
@@ -7994,7 +7998,7 @@ E.4 (`qual-e4`, the selection lines) is unchanged.
 | --- | --- | --- |
 | S0 | Send the suspend once. Record the admission time (CP 202) and the `df` line ([capacity](#lab-host-capacity-for-w2-and-w3)) | — |
 | S1 | At admission + 60 s, read `vmctl user checkpoint` (read-only) | `suspended` → go to S2. Otherwise go to S3 now; do not wait for the 5-minute `watch` |
-| S2 | `observe-runtime.sh`, `observe-holds.sh` and **`observe-suspend.sh`** with `OPERATION=<SUSPEND_OP> CHECKPOINT=<CHECKPOINT>` | **Pass**, in addition to E.4's existing lines: the node's `helper_call … call=checkpoint_suspend` lines for the operation end in exactly one `outcome=success`, and the time from admission to `suspended` is recorded. Failures before the success came before Pause (fact 3). They are recorded as a deviation for the review. A time over 20 s is reported, because the 30 s grant is the next ceiling |
+| S2 | `observe-runtime.sh`, `observe-holds.sh` and **`observe-suspend.sh`** with `OWNER=<OWNER> CHECKPOINT=<CHECKPOINT> SUSPEND_OP=<SUSPEND_OP>` (the observer takes no `OPERATION=`), and `node-journal.sh` for the `helper_call` lines | **Pass**, in addition to E.4's existing lines: the node's `helper_call … call=checkpoint_suspend` lines for the operation end in exactly one `outcome=success`, and the time from admission to `suspended` is recorded. Failures before the success came before Pause (fact 3). They are recorded as a deviation for the review. A time over 20 s is reported, because the 30 s grant is the next ceiling |
 | S3 | **Stop at once**, at the first of these: not `suspended` at S1; two consecutive node `checkpoint_suspend` failures for the operation in any read; a failure with no later success at S2; a `vmctl user watch` timeout | Send nothing that changes state: no resend, no restart of node, helper or CP, no VMM kill, no `checkpoint-delete`, no M5-H6 step. Take **one** read-only round: `observe-suspend.sh`, `observe-runtime.sh`, `observe-holds.sh MACHINE=`, `observe-qualification.sh` with `CHECKPOINT=`, one `node-journal.sh` send covering the admission to now, the lab01 check and `df`. Then close, reopen the gate with a line naming the operation and checkpoint, and report the node lines verbatim |
 | S4 | **Settlement** (the coordinator, not the operator) | No typed path exists after Pause. The install is abandoned with an M-C-style abandon teardown (r4's form for this state; M-C's revision covers it if it is general), then a fresh install. A failure with the guest provably still running is a review decision, because the stop table's E row fits neither case |
 
