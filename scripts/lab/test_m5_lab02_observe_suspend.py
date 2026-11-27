@@ -170,6 +170,11 @@ class Shipped(unittest.TestCase):
         # -B: the interpreter writes no bytecode cache for the modules it imports, even as root.
         self.assertEqual(re.findall(r'(?m)^python3 .*$', text)[0].split(' /etc/')[0], 'python3 -I -B -')
         self.assertEqual(len(re.findall(r'\bpython3\b', re.sub(r'(?m)^#.*$', '', text))), 1)
+        # Bounds no run here reaches: 700 columns and 64 lines.
+        self.assertEqual(text.count("<<'PY' 2>&1 | cut -c1-700 | awk 'NR<=64{print} END{if(NR>64)print \"output_truncated=\"NR-64}'\n"), 1)
+        # A directory or the intent replaced between its lstat and its open (a race no run here can make) is refused.
+        self.assertEqual(text.count('if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):'), 2)
+        self.assertEqual(text.count("raise Unsafe('replaced')"), 1)
         self.assertIn("SESSION_CGROUP = '/system.slice/agents-cloud-helper.service/persistent/' + owner", text)
 
     def python(self):
