@@ -6562,6 +6562,8 @@ step 8 (W2″).
 | 14 | **W6** (M.1–M.6, the success path) on `InstallM5<DAY2>`, with the [W6 decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9) | first run | 13 | 1 h |
 | 15 | **Final purge**: the [W6 binding](#w6-binding-checklist) PR from the W6 receipt, `PURGE_SHA` pins, part L (`TEARDOWN=w6`), then part M (`m5-lab02-install-<DAY2>/private`) | new | 14 | 2–3 h plus two short runs |
 
+**Superseded from W3″ (step 10) on** by the [REV_S4 re-freeze revision](#re-freeze-revision-27-november-rev_s4-after-the-snapshot-create-fix) (proposed, pending coordinator review), after W3″ stopped at E.4 on 27 November.
+
 #### M-B attempt-2 route (step 0)
 
 Set by the coordinator on 23 November. Nothing in it is automatic: every
@@ -7546,3 +7548,628 @@ other pin changes.
 | --- | --- |
 | `scripts/lab/m5_lab02/node-unit-restart.sh` (route 2: one reset-failed and start) | `04792e7f4d02febb331b15a5186399d597c393f08af889cc0896726e90b5b5fd` |
 | `scripts/lab/test_m5_lab02_node_unit_restart.py` (its tests) | `1efe5a06c0d292f327ac3b753409be670bb2a9942dd7f17374efa43421076e94` |
+
+## Re-freeze revision (27 November): REV_S4 after the snapshot-create fix
+
+**Status: proposed, pending coordinator review.** Nothing in this section
+has run. Every `<…>` value is filled by the step that produces it. Until the
+coordinator's review approves this section, the REV_S3 revision stays in
+force as written.
+
+**Why.** W3″ stopped at E.4 on 27 November
+([W3″ report](../reports/m5-lab02-w3pp-2026-11-27.md), draft PR #782). The
+suspend of machine `18e16529…` was admitted at 16:32:23Z and never finished.
+Checkpoint `1189de3d…` stays `suspending`, and the helper call
+`checkpoint_suspend` for operation `7faf37bd…` failed 33 times.
+
+The cause is inferred from the source in draft PR #784 (head `a16b2edd`,
+based on `fc5730fd`):
+- Every persistent session builds its Firecracker client with a 2 s
+  per-call bound (`internal/hostruntime/persistent_linux.go:299`), and
+  `PUT /snapshot/create` used the same bound
+  (`internal/vmm/firecracker/client.go:217-226`).
+- Firecracker answers that request only after it has written the whole
+  memory file. On 27 November that took more than 2 s, so the first call was
+  cut off (3,603 ms). The cut came after `Pause` and after the suspend intent
+  was made durable.
+- So the guest is paused and the intent is retained. Each retry refuses at
+  once on that intent.
+- About 2 minutes later the CP's `runtime_current` expired. From then on the
+  node fails at `suspend-authorize` and never calls the helper again.
+
+W3′ suspended on A2, which had the same 2 s bound, in about 26 s end to end.
+So the snapshot create was under 2 s on 22 November and over 2 s on
+27 November. Heavy writes by another tenant to the parent disk are a likely
+factor, but the evidence does not show it.
+
+**The decision (the user, 2026-11-27):** re-freeze to `REV_S4` with the
+snapshot-create fix of #784. A3 is frozen, and the checkpoint `1189de3d…`
+cannot be settled by any typed path. So the re-run is a fresh install from a
+release built after #784, on lab02 after the M-C teardown of the W2″ install.
+
+| Item | Name used here |
+| --- | --- |
+| Windows | W1‴–W5‴, then W6 (file and directory names use `ppp`, e.g. `m5-lab02-w1ppp-<DAY>`) |
+| Revisions | `REV_S4`, `REV_T4` |
+| Releases | A4, B4 |
+| Helpers | `HELPER_A4`, `HELPER_B4` |
+
+Where this section and an earlier one disagree, this section wins from the
+REV_S4 freeze to the final purge. That includes the
+[REV_S3 revision](#re-freeze-revision-23-november-rev_s3-after-the-preflight-digest-fix),
+which stays as the record of the third pass (W1″–W3″).
+
+### REV_S4 and REV_T4
+
+- **`REV_S4`** is the merge commit of #784 into
+  `codex/network-retention-integration`, recorded as a full SHA. If #784's
+  review requires another product fix (step 1a), `REV_S4` is instead the
+  merge commit of whichever of the two merges second.
+  - It is a merge commit, as `REV_S3` was the merge of #587. So anything
+    merged later is not in `REV_S4`, and no merge hold is needed.
+  - The freeze checks are `git merge-base --is-ancestor` for each of these
+    against `<REV_S4>`:
+    - `3cadf7d1` (`REV_S3`);
+    - #784's merge, and any step 1a merge;
+    - `67abea4d` (#657, the allow-probe retry `d1c44ba4`);
+    - `0e94fbd9` (#635, tenant pool retention, which brings `tenant_network`).
+- **`REV_T4`** is one commit on `REV_S4`, built like `REV_T3`. It adds exactly
+  `cmd/node-agent/build_marker.go` and `build_marker_test.go`, the blobs
+  `9d289932…` and `a8a1cbe7…`, byte-identical to `REV_T`, `REV_T2` and
+  `REV_T3`.
+  - Check: `diff <(git diff <REV_S4> <REV_T4>) <(git diff 49a1a075 a10be53c)`
+    prints nothing.
+  - It is a DO-NOT-MERGE PR, like #511, #559 and #608.
+  - `cmd/node-agent` has 6 changed non-test files since `3cadf7d1`. So the
+    audit also records that the marker test compiles and passes at `REV_T4`.
+    If it does not, the marker is not reused, and that is a stop for step 4.
+
+**Why the tip, and not REV_S3 plus #784.** A narrow release (#784 alone on
+top of `3cadf7d1`) is not available as reviewed:
+- #784 edits `internal/hostruntime/failure_cause.go`, which does not exist at
+  `3cadf7d1`. CKP-12 added it after the freeze (#663, #668).
+- A backport would be new code that no review or CI has seen, on a release
+  branch this project has never kept.
+- The source-text drift below would stay, and the 9-day CP qualification-row
+  bound would stay too.
+
+Taking the tip makes the drifted tests pass natively. It also brings the CP
+and node qualification retention, which removes the 9-day bound
+([REV_S4 time bound](#rev_s4-time-bound)). Its cost is a much larger G12
+delta, measured next. This is owner decision D4.
+
+### The post-REV_S3 drift that REV_S4 brings in
+
+Measured at the preparation tip `fc5730fd` (#781's merge). This was a path
+read with no Go toolchain, so the closure is not computed here:
+- **Size.** `git log 3cadf7d1..fc5730fd` has 1,123 commits and 165
+  first-parent merges. Of these, 83 merges change a non-test Go file under
+  `internal/`, one of the five release commands, or `migrations/`. That
+  is an upper bound on the release delta; REV_S3's delta had five merges.
+- **Non-test Go files changed**, by package:
+
+  | Package | Files |
+  | --- | ---: |
+  | `internal/hostruntime` | 103 |
+  | `internal/machines` | 86 |
+  | `internal/nodeclient` | 45 |
+  | `internal/localhelper` | 37 |
+  | `internal/checkpoint` | 17 |
+  | `internal/httpapi` | 13 |
+  | `cmd/vmctl` | 10 |
+  | `internal/enrollment` | 9 |
+  | `internal/serviceinstall` | 8 |
+  | `cmd/control-plane` | 8 |
+  | `cmd/node-agent` | 6 |
+  | `cmd/control-plane-recovery` | 1 |
+
+  The changes also reach `nodepki`, `auth`/`authpolicy`, `audit`,
+  `telemetry` and others.
+- **Migrations.** 14 new ones, `0069`–`0082`: qualification row, anchor and
+  publication retention, node certificate issuer and CA rotation,
+  `machine_vmm_exit`, resume failure cause, audit events, indexes and
+  truncate guards. `migrations/migrate.go` changed too, and there is a new
+  `upgrade_check.go`. `go.mod` and `go.sum` are unchanged.
+- **Guest-agent closure.** `internal/checkpoint` (17 files),
+  `internal/guestdesktopbridge` (3) and `internal/androidacceptance` (1)
+  changed, and all three are in the closure (G12 E2). So the
+  [early check](#what-is-reused-and-the-checks-that-allow-it-rev_s3) is
+  expected to print names. Expect a new `bin/guest-agent`, so B.3, a new
+  minimal candidate and G16/G3 candidate pins.
+- **`internal/serviceinstall`** changed: `units.go`, `plan.go`,
+  `host_stack.go`, `memory.go`, `apply.go`, `replay.go`, `teardown_view.go`
+  and the forwarding runtime. So the unit and sysusers rows (`6178afe7…`,
+  `648519ac…`) and the G3 tool's D steps must be checked again. In REV_S3
+  they were unchanged by construction.
+- **Lab payloads.** No file under `scripts/`, `internal/m3teardown`,
+  `internal/m5purge` or `cmd/lab-m5-teardown` changed between the step 6b
+  pins merge `d7b83d67` and `fc5730fd`.
+- **The drifted source-text test, run at `fc5730fd`** (`/usr/bin/python3 -I`):
+  `test_m5_lab02_observe.py` ran 104 tests with 1 FAIL
+  (`Retention.test_the_enums_are_the_sources`: `tenant_network`) and
+  1 ERROR (`Runtime.test_summary_enums_are_the_sources`: CKP-12 moved the
+  `switch failure.Stage` block into `enumSet` tables). Every other
+  `test_m5_*.py` suite listed under
+  [Validation](#validation-of-the-rev_s4-plan) is OK.
+  - #783 (REV_S3 step 9, open) names the full drift: #635 added the
+    `tenant_network` prune **and** the `owner_busy` class, and CKP-12 moved
+    `response_validation`/`invalid_result` into `hostruntime/failure_cause.go`.
+
+**How each check handles the larger diff:**
+- **G3 and G5 source-text checks.** These tests read product sources from
+  the working tree of `K`.
+  - With `REV_S4` at the tip, A4's sources are the base's, so the
+    either-spelling allowances end. That means #783's G5 test rewrite and
+    `m5REVS3Rewrites`; step 9 of REV_S3 already makes the latter strict.
+  - Every G3/G5 test binds one spelling, the `REV_S4` one.
+  - For later drift, the W2″/W3″ rule becomes explicit: `K` is the step 6b
+    pins merge, and before each window
+    `git diff --name-only <REV_S4> <K> -- <every product file the G3 and G5 tests read>`
+    must print nothing.
+  - If it prints a name, `K` stays at the last commit where it was empty, as
+    W2″ and W3″ kept `K` at `d7b83d67`. The window never moves `K` to a
+    drifted base.
+- **The G5 drift is now a payload change, not a test fix.** A4 can emit the
+  `tenant_network` prune, the `owner_busy` class and the
+  `qualification_retention_pool_occupancy` event, at 3/4 of the pool's
+  records (`tenant_network_retention.go:63`). The REV_S3 payloads do not
+  know these.
+  - So the REV_S3 step 9 item "fix the G5 observe test drift" becomes step
+    1b below. It changes `observe-qualification.sh` and `observe-runtime.sh`
+    so that they print exactly A4's sets, with new G5 rows.
+  - #783's either-spelling test is still right for the A3 install, which the
+    M-C window observes with the `86812892` payloads. Whether #783 merges, and
+    in what form, is M-C's input (step 0). It is no longer a success-path
+    binding.
+- **The G12 delta.** It covers `REV_S3..REV_S4` by area, not one merge at a
+  time ([what it reviews](#what-the-g12-rev_s4-delta-reviews)).
+- **The M5-H2 helper-pair audit.** The audit's claim is about the pair, and
+  the larger diff does not enlarge it: `REV_T4` minus `REV_S4` is still the
+  marker. What changes:
+  - A4.3's binary analysis (`.go.fipsinfo`, symbol placement) is re-run on
+    the new, larger binaries;
+  - the marker test must pass at `REV_T4`;
+  - the approver of M5-H2 reads the G12 REV_S4 verdict and its conditions
+    first, because that verdict now carries most of the review.
+
+### REV_S3 conditions against REV_S4
+
+| Condition (G12 REV_S3 verdict, and the REV_S2 ones it carried) | Against `REV_S4` |
+| --- | --- |
+| 1. W1″ release binding | **Replaced** by the W1‴ binding, with the REV_S4 delta's reproduced hashes. `bin/guest-agent` is expected to change (B.3) |
+| 2. Step 6b value re-pins only | **Replaced** by [REV_S4 value re-pins](#rev_s4-value-re-pins). These are not values only: step 1b changes G5 bytes, and step 3b may change G3 bytes |
+| 3. N3, the retention observation rule | **Carries over; re-check.** The rule stays. The observer must also parse the `tenant_network` prune, the `owner_busy` class and the pool-occupancy event (step 1b), and the delta confirms the counter semantics are unchanged |
+| 4. N4, deferred renewal lines as a stop before a step that needs `Ready` | **Carries over; re-check.** The delta lists every deferral line at `REV_S4`: A.2 made the archive cap a typed deferral with its own constant line, and the CP answers `qualification_history_full` and `qualification_rate_limited`. The stop row names them all |
+| 5. R6 in step 6b | **Done** (#623). At `REV_S4` the G3 test reads the native spelling |
+| 6. Full `internal/hostruntime` run before M5-H2 | **Replaced** by the REV_S4 full runs (step 3, item "Tests"). They are still a hard gate before M5-H2 |
+| REV_S2 condition 3, the node journal rule (#541) | **Re-check.** `persistent_suspended_lookup.go` is unchanged since `3cadf7d1`. Changed: `localhelper/runtime.go` (+2), `nodeclient/lifecycle.go` (+6) and `runtime_reports.go` (+4). The delta says whether the typed lookup and the lifecycle messages changed |
+| REV_S2 condition 4, the capture-store check | **Re-check.** These are unchanged: the `qualification_provenance_{binding,files,retention}.go` files, `checkpoint_resume_retirement_current_linux.go` and `ordinary_resume_recovery_source_linux.go`. Changed: `checkpoint_transition_evidence.go` (+1/−1) and `checkpoint_transition_provenance.go` (+28/−13) |
+| The (b′) contract | **Re-check.** `ValidateCheckpointTransitionDiff` (`checkpoint_transition.go`), `reboot_v3.go` and `installer/policy_digest.go` are unchanged since `3cadf7d1`. The strict tests and `TestW4HandoffSelfRepinPassesTransitionDiff` must exist and pass at `REV_S4` |
+| The handoff rewrite is the self pin (`HT` `407fc408…`) | **Re-check.** The script is unchanged. The delta confirms that `helper.json`/`preflight.json` still accept the rewrite, given the `serviceinstall` changes |
+| The 9-day CP qualification-row bound | **Replaced** by the [REV_S4 time bound](#rev_s4-time-bound), conditional on the delta |
+
+### REV_S4 order and dependencies
+
+Steps 0 and 0b run in parallel with steps 1–6b. They must be finished before
+step 7.
+
+| # | Step | Redo or reuse | Depends on | Wall time (estimate) |
+| --- | --- | --- | --- | --- |
+| 0 | **M-C** abandon teardown of the W2″ install that W3″ left stuck. It is designed in its own PR, "M-C: abandon teardown of the W3″-stuck installation": the r4 form for a `suspending` checkpoint with a live, paused VMM, the node and CP state, and the route. It runs on A3 with the REV_S3 payloads (`K` at the REV_S3 pins). `REV_S4` does not gate it. [Node unit failure](#node-unit-failure-during-a-window) and window hygiene apply | first run | the M-C design PR, its r4 revision and pins (if any), and #783 or whatever `Installation` for `InstallM520261127` M-C builds on; the coordinator's route decision | design + review 0.5–1 d; r4 + pins 0.5 d; window about 1 h |
+| 0b | **m-c purge**, after M-C's last step has passed: the binding PR (`MC`, `Teardowns = {MA, MB, MC, W6}`, the `w6` row re-pointed to the REV_S4 install), a pins PR (new `PURGE_SHA`), then **part L** (`TEARDOWN=m-c`, one run). **Part M** (`m5-lab02-install-20261127/private`) is step 8b: M5-H9(c) allows it only after the reinstall has started from fresh keys | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
+| 1 | **#784** merges after its independent review. Its four tests (`TestSnapshotCreateOutlivesPerCallTimeout`, `TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout`, `TestCheckpointSuspendFailureCause`, `TestCheckpointSuspendFailureLoggedAtHTTPBoundary`) **have not run yet**. Before the merge, record full `internal/vmm/firecracker`, `internal/localhelper` and `internal/hostruntime` runs, base (#784's base at merge) against branch, to completion. The FAIL/SKIP lists must be identical by name, except #784's own tests. The review also answers #784's open point: a snapshot longer than about 28 s is still cut off by the 30 s checkpoint grant | new | the lab-host runner (gate `open` **and** at least 120 GB free: **blocked now**, D3) | review 0.5 d; runs about 3–4 h |
+| 1a | **Any fix #784's review requires**, in its own PR with the same runs. Examples: grant deadline against snapshot time, or a typed post-Pause recovery, only if the review requires it ([follow-up](#e4-under-rev_s4-a-suspend-that-fails-after-pause)) | new, conditional | 1 | 0–1 d |
+| 1b | **REV_S4 G5 change.** Two parts: (i) `observe-qualification.sh` and `observe-runtime.sh` print exactly A4's sets: the `tenant_network` prune, `owner_busy`, the pool-occupancy event, CKP-12's `enumSet` tables and the `failure_cause.go` move. `test_m5_lab02_observe.py` binds the `REV_S4` sources in one spelling. (ii) `observe-suspend.sh`, built in its own PR, merged and given a G5 row. The G14 driver's `OBSERVE_QUALIFICATION_SHA256` follows the new row. This is a lab payload, so it does not gate the freeze. It is written against the tip; at step 2, `git diff <its base> <REV_S4> -- <the sources its test reads>` must print nothing, or it is redone. It must merge before step 6b's pins PR | new | — (checked at 2) | 3–4 h incl. review (part ii in its own PR) |
+| 2 | **Freeze `REV_S4`**: the merge commit of #784, or of step 1a's fix if that merges later, plus the ancestor checks [above](#rev_s4-and-rev_t4) | new | 1, 1a | 10 min |
+| 3 | **G12 delta review `REV_S3..REV_S4`**: a dated addendum "REV_S4 delta review" to [m5-rev-s-review.md](m5-rev-s-review.md), in the E1–E8 form (F1–F8). See [what it reviews](#what-the-g12-rev_s4-delta-reviews) | new, delta only | 2 | 1.5–2.5 d (about 80 merges by area, 14 migrations; the lab-host runs below) |
+| 3b | **Install and teardown reach** (the delta's F9, its own gate). Do the G3 tool's D.1–D.8 and pass rows hold at `REV_S4`? Can r4, at the `TEARDOWN_SHA` in force after M-C, plan and apply a teardown of a REV_S4 install? A gap is a reviewed G3 tool PR or an r4 revision, with its pins, before step 7. Never install what r4 cannot remove | new, conditional | 3 | 0 if nothing is found; else 0.5–1 d |
+| 4 | **G9 `REV_T4`** and the new audit **`docs/runbooks/m5-helper-pair-audit-rev-s4.md`**, in the form of [the REV_S3 audit](m5-helper-pair-audit-rev-s3.md): A4.1 revisions and checks, A4.2 cold reproduction twice on the lab host (`HELPER_A4`, `HELPER_B4`), A4.3 the marker-only diff, A4.4 what the M5-H2 approver checks. Its **`audit_evidence_sha256`** is the file's SHA-256 at its commit. The REV_S3 audit stays byte-identical at `9728bf92…` (W1″–W3″, M-C and the G3 test until step 6b bind it) | redo (marker reused byte for byte; every hash new) | 2 (in parallel with 3) | 2–3 h incl. review; A4.2 needs the lab-host runner |
+| 5 | **M5-H2: HUMAN STEP, the user's approval** (not under the coordinator's 2026-11-22 delegation). The user approves `REV_T4`, `HELPER_A4`/`HELPER_B4`, and the REV_S4 audit with its `audit_evidence_sha256`, having read A4.4 and the step 3 verdict. The approval is quoted verbatim in the W1‴ report. The W5‴ I.1 policy uses this hash, never `9728bf92…`, `baeb7650…` or `ee2eec9e…`. **Hard gate:** it is not asked before step 3's full runs are recorded complete | redo | 3 (verdict and runs), 4 | the user's time |
+| 6 | **W1‴**: B.2 on the Mac builds and signs A4 (`REV_S4`) and B4 (`REV_T4`), and rebuilds `vmctl-darwin` from `REV_S4` (new `RA`/`V`). **B.3 is expected**: if A4's `bin/guest-agent` differs from `656c6a33…`, B.3 builds a new minimal candidate and the G16 and G3 candidate pins follow it. C.2 verifies both releases on lab02 as `release-m3-<REV_S4_8>-<DAY1‴>` and `release-m3-<REV_T4_8>-<DAY1‴>`. **C.2 runs after M-C's last step, or before M-C's r4 plan by the coordinator's decision, never in between** ([why](#when-w1-c2-may-run-relative-to-m-b); M-C's r4 source needs that read repeated). B.2 needs no lab and runs as soon as step 5 is done | redo B.2/C.2; B.3 expected | 5; C.2 also 0 | 1–1.5 h; B.3 adds 30–45 min; G16 pins 1–2 h |
+| 6b | **REV_S4 value re-pins** ([below](#rev_s4-value-re-pins)) and their pins PR | redo | 6, 1b, 3b | 2–3 h incl. review, pins 1 h |
+| 7 | **Gate before W2‴** (no lab action). All of these hold: M-C's last step passed; m-c part L passed; the lab02 boot is still `462f4777…` (or a reboot was reviewed); step 6b's pins PR and step 3b's PRs merged; the M5-H5 approval for A.P (D2) is given; the lab host's free space is plausible against the [A.P arithmetic](#lab-host-capacity-for-w2-and-w3) | — | 0, 0b (part L), 3b, 6b | — |
+| 8 | **W2‴** fresh install (D) from A4 with the new `TOOL_SHA`. A.P first, under the M5-H5 approval of D2. New day `DAY2‴`, different from `20261120`, `20261122` and `20261127`. New evidence directory `m5-lab02-install-<DAY2‴>` with its own key, sessions and ticket. The node is Ready at D.7, which starts the [REV_S4 time bound](#rev_s4-time-bound) | redo | 7 | 1 h |
+| 8b | **m-c part M** on the Mac, after W2‴'s D.8 (the M5-H9(c) precondition) | new | 8 | 15 min |
+| 9 | **r4 success-path binding** for the W2‴ install, in the REV_S2 step 9 form: `InstallM5<DAY2‴>` = `CurrentM5`, new frozen copies `internal/m3teardown/testdata/install-m5-<DAY2‴>/` (the G3 tool at the new `TOOL_SHA` and its test, `HT`, `DT`), and `TestM5InstallInputsAreFrozen` strict again. The W3‴–W5‴ values stay pending. It merges **after M-C is applied** and is rebased on M-C's pins. It has **no G5 item**: step 1b replaces it | new | 8, 0 | 2–3 h incl. review (in parallel with W3‴) |
+| 10 | **W3‴** (E–G). A.P runs again, under D2. F.0 re-seals the delivery stage with `NODE_UNIT_A4`. E.4 follows the [new E.4 rule](#e4-under-rev_s4-a-suspend-that-fails-after-pause), with `observe-suspend.sh` required, and records the source capture's digest. The F.3 clear gate, the capture-store check before F.4 and the F.4/F.5 daemon-versus-wrapper rule all apply | redo in full | 8 (and 1b's pins) | 1.5–2.5 h |
+| 11 | **W4‴** (H: handoff A4 → B4). The H.3 digest equality applies as in REV_S3 | redo | 10 | 1 h |
+| 12 | **W5‴** (I–K). I.1 is a new policy A4 → B4 with the REV_S4 audit hash. The digest equality is checked before I.2. K.1's suspend follows the new E.4 rule | redo | 11 | 1.5–2 h |
+| 13 | **W6 r4 pin PR** from the W3‴–W5‴ raw evidence ([checklist](#r4-pin-pr-checklist)) | new | 12, 9 | 2–3 h |
+| 14 | **W6** (M.1–M.6) on `InstallM5<DAY2‴>`, with the [W6 decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9) | first run | 13 | 1 h |
+| 15 | **Final purge**: the W6 binding PR, `PURGE_SHA` pins, part L (`TEARDOWN=w6`), then part M (`m5-lab02-install-<DAY2‴>/private`) | new | 14 | 2–3 h plus two short runs |
+
+### What the G12 REV_S4 delta reviews
+
+- **The commits.** The delta covers every first-parent merge in
+  `git log 3cadf7d1..<REV_S4>` that changes a compiled file of a release
+  closure. The closures are taken with `go list -deps` under the release
+  environment (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`, plus `vmctl` for
+  `darwin/arm64`), at both commits, as in E2. Changes to `go.mod`, `go.sum`,
+  `migrations/` or any embedded file are also in scope. At `fc5730fd` the
+  path count is 83 merges, an upper bound. The reviewer recomputes the list
+  at `<REV_S4>`.
+- **The method: by area, not merge by merge.** Each of those merges already
+  had its own independent review. The delta takes that as evidence of the
+  merge's own correctness and reviews only its effect on the installed M5
+  flow. It keeps the REV_S review's safety list: double launch, lost
+  ownership, reservation, slot or quota leaks, fence bypass,
+  crash-consistency gaps, unauthenticated paths and lost revocation.
+  - **(i) The M5 flow path**, read line by line: create, suspend, resume,
+    retirement and disposal, transition and handoff, qualification renewal
+    and retention (CP A.1/`0071`, node A.2, #635), and revocation. That is
+    `hostruntime`, `checkpoint`, `localhelper`, `nodeclient`, `machines`,
+    `enrollment`, `httpapi` and `vmm/firecracker`, including #784 and the
+    re-checks in the conditions table above.
+  - **(ii) The install path**, for step 3b: `serviceinstall`, CP start-up
+    (the node CA expiry warning, the operation-header trust), `auth` and
+    `authpolicy` (INS-02's MFA claims must be off by default for the G3
+    logins), `nodepki` and the CA rotation tables, and migrations `0069`–`0082`
+    on a fresh database.
+  - **(iii) The teardown path**, for step 3b: every path, unit, account and
+    table a REV_S4 install creates, against r4's spec and inventories.
+  - **(iv) The observers.** Every column, enum and log line that a pinned
+    G5, G7, G8, G14 or G16 payload reads must still exist with the same
+    meaning at `REV_S4`. Step 1b covers the known G5 drift; the delta looks
+    for the rest.
+  - **(v) Everything else** gets one line per merge. Examples are preview,
+    desktop relay, audit, telemetry and the `cprecovery` tools. The line says
+    whether the code is off in, or unreachable from, the minimal M5 profile.
+- **The reproduction.** The five release binaries are built twice, cold,
+  from `<REV_S4>`, and `REV_S3` is rebuilt once (it must reproduce E4). These
+  are the "required values" of the W1‴ table. `guest-agent` gets the early
+  check and the rebuild, and a difference means B.3.
+- **#784's contract at `<REV_S4>`:**
+  - `CreateFullSnapshot` uses the snapshot client bounded by
+    `SnapshotCreateTimeout`, and every other request keeps the per-call
+    bound;
+  - the caller's context still bounds it (the checkpoint grant, at most
+    30 s);
+  - a failed suspend logs exactly one bounded `checkpoint_suspend_failure`
+    event, with no error text;
+  - Pause, the paused check and the snapshot create carry the
+    host-authored messages `checkpoint pause`, `checkpoint paused check` and
+    `checkpoint snapshot create`.
+- **Tests.** These are lab-host runs, in the REV_S review §2 form:
+  - `go test -count=1 ./...` at `<REV_S4>`;
+  - `-tags integration` with PostgreSQL 16, which covers the 14 migrations;
+  - the long `internal/checkpoint` and `machines` jobs;
+  - a full `internal/hostruntime`, `internal/localhelper` and
+    `internal/nodeclient` run, base `3cadf7d1` against `<REV_S4>`, to
+    completion, sharded if needed.
+
+  The pass rule: every FAIL or SKIP at `<REV_S4>` must be one of these:
+  1. a FAIL or SKIP of the same name at `3cadf7d1`;
+  2. one of E7's known environment failures (the 19 cold/reflink FAILs and
+     8 SKIPs);
+  3. a failure that passes a `-count=5` recheck on both trees.
+
+  Anything else is a stop for the freeze. These runs are a hard gate before
+  step 5.
+- **The verdict** lists the conditions, as E8 did. It says which
+  [REV_S3 conditions](#rev_s3-conditions-against-rev_s4) hold, with the
+  evidence.
+
+### What is reused, and the checks that allow it (REV_S4)
+
+- **The minimal candidate `candidate-aXSTmFd4`**, only if A4's
+  `bin/guest-agent` is `656c6a33…`. This is checked in the
+  [REV_S3 way](#what-is-reused-and-the-checks-that-allow-it-rev_s3), with
+  `3cadf7d1` as the base. Reuse is not expected (see the drift above). If it
+  is not reused:
+  - B.3 builds a new candidate;
+  - `minimal-verify.sh` and the G16 pins follow it;
+  - so do the G3 tool's `GUEST_AGENT_SHA`, `CANDIDATE_NAME` and
+    `CANDIDATE_PINS`.
+
+  M-C keeps the old candidate on lab02 as evidence.
+- **The G7 delivery wrapper (`DT` `ec0c3532…`, `deliver.sh`,
+  `delivery-stage.sh`) and the handoff tool (`HT` `407fc408…`,
+  `handoff-*.sh`)** are reused byte for byte. They have not changed since
+  `d7b83d67`. The delta confirms that the node CLI, helper responses and
+  config schema they depend on still match (conditions table). Any change
+  there is a reviewed PR with pins before step 7.
+- **Unchanged pinned files.** At `<REV_S4>`, `test_m5_g11b_pins.py`,
+  `test_m5_g16_pins.py`, `test_m5_g11a_pins.py` and `test_m5_purge_pins.py`
+  pass, as they do at `fc5730fd`. That covers the G4 fault payloads, G8,
+  G19 parent capacity, the G18 cancel paths, the G11a release verify, and
+  the G5 observers that step 1b does not change.
+- **`observe-suspend.sh`**, being built in its own PR, becomes a **required
+  G5 observer at every suspend from W3‴ on**: E.4 and K.1, on pass and on
+  stop. W3″ showed that no pinned payload prints the helper's suspend
+  result. A4's helper now logs it, and nothing else reads it. The observer's
+  printed lines are defined in its own PR; this section names the facts the
+  rule needs. It is pinned by step 1b's pins PR. On the A3 install (M-C) the
+  observer shows node lines only, because the REV_S3 helper does not emit the
+  event.
+- **Kept on lab02 by M-C:** the Firecracker/jailer release, the kernel, the
+  old candidate, and the release directories of earlier passes, as evidence.
+- **The data XFS on `/dev/vdb`** (M5-H11) is kept. The lab XFS image is not
+  reused: W2‴'s `data-fs` creates a new one.
+- **Not reused:** everything of the W2″ install. That is node `0eabb6ed…`,
+  database `ac_m5_4a3825f4b439`, the accounts, keys, sessions and nonce
+  files, policy A `01dc1c42…`, template `47a3418b…`, machine `18e16529…`,
+  checkpoint `1189de3d…` and the continuity nonce `$P/nonce-w3pp`.
+- **Decisions that carry over:** M5-H1, M5-H3, M5-H4, M5-H11 and the W6
+  end-of-run decisions. Given again: M5-H2 (the user's, step 5) and the
+  M5-H5 A.P approval (D2).
+
+### REV_S4 value re-pins
+
+This is the [REV_S3 value re-pins](#rev_s3-value-re-pins) form, with these
+differences:
+- **G3 tool block:**
+  - `RELEASE_VERSION` = `v0.0.0-lab+m5.<REV_S4_8>`;
+  - `RELEASE_DIR_NAME` = `release-m3-<REV_S4_8>-<DAY1‴>`;
+  - the archive, manifest and companion hashes and `RELEASE_KEY_ID`, from
+    W1‴;
+  - `RELEASE_PINS` `bin/control-plane`, `bin/vmctl`, and `bin/node-agent` =
+    `HELPER_A4`;
+  - the **unit and sysusers rows re-measured** at `REV_S4` (`serviceinstall`
+    changed);
+  - the candidate rows from B.3, if B.3 ran;
+  - anything else in the tool only by step 3b's reviewed PR.
+- **Install test:**
+  - `AUDIT` = `m5-helper-pair-audit-rev-s4.md` with its hash;
+  - the W1‴ report path;
+  - the source anchors in their `REV_S4` spelling.
+
+  `TestM5InstallInputsAreFrozen` is relaxed to the release-pin regions
+  against `CurrentM5`'s copy (`install-m5-20261127` if #783 merged,
+  otherwise `install-m5-20261122`), plus step 3b's PR if there is one. Step 9
+  makes it strict again.
+- **Dependent values:**
+  - `TOOL_SHA`, `TOOL8` and `S` are new;
+  - `RA`/`V` and the G14 `vmctl_sha256` come from W1‴;
+  - `HELPER_A4`/`HELPER_B4` everywhere `HELPER_A3`/`HELPER_B3` stood;
+  - `NODE_UNIT_A`/`NODE_UNIT_B` come from W3‴'s F.0 and W4‴'s H.1;
+  - the I.1 policy carries `HELPER_A4`, `HELPER_B4` and the REV_S4 audit
+    hash;
+  - `OBSERVE_QUALIFICATION_SHA256` = step 1b's new row, and
+    `DELIVER_SHA256` `7e20b288…` is unchanged;
+  - H.1 gets `REL_T` = `<REV_T4_8>` and `DAY_T` = `<DAY1‴>`;
+  - the named journal lines use W3‴'s `RESUME_OP`, `SOURCE_OP` and last
+    resume event.
+- **The pins PR** fills the G3 rows, step 1b's G5 rows (if its own pins PR
+  has not), the G14 driver rows, the G16 rows after B.3, `G11B_FILES` and
+  `AWAITING_PINS`.
+
+### E.4 under REV_S4: a suspend that fails after Pause
+
+**The failure mode, now known.** These facts hold at `REV_S3`, and #784
+does not change the shape:
+1. Once `Pause` has run, every failure retains the suspend intent and never
+   resumes the guest (`checkpoint_backend_linux.go:161-178`).
+2. The checkpoint stays `suspending`. The VMM stays alive and paused, and
+   the machine and checkpoint reservations stay held.
+3. Retries refuse at once on the retained intent.
+4. About 2 minutes after the admission, `runtime_current` expires. From then
+   on the node fails at `suspend-authorize` and stops calling the helper.
+
+No typed path settles it. #784 makes the snapshot create's own cut-off
+unlikely. The bound is 60 s, but the caller's checkpoint grant still caps the
+create at about 28 s. After that the same failure would follow, now with a
+helper line.
+
+**Rule (W3‴ E.4, W5‴ K.1, and any suspend from W3‴ to W6).** It replaces
+E.4's "Pass: the operation succeeds" sentence for the ‴ pass. The rest of E.4
+(`qual-e4`, the selection lines) is unchanged:
+
+| Point | Action | Pass, or stop |
+| --- | --- | --- |
+| S0 | Send the suspend once. Record the admission time (CP 202) and the `df` line ([capacity](#lab-host-capacity-for-w2-and-w3)) | — |
+| S1 | At admission + 60 s, read `vmctl user checkpoint` (read-only) | `suspended` → go to S2. Otherwise go to S3 now; do not wait for the 5-minute `watch` |
+| S2 | `observe-runtime.sh`, `observe-holds.sh` and **`observe-suspend.sh`** with `OPERATION=<SUSPEND_OP> CHECKPOINT=<CHECKPOINT>` | **Pass**, in addition to E.4's existing lines: the node's `helper_call … call=checkpoint_suspend` lines for the op end in exactly one `outcome=success`; there is no helper `checkpoint_suspend_failure` event for the op with a post-Pause message (`checkpoint pause`, `checkpoint paused check`, `checkpoint snapshot create`); and the end-to-end time from admission to `suspended` is recorded. Earlier pre-Pause failures followed by success are recorded as a deviation for the review. A post-Pause message followed by success contradicts point 3 above: **stop** before F and escalate. A time over 20 s is reported (the 30 s grant is the next ceiling) |
+| S3 | **Stop at once**, at the first of these: a post-Pause `checkpoint_suspend_failure` event for the op; two consecutive node `checkpoint_suspend` failures for the op; not `suspended` at S1; a `vmctl user watch` timeout | Send nothing that changes state: no resend, no restart of node, helper or CP, no VMM kill, no `checkpoint-delete`, no M5-H6 step. Take **one** read-only round: `observe-suspend.sh`, `observe-runtime.sh`, `observe-holds.sh MACHINE=`, `observe-qualification.sh` with `CHECKPOINT=`, one `node-journal.sh` send covering the admission to now, the lab01 check and `df`. Then close, reopen the gate with a line naming the op and checkpoint, and report the helper's class, errno and message verbatim |
+| S4 | **Settlement** (coordinator, not the operator) | With a post-Pause failure, no typed path exists. The install is abandoned with an M-C-style abandon teardown (r4's form for this state; M-C's revision covers it if it is general), then a fresh install. A pre-Pause failure with the guest still running is a review decision, as the stop table's E row does not fit either |
+
+Stop table row (proposed, added with this section's approval): "W3‴ E.4 or
+W5‴ K.1: the suspend fails after Pause (S3)". The state is `suspending`, the
+VMM is paused, the intent is retained and reservations are held. The action
+is none: stop, take the read-only round, and leave the settlement to the
+coordinator (an abandon teardown).
+
+**Follow-up (open, not in `REV_S4` unless #784's review requires it): a
+typed recovery for a post-Pause failure.** The candidate forms are:
+- **(a) Resume-from-paused.** The helper proves that the VMM is the same
+  process (PID, start ticks, cgroup) and is paused. It removes the partial
+  snapshot files, resumes, clears the intent, and reports a typed suspend
+  abort. The CP then marks the checkpoint failed, releases its reservation
+  and puts the machine back to `running`.
+- **(b) Abort to stopped.** Kill the VMM, release everything, and fail the
+  checkpoint. This loses the guest's memory state.
+
+Both need CP state, node reconciliation that survives the 2-minute
+`runtime_current` expiry, and crash tests. That is its own design (D5).
+If #784's review requires it, it becomes step 1a and the freeze waits for it.
+
+### REV_S4 time bound
+
+Derived as the [REV_S3 time bound](#rev_s3-time-bound) was, from the code at
+`fc5730fd`. The delta confirms it at `<REV_S4>`:
+- **Capture ceiling:** does not apply (#554).
+- **Helper lane journal and pool:** as in REV_S3, plus #635. Released
+  tenant allocations are now pruned too (the `tenant_network` prune), so
+  REV_S3's line "tenant allocations … are not pruned" no longer holds. What
+  still bounds time:
+  - continuous deferral, about 9.3 days to the 2048-entry journal;
+  - a failing prune;
+  - fences.
+
+  As before, none of these is a calendar bound on the planned path.
+- **CP qualification rows: no longer a time bound in steady state.** A.1
+  (`0069`, #632) prunes superseded rows into tombstones at each challenge. A
+  row goes once it is more than 24 h past its newest timestamp and is not
+  among the 40 newest. Anchors and retired rows are kept. `0071` compacts
+  anchors older than a day into the anchor ledger and prunes retired rows
+  after 7 days.
+  - At about 100 renewals a day, about 140 live rows remain, against the
+    1,024 cap.
+  - The CP's 256-a-day rate limit means more than 1,024 rows within 24 h
+    cannot happen.
+  - M5 adds a few anchors: D.7 and H.2's helper restart.
+- **Node-local archive: no longer a time bound.** A.2 (#633) prunes records
+  more than 24 h old that are not among the 16 newest. The 1,024 cap is now
+  a typed deferral, not an exit 1.
+- **The rule for W2‴–W6:**
+  - Every window's A still records `d7_plus_9d` (W2‴'s D.7 + 9 days) and the
+    REV_S3 retention observation rule (condition 3, extended by step 1b).
+  - **Until the G12 delta confirms A.1, `0071`, A.2 and #635 at `<REV_S4>`,**
+    the REV_S3 9-day bound applies: no window's A starts after D.7 + 9 days.
+  - Once the delta confirms them, the 9-day bound is lifted. No calendar
+    bound from qualification storage then remains.
+  - A new `qualification_history_full`, `qualification_rate_limited`,
+    archive-cap deferral or pool-occupancy (`high_occupancy`) line in any
+    window is a stop. It is reported, because retention is then not keeping
+    up.
+- **Other limits are not this bound, but they constrain the windows:** the
+  W2‴ sessions expire 12 h after login (W2″'s expired 04:12Z the next
+  morning), and the planned path is about 1–2 days of windows.
+
+### Lab host capacity for W2‴ and W3‴
+
+**Observed.** The parent's `/` is shrinking because other tenants are
+writing; W2″ and W3″ attributed it to the fiscal-central-pilot postgres:
+
+| Time (27 November, UTC) | `avail` | Source |
+| --- | --- | --- |
+| 13:40 | about 148 GB | the coordinator |
+| 15:32 | 132,248,170,496 B (123.2 GiB) | W2″ r2 A.P |
+| about 15:59 | 120,897,974,272 B (112.6 GiB) | W2″ r3 A.P |
+| 16:30 | 117,346,418,688 B (109.3 GiB) | W3″ A.P |
+| 16:41:49 | 116,973,412,352 B (108.9 GiB) | W3″ close `df` |
+| 17:00 | about 109 GB | the coordinator; read here as `df -h`'s `109G`, consistent with 16:41's 108.9 GiB |
+
+The fall is bursty. It was about 11 GB in the 27 minutes to 15:59, and about
+0.4 GB in the last 12 minutes of W3″. No rate can be predicted from it.
+
+**A.P arithmetic (W2‴ and W3‴).** The approved form is that of W2″ r3 and
+W3″, where `G` is lab02's `vda` plus `vdb` `remaining_growth_bytes`:
+
+```text
+approved_margin = avail − G ≥ 32,212,254,720 B (30 GiB)
+
+G at W3″'s A.P = 15,735,324,672 + 60,481,568,768 = 76,216,893,440 B (70.98 GiB)
+pass line      : avail ≥ 76,216,893,440 + 32,212,254,720 = 108,429,148,160 B (100.98 GiB)
+at 16:41:49Z   : 116,973,412,352 − 76,216,893,440 = 40,756,518,912 B (37.96 GiB), so 8,544,264,192 B (7.96 GiB) above the pass line
+in-window stop : avail − G < 10 GiB, i.e. avail < 86,954,311,680 B (80.98 GiB)
+```
+
+- **M-C does not lower `G`'s basis.** Deleting the lab XFS image inside
+  lab02 frees no host allocation without a discard path. So `G` stays at
+  most 76.2 GB, and W2‴'s new image reuses guest blocks. W3‴'s A.P uses its
+  own `G`, which can only be equal or smaller.
+- **Actual writes are small.** lab02's allocations grew by about 1.5 MB
+  between W2″ r3 and W3″. The `G` bound is the worst case, and
+  `pause_on_enospc` is the backstop.
+- **The labci 120 GB gate is the tighter limit for the plan.** `labci-run.sh`
+  refuses below 120 GB free. At about 109, it blocks:
+  - #784's tests (step 1);
+  - the delta's builds and full runs (step 3);
+  - A4.2's cold reproduction (step 4).
+
+  So the critical path waits on the parent's free space, not on the A.P.
+  Those runs also leave caches and images on the parent. They must finish,
+  and be cleaned up by their owners, before step 7's arithmetic is read.
+
+**Where the user's decision is needed (D2, D3).**
+- **D2: M5-H5 for A.P.** This needs a **new approval**, not an extension.
+  The recorded text covers "W2″, and for the check before W3″" only.
+  - Proposed: one approval for the A.P before W2‴ and before W3‴, with the
+    same six conditions (a)–(f), lab01 still off with autostart disabled,
+    and the 30 GiB threshold kept.
+  - It also carries the coordinator's `df` monitoring rule (at every step
+    boundary, stop below 10 GiB of `avail − G`) for every window from W2‴ to
+    W6.
+- **D3: parent free space.** Freeing space on the parent is outside this
+  runbook. It means other tenants' data or more disk, which is the user's
+  call.
+  - Recommended: at least 120 GB free before step 1's runs, and at least
+    108.43 GB at each A.P.
+  - A lower A.P threshold, or a lower labci gate, is not recommended. Either
+    would only be a window approval or a tooling change, never an action
+    inside a window.
+
+### What carries over from REV_S3
+
+These rows hold as written, with ‴ values in place of ″ ones:
+- the [REV_S3 rows](#what-carries-over-from-rev_s2) (conditions 3 and 4 are
+  re-checked by the delta);
+- the [digest equality](#w5-precondition-preflight-digest-equality-before-i2)
+  at W3‴ E.4, W4‴ H.3 and W5‴ before I.2;
+- [window hygiene](#window-hygiene-for-w1w6) (A.1 under the user's
+  `disablesleep` deviation only if the user restates it for the ‴ windows,
+  D6);
+- [node unit failure during a window](#node-unit-failure-during-a-window),
+  with condition 4's deferral lines as its sibling row;
+- the F.3 clear gate, and the #576 delivery rules.
+
+Tunnel names are new: `w3ppp`, `w4ppp`, `w5ppp`.
+
+### Owner decisions (for docs/decisions-brief.md)
+
+| # | Decision | Blocks | Recommended | Cost |
+| --- | --- | --- | --- | --- |
+| D1 | **M5-H2 for `REV_S4`/`REV_T4`** (the user's, step 5): `REV_T4`, `HELPER_A4`/`HELPER_B4`, the REV_S4 audit and its `audit_evidence_sha256` | W1‴ B.2 and everything after | approve after reading A4.4 and the G12 REV_S4 verdict, once its full runs are recorded | Cheap |
+| D2 | **M5-H5 A.P approval for W2‴ and W3‴**: a new lab01-exclusion approval, plus the `df` stop rule for W2‴–W6 | W2‴, W3‴ | the same six conditions, 30 GiB kept, one approval for both A.Ps | Cheap |
+| D3 | **Parent free space**: other tenants' writes leave about 109 GB, under the labci 120 GB gate and about 8 GB above the A.P pass line | steps 1, 3, 4 (lab-host runs); A.P | free or add space to at least 120 GB, with the other tenant's owner; do not lower the gates | Mixed (another project's data) |
+| D4 | **Confirm `REV_S4` at the tip after #784**, not a backport of #784 onto `REV_S3` | the freeze | the tip: #784 is reviewed as written, the drifted tests pass natively and the 9-day bound goes. The cost is a 1.5–2.5 d delta and a likely new candidate | Cheap now |
+| D5 | **Typed recovery for a suspend that fails after Pause**: resume-from-paused, or abort | nothing in `REV_S4` (unless #784's review requires it) | a design after `REV_S4`; until then an S3 stop means an abandon teardown and a reinstall | Costly (CP state, wire) |
+| D6 | **A.1 under `disablesleep 1` for the ‴ windows** (the user's deviation of 27 November) | every ‴ window's A.1 | restate it once for W1‴–W6, or revert and keep the lid-open rule | Cheap |
+
+Coordinator decisions, not the owner's, are recorded with this section's
+review:
+- whether `observe-suspend.sh` is required at E.4 and K.1 (proposed: yes);
+- the object-store D.1 waiver for W2‴, if the store is still inactive;
+- whether other tenants' container churn in the parent comparison (W3″'s
+  fiscal-central-pilot `api-1`/`worker-1`) counts as attributed when A.G's
+  conditions 1–4 hold;
+- M-C's route.
+
+### Wall time (REV_S4)
+
+| Path | Estimate |
+| --- | --- |
+| Parent space for the lab-host runner (D3) | unknown; it blocks the first runs |
+| #784 review and runs ‖ step 1b ‖ M-C design and r4 | 0.5–1 d |
+| Freeze; G12 delta, including 3b and the full runs ‖ `REV_T4` + audit | 1.5–2.5 d |
+| M5-H2 (the user) | the user's time |
+| W1‴ (B.2, B.3, C.2 after M-C) + G16 pins | 0.5 d |
+| Value re-pins + pins | 0.5 d |
+| M-C window, m-c part L (in parallel, before step 7) | about 1.5 h of windows |
+| W2‴ → W3‴ → W4‴ → W5‴ (step 9 in parallel) | about 1 d of windows |
+| W6 pin PR, W6, final purge | 0.5 d |
+| **Critical path** | **about 5–6.5 working days** after the parent has 120 GB free. The delta is the long pole |
+
+The path grows if M-C needs more than one r4 revision, if step 3b finds a G3
+or r4 gap (0.5–1 d), or if #784's review requires a typed recovery (step 1a,
+a design of its own).
+
+### Validation of the REV_S4 plan
+
+Docs only. No product code, payload or pin changed. No lab access was used,
+and no evidence `private/` folder was opened.
+
+Read at `fc5730fd`:
+- this runbook's REV_S3 revision and the M-B sections;
+- the G12 REV_S3 addendum (E1–E8);
+- the REV_S3 audit;
+- the W1″, W2″ and part M reports;
+- the W3″ report (#782, `codex/m5-w3pp-report`);
+- #784 (head `a16b2edd`, diff read) and #783 (head `440592f9`);
+- `docs/cp-qualification-row-retention.md`;
+- `internal/hostruntime/qualification_retention_report.go` and
+  `tenant_network_retention.go`.
+
+The drift numbers come from `git log`/`git diff` between `3cadf7d1` and
+`fc5730fd`. No closure was computed (no Go toolchain here).
+
+Suites run at `fc5730fd` (27 November, Mac, Python only):
+- every `scripts/lab/test_m5_*.py` under `/usr/bin/python3 -I -B`: OK with
+  the usual environment skips, except `test_m5_lab02_observe.py` (104 run:
+  1 FAIL and 1 ERROR, the drift above). `test_m5_lab02_install.py` cannot
+  import under `-I` (11 ERRORs, a known limit), so it was run separately;
+- `test_m5_lab02_install.py` under `python3.11 -E -s -B` (as in W2″ and W3″):
+  73 tests, OK.
+
+`go test ./internal/docscheck/` was deferred: the lab host is below the
+120 GB gate, so `labci-run.sh` refuses.
