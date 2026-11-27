@@ -27,7 +27,7 @@ BEGIN
   ('operation_transitions_created', 'operation_transitions', 'created_at, operation_id, transition_key')) v(name, tab, cols)
  LOOP
   IF NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-    WHERE c.relname = r.name AND c.relnamespace = current_schema()::regnamespace
+    WHERE c.relname = r.name AND c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = current_schema())
       AND i.indisvalid AND i.indisready AND i.indislive
       AND pg_get_indexdef(i.indexrelid) = format('CREATE INDEX %I ON %I.%I USING btree (%s)', r.name, current_schema(), r.tab, r.cols)) THEN
    RAISE EXCEPTION 'index % is invalid or differs from migration 0080', r.name USING ERRCODE = '42P07';
