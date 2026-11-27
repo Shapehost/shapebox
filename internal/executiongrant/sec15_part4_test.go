@@ -21,7 +21,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -332,41 +331,22 @@ func TestSEC15Part4GrantBindsExactlyItsOperation(t *testing.T) {
 	}
 }
 
-// The grant travels inside JSON request bodies that every helper route
-// decodes with DisallowUnknownFields; the decoder applies to the nested grant
-// too. An unknown payload field is refused rather than ignored (a field the
-// verifier would not sign over), and a known field decodes to exactly the
-// signed payload, so the signature still binds it.
-func TestSEC15Part4GrantStrictDecoding(t *testing.T) {
+// The grant travels inside JSON request bodies. A grant encoded and decoded
+// again keeps exactly its signed bytes, so the signature still binds every
+// field a route reads. Refusing unknown fields (for example a `nonce`) and a
+// second JSON value is each helper route's decoder, not this package: it is
+// bound at the routes by TestSEC15Part4HelperRoutesBindExactlyTheirFamily
+// (internal/localhelper), which a decoder mutant fails. A test of a decoder
+// written here would bind nothing in the product.
+func TestSEC15Part4GrantJSONRoundTripKeepsSignedBytes(t *testing.T) {
 	s := testSigner(t)
 	now := time.Now().UTC()
 	g := sec15Payload(t, s, CheckpointAbortScope, sec15Binding{strings.Repeat("a", 64), "node-a", strings.Repeat("b", 64), strings.Repeat("c", 32), ""}, now)
 	raw, _ := json.Marshal(g)
 	var back Grant
-	if e := strictDecodeGrant(raw, &back); e != nil || Verify(s.PublicKey(), back, now) != nil || string(signingBytes(back.Payload)) != string(signingBytes(g.Payload)) {
-		t.Fatal("round trip", e)
-	}
-	for name, body := range map[string]string{
-		"payload field": strings.Replace(string(raw), `"version":1`, `"version":1,"nonce":"x"`, 1),
-		"grant field":   strings.Replace(string(raw), `"signature"`, `"extra":1,"signature"`, 1),
-		"trailing":      string(raw) + "{}",
-	} {
-		if strictDecodeGrant([]byte(body), &back) == nil {
-			t.Fatal("strict decoder accepted", name)
-		}
-	}
-}
-
-// strictDecodeGrant decodes like the helper routes: unknown fields refused,
-// one JSON value only.
-func strictDecodeGrant(raw []byte, g *Grant) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if e := d.Decode(g); e != nil {
-		return e
+	if e := d.Decode(&back); e != nil || Verify(s.PublicKey(), back, now) != nil || string(signingBytes(back.Payload)) != string(signingBytes(g.Payload)) {
+		t.Fatal("round trip", e)
 	}
-	if d.Decode(&struct{}{}) != io.EOF {
-		return ErrInvalid
-	}
-	return nil
 }
