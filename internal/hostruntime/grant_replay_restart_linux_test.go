@@ -385,3 +385,151 @@ func TestSEC15DeleteReplayAcrossHelperRestart(t *testing.T) {
 		})
 	}
 }
+
+// restartedFleet models a helper restart for the checkpoint-transition
+// routes: every prepared session (and the owner flock it held) is gone, and
+// only the fleet directory and the owner workspaces survive.
+func restartedFleet(t *testing.T, old *PersistentFleet) *PersistentFleet {
+	t.Helper()
+	old.mu.Lock()
+	sessions := make([]*checkpointTransitionResumeSession, 0, len(old.transitionResumeSessions))
+	for _, s := range old.transitionResumeSessions {
+		sessions = append(sessions, s)
+	}
+	old.mu.Unlock()
+	for _, s := range sessions {
+		s.mu.Lock()
+		s.closeLocked()
+		s.mu.Unlock()
+	}
+	old.mu.Lock()
+	defer old.mu.Unlock()
+	old.closed = true
+	managers := map[string]*PersistentManager{}
+	for owner, m := range old.managers {
+		m.mu.Lock()
+		m.closed = true
+		m.releaseLock()
+		managers[owner] = &PersistentManager{ctx: context.Background(), p: m.p}
+		m.mu.Unlock()
+	}
+	return &PersistentFleet{ctx: context.Background(), p: old.p, dir: old.dir, limits: old.limits, managers: managers, qualification: &qualificationLane{profile: old.qualification.profile}}
+}
+
+// The checkpoint-transition preparation grant lives up to 5-10 minutes
+// (threat model §5.9). Its preparation is an in-memory session with a random
+// id; the execution grant binds that id. Across a restart the execution
+// grant names a session the new helper never prepared, a replayed
+// preparation yields a different session that the old execution grant
+// cannot bind, and once the target route was consumed the replayed
+// preparation is refused outright.
+func TestSEC15CheckpointTransitionGrantReplayAcrossHelperRestart(t *testing.T) {
+	f, c, public, observe, signer := transitionProtectedPreparationSignedFixture(t, nil)
+	now := time.Now().UTC()
+	q := TransitionResumePreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	ctx := context.WithValue(context.Background(), resourceEnvelopeKey{}, resourceEnvelopeConfig{})
+	prep, err := f.prepareTransitionResumeObserved(ctx, q, public, observe)
+	if err != nil || !prep.ValidFor(q) {
+		t.Fatal("prepare", err)
+	}
+	e := TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
+	grant, err := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, e.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, now, now.Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := TransitionExecutionAuthorization{Version: 1, Execution: e, Grant: grant}
+	if !a.ValidAt(public, time.Now().UTC()) {
+		t.Fatal("invalid authorization fixture")
+	}
+	refusedSession := func(g *PersistentFleet, what string) {
+		t.Helper()
+		_, err := g.ExecuteTransitionResume(context.Background(), a)
+		if cause := TransitionResumeFailureCause(err); !errors.Is(err, ErrRecoveryRequired) || cause.Stage != "transition_session" {
+			t.Fatalf("%s: execution replay %v cause %+v", what, err, cause)
+		}
+		if _, err := os.Lstat(filepath.Join(g.dir, c.Identity.OperationID+".json")); !os.IsNotExist(err) {
+			t.Fatalf("%s: execution replay created the target route: %v", what, err)
+		}
+	}
+	g := restartedFleet(t, f)
+	refusedSession(g, "after restart")
+	again, err := g.prepareTransitionResumeObserved(ctx, q, public, observe)
+	if err != nil || !again.ValidFor(q) || again.SessionID == prep.SessionID {
+		t.Fatal("replayed preparation", err, again.SessionID == prep.SessionID)
+	}
+	refusedSession(g, "after replayed preparation")
+	// Model a consumed execution: its durable target route record exists.
+	entries, err := g.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, ok := entries[c.Manifest.Source.StartOperationID]
+	if !ok {
+		t.Fatal("missing source route")
+	}
+	route.OperationID = c.Identity.OperationID
+	route.CommandSHA256 = c.SHA256()
+	h := restartedFleet(t, g)
+	if err := writeExclusive(h.dir, route.OperationID+".json", route); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.entries(); err != nil {
+		t.Fatal("consumed route fixture", err)
+	}
+	_, err = h.prepareTransitionResumeObserved(ctx, q, public, observe)
+	if cause := TransitionResumeFailureCause(err); !errors.Is(err, ErrRecoveryRequired) || cause.Stage != "transition_route" {
+		t.Fatalf("preparation replay after consumption: %v cause %+v", err, cause)
+	}
+	h.mu.Lock()
+	open := len(h.transitionResumeSessions)
+	h.mu.Unlock()
+	if open != 0 {
+		t.Fatal("refused preparation left a session")
+	}
+}
+
+// The durable launch claim alone refuses a replayed execution authorization
+// on a helper whose memory is new: the on-disk fixture is a transition that
+// already launched (its execution, intent and resumed records exist), and a
+// fresh manager over that workspace never reaches the backend start.
+func TestSEC15TransitionLaunchClaimRefusesReplayAfterRestart(t *testing.T) {
+	launched, old, _ := transitionExecutionOnDiskFixture(t, true)
+	c := old.Command
+	m := restartedHelper(t, launched, false, nil)
+	pins, err := pinTransitionPayload(context.Background(), m.p.Workspace, c.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pins.Close()
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	now := time.Now().UTC()
+	q := TransitionResumePreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	prep := TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("b", 32), SourceProvenanceSHA256: c.Evidence.Source.ProvenanceSHA256, TargetProvenanceSHA256: c.Evidence.Target.ProvenanceSHA256, CurrentRootSHA256: c.Evidence.Target.Root.hash(), CurrentLaneSHA256: c.Evidence.Target.Qualification.hash(), PayloadInventorySHA256: pins.InventorySHA256(), PreparedAt: now, ExpiresAt: q.ExpiresAt}
+	e := TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
+	grant, err := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, e.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, now, now.Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := TransitionExecutionAuthorization{Version: 1, Execution: e, Grant: grant}
+	verify := func(claimed bool) error {
+		if !a.ValidAt(signer.PublicKey(), time.Now().UTC()) {
+			return ErrRecoveryRequired
+		}
+		return transitionLaunchSourceFence(context.Background(), m.p, c, claimed)
+	}
+	starts := 0
+	start := func(context.Context, Profile, TransitionResumeCommand, *transitionPayloadPins, func(context.Context) error) (persistentBackend, error) {
+		starts++
+		return nil, errors.New("replay reached the backend start")
+	}
+	for i := 0; i < 2; i++ {
+		_, err = m.executeTransitionResumeLocked(context.Background(), a, pins, verify, start)
+		if cause := TransitionResumeFailureCause(err); !errors.Is(err, ErrRecoveryRequired) || cause.Class != "recovery_required" {
+			t.Fatal("replayed launch", i, err, cause)
+		}
+	}
+	if starts != 0 {
+		t.Fatal("replayed launch started a runtime", starts)
+	}
+}
