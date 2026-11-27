@@ -142,17 +142,25 @@ func helperRoutes() []helperRoute {
 	add(transient, newOf[ordinaryResumeRecoveryRepairPrepareRequest](), ckp+"ordinary-resume-recovery-repair-prepare")
 	add(transient, newOf[ordinaryResumeRecoveryRepairExecuteRequest](), ckp+"ordinary-resume-recovery-repair")
 	// Smoke-socket and operator-socket routes served outside runtimeHandler.
-	fail := func(context.Context, string) (hostruntime.FenceReceipt, error) {
-		return hostruntime.FenceReceipt{}, errFuzzRuntime
-	}
-	smoke := func(context.Context, string) (hostruntime.Receipt, error) {
-		return hostruntime.Receipt{}, errFuzzRuntime
-	}
+	// Their operations record the call on the handler's manager, so the grant
+	// property covers them too (designUngranted).
+	reach := func(h *runtimeHandler, name string) { h.manager.(*fuzzRuntime).reached(name) }
 	routes = append(routes,
-		helperRoute{path: "/v1/linux-smoke/fence", limit: 1 * kib, in: newOf[operationBody](), serve: func(_ *runtimeHandler, w http.ResponseWriter, r *http.Request) { serveFence(w, r, fail) }},
-		helperRoute{path: "/v1/linux-smoke", limit: 1 * kib, in: newOf[operationBody](), serve: func(_ *runtimeHandler, w http.ResponseWriter, r *http.Request) { serveSmoke(w, r, smoke) }},
-		helperRoute{path: "/v1/operator/runtime-recover", limit: 4 * kib, in: newOf[hostruntime.RecoveryRequest](), serve: func(_ *runtimeHandler, w http.ResponseWriter, r *http.Request) {
+		helperRoute{path: "/v1/linux-smoke/fence", limit: 1 * kib, in: newOf[operationBody](), serve: func(h *runtimeHandler, w http.ResponseWriter, r *http.Request) {
+			serveFence(w, r, func(context.Context, string) (hostruntime.FenceReceipt, error) {
+				reach(h, "FenceQualification")
+				return hostruntime.FenceReceipt{}, errFuzzRuntime
+			})
+		}},
+		helperRoute{path: "/v1/linux-smoke", limit: 1 * kib, in: newOf[operationBody](), serve: func(h *runtimeHandler, w http.ResponseWriter, r *http.Request) {
+			serveSmoke(w, r, func(context.Context, string) (hostruntime.Receipt, error) {
+				reach(h, "RunQualification")
+				return hostruntime.Receipt{}, errFuzzRuntime
+			})
+		}},
+		helperRoute{path: "/v1/operator/runtime-recover", limit: 4 * kib, in: newOf[hostruntime.RecoveryRequest](), serve: func(h *runtimeHandler, w http.ResponseWriter, r *http.Request) {
 			serveOperatorRecovery(w, r, operatorRecoveryFunc(func(context.Context, hostruntime.RecoveryRequest) (hostruntime.RecoveryReceipt, error) {
+				reach(h, "RecoverStopped")
 				return hostruntime.RecoveryReceipt{}, errFuzzRuntime
 			}))
 		}},
@@ -166,16 +174,28 @@ func (f operatorRecoveryFunc) RecoverStopped(ctx context.Context, q hostruntime.
 	return f(ctx, q)
 }
 
-// knownUngranted is the one route that reaches a mutating call without a
-// grant: the operator `node-agent runtime-stop` path stops a runtime by
-// operation ID alone (SEC-76, found by this target; open).
+// knownUngranted is the one runtime-socket route that reaches a mutating call
+// without a grant: the operator `node-agent runtime-stop` path stops a runtime
+// by operation ID alone (SEC-76, found by this target; open).
 var knownUngranted = map[string]string{"/v1/linux-runtime/stop": "Stop"}
+
+// designUngranted are the mutating calls that take no grant by design: the
+// qualification smoke and its fence run only the root-controlled smoke
+// profile, with the caller supplying an operation ID alone
+// (docs/architecture/helper-linux-smoke.md), and operator recovery is served
+// on the separate root-only operator socket.
+var designUngranted = map[string]string{
+	"/v1/linux-smoke":              "RunQualification",
+	"/v1/linux-smoke/fence":        "FenceQualification",
+	"/v1/operator/runtime-recover": "RecoverStopped",
+}
 
 // ungrantedCall lists the manager methods a route may reach without a valid
 // execution grant: read-only lookups and inspections, the transition evidence
-// assembly, which only reads host state for the CP to sign, and knownUngranted.
+// assembly, which only reads host state for the CP to sign, knownUngranted and
+// designUngranted.
 func ungrantedCall(path, name string) bool {
-	return knownUngranted[path] == name || strings.HasPrefix(name, "Lookup") || strings.HasPrefix(name, "Inspect") || name == "AssembleTransitionEvidence"
+	return knownUngranted[path] == name || designUngranted[path] == name || strings.HasPrefix(name, "Lookup") || strings.HasPrefix(name, "Inspect") || name == "AssembleTransitionEvidence"
 }
 
 // endlessSpaces makes a body longer than any bound: a valid JSON value
@@ -258,6 +278,9 @@ func helperSeeds(rt helperRoute) [][]byte {
 	seeds := [][]byte{zero}
 	if _, ok := rt.in().(*operationBody); ok {
 		seeds = append(seeds, []byte(`{"operation_id":"`+strings.Repeat("0a", 16)+`"}`))
+	}
+	if _, ok := rt.in().(*hostruntime.RecoveryRequest); ok {
+		seeds = append(seeds, []byte(`{"operation_id":"`+strings.Repeat("0a", 16)+`","command_sha256":"`+strings.Repeat("ab", 32)+`","recovery_id":"`+strings.Repeat("0b", 16)+`"}`))
 	}
 	if v := rt.in(); transitiontest.FillSeed(v) {
 		if raw, e := json.Marshal(v); e == nil && int64(len(raw)) <= rt.limit {
@@ -348,7 +371,7 @@ func checkHelperRoute(t *testing.T, rt helperRoute, body []byte, endless bool, g
 // route's request type.
 func TestHelperRouteBodyBounds(t *testing.T) {
 	trust := fuzzHelperTrust(t)
-	seen := map[string]bool{}
+	seen, exercised := map[string]bool{}, map[string]bool{}
 	for _, rt := range helperRoutes() {
 		if seen[rt.path] {
 			t.Fatalf("duplicate route %s", rt.path)
@@ -362,7 +385,22 @@ func TestHelperRouteBodyBounds(t *testing.T) {
 			if !strictDecode(seed, rt.in()) {
 				t.Errorf("%s: seed does not decode: %.200s", rt.path, seed)
 			}
-			checkHelperRoute(t, rt, seed, false, serveHelperRoute(rt, trust, seed, false))
+			got := serveHelperRoute(rt, trust, seed, false)
+			checkHelperRoute(t, rt, seed, false, got)
+			for _, name := range got.calls {
+				if knownUngranted[rt.path] == name || designUngranted[rt.path] == name {
+					exercised[rt.path] = true
+				}
+			}
+		}
+	}
+	// Each ungranted exception is reached by a seed, so the list cannot go
+	// stale or hide a route whose call stopped being recorded.
+	for _, list := range []map[string]string{knownUngranted, designUngranted} {
+		for path, name := range list {
+			if !exercised[path] {
+				t.Errorf("%s: no seed reaches its ungranted %s", path, name)
+			}
 		}
 	}
 	if len(seen) < 90 {
