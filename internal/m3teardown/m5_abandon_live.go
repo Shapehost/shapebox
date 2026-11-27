@@ -217,6 +217,7 @@ func liveVMMConsistent(x *M5Manifest) bool {
 // while the network allowance applies (nil once the helper stop completed),
 // and adds the process to allowed while it lives as planned.
 func (e *Env) liveVMMGuard(m *Manifest, mustBeStopped, stopping map[string]bool, allowed map[int]uint64) (*LiveVMMManifest, error) {
+	e.liveHolder = 0
 	if m.M5 == nil || m.M5.LiveVMM == nil || mustBeStopped[HelperUnit] {
 		return nil, nil
 	}
@@ -232,6 +233,7 @@ func (e *Env) liveVMMGuard(m *Manifest, mustBeStopped, stopping map[string]bool,
 			return nil, errors.New("refusing: the abandoned VMM's executable changed since plan")
 		}
 		allowed[p.PID] = p.StartTicks
+		e.liveHolder = p.PID
 	case !ok && stopping[HelperUnit]:
 		// r4's helper stop fenced it.
 	case !ok:

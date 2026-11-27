@@ -30,6 +30,11 @@ type Env struct {
 	// cp is the control-plane account as the installation's cp-prepare
 	// receipt records it (plan) or as the reviewed manifest binds it (apply).
 	cp *AccountSpec
+	// liveHolder is the w3pp-e4 live VMM's PID while the latest guard
+	// (liveVMMGuard) saw it alive exactly as planned, so before r4's helper
+	// stop; 0 otherwise. A lab inventory taken then lets that process alone
+	// hold the jail, as plan's does (labInventory).
+	liveHolder int
 }
 
 // cpAccount returns the bound control-plane account. Before plan has read

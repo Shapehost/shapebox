@@ -280,11 +280,13 @@ func (e *Env) labInventory(plan *AbandonManifest) (Inventory, []SpecialFile, err
 	if err = specialsThisBoot(sp, a); err != nil {
 		return nil, nil, err
 	}
-	// At plan the w3pp-e4 VMM still runs: its jail's specials may be held by
-	// it alone (m5_abandon_live.go). Every later inventory follows r4's own
-	// helper stop and requires them idle.
+	// At plan, and at apply while the guard just saw the planned process
+	// alive (00's recheck, before r4's helper stop), the w3pp-e4 VMM still
+	// runs: its jail's specials may be held by it alone, and the sockets are
+	// not connect-probed (m5_abandon_live.go). Every inventory after the
+	// helper stop requires them idle.
 	holder := 0
-	if f := liveVMMForm(); f != nil && plan == nil {
+	if f := liveVMMForm(); f != nil && (plan == nil || e.liveHolder == f.PID) {
 		holder = f.PID
 	}
 	if plan != nil {
