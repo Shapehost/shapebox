@@ -189,6 +189,15 @@ func TestRebootGraphNodeHeldRules(t *testing.T) {
 		"export manifest": func(g *RecoveryGraph) {
 			setExport(g, released, func(b *RecoverySnapshotExportBinding) { b.SnapshotManifestSHA256 = strings.Repeat("4", 64) })
 		},
+		"canceled release digest": func(g *RecoveryGraph) {
+			nodeAt(g, canceled+".canceled-before-begin.json").ContentSHA256 = strings.Repeat("0", 64)
+		},
+		"set bound to another id": func(g *RecoveryGraph) {
+			setSnapshot(g, ready, func(b *RecoverySnapshotBinding) { b.SnapshotID = strings.Repeat("e", 32) })
+		},
+		"export bound to another id": func(g *RecoveryGraph) {
+			setExport(g, released, func(b *RecoverySnapshotExportBinding) { b.PublicationID = strings.Repeat("e", 32) })
+		},
 		"export release digest": func(g *RecoveryGraph) { nodeAt(g, released+".released.json").ContentSHA256 = strings.Repeat("0", 64) },
 		"export outcome": func(g *RecoveryGraph) {
 			setExport(g, released, func(b *RecoverySnapshotExportBinding) { b.Outcome = "released" })

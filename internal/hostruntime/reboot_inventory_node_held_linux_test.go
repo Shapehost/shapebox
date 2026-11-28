@@ -602,6 +602,36 @@ func TestRebootInventoryRefusesTamperedNodeHeldArtifacts(t *testing.T) {
 			}
 			return r.exportPath(r.exported.PublicationID, "preparing")
 		}, RecoveryRefusalSnapshotExportRecord},
+		// The same disks under another manifest digest: only the manifest
+		// binding refuses it (the graph's set rule would refuse it untyped).
+		"export of another manifest": {func(t *testing.T, r *inventoryNodeHeld) string {
+			name := r.exportPath(strings.Repeat("2", 32), "canceled-before-begin")
+			st := r.canceled
+			st.Command.SnapshotManifestSHA256 = strings.Repeat("0", 64)
+			st.Command.Source.SourceManifestSHA256 = st.Command.SnapshotManifestSHA256
+			st.CommandSHA256 = st.Command.SHA256()
+			d := *st.Decision
+			d.CommandSHA256 = st.CommandSHA256
+			st.Decision = &d
+			if !st.ValidFor(st.Command) {
+				t.Fatal("tampered status invalid")
+			}
+			r.writeJSON(t, name, st)
+			return name
+		}, RecoveryRefusalSnapshotExportRecord},
+		"later phase of another command": {func(t *testing.T, r *inventoryNodeHeld) string {
+			for _, member := range []string{"closing", "released"} {
+				var st ExportStatus
+				r.decode(t, r.exportPath(r.exported.PublicationID, member), &st)
+				st.Command.BackendID = "other"
+				st.CommandSHA256 = st.Command.SHA256()
+				d := *st.Decision
+				d.CommandSHA256 = st.CommandSHA256
+				st.Decision = &d
+				r.writeJSON(t, r.exportPath(r.exported.PublicationID, member), st)
+			}
+			return r.exportPath(r.exported.PublicationID, "closing")
+		}, RecoveryRefusalSnapshotExportRecord},
 		"canceled before begin with another phase": {func(t *testing.T, r *inventoryNodeHeld) string {
 			name := r.exportPath(strings.Repeat("2", 32), "closing")
 			r.write(t, name, r.read(t, r.exportPath(strings.Repeat("2", 32), "canceled-before-begin")))
@@ -637,6 +667,21 @@ func TestRebootInventoryRefusesTamperedNodeHeldArtifacts(t *testing.T) {
 		"indented closing": {func(t *testing.T, r *inventoryNodeHeld) string {
 			r.reencode(t, r.abortPath("closing"), &PublicationImportAbort{}, true)
 			return r.abortPath("closing")
+		}, RecoveryRefusalImportAbortRecord},
+		"abort operation reused": {func(t *testing.T, r *inventoryNodeHeld) string {
+			id := strings.Repeat("f", 32)
+			a := r.abort
+			a.Spec.Restore.OperationID = id
+			a.Spec.Restore.Identity.MachineID, a.Spec.Restore.Identity.OperationID = id, id
+			receipt := r.receipt
+			receipt.Abort = a
+			if !a.ValidFor(a.Spec) || !receipt.ValidFor(a) {
+				t.Fatal("second abort invalid")
+			}
+			name := importAbortArtifactDirectory + "/" + id + ".closing.json"
+			r.writeJSON(t, name, a)
+			r.writeJSON(t, importAbortArtifactDirectory+"/"+id+".receipt.json", receipt)
+			return name
 		}, RecoveryRefusalImportAbortRecord},
 		"abort unknown record": {func(t *testing.T, r *inventoryNodeHeld) string {
 			name := r.abortPath("drained")
