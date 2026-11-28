@@ -331,14 +331,14 @@ func TestRebootRegistrationNodeHeldScopeRefusals(t *testing.T) {
 			b.SourceMachineID = strings.Repeat("9", 32)
 			s.snapshots[nhReady] = b
 		})},
-		"ready released":        {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=clock_timestamp() WHERE snapshot_id='` + nhReady + `'`}},
-		"deleted held":          {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=NULL WHERE snapshot_id='` + nhDeleted + `'`}},
-		"reservation missing":   {g: f.g, statements: []string{`ALTER TABLE snapshot_reservations DISABLE TRIGGER USER`, `DELETE FROM snapshot_reservations WHERE snapshot_id='` + nhReady + `'`}},
-		"publication pending":   {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='pending' WHERE id='` + nhReleased + `'`}},
-		"publication verified":  {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='verified' WHERE id='` + nhReleased + `'`}},
-		"publication canceling": {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='canceling',canceled_at=NULL WHERE id='` + nhCanceled + `'`}},
+		"ready released":                             {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=clock_timestamp() WHERE snapshot_id='` + nhReady + `'`}},
+		"deleted held":                               {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=NULL WHERE snapshot_id='` + nhDeleted + `'`}},
+		"reservation missing":                        {g: f.g, statements: []string{`ALTER TABLE snapshot_reservations DISABLE TRIGGER USER`, `DELETE FROM snapshot_reservations WHERE snapshot_id='` + nhReady + `'`}},
+		"publication pending":                        {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='pending' WHERE id='` + nhReleased + `'`}},
+		"publication verified":                       {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='verified' WHERE id='` + nhReleased + `'`}},
+		"publication canceling":                      {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='canceling',canceled_at=NULL WHERE id='` + nhCanceled + `'`}},
 		"unbound snapshot's publication dispatching": {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='verified' WHERE id='` + nhGonePublication + `'`}},
-		"queued publication":    {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='pending',canceled_at=NULL,cancel_operation_id=NULL WHERE id='` + nhUndrained + `'`}},
+		"queued publication":                         {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='pending',canceled_at=NULL,cancel_operation_id=NULL WHERE id='` + nhUndrained + `'`}},
 		"release receipt": {g: set(func(s *nhSets) {
 			e := s.exports[nhReleased]
 			e.ReleaseSHA256 = nhDigest('0')

@@ -35,7 +35,7 @@ type RebootOwnershipClosure struct {
 	Lineages             []RebootOwnerLineage             `json:"lineages,omitempty"`
 	Transitions          []RebootTransitionClosure        `json:"transitions,omitempty"`
 	CleanedTransitions   []RebootCleanedTransitionClosure `json:"cleaned_transitions,omitempty"`
-	Snapshots []RebootSnapshotBinding `json:"snapshots,omitempty"` // closure v3, CKP-06 S1 (reboot_node_held.go)
+	Snapshots            []RebootSnapshotBinding          `json:"snapshots,omitempty"` // closure v3, CKP-06 S1 (reboot_node_held.go)
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP
