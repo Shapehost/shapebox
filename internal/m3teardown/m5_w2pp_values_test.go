@@ -282,8 +282,8 @@ func TestM5W2ppRecordedValuesCatchMutations(t *testing.T) {
 // installations and their abandon derivations stay the records M-A and M-B
 // ran with: same name, stage, database, node and pending set as before.
 func TestM5CurrentIsTheW2ppInstallation(t *testing.T) {
-	if CurrentM5 != InstallM520261127 || CurrentM5Abandon != InstallM5W3ppAbandon {
-		t.Fatal("r4 binds the W2″ reinstall, and --abandon binds the W2″ install's W3″ shape (M-C)")
+	if CurrentM5 != InstallM520261127 || CurrentM5Abandon != InstallM5W3ppColdAbandon {
+		t.Fatal("r4 binds the W2″ reinstall, and --abandon binds the W2″ install's W3″ shape after the reset (the M-C post-reset route)")
 	}
 	in := CurrentM5
 	if in.Name != "m5-20261127" || in.Stage != "/opt/agents-cloud-lab/m5-teardown-20261127" || in.ReservedNodeID != "0eabb6edc0672556cb4795cbfb0a2277" ||

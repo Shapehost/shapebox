@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -176,4 +177,149 @@ func verifyRolledBackJournal(dir, sha string, now ForwardingSnapshot) error {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// VerifyForwardingRuntimeDrainedExceptHeld is VerifyForwardingRuntimeDrained
+// whose workspace half is VerifyForwardingWorkspaceDrainedExceptHeld: the
+// runtime cgroups and owned namespaces are checked unchanged; the workspace
+// walk leaves out exactly the fleet entries in skip, and the pool records may
+// hold exactly the one unreleased allocation held. It exists for the M5 r4
+// abandon mode w3pp-e4-cold only: after a host reboot the abandoned
+// session's claim is still recorded active (the helper that would release it
+// never ran on the new boot) while its kernel objects died with the old
+// boot, and the lab filesystem is mounted read-only, so the teardown cannot
+// move the abandoned owner out of the workspace first. Read-only.
+func VerifyForwardingRuntimeDrainedExceptHeld(ctx context.Context, skip []string, held string) error {
+	if !heldClaimID.MatchString(held) {
+		return errAbandonedFleetPaths
+	}
+	return forwardingRuntimeDrainedExceptHeld(ctx, skip, held)
+}
+
+// VerifyIPv4ForwardingNotPreparedAfterReboot is the post-reboot form of
+// VerifyIPv4ForwardingPrepared for the M5 r4 abandon mode w3pp-e4-cold. The
+// owned forwarding preparation is per boot: the network unit's
+// network-prepare writes service-network/<boot>/intent.json, enables
+// forwarding and writes complete.json (networkTransaction), and its recovery
+// rolls back only a same-boot transaction and refuses when the current boot
+// has no journal directory (networkTransaction with recover). After a reboot
+// on which the unit never ran, neither can hold: there is no current-boot
+// journal and the kernel booted with its own sysctl defaults. What can be
+// proven instead, read-only, is that the preparation is not in effect and
+// that the state network-recover would restore already holds:
+//
+//   - the boot is not installBoot (the host rebooted since the installation);
+//   - service-network holds exactly the installBoot directory: no directory
+//     for this boot (network-prepare never ran on it) and no other;
+//   - that directory holds exactly one completed preparation of the
+//     installed configuration (intent.json and complete.json, both binding
+//     its digest, After = forwardingTarget(Before), Before of installBoot) and
+//     no rollback record;
+//   - the live snapshot equals the recorded pre-preparation snapshot Before
+//     (what restoreForwarding's last comparison requires) in every IPv4
+//     setting and in the set of interface names. The boot ID, kernel release,
+//     namespace identity and the interface indexes are per-boot identities
+//     and are taken from the live snapshot, which the caller binds and
+//     compares at every later step.
+//
+// The first differing object is named. It takes no lock, creates no file and
+// writes no sysctl.
+func VerifyIPv4ForwardingNotPreparedAfterReboot(ctx context.Context, path, installBoot string) (ForwardingSnapshot, error) {
+	c, sha, e := loadNetworkConfig(path)
+	if e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	io, e := newForwardingIO()
+	if e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	now, e := io.Observe(ctx)
+	if e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	if e = verifyForwardingNotPreparedAfterReboot(filepath.Join(c.DataDir, "service-network"), sha, installBoot, now); e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	return now, nil
+}
+
+func verifyForwardingNotPreparedAfterReboot(root, sha, installBoot string, now ForwardingSnapshot) error {
+	if !bootPattern.MatchString(installBoot) || !validForwardingSnapshot(now) {
+		return fmt.Errorf("%w: invalid installation boot or live forwarding snapshot", ErrRecoveryRequired)
+	}
+	if now.BootID == installBoot {
+		return fmt.Errorf("%w: the host is still on the installation boot %s; the post-reboot forwarding check applies only after a reboot", ErrRecoveryRequired, installBoot)
+	}
+	if e := rootPath(root, true); e != nil {
+		return e
+	}
+	if st, e := os.Stat(root); e != nil || st.Mode().Perm() != 0700 {
+		return ErrRecoveryRequired
+	}
+	entries, e := os.ReadDir(root)
+	if e != nil {
+		return e
+	}
+	for _, v := range entries {
+		switch {
+		case v.Name() == now.BootID:
+			return fmt.Errorf("%w: %s/%s exists: the owned forwarding preparation ran on this boot", ErrRecoveryRequired, root, now.BootID)
+		case v.Name() != installBoot || !v.IsDir():
+			return fmt.Errorf("%w: unexpected forwarding journal entry %s/%s", ErrRecoveryRequired, root, v.Name())
+		}
+	}
+	if len(entries) != 1 {
+		return fmt.Errorf("%w: %s does not hold exactly the installation boot's forwarding journal", ErrRecoveryRequired, root)
+	}
+	dir := filepath.Join(root, installBoot)
+	if e = rootPath(dir, true); e != nil {
+		return e
+	}
+	if st, e := os.Stat(dir); e != nil || st.Mode().Perm() != 0700 {
+		return ErrRecoveryRequired
+	}
+	list, e := os.ReadDir(dir)
+	if e != nil || len(list) != 2 {
+		return fmt.Errorf("%w: the installation boot's forwarding journal %s is not exactly intent.json and complete.json (a rollback record means another state)", ErrRecoveryRequired, dir)
+	}
+	for _, v := range list {
+		if v.Name() != "intent.json" && v.Name() != "complete.json" {
+			return fmt.Errorf("%w: unexpected forwarding journal record %s/%s", ErrRecoveryRequired, dir, v.Name())
+		}
+	}
+	read := func(name string, value any) error {
+		b, e := readForwardingPrivate(filepath.Join(dir, name), 1<<20)
+		if e != nil {
+			return e
+		}
+		return decode(b, value)
+	}
+	var intent networkIntent
+	var done networkCompletion
+	if read("intent.json", &intent) != nil || read("complete.json", &done) != nil || intent.Version != 1 || done.Version != 1 || intent.ConfigSHA256 != sha || done.ConfigSHA256 != sha ||
+		!validForwardingSnapshot(intent.Before) || intent.Before.BootID != installBoot || !reflect.DeepEqual(done.After, forwardingTarget(intent.Before)) {
+		return fmt.Errorf("%w: the installation boot's forwarding journal %s is not one completed preparation of this configuration", ErrRecoveryRequired, dir)
+	}
+	if d := forwardingDifference(rebootedBefore(intent.Before, now), now); d != "" {
+		return fmt.Errorf("%w: the live forwarding state is not the installation's recorded pre-preparation state (%s/intent.json before), first at %s", ErrRecoveryRequired, dir, d)
+	}
+	return nil
+}
+
+// rebootedBefore is the recorded pre-preparation snapshot before with the
+// live boot's per-boot identities: the boot ID, kernel release and namespace
+// identity of now, and now's index for every interface name both hold (a name
+// in only one of them still differs, as forwardingDifference names it).
+func rebootedBefore(before, now ForwardingSnapshot) ForwardingSnapshot {
+	out := ForwardingSnapshot{BootID: now.BootID, Kernel: now.Kernel, Namespace: now.Namespace, Interfaces: map[string]int{}, Values: map[string]int{}}
+	for name, index := range before.Interfaces {
+		if live, ok := now.Interfaces[name]; ok {
+			index = live
+		}
+		out.Interfaces[name] = index
+	}
+	for k, v := range before.Values {
+		out.Values[k] = v
+	}
+	return out
 }

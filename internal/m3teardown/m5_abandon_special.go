@@ -277,7 +277,13 @@ func (e *Env) labInventory(plan *AbandonManifest) (Inventory, []SpecialFile, err
 	if err = checkAbandonSpecials(inv, sp, a); err != nil {
 		return nil, nil, err
 	}
-	if err = specialsThisBoot(sp, a); err != nil {
+	if a.Cold != nil {
+		// Made on the installation boot, before the reset (m5_cold.go).
+		err = coldSpecials(sp, a)
+	} else {
+		err = specialsThisBoot(sp, a)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	// At plan, and at apply while the guard just saw the planned process

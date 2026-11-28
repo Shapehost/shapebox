@@ -64,7 +64,7 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if err = e.readPrivate(StateDir+"/"+manifestName, &m); err != nil {
 		return nil, err
 	}
-	if m.Version != ManifestVersion || m.Scope != scope || m.Installation != ArchiveID || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != BootID {
+	if m.Version != ManifestVersion || m.Scope != scope || m.Installation != ArchiveID || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != runBootID() {
 		return nil, errors.New("manifest is not bound to this teardown")
 	}
 	if m.CPAccount.Name != CPUser || !validCPAccount(m.CPAccount) || m.RelayProjectPercent != selected.RelayProjectPercent {
@@ -355,9 +355,14 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 		return nil, err
 	}
 	defer l.Close()
+	coldLoop = ""
 	m, err := e.loadManifest(sha)
 	if err != nil {
 		return nil, err
+	}
+	if m.M5 != nil && m.M5.Cold != nil {
+		// The post-reset form's read-only attach (m5_cold.go).
+		coldLoop = m.M5.Cold.LoopDevice
 	}
 	cp := m.CPAccount
 	e.cp = &cp
@@ -383,7 +388,9 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 			return nil, fmt.Errorf("%s: %w", stopStepFor(u), err)
 		}
 	}
-	if m5Abandon() != nil {
+	if m5Abandon() != nil && coldForm() == nil {
+		// The post-reset form moves nothing: its lab filesystem is mounted
+		// read-only (m5_cold.go).
 		if err = e.stepAbandonQuarantine(ctx, m, sha); err != nil {
 			return nil, fmt.Errorf("%s: %w", stepQuarantine, err)
 		}
@@ -470,6 +477,9 @@ func (e *Env) guardStep(ctx context.Context, m *Manifest, sha string, fwd json.R
 		if err = e.m5Guard(ctx, m, sha); err != nil {
 			return err
 		}
+		if err = e.coldGuard(ctx, m); err != nil {
+			return err
+		}
 		return e.deadNodeGuard(ctx, m, sha)
 	}
 	return nil
@@ -491,6 +501,9 @@ func (e *Env) stepRecheck(ctx context.Context, m *Manifest, sha string) error {
 		return err
 	}
 	if err := e.recheckHeldForwarding(ctx, m); err != nil {
+		return err
+	}
+	if err := e.recheckColdForwarding(ctx, m); err != nil {
 		return err
 	}
 	cp, err := e.recheckControlPlane(ctx, m)
@@ -690,6 +703,9 @@ func (e *Env) verifyVMCTL() error {
 }
 
 func (e *Env) stepForwarding(ctx context.Context, m *Manifest, sha string) (forwardingResult, error) {
+	if m.M5 != nil && m.M5.Cold != nil {
+		return e.stepForwardingCold(ctx, m, sha)
+	}
 	var res forwardingResult
 	if ok, detail, err := e.readStep(stepForwarding, "done", sha); err != nil || ok {
 		if err == nil {
@@ -1116,6 +1132,10 @@ func (e *Env) verifyEntries(m *Manifest, fwd *forwardingResult) (map[string]Inve
 			if _, ok := m.M5.LabFS[k]; under(k, "service-install") && !ok {
 				return nil, fmt.Errorf("installer journal on the lab filesystem changed since plan: %s", k)
 			}
+		}
+		if m.M5.Cold != nil && !reflect.DeepEqual(got, m.M5.LabFS) {
+			// Mounted read-only and nothing running: nothing may differ.
+			return nil, errors.New("the read-only lab filesystem changed since plan")
 		}
 		settled[labMount()] = got
 	}
@@ -1682,7 +1702,7 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 	}
 	revoked := m.Revocation == RevocationRevoked
 	r := &Receipt{M5: m5r,
-		Version: ReceiptVersion, Scope: scope, Installation: ArchiveID, VMUUID: VMUUID, BootID: BootID, ManifestSHA256: sha, InstallJournalSHA256: m.Journal.SHA256,
+		Version: ReceiptVersion, Scope: scope, Installation: ArchiveID, VMUUID: VMUUID, BootID: runBootID(), ManifestSHA256: sha, InstallJournalSHA256: m.Journal.SHA256,
 		Revocation: m.Revocation, NodeRevoked: revoked, CPAccount: m.CPAccount, Decision: m.Decision, ControlPlane: m.ControlPlane, StoppedUnits: installUnits,
 		ForwardingSnapshot: fwd.Snapshot, DatabaseDump: dump, Database: m.Database, DatabasePresent: keep, SSHDReloaded: reloaded,
 		SSHDOthersUnchanged: true, Archived: archived, Anchors: anchors, AccountsRemoved: removed, ServicesAbsent: true,

@@ -211,6 +211,10 @@ type AbandonSpec struct {
 	// LiveVMM is the live paused source VMM accepted until r4's helper stop
 	// (m5_abandon_live.go); nil for the shapes whose VMM had exited.
 	LiveVMM *LiveVMMForm
+	// Cold is the post-reset form (w3pp-e4-cold only, m5_cold.go): the
+	// shape after a host reboot, the lab filesystem attached read-only by
+	// plan; nil for the shapes torn down on their installation boot.
+	Cold *ColdForm
 }
 
 // stagesRan is whether the shape's windows made the lab stages (the F.0
@@ -745,9 +749,51 @@ var InstallM5W5Abandon = abandonInstallation(InstallM520261122, &w5Abandon)
 // teardown.
 var InstallM5W3ppAbandon = abandonInstallation(InstallM520261127, &w3ppAbandon)
 
-// CurrentM5Abandon is what lab-m5-teardown --abandon binds (M-C). M-B's
-// InstallM5W5Abandon is a record since M-B applied (23 November).
-var CurrentM5Abandon = InstallM5W3ppAbandon
+// w3ppColdAbandon is the W3″-stuck shape after the lab host's reset of 28
+// November 12:10:28Z (runbook "M-C post-reset route"; m5-obs-reboot,
+// docs/reports/m5-lab02-mc-2026-11-28.md, evidence manifest 87eb441d…): the
+// same open rows, owner, intent, capture and jail as w3ppAbandon, with no
+// live VMM (it died with boot 462f4777…) and the lab filesystem attached
+// read-only by plan on boot a185ab02… (m5_cold.go).
+var w3ppColdAbandon = func() AbandonSpec {
+	a := w3ppAbandon
+	a.Name = "w3pp-e4-cold"
+	// Never created: the read-only lab filesystem is not changed (no 02q);
+	// plan still refuses a directory of this name.
+	a.Quarantine = "abandoned-w3pp-e4-cold"
+	a.OwnerRecords = append([]string(nil), w3ppAbandon.OwnerRecords...)
+	a.Artifacts = map[string]AbandonArtifact{}
+	for k, v := range w3ppAbandon.Artifacts {
+		a.Artifacts[k] = v
+	}
+	a.Policies = []AbandonPolicy{}
+	a.LiveVMM = nil
+	a.Cold = &ColdForm{
+		// m5-obs-reboot state-a (12:43:37Z): boot_id after the reset.
+		BootID: "a185ab02-cb3d-4dd0-a176-66f6d902332f",
+		// The jail's runtime ID (W3″ runtime-g: the VMM ran as 200000).
+		RuntimeUID: 200000,
+		RuntimeGID: 200000,
+		// The live VMM's pool claim (the owner), recorded active when the
+		// host reset; nothing released it.
+		HeldClaim: "833f57058976630f998b5fa73aa01e71",
+		// M-C r2 susp-a (08:26:56Z): suspend_intent size=2451,
+		// jail_snapshot state_bytes=14749.
+		SuspendIntentBytes: 2451,
+		SnapshotStateBytes: 14749,
+	}
+	return a
+}()
+
+// InstallM5W3ppColdAbandon is the W2″ install in the W3″-stuck shape after
+// the reset, for the M-C post-reset route.
+var InstallM5W3ppColdAbandon = abandonInstallation(InstallM520261127, &w3ppColdAbandon)
+
+// CurrentM5Abandon is what lab-m5-teardown --abandon binds (the M-C
+// post-reset route). M-B's InstallM5W5Abandon is a record since M-B applied
+// (23 November); InstallM5W3ppAbandon is a record since the lab host's reset
+// (28 November) ended boot 462f4777… with its live VMM.
+var CurrentM5Abandon = InstallM5W3ppColdAbandon
 
 // AbandonManifest is what plan binds for the abandon mode.
 type AbandonManifest struct {
@@ -891,7 +937,10 @@ func (e *Env) abandonPlan(ctx context.Context, m *Manifest, specials []SpecialFi
 		if err = e.checkSuspendIntent(m.M5.LabFS, a); err != nil {
 			return err
 		}
-		if m.M5.LiveVMM == nil {
+		switch {
+		case a.Cold != nil && (m.M5.Cold == nil || m.M5.LiveVMM != nil):
+			return errors.New("refusing: the post-reset suspending shape binds its read-only attach and no live VMM")
+		case a.Cold == nil && m.M5.LiveVMM == nil:
 			return errors.New("refusing: the suspending shape binds the live VMM, which plan did not bind")
 		}
 	}
@@ -1099,6 +1148,11 @@ func (e *Env) stepAbandonQuarantine(ctx context.Context, m *Manifest, sha string
 
 // abandonReceipt builds the receipt section from the plan and 02q.
 func (e *Env) abandonReceipt(m *Manifest, sha string) (*AbandonReceipt, error) {
+	if m.M5.Cold != nil {
+		// No 02q: the read-only lab filesystem was archived as it is, the
+		// owner at its workspace path (its subtree digest the plan's).
+		return &AbandonReceipt{Name: m.M5.Abandon.Name, CP: m.M5.Abandon.CP, Quarantine: "", Moved: []string{}, Quarantined: m.M5.Abandon.Owner, Added: []string{}}, nil
+	}
 	ok, detail, err := e.readStep(stepQuarantine, "done", sha)
 	var rec quarantineRecord
 	if err != nil || !ok || json.Unmarshal(detail, &rec) != nil {

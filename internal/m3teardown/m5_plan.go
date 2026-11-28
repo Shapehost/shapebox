@@ -37,6 +37,9 @@ type M5Manifest struct {
 	DeadNode *DeadNodeManifest `json:"dead_node,omitempty"`
 	// LiveVMM is the live VMM form's binding (w3pp-e4; nil otherwise).
 	LiveVMM *LiveVMMManifest `json:"live_vmm,omitempty"`
+	// Cold is the post-reset form's binding (w3pp-e4-cold; nil otherwise):
+	// the read-only attach, the never-started units, the forwarding snapshot.
+	Cold *ColdManifest `json:"cold,omitempty"`
 	// Abandon is the abandon mode's binding (nil on the success path).
 	Abandon *AbandonManifest `json:"abandon,omitempty"`
 }
@@ -679,7 +682,12 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if err != nil {
 		return err
 	}
-	if err = e.m5CheckLabStack(st, d); err != nil {
+	if coldForm() != nil {
+		err = m5CheckColdStack(st, m.M5.Cold)
+	} else {
+		err = e.m5CheckLabStack(st, d)
+	}
+	if err != nil {
 		return err
 	}
 	m.M5.LabMount, m.M5.DataMount, m.M5.DataFree = st.Mounts[0], st.DataMount, st.DataFree
@@ -724,7 +732,19 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if m.M5.NodeDetail, err = h.UnitDetail(ctx, NodeUnit); err != nil {
 		return err
 	}
-	if f := deadNodeForm(); m.Revocation == RevocationRevoked && f != nil && m.Units[NodeUnit].ActiveState == "failed" {
+	if c := coldForm(); c != nil {
+		// The post-reset form: the revoked node's unit never started on this
+		// boot (its revoke, M5-H7 at M-C r2, reached the agent: #472's
+		// marker in the node state, read on the read-only mount).
+		if m.Revocation != RevocationRevoked || !cleanlyStopped(m.Units[NodeUnit]) || !neverStarted(m.M5.NodeDetail) {
+			b, _ := json.Marshal(m.M5.NodeDetail)
+			return fmt.Errorf("refusing: the revoked node unit is not inactive/dead with no exec record on boot %s: %s", c.BootID, b)
+		}
+		if err = e.m5RevokedMarker(); err != nil {
+			return err
+		}
+		m.M5.RevokedExit, m.M5.RevokedSeen = RevokedExitCold, true
+	} else if f := deadNodeForm(); m.Revocation == RevocationRevoked && f != nil && m.Units[NodeUnit].ActiveState == "failed" {
 		// The w5-i2 dead node form (m5_dead_node.go): a CP-only revoke of
 		// an agent whose certificate expired; no exit 77, no marker.
 		if m.M5.DeadNode, err = e.deadNodePlan(ctx, m.Units[NodeUnit], m.M5.NodeDetail, f); err != nil {
@@ -823,7 +843,15 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if x.DataFS.LoopDevice != s.LoopDevice || x.DataFS.Image != s.Image || x.DataFS.ImageBytes != s.ImageBytes || x.DataFS.BootID != BootID || x.DataFS.MountID != s.LabMountID {
 		return false
 	}
-	if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {
+	if !coldConsistent(x) {
+		return false
+	}
+	if x.Cold != nil {
+		// The read-only attach of the post-reset form (coldConsistent).
+		if x.LabMount.Source != x.Cold.LoopDevice || x.DataMount.Source != s.SharedSource {
+			return false
+		}
+	} else if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {
 		return false
 	}
 	handoffs := 3
@@ -837,7 +865,11 @@ func m5ManifestConsistent(m *Manifest) bool {
 		return false
 	}
 	revoked := m.Revocation == RevocationRevoked
-	if x.DeadNode != nil {
+	if x.Cold != nil {
+		if !revoked || x.RevokedExit != RevokedExitCold || !x.RevokedSeen || !neverStarted(x.NodeDetail) || x.DeadNode != nil {
+			return false
+		}
+	} else if x.DeadNode != nil {
 		if !revoked || x.RevokedExit != RevokedExitDead || x.RevokedSeen || !deadNodeConsistent(m) {
 			return false
 		}

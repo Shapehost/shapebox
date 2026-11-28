@@ -9,11 +9,12 @@
 # neither has a default. apply takes nothing else: the manifest binds both, and
 # M5-H6(h) is the go-ahead for apply after the plan review. The boot is fixed: the
 # lab filesystem does not survive a reboot, and the tool refuses any other boot.
-# Optional, for both actions: ABANDON=w3pp-e4 runs the r4 abandon mode (runbook
-# M-C: the W3″-stuck W2″ install) instead of the success path; its plan takes
-# only REVOCATION=revoked and DATABASE=drop (the M-A decisions, kept for M-B and
-# M-C), and its apply must name it again. M-A's w3c-f4 and M-B's w5-i2 are done
-# and refused here.
+# Optional, for both actions: ABANDON=w3pp-e4-cold runs the r4 abandon mode
+# (runbook M-C post-reset route: the W3″-stuck W2″ install after the lab host's
+# reset) instead of the success path; its plan takes only REVOCATION=revoked and
+# DATABASE=drop (the M-A decisions, kept for M-B and M-C), its apply must name it
+# again, and it alone runs on the boot after the reset (BOOT below). M-A's w3c-f4,
+# M-B's w5-i2 and M-C's pre-reset w3pp-e4 are done or gone and refused here.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 case "${ACTION-}" in
@@ -29,18 +30,21 @@ apply)
 *) refuse 'ACTION must be prepended as plan or apply' ;;
 esac
 ABANDON_ARGS=()
+# The installation boot (W2″); the success path and every other form are bound to it.
+BOOT=462f4777-1321-45d4-9d3e-eb7388c580bf
 if [ -n "${ABANDON+set}" ]; then
-  [ "$ABANDON" = w3pp-e4 ] || refuse 'ABANDON, when prepended, must be w3pp-e4 (runbook M-C)'
+  [ "$ABANDON" = w3pp-e4-cold ] || refuse 'ABANDON, when prepended, must be w3pp-e4-cold (runbook M-C post-reset route)'
   if [ "$ACTION" = plan ]; then
     [ "$REVOCATION" = revoked ] && [ "$DATABASE" = drop ] || refuse 'ABANDON plan takes only REVOCATION=revoked DATABASE=drop (runbook M-C decisions)'
   fi
   ABANDON_ARGS=(--abandon "$ABANDON")
+  # The post-reset shape only: the boot after the lab host's reset of 28 November.
+  BOOT=a185ab02-cb3d-4dd0-a176-66f6d902332f
 fi
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
-BOOT=462f4777-1321-45d4-9d3e-eb7388c580bf
-[ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse 'lab02 is not on the installation boot; stop and escalate (runbook M: after a reboot r4 refuses)'
+[ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse "lab02 is not on boot $BOOT; stop and escalate (runbook M: r4 runs on its bound boot only)"
 T=/opt/agents-cloud-lab/m5-teardown-20261127/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
 TEARDOWN_SHA='<pinned at merge>'

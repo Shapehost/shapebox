@@ -2,6 +2,7 @@ package m3teardown
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -115,6 +116,8 @@ type LabFSState struct {
 	// the device has none: detached or never attached).
 	LoopBacking string `json:"loop_backing"`
 	LoopDiscard string `json:"loop_discard_max_bytes"`
+	// LoopReadOnly is that device's sysfs ro ("1": attached read-only).
+	LoopReadOnly string `json:"loop_read_only"`
 	// LoopsForImage is `losetup -j <image>`: every loop device backed by it.
 	LoopsForImage []string `json:"loops_for_image"`
 	// DataFree is statfs(DataRoot) f_bavail*f_frsize; DataMount the data
@@ -170,6 +173,22 @@ type M5Host interface {
 	// state with the boot's record without exactly its host link
 	// (serviceinstall.VerifyIPv4ForwardingPreparedExceptHeld, read-only).
 	ForwardingPreparedExceptHeld(ctx context.Context, held string) (HeldNetwork, error)
+
+	// The post-reset shape (w3pp-e4-cold, m5_cold.go).
+	// AttachLabReadOnly runs losetup --find --show --read-only of the lab
+	// image and returns the device.
+	AttachLabReadOnly(context.Context) (string, error)
+	// MountLabReadOnly mounts that device at the lab mount point with
+	// coldMountOptions (read-only, no log recovery).
+	MountLabReadOnly(ctx context.Context, device string) error
+	// ForwardingNotPreparedAfterReboot is the post-reboot forwarding check
+	// (serviceinstall.VerifyIPv4ForwardingNotPreparedAfterReboot against the
+	// installation's BootID, read-only); it returns the live snapshot.
+	ForwardingNotPreparedAfterReboot(context.Context) (json.RawMessage, error)
+	// RuntimeDrainedExcept is RuntimeDrained over the workspace without the
+	// exact fleet entries named and with the one recorded pool claim held
+	// (serviceinstall.VerifyForwardingRuntimeDrainedExceptHeld, read-only).
+	RuntimeDrainedExcept(ctx context.Context, skip []string, held string) error
 }
 
 // HeldNetwork is the held allocation's host network the forwarding check

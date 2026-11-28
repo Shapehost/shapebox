@@ -5,6 +5,7 @@ package m3teardown
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -69,7 +70,10 @@ func (linuxHost) LabFS(ctx context.Context) (LabFSState, error) {
 			s.DataMounts++
 		}
 	}
-	sysLoop := "/sys/block/" + filepath.Base(m5().LoopDevice)
+	if !loopDevice.MatchString(labLoopDevice()) {
+		return s, errors.New("loop device outside teardown scope")
+	}
+	sysLoop := "/sys/block/" + filepath.Base(labLoopDevice())
 	if v, err := os.ReadFile(sysLoop + "/loop/backing_file"); err == nil {
 		s.LoopBacking = strings.TrimSpace(string(v))
 	} else if !os.IsNotExist(err) {
@@ -77,6 +81,9 @@ func (linuxHost) LabFS(ctx context.Context) (LabFSState, error) {
 	}
 	if v, err := os.ReadFile(sysLoop + "/queue/discard_max_bytes"); err == nil {
 		s.LoopDiscard = strings.TrimSpace(string(v))
+	}
+	if v, err := os.ReadFile(sysLoop + "/ro"); err == nil {
+		s.LoopReadOnly = strings.TrimSpace(string(v))
 	}
 	// Every loop device backed by the image, from sysfs (what losetup -j
 	// reports), including a device that still holds the unlinked file.
@@ -118,7 +125,10 @@ func (linuxHost) LabFS(ctx context.Context) (LabFSState, error) {
 		return s, err
 	}
 	s.DataFree = st.Bavail * uint64(st.Frsize)
-	if len(s.Mounts) == 1 {
+	// The post-reset shape mounts the lab filesystem read-only and reads no
+	// quota report there (F.2 never ran for it; the project goes with the
+	// image).
+	if len(s.Mounts) == 1 && coldForm() == nil {
 		out, err := run(ctx, 30*time.Second, 1<<20, "/usr/sbin/xfs_quota", "-x", "-c", "report -p -b -i -N -n", labMount())
 		if err != nil {
 			return s, err
@@ -166,11 +176,59 @@ func (linuxHost) UnmountLab(ctx context.Context) error {
 }
 
 func (linuxHost) DetachLoop(ctx context.Context) error {
-	if m5() == nil || !loopDevice.MatchString(m5().LoopDevice) {
+	if m5() == nil || !loopDevice.MatchString(labLoopDevice()) {
 		return errors.New("loop device outside teardown scope")
 	}
-	_, err := run(ctx, 60*time.Second, 64<<10, "/usr/sbin/losetup", "-d", m5().LoopDevice)
+	_, err := run(ctx, 60*time.Second, 64<<10, "/usr/sbin/losetup", "-d", labLoopDevice())
 	return err
+}
+
+func (linuxHost) AttachLabReadOnly(ctx context.Context) (string, error) {
+	if m5() == nil || coldForm() == nil {
+		return "", errors.New("read-only lab attach outside the post-reset shape")
+	}
+	return attachReadOnly(ctx, m5().Image)
+}
+
+func (linuxHost) MountLabReadOnly(ctx context.Context, device string) error {
+	if m5() == nil || coldForm() == nil {
+		return errors.New("read-only lab mount outside the post-reset shape")
+	}
+	return mountReadOnly(ctx, device, labMount())
+}
+
+// attachReadOnly runs losetup --find --show --read-only of image and returns
+// the device it printed.
+func attachReadOnly(ctx context.Context, image string) (string, error) {
+	out, err := run(ctx, 60*time.Second, 4<<10, "/usr/sbin/losetup", "--find", "--show", "--read-only", image)
+	if err != nil {
+		return "", err
+	}
+	dev := strings.TrimSpace(string(out))
+	if !loopDevice.MatchString(dev) {
+		return "", fmt.Errorf("losetup printed %q, not a loop device", dev)
+	}
+	return dev, nil
+}
+
+// mountReadOnly mounts the XFS on device at point with coldMountOptions.
+func mountReadOnly(ctx context.Context, device, point string) error {
+	if !loopDevice.MatchString(device) {
+		return errors.New("loop device outside teardown scope")
+	}
+	_, err := run(ctx, 120*time.Second, 64<<10, "/usr/bin/mount", "-t", "xfs", "-o", coldMountOptions, device, point)
+	return err
+}
+
+func (linuxHost) ForwardingNotPreparedAfterReboot(ctx context.Context) (json.RawMessage, error) {
+	if coldForm() == nil {
+		return nil, errors.New("post-reboot forwarding check outside the post-reset shape")
+	}
+	return snapshotJSON(serviceinstall.VerifyIPv4ForwardingNotPreparedAfterReboot(ctx, NetworkConfig, BootID))
+}
+
+func (linuxHost) RuntimeDrainedExcept(ctx context.Context, skip []string, held string) error {
+	return serviceinstall.VerifyForwardingRuntimeDrainedExceptHeld(ctx, skip, held)
 }
 
 func (linuxHost) UnitDetail(ctx context.Context, unit string) (UnitDetail, error) {
