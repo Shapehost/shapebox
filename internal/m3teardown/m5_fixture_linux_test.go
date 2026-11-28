@@ -75,6 +75,7 @@ type fakeLab struct {
 	mountErr       error
 	afterAttach    func(*fakeLab)
 	afterMount     func(*fakeLab)
+	coldLog        *LabLog
 	coldFwd        json.RawMessage
 	coldFwdErr     error
 	coldFwdReads   int
@@ -131,6 +132,16 @@ func (h *fakeHost) MountLabReadOnly(_ context.Context, dev string) error {
 	return nil
 }
 
+func (h *fakeHost) LabLog(_ context.Context, dev string) (LabLog, error) {
+	if !h.lab.attached || dev != h.lab.device {
+		return LabLog{}, errors.New("xfs_logprint: no such device")
+	}
+	if h.lab.coldLog != nil {
+		return *h.lab.coldLog, nil
+	}
+	return LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}, nil
+}
+
 func (h *fakeHost) ForwardingNotPreparedAfterReboot(context.Context) (json.RawMessage, error) {
 	h.lab.coldFwdReads++
 	if h.lab.coldFwdErr != nil {
@@ -176,7 +187,7 @@ func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
 		dev = m5().LoopDevice
 	}
 	if l.mounted && l.roMount {
-		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:5", Source: dev, FSType: "xfs", Options: []string{"ro", "nosuid", "nodev", "noexec", "relatime"}, SuperOptions: []string{"ro", "attr2", "inode64", "logbufs=8", "logbsize=32k", "norecovery", "prjquota"}}}
+		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:5", Source: dev, FSType: "xfs", Options: []string{"ro", "nosuid", "nodev", "noexec", "relatime"}, SuperOptions: []string{"ro", "attr2", "inode64", "logbufs=8", "logbsize=32k", "norecovery"}}}
 	} else if l.mounted {
 		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:1", Source: dev, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "attr2", "inode64", "prjquota"}}}
 	}

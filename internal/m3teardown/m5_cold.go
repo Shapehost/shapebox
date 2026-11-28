@@ -46,10 +46,16 @@ package m3teardown
 //     cannot replay the XFS log, and the lab XFS was mounted when the host
 //     reset, so its log has no unmount record: XFS refuses that mount
 //     without norecovery ("recovery required on read-only device"), and with
-//     norecovery the mount writes nothing whether the log is clean or not.
-//     prjquota must match the superblock's quota flags (data-fs mounted it
-//     prjquota; XFS refuses to change quota state on a read-only device).
-//     Every refusal after the attach unmounts and detaches it again
+//     norecovery the mount writes nothing whether the log is clean or not
+//     (TestColdAttachOnTheKernel: the dirty log's recovery mount refuses, and
+//     the image's bytes are unchanged after the attach, the reads and the
+//     detach). That view lacks what only the unreplayed log holds, so plan
+//     first reads the log (xfs_logprint -t, read-only) and refuses unless
+//     every item beyond its tail is a superblock buffer (labLogCovered): an
+//     idle XFS covers its log, and lab02's lab XFS had been idle for hours
+//     when the host reset. No quota option is given: r4 reads no quota report on this
+//     mount, and the kernel mounts the read-only device without one. Every
+//     refusal after the attach unmounts and detaches it again
 //     (coldRelease), so a failed plan leaves no loop device or mount; a plan
 //     that succeeds binds the device, the mount ID and the options
 //     (ColdManifest), and apply re-checks them before every step until its
@@ -113,7 +119,7 @@ type ColdForm struct {
 }
 
 // coldMountOptions are the options plan mounts the lab filesystem with.
-const coldMountOptions = "ro,norecovery,prjquota,nodev,nosuid,noexec"
+const coldMountOptions = "ro,norecovery,nodev,nosuid,noexec"
 
 // RevokedExitCold is M5Manifest.RevokedExit for a revoked node unit that was
 // never started on the teardown's boot (the cold shape; revoked.json read).
@@ -193,6 +199,22 @@ type ColdManifest struct {
 	Units map[string]UnitDetail `json:"units_never_started"`
 	// HeldClaim is the dead session's pool claim the drain admits.
 	HeldClaim string `json:"dead_pool_claim_recorded"`
+	// Log is the lab XFS log's summary at the attach (labLogCovered).
+	Log LabLog `json:"xfs_log"`
+}
+
+var labLogBlock = regexp.MustCompile(`^[0-9]{1,12}$`)
+
+// labLogCovered is a log whose replay would change nothing but the
+// superblock: every item between its tail and its head is a superblock
+// buffer (log covering's and a freeze's records; TestColdAttachOnTheKernel
+// observed exactly that after a freeze, and inode, AGF, AGI and data buffers
+// after unwritten-back changes). The norecovery view is then the
+// filesystem's in every path, owner, mode and byte. CLEAN (an unmount record)
+// or DIRTY (none: the reset).
+func labLogCovered(l LabLog) bool {
+	return labLogBlock.MatchString(l.Tail) && labLogBlock.MatchString(l.Head) && (l.State == "CLEAN" || l.State == "DIRTY") &&
+		l.OtherItems == 0 && l.FirstOther == "" && l.SuperblockItems >= 0 && l.Transactions >= 0 && (l.Transactions == 0) == (l.SuperblockItems == 0)
 }
 
 // neverStarted is a unit with no exec record on this boot.
@@ -276,7 +298,7 @@ func hasAll(list []string, want ...string) bool {
 // coldMountOK is the rule for the read-only lab mount of dev.
 func coldMountOK(mnt LabMount, dev string) bool {
 	return mnt.FSType == "xfs" && mnt.Source == dev && mnt.MountID != "" && hasAll(mnt.Options, "ro", "nodev", "nosuid", "noexec") &&
-		!hasAll(mnt.Options, "rw") && hasAll(mnt.SuperOptions, "ro", "norecovery", "prjquota")
+		!hasAll(mnt.Options, "rw") && hasAll(mnt.SuperOptions, "ro", "norecovery") && !hasAll(mnt.SuperOptions, "rw")
 }
 
 // coldDataMountOK is the data XFS on this boot: one rw XFS mount of the
@@ -335,6 +357,17 @@ func (e *Env) coldAttach(ctx context.Context) (*ColdManifest, error) {
 		b, _ := json.Marshal(st)
 		return nil, e.coldRelease(ctx, fmt.Errorf("refusing: %s is not exactly one read-only loop device backed by the lab image: %s", dev, b))
 	}
+	// A norecovery view lacks what only the unreplayed log holds: the log
+	// beyond its tail must hold superblock records only (an idle XFS covers
+	// its log; the reset then only left it without an unmount record).
+	lg, err := h.LabLog(ctx, dev)
+	if err != nil {
+		return nil, e.coldRelease(ctx, fmt.Errorf("reading the lab XFS log summary refused: %w", err))
+	}
+	if !labLogCovered(lg) {
+		b, _ := json.Marshal(lg)
+		return nil, e.coldRelease(ctx, fmt.Errorf("refusing: the lab XFS log holds unreplayed changes beyond the superblock (%s): a read-only norecovery view would miss them; stop and escalate", b))
+	}
 	if err = h.MountLabReadOnly(ctx, dev); err != nil {
 		return nil, e.coldRelease(ctx, fmt.Errorf("read-only mount of the lab filesystem refused: %w", err))
 	}
@@ -346,7 +379,7 @@ func (e *Env) coldAttach(ctx context.Context) (*ColdManifest, error) {
 		return nil, e.coldRelease(ctx, fmt.Errorf("refusing: the lab mount is not one read-only %s XFS mount of %s: %s", coldMountOptions, dev, b))
 	}
 	return &ColdManifest{BootID: runBootID(), InstallBootID: BootID, LoopDevice: dev, MountOptions: coldMountOptions, Mount: st.Mounts[0], DataMount: st.DataMount,
-		MountPoint: mp, HeldClaim: coldForm().HeldClaim}, nil
+		MountPoint: mp, HeldClaim: coldForm().HeldClaim, Log: lg}, nil
 }
 
 // coldRelease undoes plan's read-only attach after a refusal: it unmounts
@@ -543,7 +576,7 @@ func coldConsistent(x *M5Manifest) bool {
 	}
 	if b.BootID != c.BootID || b.InstallBootID != BootID || !coldLoopDevice.MatchString(b.LoopDevice) || b.MountOptions != coldMountOptions || !coldMountOK(b.Mount, b.LoopDevice) ||
 		!reflect.DeepEqual(x.LabMount, b.Mount) || !reflect.DeepEqual(x.DataMount, b.DataMount) || b.DataMount.Source != m5().SharedSource || b.HeldClaim != c.HeldClaim ||
-		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) {
+		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) || !labLogCovered(b.Log) {
 		return false
 	}
 	for _, u := range coldUnits {

@@ -133,6 +133,20 @@ type LabFSState struct {
 	Persistent []string `json:"persistent"`
 }
 
+// LabLog is xfs_logprint's summary of an XFS log: the tail and head block
+// numbers, the state (CLEAN with an unmount record, DIRTY without), and the
+// items of the transactions between the tail and the head: superblock
+// buffers (log covering and freeze records) and every other kind.
+type LabLog struct {
+	Tail            string `json:"tail"`
+	Head            string `json:"head"`
+	State           string `json:"state"`
+	Transactions    int    `json:"transactions"`
+	SuperblockItems int    `json:"superblock_items"`
+	OtherItems      int    `json:"other_items"`
+	FirstOther      string `json:"first_other_item,omitempty"`
+}
+
 // UnitDetail is the exit record of a unit (systemctl show).
 type UnitDetail struct {
 	Result         string `json:"result"`
@@ -181,6 +195,9 @@ type M5Host interface {
 	// MountLabReadOnly mounts that device at the lab mount point with
 	// coldMountOptions (read-only, no log recovery).
 	MountLabReadOnly(ctx context.Context, device string) error
+	// LabLog reads the XFS log's summary on that device (xfs_logprint -t,
+	// which only reads).
+	LabLog(ctx context.Context, device string) (LabLog, error)
 	// ForwardingNotPreparedAfterReboot is the post-reboot forwarding check
 	// (serviceinstall.VerifyIPv4ForwardingNotPreparedAfterReboot against the
 	// installation's BootID, read-only); it returns the live snapshot.

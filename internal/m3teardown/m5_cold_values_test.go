@@ -114,7 +114,7 @@ func TestNeverStarted(t *testing.T) {
 
 func coldTestMount() LabMount {
 	return LabMount{MountID: "31", Device: "7:5", Source: "/dev/loop5", FSType: "xfs", Options: []string{"ro", "nosuid", "nodev", "noexec", "relatime"},
-		SuperOptions: []string{"ro", "attr2", "inode64", "norecovery", "prjquota"}}
+		SuperOptions: []string{"ro", "attr2", "inode64", "logbufs=8", "logbsize=32k", "norecovery"}}
 }
 
 func TestColdMountOK(t *testing.T) {
@@ -128,8 +128,8 @@ func TestColdMountOK(t *testing.T) {
 		"suid":           func(m *LabMount) { m.Options = []string{"ro", "nodev", "noexec"} },
 		"exec":           func(m *LabMount) { m.Options = []string{"ro", "nodev", "nosuid"} },
 		"recovery":       func(m *LabMount) { m.SuperOptions = []string{"ro", "prjquota"} },
-		"no quota":       func(m *LabMount) { m.SuperOptions = []string{"ro", "norecovery"} },
-		"super rw":       func(m *LabMount) { m.SuperOptions = []string{"rw", "norecovery", "prjquota"} },
+		"super rw":       func(m *LabMount) { m.SuperOptions = []string{"rw", "norecovery"} },
+		"super rw and ro": func(m *LabMount) { m.SuperOptions = append(m.SuperOptions, "rw") },
 		"ext4":           func(m *LabMount) { m.FSType = "ext4" },
 		"another device": func(m *LabMount) { m.Source = "/dev/loop6" },
 		"no mount ID":    func(m *LabMount) { m.MountID = "" },
@@ -217,7 +217,7 @@ func coldTestManifest() *M5Manifest {
 	}
 	c := &ColdManifest{BootID: w3ppColdAbandon.Cold.BootID, InstallBootID: BootID, LoopDevice: "/dev/loop5", MountOptions: coldMountOptions, Mount: coldTestMount(), DataMount: data,
 		MountPoint: Record{Kind: "dir", Mode: 0o700, Device: 64768}, Forwarding: json.RawMessage(`{"boot_id":"` + w3ppColdAbandon.Cold.BootID + `","values":{"ip_forward":0}}`),
-		Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim}
+		Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim, Log: LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}}
 	return &M5Manifest{Cold: c, LabMount: coldTestMount(), DataMount: data, ImageDir: Record{Kind: "dir", Device: 64768}}
 }
 
@@ -245,6 +245,9 @@ func TestColdConsistent(t *testing.T) {
 		"a unit started":      func(x *M5Manifest) { x.Cold.Units[HelperUnit] = UnitDetail{Result: "success", ExecMainPID: 9} },
 		"forwarding old boot": func(x *M5Manifest) { x.Cold.Forwarding = json.RawMessage(`{"boot_id":"` + BootID + `"}`) },
 		"no forwarding":       func(x *M5Manifest) { x.Cold.Forwarding = nil },
+		"an inode in the log": func(x *M5Manifest) { x.Cold.Log.OtherItems, x.Cold.Log.FirstOther = 1, "INO:" },
+		"a log state":         func(x *M5Manifest) { x.Cold.Log.State = "UNKNOWN" },
+		"no log summary":      func(x *M5Manifest) { x.Cold.Log = LabLog{} },
 	} {
 		x := coldTestManifest()
 		edit(x)

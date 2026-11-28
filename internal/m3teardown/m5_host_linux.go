@@ -211,6 +211,75 @@ func attachReadOnly(ctx context.Context, image string) (string, error) {
 	return dev, nil
 }
 
+// labLogLine is xfs_logprint's summary of the log it read.
+var labLogLine = regexp.MustCompile(`(?m)^\s*log tail: ([0-9]+) head: ([0-9]+) state: <([A-Z]+)>\s*$`)
+
+// parseLogprint reads xfs_logprint -t output: the tail, head and state, and
+// every logged item of every transaction between the tail and the head. An
+// item is a line at column 0 after a TRANS: line ("BUF: …", "INO: …",
+// "DQ : …", …); a superblock item is a BUF: item whose indented lines name
+// "SUPER Block Buffer:" (what log covering and a freeze write).
+func parseLogprint(out []byte) (LabLog, error) {
+	m := labLogLine.FindAllSubmatch(out, -1)
+	if len(m) != 1 {
+		return LabLog{}, fmt.Errorf("xfs_logprint printed %d log summaries", len(m))
+	}
+	l := LabLog{Tail: string(m[0][1]), Head: string(m[0][2]), State: string(m[0][3])}
+	inTrans, item, super := false, "", false
+	end := func() {
+		switch {
+		case item == "":
+		case strings.HasPrefix(item, "BUF:") && super:
+			l.SuperblockItems++
+		default:
+			l.OtherItems++
+			if l.FirstOther == "" {
+				l.FirstOther = strings.Fields(item)[0]
+			}
+		}
+		item, super = "", false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.TrimSpace(line) == "":
+		case strings.HasPrefix(line, "LOG REC AT ") || strings.HasPrefix(line, "====="):
+			end()
+			inTrans = false
+		case strings.HasPrefix(line, "TRANS:"):
+			end()
+			inTrans = true
+			l.Transactions++
+		case !inTrans:
+		case line[0] != ' ' && line[0] != '\t':
+			end()
+			item = line
+		case item != "" && strings.TrimSpace(line) == "SUPER Block Buffer:":
+			super = true
+		}
+	}
+	end()
+	return l, nil
+}
+
+// labLog runs xfs_logprint -t on device (it only reads the log).
+func labLog(ctx context.Context, device string) (LabLog, error) {
+	if !loopDevice.MatchString(device) {
+		return LabLog{}, errors.New("loop device outside teardown scope")
+	}
+	out, err := run(ctx, 120*time.Second, 64<<20, "/usr/sbin/xfs_logprint", "-t", device)
+	if err != nil {
+		return LabLog{}, err
+	}
+	return parseLogprint(out)
+}
+
+func (linuxHost) LabLog(ctx context.Context, device string) (LabLog, error) {
+	if m5() == nil || coldForm() == nil {
+		return LabLog{}, errors.New("lab log read outside the post-reset shape")
+	}
+	return labLog(ctx, device)
+}
+
 // mountReadOnly mounts the XFS on device at point with coldMountOptions.
 func mountReadOnly(ctx context.Context, device, point string) error {
 	if !loopDevice.MatchString(device) {

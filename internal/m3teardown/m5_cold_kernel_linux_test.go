@@ -24,16 +24,20 @@ import (
 // archive and detach on a real kernel, over a small XFS made as data-fs made
 // the lab XFS (mkfs -K -m reflink=1,crc=1, mounted rw,prjquota) and holding
 // what the shape reads: a journal file, a stale Unix socket, a character
-// device node and a large file. Two variants: the filesystem cleanly
-// unmounted, and its log left dirty (xfs_io's shutdown, as a host reset
-// leaves a mounted XFS). For each:
+// device node and a large file. Three variants: the filesystem cleanly
+// unmounted; shut down (xfs_io's shutdown, as a host reset leaves a mounted
+// XFS) after everything was written back in place by a freeze, as hours of
+// idling did on lab02 ("covered"); and shut down with one more file whose
+// metadata only the log holds ("uncovered"). For each:
 //
 //   - losetup --find --show --read-only gives a device whose sysfs ro is 1;
-//   - for the dirty log, a plain read-only mount of that device refuses
-//     (a read-only device cannot replay the log), and so does one without
-//     prjquota (the quota state must match the superblock's on a read-only
-//     device): the two reasons coldMountOptions carries norecovery and
-//     prjquota;
+//   - xfs_logprint -t on that device (labLog) reads the summary: CLEAN with
+//     the head at the tail, DIRTY with the head at the tail (covered: what
+//     labLogCovered admits), DIRTY with records beyond it (uncovered: what it
+//     refuses);
+//   - for a dirty log, a plain read-only mount of that device refuses (a
+//     read-only device cannot replay the log): why coldMountOptions carries
+//     norecovery;
 //   - mountReadOnly with coldMountOptions mounts it, and mountinfo shows
 //     what coldMountOK requires;
 //   - every file reads back byte for byte (the archive copy), a write, a
@@ -53,12 +57,8 @@ func TestColdAttachOnTheKernel(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("root required")
 	}
-	for _, dirty := range []bool{false, true} {
-		name := "clean"
-		if dirty {
-			name = "dirty log"
-		}
-		t.Run(name, func(t *testing.T) { coldKernelRun(t, dirty) })
+	for _, mode := range []string{"clean", "covered", "uncovered"} {
+		t.Run(mode, func(t *testing.T) { coldKernelRun(t, mode) })
 	}
 }
 
@@ -116,7 +116,8 @@ func mountAt(t *testing.T, point string) []LabMount {
 	return out
 }
 
-func coldKernelRun(t *testing.T, dirty bool) {
+func coldKernelRun(t *testing.T, mode string) {
+	dirty := mode != "clean"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
@@ -175,10 +176,22 @@ func coldKernelRun(t *testing.T, dirty bool) {
 	if err = unix.Mknod(kvm, unix.S_IFCHR|0o600, int(unix.Mkdev(1, 3))); err != nil { // /dev/null's numbers: openable unless nodev
 		t.Fatal(err)
 	}
+	late := filepath.Join(point, "workspace/late.json")
 	if dirty {
-		// Flush the data, then shut the filesystem down without an unmount
-		// record, as a host reset leaves the mounted lab XFS.
+		// Write everything back in place (a freeze quiesces the log, as hours
+		// of idling did on lab02 before the reset), then write one more file
+		// whose metadata only the log holds, and shut the filesystem down
+		// without an unmount record, as a host reset leaves the mounted lab
+		// XFS.
 		unix.Sync()
+		sh(t, "/usr/sbin/fsfreeze", "-f", point)
+		sh(t, "/usr/sbin/fsfreeze", "-u", point)
+		if mode == "uncovered" {
+			if err = os.WriteFile(late, []byte(`{"late":true}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			unix.Sync()
+		}
 		sh(t, "xfs_io", "-x", "-c", "shutdown -f", point)
 	}
 	sh(t, "/usr/bin/umount", point)
@@ -188,7 +201,7 @@ func coldKernelRun(t *testing.T, dirty bool) {
 		// Recorded, not asserted: the refused recovery mount below is the proof.
 		for _, line := range strings.Split(string(out), "\n") {
 			if strings.Contains(line, "state:") {
-				t.Logf("dirty=%v xfs_logprint: %s", dirty, strings.TrimSpace(line))
+				t.Logf("%s: xfs_logprint of the image: %s", mode, strings.TrimSpace(line))
 			}
 		}
 	}
@@ -215,17 +228,25 @@ func coldKernelRun(t *testing.T, dirty bool) {
 	if got := loopsFor(t, image); len(got) != 1 || got[0] != dev {
 		t.Fatalf("loops for the image %v", got)
 	}
+	lg, err := labLog(ctx, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s: log %+v", mode, lg)
+	switch want := map[string]string{"clean": "CLEAN", "covered": "DIRTY", "uncovered": "DIRTY"}[mode]; {
+	case lg.State != want:
+		t.Fatalf("%s: log state %s, want %s", mode, lg.State, want)
+	case labLogCovered(lg) != (mode != "uncovered"):
+		t.Fatalf("%s: labLogCovered(%+v) = %v", mode, lg, labLogCovered(lg))
+	case mode == "uncovered" && lg.FirstOther == "":
+		t.Fatalf("uncovered: no item beyond the superblock named: %+v", lg)
+	}
 	if dirty {
 		// Why norecovery: a read-only device cannot replay the dirty log.
-		if out, err := exec.Command("/usr/bin/mount", "-t", "xfs", "-o", "ro,prjquota", dev, point).CombinedOutput(); err == nil {
+		if out, err := exec.Command("/usr/bin/mount", "-t", "xfs", "-o", "ro", dev, point).CombinedOutput(); err == nil {
 			exec.Command("/usr/bin/umount", point).Run()
 			t.Fatalf("a read-only mount with log recovery succeeded on a read-only device with a dirty log: %s", out)
 		}
-	}
-	// Why prjquota: the quota state of a read-only device cannot change.
-	if out, err := exec.Command("/usr/bin/mount", "-t", "xfs", "-o", "ro,norecovery,nodev,nosuid,noexec", dev, point).CombinedOutput(); err == nil {
-		exec.Command("/usr/bin/umount", point).Run()
-		t.Fatalf("a read-only mount without the superblock's quota succeeded: %s", out)
 	}
 	if err = mountReadOnly(ctx, dev, point); err != nil {
 		t.Fatal(err)
@@ -250,6 +271,12 @@ func coldKernelRun(t *testing.T, dirty bool) {
 			t.Fatalf("archive copy of %s differs", rel)
 		}
 	}
+	if mode == "uncovered" {
+		// What only the unreplayed log holds is missing from the norecovery
+		// view: why plan refuses a log with records beyond its tail.
+		_, err := os.Lstat(late)
+		t.Logf("uncovered: a file only the log holds is visible under norecovery: %v (%v)", err == nil, err)
+	}
 	if names, err := readNames(filepath.Join(point, "workspace/fleet/833f57058976630f998b5fa73aa01e71/checkpoint-captures")); err != nil || len(names) != 0 {
 		t.Fatalf("capture dir %v %v", names, err)
 	}
@@ -268,11 +295,10 @@ func coldKernelRun(t *testing.T, dirty bool) {
 	}
 	// The stale socket refuses (the idle probe's answer), the device node
 	// cannot be opened.
-	st, err := os.Lstat(sock)
-	if err != nil {
+	var sys unix.Stat_t
+	if err = unix.Lstat(sock, &sys); err != nil {
 		t.Fatal(err)
 	}
-	sys := st.Sys().(*unix.Stat_t)
 	if err = socketRefuses(specialProbe{path: sock, kind: kindSocket, dev: uint64(sys.Dev), ino: sys.Ino}); err != nil {
 		t.Fatalf("the stale socket on the read-only mount: %v", err)
 	}
@@ -303,5 +329,35 @@ func coldKernelRun(t *testing.T, dirty bool) {
 	if err = os.Remove(image); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("dirty=%v: attach %s, mount %+v; image %s unchanged", dirty, dev, mnt[0], before[:12])
+	t.Logf("%s: attach %s, mount %+v; image %s unchanged", mode, dev, mnt[0], before[:12])
+}
+
+// TestParseLogprint: the summary and every item between the tail and the
+// head, from the output xfs_logprint 6.13 printed on the kernel test's images
+// (a freeze's covering records; changes not yet written back).
+func TestParseLogprint(t *testing.T) {
+	covered := "xfs_logprint:\n    data device: 0xffffffffffffffff\n    log device: 0xffffffffffffffff daddr: 524344 length: 131072\n\n    log tail: 16 head: 20 state: <DIRTY>\n\n" +
+		"LOG REC AT LSN cycle 1 block 16 (0x1, 0x10)\n============================================================================\n" +
+		"TRANS: tid:0x151743bc  #items:2  trans:0x151743bc  q:0xb588fa4fc5c0\nBUF: cnt:2 total:2 a:0x1 len:24 a:0x2 len:384 \n\tBUF:  #regs:2   start blkno:0x0   len:1   bmap size:1   flags:0x9000\n\tSUPER Block Buffer:\n" +
+		"LOG REC AT LSN cycle 1 block 18 (0x1, 0x12)\n============================================================================\n" +
+		"TRANS: tid:0x657bc379  #items:2  trans:0x657bc379  q:0xb588fa4fc5c0\nBUF: cnt:2 total:2 a:0x1 len:24 a:0x2 len:384 \n\tBUF:  #regs:2   start blkno:0x0   len:1   bmap size:1   flags:0x9000\n\tSUPER Block Buffer:\n"
+	lg, err := parseLogprint([]byte(covered))
+	if err != nil || lg != (LabLog{Tail: "16", Head: "20", State: "DIRTY", Transactions: 2, SuperblockItems: 2}) || !labLogCovered(lg) {
+		t.Fatalf("%+v %v", lg, err)
+	}
+	clean := "xfs_logprint:\n    log tail: 35 head: 35 state: <CLEAN>\n"
+	if lg, err = parseLogprint([]byte(clean)); err != nil || lg != (LabLog{Tail: "35", Head: "35", State: "CLEAN"}) || !labLogCovered(lg) {
+		t.Fatalf("%+v %v", lg, err)
+	}
+	uncovered := "    log tail: 8 head: 18 state: <DIRTY>\nLOG REC AT LSN cycle 1 block 8 (0x1, 0x8)\n=====\nTRANS: tid:0x384038f1  #items:30\n" +
+		"BUF: cnt:2\n\tBUF:  #regs:2   start blkno:0x0\n\tSUPER Block Buffer:\nINO: cnt:3 total:3\n\tINODE: #regs:3   ino:0x80\n\tCORE inode:\n" +
+		"BUF: cnt:2\n\tBUF:  #regs:2   start blkno:0x2\n\tAGI Buffer: (XAGI)\nDQ : cnt:2\n\tDQUOT: #regs:2\n"
+	if lg, err = parseLogprint([]byte(uncovered)); err != nil || lg != (LabLog{Tail: "8", Head: "18", State: "DIRTY", Transactions: 1, SuperblockItems: 1, OtherItems: 3, FirstOther: "INO:"}) || labLogCovered(lg) {
+		t.Fatalf("%+v %v", lg, err)
+	}
+	for _, bad := range []string{"", "log tail: 35 head: 35\n", "log tail: 35 head: 35 state: <CLEAN>\nlog tail: 1 head: 2 state: <DIRTY>\n", "log tail: x head: 35 state: <CLEAN>\n"} {
+		if lg, err := parseLogprint([]byte(bad)); err == nil {
+			t.Fatalf("%q parsed as %+v", bad, lg)
+		}
+	}
 }

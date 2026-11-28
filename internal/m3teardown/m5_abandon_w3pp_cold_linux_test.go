@@ -260,7 +260,7 @@ func TestM5W3ppColdEndToEnd(t *testing.T) {
 		t.Fatalf("plan's attach: attaches %d mounts %d", l.attaches, l.mounts)
 	}
 	c := m.M5.Cold
-	if c == nil || c.BootID != a.Cold.BootID || c.InstallBootID != BootID || c.LoopDevice != "/dev/loop5" || c.MountOptions != coldMountOptions ||
+	if c == nil || c.Log != (LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}) || c.BootID != a.Cold.BootID || c.InstallBootID != BootID || c.LoopDevice != "/dev/loop5" || c.MountOptions != coldMountOptions ||
 		c.Mount.MountID != coldMountedID || c.DataMount.MountID != coldNewDataID || !reflect.DeepEqual(m.M5.LabMount, c.Mount) || c.HeldClaim != a.Owner ||
 		!sameJSON(c.Forwarding, l.coldFwd) || len(c.Units) != 3 || c.MountPoint.Kind != "dir" || c.MountPoint.Mode != 0o700 {
 		t.Fatalf("cold binding %+v", c)
@@ -416,7 +416,7 @@ func TestM5W3ppColdPlanRefusesBeforeTheAttach(t *testing.T) {
 			if c.name != "already attached" && cf.host.lab.attaches != 0 {
 				t.Fatalf("plan attached the image (%d) before refusing", cf.host.lab.attaches)
 			}
-			if c.name == "already attached" || c.name == "the mount point gone" {
+			if c.name == "already attached" || c.name == "the mount point gone" || c.name == "the mount point not empty" {
 				return
 			}
 			cf.requireReleased(t)
@@ -461,6 +461,11 @@ func TestM5W3ppColdPlanReleasesOnEveryRefusal(t *testing.T) {
 		{"losetup fails", func(cf *coldFixture) { cf.host.lab.attachErr = errors.New("losetup: failed to set up loop device") }, "read-only attach of the lab image refused"},
 		{"losetup prints no device", func(cf *coldFixture) { cf.host.lab.attachDevice = "loop5" }, "not a loop device"},
 		{"the loop is writable", func(cf *coldFixture) { cf.host.lab.afterAttach = func(l *fakeLab) { l.readOnly = false } }, "not exactly one read-only loop device"},
+		{"an inode in the log", func(cf *coldFixture) {
+			cf.host.lab.coldLog = &LabLog{Tail: "8", Head: "18", State: "DIRTY", Transactions: 2, SuperblockItems: 2, OtherItems: 11, FirstOther: "INO:"}
+		}, "unreplayed changes beyond the superblock"},
+		{"an unknown log state", func(cf *coldFixture) { cf.host.lab.coldLog = &LabLog{Tail: "35", Head: "35", State: "UNKNOWN"} }, "unreplayed changes beyond the superblock"},
+		{"the log unreadable", func(cf *coldFixture) { cf.host.lab.coldLog = &LabLog{} }, "unreplayed changes beyond the superblock"},
 		{"the mount fails", func(cf *coldFixture) { cf.host.lab.mountErr = errors.New("mount: wrong fs type") }, "read-only mount of the lab filesystem refused"},
 		{"the mount is rw", func(cf *coldFixture) { cf.host.lab.afterMount = func(l *fakeLab) { l.roMount = false } }, "not one read-only"},
 		{"the forwarding check refuses", func(cf *coldFixture) {
