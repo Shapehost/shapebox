@@ -9,10 +9,11 @@
 # neither has a default. apply takes nothing else: the manifest binds both, and
 # M5-H6(h) is the go-ahead for apply after the plan review. The boot is fixed: the
 # lab filesystem does not survive a reboot, and the tool refuses any other boot.
-# Optional, for both actions: ABANDON=w5-i2 runs the r4 abandon mode (runbook
-# M-B: the W5-stuck W2′ install) instead of the success path; its plan takes
-# only REVOCATION=revoked and DATABASE=drop (the M-A decisions, kept for M-B),
-# and its apply must name it again. M-A's w3c-f4 is done and refused here.
+# Optional, for both actions: ABANDON=w3pp-e4 runs the r4 abandon mode (runbook
+# M-C: the W3″-stuck W2″ install) instead of the success path; its plan takes
+# only REVOCATION=revoked and DATABASE=drop (the M-A decisions, kept for M-B and
+# M-C), and its apply must name it again. M-A's w3c-f4 and M-B's w5-i2 are done
+# and refused here.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 case "${ACTION-}" in
@@ -29,20 +30,20 @@ apply)
 esac
 ABANDON_ARGS=()
 if [ -n "${ABANDON+set}" ]; then
-  [ "$ABANDON" = w5-i2 ] || refuse 'ABANDON, when prepended, must be w5-i2 (runbook M-B)'
+  [ "$ABANDON" = w3pp-e4 ] || refuse 'ABANDON, when prepended, must be w3pp-e4 (runbook M-C)'
   if [ "$ACTION" = plan ]; then
-    [ "$REVOCATION" = revoked ] && [ "$DATABASE" = drop ] || refuse 'ABANDON plan takes only REVOCATION=revoked DATABASE=drop (runbook M-B decisions)'
+    [ "$REVOCATION" = revoked ] && [ "$DATABASE" = drop ] || refuse 'ABANDON plan takes only REVOCATION=revoked DATABASE=drop (runbook M-C decisions)'
   fi
   ABANDON_ARGS=(--abandon "$ABANDON")
 fi
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
-BOOT=d7a1d856-0f6c-4926-9782-064907e41b68
+BOOT=462f4777-1321-45d4-9d3e-eb7388c580bf
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse 'lab02 is not on the installation boot; stop and escalate (runbook M: after a reboot r4 refuses)'
-T=/opt/agents-cloud-lab/m5-teardown-20261122/teardown-r4/lab-m5-teardown
+T=/opt/agents-cloud-lab/m5-teardown-20261127/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d'
 [[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the r4 merge)'
 echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'teardown binary is not root 0500 single-link (send teardown-stage.sh WHAT=binary)'

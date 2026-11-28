@@ -170,6 +170,13 @@ is answered, the class only preserves.
   `unfinished_checkpoint_network`, and so does an `active` record without its completed
   resume. The live verifier treats such a journal as uncertainty (F12).
 - One ID matching two forms, or a journal entry without its stage-shaped set, refuses.
+- **Open for N2 (recorded by N1, #780).** An abandoned restore, `intent`, `staged`,
+  optionally `activation-intent`, then `released`, is also a closed state of the pool
+  writer: `Close` writes `released`, equal to the staged claim, only after
+  `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1284-1295`). The table
+  above lists only the sets with an `active` record, so N1 refuses this one as
+  `unfinished_restore_network`. N2 decides whether it becomes a form beside the journal
+  of a resume that failed before activation.
 - **Ordering with #635.** The prune keeps checkpoint owners `owner_fenced`, and D1 keeps
   every stage-shaped set whatever its owner (`internal/hostruntime/tenant_network_retention.go:25-31`).
   So these sets are never tombstoned, and the inventory needs no tombstone form for them. A later prune of
@@ -241,9 +248,16 @@ in parallel.
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
-  An older CP refuses both through `RecoveryGraphNode.valid()` (F5), so the graph version
-  must be raised, and an older helper never emits either. N1, N2, R1 and A0 add no kind:
-  `network`, `intent` and `result` are enough, as #675 showed.
+  An older CP refuses both through `RecoveryGraphNode.valid()` (F5), and an older helper
+  never emits either. N1, N2, R1 and A0 add no kind: `network`, `intent` and `result`
+  are enough, as #675 showed.
+- **Decision (2026-11-27, #756): P1 keeps the graph version.** This note first said the
+  version must be raised for P1. The coordinator decided to keep it, as the P1 author
+  did. Reason: a CP that predates the `qualification-provenance` kind refuses the graph
+  through `RecoveryGraphNode.valid()` whether or not the version changes, so a bump adds
+  no safety. It would also change the graph schema for every root, including roots
+  without the directory, whose graphs P1 leaves byte-identical. S1 is decided separately
+  when it is written.
 - **Closure.** S1 adds a closure field, which needs a new closure version. A registration
   under the old version keeps today's refusal of snapshot machines.
 - **Migrations.** F1′ and S1 need at most one migration each, at the next free number when

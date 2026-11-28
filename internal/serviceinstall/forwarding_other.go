@@ -16,3 +16,7 @@ func forwardingWorkspaceDrained(context.Context) error { return errors.New("Linu
 func forwardingWorkspaceDrainedExcept(context.Context, []string) error {
 	return errors.New("Linux required")
 }
+
+func forwardingWorkspaceDrainedExceptHeld(context.Context, []string, string) error {
+	return errors.New("Linux required")
+}

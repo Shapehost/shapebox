@@ -760,6 +760,10 @@ func m5StageName(i int) string { return []string{"delivery-stage", "handoff-stag
 // installation has: all three, or without the handoff stage when abandoning
 // an installation the handoff never reached (W3c).
 func m5StageRoles() []int {
+	if a := m5Abandon(); a != nil && !a.stagesRan() {
+		// W3″ stopped at E.4: no delivery stage, no G4 record, no handoff.
+		return []int{}
+	}
 	if !m5HandoffRan() {
 		return []int{0, 2}
 	}
@@ -790,6 +794,12 @@ func m5Describe() []string {
 		fmt.Sprintf("binding: lab filesystem image %s (%d bytes, fully allocated) on %s (data XFS mount %s, device %s), loop %s, label %s, mounted rw,prjquota at %s as mount %s (data-fs receipt; same boot only)", s.Image, s.ImageBytes, s.SharedSource, s.DataMountID, s.DataDevice, s.LoopDevice, s.FSLabel, labMount(), s.LabMountID),
 		m5HandoffDescription(s),
 		fmt.Sprintf("binding: transition lifecycle %+v; G4 fault %s/%s cleared (settled earlier records %v, cleared), project %d absent", s.Transition, s.FaultState, s.FaultCheckpoint, faultSettledNames(s), G4Project),
+	}
+	if faultRecordPath(s) == "" {
+		out[2] = fmt.Sprintf("binding: transition lifecycle %+v; no G4 fault record, delivery or handoff stage (none may exist under %s), project %d absent", s.Transition, LabRoot, G4Project)
+	}
+	if l := liveVMMDescription(); l != "" {
+		out = append(out, l)
 	}
 	if l := deadNodeDescription(); l != "" {
 		out = append(out, l)
@@ -889,6 +899,11 @@ func m5HandoffDescription(s *M5Spec) string {
 		return fmt.Sprintf("binding: ABANDON %s: %s; targets node unit %s, helper unit %s, preflight.json %s over backups %v; open rows exactly machine %s suspended/suspended gen %d on %s (reservation %d vCPU/%d MiB compute released, %d MiB disk held), checkpoint %s resume_retryable (suspend %s, reservation %d MiB), resume %s retired (%s, command %s) and disposed (%s, command %s, %d MiB), one execution each, no incomplete retirement; transition policies %v expired, unrevoked, never prepared; helper owner %s ownership %s manifest %s, the resume's records exactly %v; delivery stage exactly runs %v and inputs; drain without %v, moved by rename to %s/%s before 03; special files only the idle stopped-jail set below %s (bound, not copied); the owner's guest images verified in place, not copied",
 			a.Name, handoff, s.TargetNodeUnitSHA256, s.TargetHelperUnitSHA256, s.TargetPreflightSHA256, a.HandoffBackups, a.Machine, a.MachineGeneration, a.ResumeOp, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.ResumeOp, a.Retirement, a.RetirementCommandSHA, a.Disposal, a.DisposalCommandSHA, a.DisposalCopyMiB,
 			policies, a.Owner, a.OwnershipFileSHA256, a.ManifestSHA256, a.ResumeRecords, runs, abandonSkip(a), labMount(), a.Quarantine, abandonJail(workspaceRel+"/fleet", a))
+	}
+	if a := s.Abandon; a != nil && a.Kind == AbandonSuspending {
+		return fmt.Sprintf("binding: ABANDON %s: no handoff (release %s alone, every installed file at the installer's bytes); open rows exactly machine %s suspended/running gen %d on its create operation %s (reservation %d vCPU/%d MiB/%d MiB, nothing released), checkpoint %s suspending (suspend %s, no receipt, reservation %d MiB), no attempt, retirement, disposal or policy; helper owner %s with exactly its launch records %v, the retained intent %s decoded equal to the CP's suspend command, the empty capture %s and the jail's snapshot outputs (memory %d bytes, state at most %d); drain without %v (the live pool allocation %s held), moved by rename to %s/%s before 03; special files only the stopped-jail set below %s, held by the live VMM only until 02 and idle after; the owner's guest images verified in place, not copied",
+			a.Name, filepath.Dir(helperAExe()), a.Machine, a.MachineGeneration, a.Owner, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.Owner, a.OwnerRecords, suspendIntentRel(a), suspendCaptureRel(a),
+			a.SnapshotMemoryBytes, a.SnapshotStateMaxBytes, abandonSkip(a), heldClaim(), labMount(), a.Quarantine, abandonJail(workspaceRel+"/fleet", a))
 	}
 	if a := s.Abandon; a != nil {
 		return fmt.Sprintf("binding: ABANDON %s: no handoff (release %s alone, every installed file at the installer's bytes); open rows exactly machine %s running/resuming gen %d (reservation %d vCPU/%d MiB/%d MiB), checkpoint %s resume_retiring (suspend %s, reservation %d MiB), claimed resume %s, admitted retirement %s (command %s) with no execution; helper owner %s ownership %s manifest %s; drain without %v, moved by rename to %s/%s before 03; special files only the idle stopped-jail set below %s (bound, not copied); the owner's guest images verified in place, not copied",
