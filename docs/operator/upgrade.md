@@ -454,6 +454,18 @@ product path that reboot admission leaves open is refused. A manual SQL release
 of a fenced machine's snapshot or restore hold is now refused. An older control
 plane cannot start against the upgraded database.
 
+Migration `0085` (node-scoped reboot fence for node-held snapshots, register
+CKP-06 slice S1) adds a `BEFORE INSERT OR UPDATE OR DELETE` row trigger,
+`reboot_node_fence_<table>`, to `disk_snapshots` and `snapshot_reservations`.
+While a reboot registration on the row's node binds the snapshot in its
+ownership closure (`snapshots`, closure version 3), a write of that row fails
+with SQLSTATE `23514` and constraint `machine_reboot_recovery_fence`, until the
+registration's `expires_at` (at most 15 minutes after it was issued). A
+snapshot delete request on such a node during that window is refused and can
+be retried after it. It changes no row, column or existing trigger, and nothing
+outside a live registration is refused. An older control plane cannot start
+against the upgraded database.
+
 ## Rollback limits
 
 - Scheduled control-plane backup with `custody_identity_file`

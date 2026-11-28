@@ -276,7 +276,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	if e := snapshot.validateQualification(q, &graph); e != nil {
 		return empty, e
 	}
-	if e := snapshot.validateQualificationProvenance(q, root); e != nil {
+	if e := snapshot.validateRootArtifacts(q, root); e != nil {
 		return empty, e
 	}
 	claims := map[string]RecoveryOwnerClaim{}
@@ -344,7 +344,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		graph.Nodes = append(graph.Nodes, file.node)
 	}
 	for name := range snapshot.dirs {
-		if name == "fleet" || name == "persistent-network" || name == "qualification" || name == "qualification/operations" || name == "qualification/runs" || name == qualificationProvenanceDirectory {
+		if name == "fleet" || name == "persistent-network" || name == "qualification" || name == "qualification/operations" || name == "qualification/runs" || name == qualificationProvenanceDirectory || inventoryNodeHeldDirectory(name) {
 			continue
 		}
 		parts := strings.Split(name, "/")
@@ -446,7 +446,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 // nil means the name is admitted for content validation, not accepted.
 func inventoryPathRefusal(name string) error {
 	parts := strings.Split(name, "/")
-	if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && parts[0] != qualificationProvenanceDirectory && name != "runtime-base-profile.json" {
+	if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && parts[0] != qualificationProvenanceDirectory && !inventoryNodeHeldRoot(parts[0]) && name != "runtime-base-profile.json" {
 		if reason, ok := inventoryRefusedRootContexts[parts[0]]; ok {
 			return &RecoveryInventoryRefusal{Reason: reason, Path: name}
 		}
