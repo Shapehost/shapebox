@@ -115,6 +115,9 @@ type RecoveryGraphNode struct {
 	Snapshot       *RecoverySnapshotBinding       `json:"snapshot,omitempty"`
 	SnapshotExport *RecoverySnapshotExportBinding `json:"snapshot_export,omitempty"`
 	ImportAbort    *RecoveryImportAbortBinding    `json:"import_abort,omitempty"`
+	// Restore is the owner-bound restore binding of a restored or imported
+	// owner's restore.json (CKP-06 R1, reboot_restore.go).
+	Restore *RecoveryRestoreBinding `json:"restore,omitempty"`
 }
 
 func (n RecoveryGraphNode) key() string {
@@ -129,7 +132,7 @@ func (n RecoveryGraphNode) valid() bool {
 	default:
 		return false
 	}
-	if (n.Kind == "qualification-provenance") != strings.HasPrefix(n.Path, qualificationProvenanceDirectory+"/") || !nodeHeldNodeValid(n) {
+	if (n.Kind == "qualification-provenance") != strings.HasPrefix(n.Path, qualificationProvenanceDirectory+"/") || !nodeHeldNodeValid(n) || !restoreNodeValid(n) {
 		return false
 	}
 	if n.Kind == "qualification-provenance" && (n.OwnerOperationID != "" || !qualificationProvenanceNodeValid(n)) {
@@ -329,7 +332,7 @@ func (g RecoveryGraph) wellFormed() bool {
 				}
 				routes[owner.OwnerOperationID] = true
 			}
-		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") {
+		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") && !restoreReferenceNode(n) {
 			return false
 		}
 		if n.Kind == "route-copy" {
@@ -355,7 +358,7 @@ func (g RecoveryGraph) wellFormed() bool {
 		objects[n.Identity] = true
 		last = n.key()
 	}
-	if len(routes) != len(owners) || !g.undeliveredClaimsBound(owners, paths, routeOperations) || !nodeHeldSetsValid(g.Nodes) {
+	if len(routes) != len(owners) || !g.undeliveredClaimsBound(owners, paths, routeOperations) || !nodeHeldSetsValid(g.Nodes) || !restoreSetsValid(g.Nodes) {
 		return false
 	}
 	// A route-copy is the T1 midpoint of a retirement: its live twin is the

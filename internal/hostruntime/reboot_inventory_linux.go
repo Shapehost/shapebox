@@ -333,6 +333,10 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 			return empty, e
 		}
 	}
+	// A root restore reference no owner bound keeps its typed refusal.
+	if e := snapshot.refuseUnboundRestoreReferences(); e != nil {
+		return empty, e
+	}
 	// No unclassified file or empty foreign directory is silently omitted.
 	if e := snapshot.validateQualificationPool(q, routes); e != nil {
 		return empty, e
@@ -344,7 +348,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		graph.Nodes = append(graph.Nodes, file.node)
 	}
 	for name := range snapshot.dirs {
-		if name == "fleet" || name == "persistent-network" || name == "qualification" || name == "qualification/operations" || name == "qualification/runs" || name == qualificationProvenanceDirectory || inventoryNodeHeldDirectory(name) {
+		if name == "fleet" || name == "persistent-network" || name == "qualification" || name == "qualification/operations" || name == "qualification/runs" || name == qualificationProvenanceDirectory || inventoryNodeHeldDirectory(name) || name == snapshotRestoreDirectory {
 			continue
 		}
 		parts := strings.Split(name, "/")
@@ -446,7 +450,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 // nil means the name is admitted for content validation, not accepted.
 func inventoryPathRefusal(name string) error {
 	parts := strings.Split(name, "/")
-	if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && parts[0] != qualificationProvenanceDirectory && !inventoryNodeHeldRoot(parts[0]) && name != "runtime-base-profile.json" {
+	if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && parts[0] != qualificationProvenanceDirectory && !inventoryNodeHeldRoot(parts[0]) && parts[0] != snapshotRestoreDirectory && name != "runtime-base-profile.json" {
 		if reason, ok := inventoryRefusedRootContexts[parts[0]]; ok {
 			return &RecoveryInventoryRefusal{Reason: reason, Path: name}
 		}
@@ -497,7 +501,10 @@ func inventorySupportedFamily(name string) bool {
 	switch name {
 	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, tenantNetworkReleasedFamily, fleetRetiredRouteFamily, execRetirementFamily, persistentRecoveryFamily, guestFileFamily,
 		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily, resumeRetirementRefusalFamily,
-		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
+		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily,
+		// The owner-root restore and import markers and the import
+		// allocation journal (CKP-06 R1, reboot_inventory_restore_linux.go).
+		restoreMarkerName, restorePreparedMarkerName, importMarkerName, importPreparedMarkerName, importDisksMarkerName, importAllocationFamily:
 		return true
 	}
 	return false
@@ -689,6 +696,11 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				return inventoryFailure("unsupported checkpoint phase")
 			}
 		}
+	}
+	// Restore and import records (CKP-06 R1), before the route closure, so
+	// an unfinished restore refuses with its typed reason.
+	if e := s.inspectRestore(q, owner, routes, prepared); e != nil {
+		return e
 	}
 	cleaned, e := s.parseOrdinaryCleanup(owner, routes)
 	if e != nil {

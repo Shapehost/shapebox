@@ -47,7 +47,8 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	persistentDeletionFamily:        RecoveryRefusalDeletedOwnerHistory,
 	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
 	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
-	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// The per-owner import allocation journal (CKP-06 R1).
+	importAllocationFamily: "",
 	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery
 	// families wait for CKP-10 Q6, checkpoint-deletions for a
 	// checkpoint-deleted owner class.
@@ -57,12 +58,12 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-contained-recovery": RecoveryRefusalColdRecoveryHistory,
 	// Owner-root record files (CKP-06 A0): the snapshot restore and
-	// publication import markers. Their adapter is slice R1.
-	"restore.json":                     RecoveryRefusalSnapshotPublicationHistory,
-	"restore-prepared.json":            RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import.json":          RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-prepared.json": RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-disks.json":    RecoveryRefusalSnapshotPublicationHistory,
+	// publication import markers, accepted by slice R1.
+	restoreMarkerName:         "",
+	restorePreparedMarkerName: "",
+	importMarkerName:          "",
+	importPreparedMarkerName:  "",
+	importDisksMarkerName:     "",
 }
 
 // rebootInventoryOwnerFamilyRefusal is the reason the walker gives an owner
@@ -89,8 +90,9 @@ var rebootInventoryRootContextAudit = map[string]string{
 	"persistent-network":            "",
 	"qualification":                 "",
 	"runtime-base-profile.json":     "",
-	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// The owner-bound restore references (CKP-06 R1).
+	snapshotRestoreDirectory: "",
 	// The node-held artifact class (CKP-06 S1).
 	"paired-snapshots":          "",
 	"snapshot-exports":          "",

@@ -526,7 +526,10 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 			f.env.Drain = func(context.Context, hostruntime.Profile) error { return serviceinstall.ErrUpgradeCheckpointDependency }
 		}, ws, ReasonCheckpointDependency, true},
 		"generic root context": {func(f *fixture) { f.mkdir(ws+"/mystery", 0700, 0, 0) }, ws + "/mystery", "unsupported_root_context", true},
-		"typed root context":   {func(f *fixture) { f.mkdir(ws+"/snapshot-restores", 0700, 0, 0) }, ws + "/snapshot-restores", hostruntime.RecoveryRefusalSnapshotPublicationHistory, true},
+		"typed root context":   {func(f *fixture) { f.mkdir(ws+"/publication-import-allocation", 0700, 0, 0) }, ws + "/publication-import-allocation", hostruntime.RecoveryRefusalSnapshotPublicationHistory, true},
+		// The owner-bound restore references (CKP-06 R1) are admitted by
+		// name, as the node-held class is.
+		"restore reference root context": {func(f *fixture) { f.mkdir(ws+"/snapshot-restores", 0700, 0, 0) }, ws + "/snapshot-restores", ReasonInventoryRequired, true},
 		// The node-held class (CKP-06 S1) is admitted by name to the
 		// inventory's content checks, as qualification-provenance is: a
 		// root without owners still needs the inventory.
@@ -541,6 +544,11 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/bogus", 0700, 0, 0)
 		}, ws + "/fleet/" + owner + "/bogus", "unsupported_family", true},
+		"restore marker needs request": {func(f *fixture) {
+			f.mkdir(ws+"/fleet", 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
+			f.write(ws+"/fleet/"+owner+"/restore.json", []byte("{}"), 0600, 0, 0)
+		}, ws, ReasonInventoryRequired, true},
 		"accepted family needs request": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
