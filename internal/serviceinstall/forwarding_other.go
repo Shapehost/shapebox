@@ -5,6 +5,8 @@ package serviceinstall
 import (
 	"context"
 	"errors"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 func newForwardingIO() (forwardingIO, error) { return nil, errors.New("Linux required") }
@@ -19,4 +21,8 @@ func forwardingWorkspaceDrainedExcept(context.Context, []string) error {
 
 func forwardingWorkspaceDrainedExceptHeld(context.Context, []string, string) error {
 	return errors.New("Linux required")
+}
+
+func forwardingPreparedExceptHeld(context.Context, string, string) (hostruntime.HeldPersistentNetwork, error) {
+	return hostruntime.HeldPersistentNetwork{}, errors.New("Linux required")
 }

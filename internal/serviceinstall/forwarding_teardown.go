@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 // Read-only teardown verifiers. None of these create files, take the
@@ -17,6 +19,25 @@ import (
 // completed preparation journal and the live forwarding state equals it.
 func VerifyIPv4ForwardingPrepared(ctx context.Context, path string) error {
 	return verifyForwardingCompletion(ctx, path)
+}
+
+// VerifyIPv4ForwardingPreparedExceptHeld is VerifyIPv4ForwardingPrepared
+// while exactly one persistent network allocation, held, is still live (the
+// M5 r4 abandon mode w3pp-e4 at plan, whose abandoned source VMM still runs,
+// paused, until the teardown's helper stop). First it proves, read-only, that
+// the host's pool and network objects are exactly that allocation's as the
+// product created them (hostruntime.InspectHeldPersistentNetwork); then it
+// compares the live forwarding state with the boot's completion record
+// without exactly that allocation's host link and its IPv4 settings, which
+// must be the kernel's default/ copy (withoutHeldLink). Every other
+// difference refuses, naming the first differing object. Read-only: no lock,
+// no file, no sysctl or netlink write, no nft change. The teardown runs the
+// unmodified VerifyIPv4ForwardingPrepared after its helper stop.
+func VerifyIPv4ForwardingPreparedExceptHeld(ctx context.Context, path, held string) (hostruntime.HeldPersistentNetwork, error) {
+	if !heldClaimID.MatchString(held) {
+		return hostruntime.HeldPersistentNetwork{}, errors.New("held network claim must be 32 lowercase hex digits")
+	}
+	return forwardingPreparedExceptHeld(ctx, path, held)
 }
 
 // VerifyIPv4ForwardingRolledBack verifies a completed same-boot rollback: the
