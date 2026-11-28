@@ -439,6 +439,21 @@ schema instead. The tables' owner, which is the control plane role, can still
 disable the triggers; that boundary is the SEC-07 role split (Q12). An older
 control plane cannot start against the upgraded database.
 
+Migration `0084` (reboot fence for snapshot and publication holds, register
+CKP-06 slice F1′) adds a `BEFORE INSERT OR UPDATE OR DELETE` row trigger,
+`reboot_fence_<table>`, to eight tables of 0020–0025:
+`snapshot_reservations`, `snapshot_publication_reservations`,
+`snapshot_transfer_references`, `snapshot_publication_dispatch` and
+`snapshot_publication_cancellations` (by the snapshot's source machine), and
+`snapshot_restore_references`, `publication_restore_references` and
+`publication_restore_aborts` (by the restored machine). A write of a row whose
+machine has a reboot retirement, or whose lineage does not resolve, fails with
+SQLSTATE `23514` and constraint `machine_reboot_recovery_fence`, as the 0047
+and 0062 fences do. It changes no row, column or existing trigger, and no
+product path that reboot admission leaves open is refused. A manual SQL release
+of a fenced machine's snapshot or restore hold is now refused. An older control
+plane cannot start against the upgraded database.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
