@@ -106,6 +106,12 @@ var rebootInventoryRootContextAudit = map[string]string{
 // directories under an owner or the root.
 var rebootInventoryNonFamilyLiterals = map[string]string{
 	"quarantine-source": "durableSyncDir label of a quarantine source parent",
+	// A false match since #802: the scan resolves the identifier of
+	// Mkdirat(statefd, key, 0700) in reboot_collection_linux.go (a
+	// function-local key) through the unrelated route-kind assignment
+	// key = "guest" in network_pool_restore_linux.go (inspectHeldPersistentNetwork). It names
+	// no directory.
+	"guest": "route-kind key of the held network's route check, matched through an unrelated local identifier",
 }
 
 // TestRebootInventoryFamilyAuditCoversWriters scans the runtime sources for
