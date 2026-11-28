@@ -303,6 +303,14 @@ func TestM5W3ppColdEndToEnd(t *testing.T) {
 	if l.unmounts != 1 || l.detaches != 1 || l.attached || l.mounted {
 		t.Fatalf("unmounts %d detaches %d", l.unmounts, l.detaches)
 	}
+	// 09b and 09c name the read-only attach plan bound, not the receipt's.
+	for step, want := range map[string][2]string{stepLabUnmount: {"mount_id", coldMountedID}, stepLabDetach: {"device", "/dev/loop5"}} {
+		_, detail, err := cf.env.readStep(step, "intent", sha)
+		var got map[string]string
+		if err != nil || json.Unmarshal(detail, &got) != nil || got[want[0]] != want[1] {
+			t.Fatalf("%s intent %s, want %s %s (%v)", step, detail, want[0], want[1], err)
+		}
+	}
 	// The archive holds the owner at its workspace path.
 	w := labArchiveTarget() + "/" + workspaceRel + "/fleet/" + a.Owner
 	got, err := os.ReadFile(cf.env.path(w + "/" + suspendIntentRel(a)))

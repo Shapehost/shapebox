@@ -3,6 +3,7 @@
 package serviceinstall
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -192,5 +193,36 @@ func TestRebootedBeforeKeepsTheRecordedSettings(t *testing.T) {
 	got.Values["ip_forward"] = 1
 	if before.Values["ip_forward"] != 0 {
 		t.Fatal("rebootedBefore aliases the record's settings")
+	}
+}
+
+// TestRuntimeDrainedExceptHeldChecksTheRuntimeFirst: the post-reset drain's
+// runtime half is the unmodified one (an owned namespace refuses before any
+// workspace walk), and the held claim must be one exact operation ID.
+func TestRuntimeDrainedExceptHeldChecksTheRuntimeFirst(t *testing.T) {
+	skip := []string{"fleet/833f57058976630f998b5fa73aa01e71", "fleet/833f57058976630f998b5fa73aa01e71.json"}
+	for _, held := range []string{"", "833f5705", strings.Repeat("A", 32), "../" + strings.Repeat("a", 29)} {
+		if e := VerifyForwardingRuntimeDrainedExceptHeld(context.Background(), skip, held); e == nil {
+			t.Fatalf("held %q passed", held)
+		}
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("root required for the /run/netns fixture")
+	}
+	if e := os.MkdirAll("/run/netns", 0o755); e != nil {
+		t.Fatal(e)
+	}
+	ns, e := os.CreateTemp("/run/netns", "ac-persistent-test-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	ns.Close()
+	defer os.Remove(ns.Name())
+	e = VerifyForwardingRuntimeDrainedExceptHeld(context.Background(), skip, "833f57058976630f998b5fa73aa01e71")
+	if e == nil || !strings.Contains(e.Error(), "owned runtime namespace") {
+		t.Fatalf("an owned namespace: %v", e)
+	}
+	if e = forwardingRuntimeResidue(context.Background()); e == nil || !strings.Contains(e.Error(), "owned runtime namespace") {
+		t.Fatalf("the residue half: %v", e)
 	}
 }
