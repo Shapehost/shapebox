@@ -168,11 +168,10 @@ const (
 	RecoveryRefusalRestartOwnershipHistory = "restart_ownership_history"
 	// RecoveryRefusalSnapshotPublicationHistory: snapshot-restores,
 	// publication-import-allocation and the owner-root restore and import
-	// markers. These records bind a restored or imported machine to its
-	// snapshot or publication; their adapter is slice R1 (CKP-06
-	// remainder). paired-snapshots, snapshot-exports and
-	// publication-import-aborts are the node-held class since slice S1
-	// (reboot_inventory_node_held_linux.go).
+	// markers. These records bind a restored or imported machine to the
+	// snapshot or publication it was restored from; their adapter is slice
+	// R1 of docs/design/reboot-inventory-remaining-families.md (CKP-06
+	// remainder).
 	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
 )
 
@@ -200,6 +199,9 @@ var inventoryRefusedOwnerFamilies = map[string]string{
 var inventoryRefusedRootContexts = map[string]string{
 	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// paired-snapshots, snapshot-exports and publication-import-aborts are
+	// the node-held artifact class since CKP-06 S1
+	// (reboot_inventory_node_held_linux.go).
 }
 
 // Refusal reasons of the qualification provenance adapter

@@ -9,6 +9,16 @@ import (
 	"strings"
 )
 
+// validateRootArtifacts validates the registered root's unowned record
+// directories: qualification provenance (CKP-06 P1), then the node-held
+// artifact class (S1).
+func (s *recoveryInventorySnapshot) validateRootArtifacts(q RecoveryInventoryRequest, root RecoveryRootComponent) error {
+	if e := s.validateQualificationProvenance(q, root); e != nil {
+		return e
+	}
+	return s.validateNodeHeldArtifacts(q)
+}
+
 // validateNodeHeldArtifacts accepts the registered root's paired-snapshots,
 // snapshot-exports and publication-import-aborts directories as the
 // node-held artifact class (CKP-06 S1,

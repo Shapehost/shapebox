@@ -111,10 +111,7 @@ type RecoveryGraphNode struct {
 	// Transition is the version 3 typed binding of a cross-generation
 	// transition record (design §4.6). Versions 1 and 2 never carry it.
 	Transition *RecoveryTransitionBinding `json:"transition,omitempty"`
-	// Snapshot, SnapshotExport and ImportAbort are the node-held artifact
-	// bindings (CKP-06 S1, reboot_node_held.go). Each is set only on a node
-	// of its own ownerless kind; every other node carries none, so a graph
-	// without node-held records is byte-identical to one before S1.
+	// Node-held artifact bindings (CKP-06 S1, reboot_node_held.go).
 	Snapshot       *RecoverySnapshotBinding       `json:"snapshot,omitempty"`
 	SnapshotExport *RecoverySnapshotExportBinding `json:"snapshot_export,omitempty"`
 	ImportAbort    *RecoveryImportAbortBinding    `json:"import_abort,omitempty"`
@@ -132,10 +129,7 @@ func (n RecoveryGraphNode) valid() bool {
 	default:
 		return false
 	}
-	if !nodeHeldNodeValid(n) {
-		return false
-	}
-	if (n.Kind == "qualification-provenance") != strings.HasPrefix(n.Path, qualificationProvenanceDirectory+"/") {
+	if (n.Kind == "qualification-provenance") != strings.HasPrefix(n.Path, qualificationProvenanceDirectory+"/") || !nodeHeldNodeValid(n) {
 		return false
 	}
 	if n.Kind == "qualification-provenance" && (n.OwnerOperationID != "" || !qualificationProvenanceNodeValid(n)) {
@@ -378,9 +372,8 @@ func (g RecoveryGraph) wellFormed() bool {
 		if !e.valid() || e.key() <= last || !paths[e.From] || !paths[e.To] {
 			return false
 		}
-		// Qualification provenance is unbound root context (CKP-06 P1): no
-		// edge may give it, or take from it, any binding.
-		// Node-held artifacts (CKP-06 S1) are preserved, never selected.
+		// Qualification provenance (CKP-06 P1) and node-held artifacts (S1)
+		// are unbound: no edge may give them, or take from them, a binding.
 		if strings.HasPrefix(e.From, qualificationProvenanceDirectory+"/") || strings.HasPrefix(e.To, qualificationProvenanceDirectory+"/") || nodeHeldPath(e.From) || nodeHeldPath(e.To) {
 			return false
 		}

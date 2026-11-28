@@ -276,10 +276,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	if e := snapshot.validateQualification(q, &graph); e != nil {
 		return empty, e
 	}
-	if e := snapshot.validateQualificationProvenance(q, root); e != nil {
-		return empty, e
-	}
-	if e := snapshot.validateNodeHeldArtifacts(q); e != nil {
+	if e := snapshot.validateRootArtifacts(q, root); e != nil {
 		return empty, e
 	}
 	claims := map[string]RecoveryOwnerClaim{}

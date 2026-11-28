@@ -169,7 +169,9 @@ func nodeHeldKind(kind string) bool {
 	return kind == recoverySnapshotKind || kind == recoverySnapshotExportKind || kind == recoveryImportAbortKind
 }
 
-// nodeHeldNodeValid is the per-node rule of the class. A node of another kind
+// nodeHeldNodeValid is the per-node rule of the class. The bindings are set
+// only on a node of the class's ownerless kinds, so a graph without
+// node-held records is byte-identical to one before S1. A node of another kind
 // carries no binding and lies outside the class's directories. A class node is
 // ownerless, root-owned 0600, of its writer's size, at a member path of its
 // own directory whose identifier equals its binding's.

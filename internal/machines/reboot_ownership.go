@@ -35,10 +35,7 @@ type RebootOwnershipClosure struct {
 	Lineages             []RebootOwnerLineage             `json:"lineages,omitempty"`
 	Transitions          []RebootTransitionClosure        `json:"transitions,omitempty"`
 	CleanedTransitions   []RebootCleanedTransitionClosure `json:"cleaned_transitions,omitempty"`
-	// Snapshots (closure version 3, CKP-06 S1) lists the node's paired
-	// snapshots the registration binds as node-held artifacts, by ID. It is
-	// set only when the graph carries one; registration preserves them.
-	Snapshots []RebootSnapshotBinding `json:"snapshots,omitempty"`
+	Snapshots []RebootSnapshotBinding `json:"snapshots,omitempty"` // closure v3, CKP-06 S1 (reboot_node_held.go)
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP
