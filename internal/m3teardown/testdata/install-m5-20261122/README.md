@@ -3,8 +3,9 @@
 The W2′ installation (REV_S2 re-freeze step 8) ran on lab02 in runbook part D
 on 2026-11-22 (`docs/reports/m5-lab02-w2p-2026-11-22.md`). It is a fresh
 install from release A2 (`REV_S2` `49a1a075`). This directory freezes the
-exact bytes that r4 binds as `InstallM520261122` in `../../m5.go`; that
-installation is `CurrentM5`:
+exact bytes that r4 binds as `InstallM520261122` in `../../m5.go`. That
+installation was `CurrentM5` until REV_S3 step 9 bound the W2″ install
+(`../install-m5-20261127/`); it is now a record:
 
 | File | SHA-256 | Bound to |
 | --- | --- | --- |
@@ -13,9 +14,12 @@ installation is `CurrentM5`:
 | `checkpoint_transition_handoff.py` | `407fc408beb5d655189a838c15af6aeaac7dfe65ca8b656f5ca92828f72b85ff` | `HandoffToolSHA256` (`HT`, sealed at W4 H.1; unchanged by the re-freeze, G12 D6). Also the handoff receipt keys (`handoffReceipt`, `handoffConfig`) |
 | `checkpoint_transition_delivery.py` | `ec0c353235ebdd73622ef86751b37d267cc01f45b504bf30b7af290e8a66b814` | `DeliveryToolSHA256` (`DT`, sealed again at W3′ F.0; unchanged, G12 D6) |
 
-`TestM5InstallInputsAreFrozen` requires each live file under `scripts/lab/`
-to equal its copy here **byte for byte**. A change to any of them needs its
-own re-pin and a new frozen copy. The first install's copies in
+`TestM5InstallInputsAreFrozen` required each live file under `scripts/lab/`
+to equal its copy here **byte for byte** until REV_S3 step 6b re-pinned the
+G3 tool for release A3. Since step 9 it compares the live files with
+`../install-m5-20261127/`, and this copy may differ from that one only inside
+the G3 tool's release-pin regions and by the two test rewrites
+(`m5REVS3Rewrites`). The first install's copies in
 `../install-m5-20261121/` are history: they stay bound to `InstallM520261120`
 and are compared with this directory only to check that they differ only in
 the G3 tool's release-pin regions.

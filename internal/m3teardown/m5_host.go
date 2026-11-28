@@ -159,8 +159,10 @@ type M5Host interface {
 	// (deadNodeQuery, read-only).
 	DeadNodeState(context.Context) (DeadNodeEvidence, error)
 	// WorkspaceDrainedExcept runs the workspace drain verifier without the
-	// exact fleet entries named (serviceinstall, read-only).
-	WorkspaceDrainedExcept(ctx context.Context, skip []string) error
+	// exact fleet entries named (serviceinstall, read-only); held, when not
+	// empty, is the one active pool allocation it may see (the w3pp-e4 live
+	// VMM's).
+	WorkspaceDrainedExcept(ctx context.Context, skip []string, held string) error
 }
 
 func (e *Env) m5Host() (M5Host, error) {

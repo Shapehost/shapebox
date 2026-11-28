@@ -140,6 +140,11 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 		h.units[unit] = u
 		delete(h.procs, pid)
 		h.running = remove(h.running, unit)
+		if h.lab != nil && h.lab.onStop[unit] != nil {
+			// What the unit's own shutdown does (the w3pp-e4 helper fences
+			// its live VMM).
+			h.lab.onStop[unit]()
+		}
 		switch unit {
 		case HelperUnit:
 			os.RemoveAll(h.env.path(HelperRuntimeDir))

@@ -92,6 +92,8 @@ var rebootFenceExemptTables = map[string]string{
 	// administrator's record of which node holds which bucket credential:
 	// node scoped, no machine lineage, and in S1 they grant nothing.
 	"snapshot_publication_credential_holders": "administrator record of a node's bucket credential role; node scoped, no machine lineage",
+	// The release security floor (0083, REL-05 A3) is installation scoped.
+	"release_security_floor": "installation-scoped release security floor; no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

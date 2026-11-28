@@ -181,3 +181,36 @@ func TestAuditHeadLockTimeoutValidation(t *testing.T) {
 		}
 	}
 }
+
+// OPS-12 O2: outbox_alert_table_bytes has no default (design Q5); an
+// explicit value must lie in 1 MiB..64 TiB, and the key round-trips through
+// the strict loader.
+func TestOutboxAlertTableBytesValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key"}
+	if c.OutboxAlertTableBytes != 0 {
+		t.Fatal("default threshold")
+	}
+	for _, ok := range []int64{0, 1 << 20, 10 << 30, 1 << 46} {
+		c.OutboxAlertTableBytes = ok
+		if err := c.Validate(); err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, bad := range []int64{-1, 1, 1<<20 - 1, 1<<46 + 1} {
+		c.OutboxAlertTableBytes = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	dir := t.TempDir()
+	for value, want := range map[string]int64{"": 0, `,"outbox_alert_table_bytes":1073741824`: 1 << 30} {
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load(path)
+		if err != nil || loaded.OutboxAlertTableBytes != want {
+			t.Fatal(value, loaded.OutboxAlertTableBytes, err)
+		}
+	}
+}

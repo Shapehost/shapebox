@@ -23,9 +23,9 @@ func mbSection(t *testing.T) (mb, w5, w3p, w4 string) {
 	}
 	rb := read("../../docs/runbooks/m5-lab02-installed-transition.md")
 	start := strings.Index(rb, "### M-B. Abandon teardown of the W5-stuck")
-	end := strings.Index(rb, "### r4 and the lab filesystem")
+	end := strings.Index(rb, "### M-C: abandon teardown of the W3″-stuck installation")
 	if start < 0 || end < start {
-		t.Fatal("runbook has no M-B section before \"r4 and the lab filesystem\"")
+		t.Fatal("runbook has no M-B section before M-C's")
 	}
 	return rb[start:end], read("../../docs/reports/m5-lab02-w5-2026-11-23.md"), read("../../docs/reports/m5-lab02-w3p-2026-11-22.md"), read("../../docs/reports/m5-lab02-w4-2026-11-22.md")
 }
