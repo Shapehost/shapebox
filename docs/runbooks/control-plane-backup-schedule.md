@@ -123,6 +123,7 @@ and bounds only). Unknown fields are refused.
   "verify_database_url_file": "/etc/agents-cloud/backup-verify.url",
   "encryption_key_file": "/etc/agents-cloud/backup.key",
   "metrics_textfile": "/var/lib/agents-cloud-backup-metrics/agents_cloud_backup.prom",
+  "custody_identity_file": "/etc/agents-cloud/custody-identity.json",
   "timeout": "1h",
   "retention": {
     "daily": 7,
@@ -142,6 +143,7 @@ and bounds only). Unknown fields are refused.
 | `verify_database_url_file` | yes | Scratch server URL file (above) |
 | `encryption_key_file` | no | Seal every verified entry |
 | `metrics_textfile` | no | `.prom` file for a node_exporter textfile collector; its directory must not be group/world writable |
+| `custody_identity_file` | no | The public `custody-identity.json` that `export-keys --identity-output` wrote for the newest key bundle, copied here by the custodian (owned by root or the job user, not group/world writable). See [key bundle check](#key-bundle-check) |
 | `timeout` | no | Whole-run limit, 1m–24h, default 1h |
 | `retention.daily`, `retention.weekly` | yes | See [retention](#retention); `daily` 1–366, `weekly` 0–520 |
 | `retention.max_total_bytes` | yes | Bound on the bytes of all entries, at least 1 GiB |
@@ -151,6 +153,48 @@ and bounds only). Unknown fields are refused.
 
 The values above are an example, not a recommendation: the retention
 policy is decision D-06.
+
+### Key bundle check
+
+The key bundle is not scheduled (see the table above), so nothing tells
+the operator when it stops matching. That happens after any change of the
+authority keys: a fenced restore, which makes fresh keys (OPS-05 K1), or a
+CA or execution-key rotation. From then on a takeover restore of every new
+backup refuses the newest bundle, and nobody finds out until a takeover is
+needed (OPS-05 K6, [design §4.4](../design/authority-key-rotation.md#44-takeover-and-backups-across-rotations)).
+
+```sh
+# By the custodian, with every key export:
+control-plane-recovery export-keys --config /etc/agents-cloud/server.json \
+  --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle \
+  --identity-output /CUSTODY/custody-identity-YYYYMMDD.json
+# Copy the public identity (not the bundle) to the control-plane host:
+install -o root -g root -m 0644 custody-identity-YYYYMMDD.json /etc/agents-cloud/custody-identity.json
+```
+
+The identity file holds no key material. It holds the bundle's public
+header (key fingerprints, source origin, wrapping-key ID, creation time) and
+the bundle file's SHA-256. With `custody_identity_file` set, every run that
+produces a verified entry compares the key identity recorded in that
+entry's manifest with the file. It uses the same comparison a takeover
+makes when it opens the bundle: the node CA certificate hash and the
+execution public key. The result goes into `status.json` as
+`key_identity.result`:
+
+| Result | Meaning | Run exit |
+|---|---|---|
+| `exported` | The bundle holds this entry's keys | 0 |
+| `unexported` | It does not (`key_identity_unexported`): export the keys again and replace the file | non-zero; the verified entry is kept and counted |
+| `unavailable` | The file could not be read or is malformed (`custody_identity_unavailable: …`) | non-zero; the verified entry is kept |
+| `skipped` | The run produced no verified entry, so nothing was compared | non-zero (the run itself failed) |
+
+The textfile carries `agents_cloud_backup_key_identity_check_configured`
+and `agents_cloud_backup_key_identity_unexported`, and
+[`AgentsCloudBackupKeyIdentityUnexported`](alerts.md#agentscloudbackupkeyidentityunexported)
+fires on the second. Without the setting, `status.json` has no
+`key_identity` and both gauges read 0. A release without this setting refuses a schedule
+configuration that names it, because unknown fields are refused. Update the
+release before you add the field.
 
 ### 4. Install the units
 

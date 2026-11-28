@@ -908,6 +908,25 @@ the job's clock; it is kept but not ranked), or the stored bytes exceed
    backup alone is larger than the bound (it is never deleted to meet it):
    raise `max_total_bytes` or add space.
 
+### AgentsCloudBackupKeyIdentityUnexported
+
+The last verified backup records authority keys (node CA certificate,
+execution public key) that the bundle named by `custody_identity_file` does
+not hold, or that custody identity could not be read. A **takeover**
+restore of today's backups would refuse that bundle. A fenced restore never
+opens a bundle and is unaffected. The backups themselves are verified and
+kept ([key bundle check](control-plane-backup-schedule.md#key-bundle-check)).
+
+1. Read `key_identity` in `status.json`: `unexported` means the keys
+   changed since the last export, for example after a fenced restore or a
+   rotation. `unavailable` gives the reason the file could not be read
+   (missing, writable by others, malformed).
+2. For `unexported`, the custodian runs `export-keys … --identity-output`
+   inside custody and copies the new public identity to
+   `custody_identity_file`. Keep the old bundle as long as the backups that
+   name its keys (`verify-key-bundle` tells which backup a bundle serves).
+3. The alert clears after the next run that reports `exported`.
+
 ### AgentsCloudBackupOffsiteStale
 
 An off-site hook is configured and has not succeeded for over 26 hours.

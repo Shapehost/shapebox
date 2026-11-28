@@ -46,7 +46,14 @@ receipts, and after a fenced restore the startup gate refuses any loaded CA, act
 verify-only, that has the source CA's key. A receipt without the field (older restore, or a
 backup from an older release) keeps the certificate-hash comparison, so a CA re-signed with the
 source key still passes there. K0's last pin, the helper reading its runtime trust once, is
-added too. K3–K8 (and the rest of K6) are not built either. The INS-01 amendment that K3 and
+added too. **The custody-identity part of K6 is built** (OPS-05 K6, this PR's branch
+`t3/security-finding-source-fix`): `export-keys --identity-output` writes the public
+`custody-identity.json` of the bundle (§4.4, "Unexported identity"), and the scheduled backup's
+optional `custody_identity_file` compares each verified entry's recorded keys with it, using the
+takeover's own bundle comparison. It reports `key_identity` in `status.json`, exits non-zero and
+keeps the entry on a mismatch, and exports
+`agents_cloud_backup_key_identity_unexported` for `AgentsCloudBackupKeyIdentityUnexported` (§6.2).
+K3–K8 (and the rest of K6: `KeyIdentity`/bundle v2 and `rotation_due`) are not built either. The INS-01 amendment that K3 and
 K4 depend on is proposed as a dated addendum, `docs/design/node-service-upgrade.md` §7
 (2026-11-27, Proposed). Its code citations are against `52e1c54b`. §2.4, §3.3 and §7.1 below
 point to it.
@@ -720,7 +727,7 @@ only registered metrics.
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool | yes | INS-01 U3a (journal, chain and class (i)) to reach installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3a; the INS-01 amendment for the reload-only class (i-R), proposed as INS-01 §7.4 (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
-| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key | no | K2 |
+| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** (`export-keys --identity-output`, `custody_identity_file`, `AgentsCloudBackupKeyIdentityUnexported`) | no | K2 |
 | K7 | Successor key and promotion statement (optional) | yes | Q8, D-04 |
 | K8 | Lab drills on lab02: CA rotation R0–R4 with one node offline across R2; execution rotation E0–E4 with a suspended checkpoint and an in-flight transition; fenced restore with fresh authority | — | K1–K5 |
 
