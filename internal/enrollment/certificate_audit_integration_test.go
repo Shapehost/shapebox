@@ -202,10 +202,30 @@ func TestAuditCertificateRecoveryIssueRedeemCancel(t *testing.T) {
 	if cancel.ActorKind != "user" || cancel.ActorID != "admin" || !cancel.Admin || cancel.Reason != CancelCompromised || cancel.TargetKind != "node" || cancel.Outcome != "succeeded" || !reflect.DeepEqual(cancel.Details, map[string]any{"recovery_id": b.ticket.ID, "ticket_state": RecoveryTicketPending}) {
 		t.Fatalf("cancel event %+v", cancel)
 	}
-	if countAuditAction(t, ctx, db, "certificate.recovery.cancel") != 1 || countAuditAction(t, ctx, db, "certificate.recovery.issue") != 2 || countAuditAction(t, ctx, db, "certificate.recovery.redeem") != 1 {
+	// A ticket cancelled after its expiry records its typed state, expired.
+	c := issueExpiredRecovery(t, s, db, ctx, "c")
+	if _, e = db.ExecContext(ctx, `UPDATE node_certificate_recoveries SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, c.ticket.ID); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := s.CancelCertificateRecovery(ctx, "admin", c.node, c.ticket.ID, CancelWithdrawn); e != nil || got.TicketState != RecoveryTicketExpired {
+		t.Fatal("expired cancel", got, e)
+	}
+	expired := oneAuditEvent(t, certificateAudit(t, ctx, db, "certificate.recovery.cancel", c.node), "expired cancel")
+	if expired.Reason != CancelWithdrawn || !reflect.DeepEqual(expired.Details, map[string]any{"recovery_id": c.ticket.ID, "ticket_state": RecoveryTicketExpired}) {
+		t.Fatalf("expired cancel event %+v", expired)
+	}
+	if countAuditAction(t, ctx, db, "certificate.recovery.cancel") != 2 || countAuditAction(t, ctx, db, "certificate.recovery.issue") != 3 || countAuditAction(t, ctx, db, "certificate.recovery.redeem") != 1 {
 		t.Fatal("event counts")
 	}
-	noSecretInChain(t, ctx, db, a.ticket.Token, b.ticket.Token, "recover-a", "recover-b")
+	noSecretInChain(t, ctx, db, a.ticket.Token, b.ticket.Token, c.ticket.Token, "recover-a", "recover-b", "recover-c")
+	// Nor the stored token hashes, as hex.
+	for _, token := range []string{a.ticket.Token, b.ticket.Token, c.ticket.Token} {
+		h, e := recoveryToken(token)
+		if e != nil {
+			t.Fatal(e)
+		}
+		noSecretInChain(t, ctx, db, hex.EncodeToString(h))
+	}
 }
 
 // SEC-07 S3: artifact policy creation records the administrator and the
