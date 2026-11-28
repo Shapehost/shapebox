@@ -325,7 +325,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return nil, errors.New("state directory must be private and owned")
+		return nil, errUnsafeStateDirectory
 	}
 	fd, err := syscall.Open(filepath.Join(c.StateDirectory, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {

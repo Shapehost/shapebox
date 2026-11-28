@@ -468,6 +468,10 @@ against the upgraded database.
 
 ## Rollback limits
 
+- Scheduled control-plane backup with `custody_identity_file`
+  ([key bundle check](../runbooks/control-plane-backup-schedule.md#key-bundle-check)):
+  an older release refuses the schedule configuration, so every run takes no
+  backup. Remove the field before you roll the control-plane host back.
 - Node services: no rollback or uninstall command. A failed apply keeps its
   intent and every owned file ([install](install.md#what-apply-does)).
 - Managed IPv4 forwarding is the only installer change with an explicit

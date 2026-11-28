@@ -79,3 +79,14 @@ groups:
           summary: "No off-site backup copy has succeeded for over 26 hours"
           description: "An off-site hook is configured on {{ $labels.instance }} but its last success was {{ $value | humanizeDuration }} ago. Local backups continue; a loss of the host now would lose them too."
           runbook_url: docs/runbooks/alerts.md#agentscloudbackupoffsitestale
+
+      - alert: AgentsCloudBackupKeyIdentityUnexported
+        expr: agents_cloud_backup_key_identity_unexported == 1
+        for: 5m
+        labels:
+          severity: warning
+          component: control-plane-backup
+        annotations:
+          summary: "The newest exported key bundle does not hold the keys of today's backups"
+          description: "The last verified backup on {{ $labels.instance }} records authority keys that the bundle named by custody_identity_file does not hold, or that custody identity could not be read. A takeover restore of today's backups would refuse that bundle; a fenced restore is unaffected. Export the keys again."
+          runbook_url: docs/runbooks/alerts.md#agentscloudbackupkeyidentityunexported

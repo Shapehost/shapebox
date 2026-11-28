@@ -87,15 +87,19 @@ func CreatePrivateFile(path string, data []byte) error { return createPrivateFil
 
 // createPrivateFile exclusively creates a 0600 file, writes data, fsyncs the
 // file and its directory. It never replaces an existing path.
-func createPrivateFile(path string, data []byte) error {
+func createPrivateFile(path string, data []byte) error { return createFile(path, data, 0o600) }
+
+// createFile is createPrivateFile with an explicit mode, for public outputs
+// (a custody identity is 0644) that keep every other output rule.
+func createFile(path string, data []byte, mode os.FileMode) error {
 	if err := guardOutputParent(path); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
 	if err != nil {
 		return errors.New("output already exists or cannot be created")
 	}
-	if err = f.Chmod(0o600); err == nil {
+	if err = f.Chmod(mode); err == nil {
 		_, err = f.Write(data)
 	}
 	if err == nil {
