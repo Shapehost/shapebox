@@ -122,17 +122,17 @@ func TestColdMountOK(t *testing.T) {
 		t.Fatal("the read-only mount refused")
 	}
 	for name, edit := range map[string]func(m *LabMount){
-		"rw":             func(m *LabMount) { m.Options = []string{"rw", "nosuid", "nodev", "noexec"} },
-		"rw and ro":      func(m *LabMount) { m.Options = append(m.Options, "rw") },
-		"dev":            func(m *LabMount) { m.Options = []string{"ro", "nosuid", "noexec"} },
-		"suid":           func(m *LabMount) { m.Options = []string{"ro", "nodev", "noexec"} },
-		"exec":           func(m *LabMount) { m.Options = []string{"ro", "nodev", "nosuid"} },
-		"recovery":       func(m *LabMount) { m.SuperOptions = []string{"ro", "prjquota"} },
-		"super rw":       func(m *LabMount) { m.SuperOptions = []string{"rw", "norecovery"} },
+		"rw":              func(m *LabMount) { m.Options = []string{"rw", "nosuid", "nodev", "noexec"} },
+		"rw and ro":       func(m *LabMount) { m.Options = append(m.Options, "rw") },
+		"dev":             func(m *LabMount) { m.Options = []string{"ro", "nosuid", "noexec"} },
+		"suid":            func(m *LabMount) { m.Options = []string{"ro", "nodev", "noexec"} },
+		"exec":            func(m *LabMount) { m.Options = []string{"ro", "nodev", "nosuid"} },
+		"recovery":        func(m *LabMount) { m.SuperOptions = []string{"ro", "prjquota"} },
+		"super rw":        func(m *LabMount) { m.SuperOptions = []string{"rw", "norecovery"} },
 		"super rw and ro": func(m *LabMount) { m.SuperOptions = append(m.SuperOptions, "rw") },
-		"ext4":           func(m *LabMount) { m.FSType = "ext4" },
-		"another device": func(m *LabMount) { m.Source = "/dev/loop6" },
-		"no mount ID":    func(m *LabMount) { m.MountID = "" },
+		"ext4":            func(m *LabMount) { m.FSType = "ext4" },
+		"another device":  func(m *LabMount) { m.Source = "/dev/loop6" },
+		"no mount ID":     func(m *LabMount) { m.MountID = "" },
 	} {
 		m := coldTestMount()
 		edit(&m)

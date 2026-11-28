@@ -154,7 +154,7 @@ func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{"installation: m5-20261127\n", "ABANDON w3pp-e4-cold", "18e165293dc108eebe67b43ae7f0e966", "1189de3d0c794ec624593da772dc2cd2 suspending",
 		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "ac_m5_4a3825f4b439", "no G4 fault record, delivery or handoff stage", "suspend-intent.json",
-		"boot a185ab02-cb3d-4dd0-a176-66f6d902332f (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "ro,norecovery,prjquota,nodev,nosuid,noexec",
+		"boot a185ab02-cb3d-4dd0-a176-66f6d902332f (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "ro,norecovery,nodev,nosuid,noexec",
 		"losetup --find --show --read-only", "no network-recover", "no 02q", "exactly 2451 bytes", "exactly 14749 bytes"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist lacks %q:\n%s", want, text)

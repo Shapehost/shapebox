@@ -544,9 +544,13 @@ func TestAbandonQueryW3ppColdShape(t *testing.T) {
 	differs("a suspend receipt",
 		[]any{`UPDATE machine_checkpoints SET suspend_receipt='{}' WHERE id=$1`, a.Checkpoint},
 		[]any{`UPDATE machine_checkpoints SET suspend_receipt=NULL WHERE id=$1`, a.Checkpoint})
+	// One active checkpoint per machine (the schema's machine_checkpoint_active):
+	// a second one is another machine's.
+	replica([]any{`INSERT INTO machines(id,project_id,node_id,template_id,desired_state,observed_state,generation,assignment_id,assignment_epoch,operation_id,current_operation_id,node_generation_sha256) VALUES(repeat('e',32),'p',$1,'tpl','deleted','deleted',1,repeat('f',32),1,repeat('a',32),repeat('a',32),repeat('9',64))`, a.Node})
 	differs("a second checkpoint",
-		[]any{`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,discovery_result,suspend_command) VALUES(repeat('c',32),'p',$1,$2,'u',$3,repeat('d',32),'suspending','{}',clock_timestamp(),'{}','{}'::jsonb)`, a.Machine, a.Node, a.Owner},
+		[]any{`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,discovery_result,suspend_command) VALUES(repeat('c',32),'p',repeat('e',32),$1,'u',repeat('a',32),repeat('d',32),'suspending','{}',clock_timestamp(),'{}','{}'::jsonb)`, a.Node},
 		[]any{`DELETE FROM machine_checkpoints WHERE id=repeat('c',32)`})
+	replica([]any{`DELETE FROM machines WHERE id=repeat('e',32)`})
 	differs("a cold recovery",
 		[]any{`INSERT INTO machine_checkpoint_cold_recoveries(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,source_disk_mib) VALUES(repeat('7',32),$1,'p',$2,$3,'u','{}',3072)`, a.Checkpoint, a.Machine, a.Node},
 		[]any{`DELETE FROM machine_checkpoint_cold_recoveries WHERE operation_id=repeat('7',32)`})
