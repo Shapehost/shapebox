@@ -333,7 +333,13 @@ func TestRebootRegistrationNodeHeldScopeRefusals(t *testing.T) {
 		})},
 		"ready released":                             {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=clock_timestamp() WHERE snapshot_id='` + nhReady + `'`}},
 		"deleted held":                               {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=NULL WHERE snapshot_id='` + nhDeleted + `'`}},
-		"reservation missing":                        {g: f.g, statements: []string{`ALTER TABLE snapshot_reservations DISABLE TRIGGER USER`, `DELETE FROM snapshot_reservations WHERE snapshot_id='` + nhReady + `'`}},
+		// A scoped row without its reservation and without a host set, of a
+		// machine that is no graph owner: only the row count sees it, because
+		// the join drops it.
+		"reservation missing": {g: f.g, statements: []string{
+			`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES('40000000000000000000000000000007','` + execProject + `','snapshot.create','nh-7',decode(repeat('a',64),'hex'),'{}')`,
+			`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) SELECT '10000000000000000000000000000007',project_id,'restored',node_id,template_id,'40000000000000000000000000000007','ready','{}','{}',repeat('a',64),clock_timestamp() FROM disk_snapshots WHERE id='` + nhReady + `'`,
+		}},
 		"publication pending":                        {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='pending' WHERE id='` + nhReleased + `'`}},
 		"publication verified":                       {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='verified' WHERE id='` + nhReleased + `'`}},
 		"publication canceling":                      {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='canceling',canceled_at=NULL WHERE id='` + nhCanceled + `'`}},
