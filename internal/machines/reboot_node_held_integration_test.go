@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -416,4 +417,101 @@ func TestRebootRegistrationNodeHeldScopeRefusals(t *testing.T) {
 	// The fixture itself shows what is out of scope: snapshot 4 (deleted,
 	// host tombstone gone) and the publication canceled before dispatch
 	// carry no host set and are accepted.
+}
+
+// The scope rule reads only this node's rows (review of #806): another
+// node's ready snapshot of a machine that is no graph owner, its pending
+// publication and a requested import abort of a restore on that node are
+// neither bound nor refused here.
+func TestRebootRegistrationNodeHeldScopeIgnoresOtherNodes(t *testing.T) {
+	f := newRebootNodeHeldCP(t)
+	var template string
+	if e := f.db.QueryRowContext(f.ctx, `SELECT template_id FROM machines WHERE id=$1`, f.start.MachineID).Scan(&template); e != nil {
+		t.Fatal(e)
+	}
+	op := func(id, action string) string {
+		return fmt.Sprintf(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES('%s','%s','%s','%s',decode(repeat('a',64),'hex'),'{}')`, id, execProject, action, "nh-z-"+id)
+	}
+	const snap, publication, restore, abort = "1000000000000000000000000000000a", "2000000000000000000000000000000a", "3000000000000000000000000000000a", "3000000000000000000000000000000b"
+	other := []string{
+		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('node-z','lab','serial-z',decode(repeat('cd',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour')`,
+		op("4"+snap[1:], "snapshot.create"),
+		fmt.Sprintf(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) VALUES('%s','%s','restored','node-z','%s','%s','ready','{}','{}',repeat('a',64),clock_timestamp())`, snap, execProject, template, "4"+snap[1:]),
+		fmt.Sprintf(`INSERT INTO snapshot_reservations(snapshot_id,project_id,node_id,disk_mib) VALUES('%s','%s','node-z',1)`, snap, execProject),
+		op("5"+publication[1:], "snapshot.publish"),
+		fmt.Sprintf(`INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,issuer_user_id) VALUES('%s','%s','%s','%s','node-z','backend',repeat('a',64),'local',repeat('a',64),'{}',1,40,'pending','admin')`, publication, "5"+publication[1:], execProject, snap),
+		op(restore, "machine.restore"), op(abort, "machine.restore.abort"),
+		fmt.Sprintf(`INSERT INTO machines(id,project_id,template_id,operation_id,current_operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state) VALUES('restored-z','%s','%s','%s','%s','assignment-restored-z','node-z',repeat('d',64),1,1,'deleted','deleted')`, execProject, template, restore, restore),
+		fmt.Sprintf(`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES('%s','restored-z','node-z','assignment-restored-z',1,1,repeat('d',64))`, restore),
+		fmt.Sprintf(`INSERT INTO publication_restore_references(operation_id,publication_id,machine_id,node_id,project_id,issuer_user_id,staging_mib) VALUES('%s','%s','restored-z','node-z','%s','admin',40)`, restore, nhReleased, execProject),
+		fmt.Sprintf(`INSERT INTO publication_restore_aborts(operation_id,abort_operation_id,machine_id,abort,abort_sha256,requested_at) VALUES('%s','%s','restored-z','{}','%s',clock_timestamp())`, restore, abort, nhDigest('2')),
+	}
+	closure, e := f.validate(t, f.g, other...)
+	if e != nil {
+		t.Fatal("another node's rows refused this node", e)
+	}
+	if len(closure.Snapshots) != 2 {
+		t.Fatalf("closure %+v", closure.Snapshots)
+	}
+}
+
+// The scope rule reads its rows FOR SHARE (§3.1 b, concurrent change; review
+// of #806): a writer holding a scoped row blocks the registration, which then
+// reads the committed change and refuses. It never binds the stale state.
+func TestRebootRegistrationNodeHeldScopeWaitsForWriters(t *testing.T) {
+	f := newRebootNodeHeldCP(t)
+	cases := []struct{ name, write, undo string }{
+		{"snapshot", `UPDATE disk_snapshots SET state='deleting' WHERE id='` + nhReady + `'`, `UPDATE disk_snapshots SET state='ready' WHERE id='` + nhReady + `'`},
+		{"publication", `UPDATE snapshot_publications SET state='verified' WHERE id='` + nhReleased + `'`, `UPDATE snapshot_publications SET state='released' WHERE id='` + nhReleased + `'`},
+		{"abort", `UPDATE publication_restore_aborts SET receipt=NULL,receipt_sha256=NULL,released_at=NULL WHERE operation_id='` + nhRestore + `'`, `UPDATE publication_restore_aborts SET receipt='{}',receipt_sha256=decode('` + nhDigest('3') + `','hex'),released_at=clock_timestamp() WHERE operation_id='` + nhRestore + `'`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, e := f.validate(t, f.g); e != nil {
+				t.Fatal("fixture refused", e)
+			}
+			writer, e := f.db.BeginTx(f.ctx, nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer writer.Rollback()
+			if _, e = writer.ExecContext(f.ctx, c.write); e != nil {
+				t.Fatal(e)
+			}
+			in := f.registration(t, f.g)
+			done := make(chan error, 1)
+			go func() {
+				tx, e := f.db.BeginTx(f.ctx, nil)
+				if e != nil {
+					done <- e
+					return
+				}
+				defer tx.Rollback()
+				_, e = validateRebootOwnership(f.ctx, tx, in.Registration, in.Graph)
+				done <- e
+			}()
+			select {
+			case e = <-done:
+				t.Fatal("registration did not wait for the row writer", e)
+			case <-time.After(750 * time.Millisecond):
+			}
+			if e = writer.Commit(); e != nil {
+				t.Fatal(e)
+			}
+			select {
+			case e = <-done:
+				if !errors.Is(e, ErrConflict) {
+					t.Fatal("stale state bound", e)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("registration never finished")
+			}
+			if _, e = f.db.ExecContext(f.ctx, c.undo); e != nil {
+				t.Fatal(e)
+			}
+		})
+	}
+	if _, e := f.validate(t, f.g); e != nil {
+		t.Fatal("fixture refused after the writers", e)
+	}
 }
