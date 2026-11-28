@@ -142,8 +142,8 @@ The CKP-02 teardown planner shares the walk's name verdict, so it now admits the
 
 Tests:
 
-- `reboot_inventory_node_held_linux_test.go` writes a real retained root with the real writers. It holds a ready and a deleted snapshot (the pair is published by `publishSnapshotPairWithClone`, and the delete is `Snapshot`'s own), a released export (`BeginSnapshotExport`, `ReleaseSnapshotExport`), a canceled-before-begin export, and a before-Begin import abort (`AbortPublicationRestore`). The test checks the 18 nodes and their bindings: the export and abort digests equal `sha256(json(...))` of what the node reports. It also checks that the rest of the graph equals the same root without the class, that inspection changes no byte, that the live readers read every accepted state as terminal, and that empty class directories are accepted. It covers 11 unfinished cases and 45 tamper cases.
-- `reboot_node_held_test.go` covers the graph rules: the closed forms, the release from preparing, and 44 refusals.
+- `reboot_inventory_node_held_linux_test.go` writes a real retained root with the real writers. It holds a ready and a deleted snapshot (the pair is published by `publishSnapshotPairWithClone`, and the delete is `Snapshot`'s own), a released export (`BeginSnapshotExport`, `ReleaseSnapshotExport`), a canceled-before-begin export, and a before-Begin import abort (`AbortPublicationRestore`). The test checks the 18 nodes and their bindings: the export and abort digests equal `sha256(json(...))` of what the node reports. It also checks that the rest of the graph equals the same root without the class, that inspection changes no byte, that the live readers read every accepted state as terminal, and that empty class directories are accepted. It covers 11 unfinished cases and 48 tamper cases.
+- `reboot_node_held_test.go` covers the graph rules: the closed forms, the release from preparing, and 47 refusals.
 - The control-plane rule and the fence are PostgreSQL tests in `internal/machines/reboot_node_held_integration_test.go` and `migrations/reboot_node_held_snapshot_fence_integration_test.go`.
 
 ### Why the two new adapters are safe now
