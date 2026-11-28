@@ -952,7 +952,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   for design review.
 
 - **S3 account and registration producers**, built by
-  [#PR](https://github.com/ccycv/agents-cloud/pull/PR). Each is written by
+  [#811](https://github.com/ccycv/agents-cloud/pull/811). Each is written by
   `RecordAndCommit` as the last step of its action's transaction, after the action's own
   locks. Replays, refusals and no-op repeats record nothing.
   - `auth.password.change`: the user, under the auth session that authorized the

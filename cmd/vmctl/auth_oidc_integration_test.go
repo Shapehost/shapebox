@@ -116,11 +116,17 @@ func TestOIDCMappingCLIActualPostgreSQL(t *testing.T) {
 	if _, e = holder.ExecContext(ctx, `SELECT 1 FROM audit_chain_head FOR UPDATE`); e != nil {
 		t.Fatal(e)
 	}
+	started := time.Now()
 	e = localOIDCCommand(args, &out, executeLocalOIDC)
+	waited := time.Since(started)
 	_ = holder.Rollback()
 	audit.Configure(audit.Recorder{})
 	if e == nil || e.Error() != "OIDC mapping failed or outcome unknown; exact retries are safe" {
 		t.Fatal("unbind with the head held", e)
+	}
+	// The configured timeout, not the command's 30 s deadline, ended it.
+	if waited > 10*time.Second {
+		t.Fatal("unbind waited past the configured head lock timeout", waited)
 	}
 	if _, e = s.Authenticate(ctx, oidc.SessionToken); e != nil {
 		t.Fatal("the failed unbind revoked the session", e)
