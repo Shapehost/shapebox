@@ -136,4 +136,22 @@ func TestInspectHeldPersistentNetworkIsExactlyTheSetup(t *testing.T) {
 			}
 		})
 	}
+	// A qualification lane's allocation of the same ID is not a session's.
+	t.Run("a qualification allocation", func(t *testing.T) {
+		k := newPoolKernel()
+		ws := privatePoolWorkspace(t)
+		ns := "ac-qualification-" + id
+		k.addNamespace(ns)
+		q, e := NewPersistentNetwork(ws, id, ns)
+		if e != nil {
+			t.Fatal(e)
+		}
+		q.net.executor = k.run
+		if e = q.Setup(ctx, 61001); e != nil {
+			t.Fatal(e)
+		}
+		if h, e := inspectHeldPersistentNetwork(ctx, ws, id, k.run); e == nil || !strings.Contains(e.Error(), "not a complete active claim") {
+			t.Fatalf("accepted: %+v (%v)", h, e)
+		}
+	})
 }
