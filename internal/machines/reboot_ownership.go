@@ -84,6 +84,14 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 			manifests[id] = hash
 		}
 	}
+	// Node-held artifacts (CKP-06 S1): every paired snapshot and export
+	// reference of the node, bound one to one, read before the machine locks
+	// (lock order: rebootNodeHeldScope).
+	heldSnapshots, heldExports, heldAborts := hostruntime.RebootNodeHeldBindings(g)
+	nodeHeld, readyRaw, e := rebootNodeHeldBound(ctx, tx, registration.NodeID, heldSnapshots, heldExports)
+	if e != nil {
+		return empty, e
+	}
 	// The original generation is a scope boundary: no held machine on that exact
 	// authenticated generation may be silently omitted from the full fleet graph.
 	rows, e := tx.QueryContext(ctx, `SELECT m.id,m.project_id,m.operation_id,r.node_id,r.vcpus,r.memory_mib,r.disk_mib,r.compute_released_at IS NOT NULL FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE r.node_id=$1 AND r.released_at IS NULL AND EXISTS(SELECT 1 FROM machine_incarnations i WHERE i.machine_id=m.id AND i.node_generation_sha256=$2) ORDER BY m.id FOR UPDATE OF m,r`, registration.NodeID, registration.OldGenerationSHA256)
@@ -175,10 +183,8 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 			return empty, ErrConflict
 		}
 	}
-	// Node-held artifacts (CKP-06 S1): every paired snapshot, export
-	// reference and import abort of the node, bound one to one.
-	nodeHeld, readyRaw, e := rebootNodeHeldBound(ctx, tx, registration.NodeID, g)
-	if e != nil {
+	// Node-held import aborts (CKP-06 S1), after the machine locks.
+	if e = rebootNodeHeldAborts(ctx, tx, registration.NodeID, heldAborts); e != nil {
 		return empty, e
 	}
 	closure.Snapshots = nodeHeld

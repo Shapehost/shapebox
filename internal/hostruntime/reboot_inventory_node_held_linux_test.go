@@ -466,6 +466,28 @@ func TestRebootInventoryRefusesTamperedNodeHeldArtifacts(t *testing.T) {
 			r.writeJSON(t, r.snapshotPath(r.deleteID, "deleted"), c)
 			return r.snapshotPath(r.deleteID, "delete")
 		}, RecoveryRefusalSnapshotRecord},
+		// Review of #806: Snapshot deletes only under its intent's own
+		// source (sameSnapshotSource).
+		"delete of another source": {func(t *testing.T, r *inventoryNodeHeld) string {
+			var c SnapshotCommand
+			r.decode(t, r.snapshotPath(r.deleteID, "delete"), &c)
+			c.SourceMachineID = strings.Repeat("9", 32)
+			if !c.Valid() {
+				t.Fatal("tampered delete invalid")
+			}
+			r.writeJSON(t, r.snapshotPath(r.deleteID, "delete"), c)
+			r.writeJSON(t, r.snapshotPath(r.deleteID, "deleted"), c)
+			return r.snapshotPath(r.deleteID, "delete")
+		}, RecoveryRefusalSnapshotRecord},
+		// The deleted form keeps seals.json without disks, so only the seal
+		// rule binds it (publishSnapshotPair never seals inode 0).
+		"deleted seals without inode": {func(t *testing.T, r *inventoryNodeHeld) string {
+			var p snapshotPairSeal
+			r.decode(t, r.snapshotPath(r.deleteID, "seals.json"), &p)
+			p.Data.Inode = 0
+			r.writeJSON(t, r.snapshotPath(r.deleteID, "seals.json"), p)
+			return r.snapshotPath(r.deleteID, "seals.json")
+		}, RecoveryRefusalSnapshotRecord},
 		"delete before ready": {func(t *testing.T, r *inventoryNodeHeld) string {
 			r.remove(t, r.snapshotPath(r.deleteID, "ready"))
 			return r.snapshotPath(r.deleteID, "delete")
@@ -602,6 +624,16 @@ func TestRebootInventoryRefusesTamperedNodeHeldArtifacts(t *testing.T) {
 			}
 			return r.exportPath(r.exported.PublicationID, "preparing")
 		}, RecoveryRefusalSnapshotExportRecord},
+		// Review of #806: BeginSnapshotExport binds the command to the
+		// snapshot's own node and project.
+		"export of another node": {func(t *testing.T, r *inventoryNodeHeld) string {
+			r.rewriteExport(t, func(c *ExportCommand) { c.NodeID = "other-node" })
+			return r.exportPath(r.exported.PublicationID, "preparing")
+		}, RecoveryRefusalSnapshotExportRecord},
+		"export of another project": {func(t *testing.T, r *inventoryNodeHeld) string {
+			r.rewriteExport(t, func(c *ExportCommand) { c.ProjectID, c.Source.ProjectID = "other-project", "other-project" })
+			return r.exportPath(r.exported.PublicationID, "preparing")
+		}, RecoveryRefusalSnapshotExportRecord},
 		// The same disks under another manifest digest: only the manifest
 		// binding refuses it (the graph's set rule would refuse it untyped).
 		"export of another manifest": {func(t *testing.T, r *inventoryNodeHeld) string {
@@ -724,6 +756,33 @@ func runNodeHeldRefusals(t *testing.T, cases map[string]struct {
 			}
 		})
 	}
+}
+
+// rewriteExport rewrites every state record of the released export under a
+// changed command, consistently, so only the command's own binding differs.
+func (r *inventoryNodeHeld) rewriteExport(t *testing.T, change func(*ExportCommand)) {
+	t.Helper()
+	for _, member := range []string{"preparing", "prepared", "closing", "released"} {
+		var st ExportStatus
+		r.decode(t, r.exportPath(r.exported.PublicationID, member), &st)
+		change(&st.Command)
+		st.CommandSHA256 = st.Command.SHA256()
+		if st.Decision != nil {
+			d := *st.Decision
+			d.CommandSHA256 = st.CommandSHA256
+			st.Decision = &d
+		}
+		if !st.ValidFor(st.Command) {
+			t.Fatal("tampered export invalid", member)
+		}
+		r.writeJSON(t, r.exportPath(r.exported.PublicationID, member), st)
+	}
+	var seal exportSeal
+	r.decode(t, r.exportPath(r.exported.PublicationID, "seal"), &seal)
+	var st ExportStatus
+	r.decode(t, r.exportPath(r.exported.PublicationID, "preparing"), &st)
+	seal.CommandSHA256 = st.CommandSHA256
+	r.writeJSON(t, r.exportPath(r.exported.PublicationID, "seal"), seal)
 }
 
 func (r *inventoryNodeHeld) remove(t *testing.T, name string) {

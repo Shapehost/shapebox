@@ -332,8 +332,10 @@ func TestRebootRegistrationNodeHeldScopeRefusals(t *testing.T) {
 			b.SourceMachineID = strings.Repeat("9", 32)
 			s.snapshots[nhReady] = b
 		})},
-		"ready released": {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=clock_timestamp() WHERE snapshot_id='` + nhReady + `'`}},
-		"deleted held":   {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=NULL WHERE snapshot_id='` + nhDeleted + `'`}},
+		// Review of #806: a deleted row whose host set is still ready.
+		"deleted row bound ready": {g: set(func(s *nhSets) { b := s.snapshots[nhDeleted]; b.State = "ready"; s.snapshots[nhDeleted] = b })},
+		"ready released":          {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=clock_timestamp() WHERE snapshot_id='` + nhReady + `'`}},
+		"deleted held":            {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=NULL WHERE snapshot_id='` + nhDeleted + `'`}},
 		// A scoped row without its reservation and without a host set, of a
 		// machine that is no graph owner: only the row count sees it, because
 		// the join drops it.
@@ -458,16 +460,48 @@ func TestRebootRegistrationNodeHeldScopeIgnoresOtherNodes(t *testing.T) {
 // The scope rule reads its rows FOR SHARE (§3.1 b, concurrent change; review
 // of #806): a writer holding a scoped row blocks the registration, which then
 // reads the committed change and refuses. It never binds the stale state.
+//
+// The snapshot and publication are of a machine that is no graph owner. A
+// write of an owner's snapshot or publication row already waits for the
+// registration's machine lock through the 0047 and 0084 fence triggers
+// (PERFORM ... FROM machines ... FOR SHARE), which would hide a missing FOR
+// SHARE here.
 func TestRebootRegistrationNodeHeldScopeWaitsForWriters(t *testing.T) {
 	f := newRebootNodeHeldCP(t)
+	var template string
+	if e := f.db.QueryRowContext(f.ctx, `SELECT template_id FROM machines WHERE id=$1`, f.start.MachineID).Scan(&template); e != nil {
+		t.Fatal(e)
+	}
+	machine, creation := strings.Repeat("e", 32), "3000000000000000000000000000000e"
+	const snap, publication = "1000000000000000000000000000000b", "2000000000000000000000000000000b"
+	op := func(id, action string) string {
+		return fmt.Sprintf(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES('%s','%s','%s','%s',decode(repeat('a',64),'hex'),'{}')`, id, execProject, action, "nh-w-"+id)
+	}
+	seed := []string{`BEGIN`, op(creation, "machine.create"),
+		fmt.Sprintf(`INSERT INTO machines(id,project_id,template_id,operation_id,current_operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state) VALUES('%s','%s','%s','%s','%s','assignment-w','%s',repeat('d',64),1,1,'deleted','deleted')`, machine, execProject, template, creation, creation, f.node),
+		fmt.Sprintf(`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES('%s','%s','%s','assignment-w',1,1,repeat('d',64))`, creation, machine, f.node),
+		op("4"+snap[1:], "snapshot.create"),
+		fmt.Sprintf(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) VALUES('%s','%s','%s','%s','%s','%s','ready','{}','{}','%s',clock_timestamp())`, snap, execProject, machine, f.node, template, "4"+snap[1:], nhDigest('7')),
+		fmt.Sprintf(`INSERT INTO snapshot_reservations(snapshot_id,project_id,node_id,disk_mib) VALUES('%s','%s','%s',1)`, snap, execProject, f.node),
+		op("5"+publication[1:], "snapshot.publish"),
+		fmt.Sprintf(`INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,dispatch_started_at,issuer_user_id) VALUES('%s','%s','%s','%s','%s','backend',repeat('a',64),'local',repeat('a',64),'{}',1,40,'released',clock_timestamp(),'admin')`, publication, "5"+publication[1:], execProject, snap, f.node),
+		fmt.Sprintf(`INSERT INTO snapshot_publication_dispatch(publication_id,command,command_sha256,result,result_sha256,completion,release_receipt,release_sha256,released_completion) VALUES('%s','{}','%s','{}',decode(repeat('ab',32),'hex'),'{}','{}',decode('%s','hex'),'{}')`, publication, nhDigest('6'), nhDigest('8')),
+		`COMMIT`}
+	if _, e := f.db.ExecContext(f.ctx, strings.Join(seed, ";\n")); e != nil {
+		t.Fatal("seed", e)
+	}
+	g := f.graph(func(s *nhSets) {
+		s.snapshots[snap] = hostruntime.RecoverySnapshotBinding{SnapshotID: snap, ProjectID: execProject, SourceMachineID: machine, ManifestSHA256: nhDigest('7'), State: hostruntime.RecoverySnapshotReady, DiskMiB: 1}
+		s.exports[publication] = hostruntime.RecoverySnapshotExportBinding{PublicationID: publication, SnapshotID: snap, SnapshotManifestSHA256: nhDigest('7'), CommandSHA256: nhDigest('6'), Outcome: "verified", ReleaseSHA256: nhDigest('8')}
+	})
 	cases := []struct{ name, write, undo string }{
-		{"snapshot", `UPDATE disk_snapshots SET state='deleting' WHERE id='` + nhReady + `'`, `UPDATE disk_snapshots SET state='ready' WHERE id='` + nhReady + `'`},
-		{"publication", `UPDATE snapshot_publications SET state='verified' WHERE id='` + nhReleased + `'`, `UPDATE snapshot_publications SET state='released' WHERE id='` + nhReleased + `'`},
+		{"snapshot", `UPDATE disk_snapshots SET state='deleting' WHERE id='` + snap + `'`, `UPDATE disk_snapshots SET state='ready' WHERE id='` + snap + `'`},
+		{"publication", `UPDATE snapshot_publications SET state='verified' WHERE id='` + publication + `'`, `UPDATE snapshot_publications SET state='released' WHERE id='` + publication + `'`},
 		{"abort", `UPDATE publication_restore_aborts SET receipt=NULL,receipt_sha256=NULL,released_at=NULL WHERE operation_id='` + nhRestore + `'`, `UPDATE publication_restore_aborts SET receipt='{}',receipt_sha256=decode('` + nhDigest('3') + `','hex'),released_at=clock_timestamp() WHERE operation_id='` + nhRestore + `'`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if _, e := f.validate(t, f.g); e != nil {
+			if _, e := f.validate(t, g); e != nil {
 				t.Fatal("fixture refused", e)
 			}
 			writer, e := f.db.BeginTx(f.ctx, nil)
@@ -478,7 +512,7 @@ func TestRebootRegistrationNodeHeldScopeWaitsForWriters(t *testing.T) {
 			if _, e = writer.ExecContext(f.ctx, c.write); e != nil {
 				t.Fatal(e)
 			}
-			in := f.registration(t, f.g)
+			in := f.registration(t, g)
 			done := make(chan error, 1)
 			go func() {
 				tx, e := f.db.BeginTx(f.ctx, nil)
@@ -511,7 +545,56 @@ func TestRebootRegistrationNodeHeldScopeWaitsForWriters(t *testing.T) {
 			}
 		})
 	}
-	if _, e := f.validate(t, f.g); e != nil {
+	if _, e := f.validate(t, g); e != nil {
 		t.Fatal("fixture refused after the writers", e)
+	}
+}
+
+// Lock order (review of #806): CompleteSnapshot locks the disk_snapshots row
+// FOR UPDATE and then its source machine FOR SHARE (rebootUnfenced). The scope
+// rule reads the snapshot rows before it locks the node's machines FOR UPDATE,
+// so the two wait in one order and neither is aborted as a deadlock (SQLSTATE
+// 40P01, which the machine-first order produced).
+func TestRebootRegistrationNodeHeldLockOrderWithSnapshotCompletion(t *testing.T) {
+	f := newRebootNodeHeldCP(t)
+	writer, e := f.db.BeginTx(f.ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer writer.Rollback()
+	if _, e = writer.ExecContext(f.ctx, `SELECT id FROM disk_snapshots WHERE id=$1 FOR UPDATE`, nhReady); e != nil {
+		t.Fatal(e)
+	}
+	in := f.registration(t, f.g)
+	done := make(chan error, 1)
+	go func() {
+		tx, e := f.db.BeginTx(f.ctx, nil)
+		if e != nil {
+			done <- e
+			return
+		}
+		defer tx.Rollback()
+		_, e = validateRebootOwnership(f.ctx, tx, in.Registration, in.Graph)
+		done <- e
+	}()
+	select {
+	case e = <-done:
+		t.Fatal("registration did not wait for the snapshot writer", e)
+	case <-time.After(750 * time.Millisecond):
+	}
+	// The writer's next lock is the source machine, as CompleteSnapshot's.
+	if e = rebootUnfenced(f.ctx, writer, f.start.MachineID); e != nil {
+		t.Fatal("snapshot writer refused", e)
+	}
+	if e = writer.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case e = <-done:
+		if e != nil {
+			t.Fatal("registration refused after the writer", e)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("registration never finished")
 	}
 }

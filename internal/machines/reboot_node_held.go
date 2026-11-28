@@ -60,8 +60,15 @@ type RebootSnapshotBinding struct {
 // A state change after the host capture makes the match fail; it never binds
 // a stale state. Migration 0085 then keeps the bound snapshot rows still for
 // the registration's lifetime.
-func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, g hostruntime.RecoveryGraph) ([]RebootSnapshotBinding, []string, error) {
-	snapshots, exports, aborts := hostruntime.RebootNodeHeldBindings(g)
+//
+// Lock order: snapshot and publication writers lock their disk_snapshots row,
+// then their snapshot_publications row, then the source machine (CompleteSnapshot
+// through rebootUnfenced; the 0047 and 0084 fence triggers through PERFORM ...
+// FOR SHARE). So validateRebootOwnership reads the snapshot and publication
+// rows before it locks the node's machines FOR UPDATE. An import abort writer
+// locks its restored machine first (publicationAbortNodeLock), so the aborts
+// are read after the machines (rebootNodeHeldAborts).
+func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, snapshots map[string]hostruntime.RecoverySnapshotBinding, exports map[string]hostruntime.RecoverySnapshotExportBinding) ([]RebootSnapshotBinding, []string, error) {
 	var ids []string
 	for id := range snapshots {
 		ids = append(ids, id)
@@ -172,19 +179,25 @@ func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, g hostrun
 	if matched != len(exports) {
 		return nil, nil, ErrConflict
 	}
+	return bound, ready, nil
+}
 
-	rows, e = tx.QueryContext(ctx, `SELECT a.operation_id,a.abort_operation_id,a.abort_sha256,a.receipt_sha256,a.released_at IS NOT NULL,a.superseded_at IS NOT NULL FROM publication_restore_aborts a JOIN publication_restore_references r ON r.operation_id=a.operation_id WHERE r.node_id=$1 ORDER BY a.operation_id FOR SHARE OF a`, node)
+// rebootNodeHeldAborts matches the graph's import aborts against every
+// publication_restore_aborts row of a restore on the node, FOR SHARE (see
+// rebootNodeHeldScope).
+func rebootNodeHeldAborts(ctx context.Context, tx *sql.Tx, node string, aborts map[string]hostruntime.RecoveryImportAbortBinding) error {
+	rows, e := tx.QueryContext(ctx, `SELECT a.operation_id,a.abort_operation_id,a.abort_sha256,a.receipt_sha256,a.released_at IS NOT NULL,a.superseded_at IS NOT NULL FROM publication_restore_aborts a JOIN publication_restore_references r ON r.operation_id=a.operation_id WHERE r.node_id=$1 ORDER BY a.operation_id FOR SHARE OF a`, node)
 	if e != nil {
-		return nil, nil, e
+		return e
 	}
-	matched = 0
+	matched := 0
 	for rows.Next() {
 		var op, abortOp, abortHash string
 		var receipt []byte
 		var released, superseded bool
 		if e = rows.Scan(&op, &abortOp, &abortHash, &receipt, &released, &superseded); e != nil {
 			rows.Close()
-			return nil, nil, e
+			return e
 		}
 		h, ok := aborts[op]
 		if superseded && !ok {
@@ -193,26 +206,26 @@ func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, g hostrun
 		}
 		if superseded || !released || !ok || h.AbortOperationID != abortOp || h.AbortSHA256 != abortHash || h.ReceiptSHA256 != hex.EncodeToString(receipt) {
 			rows.Close()
-			return nil, nil, ErrConflict
+			return ErrConflict
 		}
 		matched++
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return nil, nil, e
+		return e
 	}
 	if matched != len(aborts) {
-		return nil, nil, ErrConflict
+		return ErrConflict
 	}
-	return bound, ready, nil
+	return nil
 }
 
 // rebootNodeHeldBound runs the scope rule and returns the closure bindings
 // and the bound ready snapshot IDs as a JSON array for the per-machine
 // snapshot rule.
-func rebootNodeHeldBound(ctx context.Context, tx *sql.Tx, node string, g hostruntime.RecoveryGraph) ([]RebootSnapshotBinding, string, error) {
-	bound, ready, e := rebootNodeHeldScope(ctx, tx, node, g)
+func rebootNodeHeldBound(ctx context.Context, tx *sql.Tx, node string, snapshots map[string]hostruntime.RecoverySnapshotBinding, exports map[string]hostruntime.RecoverySnapshotExportBinding) ([]RebootSnapshotBinding, string, error) {
+	bound, ready, e := rebootNodeHeldScope(ctx, tx, node, snapshots, exports)
 	if e != nil {
 		return nil, "", e
 	}
