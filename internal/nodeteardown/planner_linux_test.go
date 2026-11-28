@@ -526,7 +526,11 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 			f.env.Drain = func(context.Context, hostruntime.Profile) error { return serviceinstall.ErrUpgradeCheckpointDependency }
 		}, ws, ReasonCheckpointDependency, true},
 		"generic root context": {func(f *fixture) { f.mkdir(ws+"/mystery", 0700, 0, 0) }, ws + "/mystery", "unsupported_root_context", true},
-		"typed root context":   {func(f *fixture) { f.mkdir(ws+"/snapshot-exports", 0700, 0, 0) }, ws + "/snapshot-exports", hostruntime.RecoveryRefusalSnapshotPublicationHistory, true},
+		"typed root context":   {func(f *fixture) { f.mkdir(ws+"/snapshot-restores", 0700, 0, 0) }, ws + "/snapshot-restores", hostruntime.RecoveryRefusalSnapshotPublicationHistory, true},
+		// The node-held class (CKP-06 S1) is admitted by name to the
+		// inventory's content checks, as qualification-provenance is: a
+		// root without owners still needs the inventory.
+		"node-held root context": {func(f *fixture) { f.mkdir(ws+"/snapshot-exports", 0700, 0, 0) }, ws + "/snapshot-exports", ReasonInventoryRequired, true},
 		"typed owner family": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
