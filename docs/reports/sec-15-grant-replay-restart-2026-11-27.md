@@ -4,6 +4,7 @@ This report covers [SEC-15](../security/findings-register.md#sec-15) and threat 
 was accepted, so there is no product change. Status: partial. Part 1 is [#724](https://github.com/ccycv/agents-cloud/pull/724).
 Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the guest-session, retirement, snapshot and publication-restore grant kinds.
 Part 3 ([#753](https://github.com/ccycv/agents-cloud/pull/753), section 6) covers the checkpoint preparation scopes and the executions they lead to.
+Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), section 7) covers the grant families still untested after part 3.
 
 ## 1. How a helper refuses reuse of a signed grant
 
@@ -313,16 +314,123 @@ not privileged), leaving out the two `TestSEC15*` tests that fail there with `op
 mutant; every remaining `TestSEC15*` test passes there unmutated. It ran everything else on the lab host, at the final
 head's base merge.
 
-## 7. Still not covered (why SEC-15 stays partial)
+## 7. Part 4: the remaining grant families
 
-- Grant kinds with no SEC-15 restart-replay test yet (found by the review of #743 by listing every scope in
-  `internal/executiongrant`): the checkpoint execution scopes outside the preparation families (suspend, resume, abort,
-  cleanup, collect, discovery, recovery and refusal probes, cold recovery, launch, contained recovery and disposal, and the
-  transition cleanup, collect and ownership-observation scopes); snapshot export begin, read and release;
-  publication-restore abort (begin is argued from `TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort`); reboot
-  collection, inventory preparation and prepared retirement; qualification provenance acceptance; and the warm
-  file-stream lookup and release. Part 3 covers the preparation scopes and the executions they lead to: ordinary-resume
-  recovery, repair, disposal and cleanup; transition ambiguous, ambiguous disposal, disposal, predecessor disposal and
-  terminal; resume disposal and resume retirement.
+Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), built on #753) covers the families listed as untested after part 3: the checkpoint
+executions outside the preparation families, snapshot export, publication-restore abort, reboot inventory preparation and
+prepared retirement, reboot collection, qualification provenance acceptance and the warm file-stream lookup and release.
+It adds tests only. No replay or cross-family grant was accepted, so there is no product change, no wire change and no
+migration. Old and new control planes and nodes therefore keep exchanging exactly the bytes they did before: there is
+nothing to negotiate in either direction (old CP with new node, new CP with old node).
+
+### 7.1 How each family refuses reuse
+
+| Family | Binding (all verified with `executiongrant`, exact scope) | One-shot mechanism | Survives helper restart |
+|---|---|---|---|
+| Checkpoint collect, cleanup, transition cleanup and collect, abort, cold recovery, cold disposal, cold launch and contained recovery | command SHA-256 (owner, machine and checkpoint pins inside), node, generation of the recovered machine, operation | an intent before the first destructive step and a completion record in the owner workspace or source owner; abort writes a durable fence on the resume it cancels | yes |
+| Checkpoint suspend and resume | as above, plus the current generation and artifact digests at the route (`internal/localhelper/runtime_checkpoint.go:57`) | suspend and resume intents and receipts (`TestCheckpointManagerUncertainIntentNeverRepeatsCapture`, `TestCheckpointManagerResumeWithoutSuspendReceiptNeverClaims`); a reboot changes the generation, so the route refuses | yes |
+| Checkpoint discovery, recovery probe, refusal probe and transition ownership observation | as above, plus a challenge id and request window | none needed: they only read (`TestCheckpointRecoveryProbeReadOnlyAndExact`, `TestCheckpointRefusalProbeDoesNotWriteAndRequiresMismatch`, `TestTransitionOwnershipObservationReadsGracefulAndServiceExitWithoutWrites`) | n/a |
+| Snapshot export begin, read and release | begin and read: command SHA-256 and the current generation at the route; release: the terminal decision's hash | `preparing`, `prepared`, `closing` and `released` records in the fleet workspace; a read only reads the recorded pair | yes |
+| Publication-restore abort | the abort decision's hash (spec and abort operation id) | closing record before removal, then a receipt | yes |
+| Reboot inventory preparation and prepared retirement | command and graph SHA-256; the commit grant binds the envelope, which holds a random nonce | an in-memory session (like part 3); the retirement journal for the commit | the session does not, on purpose; the journal does |
+| Reboot collection | the collection authority's hash, the current generation | collection intent, quarantine and result records in the recovery registry | yes (no helper memory) |
+| Qualification provenance acceptance | the acceptance's hash, the capture's generation, the challenge id | one `O_EXCL` acceptance record per challenge | yes |
+| Warm file-stream lookup and release | a request hash over scope, cleanup envelope and expiry, plus the transfer id, target node, generation and start | the guest transfer journal (`release.json`, `released.json`); lookup only reads | yes (helper keeps no state) |
+
+### 7.2 Tests
+
+| Test | What it checks |
+|---|---|
+| `internal/executiongrant/sec15_part4_test.go` `TestSEC15Part4EveryScopeIsRefusedByEveryOtherFamily` | every scope constant (the list is checked against the package source by `go/parser`), signed as a valid grant over the same command hash, node, generation and operation, is offered to each part 4 verifier; only its own scope is accepted. The same for warm lookup and release over their request hash and transfer id |
+| `TestSEC15Part4GrantBindsExactlyItsOperation` | each part 4 verifier refuses another command hash, node, generation or operation, a payload changed after signing, another key, the grant at its expiry and before its issue time; warm cleanup refuses another transfer, target, node, generation, checkpoint chain or expiry |
+| `TestSEC15Part4GrantJSONRoundTripKeepsSignedBytes` | a grant encoded and decoded again keeps exactly its signed bytes and still verifies. Refusing an unknown field or a second JSON value is each route's decoder, so it is tested at the routes (next row); review replaced a test of a decoder written in the test file, which no product mutant could fail |
+| `internal/localhelper/grant_replay_part4_routes_linux_test.go` `TestSEC15Part4HelperRoutesBindExactlyTheirFamily` | 8 routes (checkpoint cleanup and collect, cold disposal, publication-restore abort, qualification provenance, warm release and lookup, snapshot export read): the own grant reaches the manager, and an identical replay reaches it again (the route is not one-shot; the journal is). At least 45 valid grants of other scopes over the same bound fields are refused with 0 manager calls. A body decoded and encoded again is accepted; an unknown field at the top level, in the grant or in the signed payload, or a second JSON value, is refused with 0 calls. An expired grant is refused. Snapshot export read also refuses the replay on a rebooted host; the historical routes never consult the current generation |
+| `internal/hostruntime/grant_replay_restart_part4_linux_test.go` `TestSEC15CheckpointExecutionReplayAcrossHelperRestart` | collect then whole-machine cleanup, abort (also after a crash before the aborted record), transition cleanup, transition collect, cold recovery (added by review: the launch needs a VM, so the target's completed receipt is written by the fixture, as in `TestColdRecoveryReplayIsMarked`), cold disposal (also after a crash before the source receipt), cold launch recovery and cold contained recovery: on a restarted helper the identical execution returns the recorded result twice with no journal create, write, rename or unlink and no byte changed under the owner workspace and fleet directory; after a crash the replay finishes the same operation once. After abort, the fenced resume is refused; after a cold recovery family, a replayed cold recovery is refused |
+| `TestSEC15SnapshotExportGrantReplayAcrossHelperRestart` | begin, read and release replayed on restarted fleets: the prepared status, the same bytes and the released status, nothing written; after release a begin or read replay and a release with another decision are refused with nothing changed |
+| `TestSEC15PublicationRestoreAbortGrantReplayAcrossHelperRestart` | the identical abort returns the receipt with nothing changed; write, seal and start replays of the aborted restore and an abort with another operation id are refused |
+| `TestSEC15RebootPreparationGrantReplayAcrossHelperRestart` | a commit prepared before the restart is refused with the registry empty; the replayed preparation gets another nonce; the old commit grant binds neither envelope, and a preparation grant is not a commit grant; after the retirement, a replayed preparation on another restarted helper leads at most to the recorded receipt, with the registry and the retained root unchanged |
+| `TestSEC15RebootCollectionGrantReplayAcrossHelperRestart` | the identical collection returns the receipt with the registry and root unchanged; the same grant expired, on a later boot, and retirement, prepared-retirement or checkpoint-collect grants over the same authority are refused with nothing changed |
+| `TestSEC15QualificationProvenanceGrantReplayAcrossHelperRestart` | the identical acceptance returns the recorded record with nothing written; once expired it is refused with `ErrInvalid`; another epoch is refused |
+| `internal/guestfilestream/sec15_part4_warm_linux_test.go` `TestSEC15FileStreamWarmReleaseReplayReturnsTheRecordedReceipt` | the released transfer, replayed to the engine and to a reopened engine, returns the same receipt, lookup only reads, write and commit are refused, and the journal bytes are unchanged |
+
+Argued from code and existing tests, not replayed across a restart here: suspend, resume, discovery and the probes (rows 2
+and 3 of 7.1). Transition preparation and resume (`CheckpointTransitionPrepareScope`, `CheckpointTransitionResumeScope`)
+are part 1.
+
+### 7.3 Lab results and mutants
+
+Lab host, container run as root and not privileged (golang:1.27.3, 8 CPU, 12 GB), 27 November 2026 between 15:37Z and
+15:59Z, when the lab gate closed again for the next install window.
+
+- Vet passes for `executiongrant`, `localhelper`, `hostruntime` and `guestfilestream`, and so does `gofmt` after one fix.
+- The full `executiongrant`, `localhelper`, `guestfilestream` and `docscheck` packages pass.
+- These new tests pass: `TestSEC15Part4EveryScopeIsRefusedByEveryOtherFamily`,
+  `TestSEC15Part4GrantBindsExactlyItsOperation`, `TestSEC15Part4GrantStrictDecoding` (replaced by review, see 7.4),
+  `TestSEC15Part4HelperRoutesBindExactlyTheirFamily`, `TestSEC15FileStreamWarmReleaseReplayReturnsTheRecordedReceipt`,
+  `TestSEC15SnapshotExportGrantReplayAcrossHelperRestart`, `TestSEC15PublicationRestoreAbortGrantReplayAcrossHelperRestart`,
+  `TestSEC15RebootPreparationGrantReplayAcrossHelperRestart`, `TestSEC15RebootCollectionGrantReplayAcrossHelperRestart`
+  and `TestSEC15QualificationProvenanceGrantReplayAcrossHelperRestart`.
+- In `TestSEC15CheckpointExecutionReplayAcrossHelperRestart`, the collect-and-cleanup, abort (both variants),
+  transition-cleanup and transition-collect subtests pass.
+- Every part 1 to 3 `TestSEC15*` test passes again on this head.
+- These neighbours were seen to pass: `TestSnapshotExport*`, `TestPublicationImportAbort*`, `TestRebootPrepared*`,
+  `TestRebootCollection*` (including the crash replay at every durable boundary), `TestQualificationProvenance*`,
+  `TestTransitionFullCleanup*` and `TestTransitionSuccessorCollection*`.
+
+The pass/fail listing of that neighbour run was truncated, and the gate closed before it could be rerun. So the
+`TestCheckpointCollect*` and `TestCheckpointAbort*` neighbours have no recorded result on this head.
+
+Not run in this container: the cold-disposal (both variants), cold-launch-recovery and cold-contained-recovery subtests.
+They fail with `operation not supported`, as the existing
+`TestCheckpointColdDisposalRemovesAllocatedDisksAndReplays` and `TestColdContainedRecoveryJournalAndPublicationReplay` do in
+the same container. (Review found the cause: their fixture reflinks the disks, which tmpfs and overlay cannot do, even
+privileged; see 7.4.)
+
+Mutants: not run. Fourteen were prepared, covering the scope checks of the checkpoint, snapshot-export, reboot-preparation
+and warm verifiers; the abort operation binding; the cleanup route's strict decoder (unknown fields and a trailing value);
+the export-read generation check; a fixed reboot-preparation nonce; qualification expiry checked only after the record read;
+export release with another decision; abort with another operation id; the collection grant checked at its issue time; and
+the guest release without its recorded-receipt early return. The lab host first had less free disk than the runner's
+threshold (116 to 117 GiB, threshold 120 GiB), and then the gate closed. Result: 0 of 14 run.
+
+### 7.4 Review
+
+Review of #779 confirmed that the diff against both the base and #753 changes only `_test.go` files and three documents.
+It changed three things:
+
+- `TestSEC15Part4GrantStrictDecoding` tested a decoder written in the test file, so no product change could fail it. It
+  is replaced by `TestSEC15Part4GrantJSONRoundTripKeepsSignedBytes`. The refusal of unknown fields and of a second JSON
+  value is bound at the 8 routes by `TestSEC15Part4HelperRoutesBindExactlyTheirFamily`.
+- Cold recovery (`CheckpointColdRecoveryScope`) had no restart-replay test, and it was not in the list of items argued
+  from code. The `cold-recovery` subtest now replays it on a restarted fleet: the recorded result twice, nothing written.
+- The cold subtests did not fail for lack of privileges. Their fixture reflinks the disks, so they now use the existing
+  copy fallback (`ckp100CopyWithoutReflink`); the replay behaviour under test does not depend on how the fixture disks
+  were made.
+
+Mac Colima, privileged container (golang:1.27.3, 4 CPU, 3 GB, `/root` on tmpfs), 27 November 2026 at about 16:30Z:
+
+- Every subtest of `TestSEC15CheckpointExecutionReplayAcrossHelperRestart` passes: collect and cleanup, abort (both
+  variants), transition cleanup and collect, cold recovery, cold disposal (both variants), cold launch recovery and cold
+  contained recovery. `TestColdRecoveryReplayIsMarked` passes.
+- `TestCheckpointColdDisposalRemovesAllocatedDisksAndReplays` and `TestColdContainedRecoveryJournalAndPublicationReplay`
+  still fail with `operation not supported` in that container, because of the same reflink. This was already true before
+  this PR.
+- Three cold mutants, each removing the recorded-result early return:
+  - Cold disposal: killed.
+  - Cold launch recovery and contained recovery: equivalent. Without the early return, the call takes the journal replay
+    path (`drained.json` is present). `writeColdRecoveryExact` finds identical bytes and writes nothing, and the call
+    returns the prior receipt marked as replayed. The result is the same, with no write.
+
+Not run on this head: the lab-host packages and vet, the `TestCheckpointCollect*` and `TestCheckpointAbort*` neighbours,
+and 25 prepared mutants (the 14 of 7.3 and 11 from review: the warm-route and provenance-route decoders, the node and
+generation checks of `VerifyCheckpointFor`, the issue-time skew, the warm transfer binding, the collect, abort-fence and
+export begin and read replays, and the cold recovery replay). The lab gate was open from 16:16Z to 18:19Z, but the lab
+host stayed at 108 to 109 GiB free, below the runner's 120 GiB threshold. The executiongrant test change was therefore
+not compiled; it was checked by reading only.
+
+## 8. Still not covered (why SEC-15 stays partial)
+
+- Suspend, resume, checkpoint discovery and the recovery, refusal and ownership-observation probes are argued from code
+  and existing tests (section 7.1), not replayed across a modelled restart.
 - A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
   and the generation change is tested for every route that binds it.
