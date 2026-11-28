@@ -71,8 +71,8 @@ type ScheduleConfig struct {
 	// The verified entry is kept either way.
 	CustodyIdentityFile string          `json:"custody_identity_file,omitempty"`
 	Timeout             string          `json:"timeout,omitempty"`
-	Retention       RetentionPolicy `json:"retention"`
-	Offsite         *OffsiteHook    `json:"offsite,omitempty"`
+	Retention           RetentionPolicy `json:"retention"`
+	Offsite             *OffsiteHook    `json:"offsite,omitempty"`
 
 	timeout time.Duration
 }
