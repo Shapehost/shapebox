@@ -95,11 +95,11 @@ func readExecFile(path string) ([]byte, error) {
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > 65536 {
-		return nil, errors.New("unsafe exec inbox record")
+		return nil, errUnsafeExecRecord
 	}
 	raw, e := io.ReadAll(io.LimitReader(file, 65537))
 	if e != nil || len(raw) > 65536 {
-		return nil, errors.New("invalid exec inbox size")
+		return nil, errExecRecordSize
 	}
 	return raw, file.Sync()
 }
@@ -117,7 +117,7 @@ func (c *Client) saveExec(s execState) error {
 	}
 	raw, e := json.Marshal(s)
 	if e != nil || len(raw) > 65536 {
-		return errors.New("invalid exec inbox size")
+		return errExecRecordSize
 	}
 	file, e := os.CreateTemp(dir, ".pending-")
 	if e != nil {

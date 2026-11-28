@@ -235,7 +235,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 | N2 | `checkpoint-network` | N1 | Journal adapter and composition (§3.2) |
 | R1 | owner-bound restore and import (§3.1 a) | N1 for restricted restores | Markers, allocation journal, restore references; CP restore-reference check |
 | F1′ | CP fence | none | One migration classifying the 0020–0025 snapshot and publication tables as fenced or exempt, a node-scoped fence for the snapshot rows S1 binds (F11), and widening the completeness test |
-| S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only |
+| S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only. Also the node-scoped fence for the snapshot rows it binds (F11), moved here from F1′ because only S1 defines that binding |
 | S2 | snapshot restore after reboot | **HUMAN** Q1 | Lift the preserve-only rule |
 | D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A |
 | D2 | `checkpoint-deletions` | design review (decision B) | Deleted owner with checkpoint history |
@@ -244,6 +244,15 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 
 Recommended order: P1 (it unblocks every real root), A0, N1, N2, F1′, S1, R1. D1 runs
 in parallel.
+
+Status: F1′ is built in migration 0084, except the node-scoped fence. 0084 fences eight
+of the nine tables of F11 by their machine lineage. Snapshot and publication holds follow
+the snapshot's source machine, as the 0047 rows do. Restore references and restore
+aborts follow the restored machine only: a reference is the target's hold, and keying it
+on the source too would refuse deleting a restored machine whose source is fenced.
+`snapshot_publication_quotas` is project scoped and exempt. The node-scoped fence for the
+snapshot rows S1 binds moves to S1, because only S1 defines which rows a registration
+binds.
 
 ## 5. Compatibility
 

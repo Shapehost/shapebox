@@ -26,7 +26,7 @@ docker run --rm -it --privileged \
 | **`GOCACHE` on disk** (a volume, not tmpfs) | The build cache for this package and its dependencies is large. On tmpfs it competes with the 900m `/root` and with the compiler for the VM's memory. | Compiler OOM kills, or tmpfs `no space left on device` |
 | **`/etc/machine-id`** present: 32 lowercase hex digits | Host generation fixtures read it the same way `ObserveHostGeneration` does on a node. Container images usually have none. | `open /etc/machine-id: no such file or directory` in `TestObserveHostGenerationStable`, `TestDelegatedCgroupIncarnationChangesGeneration` and `TestCandidateGenerationCaptureIncludesConfiguredShape` |
 
-For focused work, build the test binary once (`go test -c -o /src/ht.test ./internal/hostruntime`) and run it from `internal/hostruntime` with the same environment. The power-loss and I/O fault matrices dominate a whole-package run. On the Mac's Colima VM (arm64, 6 CPUs, 4 GiB), `TestHostruntimeTransferIOErrorInjectionAtEveryDurableBoundary` alone runs for more than 30 minutes, so a default `-timeout` of 10m, or even 50m, is not enough. Use `-test.timeout=120m`, or `-test.skip 'TestHostruntimeTransfer(IOErrorInjection|PowerLoss)AtEveryDurableBoundary'` when you are not working on the transfer journal.
+For focused work, build the test binary once (`go test -c -o /src/ht.test ./internal/hostruntime`) and run it from `internal/hostruntime` with the same environment. The power-loss and I/O fault matrices dominate a whole-package run. On the Mac's Colima VM (arm64, 6 CPUs, 4 GiB), `TestHostruntimeTransferIOErrorInjectionAtEveryDurableBoundary` alone runs for more than 30 minutes, so a default `-timeout` of 10m, or even 50m, is not enough. Use `-test.timeout=120m`, or `-test.skip 'TestHostruntimeTransfer(IOErrorInjection|PowerLoss)AtEveryDurableBoundary'` when you are not working on the transfer journal. To run the whole package in 60-minute lanes, such as on the lab-host runner, use the groups of [`scripts/ci/hostruntime-chunks.sh`](../../scripts/ci/README.md).
 
 ### Fixture directories: protected ancestry and O_TMPFILE
 
@@ -106,11 +106,18 @@ testdata/run-with-pinned-pids.sh -- /src/ht.test -test.skip 'TestHostruntimeTran
 
 The run must fail only with the [expected environment failures](#expected-environment-failures).
 
+## Cold fixtures without reflink
+
+The product clones cold-recovery disks with `FICLONE` (`checkpointColdDiskClone`, always `unix.IoctlFileClone`) and refuses where the filesystem cannot reflink; it never byte-copies. Test workspaces usually cannot reflink: tmpfs, and ext4 under Docker's overlayfs on the lab host, refuse with `operation not supported` (`EOPNOTSUPP`), and a clone across filesystems fails with `EXDEV`. So `TestMain` installs a fixture fallback (`internal/hostruntime/checkpoint_cold_reflink_fallback_linux_test.go`) before any test runs: a clone that fails with `EOPNOTSUPP`, `EXDEV` or `ENOTTY` is served by a byte copy, and any other result is returned unchanged. Where `FICLONE` works, the fixtures still reflink. When the fallback copied anything, the run ends with `hostruntime tests: FICLONE is unsupported in the test workspace; cold fixtures byte-copied N disk(s)`.
+
+Two tests keep the product rule visible. `TestCheckpointColdFixtureFallbackBranches` drives the fallback with a scripted clone: success and every other errno are never followed by a copy. `TestCheckpointColdProductCloneRequiresReflink` probes `FICLONE` in the fixture workspace and runs cold disk preparation with the product seam: without reflink it must refuse with the unsupported-reflink errno, and the fallback must copy both disks; with reflink it must succeed and the fallback must copy nothing. The subtest for the other filesystem kind skips and names the probe result. `TestCheckpointColdDiskCloneSeamIsReflinkInProduct` still pins the product seam to `unix.IoctlFileClone`.
+
+Before this fallback, the `TestCheckpointCold*`, `TestColdContained*` and CKP-100 cold tests (13 to 19 of them, depending on root) failed with `operation not supported` on tmpfs, on the lab host and on Colima.
+
 ## Expected environment failures
 
 These still fail in an otherwise correct environment. They are not regressions:
 
-- **Reflink fixtures:** the cold-storage fixtures clone disks with `FICLONE`, which needs XFS with reflink or btrfs at the workspace. On tmpfs they fail with `operation not supported`. This covers the `TestCheckpointCold{Clones,Disposal,LaunchRecovery}*` and `TestColdContained*` tests, 19 tests in the Colima root run, including `…RootArtifactsWithServiceGroup`, whose subprocess fails the same way.
 - **amd64-only fixtures:** host generation observation accepts only the qualified `amd64` generation. On arm64 hosts (Colima on Apple silicon), `TestDelegatedCgroupIncarnationChangesGeneration`, `TestObserveHostGenerationStable` and `TestCandidateGenerationCaptureIncludesConfiguredShape` fail with `only qualified amd64 generation supported`. Run them on the amd64 lab host.
 
 `TestOwnerLockGuardRejectsUnfencedPrimitives` and `TestOwnerLocksApplyRebootRecoveryFence` failed on integration bases between #481 and #508, because the `internal/m3purge` lock sites were not classified. #508 (G12 finding R1b) classified them, and both pass on the integration tip. A failure of either is a real source-guard failure, not an environment one.

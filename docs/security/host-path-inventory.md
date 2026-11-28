@@ -78,6 +78,8 @@ first); the runtime suites below show that the entry points do call it.
 | `internal/release` | 1 | 0 | 0 | 1 | 0 |
 | **Total** | **915** | **323** | **44** | **546** | **2** |
 
+The SEC-65 harness (`hostpathtest.RunRecords` in `internal/hostpath/hostpathtest/records_linux.go`, imported only by test files) adds joins below a test's own `t.TempDir()` layout; the guard classifies the whole `hostpath/hostpathtest` package as category (a) through `configPackages`, with that reason.
+
 The two unresolved sites are in the release build tool (`releasebuild.readLicenseFiles` and
 `releasebuild.moduleComponent`): module cache paths built from the
 repository's own `go.mod` with `escapeModule`. Three (c) sites keep
@@ -204,8 +206,10 @@ by the readdir contract.
 | `TestSEC16ConsoleTailRefusesHostileRuntimeIDs`, `TestSEC16ConsoleTailRefusesHostileOwners`, `TestSEC16ConsoleTailDoesNotFollowPlantedLinks`, `TestSEC16ConsoleTailRefusesPlantedParentLink` | `openConsoleTail`, the guest console tail's only entry point (CKP-12, [#663](https://github.com/ccycv/agents-cloud/pull/663): `<consoleDiagnosticsRoot>/<owner>/<runtime>.log`), with the diagnostics root moved below the temporary root | every hostile runtime id refused with nothing created; a hostile owner element is refused, falls back to the non-fleet `base` tail, or (`//<id>`, `./<id>`, which clean to the valid owner's own workspace) uses that owner's tail, never another directory; symlinks to the sentinels planted at the root, the owner directory, the tail file, the rotated half and every runtime and owner name the pruning enumerates are refused, replaced or skipped, and a link planted at the live tail name disables the tail; a symlink planted as a parent of the diagnostics root (with the root's own directory present or missing) is refused before anything is created through it ([SEC-69](findings-register.md#sec-69)); no sentinel created, changed, deleted, opened or read |
 | `guestexec`, `guestfile`, `guestexecjob`, `machines` `TestSEC16HostileComponentsRefused` | the command validators | every hostile identifier refused |
 | `internal/release` `TestSEC16HostileEntryPathsRefusedByExtract` | `Extract` with a trusted-key-signed manifest naming a hostile path | `ErrInvalid`; nothing created beside the destination |
+| `internal/hostruntime` `TestSEC65HostileRecordsRefusedByHelperReaders`; `internal/serviceinstall` `TestSEC65HostileRecordsRefusedByForwardingDrain`; `internal/nodeclient` `TestSEC65HostileRecordsRefusedByNodeJournals` (all through `hostpathtest.RunRecords`) | over full fixtures written by the product writers: the helper's network pool claims, guest exec and file journals, ordinary cleanup journal, resume retirement plan, reboot inventory and recovery runtime context; the forwarding drain's guest file and stopped-status records; the node agent's checkpoint, stop, deletion, guest exec, guest file and qualification history journals | for a symlink to a byte-identical copy at the record and each ancestor, a foreign root, hard links, a FIFO, device, socket or directory, an oversized record, mode 0640, a foreign owner and a record exchanged with a symlink or FIFO while the reader runs: a typed refusal, no sentinel opened or read, nothing changed beside the planted object, no call blocking ([SEC-65](findings-register.md#sec-65)) |
+| `internal/hostruntime` `TestSEC65QualificationLane*` | `FenceQualification`, `RunQualification`, `LookupQualification` and `RunWithPolicy` over an inspection-valid fleet with the qualification lane set up by `laneWorkspace` and a policy observer | a well-formed id reaches past validation; every hostile component is refused with `ErrInvalid` with nothing touched; links planted at the fleet and lane journal names are not followed |
 
-What is not exercised at run time is listed in [SEC-65](findings-register.md#sec-65).
+What is not exercised at run time is listed in [SEC-82](findings-register.md#sec-82).
 
 ## Limits of the analysis
 
