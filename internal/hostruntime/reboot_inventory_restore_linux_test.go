@@ -577,11 +577,32 @@ func TestRebootInventoryRestoreRefusesForeignImportRecords(t *testing.T) {
 				t.Fatal(e)
 			}
 		}, RecoveryRefusalRestoreRecord, base + importAllocationFamily},
+		// The prepared record's own disks are bound to the files by the
+		// prepared-provenance reader, so the foreign pair is the journal's:
+		// a complete attempt and its seals naming another root disk.
 		"prepared disks of another pair": {func(t *testing.T, r *inventoryRestore) {
-			var p PersistentOwnership
-			read(t, r, base+"persistent-ownership/"+owner+".prepared.json", &p)
-			p.RootDisk.Inode++
-			restoreRewrite(t, r.root, base+"persistent-ownership/"+owner+".prepared.json", p)
+			for _, n := range []string{alloc + "01.intent.json", alloc + "01.complete.json"} {
+				var a publicationAllocation
+				read(t, r, n, &a)
+				a.Pair.Root.Inode++
+				restoreRewrite(t, r.root, n, a)
+			}
+			var pair publicationPairOwnership
+			read(t, r, base+importDisksMarkerName, &pair)
+			pair.Root.Inode++
+			restoreRewrite(t, r.root, base+importDisksMarkerName, pair)
+		}, RecoveryRefusalRestoreRecord, base + importDisksMarkerName},
+		"prepared data disk of another pair": {func(t *testing.T, r *inventoryRestore) {
+			for _, n := range []string{alloc + "01.intent.json", alloc + "01.complete.json"} {
+				var a publicationAllocation
+				read(t, r, n, &a)
+				a.Pair.Data.Inode++
+				restoreRewrite(t, r.root, n, a)
+			}
+			var pair publicationPairOwnership
+			read(t, r, base+importDisksMarkerName, &pair)
+			pair.Data.Inode++
+			restoreRewrite(t, r.root, base+importDisksMarkerName, pair)
 		}, RecoveryRefusalRestoreRecord, base + importDisksMarkerName},
 		"prepared in another jail": {func(t *testing.T, r *inventoryRestore) {
 			var p PersistentOwnership
@@ -698,24 +719,36 @@ func TestRebootRestoreGraphRule(t *testing.T) {
 		g      RecoveryGraph
 		change func(*RecoveryGraph)
 	}{
-		"binding dropped":           {restored, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore = nil }},
-		"binding on prepared":       {restored, func(g *RecoveryGraph) { node(g, base+restorePreparedMarkerName).Restore = node(g, base+restoreMarkerName).Restore }},
-		"binding of another owner":  {restored, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore.OperationID = strings.Repeat("9", 32) }},
-		"binding of another manifest": {restored, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore.ManifestSHA256 = strings.Repeat("c", 64) }},
-		"binding of another command": {restored, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore.CommandSHA256 = strings.Repeat("c", 64) }},
-		"binding names an import":   {restored, func(g *RecoveryGraph) { b := node(g, base+restoreMarkerName).Restore; b.PublicationID, b.ImportSpecSHA256 = strings.Repeat("2", 32), strings.Repeat("c", 64) }},
+		"binding dropped": {restored, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore = nil }},
+		"binding on prepared": {restored, func(g *RecoveryGraph) {
+			node(g, base+restorePreparedMarkerName).Restore = node(g, base+restoreMarkerName).Restore
+		}},
+		"binding of another owner": {restored, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore.OperationID = strings.Repeat("9", 32) }},
+		"binding of another manifest": {restored, func(g *RecoveryGraph) {
+			node(g, base+restoreMarkerName).Restore.ManifestSHA256 = strings.Repeat("c", 64)
+		}},
+		"binding of another command": {restored, func(g *RecoveryGraph) {
+			node(g, base+restoreMarkerName).Restore.CommandSHA256 = strings.Repeat("c", 64)
+		}},
+		"binding names an import": {restored, func(g *RecoveryGraph) {
+			b := node(g, base+restoreMarkerName).Restore
+			b.PublicationID, b.ImportSpecSHA256 = strings.Repeat("2", 32), strings.Repeat("c", 64)
+		}},
 		"reference dropped":         {restored, func(g *RecoveryGraph) { drop(g, ref) }},
 		"prepared dropped":          {restored, func(g *RecoveryGraph) { drop(g, base+restorePreparedMarkerName) }},
 		"reference of another kind": {restored, func(g *RecoveryGraph) { node(g, ref).Kind = "result" }},
 		"prepared of another kind":  {restored, func(g *RecoveryGraph) { node(g, base+restorePreparedMarkerName).Kind = "intent" }},
-		"import binding dropped":    {imported, func(g *RecoveryGraph) { b := node(g, base+restoreMarkerName).Restore; b.PublicationID, b.ImportSpecSHA256 = "", "" }},
-		"import seals dropped":      {imported, func(g *RecoveryGraph) { drop(g, base+importDisksMarkerName) }},
-		"import marker dropped":     {imported, func(g *RecoveryGraph) { drop(g, base+importMarkerName) }},
+		"import binding dropped": {imported, func(g *RecoveryGraph) {
+			b := node(g, base+restoreMarkerName).Restore
+			b.PublicationID, b.ImportSpecSHA256 = "", ""
+		}},
+		"import seals dropped":  {imported, func(g *RecoveryGraph) { drop(g, base+importDisksMarkerName) }},
+		"import marker dropped": {imported, func(g *RecoveryGraph) { drop(g, base+importMarkerName) }},
 		"import journal dropped": {imported, func(g *RecoveryGraph) {
 			drop(g, base+importAllocationFamily+"/01.intent.json")
 			drop(g, base+importAllocationFamily+"/01.complete.json")
 		}},
-		"import publication only":   {imported, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore.ImportSpecSHA256 = "" }},
+		"import publication only": {imported, func(g *RecoveryGraph) { node(g, base+restoreMarkerName).Restore.ImportSpecSHA256 = "" }},
 	} {
 		if bad := edit(c.g, c.change); bad.Valid() {
 			t.Error(name, "accepted")

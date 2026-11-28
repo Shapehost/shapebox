@@ -124,10 +124,14 @@ func newRebootRestoreCP(t *testing.T, version int) *rebootRestoreCP {
 	return f
 }
 
-// rrManifest is the snapshot manifest a publication carries for c.
+// rrManifest is the snapshot manifest a publication carries for c. The
+// publication restore admission requires its boot artifacts, artifact policy
+// and runtime profile to be the command's (validRestoreOrigin).
 func rrManifest(c Command) hostruntime.SnapshotManifest {
 	hash := nhDigest('b')
-	sc := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: "4" + rrSnapshot[1:], SnapshotID: rrSnapshot, ProjectID: execProject, SourceMachineID: c.MachineID, SourceGeneration: 1, SourceAssignmentID: c.MachineID, SourceAssignmentEpoch: 1, SourceStartOperationID: c.OperationID, SourceStartCommandSHA256: hash, DiskOwnerOperationID: c.OperationID, SourceNodeID: c.NodeID, SourceNodeGenerationSHA256: hash, StopOperationID: nhDigest('c')[:32], ShutdownEvidenceSHA256: hash, QualifiedProfileSHA256: hash, ArtifactPolicyID: "policy", KernelSHA256: hash, RootFSSHA256: hash, DataDiskSHA256: hash, InitrdSHA256: strings.Repeat("9", 64), RuntimeProfile: c.Template.RuntimeProfile, IssuedAt: time.Unix(100, 0).UTC()}
+	var a hostruntime.RuntimeArtifacts
+	_ = json.Unmarshal(c.Artifacts, &a)
+	sc := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: "4" + rrSnapshot[1:], SnapshotID: rrSnapshot, ProjectID: execProject, SourceMachineID: c.MachineID, SourceGeneration: 1, SourceAssignmentID: c.MachineID, SourceAssignmentEpoch: 1, SourceStartOperationID: c.OperationID, SourceStartCommandSHA256: hash, DiskOwnerOperationID: c.OperationID, SourceNodeID: c.NodeID, SourceNodeGenerationSHA256: hash, StopOperationID: nhDigest('c')[:32], ShutdownEvidenceSHA256: hash, QualifiedProfileSHA256: hash, ArtifactPolicyID: c.Template.ArtifactPolicyID, KernelSHA256: a.Kernel, RootFSSHA256: a.RootFS, DataDiskSHA256: a.DataDisk, InitrdSHA256: a.Initrd, RuntimeProfile: c.Template.RuntimeProfile, IssuedAt: time.Unix(100, 0).UTC()}
 	if c.Template.RuntimeProfile != nil {
 		sc.RuntimeProfileSHA256 = c.Template.RuntimeProfile.SHA256()
 	}
@@ -255,10 +259,10 @@ func TestRebootRegistrationBindsPublicationImport(t *testing.T) {
 		g          hostruntime.RecoveryGraph
 		statements []string
 	}{
-		"graph without restore records": {f.plain, nil},
-		"import spec of another source": {bad(func(b *hostruntime.RecoveryRestoreBinding) { b.ImportSpecSHA256 = nhDigest('c') }), nil},
+		"graph without restore records":   {f.plain, nil},
+		"import spec of another source":   {bad(func(b *hostruntime.RecoveryRestoreBinding) { b.ImportSpecSHA256 = nhDigest('c') }), nil},
 		"restore spec of another restore": {bad(func(b *hostruntime.RecoveryRestoreBinding) { b.SpecSHA256 = nhDigest('c') }), nil},
-		"another publication":           {bad(func(b *hostruntime.RecoveryRestoreBinding) { b.PublicationID = rrOtherPublication }), nil},
+		"another publication":             {bad(func(b *hostruntime.RecoveryRestoreBinding) { b.PublicationID = rrOtherPublication }), nil},
 		"bound as a snapshot restore": {func() hostruntime.RecoveryGraph {
 			b := f.binding
 			b.PublicationID, b.ImportSpecSHA256 = "", ""
