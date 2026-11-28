@@ -20,6 +20,7 @@ import (
 type fakeLab struct {
 	mounted    bool
 	attached   bool
+	device     string // the attached loop device ("" = the data-fs one)
 	extraLoops []string
 	discard    string
 	backing    string
@@ -28,10 +29,14 @@ type fakeLab struct {
 	// pinned ID and device.
 	dataMountID string
 	dataDevice  string
+	dataOptions []string
 	nested      []string
 	projectRows []string
 	persistent  []string
 	busy        bool
+	// detachKeeps: losetup -d exits 0 but the device stays (the kernel's
+	// autoclear of a device still in use).
+	detachKeeps bool
 	holder      bool // a holder keeps the image's blocks after the unlink
 	freeBase    uint64
 	details     map[string]UnitDetail
@@ -58,6 +63,100 @@ type fakeLab struct {
 	// The dead node form: the evidence DeadNodeState returns and its reads.
 	deadNode      DeadNodeEvidence
 	deadNodeReads int
+	// The post-reset form (w3pp-e4-cold): the image's tree while nothing
+	// mounts it (coldImage, a fake path), the device the read-only attach
+	// returns, whether the loop is read-only and the mount's options; the
+	// attach and mount calls, and errors to inject into them.
+	coldImage      string
+	coldDevice     string
+	readOnly       bool
+	roMount        bool
+	attaches       int
+	mounts         int
+	attachErr      error
+	attachDevice   string // what losetup prints ("" = coldDevice)
+	mountErr       error
+	afterAttach    func(*fakeLab)
+	afterMount     func(*fakeLab)
+	coldLog        *LabLog
+	coldFwd        json.RawMessage
+	coldFwdErr     error
+	coldFwdReads   int
+	drainExcept    [][]string
+	drainExceptOn  []string
+	drainExceptErr error
+}
+
+// coldMountedID is the fake read-only mount's ID on the new boot.
+const coldMountedID = "31"
+
+func (h *fakeHost) AttachLabReadOnly(context.Context) (string, error) {
+	l := h.lab
+	l.attaches++
+	if l.attached {
+		return "", errors.New("losetup: image busy")
+	}
+	if l.attachErr != nil {
+		return "", l.attachErr
+	}
+	dev := l.coldDevice
+	if dev == "" {
+		dev = "/dev/loop5"
+	}
+	l.attached, l.backing, l.readOnly, l.device = true, m5().Image, true, dev
+	if l.afterAttach != nil {
+		l.afterAttach(l)
+	}
+	if l.attachDevice != "" {
+		return l.attachDevice, nil
+	}
+	return dev, nil
+}
+
+func (h *fakeHost) MountLabReadOnly(_ context.Context, dev string) error {
+	l := h.lab
+	l.mounts++
+	if l.mountErr != nil {
+		return l.mountErr
+	}
+	if !l.attached || dev != l.device || l.mounted {
+		return errors.New("mount: wrong device or already mounted")
+	}
+	if err := os.Remove(h.env.path(labMount())); err != nil {
+		return err
+	}
+	if err := os.Rename(h.env.path(l.coldImage), h.env.path(labMount())); err != nil {
+		return err
+	}
+	l.mounted, l.roMount, l.mountID = true, true, coldMountedID
+	if l.afterMount != nil {
+		l.afterMount(l)
+	}
+	return nil
+}
+
+func (h *fakeHost) LabLog(_ context.Context, dev string) (LabLog, error) {
+	if !h.lab.attached || dev != h.lab.device {
+		return LabLog{}, errors.New("xfs_logprint: no such device")
+	}
+	if h.lab.coldLog != nil {
+		return *h.lab.coldLog, nil
+	}
+	return LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}, nil
+}
+
+func (h *fakeHost) ForwardingNotPreparedAfterReboot(context.Context) (json.RawMessage, error) {
+	h.lab.coldFwdReads++
+	if h.lab.coldFwdErr != nil {
+		return nil, h.lab.coldFwdErr
+	}
+	return h.lab.coldFwd, nil
+}
+
+func (h *fakeHost) RuntimeDrainedExcept(_ context.Context, skip []string, held string) error {
+	h.lab.drainExcept = append(h.lab.drainExcept, append([]string(nil), skip...))
+	h.lab.drainExceptOn = append(h.lab.drainExceptOn, held)
+	return h.lab.drainExceptErr
 }
 
 func (h *fakeHost) DeadNodeState(context.Context) (DeadNodeEvidence, error) {
@@ -86,20 +185,35 @@ func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
 	l := h.lab
 	s := LabFSState{Nested: l.nested, ProjectRows: l.projectRows, Persistent: l.persistent, LoopDiscard: l.discard,
 		DataMounts: 1, DataMount: LabMount{MountID: m5().DataMountID, Device: m5().DataDevice, Source: m5().SharedSource, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "prjquota"}}}
-	if l.mounted {
-		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:1", Source: m5().LoopDevice, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "attr2", "inode64", "prjquota"}}}
+	dev := l.device
+	if dev == "" {
+		dev = m5().LoopDevice
 	}
-	if l.attached {
+	if l.mounted && l.roMount {
+		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:5", Source: dev, FSType: "xfs", Options: []string{"ro", "nosuid", "nodev", "noexec", "relatime"}, SuperOptions: []string{"ro", "attr2", "inode64", "logbufs=8", "logbsize=32k", "norecovery"}}}
+	} else if l.mounted {
+		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:1", Source: dev, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "attr2", "inode64", "prjquota"}}}
+	}
+	// LabFS reads the sysfs of the device it is bound to (labLoopDevice).
+	if l.attached && labLoopDevice() == dev {
 		s.LoopBacking = l.backing
-		if l.backing == m5().Image {
-			s.LoopsForImage = []string{m5().LoopDevice}
+		if l.readOnly {
+			s.LoopReadOnly = "1"
+		} else {
+			s.LoopReadOnly = "0"
 		}
+	}
+	if l.attached && l.backing == m5().Image {
+		s.LoopsForImage = []string{dev}
 	}
 	if l.dataMountID != "" {
 		s.DataMount.MountID = l.dataMountID
 	}
 	if l.dataDevice != "" {
 		s.DataMount.Device = l.dataDevice
+	}
+	if l.dataOptions != nil {
+		s.DataMount.Options = l.dataOptions
 	}
 	s.LoopsForImage = append(s.LoopsForImage, l.extraLoops...)
 	sort.Strings(s.LoopsForImage)
@@ -123,7 +237,12 @@ func (h *fakeHost) UnmountLab(context.Context) error {
 		return errors.New("umount: not mounted")
 	}
 	l.unmounts++
-	if err := os.Rename(h.env.path(labMount()), h.env.path(fakeUnmounted)); err != nil {
+	to := fakeUnmounted
+	if l.coldImage != "" {
+		// The post-reset fixture: the tree goes back into the image.
+		to = l.coldImage
+	}
+	if err := os.Rename(h.env.path(labMount()), h.env.path(to)); err != nil {
 		return err
 	}
 	if err := os.Mkdir(h.env.path(labMount()), 0o700); err != nil {
@@ -134,8 +253,18 @@ func (h *fakeHost) UnmountLab(context.Context) error {
 }
 
 func (h *fakeHost) DetachLoop(context.Context) error {
-	if !h.lab.attached {
+	dev := h.lab.device
+	if dev == "" {
+		dev = m5().LoopDevice
+	}
+	if !h.lab.attached || labLoopDevice() != dev {
 		return errors.New("losetup: no such device")
+	}
+	if h.lab.mounted {
+		return errors.New("losetup: device busy")
+	}
+	if h.lab.detachKeeps {
+		return nil
 	}
 	h.lab.detaches++
 	h.lab.attached = false

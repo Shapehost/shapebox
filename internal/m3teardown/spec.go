@@ -389,6 +389,7 @@ func init() { Use(Current) }
 // at start; package tests switch between the known installations.
 func Use(in *Installation) {
 	selected = in
+	coldLoop = ""
 	ArchiveID = in.Name
 	BootID = in.BootID
 	ReservedNodeID = in.ReservedNodeID
@@ -620,7 +621,11 @@ func PrintAllowlist(w io.Writer) {
 		journal += ", lines on " + in.Day
 	}
 	fmt.Fprintf(w, "installation: %s\n", in.Name)
-	fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s\n", in.layout().Label, Hostname, VMUUID, BootID)
+	if coldForm() != nil {
+		fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s (installed on boot %s; post-reset form)\n", in.layout().Label, Hostname, VMUUID, runBootID(), BootID)
+	} else {
+		fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s\n", in.layout().Label, Hostname, VMUUID, BootID)
+	}
 	if m5() != nil {
 		for _, p := range m5().Pending {
 			fmt.Fprintf(w, "PENDING %s: %s (%s); plan refuses until the r4 pin PR fills it\n", p.Window, p.Field, p.Source)
@@ -636,7 +641,11 @@ func PrintAllowlist(w io.Writer) {
 	fmt.Fprintf(w, "precondition: %s active and running its exact identity, or (revoked only) stopped with no process: inactive/dead, failed/failed or activating/auto-restart; %s active and running, or inactive/dead\n", NodeUnit, HelperUnit)
 	fmt.Fprintf(w, "step 01-node-stop: systemctl stop %s (exe %s/releases/%s/node-agent); reset-failed if it is failed with no process\n", NodeUnit, ReleaseRoot, NodeAgentSHA256)
 	fmt.Fprintf(w, "step 02-helper-stop: systemctl stop %s\n", HelperUnit)
-	fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (vmctl sha256 %s; boot %s only)\n", VMCTL, NetworkConfig, VMCTLSHA256, BootID)
+	if coldForm() != nil {
+		fmt.Fprintf(w, "step 03-forwarding-rollback: no network-recover (nothing was prepared on boot %s): the post-reboot forwarding check equal to the plan's snapshot, the runtime drain without %v with the dead claim recorded, no managed namespace or firewall rule, the forwarding journal unchanged\n", runBootID(), abandonSkip(m5Abandon()))
+	} else {
+		fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (vmctl sha256 %s; boot %s only)\n", VMCTL, NetworkConfig, VMCTLSHA256, BootID)
+	}
 	fmt.Fprintf(w, "step 04-network-unit-stop: systemctl stop %s (no ExecStop)\n", NetworkUnit)
 	fmt.Fprintf(w, "step 05-cp-stop: systemctl stop %s (exe %s sha256 %s); 127.0.0.1:%d must stop listening\n", CPUnit, ControlPlaneExe, ControlPlaneSHA256, CPPort)
 	fmt.Fprintf(w, "step 06-paths-settled: read-only database snapshot must still equal the plan; every allowlisted tree re-inventoried; node state and runtime workspace recorded as settled, all others must equal the plan\n")
@@ -646,7 +655,11 @@ func PrintAllowlist(w io.Writer) {
 	if m5() != nil {
 		fmt.Fprintf(w, "step %s: copy the settled lab filesystem %s into %s (owners and modes kept, every file hashed; the two pinned candidate images verified in place, not copied)\n", stepLabArchive, labMount(), labArchiveTarget())
 		fmt.Fprintf(w, "step %s: umount %s (never lazy or forced); the mount point must be the empty root 0700 directory on the data XFS\n", stepLabUnmount, labMount())
-		fmt.Fprintf(w, "step %s: losetup -d %s only if its backing_file is %s; then no loop device backed by the image (losetup -j)\n", stepLabDetach, m5().LoopDevice, m5().Image)
+		loop := m5().LoopDevice
+		if coldForm() != nil {
+			loop = "the read-only loop device plan attached (bound in the manifest)"
+		}
+		fmt.Fprintf(w, "step %s: losetup -d %s only if its backing_file is %s; then no loop device backed by the image (losetup -j)\n", stepLabDetach, loop, m5().Image)
 		fmt.Fprintf(w, "step %s: unlink %s (the planned inode); the data XFS free space must rise by %d bytes (less %d); the data XFS is never unmounted\n", stepLabImage, m5().Image, m5().ImageBytes, freedSlackBytes)
 		fmt.Fprintf(w, "step %s: rmdir %s %s\n", stepLabDirs, m5().ImageDir, labMount())
 	}

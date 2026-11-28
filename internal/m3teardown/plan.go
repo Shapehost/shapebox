@@ -333,15 +333,21 @@ func (e *Env) checkRelayInput() error {
 
 // Plan verifies the exact current state and writes the private manifest. It
 // performs no service, network, database, account or archive action.
-func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error) {
+//
+// The post-reset shape (w3pp-e4-cold, m5_cold.go) is the one exception: it
+// attaches the lab image read-only and mounts it before it reads the lab
+// filesystem, keeps that attach when it writes the manifest (bound there),
+// and releases it again on every refusal after it.
+func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, retErr error) {
 	if selected == nil {
 		return "", nil, errors.New("no installation selected")
 	}
 	if err := m5Unpinned(); err != nil {
 		return "", nil, err
 	}
-	if o.BootID != BootID {
-		return "", nil, fmt.Errorf("plan is bound to boot %s", BootID)
+	coldLoop = ""
+	if o.BootID != runBootID() {
+		return "", nil, fmt.Errorf("plan is bound to boot %s", runBootID())
 	}
 	if o.Database == "" {
 		if m5() != nil {
@@ -369,6 +375,14 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, err
 	}
 	defer l.Close()
+	// Runs before the lock is released: a refused post-reset plan leaves no
+	// loop device or mount of the lab image.
+	attached := false
+	defer func() {
+		if retErr != nil && attached {
+			retErr = e.coldRelease(ctx, retErr)
+		}
+	}()
 	for _, n := range []string{manifestName, stepsDirName, dumpName, dumpPartialName, receiptName} {
 		if ok, err := exists(e.path(StateDir + "/" + n)); err != nil || ok {
 			return "", nil, errors.New("teardown state already exists; this is a one-run tool")
@@ -382,7 +396,7 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 			return "", nil, err
 		}
 	}
-	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
+	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: runBootID(), Revocation: o.Revocation, Database: o.Database,
 		Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}
 
 	// Install tool journal and receipts first: the control-plane account's
@@ -439,7 +453,12 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		}
 	}
 	if m.Units[NetworkUnit], err = e.unitIs(ctx, NetworkUnit, func(u UnitState) bool {
-		return loadedFrom(NetworkUnit)(u) && notEnabled(u) && u.ExecStop == "" && u.MainPID == 0 && u.ActiveState == "active" && u.SubState == "exited" && stopIsolated(u)
+		// After a reboot the unit never ran (coldUnitsNow binds it below).
+		ran := u.ActiveState == "active" && u.SubState == "exited"
+		if coldForm() != nil {
+			ran = cleanlyStopped(u)
+		}
+		return loadedFrom(NetworkUnit)(u) && notEnabled(u) && u.ExecStop == "" && u.MainPID == 0 && ran && stopIsolated(u)
 	}); err != nil {
 		return "", nil, err
 	}
@@ -475,9 +494,26 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, err
 	}
 
-	// Forwarding and runtime drain.
-	// The w3pp-e4 live VMM's held network is the one exemption, until 02.
-	if err = e.forwardingPreparedAtPlan(ctx, m); err != nil {
+	// The post-reset shape: the units and the open rows first, then the
+	// read-only attach, before anything reads the lab filesystem.
+	if coldForm() != nil {
+		units, err := e.coldPreAttach(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		att, err := e.coldAttach(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		attached, coldLoop = true, att.LoopDevice
+		att.Units = units
+		m.M5.Cold = att
+		if att.Forwarding, err = e.coldForwarding(ctx); err != nil {
+			return "", nil, err
+		}
+	} else if err = e.forwardingPreparedAtPlan(ctx, m); err != nil {
+		// Forwarding and runtime drain. The w3pp-e4 live VMM's held network
+		// is the one exemption, until 02.
 		return "", nil, err
 	}
 	if a := m5Abandon(); a != nil {
@@ -487,7 +523,7 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		if err != nil {
 			return "", nil, err
 		}
-		if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a), heldClaim()); err != nil {
+		if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a), drainClaim()); err != nil {
 			return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v) refused: %w", abandonSkip(a), err)
 		}
 	} else if err = e.Host.WorkspaceDrained(ctx); err != nil {

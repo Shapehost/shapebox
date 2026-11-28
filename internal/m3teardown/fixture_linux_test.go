@@ -289,6 +289,10 @@ func (h *fakeHost) ForwardingRolledBack(context.Context) (json.RawMessage, error
 	return forwardingBefore(), nil
 }
 func (h *fakeHost) ObserveForwarding(context.Context) (json.RawMessage, error) {
+	if h.fwd == "cold" {
+		// The post-reset fixture: the boot defaults (m5_cold.go).
+		return h.lab.coldFwd, nil
+	}
 	if h.fwd == "rolled_back" {
 		return forwardingBefore(), nil
 	}

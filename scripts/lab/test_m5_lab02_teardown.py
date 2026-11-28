@@ -18,6 +18,9 @@ STAGE = '/opt/agents-cloud-lab/m5-teardown-20261127'
 # The boot of the installation the payloads name (InstallM520261127, W2″;
 # lab02 rebooted after M-B). LAB02_BOOT is the earlier installations' boot.
 M5_BOOT = '462f4777-1321-45d4-9d3e-eb7388c580bf'
+# The boot after the lab host's reset of 28 November: the post-reset abandon
+# shape w3pp-e4-cold (runbook M-C post-reset route) runs on it, and only it.
+COLD_BOOT = 'a185ab02-cb3d-4dd0-a176-66f6d902332f'
 SPEC = (ROOT / 'internal' / 'm3teardown' / 'm5.go').read_text()
 # What the tool's process guard treats as the installation's (ownedText for M5):
 # a payload whose own command line names one would be refused by the guard.
@@ -55,6 +58,9 @@ class Static(unittest.TestCase):
             self.assertIn('S=' + STAGE if name == 'teardown-stage.sh' else 'T=' + STAGE + '/teardown-r4/lab-m5-teardown', (M5 / name).read_text())
         self.assertIn('BOOT=' + M5_BOOT, (M5 / 'teardown-run.sh').read_text())
         self.assertNotIn(LAB02_BOOT, (M5 / 'teardown-run.sh').read_text())
+        # The post-reset boot is the cold shape's (m5_abandon.go ColdForm).
+        self.assertIn('BootID: "%s"' % COLD_BOOT, (ROOT / 'internal' / 'm3teardown' / 'm5_abandon.go').read_text())
+        self.assertEqual((M5 / 'teardown-run.sh').read_text().count('BOOT=' + COLD_BOOT), 1)
 
     def test_mutating_payloads_never_name_guarded_paths(self):
         for name in ('teardown-stage.sh', 'teardown-run.sh'):
@@ -112,16 +118,19 @@ class RelocatedTeardownR4(Relocated):
                              ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'MANIFEST_SHA': H64}, 'MANIFEST_SHA applies only'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': 'x'}, 'MANIFEST_SHA must be prepended'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'DATABASE': 'drop'}, 'bound by the manifest'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp'}, 'must be w3pp-e4'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': ''}, 'must be w3pp-e4'),
-                             # M-A's and M-B's shapes are done: never bound again.
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'}, 'must be w3pp-e4'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3c-f4'}, 'must be w3pp-e4'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5-i2'}, 'must be w3pp-e4'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5-i2'}, 'must be w3pp-e4'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'ABANDON': 'w3pp-e4'}, 'only REVOCATION=revoked DATABASE=drop'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4'}, 'only REVOCATION=revoked DATABASE=drop'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'x'}, 'must be w3pp-e4')):
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp'}, 'must be w3pp-e4-cold'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': ''}, 'must be w3pp-e4-cold'),
+                             # M-A's and M-B's shapes are done, and M-C's pre-reset
+                             # w3pp-e4 ended with its boot: never bound again.
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'}, 'must be w3pp-e4-cold'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3c-f4'}, 'must be w3pp-e4-cold'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5-i2'}, 'must be w3pp-e4-cold'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5-i2'}, 'must be w3pp-e4-cold'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4'}, 'must be w3pp-e4-cold'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4'}, 'must be w3pp-e4-cold'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'ABANDON': 'w3pp-e4-cold'}, 'only REVOCATION=revoked DATABASE=drop'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold'}, 'only REVOCATION=revoked DATABASE=drop'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'x'}, 'must be w3pp-e4-cold')):
             self.assert_refused(self.run_payload('teardown-run.sh', values), text)
         self.assertFalse(Path(str(self.log) + '.argv').exists())
 
@@ -231,10 +240,21 @@ class RelocatedTeardownR4(Relocated):
         self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not root 0500 single-link')
         os.chmod(tool, 0o500)
         (self.root / 'proc/sys/kernel/random/boot_id').write_text('0' * 8 + M5_BOOT[8:] + '\n')
-        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on the installation boot')
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
         # M-A's and M-B's boot (before lab02's reboot) refuses too.
         (self.root / 'proc/sys/kernel/random/boot_id').write_text(LAB02_BOOT + '\n')
-        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on the installation boot')
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
+        # The post-reset boot is accepted for the post-reset shape only: the
+        # success path refuses it, and the cold shape refuses every other boot.
+        cold = {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold'}
+        (self.root / 'proc/sys/kernel/random/boot_id').write_text(COLD_BOOT + '\n')
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
+        self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64}, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
+        for boot in (M5_BOOT, LAB02_BOOT, '0' * 8 + COLD_BOOT[8:]):
+            (self.root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
+            self.assert_refused(self.run_payload('teardown-run.sh', cold, pins=[(self.PIN, digest)]), 'not on boot ' + COLD_BOOT)
+            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4-cold'}, pins=[(self.PIN, digest)]),
+                                'not on boot ' + COLD_BOOT)
         self.assertFalse(Path(str(self.log) + '.argv').exists())
 
     def test_run_execs_the_pinned_tool(self):
@@ -245,9 +265,11 @@ class RelocatedTeardownR4(Relocated):
                 ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
                  ['plan', '--boot-id', M5_BOOT, '--revocation', 'not-reached', '--database', 'keep']),
                 ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64]),
-                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4'},
-                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w3pp-e4']),
-                ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4'}, ['apply', '--manifest-sha256', H64, '--abandon', 'w3pp-e4'])):
+                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold'},
+                 ['plan', '--boot-id', COLD_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w3pp-e4-cold']),
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4-cold'}, ['apply', '--manifest-sha256', H64, '--abandon', 'w3pp-e4-cold'])):
+            boot = COLD_BOOT if 'ABANDON' in values else M5_BOOT
+            (self.root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
             r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)])
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('tool_ran', r.stdout)

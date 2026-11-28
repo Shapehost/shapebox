@@ -252,8 +252,8 @@ func (e *Env) checkIdentity(ctx context.Context) error {
 	if id.Hostname != Hostname || id.ProductUUID != VMUUID {
 		return fmt.Errorf("wrong host %q uuid %q", id.Hostname, id.ProductUUID)
 	}
-	if id.BootID != BootID {
-		return fmt.Errorf("refusing boot %s: teardown is bound to boot %s only", id.BootID, BootID)
+	if id.BootID != runBootID() {
+		return fmt.Errorf("refusing boot %s: teardown is bound to boot %s only", id.BootID, runBootID())
 	}
 	return nil
 }
@@ -803,7 +803,7 @@ func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped, stopping ma
 	if err := e.checkIdentity(ctx); err != nil {
 		return err
 	}
-	if m.BootID != BootID {
+	if m.BootID != runBootID() {
 		return errors.New("manifest boot differs")
 	}
 	if err := e.checkPreserved(m); err != nil {
