@@ -250,6 +250,10 @@ func TestRebootRegistrationBindsPublicationImport(t *testing.T) {
 		t.Fatal("imported owner refused", e)
 	}
 	ref := func(q string) string { return q + ` WHERE machine_id='` + f.start.MachineID + `'` }
+	// A started import released its reference (ObserveRuntime).
+	if e := f.validate(t, f.g, ref(`UPDATE publication_restore_references SET released_at=clock_timestamp()`)); e != nil {
+		t.Fatal("released import reference refused", e)
+	}
 	bad := func(change func(*hostruntime.RecoveryRestoreBinding)) hostruntime.RecoveryGraph {
 		b := f.binding
 		change(&b)
@@ -268,7 +272,10 @@ func TestRebootRegistrationBindsPublicationImport(t *testing.T) {
 			b.PublicationID, b.ImportSpecSHA256 = "", ""
 			return f.graph(b)
 		}(), nil},
-		"reference row missing":            {f.g, []string{ref(`DELETE FROM publication_restore_references`)}},
+		"reference row missing": {f.g, []string{ref(`DELETE FROM publication_restore_references`)}},
+		"reference on another node": {f.g, []string{
+			`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('node-z','lab','serial-z',decode(repeat('cd',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour')`,
+			ref(`UPDATE publication_restore_references SET node_id='node-z'`)}},
 		"reference of another publication": {f.g, []string{ref(`UPDATE publication_restore_references SET publication_id='` + rrOtherPublication + `'`)}},
 		"snapshot reference beside it":     {f.g, []string{fmt.Sprintf(`INSERT INTO snapshot_restore_references(operation_id,snapshot_id,machine_id) VALUES('%s','%s','%s')`, f.start.OperationID, rrSnapshot, f.start.MachineID)}},
 	} {
