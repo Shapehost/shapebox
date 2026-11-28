@@ -63,6 +63,8 @@ var tables = inventoryTables{
 			[]string{"c:outparam:address of manifest taken in releasebuild.vendoredComponents[UNVALIDATED]"}},
 		"hostruntime.fleetRetiredRoutePath|path/filepath.Join": {"no product caller (fleet route retention tests only); the product reader retiredRoute checks owner and id with operationPattern before its own join",
 			[]string{"c:entry:parameter fleetDir of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter id of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter owner of hostruntime.fleetRetiredRoutePath[UNVALIDATED]"}},
+		"cprecovery.guardOutputParent|path/filepath.Join": {"no product caller of ExportKeys since OPS-05 K6 (tests only; control-plane-recovery export-keys calls ExportKeysWithIdentity with its operator flags). Both joins append the constant \".git\" to an ancestor of a path guardOutputParent has already required to be clean and absolute (filepath.Dir of it, or of its EvalSymlinks result) and only Lstat it as a Git work tree probe; nothing is opened or created at the joined path",
+			[]string{"c:entry:parameter output of cprecovery.ExportKeys[UNVALIDATED]"}},
 	},
 }
 
