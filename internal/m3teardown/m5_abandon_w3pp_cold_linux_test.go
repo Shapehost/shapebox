@@ -581,9 +581,9 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 		name string
 		edit func(cf *coldFixture)
 		want string
-		// stopped is the step before which the drift appears ("" = before
-		// apply begins).
-		stopped string
+		// step, when set, is the step that must refuse (nothing journaled
+		// after it).
+		step string
 	}{
 		{"the helper started", func(cf *coldFixture) {
 			cf.host.lab.details[HelperUnit] = UnitDetail{Result: "success", ExecMainCode: 1, ExecMainPID: 4200, ExecMainStartMonotonic: 3}
@@ -594,10 +594,15 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 			cf.host.units[NetworkUnit] = u
 			cf.host.lab.details[NetworkUnit] = UnitDetail{Result: "success", ExecMainCode: 1, ExecMainPID: 4201, ExecMainStartMonotonic: 4}
 		}, "not the never-started form", ""},
+		{"the network unit active, no exec record", func(cf *coldFixture) {
+			u := cf.host.units[NetworkUnit]
+			u.ActiveState, u.SubState = "active", "exited"
+			cf.host.units[NetworkUnit] = u
+		}, "not the never-started form", ""},
 		{"another boot", func(cf *coldFixture) { cf.host.id.BootID = BootID }, "refusing boot", ""},
 		{"the forwarding changed", func(cf *coldFixture) {
 			cf.host.lab.coldFwd = json.RawMessage(`{"boot_id":"` + cf.a.Cold.BootID + `","values":{"ip_forward":1}}`)
-		}, "forwarding state changed since plan", ""},
+		}, "forwarding state changed since plan", stepRecheck},
 		{"remounted", func(cf *coldFixture) { cf.host.lab.mountID = "40" }, "not the planned read-only mount", ""},
 		{"remounted rw", func(cf *coldFixture) { cf.host.lab.roMount = false }, "not the planned read-only mount", ""},
 		{"the loop made writable", func(cf *coldFixture) { cf.host.lab.readOnly = false }, "not exactly the planned read-only", ""},
@@ -620,6 +625,14 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
+			if c.step != "" {
+				if !strings.HasPrefix(err.Error(), c.step+": ") {
+					t.Fatalf("refused at %v, want %s", err, c.step)
+				}
+				if ok, _, _ := cf.env.readStep(stepNodeStop, "intent", sha); ok {
+					t.Fatal("01 began after the refusal at 00")
+				}
+			}
 			// Nothing was removed: the image attached and mounted, the
 			// database present, the CP not stopped.
 			l := cf.host.lab
@@ -635,6 +648,53 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 		useInstall(t, abandonInstallation(InstallM520261127, &w3ppAbandon))
 		if _, err := cf.apply(sha); err == nil {
 			t.Fatal("the post-reset manifest applied under w3pp-e4")
+		}
+	})
+	t.Run("the forwarding journal changed before 03", func(t *testing.T) {
+		cf := newM5W3ppColdFixture(t)
+		sha, _ := cf.mustPlanCold()
+		cf.env.Fault = func(p string) error {
+			if p == stepHelperStop+":after-gone" {
+				cf.file(NetworkJournal+"/"+BootID+"/rollback.json", "{}", 0o600)
+			}
+			return nil
+		}
+		if _, err := cf.apply(sha); err == nil || !strings.Contains(err.Error(), "03-forwarding-rollback: network journal changed since plan") {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("a tampered manifest", func(t *testing.T) {
+		for name, edit := range map[string]func(m map[string]any){
+			"the node exit":   func(m map[string]any) { m["revoked_node_exit"] = "collected" },
+			"the node marker": func(m map[string]any) { m["revoked_marker"] = false },
+			"another loop": func(m map[string]any) {
+				c := m["cold"].(map[string]any)
+				c["loop_device"] = "/dev/vdb"
+				c["lab_mount"].(map[string]any)["source"] = "/dev/vdb"
+				m["lab_mount"].(map[string]any)["source"] = "/dev/vdb"
+			},
+			"a started unit": func(m map[string]any) {
+				m["cold"].(map[string]any)["units_never_started"].(map[string]any)[HelperUnit].(map[string]any)["exec_main_pid"] = 7
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				cf := newM5W3ppColdFixture(t)
+				cf.mustPlanCold()
+				p := StateDir + "/" + manifestName
+				var m map[string]any
+				raw, err := os.ReadFile(cf.env.path(p))
+				if err != nil || json.Unmarshal(raw, &m) != nil {
+					t.Fatal(err)
+				}
+				edit(m["m5"].(map[string]any))
+				out, _ := json.Marshal(m)
+				if err = os.WriteFile(cf.env.path(p), out, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = cf.apply(digest(out)); err == nil || !strings.Contains(err.Error(), "manifest M5 binding differs") {
+					t.Fatalf("got %v", err)
+				}
+			})
 		}
 	})
 	t.Run("a crash after the archive resumes", func(t *testing.T) {

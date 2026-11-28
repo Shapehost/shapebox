@@ -4199,7 +4199,7 @@ unchanged journal and runs no `network-recover`; the receipt's
 
 | # | Action | Pass |
 | --- | --- | --- |
-| MC-R.0 | Before the window (no lab access): this PR merged after its review, then its pins PR merged (below). M-C.0 items 2 and 4 hold; item 3 is replaced by MC-R.1 | `TEARDOWN_SHA` = the pins PR's value in both payloads |
+| MC-R.0 | Before the window (no lab access): this PR merged after its review, then its pins PR merged (below). M-C.0 item 4 holds. Items 2 and 3 are replaced: `observe-suspend.sh` cannot see the unmounted lab filesystem, so the plan's own read-only checks bind those six lines' values (the intent's 2451 B and command, no receipt, the empty capture, the jail's two outputs, no artifact), and MC-R.1 binds the boot | `TEARDOWN_SHA` = the pins PR's value in both payloads |
 | MC-R.1 | A (every pre-check, **A.P under M5-H5**: the user's extended lab01 approval), A.G drain, `parent-before.json`. Read-only `observe-state.sh`, `observe-holds.sh MACHINE=18e16529… DB=ac_m5_4a3825f4b439`, `observe-runtime.sh OPERATION=7faf37bd…`, `observe-service-cgroups.sh`, `node-journal.sh` (this boot) and `disk-survey.sh`. **The coordinator's written review and acceptance of the boot change** from `462f4777…` to `a185ab02…` | boot `a185ab02…` in every output; holds and rows exactly the M-C table (`OPEN-HOLDS` `1 3584 10944 0 0 0`, no new row); CP `active/running`; node, helper and network `inactive/dead`, never started (no journal line, empty timestamps, `NRestarts=0`); `vmm_processes=0`, `kvm_holders=0`, no `ac-` namespace; `ip_forward` 0; `===LOOP-DEVICES` empty, the lab XFS not mounted, `workspace.xfs` 68,719,476,736 B present; no `m5-delivery-*`, `m5-handoff-*` or `m5-g4-fault`; the written acceptance. Anything else: stop |
 | MC-R.2 | **No revoke, no tunnel, no CP API call.** M5-H7 is spent: the node is `Revoked`. `lsof` on the Mac | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent (`observe-state.sh`) |
 | MC-R.3 | [M.2](#m2m6-run) staging on the existing stage `m5-teardown-20261127`: `teardown-stage.sh WHAT=replace`, `upload.py` of the pinned binary, `WHAT=binary` | `removed superseded 3b1c5a40…` (if the reset kept it) and `teardown_r4_stage_replace_done`; binary pin `OK`, root 0500, single link |
@@ -4306,6 +4306,23 @@ Tests:
   - the post-reset boot refuses the success path, and every other boot
     refuses the cold shape;
   - `w3pp-e4`, `w5-i2` and `w3c-f4` refuse.
+- Code mutations (the new and changed lines of `internal/m3teardown` and
+  `internal/serviceinstall`; the scoped tests above): 75 behavioural mutants,
+  71 killed. The seven first written so that they did not build were rewritten
+  as behavioural mutants, and all seven were killed. Eight first-pass
+  survivors were killed by tests added for them: a running network unit
+  with no exec record; an unnamed non-superblock log item; a mount neither
+  `ro` nor `rw`; a forwarding journal changed before 03; a manifest loop
+  device that is not a loop device; a tampered node exit; an invalid held
+  claim; a configuration digest. Two forwarding mutants survived until the
+  drift test required the refusal at 00. The four survivors are redundant
+  checks behind an earlier one, so these mutants are equivalent:
+  - the plan's abandon check of the cold binding (`coldAttach` always sets
+    it);
+  - the helper close's never-started form (`coldGuard` refuses a started
+    helper before 02);
+  - the plan's node check (`coldPreAttach`);
+  - the plan's re-check of the attach it just verified.
 
 **Pins.** This revision changes the r4 binary and `teardown-run.sh` (the
 bound shape and its boot):

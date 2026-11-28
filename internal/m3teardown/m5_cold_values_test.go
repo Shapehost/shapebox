@@ -122,17 +122,18 @@ func TestColdMountOK(t *testing.T) {
 		t.Fatal("the read-only mount refused")
 	}
 	for name, edit := range map[string]func(m *LabMount){
-		"rw":              func(m *LabMount) { m.Options = []string{"rw", "nosuid", "nodev", "noexec"} },
-		"rw and ro":       func(m *LabMount) { m.Options = append(m.Options, "rw") },
-		"dev":             func(m *LabMount) { m.Options = []string{"ro", "nosuid", "noexec"} },
-		"suid":            func(m *LabMount) { m.Options = []string{"ro", "nodev", "noexec"} },
-		"exec":            func(m *LabMount) { m.Options = []string{"ro", "nodev", "nosuid"} },
-		"recovery":        func(m *LabMount) { m.SuperOptions = []string{"ro", "prjquota"} },
-		"super rw":        func(m *LabMount) { m.SuperOptions = []string{"rw", "norecovery"} },
-		"super rw and ro": func(m *LabMount) { m.SuperOptions = append(m.SuperOptions, "rw") },
-		"ext4":            func(m *LabMount) { m.FSType = "ext4" },
-		"another device":  func(m *LabMount) { m.Source = "/dev/loop6" },
-		"no mount ID":     func(m *LabMount) { m.MountID = "" },
+		"rw":                func(m *LabMount) { m.Options = []string{"rw", "nosuid", "nodev", "noexec"} },
+		"rw and ro":         func(m *LabMount) { m.Options = append(m.Options, "rw") },
+		"dev":               func(m *LabMount) { m.Options = []string{"ro", "nosuid", "noexec"} },
+		"suid":              func(m *LabMount) { m.Options = []string{"ro", "nodev", "noexec"} },
+		"exec":              func(m *LabMount) { m.Options = []string{"ro", "nodev", "nosuid"} },
+		"neither ro nor rw": func(m *LabMount) { m.Options = []string{"nodev", "nosuid", "noexec"} },
+		"recovery":          func(m *LabMount) { m.SuperOptions = []string{"ro", "prjquota"} },
+		"super rw":          func(m *LabMount) { m.SuperOptions = []string{"rw", "norecovery"} },
+		"super rw and ro":   func(m *LabMount) { m.SuperOptions = append(m.SuperOptions, "rw") },
+		"ext4":              func(m *LabMount) { m.FSType = "ext4" },
+		"another device":    func(m *LabMount) { m.Source = "/dev/loop6" },
+		"no mount ID":       func(m *LabMount) { m.MountID = "" },
 	} {
 		m := coldTestMount()
 		edit(&m)
@@ -228,10 +229,13 @@ func TestColdConsistent(t *testing.T) {
 		t.Fatal("the planned cold binding refused")
 	}
 	for name, edit := range map[string]func(x *M5Manifest){
-		"no cold binding":     func(x *M5Manifest) { x.Cold = nil },
-		"another boot":        func(x *M5Manifest) { x.Cold.BootID = BootID },
-		"installation boot":   func(x *M5Manifest) { x.Cold.InstallBootID = x.Cold.BootID },
-		"not a loop":          func(x *M5Manifest) { x.Cold.LoopDevice = "/dev/vdb" },
+		"no cold binding":   func(x *M5Manifest) { x.Cold = nil },
+		"another boot":      func(x *M5Manifest) { x.Cold.BootID = BootID },
+		"installation boot": func(x *M5Manifest) { x.Cold.InstallBootID = x.Cold.BootID },
+		"not a loop": func(x *M5Manifest) {
+			x.Cold.LoopDevice, x.Cold.Mount.Source = "/dev/vdb", "/dev/vdb"
+			x.LabMount = x.Cold.Mount
+		},
 		"options":             func(x *M5Manifest) { x.Cold.MountOptions = "ro" },
 		"a rw mount":          func(x *M5Manifest) { x.Cold.Mount.Options = []string{"rw"}; x.LabMount = x.Cold.Mount },
 		"lab mount differs":   func(x *M5Manifest) { x.LabMount.MountID = "40" },
@@ -258,5 +262,29 @@ func TestColdConsistent(t *testing.T) {
 	useInstall(t, InstallM5W3ppAbandon)
 	if coldConsistent(coldTestManifest()) || !coldConsistent(&M5Manifest{}) {
 		t.Fatal("w3pp-e4 binds no cold form")
+	}
+}
+
+// TestLabLogCovered: only superblock items between tail and head.
+func TestLabLogCovered(t *testing.T) {
+	ok := LabLog{Tail: "16", Head: "20", State: "DIRTY", Transactions: 2, SuperblockItems: 2}
+	if !labLogCovered(ok) || !labLogCovered(LabLog{Tail: "35", Head: "35", State: "CLEAN"}) {
+		t.Fatal("a covered log refused")
+	}
+	for name, edit := range map[string]func(l *LabLog){
+		"an other item":           func(l *LabLog) { l.OtherItems = 1 },
+		"an other item, unnamed":  func(l *LabLog) { l.OtherItems, l.FirstOther = 1, "" },
+		"a named other item":      func(l *LabLog) { l.FirstOther = "INO:" },
+		"a transaction, no items": func(l *LabLog) { l.SuperblockItems = 0 },
+		"items, no transaction":   func(l *LabLog) { l.Transactions = 0 },
+		"a state":                 func(l *LabLog) { l.State = "UNKNOWN" },
+		"a tail":                  func(l *LabLog) { l.Tail = "x" },
+		"a head":                  func(l *LabLog) { l.Head = "" },
+	} {
+		l := ok
+		edit(&l)
+		if labLogCovered(l) {
+			t.Fatalf("%s passed", name)
+		}
 	}
 }

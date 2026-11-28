@@ -202,7 +202,7 @@ func TestRebootedBeforeKeepsTheRecordedSettings(t *testing.T) {
 func TestRuntimeDrainedExceptHeldChecksTheRuntimeFirst(t *testing.T) {
 	skip := []string{"fleet/833f57058976630f998b5fa73aa01e71", "fleet/833f57058976630f998b5fa73aa01e71.json"}
 	for _, held := range []string{"", "833f5705", strings.Repeat("A", 32), "../" + strings.Repeat("a", 29)} {
-		if e := VerifyForwardingRuntimeDrainedExceptHeld(context.Background(), skip, held); e == nil {
+		if e := VerifyForwardingRuntimeDrainedExceptHeld(context.Background(), skip, held); !errors.Is(e, errAbandonedFleetPaths) {
 			t.Fatalf("held %q passed", held)
 		}
 	}
