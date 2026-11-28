@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -448,7 +449,7 @@ func (s *Store) CompletePublication(ctx context.Context, leaf *x509.Certificate,
 	if e = publicationTransition(ctx, tx, p.OperationID, "succeeded", 1, completion); e != nil {
 		return z, false, e
 	}
-	return v, false, tx.Commit()
+	return v, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, p.NodeID, "publication.create", p.ProjectID, p.ID, p.OperationID, hash[:]))
 }
 func (s *Store) CompletePublicationRelease(ctx context.Context, leaf *x509.Certificate, status hostruntime.ExportStatus) (PublicationCompletion, bool, error) {
 	var z PublicationCompletion

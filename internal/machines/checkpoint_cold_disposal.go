@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -107,7 +108,7 @@ func (s *Store) DisposeCheckpointCold(ctx context.Context, actor, project, machi
 		return empty, false, e
 	}
 	r.DisposalCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.dispose", "machine.checkpoint.cold-dispose", project, machine, operation))
 }
 func (s *Store) AuthorizeCheckpointColdDisposal(ctx context.Context, leaf *x509.Certificate, operation, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant

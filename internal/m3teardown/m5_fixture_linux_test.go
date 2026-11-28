@@ -49,8 +49,12 @@ type fakeLab struct {
 	abandon        AbandonCP
 	abandonReads   int
 	exceptSkips    [][]string
+	exceptHeld     []string
 	exceptErr      error
 	runtimeDrained func() error
+	// onStop runs after the fake stop of a unit (the w3pp-e4 helper's
+	// shutdown fence of its live VMM).
+	onStop map[string]func()
 	// The dead node form: the evidence DeadNodeState returns and its reads.
 	deadNode      DeadNodeEvidence
 	deadNodeReads int
@@ -72,8 +76,9 @@ func (h *fakeHost) AbandonState(context.Context) (AbandonCP, error) {
 	return h.lab.abandon, nil
 }
 
-func (h *fakeHost) WorkspaceDrainedExcept(_ context.Context, skip []string) error {
+func (h *fakeHost) WorkspaceDrainedExcept(_ context.Context, skip []string, held string) error {
 	h.lab.exceptSkips = append(h.lab.exceptSkips, append([]string(nil), skip...))
+	h.lab.exceptHeld = append(h.lab.exceptHeld, held)
 	return h.lab.exceptErr
 }
 

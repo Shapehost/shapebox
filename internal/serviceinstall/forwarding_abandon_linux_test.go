@@ -103,3 +103,57 @@ func TestWorkspaceDrainExceptSkipsOnlyTheExactFleetEntries(t *testing.T) {
 		t.Fatal("a symlinked exempted path was accepted")
 	}
 }
+
+// TestWorkspaceDrainExceptHeldBindsOnlyTheWorkspacePool: the w3pp-e4
+// variant validates its held claim ID, keeps every fleet rule of the
+// exemption, and admits a held allocation only in the workspace's own pool:
+// a persistent-network directory anywhere else is still the full verifier.
+func TestWorkspaceDrainExceptHeldBindsOnlyTheWorkspacePool(t *testing.T) {
+	for _, held := range []string{"", "x", strings.Repeat("A", 32), strings.Repeat("a", 31), "../" + strings.Repeat("a", 29)} {
+		if e := VerifyForwardingWorkspaceDrainedExceptHeld(context.Background(), []string{"fleet/" + strings.Repeat("a", 32)}, held); !errors.Is(e, errAbandonedFleetPaths) {
+			t.Errorf("held %q: %v", held, e)
+		}
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("root-owned /run fixture required")
+	}
+	ws, e := os.MkdirTemp("/run", "agents-cloud-abandon-held-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(ws)
+	if e = os.Chmod(ws, 0700); e != nil {
+		t.Fatal(e)
+	}
+	owner := strings.Repeat("a", 32)
+	if e = os.MkdirAll(filepath.Join(ws, "fleet", owner, "persistent-checkpoints"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(ws, "fleet", owner+".json"), []byte(`{"owner":"`+owner+`","operation_id":"`+owner+`","command_sha256":"`+strings.Repeat("d", 64)+`"}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	skip, e := abandonedFleetPaths([]string{"fleet/" + owner, "fleet/" + owner + ".json"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	ctx := context.Background()
+	// The held claim must exist: a workspace without a pool refuses (the
+	// walk alone never reaches the pool verifier).
+	if e = drainedWorkspaceExceptHeld(ctx, ws, skip, owner); e == nil {
+		t.Fatal("a missing pool passed under the held exemption")
+	}
+	if e = drainedWorkspaceExcept(ctx, ws, skip); e != nil {
+		t.Fatalf("the same workspace without the exemption: %v", e)
+	}
+	// A pool directory nested below another path is never the held one's.
+	nested := filepath.Join(ws, "qualification", "persistent-network")
+	if e = os.MkdirAll(nested, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(nested, owner+".intent.json"), []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = drainedWorkspaceExceptHeld(ctx, ws, skip, owner); e == nil {
+		t.Fatal("a nested pool record passed under the held exemption")
+	}
+}

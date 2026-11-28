@@ -19,6 +19,44 @@ decide it now, revisit later. **Costly** means expensive or irreversible: it cha
 format, on-disk record, policy fingerprint, install path or key trust root, or a published
 promise.
 
+## M5 track status (refreshed 27 Nov, evening)
+
+- **W1″ passed** ([#768](https://github.com/ccycv/agents-cloud/pull/768),
+  [report](reports/m5-lab02-w1pp-2026-11-27.md)). C.2 passed in re-run r3 on lab02 boot `462f4777…`.
+- **Step 6b merged.** The G3 value re-pins for release A3 are
+  [#623](https://github.com/ccycv/agents-cloud/pull/623), and its pins PR is
+  [#776](https://github.com/ccycv/agents-cloud/pull/776).
+- **W2″ passed** ([#777](https://github.com/ccycv/agents-cloud/pull/777),
+  [report](reports/m5-lab02-w2pp-2026-11-27.md)). It was a fresh REV_S3 install from A3. Node `0eabb6ed…`
+  was Ready at 2026-11-27T16:14:37Z. A.P passed under the M5-H5 lab01-exclusion approval (approved margin
+  41.6 GiB).
+- **Step 8b part M passed** ([#781](https://github.com/ccycv/agents-cloud/pull/781),
+  [report](reports/m5-lab02-mac-purge-m-b-2026-11-27.md)). It was the Mac purge of the W2′ install's
+  `private` folder: plan `6b7c10db…`, receipt `4b0d405c…`, `secret_matches=0`.
+- **W3″ stopped at E.4 with a product bug** ([#782](https://github.com/ccycv/agents-cloud/pull/782),
+  [report](reports/m5-lab02-w3pp-2026-11-27.md)). The suspend of checkpoint `1189de3d…` stayed
+  `suspending`. The cause is the 2 s Firecracker per-call bound, which cut `PUT /snapshot/create` after
+  Pause ([CKP-105](security/findings-register.md#ckp-105)). The fix is
+  [#784](https://github.com/ccycv/agents-cloud/pull/784), merged into the integration branch.
+- **Diagnosis confirmed.** In the read-only window m5-obs-e4,
+  [`observe-suspend.sh`](reports/m5-lab02-w3pp-2026-11-27.md#read-only-diagnosis-window-m5-obs-e4) matched
+  all six predicted values, and lab02's boot was unchanged.
+- **Next:** the M-C abandon teardown of the W3″-stuck W2″ install
+  ([#788](https://github.com/ccycv/agents-cloud/pull/788), open). Then comes the REV_S4 cycle in
+  [#785](https://github.com/ccycv/agents-cloud/pull/785) (open, proposed): the fix PR, freeze and delta,
+  REV_T4 and B.2, the audit, M5-H2 (M1 below), W1‴, the re-pins, W2‴ to W5‴, and W6.
+
+## Decided since the 27 Nov brief
+
+Each row is the user's choice, quoted verbatim, and where it is recorded. Record it in the tracker as well.
+
+| Decision | Date | The user's choice | Recorded in |
+|---|---|---|---|
+| M5-H5 lab01 exclusion at A.P, for W2″ and for the A.P before W3″ | 2026-11-27 | "Approve lab01 exclusion (Recommended)". The option text was: "One-off approval for W2″, and for the check before W3″: lab01 stays off and its disks are left out of the growth count, the flag for the off VM is accepted, and the 30 GiB threshold stays. The operator checks that lab01 is still off with autostart disabled at the start and end of the window. Nothing is deleted. If the disk fills anyway, lab02 pauses rather than corrupting data, but that ends the window." | [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md#approval-for-r3-m5-h5-lab01-exclusion-at-ap-verbatim) (#777); also used at the W3″ A.P ([report](reports/m5-lab02-w3pp-2026-11-27.md)) |
+| Re-freeze to REV_S4 after the W3″ E.4 stop | 2026-11-27 | "Re-freeze REV_S4 with fix (Recommended)" | [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) (#782); the "Re-freeze revision (27 November)" section of [#785](https://github.com/ccycv/agents-cloud/pull/785) (open) |
+| D4: REV_S4 as a backport onto REV_S3 | 2026-11-27 | "Backport onto REV_S3 (Recommended)". REV_S4 = `3cadf7d1` plus the minimal snapshot-create timeout fix, on its own release branch. REV_T4 = that plus the marker-only commit. #784 stays on the integration branch for later releases | [#785](https://github.com/ccycv/agents-cloud/pull/785), its owner-decisions table (open); [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) |
+| A.1 deviation for the 27 Nov windows | 2026-11-27 | The user ran `sudo pmset -a disablesleep 1`, the alternative the runbook leaves to the user. A.1 then requires SleepDisabled = 1. **Still the user's to do:** run `sudo pmset -a disablesleep 0` to revert it after the lab windows. No delegate runs it | [W1″ report](reports/m5-lab02-w1pp-2026-11-27.md) r3, [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md) r3, [W3″ report](reports/m5-lab02-w3pp-2026-11-27.md) (each quotes it) |
+
 ## Decide these first
 
 Ranked by unblocking value: the severity of what each decision blocks, times the ready work
@@ -101,7 +139,7 @@ Have a dormant fleet-wide trust-replacement key, or visit every node as root aft
 - Q1, epoch bumps: signed by the release key, and each must name a published advisory once REL-01 exists. No second approval for beta.
 - Q2, override: node root may lower the floor, typed and recorded host-local, to the target's epoch (proposed).
 - Q3, fleet enforcement: report only for beta (proposed), with artifact-policy revocation as the lever.
-- Q4: exempt `REV_S3` and older nodes while the M5 sequence uses them.
+- Q4: exempt `REV_S3` and older nodes while the M5 sequence uses them. This now includes `REV_S4`, which is a backport onto `REV_S3` (#785).
 - Q5/Q6: no node memory of CP epochs and no signed freshness statement in beta; REL-05 stays partial.
 - Reason: everything above report-only needs INS-01 U2 and the K1 key, which do not exist yet (`docs/design/release-anti-rollback.md` §6).
 
@@ -232,8 +270,56 @@ Blocks: INS-02 and INS-05 (high).
 Blocks: OPS-04 (high, conditional blocker).
 **Recommend one Alertmanager receiver** (email plus a push app) to the owner as sole on-call for beta, paging on critical only. Tracing (#695): no exporter in beta; logs keep the trace context.
 
-**O2. Lab windows and physical acts** (OPS-19 DR drill, OPS-36 CA drill, INS-01 U5 reboot, the W1″ C.2 Mac lid, D-01 Hetzner token, TST-027), cheap.
+**O2. Lab windows and physical acts** (OPS-19 DR drill, OPS-36 CA drill, INS-01 U5 reboot, D-01 Hetzner token, TST-027), cheap.
 **Recommend** booking the DR and CA drills together after M5 W6. Send the Hetzner API token through a secret prompt, not chat. Use a dedicated Colima profile for TST-027.
+Closed: the W1″ C.2 Mac lid. C.2 passed under the user's `disablesleep 1` deviation
+([#768](https://github.com/ccycv/agents-cloud/pull/768); see [decided](#decided-since-the-27-nov-brief)).
+The ‴ windows are M5 below.
+
+### M5 lab track
+
+These come from the owner-decisions list of the REV_S4 plan,
+[#785](https://github.com/ccycv/agents-cloud/pull/785) (open, proposed; its D1–D6). D4 is
+[decided](#decided-since-the-27-nov-brief). They are not ranked in the top 10, but M1 and M2 sit on the
+M5 critical path, and M3 gates every lab Go run and every A.P.
+
+**M1. M5-H2 for the `REV_S4`/`REV_T4` helper pair** (#785 D1; step 5), cheap. Human only.
+Approve `REV_T4`, `HELPER_A4`/`HELPER_B4`, the REV_S4 audit (`m5-helper-pair-audit-rev-s4.md`) and its
+`audit_evidence_sha256`.
+Blocks: W1‴ C.2 and everything after it.
+**Recommend approving** after reading A4.4 and the G12 REV_S4 verdict, once their runs are recorded.
+
+**M2. M5-H5 lab01-exclusion approval for the A.P before W2‴ and W3‴** (#785 D2), cheap.
+This needs a new approval. The recorded one covers only W2″ and the check before W3″
+([decided](#decided-since-the-27-nov-brief)).
+Blocks: W2‴ and W3‴.
+**Recommend one approval for both A.Ps:**
+- the same six conditions (a)–(f), with lab01 still off and autostart disabled;
+- the 30 GiB threshold kept;
+- the coordinator's `df` stop rule for every window from W2‴ to W6: check at every step boundary, and stop below 10 GiB of `avail` minus lab02's remaining growth.
+
+**M3. Lab host disk** (#785 D3), mixed: it involves another project's data.
+Other tenants hold the lab host at about 109 GB free. It was 148 GB at 13:40Z on 27 Nov, and the writes
+come mostly from fiscal-central-pilot's postgres. The A.P pass line is about 108.43 GB.
+The coordinator lowered the labci test guard to 100 GB on 27 Nov. The A.P threshold is unchanged.
+Blocks: the REV_S4 Go runs (steps 0, 1, 3 and 4b) and every A.P.
+#785 recommends freeing or adding space to at least 120 GB, together with the other tenant's owner, and
+not lowering the gates.
+**Recommend** that the owner decide with the other tenant's owner, before W2‴, whether to free or add
+space, and whether to keep the lowered labci guard.
+
+**M4. Typed recovery for a suspend that fails after Pause** (#785 D5; [CKP-105](security/findings-register.md#ckp-105) follow-up), costly: CP state and wire.
+The question is whether to resume from paused or to abort. A design is being written.
+Blocks: nothing in `REV_S4`. Until it exists, an S3 stop means an abandon teardown and a reinstall, as M-C
+does now (#788).
+**Recommend** a design on the integration branch after `REV_S4`.
+
+**M5. The `disablesleep` deviation for the ‴ windows** (#785 D6), cheap.
+Should A.1 run under `disablesleep 1` for W1‴ to W6? The 27 Nov decision covered only the 27 Nov windows.
+Blocks: A.1 of every ‴ window.
+**Options:**
+- restate the deviation once for W1‴ to W6;
+- revert it (`sudo pmset -a disablesleep 0`, the user's act) and keep the lid-open rule.
 
 **O3. Hardware and pins** (D-01, D-02, INS-03, LNX-17, SNP-04, CKP-08), costly (money).
 **Recommend keeping VMs only** (the 23 Nov decision). Rent one Hetzner dedicated host only when the two-host gates are the last beta blockers.
@@ -280,8 +366,9 @@ The threat model §8 asks the reviewer to confirm them (G3).
 ## Cheap now vs costly later
 
 - **Cheap and reversible, decide this week:** G1, G5, O1, K3, K4, K5, K9, S2–S4, S6, S7, N2
-  (accept), N5, U1, U2, U3, A2, O4, the accepted-risk table, and the soak and lab windows.
+  (accept), N5, U1, U2, U3, A2, O4, M1, M2, M5, the accepted-risk table, and the soak and lab windows.
 - **Costly or irreversible, decide deliberately:** K1 (the release trust root), K2 when it
   moves beyond files, K6 (a new root key), G4 (install paths and module path), S1 encryption
   (stored format), N1 if tightened later and SEC-75 (policy fingerprints and migrations),
-  S5 Q8 and U4 `exit_class` (on-disk and wire formats), the N4 domain, and O3 (money).
+  S5 Q8, U4 `exit_class` and M4 (on-disk, CP state and wire formats), the N4 domain, O3 (money), and
+  M3 (another project's data).

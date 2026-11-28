@@ -95,6 +95,45 @@ func TestProvisioningNormalUsersProjectsAndReplay(t *testing.T) {
 	if e != nil || len(inventory.Entries) != 2 || inventory.Truncated {
 		t.Fatal("inventory", e)
 	}
+	// SEC-07: every committed change records one event naming its
+	// receipt, actor and previous role; refusals and replays record none,
+	// and no email or project name reaches the chain.
+	rows, e := db.QueryContext(ctx, `SELECT action,actor_id,platform_admin,project_id,target_kind,target_id,operation_id,details::text FROM audit_events WHERE action IN ('user.create','project.create','member.set','member.remove','user.disable') ORDER BY seq`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var got []string
+	for rows.Next() {
+		var action, actor, projectID, kind, target, operation, details string
+		var platformAdmin bool
+		if e = rows.Scan(&action, &actor, &platformAdmin, &projectID, &kind, &target, &operation, &details); e != nil {
+			t.Fatal(e)
+		}
+		var receipt string
+		if e = db.QueryRowContext(ctx, `SELECT action FROM operations WHERE id=$1 AND project_id=$2`, operation, "admin:"+admin.User.ID).Scan(&receipt); e != nil || receipt != "admin."+action || actor != admin.User.ID || !platformAdmin {
+			t.Fatal("provisioning event receipt", action, receipt, actor, platformAdmin, e)
+		}
+		got = append(got, action+" "+projectID+" "+kind+" "+target+" "+details)
+	}
+	if e = rows.Close(); e != nil {
+		t.Fatal(e)
+	}
+	p := project.ProjectID
+	want := []string{
+		"user.create  user " + user.UserID + " {}",
+		"project.create " + p + " project " + p + ` {"owner_id": "` + user.UserID + `"}`,
+		"member.set " + p + " membership " + p + "/" + admin.User.ID + ` {"role": "owner"}`,
+		"member.set " + p + " membership " + p + "/" + user.UserID + ` {"role": "operator", "previous_role": "owner"}`,
+		"member.remove " + p + " membership " + p + "/" + user.UserID + ` {"previous_role": "operator"}`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("provisioning events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	var leaked bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_events a WHERE strpos(to_jsonb(a)::text,$1)>0 OR strpos(to_jsonb(a)::text,$2)>0 OR strpos(to_jsonb(a)::text,$3)>0)`, spec.Email, "User project", password).Scan(&leaked); e != nil || leaked {
+		t.Fatal("email, project name or password in the audit chain", e)
+	}
+	authAudit(t, ctx, db)
 	var raw string
 	var outbox int
 	if e = db.QueryRowContext(ctx, `SELECT string_agg(desired_state::text || observed_state::text,',') FROM operations WHERE action LIKE 'admin.%'`).Scan(&raw); e != nil {

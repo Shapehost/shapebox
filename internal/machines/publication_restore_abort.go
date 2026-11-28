@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -224,7 +225,7 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 	if _, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,payload) VALUES($1,$2,'operation.requested',$3)`, event, op, string(payload)); e != nil {
 		return z, false, e
 	}
-	return PublicationRestoreAbort{Command: c, Abort: abort, State: "requested"}, false, tx.Commit()
+	return PublicationRestoreAbort{Command: c, Abort: abort, State: "requested"}, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.restore.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("restore_operation_id", c.OperationID))
 }
 func (s *Store) GetPublicationRestoreAbort(ctx context.Context, leaf *x509.Certificate, operation, hash string) (*PublicationRestoreAbort, error) {
 	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {

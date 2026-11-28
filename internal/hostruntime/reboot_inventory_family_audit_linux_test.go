@@ -56,6 +56,13 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"checkpoint-cold-disposal":           RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-contained-recovery": RecoveryRefusalColdRecoveryHistory,
+	// Owner-root record files (CKP-06 A0): the snapshot restore and
+	// publication import markers. Their adapter is slice R1.
+	"restore.json":                     RecoveryRefusalSnapshotPublicationHistory,
+	"restore-prepared.json":            RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import.json":          RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-prepared.json": RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-disks.json":    RecoveryRefusalSnapshotPublicationHistory,
 }
 
 // rebootInventoryOwnerFamilyRefusal is the reason the walker gives an owner
@@ -81,12 +88,14 @@ var rebootInventoryRootContextAudit = map[string]string{
 	"fleet":                         "",
 	"persistent-network":            "",
 	"qualification":                 "",
+	"runtime-base-profile.json":     "",
 	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
 	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
 	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
+	// Accepted as unbound root context (CKP-06 P1).
+	"qualification-provenance": "",
 	// The legacy single-manager smoke journal (fence.go, journal.go).
 	"operations": "unsupported_root_context",
 	"runs":       "unsupported_root_context",
@@ -108,6 +117,10 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := regexp.MustCompile(`(?:Workspace|workspace|target|source), "([a-z][a-z0-9-]*)"`)
+	// A record file written directly into a workspace (an owner's
+	// fleet/<owner>/ or the registered root) is a family of its own: the
+	// walk meets it at the same depth as a family directory (CKP-06 A0).
+	joinedFile := regexp.MustCompile(`(?:Workspace|workspace), "([a-z][a-z0-9-]*\.json)"`)
 	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), "([a-z][a-z0-9-]*)"`)
 	// A family named by a constant (fleetRetiredRouteFamily,
 	// tenantNetworkReleasedFamily, ...) is joined by identifier, so the
@@ -128,7 +141,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, re := range []*regexp.Regexp{joined, made} {
+		for _, re := range []*regexp.Regexp{joined, joinedFile, made} {
 			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
 				found[m[1]] = true
 			}
@@ -155,7 +168,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 
 		}
 	}
-	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily} {
+	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily, "restore-prepared.json", "publication-import-prepared.json"} {
 		if !found[family] {
 			t.Errorf("constant-named family %s not found by the source scan", family)
 		}
@@ -221,7 +234,13 @@ func TestRebootInventoryRefusesUnadaptedFamiliesByName(t *testing.T) {
 				t.Fatal("baseline refused", e)
 			}
 			relative := strings.ReplaceAll(p.relative, "%", owner)
-			if e := os.Mkdir(filepath.Join(q.FleetProfile.Workspace, relative), 0700); e != nil {
+			if strings.HasSuffix(relative, ".json") {
+				// A record-file family: a well-formed root-owned record,
+				// refused by name before it is read.
+				if e := os.WriteFile(filepath.Join(q.FleetProfile.Workspace, relative), []byte("{}"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			} else if e := os.Mkdir(filepath.Join(q.FleetProfile.Workspace, relative), 0700); e != nil {
 				t.Fatal(e)
 			}
 			_, e := InspectRecoveryInventory(context.Background(), q)

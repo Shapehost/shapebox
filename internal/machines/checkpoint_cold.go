@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -246,7 +247,7 @@ func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machi
 		return empty, false, e
 	}
 	out := CheckpointColdOperation{OperationID: operation, CheckpointID: r.ID, ProjectID: project, MachineID: machine, NodeID: node, IssuerID: actor, Command: c, SourceDiskMiB: c.ReservedDiskMiB}
-	return out, false, tx.Commit()
+	return out, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.cold_recover", "machine.checkpoint.cold-recover", project, machine, operation))
 }
 func checkpointColdEligible(ctx context.Context, tx *sql.Tx, c Command) error {
 	// Reuse the strict qualification policy with a temporary source wrapper only;

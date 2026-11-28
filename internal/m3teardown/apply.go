@@ -636,6 +636,11 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 	if err != nil {
 		return err
 	}
+	// The w3pp-e4 live VMM is still allowed after the node stop; after the
+	// helper stop (st[HelperUnit]) it must be gone.
+	if _, err = e.liveVMMGuard(m, st, nil, allowed); err != nil {
+		return err
+	}
 	if err = e.processGuard(allowed); err != nil {
 		return err
 	}

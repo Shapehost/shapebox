@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 )
 
 // Observability exposes only aggregate, tenant-free values: no project, user,
@@ -56,6 +58,67 @@ func OperationType(action string) string {
 	default:
 		return "other"
 	}
+}
+
+// RetentionTables are the tables that grow without bound and that nothing
+// prunes yet (OPS-12, OPS-14): the outbox, and the runtime observations that
+// grow at least as fast (docs/design/outbox-retention.md F9b). The order
+// matches tableSizeQuery.
+var RetentionTables = []string{"outbox_events", "machine_runtime_observations"}
+
+// tableSizeQuery reads only the catalog and the statistics views, so its
+// cost does not grow with the tables. The names are fixed identifiers.
+const tableSizeQuery = `SELECT t.name,pg_total_relation_size(c.oid),c.reltuples::float8,
+ EXTRACT(EPOCH FROM clock_timestamp()-GREATEST(s.last_analyze,s.last_autoanalyze))::float8
+ FROM unnest(ARRAY['outbox_events','machine_runtime_observations']) WITH ORDINALITY AS t(name,ord)
+ JOIN pg_class c ON c.oid=to_regclass(t.name)
+ LEFT JOIN pg_stat_user_tables s ON s.relid=c.oid ORDER BY t.ord`
+
+// TableSize is one table's size as the catalog reports it.
+type TableSize struct {
+	Table string `json:"table"`
+	// Bytes is pg_total_relation_size: heap, indexes and TOAST.
+	Bytes int64 `json:"bytes"`
+	// RowsEstimated is the planner estimate pg_class.reltuples; nil before
+	// the first VACUUM or ANALYZE.
+	RowsEstimated *float64 `json:"rows_estimated,omitempty"`
+	// StatsAgeSeconds is the time since the last ANALYZE or autoanalyze, so
+	// the age of RowsEstimated; nil when the table was never analyzed.
+	StatsAgeSeconds *float64 `json:"stats_age_seconds,omitempty"`
+}
+
+func observeTableSizes(ctx context.Context, tx *sql.Tx) ([]TableSize, error) {
+	rows, e := tx.QueryContext(ctx, tableSizeQuery)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := make([]TableSize, 0, len(RetentionTables))
+	for rows.Next() {
+		var t TableSize
+		var tuples, age sql.NullFloat64
+		if e = rows.Scan(&t.Table, &t.Bytes, &tuples, &age); e != nil {
+			return nil, e
+		}
+		t.Table = boundedEnum(t.Table, RetentionTables)
+		// reltuples is -1 until the table is first vacuumed or analyzed.
+		if tuples.Valid && tuples.Float64 >= 0 {
+			v := tuples.Float64
+			t.RowsEstimated = &v
+		}
+		if age.Valid {
+			v := age.Float64
+			t.StatsAgeSeconds = &v
+		}
+		out = append(out, t)
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	if len(out) != len(RetentionTables) {
+		return nil, fmt.Errorf("table size snapshot found %d of %d tables", len(out), len(RetentionTables))
+	}
+	return out, nil
 }
 
 func boundedEnum(v string, allowed []string) string {
@@ -149,6 +212,32 @@ type ObservabilityCounts struct {
 	// OPS-07). The snapshot transaction itself is read-only, so it keeps
 	// succeeding against such a database and staleness cannot show it.
 	DatabaseReadOnly bool `json:"database_read_only"`
+	// ReleaseSecurityFloor is the control plane's release security floor
+	// (migration 0083, REL-05 A3).
+	ReleaseSecurityFloor int64 `json:"release_security_floor"`
+	// NodesSecurityEpoch counts non-revoked nodes by their reported security epoch
+	// against ReleaseSecurityFloor (SecurityEpochStates). A node that reports no
+	// epoch (a REV_S3-era agent) or a report that no longer parses is unknown.
+	NodesSecurityEpoch []StateCount `json:"nodes_security_epoch"`
+	// Tables reports the catalog size of the RetentionTables, in that order
+	// (OPS-12, docs/design/outbox-retention.md §4.1).
+	Tables []TableSize `json:"tables"`
+}
+
+// SecurityEpochStates is the closed set of NodesSecurityEpoch states.
+var SecurityEpochStates = []string{"at_or_above_floor", "below_floor", "unknown"}
+
+// NodesBelowSecurityFloor counts the nodes that a floor check would refuse: those
+// below the floor, and, once the floor is 1 or more, those with an unknown epoch
+// (design §3.6: an unknown epoch counts as 0).
+func (c ObservabilityCounts) NodesBelowSecurityFloor() int64 {
+	var n int64
+	for _, s := range c.NodesSecurityEpoch {
+		if s.State == "below_floor" || (s.State == "unknown" && c.ReleaseSecurityFloor >= 1) {
+			n += s.Count
+		}
+	}
+	return n
 }
 
 // NodeHeartbeatStaleAfter mirrors the heartbeat bound of the node_inventory
@@ -485,6 +574,9 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 	if e = observeNodeHealth(ctx, tx, &out); e != nil {
 		return out, e
 	}
+	if out.Tables, e = observeTableSizes(ctx, tx); e != nil {
+		return out, e
+	}
 	return out, tx.Commit()
 }
 
@@ -547,6 +639,9 @@ func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts
 	}
 	if n, ok := stacks["other"]; ok {
 		out.NodesHostStack = append(out.NodesHostStack, StateCount{State: "other", Count: n})
+	}
+	if e = securityEpochCounts(ctx, tx, out); e != nil {
+		return e
 	}
 	if out.CheckpointResumeFailuresRecent, e = countStates(ctx, tx, `SELECT COALESCE(report->'cause'->>'class',''),count(*) FROM checkpoint_resume_failures WHERE recorded_at>clock_timestamp()-make_interval(secs=>`+strconv.Itoa(int(ResumeFailureRecentWindow.Seconds()))+`) GROUP BY 1 LIMIT 64`, ResumeFailureClasses); e != nil {
 		return e
@@ -611,4 +706,44 @@ func (s *Store) RecentOperations(ctx context.Context, limit int) ([]OperationSum
 		return nil, e
 	}
 	return out, tx.Commit()
+}
+
+// securityEpochCounts fills the REL-05 A3 floor and node counts. The reports group
+// by value, and each value is two small integers, so there are few groups.
+func securityEpochCounts(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts) error {
+	if e := tx.QueryRowContext(ctx, `SELECT security_floor FROM release_security_floor WHERE id=1`).Scan(&out.ReleaseSecurityFloor); e != nil {
+		return e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT capabilities->'`+securityepoch.CapabilityKey+`',count(*) FROM nodes WHERE state<>'Revoked' AND revoked_at IS NULL GROUP BY 1`)
+	if e != nil {
+		return e
+	}
+	counts := map[string]int64{}
+	for rows.Next() {
+		var raw []byte
+		var n int64
+		if e = rows.Scan(&raw, &n); e != nil {
+			rows.Close()
+			return e
+		}
+		state := "unknown"
+		if r, perr := securityepoch.ParseReport(raw); raw != nil && perr == nil {
+			state = "at_or_above_floor"
+			if int64(r.Epoch) < out.ReleaseSecurityFloor {
+				state = "below_floor"
+			}
+		}
+		counts[state] += n
+	}
+	if e = rows.Close(); e != nil {
+		return e
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	out.NodesSecurityEpoch = make([]StateCount, 0, len(SecurityEpochStates))
+	for _, st := range SecurityEpochStates {
+		out.NodesSecurityEpoch = append(out.NodesSecurityEpoch, StateCount{State: st, Count: counts[st]})
+	}
+	return nil
 }

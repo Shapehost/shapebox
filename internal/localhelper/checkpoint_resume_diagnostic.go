@@ -68,6 +68,30 @@ func logTransitionResumeFailure(phase string, c hostruntime.TransitionResumeComm
 	log.Printf("%s", raw)
 }
 
+// logCheckpointSuspendFailure records why the helper refused or failed a
+// checkpoint suspend. Before it the helper journal held no line at all for a
+// failed suspend (W3″, 27 November: 33 node-side failures, no helper reason).
+// Like the resume event it is diagnostic only and authorizes nothing; every
+// field comes from the validated command or the host-only cause.
+func logCheckpointSuspendFailure(c hostruntime.SuspendCommand, cause hostruntime.FailureCause) {
+	if !cause.Valid() {
+		cause = hostruntime.FailureCause{Version: hostruntime.FailureCauseVersion, Stage: "unknown", Class: "unknown"}
+	}
+	event := struct {
+		Version       int    `json:"version"`
+		Event         string `json:"event"`
+		CheckpointID  string `json:"checkpoint_id"`
+		OperationID   string `json:"operation_id"`
+		CommandSHA256 string `json:"command_sha256"`
+		Class         string `json:"class"`
+		Errno         int    `json:"errno,omitempty"`
+		ErrnoName     string `json:"errno_name,omitempty"`
+		Message       string `json:"message,omitempty"`
+	}{1, "checkpoint_suspend_failure", c.CheckpointID, c.Source.SuspendOperationID, c.SHA256(), cause.Class, cause.Errno, cause.ErrnoName, cause.Message}
+	raw, _ := json.Marshal(event)
+	log.Printf("%s", raw)
+}
+
 // setFailureCause adds the cause header to a refusal that is about to be
 // written. An invalid cause is never sent.
 func setFailureCause(w http.ResponseWriter, cause hostruntime.FailureCause) {

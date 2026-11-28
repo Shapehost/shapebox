@@ -300,12 +300,19 @@ Review mutants (`-timeout 280s` each): 6 of 9 killed. The 3 survivors are redund
 | R5 ordinary disposal execution: take any session, without the preparation comparison | killed (the old execution was accepted after the replayed preparation) |
 | R6 helper transition terminal route: check the grant at its issue time, not now | survived, redundant: the route checks the request window first, and a request may not outlive its grant (`internal/localhelper/runtime_checkpoint_transition_terminal.go:84`, `:92`) |
 | R7 ordinary repair request: drop the inner request window | survived, redundant: the bound preparation checks the same request again (`ordinary_resume_recovery_linux.go:238`) |
-| R8 transition ambiguous disposal: no `existing_result_sha256` announcement | R8_RESULT |
-| R9 ordinary recovery execution: take any session, without the preparation comparison | R9_RESULT |
+| R8 transition ambiguous disposal: no `existing_result_sha256` announcement | killed (`TestSEC15CheckpointPreparationReplayAcrossHelperRestart/transition-ambiguous-disposal`: the replayed preparation of a consumed operation announced no recorded result) |
+| R9 ordinary recovery execution: take any session, without the preparation comparison | killed (`TestSEC15CheckpointPreparationReplayAcrossHelperRestart/ordinary-recovery` and `/ordinary-recovery-repair`: the old execution was accepted after the replayed preparation) |
 
 The refactored `prepareTransitionAmbiguousWith` builds the same request (1 minute from now) and passes it on unchanged, so the
 fault matrices that replay through it keep their behaviour. On the final head, review re-ran their transition-ambiguous
-sequence: NEIGH_RESULT.
+sequence: both matrices pass. The power-loss matrix covers 73 operations, 71 points and 92 power-loss states; the I/O-error
+matrix covers 253 injections and 38,930 power-loss states, with 0 violations, 0 failing injections and every injection
+reached. The neighbouring hostruntime tests listed above and all 19 `TestSEC15*` hostruntime tests also pass there (88
+passed, the 5 skips are the `*CrashChild` subprocess helpers), with the full `localhelper`, `executiongrant` and
+`docscheck` packages and `TestHostPathInventoryGuard`. The merge queue ran R8 and R9 in a Mac Colima container (root,
+not privileged), leaving out the two `TestSEC15*` tests that fail there with `operation not supported` even without a
+mutant; every remaining `TestSEC15*` test passes there unmutated. It ran everything else on the lab host, at the final
+head's base merge.
 
 ## 7. Part 4: the remaining grant families
 

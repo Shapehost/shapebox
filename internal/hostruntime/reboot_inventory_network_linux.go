@@ -22,7 +22,7 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			continue
 		}
 		parts := strings.Split(strings.TrimPrefix(name, base+"/"), ".")
-		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "intent" && parts[1] != "active" && parts[1] != "released") || file.node.Size > 65536 {
+		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || !retainedPoolPhase(parts[1]) || file.node.Size > 65536 {
 			return inventoryFailure("unsupported retained network phase")
 		}
 		var claim poolClaim
@@ -46,7 +46,21 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 		return err
 	}
 	slots, links := map[int]bool{}, map[string]bool{}
+	var pending *RecoveryInventoryRefusal
 	for id, phases := range records {
+		if restorePoolSet(phases) {
+			// A restore's stage-shaped set (CKP-06 N1). It is classified
+			// and bound here, and refused below until N2 or R1 binds its
+			// provenance.
+			refusal, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links)
+			if e != nil {
+				return e
+			}
+			if refusal != nil && restorePendingFirst(refusal, pending) {
+				pending = refusal
+			}
+			continue
+		}
 		intent, hasIntent := phases["intent"]
 		active, hasActive := phases["active"]
 		if released, ok := phases["released"]; ok && (!hasIntent || !hasActive) && released.Namespace == "ac-qualification-"+id && s.qualificationRetiring[id] {
@@ -182,7 +196,21 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			return inventoryFailure("no-NIC runtime has network claim")
 		}
 	}
+	if pending != nil {
+		return pending
+	}
 	return nil
+}
+
+// retainedPoolPhase reports whether phase is a record name a pool writer
+// leaves: the ordinary intent, active and released records, and a restore's
+// staged and activation-intent records (CKP-06 N1).
+func retainedPoolPhase(phase string) bool {
+	switch phase {
+	case "intent", "staged", "activation-intent", "active", "released":
+		return true
+	}
+	return false
 }
 
 // tenantNetworkTombstonePath is the inventory path of owner's tombstone for
@@ -194,7 +222,7 @@ func tenantNetworkTombstonePath(owner, id string) string {
 // tenantNetworkTombstones parses owner's tenant network tombstones from the
 // captured inventory. Each is a root-owned 0600 canonical pool claim named
 // <id>.json in a root-owned 0700 directory, of the active shape (a stage
-// shape refuses as unsupported, exactly as staged pool phases do), for a
+// shape refuses as unsupported: the prune never tombstones a restore), for a
 // restricted route of this owner.
 func (s *recoveryInventorySnapshot) tenantNetworkTombstones(owner RecoveryOwnerProfile, routes map[string]RecoveryFleetRoute) (map[string]poolClaim, error) {
 	dir := "fleet/" + owner.OwnerOperationID + "/" + tenantNetworkReleasedFamily

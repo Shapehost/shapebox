@@ -74,9 +74,26 @@ func VerifyForwardingWorkspaceDrainedExcept(ctx context.Context, skip []string) 
 	return forwardingWorkspaceDrainedExcept(ctx, skip)
 }
 
+// VerifyForwardingWorkspaceDrainedExceptHeld is
+// VerifyForwardingWorkspaceDrainedExcept where, in addition, the persistent
+// network pool may hold exactly one unreleased allocation, held, still active
+// for a live session (hostruntime.VerifyReleasedPersistentNetworkHistoryExcept).
+// It exists for the M5 r4 abandon mode w3pp-e4 only, whose abandoned source
+// VMM still runs, paused, at plan; that teardown runs the unmodified verifier
+// after the helper's stop released the claim. Read-only.
+func VerifyForwardingWorkspaceDrainedExceptHeld(ctx context.Context, skip []string, held string) error {
+	if !heldClaimID.MatchString(held) {
+		return errAbandonedFleetPaths
+	}
+	return forwardingWorkspaceDrainedExceptHeld(ctx, skip, held)
+}
+
 var errAbandonedFleetPaths = errors.New("exempted workspace paths must be 1 to 8 distinct fleet/<id> or fleet/<id>.json entries")
 
 var abandonedFleetPath = regexp.MustCompile(`^fleet/[0-9a-f]{32}(\.json)?$`)
+
+// heldClaimID is the one live network allocation a held-claim drain admits.
+var heldClaimID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // abandonedFleetPaths validates the skip list: 1 to 8 distinct fleet entries.
 func abandonedFleetPaths(skip []string) (map[string]bool, error) {

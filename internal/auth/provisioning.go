@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 var ErrProvisionConflict = errors.New("provisioning request conflicts with current state")
@@ -151,6 +153,7 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		return zero, e
 	}
 	result := ProvisionReceipt{ID: id, Action: action, UserID: p.UserID, ProjectID: p.ProjectID, Role: p.Role}
+	var previousRole string
 	switch action {
 	case "user.create":
 		result.UserID, e = identifier()
@@ -221,6 +224,11 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 				return zero, ErrProvisionConflict
 			}
 		}
+		// The previous role is read under the project lock taken above,
+		// which every membership mutation takes first.
+		if e = tx.QueryRowContext(ctx, `SELECT role FROM project_memberships WHERE project_id=$1 AND user_id=$2 FOR UPDATE`, p.ProjectID, p.UserID).Scan(&previousRole); e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return zero, e
+		}
 		if action == "member.set" {
 			_, e = tx.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, p.ProjectID, p.UserID, p.Role)
 		} else {
@@ -238,7 +246,29 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 	if e != nil {
 		return zero, e
 	}
-	return result, tx.Commit()
+	return result, audit.RecordAndCommit(ctx, tx, provisionEvent(actor, id, action, result, previousRole))
+}
+
+// provisionEvent is the audit event of one committed provisioning change
+// (audit design §2.2). It names IDs only: the email of user.create and the
+// project name are tenant strings that wait for the subject side table
+// (§2.3 rule 3, §4.4). The operation is the provisioning receipt.
+func provisionEvent(actor, operation, action string, r ProvisionReceipt, previousRole string) audit.Event {
+	e := audit.Admin(actor, action, audit.OutcomeSucceeded).Operation(operation)
+	switch action {
+	case "user.create", "user.disable":
+		return e.Target("", r.UserID)
+	case "project.create":
+		return e.Target(r.ProjectID, r.ProjectID).With("owner_id", r.UserID)
+	case "member.set":
+		e = e.Target(r.ProjectID, r.ProjectID+"/"+r.UserID).With("role", r.Role)
+	default:
+		e = e.Target(r.ProjectID, r.ProjectID+"/"+r.UserID)
+	}
+	if previousRole != "" {
+		e = e.With("previous_role", previousRole)
+	}
+	return e
 }
 
 // disableProvisionUser disables an ordinary account and revokes every one of
