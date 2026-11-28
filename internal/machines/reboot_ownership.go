@@ -35,6 +35,10 @@ type RebootOwnershipClosure struct {
 	Lineages             []RebootOwnerLineage             `json:"lineages,omitempty"`
 	Transitions          []RebootTransitionClosure        `json:"transitions,omitempty"`
 	CleanedTransitions   []RebootCleanedTransitionClosure `json:"cleaned_transitions,omitempty"`
+	// Snapshots (closure version 3, CKP-06 S1) lists the node's paired
+	// snapshots the registration binds as node-held artifacts, by ID. It is
+	// set only when the graph carries one; registration preserves them.
+	Snapshots []RebootSnapshotBinding `json:"snapshots,omitempty"`
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP
@@ -174,10 +178,22 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 			return empty, ErrConflict
 		}
 	}
+	// Node-held artifacts (CKP-06 S1): every paired snapshot, export
+	// reference and import abort of the node, bound one to one.
+	nodeHeld, readyRaw, e := rebootNodeHeldBound(ctx, tx, registration.NodeID, g)
+	if e != nil {
+		return empty, e
+	}
+	closure.Snapshots = nodeHeld
+	if len(closure.Snapshots) != 0 {
+		closure.Version = rebootClosureVersionNodeHeld
+	}
 	seen := map[string]bool{}
 	for machine := range machines {
 		var unsupported bool
-		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE source_machine_id=$1 AND state<>'deleted') OR EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1) OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled')) OR EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_execs WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM machine_files WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM terminal_sessions WHERE machine_id=$1 AND phase<>'closed' AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM desktop_sessions WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM preview_routes WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, machine).Scan(&unsupported); e != nil {
+		// A live snapshot refuses its source machine unless this
+		// registration binds it ready on this node.
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE source_machine_id=$1 AND state<>'deleted' AND NOT(node_id=$2 AND state='ready' AND id IN (SELECT jsonb_array_elements_text($3::jsonb)))) OR EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1) OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled')) OR EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_execs WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM machine_files WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM terminal_sessions WHERE machine_id=$1 AND phase<>'closed' AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM desktop_sessions WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM preview_routes WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, machine, registration.NodeID, readyRaw).Scan(&unsupported); e != nil {
 			return empty, e
 		}
 		if unsupported {
@@ -230,6 +246,13 @@ func validateRebootClosureProgress(ctx context.Context, tx *sql.Tx, in RebootReg
 	// accepted cleanup binding must be exactly the registered one.
 	before, _ := json.Marshal(original.Cleaned)
 	after, _ := json.Marshal(current.Cleaned)
+	if string(before) != string(after) {
+		return ErrConflict
+	}
+	// Node-held snapshots make no progress either: registration only
+	// preserves them (CKP-06 S1).
+	before, _ = json.Marshal(original.Snapshots)
+	after, _ = json.Marshal(current.Snapshots)
 	if string(before) != string(after) {
 		return ErrConflict
 	}

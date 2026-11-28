@@ -89,11 +89,12 @@ var rebootInventoryRootContextAudit = map[string]string{
 	"persistent-network":            "",
 	"qualification":                 "",
 	"runtime-base-profile.json":     "",
-	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
-	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
 	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// The node-held artifact class (CKP-06 S1).
+	"paired-snapshots":          "",
+	"snapshot-exports":          "",
+	"publication-import-aborts": "",
 	// Accepted as unbound root context (CKP-06 P1).
 	"qualification-provenance": "",
 	// The legacy single-manager smoke journal (fence.go, journal.go).

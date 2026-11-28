@@ -166,12 +166,13 @@ const (
 	// disposal, forwarding teardown) refuse any entry, so a present one is
 	// pre-lineage restart ownership needing explicit reconciliation.
 	RecoveryRefusalRestartOwnershipHistory = "restart_ownership_history"
-	// RecoveryRefusalSnapshotPublicationHistory: paired-snapshots,
-	// snapshot-exports, snapshot-restores, publication-import-aborts and
-	// publication-import-allocation. These records bind fleet-wide paired
-	// snapshot and publication state that the control plane tracks per
-	// publication; reboot registration has no class for it (CKP-06
-	// remainder).
+	// RecoveryRefusalSnapshotPublicationHistory: snapshot-restores,
+	// publication-import-allocation and the owner-root restore and import
+	// markers. These records bind a restored or imported machine to its
+	// snapshot or publication; their adapter is slice R1 (CKP-06
+	// remainder). paired-snapshots, snapshot-exports and
+	// publication-import-aborts are the node-held class since slice S1
+	// (reboot_inventory_node_held_linux.go).
 	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
 )
 
@@ -197,10 +198,7 @@ var inventoryRefusedOwnerFamilies = map[string]string{
 // inventoryRefusedRootContexts maps a registered-root child with no adapter
 // to its typed refusal. Other unknown names refuse as unsupported_root_context.
 var inventoryRefusedRootContexts = map[string]string{
-	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
-	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
 	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
 }
 
@@ -287,4 +285,36 @@ const (
 	// Design §3.2 accepts it only with the checkpoint-network journal of
 	// a completed warm resume (slice N2) or a restore marker (slice R1).
 	RecoveryRefusalUnboundRestoreNetwork = "unbound_restore_network"
+)
+
+// Refusal reasons of the node-held artifact class
+// (reboot_inventory_node_held_linux.go, CKP-06 S1): paired-snapshots,
+// snapshot-exports and publication-import-aborts in the registered root.
+const (
+	// RecoveryRefusalSnapshotRecord: a name, object or record in
+	// paired-snapshots/ that is not exactly what the snapshot writer
+	// (Snapshot, publishSnapshotPair, deleteSnapshotPair) leaves.
+	RecoveryRefusalSnapshotRecord = "snapshot_record"
+	// RecoveryRefusalUnfinishedSnapshot: a capture intent without its ready
+	// record, a delete intent without its deleted record, or a record an
+	// interrupted exclusive write left empty or torn. The control plane
+	// refuses a capturing or deleting row the same way.
+	RecoveryRefusalUnfinishedSnapshot = "unfinished_snapshot"
+	// RecoveryRefusalSnapshotExportRecord: a name, object or record in
+	// snapshot-exports/ that is not exactly what BeginSnapshotExport and
+	// ReleaseSnapshotExport leave, or an export not bound to a snapshot set
+	// of the root and its seals.
+	RecoveryRefusalSnapshotExportRecord = "snapshot_export_record"
+	// RecoveryRefusalUnfinishedPublication: an export reference without its
+	// released record (preparing, prepared or closing), or a record an
+	// interrupted write left empty or torn.
+	RecoveryRefusalUnfinishedPublication = "unfinished_publication"
+	// RecoveryRefusalImportAbortRecord: a name, object or record in
+	// publication-import-aborts/ that is not exactly what
+	// AbortPublicationRestore leaves.
+	RecoveryRefusalImportAbortRecord = "publication_import_abort_record"
+	// RecoveryRefusalUnfinishedPublicationImport: an abort's closing record
+	// without its receipt, or a record an interrupted write left empty or
+	// torn. Only a live AbortPublicationRestore replay finishes it.
+	RecoveryRefusalUnfinishedPublicationImport = "unfinished_publication_import"
 )

@@ -50,7 +50,7 @@ func TestRebootFenceSnapshotHoldsMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := rebootFenceSnapshotHoldsVersion
-	if int64(len(plan)) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "reboot_fence_snapshot_holds" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootFenceSnapshotHoldsSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "reboot_fence_snapshot_holds" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootFenceSnapshotHoldsSQL))) || Version84SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version83SHA256 || Version83SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(releaseSecurityFloorSQL))) {
