@@ -245,6 +245,15 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 Recommended order: P1 (it unblocks every real root), A0, N1, N2, F1′, S1, R1. D1 runs
 in parallel.
 
+Status: F1′ is built in migration 0084, except the node-scoped fence. 0084 fences eight
+of the nine tables of F11 by their machine lineage. Snapshot and publication holds follow
+the snapshot's source machine, as the 0047 rows do. Restore references and restore
+aborts follow the restored machine only: a reference is the target's hold, and keying it
+on the source too would refuse deleting a restored machine whose source is fenced.
+`snapshot_publication_quotas` is project scoped and exempt. The node-scoped fence for the
+snapshot rows S1 binds moves to S1, because only S1 defines which rows a registration
+binds.
+
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
