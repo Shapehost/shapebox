@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/hostpath"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"os"
 	"path/filepath"
@@ -140,7 +141,7 @@ func forwardingPreparedExceptHeld(ctx context.Context, path, held string) (hostr
 // verifyForwardingJournalExceptHeld is verifyForwardingJournal over now
 // without exactly h's host link (withoutHeldLink).
 func verifyForwardingJournalExceptHeld(dir, sha string, now ForwardingSnapshot, h hostruntime.HeldPersistentNetwork, alias func(string) (string, error)) error {
-	if h.HostLink != hostruntime.HeldHostLink(h.ID) || !heldClaimID.MatchString(h.ID) {
+	if h.HostLink != hostruntime.HeldHostLink(h.ID) || !heldClaimID.MatchString(h.ID) || hostpath.Component(h.HostLink) != nil {
 		return fmt.Errorf("%w: the held host link %q is not claim %q's", ErrRecoveryRequired, h.HostLink, h.ID)
 	}
 	got, e := alias(h.HostLink)
@@ -157,7 +158,7 @@ func verifyForwardingJournalExceptHeld(dir, sha string, now ForwardingSnapshot, 
 // readInterfaceAlias reads a host interface's alias from sysfs (read-only;
 // the kernel bounds an alias to IFALIASZ, 256 bytes).
 func readInterfaceAlias(name string) (string, error) {
-	if !interfaceName.MatchString(name) || name == "." || name == ".." {
+	if !interfaceName.MatchString(name) || hostpath.Component(name) != nil {
 		return "", errors.New("unsafe interface")
 	}
 	b, e := os.ReadFile("/sys/class/net/" + name + "/ifalias")
