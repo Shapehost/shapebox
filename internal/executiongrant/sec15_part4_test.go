@@ -328,6 +328,20 @@ func TestSEC15Part4GrantBindsExactlyItsOperation(t *testing.T) {
 		if VerifyFileStreamWarmFor(s.PublicKey(), g, scope, w, g.Payload.ExpiresAt) == nil {
 			t.Fatal(scope, "accepted at its expiry")
 		}
+		// The signed transfer id is bound on its own, not only through the
+		// command hash: a payload validly signed by the same key with the
+		// command's hash but another transfer id is refused. SignFileStreamWarm
+		// never produces one; this is the check a signer that copies another
+		// transfer's id would rely on.
+		resigned := g
+		resigned.Payload.FileTransferID = strings.Repeat("9", 32)
+		resigned.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.key, signingBytes(resigned.Payload)))
+		if Verify(s.PublicKey(), resigned, wnow) != nil || resigned.Payload.CommandSHA256 != g.Payload.CommandSHA256 {
+			t.Fatal(scope, "fixture: re-signed payload is not a valid grant over the same hash")
+		}
+		if VerifyFileStreamWarmFor(s.PublicKey(), resigned, scope, w, wnow) == nil {
+			t.Fatal(scope, "accepted a signed transfer id that is not the command's")
+		}
 	}
 }
 

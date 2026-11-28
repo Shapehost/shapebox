@@ -172,6 +172,14 @@ func TestSEC15CheckpointExecutionReplayAcrossHelperRestart(t *testing.T) {
 					return snapshotHash(r), e
 				})
 				n = liveRestart(t, n)
+				// The projection refuses the resume first (it holds the abort),
+				// so the refusal below does not show that the durable abort
+				// fence survived the restart. Check that fence itself (R08).
+				before := sec15TreeDigest(t, roots...)
+				if e = checkpointResumeFence(filepath.Join(n.p.Workspace, "persistent-checkpoints"), c.Resume.Identity.OperationID); e != ErrRecoveryRequired {
+					t.Fatal("abort intent did not fence the resume after the restart", e)
+				}
+				requireSameTree(t, "abort fence after restart", before, sec15TreeDigest(t, roots...))
 				sec15RefusedUnchanged(t, "fenced resume after restart", roots, func() error {
 					_, e := n.Resume(ctx, c.Resume)
 					return e
