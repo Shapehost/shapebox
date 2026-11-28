@@ -557,6 +557,17 @@ func TestM5W3ppColdPlanReleasesOnEveryRefusal(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+	t.Run("a release whose detach leaves the device says so", func(t *testing.T) {
+		// losetup -d exits 0 on a device still in use and only sets autoclear:
+		// the release must see the loop device remain.
+		cf := newM5W3ppColdFixture(t)
+		cf.host.lab.exceptErr = errors.New("checkpoint history unresolved")
+		cf.host.lab.detachKeeps = true
+		_, _, err := cf.planCold()
+		if err == nil || !strings.Contains(err.Error(), "drain verifier") || !strings.Contains(err.Error(), "loop devices still hold the image") || !strings.Contains(err.Error(), "coordinator review") {
+			t.Fatalf("got %v", err)
+		}
+	})
 	t.Run("a second plan after a refused one", func(t *testing.T) {
 		cf := newM5W3ppColdFixture(t)
 		cf.host.lab.exceptErr = errors.New("checkpoint history unresolved")
@@ -661,6 +672,24 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 		}
 		if _, err := cf.apply(sha); err == nil || !strings.Contains(err.Error(), "03-forwarding-rollback: network journal changed since plan") {
 			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("the forwarding changed between 00 and 03", func(t *testing.T) {
+		cf := newM5W3ppColdFixture(t)
+		sha, _ := cf.mustPlanCold()
+		cf.env.Fault = func(p string) error {
+			if p == stepHelperStop+":after-gone" {
+				// Still the post-reboot form (an interface recreated with
+				// another index passes the verifier), but not the plan's.
+				cf.host.lab.coldFwd = json.RawMessage(`{"boot_id":"` + cf.a.Cold.BootID + `","interfaces":{"ens3":9}}`)
+			}
+			return nil
+		}
+		if _, err := cf.apply(sha); err == nil || !strings.Contains(err.Error(), "03-forwarding-rollback: refusing: the forwarding state changed since plan") {
+			t.Fatalf("got %v", err)
+		}
+		if cf.host.lab.unmounts != 0 || cf.host.stops[CPUnit] != 0 {
+			t.Fatal("apply went on after 03 refused")
 		}
 	})
 	t.Run("a tampered manifest", func(t *testing.T) {

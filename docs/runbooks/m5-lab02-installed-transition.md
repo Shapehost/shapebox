@@ -4323,6 +4323,17 @@ Tests:
     helper before 02);
   - the plan's node check (`coldPreAttach`);
   - the plan's re-check of the attach it just verified.
+- Independent review (#810): 32 further mutants, 31 killed and 1
+  equivalent (03's network absence, which the guard before 03 already
+  checks). Two of them were killed only by tests the review added: a
+  `losetup -d` that exits 0 but leaves the device (the release must say
+  so), and a forwarding snapshot changed between 00 and 03. Dropping
+  `--read-only` from `losetup` is killed only by `TestColdAttachOnTheKernel`
+  (sysfs `ro` 0). On Colima, the kernel test also passes in a privileged
+  `ubuntu:24.04` (xfsprogs 6.6, lab02's userspace). There, an XFS left idle
+  for 150 s with no freeze, then shut down, showed exactly two
+  superblock-only transactions past the tail (admitted, every path
+  visible), and a shutdown right after a synced change was refused.
 
 **Pins.** This revision changes the r4 binary and `teardown-run.sh` (the
 bound shape and its boot):

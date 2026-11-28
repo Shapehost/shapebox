@@ -34,6 +34,9 @@ type fakeLab struct {
 	projectRows []string
 	persistent  []string
 	busy        bool
+	// detachKeeps: losetup -d exits 0 but the device stays (the kernel's
+	// autoclear of a device still in use).
+	detachKeeps bool
 	holder      bool // a holder keeps the image's blocks after the unlink
 	freeBase    uint64
 	details     map[string]UnitDetail
@@ -259,6 +262,9 @@ func (h *fakeHost) DetachLoop(context.Context) error {
 	}
 	if h.lab.mounted {
 		return errors.New("losetup: device busy")
+	}
+	if h.lab.detachKeeps {
+		return nil
 	}
 	h.lab.detaches++
 	h.lab.attached = false
