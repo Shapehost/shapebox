@@ -119,6 +119,19 @@ func TestForwardingJournalNamesTheFirstDifference(t *testing.T) {
 	if d := forwardingDifference(record, cloneSnapshot(record)); d != "" {
 		t.Fatalf("equal snapshots differ at %s", d)
 	}
+	// No named difference is not a pass: the comparison stays the strict
+	// equality it was (a record without interfaces against an empty map).
+	bare := ForwardingSnapshot{BootID: before.BootID, Kernel: before.Kernel, Namespace: before.Namespace,
+		Values: map[string]int{"ip_forward": 0, "all/forwarding": 0, "default/forwarding": 0, "all/accept_redirects": 1}}
+	bareDir := preparedJournal(t, bare, sha)
+	now := forwardingTarget(bare)
+	now.Interfaces = map[string]int{}
+	if d := forwardingDifference(forwardingTarget(bare), now); d != "" {
+		t.Fatalf("named %s", d)
+	}
+	if e := verifyForwardingJournal(bareDir, sha, now); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatalf("a snapshot not deeply equal to the record passed: %v", e)
+	}
 }
 
 // TestForwardingExceptHeldAcceptsExactlyTheHeldLink: the held variant
@@ -201,8 +214,8 @@ func TestForwardingExceptHeldAcceptsExactlyTheHeldLink(t *testing.T) {
 	if e := verifyForwardingJournalExceptHeld(dir, sha, record, h, aliasOf(heldTestID)); e == nil {
 		t.Fatal("the held variant passed with no held link")
 	}
-	if e := verifyForwardingJournalExceptHeld(dir, sha, live, h, func(string) (string, error) { return "", os.ErrNotExist }); e == nil {
-		t.Fatal("an unreadable alias passed")
+	if e := verifyForwardingJournalExceptHeld(dir, sha, live, h, func(string) (string, error) { return "", os.ErrNotExist }); e == nil || !strings.Contains(e.Error(), "alias is unreadable") {
+		t.Fatalf("an unreadable alias: %v", e)
 	}
 }
 

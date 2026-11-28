@@ -46,14 +46,17 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # W2″ install) changed the r4 binary, so it set this true again, and the M-C
 # revision (#788, the w3pp-e4 abandon shape) kept it true; their one pins PR
 # built the binary twice from #788's merge (which carries #783) and filled the
-# five rows. A later r4 change sets this true again until its own pins PR.
-AWAITING = False
+# five rows. The M-C r4 revision after the M-C r2 refusal (the live VMM's
+# held-network forwarding exemption) sets it true again until its own pins PR
+# builds the binary twice from its merge.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '522e1e30'  # #788's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d'
-# The r4 binaries earlier pins staged that WHAT=replace may remove: #546's
-# merge 7ae019d7's, left staged by the refused 22 November M-A attempt.
-SUPERSEDED = ('1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772',)
+# The r4 binaries earlier pins staged that WHAT=replace may remove from the
+# current stage: #788's merge 522e1e30's, left staged by the refused 28
+# November M-C r2 attempt (M-A's 1dc47bd4… was on another stage).
+SUPERSEDED = ('3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d',)
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
 FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
          'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')
