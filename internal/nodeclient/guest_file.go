@@ -90,11 +90,11 @@ func readFileState(path string) ([]byte, error) {
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > 65536 {
-		return nil, errors.New("unsafe file inbox record")
+		return nil, errUnsafeFileRecord
 	}
 	raw, e := io.ReadAll(io.LimitReader(file, 65537))
 	if e != nil || len(raw) > 65536 || int64(len(raw)) != st.Size() {
-		return nil, errors.New("invalid file inbox size")
+		return nil, errFileRecordSize
 	}
 	return raw, file.Sync()
 }
@@ -112,7 +112,7 @@ func (c *Client) saveFile(s fileState) error {
 	}
 	raw, e := json.Marshal(s)
 	if e != nil || len(raw) > 65536 {
-		return errors.New("invalid file inbox size")
+		return errFileRecordSize
 	}
 	file, e := os.CreateTemp(dir, ".pending-")
 	if e != nil {
