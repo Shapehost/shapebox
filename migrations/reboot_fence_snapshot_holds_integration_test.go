@@ -167,9 +167,10 @@ func TestRebootFenceSnapshotHoldsMigration(t *testing.T) {
 	triggers := func(table, function string) int {
 		t.Helper()
 		var n int
-		// tgtype bits: 1 ROW, 2 BEFORE, 4 INSERT, 8 DELETE, 16 UPDATE.
+		// tgtype bits: 1 ROW, 2 BEFORE, 4 INSERT, 8 DELETE, 16 UPDATE. tgqual IS NULL: no WHEN clause,
+		// so the fence cannot be made conditional.
 		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger g JOIN pg_class c ON c.oid=g.tgrelid JOIN pg_proc p ON p.oid=g.tgfoid WHERE c.relname=$1 AND c.relnamespace=current_schema()::regnamespace AND NOT g.tgisinternal AND g.tgenabled='O' AND g.tgname LIKE 'reboot\_fence\_%' AND (p.proname=$2 OR $2='')
- AND ($2<>'reject_reboot_fenced_snapshot_hold_write' OR (g.tgname='reboot_fence_'||c.relname AND g.tgtype&31=31))`, table, function).Scan(&n); e != nil {
+ AND ($2<>'reject_reboot_fenced_snapshot_hold_write' OR (g.tgname='reboot_fence_'||c.relname AND g.tgtype&31=31 AND g.tgqual IS NULL))`, table, function).Scan(&n); e != nil {
 			t.Fatal(e)
 		}
 		return n

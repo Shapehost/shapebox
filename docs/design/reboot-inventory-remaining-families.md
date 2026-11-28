@@ -235,7 +235,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 | N2 | `checkpoint-network` | N1 | Journal adapter and composition (§3.2) |
 | R1 | owner-bound restore and import (§3.1 a) | N1 for restricted restores | Markers, allocation journal, restore references; CP restore-reference check |
 | F1′ | CP fence | none | One migration classifying the 0020–0025 snapshot and publication tables as fenced or exempt, a node-scoped fence for the snapshot rows S1 binds (F11), and widening the completeness test |
-| S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only |
+| S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only. Also the node-scoped fence for the snapshot rows it binds (F11), moved here from F1′ because only S1 defines that binding |
 | S2 | snapshot restore after reboot | **HUMAN** Q1 | Lift the preserve-only rule |
 | D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A |
 | D2 | `checkpoint-deletions` | design review (decision B) | Deleted owner with checkpoint history |
