@@ -476,8 +476,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	}
 
 	// Forwarding and runtime drain.
-	if err = e.Host.ForwardingPrepared(ctx); err != nil {
-		return "", nil, fmt.Errorf("same-boot forwarding preparation not verified: %w", err)
+	// The w3pp-e4 live VMM's held network is the one exemption, until 02.
+	if err = e.forwardingPreparedAtPlan(ctx, m); err != nil {
+		return "", nil, err
 	}
 	if a := m5Abandon(); a != nil {
 		// Everything but the abandoned owner and its routes must be drained

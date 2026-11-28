@@ -490,6 +490,9 @@ func (e *Env) stepRecheck(ctx context.Context, m *Manifest, sha string) error {
 	if err := e.checkLinks(m); err != nil {
 		return err
 	}
+	if err := e.recheckHeldForwarding(ctx, m); err != nil {
+		return err
+	}
 	cp, err := e.recheckControlPlane(ctx, m)
 	if err != nil {
 		return err

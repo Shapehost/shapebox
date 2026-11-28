@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"golang.org/x/sys/unix"
+	"net/netip"
 	"path/filepath"
 	"time"
 )
@@ -390,4 +392,85 @@ func VerifyReleasedPersistentNetworkHistoryExcept(workspace, held string) error 
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// InspectHeldPersistentNetwork proves, read-only, that the host holds
+// exactly the one live allocation held and that its host objects are the ones
+// the product's setup created for it. It exists for the M5 r4 abandon mode
+// w3pp-e4, whose plan runs while the abandoned VMM still holds the claim
+// (VerifyReleasedPersistentNetworkHistoryExcept); the teardown runs the
+// unmodified verifiers after the helper's stop released it.
+//
+// It is the product's own owned-inventory proof (preflightInventory without
+// a candidate, as qualificationPoolInventory runs it) over the pool with held
+// the only unreleased allocation: the host table's digest is the recorded
+// host policy and no other acpn_ table exists, the namespace table's digest
+// is the recorded namespace policy, the host end has the recorded ifindex and
+// alias and no other acpo/acpi link exists, the host end has exactly its
+// HostIP/30, and every route into the pool ranges is the allocation's own.
+// In addition, every IPv4 route through the host end must be one the setup
+// creates (the transit subnet's kernel routes, and the guest subnet via the
+// peer, which must exist). The claim's process owner is the helper that
+// created it, so the proof takes the recorded owner instead of this
+// process's. It takes no lock and creates nothing: it reads the pool records
+// and runs only "ip -j ... show", "nft -j list" and, in the namespace,
+// "ip netns exec <namespace> nft -j list".
+func InspectHeldPersistentNetwork(ctx context.Context, workspace, held string) (HeldPersistentNetwork, error) {
+	return inspectHeldPersistentNetwork(ctx, workspace, held, nil)
+}
+
+func inspectHeldPersistentNetwork(ctx context.Context, workspace, held string, executor func(context.Context, string, string, ...string) ([]byte, error)) (HeldPersistentNetwork, error) {
+	if e := VerifyReleasedPersistentNetworkHistoryExcept(workspace, held); e != nil {
+		return HeldPersistentNetwork{}, e
+	}
+	entries, e := readPool(workspace)
+	if e != nil {
+		return HeldPersistentNetwork{}, e
+	}
+	c := entries[held].Claim
+	if c.HostIfIndex <= 0 || c.Slot < 1 || c.Slot > persistentNetworkSlots || c.Namespace != "ac-persistent-"+held ||
+		!digestPattern.MatchString(c.HostPolicySHA256) || !digestPattern.MatchString(c.NamespacePolicySHA256) {
+		return HeldPersistentNetwork{}, fmt.Errorf("%w: the held allocation %s is not a complete active claim", ErrRecoveryRequired, held)
+	}
+	n, e := NewPersistentNetwork(workspace, held, c.Namespace)
+	if e != nil {
+		return HeldPersistentNetwork{}, e
+	}
+	n.net.executor = executor
+	if _, e = n.preflightInventory(ctx, entries, c.Owner, false); e != nil {
+		return HeldPersistentNetwork{}, e
+	}
+	a := persistentPoolAddresses(c.Slot)
+	raw, e := n.net.run(ctx, "", "/usr/sbin/ip", "-j", "-4", "route", "show", "table", "all")
+	if e != nil {
+		return HeldPersistentNetwork{}, e
+	}
+	var routes []poolRoute
+	if json.Unmarshal(raw, &routes) != nil {
+		return HeldPersistentNetwork{}, ErrRecoveryRequired
+	}
+	transit := netip.MustParsePrefix(a.TransitSubnet)
+	guest := netip.MustParsePrefix(a.GuestSubnet)
+	guestRoutes := 0
+	for _, r := range routes {
+		if r.Dev != n.net.outer {
+			continue
+		}
+		p, e := poolPrefix(r.Destination)
+		if e != nil {
+			return HeldPersistentNetwork{}, e
+		}
+		switch {
+		case p.Bits() >= transit.Bits() && transit.Contains(p.Addr()) && r.Gateway == "":
+		case p == guest && r.Gateway == a.PeerIP:
+			guestRoutes++
+		default:
+			return HeldPersistentNetwork{}, fmt.Errorf("%w: route %s via %q dev %s is not one the held allocation's setup created", ErrRecoveryRequired, r.Destination, r.Gateway, r.Dev)
+		}
+	}
+	if guestRoutes != 1 {
+		return HeldPersistentNetwork{}, fmt.Errorf("%w: the held allocation's guest route %s via %s dev %s is not present exactly once (%d)", ErrRecoveryRequired, a.GuestSubnet, a.PeerIP, n.net.outer, guestRoutes)
+	}
+	return HeldPersistentNetwork{ID: held, Namespace: c.Namespace, Slot: c.Slot, HostLink: n.net.outer, HostIfIndex: c.HostIfIndex, HostAddress: a.HostIP + "/30",
+		HostTable: n.net.table, HostPolicySHA256: c.HostPolicySHA256, NamespacePolicySHA256: c.NamespacePolicySHA256, GuestRoute: a.GuestSubnet + " via " + a.PeerIP}, nil
 }
