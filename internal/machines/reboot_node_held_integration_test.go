@@ -331,8 +331,8 @@ func TestRebootRegistrationNodeHeldScopeRefusals(t *testing.T) {
 			b.SourceMachineID = strings.Repeat("9", 32)
 			s.snapshots[nhReady] = b
 		})},
-		"ready released":                             {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=clock_timestamp() WHERE snapshot_id='` + nhReady + `'`}},
-		"deleted held":                               {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=NULL WHERE snapshot_id='` + nhDeleted + `'`}},
+		"ready released": {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=clock_timestamp() WHERE snapshot_id='` + nhReady + `'`}},
+		"deleted held":   {g: f.g, statements: []string{`UPDATE snapshot_reservations SET released_at=NULL WHERE snapshot_id='` + nhDeleted + `'`}},
 		// A scoped row without its reservation and without a host set, of a
 		// machine that is no graph owner: only the row count sees it, because
 		// the join drops it.
