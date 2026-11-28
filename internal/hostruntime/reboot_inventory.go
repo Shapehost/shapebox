@@ -173,20 +173,25 @@ const (
 	// publication; reboot registration has no class for it (CKP-06
 	// remainder).
 	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
-	// RecoveryRefusalQualificationProvenance: the root
-	// qualification-provenance directory. Accepting it means asserting the
-	// helper PID-to-binary linkage this reader explicitly does not assert
-	// (docs/reboot-inventory-reader.md, released qualification network-pool
-	// context); CKP-06 remainder.
-	RecoveryRefusalQualificationProvenance = "qualification_provenance_history"
 )
 
-// inventoryRefusedOwnerFamilies maps an owner-directory family with no
-// adapter to its typed refusal.
+// inventoryRefusedOwnerFamilies maps an owner-directory family, or an
+// owner-root record file, with no adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
 	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
 	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// The owner-root restore and import markers (CKP-06 A0): files, not
+	// directories, written into fleet/<owner>/ by a snapshot restore
+	// (persistent_snapshot_restore.go) and a publication import
+	// (publication_import.go, publication_import_allocation_linux.go).
+	// Their adapter is slice R1 of
+	// docs/design/reboot-inventory-remaining-families.md.
+	"restore.json":                     RecoveryRefusalSnapshotPublicationHistory,
+	"restore-prepared.json":            RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import.json":          RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-prepared.json": RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-disks.json":    RecoveryRefusalSnapshotPublicationHistory,
 }
 
 // inventoryRefusedRootContexts maps a registered-root child with no adapter
@@ -197,8 +202,20 @@ var inventoryRefusedRootContexts = map[string]string{
 	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
 }
+
+// Refusal reasons of the qualification provenance adapter
+// (reboot_inventory_qualification_provenance_linux.go, CKP-06 P1).
+const (
+	// RecoveryRefusalQualificationProvenanceRecord: a name, object or record
+	// in qualification-provenance/ that is not exactly what
+	// writeQualificationProvenance or AcceptQualificationProvenance writes.
+	RecoveryRefusalQualificationProvenanceRecord = "qualification_provenance_record"
+	// RecoveryRefusalUnfinishedQualificationProvenance: an empty record or
+	// one that is not complete JSON. Both writers create the name before
+	// they write its bytes, and empty a record whose write or fsync failed.
+	RecoveryRefusalUnfinishedQualificationProvenance = "unfinished_qualification_provenance"
+)
 
 // Refusal reasons of the persistent-shutdown adapter
 // (reboot_inventory_shutdown_linux.go).
@@ -243,3 +260,31 @@ type RecoveryInventoryRequest struct {
 func InspectRecoveryInventory(ctx context.Context, request RecoveryInventoryRequest) (RecoveryGraph, error) {
 	return inspectRecoveryInventory(ctx, request)
 }
+
+// Refusal reasons of the restore network pool form
+// (reboot_inventory_restore_network_linux.go, CKP-06 N1). A restore stages a
+// fresh pool claim (SetupForRestore) and activates it only after the guest
+// acknowledged the rebind (ActivateForRestore), so its pool set carries
+// staged and activation-intent records that an ordinary allocation never
+// writes.
+const (
+	// RecoveryRefusalRestoreNetworkRecord: a pool set with a staged or
+	// activation-intent record that is not exactly what the restore writer
+	// leaves: a missing intent or staged record, a staged claim without
+	// the kernel identities its writer records, an activation intent or
+	// active record without its predecessor, a record that differs from
+	// the staged claim, or a qualification namespace (qualification
+	// claims never stage).
+	RecoveryRefusalRestoreNetworkRecord = "restore_network_record"
+	// RecoveryRefusalUnfinishedRestoreNetwork: a restore pool set without
+	// its active record. The activation never completed, so no resume ran
+	// on this claim: the stage is still pending or its activation outcome
+	// is unknown, or the restore was abandoned and the claim released.
+	RecoveryRefusalUnfinishedRestoreNetwork = "unfinished_restore_network"
+	// RecoveryRefusalUnboundRestoreNetwork: a complete restore pool set
+	// (active, and possibly released), bound to its owner's prepared
+	// runtime by the staged claim digest, that no provenance binds yet.
+	// Design §3.2 accepts it only with the checkpoint-network journal of
+	// a completed warm resume (slice N2) or a restore marker (slice R1).
+	RecoveryRefusalUnboundRestoreNetwork = "unbound_restore_network"
+)

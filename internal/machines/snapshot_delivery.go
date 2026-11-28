@@ -351,7 +351,11 @@ func (s *Store) CompleteSnapshot(ctx context.Context, leaf *x509.Certificate, re
 	if e = snapshotCompleteOperation(ctx, tx, o.OperationID, raw, hash[:]); e != nil {
 		return empty, false, e
 	}
-	return empty, false, tx.Commit()
+	action := "snapshot.delete"
+	if o.Action == "create" {
+		action = "snapshot.create"
+	}
+	return empty, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, action, r.ProjectID, r.ID, o.OperationID, hash[:]))
 }
 func snapshotCompleteOperation(ctx context.Context, tx *sql.Tx, op string, raw, hash []byte) error {
 	var state string

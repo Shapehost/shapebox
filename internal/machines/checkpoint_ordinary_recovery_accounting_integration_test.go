@@ -31,6 +31,7 @@ func TestOrdinaryRecoveryAccountingRequiresIndependentSourceChain(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantOperatorAdmissions(t, ctx, db, "machine.checkpoint.ordinary-resume-recovery", "admin", true)
 	cp, err := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1`, o.CheckpointID))
 	if err != nil {
 		t.Fatal(err)

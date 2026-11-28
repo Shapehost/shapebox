@@ -273,6 +273,14 @@ func TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission(t *testin
 	if e != nil || replay {
 		t.Fatal("I transition admission on the G4 predecessor", e)
 	}
+	wantOperatorAdmissions(t, ctx, db, "machine.checkpoint-transition", "operator", false)
+	events := auditCount(t, ctx, db)
+	if again, replay, e := s.AdmitCheckpointTransition(ctx, "operator", execProject, current.MachineID, "g4-admit", preparation.ID); e != nil || !replay || again.Command.OperationID != admitted.Command.OperationID {
+		t.Fatal("transition admission replay", replay, e)
+	}
+	if auditCount(t, ctx, db) != events {
+		t.Fatal("replayed transition admission recorded an event")
+	}
 	tc := admitted.Command.CheckpointTransition
 	if admitted.CheckpointID != cp.ID || admitted.Command.Version != 7 || tc == nil || admitted.Command.PreviousOperationID != current.OperationID || admitted.Command.Generation != current.Generation+1 || admitted.Command.NodeGeneration != ev.TargetNodeGenerationSHA256 {
 		t.Fatal("I transition command")

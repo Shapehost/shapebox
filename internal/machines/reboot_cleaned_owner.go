@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -236,7 +237,7 @@ func (s *Store) admitRebootCleanedCollection(ctx context.Context, tx *sql.Tx, ac
 	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_reboot_collections(operation_id,cleanup_operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,command_sha256,command) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, op, binding.CleanupOperationID, registrationID, r.NodeID, machine, project, actor, key, c.SHA256For(g), string(cr)); e != nil {
 		return empty, e
 	}
-	if e = tx.Commit(); e != nil {
+	if e = audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "reboot.collect", "machine.reboot.collect", project, machine, op)); e != nil {
 		return empty, e
 	}
 	return c, nil

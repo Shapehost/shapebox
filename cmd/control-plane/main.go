@@ -35,6 +35,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previewgateway"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/ccycv/agents-cloud/migrations"
@@ -98,8 +99,11 @@ func run() error {
 			return errors.New("restored installation database does not match its receipt")
 		}
 	}
+	var floor migrations.SecurityFloorObservation
 	if err == nil {
-		err = migrations.Apply(ctx, db)
+		// REL-05 A3: the floor check runs in the migration transaction. A start
+		// below the floor is logged, not refused (report only).
+		floor, err = migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
 		if errors.Is(err, context.DeadlineExceeded) {
 			// OPS-14/17: a migration that builds indexes on large tables can
 			// pass the deadline; its transaction rolls back.
@@ -110,6 +114,9 @@ func run() error {
 	cancel()
 	if err != nil {
 		return errors.New("database initialization failed")
+	}
+	if m := floor.Message(); m != "" {
+		fmt.Fprintln(os.Stderr, m)
 	}
 	// SEC-07: the audit chain head lock timeout; zero sets none (Q11).
 	audit.Configure(audit.Recorder{LockTimeout: time.Duration(cfg.AuditHeadLockTimeoutMS) * time.Millisecond})
@@ -245,6 +252,7 @@ func run() error {
 			return errors.New("metrics initialization failed")
 		}
 		handler = observability.http.Wrap(handler)
+		observability.setOutboxAlertTableBytes(cfg.OutboxAlertTableBytes)
 	}
 	reportAuthority(os.Stderr, observability, authority, time.Now())
 	if observability != nil && nodeStore != nil {

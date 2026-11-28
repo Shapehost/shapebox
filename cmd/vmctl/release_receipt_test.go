@@ -36,10 +36,19 @@ func signedReceiptRelease(t *testing.T, files []receiptFile) ([]string, release.
 // signedReceiptReleaseFormat is signedReceiptRelease with an explicit manifest format.
 func signedReceiptReleaseFormat(t *testing.T, files []receiptFile, format int) ([]string, release.Manifest) {
 	t.Helper()
-	pub, key, e := ed25519.GenerateKey(rand.Reader)
+	_, key, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
 		t.Fatal(e)
 	}
+	return signedReceiptReleaseKey(t, files, format, key)
+}
+
+// signedReceiptReleaseKey is signedReceiptReleaseFormat with an explicit signing key,
+// so a fixed key gives the same receipt bytes on every run.
+func signedReceiptReleaseKey(t *testing.T, files []receiptFile, format int, key ed25519.PrivateKey) ([]string, release.Manifest) {
+	t.Helper()
+	pub := key.Public().(ed25519.PublicKey)
+	var e error
 	var b bytes.Buffer
 	gz := gzip.NewWriter(&b)
 	gz.Header = gzip.Header{OS: 255}

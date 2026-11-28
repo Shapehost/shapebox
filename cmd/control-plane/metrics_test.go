@@ -261,7 +261,12 @@ func TestControlPlaneSeriesWithinCap(t *testing.T) {
 	for _, k := range machines.RevokedNodeHoldKinds {
 		revoked = append(revoked, machines.HoldCount{Kind: k, Count: 1, DiskMiB: 1})
 	}
-	m.apply(machines.ObservabilityCounts{Operations: ops, Holds: holds, Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds),
+	var tables []machines.TableSize
+	for _, name := range append(append([]string(nil), machines.RetentionTables...), "other") {
+		v := 1.0
+		tables = append(tables, machines.TableSize{Table: name, Bytes: 1, RowsEstimated: &v, StatsAgeSeconds: &v})
+	}
+	m.apply(machines.ObservabilityCounts{Operations: ops, Holds: holds, Tables: tables, Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds),
 		NodesHostStack: states(machines.HostStackStates), CheckpointResumeFailuresRecent: states(machines.ResumeFailureClasses), HoldsRevokedNode: revoked,
 		PublicationTombstonesStranded: states(machines.PublicationStrandedReasons), PublicationCancellationsRefused: states(machines.PublicationCancellationRefusalReasons)}, time.Now())
 	var steps []machines.StepSample

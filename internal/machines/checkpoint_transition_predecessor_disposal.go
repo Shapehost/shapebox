@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
 )
@@ -185,7 +186,7 @@ func (s *Store) requestTransitionPredecessorDisposal(ctx context.Context, actor,
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return op, false, tx.Commit()
+	return op, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-predecessor-disposal", project, machine, operation))
 }
 
 func transitionPredecessorPreviousDisposal(ctx context.Context, tx *sql.Tx, retirement hostruntime.CheckpointResumeRetirementResult) (*hostruntime.CheckpointResumeDisposalCommand, error) {

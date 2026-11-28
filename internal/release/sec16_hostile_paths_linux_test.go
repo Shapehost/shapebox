@@ -27,7 +27,7 @@ import (
 func TestSEC16HostileEntryPathsRefusedByExtract(t *testing.T) {
 	f := releaseFixture(t, nil)
 	parent := protectedTestParent(t)
-	want := Expectation{"v1.2.3", "linux", "amd64"}
+	want := Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}
 	before := hostpathtest.Snapshot(t, parent)
 	for _, c := range hostpathtest.Components() {
 		for _, p := range []string{c.Value, "bin/" + c.Value, c.Value + "/vmctl"} {
@@ -122,7 +122,7 @@ func TestSEC16HostileEntryControlExtracts(t *testing.T) {
 	if err = os.WriteFile(f.sp, ed25519.Sign(f.key, append([]byte(domain), raw...)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{"v1.2.3", "linux", "amd64"}, filepath.Join(parent, "release")); err != nil {
+	if _, err := Extract(context.Background(), f.mp, f.sp, f.ap, f.pub, Expectation{Version: "v1.2.3", OS: "linux", Arch: "amd64"}, filepath.Join(parent, "release")); err != nil {
 		t.Fatal(err)
 	}
 }

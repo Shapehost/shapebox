@@ -252,6 +252,9 @@ func (linuxHost) DeadNodeState(ctx context.Context) (DeadNodeEvidence, error) {
 	return s, decodeOne(bytes.TrimSpace(b), &s)
 }
 
-func (linuxHost) WorkspaceDrainedExcept(ctx context.Context, skip []string) error {
+func (linuxHost) WorkspaceDrainedExcept(ctx context.Context, skip []string, held string) error {
+	if held != "" {
+		return serviceinstall.VerifyForwardingWorkspaceDrainedExceptHeld(ctx, skip, held)
+	}
 	return serviceinstall.VerifyForwardingWorkspaceDrainedExcept(ctx, skip)
 }
