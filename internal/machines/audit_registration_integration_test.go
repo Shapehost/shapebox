@@ -22,9 +22,9 @@ import (
 // chain columns, the event ID and the time, so a test pins the whole row.
 type registrationEvent struct {
 	ActorKind, ActorID, Authn, Session, Outcome, Reason, Project, TargetKind, TargetID, Operation, Request string
-	Admin                                                                                              bool
-	Fingerprint                                                                                        int
-	Details                                                                                            map[string]string
+	Admin                                                                                                  bool
+	Fingerprint                                                                                            int
+	Details                                                                                                map[string]string
 }
 
 func registrationEvents(t *testing.T, ctx context.Context, db *sql.DB, action string) []registrationEvent {
