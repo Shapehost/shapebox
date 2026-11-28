@@ -27,7 +27,7 @@ case "${WHAT-}" in dirs|replace|binary|decision) ;; *) refuse 'WHAT must be prep
 S=/opt/agents-cloud-lab/m5-teardown-20261127
 B=$S/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40'
 # The r4 binaries an earlier reviewed pin staged and a refused plan left
 # unused on this stage: 3b1c5a40… (#788's merge 522e1e30, the 28 November
 # M-C r2 attempt).
