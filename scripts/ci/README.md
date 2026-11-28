@@ -6,7 +6,7 @@ A whole-package `go test ./internal/hostruntime/` run takes about 7.3 hours on t
 
 | Group | Selects | Lab host, 2026-11-28 |
 | --- | --- | --- |
-| `death-a`, `death-b` | the process-death matrix: kinds starting with `transition-`, `resume-` or `ordinary-`, then every other kind | 1449 s, 2295 s |
+| `death-a`, `death-b`, `death-c` | the process-death matrix (22 kinds): the 10 kinds starting with `transition-`, `resume-` or `ordinary-`; `chain2-cleanup` and `chain2-cleanup-direct`; then every other kind (10 today) | 1430 s, 1140 s, 1298 s |
 | `io-a` … `io-h` | the named sequences of the I/O-error matrix (`IO_A` … `IO_H` in the script) | 2469, 2626, 2618, 1497, 1488, 1996, 1698, 1944 s |
 | `io-rest` | every other I/O-error sequence, including any new one | 236 s |
 | `transfer` | the other `TestHostruntimeTransfer*` tests, such as the power-loss matrix | 37 s |
@@ -28,6 +28,6 @@ done
 
 On the lab-host runner (`labci-run.sh`), run one group per container, after `chmod 755 /tmp && mkdir -m 700 /tmp/w`.
 
-`check` lists the package with `go test -list .` and fails unless every top-level test and fuzz target falls into exactly one group. The groups that split one matrix by subtest count as one group. The last group of each split (`death-b`, `io-rest`) skips the named subtests, so it is their complement, and `rest` is the complement of the named families. So a new test or matrix subtest always runs in some group. Subtest names cannot be listed without running the matrix, so `check` cannot verify that a named sequence still exists; a renamed sequence moves to `io-rest`. Rebalance when a group no longer fits its lane: move subtest names between the variables at the top of the script and run `check`.
+`check` lists the package with `go test -list .` and fails unless every top-level test and fuzz target falls into exactly one group. The groups that split one matrix by subtest count as one group. The last group of each split (`death-c`, `io-rest`) skips the named subtests, so it is their complement, and `rest` is the complement of the named families. So a new test or matrix subtest always runs in some group. Subtest names cannot be listed without running the matrix, so `check` cannot verify that a named sequence still exists; a renamed sequence moves to `io-rest` (a renamed death kind to `death-c`). Rebalance when a group no longer fits its lane: move subtest names between the variables at the top of the script and run `check`.
 
 Each group selects tests with `-run`, so `TestMain` reports a missing environment precondition as a warning and continues, where a whole-package run would exit 2. Read the warnings at the top of each group's output.
