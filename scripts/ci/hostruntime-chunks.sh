@@ -18,6 +18,7 @@ PKG=./internal/hostruntime/
 # complement of its named groups, so a new subtest always runs somewhere.
 DEATH=TestHostruntimeTransferProcessDeathAtEveryDurableOperation
 DEATH_A='transition-.*|resume-.*|ordinary-.*'
+DEATH_B='chain2-cleanup|chain2-cleanup-direct'
 IO=TestHostruntimeTransferIOErrorInjectionAtEveryDurableBoundary
 IO_A='transition-launch|transition-never|transition-repair|transition-disposal'
 IO_B='transition-repair-retained|transition-launch-retained|transition-never-retained|resume-retirement|resume-retirement-retained'
@@ -43,7 +44,8 @@ sub() { printf '^%s$/^(%s)$' "$1" "$2"; }
 table() {
 	cat <<-ROWS
 	death-a	$(sub "$DEATH" "$DEATH_A")
-	death-b	^$DEATH\$	$(sub "$DEATH" "$DEATH_A")
+	death-b	$(sub "$DEATH" "$DEATH_B")
+	death-c	^$DEATH\$	$(sub "$DEATH" "$DEATH_A|$DEATH_B")
 	io-a	$(sub "$IO" "$IO_A")
 	io-b	$(sub "$IO" "$IO_B")
 	io-c	$(sub "$IO" "$IO_C")
