@@ -5,6 +5,7 @@ package serviceinstall
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -164,6 +165,20 @@ func TestForwardingExceptHeldOnTheKernel(t *testing.T) {
 	run("/usr/sbin/ip", "route", "add", "192.0.2.0/24", "dev", link)
 	refuse("one extra route through the host end", "route 192.0.2.0/24", id)
 	run("/usr/sbin/ip", "route", "del", "192.0.2.0/24", "dev", link)
+
+	// Codex P2 on #802: a gateway-free route into the transit /30 that is not
+	// the kernel's connected, local or broadcast route (here the peer's /32).
+	hostAddr := netip.MustParsePrefix(h.HostAddress)
+	peer := hostAddr.Addr().Next().String() + "/32"
+	run("/usr/sbin/ip", "route", "add", peer, "dev", link)
+	refuse("an extra transit /32 route through the host end", "route "+strings.TrimSuffix(peer, "/32"), id)
+	run("/usr/sbin/ip", "route", "del", peer, "dev", link)
+	run("/usr/sbin/ip", "route", "add", hostAddr.Masked().String(), "dev", link, "table", "100")
+	refuse("the transit route in another table", `table "100"`, id)
+	run("/usr/sbin/ip", "route", "del", hostAddr.Masked().String(), "dev", link, "table", "100")
+	if _, e = held(id); e != nil {
+		t.Fatalf("after removing the extra routes: %v", e)
+	}
 
 	chains := run("/usr/sbin/nft", "list", "table", "inet", h.HostTable)
 	chain := ""

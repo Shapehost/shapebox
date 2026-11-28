@@ -3934,9 +3934,14 @@ admits exactly that session's host objects and nothing else:
        `acpo`/`acpi` link exists;
      - the host end has exactly `HostIP/30`, and no other address is in the
        pool ranges;
-     - every route into the pool ranges is the claim's, and every IPv4 route
-       through the host end is a transit-subnet kernel route or the one guest
-       route, which must exist.
+     - every route into the pool ranges is the claim's, and the IPv4 routes
+       through the host end are exactly setup's and the kernel's: the guest
+       route via the peer and the connected transit `/30`, both in `main`
+       and each exactly once; the host address's `local` route and the
+       transit broadcast routes in `local`, each at most once. Any other
+       prefix, table or type, and any multipath next hop through the host
+       end, refuses (review of #802, after Codex's finding that a transit
+       `/32` such as `10.253.0.6/32` passed).
 
      It runs only `ip -j … show`, `nft -j list` and, in the namespace, `nft
      -j list`.
@@ -3963,9 +3968,13 @@ Tests:
   `default/` copy, or one setting more or fewer; another ifindex or alias; the
   link absent; a wrong owner. Each kind of difference is named in order.
 - `internal/hostruntime`: the inventory proof over the fake kernel. It accepts
-  exactly one setup, and only by read commands. Each of these refuses: an
-  extra route through the host end, or one into the pool ranges elsewhere; the
-  guest route missing or doubled; another pool table or link; a changed host
+  exactly one setup (also with the kernel's `local`-table routes), and only by
+  read commands. Each of these refuses: an extra route through the host end,
+  or one into the pool ranges elsewhere; a transit `/32`, the host address in
+  `main`, a transit or guest route in another table, a `local` route at the
+  peer, the `local` route twice, a non-unicast transit route, a multipath next
+  hop through the host end; the connected transit route missing; the guest
+  route missing or doubled; another pool table or link; a changed host
   or namespace table, alias or ifindex; a foreign or invalid claim; a second
   live allocation; the allocation released; a qualification allocation.
 - `internal/m3teardown`: the fake host now models the live host link, so the
@@ -3982,7 +3991,8 @@ Tests:
   - the unmodified check refuses, naming `acpo833f570589`, and the held
     check passes (the new veth's settings were the `default/` copy);
   - each of these refuses: a wrong owner, one extra interface, one extra
-    route through the host end, one extra rule in the session's table, one
+    route through the host end, the peer's transit `/32` through it, the
+    transit route in table 100, one extra rule in the session's table, one
     extra pool table;
   - neither check changed the forwarding snapshot or the ruleset;
   - after the session's `Close`, the unmodified check holds again, and the

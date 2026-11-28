@@ -408,9 +408,11 @@ func VerifyReleasedPersistentNetworkHistoryExcept(workspace, held string) error 
 // is the recorded namespace policy, the host end has the recorded ifindex and
 // alias and no other acpo/acpi link exists, the host end has exactly its
 // HostIP/30, and every route into the pool ranges is the allocation's own.
-// In addition, every IPv4 route through the host end must be one the setup
-// creates (the transit subnet's kernel routes, and the guest subnet via the
-// peer, which must exist). The claim's process owner is the helper that
+// In addition, the IPv4 routes through the host end must be exactly the ones
+// setup and the kernel create (the guest subnet via the peer and the
+// connected transit subnet, both in main and present once; the host
+// address's local route and the transit broadcast routes in local, at most
+// once each), with no multipath next hop through it. The claim's process owner is the helper that
 // created it, so the proof takes the recorded owner instead of this
 // process's. It takes no lock and creates nothing: it reads the pool records
 // and runs only "ip -j ... show", "nft -j list" and, in the namespace,
@@ -445,14 +447,28 @@ func inspectHeldPersistentNetwork(ctx context.Context, workspace, held string, e
 	if e != nil {
 		return HeldPersistentNetwork{}, e
 	}
+	// The route inventory through the host end is exactly what setup and the
+	// kernel create: the guest route via the peer (main table) and, for the
+	// host end's one address, the connected transit route (main) and the
+	// local and broadcast routes (local table; the network-address broadcast
+	// is kernel-version dependent), each at most once. No other table, type,
+	// prefix or multipath next hop through the host end is the allocation's.
 	var routes []poolRoute
 	if json.Unmarshal(raw, &routes) != nil {
 		return HeldPersistentNetwork{}, ErrRecoveryRequired
 	}
 	transit := netip.MustParsePrefix(a.TransitSubnet)
 	guest := netip.MustParsePrefix(a.GuestSubnet)
-	guestRoutes := 0
+	host := netip.MustParseAddr(a.HostIP)
+	network := transit.Addr()
+	broadcast := network.Next().Next().Next()
+	seen := map[string]int{}
 	for _, r := range routes {
+		for _, hop := range r.Nexthops {
+			if hop.Dev == n.net.outer {
+				return HeldPersistentNetwork{}, fmt.Errorf("%w: a multipath route %s has a next hop through the held host end %s, which setup never creates", ErrRecoveryRequired, r.Destination, n.net.outer)
+			}
+		}
 		if r.Dev != n.net.outer {
 			continue
 		}
@@ -460,16 +476,30 @@ func inspectHeldPersistentNetwork(ctx context.Context, workspace, held string, e
 		if e != nil {
 			return HeldPersistentNetwork{}, e
 		}
+		main := (r.Table == "" || r.Table == "main") && (r.Type == "" || r.Type == "unicast")
+		local := r.Table == "local" && r.Gateway == "" && p.Bits() == 32
+		key := ""
 		switch {
-		case p.Bits() >= transit.Bits() && transit.Contains(p.Addr()) && r.Gateway == "":
-		case p == guest && r.Gateway == a.PeerIP:
-			guestRoutes++
+		case main && r.Gateway == "" && p == transit:
+			key = "connected"
+		case local && r.Type == "local" && p.Addr() == host:
+			key = "local"
+		case local && r.Type == "broadcast" && (p.Addr() == broadcast || p.Addr() == network):
+			key = "broadcast " + p.Addr().String()
+		case main && p == guest && r.Gateway == a.PeerIP:
+			key = "guest"
 		default:
-			return HeldPersistentNetwork{}, fmt.Errorf("%w: route %s via %q dev %s is not one the held allocation's setup created", ErrRecoveryRequired, r.Destination, r.Gateway, r.Dev)
+			return HeldPersistentNetwork{}, fmt.Errorf("%w: route %s via %q dev %s (type %q, table %q) is not one the held allocation's setup created", ErrRecoveryRequired, r.Destination, r.Gateway, r.Dev, r.Type, r.Table)
+		}
+		if seen[key]++; seen[key] > 1 {
+			return HeldPersistentNetwork{}, fmt.Errorf("%w: the held allocation's %s route %s dev %s is present more than once", ErrRecoveryRequired, key, r.Destination, r.Dev)
 		}
 	}
-	if guestRoutes != 1 {
-		return HeldPersistentNetwork{}, fmt.Errorf("%w: the held allocation's guest route %s via %s dev %s is not present exactly once (%d)", ErrRecoveryRequired, a.GuestSubnet, a.PeerIP, n.net.outer, guestRoutes)
+	if seen["guest"] != 1 {
+		return HeldPersistentNetwork{}, fmt.Errorf("%w: the held allocation's guest route %s via %s dev %s is not present exactly once (%d)", ErrRecoveryRequired, a.GuestSubnet, a.PeerIP, n.net.outer, seen["guest"])
+	}
+	if seen["connected"] != 1 {
+		return HeldPersistentNetwork{}, fmt.Errorf("%w: the held allocation's connected transit route %s dev %s is missing", ErrRecoveryRequired, a.TransitSubnet, n.net.outer)
 	}
 	return HeldPersistentNetwork{ID: held, Namespace: c.Namespace, Slot: c.Slot, HostLink: n.net.outer, HostIfIndex: c.HostIfIndex, HostAddress: a.HostIP + "/30",
 		HostTable: n.net.table, HostPolicySHA256: c.HostPolicySHA256, NamespacePolicySHA256: c.NamespacePolicySHA256, GuestRoute: a.GuestSubnet + " via " + a.PeerIP}, nil

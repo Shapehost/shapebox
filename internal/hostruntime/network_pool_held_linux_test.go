@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -53,12 +54,121 @@ func TestInspectHeldPersistentNetworkIsExactlyTheSetup(t *testing.T) {
 		}
 	}
 
+	// The kernel's own routes for the host end's address (6.8: local and
+	// subnet-broadcast in the local table; older kernels also the
+	// network-address broadcast) are the allocation's.
+	t.Run("the kernel's local-table routes", func(t *testing.T) {
+		k, ws, n := setup(t)
+		a := persistentPoolAddresses(n.claim.Slot)
+		network := netip.MustParsePrefix(a.TransitSubnet).Addr()
+		k.routes = append(k.routes, poolRoute{Destination: a.HostIP, Dev: n.net.outer, Type: "local", Table: "local"},
+			poolRoute{Destination: network.Next().Next().Next().String(), Dev: n.net.outer, Type: "broadcast", Table: "local"},
+			poolRoute{Destination: network.String(), Dev: n.net.outer, Type: "broadcast", Table: "local"})
+		if _, e := inspectHeldPersistentNetwork(ctx, ws, id, k.run); e != nil {
+			t.Fatal(e)
+		}
+	})
+
 	for _, c := range []struct {
 		name string
 		edit func(k *poolKernel, ws string, n *PersistentNetwork) string // returns the held ID to inspect
 	}{
 		{"an extra route through the host end", func(k *poolKernel, _ string, n *PersistentNetwork) string {
 			k.routes = append(k.routes, poolRoute{Destination: "192.0.2.0/24", Dev: n.net.outer})
+			return id
+		}},
+		// Codex P2 on #802 (review): a gateway-free route through the host
+		// end into the transit /30 is not the kernel's unless it is exactly
+		// the connected route (main) or the local/broadcast route (local).
+		{"an extra transit /32 route through the host end", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			k.routes = append(k.routes, poolRoute{Destination: persistentPoolAddresses(n.claim.Slot).PeerIP, Dev: n.net.outer})
+			return id
+		}},
+		{"the host address as a main-table route", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			k.routes = append(k.routes, poolRoute{Destination: persistentPoolAddresses(n.claim.Slot).HostIP, Dev: n.net.outer})
+			return id
+		}},
+		{"the transit route in another table", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			k.routes = append(k.routes, poolRoute{Destination: persistentPoolAddresses(n.claim.Slot).TransitSubnet, Dev: n.net.outer, Table: "100"})
+			return id
+		}},
+		{"the guest route in another table", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			a := persistentPoolAddresses(n.claim.Slot)
+			k.routes = append(k.routes, poolRoute{Destination: a.GuestSubnet, Gateway: a.PeerIP, Dev: n.net.outer, Table: "100"})
+			return id
+		}},
+		{"a local route at the peer", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			k.routes = append(k.routes, poolRoute{Destination: persistentPoolAddresses(n.claim.Slot).PeerIP, Dev: n.net.outer, Type: "local", Table: "local"})
+			return id
+		}},
+		{"the local route twice", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			r := poolRoute{Destination: persistentPoolAddresses(n.claim.Slot).HostIP, Dev: n.net.outer, Type: "local", Table: "local"}
+			k.routes = append(k.routes, r, r)
+			return id
+		}},
+		{"a blackhole-typed transit route", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			k.routes = append(k.routes, poolRoute{Destination: persistentPoolAddresses(n.claim.Slot).TransitSubnet, Dev: n.net.outer, Type: "unreachable"})
+			return id
+		}},
+		{"a multipath next hop through the host end", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			k.routes = append(k.routes, poolRoute{Destination: "192.0.2.0/24", Nexthops: []poolNexthop{{Dev: "eth0"}, {Dev: n.net.outer}}})
+			return id
+		}},
+		// The same objects in place of setup's (not beside them, where the
+		// duplicate count alone would refuse).
+		{"the connected route replaced by a transit /32", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			a := persistentPoolAddresses(n.claim.Slot)
+			for i, r := range k.routes {
+				if r.Destination == a.TransitSubnet {
+					k.routes[i].Destination = a.PeerIP
+				}
+			}
+			return id
+		}},
+		{"the connected route moved to another table", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			for i, r := range k.routes {
+				if r.Destination == persistentPoolAddresses(n.claim.Slot).TransitSubnet {
+					k.routes[i].Table = "100"
+				}
+			}
+			return id
+		}},
+		{"the connected route retyped", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			for i, r := range k.routes {
+				if r.Destination == persistentPoolAddresses(n.claim.Slot).TransitSubnet {
+					k.routes[i].Type = "unreachable"
+				}
+			}
+			return id
+		}},
+		{"the guest route moved to another table", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			for i, r := range k.routes {
+				if r.Gateway != "" {
+					k.routes[i].Table = "100"
+				}
+			}
+			return id
+		}},
+		{"the guest route via another gateway", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			for i, r := range k.routes {
+				if r.Gateway != "" {
+					k.routes[i].Gateway = persistentPoolAddresses(n.claim.Slot).HostIP
+				}
+			}
+			return id
+		}},
+		{"a broadcast route at the host address", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			k.routes = append(k.routes, poolRoute{Destination: persistentPoolAddresses(n.claim.Slot).HostIP, Dev: n.net.outer, Type: "broadcast", Table: "local"})
+			return id
+		}},
+		{"the connected transit route missing", func(k *poolKernel, _ string, n *PersistentNetwork) string {
+			kept := k.routes[:0]
+			for _, r := range k.routes {
+				if r.Destination != persistentPoolAddresses(n.claim.Slot).TransitSubnet {
+					kept = append(kept, r)
+				}
+			}
+			k.routes = kept
 			return id
 		}},
 		{"an extra pool-range route elsewhere", func(k *poolKernel, _ string, n *PersistentNetwork) string {
