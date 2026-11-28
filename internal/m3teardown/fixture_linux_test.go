@@ -51,6 +51,12 @@ type fakeHost struct {
 	resets     map[string]int
 	drops      []string
 	lab        *fakeLab // M5 only
+	// fwdExtra are host interfaces not in the boot's forwarding record
+	// (the real check's first difference); fwdHeld is the live pool
+	// allocation the held-network variant may exempt (nil: none active).
+	fwdExtra   []string
+	fwdHeld    *HeldNetwork
+	heldChecks int
 }
 
 func forwardingBefore() json.RawMessage {
@@ -248,7 +254,33 @@ func (h *fakeHost) ForwardingPrepared(context.Context) error {
 	if h.fwd != "prepared" {
 		return errors.New("not prepared")
 	}
+	if len(h.fwdExtra) > 0 {
+		return fmt.Errorf("live forwarding state differs from the boot's completion record, first at interface %s, which is not in the record", h.fwdExtra[0])
+	}
 	return nil
+}
+
+// ForwardingPreparedExceptHeld models the held-network variant: only the
+// active allocation held, and among the extra interfaces exactly its link.
+func (h *fakeHost) ForwardingPreparedExceptHeld(_ context.Context, held string) (HeldNetwork, error) {
+	h.heldChecks++
+	if h.fwd != "prepared" {
+		return HeldNetwork{}, errors.New("not prepared")
+	}
+	if h.fwdHeld == nil || h.fwdHeld.ID != held {
+		return HeldNetwork{}, fmt.Errorf("the held network allocation %s is not exactly the product's", held)
+	}
+	seen := false
+	for _, n := range h.fwdExtra {
+		if n != h.fwdHeld.HostLink {
+			return HeldNetwork{}, fmt.Errorf("first at interface %s, which is not in the record", n)
+		}
+		seen = true
+	}
+	if !seen {
+		return HeldNetwork{}, fmt.Errorf("the held allocation's host link %s is not on the host", h.fwdHeld.HostLink)
+	}
+	return *h.fwdHeld, nil
 }
 func (h *fakeHost) ForwardingRolledBack(context.Context) (json.RawMessage, error) {
 	if h.fwd != "rolled_back" {

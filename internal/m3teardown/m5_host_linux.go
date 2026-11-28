@@ -258,3 +258,12 @@ func (linuxHost) WorkspaceDrainedExcept(ctx context.Context, skip []string, held
 	}
 	return serviceinstall.VerifyForwardingWorkspaceDrainedExcept(ctx, skip)
 }
+
+func (linuxHost) ForwardingPreparedExceptHeld(ctx context.Context, held string) (HeldNetwork, error) {
+	h, err := serviceinstall.VerifyIPv4ForwardingPreparedExceptHeld(ctx, NetworkConfig, held)
+	if err != nil {
+		return HeldNetwork{}, err
+	}
+	return HeldNetwork{ID: h.ID, Namespace: h.Namespace, Slot: h.Slot, HostLink: h.HostLink, HostIfIndex: h.HostIfIndex, HostAddress: h.HostAddress,
+		HostTable: h.HostTable, HostPolicySHA256: h.HostPolicySHA256, NamespacePolicySHA256: h.NamespacePolicySHA256, GuestRoute: h.GuestRoute}, nil
+}

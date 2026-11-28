@@ -1025,6 +1025,9 @@ func (e *Env) stepAbandonQuarantine(ctx context.Context, m *Manifest, sha string
 		return err
 	}
 	if !intent {
+		if err = e.forwardingUnmodifiedAfterHelperStop(ctx, m); err != nil {
+			return err
+		}
 		live, _, err := e.labInventory(m.M5.Abandon)
 		if err != nil {
 			return err

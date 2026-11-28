@@ -87,3 +87,42 @@ func poolPolicy(table, ingress, egress string, outer bool, a poolAddresses, limi
 func poolNamespacePolicy(table, egress string, a poolAddresses, limits runtimeprofile.NetworkLimits) string {
 	return guestNamespacePolicy(poolPolicy(table, "tap0", egress, false, a, limits), table, "tap0", a.GuestIP, a.MAC)
 }
+
+// HeldPersistentNetwork is the host side of one live persistent network
+// allocation, exactly as the product's setup created it
+// (network_pool_linux.go PersistentNetwork.setup) and its claim records it:
+// the veth host end HostLink ("acpo" + the first 10 characters of the claim
+// ID) with the recorded ifindex and the alias "agents-cloud:<claim ID>", its
+// one address HostIP/30, the host nftables table HostTable ("acpn_" + the
+// first 12 characters) whose canonical digest is the recorded host policy,
+// the namespace's table with the recorded namespace policy, and the routes
+// on the host end (the transit subnet's kernel routes and GuestRoute). It is
+// returned by InspectHeldPersistentNetwork only.
+type HeldPersistentNetwork struct {
+	ID                    string `json:"id"`
+	Namespace             string `json:"namespace"`
+	Slot                  int    `json:"slot"`
+	HostLink              string `json:"host_link"`
+	HostIfIndex           int    `json:"host_ifindex"`
+	HostAddress           string `json:"host_address"`
+	HostTable             string `json:"host_table"`
+	HostPolicySHA256      string `json:"host_policy_sha256"`
+	NamespacePolicySHA256 string `json:"namespace_policy_sha256"`
+	GuestRoute            string `json:"guest_route"`
+}
+
+// HeldHostLink is the host end name of claim id's veth (PersistentNetwork).
+func HeldHostLink(id string) string {
+	if len(id) < 10 {
+		return ""
+	}
+	return "acpo" + id[:10]
+}
+
+// HeldHostTable is the host nftables table name of claim id.
+func HeldHostTable(id string) string {
+	if len(id) < 12 {
+		return ""
+	}
+	return "acpn_" + id[:12]
+}

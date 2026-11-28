@@ -163,6 +163,28 @@ type M5Host interface {
 	// empty, is the one active pool allocation it may see (the w3pp-e4 live
 	// VMM's).
 	WorkspaceDrainedExcept(ctx context.Context, skip []string, held string) error
+	// ForwardingPreparedExceptHeld is ForwardingPrepared while the one pool
+	// allocation held is still live (the w3pp-e4 live VMM's, at plan and 00):
+	// it proves the host's pool network objects are exactly that
+	// allocation's as the product created them, and compares the forwarding
+	// state with the boot's record without exactly its host link
+	// (serviceinstall.VerifyIPv4ForwardingPreparedExceptHeld, read-only).
+	ForwardingPreparedExceptHeld(ctx context.Context, held string) (HeldNetwork, error)
+}
+
+// HeldNetwork is the held allocation's host network the forwarding check
+// exempted (hostruntime.HeldPersistentNetwork), bound in the manifest.
+type HeldNetwork struct {
+	ID                    string `json:"id"`
+	Namespace             string `json:"namespace"`
+	Slot                  int    `json:"slot"`
+	HostLink              string `json:"host_link"`
+	HostIfIndex           int    `json:"host_ifindex"`
+	HostAddress           string `json:"host_address"`
+	HostTable             string `json:"host_table"`
+	HostPolicySHA256      string `json:"host_policy_sha256"`
+	NamespacePolicySHA256 string `json:"namespace_policy_sha256"`
+	GuestRoute            string `json:"guest_route"`
 }
 
 func (e *Env) m5Host() (M5Host, error) {

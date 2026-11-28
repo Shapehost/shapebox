@@ -63,6 +63,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 )
 
@@ -95,6 +96,10 @@ type LiveVMMManifest struct {
 	Netns      []string      `json:"managed_netns"`
 	Firewall   FirewallState `json:"firewall"`
 	HeldClaim  string        `json:"held_network_claim"`
+	// HeldNetwork is the held allocation's host network that plan's
+	// forwarding check exempted (forwardingPreparedAtPlan); 00 requires it
+	// unchanged, and 02q and 03 run the unmodified check after 02.
+	HeldNetwork *HeldNetwork `json:"held_network,omitempty"`
 }
 
 // liveVMMForm is the selected abandon shape's live VMM form, or nil.
@@ -210,7 +215,98 @@ func liveVMMConsistent(x *M5Manifest) bool {
 	p := Process{PID: l.PID, PPID: l.PPID, StartTicks: l.StartTicks, Exe: l.Exe, Cmdline: l.Cmdline, Cgroup: l.Cgroup,
 		UIDs: []uint32{l.UID, l.UID, l.UID, l.UID}, GIDs: []uint32{l.GID, l.GID, l.GID, l.GID}}
 	return liveVMMMatches(p, f, l.PPID) && l.UID == f.UID && l.GID == f.GID && l.ExeSHA256 == FirecrackerSHA256 && reflect.DeepEqual(l.Netns, []string{f.Netns}) &&
-		l.Firewall.NftablesLines > 0 && l.Firewall.IPv4Rules == 0 && l.Firewall.IPv6Rules == 0 && l.HeldClaim == f.HeldClaim
+		l.Firewall.NftablesLines > 0 && l.Firewall.IPv4Rules == 0 && l.Firewall.IPv6Rules == 0 && l.HeldClaim == f.HeldClaim &&
+		l.HeldNetwork != nil && heldNetworkMatches(*l.HeldNetwork, f)
+}
+
+// heldNetworkMatches is the per-field rule for the exempted held network:
+// the form's claim and namespace, the product's names for the claim (the
+// host link "acpo"+ID[:10], the table "acpn_"+ID[:12]), the pool's address
+// plan for the slot, and recorded identities and digests.
+func heldNetworkMatches(h HeldNetwork, f *LiveVMMForm) bool {
+	if f == nil || len(f.HeldClaim) != 32 || h.Slot < 1 || h.Slot > 32 {
+		return false
+	}
+	o := h.Slot * 4
+	return h.ID == f.HeldClaim && h.Namespace == f.Netns && h.Namespace == "ac-persistent-"+f.HeldClaim &&
+		h.HostLink == "acpo"+f.HeldClaim[:10] && h.HostTable == "acpn_"+f.HeldClaim[:12] && h.HostIfIndex > 0 &&
+		h.HostAddress == fmt.Sprintf("10.253.0.%d/30", o+1) && h.GuestRoute == fmt.Sprintf("10.252.0.%d/30 via 10.253.0.%d", o, o+2) &&
+		sha256Hex.MatchString(h.HostPolicySHA256) && sha256Hex.MatchString(h.NamespacePolicySHA256)
+}
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// forwardingPreparedFor is the forwarding check while live is the planned
+// live VMM (plan, 00): the held-network variant, whose result must be the
+// form's allocation. With no live VMM it is the unmodified check.
+func (e *Env) forwardingPreparedFor(ctx context.Context, live *LiveVMMManifest) (*HeldNetwork, error) {
+	if live == nil {
+		if err := e.Host.ForwardingPrepared(ctx); err != nil {
+			return nil, fmt.Errorf("same-boot forwarding preparation not verified: %w", err)
+		}
+		return nil, nil
+	}
+	h, err := e.m5Host()
+	if err != nil {
+		return nil, err
+	}
+	b, err := h.ForwardingPreparedExceptHeld(ctx, live.HeldClaim)
+	if err != nil {
+		return nil, fmt.Errorf("same-boot forwarding preparation not verified (exempting only the abandoned VMM's held network %s until r4's helper stop): %w", live.HeldClaim, err)
+	}
+	if !heldNetworkMatches(b, liveVMMForm()) {
+		j, _ := json.Marshal(b)
+		return nil, fmt.Errorf("refusing: the exempted held network is not the abandoned VMM's allocation %s: %s", live.HeldClaim, j)
+	}
+	return &b, nil
+}
+
+// forwardingPreparedAtPlan runs plan's forwarding check and binds the
+// exempted held network in the live VMM's manifest.
+func (e *Env) forwardingPreparedAtPlan(ctx context.Context, m *Manifest) error {
+	var live *LiveVMMManifest
+	if m.M5 != nil {
+		live = m.M5.LiveVMM
+	}
+	b, err := e.forwardingPreparedFor(ctx, live)
+	if err != nil {
+		return err
+	}
+	if live != nil {
+		live.HeldNetwork = b
+	}
+	return nil
+}
+
+// recheckHeldForwarding is 00's re-run of plan's held-network forwarding
+// check: the same allocation, the same host objects.
+func (e *Env) recheckHeldForwarding(ctx context.Context, m *Manifest) error {
+	if m.M5 == nil || m.M5.LiveVMM == nil {
+		return nil
+	}
+	b, err := e.forwardingPreparedFor(ctx, m.M5.LiveVMM)
+	if err != nil {
+		return err
+	}
+	if m.M5.LiveVMM.HeldNetwork == nil || *b != *m.M5.LiveVMM.HeldNetwork {
+		j, _ := json.Marshal(b)
+		return fmt.Errorf("refusing: the abandoned VMM's held network changed since plan: %s", j)
+	}
+	return nil
+}
+
+// forwardingUnmodifiedAfterHelperStop is 02q's first check for the live
+// shape: once r4's helper stop fenced the VMM and released its allocation,
+// the unmodified forwarding check (no exemption) must hold before 02q moves
+// anything; 03 runs it again after 02q.
+func (e *Env) forwardingUnmodifiedAfterHelperStop(ctx context.Context, m *Manifest) error {
+	if m.M5 == nil || m.M5.LiveVMM == nil {
+		return nil
+	}
+	if err := e.Host.ForwardingPrepared(ctx); err != nil {
+		return fmt.Errorf("same-boot forwarding preparation not verified after r4's helper stop (unmodified check, no exemption; nothing moved): %w", err)
+	}
+	return nil
 }
 
 // liveVMMGuard is the guard's live VMM rule. It returns the planned binding
@@ -275,6 +371,6 @@ func liveVMMDescription() string {
 	if f == nil {
 		return ""
 	}
-	return fmt.Sprintf("binding: ABANDON %s live paused source VMM until r4's helper stop (02): pid %d start %d uid/gid %d/%d cgroup %s argv %q, executable firecracker = %s, parent the running helper; managed netns exactly [%s], host firewall nftables only (count bound at plan), the pool allocation %s held; jail specials held by it only; after 02 gone, with the network and the jail idle as for every other shape",
-		m5Abandon().Name, f.PID, f.StartTicks, f.UID, f.GID, f.Cgroup, f.Cmdline, FirecrackerSHA256, f.Netns, f.HeldClaim)
+	return fmt.Sprintf("binding: ABANDON %s live paused source VMM until r4's helper stop (02): pid %d start %d uid/gid %d/%d cgroup %s argv %q, executable firecracker = %s, parent the running helper; managed netns exactly [%s], host firewall nftables only (count bound at plan), the pool allocation %s held; forwarding check at plan and 00 without exactly that allocation's host link acpo%s (its recorded ifindex and alias, its IPv4 settings the default/ copy; the allocation's table, address and routes exactly the product's), unmodified at 02q and 03; jail specials held by it only; after 02 gone, with the network and the jail idle as for every other shape",
+		m5Abandon().Name, f.PID, f.StartTicks, f.UID, f.GID, f.Cgroup, f.Cmdline, FirecrackerSHA256, f.Netns, f.HeldClaim, f.HeldClaim[:10])
 }
