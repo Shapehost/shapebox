@@ -251,12 +251,14 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				}
 				return filepath.SkipDir
 			case "persistent-network":
-				verify := hostruntime.VerifyReleasedPersistentNetworkHistory
+				var e error
 				if held != "" && filepath.Dir(path) == workspace {
 					// Only the workspace's own pool may hold the live claim.
-					verify = func(ws string) error { return hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(ws, held) }
+					e = hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(filepath.Dir(path), held)
+				} else {
+					e = hostruntime.VerifyReleasedPersistentNetworkHistory(filepath.Dir(path))
 				}
-				if e := verify(filepath.Dir(path)); e != nil {
+				if e != nil {
 					return e
 				}
 				return filepath.SkipDir

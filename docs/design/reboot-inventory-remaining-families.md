@@ -170,6 +170,13 @@ is answered, the class only preserves.
   `unfinished_checkpoint_network`, and so does an `active` record without its completed
   resume. The live verifier treats such a journal as uncertainty (F12).
 - One ID matching two forms, or a journal entry without its stage-shaped set, refuses.
+- **Open for N2 (recorded by N1, #780).** An abandoned restore, `intent`, `staged`,
+  optionally `activation-intent`, then `released`, is also a closed state of the pool
+  writer: `Close` writes `released`, equal to the staged claim, only after
+  `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1284-1295`). The table
+  above lists only the sets with an `active` record, so N1 refuses this one as
+  `unfinished_restore_network`. N2 decides whether it becomes a form beside the journal
+  of a resume that failed before activation.
 - **Ordering with #635.** The prune keeps checkpoint owners `owner_fenced`, and D1 keeps
   every stage-shaped set whatever its owner (`internal/hostruntime/tenant_network_retention.go:25-31`).
   So these sets are never tombstoned, and the inventory needs no tombstone form for them. A later prune of
