@@ -118,7 +118,12 @@ func TestAuditCertificateRotation(t *testing.T) {
 	if _, e = s.Rotate(ctx, old, key, request); e != nil {
 		t.Fatal("replay", e)
 	}
-	if _, e = s.Rotate(ctx, old, "second", csr(t)); !errors.Is(e, ErrConflict) {
+	// The predecessor, now in overlap, may not rotate again, and the new
+	// certificate may not start a second rotation before acknowledging.
+	if _, e = s.Rotate(ctx, old, "second", csr(t)); !errors.Is(e, ErrUnavailable) {
+		t.Fatal("overlap rotation", e)
+	}
+	if _, e = s.Rotate(ctx, leaf(t, rotated), "second", csr(t)); !errors.Is(e, ErrConflict) {
 		t.Fatal("pending rotation", e)
 	}
 	r := oneAuditEvent(t, certificateAudit(t, ctx, db, "certificate.rotate", identity.NodeID), "rotate")
