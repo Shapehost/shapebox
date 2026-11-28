@@ -254,6 +254,27 @@ on the source too would refuse deleting a restored machine whose source is fence
 snapshot rows S1 binds moves to S1, because only S1 defines which rows a registration
 binds.
 
+Status: S1 is built in #806, with migration 0085 for the node-scoped fence. The
+implementation records four readings of §3.1 b for review. None of them is a human question:
+
+- **Deleted pair directory.** `deleteSnapshotPair` unlinks only the two disks. The pair
+  directory and its `seals.json` stay, and `snapshotDeletedPairAbsent` requires them. So the
+  `deleted` form is "both disks absent, `seals.json` present", not "the directory absent".
+- **Publication scope.** A publication follows its snapshot's scope. A publication of a
+  deleted snapshot whose host tombstone is gone carries no host set. A publication still
+  `pending` (including one not yet dispatched), `verified` or `canceling` refuses, whatever
+  its snapshot's scope. "Settled by publication journal retention" is read as the settled
+  states of [publication journal retention](../publication-journal-retention.md): `released`
+  and `canceled_dispatched`, each bound by its stored release receipt. The node's journal
+  retirement row is not required, because the node keeps its 512 newest records unretired.
+- **Fence lifetime.** A registration has no retired state. The fence lasts the
+  registration's own lifetime (its `expires_at`, at most 15 minutes). Every later use
+  (confirmation, retirement or collection admission) re-reads the rows `FOR SHARE` under a
+  fresh registration. A longer hold, for example until a reboot collection, would be a new
+  rule.
+- **Closure version.** The closure field takes closure version 3, because version 2 is
+  the reserved multi-generation closure that the step 2 gate refuses.
+
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
@@ -267,6 +288,10 @@ binds.
   no safety. It would also change the graph schema for every root, including roots
   without the directory, whose graphs P1 leaves byte-identical. S1 is decided separately
   when it is written.
+- **S1 keeps the graph version too (#806, for confirmation in review).** The reason is
+  the one above. S1's three node kinds (`snapshot`, `snapshot-export`, `import-abort`) are
+  refused by an older CP's `RecoveryGraphNode.valid()`. Their bindings are new `omitempty`
+  fields, so a graph without these directories stays byte-identical.
 - **Closure.** S1 adds a closure field, which needs a new closure version. A registration
   under the old version keeps today's refusal of snapshot machines.
 - **Migrations.** F1′ and S1 need at most one migration each, at the next free number when
