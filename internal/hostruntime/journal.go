@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -123,6 +124,9 @@ func ownedByCurrentUser(s os.FileInfo) bool {
 	st, ok := s.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == uint32(os.Geteuid())
 }
+func journalRecordFile(s os.FileInfo) bool {
+	return s.Mode().IsRegular() && s.Mode().Perm() == 0600 && s.Size() <= 65536 && ownedByCurrentUser(s)
+}
 func readJournal(path string) ([]byte, error) { return readJournalMode(path, true) }
 
 // readJournalMode with durable=true is a durability statement about the record
@@ -145,33 +149,54 @@ func readJournalMode(path string, durable bool) ([]byte, error) {
 
 // readJournalFile fsyncs only the file's data when durable is set; callers
 // reading a whole directory issue one directory barrier themselves.
+//
+// The record is opened once, without following a final symlink and without
+// blocking, and the descriptor must be the inode the checks saw (SEC-65): a
+// record replaced between the check and the open by a symlink, FIFO or other
+// file is refused, never followed, read or waited on.
 func readJournalFile(path string, durable bool) ([]byte, error) {
 	s, e := os.Lstat(path)
 	if e != nil {
 		return nil, e
 	}
-	if !s.Mode().IsRegular() || s.Mode().Perm() != 0600 || s.Size() > 65536 || !ownedByCurrentUser(s) {
+	if !journalRecordFile(s) {
 		return nil, ErrRecoveryRequired
 	}
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return nil, e
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(e, syscall.ELOOP) {
+		return nil, ErrRecoveryRequired
 	}
-	if !durable {
-		return b, nil
-	}
-	f, e := os.Open(path)
 	if e != nil {
 		return nil, e
 	}
 	defer f.Close()
+	opened, e := f.Stat()
+	if e != nil {
+		return nil, e
+	}
+	if !os.SameFile(s, opened) || !journalRecordFile(opened) {
+		return nil, ErrRecoveryRequired
+	}
+	b, e := io.ReadAll(io.LimitReader(f, 65537))
+	if e != nil {
+		return nil, e
+	}
+	if len(b) > 65536 {
+		return nil, ErrRecoveryRequired
+	}
+	if !durable {
+		return b, nil
+	}
 	if e = durableSyncFile(f, "read:"+filepath.Base(path)); e != nil {
 		return nil, e
 	}
 	return b, nil
 }
+
+// syncDir opens path as a directory only: a directory replaced by a FIFO or
+// another file is refused (ENOTDIR) rather than opened or waited on.
 func syncDir(path string) error {
-	f, e := os.Open(path)
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return e
 	}

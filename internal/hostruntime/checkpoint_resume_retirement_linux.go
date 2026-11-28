@@ -250,16 +250,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirementHooked(ctx context.Co
 		return z, e
 	}
 	id := q.Command.Resume.Identity.OperationID
-	planDir := filepath.Join(m.p.Workspace, "checkpoint-resume-retirements")
-	if _, err := os.Lstat(planDir); err == nil {
-		if err = trusted(planDir, true); err != nil {
-			return z, err
-		}
-	} else if !os.IsNotExist(err) {
-		return z, err
-	}
-	stage = "prior_plan"
-	raw, readErr := readJournalMode(filepath.Join(planDir, id+".json"), true)
+	raw, readErr := readResumeRetirementPlan(m.p.Workspace, id, &stage)
 	if readErr == nil {
 		if decode(raw, &s.plan) != nil || s.plan.Version != 1 || s.plan.Command.SHA256() != q.Command.SHA256() {
 			return z, ErrProfileConflict
@@ -802,4 +793,20 @@ func retirementNetworkAbsent(ctx context.Context, p Profile, c ResumeCommand) er
 		return e
 	}
 	return network.VerifyGone(ctx)
+}
+
+// readResumeRetirementPlan reads a prior resume retirement plan: the plan
+// directory, when present, must be a trusted namespace, and the plan is a
+// private journal record. stage names the step for the caller's refusal.
+func readResumeRetirementPlan(workspace, id string, stage *string) ([]byte, error) {
+	planDir := filepath.Join(workspace, "checkpoint-resume-retirements")
+	if _, err := os.Lstat(planDir); err == nil {
+		if err = trusted(planDir, true); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	*stage = "prior_plan"
+	return readJournalMode(filepath.Join(planDir, id+".json"), true)
 }
