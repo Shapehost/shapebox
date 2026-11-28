@@ -112,6 +112,14 @@ func TestScheduledBackupKeyIdentityCheck(t *testing.T) {
 	})
 
 	t.Run("another installation's bundle", func(t *testing.T) {
+		// Retention runs as on any verified run: with one daily entry kept,
+		// the previous entry (the one the own bundle covers) is deleted.
+		previous, err := os.ReadDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc.Retention.Daily = 1
+		defer func() { sc.Retention.Daily = 30 }()
 		st, err := run(otherIdentity)
 		if err == nil || !strings.Contains(err.Error(), "verified backup "+st.Backup+" kept") || !strings.Contains(err.Error(), "key_identity_unexported") {
 			t.Fatalf("run error: %v", err)
@@ -122,6 +130,15 @@ func TestScheduledBackupKeyIdentityCheck(t *testing.T) {
 		recorded := verified(t, st)
 		if st.Retention.NewestVerified != st.Backup {
 			t.Fatalf("entry not ranked verified: %+v", st.Retention)
+		}
+		var prior []string
+		for _, e := range previous {
+			if strings.HasPrefix(e.Name(), "cp-") {
+				prior = append(prior, e.Name())
+			}
+		}
+		if len(prior) != 1 || len(st.Retention.Deleted) != 1 || st.Retention.Deleted[0].Name != prior[0] || st.Retention.Verified != 1 {
+			t.Fatalf("retention on a key identity mismatch: prior %v, %+v", prior, st.Retention)
 		}
 		gauges(t, "1", "1")
 		if ki, ok := statusKeyIdentity(t); !ok || ki["result"] != "unexported" || !strings.HasPrefix(ki["reason"].(string), "key_identity_unexported: ") {

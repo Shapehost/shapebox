@@ -90,6 +90,67 @@ func TestExportKeysWithoutIdentityWritesOnlyTheBundle(t *testing.T) {
 	}
 }
 
+// The bundle bytes are the ones the release before --identity-output wrote:
+// createPrivateJSON of the bundle file (indented JSON and a newline), for
+// ExportKeys and for ExportKeysWithIdentity with or without an identity.
+func TestExportKeysBundleBytesUnchanged(t *testing.T) {
+	cfg := installation(t, privateDir(t), "https://cp.custody.test")
+	keysDir := privateDir(t)
+	wrap := filepath.Join(keysDir, "wrap.key")
+	if err := GenerateWrappingKey(wrap); err != nil {
+		t.Fatal(err)
+	}
+	exportKeys := func(out string) error {
+		_, err := ExportKeys(cfg, wrap, out)
+		return err
+	}
+	exportWith := func(identity bool) func(string) error {
+		return func(out string) error {
+			id := ""
+			if identity {
+				id = out + ".identity.json"
+			}
+			_, err := ExportKeysWithIdentity(cfg, wrap, out, id)
+			return err
+		}
+	}
+	for name, c := range map[string]struct {
+		export func(string) error
+		files  int
+	}{
+		"ExportKeys":       {exportKeys, 1},
+		"without identity": {exportWith(false), 1},
+		"with identity":    {exportWith(true), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := privateDir(t)
+			out := filepath.Join(dir, "keys.bundle")
+			if err := c.export(out); err != nil {
+				t.Fatal(err)
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != c.files {
+				t.Fatalf("export wrote %d files, want %d", len(entries), c.files)
+			}
+			raw, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f bundleFile
+			if err = strictJSON(raw, &f); err != nil {
+				t.Fatal(err)
+			}
+			again := out + ".again"
+			if err = createPrivateJSON(again, f); err != nil {
+				t.Fatal(err)
+			}
+			want, _ := os.ReadFile(again)
+			if !bytes.Equal(raw, want) {
+				t.Fatalf("bundle bytes differ from createPrivateJSON:\n%s\nwant\n%s", raw, want)
+			}
+		})
+	}
+}
+
 // Every identity-output refusal happens before the bundle is written, so a
 // refused export leaves nothing behind; an existing identity is never replaced.
 func TestExportKeysIdentityOutputRefusals(t *testing.T) {

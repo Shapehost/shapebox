@@ -925,6 +925,8 @@ kept ([key bundle check](control-plane-backup-schedule.md#key-bundle-check)).
    inside custody and copies the new public identity to
    `custody_identity_file`. Keep the old bundle as long as the backups that
    name its keys (`verify-key-bundle` tells which backup a bundle serves).
+   Retention keeps running, so do it before `retention.daily` days pass:
+   the older backups that the old bundle can restore by takeover age out.
 3. The alert clears after the next run that reports `exported`.
 
 ### AgentsCloudBackupOffsiteStale

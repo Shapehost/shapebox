@@ -78,8 +78,8 @@ func TestExportKeysIdentityOutputFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := out.(map[string]any)["custody_identity"]; ok {
-		t.Fatal("custody identity reported without the flag")
+	if m := out.(map[string]any); len(m) != 1 || m["exported"] == nil {
+		t.Fatalf("export-keys summary without the flag is %v, want only \"exported\"", m)
 	}
 	if entries, _ := os.ReadDir(custody); len(entries) != 4 {
 		t.Fatalf("custody directory holds %d files, want wrap key, two bundles and one identity", len(entries))

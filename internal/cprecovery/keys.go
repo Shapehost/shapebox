@@ -317,10 +317,17 @@ func LoadCustodyIdentity(path string) (CustodyIdentity, error) {
 }
 
 // Covers reports whether the bundle this identity describes holds the keys a
-// backup records: exactly the comparison a takeover restore makes when it
-// opens the bundle for that backup (openKeyBundle).
-func (c CustodyIdentity) Covers(backup KeyIdentity) bool {
-	return c.Keys.NodeCACertSHA256 == backup.NodeCACertSHA256 && c.Keys.ExecutionSigningPublicKey == backup.ExecutionSigningPublicKey
+// backup records: the comparison a takeover restore makes when it opens the
+// bundle for that backup (openKeyBundle calls the same bundleHolds).
+func (c CustodyIdentity) Covers(backup KeyIdentity) bool { return bundleHolds(c.Keys, backup) }
+
+// bundleHolds is the one comparison deciding whether a bundle whose keys are
+// bundle can serve a takeover restore of a backup that records backup: the
+// node CA certificate hash and the execution public key. openKeyBundle and
+// the scheduled backup's custody identity check (Covers) both use it, so the
+// check cannot drift from what a takeover accepts.
+func bundleHolds(bundle, backup KeyIdentity) bool {
+	return bundle.NodeCACertSHA256 == backup.NodeCACertSHA256 && bundle.ExecutionSigningPublicKey == backup.ExecutionSigningPublicKey
 }
 
 // openKeyBundle authenticates and decrypts a bundle, then requires its
@@ -387,7 +394,7 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 	if got != h.Keys || !f.Public.CreatedAt.Equal(h.CreatedAt) || f.Public.Keys != h.Keys || f.Public.SourceOrigin != h.SourceOrigin || f.Public.WrappingKeyID != h.WrappingKeyID {
 		return keyMaterial{}, h, errors.New("key bundle material does not match its header")
 	}
-	if got.NodeCACertSHA256 != want.NodeCACertSHA256 || got.ExecutionSigningPublicKey != want.ExecutionSigningPublicKey {
+	if !bundleHolds(got, want) {
 		return keyMaterial{}, h, errors.New("key bundle does not contain the keys recorded by the backup")
 	}
 	return m, h, nil

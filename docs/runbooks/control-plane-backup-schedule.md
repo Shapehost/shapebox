@@ -188,13 +188,22 @@ execution public key. The result goes into `status.json` as
 | `unavailable` | The file could not be read or is malformed (`custody_identity_unavailable: …`) | non-zero; the verified entry is kept |
 | `skipped` | The run produced no verified entry, so nothing was compared | non-zero (the run itself failed) |
 
+An `unexported` or `unavailable` run is still a verified run for
+retention: it ranks its entry and deletes older entries on the usual
+schedule. Those older entries are the ones the existing bundle can still
+restore by takeover, so export the keys again before `retention.daily`
+days pass. Fenced restores never need a bundle.
+
 The textfile carries `agents_cloud_backup_key_identity_check_configured`
 and `agents_cloud_backup_key_identity_unexported`, and
 [`AgentsCloudBackupKeyIdentityUnexported`](alerts.md#agentscloudbackupkeyidentityunexported)
 fires on the second. Without the setting, `status.json` has no
 `key_identity` and both gauges read 0. A release without this setting refuses a schedule
-configuration that names it, because unknown fields are refused. Update the
-release before you add the field.
+configuration that names it, because unknown fields are refused: that run
+takes no backup at all, writes no status or textfile, and
+`AgentsCloudBackupNotRunning` and `AgentsCloudBackupStale` fire after 26 hours. Update
+the release before you add the field, and remove the field before you roll
+the control-plane host back to a release without it.
 
 ### 4. Install the units
 
