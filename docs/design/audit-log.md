@@ -914,6 +914,27 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     maps to `<action> via <file> <helper>`, the caller that records it. A site whose
     action is a variable maps to `a|b|…`.
 
+- **S3 node-identity producers**, built by
+  [#807](https://github.com/ccycv/agents-cloud/pull/807). Each is written in its action's
+  transaction by `RecordAndCommit`; replays and refusals record nothing.
+  - `certificate.rotate`: the node is the actor under the certificate it presented. The
+    details are the new certificate's fingerprint, the CSR digest and the SHA-256 of the
+    issuing CA certificate. The rotation key is node-chosen text and is not recorded.
+  - `certificate.recovery.issue`: the administrator, with the ticket ID, the prior
+    fingerprint, the CSR digest and the TTL. Never the token or its hash.
+  - `certificate.recovery.redeem`: authorized by the administrator's one-use ticket, so,
+    like `enrollment.redeem`, the actor is the node under its replacement certificate,
+    with the `ticket` method. The details are the ticket ID, the prior and new
+    fingerprints, the CSR digest and the issuing CA digest.
+  - `certificate.recovery.cancel`: the administrator, the typed reason and the ticket
+    state (`pending` or `expired`).
+  - `artifact_policy.create`: the administrator and the manifest digest. The pool name is
+    free text and is not recorded.
+
+  The certificate events target the node (`target_kind` `node`), so a node's identity
+  history reads from one index range. The acknowledgement that retires the predecessor
+  after a rotation is not recorded yet.
+
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
@@ -931,10 +952,9 @@ blocker:
   - `machine.suspend` and `machine.resume`. The idle controller suspends on the issuer's
     behalf, so it needs a `system` actor;
   - publication tombstone, collection reassign and publication restore;
-  - the other S3 producers: password change, OIDC unbind, certificate rotation and
-    recovery, artifact and transition policy create, transition policy revoke,
-    `template.register`, and the `auth.session.revoke_all` that goes with a disable or a
-    password change;
+  - the other S3 producers: password change, OIDC unbind, transition policy create and
+    revoke, `template.register`, the rotation acknowledgement, and the
+    `auth.session.revoke_all` that goes with a disable or a password change;
   - the cross-node matrix assertion for node routes that write events (§6, S3);
   - `node.host_stack.changed`.
 - **S5 (Q5):** the read API and export.
