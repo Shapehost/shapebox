@@ -49,6 +49,7 @@ func TestRebootNodeHeldSnapshotFenceMigration(t *testing.T) {
 		`INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib) VALUES('template','admin','key',decode(repeat('a',64),'hex'),'Linux','lab',repeat('a',32),1,256,64,512,512)`,
 		op(hexID("a", "1"), "machine.create"),
 		fmt.Sprintf(`INSERT INTO machines(id,project_id,template_id,operation_id,current_operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state) VALUES('source','project','template','%s','%s','assignment','node-a',repeat('d',64),1,1,'stopped','stopped')`, hexID("a", "1"), hexID("a", "1")),
+		fmt.Sprintf(`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES('%s','source','node-a','assignment',1,1,repeat('d',64))`, hexID("a", "1")),
 	}
 	// Snapshots 1-3 on node A, 4 on node B.
 	for _, s := range []struct{ n, node string }{{"1", "node-a"}, {"2", "node-a"}, {"3", "node-a"}, {"4", "node-b"}} {

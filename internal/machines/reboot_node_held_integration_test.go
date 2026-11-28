@@ -22,7 +22,7 @@ import (
 // and a deleted snapshot whose host tombstone is gone (4); a released
 // publication of 1, a publication of 2 canceled after dispatch, and one
 // canceled before dispatch; and a completed import abort of a restore on the
-// node (CKP-06 S1).
+// node (CKP-06 S1). A released publication of 4 follows 4 out of scope.
 type rebootNodeHeldCP struct {
 	s     *Store
 	db    *sql.DB
@@ -37,6 +37,7 @@ type rebootNodeHeldCP struct {
 const (
 	nhReady, nhDeleted, nhGone          = "10000000000000000000000000000001", "10000000000000000000000000000002", "10000000000000000000000000000004"
 	nhReleased, nhCanceled, nhUndrained = "20000000000000000000000000000001", "20000000000000000000000000000002", "20000000000000000000000000000003"
+	nhGonePublication                   = "20000000000000000000000000000004"
 	nhRestore, nhAbort                  = "30000000000000000000000000000001", "30000000000000000000000000000002"
 )
 
@@ -86,6 +87,8 @@ func newRebootNodeHeldCP(t *testing.T) *rebootNodeHeldCP {
 	seed = append(seed, publication(nhReleased, nhReady, "released", fmt.Sprintf(`INSERT INTO snapshot_publication_dispatch(publication_id,command,command_sha256,result,result_sha256,completion,release_receipt,release_sha256,released_completion) VALUES('%s','{}','%s','{}',decode(repeat('ab',32),'hex'),'{}','{}',decode('%s','hex'),'{}')`, nhReleased, nhDigest('d'), nhDigest('e')))...)
 	seed = append(seed, publication(nhCanceled, nhDeleted, "canceled_dispatched", fmt.Sprintf(`INSERT INTO snapshot_publication_dispatch(publication_id,command,command_sha256) VALUES('%s','{}','%s');INSERT INTO snapshot_publication_cancellations(publication_id,cancel_operation_id,cancellation,cancellation_sha256,requested_at,drained_completion,release_receipt,release_sha256,released_completion) VALUES('%s','%s','{}',decode(repeat('ab',32),'hex'),clock_timestamp(),'{}','{}',decode('%s','hex'),'{}')`, nhCanceled, nhDigest('f'), nhCanceled, "6"+nhCanceled[1:], nhDigest('1')))...)
 	seed = append(seed, publication(nhUndrained, nhReady, "canceled", `SELECT 1`)...)
+	// A released publication of snapshot 4: out of scope with its snapshot.
+	seed = append(seed, publication(nhGonePublication, nhGone, "released", fmt.Sprintf(`INSERT INTO snapshot_publication_dispatch(publication_id,command,command_sha256,result,result_sha256,completion,release_receipt,release_sha256,released_completion) VALUES('%s','{}','%s','{}',decode(repeat('ab',32),'hex'),'{}','{}',decode('%s','hex'),'{}')`, nhGonePublication, nhDigest('4'), nhDigest('5')))...)
 	// The aborted import's machine: deleted by the abort, holds released.
 	seed = append(seed, op(nhRestore, "machine.restore"), op(nhAbort, "machine.restore.abort"),
 		fmt.Sprintf(`INSERT INTO machines(id,project_id,template_id,operation_id,current_operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state) VALUES('restored','%s','%s','%s','%s','assignment-restored','%s',repeat('d',64),1,1,'deleted','deleted')`, execProject, template, nhRestore, nhRestore, f.node),
@@ -334,6 +337,7 @@ func TestRebootRegistrationNodeHeldScopeRefusals(t *testing.T) {
 		"publication pending":   {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='pending' WHERE id='` + nhReleased + `'`}},
 		"publication verified":  {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='verified' WHERE id='` + nhReleased + `'`}},
 		"publication canceling": {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='canceling',canceled_at=NULL WHERE id='` + nhCanceled + `'`}},
+		"unbound snapshot's publication dispatching": {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='verified' WHERE id='` + nhGonePublication + `'`}},
 		"queued publication":    {g: f.g, statements: []string{`UPDATE snapshot_publications SET state='pending',canceled_at=NULL,cancel_operation_id=NULL WHERE id='` + nhUndrained + `'`}},
 		"release receipt": {g: set(func(s *nhSets) {
 			e := s.exports[nhReleased]

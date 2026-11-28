@@ -587,6 +587,21 @@ func TestRebootInventoryRefusesTamperedNodeHeldArtifacts(t *testing.T) {
 			}
 			return r.exportPath(c.PublicationID, "canceled-before-begin")
 		}, RecoveryRefusalSnapshotExportRecord},
+		"export of another generation": {func(t *testing.T, r *inventoryNodeHeld) string {
+			for _, member := range []string{"preparing", "prepared", "closing", "released"} {
+				var st ExportStatus
+				r.decode(t, r.exportPath(r.exported.PublicationID, member), &st)
+				st.Command.NodeGenerationSHA256 = strings.Repeat("0", 64)
+				st.CommandSHA256 = st.Command.SHA256()
+				if st.Decision != nil {
+					d := *st.Decision
+					d.CommandSHA256 = st.CommandSHA256
+					st.Decision = &d
+				}
+				r.writeJSON(t, r.exportPath(r.exported.PublicationID, member), st)
+			}
+			return r.exportPath(r.exported.PublicationID, "preparing")
+		}, RecoveryRefusalSnapshotExportRecord},
 		"canceled before begin with another phase": {func(t *testing.T, r *inventoryNodeHeld) string {
 			name := r.exportPath(strings.Repeat("2", 32), "closing")
 			r.write(t, name, r.read(t, r.exportPath(strings.Repeat("2", 32), "canceled-before-begin")))

@@ -334,16 +334,18 @@ func (s *recoveryInventorySnapshot) validateSnapshotExports(q RecoveryInventoryR
 		}
 		return st, nil
 	}
-	// source binds the command to a snapshot set of this root, as
-	// BeginSnapshotExport binds it to the ready snapshot it reads.
-	source := func(c ExportCommand, name string) (*inventorySnapshotSet, error) {
+	// source binds the command to a snapshot set of this root. begun is
+	// BeginSnapshotExport's full rule for the ready snapshot it read; a
+	// cancellation before Begin never read one, so only its identity binds.
+	source := func(c ExportCommand, name string, begun bool) (*inventorySnapshotSet, error) {
 		set := snapshots[c.SnapshotID]
 		if set == nil {
 			return nil, refuse(reason, name)
 		}
 		m := set.record.Manifest
 		if set.binding.ManifestSHA256 != c.SnapshotManifestSHA256 || m.Command.ProjectID != c.ProjectID || m.Command.SourceNodeID != c.NodeID || c.NodeID != q.NodeID ||
-			m.Root.Bytes != c.Source.Root.Bytes || m.Root.SHA256 != c.Source.Root.SHA256 || m.Data.Bytes != c.Source.Data.Bytes || m.Data.SHA256 != c.Source.Data.SHA256 {
+			m.Root.Bytes != c.Source.Root.Bytes || m.Root.SHA256 != c.Source.Root.SHA256 || m.Data.Bytes != c.Source.Data.Bytes || m.Data.SHA256 != c.Source.Data.SHA256 ||
+			begun && (m.Command.SourceNodeGenerationSHA256 != c.NodeGenerationSHA256 || m.Command.QualifiedProfileSHA256 != c.QualifiedProfileSHA256) {
 			return nil, refuse(reason, name)
 		}
 		return set, nil
@@ -365,7 +367,7 @@ func (s *recoveryInventorySnapshot) validateSnapshotExports(q RecoveryInventoryR
 			if st.Decision.Outcome != "canceled" || operations[st.Command.OperationID] {
 				return refuse(reason, name)
 			}
-			if _, e = source(st.Command, name); e != nil {
+			if _, e = source(st.Command, name, false); e != nil {
 				return e
 			}
 			operations[st.Command.OperationID] = true
@@ -390,7 +392,7 @@ func (s *recoveryInventorySnapshot) validateSnapshotExports(q RecoveryInventoryR
 				return refuse(reason, base)
 			}
 			operations[preparing.Command.OperationID] = true
-			set, e := source(preparing.Command, base)
+			set, e := source(preparing.Command, base, true)
 			if e != nil {
 				return e
 			}

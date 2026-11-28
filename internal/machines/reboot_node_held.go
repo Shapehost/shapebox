@@ -46,11 +46,12 @@ type RebootSnapshotBinding struct {
 //     deleting refuse (unfinished_snapshot). ready needs a ready host set and
 //     a held reservation; deleted a deleted host set and a released one.
 //   - Publications: every snapshot_publications row on the node, FOR SHARE.
+//     pending, verified and canceling refuse (unfinished_publication). A
+//     publication follows its snapshot's scope: of a snapshot in scope,
 //     released (helper release acknowledged) and canceled_dispatched
 //     (cancellation release acknowledged) need the host reference whose
-//     terminal record is the stored release receipt; canceled (never
-//     dispatched) must have none; pending, verified and canceling refuse
-//     (unfinished_publication).
+//     terminal record is the stored release receipt, and canceled (never
+//     dispatched) must have none.
 //   - Import aborts: every publication_restore_aborts row of a restore on the
 //     node, FOR SHARE. released needs the host abort with the stored abort and
 //     receipt digests; superseded must have none; requested and drained refuse
@@ -77,6 +78,7 @@ func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, g hostrun
 	}
 	var bound []RebootSnapshotBinding
 	var ready []string
+	scoped := map[string]bool{}
 	for rows.Next() {
 		var b RebootSnapshotBinding
 		var source, reservationNode, reservationProject string
@@ -94,6 +96,7 @@ func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, g hostrun
 			ready = append(ready, b.SnapshotID)
 		}
 		bound = append(bound, b)
+		scoped[b.SnapshotID] = true
 	}
 	e = rows.Err()
 	rows.Close()
@@ -126,6 +129,22 @@ func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, g hostrun
 		h, ok := exports[id]
 		var outcome string
 		var receipt []byte
+		if state != "canceled" && state != "released" && state != "canceled_dispatched" {
+			// pending, verified, canceling: still dispatching, whatever its
+			// snapshot's scope.
+			rows.Close()
+			return nil, nil, ErrConflict
+		}
+		if !scoped[snapshot] {
+			// A publication follows its snapshot's scope: one of a deleted
+			// snapshot whose host tombstone is gone has no host set either.
+			// The graph cannot carry an export without its snapshot set.
+			if ok {
+				rows.Close()
+				return nil, nil, ErrConflict
+			}
+			continue
+		}
 		switch state {
 		case "canceled":
 			// Canceled before dispatch: the helper never saw it.
@@ -138,10 +157,6 @@ func rebootNodeHeldScope(ctx context.Context, tx *sql.Tx, node string, g hostrun
 			outcome, receipt = "verified", dispatchRelease
 		case "canceled_dispatched":
 			outcome, receipt = "canceled", cancelRelease
-		default:
-			// pending, verified, canceling: still dispatching.
-			rows.Close()
-			return nil, nil, ErrConflict
 		}
 		if !ok || len(receipt) == 0 || !command.Valid || h.Outcome != outcome || h.SnapshotID != snapshot || h.CommandSHA256 != command.String || h.ReleaseSHA256 != hex.EncodeToString(receipt) {
 			rows.Close()
