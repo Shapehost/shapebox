@@ -40,7 +40,7 @@ func run(args []string, out io.Writer) error {
 	manifest := flags.String("manifest-sha256", "", "reviewed manifest sha256")
 	before := flags.String("before", "", "parent observation before teardown")
 	after := flags.String("after", "", "parent observation after teardown")
-	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-C: w3pp-e4; M-A's w3c-f4 and M-B's w5-i2 are records); binds m3teardown.CurrentM5Abandon")
+	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-C post-reset route: w3pp-e4-cold; M-A's w3c-f4, M-B's w5-i2 and M-C's w3pp-e4 are records); binds m3teardown.CurrentM5Abandon")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid arguments")
 	}

@@ -130,32 +130,38 @@ func TestPlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 	}
 }
 
-// TestAbandonBindsTheAbandonInstallation: --abandon w3pp-e4 binds the W3″
-// shape of the W2″ install (no handoff, no stage, no G4 record, the W3″ rows,
-// the live paused VMM, nothing pending); without it the command binds the
-// success-path installation, which W3″-W5″ left pending. M-B's w5-i2 refuses.
+// TestAbandonBindsTheAbandonInstallation: --abandon w3pp-e4-cold binds the
+// W3″ shape of the W2″ install after the lab host's reset (no handoff, no
+// stage, no G4 record, the W3″ rows, no live VMM, the read-only attach, the
+// new boot, nothing pending); without it the command binds the success-path
+// installation, which W3″-W5″ left pending. M-B's w5-i2 and M-C's own
+// pre-reset w3pp-e4 refuse.
 func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
 	var out bytes.Buffer
-	if err := run([]string{"allowlist", "--abandon", "w5-i2"}, &out); err == nil || !strings.Contains(err.Error(), `"w3pp-e4"`) {
-		t.Fatalf("--abandon w5-i2 (M-B, a record) must refuse: %v", err)
+	for _, old := range []string{"w5-i2", "w3pp-e4"} {
+		if err := run([]string{"allowlist", "--abandon", old}, &out); err == nil || !strings.Contains(err.Error(), `"w3pp-e4-cold"`) {
+			t.Fatalf("--abandon %s (a record) must refuse: %v", old, err)
+		}
 	}
 	out.Reset()
-	if err := run([]string{"allowlist", "--abandon", "w3pp-e4"}, &out); err != nil {
+	if err := run([]string{"allowlist", "--abandon", "w3pp-e4-cold"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if m3teardown.Selected() != m3teardown.CurrentM5Abandon || m3teardown.CurrentM5Abandon != m3teardown.InstallM5W3ppAbandon {
-		t.Fatal("--abandon did not bind the W3″ abandon installation")
+	if m3teardown.Selected() != m3teardown.CurrentM5Abandon || m3teardown.CurrentM5Abandon != m3teardown.InstallM5W3ppColdAbandon {
+		t.Fatal("--abandon did not bind the post-reset W3″ abandon installation")
 	}
 	text := out.String()
-	for _, want := range []string{"installation: m5-20261127\n", "ABANDON w3pp-e4", "18e165293dc108eebe67b43ae7f0e966", "1189de3d0c794ec624593da772dc2cd2 suspending",
-		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "abandoned-w3pp-e4", "ac_m5_4a3825f4b439", "pid 5890 start 1826518",
-		"ac-persistent-833f57058976630f998b5fa73aa01e71", "no G4 fault record, delivery or handoff stage", "suspend-intent.json"} {
+	for _, want := range []string{"installation: m5-20261127\n", "ABANDON w3pp-e4-cold", "18e165293dc108eebe67b43ae7f0e966", "1189de3d0c794ec624593da772dc2cd2 suspending",
+		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "ac_m5_4a3825f4b439", "no G4 fault record, delivery or handoff stage", "suspend-intent.json",
+		"boot a185ab02-cb3d-4dd0-a176-66f6d902332f (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "ro,norecovery,nodev,nosuid,noexec",
+		"losetup --find --show --read-only", "no network-recover", "no 02q", "exactly 2451 bytes", "exactly 14749 bytes"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist lacks %q:\n%s", want, text)
 		}
 	}
-	for _, not := range []string{"PENDING", "m5-20261120", "m5-20261122", "w3c-f4", "w5-i2", "handoff-stage", "delivery-stage", "g4-fault\n", "-pending"} {
+	for _, not := range []string{"PENDING", "m5-20261120", "m5-20261122", "w3c-f4", "w5-i2", "handoff-stage", "delivery-stage", "g4-fault\n", "-pending", "pid 5890",
+		"live paused source VMM", "moved by rename", "node network-recover --config"} {
 		if strings.Contains(text, not) {
 			t.Fatalf("abandon allowlist names %q", not)
 		}
@@ -164,7 +170,7 @@ func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	if err := run([]string{"allowlist"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if m3teardown.Selected() != m3teardown.CurrentM5 || strings.Contains(out.String(), "ABANDON") {
+	if m3teardown.Selected() != m3teardown.CurrentM5 || strings.Contains(out.String(), "ABANDON") || strings.Contains(out.String(), "a185ab02") {
 		t.Fatal("without --abandon the command must bind the success-path installation")
 	}
 }

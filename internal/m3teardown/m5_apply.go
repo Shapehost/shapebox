@@ -64,6 +64,8 @@ type M5Receipt struct {
 	DeadNode *DeadNodeManifest `json:"dead_node,omitempty"`
 	// LiveVMM is the plan's live VMM binding (w3pp-e4 only), fenced by 02.
 	LiveVMM *LiveVMMManifest `json:"live_vmm,omitempty"`
+	// Cold is the plan's post-reset binding (w3pp-e4-cold only).
+	Cold *ColdManifest `json:"cold,omitempty"`
 }
 
 // labNormal is an inventory record without its inode identity, so a copy
@@ -148,10 +150,12 @@ func (e *Env) m5Guard(ctx context.Context, m *Manifest, sha string) error {
 		return err
 	}
 	switch {
+	case !unmountIntent && m.M5.Cold != nil:
+		return m5CheckColdStack(st, m.M5.Cold)
 	case !unmountIntent:
 		return e.m5CheckLabStack(st, &m.M5.DataFS)
 	case !unmounted:
-		if len(st.Mounts) > 1 || (len(st.Mounts) == 1 && st.Mounts[0].MountID != m.M5.DataFS.MountID) {
+		if len(st.Mounts) > 1 || (len(st.Mounts) == 1 && st.Mounts[0].MountID != labMountID(m)) {
 			return errors.New("lab mount point changed during the unmount")
 		}
 	default:
@@ -443,7 +447,7 @@ func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd f
 	if err = e.requireStoppedUnits(ctx); err != nil {
 		return err
 	}
-	if err = e.writeStep(stepLabUnmount, "intent", sha, map[string]string{"mount_point": labMount(), "mount_id": m.M5.DataFS.MountID}, true); err != nil {
+	if err = e.writeStep(stepLabUnmount, "intent", sha, map[string]string{"mount_point": labMount(), "mount_id": labMountID(m)}, true); err != nil {
 		return err
 	}
 	st, err := h.LabFS(ctx)
@@ -502,13 +506,13 @@ func (e *Env) stepLabDetach(ctx context.Context, m *Manifest, sha string, fwd fo
 		return err
 	}
 	attached := st.LoopBacking != ""
-	if attached && (st.LoopBacking != m5().Image || !reflect.DeepEqual(st.LoopsForImage, []string{m5().LoopDevice})) {
+	if attached && (st.LoopBacking != m5().Image || !reflect.DeepEqual(st.LoopsForImage, []string{labLoopDevice()})) {
 		return errors.New("the recorded loop device is not backed by the lab image alone; refusing to detach")
 	}
 	if !attached && len(st.LoopsForImage) != 0 {
 		return fmt.Errorf("another loop device holds the image: %v", st.LoopsForImage)
 	}
-	if err = e.writeStep(stepLabDetach, "intent", sha, map[string]string{"device": m5().LoopDevice, "backing_file": m5().Image}, true); err != nil {
+	if err = e.writeStep(stepLabDetach, "intent", sha, map[string]string{"device": labLoopDevice(), "backing_file": m5().Image}, true); err != nil {
 		return err
 	}
 	if attached {
@@ -719,6 +723,15 @@ func (e *Env) helperCloseForm(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if coldForm() != nil {
+		// The post-reset form: the helper never ran on this boot, and r4's
+		// stop of the inactive unit was a no-op.
+		if u.ActiveState == "inactive" && u.MainPID == 0 && neverStarted(d) {
+			return helperCloseCold, nil
+		}
+		b, _ := json.Marshal(d)
+		return "", fmt.Errorf("refusing: the helper is %s/%s %s, not never started on boot %s; stop and escalate", u.ActiveState, u.SubState, b, runBootID())
+	}
 	if u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success" && d.ExecMainStatus == 0 && (d.ExecMainCode == 1 || d.ExecMainCode == 0) {
 		return "clean", nil
 	}
@@ -760,7 +773,7 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 			return nil, fmt.Errorf("lab path remains: %s", p)
 		}
 	}
-	r := &M5Receipt{Unmounted: true, LoopDetached: true, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen, DeadNode: m.M5.DeadNode, LiveVMM: m.M5.LiveVMM,
+	r := &M5Receipt{Unmounted: true, LoopDetached: true, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen, DeadNode: m.M5.DeadNode, LiveVMM: m.M5.LiveVMM, Cold: m.M5.Cold,
 		SecretPurge: "not an r4 input (M5-H9): r4 purges nothing; the archived secrets stay in the anchors until the separate reviewed purge after M.6", DataXFSMounted: true}
 	var detail json.RawMessage
 	var ok bool
@@ -802,5 +815,8 @@ func m5BeforeLabArchive() string {
 const helperCloseRecovery = "recovery-required-abandon"
 
 func helperCloseAccepted(form string) bool {
+	if coldForm() != nil {
+		return form == helperCloseCold
+	}
 	return form == "clean" || (m5Abandon() != nil && form == helperCloseRecovery)
 }
