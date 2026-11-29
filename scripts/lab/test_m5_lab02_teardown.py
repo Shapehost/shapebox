@@ -164,6 +164,7 @@ class RelocatedTeardownR4(Relocated):
                                 ({'ACCEPTED_BOOT': COLD_BOOT + 'x', 'ACCEPTANCE_SHA': ACCEPTANCE}, 'needs ACCEPTED_BOOT'),
                                 ({'ACCEPTED_BOOT': ' ' + COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE}, 'needs ACCEPTED_BOOT'),
                                 ({'ACCEPTED_BOOT': '5f0e3c1a-7b2d-1e8f-9a6b-1c2d3e4f5a6b', 'ACCEPTANCE_SHA': ACCEPTANCE}, 'needs ACCEPTED_BOOT'),
+                                ({'ACCEPTED_BOOT': '5f0e3c1a-7b2d-4e8f-ca6b-1c2d3e4f5a6b', 'ACCEPTANCE_SHA': ACCEPTANCE}, 'needs ACCEPTED_BOOT'),
                                 ({'ACCEPTED_BOOT': '00000000-0000-0000-0000-000000000000', 'ACCEPTANCE_SHA': ACCEPTANCE}, 'needs ACCEPTED_BOOT'),
                                 ({'ACCEPTED_BOOT': COLD_BOOT}, 'needs ACCEPTANCE_SHA'),
                                 ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ''}, 'needs ACCEPTANCE_SHA'),
