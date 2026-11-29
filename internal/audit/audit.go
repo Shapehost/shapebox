@@ -160,6 +160,13 @@ func Admin(actor, action string, outcome Outcome) Event {
 	return e
 }
 
+// OperatorCLI is an event acting as a host CLI with direct database access
+// (design §2.1): the actor ID is the literal "local" and the method
+// local_cli. The host operator's identity is not known to the database.
+func OperatorCLI(action string, outcome Outcome) Event {
+	return Event{ActorKind: ActorOperatorCLI, ActorID: "local", AuthnMethod: AuthnLocalCLI, Action: action, Outcome: outcome}
+}
+
 // Node is an event acting as an enrolled node, identified by its certificate
 // fingerprint.
 func Node(node string, fingerprint []byte, action string, outcome Outcome) Event {

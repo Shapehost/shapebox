@@ -283,7 +283,27 @@ func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec Te
 	if e != nil {
 		return empty, false, e
 	}
-	return t, false, tx.Commit()
+	if e = audit.RecordAndCommit(ctx, tx, templateEvent(actor, t)); e != nil {
+		return empty, false, e
+	}
+	return t, false, nil
+}
+
+// templateEvent is the template.register event (SEC-07), recorded once, at
+// registration, after the request lock and the artifact policy lock; the
+// replay returned above records nothing. It holds the stored sizes, the
+// artifact policy, the network mode and the runtime profile digest; the
+// template name and pool are free text and are not recorded, and neither is
+// the request digest, which covers the name.
+func templateEvent(actor string, t Template) audit.Event {
+	e := audit.Admin(actor, "template.register", audit.OutcomeSucceeded).Target("", t.ID).With("artifact_policy_id", t.Spec.ArtifactPolicyID, "vcpus", t.Spec.VCPUs, "memory_mib", t.Spec.MemoryMiB, "overhead_mib", t.Spec.OverheadMiB, "disk_mib", t.Spec.DiskMiB, "snapshot_mib", t.Spec.SnapshotMiB)
+	if t.Spec.NetworkMode != "" {
+		e = e.With("network_mode", t.Spec.NetworkMode)
+	}
+	if t.Spec.RuntimeProfileSHA256 != "" {
+		e = e.With("runtime_profile_sha256", t.Spec.RuntimeProfileSHA256)
+	}
+	return e
 }
 
 func profileJSON(s TemplateSpec) any {
