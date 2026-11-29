@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The five G10 rows of the M5 runbook's pins table equal the committed bytes.
 
-The M-C window (the r4 abandon teardown of the W3″-stuck W2″ install) stages the
-r4 binary and sends the two teardown payloads to lab02 against these pins:
+The M-C post-reset window (the r4 abandon teardown of the W3″-stuck W2″ install
+after the lab host's reset, w3pp-e4-cold) stages the r4 binary and sends the two
+teardown payloads to lab02 against these pins:
 
-- the binary row is the r4 binary built twice from #788's merge (M.1) and equals
+- the binary row is the r4 binary built twice from #810's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
 - the four file rows equal the SHA-256 of the files in this checkout:
   `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
@@ -48,11 +49,14 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # built the binary twice from #788's merge (which carries #783) and filled the
 # five rows. The M-C r4 revision after the M-C r2 refusal (the live VMM's
 # held-network forwarding exemption) sets it true again until its own pins PR
-# builds the binary twice from its merge.
-AWAITING = True
+# builds the binary twice from its merge; it was never pinned. The M-C
+# post-reset route (#810, the w3pp-e4-cold abandon shape) kept it true; its
+# pins PR built the binary twice from #810's merge and filled the five rows.
+# A later r4 change sets this true again until its own pins PR.
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
-G10_MERGE = '522e1e30'  # #788's merge: the r4 binary is built from it (M.1)
-TEARDOWN_SHA = '3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d'
+G10_MERGE = '6af00a44'  # #810's merge: the r4 binary is built from it (M.1)
+TEARDOWN_SHA = '853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40'
 # The r4 binaries earlier pins staged that WHAT=replace may remove from the
 # current stage: #788's merge 522e1e30's, left staged by the refused 28
 # November M-C r2 attempt (M-A's 1dc47bd4… was on another stage).

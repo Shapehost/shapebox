@@ -3771,6 +3771,25 @@ released reservation means someone acted: stop and re-plan.
      `3b1c5a40…` is now `SUPERSEDED_SHA` in `teardown-stage.sh`. The
      revision's pins PR fills the new `TEARDOWN_SHA` and the five rows the same
      way, and the resumed M-C restages with `WHAT=replace`.
+   - **Superseded again (28 November, after the lab host's reset):** #802's
+     revision was never pinned, and the resumed M-C can no longer run (boot
+     `462f4777…` and the live VMM are gone). The [M-C post-reset
+     route](#m-c-post-reset-route-28-november-after-the-lab-hosts-reset)
+     (`w3pp-e4-cold`) replaces it, with its own pins PR.
+
+   **Filled from #810's merge `6af00a44`:** `TEARDOWN_SHA`
+   `853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40`
+   (12,874,213 B), the r4 binary of the [M-C post-reset
+   route](#m-c-post-reset-route-28-november-after-the-lab-hosts-reset)
+   (`w3pp-e4-cold`, boot `a185ab02…`).
+   - Built twice in the same way: `git archive 6af00a44` (6,233 files) piped
+     into its own fresh `golang:1.27.3` container on the lab host, no
+     volumes, empty `GOCACHE` and `GOMODCACHE`, no `--privileged`, container
+     removed; amd64, `CGO_ENABLED=0`, `-trimpath -buildvcs=false
+     -ldflags=-buildid=`. Both builds gave the same bytes.
+   - `SUPERSEDED_SHA` stays `3b1c5a40…`, the binary M-C r2 left staged on
+     `m5-teardown-20261127` (#802's revision was never pinned). MC-R.3's
+     `WHAT=replace` may remove it.
 2. The pinned read-only observer for M-C.1 is the G5 `observe-suspend.sh`
    (#787, its row pinned at `7ae4f376` by #789: `8b3b12df…`), sent with
    `OWNER=833f57058976630f998b5fa73aa01e71
@@ -4046,6 +4065,314 @@ same boot `462f4777…`, with VMM 5890 still at start ticks 1826518:
 - It records the fill in the G10 gap row ("filled at `<merge>`") and in
   M-C.0 item 1 (a "**Filled from #… merge `<merge>`:** `TEARDOWN_SHA`" line).
 - No M-C step stages r4 before that pins PR merges.
+
+#### M-C post-reset route (28 November, after the lab host's reset)
+
+**Coordinator decision (28 November, under the user's delegation).** The lab
+host hard-reset at 12:10:28Z, after M-C r2 stopped at M-C.4. The
+m5-obs-reboot window recorded the result: [report](../reports/m5-lab02-mc-2026-11-28.md#post-reset-observation-m5-obs-reboot),
+draft PR #798, evidence `m5-lab02-obs-reboot-20261128` (manifest `87eb441d…`).
+The coordinator follows the default rule of
+[r4 and the lab filesystem](#r4-and-the-lab-filesystem), "After a reboot
+(escalation only)": r4 must refuse to remove the image unless its plan
+attaches it read-only first and archives what it must. The route that
+accepts losing the image is **not** taken. This route replaces the resumed
+M-C ([after r2](#m-c-resume-after-r2)), which needs boot `462f4777…` and the
+live VMM and can no longer run. **Frozen-runbook edits:** this section, M-C.0
+item 1's superseded note, and the G10 rows only.
+
+**Why a new shape.** `w3pp-e4` binds the boot `462f4777…`, the live paused
+VMM 5890 with its network, the lab XFS mounted `rw,prjquota` on the data-fs
+loop device, the network unit `active/exited` and the same-boot forwarding
+journal. After the reset, on boot `a185ab02-cb3d-4dd0-a176-66f6d902332f`:
+- the CP is up (`NRestarts=1`), and its database (on the root ext4) has
+  exactly M-C r2's rows, with no new row (`holds-a`);
+- the node `0eabb6ed…` is `Revoked` (M5-H7 at M-C r2, 08:31:02Z; spent);
+- the node, helper and network units are `inactive/dead` and never started
+  on this boot (`nj-a`: no journal line, no exec record), so no reboot
+  inventory ran, and `ip_forward` is the boot default 0;
+- the VMM is gone, with its namespace, table and host link;
+- no loop device holds `workspace.xfs` (68,719,476,736 B, fully allocated),
+  and the lab XFS is not mounted, so the intent, the capture directory and
+  the jail are not visible.
+
+Every `w3pp-e4` binding that names the old boot or the live VMM refuses here.
+The image still holds the installer journal, the node state, the forwarding
+journal and the abandoned owner, so r4 may remove it only after archiving
+them from a read-only attach.
+
+**What `w3pp-e4-cold` binds.** The same r4 binary with `--abandon
+w3pp-e4-cold` binds `m3teardown.CurrentM5Abandon` = `InstallM5W3ppColdAbandon`
+(`internal/m3teardown/m5_cold.go`, `m5_abandon.go` `w3ppColdAbandon`).
+`InstallM5W3ppAbandon` (`w3pp-e4`) is now a record, like M-A's and M-B's
+shapes. Every `w3pp-e4` value in the [M-C table](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november)
+is unchanged, except these:
+
+| Bound | Value |
+| --- | --- |
+| boot | the teardown runs on `a185ab02-cb3d-4dd0-a176-66f6d902332f` only (plan, every guard, the manifest's and the receipt's `boot_id`). Every installation record keeps `462f4777…`: the data-fs receipt, the forwarding journal `service-network/462f4777…`, the suspend command |
+| control plane | the M-C table's open rows exactly (`expectedAbandonCP` is `w3pp-e4`'s), read **before anything is attached**, and again by the plan's abandon check and at 00 and 06; `OPEN-HOLDS` `1 3584 10944 0 0 0`; `w3ppAbandonTransition`; the node `Revoked` |
+| units | `agents-cloud-node`, `-helper` and `-network` each `inactive/dead`, `MainPID=0`, and with no exec record on this boot (`Result=success`, `NRestarts=0`, no exec code, status, PID or start time: `neverStarted`). The guard re-checks this before every changing step (`coldGuard`). r4 never starts them; its stops of inactive units at 01, 02 and 04 are no-ops |
+| node | `m5.revoked_node_exit` `never-started-after-reboot`, `m5.revoked_marker` true: #472's `revoked.json` in the node state, read on the read-only mount |
+| helper close | `m5.helper_close` `never-started-after-reboot`: no other form is accepted |
+| live VMM | none bound. The process guard, the full network absence (no `ac*` namespace, no firewall rule) and the idle jail probe (sockets connect-refused, no holder) hold from plan on, as for `w3c-f4` and `w5-i2` |
+| lab attach | **plan attaches the image read-only itself**, after the CP rows and units passed. It first requires no loop device for the image, nothing mounted at or below `/var/lib/agents-cloud/m5-desktop-runtime`, no persistent mount record, and the mount point to be the empty root 0700 directory on the data XFS. Then `losetup --find --show --read-only workspace.xfs` (sysfs `ro` must be 1, the only loop device backed by the image), `xfs_logprint -t` on the device, then `mount -t xfs -o ro,norecovery,nodev,nosuid,noexec <loop> /var/lib/agents-cloud/m5-desktop-runtime` (exactly one mount there, `ro` in both option sets, `norecovery`). The plan binds the device, the mount ID, the options, the data XFS mount of this boot (`/dev/vdb`, its mount ID and device) and the mount point as `m5.cold`; apply re-checks them before every step until 09b and 09c |
+| log | `m5.cold.xfs_log`: every item `xfs_logprint` lists between the log's tail and head must be a superblock buffer (`other_items` 0). Otherwise plan refuses (see "XFS" below) |
+| release | **every refusal after `losetup` unmounts and detaches again** (`coldRelease`), so a failed plan leaves no loop device and no mount. If the release itself fails, the refusal says so: `releasing the read-only lab attach failed … coordinator review` |
+| contents | as `w3pp-e4`, on the read-only mount: the fleet exactly the owner and its route; the two launch records; the retained intent, **exactly 2451 B**, decoding field for field to the CP's `suspend_command`; the capture directory, empty; the jail's `checkpoint-1189de3d…-memory.bin` exactly 536,870,912 B and `checkpoint-1189de3d…-state.bin` **exactly 14,749 B** (M-C r2 `susp-a`), each owned 200000:200000; nothing else naming the checkpoint or the suspend; no quarantine directory |
+| specials | the stopped jail's set, idle. The jailer made `dev/userfaultfd` on the installation boot, with that boot's dynamic misc minor, which this boot's `/proc/misc` cannot vouch for. It is admitted as the product's reboot inventory admits it: major 10, any minor (`internal/hostruntime/reboot_nonregular.go:55-56`, `observed_dynamic_minor_unverified`). The manifest binds the exact node, and the `nodev` mount makes it inert |
+| forwarding | no held-network exemption (#802 applies only with a live VMM) and no `network-recover`; the post-reboot rule below, at plan, 00 and 03. Its live snapshot is bound as `m5.cold.forwarding_not_prepared_this_boot`, and every later guarded step compares it |
+| drain | the workspace without `fleet/833f5705…` and `fleet/833f5705….json`, as `w3pp-e4`. The pool records may hold exactly the one unreleased allocation `833f57058976630f998b5fa73aa01e71` (the dead session's claim: the helper that would release it never ran). Its kernel objects died with the old boot: the network absence, the forwarding snapshot's interface set and the runtime half of the drain prove it |
+| archive | the `w3pp-e4` archive set: every file of the lab filesystem byte for byte; the jail's two disks, its 512 MiB memory and the candidate's two images verified in place; the specials listed, not copied. **No 02q:** nothing on the read-only filesystem is renamed, so the owner is archived at its workspace path, `lab-fs/workspace/fleet/833f5705…/` |
+| decisions | plan accepts only `--revocation revoked --database drop` (binary and payload) |
+
+**XFS: why `ro,norecovery`, and the log check.** XFS semantics, observed on
+the kernel by `TestColdAttachOnTheKernel` (Colima, kernel `6.8.0-100-generic`,
+xfsprogs 6.13):
+- A read-only loop device cannot have its log replayed. The lab XFS was
+  mounted when the host reset, so its log has no unmount record (`DIRTY`).
+  A read-only mount with recovery refuses on that device; with `norecovery`
+  it mounts.
+- `norecovery` writes nothing, clean log or dirty: the image's SHA-256 was
+  equal before the attach and after the reads, the release and the detach,
+  in all three variants.
+- No quota option is given. The kernel mounts the read-only device without
+  one (it showed `noquota`), and r4 reads no quota report on this mount: F.2
+  never ran for this install, and the project goes with the image.
+- **The `norecovery` view lacks what only the unreplayed log holds.** A file
+  written after the last write-back was missing from it. So plan reads the
+  log first (`xfs_logprint -t`, which only reads) and admits it only if every
+  logged item between tail and head is a superblock buffer:
+  - an idle XFS covers its log, and lab02's lab XFS was idle for hours when
+    the host reset: the node agent stopped at 08:31Z, and no CP command
+    followed;
+  - after a freeze, the kernel test saw exactly two superblock-only
+    transactions past the tail (`covered`);
+  - after an unwritten-back change, it saw inode, AGI, AGF and data buffers
+    (`uncovered`, refused).
+- `nodev,nosuid,noexec`: nothing on the image can be executed or opened as a
+  device. The stale API socket refuses a connection (`ECONNREFUSED`, the idle
+  probe's answer), and a write, create, chmod or rename returns `EROFS`.
+
+**Forwarding after the reboot: the rule and its source.** The owned
+forwarding preparation is per boot:
+- The network unit (`agents-cloud-network.service`, static, `Before=` the
+  helper: `internal/serviceinstall/forwarding.go` `networkUnit`) runs
+  `network-prepare`. It writes `service-network/<boot>/intent.json`, enables
+  forwarding, and writes `complete.json` (`networkTransaction`, the
+  `os.IsNotExist(dir)` branch).
+- The same-boot check (`VerifyIPv4ForwardingPrepared` →
+  `verifyForwardingJournal`) needs `service-network/<this boot>`.
+- `network-recover` (`RecoverIPv4Forwarding`) returns `ErrRecoveryRequired`
+  when this boot has no journal directory (`networkTransaction`: `recover`
+  and `os.IsNotExist(dir)`).
+- After a reboot on which the unit never ran, neither check can hold, and
+  none may be made to: starting the unit would enable forwarding and need
+  to write on the read-only lab filesystem.
+
+r4 therefore runs `serviceinstall.VerifyIPv4ForwardingNotPreparedAfterReboot`
+(`forwarding_teardown.go`, read-only: no lock, no file, no sysctl write). It
+requires all of these:
+1. the live boot is not the installation boot `462f4777…`;
+2. `service-network` (root 0700) holds exactly the directory
+   `462f4777…/`: none for this boot, none other;
+3. that directory holds exactly `intent.json` and `complete.json`, with no
+   rollback record. Both bind the installed `network.json`'s digest, and
+   `complete.json`'s `after` is `forwardingTarget(before)` of boot
+   `462f4777…`;
+4. the live snapshot equals that `before` (the state `restoreForwarding`
+   restores, its last comparison at `forwarding.go:363`) in every IPv4
+   setting, `ip_forward` included, and in the set of interface names.
+   The boot ID, kernel release, namespace identity and interface indexes
+   are per-boot identities: they are taken from the live snapshot, which
+   plan binds and every later step compares.
+
+The first differing object is named. 03 records the snapshot and the
+unchanged journal and runs no `network-recover`; the receipt's
+`forwarding_snapshot` is that snapshot.
+
+**What apply does** (the [M.2–M.6 steps](#m2m6-run) with these changes):
+- 00: the guard, the post-reboot forwarding check equal to the plan, the CP
+  rows equal to the plan, the read-only lab inventory equal to the plan;
+- 01, 02, 04: each unit is already inactive, so no `systemctl stop` runs;
+  the stop records follow as usual (helper close `never-started-after-reboot`);
+- no 02q;
+- 03: as above, plus the runtime drain without the owner and its route
+  with the dead claim recorded
+  (`serviceinstall.VerifyForwardingRuntimeDrainedExceptHeld`, read-only), and
+  the network absence;
+- 05: the CP stops;
+- 06: the settled inventory, equal to the plan's (a read-only filesystem
+  does not change);
+- 07: the dump; 09: the anchors; 09a: the archive from the read-only mount;
+- 08: the drop (M5-H8);
+- 09b: `umount` of the read-only mount (the bound mount ID); 09c: `losetup -d`
+  of the bound device after checking its backing file; 09d: unlink of the
+  image (the data XFS must get its 64 GiB back); 09e: the two directories;
+- then the archive steps, units and accounts as in M-C.
+
+| # | Action | Pass |
+| --- | --- | --- |
+| MC-R.0 | Before the window (no lab access): this PR merged after its review, then its pins PR merged (below). M-C.0 item 4 holds. Items 2 and 3 are replaced: `observe-suspend.sh` cannot see the unmounted lab filesystem, so the plan's own read-only checks bind those six lines' values (the intent's 2451 B and command, no receipt, the empty capture, the jail's two outputs, no artifact), and MC-R.1 binds the boot | `TEARDOWN_SHA` = `853f12d1…` (the pins PR's value, from #810's merge `6af00a44`) in both payloads |
+| MC-R.1 | A (every pre-check, **A.P under M5-H5**: the user's extended lab01 approval), A.G drain, `parent-before.json`. Read-only `observe-state.sh`, `observe-holds.sh MACHINE=18e16529… DB=ac_m5_4a3825f4b439`, `observe-runtime.sh OPERATION=7faf37bd…`, `observe-service-cgroups.sh`, `node-journal.sh` (this boot) and `disk-survey.sh`. **The coordinator's written review and acceptance of the boot change** from `462f4777…` to `a185ab02…` | boot `a185ab02…` in every output; holds and rows exactly the M-C table (`OPEN-HOLDS` `1 3584 10944 0 0 0`, no new row); CP `active/running`; node, helper and network `inactive/dead`, never started (no journal line, empty timestamps, `NRestarts=0`); `vmm_processes=0`, `kvm_holders=0`, no `ac-` namespace; `ip_forward` 0; `===LOOP-DEVICES` empty, the lab XFS not mounted, `workspace.xfs` 68,719,476,736 B present; no `m5-delivery-*`, `m5-handoff-*` or `m5-g4-fault`; the written acceptance. Anything else: stop |
+| MC-R.2 | **No revoke, no tunnel, no CP API call.** M5-H7 is spent: the node is `Revoked`. `lsof` on the Mac | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent (`observe-state.sh`) |
+| MC-R.3 | [M.2](#m2m6-run) staging on the existing stage `m5-teardown-20261127`: `teardown-stage.sh WHAT=replace`, `upload.py` of the pinned binary, `WHAT=binary` | `removed superseded 3b1c5a40…` (if the reset kept it) and `teardown_r4_stage_replace_done`; binary pin `OK`, root 0500, single link |
+| MC-R.4 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w3pp-e4-cold` | the allowlist names `ABANDON w3pp-e4-cold`, its post-reset form line, `boot a185ab02… (installed on boot 462f4777…; post-reset form)` and step 03 "no network-recover". The plan JSON has: `m5.cold` with `boot_id` `a185ab02…`, `installation_boot_id` `462f4777…`, a `/dev/loopN` `loop_device`, `mount_options` `ro,norecovery,nodev,nosuid,noexec`, `lab_mount` (`ro`, `norecovery`, that device), `data_mount` `/dev/vdb`, `xfs_log` with `other_items` 0, `forwarding_not_prepared_this_boot` with this boot's `boot_id` and `ip_forward` 0, the three units' empty exec records, and `dead_pool_claim_recorded` `833f5705…`; `m5.abandon` as the M-C table (open rows, the two exempted entries, `accepted_special_files` with `dev/userfaultfd` `10:<minor>`, `verified_not_copied`); `m5.revoked_node_exit` `never-started-after-reboot`, `m5.revoked_marker` true, no `m5.live_vmm`. The image stays attached read-only, bound. **A refusal names the first difference: stop. The plan released its attach: a read-only `disk-survey.sh` shows no loop device and no mount** |
+| MC-R.5 | **M5-H6(h)**: the coordinator names the reviewed `manifest_sha256`, after reading `m5.cold` (the log summary included) | written go-ahead |
+| MC-R.6 | `teardown-run.sh ACTION=apply MANIFEST_SHA=… ABANDON=w3pp-e4-cold` | receipt `boot_id` `a185ab02…`; `m5.helper_close` `never-started-after-reboot`; `m5.cold` equal to the plan's; `m5.abandon.quarantine` empty, `moved` `[]`; `lab_fs_unmounted`, `loop_detached` and `image_removed` true; freed bytes ≥ image − 256 MiB; database dropped after the dump (**M5-H8**) |
+| MC-R.7 | M.6 `teardown-observe.sh` (read-only), `parent-after.json`, parent compare, close | `absent_failures=0`; the `m5-20261127` anchors root 0700, with `lab-fs/workspace/fleet/833f5705…/persistent-checkpoints/7faf37bd….suspend-intent.json`, `lab-fs/service-agent/revoked.json` and `lab-fs/service-network/462f4777…/` present; the dump readable; parent comparison equal |
+
+**Stops (MC-R):** as [M-A's](#m-a1m-a7-run-one-window-same-boot-d7a1d856), with these:
+
+| Where | State left | What to do |
+| --- | --- | --- |
+| MC-R.1 differs (another boot, a unit started or with an exec record, a new row, a VMM, a loop device or a mount of the image, the image missing) | nothing changed | stop. Never start, reset or mount anything to fit. A started helper ran the reboot inventory against whatever was visible: escalate |
+| MC-R.1 boot change not accepted in writing | nothing changed | stop before MC-R.3 |
+| MC-R.4 refuses before the attach (units, rows, `refusing boot`, a loop device or mount found, the mount point not empty) | the stage only | stop and escalate; report the printed value |
+| MC-R.4 refuses after the attach (the log, the mount options, the forwarding check, the drain, the shape, the intent's bytes or size, the state output's size, a special file, `revoked.json`) | the stage only; **the plan released its attach** | stop and escalate. Confirm with a read-only `disk-survey.sh` that no loop device or mount remains. A log refusal (`unreplayed changes beyond the superblock`) means the read-only view would miss changes: a reviewed decision (for example a replay onto a copy-on-write snapshot) |
+| MC-R.4 refuses with `releasing the read-only lab attach failed` | a read-only loop device or mount may remain | stop. Nothing else runs until the coordinator reviews it (`umount`, then `losetup -d` of the named device, by a reviewed send) |
+| MC-R.4 passed, MC-R.5 not given | the image attached read-only, bound in the manifest | harmless: nothing can write through it. Apply re-checks the binding. A reboot before MC-R.6 ends this boot: a new route |
+| 00–06 refuse (`never-started form`, `forwarding state changed`, `not the planned read-only mount`, `read-only lab filesystem changed`, `runtime drain verifier`) | the steps journaled before it; nothing removed; the image still attached read-only | stop and escalate; never rerun apply until the coordinator decides |
+| 07 onwards | as M-A | as M-A |
+
+**Decisions it needs** (coordinator, under the user's delegation, as M-A,
+M-B and M-C):
+- **M5-H5**: A.P at MC-R.1, under the user's extended lab01 approval
+  (M-C r2's (a)–(f) form). The route writes the lab archive (under 1 GiB) and
+  the dump, and frees 64 GiB inside lab02.
+- **M5-H6(h)**: the coordinator's written go-ahead for the apply, naming the
+  reviewed `manifest_sha256` (MC-R.5).
+- **M5-H7: already spent** (M-C r2, 08:31:02Z). Never revoke again; no
+  tunnel and no CP API call.
+- **M5-H8: drop** after the verified dump (07, then 09/09a, then 08).
+- **M5-H9: archive, then purge**. r4 purges nothing. The `m-c` purge binding
+  (`internal/m5purge`, PR #785 step 0b) binds this route's receipt: boot
+  `a185ab02…`, helper close `never-started-after-reboot`, and the owner at
+  `lab-fs/workspace/fleet/…`, not in a quarantine. Then part L, then part M
+  after the `REV_S4` reinstall started from fresh keys.
+- **The boot change** from `462f4777…` to `a185ab02…` needs the coordinator's
+  written review and acceptance at MC-R.1, before anything is staged.
+
+Tests:
+- `internal/serviceinstall` (`TestForwardingNotPreparedAfterReboot`): the
+  boot defaults pass. Each of these refuses, naming the object:
+  - the installation boot itself;
+  - a journal directory for this boot;
+  - `ip_forward` or an interface's `forwarding` on;
+  - another setting;
+  - an extra or a missing interface;
+  - a rollback record, or no completion;
+  - another configuration, a completion that is not the target, or an
+    intent of another boot;
+  - another journal entry, or no installation journal;
+  - an unprotected journal, or an invalid installation boot.
+- `internal/m3teardown`, values: `w3pp-e4-cold` is `w3pp-e4` in every field
+  but the name, the quarantine name, the live VMM and the cold form; the cold
+  form's values; the binding; `neverStarted`, `coldMountOK`,
+  `m5CheckColdStack`, `coldSpecials`, `coldConsistent` (every field) and the
+  helper close, each with its mutants; the log parser on `xfs_logprint` 6.13
+  output.
+- `internal/m3teardown`, fake tree (the W3″ fixture after a reset: the tree
+  inside the image, no loop device, no mount, the units never started):
+  - end to end: the attach at plan; no 02q and no `network-recover`; the
+    archive at the workspace path, with the disks and memory verified in
+    place; the drop after the dump; unmount, detach and removal; the image's
+    tree unchanged; a re-run is a no-op;
+  - refusals before the attach, with nothing attached: the boot, each unit,
+    a VMM, the node not revoked, a row, a loop device, a mount, the mount
+    point, the data XFS, the image, `keep` or `not-reached`;
+  - refusals after the attach, each followed by a full release:
+    - `losetup` failing or printing no device, a writable loop, the log, the
+      mount failing or `rw`;
+    - the forwarding check or its boot, the drain, a namespace, a firewall
+      table;
+    - the intent's size, bytes or absence, a receipt, a capture file, a
+      manifest, the state output's size, an output owner;
+    - `revoked.json`, a journal for this boot, a quarantine, an extra fleet
+      entry, a special file, a live listener;
+  - a release that cannot unmount says so; a second plan after a refused one
+    plans;
+  - apply drift, with nothing removed: a unit started, the boot, the
+    forwarding, a remount, a remount `rw`, a writable loop, a changed file,
+    a new row, the drain at 03; a manifest of the pre-reset shape; a crash
+    before 09b resumes.
+- `TestColdAttachOnTheKernel` (the Mac's Colima only: one `--privileged`
+  container, `--memory 3g`, `M5_COLD_KERNEL=1`, xfsprogs; kernel
+  `6.8.0-100-generic`):
+  - over a 512 MiB XFS made like data-fs's and mounted `rw,prjquota`, in
+    three variants: clean; shut down after a freeze (covered); shut down
+    with one change not written back (uncovered);
+  - the read-only loop device's `ro` is 1, and `xfs_logprint` reads the
+    log's summary (`CLEAN`, or `DIRTY` with superblock items only, or
+    `DIRTY` with an inode first);
+  - a recovery mount refuses on a dirty log; `coldMountOptions` mounts;
+  - every file reads back; writes return `EROFS`; the socket refuses; the
+    device node does not open;
+  - after umount and `losetup -d`, no loop device and no mount remain, and
+    the image's bytes are unchanged.
+- PostgreSQL 16 (`LABCI_PG=1`, `TestAbandonQueryW3ppColdShape`): M-C r2's
+  rows, with the node `Revoked`, read as the shape. A suspend receipt, a
+  second checkpoint, a cold recovery, a released reservation, a resume
+  attempt and a second machine each differ.
+- `scripts/lab` (`test_m5_lab02_teardown.py`):
+  - `teardown-run.sh` accepts `ABANDON=w3pp-e4-cold` only, and exec's the
+    tool with `--boot-id a185ab02…`;
+  - the post-reset boot refuses the success path, and every other boot
+    refuses the cold shape;
+  - `w3pp-e4`, `w5-i2` and `w3c-f4` refuse.
+- Code mutations (the new and changed lines of `internal/m3teardown` and
+  `internal/serviceinstall`; the scoped tests above): 75 behavioural mutants,
+  71 killed. The seven first written so that they did not build were rewritten
+  as behavioural mutants, and all seven were killed. Eight first-pass
+  survivors were killed by tests added for them: a running network unit
+  with no exec record; an unnamed non-superblock log item; a mount neither
+  `ro` nor `rw`; a forwarding journal changed before 03; a manifest loop
+  device that is not a loop device; a tampered node exit; an invalid held
+  claim; a configuration digest. Two forwarding mutants survived until the
+  drift test required the refusal at 00. The four survivors are redundant
+  checks behind an earlier one, so these mutants are equivalent:
+  - the plan's abandon check of the cold binding (`coldAttach` always sets
+    it);
+  - the helper close's never-started form (`coldGuard` refuses a started
+    helper before 02);
+  - the plan's node check (`coldPreAttach`);
+  - the plan's re-check of the attach it just verified.
+- Independent review (#810): 32 further mutants, 31 killed and 1
+  equivalent (03's network absence, which the guard before 03 already
+  checks). Two of them were killed only by tests the review added: a
+  `losetup -d` that exits 0 but leaves the device (the release must say
+  so), and a forwarding snapshot changed between 00 and 03. Dropping
+  `--read-only` from `losetup` is killed only by `TestColdAttachOnTheKernel`
+  (sysfs `ro` 0). On Colima, the kernel test also passes in a privileged
+  `ubuntu:24.04` (xfsprogs 6.6, lab02's userspace). There, an XFS left idle
+  for 150 s with no freeze, then shut down, showed exactly two
+  superblock-only transactions past the tail (admitted, every path
+  visible), and a shutdown right after a synced change was refused.
+
+**Pins.** This revision changes the r4 binary and `teardown-run.sh` (the
+bound shape and its boot):
+- In this PR, the five G10 rows and both payloads' `TEARDOWN_SHA` stay
+  `<pinned at merge>` (`AWAITING = True` in `test_m5_g10_pins.py`).
+- `SUPERSEDED_SHA` stays `3b1c5a40…`, the binary M-C r2 left staged:
+  #802's revision was never pinned, so nothing else was ever staged.
+- After this PR merges, the follow-up pins PR builds `lab-m5-teardown`
+  twice from the merge commit, as [M.1](#m1-build-the-r4-binary) and the
+  M-C.0 fill describe:
+  - `git archive <merge>` piped into its own fresh `golang:1.27.3` container
+    on the lab host;
+  - amd64, `CGO_ENABLED=0`, `-trimpath -buildvcs=false -ldflags=-buildid=`;
+  - empty `GOCACHE` and `GOMODCACHE`, no volumes, no `--privileged`;
+  - both builds must give the same bytes.
+- That pins PR fills `TEARDOWN_SHA` in both payloads (one value) and the
+  five rows from the merged bytes.
+- It sets `AWAITING = False` with `G10_MERGE`, `TEARDOWN_SHA` and
+  `SUPERSEDED = ('3b1c5a40…',)` in `test_m5_g10_pins.py`.
+- It records the fill in the G10 gap row and in M-C.0 item 1.
+- No MC-R step stages r4 before that pins PR merges.
+- **Filled (pins PR after #810):** from #810's merge `6af00a44`,
+  `TEARDOWN_SHA` `853f12d1…` (built twice, identical; M-C.0 item 1), the
+  five G10 rows, and `AWAITING = False` with `G10_MERGE` `6af00a44`.
+  `SUPERSEDED_SHA` stays `3b1c5a40…`.
 
 ### r4 and the lab filesystem
 
@@ -4714,7 +5041,7 @@ window that needs it.
 | **G7** | **Done in #492 (merged `57c0f8f1`), pins in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b); `handoff-stage.sh` last changed in #501 (merged `21ef7ca9`).** Payloads `scripts/lab/m5_lab02/delivery-stage.sh` (F.0), `deliver.sh` (F.4, F.5, I.2, I.3, I.5, K.2, K.3 and the settlement phases), `handoff-stage.sh` (H.1) and `handoff-run.sh` (H.2, `MODE=recover` for the reviewed `--recover`). Their stable CLI, which G14 calls, is in `scripts/lab/m5_lab02/DELIVERY.md`. Each mutating payload checks the sealed tool (and the handoff config) hash right before it runs it, refuses a rerun, requires the step's M5-H6 token in `GATE` (`h6b`, `h6c`, `h6d`, `h6e`, `h6f`, `h6g`; `settle` for the settlement phases; `recover`), prints no secret, and parses under bash 3.2. Both wrappers now import only the standard library (six helpers copied from `persistent_user_workflow.py`, kept equal by a parity test), so each file is its own closure and runs as `python3 -I -B`. **First real-systemd qualification** (`scripts/lab/run_m5_delivery_systemd.sh`, systemd 257, a disposable privileged container, the installer's own units through `TestM5DeliveryUnitGoldensAreInstallerOutput`, a fake node-agent A/B). It found and fixed five defects that fake-systemd tests could not show: (1) a successful oneshot with `RemainAfterExit=no` is garbage-collected and its exit reads as 0, so every successful delivery waited 780 s and was retained as uncertain. The override now uses `RemainAfterExit=yes`, and the wrapper stops only the recorded, completed oneshot. (2) `LoadCredential` prints as `[unprintable]`, so the evidence delivery (I.2) always refused. It is now compared in typed D-Bus form. (3) A `Type=simple` start returns before exec, so the executable check after restoring the daemon (and after the handoff's target start) raced `systemd-executor`. Both now wait a bounded time. (4) The handoff wrote the target node-agent through the caller's umask: under `umask 077` it was `0500`, so UID 61002 failed with 203/EXEC **after admission reopened**. The mode is now set explicitly. (5) With the node unit loaded (for example enabled), `StartLimitBurst=5`/300 s survives `daemon-reload` on systemd 255 and 257 alike (probed on both), and every delivery starts the unit twice, so the I chain's third daemon restore would hit `start-limit-hit`. The wrapper now runs `reset-failed` before each start it issues. Delivery wall time in the container was 0.55–0.78 s with a fake CLI; W3 still measures it on lab02 (`delivery_wall_ms`). **Review** (same PR): the reset must not hide a crash loop, so the wrapper refuses a node daemon with `NRestarts` ≠ 0 before any change (an explicit start or `reset-failed` sets it to 0 and each automatic restart increments it; probed on 255.4 and 257.13), and a restored daemon must still be the same process 2 s after exec; a pass (`tool_exit=0`) now also requires the node's typed receipt for exactly the request (`node_receipt=typed`, `delivery_pass=true`; otherwise exit 4); the parity test binds every module-level name the copied helpers use; and the real-systemd suite also runs on systemd 255 (`M5_SYSTEMD_IMAGE=ubuntu:24.04`; 9/9, 6/6 and 9/9 on 255.4 and 257.13). With the 2 s settle check, container delivery wall time is 2.7–3.0 s | F.4 | W3 |
 | **G8** | **Built in #485 (merged `6d8bfac9`), pin in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b):** `scripts/lab/m5_continuity.py` with `test_m5_continuity.py`; `verify` added for a single probe; the review added the answered-challenge history (the later probe must have answered the earlier probe's challenge, which the counter cannot show after a restore of an older memory image); continuity semantics kept equal to `managed_checkpoint_fixture.validate_continuity` by a parity test instead of a shared module, so the tool stays one `python3 -I` file with no sibling import. Original scope: `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
 | **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read, without side effect, by an `init` in the marker file, which package initialization runs before `main`; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged. **Status:** REV_T = `da88244332e20f834b4cbbe00158454df8918a09` (parent `REV_S`), PR [#511](https://github.com/ccycv/agents-cloud/pull/511) (review only, do not merge before W1); unsigned lab-host build: only `node-agent` differs, by the marker alone; audit doc [m5-helper-pair-audit.md](m5-helper-pair-audit.md) part 1 written; part 2 (Pending B.2) filled by W1 ([W1 resume report](../reports/m5-lab02-w1-resume-2026-11-21.md)): signed `HELPER_A` `d9784ab0…8a8b`, `HELPER_B` `b2aab4a4…f4b9`, `manifest_cmp=0`, C.2 passed for both releases. **`audit_evidence_sha256` = `ee2eec9e8a88be2edc4a0fedc41e8ad0c711a7749255a7f4a17e4be9b583ac12`**, the SHA-256 of the audit document at commit `0851bf73e3246c8a9ff11e2cbbc5a3adc48b4c86` (`git show <commit>:docs/runbooks/m5-helper-pair-audit.md | sha256sum`; recompute if review changes the file). M5-H2 is open. **Re-run pair (re-freeze step 4):** `REV_T2` = `a10be53ce50c90e40f20ba460055e9d5ad7d7e2a` (parent `REV_S2` `49a1a075…`), PR [#559](https://github.com/ccycv/agents-cloud/pull/559) (review only, never merged); audit [m5-helper-pair-audit-rev-s2.md](m5-helper-pair-audit-rev-s2.md) (PR [#562](https://github.com/ccycv/agents-cloud/pull/562)): `HELPER_A2` `c0ec99dc…e38f`, `HELPER_B2` `cc3de14f…582e`, each reproduced cold by the author and by the review. **Its `audit_evidence_sha256` = `baeb765090521e3765cabb91f76c2e9bb72ffb4fa73df46b122946a0cfb853e8`**, from `git show 9992d12b:docs/runbooks/m5-helper-pair-audit-rev-s2.md | sha256sum`. That value is the one for the REV_S2 run's M5-H2 and W5 policy (I.1). `ee2eec9e…` above stays the first pair's value. W1′ records its signed-manifest check in the W1′ report, not in either audit | B | W1 |
-| **G10** | **Built (G10 PR); W2/W3b values filled by the r4 pin draft (22 November), the W3c/W4/W5 values pending (`M5.Pending`) until the r4 pin PR after W5 ([checklist](#r4-pin-pr-checklist)); the five G10 pin rows were filled at `7ae019d7` (#546's merge, the abandon mode) by the M-A pins PR (`TEARDOWN_SHA` `1dc47bd4…`, built twice), and the W2′ install's r4 pin PR re-pins them ([M.0](#m0-r4-as-built-g10)). The [r4 revision after the M-A refusal](#r4-revision-after-the-m-a-refusal-22-november) set the five rows back to `<pinned at merge>` for its own pins PR; they were filled at `065ba612` (#550's merge; `TEARDOWN_SHA` `ac5440b3…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) revision (the `w5-i2` abandon shape; payloads moved to the `m5-20261122` stage and anchors) set them back to `<pinned at merge>` for its own pins PR; they were filled at `91c152d3` (#585's merge; `TEARDOWN_SHA` `c3e863d2…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-B attempt-3](#m-b-attempt-3-route-r4-dead-node-form-23-november) revision (#607, the `w5-i2` dead node form) set them back to `<pinned at merge>` for its own pins PR; they were filled at `0762d7bc` (#607's merge; `TEARDOWN_SHA` `7b36a639…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). [REV_S3 step 9](#rev_s3-step-9-r4-binding-of-the-w2-install-27-november) (`CurrentM5` = the W2″ install `InstallM520261127`, its W3″–W5″ values pending) set them back to `<pinned at merge>` for its own pins PR. The [M-C](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november) revision (the `w3pp-e4` abandon shape with its live paused VMM; payloads moved to the `m5-20261127` stage, anchors and boot `462f4777…`) kept them at `<pinned at merge>` for its own pins PR, which also covers REV_S3 step 9's; they were filled at `522e1e30` (#788's merge, which carries #783; `TEARDOWN_SHA` `3b1c5a40…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-C r4 revision after the M-C r2 refusal](#m-c-r4-revision-after-the-m-c-r2-refusal-28-november) (the held-network forwarding exemption of the live VMM) set them back to `<pinned at merge>` for its own pins PR; `SUPERSEDED_SHA` is now `3b1c5a40…`, the binary M-C r2 left staged.** Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
+| **G10** | **Built (G10 PR); W2/W3b values filled by the r4 pin draft (22 November), the W3c/W4/W5 values pending (`M5.Pending`) until the r4 pin PR after W5 ([checklist](#r4-pin-pr-checklist)); the five G10 pin rows were filled at `7ae019d7` (#546's merge, the abandon mode) by the M-A pins PR (`TEARDOWN_SHA` `1dc47bd4…`, built twice), and the W2′ install's r4 pin PR re-pins them ([M.0](#m0-r4-as-built-g10)). The [r4 revision after the M-A refusal](#r4-revision-after-the-m-a-refusal-22-november) set the five rows back to `<pinned at merge>` for its own pins PR; they were filled at `065ba612` (#550's merge; `TEARDOWN_SHA` `ac5440b3…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) revision (the `w5-i2` abandon shape; payloads moved to the `m5-20261122` stage and anchors) set them back to `<pinned at merge>` for its own pins PR; they were filled at `91c152d3` (#585's merge; `TEARDOWN_SHA` `c3e863d2…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-B attempt-3](#m-b-attempt-3-route-r4-dead-node-form-23-november) revision (#607, the `w5-i2` dead node form) set them back to `<pinned at merge>` for its own pins PR; they were filled at `0762d7bc` (#607's merge; `TEARDOWN_SHA` `7b36a639…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). [REV_S3 step 9](#rev_s3-step-9-r4-binding-of-the-w2-install-27-november) (`CurrentM5` = the W2″ install `InstallM520261127`, its W3″–W5″ values pending) set them back to `<pinned at merge>` for its own pins PR. The [M-C](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november) revision (the `w3pp-e4` abandon shape with its live paused VMM; payloads moved to the `m5-20261127` stage, anchors and boot `462f4777…`) kept them at `<pinned at merge>` for its own pins PR, which also covers REV_S3 step 9's; they were filled at `522e1e30` (#788's merge, which carries #783; `TEARDOWN_SHA` `3b1c5a40…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-C r4 revision after the M-C r2 refusal](#m-c-r4-revision-after-the-m-c-r2-refusal-28-november) (the held-network forwarding exemption of the live VMM) set them back to `<pinned at merge>` for its own pins PR; `SUPERSEDED_SHA` is now `3b1c5a40…`, the binary M-C r2 left staged. That revision was never pinned: after the lab host's reset the [M-C post-reset route](#m-c-post-reset-route-28-november-after-the-lab-hosts-reset) (the `w3pp-e4-cold` shape, the read-only attach at plan, boot `a185ab02…`) kept them at `<pinned at merge>` for its own pins PR; they were filled at `6af00a44` (#810's merge; `TEARDOWN_SHA` `853f12d1…`, built twice; `SUPERSEDED_SHA` still `3b1c5a40…`).** Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
 | **G11a** | **Done in #523 (merged `170dcd47`), pins in the [pins table](#pins-of-the-committed-m5-files)**; `test_m5_g11a_pins.py` checks them. Split from G11 after W1 stopped before its first lab02 step ([W1 report](../reports/m5-lab02-w1-2026-11-21.md)). (1) `scripts/lab/m5_lab02/release-verify.sh`: the fresh-cycle C.2 payload with the version as a composed input `VER` (`v0.0.0-lab+m5.$REL`, or `+m3.`), since the fresh-cycle payload hardcodes `+m3.` and refuses the M5 releases; same stage `release-m3-<REV8>-<DAY>`; the fresh-cycle payload and its pin are unchanged. (2) `scripts/lab/m5_manifest_compare.py`: the B.2 compare, byte-equal to the listing W1 ran (`ae2a82ed…`). Tests `test_m5_lab02_release_verify.py` (bash 3.2 parse, value refusals, the body is the M3 body plus the version input, relocated-root fakes, and the real W1 builds through the payload and the Mac `vmctl`) and `test_m5_manifest_compare.py` (W1's output reproduced on the real W1 builds; extra differing file, changed guest agent, non-normalizable SBOM difference refused). Its own pins PR (as #502/#514) filled the four G11a rows | W1 cannot pass B.2 without both | W1 (rerun) |
 | **G11b** | **Done in #528 (pins at `f908f4c5`, the G3 pin PR's merge); the six rows the W3 E.4 stop fixes changed re-pinned at `8945e4ac` (#533's merge) by its pins PR; the three rows the F.3 clear-gate revision changed re-pinned at `b43d2180` (#537's merge) by its pins PR; the three rows the H–K preflight fix changed re-pinned at `f917bcd4` (#543's merge) by its pins PR; the two rows the W4 delivery revision changed re-pinned at `91c85830` (#576's merge) by its pins PR; the three G5 rows #564 changed pinned at `7b4d34b1` by REV_S2 step 7, which set the two G3 tool rows back to `<pinned at merge>`; its pins PR filled them at `d88f2923` (#567's merge); the eight rows REV_S3 step 1b changed (#611) re-pinned at `86812892` (#611's merge) by its pins PR; the two G3 tool rows REV_S3 step 6b (#623) re-pinned for release A3 filled at `e18e4755` (#623's merge) by its pins PR; the four rows the W3″ E.4 suspend observer added or changed (#787) pinned at `7ae4f376` (#787's merge) by its pins PR; the G5 test row REV_S3 step 9 changed (#783) re-pinned at `e7abe3ec` (#783's merge) by the M-C pins PR.** M5 pins PR after W1: filled every remaining `<pinned at merge>` row of the pins table with merged hashes (the old G11 scope, less the compare script, which G11a commits), except the five G10 rows (filled at `7ae019d7` by the M-A pins PR, checked by `test_m5_g10_pins.py`); `test_m5_g11b_pins.py` checks them | all windows | W2 |
 | **G12** | **Review done in PR #510 ([review](m5-rev-s-review.md)), verdict APPROVE WITH CONDITIONS** for `REV_S = 188b31a03ad5dff4b2e92017af84e300a2f1895c` (merge of #505): all required merges present; no product safety defect. Conditions: test-only PR #508 (stale cgroup parity test R1, owner-lock guard R1b, characterization tests) before W1, (merged a315c42f, before #510 a5981264), and a runbook revision before W5 (R2 stale node record after a G18 cancel, R3 teardown after a G18 cancel is outside r4, R4 one rule for a new chain, O1 preparation expiry): **done in PR #516** ([W5 cancel-path revision](#w5-cancel-path-revision-20-november); r4 refuses any G18 cancellation and any open row, the driver refuses a new chain once the vmctl profile holds a transition request, O2 `observe-holds.sh` cancellations). M5-H1 stays open: #138 `update` or `close` (both drafted in the review). Original scope: frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
@@ -4827,6 +5154,13 @@ revision (#788) kept them there. Their one pins PR filled them at `522e1e30`
 (#788's merge, which carries #783) with the binary `3b1c5a40…` built twice
 from it; `teardown-stage.sh` and `teardown-run.sh` are that pins PR's bytes,
 `teardown-observe.sh` and `test_m5_lab02_teardown.py` are at `522e1e30`. The
+[M-C r4 revision after the M-C r2 refusal](#m-c-r4-revision-after-the-m-c-r2-refusal-28-november)
+set them back to `<pinned at merge>`; it was never pinned. The [M-C
+post-reset route](#m-c-post-reset-route-28-november-after-the-lab-hosts-reset)
+(#810) kept them there, and its pins PR filled them at `6af00a44` (#810's
+merge) with the binary `853f12d1…` built twice from it; `teardown-stage.sh`
+and `teardown-run.sh` are that pins PR's bytes, `teardown-observe.sh` and
+`test_m5_lab02_teardown.py` are at `6af00a44`. The
 two directory rows of G3 and G14 are one row per file. The gap list names the
 merge each filled group was pinned from and the merges that last changed its
 bytes; `test_m5_g11b_pins.py` checks the G11b rows. The G7 wrapper rows name single
@@ -4918,11 +5252,11 @@ merge; head `ff3861a2`, whose file equals the merge's): `c00a5a96…`, so
 | `scripts/lab/m5_parent_capacity/observe.py` (G19, parent payload, read-only; `PCAP_SHA`) | `6c466c9efc5f46534a87950eb4da0fa0440ea86031433c2ee752068c05993aa8` |
 | `scripts/lab/m5_parent_capacity/README.md` (G19) | `accff1ede2cd79e54e683a8e9da621745bb56c476af61fb67c5abd30037af1c5` |
 | `scripts/lab/test_m5_parent_capacity.py` (G19 tests) | `1076e99bacc0d2673875c0f7d34c873c9fd47c4744d34a74f9aeb8314e4de2f1` |
-| teardown r4 binary `lab-m5-teardown` (G10; built twice from the merge, [M.1](#m1-build-the-r4-binary)) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02/teardown-stage.sh` (G10) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02/teardown-run.sh` (G10) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02/teardown-observe.sh` (G10, read-only) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_teardown.py` (G10 tests) | `<pinned at merge>` |
+| teardown r4 binary `lab-m5-teardown` (G10; built twice from the merge, [M.1](#m1-build-the-r4-binary)) | `853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40` |
+| `scripts/lab/m5_lab02/teardown-stage.sh` (G10) | `e082f9b7886f411c5a0cda50afc7a43c63a9483dc1ad9ef63f46ef5ed00bd117` |
+| `scripts/lab/m5_lab02/teardown-run.sh` (G10) | `42b279b1903c1e947d94f8b225f9124b37500e130d5d8f99b30092fdff7ffd6a` |
+| `scripts/lab/m5_lab02/teardown-observe.sh` (G10, read-only) | `2390536a94910712b453bed949f918d99e6439874c5a49e5f2a1d581043c70de` |
+| `scripts/lab/test_m5_lab02_teardown.py` (G10 tests) | `91ceedf600da93bc58f19ac2b8866de577c2b4fb526cbdd0ebf54fcbe5fa3e9e` |
 
 ## Validation of this revision
 

@@ -21,6 +21,25 @@ import (
 // Conservative drain verification: unsupported historical restart journals are
 // retained for explicit investigation, never interpreted as proof of no runtime.
 func forwardingRuntimeDrained(ctx context.Context) error {
+	if e := forwardingRuntimeResidue(ctx); e != nil {
+		return e
+	}
+	return forwardingWorkspaceDrained(ctx)
+}
+
+// forwardingRuntimeDrainedExceptHeld is forwardingRuntimeDrained whose
+// workspace half is forwardingWorkspaceDrainedExceptHeld: the runtime
+// cgroups and the owned namespaces are checked unchanged.
+func forwardingRuntimeDrainedExceptHeld(ctx context.Context, skip []string, held string) error {
+	if e := forwardingRuntimeResidue(ctx); e != nil {
+		return e
+	}
+	return forwardingWorkspaceDrainedExceptHeld(ctx, skip, held)
+}
+
+// forwardingRuntimeResidue is the runtime half of the drain verifier: no
+// process in the runtime cgroups and no owned network namespace.
+func forwardingRuntimeResidue(ctx context.Context) error {
 	for _, root := range forwardingCgroupRoots {
 		if _, e := os.Lstat(root); os.IsNotExist(e) {
 			continue
@@ -65,7 +84,7 @@ func forwardingRuntimeDrained(ctx context.Context) error {
 			return errors.New("owned runtime namespace blocks forwarding recovery")
 		}
 	}
-	return forwardingWorkspaceDrained(ctx)
+	return nil
 }
 
 // forwardingWorkspaceDrained is the installed-workspace half of the drain
