@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -65,7 +66,10 @@ func (s *Store) ApproveCheckpointTransitionPolicy(ctx context.Context, actor, po
 	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_policies(id,issuer_id,request_key,pool,policy,policy_sha256) VALUES($1,$2,$3,$4,$5,$6)`, p.PolicyID, actor, key, pool, string(raw), p.SHA256()); e != nil {
 		return e
 	}
-	return tx.Commit()
+	// SEC-07: the approval is recorded once, at creation, after the request
+	// lock; the replay returned above records nothing. The pool name is free
+	// text and is not recorded.
+	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "transition_policy.create", audit.OutcomeSucceeded).Target("", p.PolicyID).With("policy_sha256", p.SHA256(), "source_helper_sha256", p.SourceHelperSHA256, "target_helper_sha256", p.TargetHelperSHA256))
 }
 func (s *Store) RevokeCheckpointTransitionPolicy(ctx context.Context, actor, id string) error {
 	if !commandID.MatchString(id) {
@@ -83,10 +87,20 @@ func (s *Store) RevokeCheckpointTransitionPolicy(ctx context.Context, actor, id 
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM checkpoint_transition_policies WHERE id=$1 FOR UPDATE`, id).Scan(&found); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_policy_revocations(policy_id,issuer_id) VALUES($1,$2) ON CONFLICT(policy_id) DO NOTHING`, id, actor); e != nil {
+	inserted, e := tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_policy_revocations(policy_id,issuer_id) VALUES($1,$2) ON CONFLICT(policy_id) DO NOTHING`, id, actor)
+	if e != nil {
 		return e
 	}
-	return tx.Commit()
+	n, e := inserted.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n == 0 {
+		// Already revoked: the first revocation stands and nothing is recorded.
+		return tx.Commit()
+	}
+	// SEC-07: the first revocation is recorded after the policy lock.
+	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "transition_policy.revoke", audit.OutcomeSucceeded).Target("", id))
 }
 
 // transitionPreparationFresh must run again at future admission/signing. Merely

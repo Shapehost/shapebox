@@ -348,3 +348,37 @@ func TestVerifierDetectsTampering(t *testing.T) {
 		t.Fatal("jsonb spacing", r)
 	}
 }
+
+// The host CLI actor is the literal "local" with the local_cli method
+// (design §2.1). auth.oidc.unbind takes only that actor; the session
+// revocation that goes with it takes the CLI or a user.
+func TestOperatorCLIEvents(t *testing.T) {
+	ctx := context.Background()
+	unbind := OperatorCLI("auth.oidc.unbind", OutcomeSucceeded).Target("", "user-1").With("change_id", "c1")
+	if unbind.ActorKind != ActorOperatorCLI || unbind.ActorID != "local" || unbind.AuthnMethod != AuthnLocalCLI {
+		t.Fatal("operator CLI event", unbind)
+	}
+	if _, err := validate(unbind.fill(ctx)); err != nil {
+		t.Fatal("unbind", err)
+	}
+	if e := unbind.fill(WithRequest(ctx, Request{UserID: "local", AuthSessionID: "s", AuthnMethod: AuthnSession})); e.AuthnMethod != AuthnLocalCLI || e.AuthSessionID != "" {
+		t.Fatal("a request context changed the CLI event", e)
+	}
+	for _, e := range []Event{
+		User("user-1", "auth.oidc.unbind", OutcomeSucceeded).Target("", "user-1").With("change_id", "c1"),
+		OperatorCLI("auth.password.change", OutcomeSucceeded).Target("", "user-1"),
+		OperatorCLI("auth.session.revoke_all", OutcomeSucceeded).Target("", "user-1").With("sessions_revoked", "2"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Fatal("accepted", e, err)
+		}
+	}
+	for _, e := range []Event{
+		OperatorCLI("auth.session.revoke_all", OutcomeSucceeded).Target("", "user-1").With("sessions_revoked", int64(2)),
+		User("user-1", "auth.session.revoke_all", OutcomeSucceeded).Target("", "user-1").With("sessions_revoked", 0),
+	} {
+		if _, err := validate(e.fill(ctx)); err != nil {
+			t.Fatal("refused", e, err)
+		}
+	}
+}
