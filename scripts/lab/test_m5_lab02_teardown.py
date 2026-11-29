@@ -169,6 +169,9 @@ class RelocatedTeardownR4(Relocated):
                                 ({'ACCEPTED_BOOT': COLD_BOOT}, 'needs ACCEPTANCE_SHA'),
                                 ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ''}, 'needs ACCEPTANCE_SHA'),
                                 ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE[:63]}, 'needs ACCEPTANCE_SHA'),
+                                # Both anchors: 65 hex digits, and a prefix.
+                                ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE + '0'}, 'needs ACCEPTANCE_SHA'),
+                                ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': 'x' + ACCEPTANCE}, 'needs ACCEPTANCE_SHA'),
                                 ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE.upper()}, 'needs ACCEPTANCE_SHA')) + tuple(
                     ({'ACCEPTED_BOOT': b, 'ACCEPTANCE_SHA': ACCEPTANCE}, 'ACCEPTED_BOOT %s is a retired lab02 boot' % b) for b in RETIRED):
                 self.assert_refused(self.run_payload('teardown-run.sh', dict(action, **extra)), text)

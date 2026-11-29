@@ -4202,9 +4202,17 @@ It holds no secret, so it is not under `private/`.
   plan wrote a manifest, and a refused plan released its attach. The
   coordinator may accept the new boot in a new window from MC-R.1, with a new
   acceptance file. No r4 revision and no pins PR: that is what this revision
-  buys.
+  buys. The phase is the stage's state, not the step's outcome: this case
+  holds only while the stage's `state/` holds at most the plan's empty
+  lock. In the new window, if an earlier MC-R.3 already staged the pinned
+  binary, `WHAT=replace` ends with `the stage already holds the pinned
+  binary: send WHAT=binary`. It prints that only after it has checked that
+  the stage is unused, so that refusal is MC-R.3's replace pass: skip
+  `upload.py` and send `WHAT=binary`, which re-checks the pin.
 - **After MC-R.4 wrote its manifest** (plan pending, or MC-R.5 given but
-  MC-R.6 not started): stop and escalate. The manifest binds the old boot, so
+  MC-R.6 not started), or a power loss during MC-R.4 left any
+  `state/manifest.json`, complete or not (plan writes it in place): stop and
+  escalate. The manifest binds the old boot, so
   apply refuses on any other. The stage is used: `plan` is one-run, and
   `WHAT=replace` refuses a stage with a manifest. Replanning needs a reviewed
   decision about that stage, outside this route.
@@ -4303,7 +4311,7 @@ unchanged journal and runs no `network-recover`; the receipt's
 | MC-R.2 | **No revoke, no tunnel, no CP API call.** M5-H7 is spent: the node is `Revoked`. `lsof` on the Mac | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent (`observe-state.sh`) |
 | MC-R.3 | [M.2](#m2m6-run) staging on the existing stage `m5-teardown-20261127`: `teardown-stage.sh WHAT=replace`, `upload.py` of the pinned binary, `WHAT=binary` | `removed superseded 3b1c5a40…` (if the reset kept it) and `teardown_r4_stage_replace_done`; binary pin `OK`, root 0500, single link |
 | MC-R.4 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w3pp-e4-cold ACCEPTED_BOOT=<MC-R.1's boot> ACCEPTANCE_SHA=<MC-R.1's digest>` | the allowlist names `ABANDON w3pp-e4-cold`, its post-reset form line with "the coordinator-accepted boot `<boot>` (written acceptance sha256 `<digest>`)" and the retired boots, `boot <boot> (installed on boot 462f4777…; post-reset form)` and step 03 "no network-recover". The plan JSON has: `m5.cold` with `boot_id` the accepted boot, `boot_acceptance_sha256` MC-R.1's digest, `installation_boot_id` `462f4777…`, a `/dev/loopN` `loop_device`, `mount_options` `ro,norecovery,nodev,nosuid,noexec`, `lab_mount` (`ro`, `norecovery`, that device), `data_mount` `/dev/vdb`, `xfs_log` with `other_items` 0, `forwarding_not_prepared_this_boot` with this boot's `boot_id` and `ip_forward` 0, the three units' empty exec records, and `dead_pool_claim_recorded` `833f5705…`; `m5.abandon` as the M-C table (open rows, the two exempted entries, `accepted_special_files` with `dev/userfaultfd` `10:<minor>`, `verified_not_copied`); `m5.revoked_node_exit` `never-started-after-reboot`, `m5.revoked_marker` true, no `m5.live_vmm`. The image stays attached read-only, bound. **A refusal names the first difference: stop. The plan released its attach: a read-only `disk-survey.sh` shows no loop device and no mount** |
-| MC-R.5 | **M5-H6(h)**: the coordinator names the reviewed `manifest_sha256`, after reading `m5.cold` (the log summary, `boot_id` and `boot_acceptance_sha256` included). Naming the manifest covers the boot and its acceptance | written go-ahead |
+| MC-R.5 | **M5-H6(h)**: the coordinator names the reviewed `manifest_sha256`, after reading `m5.cold` (the log summary, `boot_id` and `boot_acceptance_sha256` included), and after checking that `boot_acceptance_sha256` equals `shasum -a 256 boot-acceptance.txt` in the window's evidence (the digest MC-R.1 recorded) and that the file names exactly `m5.cold.boot_id`. Naming the manifest covers the boot and its acceptance | written go-ahead; a digest or boot that differs: stop |
 | MC-R.6 | `teardown-run.sh ACTION=apply MANIFEST_SHA=… ABANDON=w3pp-e4-cold ACCEPTED_BOOT=<MC-R.1's boot> ACCEPTANCE_SHA=<MC-R.1's digest>` (the same two values as MC-R.4) | receipt `boot_id` the accepted boot; `m5.helper_close` `never-started-after-reboot`; `m5.cold` equal to the plan's; `m5.abandon.quarantine` empty, `moved` `[]`; `lab_fs_unmounted`, `loop_detached` and `image_removed` true; freed bytes ≥ image − 256 MiB; database dropped after the dump (**M5-H8**) |
 | MC-R.7 | M.6 `teardown-observe.sh` (read-only), `parent-after.json`, parent compare, close | `absent_failures=0`; the `m5-20261127` anchors root 0700, with `lab-fs/workspace/fleet/833f5705…/persistent-checkpoints/7faf37bd….suspend-intent.json`, `lab-fs/service-agent/revoked.json` and `lab-fs/service-network/462f4777…/` present; the dump readable; parent comparison equal |
 
@@ -4314,12 +4322,12 @@ unchanged journal and runs no `network-recover`; the receipt's
 | MC-R.1 differs (another boot, a unit started or with an exec record, a new row, a VMM, a loop device or a mount of the image, the image missing) | nothing changed | stop. Never start, reset or mount anything to fit. A started helper ran the reboot inventory against whatever was visible: escalate |
 | MC-R.1 boot not accepted in writing, or the acceptance file names another boot, or its digest is not recorded | nothing changed | stop before MC-R.3 |
 | `teardown-run.sh` refuses `ACCEPTED_BOOT` or `ACCEPTANCE_SHA` (missing, not canonical, retired, `lab02 is not on boot`), or the tool refuses `--accepted-boot-id` | nothing changed (the refusal precedes the binary or any host access) | stop; report the printed value. Never retype the values to fit: they come from the acceptance file |
-| lab02's boot changes before MC-R.4 passes (a power loss) | nothing changed; a refused plan released its attach | stop. A new window from MC-R.1, with a new acceptance file for the new boot. No r4 revision, no pins PR |
+| lab02's boot changes before MC-R.4 passes (a power loss; `state/` holds at most the empty lock) | nothing changed; a refused plan released its attach | stop. A new window from MC-R.1, with a new acceptance file for the new boot. No r4 revision, no pins PR. If MC-R.3 already staged the pinned binary, `WHAT=replace`'s `send WHAT=binary` is its pass ([by phase](#the-accepted-boot-of-w3pp-e4-cold)) |
 | lab02's boot changes after MC-R.4 wrote its manifest, before MC-R.6 starts | the stage holds a manifest of the old boot; the attach died with the boot | stop and escalate. Apply refuses on any other boot, and the used stage cannot be replanned or restaged (`WHAT=replace` refuses a manifest): a reviewed decision |
 | MC-R.4 refuses before the attach (units, rows, `refusing boot`, a loop device or mount found, the mount point not empty) | the stage only | stop and escalate; report the printed value |
 | MC-R.4 refuses after the attach (the log, the mount options, the forwarding check, the drain, the shape, the intent's bytes or size, the state output's size, a special file, `revoked.json`) | the stage only; **the plan released its attach** | stop and escalate. Confirm with a read-only `disk-survey.sh` that no loop device or mount remains. A log refusal (`unreplayed changes beyond the superblock`) means the read-only view would miss changes: a reviewed decision (for example a replay onto a copy-on-write snapshot) |
 | MC-R.4 refuses with `releasing the read-only lab attach failed` | a read-only loop device or mount may remain | stop. Nothing else runs until the coordinator reviews it (`umount`, then `losetup -d` of the named device, by a reviewed send) |
-| MC-R.4 passed, MC-R.5 not given | the image attached read-only, bound in the manifest | harmless: nothing can write through it. Apply re-checks the binding. A reboot before MC-R.6 ends this boot: a new route |
+| MC-R.4 passed, MC-R.5 not given | the image attached read-only, bound in the manifest | harmless: nothing can write through it. Apply re-checks the binding. A reboot before MC-R.6 ends this boot: the boot-change row after MC-R.4 (stop and escalate) |
 | a power loss after MC-R.6 starts | the steps journaled before it | escalation, as before: every guarded step refuses the new boot (00 and 03 included) |
 | 00–06 refuse (`never-started form`, `forwarding state changed`, `not the planned read-only mount`, `read-only lab filesystem changed`, `runtime drain verifier`) | the steps journaled before it; nothing removed; the image still attached read-only | stop and escalate; never rerun apply until the coordinator decides |
 | 07 onwards | as M-A | as M-A |
