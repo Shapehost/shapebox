@@ -271,8 +271,8 @@ type ColdManifest struct {
 	// covers both.
 	BootAcceptanceSHA256 string `json:"boot_acceptance_sha256"`
 	InstallBootID        string `json:"installation_boot_id"`
-	LoopDevice    string `json:"loop_device"`
-	MountOptions  string `json:"mount_options"`
+	LoopDevice           string `json:"loop_device"`
+	MountOptions         string `json:"mount_options"`
 	// Mount is the read-only lab mount (also M5Manifest.LabMount);
 	// DataMount the data XFS on this boot (also M5Manifest.DataMount).
 	Mount     LabMount `json:"lab_mount"`

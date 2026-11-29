@@ -255,15 +255,15 @@ func TestColdConsistent(t *testing.T) {
 		t.Fatal("the planned cold binding refused")
 	}
 	for name, edit := range map[string]func(x *M5Manifest){
-		"no cold binding":   func(x *M5Manifest) { x.Cold = nil },
-		"another boot":      func(x *M5Manifest) { x.Cold.BootID = BootID },
+		"no cold binding": func(x *M5Manifest) { x.Cold = nil },
+		"another boot":    func(x *M5Manifest) { x.Cold.BootID = BootID },
 		"a boot not accepted": func(x *M5Manifest) {
 			x.Cold.BootID, x.Cold.Forwarding = coldOtherBoot, json.RawMessage(`{"boot_id":"`+coldOtherBoot+`"}`)
 		},
 		"another acceptance":    func(x *M5Manifest) { x.Cold.BootAcceptanceSHA256 = strings.Repeat("e", 64) },
 		"no acceptance":         func(x *M5Manifest) { x.Cold.BootAcceptanceSHA256 = "" },
 		"forwarding other boot": func(x *M5Manifest) { x.Cold.Forwarding = json.RawMessage(`{"boot_id":"` + coldOtherBoot + `"}`) },
-		"installation boot": func(x *M5Manifest) { x.Cold.InstallBootID = x.Cold.BootID },
+		"installation boot":     func(x *M5Manifest) { x.Cold.InstallBootID = x.Cold.BootID },
 		"not a loop": func(x *M5Manifest) {
 			x.Cold.LoopDevice, x.Cold.Mount.Source = "/dev/vdb", "/dev/vdb"
 			x.LabMount = x.Cold.Mount
@@ -357,22 +357,22 @@ func TestAcceptBoot(t *testing.T) {
 		t.Fatalf("%v (run boot %s)", err, runBootID())
 	}
 	for name, c := range map[string]struct{ boot, sha, want string }{
-		"uppercase":           {strings.ToUpper(coldTestBoot), coldTestAcceptance, "not a canonical boot UUID"},
-		"no dashes":           {strings.ReplaceAll(coldTestBoot, "-", ""), coldTestAcceptance, "not a canonical boot UUID"},
-		"braces":              {"{" + coldTestBoot + "}", coldTestAcceptance, "not a canonical boot UUID"},
-		"a trailing newline":  {coldTestBoot + "\n", coldTestAcceptance, "not a canonical boot UUID"},
-		"short":               {coldTestBoot[:35], coldTestAcceptance, "not a canonical boot UUID"},
-		"version 1":           {"5f0e3c1a-7b2d-1e8f-9a6b-1c2d3e4f5a6b", coldTestAcceptance, "not a canonical boot UUID"},
-		"another variant":     {"5f0e3c1a-7b2d-4e8f-ca6b-1c2d3e4f5a6b", coldTestAcceptance, "not a canonical boot UUID"},
-		"nil UUID":            {"00000000-0000-0000-0000-000000000000", coldTestAcceptance, "not a canonical boot UUID"},
-		"empty":               {"", coldTestAcceptance, "not a canonical boot UUID"},
-		"M-A and M-B's boot":  {retiredBoots[0], coldTestAcceptance, "retired lab02 boot"},
-		"the install boot":    {retiredBoots[1], coldTestAcceptance, "retired lab02 boot"},
+		"uppercase":            {strings.ToUpper(coldTestBoot), coldTestAcceptance, "not a canonical boot UUID"},
+		"no dashes":            {strings.ReplaceAll(coldTestBoot, "-", ""), coldTestAcceptance, "not a canonical boot UUID"},
+		"braces":               {"{" + coldTestBoot + "}", coldTestAcceptance, "not a canonical boot UUID"},
+		"a trailing newline":   {coldTestBoot + "\n", coldTestAcceptance, "not a canonical boot UUID"},
+		"short":                {coldTestBoot[:35], coldTestAcceptance, "not a canonical boot UUID"},
+		"version 1":            {"5f0e3c1a-7b2d-1e8f-9a6b-1c2d3e4f5a6b", coldTestAcceptance, "not a canonical boot UUID"},
+		"another variant":      {"5f0e3c1a-7b2d-4e8f-ca6b-1c2d3e4f5a6b", coldTestAcceptance, "not a canonical boot UUID"},
+		"nil UUID":             {"00000000-0000-0000-0000-000000000000", coldTestAcceptance, "not a canonical boot UUID"},
+		"empty":                {"", coldTestAcceptance, "not a canonical boot UUID"},
+		"M-A and M-B's boot":   {retiredBoots[0], coldTestAcceptance, "retired lab02 boot"},
+		"the install boot":     {retiredBoots[1], coldTestAcceptance, "retired lab02 boot"},
 		"the first post-reset": {retiredBoots[2], coldTestAcceptance, "retired lab02 boot"},
-		"no digest":           {coldTestBoot, "", "SHA-256 (64 lowercase hex digits)"},
-		"a short digest":      {coldTestBoot, coldTestAcceptance[:63], "SHA-256 (64 lowercase hex digits)"},
-		"an uppercase digest": {coldTestBoot, strings.ToUpper(coldTestAcceptance), "SHA-256 (64 lowercase hex digits)"},
-		"a non-hex digest":    {coldTestBoot, strings.Repeat("g", 64), "SHA-256 (64 lowercase hex digits)"},
+		"no digest":            {coldTestBoot, "", "SHA-256 (64 lowercase hex digits)"},
+		"a short digest":       {coldTestBoot, coldTestAcceptance[:63], "SHA-256 (64 lowercase hex digits)"},
+		"an uppercase digest":  {coldTestBoot, strings.ToUpper(coldTestAcceptance), "SHA-256 (64 lowercase hex digits)"},
+		"a non-hex digest":     {coldTestBoot, strings.Repeat("g", 64), "SHA-256 (64 lowercase hex digits)"},
 	} {
 		useInstall(t, InstallM5W3ppColdAbandon)
 		if err := AcceptBoot(c.boot, c.sha); err == nil || !strings.Contains(err.Error(), c.want) {

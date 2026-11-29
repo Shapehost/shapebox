@@ -47,9 +47,6 @@ func useM5W3ppColdAbandon(t *testing.T) *M5Spec {
 	a.Cold = &c
 	in := abandonInstallation(InstallM520261127, &a)
 	useInstall(t, in)
-	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
-		t.Fatal(err)
-	}
 	return in.M5
 }
 
@@ -70,6 +67,11 @@ func newM5W3ppColdFixture(t *testing.T) *coldFixture {
 	}
 	useM5W3ppColdAbandon(t)
 	f := newFixtureCP(t, labCPID)
+	// The coordinator's recorded acceptance of the post-reset boot (MC-R.1),
+	// after the fixture's own Use.
+	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
+		t.Fatal(err)
+	}
 	oldMisc := procMisc
 	procMisc = filepath.Join(t.TempDir(), "misc")
 	t.Cleanup(func() { procMisc = oldMisc })
