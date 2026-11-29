@@ -738,7 +738,7 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 		// marker in the node state, read on the read-only mount).
 		if m.Revocation != RevocationRevoked || !cleanlyStopped(m.Units[NodeUnit]) || !neverStarted(m.M5.NodeDetail) {
 			b, _ := json.Marshal(m.M5.NodeDetail)
-			return fmt.Errorf("refusing: the revoked node unit is not inactive/dead with no exec record on boot %s: %s", c.BootID, b)
+			return fmt.Errorf("refusing: the revoked node unit is not inactive/dead with no exec record on boot %s: %s", runBootID(), b)
 		}
 		if err = e.m5RevokedMarker(); err != nil {
 			return err

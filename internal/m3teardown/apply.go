@@ -53,6 +53,9 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if !hexPin.MatchString(sha) {
 		return nil, errors.New("exact manifest sha256 required")
 	}
+	if err := coldBootAccepted(); err != nil {
+		return nil, err
+	}
 	r, err := e.fileRecord(StateDir+"/"+manifestName, e.rootOnly())
 	if err != nil {
 		return nil, err

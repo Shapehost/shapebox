@@ -52,15 +52,22 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # builds the binary twice from its merge; it was never pinned. The M-C
 # post-reset route (#810, the w3pp-e4-cold abandon shape) kept it true; its
 # pins PR built the binary twice from #810's merge and filled the five rows.
-# A later r4 change sets this true again until its own pins PR.
-AWAITING = False
+# The accepted-boot revision of the post-reset route (the w3pp-e4-cold boot
+# taken as the coordinator's recorded acceptance, after the lab host's second
+# power loss ended a185ab02…) sets it true again until its own pins PR builds
+# the binary twice from its merge. A later r4 change sets this true again
+# until its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '6af00a44'  # #810's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40'
-# The r4 binaries earlier pins staged that WHAT=replace may remove from the
-# current stage: #788's merge 522e1e30's, left staged by the refused 28
-# November M-C r2 attempt (M-A's 1dc47bd4… was on another stage).
-SUPERSEDED = ('3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d',)
+# The r4 binaries earlier pins staged, or pinned for staging, that
+# WHAT=replace may remove from the current stage: #788's merge 522e1e30's,
+# left staged by the refused 28 November M-C r2 attempt, and #810's merge
+# 6af00a44's (pinned by #812 for the first post-reset route, whose window never
+# sent). M-A's 1dc47bd4… was on another stage.
+SUPERSEDED = ('3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d',
+              '853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40')
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
 FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
          'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')

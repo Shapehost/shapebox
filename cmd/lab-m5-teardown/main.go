@@ -25,7 +25,7 @@ func main() {
 	}
 }
 
-const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME] | apply --manifest-sha256 SHA [--abandon NAME] | parent-compare --before FILE --after FILE"
+const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA] | apply --manifest-sha256 SHA [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA] | parent-compare --before FILE --after FILE"
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -40,6 +40,8 @@ func run(args []string, out io.Writer) error {
 	manifest := flags.String("manifest-sha256", "", "reviewed manifest sha256")
 	before := flags.String("before", "", "parent observation before teardown")
 	after := flags.String("after", "", "parent observation after teardown")
+	acceptedBoot := flags.String("accepted-boot-id", "", "the post-reset shape's run boot, accepted in writing by the coordinator (runbook M-C post-reset route, MC-R.1); --abandon only")
+	acceptance := flags.String("boot-acceptance-sha256", "", "the SHA-256 of the coordinator's written acceptance of --accepted-boot-id; --abandon only")
 	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-C post-reset route: w3pp-e4-cold; M-A's w3c-f4, M-B's w5-i2 and M-C's w3pp-e4 are records); binds m3teardown.CurrentM5Abandon")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid arguments")
@@ -56,6 +58,25 @@ func run(args []string, out io.Writer) error {
 		m3teardown.Use(m3teardown.CurrentM5Abandon)
 	} else {
 		m3teardown.Use(m3teardown.CurrentM5)
+	}
+	// The post-reset shape's boot is a recorded runtime decision, not a pin:
+	// plan and apply of the bound abandon shape take the accepted boot and
+	// its acceptance digest (both or neither); AcceptBoot refuses them for
+	// every shape that runs on its pinned boot.
+	if set["accepted-boot-id"] || set["boot-acceptance-sha256"] {
+		if !set["accepted-boot-id"] || !set["boot-acceptance-sha256"] {
+			return errors.New("--accepted-boot-id and --boot-acceptance-sha256 go together")
+		}
+		if mode != "plan" && mode != "apply" {
+			return fmt.Errorf("%s does not accept --accepted-boot-id", mode)
+		}
+		if err := m3teardown.AcceptBoot(*acceptedBoot, *acceptance); err != nil {
+			return err
+		}
+	}
+	boots := []string(nil)
+	if set["abandon"] {
+		boots = []string{"accepted-boot-id", "boot-acceptance-sha256"}
 	}
 	only := func(required []string, optional ...string) error {
 		want := map[string]bool{}
@@ -102,7 +123,7 @@ func run(args []string, out io.Writer) error {
 		}
 		return err
 	case "plan":
-		if err := only([]string{"boot-id", "revocation", "database"}, "abandon"); err != nil {
+		if err := only(append([]string{"boot-id", "revocation", "database"}, boots...), "abandon"); err != nil {
 			return err
 		}
 		// M5-H8: an explicit decision; `--database=` is not one.
@@ -110,7 +131,7 @@ func run(args []string, out io.Writer) error {
 			return errors.New("--database must be keep or drop (M5-H8 has no default)")
 		}
 	case "apply":
-		if err := only([]string{"manifest-sha256"}, "abandon"); err != nil {
+		if err := only(append([]string{"manifest-sha256"}, boots...), "abandon"); err != nil {
 			return err
 		}
 	default:

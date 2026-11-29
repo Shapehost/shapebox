@@ -252,6 +252,9 @@ func (e *Env) checkIdentity(ctx context.Context) error {
 	if id.Hostname != Hostname || id.ProductUUID != VMUUID {
 		return fmt.Errorf("wrong host %q uuid %q", id.Hostname, id.ProductUUID)
 	}
+	if err := coldBootAccepted(); err != nil {
+		return err
+	}
 	if id.BootID != runBootID() {
 		return fmt.Errorf("refusing boot %s: teardown is bound to boot %s only", id.BootID, runBootID())
 	}

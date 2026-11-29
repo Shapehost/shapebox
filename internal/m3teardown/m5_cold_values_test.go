@@ -11,7 +11,25 @@ import (
 // The post-reset form of the W3″ shape (w3pp-e4-cold, runbook "M-C
 // post-reset route"): every value is w3pp-e4's but the name, the quarantine
 // name, the live VMM (gone) and the cold form, whose values are the
-// m5-obs-reboot and M-C r2 evidence lines.
+// m5-obs-reboot and M-C r2 evidence lines. The cold form pins no boot: the
+// teardown runs on the coordinator-accepted boot (AcceptBoot).
+
+// coldTestBoot and coldTestAcceptance stand for the coordinator's recorded
+// acceptance of a post-reset boot; coldOtherBoot is a boot nobody accepted.
+const (
+	coldTestBoot       = "5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b"
+	coldTestAcceptance = "4c1d2f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"
+	coldOtherBoot      = "c1613882-bc6d-4db9-8b52-352ee9565fe3"
+)
+
+// useColdAccepted selects the post-reset shape with coldTestBoot accepted.
+func useColdAccepted(t *testing.T) {
+	t.Helper()
+	useInstall(t, InstallM5W3ppColdAbandon)
+	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestM5W3ppColdAbandonValues(t *testing.T) {
 	a, w := w3ppColdAbandon, w3ppAbandon
@@ -28,7 +46,7 @@ func TestM5W3ppColdAbandonValues(t *testing.T) {
 	if &a.OwnerRecords[0] == &w.OwnerRecords[0] || reflect.ValueOf(a.Artifacts).Pointer() == reflect.ValueOf(w.Artifacts).Pointer() {
 		t.Fatal("the post-reset shape aliases w3pp-e4's slices or maps")
 	}
-	want := ColdForm{BootID: "a185ab02-cb3d-4dd0-a176-66f6d902332f", RuntimeUID: 200000, RuntimeGID: 200000, HeldClaim: "833f57058976630f998b5fa73aa01e71",
+	want := ColdForm{RuntimeUID: 200000, RuntimeGID: 200000, HeldClaim: "833f57058976630f998b5fa73aa01e71",
 		SuspendIntentBytes: 2451, SnapshotStateBytes: 14749}
 	if *a.Cold != want {
 		t.Fatalf("cold form %+v", *a.Cold)
@@ -53,7 +71,14 @@ func TestM5W3ppColdAbandonValues(t *testing.T) {
 	if err := m5Unpinned(); err != nil {
 		t.Fatal(err)
 	}
-	if runBootID() != want.BootID || BootID != in.BootID || drainClaim() != want.HeldClaim || heldClaim() != "" || liveVMMForm() != nil || coldForm() == nil {
+	// No boot until the coordinator's acceptance is given.
+	if runBootID() != "" || coldBootAccepted() == nil {
+		t.Fatalf("run boot %q before the acceptance", runBootID())
+	}
+	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
+		t.Fatal(err)
+	}
+	if runBootID() != coldTestBoot || coldBootAccepted() != nil || BootID != in.BootID || drainClaim() != want.HeldClaim || heldClaim() != "" || liveVMMForm() != nil || coldForm() == nil {
 		t.Fatalf("run boot %s, installation boot %s, drain claim %s", runBootID(), BootID, drainClaim())
 	}
 	if labLoopDevice() != m5().LoopDevice {
@@ -64,7 +89,7 @@ func TestM5W3ppColdAbandonValues(t *testing.T) {
 		t.Fatal("the bound read-only loop device")
 	}
 	useInstall(t, InstallM5W3ppAbandon)
-	if coldLoop != "" || runBootID() != BootID || drainClaim() != w.Owner || coldForm() != nil || labLoopDevice() != m5().LoopDevice {
+	if coldLoop != "" || acceptedBoot != "" || acceptedBootSHA256 != "" || runBootID() != BootID || drainClaim() != w.Owner || coldForm() != nil || labLoopDevice() != m5().LoopDevice {
 		t.Fatal("w3pp-e4 keeps the installation boot, the live claim and the receipt's loop")
 	}
 }
@@ -84,7 +109,8 @@ func TestM5W3ppColdRunbookRows(t *testing.T) {
 	}
 	sec := rb[start:end]
 	c := w3ppColdAbandon.Cold
-	for _, want := range []string{"`w3pp-e4-cold`", c.BootID, "462f4777", "`" + coldMountOptions + "`", "losetup --find --show --read-only", "2451", "14,749", "536,870,912",
+	for _, want := range []string{"`w3pp-e4-cold`", "ACCEPTED_BOOT", "ACCEPTANCE_SHA", "--accepted-boot-id", "--boot-acceptance-sha256", "boot_acceptance_sha256",
+		"d7a1d856", "a185ab02", "c1613882", "17:28:26Z", "`853f12d1", "462f4777", "`" + coldMountOptions + "`", "losetup --find --show --read-only", "2451", "14,749", "536,870,912",
 		"`" + c.HeldClaim + "`", "`" + RevokedExitCold + "`", "`" + helperCloseCold + "`", "MC-R.1", "MC-R.7", "M5-H5", "M5-H6(h)", "M5-H7", "M5-H8", "M5-H9",
 		"`3b1c5a40", "<pinned at merge>", "VerifyIPv4ForwardingNotPreparedAfterReboot", "reboot_nonregular.go"} {
 		if !strings.Contains(sec, want) {
@@ -216,22 +242,28 @@ func coldTestManifest() *M5Manifest {
 	for _, u := range coldUnits {
 		units[u] = UnitDetail{Result: "success"}
 	}
-	c := &ColdManifest{BootID: w3ppColdAbandon.Cold.BootID, InstallBootID: BootID, LoopDevice: "/dev/loop5", MountOptions: coldMountOptions, Mount: coldTestMount(), DataMount: data,
-		MountPoint: Record{Kind: "dir", Mode: 0o700, Device: 64768}, Forwarding: json.RawMessage(`{"boot_id":"` + w3ppColdAbandon.Cold.BootID + `","values":{"ip_forward":0}}`),
+	c := &ColdManifest{BootID: coldTestBoot, BootAcceptanceSHA256: coldTestAcceptance, InstallBootID: BootID, LoopDevice: "/dev/loop5", MountOptions: coldMountOptions, Mount: coldTestMount(), DataMount: data,
+		MountPoint: Record{Kind: "dir", Mode: 0o700, Device: 64768}, Forwarding: json.RawMessage(`{"boot_id":"` + coldTestBoot + `","values":{"ip_forward":0}}`),
 		Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim, Log: LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}}
 	return &M5Manifest{Cold: c, LabMount: coldTestMount(), DataMount: data, ImageDir: Record{Kind: "dir", Device: 64768}}
 }
 
 // TestColdConsistent: apply re-checks every bound field of the attach.
 func TestColdConsistent(t *testing.T) {
-	useInstall(t, InstallM5W3ppColdAbandon)
+	useColdAccepted(t)
 	if !coldConsistent(coldTestManifest()) {
 		t.Fatal("the planned cold binding refused")
 	}
 	for name, edit := range map[string]func(x *M5Manifest){
-		"no cold binding":   func(x *M5Manifest) { x.Cold = nil },
-		"another boot":      func(x *M5Manifest) { x.Cold.BootID = BootID },
-		"installation boot": func(x *M5Manifest) { x.Cold.InstallBootID = x.Cold.BootID },
+		"no cold binding": func(x *M5Manifest) { x.Cold = nil },
+		"another boot":    func(x *M5Manifest) { x.Cold.BootID = BootID },
+		"a boot not accepted": func(x *M5Manifest) {
+			x.Cold.BootID, x.Cold.Forwarding = coldOtherBoot, json.RawMessage(`{"boot_id":"`+coldOtherBoot+`"}`)
+		},
+		"another acceptance":    func(x *M5Manifest) { x.Cold.BootAcceptanceSHA256 = strings.Repeat("e", 64) },
+		"no acceptance":         func(x *M5Manifest) { x.Cold.BootAcceptanceSHA256 = "" },
+		"forwarding other boot": func(x *M5Manifest) { x.Cold.Forwarding = json.RawMessage(`{"boot_id":"` + coldOtherBoot + `"}`) },
+		"installation boot":     func(x *M5Manifest) { x.Cold.InstallBootID = x.Cold.BootID },
 		"not a loop": func(x *M5Manifest) {
 			x.Cold.LoopDevice, x.Cold.Mount.Source = "/dev/vdb", "/dev/vdb"
 			x.LabMount = x.Cold.Mount
@@ -258,6 +290,28 @@ func TestColdConsistent(t *testing.T) {
 		if coldConsistent(x) {
 			t.Fatalf("%s passed", name)
 		}
+	}
+	// Apply without the acceptance (or with another one) refuses the plan's.
+	acceptedBoot, acceptedBootSHA256 = "", ""
+	if coldConsistent(coldTestManifest()) {
+		t.Fatal("the cold binding passed with no accepted boot")
+	}
+	if err := AcceptBoot(coldTestBoot, strings.Repeat("e", 64)); err != nil || coldConsistent(coldTestManifest()) {
+		t.Fatalf("the cold binding passed under another acceptance digest (%v)", err)
+	}
+	// A recorded acceptance that AcceptBoot could not have made (no boot,
+	// or a digest that is not one) never matches a manifest that repeats it.
+	x := coldTestManifest()
+	x.Cold.BootID, x.Cold.Forwarding = "", json.RawMessage(`{"boot_id":""}`)
+	acceptedBoot, acceptedBootSHA256 = "", coldTestAcceptance
+	if coldConsistent(x) {
+		t.Fatal("a cold binding of no boot passed")
+	}
+	x = coldTestManifest()
+	x.Cold.BootAcceptanceSHA256 = "not-a-digest"
+	acceptedBoot, acceptedBootSHA256 = coldTestBoot, "not-a-digest"
+	if coldConsistent(x) {
+		t.Fatal("a cold binding with a malformed acceptance digest passed")
 	}
 	useInstall(t, InstallM5W3ppAbandon)
 	if coldConsistent(coldTestManifest()) || !coldConsistent(&M5Manifest{}) {
@@ -286,5 +340,148 @@ func TestLabLogCovered(t *testing.T) {
 		if labLogCovered(l) {
 			t.Fatalf("%s passed", name)
 		}
+	}
+}
+
+// TestAcceptBoot: the post-reset shape's boot is the coordinator's recorded
+// acceptance; every other shape refuses an input boot and keeps its pin.
+func TestAcceptBoot(t *testing.T) {
+	useInstall(t, InstallM5W3ppColdAbandon)
+	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
+		t.Fatal(err)
+	}
+	if runBootID() != coldTestBoot || acceptedBootSHA256 != coldTestAcceptance || BootID != "462f4777-1321-45d4-9d3e-eb7388c580bf" {
+		t.Fatalf("run boot %s acceptance %s installation boot %s", runBootID(), acceptedBootSHA256, BootID)
+	}
+	// The same acceptance again is a no-op; another one refuses.
+	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range [][2]string{{coldOtherBoot, coldTestAcceptance}, {coldTestBoot, strings.Repeat("e", 64)}} {
+		if err := AcceptBoot(other[0], other[1]); err == nil || !strings.Contains(err.Error(), "another boot acceptance") {
+			t.Fatalf("%v: %v", other, err)
+		}
+	}
+	if runBootID() != coldTestBoot || acceptedBootSHA256 != coldTestAcceptance {
+		t.Fatal("a refused acceptance changed the recorded one")
+	}
+	// The current lab02 boot of 29 November is acceptable as any other.
+	useInstall(t, InstallM5W3ppColdAbandon)
+	if err := AcceptBoot(coldOtherBoot, coldTestAcceptance); err != nil || runBootID() != coldOtherBoot {
+		t.Fatalf("%v (run boot %s)", err, runBootID())
+	}
+	for name, c := range map[string]struct{ boot, sha, want string }{
+		"uppercase":            {strings.ToUpper(coldTestBoot), coldTestAcceptance, "not a canonical boot UUID"},
+		"no dashes":            {strings.ReplaceAll(coldTestBoot, "-", ""), coldTestAcceptance, "not a canonical boot UUID"},
+		"braces":               {"{" + coldTestBoot + "}", coldTestAcceptance, "not a canonical boot UUID"},
+		"a prefix":             {"x" + coldTestBoot, coldTestAcceptance, "not a canonical boot UUID"},
+		"a trailing newline":   {coldTestBoot + "\n", coldTestAcceptance, "not a canonical boot UUID"},
+		"short":                {coldTestBoot[:35], coldTestAcceptance, "not a canonical boot UUID"},
+		"version 1":            {"5f0e3c1a-7b2d-1e8f-9a6b-1c2d3e4f5a6b", coldTestAcceptance, "not a canonical boot UUID"},
+		"another variant":      {"5f0e3c1a-7b2d-4e8f-ca6b-1c2d3e4f5a6b", coldTestAcceptance, "not a canonical boot UUID"},
+		"nil UUID":             {"00000000-0000-0000-0000-000000000000", coldTestAcceptance, "not a canonical boot UUID"},
+		"empty":                {"", coldTestAcceptance, "not a canonical boot UUID"},
+		"M-A and M-B's boot":   {retiredBoots[0], coldTestAcceptance, "retired lab02 boot"},
+		"the install boot":     {retiredBoots[1], coldTestAcceptance, "retired lab02 boot"},
+		"the first post-reset": {retiredBoots[2], coldTestAcceptance, "retired lab02 boot"},
+		"no digest":            {coldTestBoot, "", "SHA-256 (64 lowercase hex digits)"},
+		"a short digest":       {coldTestBoot, coldTestAcceptance[:63], "SHA-256 (64 lowercase hex digits)"},
+		"an uppercase digest":  {coldTestBoot, strings.ToUpper(coldTestAcceptance), "SHA-256 (64 lowercase hex digits)"},
+		"a non-hex digest":     {coldTestBoot, strings.Repeat("g", 64), "SHA-256 (64 lowercase hex digits)"},
+	} {
+		useInstall(t, InstallM5W3ppColdAbandon)
+		if err := AcceptBoot(c.boot, c.sha); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: got %v, want %q", name, err, c.want)
+		}
+		if acceptedBoot != "" || acceptedBootSHA256 != "" || runBootID() != "" || coldBootAccepted() == nil {
+			t.Fatalf("%s: a refused acceptance was recorded", name)
+		}
+	}
+	// The retired list is exactly the runbook's ended lab02 boots, and the
+	// installation boot is one of them.
+	if !reflect.DeepEqual(retiredBoots, []string{"d7a1d856-0f6c-4926-9782-064907e41b68", "462f4777-1321-45d4-9d3e-eb7388c580bf", "a185ab02-cb3d-4dd0-a176-66f6d902332f"}) {
+		t.Fatalf("retired boots %v", retiredBoots)
+	}
+	// The installation boot refuses even if it were not listed.
+	saved := retiredBoots
+	retiredBoots = nil
+	useInstall(t, InstallM5W3ppColdAbandon)
+	err := AcceptBoot(BootID, coldTestAcceptance)
+	retiredBoots = saved
+	if err == nil || !strings.Contains(err.Error(), "is the installation boot") {
+		t.Fatalf("installation boot: %v", err)
+	}
+	// A recorded boot without its digest is not an acceptance.
+	useInstall(t, InstallM5W3ppColdAbandon)
+	acceptedBoot = coldTestBoot
+	if coldBootAccepted() == nil {
+		t.Fatal("a boot without an acceptance digest passed")
+	}
+	// Every other shape runs on its pinned boot and refuses an input boot.
+	for name, in := range map[string]*Installation{
+		"the success path": CurrentM5, "w3pp-e4": InstallM5W3ppAbandon, "w5-i2": InstallM5W5Abandon, "w3c-f4": InstallM5W3cAbandon,
+	} {
+		useInstall(t, in)
+		pinned := runBootID()
+		if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err == nil || !strings.Contains(err.Error(), "post-reset shape only") || !strings.Contains(err.Error(), "pinned boot "+in.BootID) {
+			t.Fatalf("%s: got %v", name, err)
+		}
+		if runBootID() != pinned || pinned != in.BootID || acceptedBoot != "" || coldBootAccepted() != nil {
+			t.Fatalf("%s: run boot %s, pinned %s", name, runBootID(), in.BootID)
+		}
+	}
+	// Use clears an acceptance.
+	useColdAccepted(t)
+	Use(InstallM5W3ppColdAbandon)
+	if acceptedBoot != "" || acceptedBootSHA256 != "" || runBootID() != "" {
+		t.Fatal("Use kept the previous acceptance")
+	}
+	selected = nil
+	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err == nil {
+		t.Fatal("accepted with no installation selected")
+	}
+}
+
+// TestColdDescriptionNamesTheAcceptance: the allowlist states the accepted
+// boot and its digest (a placeholder before them) and the retired boots.
+func TestColdDescriptionNamesTheAcceptance(t *testing.T) {
+	useInstall(t, InstallM5W3ppColdAbandon)
+	before := coldDescription()
+	if !strings.Contains(before, "none given yet") || strings.Contains(before, coldTestBoot) {
+		t.Fatalf("before the acceptance: %s", before)
+	}
+	var b strings.Builder
+	PrintAllowlist(&b)
+	if !strings.Contains(b.String(), "boot <the coordinator-accepted boot> (installed on boot 462f4777") {
+		t.Fatalf("allowlist scope before the acceptance:\n%s", b.String())
+	}
+	useColdAccepted(t)
+	after := coldDescription()
+	for _, want := range append([]string{"the coordinator-accepted boot " + coldTestBoot + " (written acceptance sha256 " + coldTestAcceptance + ")", "no service-network/" + coldTestBoot}, retiredBoots...) {
+		if !strings.Contains(after, want) {
+			t.Fatalf("description lacks %q: %s", want, after)
+		}
+	}
+	b.Reset()
+	PrintAllowlist(&b)
+	if !strings.Contains(b.String(), "boot "+coldTestBoot+" (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)") {
+		t.Fatalf("allowlist scope:\n%s", b.String())
+	}
+}
+
+// TestRetiredBootsEqualThePayload: teardown-run.sh refuses the same retired
+// boots as AcceptBoot, and binds no post-reset boot of its own.
+func TestRetiredBootsEqualThePayload(t *testing.T) {
+	b, err := os.ReadFile("../../scripts/lab/m5_lab02/teardown-run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := string(b)
+	want := "RETIRED_BOOTS='" + strings.Join(retiredBoots, " ") + "'\n"
+	if strings.Count(run, "RETIRED_BOOTS=") != 1 || !strings.Contains(run, want) {
+		t.Fatalf("teardown-run.sh does not carry %q", want)
+	}
+	if strings.Count(run, "\nBOOT=") != 1 || !strings.Contains(run, "BOOT=$ACCEPTED_BOOT") {
+		t.Fatal("teardown-run.sh must pin only the installation boot and take the post-reset boot from ACCEPTED_BOOT")
 	}
 }

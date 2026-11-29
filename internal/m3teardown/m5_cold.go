@@ -18,9 +18,17 @@ package m3teardown
 //
 // For the shape that binds a ColdForm (w3pp-e4-cold only) r4 therefore binds:
 //
-//   - the boot: the teardown runs on ColdForm.BootID, not the installation's
-//     BootID (runBootID); every installation record keeps BootID (the
-//     data-fs receipt, the forwarding journal service-network/<BootID>);
+//   - the boot: the teardown runs on the boot the coordinator accepted in
+//     writing (AcceptBoot: --accepted-boot-id with the SHA-256 of the
+//     written acceptance, --boot-acceptance-sha256), not the installation's
+//     BootID (runBootID). The lab host lost power twice on 28 November, so
+//     the shape pins no boot: the acceptance is the runbook's recorded
+//     runtime decision ("a new boot has been recorded and accepted in
+//     writing by the coordinator"), the value must be a canonical boot UUID
+//     and not a retired boot (retiredBoots), plan binds both values in
+//     m5.cold, and apply takes them again and refuses unless they equal the
+//     manifest's. Every installation record keeps BootID (the data-fs
+//     receipt, the forwarding journal service-network/<BootID>);
 //   - the control plane: the w3pp-e4 open rows exactly (expectedAbandonCP),
 //     read before anything is attached, and again by abandonPlan and at 00
 //     and 06; the node Revoked (checkControlPlane) with #472's revoked.json
@@ -102,10 +110,9 @@ import (
 	"strings"
 )
 
-// ColdForm binds an abandon shape after a host reboot.
+// ColdForm binds an abandon shape after a host reboot. It pins no boot: the
+// teardown runs on the coordinator-accepted boot (AcceptBoot).
 type ColdForm struct {
-	// BootID is the boot the teardown runs on.
-	BootID string
 	// RuntimeUID and RuntimeGID own the dead jail's snapshot outputs.
 	RuntimeUID uint32
 	RuntimeGID uint32
@@ -142,13 +149,89 @@ func coldForm() *ColdForm {
 	return nil
 }
 
+// retiredBoots are lab02's boots that ended (runbook: M-A and M-B on
+// d7a1d856…, the W2″ installation and M-C r2 on 462f4777…, the first
+// post-reset route on a185ab02…, ended by the lab host's power loss of 28
+// November 17:28:26Z). No acceptance names one of them; teardown-run.sh
+// carries the same list (TestRetiredBootsEqualThePayload).
+var retiredBoots = []string{
+	"d7a1d856-0f6c-4926-9782-064907e41b68",
+	"462f4777-1321-45d4-9d3e-eb7388c580bf",
+	"a185ab02-cb3d-4dd0-a176-66f6d902332f",
+}
+
+// canonicalBoot is the kernel's boot_id form: a random (version 4, RFC 4122
+// variant) UUID in lowercase 8-4-4-4-12 hex.
+var canonicalBoot = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// acceptedBoot and acceptedBootSHA256 are the cold shape's run boot and the
+// SHA-256 of the coordinator's written acceptance of it (AcceptBoot); Use
+// clears both.
+var acceptedBoot, acceptedBootSHA256 string
+
+// AcceptBoot records the coordinator-accepted boot of the selected
+// installation's post-reset shape and the SHA-256 of the written acceptance
+// (the text file in the window's evidence). It refuses for every shape
+// without a cold form (the success path, w3c-f4, w5-i2, w3pp-e4: each runs
+// on its pinned boot), a value that is not a canonical boot UUID, a retired
+// boot, the installation boot, an acceptance digest that is not 64 lowercase
+// hex digits, and a second, different acceptance.
+func AcceptBoot(boot, acceptanceSHA256 string) error {
+	if selected == nil {
+		return errors.New("no installation selected")
+	}
+	if coldForm() == nil {
+		name := "the success path"
+		if a := m5Abandon(); a != nil {
+			name = "abandon shape " + a.Name
+		}
+		return fmt.Errorf("refusing: an accepted boot is an input of the post-reset shape only; %s runs on its pinned boot %s", name, BootID)
+	}
+	if !canonicalBoot.MatchString(boot) {
+		return fmt.Errorf("refusing: the accepted boot %q is not a canonical boot UUID (lowercase 8-4-4-4-12, version 4)", boot)
+	}
+	for _, r := range retiredBoots {
+		if boot == r {
+			return fmt.Errorf("refusing: the accepted boot %s is a retired lab02 boot; stop and escalate", boot)
+		}
+	}
+	if boot == BootID {
+		return fmt.Errorf("refusing: the accepted boot %s is the installation boot", boot)
+	}
+	if !hexPin.MatchString(acceptanceSHA256) {
+		return errors.New("refusing: the boot acceptance digest must be the SHA-256 (64 lowercase hex digits) of the coordinator's written acceptance")
+	}
+	if acceptedBoot != "" && (acceptedBoot != boot || acceptedBootSHA256 != acceptanceSHA256) {
+		return errors.New("refusing: another boot acceptance is already recorded for this run")
+	}
+	acceptedBoot, acceptedBootSHA256 = boot, acceptanceSHA256
+	return nil
+}
+
+// coldBootAccepted refuses the cold shape until AcceptBoot recorded its boot.
+func coldBootAccepted() error {
+	if coldForm() != nil && (acceptedBoot == "" || acceptedBootSHA256 == "") {
+		return errors.New("refusing: the post-reset shape runs only on the coordinator-accepted boot; none was given (--accepted-boot-id with --boot-acceptance-sha256)")
+	}
+	return nil
+}
+
 // runBootID is the boot the teardown runs on: the installation's, or the
-// cold shape's.
+// cold shape's accepted boot ("" until AcceptBoot).
 func runBootID() string {
-	if c := coldForm(); c != nil {
-		return c.BootID
+	if coldForm() != nil {
+		return acceptedBoot
 	}
 	return BootID
+}
+
+// runBootLabel is runBootID for the allowlist: a placeholder before the
+// cold shape's boot is accepted.
+func runBootLabel() string {
+	if b := runBootID(); b != "" {
+		return b
+	}
+	return "<the coordinator-accepted boot>"
 }
 
 // labLoopDevice is the loop device that holds the lab image: the data-fs
@@ -182,10 +265,14 @@ func (a *AbandonSpec) jailIDs() (uint32, uint32, bool) {
 
 // ColdManifest is what plan binds for the cold shape.
 type ColdManifest struct {
-	BootID        string `json:"boot_id"`
-	InstallBootID string `json:"installation_boot_id"`
-	LoopDevice    string `json:"loop_device"`
-	MountOptions  string `json:"mount_options"`
+	BootID string `json:"boot_id"`
+	// BootAcceptanceSHA256 is the SHA-256 of the coordinator's written
+	// acceptance of BootID (MC-R.1); M5-H6(h) names the manifest, so it
+	// covers both.
+	BootAcceptanceSHA256 string `json:"boot_acceptance_sha256"`
+	InstallBootID        string `json:"installation_boot_id"`
+	LoopDevice           string `json:"loop_device"`
+	MountOptions         string `json:"mount_options"`
 	// Mount is the read-only lab mount (also M5Manifest.LabMount);
 	// DataMount the data XFS on this boot (also M5Manifest.DataMount).
 	Mount     LabMount `json:"lab_mount"`
@@ -378,7 +465,7 @@ func (e *Env) coldAttach(ctx context.Context) (*ColdManifest, error) {
 		b, _ := json.Marshal(st.Mounts)
 		return nil, e.coldRelease(ctx, fmt.Errorf("refusing: the lab mount is not one read-only %s XFS mount of %s: %s", coldMountOptions, dev, b))
 	}
-	return &ColdManifest{BootID: runBootID(), InstallBootID: BootID, LoopDevice: dev, MountOptions: coldMountOptions, Mount: st.Mounts[0], DataMount: st.DataMount,
+	return &ColdManifest{BootID: runBootID(), BootAcceptanceSHA256: acceptedBootSHA256, InstallBootID: BootID, LoopDevice: dev, MountOptions: coldMountOptions, Mount: st.Mounts[0], DataMount: st.DataMount,
 		MountPoint: mp, HeldClaim: coldForm().HeldClaim, Log: lg}, nil
 }
 
@@ -574,7 +661,7 @@ func coldConsistent(x *M5Manifest) bool {
 	if c == nil {
 		return true
 	}
-	if b.BootID != c.BootID || b.InstallBootID != BootID || !coldLoopDevice.MatchString(b.LoopDevice) || b.MountOptions != coldMountOptions || !coldMountOK(b.Mount, b.LoopDevice) ||
+	if acceptedBoot == "" || b.BootID != acceptedBoot || !hexPin.MatchString(b.BootAcceptanceSHA256) || b.BootAcceptanceSHA256 != acceptedBootSHA256 || b.InstallBootID != BootID || !coldLoopDevice.MatchString(b.LoopDevice) || b.MountOptions != coldMountOptions || !coldMountOK(b.Mount, b.LoopDevice) ||
 		!reflect.DeepEqual(x.LabMount, b.Mount) || !reflect.DeepEqual(x.DataMount, b.DataMount) || b.DataMount.Source != m5().SharedSource || b.HeldClaim != c.HeldClaim ||
 		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) || !labLogCovered(b.Log) {
 		return false
@@ -587,7 +674,7 @@ func coldConsistent(x *M5Manifest) bool {
 	var s struct {
 		BootID string `json:"boot_id"`
 	}
-	return json.Unmarshal(b.Forwarding, &s) == nil && s.BootID == c.BootID
+	return json.Unmarshal(b.Forwarding, &s) == nil && s.BootID == acceptedBoot
 }
 
 // coldSpecials is specialsThisBoot for the cold shape: the jailer made the
@@ -612,6 +699,10 @@ func coldDescription() string {
 	if c == nil {
 		return ""
 	}
-	return fmt.Sprintf("binding: ABANDON %s post-reset form: runs on boot %s only (the installation's records keep boot %s); the node, helper and network units inactive/dead and never started on this boot (no exec record), re-checked before every changing step; no live VMM (process guard, network absence and the idle jail probe from plan on); plan attaches %s read-only (losetup --find --show --read-only) and mounts it at %s with %s, after finding no loop device and nothing mounted and the mount point the empty root 0700 directory on the data XFS; every plan refusal unmounts and detaches it; the device, mount ID and options are bound and re-checked until 09b/09c; the open rows read before the attach; forwarding: no preparation on this boot (no service-network/%s), exactly boot %s's completed preparation, the live IPv4 settings and interface names equal to its recorded pre-preparation state (no held-network exemption, no network-recover at 03); the drain without %v with the dead claim %s recorded; no 02q (nothing on the lab filesystem is changed), the owner archived at its workspace path; the intent exactly %d bytes, the snapshot state exactly %d bytes",
-		m5Abandon().Name, c.BootID, BootID, m5().Image, labMount(), coldMountOptions, c.BootID, BootID, abandonSkip(m5Abandon()), c.HeldClaim, c.SuspendIntentBytes, c.SnapshotStateBytes)
+	accepted := "the boot the coordinator accepted in writing (--accepted-boot-id with --boot-acceptance-sha256, the SHA-256 of the written acceptance; none given yet)"
+	if acceptedBoot != "" {
+		accepted = fmt.Sprintf("the coordinator-accepted boot %s (written acceptance sha256 %s)", acceptedBoot, acceptedBootSHA256)
+	}
+	return fmt.Sprintf("binding: ABANDON %s post-reset form: runs on %s only, both bound in the manifest's m5.cold and given again to apply; never on a retired boot %v (the installation's records keep boot %s); the node, helper and network units inactive/dead and never started on this boot (no exec record), re-checked before every changing step; no live VMM (process guard, network absence and the idle jail probe from plan on); plan attaches %s read-only (losetup --find --show --read-only) and mounts it at %s with %s, after finding no loop device and nothing mounted and the mount point the empty root 0700 directory on the data XFS; every plan refusal unmounts and detaches it; the device, mount ID and options are bound and re-checked until 09b/09c; the open rows read before the attach; forwarding: no preparation on this boot (no service-network/%s), exactly boot %s's completed preparation, the live IPv4 settings and interface names equal to its recorded pre-preparation state (no held-network exemption, no network-recover at 03); the drain without %v with the dead claim %s recorded; no 02q (nothing on the lab filesystem is changed), the owner archived at its workspace path; the intent exactly %d bytes, the snapshot state exactly %d bytes",
+		m5Abandon().Name, accepted, retiredBoots, BootID, m5().Image, labMount(), coldMountOptions, runBootLabel(), BootID, abandonSkip(m5Abandon()), c.HeldClaim, c.SuspendIntentBytes, c.SnapshotStateBytes)
 }

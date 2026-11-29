@@ -27,11 +27,12 @@ case "${WHAT-}" in dirs|replace|binary|decision) ;; *) refuse 'WHAT must be prep
 S=/opt/agents-cloud-lab/m5-teardown-20261127
 B=$S/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40'
-# The r4 binaries an earlier reviewed pin staged and a refused plan left
-# unused on this stage: 3b1c5a40… (#788's merge 522e1e30, the 28 November
-# M-C r2 attempt).
-SUPERSEDED_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d'
+TEARDOWN_SHA='<pinned at merge>'
+# The r4 binaries an earlier reviewed pin staged, or pinned for staging, that
+# an unused stage may hold: 3b1c5a40… (#788's merge 522e1e30, left by the
+# refused 28 November M-C r2 attempt) and 853f12d1… (#810's merge 6af00a44,
+# the first post-reset route, pinned by #812; its window never sent).
+SUPERSEDED_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d 853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40'
 set -e
 umask 077
 case "$WHAT" in

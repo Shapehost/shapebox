@@ -67,6 +67,11 @@ func newM5W3ppColdFixture(t *testing.T) *coldFixture {
 	}
 	useM5W3ppColdAbandon(t)
 	f := newFixtureCP(t, labCPID)
+	// The coordinator's recorded acceptance of the post-reset boot (MC-R.1),
+	// after the fixture's own Use.
+	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
+		t.Fatal(err)
+	}
 	oldMisc := procMisc
 	procMisc = filepath.Join(t.TempDir(), "misc")
 	t.Cleanup(func() { procMisc = oldMisc })
@@ -140,7 +145,7 @@ func newM5W3ppColdFixture(t *testing.T) *coldFixture {
 	// The reset: no process of the installation but the CP, every unit
 	// never started, no network object, the lab tree back in the image.
 	h := f.host
-	h.id.BootID = a.Cold.BootID
+	h.id.BootID = coldTestBoot
 	delete(h.procs, nodePID)
 	delete(h.procs, helperPID)
 	h.running = remove(remove(h.running, NodeUnit), HelperUnit)
@@ -155,7 +160,7 @@ func newM5W3ppColdFixture(t *testing.T) *coldFixture {
 	h.netns = []string{"lab-unrelated"}
 	h.fw = FirewallState{}
 	h.fwd = "cold"
-	h.lab.coldFwd = coldForwardingJSON(a.Cold.BootID)
+	h.lab.coldFwd = coldForwardingJSON(coldTestBoot)
 	if err = os.Rename(f.env.path(labMount()), f.env.path(coldImageTree)); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +215,7 @@ func itoa[T ~int64 | ~uint64 | ~uint32](v T) string {
 }
 
 func (cf *coldFixture) planCold() (string, *Manifest, error) {
-	return cf.env.Plan(context.Background(), PlanOptions{BootID: cf.a.Cold.BootID, Revocation: RevocationRevoked, Database: DatabaseDrop})
+	return cf.env.Plan(context.Background(), PlanOptions{BootID: coldTestBoot, Revocation: RevocationRevoked, Database: DatabaseDrop})
 }
 
 func (cf *coldFixture) mustPlanCold() (string, *Manifest) {
@@ -260,12 +265,12 @@ func TestM5W3ppColdEndToEnd(t *testing.T) {
 		t.Fatalf("plan's attach: attaches %d mounts %d", l.attaches, l.mounts)
 	}
 	c := m.M5.Cold
-	if c == nil || c.Log != (LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}) || c.BootID != a.Cold.BootID || c.InstallBootID != BootID || c.LoopDevice != "/dev/loop5" || c.MountOptions != coldMountOptions ||
+	if c == nil || c.Log != (LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}) || c.BootID != coldTestBoot || c.BootAcceptanceSHA256 != coldTestAcceptance || c.InstallBootID != BootID || c.LoopDevice != "/dev/loop5" || c.MountOptions != coldMountOptions ||
 		c.Mount.MountID != coldMountedID || c.DataMount.MountID != coldNewDataID || !reflect.DeepEqual(m.M5.LabMount, c.Mount) || c.HeldClaim != a.Owner ||
 		!sameJSON(c.Forwarding, l.coldFwd) || len(c.Units) != 3 || c.MountPoint.Kind != "dir" || c.MountPoint.Mode != 0o700 {
 		t.Fatalf("cold binding %+v", c)
 	}
-	if m.BootID != a.Cold.BootID || m.M5.LiveVMM != nil || m.M5.RevokedExit != RevokedExitCold || !m.M5.RevokedSeen || m.M5.Abandon == nil || m.M5.Abandon.Name != "w3pp-e4-cold" ||
+	if m.BootID != coldTestBoot || m.M5.LiveVMM != nil || m.M5.RevokedExit != RevokedExitCold || !m.M5.RevokedSeen || m.M5.Abandon == nil || m.M5.Abandon.Name != "w3pp-e4-cold" ||
 		!reflect.DeepEqual(m.M5.Abandon.CP, expectedAbandonCP(a)) || m.M5.Transition != w3ppAbandonTransition {
 		t.Fatalf("manifest %+v / %+v", m.M5, m.M5.Abandon)
 	}
@@ -295,7 +300,7 @@ func TestM5W3ppColdEndToEnd(t *testing.T) {
 	if ok, _ := exists(cf.env.path(StateDir + "/" + stepsDirName + "/" + stepQuarantine + ".intent.json")); ok {
 		t.Fatal("02q ran on the read-only lab filesystem")
 	}
-	if r.BootID != a.Cold.BootID || r.M5 == nil || r.M5.HelperClose != helperCloseCold || !reflect.DeepEqual(r.M5.Cold, m.M5.Cold) || r.M5.Abandon == nil ||
+	if r.BootID != coldTestBoot || r.M5 == nil || r.M5.HelperClose != helperCloseCold || !reflect.DeepEqual(r.M5.Cold, m.M5.Cold) || r.M5.Abandon == nil ||
 		r.M5.Abandon.Quarantine != "" || len(r.M5.Abandon.Moved) != 0 || r.M5.Abandon.Quarantined != m.M5.Abandon.Owner || !r.M5.Unmounted || !r.M5.LoopDetached || !r.M5.ImageRemoved ||
 		r.Database != DatabaseDrop || r.DatabasePresent || !sameJSON(r.ForwardingSnapshot, l.coldFwd) {
 		t.Fatalf("receipt %+v / %+v", r.M5, r.M5.Abandon)
@@ -368,6 +373,10 @@ func TestM5W3ppColdPlanRefusesBeforeTheAttach(t *testing.T) {
 	}{
 		{"the installation boot", func(cf *coldFixture) { cf.host.id.BootID = BootID }, "refusing boot"},
 		{"another boot", func(cf *coldFixture) { cf.host.id.BootID = "00000000-0000-0000-0000-000000000000" }, "refusing boot"},
+		// A boot the coordinator did not accept: the next power loss's.
+		{"a boot not accepted", func(cf *coldFixture) { cf.host.id.BootID = coldOtherBoot }, "refusing boot " + coldOtherBoot + ": teardown is bound to boot " + coldTestBoot},
+		// The retired post-reset boot refuses too.
+		{"the first post-reset boot", func(cf *coldFixture) { cf.host.id.BootID = retiredBoots[2] }, "refusing boot"},
 		{"the helper started", func(cf *coldFixture) {
 			u := cf.host.units[HelperUnit]
 			u.ActiveState, u.SubState, u.MainPID = "active", "running", helperPID
@@ -433,13 +442,37 @@ func TestM5W3ppColdPlanRefusesBeforeTheAttach(t *testing.T) {
 	t.Run("the installation boot's --boot-id", func(t *testing.T) {
 		cf := newM5W3ppColdFixture(t)
 		_, _, err := cf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop})
-		if err == nil || !strings.Contains(err.Error(), "plan is bound to boot "+cf.a.Cold.BootID) || cf.host.lab.attaches != 0 {
+		if err == nil || !strings.Contains(err.Error(), "plan is bound to boot "+coldTestBoot) || cf.host.lab.attaches != 0 {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("no accepted boot", func(t *testing.T) {
+		cf := newM5W3ppColdFixture(t)
+		acceptedBoot, acceptedBootSHA256 = "", ""
+		for _, b := range []string{coldTestBoot, ""} {
+			_, _, err := cf.env.Plan(context.Background(), PlanOptions{BootID: b, Revocation: RevocationRevoked, Database: DatabaseDrop})
+			if err == nil || !strings.Contains(err.Error(), "coordinator-accepted boot; none was given") || cf.host.lab.attaches != 0 {
+				t.Fatalf("%q: got %v", b, err)
+			}
+		}
+		if err := cf.env.checkIdentity(context.Background()); err == nil || !strings.Contains(err.Error(), "none was given") {
+			t.Fatalf("identity without an accepted boot: %v", err)
+		}
+	})
+	t.Run("an accepted boot lab02 is not on", func(t *testing.T) {
+		cf := newM5W3ppColdFixture(t)
+		acceptedBoot, acceptedBootSHA256 = "", ""
+		if err := AcceptBoot(coldOtherBoot, coldTestAcceptance); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := cf.env.Plan(context.Background(), PlanOptions{BootID: coldOtherBoot, Revocation: RevocationRevoked, Database: DatabaseDrop})
+		if err == nil || !strings.Contains(err.Error(), "refusing boot "+coldTestBoot+": teardown is bound to boot "+coldOtherBoot) || cf.host.lab.attaches != 0 {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("keep or not-reached", func(t *testing.T) {
 		cf := newM5W3ppColdFixture(t)
-		for _, o := range []PlanOptions{{BootID: cf.a.Cold.BootID, Revocation: RevocationRevoked, Database: DatabaseKeep}, {BootID: cf.a.Cold.BootID, Revocation: RevocationNotReached, Database: DatabaseDrop}} {
+		for _, o := range []PlanOptions{{BootID: coldTestBoot, Revocation: RevocationRevoked, Database: DatabaseKeep}, {BootID: coldTestBoot, Revocation: RevocationNotReached, Database: DatabaseDrop}} {
 			if _, _, err := cf.env.Plan(context.Background(), o); err == nil || cf.host.lab.attaches != 0 {
 				t.Fatalf("%+v planned or attached: %v", o, err)
 			}
@@ -510,7 +543,7 @@ func TestM5W3ppColdPlanReleasesOnEveryRefusal(t *testing.T) {
 		}, "not Firecracker's"},
 		{"no revoked.json", func(cf *coldFixture) { os.Remove(cf.env.path(coldImageTree + "/service-agent/revoked.json")) }, "revoked.json"},
 		{"a journal for this boot", func(cf *coldFixture) {
-			cf.dir(coldImageTree+"/service-network/"+cf.a.Cold.BootID, 0o700)
+			cf.dir(coldImageTree+"/service-network/"+coldTestBoot, 0o700)
 		}, "unexpected"},
 		{"a quarantine", func(cf *coldFixture) { cf.dir(coldImageTree+"/"+cf.a.Quarantine, 0o700) }, "already exists on the lab filesystem"},
 		{"an extra fleet entry", func(cf *coldFixture) {
@@ -612,7 +645,7 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 		}, "not the never-started form", ""},
 		{"another boot", func(cf *coldFixture) { cf.host.id.BootID = BootID }, "refusing boot", ""},
 		{"the forwarding changed", func(cf *coldFixture) {
-			cf.host.lab.coldFwd = json.RawMessage(`{"boot_id":"` + cf.a.Cold.BootID + `","values":{"ip_forward":1}}`)
+			cf.host.lab.coldFwd = json.RawMessage(`{"boot_id":"` + coldTestBoot + `","values":{"ip_forward":1}}`)
 		}, "forwarding state changed since plan", stepRecheck},
 		{"remounted", func(cf *coldFixture) { cf.host.lab.mountID = "40" }, "not the planned read-only mount", ""},
 		{"remounted rw", func(cf *coldFixture) { cf.host.lab.roMount = false }, "not the planned read-only mount", ""},
@@ -652,6 +685,63 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 			}
 		})
 	}
+	// The accepted boot and its acceptance digest are the manifest's: apply
+	// given another value, or none, refuses before any step.
+	for name, accept := range map[string][2]string{
+		"another accepted boot":     {coldOtherBoot, coldTestAcceptance},
+		"another acceptance digest": {coldTestBoot, strings.Repeat("e", 64)},
+		"no accepted boot":          {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cf := newM5W3ppColdFixture(t)
+			sha, _ := cf.mustPlanCold()
+			acceptedBoot, acceptedBootSHA256 = "", ""
+			if accept[0] != "" {
+				if err := AcceptBoot(accept[0], accept[1]); err != nil {
+					t.Fatal(err)
+				}
+				cf.host.id.BootID = accept[0]
+			}
+			_, err := cf.apply(sha)
+			if err == nil {
+				t.Fatal("applied")
+			}
+			if ok, _, _ := cf.env.readStep(stepRecheck, "done", sha); ok {
+				t.Fatalf("00 ran: %v", err)
+			}
+			if l := cf.host.lab; !l.attached || !l.mounted || l.unmounts != 0 || !cf.host.catalog.DatabaseExists {
+				t.Fatal("apply changed something before refusing")
+			}
+		})
+	}
+	// 00 and 03 re-check the boot: lab02 on any other boot (a power loss
+	// after the plan) refuses there, with nothing removed.
+	for _, step := range []string{stepRecheck, stepForwarding} {
+		t.Run("a boot change before "+step, func(t *testing.T) {
+			cf := newM5W3ppColdFixture(t)
+			sha, _ := cf.mustPlanCold()
+			if step == stepRecheck {
+				cf.host.id.BootID = coldOtherBoot
+			} else {
+				cf.env.Fault = func(p string) error {
+					if p == stepHelperStop+":after-gone" {
+						cf.host.id.BootID = coldOtherBoot
+					}
+					return nil
+				}
+			}
+			_, err := cf.apply(sha)
+			if err == nil || !strings.HasPrefix(err.Error(), step+": ") || !strings.Contains(err.Error(), "refusing boot "+coldOtherBoot) {
+				t.Fatalf("got %v, want a boot refusal at %s", err, step)
+			}
+			if ok, _, _ := cf.env.readStep(step, "done", sha); ok {
+				t.Fatalf("%s completed on another boot", step)
+			}
+			if l := cf.host.lab; !l.attached || !l.mounted || l.unmounts != 0 || !cf.host.catalog.DatabaseExists || cf.host.stops[CPUnit] != 0 {
+				t.Fatal("apply changed something before refusing")
+			}
+		})
+	}
 	t.Run("a manifest of the pre-reset shape", func(t *testing.T) {
 		cf := newM5W3ppColdFixture(t)
 		sha, _ := cf.mustPlanCold()
@@ -681,7 +771,7 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 			if p == stepHelperStop+":after-gone" {
 				// Still the post-reboot form (an interface recreated with
 				// another index passes the verifier), but not the plan's.
-				cf.host.lab.coldFwd = json.RawMessage(`{"boot_id":"` + cf.a.Cold.BootID + `","interfaces":{"ens3":9}}`)
+				cf.host.lab.coldFwd = json.RawMessage(`{"boot_id":"` + coldTestBoot + `","interfaces":{"ens3":9}}`)
 			}
 			return nil
 		}
@@ -705,6 +795,10 @@ func TestM5W3ppColdApplyRefusesDrift(t *testing.T) {
 			"a started unit": func(m map[string]any) {
 				m["cold"].(map[string]any)["units_never_started"].(map[string]any)[HelperUnit].(map[string]any)["exec_main_pid"] = 7
 			},
+			// The acceptance the coordinator's M5-H6(h) go-ahead covers.
+			"another accepted boot":     func(m map[string]any) { m["cold"].(map[string]any)["boot_id"] = coldOtherBoot },
+			"another acceptance digest": func(m map[string]any) { m["cold"].(map[string]any)["boot_acceptance_sha256"] = strings.Repeat("e", 64) },
+			"no acceptance digest":      func(m map[string]any) { delete(m["cold"].(map[string]any), "boot_acceptance_sha256") },
 		} {
 			t.Run(name, func(t *testing.T) {
 				cf := newM5W3ppColdFixture(t)
