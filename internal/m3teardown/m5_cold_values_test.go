@@ -299,6 +299,20 @@ func TestColdConsistent(t *testing.T) {
 	if err := AcceptBoot(coldTestBoot, strings.Repeat("e", 64)); err != nil || coldConsistent(coldTestManifest()) {
 		t.Fatalf("the cold binding passed under another acceptance digest (%v)", err)
 	}
+	// A recorded acceptance that AcceptBoot could not have made (no boot,
+	// or a digest that is not one) never matches a manifest that repeats it.
+	x := coldTestManifest()
+	x.Cold.BootID, x.Cold.Forwarding = "", json.RawMessage(`{"boot_id":""}`)
+	acceptedBoot, acceptedBootSHA256 = "", coldTestAcceptance
+	if coldConsistent(x) {
+		t.Fatal("a cold binding of no boot passed")
+	}
+	x = coldTestManifest()
+	x.Cold.BootAcceptanceSHA256 = "not-a-digest"
+	acceptedBoot, acceptedBootSHA256 = coldTestBoot, "not-a-digest"
+	if coldConsistent(x) {
+		t.Fatal("a cold binding with a malformed acceptance digest passed")
+	}
 	useInstall(t, InstallM5W3ppAbandon)
 	if coldConsistent(coldTestManifest()) || !coldConsistent(&M5Manifest{}) {
 		t.Fatal("w3pp-e4 binds no cold form")
@@ -360,6 +374,7 @@ func TestAcceptBoot(t *testing.T) {
 		"uppercase":            {strings.ToUpper(coldTestBoot), coldTestAcceptance, "not a canonical boot UUID"},
 		"no dashes":            {strings.ReplaceAll(coldTestBoot, "-", ""), coldTestAcceptance, "not a canonical boot UUID"},
 		"braces":               {"{" + coldTestBoot + "}", coldTestAcceptance, "not a canonical boot UUID"},
+		"a prefix":             {"x" + coldTestBoot, coldTestAcceptance, "not a canonical boot UUID"},
 		"a trailing newline":   {coldTestBoot + "\n", coldTestAcceptance, "not a canonical boot UUID"},
 		"short":                {coldTestBoot[:35], coldTestAcceptance, "not a canonical boot UUID"},
 		"version 1":            {"5f0e3c1a-7b2d-1e8f-9a6b-1c2d3e4f5a6b", coldTestAcceptance, "not a canonical boot UUID"},
@@ -395,6 +410,12 @@ func TestAcceptBoot(t *testing.T) {
 	retiredBoots = saved
 	if err == nil || !strings.Contains(err.Error(), "is the installation boot") {
 		t.Fatalf("installation boot: %v", err)
+	}
+	// A recorded boot without its digest is not an acceptance.
+	useInstall(t, InstallM5W3ppColdAbandon)
+	acceptedBoot = coldTestBoot
+	if coldBootAccepted() == nil {
+		t.Fatal("a boot without an acceptance digest passed")
 	}
 	// Every other shape runs on its pinned boot and refuses an input boot.
 	for name, in := range map[string]*Installation{
