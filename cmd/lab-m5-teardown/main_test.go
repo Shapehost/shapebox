@@ -154,7 +154,7 @@ func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{"installation: m5-20261127\n", "ABANDON w3pp-e4-cold", "18e165293dc108eebe67b43ae7f0e966", "1189de3d0c794ec624593da772dc2cd2 suspending",
 		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "ac_m5_4a3825f4b439", "no G4 fault record, delivery or handoff stage", "suspend-intent.json",
-		"boot a185ab02-cb3d-4dd0-a176-66f6d902332f (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "ro,norecovery,nodev,nosuid,noexec",
+		"boot <the coordinator-accepted boot> (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "none given yet", "ro,norecovery,nodev,nosuid,noexec",
 		"losetup --find --show --read-only", "no network-recover", "no 02q", "exactly 2451 bytes", "exactly 14749 bytes"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist lacks %q:\n%s", want, text)
@@ -172,5 +172,50 @@ func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	}
 	if m3teardown.Selected() != m3teardown.CurrentM5 || strings.Contains(out.String(), "ABANDON") || strings.Contains(out.String(), "a185ab02") {
 		t.Fatal("without --abandon the command must bind the success-path installation")
+	}
+}
+
+// TestAcceptedBootArguments: the accepted boot and its acceptance digest are
+// inputs of plan and apply of the post-reset shape only, both together, and
+// AcceptBoot's refusals reach the command before any host access.
+func TestAcceptedBootArguments(t *testing.T) {
+	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
+	const boot, other = "5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b", "c1613882-bc6d-4db9-8b52-352ee9565fe3"
+	acc := strings.Repeat("4c", 32)
+	man := strings.Repeat("a", 64)
+	plan := func(extra ...string) []string {
+		return append([]string{"plan", "--boot-id", boot, "--revocation", "revoked", "--database", "drop"}, extra...)
+	}
+	apply := func(extra ...string) []string { return append([]string{"apply", "--manifest-sha256", man}, extra...) }
+	cold := []string{"--abandon", "w3pp-e4-cold"}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{plan(cold...), "plan requires --accepted-boot-id"},
+		{apply(cold...), "apply requires --accepted-boot-id"},
+		{plan(append(cold, "--accepted-boot-id", boot)...), "go together"},
+		{plan(append(cold, "--boot-acceptance-sha256", acc)...), "go together"},
+		{apply(append(cold, "--accepted-boot-id", boot)...), "go together"},
+		// The success path and the records run on their pinned boots.
+		{plan("--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), "post-reset shape only; the success path runs on its pinned boot 462f4777"},
+		{apply("--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), "post-reset shape only"},
+		{plan("--abandon", "w3pp-e4", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
+		{plan("--abandon", "w5-i2", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
+		{plan("--abandon", "w3c-f4", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
+		{[]string{"allowlist", "--abandon", "w3pp-e4-cold", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc}, "allowlist does not accept --accepted-boot-id"},
+		{[]string{"parent-compare", "--before", "x", "--after", "y", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc}, "parent-compare does not accept --accepted-boot-id"},
+		{plan(append(cold, "--accepted-boot-id", "a185ab02-cb3d-4dd0-a176-66f6d902332f", "--boot-acceptance-sha256", acc)...), "retired lab02 boot"},
+		{apply(append(cold, "--accepted-boot-id", "462f4777-1321-45d4-9d3e-eb7388c580bf", "--boot-acceptance-sha256", acc)...), "retired lab02 boot"},
+		{plan(append(cold, "--accepted-boot-id", "d7a1d856-0f6c-4926-9782-064907e41b68", "--boot-acceptance-sha256", acc)...), "retired lab02 boot"},
+		{plan(append(cold, "--accepted-boot-id", strings.ToUpper(other), "--boot-acceptance-sha256", acc)...), "not a canonical boot UUID"},
+		{plan(append(cold, "--accepted-boot-id", "", "--boot-acceptance-sha256", acc)...), "not a canonical boot UUID"},
+		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", "")...), "64 lowercase hex digits"},
+		{apply(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc[:62])...), "64 lowercase hex digits"},
+	} {
+		err := run(c.args, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%v: got %v, want %q", c.args, err, c.want)
+		}
 	}
 }

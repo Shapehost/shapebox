@@ -346,6 +346,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 		return "", nil, err
 	}
 	coldLoop = ""
+	if err := coldBootAccepted(); err != nil {
+		return "", nil, err
+	}
 	if o.BootID != runBootID() {
 		return "", nil, fmt.Errorf("plan is bound to boot %s", runBootID())
 	}

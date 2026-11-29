@@ -754,7 +754,9 @@ var InstallM5W3ppAbandon = abandonInstallation(InstallM520261127, &w3ppAbandon)
 // docs/reports/m5-lab02-mc-2026-11-28.md, evidence manifest 87eb441d…): the
 // same open rows, owner, intent, capture and jail as w3ppAbandon, with no
 // live VMM (it died with boot 462f4777…) and the lab filesystem attached
-// read-only by plan on boot a185ab02… (m5_cold.go).
+// read-only by plan on the coordinator-accepted boot (m5_cold.go
+// AcceptBoot: a185ab02… was the first, retired by the lab host's power loss
+// of 28 November 17:28:26Z).
 var w3ppColdAbandon = func() AbandonSpec {
 	a := w3ppAbandon
 	a.Name = "w3pp-e4-cold"
@@ -769,8 +771,6 @@ var w3ppColdAbandon = func() AbandonSpec {
 	a.Policies = []AbandonPolicy{}
 	a.LiveVMM = nil
 	a.Cold = &ColdForm{
-		// m5-obs-reboot state-a (12:43:37Z): boot_id after the reset.
-		BootID: "a185ab02-cb3d-4dd0-a176-66f6d902332f",
 		// The jail's runtime ID (W3″ runtime-g: the VMM ran as 200000).
 		RuntimeUID: 200000,
 		RuntimeGID: 200000,

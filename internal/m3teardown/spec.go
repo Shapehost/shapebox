@@ -390,6 +390,7 @@ func init() { Use(Current) }
 func Use(in *Installation) {
 	selected = in
 	coldLoop = ""
+	acceptedBoot, acceptedBootSHA256 = "", ""
 	ArchiveID = in.Name
 	BootID = in.BootID
 	ReservedNodeID = in.ReservedNodeID
@@ -622,7 +623,7 @@ func PrintAllowlist(w io.Writer) {
 	}
 	fmt.Fprintf(w, "installation: %s\n", in.Name)
 	if coldForm() != nil {
-		fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s (installed on boot %s; post-reset form)\n", in.layout().Label, Hostname, VMUUID, runBootID(), BootID)
+		fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s (installed on boot %s; post-reset form)\n", in.layout().Label, Hostname, VMUUID, runBootLabel(), BootID)
 	} else {
 		fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s\n", in.layout().Label, Hostname, VMUUID, BootID)
 	}
