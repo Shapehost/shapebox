@@ -590,9 +590,11 @@ adds these rules:
   today, for example logout (`internal/auth/auth.go:372`) and preview detach
   (`internal/machines/preview_session.go:385`). S3 and S4 wrap each one in a transaction.
 - **CLI writers need the MAC secret.** `vmctl` paths that write directly to the database
-  (bootstrap, OIDC bind, local recovery, user provisioning) call the same `RecordAndCommit`.
-  They therefore need `audit_mac_key_file`, and they run where that file is readable. When
-  the secret is missing, a CLI refuses the action. It never writes an un-MACed row.
+  (bootstrap, OIDC bind and unbind, local recovery, user provisioning) call the same
+  `RecordAndCommit`. They therefore need `audit_mac_key_file`, and they run where that file
+  is readable. When the secret is missing, a CLI refuses the action. It never writes an
+  un-MACed row. Until S2 adds the MAC no writer has one, so OIDC unbind records its events
+  without it, like the API producers (§8).
 
 **Actions that complete on a node receipt** have no single CP transaction. Machine
 create, stop, delete, snapshot, publication and checkpoint actions are admitted in a user

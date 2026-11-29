@@ -124,9 +124,13 @@ func TestOIDCMappingCLIActualPostgreSQL(t *testing.T) {
 	if e == nil || e.Error() != "OIDC mapping failed or outcome unknown; exact retries are safe" {
 		t.Fatal("unbind with the head held", e)
 	}
-	// The configured timeout, not the command's 30 s deadline, ended it.
+	// The configured timeout, not the command's 30 s deadline, ended it, and
+	// it is read as milliseconds: the command waited about the 200 ms set.
 	if waited > 10*time.Second {
 		t.Fatal("unbind waited past the configured head lock timeout", waited)
+	}
+	if waited < 150*time.Millisecond {
+		t.Fatal("unbind gave up before the configured head lock timeout", waited)
 	}
 	if _, e = s.Authenticate(ctx, oidc.SessionToken); e != nil {
 		t.Fatal("the failed unbind revoked the session", e)
