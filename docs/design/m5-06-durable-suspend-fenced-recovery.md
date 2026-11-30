@@ -366,6 +366,20 @@ admission transaction **and again by T's helper** against its own observation:
    its receipts (§8 S7). The command is `vmctl node checkpoint-class qualify --class … --evidence
    …`, audited and append-only. A class can be revoked. Without a live qualification the CP
    refuses with `class_unqualified`. This is the plan's "explicitly tested matching pools".
+
+   **Bootstrap (the first canary of a class).** The canary that produces this evidence cannot
+   itself need the qualification. A restore admitted with `--class-canary` waives rule 2 only,
+   and only when all of the following hold:
+   - the admitter is an administrator;
+   - the machine belongs to a platform-owned canary project, which an administrator marks as such
+     and which never holds tenant workloads;
+   - the case is C1 (planned move with an E3 relinquish receipt), so no failover is ever a
+     canary;
+   - every other rule of §3.2 and every fence rule of §4 still applies.
+
+   A canary restore never makes the class eligible by itself. Only `checkpoint-class qualify`,
+   citing the canary's receipts, does. A tenant machine can never be admitted with
+   `--class-canary`; it refuses with `class_canary_not_permitted`.
 3. **Host stack clean.** T's CKP-22 guard reports `sanctioned`, not `changed` or `unverified`
    (`internal/machines/host_stack.go:58-69`).
 4. **Ordinary eligibility.** T is `Ready`, qualified, in the project's pool, not in maintenance
@@ -559,7 +573,9 @@ row. Only then does R2 step 5 run. If S answers that a resume claim exists, the 
 2. `begin`: the helper creates an import staging directory for K's checkpoint ID with a durable
    import intent. The intent binds the command digest, the transfer row digest and T's current
    generation. If K's ID already exists in T's checkpoint store, it refuses with
-   `checkpoint_id_present` (this also catches T = S).
+   `checkpoint_id_present` (this also catches T = S). The one exception is a sealed import of K
+   on T that has a **disposal receipt** (§5.4, sealed-import disposal) bound to the same transfer
+   row. Then `begin` proceeds under a new import operation.
 3. `write`: bounded chunks of at most 8 MiB, each with the exact role, index, offset, length and
    digest. The helper re-hashes each one. Network reads happen before the fleet lock, as in
    managed restore (`docs/publication-managed-restore.md:13`).
@@ -632,6 +648,8 @@ The remaining-families design found exactly that gap for the M4 import markers
 - a **settled** `relinquished` checkpoint is a node-held artifact, preserved and never retired;
 - a **settled** imported checkpoint whose resume has exited is an ordinary retired owner;
 - an import staging without a sealed record is refused until the import abort (S6) disposes it;
+- a sealed, never-claimed import from an old boot is refused (`checkpoint_import_unclaimed`) until
+  the sealed-import disposal settles it, and is then accepted as a settled disposal;
 - a claimed but unsettled imported resume is refused as in-flight.
 
 **Cross-node lineage.** The multi-generation reboot contract keeps "cross-node recovery" as a
@@ -649,6 +667,24 @@ the new families, as #791 notes for its suffixes
 unsealed staging by identity under its intent. This is the M4 import-abort pattern
 (`docs/publication-managed-restore.md:29-33`). The CP then releases T's reservation and staging.
 The machine stays on T with K still durable, and the restore can be re-admitted.
+
+**Sealed-import disposal.** A sealed import that was never claimed is not removed by the import
+abort. This happens, for example, when T reboots after seal and before claim. It is handled by a
+separate typed disposal (scope `linux_checkpoint_import_dispose`) under the same rules as other
+disposals (`docs/design/checkpoint-post-pause-recovery.md:710-715`). The helper, under the
+checkpoint owner lock:
+- verifies that the record is K's import for this transfer row (`import.json` digest);
+- verifies that its ownership is version 3 in phase `imported` with **no** `Resume` claim. A
+  claimed import is never disposed here; it follows the ordinary dead-resume or retirement paths;
+- writes a durable disposal intent;
+- removes the artifacts and the record by identity, accepting a missing object only under the
+  intent;
+- returns a receipt.
+
+The claim is unreachable anyway after a reboot, because claim needs `HostBootID ==
+import.HostBootID`. The disposal therefore removes only bytes, never execution authority. The CP
+accepts the receipt, releases the old import's reservation exactly once, and only then admits a
+re-import on T's new boot. The durable copy and the fence on S are untouched.
 
 ## 6. Threats
 
@@ -718,7 +754,7 @@ The machine stays on T with K still durable, and the restore can be re-admitted.
 | R3: crash after the intent, before seal | partial staging | `begin` replay returns the intent; writes resume or replay by role and index; or the import abort disposes the staging by identity |
 | R3: crash between seal stage and rename | the store's existing publish boundaries (`internal/checkpoint/store.go:537`, `:561`, `:565`, `:577`, `:582`) | the existing orphan sweep and replay rules. The import intent decides whether a found sealed record is this import's |
 | R4 claim and launch | the existing claim, lost-ACK and dead-resume recovery, on the imported record | unchanged |
-| T reboot after seal, before claim | imported checkpoint bound to T's old boot | claim refuses on the boot change. The CP must re-import on T's new boot (a new import operation; the staging is collected) or move to T′. RAM never crosses a reboot |
+| T reboot after seal, before claim | imported checkpoint bound to T's old boot | claim refuses on the boot change. The CP first admits the sealed-import disposal (§5.4), which needs ownership `imported` with no claim. After its receipt the CP re-imports on T's new boot (a new import operation) or moves to T′. RAM never crosses a reboot |
 | CP crash anywhere | PostgreSQL rolls back the open transaction | nodes retry. Results are exactly-once by digest |
 
 ### 7.2 Version skew (every wire change is optional)
@@ -774,8 +810,8 @@ earn no credit. Container runs are source evidence only and close no row
 | **S3** class and qualification records | class digest (§3.1) in the helper and the CP; `checkpoint_class_qualifications`; eligibility (§3.2) shown in `vmctl` and the maintenance plan | One test per tuple field: changing it changes the digest, and changing `HostID`/`HostBootID` does not; CKP-22 `changed` refuses; a revoked qualification refuses | none | none |
 | **S4** fence evidence model | `node_fence_targets`, the `system_uuid_sha256` capability, `machine_source_fences`; Part A closure; E1/E2/E3 validation; §4.3 tripwires; typed refusals; audit | A PG matrix for every case of §4.4 and every tripwire of §4.3; an E1 timestamp before Part A closure refused; an old-boot heartbeat after the fence turns it `contradicted`; grant issuance to S refused after the fence row; Q2 admission roles | **one host**: a lab02 window with H-PWR: bind the fence target (libvirt domain UUID equals the node's `product_uuid` digest); `virsh destroy`; capture the domain state and libvirt log digests; record E1; power on; E2 is reported; then a deliberately stale old-boot report is shown refused. **No restore is run** | 1 |
 | **S5** relinquish (E3) | the `relinquished` phase in ownership; helper route and lookup; CP R2a | Crash between the phase write and the receipt; claim after relinquish refused; relinquish refused when a resume claim exists; collection of a relinquished copy only after T's result | covered by S7 | 1–2 |
-| **S6** import on one host (loopback) | helper import scopes, import intent, seal, `import.json`, ownership version 3, `ClaimImported`, the import abort; `CrossHostResumeCommand` | The §7.1 crash matrix for R3/R4; class mismatch at seal and at claim; manifest pin mismatch; an existing checkpoint ID refused; reboot after seal refused at claim; ownership v3 validity mutants (accept the source boot ID; accept the source node generation) | **one host, mechanism only**: on lab02, a **test-only** path imports a durable checkpoint whose **local copy was collected**, as a *different* checkpoint ID under a lab-only flag, refused in release builds, then claims and launches it. Guest continuity (nonce, counter, disk marker) shows the import path is bit-exact. This is **not** cross-host credit (same `HostID`) | 1 |
-| **S7** cross-host restore end to end | R1–R5 in the CP; the transfer row; settlement and S `source_debt`; class-qualification canary | PG state machine, idempotency and concurrency (cross-host admission against local resume, delete and a second cross-host admission); exactly-once reservation moves; the authorization matrix for every new route through real records | **two nodes**: LW18, or lab02 + lab03 under Q1: C1 planned move and C2 failover with E1 (§9) | 2 |
+| **S6** import on one host (loopback) | helper import scopes, import intent, seal, `import.json`, ownership version 3, `ClaimImported`, the import abort, the sealed-import disposal; `CrossHostResumeCommand` | The §7.1 crash matrix for R3/R4; class mismatch at seal and at claim; manifest pin mismatch; an existing checkpoint ID refused; reboot after seal refused at claim, then the disposal, then a re-import admitted; disposal refused for a claimed import; a crash between the disposal's unlinks; ownership v3 validity mutants (accept the source boot ID; accept the source node generation) | **one host, mechanism only**: on lab02, a **test-only** path imports a durable checkpoint whose **local copy was collected**, as a *different* checkpoint ID under a lab-only flag, refused in release builds, then claims and launches it. Guest continuity (nonce, counter, disk marker) shows the import path is bit-exact. This is **not** cross-host credit (same `HostID`) | 1 |
+| **S7** cross-host restore end to end | R1–R5 in the CP; the transfer row; settlement and S `source_debt`; class-qualification canary | `--class-canary` bootstrap: refused for a tenant machine, for C2 and for a non-administrator; the class stays ineligible until `qualify` cites the receipts. PG state machine, idempotency and concurrency (cross-host admission against local resume, delete and a second cross-host admission); exactly-once reservation moves; the authorization matrix for every new route through real records | **two nodes**: LW18, or lab02 + lab03 under Q1: C1 planned move and C2 failover with E1 (§9) | 2 |
 | **S8** reboot inventory and teardown | typed refusals first, then the adapters of §5.4; the next teardown revision binds the new families | Inventory golden tests per settled and unsettled shape; downgrade refusals | on the S7 window: reboot T after a settled import; registration accepts it. Reboot S after C1; the `relinquished` copy is preserved | 2 |
 | **S9** restricted networking; **HUMAN** items | `restricted_ipv4_egress` through the typed rebind on T; E1-auto (Q2), encryption (`aead-v1`, Q3/Q4), the consumption marker (Q8), class relaxation (Q9) | per decision | per decision | 2 |
 
@@ -801,7 +837,8 @@ written from them after S7 merges.
 1. **Fingerprints.** Record each node's compatibility tuple and class digest, the CKP-22 state and
    `system_uuid_sha256`. If the class digests differ, stop: the hosts are not same-class. The
    tuple diff is the result.
-2. **Class canary.** On a fixture machine:
+2. **Class canary.** This uses the bootstrap path of §3.2: a `--class-canary` admission by an
+   administrator, in the platform canary project. On a fixture machine:
    - suspend `--durable`; the CP shows `durable`;
    - C1 planned move A→B (relinquish, import, claim);
    - continuity check: guest boot ID, PID, start ticks, nonce, counter advanced, disk marker;
