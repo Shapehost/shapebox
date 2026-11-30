@@ -492,7 +492,11 @@ The report also contains:
   need the existing lab cleanup inventories after a soak.
 - The canaries check what the harness wrote, at the points it checks. They
   do not check tenant data in general, and a RAM canary only shows that one
-  process and one tmpfs file survived a suspend/resume.
+  process and one tmpfs file survived a suspend/resume. The disk markers are
+  written once, at create, and the RAM canary once per boot, so a rollback
+  to an earlier state that already held them (for example a resume from an
+  older checkpoint generation, or a disk reverted to a snapshot taken after
+  the create) passes; only loss or change of the markers is detected.
 - Step latency comes from settled `operation_transitions` rows. See
   [observability](../observability.md#operation-step-latency) for its
   approximation limits.
