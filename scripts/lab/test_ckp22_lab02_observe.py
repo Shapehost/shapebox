@@ -145,7 +145,7 @@ class Fixture:
 
     def __init__(self, test, state=STATE):
         self.test = test
-        self.dir = Path(tempfile.mkdtemp(prefix='ckp22-'))
+        self.dir = Path(tempfile.mkdtemp(prefix='ckp22-')).resolve()
         test.addCleanup(shutil.rmtree, str(self.dir), True)
         self.root, self.fake, self.bin = self.dir / 'root', self.dir / 'fake', self.dir / 'bin'
         for d in (self.root, self.fake, self.bin):
@@ -223,6 +223,7 @@ class Fixture:
                 self.uid if agent_uid is None else agent_uid, self.gid)),
             ("FIRECRACKER_PIN = '%s'\n" % FC_PIN, "FIRECRACKER_PIN = '%s'\n" % self.fc_sha),
             ("JAILER_PIN = '%s'\n" % JAILER_PIN, "JAILER_PIN = '%s'\n" % self.jailer_sha),
+            ("TRUST_ROOT, TRUSTED_UIDS = '/', (0,)\n", "TRUST_ROOT, TRUSTED_UIDS = %r, (0, %d)\n" % (str(self.root), self.uid)),
         )
         for old, new in subs:
             if isinstance(old, str):
@@ -450,8 +451,8 @@ class Observe(unittest.TestCase):
         self.assertEqual(d['inputs']['host_id_sha256'], sha(MID.encode()))
         self.assertEqual(d['inputs']['cpu_fingerprint_sha256'], CPU_VECTOR_SHA)
         fc = d['inputs']['artifacts']['firecracker']
-        self.assertEqual((fc['sha256'], fc['matches_pin'], fc['pin_is_v1_16_0'], fc['mount_point'], fc['lstat']['kind']),
-                         (f.fc_sha, True, True, False, 'regular'))
+        self.assertEqual((fc['sha256'], fc['matches_pin'], fc['pin_is_v1_16_0'], fc['mount_point'], fc['lstat']['kind'], fc['namespace']),
+                         (f.fc_sha, True, True, False, 'regular', 'trusted'))
         self.assertEqual(d['current']['sha256'], cur)
         self.assertEqual(d['baseline']['present'], False)
         self.assertEqual(d['baseline']['state_dir']['mode'], '0700')
@@ -528,6 +529,41 @@ class Observe(unittest.TestCase):
         d = f.doc()
         self.assertEqual(d['inputs']['artifacts']['jailer']['lstat']['kind'], 'symlink')
         self.assertIsNone(d['inputs']['artifacts']['jailer']['sha256'])
+        self.assertEqual(d['inputs']['artifacts']['jailer']['namespace'], 'untrusted namespace at %s' % f.jailer)
+
+    def test_an_untrusted_artifact_namespace_is_unverified(self):
+        # ObserveHostStack calls trusted() on each pinned file: same bytes, wrong mode or parent.
+        f = Fixture(self)
+        b = f.baseline()
+        f.cp(status('unverified', b['stack_sha256']))
+        for target, mode, where in ((f.fc, 0o777, str(f.fc)), (f.fc, 0o775, str(f.fc)), (f.jailer.parent, 0o777, str(f.jailer.parent)),
+                                    (f.root / 'opt', 0o775, str(f.root / 'opt'))):
+            before = os.stat(str(target)).st_mode & 0o7777
+            os.chmod(str(target), mode)
+            d = f.doc()
+            name = 'jailer' if target != f.fc else 'firecracker'
+            a = d['inputs']['artifacts'][name]
+            self.assertEqual((a['matches_pin'], a['namespace']), (True, 'untrusted namespace at %s' % where))
+            self.assertIn('%s namespace is not trusted: untrusted namespace at %s' % (name, where), d['current_unverified'])
+            self.assertEqual((d['decision']['observer']['state'], d['decision']['agree']), ('unverified', True))
+            os.chmod(str(target), before)
+        self.assertEqual(f.doc()['decision']['observer']['state'], 'sanctioned')
+        os.remove(str(f.jailer))
+        f.jailer.mkdir(mode=0o755)
+        self.assertEqual(f.doc()['inputs']['artifacts']['jailer']['namespace'], 'regular file required')
+        # Without the test account in the owner set, files the test user owns are untrusted (as non-root files are on lab02).
+        g = Fixture(self)
+        g.baseline()
+        t = g.compose({'NODE': NODE, 'STATE': g.rel(STATE)}).replace(
+            "TRUST_ROOT, TRUSTED_UIDS = %r, (0, %d)\n" % (str(g.root), g.uid), "TRUST_ROOT, TRUSTED_UIDS = %r, (0,)\n" % str(g.root))
+        r = subprocess.run([BASH, '-c', t], capture_output=True, text=True, timeout=60,
+                           env=dict(g.env, FAKE_UNAME=json.dumps(g.uname)))
+        d = json.loads(r.stdout)
+        if g.uid != 0:
+            self.assertTrue(d['inputs']['artifacts']['firecracker']['namespace'].startswith('untrusted namespace at '))
+            self.assertEqual(d['decision']['observer']['state'], 'unverified')
+        else:
+            self.assertEqual(d['decision']['observer']['state'], 'sanctioned')
 
     def test_profile_pins_other_than_v1_16_0_are_unverified(self):
         f = Fixture(self)

@@ -103,8 +103,9 @@ It prints the guard's inputs and two decisions:
 
 - `inputs`: the machine ID's SHA-256, the CPU identity digest computed as
   `cpuIdentity` does (`internal/hostruntime/generation_linux.go:37`) with the
-  microcode revisions, the smoke profile's Firecracker/jailer pins and each
-  pinned file's on-disk SHA-256 and mount-point status;
+  microcode revisions, the smoke profile's Firecracker/jailer pins, and each
+  pinned file's on-disk SHA-256, mount-point status and namespace trust (the
+  `trusted` check `ObserveHostStack` applies);
 - `current`: the recomputed stack and its `Stack.SHA256`, or the reasons it is
   unverified;
 - `baseline`: `host-stack-baseline.json`'s identity and fields;

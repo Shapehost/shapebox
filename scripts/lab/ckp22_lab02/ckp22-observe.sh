@@ -17,7 +17,9 @@
 #   per-field summary (vendor, family, model, stepping, model name, microcode
 #   revisions with counts, distinct flag sets); the installed smoke profile's
 #   Firecracker and jailer pins, and for each pinned path its lstat, whether it is
-#   a mount point, and its on-disk SHA-256 against the pin;
+#   a mount point, its on-disk SHA-256 against the pin, and whether its namespace
+#   passes internal/hostruntime trusted (root-owned, no symlink, not group- or
+#   other-writable up to /), as ObserveHostStack requires;
 # - current: the recomputed host stack and its domain-separated SHA-256
 #   (internal/hoststack Stack.SHA256), or null with the reasons it is unverified;
 # - baseline: the state directory's identity; <STATE>/host-stack-baseline.json's
@@ -100,6 +102,8 @@ AGENT_UID = AGENT_GID = 61002
 # internal/hostruntime/profile.go: the Firecracker/jailer v1.16.0 pins.
 FIRECRACKER_PIN = '9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61'
 JAILER_PIN = '86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33'
+# internal/hostruntime trusted: the namespace walk stops at / and admits root-owned entries only.
+TRUST_ROOT, TRUSTED_UIDS = '/', (0,)
 FIELDS = ('architecture', 'cpu', 'firecracker', 'host_id', 'jailer', 'kernel')
 STACK_KEYS = ('version', 'architecture', 'host_id_sha256', 'kernel', 'cpu_fingerprint_sha256', 'firecracker_sha256',
               'jailer_sha256')
@@ -238,6 +242,30 @@ def mount_points():
     return points
 
 
+def trusted(path):
+    """internal/hostruntime trusted(path, false), as ObserveHostStack applies it to each pinned
+    file: every component up to / root-owned, not a symlink and not group- or other-writable,
+    the parents directories and the leaf a regular file. None when trusted, else the reason."""
+    if not path.startswith('/') or os.path.normpath(path) != path:
+        return 'absolute clean path required'
+    p = path
+    while True:
+        try:
+            st = os.lstat(p)
+        except OSError as e:
+            return e.strerror or type(e).__name__
+        if st.st_uid not in TRUSTED_UIDS or stat.S_ISLNK(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o022:
+            return 'untrusted namespace at %s' % clean(p)
+        if p != path:
+            if not stat.S_ISDIR(st.st_mode):
+                return 'directory required'
+        elif not stat.S_ISREG(st.st_mode):
+            return 'regular file required'
+        if p in (TRUST_ROOT, '/'):
+            return None
+        p = os.path.dirname(p)
+
+
 def file_sha256(path, limit):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -331,6 +359,10 @@ for name, pin in (('firecracker', FIRECRACKER_PIN), ('jailer', JAILER_PIN)):
     a['matches_pin'] = a.get('sha256') == a['pin_sha256']
     if not a['matches_pin']:
         unverified.append('%s file does not verify against its pin' % name)
+    reason = trusted(a['path'])
+    a['namespace'] = 'trusted' if reason is None else reason
+    if reason is not None:
+        unverified.append('%s namespace is not trusted: %s' % (name, reason))
     artifacts[name] = a
 inputs['artifacts'] = artifacts
 doc['inputs'] = inputs

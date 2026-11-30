@@ -24,8 +24,10 @@ CKP-22 payloads" (`scripts/lab/test_ckp22_lab02_pins.py`). While that test has
    only as its SHA-256, the `host_id_sha256` of the stack), `/proc/cpuinfo`
    (the CPU identity digest of `internal/hostruntime` `cpuIdentity`, with a
    per-field summary that includes every microcode revision), `uname` (the
-   kernel string), the installed smoke profile's Firecracker/jailer pins and
-   the pinned files' SHA-256 and mount-point status;
+   kernel string), the installed smoke profile's Firecracker/jailer pins, the
+   pinned files' SHA-256 and mount-point status, and whether each pinned file's
+   namespace passes `internal/hostruntime` `trusted` (root-owned, no symlink,
+   not group- or other-writable up to `/`), as `ObserveHostStack` requires;
 4. recomputes the stack's `Stack.SHA256` and the guard decision of
    `internal/hoststack` `Evaluate` from those inputs and
    `<STATE>/host-stack-baseline.json` (read only if it is a regular file of
