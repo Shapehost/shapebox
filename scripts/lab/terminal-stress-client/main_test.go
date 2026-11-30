@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	run        = "lw2-20261201-s1"
+	runID = "lw2-20261201-s1"
 	boot       = "d7a1d856-0f6c-4926-9782-064907e41b68"
 	stressProj = "11111111111111111111111111111111"
 	stressMach = "22222222222222222222222222222222"
@@ -155,8 +155,8 @@ func setup(t *testing.T, mode string) env {
 func (ev env) args(over map[string]string) []string {
 	a := map[string]string{"origin": ev.origin, "ca-file": ev.ca, "receipt": filepath.Join(ev.dir, "receipt.json"),
 		"state-dir": ev.stressState, "project": stressProj, "machine": stressMach, "observer-state-dir": ev.obsState,
-		"observer-project": obsProj, "observer-machine": obsMach, "streams": "4", "duration": "10s", "run": run,
-		"boot-id": boot, "lab-confirm": "s1:" + stressMach + ":" + run}
+		"observer-project": obsProj, "observer-machine": obsMach, "streams": "4", "duration": "10s", "run": runID,
+		"boot-id": boot, "lab-confirm": "s1:" + stressMach + ":" + runID}
 	for k, v := range over {
 		a[k] = v
 	}
@@ -249,7 +249,7 @@ func TestVerdictRules(t *testing.T) {
 func TestRefusesBeforeAnyRequest(t *testing.T) {
 	ev := setup(t, "")
 	for _, over := range []map[string]string{
-		{"lab-confirm": "--lab-confirm=s1:" + stressMach + ":" + run}, {"lab-confirm": "-"}, {"lab-confirm": "s1:" + obsMach + ":" + run},
+		{"lab-confirm": "--lab-confirm=s1:" + stressMach + ":" + runID}, {"lab-confirm": "-"}, {"lab-confirm": "s1:" + obsMach + ":" + runID},
 		{"run": "lw2-2026-1"}, {"boot-id": "-"}, {"streams": "5"}, {"streams": "1"}, {"duration": "121s"}, {"duration": "9s"},
 		{"observer-project": stressProj}, {"observer-machine": stressMach}, {"observer-state-dir": ev.stressState},
 		{"origin": "https://lab02.test:18443"}, {"receipt": "-"}, {"project": "x"},

@@ -262,7 +262,7 @@ class P1Text(unittest.TestCase):
         for key, value in bad:
             r = plain('p1-guest-parser.sh', dict(good, **{key: value}))
             self.assertEqual(r.returncode, 2, (key, value))
-            self.assertTrue(r.stdout.startswith('refused: '), r.stdout)
+            self.assertTrue(r.stdout.startswith('refused: ' + key), (key, value, r.stdout))
         r = plain('p1-guest-parser.sh', good)  # the Mac is not lab02, or not root
         self.assertEqual(r.returncode, 2)
         self.assertRegex(r.stdout, r'^refused: (run as root|not lab02)')
@@ -355,12 +355,15 @@ class P1Run(unittest.TestCase):
 
     def test_wrong_boot_or_host_is_refused(self):
         for path, value, why in (('proc/sys/kernel/random/boot_id', '1' * 8 + BOOT[8:] + '\n', 'not the boot'),
-                                 ('etc/hostname', 'lab01\n', 'not lab02 (hostname)')):
+                                 ('etc/hostname', 'lab01\n', 'not lab02 (hostname)'),
+                                 ('sys/class/dmi/id/product_uuid', 'CB9D447F-0000-4E42-9358-4DB0D7925D83\n', 'not lab02 (SMBIOS UUID)')):
             r = Root(self)
             write(r.root / path, value)
             code, out, _ = r.run('p1-guest-parser.sh', self.values)
             self.assertEqual(code, 2)
-            self.assertIn(why, out)
+            self.assertTrue(out.startswith('refused: ' + why), out)
+        code, out, _ = Root(self).run('p1-guest-parser.sh', self.values, extra={'FAKE_UID': '1000'})
+        self.assertEqual((code, out.strip()), (2, 'refused: run as root'))
 
     def test_control_failure_sends_nothing_else(self):
         b = self.bridge({'nocontrol'})
@@ -395,9 +398,10 @@ if a[:3] == ['-j', 'list', 'table'] and a[3:] == ['inet', 'agents_cloud_drill']:
     if not os.path.exists(st):
         sys.stderr.write('Error: No such file or directory\n'); sys.exit(1)
     s = json.load(open(st)); s['packets'] += 3; json.dump(s, open(st, 'w'))
-    print(json.dumps({'nftables': [{'metainfo': {}}, {'table': {'family': 'inet', 'name': 'agents_cloud_drill'}},
-        {'rule': {'family': 'inet', 'table': 'agents_cloud_drill', 'chain': 'node_to_cp', 'expr': [
-            {'match': {}}, {'counter': {'packets': s['packets'], 'bytes': 60 * s['packets']}}, {'drop': None}]}}]}))
+    rule = {'rule': {'family': 'inet', 'table': 'agents_cloud_drill', 'chain': 'node_to_cp', 'expr': [
+            {'match': {}}, {'counter': {'packets': s['packets'], 'bytes': 60 * s['packets']}}, {'drop': None}]}}
+    extra = [rule] if os.environ.get('NFT_EXTRA_RULE') else []
+    print(json.dumps({'nftables': [{'metainfo': {}}, {'table': {'family': 'inet', 'name': 'agents_cloud_drill'}}, rule] + extra}))
     sys.exit(0)
 if a == ['delete', 'table', 'inet', 'agents_cloud_drill']:
     if os.environ.get('NFT_FAIL_DELETE'):
@@ -408,7 +412,7 @@ sys.stderr.write('unexpected nft call\n'); sys.exit(9)
 
 FAKE_SYSTEMCTL = r'''#!/bin/sh
 echo "$*" >> "$FAKE/calls.log"
-printf 'MainPID=%s\nActiveState=active\nSubState=running\nNRestarts=0\n' "${NODE_PID:-700}"
+printf 'MainPID=%s\nActiveState=%s\nSubState=running\nNRestarts=0\n' "${NODE_PID:-700}" "${NODE_STATE:-active}"
 '''
 
 FAKE_SS = r'''#!/bin/sh
@@ -446,12 +450,12 @@ class N1(unittest.TestCase):
 
     def test_parses_and_refuses_bad_values(self):
         self.assertEqual(subprocess.run([BASH, '-n', str(DIR / 'n1-node-partition.sh')]).returncode, 0)
-        bad = [('NODE_UID', '0'), ('NODE_UID', '-1'), ('CP_PORT', '22'), ('CP_PORT', '70000'), ('CP_PORT', '0'), ('HOLD_S', '29'),
+        bad = [('BOOT_ID', BOOT.upper()), ('NODE_UID', '0'), ('NODE_UID', '-1'), ('CP_PORT', '22'), ('CP_PORT', '70000'), ('CP_PORT', '0'), ('HOLD_S', '29'),
                ('HOLD_S', '301'), ('MODE', 'add'), ('RUN', 'lw2-2026-x'), ('LAB_CONFIRM', '--lab-confirm=n1:61002:18443:lw2-20261201-t2')]
         for key, value in bad:
             r = plain('n1-node-partition.sh', dict(self.values, **{key: value}))
             self.assertEqual(r.returncode, 2, (key, value, r.stdout))
-            self.assertTrue(r.stdout.startswith('refused: '))
+            self.assertTrue(r.stdout.startswith('refused: ' + key), (key, value, r.stdout))
         r = plain('n1-node-partition.sh', dict(self.values, MODE='remove'))
         self.assertEqual(r.returncode, 2)
         self.assertIn('HOLD_S is only for MODE=drop', r.stdout)
@@ -481,11 +485,12 @@ class N1(unittest.TestCase):
         self.assertIn('already recorded', doc_of(out)['refused'])
 
     def test_refusals_write_nothing(self):
-        cases = [({'NODE_PID': '0'}, 'not active/running'), ({'SS_PORT': '9999'}, 'no established connection'),
+        cases = [({'NODE_PID': '0'}, 'not active/running'), ({'NODE_STATE': 'inactive'}, 'not active/running'),
+                 ({'SS_PORT': '9999'}, 'no established connection'),
                  ({}, 'outside the node unit')]
         for i, (extra, why) in enumerate(cases):
             with self.subTest(why=why):
-                if i == 2:
+                if i == 3:
                     self.proc(900, 61002, 'user@1000.service')
                 p = self.fast(extra=extra)
                 out, _ = p.communicate(timeout=60)
@@ -496,6 +501,28 @@ class N1(unittest.TestCase):
         p = self.fast(dict(self.values, NODE_UID='61003', LAB_CONFIRM='--lab-confirm=n1:61003:18443:%s' % RUN))
         out, _ = p.communicate(timeout=60)
         self.assertIn('not the real UID', doc_of(out)['refused'])
+
+    def test_wrong_host_boot_or_user_is_refused(self):
+        for path, value, why in (('proc/sys/kernel/random/boot_id', '1' * 8 + BOOT[8:] + '\n', 'not the boot'),
+                                 ('etc/hostname', 'lab01\n', 'not lab02 (hostname)'),
+                                 ('sys/class/dmi/id/product_uuid', 'CB9D447F-0000-4E42-9358-4DB0D7925D83\n', 'not lab02 (SMBIOS UUID)')):
+            with self.subTest(why=why):
+                old = (self.r.root / path).read_text()
+                write(self.r.root / path, value)
+                code, out, _ = self.r.run('n1-node-partition.sh', self.values)
+                self.assertEqual((code, out.strip()), (2, 'refused: ' + why if why != 'not the boot' else out.strip()))
+                self.assertIn(why, out)
+                write(self.r.root / path, old)
+        code, out, _ = self.r.run('n1-node-partition.sh', self.values, extra={'FAKE_UID': '1000'})
+        self.assertEqual((code, out.strip()), (2, 'refused: run as root'))
+        self.assertFalse((self.r.fake / 'calls.log').exists())
+
+    def test_a_second_rule_in_the_table_is_a_failed_add(self):
+        p = self.fast(extra={'NFT_EXTRA_RULE': '1'})
+        out, _ = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict'], d['removed']), (4, 'add_FAILED', 'verified'))
+        self.assertFalse((self.r.fake / 'table.json').exists())
 
     def test_existing_table_is_refused(self):
         (self.r.fake / 'table.json').write_text('{"packets": 0}')

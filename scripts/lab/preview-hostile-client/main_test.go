@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	run     = "lw2-20261201-v1"
+	runID = "lw2-20261201-v1"
 	boot    = "d7a1d856-0f6c-4926-9782-064907e41b68"
 	project = "11111111111111111111111111111111"
 	machine = "22222222222222222222222222222222"
@@ -184,7 +184,7 @@ func setup(t *testing.T, flaw string) env {
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(pv.URL, "https://"))
 	return env{dir: d, api: a, arg: map[string]string{"origin": dash.URL, "ca-file": filepath.Join(d, "ca.pem"), "state-dir": state,
 		"project": project, "machine": machine, "preview-connect": "127.0.0.1:" + port, "preview-ca-file": filepath.Join(d, "preview-ca.pem"),
-		"receipt": filepath.Join(d, "receipt.json"), "run": run, "boot-id": boot, "lab-confirm": "v1:" + machine + ":" + run}}
+		"receipt": filepath.Join(d, "receipt.json"), "run": runID, "boot-id": boot, "lab-confirm": "v1:" + machine + ":" + runID}}
 }
 
 func (e env) args(over map[string]string) []string {
@@ -256,7 +256,7 @@ func TestAGatewayMissingARuleFails(t *testing.T) {
 
 func TestRefusesBeforeAnyRequest(t *testing.T) {
 	e := setup(t, "")
-	for _, over := range []map[string]string{{"lab-confirm": "v1:" + project + ":" + run}, {"lab-confirm": "-"}, {"boot-id": "x"},
+	for _, over := range []map[string]string{{"lab-confirm": "v1:" + project + ":" + runID}, {"lab-confirm": "-"}, {"boot-id": "x"},
 		{"run": "lw2-20261201-"}, {"preview-connect": "192.0.2.1:443"}, {"preview-connect": "127.0.0.1"}, {"project": "-"},
 		{"origin": "http://127.0.0.1:1"}, {"receipt": "-"}} {
 		var out bytes.Buffer

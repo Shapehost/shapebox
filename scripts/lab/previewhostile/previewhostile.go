@@ -201,8 +201,16 @@ func Cases() []Case {
 			return ""
 		}},
 		{Name: "hsts_not_widened", Path: "/h/hsts", Status: 200, Reached: true, Check: func(r *http.Response, _ []byte) string {
-			if v := r.Header.Values("Strict-Transport-Security"); len(v) != 1 || v[0] != HSTS {
-				return "HSTS is not the gateway's value"
+			// The gateway sets its value on the writer and on the proxied answer, so
+			// a proxied answer can carry it twice; every value must be the gateway's.
+			v := r.Header.Values("Strict-Transport-Security")
+			if len(v) == 0 {
+				return "no HSTS"
+			}
+			for _, s := range v {
+				if s != HSTS {
+					return "HSTS is not the gateway's value"
+				}
 			}
 			return ""
 		}},

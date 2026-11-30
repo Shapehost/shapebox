@@ -66,8 +66,13 @@ if action == 'machines':
         elif v['state'] == 'starting':
             v['state'] = 'running'
 elif action == 'exec':
-    if 'exec_fails' in flaws:
-        print(json.dumps({'status': 'completed', 'result': {'exit_code': 1, 'timed_out': False, 'truncated': False, 'stdout': ''}})); save(); sys.exit(0)
+    bad = {'exec_fails': {'status': 'completed', 'exit_code': 1}, 'exec_timed_out': {'status': 'completed', 'timed_out': True},
+           'exec_truncated': {'status': 'completed', 'truncated': True}, 'exec_unknown': {'status': 'unknown'}}
+    for k, v in bad.items():
+        if k in flaws:
+            r = {'exit_code': 0, 'timed_out': False, 'truncated': False, 'stdout': ''}
+            r.update({x: y for x, y in v.items() if x != 'status'})
+            print(json.dumps({'status': v['status'], 'result': r})); save(); sys.exit(0)
     q = json.loads(sys.stdin.read())
     assert q['argv'][:2] == ['/bin/sh', '-c'] and q['timeout_ms'] <= 30000 and q['env'][0].startswith('PATH=')
     script, dirs = q['argv'][2], q['argv'][4:]
@@ -110,7 +115,8 @@ elif action == 'snapshot-create':
     if 'lose_synced' in flaws:
         files = {k: ('f' * 64 if k.endswith('durable.bin') else v) for k, v in files.items()}
     st['snapshots']['3' * 32] = {'state': 'capturing', 'source': flags['machine'], 'files': files, 'markers': dict(m['markers'])}
-    out = {'snapshot': {'id': '3' * 32, 'source_machine_id': flags['machine'], 'state': 'capturing'}}
+    out = {'snapshot': {'id': '3' * 32, 'source_machine_id': '9' * 32 if 'snapshot_other_source' in flaws else flags['machine'],
+                        'state': 'capturing'}}
 elif action == 'snapshot':
     s = st['snapshots'][flags['snapshot']]
     out = {'id': flags['snapshot'], 'state': s['state'], 'source_machine_id': s['source']}
@@ -216,7 +222,8 @@ class Driver(unittest.TestCase):
                 self.assertEqual(fx.receipt()['verdict'], 'readback_DIFFERS')
 
     def test_failed_steps(self):
-        for flaw, stage in (('forced_stop', 'snapshot'), ('online', 'snapshot'), ('exec_fails', 'write')):
+        for flaw, stage in (('forced_stop', 'snapshot'), ('online', 'snapshot'), ('snapshot_other_source', 'snapshot'),
+                            ('exec_fails', 'write'), ('exec_timed_out', 'write'), ('exec_truncated', 'write'), ('exec_unknown', 'write')):
             with self.subTest(flaw=flaw):
                 fx = Fixture(self, [flaw])
                 self.assertEqual(run(fx), 4)
@@ -255,6 +262,24 @@ class Driver(unittest.TestCase):
         self.assertEqual(run(fx), 2)
         os.chmod(str(fx.state_dir), 0o700)
         self.assertEqual(fx.install().get('calls'), None)
+
+    def test_unsafe_paths_and_binaries_are_refused(self):
+        fx = Fixture(self)
+        link = fx.dir / 'link-state'
+        os.symlink(str(fx.state_dir), str(link))
+        os.symlink(str(fx.vmctl), str(fx.dir / 'link-vmctl'))
+        for over in ({'state-dir': str(link)}, {'ca-file': 'ca.pem'}, {'vmctl': str(fx.dir / 'link-vmctl')}, {'vmctl': 'vmctl'},
+                     {'work': str(fx.dir / 'missing')}, {'ca-file': str(fx.state_dir)}):
+            with self.subTest(over=over):
+                self.assertEqual(run(fx, **over), 2)
+        for mode in (0o775, 0o644):
+            os.chmod(str(fx.vmctl), mode)
+            self.assertEqual(run(fx), 2, oct(mode))
+        os.chmod(str(fx.vmctl), 0o755)
+        (fx.state_dir / 'session.json').unlink()
+        os.mkdir(str(fx.state_dir / 'session.json'), 0o600)
+        self.assertEqual(run(fx), 2)
+        self.assertIsNone(fx.install().get('calls'))
 
     def test_a_stopped_source_is_refused_before_any_write(self):
         fx = Fixture(self)
