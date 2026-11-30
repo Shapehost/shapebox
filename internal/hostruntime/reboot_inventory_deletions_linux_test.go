@@ -676,3 +676,96 @@ func TestRebootCollectionRemovesDeletedOwner(t *testing.T) {
 		})
 	}
 }
+
+// TestRebootDeletedCollectionBindsItsOwnMachine isolates three checks that a
+// single-owner fixture cannot reach, each behind an earlier machine check
+// (review of #821, surviving mutants G16, G19 and G20):
+//
+//   - G16: a version 2 command whose DeletedOwner binding is a registered,
+//     bound delete of one machine is invalid for any other machine of the
+//     graph, here the live peer, although every other rule then holds;
+//   - G19: the executor refuses a second registry collect intent that names
+//     another machine but the same deleted owner or the same deletion;
+//   - G20: the never-retired proof refuses a retirement journal that names
+//     another machine but selects the deleted owner.
+func TestRebootDeletedCollectionBindsItsOwnMachine(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("registry journals are root-owned")
+	}
+	f := rebootDeletedCollectionV2Fixture(t, false)
+	c, g := f.Execution.Command, f.Execution.Graph
+	b := *c.DeletedOwner
+	// G16: the peer's machine with the deleted owner's binding.
+	peerProject, peerMachine := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	_, owners, operations := collectionSelected(g, peerProject, peerMachine)
+	subgraph := RebootCollectionOwnerSubgraphSHA256(g, peerProject, peerMachine)
+	if len(owners) != 1 || owners[0] != collectionPeer || subgraph == "" || !RebootDeletedOwnerBound(g, b) {
+		t.Fatal("peer selection fixture", owners, subgraph)
+	}
+	peer := c
+	peer.ProjectID, peer.MachineID, peer.SelectedOwnerIDs, peer.SelectedOperationIDs, peer.OwnerSubgraphSHA256 = peerProject, peerMachine, owners, operations, subgraph
+	peer.DeletedOwner = &b
+	if peer.ValidFor(g) {
+		t.Fatal("deleted-owner binding of one machine collects another machine")
+	}
+	registry := func(t *testing.T) int {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "registry")
+		if e := os.Mkdir(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		fd, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { unix.Close(fd) })
+		return fd
+	}
+	// G19: another machine's collect intent with this owner or this deletion.
+	otherMachine := strings.Repeat("6", 32)
+	for name, want := range map[string]error{
+		"same owner":    ErrRecoveryRequired,
+		"same deletion": ErrRecoveryRequired,
+		"unrelated":     nil,
+	} {
+		t.Run("registry "+name, func(t *testing.T) {
+			dirfd := registry(t)
+			other := c
+			other.OperationID, other.MachineID = strings.Repeat("5", 32), otherMachine
+			ob := b
+			if name != "same owner" {
+				ob.OwnerOperationID = strings.Repeat("8", 32)
+			}
+			if name != "same deletion" {
+				ob.DeleteOperationID = strings.Repeat("7", 32)
+			}
+			other.DeletedOwner = &ob
+			if e := writeRebootJournal(dirfd, other.OperationID+".collect-intent.json", rebootCollectionIntent{Version: 1, Command: other}); e != nil {
+				t.Fatal(e)
+			}
+			if e := rebootCollectionJournalInventory(dirfd, c); !errors.Is(e, want) || (want == nil && e != nil) {
+				t.Fatalf("journal inventory err=%v, want %v", e, want)
+			}
+		})
+	}
+	// G20: a retirement of another machine that selected the deleted owner.
+	for name, want := range map[string]error{
+		"owner selected":     ErrRecoveryRequired,
+		"owner not selected": nil,
+	} {
+		t.Run("retirement "+name, func(t *testing.T) {
+			dirfd := registry(t)
+			selected := b.OwnerOperationID
+			if want == nil {
+				selected = strings.Repeat("8", 32)
+			}
+			retirement := RebootRetirementCommand{Version: 1, OperationID: strings.Repeat("7", 32), ProjectID: c.ProjectID, MachineID: otherMachine, SelectedOwnerIDs: []string{selected}, SelectedOperationIDs: []string{selected}, Registration: c.Registration, RegistrationSHA256: c.RegistrationSHA256, IssuedAt: c.IssuedAt, ProcessStateLossAcknowledged: true}
+			if e := writeRebootJournal(dirfd, retirement.OperationID+".intent.json", rebootRetirementIntent{Version: 1, Command: retirement}); e != nil {
+				t.Fatal(e)
+			}
+			if e := rebootCollectionCleanedProof(dirfd, c); !errors.Is(e, want) || (want == nil && e != nil) {
+				t.Fatalf("never-retired proof err=%v, want %v", e, want)
+			}
+		})
+	}
+}
