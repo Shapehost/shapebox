@@ -634,7 +634,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### INS — M0/M1 hosts, install, enrollment, accounts and upgrade
 
-40 findings.
+41 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
