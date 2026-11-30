@@ -611,6 +611,8 @@ var hjSequences = []hjSequence{
 	{"reboot-collection-v2", hjRebootCollectionV2},
 	// CKP-06 D1: the DeletedOwner variant of the version 2 collection.
 	{"reboot-collection-deleted", hjRebootCollectionDeleted},
+	// CKP-06 D2: a deleted owner holding guest file and exec retention records.
+	{"reboot-collection-deleted-families", hjRebootCollectionDeletedFamilies},
 	{"chain2-collect-1", hjTwoLink("collect-1")},
 	{"chain2-collect-2", hjTwoLink("collect-2")},
 	{"chain2-cleanup", hjTwoLink("cleanup")},

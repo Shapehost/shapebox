@@ -99,6 +99,14 @@ func (f *rebootDeletedCP) tamper(t *testing.T, statements ...string) {
 // delete is authorized but before the control plane completes it.
 func newRebootDeletedCP(t *testing.T, restart bool, beforeComplete func(*rebootDeletedCP)) *rebootDeletedCP {
 	t.Helper()
+	return newRebootDeletedCPWith(t, restart, nil, beforeComplete)
+}
+
+// newRebootDeletedCPWith also runs running, when set, while the head still
+// runs, before its stop (CKP-06 D2: guest exec retention and guest files are
+// admitted only for a running machine).
+func newRebootDeletedCPWith(t *testing.T, restart bool, running, beforeComplete func(*rebootDeletedCP)) *rebootDeletedCP {
+	t.Helper()
 	s, db, ctx, cert, start, input := rebootCPFixture(t, true)
 	f := &rebootDeletedCP{rebootCollectionCP: &rebootCollectionCP{s: s, db: db, ctx: ctx, cert: cert, start: start, input: input}, machine: start.MachineID, head: start}
 	for _, o := range input.Graph.Owners {
@@ -154,6 +162,9 @@ func newRebootDeletedCP(t *testing.T, restart bool, beforeComplete func(*rebootD
 			t.Fatal(e)
 		}
 		f.head = *next
+	}
+	if running != nil {
+		running(f)
 	}
 	if _, _, e := s.ObserveRuntime(ctx, cert, stoppedReport(f.head, "5")); e != nil {
 		t.Fatal("stopped report", e)

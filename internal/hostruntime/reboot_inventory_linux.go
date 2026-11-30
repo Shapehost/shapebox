@@ -701,8 +701,10 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 	}
 	// A completed delete (CKP-99, CKP-06 D1), first: a deleted owner may
-	// hold only the version 1 families, so any other history refuses
-	// deleted_owner_history before its own adapter runs.
+	// hold only the allowlisted families, so any other history refuses
+	// deleted_owner_history before its own adapter runs. The guest file and
+	// exec retirement families are composed with the delete here (D2) and
+	// judged by their own adapters below.
 	deleted, e := s.inspectDeletion(owner, routes, stops, restarts)
 	if e != nil {
 		return e
