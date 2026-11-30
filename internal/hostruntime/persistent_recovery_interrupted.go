@@ -208,6 +208,13 @@ func readInterruptedOwnership(workspace, id string) (*PersistentOwnership, *Laun
 	}
 	defer work.Close()
 	defer dir.Close()
+	// Names an uncommitted record left (a poisoned write returns before its
+	// directory barrier) become durable before a recovery reports success
+	// over them. Reading a committed record syncs the directory too; this
+	// covers a window where none is read (N3: a failed kernel-intent write).
+	if e = durableSyncDirFile(dir, "read:persistent-ownership"); e != nil {
+		return nil, nil, nil, e
+	}
 	if absent, e := ownershipRecordUncommitted(dir, id+".containment.json"); e != nil || !absent {
 		return nil, nil, nil, ErrRecoveryRequired
 	}

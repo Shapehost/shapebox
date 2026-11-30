@@ -262,7 +262,12 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 		name  string
 		setup func(*testing.T, *unpinnedFixture)
 	}{
-		{"other-boot", func(_ *testing.T, f *unpinnedFixture) { f.a.BootID = "00000000-0000-4000-8000-000000000000" }},
+		{"other-boot", func(_ *testing.T, f *unpinnedFixture) {
+			// An isolated window with no claim, so only the boot refuses.
+			f.a.BootID = "00000000-0000-4000-8000-000000000000"
+			f.p.PersistentNetworkMode, f.p.networkWorkspace = "isolated_no_nic", ""
+			f.h.outer, f.h.table, f.h.nsLinks, f.h.nsTable = nil, 0, []string{"lo"}, false
+		}},
 		{"live-helper", func(t *testing.T, f *unpinnedFixture) {
 			// Everything else names the live helper, so only the liveness
 			// proof can refuse.
