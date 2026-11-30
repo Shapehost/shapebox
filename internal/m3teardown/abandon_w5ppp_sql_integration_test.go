@@ -144,16 +144,16 @@ func TestAbandonQueryW5pppShape(t *testing.T) {
 	// Each later row makes the open rows (or the counts) differ. The reads run
 	// inside the seeding transaction, which is rolled back after each case.
 	for name, stmt := range map[string][]any{
-		"a terminal (never_launched)": {`INSERT INTO checkpoint_transition_lifecycle(operation_id,resume_operation_id,kind,issuer_id,command) VALUES(repeat('7',32),$1,'never_launched','u','{}')`, l.Op},
-		"a G18 cancellation":          {`INSERT INTO checkpoint_transition_cancellations(operation_id,resume_operation_id,checkpoint_id,issuer_id,command_sha256,acknowledgement,record) VALUES(repeat('6',32),$1,$2,'u',repeat('c',64),'closed_unrun','{}')`, l.Op, a.Checkpoint},
-		"an owner observation":        {`INSERT INTO checkpoint_transition_owner_observations(challenge_id,resume_operation_id,issuer_id,preparation_request) VALUES(repeat('5',32),$1,'u','{}')`, l.Op},
-		"a second grant":              {`INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256,execution,authorized_at,expires_at) VALUES($1,repeat('4',64),'{}',clock_timestamp() - interval '1 hour',clock_timestamp() - interval '1 hour' + interval '20 seconds')`, l.Op},
-		"an unexpired grant":          {`UPDATE checkpoint_transition_execution_grants SET authorized_at=clock_timestamp(), expires_at=clock_timestamp() + interval '20 seconds' WHERE operation_id=$1`, l.Op},
-		"a transition result":         {`UPDATE checkpoint_transition_attempts SET result='{}', completed_at=clock_timestamp() WHERE operation_id=$1`, l.Op},
-		"an unexpired launch prep":    {`UPDATE checkpoint_transition_attempts SET preparation_request=jsonb_build_object('expires_at',(clock_timestamp() + interval '1 hour')::text) WHERE operation_id=$1`, l.Op},
-		"the copy released":           {`INSERT INTO checkpoint_resume_copy_releases(resume_operation_id,checkpoint_id,release_operation_id,copy_disk_mib,receipt) VALUES($1,$2,repeat('3',32),3648,'{}')`, l.Op, a.Checkpoint},
-		"a resume receipt":            {`UPDATE checkpoint_resume_attempts SET resume_receipt='{}' WHERE operation_id=$1`, l.Op},
-		"the checkpoint resumed":      {`UPDATE machine_checkpoints SET state='resumed' WHERE id=$1`, a.Checkpoint},
+		"a terminal (never_launched)":             {`INSERT INTO checkpoint_transition_lifecycle(operation_id,resume_operation_id,kind,issuer_id,command) VALUES(repeat('7',32),$1,'never_launched','u','{}')`, l.Op},
+		"a G18 cancellation":                      {`INSERT INTO checkpoint_transition_cancellations(operation_id,resume_operation_id,checkpoint_id,issuer_id,command_sha256,acknowledgement,record) VALUES(repeat('6',32),$1,$2,'u',repeat('c',64),'closed_unrun','{}')`, l.Op, a.Checkpoint},
+		"an owner observation":                    {`INSERT INTO checkpoint_transition_owner_observations(challenge_id,resume_operation_id,issuer_id,preparation_request) VALUES(repeat('5',32),$1,'u','{}')`, l.Op},
+		"a second grant":                          {`INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256,execution,authorized_at,expires_at) VALUES($1,repeat('4',64),'{}',clock_timestamp() - interval '1 hour',clock_timestamp() - interval '1 hour' + interval '20 seconds')`, l.Op},
+		"an unexpired grant":                      {`UPDATE checkpoint_transition_execution_grants SET authorized_at=clock_timestamp(), expires_at=clock_timestamp() + interval '20 seconds' WHERE operation_id=$1`, l.Op},
+		"a transition result":                     {`UPDATE checkpoint_transition_attempts SET result='{}', completed_at=clock_timestamp() WHERE operation_id=$1`, l.Op},
+		"an unexpired launch prep":                {`UPDATE checkpoint_transition_attempts SET preparation_request=jsonb_build_object('expires_at',(clock_timestamp() + interval '1 hour')::text) WHERE operation_id=$1`, l.Op},
+		"the copy released":                       {`INSERT INTO checkpoint_resume_copy_releases(resume_operation_id,checkpoint_id,release_operation_id,copy_disk_mib,receipt) VALUES($1,$2,repeat('3',32),3648,'{}')`, l.Op, a.Checkpoint},
+		"a resume receipt":                        {`UPDATE checkpoint_resume_attempts SET resume_receipt='{}' WHERE operation_id=$1`, l.Op},
+		"the checkpoint back to resume_retryable": {`UPDATE machine_checkpoints SET state='resume_retryable' WHERE id=$1`, a.Checkpoint},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := db.BeginTx(ctx, &sql.TxOptions{})
@@ -180,20 +180,11 @@ func TestAbandonQueryW5pppShape(t *testing.T) {
 			read(abandonQuery, &got)
 			var ts TransitionState
 			read(transitionQuery, &ts)
-			if reflect.DeepEqual(got, want) && ts == w5pppAbandonTransition && transitionSettledForShape(ts) == nil {
-				t.Fatalf("%s left the bound shape unchanged", name)
+			// The open rows themselves must differ: the counts are a second,
+			// independent check.
+			if reflect.DeepEqual(got, want) {
+				t.Fatalf("%s left the bound open rows unchanged (counts %+v)", name, ts)
 			}
 		})
 	}
 }
-
-// transitionSettledForShape is the abandon mode's settlement rule with the
-// W5‴ shape selected (the counts' half of plan's checks).
-func transitionSettledForShape(ts TransitionState) error {
-	if ts != w5pppAbandonTransition {
-		return errTransitionDiffers
-	}
-	return nil
-}
-
-var errTransitionDiffers = os.ErrInvalid

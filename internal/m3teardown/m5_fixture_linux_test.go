@@ -109,7 +109,10 @@ type fakeLab struct {
 	stagedReleaseOK bool
 	releaseErr      error
 	onRelease       func()
-	cgroups         map[string]CgroupState
+	// releaseKeepsLink: the release leaves the host end on the host (the
+	// unmodified forwarding check must then refuse).
+	releaseKeepsLink bool
+	cgroups          map[string]CgroupState
 }
 
 func (h *fakeHost) RuntimeResidueAbsent(context.Context) error {
@@ -726,7 +729,9 @@ func (h *fakeHost) ReleaseStagedNetwork(_ context.Context, staged string, want S
 	}
 	h.netns = remove(h.netns, want.Namespace)
 	h.fw = FirewallState{}
-	h.fwdExtra = remove(h.fwdExtra, want.HostLink)
+	if !h.lab.releaseKeepsLink {
+		h.fwdExtra = remove(h.fwdExtra, want.HostLink)
+	}
 	h.lab.staged = nil
 	h.lab.stagedReleaseOK = true
 	if h.lab.onRelease != nil {

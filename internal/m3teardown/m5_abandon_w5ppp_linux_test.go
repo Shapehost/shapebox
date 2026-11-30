@@ -4,6 +4,7 @@ package m3teardown
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"reflect"
@@ -296,7 +297,7 @@ func TestM5W5pppAbandonPlanRefusesMutations(t *testing.T) {
 		"another prepared size":           {owner("persistent-ownership/"+op+".prepared.json", "{}"), "is not the"},
 		"no payload copy":                 {gone("persistent-disks/" + op + "/jails/firecracker/" + op + "/root/checkpoint-memory.bin"), "missing or not a file"},
 		"an extra file in the work dir":   {owner("persistent-disks/"+op+"/jails/firecracker/"+op+"/root/firecracker.pid", "1"), "not in the quarantine allowlist"},
-		"a changed payload copy":          {owner("persistent-disks/"+op+"/jails/firecracker/"+op+"/root/data.ext4", "other"), "differs from the manifest"},
+		"a changed payload copy":          {owner("persistent-disks/"+op+"/jails/firecracker/"+op+"/root/data.ext4", "Checkpoint data.ext4"), "differs from the manifest"},
 		"a retired resume record missing": {gone("persistent-checkpoints/620316c82f3392c70a8b6dadf280feee.resume-retired.json"), "differs at"},
 		"the manifest changed":            {owner("checkpoint-artifacts/85953374cbc838f3298516bfaba61ff1/manifest.json", "{}"), "differs at"},
 		// The decoded claim.
@@ -307,7 +308,10 @@ func TestM5W5pppAbandonPlanRefusesMutations(t *testing.T) {
 		"ownership trailing data":    {ownership("}\n", "}{}\n"), "not one JSON value"},
 		"ownership v2 (not claimed)": {ownership(`"version":3`, `"version":2`), "not the v3 transition_claimed claim"},
 		// The fleet.
-		"an extra route":      {func(wf *w5pppFixture) { wf.file(wf.ws+"/fleet/"+strings.Repeat("e", 32)+".json", "{}", 0o600) }, "fleet holds"},
+		"an extra route": {func(wf *w5pppFixture) { wf.file(wf.ws+"/fleet/"+strings.Repeat("e", 32)+".json", "{}", 0o600) }, "fleet holds"},
+		"another route size": {func(wf *w5pppFixture) {
+			wf.file(wf.ws+"/fleet/"+op+".json", `{"version":1,"owner":"`+wf.a.Owner+`","operation_id":"`+op+`","x":1}`, 0o600)
+		}, "is not the helper's"},
 		"no transition route": {func(wf *w5pppFixture) { os.Remove(wf.env.path(wf.ws + "/fleet/" + op + ".json")) }, "fleet holds"},
 		// The staged allocation and its host objects.
 		"no staged allocation": {func(wf *w5pppFixture) { wf.host.lab.staged = nil }, "not exactly the product's closed stage"},
@@ -316,7 +320,7 @@ func TestM5W5pppAbandonPlanRefusesMutations(t *testing.T) {
 		"staged slot mismatch": {func(wf *w5pppFixture) { wf.host.lab.staged.HostAddress = "10.253.0.5/30" }, "not the abandoned transition's allocation"},
 		"another namespace": {func(wf *w5pppFixture) {
 			wf.host.netns = append(wf.host.netns, "ac-persistent-"+strings.Repeat("e", 32))
-		}, "managed network namespaces"},
+		}, "not exactly the staged allocation's"},
 		"an iptables rule":     {func(wf *w5pppFixture) { wf.host.fw.IPv4Rules = 1 }, "not the staged allocation's nftables table alone"},
 		"staged drain refuses": {func(wf *w5pppFixture) { wf.host.lab.stagedDrainErr = errors.New("checkpoint history unresolved") }, "with exactly the staged allocation"},
 		// The runtime cgroup.
@@ -423,6 +427,41 @@ func TestM5W5pppAbandonApplyDrift(t *testing.T) {
 			t.Fatalf("apply: %v", err)
 		}
 	})
+	t.Run("the release leaves the host end: 02n's unmodified forwarding check refuses", func(t *testing.T) {
+		wf := newM5W5pppAbandonFixture(t)
+		sha := wf.mustPlanAbandon()
+		wf.host.lab.releaseKeepsLink = true
+		if _, err := wf.apply(sha); err == nil || !strings.Contains(err.Error(), stepStagedRelease) || !strings.Contains(err.Error(), "unmodified check, no exemption") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(wf.env.path(wf.owner)); !ok {
+			t.Fatal("moved after a refused 02n")
+		}
+	})
+	t.Run("02n never runs before both stops", func(t *testing.T) {
+		wf := newM5W5pppAbandonFixture(t)
+		sha, m, err := wf.planM5()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp := m.CPAccount
+		wf.env.cp = &cp
+		// Even with both units down (stopped outside r4), 02n needs r4's own
+		// stop records.
+		for _, u := range []string{NodeUnit, HelperUnit} {
+			st := wf.host.units[u]
+			delete(wf.host.procs, st.MainPID)
+			st.ActiveState, st.SubState, st.MainPID = "inactive", "dead", 0
+			wf.host.units[u] = st
+		}
+		delete(wf.host.lab.cgroups, wf.a.Launch.RuntimeCgroup)
+		if err := wf.env.stepStagedReleaseRun(context.Background(), m, sha); err == nil || !strings.Contains(err.Error(), stopStepFor(NodeUnit)) {
+			t.Fatal("02n ran before the node and helper stops")
+		}
+		if wf.host.lab.stagedReleases != 0 {
+			t.Fatal("released before the stops")
+		}
+	})
 	t.Run("interrupted after the release", func(t *testing.T) {
 		wf := newM5W5pppAbandonFixture(t)
 		sha := wf.mustPlanAbandon()
@@ -443,4 +482,70 @@ func TestM5W5pppAbandonApplyDrift(t *testing.T) {
 			t.Fatalf("the resumed 02n did not re-run the (idempotent) release: %d", wf.host.lab.stagedReleases)
 		}
 	})
+}
+
+// TestM5W5pppTransitioningConsistent: apply's recheck of the manifest's
+// transitioning binding refuses a manifest without it, with it for another
+// shape, and every bound field changed.
+func TestM5W5pppTransitioningConsistent(t *testing.T) {
+	useM5W5pppAbandon(t)
+	l := m5Abandon().Launch
+	good := func() *M5Manifest {
+		st := fixtureStagedNetwork(l.Op)
+		return &M5Manifest{Transitioning: &TransitioningManifest{RuntimeCgroup: CgroupState{Path: l.RuntimeCgroup, Exists: true, Inode: l.RuntimeCgroupInode, Children: []string{}},
+			Staged: st, Netns: []string{st.Namespace}, Firewall: FirewallState{NftablesLines: 9}}}
+	}
+	if !transitioningConsistent(good()) {
+		t.Fatal("the bound form refused")
+	}
+	for name, edit := range map[string]func(x *M5Manifest){
+		"missing":        func(x *M5Manifest) { x.Transitioning = nil },
+		"cgroup inode":   func(x *M5Manifest) { x.Transitioning.RuntimeCgroup.Inode++ },
+		"cgroup absent":  func(x *M5Manifest) { x.Transitioning.RuntimeCgroup.Exists = false },
+		"cgroup procs":   func(x *M5Manifest) { x.Transitioning.RuntimeCgroup.Procs = 1 },
+		"cgroup path":    func(x *M5Manifest) { x.Transitioning.RuntimeCgroup.Path += "x" },
+		"staged id":      func(x *M5Manifest) { x.Transitioning.Staged.ID = strings.Repeat("e", 32) },
+		"staged table":   func(x *M5Manifest) { x.Transitioning.Staged.HostTable = "acpn_x" },
+		"netns":          func(x *M5Manifest) { x.Transitioning.Netns = nil },
+		"no nft lines":   func(x *M5Manifest) { x.Transitioning.Firewall.NftablesLines = 0 },
+		"iptables rules": func(x *M5Manifest) { x.Transitioning.Firewall.IPv4Rules = 1 },
+	} {
+		x := good()
+		edit(x)
+		if transitioningConsistent(x) {
+			t.Fatalf("%s: accepted", name)
+		}
+	}
+	useM5W3ppAbandon(t)
+	if transitioningConsistent(good()) || !transitioningConsistent(&M5Manifest{}) {
+		t.Fatal("another shape must bind no transitioning manifest")
+	}
+}
+
+// TestM5W5pppAbandonTransitionSettled: the shape admits exactly its one
+// incomplete transition attempt, and no other shape admits one.
+func TestM5W5pppAbandonTransitionSettled(t *testing.T) {
+	useM5W5pppAbandon(t)
+	if err := abandonTransitionSettled(w5pppAbandonTransition); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{0, 2} {
+		ts := w5pppAbandonTransition
+		ts.TransitionAttemptsOpen = n
+		if err := abandonTransitionSettled(ts); err == nil {
+			t.Fatalf("%d incomplete transition attempts accepted", n)
+		}
+	}
+	if helperCloseAccepted("clean") || !helperCloseAccepted(helperCloseRecovery) {
+		t.Fatal("the transitioning shape accepts exactly the status-1 close")
+	}
+	useM5W3ppAbandon(t)
+	if !helperCloseAccepted("clean") {
+		t.Fatal("w3pp-e4 still accepts a clean close")
+	}
+	ts := w3ppAbandonTransition
+	ts.TransitionAttemptsOpen = 1
+	if err := abandonTransitionSettled(ts); err == nil {
+		t.Fatal("the suspending shape admitted an incomplete transition attempt")
+	}
 }

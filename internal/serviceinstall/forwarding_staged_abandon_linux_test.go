@@ -103,6 +103,17 @@ func TestStagedAllocationRefusedByTheUnmodifiedDrainAndRecover(t *testing.T) {
 	if e = drainedWorkspaceExceptPool(ctx, ws, skip, stagedPool(staged)); e == nil {
 		t.Fatal("the staged exemption accepted a released allocation (its claim must still be staged)")
 	}
+	// The exempted claim must be there: no pool at all refuses (at plan, not
+	// after the helper stop).
+	if e = os.RemoveAll(filepath.Join(ws, "persistent-network")); e != nil {
+		t.Fatal(e)
+	}
+	if e = drainedWorkspaceExceptPool(ctx, ws, skip, stagedPool(staged)); e == nil {
+		t.Fatal("the staged exemption passed with no pool")
+	}
+	if e = drainedWorkspaceExcept(ctx, ws, skip); e != nil {
+		t.Fatalf("the unmodified drain refused a workspace without a pool: %v", e)
+	}
 }
 
 // TestForwardingResidueRefusesTheStagedNamespace: network-recover's runtime

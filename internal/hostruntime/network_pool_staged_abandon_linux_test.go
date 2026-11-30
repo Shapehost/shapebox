@@ -52,6 +52,21 @@ func TestStagedAllocationAtTheCurrentCode(t *testing.T) {
 			t.Fatalf("%s: accepted", name)
 		}
 	}
+	// An allocation with its intent only (never staged) is another state.
+	stagedRecord := filepath.Join(ws, "persistent-network", id+".staged.json")
+	raw, e := os.ReadFile(stagedRecord)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(stagedRecord); e != nil {
+		t.Fatal(e)
+	}
+	if e := VerifyReleasedPersistentNetworkHistoryExceptStaged(ws, id); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatalf("an intent-only allocation was accepted as staged: %v", e)
+	}
+	if e = os.WriteFile(stagedRecord, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
 	// An activation intent (or an active record) is another state.
 	if e := writePool(ws, ".activation-intent.json", n.claim); e != nil {
 		t.Fatal(e)
@@ -217,6 +232,62 @@ func TestReleaseStagedPersistentNetworkThenTheUnmodifiedDrain(t *testing.T) {
 		}
 		if _, ok := k.links["ac-persistent-"+id]; ok {
 			t.Fatal("namespace remains after the resume")
+		}
+	})
+	t.Run("a link left in the namespace at the resumed deletion refuses", func(t *testing.T) {
+		n, k, _ := stagedFixture(t)
+		id, ws := n.claim.ID, n.workspace
+		want, e := inspectStagedPersistentNetwork(ctx, ws, id, k.run, stagedAbandonIdentity)
+		if e != nil {
+			t.Fatal(e)
+		}
+		failing := func(c context.Context, input, binary string, args ...string) ([]byte, error) {
+			if len(args) == 3 && args[0] == "netns" && args[1] == "delete" {
+				return nil, errors.New("interrupted")
+			}
+			return k.run(c, input, binary, args...)
+		}
+		_ = releaseStagedPersistentNetwork(ctx, ws, id, want, failing, stagedAbandonIdentity)
+		k.links["ac-persistent-"+id]["eth9"] = poolLink{Name: "eth9", Index: 99}
+		if e := releaseStagedPersistentNetwork(ctx, ws, id, want, stagedAbandonKernel(k), stagedAbandonIdentity); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatalf("a namespace holding another link was deleted: %v", e)
+		}
+		if _, ok := k.links["ac-persistent-"+id]; !ok {
+			t.Fatal("the namespace was deleted")
+		}
+	})
+	t.Run("a released record of another claim refuses", func(t *testing.T) {
+		n, k, _ := stagedFixture(t)
+		id, ws := n.claim.ID, n.workspace
+		run := stagedAbandonKernel(k)
+		want, e := inspectStagedPersistentNetwork(ctx, ws, id, run, stagedAbandonIdentity)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = releaseStagedPersistentNetwork(ctx, ws, id, want, run, stagedAbandonIdentity); e != nil {
+			t.Fatal(e)
+		}
+		other := want
+		other.ClaimSHA256 = strings.Repeat("0", 64)
+		if e := releaseStagedPersistentNetwork(ctx, ws, id, other, run, stagedAbandonIdentity); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatalf("a rerun against another planned claim passed: %v", e)
+		}
+	})
+	t.Run("an opened gate refuses the release", func(t *testing.T) {
+		n, k, _ := stagedFixture(t)
+		id, ws := n.claim.ID, n.workspace
+		want, e := inspectStagedPersistentNetwork(ctx, ws, id, k.run, stagedAbandonIdentity)
+		if e != nil {
+			t.Fatal(e)
+		}
+		l := k.links[""][n.net.outer]
+		l.Flags = []string{"UP"}
+		k.links[""][n.net.outer] = l
+		if e := releaseStagedPersistentNetwork(ctx, ws, id, want, stagedAbandonKernel(k), stagedAbandonIdentity); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatalf("an opened gate was released: %v", e)
+		}
+		if _, ok := k.links[""][n.net.outer]; !ok {
+			t.Fatal("the host end was deleted")
 		}
 	})
 	t.Run("a release that stopped half way refuses", func(t *testing.T) {
