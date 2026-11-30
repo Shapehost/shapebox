@@ -62,10 +62,14 @@ func sec65DrainedWorkspace(record string) func(t *testing.T) hostpathtest.Record
 	}
 }
 
-func TestSEC65HostileRecordsRefusedByForwardingDrain(t *testing.T) {
-	hostpathtest.RunRecords(t, []hostpathtest.Reader{
+func sec65DrainReaders() []hostpathtest.Reader {
+	return []hostpathtest.Reader{
 		{Name: "guest-file-intent", NeedsRoot: true, Build: sec65DrainedWorkspace("intent")},
 		{Name: "guest-file-result", NeedsRoot: true, Build: sec65DrainedWorkspace("result")},
 		{Name: "stopped-status", NeedsRoot: true, Build: sec65DrainedWorkspace("stopped")},
-	})
+	}
+}
+
+func TestSEC65HostileRecordsRefusedByForwardingDrain(t *testing.T) {
+	hostpathtest.RunRecords(t, sec65DrainReaders())
 }

@@ -67,7 +67,9 @@ func TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry(t *te
 		sign       func() (executiongrant.Grant, error)
 	}
 	routes := map[string]route{
-		"discover": {"discover", suspend.Source.NodeID, func(g executiongrant.Grant) any { return RuntimeCheckpointDiscoveryRequest{Command: discovery, Grant: g} }, func() (executiongrant.Grant, error) {
+		"discover": {"discover", suspend.Source.NodeID, func(g executiongrant.Grant) any {
+			return RuntimeCheckpointDiscoveryRequest{Command: discovery, Grant: g}
+		}, func() (executiongrant.Grant, error) {
 			return s.SignCheckpoint(executiongrant.CheckpointDiscoveryScope, discovery.SHA256(), suspend.Source.NodeID, observed.SHA256, suspend.Source.SuspendOperationID, now, now.Add(window))
 		}},
 		"suspend": {"suspend", suspend.Source.NodeID, func(g executiongrant.Grant) any { return RuntimeCheckpointSuspendRequest{Command: suspend, Grant: g} }, func() (executiongrant.Grant, error) {
