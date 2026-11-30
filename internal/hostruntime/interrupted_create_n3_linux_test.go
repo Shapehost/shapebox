@@ -307,9 +307,15 @@ func TestN3KernelIntentBindsTheWindow(t *testing.T) {
 		name   string
 		mutate func(*testing.T, *createInterrupt, *PersistentManager, *CreateKernelIntent)
 	}{
-		{"command", func(_ *testing.T, _ *createInterrupt, _ *PersistentManager, k *CreateKernelIntent) { k.CommandSHA256 = other }},
-		{"profile", func(_ *testing.T, _ *createInterrupt, _ *PersistentManager, k *CreateKernelIntent) { k.ProfileSHA256 = other }},
-		{"network-mode", func(_ *testing.T, _ *createInterrupt, _ *PersistentManager, k *CreateKernelIntent) { k.NetworkMode = "isolated_no_nic" }},
+		{"command", func(_ *testing.T, _ *createInterrupt, _ *PersistentManager, k *CreateKernelIntent) {
+			k.CommandSHA256 = other
+		}},
+		{"profile", func(_ *testing.T, _ *createInterrupt, _ *PersistentManager, k *CreateKernelIntent) {
+			k.ProfileSHA256 = other
+		}},
+		{"network-mode", func(_ *testing.T, _ *createInterrupt, _ *PersistentManager, k *CreateKernelIntent) {
+			k.NetworkMode = "isolated_no_nic"
+		}},
 		{"before-start", func(_ *testing.T, _ *createInterrupt, _ *PersistentManager, k *CreateKernelIntent) {
 			k.IntendedAtUTC = k.IntendedAtUTC.Add(-time.Hour)
 		}},
