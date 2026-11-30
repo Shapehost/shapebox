@@ -1,7 +1,7 @@
 # Recovery from a suspend that fails after Pause (design, CKP-105 follow-up)
 
 Status: **Proposed; slices S0 and S1 implemented in
-[#850](https://github.com/ccycv/agents-cloud/pull/850) (open, not reviewed).** S2–S6 are not
+[#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged).** S2–S6 are not
 implemented. #791 was design only. Decisions that belong to the human owner are in §8, and
 every section that depends on one is marked **HUMAN**. Q1–Q6 are still open. §10 records how
 S0 and S1 were built.
