@@ -121,6 +121,7 @@ class Balloon(unittest.TestCase):
                      ('LAB_CONFIRM', None)):
             r = plain('lw4-mem-balloon.sh', values(**{k: x}))
             self.assertEqual((r.returncode, r.stdout.split(':')[0]), (2, 'refused'), (k, x, r.stdout))
+            self.assertIn(k, r.stdout, (k, x))
         r = plain('lw4-mem-balloon.sh', values())  # this Mac is not lab02
         self.assertEqual(r.returncode, 2)
 
@@ -288,6 +289,7 @@ class Ops10(unittest.TestCase):
                      ('FILESYSTEMS', 'state=/a;id')):
             r = plain('lw4-ops10-observe.sh', {'METRICS': '127.0.0.1:9465', 'FILESYSTEMS': 'state=/var/lib/n', k: x})
             self.assertEqual((r.returncode, r.stdout.split(':')[0]), (2, 'refused'), (k, x))
+            self.assertIn(k, r.stdout, (k, x))
 
     def test_everything_matches(self):
         f = Ops10Fixture(self)
@@ -332,8 +334,10 @@ class Ops10(unittest.TestCase):
         self.assertTrue(f.observe()['all_match'])
         f.dev = {'agents_cloud_node_helper_open_fds': float('nan')}
         f.missing = {'agents_cloud_node_helper_goroutines'}
-        rows = self.rows(f.observe())
+        d = f.observe()
+        rows = self.rows(d)
         self.assertEqual((rows['helper open fds'], rows['helper goroutines']), ('nan', 'missing'))
+        self.assertEqual((d['mismatches'], d['all_match']), (2, False))
 
     def test_a_failed_read_is_refused_observation(self):
         f = Ops10Fixture(self)
