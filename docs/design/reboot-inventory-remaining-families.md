@@ -238,7 +238,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 | F1′ | CP fence | none | One migration classifying the 0020–0025 snapshot and publication tables as fenced or exempt, a node-scoped fence for the snapshot rows S1 binds (F11), and widening the completeness test |
 | S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only. Also the node-scoped fence for the snapshot rows it binds (F11), moved here from F1′ because only S1 defines that binding |
 | S2 | snapshot restore after reboot | **HUMAN** Q1 | Lift the preserve-only rule |
-| D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A |
+| D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A. Built in #821 (migration 0086) |
 | D2 | `checkpoint-deletions` | design review (decision B) | Deleted owner with checkpoint history |
 | C1 | cold families, damage fence | **HUMAN** CKP-10 Q6 | S6b |
 | — | `persistent-restarts` | — | None (§3.4) |
@@ -333,6 +333,51 @@ records these readings of §3.2 for review. None of them is a human question:
   leave, `unfinished_checkpoint_network` for a resume that did not complete, an empty
   directory or a torn record. `restricted_checkpoint_network_history` is retired.
 
+Status: D1 is built in #821, with migration 0086. It implements the CKP-99 design
+([reboot-deleted-owner-registration.md](../reboot-deleted-owner-registration.md)) as
+designed: the host adapter, the control-plane class with typed refusals, the closure
+field, the version 2 `DeletedOwner` collection variant and its migration. The register
+row of CKP-38 still waits on decision A, and the class reads no `disk_released_at`, so it
+holds under either answer. The implementation records these readings for review. None of
+them is a human question:
+
+- **Family allowlist.** The allowlist is the design's §2.4 list, exactly:
+  `persistent`, `persistent-lineage`, `persistent-ownership`, an empty
+  `persistent-disks`, `persistent-shutdown`, `guest-exec`, `guest-exec-jobs`,
+  `retired-routes` and `persistent-network-released`. Families added after that design,
+  `guest-files` and `exec-retirement`, and the restore and import markers of R1, refuse
+  `deleted_owner_history` beside a completed pair. Whether to admit them is a question
+  for review.
+- **Torn and substituted records.** A record that does not decode is torn and refuses
+  `unfinished_deletion`. A record that decodes but is not the writer's canonical encoding
+  of a valid receipt for its file name refuses `deletion_record`.
+- **Closure version.** `Deleted` is `omitempty` and keeps the closure version, as
+  `Cleaned` did. An older control plane never registers a deleted owner, so no stored
+  closure can lose the field.
+- **Migration.** 0086 also makes a completed `machine_deletions` row immutable
+  (UPDATE, DELETE and TRUNCATE), as the design asked. It uses its own TRUNCATE function,
+  so the 0082 guard count stays 33.
+- **Registration ownership check.** Collection admission's ownership query
+  (`ownedRebootCollectionRegistration`) now also lists `deleted` closure entries.
+  Without this, every deleted-owner collection would be refused as unauthorized.
+- **Lock order** (the S1/R1 rule). Registration reads the deleted machine and its
+  reservation `FOR SHARE` after the node's held machines, then the deletion row and the
+  delete operation `FOR SHARE`. Every writer of those rows (`Delete`, `AuthorizeDelete`,
+  `CompleteDelete`) locks the machine `FOR UPDATE` first.
+- **Graph version.** D1 adds no node kind and no graph field. The records are owner
+  nodes of kinds `intent` and `result`. So the version stays, as for N2.
+
+Follow-up from the N2 review (#817), low priority, recorded as
+[CKP-106](../security/findings-register.md#ckp-106) and not implemented. A retired,
+ordinarily terminal or aborted restricted resume leaves a request-only (or request and
+ack) `checkpoint-network` journal beside an abandoned stage-shaped set. Today that refuses
+`unfinished_checkpoint_network`. A slice could bind such a partial journal, and the
+staged or released set, to the closed outcome that names it: the resume retirement
+receipt (whose executor already proves the pool entry released and the namespace gone,
+`retirementNetworkAbsent`), the ordinary terminal recovery receipt, or the abort
+receipt. It must not gate anything. The root stays refused, which fails closed, and M5
+settles lab02's restricted resumes through the transition and the drain.
+
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
@@ -359,6 +404,10 @@ records these readings of §3.2 for review. None of them is a human question:
   under the old version keeps today's refusal of snapshot machines.
 - **Migrations.** F1′ and S1 need at most one migration each, at the next free number when
   they are written (0080 at this base).
+- **D1 keeps the graph version too.** Its records are owner nodes of the existing
+  kinds `intent` and `result`. Its closure field `deleted` and its collection field
+  `deleted_owner` are `omitempty`. An older helper refuses the family by name, and an
+  older control plane refuses the unheld owner through `rebootCleanedOwner`.
 - **No change to live writers.** The prune ordering rule (§3.2) binds a future #635 phase.
   It changes no current behavior.
 
