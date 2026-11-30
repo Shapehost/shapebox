@@ -129,6 +129,58 @@ func forwardingWorkspaceDrainedExceptHeld(ctx context.Context, skip []string, he
 	return drainedWorkspaceExceptHeld(ctx, p.Workspace, paths, held)
 }
 
+// forwardingWorkspaceDrainedExceptStaged is forwardingWorkspaceDrainedExcept
+// whose pool may hold exactly one staged, never-activated allocation
+// (VerifyForwardingWorkspaceDrainedExceptStaged).
+func forwardingWorkspaceDrainedExceptStaged(ctx context.Context, skip []string, staged string) error {
+	paths, e := abandonedFleetPaths(skip)
+	if e != nil {
+		return e
+	}
+	p, e := hostruntime.LoadProfileForInspection(configRoot + "/smoke-profile.json")
+	if e != nil {
+		return e
+	}
+	return drainedWorkspaceExceptPool(ctx, p.Workspace, paths, stagedPool(staged))
+}
+
+// forwardingPreparedExceptStaged is VerifyIPv4ForwardingPreparedExceptStaged.
+func forwardingPreparedExceptStaged(ctx context.Context, path, staged string) (hostruntime.StagedPersistentNetwork, error) {
+	c, sha, e := loadNetworkConfig(path)
+	if e != nil {
+		return hostruntime.StagedPersistentNetwork{}, e
+	}
+	p, e := hostruntime.LoadProfileForInspection(configRoot + "/smoke-profile.json")
+	if e != nil {
+		return hostruntime.StagedPersistentNetwork{}, e
+	}
+	h, e := hostruntime.InspectStagedPersistentNetwork(ctx, p.Workspace, staged)
+	if e != nil {
+		return hostruntime.StagedPersistentNetwork{}, fmt.Errorf("the staged network allocation %s is not exactly the product's closed stage: %w", staged, e)
+	}
+	io, e := newForwardingIO()
+	if e != nil {
+		return hostruntime.StagedPersistentNetwork{}, e
+	}
+	now, e := io.Observe(ctx)
+	if e != nil {
+		return hostruntime.StagedPersistentNetwork{}, e
+	}
+	if e = verifyForwardingJournalExceptHeld(filepath.Join(c.DataDir, "service-network", now.BootID), sha, now, hostruntime.HeldPersistentNetwork{ID: h.ID, HostLink: h.HostLink, HostIfIndex: h.HostIfIndex}, readInterfaceAlias); e != nil {
+		return hostruntime.StagedPersistentNetwork{}, e
+	}
+	return h, nil
+}
+
+// releaseStagedNetwork is ReleaseAbandonedStagedNetwork.
+func releaseStagedNetwork(ctx context.Context, staged string, want hostruntime.StagedPersistentNetwork) error {
+	p, e := hostruntime.LoadProfileForInspection(configRoot + "/smoke-profile.json")
+	if e != nil {
+		return e
+	}
+	return hostruntime.ReleaseStagedPersistentNetwork(ctx, p.Workspace, staged, want)
+}
+
 // forwardingPreparedExceptHeld is VerifyIPv4ForwardingPreparedExceptHeld.
 func forwardingPreparedExceptHeld(ctx context.Context, path, held string) (hostruntime.HeldPersistentNetwork, error) {
 	c, sha, e := loadNetworkConfig(path)
@@ -206,28 +258,49 @@ func drainedWorkspaceExcept(ctx context.Context, workspace string, skip map[stri
 // not empty, also accepts exactly that one unreleased, active persistent
 // network allocation (VerifyForwardingWorkspaceDrainedExceptHeld).
 func drainedWorkspaceExceptHeld(ctx context.Context, workspace string, skip map[string]bool, held string) error {
+	var pool *poolExemption
+	if held != "" {
+		pool = &poolExemption{id: held, verify: hostruntime.VerifyReleasedPersistentNetworkHistoryExcept}
+	}
+	return drainedWorkspaceExceptPool(ctx, workspace, skip, pool)
+}
+
+// poolExemption is the one unreleased pool allocation a teardown drain may
+// see in the workspace's own pool: the w3pp-e4 live VMM's active claim
+// (VerifyReleasedPersistentNetworkHistoryExcept) or the w5ppp-i5 transition
+// launch's staged claim (VerifyReleasedPersistentNetworkHistoryExceptStaged).
+type poolExemption struct {
+	id     string
+	verify func(workspace, id string) error
+}
+
+func stagedPool(staged string) *poolExemption {
+	return &poolExemption{id: staged, verify: hostruntime.VerifyReleasedPersistentNetworkHistoryExceptStaged}
+}
+
+func drainedWorkspaceExceptPool(ctx context.Context, workspace string, skip map[string]bool, pool *poolExemption) error {
 	if e := rootPath(workspace, true); e != nil {
 		return e
 	}
 	seen := map[string]bool{}
-	if e := drainedWorkspaceWalk(ctx, workspace, skip, seen, held); e != nil {
+	if e := drainedWorkspaceWalk(ctx, workspace, skip, seen, pool); e != nil {
 		return e
 	}
 	if len(seen) != len(skip) {
 		return fmt.Errorf("%w: an exempted workspace path is missing", ErrRecoveryRequired)
 	}
-	if held != "" {
-		// The walk verifies the pool only if its directory exists. The held
-		// claim must be there: a missing pool (or claim) refuses here, at
-		// plan, not after the helper stop has fenced the VMM. Read-only.
-		if e := hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(workspace, held); e != nil {
+	if pool != nil {
+		// The walk verifies the pool only if its directory exists. The
+		// exempted claim must be there: a missing pool (or claim) refuses
+		// here, at plan, not after the helper stop. Read-only.
+		if e := pool.verify(workspace, pool.id); e != nil {
 			return e
 		}
 	}
 	return nil
 }
 
-func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool, held string) error {
+func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool, pool *poolExemption) error {
 	checkpointHistories := map[string]*hostruntime.CheckpointDrainHistory{}
 	checkpointHistory := func(owner string) (*hostruntime.CheckpointDrainHistory, error) {
 		if value, ok := checkpointHistories[owner]; ok {
@@ -333,9 +406,9 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				return filepath.SkipDir
 			case "persistent-network":
 				var e error
-				if held != "" && filepath.Dir(path) == workspace {
-					// Only the workspace's own pool may hold the live claim.
-					e = hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(filepath.Dir(path), held)
+				if pool != nil && filepath.Dir(path) == workspace {
+					// Only the workspace's own pool may hold the exempted claim.
+					e = pool.verify(filepath.Dir(path), pool.id)
 				} else {
 					e = hostruntime.VerifyReleasedPersistentNetworkHistory(filepath.Dir(path))
 				}

@@ -43,7 +43,7 @@ func run(args []string, out io.Writer) error {
 	acceptedBoot := flags.String("accepted-boot-id", "", "the post-reset shape's run boot, accepted in writing by the coordinator (runbook M-C post-reset route, MC-R.1); --abandon only")
 	acceptance := flags.String("boot-acceptance-sha256", "", "the SHA-256 of the coordinator's written acceptance of --accepted-boot-id; --abandon only")
 	lossDecision := flags.String("loss-decision-sha256", "", "the SHA-256 of the recorded user decision accepting the lab image's loss (runbook M-C post-reset route, accept-loss route); --abandon only")
-	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-C post-reset route: w3pp-e4-cold; M-A's w3c-f4, M-B's w5-i2 and M-C's w3pp-e4 are records); binds m3teardown.CurrentM5Abandon")
+	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-D: w5ppp-i5; M-A's w3c-f4, M-B's w5-i2 and M-C's w3pp-e4 and w3pp-e4-cold are records); binds m3teardown.CurrentM5Abandon")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid arguments")
 	}

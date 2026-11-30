@@ -130,7 +130,9 @@ is gone or changed), `unsafe_ancestor`, `foreign_enable_link`,
 `kernel_object_requires_t4`, `unplanned_cgroup`, `workspace_profile_unavailable`,
 `workspace_overlaps_installation`, `runtime_not_drained`,
 `checkpoint_dependency`, `drain_unverified`, `inventory_request_required`,
-`inventory_request_mismatch`, `inventory_refused`, `workspace_bound`, and the inventory reader's own
+`inventory_request_mismatch`, `inventory_refused`, `reboot_registration_v3_unsupported` (a
+version 3 inventory request, refused by the reader before any root access; multi-generation
+reboot contract §7 step 2), `workspace_bound`, and the inventory reader's own
 family reasons (`unsupported_family`, `unsupported_root_context`,
 `deleted_owner_history`, …).
 

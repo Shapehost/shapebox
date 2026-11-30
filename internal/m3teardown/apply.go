@@ -392,6 +392,11 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 		}
 	}
 	if m5Abandon() != nil && coldForm() == nil {
+		// The w5ppp-i5 staged allocation's release (02n), before 02q moves
+		// anything (m5_abandon_staged.go).
+		if err = e.stepStagedReleaseRun(ctx, m, sha); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepStagedRelease, err)
+		}
 		// The post-reset form moves nothing: its lab filesystem is mounted
 		// read-only (m5_cold.go).
 		if err = e.stepAbandonQuarantine(ctx, m, sha); err != nil {
@@ -477,11 +482,17 @@ func (e *Env) guardStep(ctx context.Context, m *Manifest, sha string, fwd json.R
 	if err != nil {
 		return err
 	}
+	if err = e.setStagedAllowance(m, sha); err != nil {
+		return err
+	}
 	if err = e.guard(ctx, m, st, stopping, fwd); err != nil {
 		return err
 	}
 	if m5() != nil {
 		if err = e.m5Guard(ctx, m, sha); err != nil {
+			return err
+		}
+		if err = e.transitioningGuard(ctx, m, sha); err != nil {
 			return err
 		}
 		if err = e.coldGuard(ctx, m); err != nil {
@@ -508,6 +519,9 @@ func (e *Env) stepRecheck(ctx context.Context, m *Manifest, sha string) error {
 		return err
 	}
 	if err := e.recheckHeldForwarding(ctx, m); err != nil {
+		return err
+	}
+	if err := e.recheckStagedForwarding(ctx, m); err != nil {
 		return err
 	}
 	if err := e.recheckColdForwarding(ctx, m); err != nil {
