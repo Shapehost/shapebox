@@ -996,6 +996,40 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   nothing, so the browser's "try the new password, then the previous one" message still
   holds, and the change can be repeated.
 
+- **S4 suspend, resume and completions**, built by
+  [#836](https://github.com/ccycv/agents-cloud/pull/836). Each event is written by
+  `RecordAndCommit` as the last step of its action's transaction, after the action's
+  own locks: idle lock, membership, request lock, quota, node capacity, then the
+  head. Replays, refusals and conflicts record nothing.
+  - `machine.suspend`: the admission, `accepted`, targeting the machine, with the
+    suspend operation and `details.checkpoint_id`. On the browser route the actor is
+    the user under their session. The idle controller suspends on the policy
+    issuer's behalf, so its actor is the `system` component `idle_controller` (method
+    `none`), the reason is `idle` or `max_runtime`, and `details.issuer_id` names the
+    issuer. A later pass over the suspended machine records nothing.
+  - `machine.resume`: the admission, `accepted`, with the resume operation,
+    `details.checkpoint_id` and `details.retry` (whether it retries a retired
+    attempt). A wake from the idle, terminal or preview route is a resume by the user
+    whose access triggered it, under that session, with reason `wake`. A wake refused
+    for capacity records nothing, and concurrent wakes admit one resume with one
+    event.
+  - **Completion events** (§4.1). The node's suspend receipt and resume receipt
+    each record the node-actor `succeeded` event, with the certificate fingerprint
+    and the receipt's SHA-256, linked by operation ID. So does the release receipt
+    of a dispatched `publication.cancel`, which settles the cancel operation after
+    the drain. The drain itself records nothing.
+
+  No wire, route or migration change. A held head fails each path with
+  `ErrHeadBusy`, and nothing commits. Every client retries safely. The browser
+  answers `503 temporarily_unavailable` and the idle UI keeps its suspend or resume
+  key until a success, so the retry commits once and a further retry is a replay.
+  A wake carries no key: its retry re-reads the state. The node client
+  (`checkpointPost`, `execPost`; the same at `REV_S3` `3cadf7d1` and `REV_S4`
+  `1931f0d5`) marks a 5xx retryable. It keeps the journaled receipt and posts the
+  same bytes again, without running the helper again. The idle controller's
+  pass returns the error, logs "Idle reconciliation deferred" and retries on its
+  next tick. The candidate has already been rotated to the back of the page.
+
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
@@ -1008,12 +1042,12 @@ blocker:
   every API producer, without a MAC; once S2 adds the MAC it must refuse without the
   secret, like the others.
 - **S3/S4 remainder, no human answer needed:**
-  - completion events for the remaining completion-audited admissions: create, start and
-    restore settle through runtime observations; the checkpoint operator families settle
-    through their own receipts; a dispatched `publication.cancel` settles on the node's
-    drain receipt;
-  - `machine.suspend` and `machine.resume`. The idle controller suspends on the issuer's
-    behalf, so it needs a `system` actor;
+  - completion events still unbuilt. Machine create, start and snapshot restore settle
+    through runtime observations, which also settle other command versions. They need
+    a rule for which report counts, and for whether a `failed` boot records a
+    completion. Each checkpoint operator family settles through its own receipt, about
+    20 handlers. `failed` outcomes are not recorded yet: a resume failure, a refused
+    retirement and a discovery cancel that ends a suspend;
   - publication tombstone, collection reassign and publication restore;
   - the rotation acknowledgement: `certificate.rotate.acknowledge` is proposed in §2.2 and
     needs design review before it is built;
