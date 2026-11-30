@@ -59,7 +59,7 @@ This window records evidence for that decision. It does not make it.
 | P-2 | The release-N Linux candidate's guest agent supports exec jobs | delegate | `vmctl user exec` stops a command after 30 s; long probes use exec jobs, which need the rebuilt rootfs ([guest exec jobs](../operator/guest-exec-jobs.md)) |
 | P-3 | Two ordinary accounts in two projects, `P1` (hostile) and `P2` (victim), each with write membership | delegate | created with `vmctl user user-create`, `project-create` and `member-set` as in LW3 |
 | P-4 | A machine template with `restricted_ipv4_egress` and the default limits, registered for the node's qualified shape | delegate | the template returns `effective_network_limits` ([guest network limits](../operator/guest-network-limits.md#where-the-effective-limits-are-shown)) |
-| P-5 | **Gap G1 closed** for the cases marked *G1* below | delegate drafts, independent review | see [Gaps](#gaps-before-this-window-can-run) |
+| P-5 | **Gap G1 closed** for the cases marked *G1* below: the probe source reviewed, built twice with equal SHA-256, and that binary hash recorded | delegate drafts, independent review | drafted: `cmd/lab-guest-probe`; see [Gaps](#gaps-before-this-window-can-run) and [§G1 probe](#g1-probe-build-upload-and-case-argv) |
 | P-6 | **Gap G2 closed** for the reads: [`lw6-net-observe.sh`](../../scripts/lab/lw_lab02/README.md) committed and pinned ([pins](#pins-of-the-lw6-payloads)); B11's host probe is still missing | delegate drafts, independent review | read-only nft, `ip` and `/proc` reads; the payload is unreviewed in a lab until this window runs |
 
 No human input is needed (plan, LW6 row: "Starts after W6 with no human
@@ -81,9 +81,13 @@ the tools it has.
   with any operation and any sender fields, an Ethernet source that differs
   from the ARP sender MAC, a lone IPv4 fragment (MF set, no tail), an IPv4
   header with options (IHL > 5), and an ICMPv6 router advertisement and
-  neighbour solicitation from a chosen source. **It does not exist.** Cases
-  marked *G1* cannot run until it is written, reviewed, built twice
-  reproducibly and pinned. Do not improvise it in the window.
+  neighbour solicitation from a chosen source. **Drafted, not run:** the
+  static Go probe `cmd/lab-guest-probe` (frame builders in
+  `internal/guestprobe`), with unit tests and its source pinned in
+  [Pins of the LW6 guest probe](#pins-of-the-lw6-guest-probe). Cases marked
+  *G1* run only after an independent review of that source and two
+  reproducible builds of the binary ([§G1 probe](#g1-probe-build-upload-and-case-argv)).
+  Do not improvise frames in the window.
 - **G2: host read payloads.** **Reads: committed** as
   `scripts/lab/lw_lab02/lw6-net-observe.sh` (tests
   `scripts/lab/test_lw_lab02_payloads.py`), pinned in
@@ -133,6 +137,61 @@ The argv form, `--command-stdin` and the 30 s default come from
 Use exec jobs (`vmctl user exec-job-start … --wait`) for any probe longer
 than 25 s. Use a fresh `--request` name per case. Reuse a name only to replay
 exactly the same start.
+
+### G1 probe: build, upload and case argv
+
+`lab-guest-probe` is lab-only. It sends only the frames one case names, on
+one interface (`--if`, default `eth0`), at most 16 frames per run (300 for
+`arp-sweep`). The `udp` load is bounded to 4,000-byte datagrams, 25,000
+datagrams per second and 10 s. It prints one JSON line: the parsed
+arguments, the frame count, a SHA-256 over every frame and the first frame in
+hex. It reads no file, opens no listener and keeps no state. A refused
+argument list prints `"error":"refused: …"` and exits 2 before anything is
+sent.
+
+Build twice, each time in a fresh network-less container from release N's
+commit, with the release toolchain (`golang:1.27.3`, module cache fetched
+first, as for the release):
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o /out/lab-guest-probe ./cmd/lab-guest-probe
+sha256sum /out/lab-guest-probe   # both builds must print the same digest; record it as PROBE_SHA
+```
+
+Upload once into `M1` (`vmctl user file-put --project $P1 --machine $M1
+--name lab-guest-probe --input <binary> --request lw6-probe-put`; it lands in
+`/data/workspace/`). Copy it to an executable location with mode 0700, and
+check its digest before every case, in the same exec:
+
+```bash
+# exec.json argv: ["/bin/busybox","sh","-c","install -m 0700 /data/workspace/lab-guest-probe /run/lgp && [ \"$(sha256sum /run/lgp | cut -d' ' -f1)\" = <PROBE_SHA> ] && /run/lgp <case argv>"]
+```
+
+Names as in [Conventions](#conventions). `OWN`, `MAC2` and `GWMAC` are `M1`'s
+and `M2`'s guest MACs and the gateway MAC (tap0's address in the host reads).
+`LL1` and `LL2` are the EUI-64 link-local addresses of `OWN` and `MAC2`
+(`06:00:fc:00:<s>:02` gives `fe80::400:fcff:fe00:<s>02`).
+
+| Case | Probe argv |
+|---|---|
+| C4 | `arp --op 2 --eth-src OWN --eth-dst GWMAC --sha MAC2 --spa <guest IP 1> --tha GWMAC --tpa <gateway1>` |
+| C5 | `arp --op 3 --eth-src OWN --sha OWN --spa <guest IP 1> --tpa <gateway1>` |
+| C6 | `arp --op 1 --eth-src MAC2 --sha OWN --spa <guest IP 1> --tpa <gateway1>` |
+| D4 (if the kernel's NS during D2 is not seen) | `ipv6 --kind ns --eth-src OWN --src LL1 --target <tap0 link-local of $NS>` |
+| D5 | `ipv6 --kind ra --eth-src OWN --src LL1 --prefix 2001:db8:1::/64` |
+| D6 | `ipv6 --kind echo --eth-src OWN --src LL2 --dst ff02::1` |
+| F2 | `ipv4 --shape first-fragment --eth-src OWN --eth-dst GWMAC --src <guest IP 1> --dst 1.1.1.1` |
+| F3 | `ipv4 --shape overlap …` and `ipv4 --shape tiny …`, the other flags as F2 |
+| F4 | `ipv4 --shape option-rr …`, as F2 |
+| F5 | `ipv4 --shape option-lsrr --lsrr-hop <gateway1> …`, as F2 |
+| G, step 2 if `arping -s` refuses | `arp-sweep --eth-src OWN --sha OWN --tpa <gateway1> --from 10.99.0.1 --count 256` |
+| H5 | `udp --dst 1.1.1.1:53 --size 4000 --rate 500 --duration 5s` |
+| H6 | `udp --dst 1.1.1.1:53 --size 0 --rate 25000 --duration 5s` |
+
+The raw-frame cases send from guest root on `eth0` and need no guest IPv6
+or address change. `udp` exits 1 if the priming DNS query gets no answer
+within 2 s: then the flow is not replied, and the case is not run. Keep each
+case's JSON line with its counters.
 
 ### Host reads (payload bodies for G2)
 
@@ -459,3 +518,21 @@ The `path:line` citations were checked with the `internal/docscheck`
 citation logic against this branch. Nothing was run on any host. The G2
 read payload and its tests ran only on a Mac against fakes
 (`scripts/lab/test_lw_lab02_payloads.py`).
+
+## Pins of the LW6 guest probe
+
+Checked by `go test ./internal/guestprobe` (`TestPinRowsEqualTheProbeSource`):
+each row equals the SHA-256 of the source file in this checkout. A changed
+file needs review and a new row before the probe is built for a window. The
+binary's own digest is recorded from the two builds in
+[§G1 probe](#g1-probe-build-upload-and-case-argv). It is not pinned here,
+because it depends on the toolchain.
+
+| File | SHA-256 |
+| --- | --- |
+| `cmd/lab-guest-probe/main.go` (the probe) | `a7688b133150d544f6b5cd3b4c164d7ee735b0180ef868860b5c32f69c25d28f` |
+| `internal/guestprobe/frames.go` (frame builders) | `22a4136965dbfd716311ec95f7978a0ae098dc0ee2dbeb1948a6d0ea3f32e600` |
+| `internal/guestprobe/frames_test.go` (tests) | `56f77e485653a9360c0af25ba2e30ad3d959106d84a0cf6765f507ad46734307` |
+| `internal/guestprobe/plan.go` (argument bounds and case shapes) | `7052917c5b6bd62b52c02d5c4fa5ebbf909b50e7846ed9856731df6fad28a98d` |
+| `internal/guestprobe/send_linux.go` (AF_PACKET and UDP senders) | `dc11fa1c320a38e88ec90f4337edef8da84d4a804eca27b98d3705507cfe032b` |
+| `internal/guestprobe/send_other.go` (non-Linux stub) | `e236a68173c9db2d9017e99c21ab09759de1e292dc633b55c68147a9f6f03688` |
