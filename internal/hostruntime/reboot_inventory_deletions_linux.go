@@ -75,8 +75,12 @@ func (s *recoveryInventorySnapshot) inspectDeletion(owner RecoveryOwnerProfile, 
 	if !exists {
 		return nil, nil
 	}
-	record := func(name string) error { return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletionRecord, Path: name} }
-	unfinished := func(name string) error { return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedDeletion, Path: name} }
+	record := func(name string) error {
+		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletionRecord, Path: name}
+	}
+	unfinished := func(name string) error {
+		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedDeletion, Path: name}
+	}
 	if directory.UID != 0 || directory.Mode != 0700 || (directory.GID != 0 && directory.GID != owner.Directory.GID) {
 		return nil, record(family)
 	}

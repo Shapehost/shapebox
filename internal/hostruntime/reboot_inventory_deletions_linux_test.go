@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 )
 
 // Deleted-owner adapter tests (CKP-99, CKP-06 slice D1). Every accepted
@@ -26,13 +28,24 @@ const deletedOwnerDeleteID = "99999999999999999999999999999999"
 // ready to be deleted. It returns the request, the owner and the head.
 func deletedOwnerFixture(t *testing.T, restart bool) (RecoveryInventoryRequest, string, string) {
 	t.Helper()
+	return deletedOwnerFixtureWith(t, restart, false)
+}
+
+// deletedOwnerFixtureWith optionally adds an unrelated running peer
+// (collectionPeer) as the second owner.
+func deletedOwnerFixtureWith(t *testing.T, restart, peer bool) (RecoveryInventoryRequest, string, string) {
+	t.Helper()
 	q, add := inventoryFixture(t)
 	owner := strings.Repeat("a", 32)
 	original := add(owner, owner, 65536)
 	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+	if peer {
+		add(collectionPeer, collectionPeer, 65537)
+		q.Owners = append(q.Owners, RecoveryOwnerClaim{collectionPeer, strings.Repeat("1", 32), strings.Repeat("2", 32)})
+	}
 	head := owner
 	if restart {
-		head = strings.Repeat("c", 32)
+		head = strings.Repeat("b", 32)
 		add(owner, head, 65536)
 		root := q.FleetProfile.Workspace
 		base := "fleet/" + owner + "/"
@@ -526,4 +539,123 @@ func deletedOwnerHasNodes(g RecoveryGraph, owner string) bool {
 		paths[n.Path] = true
 	}
 	return RebootDeletedOwnerHasRecords(owner, paths)
+}
+
+// rebootDeletedCollectionFixtureFor builds a version 2 DeletedOwner
+// collection execution for owners[0] of an already built root holding its
+// completed delete. No retirement exists: the completed deletion is the
+// authority, bound by its raw receipt digest to the graph's records.
+func rebootDeletedCollectionFixtureFor(t *testing.T, q RecoveryInventoryRequest, head string) rebootCollectionFixture {
+	t.Helper()
+	g, e := InspectRecoveryInventory(context.Background(), q)
+	if e != nil {
+		t.Fatal(e)
+	}
+	owner := q.Owners[0].OwnerOperationID
+	var digest, command string
+	for _, n := range g.Nodes {
+		if n.Path == RebootDeletedOwnerRecordPath(owner, head, "receipt") {
+			digest = n.ContentSHA256
+		}
+		if n.Route != nil && n.Route.OperationID == head {
+			command = n.Route.CommandSHA256
+		}
+	}
+	binding := RebootDeletedOwnerBinding{OwnerOperationID: owner, HeadOperationID: head, DeleteOperationID: deletedOwnerDeleteID, CommandSHA256: command, ReceiptSHA256: digest}
+	now := time.Now().UTC()
+	current := q.OldGeneration
+	current.BootID = "11234567-89ab-cdef-0123-456789abcdef"
+	observation := GenerationObservation{Version: 1, Scope: "generation_observation", Generation: current, SHA256: current.hash()}
+	project, machine := q.Owners[0].ProjectID, q.Owners[0].MachineID
+	_, owners, operations := collectionSelected(g, project, machine)
+	registration := RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("3", 32), NodeID: q.NodeID, OldGeneration: q.OldGeneration, CurrentGeneration: current, OldGenerationSHA256: q.OldGeneration.hash(), CurrentGenerationSHA256: current.hash(), Root: q.Root, RootDescriptorSHA256: q.Root.SHA256(), GraphSHA256: g.SHA256(), IssuedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+	key, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	state := filepath.Join(q.Root.AllowedParent.Path, "recovery-state")
+	if e = os.Mkdir(state, 0700); e != nil {
+		t.Fatal(e)
+	}
+	identity, e := RecoveryRegistryIdentity(state)
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := RebootRecoveryPolicy{StateDirectory: state, StateDirectoryIdentity: identity, NodeID: q.NodeID, PublicKey: signer.PublicKey(), AllowedParents: []string{q.Root.AllowedParent.Path}}
+	c := RebootCollectionCommand{Version: 2, OperationID: strings.Repeat("4", 32), ProjectID: project, MachineID: machine, SelectedOwnerIDs: owners, SelectedOperationIDs: operations, OwnerSubgraphSHA256: RebootCollectionOwnerSubgraphSHA256(g, project, machine), Registration: registration, RegistrationSHA256: registration.SHA256(), Reservations: RebootCollectionReservations{Checkpoints: []RebootCollectionCheckpointHold{}, ResumeCopies: []RebootCollectionCopyHold{}}, IssuedAt: now, StorageLossAcknowledged: true, DeletedOwner: &binding}
+	if !c.ValidFor(g) {
+		t.Fatal("invalid deleted collection fixture")
+	}
+	authority := RebootCollectionAuthority{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256For(g)}
+	grant, e := signer.SignCheckpoint(executiongrant.RebootCollectionScope, authority.SHA256(), q.NodeID, current.hash(), c.OperationID, now, now.Add(executiongrant.RebootCollectionMaxLifetime))
+	if e != nil {
+		t.Fatal(e)
+	}
+	in := RebootCollectionExecution{Command: c, Graph: g, Authority: authority, Grant: grant}
+	if !in.Valid() {
+		t.Fatal("invalid deleted execution fixture")
+	}
+	return rebootCollectionFixture{Policy: policy, Execution: in, Observation: observation, Request: q, Proc: "/proc", PrivateKey: key}
+}
+
+// rebootDeletedCollectionV2Fixture is a deleted owner (collectionOwner)
+// beside a live peer, with its DeletedOwner collection execution.
+func rebootDeletedCollectionV2Fixture(t *testing.T, restart bool) rebootCollectionFixture {
+	t.Helper()
+	q, owner, head := deletedOwnerFixtureWith(t, restart, true)
+	if owner != collectionOwner {
+		t.Fatal("fixture owner differs from the collection selection")
+	}
+	if _, e := deleteInFixture(t, q, owner, head); e != nil {
+		t.Fatal("delete", e)
+	}
+	c := rebootDeletedCollectionFixtureFor(t, q, head)
+	if _, err := os.Lstat(rebootCollectionRegistry(c)); !os.IsNotExist(err) {
+		t.Fatal("registry entry exists before the deleted collection", err)
+	}
+	return c
+}
+
+func hjRebootCollectionDeleted(t *testing.T) *hjFixture {
+	return hjRebootCollectionFrom(t, rebootDeletedCollectionV2Fixture(t, false))
+}
+
+// TestRebootCollectionRemovesDeletedOwner registers a root holding a deleted
+// owner and a live peer, and runs the real typed collection executor with
+// DeletedOwner authority: it creates the root fence (no retirement ever
+// did), removes exactly the deleted owner's records, routes and directory,
+// replays its receipt, and leaves the peer inventoriable byte for byte.
+func TestRebootCollectionRemovesDeletedOwner(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "head-is-owner", true: "head-is-restart"}[restart], func(t *testing.T) {
+			f := rebootDeletedCollectionV2Fixture(t, restart)
+			deleted := 0
+			for _, n := range f.Execution.Graph.Nodes {
+				if strings.HasPrefix(n.Path, "fleet/"+collectionOwner+"/"+persistentDeletionFamily+"/") {
+					deleted++
+				}
+			}
+			if deleted != 2 {
+				t.Fatal("delete pair not registered", deleted)
+			}
+			result, e := f.run(nil)
+			if e != nil {
+				t.Fatal("collect", e)
+			}
+			f.assertCollected(t, result)
+			for _, route := range f.Execution.Command.SelectedOperationIDs {
+				if _, e := os.Lstat(filepath.Join(f.root(), "fleet", route+".json")); !os.IsNotExist(e) {
+					t.Fatal("route remains", route, e)
+				}
+			}
+			again, e := f.run(nil)
+			if e != nil || again.CommandSHA256 != result.CommandSHA256 || again.IntentSHA256 != result.IntentSHA256 {
+				t.Fatal("receipt replay differs", e)
+			}
+		})
+	}
 }
