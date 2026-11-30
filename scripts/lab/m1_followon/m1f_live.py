@@ -42,7 +42,10 @@ its own `outcome` (pass or fail), so every outcome is kept. Steps:
                             node-revoke --reason decommission`; pass needs the
                             answer {"node_id": NODE, "revoked": true}. A vmctl
                             error or another answer is recorded as `uncertain`;
-                            it is never retried.
+                            it is never retried. LOG_DIR/m1f/revoke.sent is
+                            written (O_EXCL) just before the send: a rerun after
+                            a run that died mid-call records `uncertain` and
+                            sends nothing.
   revoked [--wait S]        NODE is Revoked in the inventory, and its
                             last_heartbeat does not advance across two reads at
                             least S seconds apart (default 120).
@@ -589,6 +592,12 @@ def step_revoke(s, node_arg, confirm, acknowledged):
         os.chmod(s.dir, 0o700)
     s.require_dir()
     s.require_new('revoke')
+    sent = s.dir + '/revoke.sent'
+    if os.path.lexists(sent):
+        # An earlier run sent the revoke but stopped before it recorded the answer.
+        s.write('revoke', {'outcome': 'uncertain', 'reason': 'an earlier run sent the revoke and recorded no answer; never '
+                                                             'retried: run `revoked` to learn the state'})
+        return 1
     require(s.read('create') is None or s.passed('settled'), 'the R2 machine was created but is not settled')
     try:
         node = s.node()
@@ -600,6 +609,10 @@ def step_revoke(s, node_arg, confirm, acknowledged):
     require(plan_settled(plan), 'NODE maintenance plan is not empty, drained and without retained disks')
     require(not live(rows), 'PROJECT has a live machine')
     requested = utc_now()
+    # Recorded before the send (O_EXCL), so a run that dies mid-call is never sent again.
+    fd = os.open(sent, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as stream:
+        stream.write(requested + '\n')
     try:
         out = s.vm('admin', 'node-revoke', '--node', c['NODE'], '--confirm', c['NODE'], '--reason', 'decommission')
         error = None

@@ -1341,6 +1341,20 @@ class MacTool(unittest.TestCase):
         self.vm(fail={})
         self.assertEqual(self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible').returncode, 2)
 
+    def test_revoke_sent_without_answer_is_never_resent(self):
+        r = self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.dir / 'log/m1f/revoke.sent').exists())
+        self.setUp()
+        (self.dir / 'log/m1f').mkdir(mode=0o700)
+        write(self.dir / 'log/m1f/revoke.sent', '2026-12-02T14:02:12Z\n')  # a run that died mid-call
+        r = self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.record('revoke')['outcome'], 'uncertain')
+        self.assertNotIn('revoked', self.vm())
+        self.assertEqual(self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible').returncode, 2)
+        self.assertNotIn('revoked', self.vm())
+
     def test_revoke_needs_the_revoked_answer(self):
         self.vm(revoke_answer={'node_id': NODE, 'revoked': False})
         r = self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible')

@@ -204,7 +204,9 @@ Never re-enroll the same identity.
 3. `L revoke --node $NODE --confirm $NODE --acknowledge-irreversible`. This
    runs `vmctl user node-revoke --reason decommission` once. Pass needs the
    answer `{"node_id": NODE, "revoked": true}`. An error or any other answer
-   is recorded as `uncertain` and is **never** retried. Go to 4 either way.
+   is recorded as `uncertain` and is **never** retried. The tool writes
+   `m1f/revoke.sent` before the send, so if a run dies mid-call, a rerun
+   records `uncertain` and sends nothing. Go to 4 either way.
 4. Wait for the watch to finish. Pass: `"verdict":"pass"`:
    - `exit_sample`, taken within 0.25 s of the exit, before systemd can
      collect the unit: `ExecMainCode=1`, `ExecMainStatus=77`,
