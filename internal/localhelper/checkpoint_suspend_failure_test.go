@@ -210,7 +210,7 @@ func TestRuntimeLookupResultRejectsMalformedSuspendUnsettled(t *testing.T) {
 		},
 		"invalid": func(r *RuntimeLookupResponse) {
 			s := unsettledFixture(id)
-			s.Class = "profile_conflict"
+			s.Class = hostruntime.SuspendIntentRetainedClass // only valid with stage unknown
 			r.SuspendUnsettled = &s
 		},
 	} {
