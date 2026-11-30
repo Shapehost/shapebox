@@ -45,7 +45,7 @@ var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/reboot_retirement.go:qualificationPoolRecordPath":                                                 "R18 qualification graph classifier",
 	"internal/hostruntime/reboot_inventory_linux.go:inventoryPathRefusal":                                                   "R13 inventory capture: the walk's name-only root-family verdict (admits persistent-network, refuses a nested namespace); reads no record, inspectRetainedNetwork validates the content",
 	"internal/hostruntime/reboot_inventory_linux.go:inspectRecoveryInventoryPinned":                                         "R13 inventory: network directory node",
-	"internal/hostruntime/reboot_inventory_network_linux.go:recoveryInventorySnapshot.inspectRetainedNetwork":               "R13 inventory: pool records and tombstones",
+	"internal/hostruntime/reboot_inventory_network_linux.go:recoveryInventorySnapshot.inspectRetainedNetworkJournal":        "R13 inventory: pool records and tombstones, with the owner's checkpoint-network journal (CKP-06 N2); inspectRetainedNetwork is its journal-less wrapper",
 	"internal/hostruntime/reboot_inventory_qualification_pool_linux.go:recoveryInventorySnapshot.validateQualificationPool": "R18 qualification pool records only",
 	"internal/hostruntime/reboot_inventory_restore_network_linux.go:restorePoolPath":                                        "R13 inventory: restore pool record names of the captured snapshot (CKP-06 N1); reads nothing",
 	"internal/hostruntime/reboot_inventory_retired_routes_linux.go:recoveryInventorySnapshot.networkRecordsNamed":           "R13 inventory: a retired restricted route has no pool record (K8, fleet-route-retention.md §5)",
