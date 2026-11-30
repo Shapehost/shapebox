@@ -3,11 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/url"
 	"os"
@@ -53,6 +59,11 @@ func TestDatabaseNotReadyClassification(t *testing.T) {
 		{"no role", fmt.Errorf("connect: %w", &pgconn.PgError{Code: "28000"}), false},
 		{"no database", fmt.Errorf("connect: %w", &pgconn.PgError{Code: "3D000"}), false},
 		{"too many connections", &pgconn.PgError{Code: "53300"}, false},
+		{"name not resolved yet", fmt.Errorf("hostname resolving error: %w", &net.DNSError{Err: "no such host", Name: "db.example", IsNotFound: true}), true},
+		{"certificate not verified", fmt.Errorf("tls error: %w", &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}), false},
+		{"unknown authority", fmt.Errorf("tls error: %w", x509.UnknownAuthorityError{}), false},
+		{"wrong host name", fmt.Errorf("tls error: %w", x509.HostnameError{Host: "db.example"}), false},
+		{"expired certificate", fmt.Errorf("tls error: %w", x509.CertificateInvalidError{Reason: x509.Expired}), false},
 	} {
 		if got := databaseNotReady(tc.err); got != tc.want {
 			t.Errorf("%s: databaseNotReady = %v, want %v", tc.name, got, tc.want)
@@ -308,6 +319,115 @@ func TestRunWaitsForDatabaseBeforeFailing(t *testing.T) {
 		t.Fatalf("no wait logged: %q", log)
 	}
 	if elapsed < 1300*time.Millisecond || elapsed > 20*time.Second {
+		t.Fatalf("run() failed after %v, want about the 1.5s budget", elapsed)
+	}
+}
+
+// A server certificate that fails verification is a configuration fault: a
+// real pgx connection to a server presenting an untrusted certificate ends
+// the wait after one attempt.
+func TestDatabaseWaitRealUntrustedCertificateIsNotRetried(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				var req [8]byte // SSLRequest
+				if _, err := io.ReadFull(c, req[:]); err != nil {
+					return
+				}
+				if _, err := c.Write([]byte{'S'}); err != nil {
+					return
+				}
+				_ = tls.Server(c, cfg).Handshake()
+			}(c)
+		}
+	}()
+	db, err := sql.Open("pgx", "postgres://u:p@"+l.Addr().String()+"/d?sslmode=verify-full&connect_timeout=5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := &fakeClock{t: time.Now()}
+	pings := 0
+	err = testWaiter(c, func(ctx context.Context) error { pings++; return db.PingContext(ctx) }, io.Discard).wait(context.Background())
+	if err == nil || databaseNotReady(err) || pings != 1 || len(c.sleeps) != 0 {
+		t.Fatalf("pings=%d sleeps=%v notReady=%v err=%v", pings, c.sleeps, databaseNotReady(err), err)
+	}
+}
+
+// A server that accepts the connection and never answers (a hung host or
+// PostgreSQL) uses up the wait, and run() then fails with the startup error
+// at once: it does not try again under the 30 s migration deadline and report
+// a migration timeout.
+func TestRunStopsAfterTheWaitOnAnUnansweringServer(t *testing.T) {
+	oldBudget, oldInterval := databaseReadyBudget, databaseReadyInterval
+	databaseReadyBudget, databaseReadyInterval = 1500*time.Millisecond, 100*time.Millisecond
+	defer func() { databaseReadyBudget, databaseReadyInterval = oldBudget, oldInterval }()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	held := make(chan net.Conn, 64)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			held <- c
+		}
+	}()
+	defer func() {
+		for {
+			select {
+			case c := <-held:
+				c.Close()
+			default:
+				return
+			}
+		}
+	}()
+	dir := t.TempDir()
+	dbURL := filepath.Join(dir, "database.url")
+	if err = os.WriteFile(dbURL, []byte("postgres://u:p@"+l.Addr().String()+"/d?sslmode=disable\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "control-plane.json")
+	cfg := fmt.Sprintf(`{"listen":"127.0.0.1:18443","external_origin":"http://127.0.0.1:18443","database_url_file":%q,"dev_loopback":true}`, dbURL)
+	if err = os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldArgs, oldFlags := os.Args, flag.CommandLine
+	defer func() { os.Args, flag.CommandLine = oldArgs, oldFlags }()
+	os.Args = []string{"control-plane", "--config", cfgPath}
+	flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
+	start := time.Now()
+	runErr := run()
+	elapsed := time.Since(start)
+	if runErr == nil || runErr.Error() != "database initialization failed" {
+		t.Fatalf("run() = %v after %v", runErr, elapsed)
+	}
+	if elapsed < 1300*time.Millisecond || elapsed > 10*time.Second {
 		t.Fatalf("run() failed after %v, want about the 1.5s budget", elapsed)
 	}
 }

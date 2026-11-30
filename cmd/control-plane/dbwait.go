@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -34,8 +36,11 @@ const sqlStateCannotConnectNow = "57P03"
 // databaseNotReady reports whether a failed connection attempt may succeed
 // later without operator action. The server answering with any SQLSTATE other
 // than 57P03 (for example a bad password, an unknown role or database) is a
-// configuration fault and is not retried. Every other error (refused, reset,
-// missing Unix socket, timeout) is a server that is not up yet.
+// configuration fault and is not retried, and neither is a server certificate
+// that fails verification: a starting PostgreSQL refuses connections or
+// answers 57P03, it does not present a different certificate. Every other
+// error (refused, reset, missing Unix socket, timeout, name resolution, which
+// can lag the network at boot) is a server that is not reachable yet.
 func databaseNotReady(err error) bool {
 	if err == nil {
 		return false
@@ -43,6 +48,13 @@ func databaseNotReady(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return pgErr.Code == sqlStateCannotConnectNow
+	}
+	var verifyErr *tls.CertificateVerificationError
+	var authorityErr x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var invalidErr x509.CertificateInvalidError
+	if errors.As(err, &verifyErr) || errors.As(err, &authorityErr) || errors.As(err, &hostnameErr) || errors.As(err, &invalidErr) {
+		return false
 	}
 	return true
 }

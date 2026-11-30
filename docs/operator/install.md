@@ -140,8 +140,10 @@ The unit orders only after `network-online.target`, not after PostgreSQL,
 because the database may be remote. At start the control plane waits up to 30 s
 for the database while the connection is refused, times out or the server
 answers "starting up" (SQLSTATE `57P03`), and logs `database not reachable yet`
-once. Any other server answer, such as a wrong password or a missing database,
-fails at once with `database initialization failed`. After the wait, systemd's
+once. Any other server answer, such as a wrong password, a missing database or
+a server certificate that fails verification, fails at once with
+`database initialization failed`. A host name that does not resolve yet is
+retried. After the wait, systemd's
 `Restart=on-failure` retries every 10 s. With PostgreSQL on the same host you
 may add a reviewed drop-in with `After=postgresql.service` (and the cluster's
 own unit, such as `postgresql@16-main.service`), but it is not needed
