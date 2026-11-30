@@ -147,3 +147,11 @@ historical evidence are preserved. The harness checks the data root, both subdir
 root-owned, non-group/world-writable real ancestors immediately after lab identity,
 before creating its work/report directories or provisioning services. Missing or
 unsafe storage produces a clear refusal; the harness does not create/adopt it.
+
+## M0 baseline measurement tools
+
+`boot_timing.py` times jailed boots in cold/cached pairs, with preparation timed
+separately and page-cache residency checked per sample. `interaction-latency-client/`
+measures terminal echo and desktop pointer-to-frame latency through the product
+routes. Both are NOT DRILLED; see
+[the runbook](../../docs/runbooks/m0-baseline-measurement-tools.md).
