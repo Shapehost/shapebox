@@ -403,17 +403,110 @@ Source: §§2, 7–11, 16–18. Prerequisites: P0-01–P0-08 to start; P0-09–P
 | M0-01 | Inventory two dedicated test hosts; record CPU/features, microcode, kernel, KVM, cgroups, storage and network facts; identify whether they form a candidate homogeneous pool. | IN_PROGRESS |
 | M0-02 | Create a reproducible lab harness with explicit setup, run, collect and cleanup steps; capture versions, digests and logs without secrets. Keep host changes explicit. | IN_PROGRESS |
 | M0-03 | Pin candidate Firecracker and matching jailer; compare the Go SDK with the pinned API; record adapter choice and missing operations. | DONE |
-| M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | IN_PROGRESS |
-| M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | IN_PROGRESS |
+| M0-04 | Boot Linux through jailer; verify UID/GID separation, protected socket, seccomp, cgroups, guest-agent/vsock handshake, block I/O, DNS, egress and cleanup. | IN_PROGRESS — remainder dated 30 Nov: IPv6 egress denial and the hostile-guest cases (LW6), and an access check on the protected API socket; [evidence map](#m0-04-m0-05-m0-07-and-m0-08-evidence-map-30-november) |
+| M0-05 | Qualify raw root/data images on XFS reflink; measure clone/growth/headroom and full-copy behavior; prove independent writable clones and coordinated disk generations. | IN_PROGRESS — remainder dated 30 Nov: disk growth under sustained writes and post-cleanup reclamation timing (LW8 disk half, LW7, then LW18); [evidence map](#m0-04-m0-05-m0-07-and-m0-08-evidence-map-30-november) |
 | M0-06 | Build a pinned Android 14 x86_64 guest kernel/image; verify Binder/binderfs and image-specific memory/DMA requirements, ReDroid boot, ADB and software display. | DONE |
-| M0-07 | Capture full RAM/device state plus all writable disks; verify I/O draining for the pinned release, atomic local commit, original runtime exit and matching-generation same-host restore. | IN_PROGRESS |
-| M0-08 | Exercise vsock reset, guest clock correction, host-agent reconnect, session recovery and immutable memory backing-file retention. | IN_PROGRESS |
+| M0-07 | Capture full RAM/device state plus all writable disks; verify I/O draining for the pinned release, atomic local commit, original runtime exit and matching-generation same-host restore. | IN_PROGRESS — remainder dated 30 Nov: I/O draining under active writes (CKP-33; LW5, LW8 disk half) and real power loss at the commit (CKP-03; LW13); [evidence map](#m0-04-m0-05-m0-07-and-m0-08-evidence-map-30-november) |
+| M0-08 | Exercise vsock reset, guest clock correction, host-agent reconnect, session recovery and immutable memory backing-file retention. | IN_PROGRESS — remainder dated 30 Nov: memory backing-file retention over repeated cycles and under installed power loss (CKP-30; LW8 disk half, LW13); [evidence map](#m0-04-m0-05-m0-07-and-m0-08-evidence-map-30-november) |
 | M0-09 | Complete at least 100 Linux lifecycle cycles with persistent data/process assertions and no unexplained state loss; record every failure and rerun evidence after fixes. | IN_PROGRESS |
 | M0-10 | Complete at least 100 Android lifecycle cycles including display, ADB, Binder, app state and clock assertions; investigate every unexplained failure. | TODO |
 | M0-11 | Publish measured cold/cached boot, checkpoint/restore, CPU/RAM, disk growth and interactive-display baselines; record SDK decision and exact compatibility matrix. No inferred capacity/SLO promises. | IN_PROGRESS — [consolidated baseline and compatibility report](reports/m0-baseline-and-compatibility-2026-11-17.md) published from existing receipts ([PR #351](https://github.com/ccycv/agents-cloud/pull/351)); all runtime figures are nested-VM on one parent. Dedicated/second independent host, cold vs cached boot split, Android boot/frame/checkpoint baselines, display/terminal latency and CPU utilisation remain unmeasured |
 | M0-12 | Review the two-host lab report, limitations and open findings; decide proceed/revise for Linux, Android, storage and checkpoints independently; re-estimate delivery. | TODO |
 
 M0-03 decision evidence: matching Firecracker/jailer1.16 pins, [typed API/SDK choice and omitted operations](architecture/firecracker-adapter.md), contract tests and live runtime evidence were delivered in [PR5](https://github.com/ccycv/agents-cloud/pull/5), merged at `fd1d648`. This closes the adapter-selection task; it does not claim a pinned-SDK benchmark or close runtime/snapshot qualification.
+
+### M0-04, M0-05, M0-07 and M0-08 evidence map (30 November)
+
+The [M0/M2/M4 exit-gate audit](reports/m0-m2-m4-exit-gate-audit-2026-11-30.md)
+found that these four tasks had no remaining list. Their last notes date from
+6 November, and much of their scope was later covered by M2, M3 and M5 evidence.
+The tables below map each acceptance clause to that evidence. Docs only: nothing
+was run, no status or percentage changes, and no register row is credited. The
+nested-lab limits of the cited reports still apply (one shared parent, see the
+[baseline report](reports/m0-baseline-and-compatibility-2026-11-17.md)). A
+remainder is dated 30 November, and the window named in it is where the lab
+evidence plan already places the work. **No task closes:** each one keeps a
+clause without a receipt.
+
+**M0-04: jailed Linux boot**
+
+| Clause | Evidence | State |
+|---|---|---|
+| Boot through the jailer | [First jailed boot](reports/m0-first-jailed-boot-2026-11-06.md); product path: [persistent runtime](reports/m2-persistent-linux-runtime-2026-11-07.md), [qualified Ubuntu base](reports/m2-qualified-linux-base-2026-11-13.md) | Covered |
+| UID/GID separation | UID/GID 61000 ([first jailed boot](reports/m0-first-jailed-boot-2026-11-06.md)); per-guest UIDs 200000 and 200001 on the product path ([concurrent runtime](reports/m2-concurrent-networked-runtime-2026-11-11.md)) | Covered |
+| Protected socket | Chroot inode identity and a separate network namespace (first jailed boot); the API and vsock sockets are opened through anchored descriptors and pidfd ownership ([persistent runtime](reports/m2-persistent-linux-runtime-2026-11-07.md)). No receipt records the socket's owner and mode, or a refused access from another UID | **Open** |
+| Seccomp | Mode 2 on every VMM thread (first jailed boot; repeated in the [restricted network](reports/m0-restricted-network-2026-11-06.md) receipt) | Covered |
+| cgroups | Membership plus memory, CPU and pids limits (first jailed boot); per-runtime cgroup limits on the product path (persistent runtime) | Covered |
+| Guest-agent/vsock handshake | Readiness and bounded exec over vsock ([guest protocol](reports/m0-guest-protocol-2026-11-06.md)) | Covered |
+| Block I/O | Synced marker on a separate data disk (first jailed boot); root and data markers across cold restart ([cold restart](reports/m2-cold-restart-2026-11-11.md)) | Covered |
+| DNS and egress | Public DNS/HTTP with counter-backed denial of private, metadata and gateway targets ([restricted network](reports/m0-restricted-network-2026-11-06.md)); two guests with inter-VM denial and MAC-spoof drops ([concurrent runtime](reports/m2-concurrent-networked-runtime-2026-11-11.md)). **IPv4 only**: the IPv6-denial probes that the restricted-network report names as next were never run | **Open (IPv6)** |
+| Cleanup | Exact resource cleanup in every cited receipt; machine deletion ([deletion](reports/m2-machine-deletion-2026-11-11.md)) | Covered |
+
+Remainder (30 Nov):
+
+1. IPv6 egress denial, and the spoofing and established-flow cases, in LW6
+   ([LW6 runbook](runbooks/lw6-hostile-guest-network.md), NOT DRILLED;
+   [SEC-02](security/findings-register.md#sec-02) part,
+   [LNX-03](security/findings-register.md#lnx-03) single-host part).
+2. A receipt of the Firecracker API socket's owner and mode inside the jail,
+   with a refused connection from another runtime UID. This can be added to the
+   LW6 or LW7 window on release N. No tool exists yet.
+
+**M0-05: storage on XFS reflink**
+
+| Clause | Evidence | State |
+|---|---|---|
+| Raw root/data images on XFS reflink | [Lab provisioned](reports/m0-lab-provisioned-2026-11-06.md) (reflink check); product-path runtimes run from pinned raw images on the XFS data mount (persistent runtime, qualified Ubuntu base) | Covered |
+| Clone and full-copy behaviour | Reflink 2.345 ms and full copy 6.550 ms on a 32 MiB image; clone allocation 65,536 → 4,624,384 B after a write ([storage and clock](reports/m0-storage-clock-2026-11-06.md)) | Covered (one small image) |
+| Independent writable clones | A clone-only write changed the clone and left the seed intact (storage and clock); peer root/data isolation with two Ubuntu guests (qualified Ubuntu base) | Covered |
+| Coordinated disk generations | Both writable disks captured with RAM at one generation, and every artifact hash verified at restore ([managed checkpoint](reports/m5-managed-checkpoint-2026-11-14.md)); generation markers across cold boots 2 and 3 ([cold restart](reports/m2-cold-restart-2026-11-11.md)); transfer-journal fault matrices ([report](reports/hostruntime-transfer-journal-faults-2026-11-19.md), source) | Covered |
+| Growth and headroom | One clone write (above) and +4,231,168 B of data-filesystem use across the primitive 100-cycle run; per-runtime headroom checks on the product path (persistent runtime, qualified Ubuntu base). The [baseline report](reports/m0-baseline-and-compatibility-2026-11-17.md#disk-growth-and-headroom) states that none of these is a growth bound | **Partial** |
+| Reclamation | Free space had not rebounded at the post-cleanup sample; "reclamation timing was not established" (baseline report) | **Open** |
+
+Remainder (30 Nov):
+
+1. Disk growth under sustained writes, recorded per cycle in the LW8 disk half
+   ([release-N 100-cycle](runbooks/release-n-linux-100-cycle.md), NOT DRILLED).
+2. Post-cleanup reclamation timing, sampled until free space settles, in LW7.
+3. The same measurements on dedicated hardware in LW18
+   (LW18 two-host runbook §7, proposed in
+   [PR #856](https://github.com/ccycv/agents-cloud/pull/856); NOT DRILLED).
+
+**M0-07: full checkpoint and same-host restore**
+
+| Clause | Evidence | State |
+|---|---|---|
+| Full RAM/device state plus all writable disks | Idle checkpoint ([idle checkpoint](reports/m0-idle-checkpoint-2026-11-06.md)); managed installed suspend/resume twice with RAM continuation: same PID and start ticks, counter advanced, root and data markers kept ([managed checkpoint](reports/m5-managed-checkpoint-2026-11-14.md)) | Covered |
+| I/O draining for the pinned release | Idle workload only (idle checkpoint). The continuous-writer runs stalled at cycle 30 and failed at 77 and at the end of 100 ([checkpoint I/O reliability](reports/m5-checkpoint-io-reliability-2026-11-15.md); CKP-30, CKP-31) | **Open (active I/O)** |
+| Atomic local commit | Ownership store and journal ([checkpoint ownership](reports/m5-checkpoint-ownership-2026-11-14.md)); 24 SIGKILL cases at every durable boundary (PR #331); fsync-error and simulated power-loss harness, with a replay-durability defect fixed ([fsync and power loss](reports/checkpoint-fsync-powerloss-injection-2026-11-18.md)). Source level only | Covered in source; **installed power loss open** |
+| Original runtime exit | The source pidfd exit comes before the successor launches (managed checkpoint); the cgroup is empty before restore (idle checkpoint) | Covered |
+| Matching-generation same-host restore | Idle checkpoint; two RAM-preserving cycles after a node kill ([resume ACK recovery](reports/m5-checkpoint-resume-ack-recovery-2026-11-15.md)); an incompatible restore refused before launch ([pre-launch refusal](reports/m5-prelaunch-refusal-2026-11-15.md), synthetic compatibility change) | Covered |
+
+Remainder (30 Nov):
+
+1. I/O draining under active writes:
+   [CKP-33](security/findings-register.md#ckp-33) (LW5) and a passing
+   product-path 100-cycle run ([CKP-04](security/findings-register.md#ckp-04),
+   CKP-30, CKP-31; LW8 disk half).
+2. Real power loss at the commit boundaries:
+   [CKP-03](security/findings-register.md#ckp-03) (LW13, needs H-PWR).
+
+**M0-08: recovery after restore**
+
+| Clause | Evidence | State |
+|---|---|---|
+| vsock reset | Fresh vsock connections after restore (idle checkpoint); guest-agent loss and restart with no adoption of the old session ([guest crash](reports/m3-terminal-guest-crash-2026-11-13.md)) | Covered |
+| Guest clock correction | Cold boot −3600.798 s → −0.822 s, and after restore −3601.346 s → −0.381 s ([storage and clock](reports/m0-storage-clock-2026-11-06.md)); explicit clock sync required before Running on the managed path (managed checkpoint) | Covered |
+| Host-agent reconnect | Node-agent kill and automatic restart during resume completion ([resume ACK recovery](reports/m5-checkpoint-resume-ack-recovery-2026-11-15.md)); node-agent restart preserved the peer ([concurrent runtime](reports/m2-concurrent-networked-runtime-2026-11-11.md)) | Covered |
+| Session recovery | Terminal sessions recovered through gateway, node-relay and guest-agent crashes ([gateway](reports/m3-terminal-gateway-crash-2026-11-13.md), [node](reports/m3-terminal-node-crash-2026-11-13.md), [guest](reports/m3-terminal-guest-crash-2026-11-13.md)) | Covered for Linux terminals |
+| Immutable memory backing-file retention | Consumed private backing is collected only through a typed receipt that binds the consumer's exit ([checkpoint I/O reliability](reports/m5-checkpoint-io-reliability-2026-11-15.md), source tests; the installed diagnostic failed at teardown); a premature `memory.bin` unlink on replay was found and fixed (fsync and power loss, source). The [M5 exit-gate audit](reports/m5-exit-gate-audit-2026-11-30.md), invariant I3, leaves installed power loss during collection and retention over 100 cycles open | **Partial** |
+
+Remainder (30 Nov):
+
+1. Memory backing-file retention over a passing 100-cycle run
+   ([CKP-30](security/findings-register.md#ckp-30); LW8 disk half).
+2. The same under installed power loss during collection (LW13).
+3. Android clock and session behaviour belongs to M0-10, not here.
 
 **Exit gate:** reproducible two-host lab, exact dependency matrix and benchmark report; at least 100 Linux and 100 Android cycles on representative hardware without unexplained state loss. Same-host resume is the initial requirement. Merely owning two hosts does not qualify cross-host RAM restore. Failed Android rendering/restore requires revising that profile before product implementation relies on it. This gate is regression evidence, not production reliability proof.
 
