@@ -4,6 +4,7 @@ package machines
 import (
 	"database/sql"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"time"
@@ -58,9 +59,13 @@ type TemplateSpec struct {
 type Template struct {
 	AndroidActions bool             `json:"android_actions,omitempty"`
 	Android        *AndroidTemplate `json:"android,omitempty"`
-	ID             string           `json:"id"`
-	Spec           TemplateSpec     `json:"spec"`
-	CreatedAt      time.Time        `json:"created_at"`
+	// ForkDisclosure is derived in template discovery (never stored or
+	// hashed): what a restore (fork) of this template's machines copies and
+	// resets. Optional and additive; older servers omit it.
+	ForkDisclosure *androidruntime.ForkDisclosure `json:"fork_disclosure,omitempty"`
+	ID             string                         `json:"id"`
+	Spec           TemplateSpec                   `json:"spec"`
+	CreatedAt      time.Time                      `json:"created_at"`
 	// EffectiveNetworkLimits is derived (never stored or hashed): the per-guest
 	// limits a restricted-network machine of this template receives, with
 	// defaults filled in. Absent for templates without a guest NIC.

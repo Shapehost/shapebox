@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"time"
 )
 
 // checkpointResumeEligible admits and delivers an ordinary same-host resume.
@@ -61,7 +63,19 @@ func (s *Store) Resume(ctx context.Context, actor, project, machine, key string)
 	if e != nil {
 		return r, replayed, e
 	}
-	return r, replayed, tx.Commit()
+	// SEC-07: an exact replay records nothing; the admission's event stands.
+	if replayed {
+		return r, true, tx.Commit()
+	}
+	return r, false, audit.RecordAndCommit(ctx, tx, resumeEvent(actor, project, machine, r))
+}
+
+// resumeEvent is the admission event of a resume of machine by actor: the
+// target, the resume operation, the checkpoint and whether the resume
+// retries a retired attempt.
+func resumeEvent(actor, project, machine string, r CheckpointOperation) audit.Event {
+	retry := r.ResumeCommand.CheckpointResume.RetryOwnership != nil
+	return audit.User(actor, "machine.resume", audit.OutcomeAccepted).Target(project, machine).Operation(r.ResumeCommand.OperationID).With("checkpoint_id", r.ID, "retry", retry)
 }
 func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
