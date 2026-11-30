@@ -27,17 +27,19 @@ device state; see [Android limitations and fork](android-limitations-and-fork.md
 
 A snapshot is taken only from a **stopped** machine (`consistency: offline`).
 It holds exactly two disks: `root` and `data`. A fork gets both, byte for byte,
-as they were when the source stopped. That includes everything on them:
+as they were when the source stopped. That includes everything on them. The
+last column is the matching entry of `fork_disclosure.copied` in the API:
 
-| Copied | Examples |
-|---|---|
-| Installed software and files | Packages, binaries, configuration, home directories, logs, shell history |
-| Application data | Databases, caches, queues, uploaded files |
-| Credentials and tokens | API keys, cloud provider credentials, OAuth refresh tokens, session cookies, `.env` files, password stores |
-| Private keys and user SSH keys | TLS private keys, GPG keys, `~/.ssh/id_*`, `~/.ssh/authorized_keys` (the same login keys work on the fork) |
-| Application-generated identifiers | Install IDs, client IDs and UUIDs that software stored on disk |
-| Container identity | Docker and containerd state, images and container IDs on the disks |
-| Scheduled work | cron entries, systemd timers and services enabled at boot |
+| Copied | Examples | `copied` entry |
+|---|---|---|
+| Both disks | The whole `root` and `data` disk images | `root_and_data_disks` |
+| Installed software and files | Packages, binaries, configuration, home directories, logs, shell history | `installed_software_and_files` |
+| Scheduled work | cron entries, systemd timers and services enabled at boot (files on the disks) | `installed_software_and_files` |
+| Application data | Databases, caches, queues, uploaded files | `application_data` |
+| Credentials and tokens | API keys, cloud provider credentials, OAuth refresh tokens, session cookies, `.env` files, password stores | `app_credentials_and_tokens` |
+| Private keys and user SSH keys | TLS private keys, GPG keys, `~/.ssh/id_*`, `~/.ssh/authorized_keys` (the same login keys work on the fork) | `private_keys_and_user_ssh_keys` |
+| Application-generated identifiers | Install IDs, client IDs and UUIDs that software stored on disk | `application_generated_identifiers` |
+| Container identity | Docker and containerd state, images and container IDs on the disks | `container_and_docker_identity` |
 
 Because the fork boots the same software, services enabled at boot start on
 the fork too. If the source is also running, both machines can run the same
@@ -47,15 +49,16 @@ scheduled jobs and present the same credentials to outside systems.
 
 Restore always boots through the platform's pinned early-boot gate
 (`guestbootstrap.ResetIdentity` in a host-pinned initramfs). It runs before
-any program from your disks. It changes only these files on the root disk:
+any program from your disks. It changes only these files on the root disk.
+The last column is the matching entry of `fork_disclosure.reset` in the API:
 
-| Reset | How |
-|---|---|
-| OS machine ID | `/etc/machine-id` gets a new random 128-bit value |
-| Hostname | `/etc/hostname` becomes `ac-<new machine ID>` |
-| D-Bus machine ID | `/var/lib/dbus/machine-id` becomes a link to `/etc/machine-id` |
-| systemd random seed | `/var/lib/systemd/random-seed` is removed |
-| SSH host keys | Every `ssh_host_{rsa,dsa,ecdsa,ed25519}_key`, `.pub` and `-cert.pub` in `/etc/ssh` is removed; a new Ed25519 host key is written |
+| Reset | How | `reset` entry |
+|---|---|---|
+| OS machine ID | `/etc/machine-id` gets a new random 128-bit value | `os_machine_id` |
+| Hostname | `/etc/hostname` becomes `ac-` followed by the fork's platform machine ID (the `machine.id` in the restore answer), not the OS machine ID | `hostname` |
+| D-Bus machine ID | `/var/lib/dbus/machine-id` becomes a link to `/etc/machine-id` | `dbus_machine_id` |
+| systemd random seed | `/var/lib/systemd/random-seed` is removed | `systemd_random_seed` |
+| SSH host keys | Every `ssh_host_{rsa,dsa,ecdsa,ed25519}_key`, `.pub` and `-cert.pub` in `/etc/ssh` is removed; a new Ed25519 host key is written | `ssh_host_keys` |
 
 The gate then writes the platform's instance marker,
 `/etc/agents-cloud/instance.json`. Later cold starts of the same fork keep

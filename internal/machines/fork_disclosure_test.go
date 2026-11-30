@@ -2,7 +2,10 @@ package machines
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -74,5 +77,59 @@ func TestTemplateForkDisclosureFieldIsAdditive(t *testing.T) {
 	var old Template
 	if json.Unmarshal([]byte(`{"id":"old","spec":{}}`), &old) != nil || old.ForkDisclosure != nil {
 		t.Fatal("older answer")
+	}
+}
+
+// docs/fork-semantics.md names every copied and reset entry of the Linux
+// disclosure, and nothing else, so the tenant page and the API cannot drift.
+func TestForkSemanticsPageListsLinuxDisclosureEntries(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "fork-semantics.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := func(heading string) []string {
+		t.Helper()
+		text := string(raw)
+		start := strings.Index(text, "\n"+heading+"\n")
+		if start < 0 {
+			t.Fatal("missing section", heading)
+		}
+		text = text[start+len(heading)+2:]
+		if end := strings.Index(text, "\n## "); end >= 0 {
+			text = text[:end]
+		}
+		seen := map[string]bool{}
+		var out []string
+		for _, line := range strings.Split(text, "\n") {
+			if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "|---") {
+				continue
+			}
+			cells := strings.Split(strings.Trim(line, "| "), " | ")
+			last := cells[len(cells)-1]
+			if strings.HasPrefix(last, "`copied`") || strings.HasPrefix(last, "`reset`") {
+				continue // header row
+			}
+			if !strings.HasPrefix(last, "`") || !strings.HasSuffix(last, "`") {
+				t.Fatalf("%s row without an API entry: %q", heading, line)
+			}
+			if v := strings.Trim(last, "`"); !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	sorted := func(v []string) []string {
+		out := append([]string(nil), v...)
+		sort.Strings(out)
+		return out
+	}
+	d := LinuxForkDisclosure()
+	if got := entries("## What a fork copies"); !reflect.DeepEqual(got, sorted(d.Copied)) {
+		t.Fatal("copied entries on the page", got, "code", d.Copied)
+	}
+	if got := entries("## What a fork resets"); !reflect.DeepEqual(got, sorted(d.Reset)) {
+		t.Fatal("reset entries on the page", got, "code", d.Reset)
 	}
 }
