@@ -401,6 +401,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.run_case('B1'), 0)
         r = self.t.receipt('B1')
         self.assertEqual((r['verdict'], r['browser_gone'], r['kill']), ('pass', True, {'exit_code': 0, 'killed': True}))
+        self.assertEqual(r['release_path'], 'after_busy')
         self.assertEqual(r['adapter_failure'], {'stage': 'desktop_renewal', 'classification': 'browser_process_killed', 'renderer_crashes': 0})
         self.assertEqual(self.t.calls('vmctl'), [])
         self.assertEqual([c['argv'][0] for c in self.t.calls('docker')], ['ps', 'inspect', 'exec', 'exec', 'exec'])
@@ -410,7 +411,9 @@ class DriverTest(unittest.TestCase):
         self.progress('desktop_renewal')
         self.scenario('b1_immediate')
         self.assertEqual(self.run_case('B1'), 0)
-        self.assertEqual([a['outcome'] for a in self.t.receipt('B1')['probe'] if a['stage'] == 'attempt'], ['attached'])
+        r = self.t.receipt('B1')
+        self.assertEqual([a['outcome'] for a in r['probe'] if a['stage'] == 'attempt'], ['attached'])
+        self.assertEqual(r['release_path'], 'immediate')
 
     def test_b1_refuses_to_kill_unless_exactly_one_target(self):
         for scenario in ('b1_two_containers', 'b1_two_browsers'):
@@ -485,6 +488,12 @@ class GuestScripts(unittest.TestCase):
         r = self.sh(lw2.J2_WRITE, TRANSFER, 'lw2-j2-0123456789abcdef')
         self.assertEqual((r.returncode, r.stdout), (2, 'refused: journal state\n'))
         self.assertEqual(p.read_bytes(), b'{"command":')
+
+    def test_writer_refuses_a_journal_with_other_transfers(self):
+        (self.d.parent / ('3' * 32)).mkdir(mode=0o700)
+        r = self.sh(lw2.J2_WRITE, TRANSFER, 'lw2-j2-a')
+        self.assertEqual((r.returncode, r.stdout), (2, 'refused: other transfers\n'))
+        self.assertFalse((self.d / 'commit.json').exists())
 
     def test_writer_refusals_write_nothing(self):
         (self.root / 'data' / 'workspace' / 'lw2-j2-target').write_text('x')

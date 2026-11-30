@@ -76,7 +76,7 @@ SPECIFIC = {'B1': BROWSER, 'L3': GUEST, 'U1': GUEST, 'J2': GUEST}
 # 30 s attachment lease with margin; the interval keeps at most two refused
 # desktop tickets live (30 s each).
 B1_STAGE = 'desktop_renewal'
-B1_STAGE_WAIT_S = 900
+B1_STAGE_WAIT_S = 1800
 B1_PROBE_DEADLINE = '180s'
 B1_PROBE_INTERVAL = '16s'
 L3_HOLD_S = 3.0
@@ -95,10 +95,13 @@ STAGE_KEYS = {
 BOOT_ARGV = ['/bin/cat', '/proc/sys/kernel/random/boot_id']
 
 # J2 writer: refuses unless the transfer's journal holds exactly a prepared PUT
-# (internal/guestfilestream/engine_linux.go:270-330) and the target is absent,
-# then creates commit.json once (noclobber) as a private root file whose body
-# is a truncated JSON object. readRecord rejects it (engine_linux.go:186-207),
-# so every later status, Commit or Release of the transfer is ErrUncertain.
+# (internal/guestfilestream/engine_linux.go:261-358) and the target is absent,
+# and is the machine's only transfer, then creates commit.json once
+# (noclobber) as a private root file whose body is a truncated JSON object.
+# readRecord rejects it (engine_linux.go:186-207), so every later status,
+# Commit or Release of the transfer is ErrUncertain. Every later Prepare on the
+# machine reads it too (capacity, engine_linux.go:396-432) and is refused, so
+# J2 runs on its own fixture machine, deleted afterwards.
 J2_WRITE = r'''set -eu
 umask 077
 case "$1" in *[!0-9a-f]*) echo 'refused: transfer'; exit 2;; esac
@@ -110,6 +113,7 @@ D=/data/.agents-cloud-file-stream/$1
 W=/data/workspace/$2
 [ -d "$D" ] && [ ! -L "$D" ] || { echo 'refused: journal directory'; exit 2; }
 [ "$(stat -c '%u %a' "$D")" = '0 700' ] || { echo 'refused: journal mode'; exit 2; }
+[ "$(ls -A /data/.agents-cloud-file-stream | wc -l)" = 1 ] || { echo 'refused: other transfers'; exit 2; }
 names=$(cd "$D" && ls -A | LC_ALL=C sort | tr '\n' ' ')
 [ "$names" = 'allocated.json intent.json payload prepared.json ' ] || { echo 'refused: journal state'; exit 2; }
 [ ! -e "$W" ] && [ ! -L "$W" ] || { echo 'refused: target exists'; exit 2; }
@@ -378,6 +382,7 @@ class Driver:
             raise NotRun('the transfer did not reach prepared')
         transfer = prepared['transfer_id']
         self.r['transfer_id'] = transfer
+        self.r['teardown'] = 'delete this fixture machine: the malformed record refuses its file transfers'
         self.injected = True
         self.r['write_at'] = now()
         status, exit_code, text = self.exec_job('j2-write', ['/bin/sh', '-c', J2_WRITE, 'sh', transfer, name])
@@ -447,6 +452,8 @@ class Driver:
             self.r['browser_gone'] = None  # container already gone: the executor ended
         failure = read_small(Path(c['WORK_DIR']) / ('%s-browser-failure.json' % c['PHASE'])) or {}
         self.r['adapter_failure'] = {k: clean(failure.get(k)) for k in ('stage', 'classification', 'renderer_crashes')}
+        attempts = [a.get('outcome') for a in probe if a.get('stage') == 'attempt']
+        self.r['release_path'] = ('immediate' if attempts[:1] == ['attached'] else 'after_busy' if 'attached' in attempts else 'none')
         return b1_verdict(self.r['kill'], code, probe, self.r['browser_gone'])
 
     def snapshot(self):

@@ -465,7 +465,6 @@ func runL3(t *testing.T, g *fakeGW, c *client) []map[string]any {
 	return stages(t, &replay)
 }
 
-
 func TestL3LostResponseIsReplayedExactlyOnce(t *testing.T) {
 	g, c, stop := newFake(t)
 	defer stop()
@@ -519,7 +518,7 @@ func TestL3ReattachRetriesOneBusyRefusal(t *testing.T) {
 }
 
 func TestU1ReachesUnknownAndTheRetryIsNotRewritten(t *testing.T) {
-	g, c, stop := newFake(t)
+	_, c, stop := newFake(t)
 	defer stop()
 	var out bytes.Buffer
 	if e := u1(context.Background(), c, opts(c, "u1"), &out); e != nil {
@@ -559,10 +558,10 @@ func TestU1StopsWhenTheWriteNeverBlocks(t *testing.T) {
 
 type clock struct{ t time.Time }
 
-func (c *clock) now() time.Time          { return c.t }
-func (c *clock) sleep(d time.Duration)   { c.t = c.t.Add(d) }
-func (g *fakeGW) setBusy(n int)          { g.mu.Lock(); g.busy = n; g.mu.Unlock() }
-func (g *fakeGW) counts() (int, int)     { g.mu.Lock(); defer g.mu.Unlock(); return g.tickets, g.revoked }
+func (c *clock) now() time.Time        { return c.t }
+func (c *clock) sleep(d time.Duration) { c.t = c.t.Add(d) }
+func (g *fakeGW) setBusy(n int)        { g.mu.Lock(); g.busy = n; g.mu.Unlock() }
+func (g *fakeGW) counts() (int, int)   { g.mu.Lock(); defer g.mu.Unlock(); return g.tickets, g.revoked }
 
 func TestB1ProbeRecordsBusyThenAttachAndRevokes(t *testing.T) {
 	g, c, stop := newFake(t)

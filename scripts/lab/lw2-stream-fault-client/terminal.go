@@ -52,7 +52,7 @@ func nonce() string {
 
 // l3Mutation is the one input whose response L3 loses. Both l3-send and
 // l3-replay build it here so the replay is byte-identical (the guest compares
-// the request hash: internal/guestprotocol/pty_linux.go:268-272).
+// the request hash: internal/guestprotocol/pty_linux.go:270-275).
 func l3Mutation(marker string) []byte { return []byte("printf x >> " + marker + "\n") }
 
 // u1Fill is U1's input frame body: inert bytes, never interpreted, because the
@@ -304,7 +304,7 @@ func l3Replay(ctx context.Context, c *client, o options, out io.Writer) error {
 	}
 	var cursor = opened.NextOffset
 	seq := o.sequence + 1
-	if e = t.input(ctx, seq, []byte("printf '\\114\\063\\103\\075%s\\012' \"$(wc -c < "+o.marker+" | tr -d ' ')\"; rm -f "+o.marker+"\n")); e != nil {
+	if e = t.input(ctx, seq, []byte("printf '\\114\\063\\103\\075%s\\012' \"$(cat "+o.marker+" 2>/dev/null | wc -c | tr -d ' ')\"; rm -f "+o.marker+"\n")); e != nil {
 		return e
 	}
 	m, e := t.await(ctx, &cursor, count)
@@ -324,7 +324,7 @@ func l3Replay(ctx context.Context, c *client, o options, out io.Writer) error {
 }
 
 // u1: make the guest's PTY write unresolvable (raw tty, no reader), so the
-// guest answers UNKNOWN (internal/guestprotocol/pty_linux.go:290-316), then
+// guest answers UNKNOWN (internal/guestprotocol/pty_linux.go:266-322), then
 // show the answer is final: same shell and epoch on reattach, the sequence is
 // consumed, and an exact retry is answered UNKNOWN again, never re-written.
 func u1(ctx context.Context, c *client, o options, out io.Writer) error {

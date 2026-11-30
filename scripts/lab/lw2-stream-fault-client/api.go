@@ -56,7 +56,7 @@ func validOrigin(origin string) error {
 		return errInvalid
 	}
 	ip := net.ParseIP(u.Hostname())
-	if ip == nil || !ip.IsLoopback() || u.Host != u.Hostname()+":"+u.Port() || origin != "https://"+u.Host {
+	if ip == nil || !ip.IsLoopback() || u.Host != net.JoinHostPort(u.Hostname(), u.Port()) || origin != "https://"+u.Host {
 		return errInvalid
 	}
 	return nil

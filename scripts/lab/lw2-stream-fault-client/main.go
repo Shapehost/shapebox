@@ -31,10 +31,10 @@ var (
 
 type options struct {
 	mode, origin, ca, state, project, machine, run string
-	terminal, epoch, marker, request, input, name    string
-	transfer                                         string
-	sequence                                         uint64
-	deadline, interval                               time.Duration
+	terminal, epoch, marker, request, input, name  string
+	transfer                                       string
+	sequence                                       uint64
+	deadline, interval                             time.Duration
 }
 
 // emit writes one bounded JSON line. A failed write is fatal: the driver must
@@ -197,4 +197,4 @@ func failure(e error) string {
 type stepError struct{ token string }
 
 func (e *stepError) Error() string { return e.token }
-func fail(token string) error     { return &stepError{token} }
+func fail(token string) error      { return &stepError{token} }

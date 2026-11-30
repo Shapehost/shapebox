@@ -48,13 +48,13 @@ window report is merged and cited in the register row.
 | LAB-21 agent+release pair | W1 (agent version check) | exists |
 | LAB-23 product relay use across restart | R1, R2 | exists for restarts; product use after restart needs a second W1 run |
 | BRW-27 cold-phase Firefox navigation | W1 (desktop `firefox_launched` check) | exists only if the cold-phase capture is part of W1's desktop checks; otherwise **MISSING** |
-| BRW-19 helper and browser crash | H1, B1 | **MISSING** (both) |
-| BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 **MISSING** |
-| BRW-25 UNKNOWN branch, in-flight crash | U1 | **MISSING** |
+| BRW-19 helper and browser crash | H1, B1 | H1 **MISSING**; B1 driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
+| BRW-25 UNKNOWN branch, in-flight crash | U1 | driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled (scope question Q-U1 below) |
 | BRW-24 relay failure and stress | S1 | **MISSING** (no stream load driver; see the [load test](lab-load-test.md#what-is-missing)) |
 | BRW-26 browser absolute lifetime | T2 | **MISSING** (no scripted long-held browser session) |
 | BRW-20 guest-parser adversarial rejection | P1 | **MISSING** on an installed host |
-| BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 **MISSING** |
+| BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 driver in review, [`lw2_stream_faults.py`](../../scripts/lab/lw2-stream-fault-client/README.md), not drilled |
 | BRW-16 cross-project denial and live membership revocation | A1, A2 | exists |
 | BRW-22 membership removal during active file I/O | A3 | exists |
 | BRW-23 preview hostile guest and revocation | V1, V2 | V2 exists if the install enables preview; V1 **MISSING** |
@@ -152,13 +152,13 @@ retry it.
 | ID | Surface | Inject | Expected | Evidence |
 | --- | --- | --- | --- | --- |
 | **H1** | terminal and desktop on a running machine (BRW-19 helper) | **MISSING** payload; needs FM-H1. Under the default unit a helper restart kills live VMMs | typed machine failure, never a silent cold boot; streams close 4503 or 4412; VMM exit class journaled; recovery only through typed commands | — |
-| **B1** | browser (BRW-19 browser) | **MISSING**: kill the browser process the executor drives, mid-stream | the attachment lease lapses; a new attach after the lease is allowed (4409 `attachment_busy` before it lapses) | — |
+| **B1** | browser (BRW-19 browser) | `lw2_stream_faults.py` `CASE=B1` ([driver](../../scripts/lab/lw2-stream-fault-client/README.md#cases)), during a dedicated W1 run on a new config: one `SIGKILL` of the executor container's Chromium main process (checked by PID and start time) while the adapter is in `desktop_renewal`, the open control stream | the attachment lease lapses; a new attach after the lease is allowed (4409 `attachment_busy` before it lapses) | receipt `B1-<RUN>.json`: kill time, each probe attempt's time and close, `release_path`, the adapter's failure record (stage, classification) |
 | **L1** | exec (BRW-21) | kill the `vmctl user exec … --request lw2-l1` client process after the request is sent; run the same command with the **same** `--request` once | the second run returns the original result (exact replay), with one side effect (marker count 1) | both CLI outputs, guest marker count |
 | **L2** | file stream Commit (BRW-21) | `scripts/lab/file-stream-fault-client` (uploads, sends Commit, never reads the reply; input at most 1 MiB), through the tunnel with `--origin https://127.0.0.1:18443`, `--ca-file`, `--state-dir`, `--project`, `--machine`, `--request`, `--input`, `--name`. It holds the socket until its standard input closes, so close stdin only after `commit_sent`. Then replay once with `vmctl user file-upload` and the **same** `--state-dir`, `--request`, `--input` and `--name` (an exact retry returns the committed transfer without streaming: `cmd/vmctl/user_file_stream.go:112-115`), and read it with `vmctl user file-transfer --transfer-id <ID from commit_sent>`. (`vmctl user file-result` is the older `file-put`/`file-get` path and does not apply) | one file with the exact digest, no duplicate; the replay reports phase `committed` with a committed receipt | client JSON, replay JSON, digest in the guest |
-| **L3** | PTY | **MISSING** | — | — |
-| **U1** | terminal (BRW-25) | **MISSING**: a deterministic in-flight crash | an explicit UNKNOWN answer, no automatic replacement input or shell | — |
+| **L3** | PTY (BRW-21) | `lw2_stream_faults.py` `CASE=L3`: the client sends one marker input and is `SIGKILL`ed before it reads the reply; a fresh ticket reattaches and sends the **same** frame once | same terminal and epoch; the replay is answered `running` with the next sequence; the marker holds exactly one byte (one side effect); the terminal closes 4000 `session_ended` | receipt `L3-<RUN>.json`: send and replay stages, sequences, marker count, guest boot ID before and after |
+| **U1** | terminal (BRW-25) | `lw2_stream_faults.py` `CASE=U1`: a raw tty with no reader (`exec sleep`) and inert 4 KiB input frames until the guest's PTY write cannot complete within its bound (`internal/guestprotocol/pty_linux.go:266-322`) | an explicit UNKNOWN answer, no automatic replacement input or shell: that frame answers `unknown`/`outcome_unknown` and closes 4422 `session_unavailable`; a reattach shows the same session and epoch with the sequence consumed; the exact retry answers UNKNOWN again | receipt `U1-<RUN>.json`: frames accepted, each answer and close, guest boot ID before and after |
 | **J1** | file-stream read spool (BRW-18) | `scripts/lab/file-stream-replay-client` (same `--origin`, `--ca-file`, `--state-dir`, `--project`, `--machine` each time): `--mode prepare --request <name> --name <guest file larger than one chunk>` prints the transfer ID; then `--mode partial --transfer-id <ID>`; then R2; then `--mode read --transfer-id <ID>` and `--mode release --transfer-id <ID>`. Every mode but `prepare` refuses `--request` and `--name` (`scripts/lab/file-stream-replay-client/main.go:81-99`) | the spool replays from its journal; `read` prints `streamed` with the descriptor's size and SHA-256; `release` prints `released` and frees the hold | client JSON per mode, node journal |
-| **J2** | file-stream journal (BRW-18) | **MISSING**: a reviewed payload that writes a malformed journal record | typed refusal, no partial file adopted | — |
+| **J2** | file-stream journal (BRW-18) | `lw2_stream_faults.py` `CASE=J2`, on a new fixture machine deleted afterwards: a 64 KiB PUT staged to `prepared`, then one guest exec writes a truncated `commit.json` into that transfer's journal, then one Commit | typed refusal, no partial file adopted: Commit refused with a typed code; the transfer is not `committed`; no file in `/data/workspace` | receipt `J2-<RUN>.json`: stage, writer and Commit answers, journal names and modes (never contents), target absence |
 | **P1** | guest parser (BRW-20) | **MISSING** on an installed host: a direct signed guest-path malformed-stream client | the guest refuses independently of the gateway | — |
 | **S1** | terminal relay stress (BRW-24) | **MISSING** | 4429 `capacity` at the bound; other projects' streams continue | — |
 
@@ -224,3 +224,42 @@ code and reason, journal ranges, the replay outcome, the leak check; the
 **MISSING** cases listed as not run; the parent comparison. It states what it
 does not establish (one host, nested VM, test signing key). It does not edit
 the tracker or the register; the row updates are a separate reviewed PR.
+
+## Pins of the B1, L3, U1 and J2 drivers
+
+Checked by `scripts/lab/test_lw2_stream_fault_pins.py`. The drivers are in
+review: every row reads `<pinned at merge>` until the pins PR after their merge
+fills it with the merged file's SHA-256 (and sets `AWAITING` to false in that
+test). No window runs B1, L3, U1 or J2 before then. The client binary is built
+from the pinned sources at LW1; its SHA-256 is the run's `CLIENT_SHA256`.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/lw2_stream_faults.py` (Mac-side driver) | `<pinned at merge>` |
+| `scripts/lab/lw2-stream-fault-client/README.md` | `<pinned at merge>` |
+| `scripts/lab/lw2-stream-fault-client/api.go` | `<pinned at merge>` |
+| `scripts/lab/lw2-stream-fault-client/desktop.go` | `<pinned at merge>` |
+| `scripts/lab/lw2-stream-fault-client/files.go` | `<pinned at merge>` |
+| `scripts/lab/lw2-stream-fault-client/main.go` | `<pinned at merge>` |
+| `scripts/lab/lw2-stream-fault-client/terminal.go` | `<pinned at merge>` |
+| `scripts/lab/lw2-stream-fault-client/main_test.go` (tests) | `<pinned at merge>` |
+| `scripts/lab/test_lw2_stream_faults.py` (tests) | `<pinned at merge>` |
+
+Open owner questions for these drivers:
+
+- **Q-U1.** U1 reaches the UNKNOWN branch deterministically through a guest PTY
+  write that cannot complete, with no process crash. Does that satisfy BRW-25's
+  "deterministic in-flight crash", or must a crash (gateway or node) also land
+  while such a write is in flight?
+- **Q-B1.** B1 kills the browser of a W1 run, so that run fails by design and
+  leaves its machine for the teardown. Is a dedicated W1 config for B1
+  acceptable, separate from the W1 and LAB-23 runs that evidence rows?
+- **Q-B1b.** If the gateway sees the killed browser's socket close and releases
+  the attachment at once, the first probe attach is admitted and no 4409 is
+  seen (`release_path` `immediate`). Is that a pass, or must B1 show the lease
+  lapse (which would need the browser's TCP path held open, for example by
+  stopping instead of killing the container)?
+- **Q-J2.** J2's malformed record also refuses every later transfer on its
+  machine until the machine is deleted. Is deletion the accepted cleanup, or
+  should a reviewed repair (removing the exact malformed record, then Release)
+  be part of the case?
