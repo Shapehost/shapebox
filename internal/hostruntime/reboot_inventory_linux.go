@@ -504,7 +504,10 @@ func inventorySupportedFamily(name string) bool {
 		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily,
 		// The owner-root restore and import markers and the import
 		// allocation journal (CKP-06 R1, reboot_inventory_restore_linux.go).
-		restoreMarkerName, restorePreparedMarkerName, importMarkerName, importPreparedMarkerName, importDisksMarkerName, importAllocationFamily:
+		restoreMarkerName, restorePreparedMarkerName, importMarkerName, importPreparedMarkerName, importDisksMarkerName, importAllocationFamily,
+		// The restricted warm resume's rebind journal (CKP-06 N2,
+		// reboot_inventory_checkpoint_network_linux.go).
+		checkpointNetworkFamily:
 		return true
 	}
 	return false
@@ -1150,7 +1153,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	if e := s.inspectExecRetirement(q, owner); e != nil {
 		return e
 	}
-	if e := s.inspectRetainedNetwork(owner, prepared, routes); e != nil {
+	// The checkpoint-network journal (CKP-06 N2) binds the stage-shaped
+	// pool sets of completed restricted warm resumes.
+	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed)
+	if e != nil {
+		return e
+	}
+	if e := s.inspectRetainedNetworkJournal(owner, prepared, routes, journal); e != nil {
 		return e
 	}
 	if e := s.inspectRuntimeContext(q, owner, prepared, launched); e != nil {

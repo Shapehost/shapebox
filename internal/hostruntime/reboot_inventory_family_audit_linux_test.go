@@ -45,8 +45,9 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	ordinaryQuarantineFamily:      "",
 	ordinaryCleanupFamily:         "",
 	persistentDeletionFamily:      RecoveryRefusalDeletedOwnerHistory,
-	"checkpoint-network":          RecoveryRefusalRestrictedCheckpointNetwork,
-	"persistent-restarts":         RecoveryRefusalRestartOwnershipHistory,
+	// The restricted warm resume's rebind journal (CKP-06 N2).
+	"checkpoint-network":  "",
+	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
 	// The per-owner import allocation journal (CKP-06 R1).
 	importAllocationFamily: "",
 	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery

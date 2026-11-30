@@ -521,8 +521,8 @@ func TestRebootInventoryRestoreNetworkRealWriterStates(t *testing.T) {
 // A restore pool set in a real retained root, written by the pool's own file
 // writer. The inventory refuses it with its typed reason and path, before
 // and after release; an unfinished one refuses unfinished_restore_network.
-// With the owner's checkpoint-network journal present the walk refuses that
-// family by name first (slice N2 composes the two). Inspection changes no
+// With the owner's checkpoint-network journal directory present but empty,
+// the journal adapter (slice N2) names it first. Inspection changes no
 // byte.
 func TestRebootInventoryRestoreNetworkRealRoot(t *testing.T) {
 	for _, tc := range []struct {
@@ -538,7 +538,9 @@ func TestRebootInventoryRestoreNetworkRealRoot(t *testing.T) {
 		{"activation_intent", []string{"intent", "staged", "activation-intent"}, false, RecoveryRefusalUnfinishedRestoreNetwork, "activation-intent"},
 		{"abandoned", []string{"intent", "staged", "released"}, false, RecoveryRefusalUnfinishedRestoreNetwork, "released"},
 		{"active_without_activation", []string{"intent", "staged", "active"}, false, RecoveryRefusalRestoreNetworkRecord, "active"},
-		{"journal", []string{"intent", "staged", "activation-intent", "active"}, true, RecoveryRefusalRestrictedCheckpointNetwork, ""},
+		// An empty journal directory: the request write never started
+		// (CKP-06 N2). Before N2 the walk refused the family by name.
+		{"journal", []string{"intent", "staged", "activation-intent", "active"}, true, RecoveryRefusalUnfinishedCheckpointNetwork, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q, add := inventoryFixture(t)
