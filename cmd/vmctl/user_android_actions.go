@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
@@ -46,6 +48,7 @@ func userAndroidCommand(args []string, out io.Writer) error {
 	machine := flags.String("machine", "", "Android machine ID")
 	transfer := flags.String("transfer-id", "", "committed APK upload (file-upload) for android-install")
 	operation := flags.String("operation", "", "Android operation ID for android-operation")
+	request := flags.String("request", "", "stable install request name; rerun with the same name and transfer to replay a lost admission")
 	timeout := flags.Duration("timeout", 5*time.Minute, "bounded command duration, maximum 30m")
 	interval := flags.Duration("interval", 2*time.Second, "operation poll interval 1s..30s")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
@@ -54,11 +57,11 @@ func userAndroidCommand(args []string, out io.Writer) error {
 	if *timeout < time.Second || *timeout > 30*time.Minute || *interval < time.Second || *interval > 30*time.Second {
 		return errors.New("timeout must be 1s..30m and interval 1s..30s")
 	}
-	if action == "android-install" && (*transfer == "" || *operation != "") {
-		return errors.New("android-install requires --transfer-id and no --operation")
+	if action == "android-install" && (*transfer == "" || *operation != "" || !androidRequestName.MatchString(*request)) {
+		return errors.New("android-install requires --transfer-id and --request NAME, and no --operation")
 	}
-	if action == "android-operation" && (*operation == "" || *transfer != "") {
-		return errors.New("android-operation requires --operation and no --transfer-id")
+	if action == "android-operation" && (*operation == "" || *transfer != "" || *request != "") {
+		return errors.New("android-operation requires --operation and no --transfer-id or --request")
 	}
 	c, e := userclient.Open(userclient.Config{Origin: *origin, StateDirectory: *state, CAFile: *ca, DevLoopback: *dev})
 	if e != nil {
@@ -73,8 +76,8 @@ func userAndroidCommand(args []string, out io.Writer) error {
 		if e != nil {
 			return e
 		}
-		if id, e = androidAdmit(ctx, c, *project, *machine, userclient.AndroidActionInput{Key: androidKey(), Action: "install", Binding: &binding, TransferID: *transfer}); e != nil {
-			return e
+		if id, e = androidAdmit(ctx, c, *project, *machine, userclient.AndroidActionInput{Key: androidInstallKey(*project, *machine, *transfer, *request), Action: "install", Binding: &binding, TransferID: *transfer}); e != nil {
+			return fmt.Errorf("Android install admission unresolved; rerun android-install with the same --request and --transfer-id to replay it (never a new name): %w", e)
 		}
 	}
 	raw, record, e := androidWait(ctx, c, *project, *machine, id, *interval)
@@ -82,6 +85,18 @@ func userAndroidCommand(args []string, out io.Writer) error {
 		return e
 	}
 	return reportAndroid(out, raw, record)
+}
+
+var androidRequestName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// androidInstallKey is the install's admission key. It is derived from the
+// request name and the exact project, machine and upload, so a rerun after a
+// lost reply replays the same admission instead of installing again. If the
+// machine's incarnation changed in between, the server refuses the replay as a
+// conflict; it never admits a second install under the same key.
+func androidInstallKey(project, machine, transfer, request string) string {
+	sum := sha256.Sum256([]byte("vmctl-android-install-v1\n" + project + "\n" + machine + "\n" + transfer + "\n" + request))
+	return "vmctl-android-install-" + hex.EncodeToString(sum[:16])
 }
 
 func androidKey() string {

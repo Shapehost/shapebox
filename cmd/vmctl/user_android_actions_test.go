@@ -27,6 +27,9 @@ type androidServer struct {
 	install  machines.ExecRecord
 	describe machines.ExecRecord
 	pending  int
+	// lose drops this many install admission replies after admitting them.
+	lose     int
+	admitted map[string]bool
 }
 
 const (
@@ -63,6 +66,16 @@ func (s *androidServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id := describeOp
 		if body["action"] == "install" {
 			id = installOp
+			key, _ := body["key"].(string)
+			if s.admitted == nil {
+				s.admitted = map[string]bool{}
+			}
+			s.admitted[key] = true
+			if s.lose > 0 {
+				s.lose--
+				w.WriteHeader(502)
+				return
+			}
 		}
 		w.WriteHeader(202)
 		json.NewEncoder(w).Encode(map[string]any{"operation": machines.ExecRecord{ID: id, Status: "pending"}, "replayed": false})
@@ -116,7 +129,7 @@ func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
 	s.pending = 1
 	dir, server := androidCLI(t, s)
 	var out bytes.Buffer
-	e := userCommandInput([]string{"android-install", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--transfer-id", cliTransfer, "--interval", "1s"}, strings.NewReader(""), &out)
+	e := userCommandInput([]string{"android-install", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--transfer-id", cliTransfer, "--request", "probe-1", "--interval", "1s"}, strings.NewReader(""), &out)
 	var refused *AndroidRefusalError
 	if !errors.As(e, &refused) || refused.Refusal.Code != "apk_native_abi_unsupported" || !strings.HasPrefix(e.Error(), "apk_native_abi_unsupported: APK refused before install") {
 		t.Fatalf("error %v", e)
@@ -135,7 +148,7 @@ func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
 	if json.Unmarshal(sent, &got) != nil || got != cliBinding {
 		t.Fatalf("install binding %s, want the described %+v", sent, cliBinding)
 	}
-	if k0, k1 := s.posts[0]["key"].(string), s.posts[1]["key"].(string); k0 == k1 || !strings.HasPrefix(k0, "vmctl-android-") || len(k1) != len("vmctl-android-")+32 {
+	if k0, k1 := s.posts[0]["key"].(string), s.posts[1]["key"].(string); k0 == k1 || !strings.HasPrefix(k0, "vmctl-android-") || k1 != androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1") {
 		t.Fatalf("keys %q %q", k0, k1)
 	}
 }
@@ -148,7 +161,7 @@ func TestAndroidInstallCLIOrdinaryOutcomes(t *testing.T) {
 		return append([]string{action, "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--interval", "1s"}, extra...)
 	}
 	var out bytes.Buffer
-	if e := userCommandInput(args("android-install", "--transfer-id", cliTransfer), strings.NewReader(""), &out); e != nil {
+	if e := userCommandInput(args("android-install", "--transfer-id", cliTransfer, "--request", "app-1"), strings.NewReader(""), &out); e != nil {
 		t.Fatal("ordinary install failed", e)
 	}
 	out.Reset()
@@ -169,7 +182,7 @@ func TestAndroidInstallCLIOrdinaryOutcomes(t *testing.T) {
 	}
 	s.describe = machines.ExecRecord{ID: describeOp, Status: "unknown"}
 	posts := len(s.posts)
-	if e := userCommandInput(args("android-install", "--transfer-id", cliTransfer), strings.NewReader(""), &out); e == nil || len(s.posts) != posts+1 {
+	if e := userCommandInput(args("android-install", "--transfer-id", cliTransfer, "--request", "app-2"), strings.NewReader(""), &out); e == nil || len(s.posts) != posts+1 {
 		t.Fatal("install admitted without a confirmed describe", e, len(s.posts)-posts)
 	}
 }
@@ -179,7 +192,11 @@ func TestAndroidCLIFlagsRefusedBeforeRequests(t *testing.T) {
 	dir, server := androidCLI(t, s)
 	for _, extra := range [][]string{
 		{"android-install"},
-		{"android-install", "--transfer-id", cliTransfer, "--operation", installOp},
+		{"android-install", "--transfer-id", cliTransfer},
+		{"android-install", "--transfer-id", cliTransfer, "--request", "-bad"},
+		{"android-install", "--transfer-id", cliTransfer, "--request", "a/b"},
+		{"android-install", "--transfer-id", cliTransfer, "--request", "r", "--operation", installOp},
+		{"android-operation", "--operation", installOp, "--request", "r"},
 		{"android-operation"},
 		{"android-operation", "--operation", installOp, "--transfer-id", cliTransfer},
 		{"android-operation", "--operation", installOp, "--interval", "0s"},
@@ -194,5 +211,31 @@ func TestAndroidCLIFlagsRefusedBeforeRequests(t *testing.T) {
 	}
 	if len(s.posts) != 0 {
 		t.Fatal("invalid flags reached the server", s.posts)
+	}
+}
+
+// A lost install reply is resolved by rerunning with the same request name:
+// the replay carries the same admission key, so the server replays the one
+// admitted install instead of admitting another.
+func TestAndroidInstallCLIReplaysLostAdmission(t *testing.T) {
+	s := newAndroidServer()
+	s.lose = 1
+	dir, server := androidCLI(t, s)
+	argv := []string{"android-install", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--transfer-id", cliTransfer, "--request", "probe-1", "--interval", "1s"}
+	var out bytes.Buffer
+	if e := userCommandInput(argv, strings.NewReader(""), &out); e == nil || !strings.Contains(e.Error(), "same --request") || out.Len() != 0 {
+		t.Fatal("lost admission not reported with its replay instruction", e, out.String())
+	}
+	var refused *AndroidRefusalError
+	if e := userCommandInput(argv, strings.NewReader(""), &out); !errors.As(e, &refused) {
+		t.Fatal("replay did not resolve the operation", e)
+	}
+	if len(s.admitted) != 1 || !s.admitted[androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1")] {
+		t.Fatalf("install keys %v, want one stable key", s.admitted)
+	}
+	for _, other := range [][4]string{{cliProject, cliMachine, cliTransfer, "probe-2"}, {cliProject, cliMachine, strings.Repeat("f", 32), "probe-1"}, {cliProject, strings.Repeat("c", 32), cliTransfer, "probe-1"}, {strings.Repeat("c", 32), cliMachine, cliTransfer, "probe-1"}} {
+		if androidInstallKey(other[0], other[1], other[2], other[3]) == androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1") {
+			t.Fatal("install key ignores", other)
+		}
 	}
 }
