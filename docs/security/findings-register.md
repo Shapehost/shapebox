@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **65** · medium: **266** · low: **298**
-- Status: open: **164** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **381**
-- Category: security: **148** · reliability: **252** · operability: **96** · test-infra: **144**
+- Severity (proposed): blocker: **11** · high: **65** · medium: **267** · low: **298**
+- Status: open: **165** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **381**
+- Category: security: **148** · reliability: **253** · operability: **96** · test-infra: **144**
 - Found by review and fixed: **154**. Found by review and not yet fixed: **12**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
@@ -100,14 +100,14 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 41 | 1 | 6 | 22 | 12 | 17 | 2 | 4 | 18 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 12 | 42 |
-| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
+| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 56 | 0 | 6 | 35 | 15 | 20 | 7 | 5 | 24 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 106 | 0 | 22 | 61 | 23 | 26 | 7 | 3 | 70 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 39 | 3 | 10 | 17 | 9 | 14 | 3 | 3 | 19 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 4 | 4 | 28 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **640** | **11** | **65** | **266** | **298** | **164** | **46** | **49** | **381** |
+| **Total** | **641** | **11** | **65** | **267** | **298** | **165** | **46** | **49** | **381** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -795,7 +795,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### SNP — M4 snapshots, publications and object storage
 
-55 findings.
+56 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -817,6 +817,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="snp-18"></a>**SNP-18** | Publication credential rotation not implemented or qualified | security | medium — Object-store credentials cannot be rotated through a qualified path | open | `docs/reports/m1-publication-service-credentials-2026-11-14.md:31` | Implement and qualify rotation |
 | <a name="snp-19"></a>**SNP-19** | Publication restore keeps same SKIP LOCKED no_capacity pattern — Status: fixed in source by [#662](https://github.com/ccycv/agents-cloud/pull/662): placement still uses SKIP LOCKED, but a node skipped only because its row is locked (node RPC or concurrent admission) and that would fit by a latest-committed read (including the staging hold and one-import-per-node limit) makes the attempt retry the whole transaction, bounded by the caller's context and `restorePlacementBudget` (5 s); a full, importing or ineligible node is still refused at once. | reliability | medium — Restore can be refused as no_capacity while capacity is free, same mechanism as #323 create defect | fixed ([#662](https://github.com/ccycv/agents-cloud/pull/662)) | [#323](https://github.com/ccycv/agents-cloud/pull/323) body (publication_restore.go not changed); `internal/machines/publication_restore.go:24`; `internal/machines/publication_restore_capacity_integration_test.go:108` | Installed-node evidence with the M4 restore run |
 | <a name="snp-20"></a>**SNP-20** | Wider disk consistency/durability gates open; no live consistency | reliability | medium — Only clean-shutdown and local paired capture verified | open | `docs/implementation-tracker.md:465`; `docs/implementation-tracker.md:465` | wider consistency/durability tests |
+| <a name="snp-56"></a>**SNP-56** | A publication restore that meets corrupt or unreadable store data never reaches a terminal state — found reviewing LW9 A6 ([#867](https://github.com/ccycv/agents-cloud/pull/867), owner question Q4). Restore admission never reads the store, so the machine is admitted `pending` with its reservation, staging hold and restore reference. On the node, a chunk digest mismatch (`snapshot publication integrity mismatch`) is returned by the restore worker and retried every 2 s, re-reading the publication from its first chunk, until an operator runs `publication-restore-abort`. Integrity holds: no import is sealed and no VMM is launched. But (a) there is no typed failure and no automatic release; (b) the error text is not logged: the worker callback takes no error, so the journal shows only `Publication restore incomplete; retaining exact import identity and reservations`; and (c) the worker processes the node's restores in operation-ID order and returns at the first failure, so one held restore stops every later-sorted publication restore on that node | reliability | medium — Integrity is kept, but a corrupt publication holds compute, staging and the collection reference indefinitely, gives the operator no cause, and blocks other restores on the node | open | `internal/machines/publication_restore.go:282-303`; `internal/nodeclient/publication_restore.go:383-409`; `internal/nodeclient/publication_restore.go:413-429`; `cmd/node-agent/main.go:476-478`; `cmd/node-agent/metrics.go:174-181`; `internal/snapshotexport/stream.go:159-193`; `docs/runbooks/object-store-provider-acceptance.md` (A6, Q4) | needs owner decision (LW9 Q4): accept "never sealed, released by abort" for the M4 gate, or require a typed terminal failure; either way, log the error and stop one failing restore from blocking the node's others |
 | <a name="snp-21"></a>**SNP-21** | Automatic retention and live-capture gates open — Duplicates known-gaps row KG:75. | operability | low — Manual retention only; live snapshots correctly gated off | open | `docs/implementation-tracker.md:479`; `docs/implementation-tracker.md:481` | define retention policy |
 | <a name="snp-23"></a>**SNP-23** | Managed installer cannot stage pinned CA for object storage | operability | low — Private-CA providers unsupported via managed install | open | `docs/reports/m4-remote-retention-gc-2026-11-17.md:81-86` | installer support for ca_file staging; real-CA provider test (M4-04) |
 | <a name="snp-24"></a>**SNP-24** | No automatic retention policy | operability | low — Every deletion explicit | open | `docs/operator/known-gaps.md:75` | Product decision |
