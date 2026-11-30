@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	runID = "lw2-20261201-v1"
+	runID   = "lw2-20261201-v1"
 	boot    = "d7a1d856-0f6c-4926-9782-064907e41b68"
 	project = "11111111111111111111111111111111"
 	machine = "22222222222222222222222222222222"
@@ -71,7 +71,9 @@ func gatewayLike(t *testing.T, flaw string) http.Handler {
 			r.Header.Set("Strict-Transport-Security", previewhostile.HSTS)
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { http.Error(w, "preview upstream unavailable", 502) },
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "preview upstream unavailable", 502)
+		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || r.TLS.ServerName != host {

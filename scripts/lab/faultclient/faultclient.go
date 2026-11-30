@@ -158,7 +158,7 @@ type Client struct {
 func NewClient(origin string, roots *x509.CertPool, s Session) *Client {
 	return &Client{Origin: origin, session: s, HTTP: &http.Client{Timeout: 15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}}}}
+		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}}}}
 }
 
 // Authorize adds the session cookie, CSRF token and exact Origin to r.
