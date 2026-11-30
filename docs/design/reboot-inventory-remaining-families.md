@@ -317,6 +317,9 @@ records these readings of §3.2 for review. None of them is a human question:
   with the partial journal needs a closed resume outcome that names that journal (an
   ordinary terminal recovery of a launched, never-acknowledged resume, or a
   never-launched retirement or abort). No adapter binds a network journal to one yet.
+  The resume retirement executor already requires this pool state
+  (`retirementNetworkAbsent` refuses an unreleased entry and proves the namespace
+  gone), so a retired restricted resume is the natural first owner of that form.
   When both refuse, the journal's reason is named first.
 - **Empty journal directory.** `checkpointDirectory` makes the directory before the
   request write, so an empty directory is a writer state of a resume that never wrote
