@@ -224,9 +224,9 @@ func TestM5W2ppRecordedValuesCatchMutations(t *testing.T) {
 		"ReceiptPrefixes count": func(in *Installation, s *M5Spec) { delete(in.ReceiptPrefixes, "cp-start") },
 		// W2′'s route-account form (ssh.service active, reloaded): the
 		// likeliest copy error, which the W2″ report warns of.
-		"SSHActive":           func(in *Installation, s *M5Spec) { in.SSHActive = prev.SSHActive },
+		"SSHActive": func(in *Installation, s *M5Spec) { in.SSHActive = prev.SSHActive },
 		// W2‴'s shape (inactive, /run/sshd found): W2″ created it.
-		"RunSSHDFound": func(in *Installation, s *M5Spec) { in.RunSSHDFound = true },
+		"RunSSHDFound":        func(in *Installation, s *M5Spec) { in.RunSSHDFound = true },
 		"RelayProjectPercent": func(in *Installation, s *M5Spec) { in.RelayProjectPercent = 0 },
 		"ForwardUID":          func(in *Installation, s *M5Spec) { l := *in.Layout; l.ForwardUID = 998; in.Layout = &l },
 		"Inputs[0]":           func(in *Installation, s *M5Spec) { in.Inputs[0] = prev.Inputs[0] },

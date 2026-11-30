@@ -210,7 +210,7 @@ func TestM5W2pppRecordedValuesCatchMutations(t *testing.T) {
 		"JournalTo":          func(in *Installation, s *M5Spec) { in.JournalTo = "15:39:00" },
 		"JournalTo (report)": func(in *Installation, s *M5Spec) { in.JournalTo = "15:41:00" },
 		"JournalFrom":        func(in *Installation, s *M5Spec) { in.JournalFrom = "15:37:05" },
-		"JournalFrom early":   func(in *Installation, s *M5Spec) { in.JournalFrom = "15:30:00" },
+		"JournalFrom early":  func(in *Installation, s *M5Spec) { in.JournalFrom = "15:30:00" },
 		"CommandStarts":      func(in *Installation, s *M5Spec) { in.CommandStarts["cp-start"] = "15:38:08" },
 		"BootID":             func(in *Installation, s *M5Spec) { in.BootID = prev.BootID },
 		"ReservedNodeID":     func(in *Installation, s *M5Spec) { in.ReservedNodeID = prev.ReservedNodeID },
@@ -242,27 +242,27 @@ func TestM5W2pppRecordedValuesCatchMutations(t *testing.T) {
 		// likeliest copy error, which the W2‴ report warns of.
 		"RunSSHDFound": func(in *Installation, s *M5Spec) { in.RunSSHDFound = prev.RunSSHDFound },
 		// W2′'s shape (active, reloaded), with and without the found flag.
-		"SSHActive":              func(in *Installation, s *M5Spec) { in.SSHActive = true },
-		"SSHActive, not found":   func(in *Installation, s *M5Spec) { in.SSHActive, in.RunSSHDFound = true, false },
-		"RelayProjectPercent":    func(in *Installation, s *M5Spec) { in.RelayProjectPercent = 0 },
-		"ForwardUID":             func(in *Installation, s *M5Spec) { l := *in.Layout; l.ForwardUID = 998; in.Layout = &l },
-		"Inputs[0]":              func(in *Installation, s *M5Spec) { in.Inputs[0] = prev.Inputs[0] },
-		"Inputs[1]":              func(in *Installation, s *M5Spec) { in.Inputs[1] = prev.Inputs[1] },
-		"Inputs[2]":              func(in *Installation, s *M5Spec) { in.Inputs[2] = DataRoot + "/linux-images/candidate-other" },
-		"Inputs[3]":              func(in *Installation, s *M5Spec) { in.Inputs[3] = LabRoot + "/release-v1.15.0-x86_64" },
-		"Inputs count":           func(in *Installation, s *M5Spec) { in.Inputs = in.Inputs[:3] },
-		"M5.HelperA":             func(in *Installation, s *M5Spec) { s.HelperA = p5.HelperA },
-		"M5.HelperB":             func(in *Installation, s *M5Spec) { s.HelperB = p5.HelperB },
-		"M5.LoopDevice":          func(in *Installation, s *M5Spec) { s.LoopDevice = "/dev/loop1" },
-		"M5.LabMountID":          func(in *Installation, s *M5Spec) { s.LabMountID = p5.LabMountID },
-		"M5.DataMountID":         func(in *Installation, s *M5Spec) { s.DataMountID = "49" },
-		"M5.DataDevice":          func(in *Installation, s *M5Spec) { s.DataDevice = "253:17" },
-		"M5.ImageBytes":          func(in *Installation, s *M5Spec) { s.ImageBytes = 32768 << 20 },
-		"M5.ImageDir":            func(in *Installation, s *M5Spec) { s.ImageDir = DataRoot + "/lab-m5-other" },
-		"M5.Image":               func(in *Installation, s *M5Spec) { s.Image = s.ImageDir + "/other.xfs" },
-		"M5.FSLabel":             func(in *Installation, s *M5Spec) { s.FSLabel = "ac-m5-other" },
-		"M5.SharedSource":        func(in *Installation, s *M5Spec) { s.SharedSource = "/dev/vdc" },
-		"M5.CandidateName":       func(in *Installation, s *M5Spec) { s.CandidateName = "candidate-other" },
+		"SSHActive":            func(in *Installation, s *M5Spec) { in.SSHActive = true },
+		"SSHActive, not found": func(in *Installation, s *M5Spec) { in.SSHActive, in.RunSSHDFound = true, false },
+		"RelayProjectPercent":  func(in *Installation, s *M5Spec) { in.RelayProjectPercent = 0 },
+		"ForwardUID":           func(in *Installation, s *M5Spec) { l := *in.Layout; l.ForwardUID = 998; in.Layout = &l },
+		"Inputs[0]":            func(in *Installation, s *M5Spec) { in.Inputs[0] = prev.Inputs[0] },
+		"Inputs[1]":            func(in *Installation, s *M5Spec) { in.Inputs[1] = prev.Inputs[1] },
+		"Inputs[2]":            func(in *Installation, s *M5Spec) { in.Inputs[2] = DataRoot + "/linux-images/candidate-other" },
+		"Inputs[3]":            func(in *Installation, s *M5Spec) { in.Inputs[3] = LabRoot + "/release-v1.15.0-x86_64" },
+		"Inputs count":         func(in *Installation, s *M5Spec) { in.Inputs = in.Inputs[:3] },
+		"M5.HelperA":           func(in *Installation, s *M5Spec) { s.HelperA = p5.HelperA },
+		"M5.HelperB":           func(in *Installation, s *M5Spec) { s.HelperB = p5.HelperB },
+		"M5.LoopDevice":        func(in *Installation, s *M5Spec) { s.LoopDevice = "/dev/loop1" },
+		"M5.LabMountID":        func(in *Installation, s *M5Spec) { s.LabMountID = p5.LabMountID },
+		"M5.DataMountID":       func(in *Installation, s *M5Spec) { s.DataMountID = "49" },
+		"M5.DataDevice":        func(in *Installation, s *M5Spec) { s.DataDevice = "253:17" },
+		"M5.ImageBytes":        func(in *Installation, s *M5Spec) { s.ImageBytes = 32768 << 20 },
+		"M5.ImageDir":          func(in *Installation, s *M5Spec) { s.ImageDir = DataRoot + "/lab-m5-other" },
+		"M5.Image":             func(in *Installation, s *M5Spec) { s.Image = s.ImageDir + "/other.xfs" },
+		"M5.FSLabel":           func(in *Installation, s *M5Spec) { s.FSLabel = "ac-m5-other" },
+		"M5.SharedSource":      func(in *Installation, s *M5Spec) { s.SharedSource = "/dev/vdc" },
+		"M5.CandidateName":     func(in *Installation, s *M5Spec) { s.CandidateName = "candidate-other" },
 		"M5.RootSHA256": func(in *Installation, s *M5Spec) {
 			s.RootSHA256 = s.RootSHA256[:8] + strings.Repeat("0", 52) + s.RootSHA256[60:]
 		},
@@ -372,8 +372,8 @@ func TestM5CurrentIsTheW2pppInstallation(t *testing.T) {
 // November M3 install) and active with a reload (W2′, 19 November).
 func TestM5RouteAccountShapes(t *testing.T) {
 	type receipt struct {
-		was              string
-		created, reload  bool
+		was             string
+		created, reload bool
 	}
 	shapes := []struct {
 		name          string

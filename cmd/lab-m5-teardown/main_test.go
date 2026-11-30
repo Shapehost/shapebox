@@ -202,7 +202,7 @@ func TestAcceptedBootArguments(t *testing.T) {
 		{plan(append(cold, "--boot-acceptance-sha256", acc)...), "go together"},
 		{apply(append(cold, "--accepted-boot-id", boot)...), "go together"},
 		// The success path and the records run on their pinned boots.
-		{plan("--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), "post-reset shape only; the success path runs on its pinned boot 462f4777"},
+		{plan("--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), "post-reset shape only; the success path runs on its pinned boot c1613882"},
 		{apply("--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), "post-reset shape only"},
 		{plan("--abandon", "w3pp-e4", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
 		{plan("--abandon", "w5-i2", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
