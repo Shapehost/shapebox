@@ -40,11 +40,15 @@ START_SKEW_SECONDS = 5.0
 # Report checks on shared targets (internal/soak/report.go Evaluate). With
 # several harness processes they are valid only for the harness that finished
 # last; for the others they are informational (docs/runbooks/lab-load-test.md,
-# "Several tenants in one process"). Every other check counts for every tenant.
+# "Several tenants in one process"; `soak-harness combine` judges them
+# together). kernel_objects compares whole-node inventories, so it is shared
+# too; state_loss covers the tenant's own machines and counts for every
+# tenant, like every other check.
 SHARED_CHECKS = frozenset({
     "leak_checks", "active_operations", "active_sessions",
     "open_streams", "open_fds", "goroutines", "series_refused",
     "resident_growth_ratio", "gc_pause_p99", "helper_processes",
+    "kernel_objects",
 })
 SHARED_PREFIXES = ("reserved_", "holds_", "disk_free_")
 HARDWARE_NOTE = (
