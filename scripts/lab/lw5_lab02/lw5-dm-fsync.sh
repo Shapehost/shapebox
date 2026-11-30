@@ -210,6 +210,7 @@ try:
         rec.update(loop=loop, loop_majmin=majmin, stage='loop')
         save(rec)
         run('dmsetup', 'create', NAME, '--uuid', UUID, '--table', healthy(rec['sectors'], majmin))
+        run('dmsetup', 'mknodes', NAME)  # the /dev/mapper node where no udev makes it (a no-op under udev)
         rec['stage'] = 'mapping'
         save(rec)
         run('mkfs.ext4', '-q', '-F', '-L', 'lw5fsync', DEVICE)

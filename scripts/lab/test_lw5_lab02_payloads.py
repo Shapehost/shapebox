@@ -418,7 +418,7 @@ class Kernel(threading.Thread):
 
 
 class KillFixture(Fixture):
-    def __init__(self, test, leaves=(OPA,), with_gdb=True):
+    def __init__(self, test, leaves=(OPA,), with_gdb=True, argv=('sleep', '600'), exe=HELPER_EXE):
         super().__init__(test)
         if with_gdb:
             write(self.bin / 'gdb', FAKE_GDB, 0o755)
@@ -427,12 +427,12 @@ class KillFixture(Fixture):
             write(self.h / 'persistent' / op / 'cgroup.procs', '5000\n')
         write(self.h / 'smoke' / 'cgroup.procs', '')
         (self.h / 'persistent').mkdir(parents=True, exist_ok=True)
-        self.proc = subprocess.Popen(['sleep', '600'])
+        self.proc = subprocess.Popen(list(argv))
         test.addCleanup(self.cleanup)
         pid = self.proc.pid
         write(self.root / ('proc/%d/stat' % pid), proc_stat(pid, 'S', 777))
         write(self.root / ('proc/%d/status' % pid), 'Name:\tagents-cloud-se\nState:\tS\nTracerPid:\t0\n')
-        write(self.root / ('proc/%d/exe' % pid), HELPER_EXE)
+        write(self.root / ('proc/%d/exe' % pid), exe)
         write(self.root / ('proc/%d/comm' % pid), 'agents-cloud-se\n')
         write(self.root / 'proc/6001/comm', 'firecracker\n')
         write(self.root / 'proc/6001/cgroup', '0::/system.slice/agents-cloud-helper.service/persistent/%s\n' % OPA)
@@ -1025,6 +1025,8 @@ elif tool == 'dmsetup':
         if m['inactive']:
             m['table'], m['inactive'] = m['inactive'], None
         m['suspended'] = False
+    elif a[0] == 'mknodes':
+        pass
     elif a[0] == 'remove':
         s['maps'].pop(a[1])
     else:
