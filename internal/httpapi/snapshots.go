@@ -140,10 +140,12 @@ func (h *Handler) nodeSnapshotRequest(w http.ResponseWriter, r *http.Request) bo
 }
 
 // writeRestore answers an admitted snapshot or publication restore (a fork).
-// Android forks carry the fork disclosure: app data, Android identifiers and
-// app credentials are copied; only platform identity is reset. If the
-// disclosure cannot be read the admitted fork is not reported as accepted; the
-// caller retries the same idempotency key and receives the replayed machine.
+// Every fork carries the fork disclosure of its template (Android or Linux):
+// the disks, including application data and credentials, are copied; only
+// platform identity is reset. The field is additive, so older clients ignore
+// it. If the disclosure cannot be read the admitted fork is not reported as
+// accepted; the caller retries the same idempotency key and receives the
+// replayed machine.
 func (h *Handler) writeRestore(w http.ResponseWriter, r *http.Request, m machines.Machine, replay bool) {
 	disclosure, e := h.machines.ForkDisclosure(r.Context(), m.TemplateID)
 	if e != nil {
