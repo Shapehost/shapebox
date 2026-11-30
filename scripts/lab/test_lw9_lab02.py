@@ -446,6 +446,7 @@ class Text(unittest.TestCase):
                      ('LAB_CONFIRM', '--lab-confirm=a6:%s:%s' % (PUB, RUN))):
             r = run_plain('lw9-upload-kill.sh', dict(kill, **{k: x}))
             self.assertEqual((r.returncode, r.stdout.split(':')[0]), (2, 'refused'), (k, x))
+            self.assertIn(k, r.stdout, (k, x))
         r = run_plain('lw9-upload-kill.sh', kill)  # this Mac is not lab02 (and usually not root)
         self.assertEqual(r.returncode, 2)
         self.assertRegex(r.stdout, r'^refused: (run as root|not lab02)')
@@ -671,7 +672,9 @@ class Store(StoreFixture):
         self.assertIn('exactly this publication', self.store('tamper', 2, pin=pin))
         self.s3.objects[base + 'publications/%s/manifest-v1.json' % OTHER].append(('vd', None))
         first = [k for k in stored if k.startswith('chunks/') and len(stored[k]) == 5000][0]
-        self.s3.put_object(base + first, b'already bad')
+        bad = bytearray(stored[first])
+        bad[0] ^= 1
+        self.s3.put_object(base + first, bytes(bad))  # same length, other bytes
         self.assertIn('already differs', self.store('tamper', 2, pin=pin))
         self.s3.objects[base + first].append(('vd2', None))
         self.assertIn('chosen chunk is missing', self.store('tamper', 2, pin=pin))
@@ -818,17 +821,28 @@ class Kill(StoreFixture):
         self.assertEqual(self.kills(), ['4242:1'])
 
     def test_waits_for_prepared_and_a_chunk(self):
+        self.chunk()  # a chunk alone (journal absent, then not prepared) is not mid-upload
+
         def later():
             time.sleep(1.0)
             self.journal(prepared=False)
             time.sleep(0.6)
             self.journal()
-            time.sleep(0.6)
-            self.chunk()
         threading.Thread(target=later, daemon=True).start()
         d = self.kill(0)
-        self.assertEqual(d['verdict'], 'killed')
+        self.assertEqual((d['verdict'], d['attempts']), ('killed', 1))
         self.assertGreater(d['polls'], 5)
+
+    def test_prepared_alone_is_not_mid_upload(self):
+        self.journal()
+
+        def later():
+            time.sleep(1.0)
+            self.chunk(2)
+        threading.Thread(target=later, daemon=True).start()
+        d = self.kill(0)
+        self.assertEqual((d['verdict'], d['attempts'], d['chunks_before_freeze']), ('killed', 1, 2))
+        self.assertGreater(d['polls'], 3)
 
     def test_missed_when_the_upload_already_passed(self):
         self.journal(result=True)
