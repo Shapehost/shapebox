@@ -558,6 +558,19 @@ class SharedCheckTests(unittest.TestCase):
             lad.build()
         self.assertIn("missing finish time", str(ctx.exception))
 
+    def test_go_zero_finish_time_is_missing(self):
+        # RunInfo.Finished is a time.Time with omitempty, which encoding/json
+        # never omits: a run that did not finish carries Go's zero time.
+        for zero in ("0001-01-01T00:00:00Z", "0001-01-01T00:00:00.000000001+00:00"):
+            lad = Ladder(self)
+            lad.put(0, 1, run=run_json("r-0-1", finished=zero))
+            with self.assertRaises(cp.ReceiptError) as ctx:
+                lad.build()
+            self.assertIn("missing finish time (Go zero time", str(ctx.exception))
+        lad = Ladder(self)
+        lad.put(0, 1, run=run_json("r-0-1", finished="0002-01-01T00:00:00Z"))
+        self.assertTrue(lad.build()[1])
+
 
 class SoakSplitTests(unittest.TestCase):
     def soak(self, tenants, peak):

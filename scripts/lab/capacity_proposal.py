@@ -80,9 +80,14 @@ def _ts(value, where, what="start"):
         frac = (m.group(2) or "")[:7]
         text = m.group(1) + frac + m.group(3)
     try:
-        return datetime.fromisoformat(text).timestamp()
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         raise ReceiptError(f"{where}: bad {what} time {value!r}") from None
+    # encoding/json's omitempty never omits a time.Time, so an unset
+    # RunInfo.Finished is written as Go's zero time, year 1.
+    if parsed.year == 1:
+        raise ReceiptError(f"{where}: missing {what} time (Go zero time {value!r})")
+    return parsed.timestamp()
 
 
 class Tenant:

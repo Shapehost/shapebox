@@ -243,13 +243,15 @@ GC pause) of a harness that did not finish last: that one is informational, as
 "What is missing" says, and is listed in the notes. It fills one row per route
 class, per RSS target and per GC target, and splits the LW11 `max_machines` so
 that the tenants' sum never exceeds the machine proposal. It adds the
-statement above. Exit 0 means a
-proposal was produced. Exit 1 means no step passed, so there is no proposal.
-Exit 2 means the receipts are missing or inconsistent (mismatched or duplicate
-run IDs, or a missing start time). An OOM kill or an incomplete drain already
-fails the report. The other stop conditions are not in the reports: node
-`Validating`, a boot ID change, an unequal parent comparison, and free bytes
-below 10 GiB. Check those from the window log before you use the table.
+statement above. Exit 0 means a proposal was produced. Exit 1 means no step
+passed, so there is no proposal. Exit 2 means the receipts are missing or
+inconsistent (mismatched or duplicate run IDs, duplicate step numbers, or a
+missing start or finish time, where Go's zero time `0001-01-01T00:00:00Z`
+counts as missing). A step whose harness exited 2 before it finished therefore
+also gives exit 2. An OOM kill or an incomplete drain already fails the
+report. The other stop conditions are not in the reports: node `Validating`, a
+boot ID change, an unequal parent comparison, and free bytes below 10 GiB.
+Check those from the window log before you use the table.
 Its tests use synthetic fixture receipts (`scripts/lab/capacity_proposal_test.py`).
 The [supported-capacity page](../operator/supported-capacity.md) takes the
 confirmed values.
