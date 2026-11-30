@@ -36,6 +36,11 @@ type RebootOwnershipClosure struct {
 	Transitions          []RebootTransitionClosure        `json:"transitions,omitempty"`
 	CleanedTransitions   []RebootCleanedTransitionClosure `json:"cleaned_transitions,omitempty"`
 	Snapshots            []RebootSnapshotBinding          `json:"snapshots,omitempty"` // closure v3, CKP-06 S1 (reboot_node_held.go)
+	// Deleted lists owners whose machine a completed delete removed and
+	// released: storage history only, never retired (CKP-99, CKP-06 D1,
+	// reboot_deleted_owner.go). Like Cleaned it is omitempty and keeps the
+	// closure version: an older control plane never registers such an owner.
+	Deleted []RebootDeletedOwnerClosure `json:"deleted,omitempty"`
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP
@@ -121,12 +126,31 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 		return empty, e
 	}
 	// Every other owner must be a cleaned ordinary owner, bound to the exact
-	// accepted cleanup; a live owner must hold no cleanup record at all.
+	// accepted cleanup, or a deleted owner, bound to the exact completed
+	// deletion (CKP-99, CKP-06 D1); a live owner must hold neither a cleanup
+	// nor a deletion record. The graph's records choose the one class.
 	for _, o := range g.Owners {
+		deletion := hostruntime.RebootDeletedOwnerHasRecords(o.OwnerOperationID, paths)
 		if found[o.OwnerOperationID] {
 			if rebootCleanupNodes(o.OwnerOperationID, paths) {
 				return empty, ErrConflict
 			}
+			if deletion {
+				// The host receipt is durable but CompleteDelete never
+				// committed: complete the delete before registering.
+				return empty, deletedOwnerRefusal(RebootRefusalDeletionPending)
+			}
+			continue
+		}
+		if deletion {
+			if rebootCleanupNodes(o.OwnerOperationID, paths) {
+				return empty, deletedOwnerRefusal(RebootRefusalDeletedOwnerScope)
+			}
+			deleted, e := rebootDeletedOwner(ctx, tx, registration, o, g)
+			if e != nil {
+				return empty, e
+			}
+			closure.Deleted = append(closure.Deleted, deleted)
 			continue
 		}
 		cleaned, e := rebootCleanedOwner(ctx, tx, registration, o, paths)
@@ -245,6 +269,7 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	}
 	sort.Slice(closure.Reservations, func(i, j int) bool { return closure.Reservations[i].MachineID < closure.Reservations[j].MachineID })
 	sort.Slice(closure.Cleaned, func(i, j int) bool { return closure.Cleaned[i].MachineID < closure.Cleaned[j].MachineID })
+	sort.Slice(closure.Deleted, func(i, j int) bool { return closure.Deleted[i].MachineID < closure.Deleted[j].MachineID })
 	return closure, nil
 }
 
@@ -259,6 +284,13 @@ func validateRebootClosureProgress(ctx context.Context, tx *sql.Tx, in RebootReg
 	// accepted cleanup binding must be exactly the registered one.
 	before, _ := json.Marshal(original.Cleaned)
 	after, _ := json.Marshal(current.Cleaned)
+	if string(before) != string(after) {
+		return ErrConflict
+	}
+	// A deleted owner makes no progress either: its completed deletion
+	// binding must be exactly the registered one (CKP-06 D1).
+	before, _ = json.Marshal(original.Deleted)
+	after, _ = json.Marshal(current.Deleted)
 	if string(before) != string(after) {
 		return ErrConflict
 	}
