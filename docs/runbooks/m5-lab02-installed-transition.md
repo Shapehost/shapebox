@@ -5097,7 +5097,12 @@ absent. The CP tunnel state is read only as absence (`/run/user/999`, the
   - `TestM5W3ppColdLossRunSSHDApplyRefuses`: 0777 or a file after plan;
     `ssh.service` failed before the move (fragment in place) or after it;
     another owner after it; no `10-archive-00-sshd` completion and no
-    reload. A manifest with no, an empty or another `run_sshd` refuses.
+    reload. `ssh.service` changing state between the `/run/sshd` check
+    and the reload refuses; a malformed re-creation record refuses the
+    receipt. A manifest with no, an empty or another `run_sshd` refuses;
+  - `TestEnsureRunSSHDRace`: the directory made between the check and the
+    `mkdir` is taken as present only at root:root 0755, and a failed journal
+    record makes nothing.
   - Every other cold and accept-loss test now runs with `/run/sshd` absent
     at the start.
 - values: `TestRunSSHDIsRouteAccountsDirectory` (the install tool's
@@ -5107,7 +5112,21 @@ absent. The CP tunnel state is read only as absence (`/run/user/999`, the
   `TestAllowlistNamesRunSSHD`, and `run_sshd` in `TestColdConsistent` and
   `TestLossConsistent`.
 - The real `sshd` probe above (Colima, lab02's OpenSSH version).
-- Code mutations: MUTATION_RESULTS.
+- Code mutations (the new and changed lines of `internal/m3teardown`:
+  `m5_cold_sshd.go`, plan's and apply's calls, the receipt, the two
+  consistency checks and the allowlist; the scoped tests, `TMPDIR=/root/tmp`):
+  **37 behavioural mutants, 36 killed, 1 equivalent.**
+  - Three mutants that first failed to build (an unused variable) were
+    rewritten as behavioural ones, and all three were killed. A fourth
+    pattern that first did not apply was fixed, and that mutant was killed.
+  - Three tests were added for mutants of branches that only a race
+    reaches: `/run/sshd` made between the check and the `mkdir` (taken as
+    present only at root:root 0755), `ssh.service` changing state between
+    the check and the reload, and a malformed re-creation record (the receipt
+    refuses). A failed journal record makes nothing.
+  - The equivalent survivor is the re-check right after r4's own `mkdir`,
+    `chown` and `chmod`: only a change between those calls and the re-check
+    could tell the two apart.
 
 **Pins (post-reboot revision, 30 November).** This revision changes the r4
 binary and both payloads' `TEARDOWN_SHA`:
