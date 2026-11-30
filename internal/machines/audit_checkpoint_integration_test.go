@@ -508,3 +508,40 @@ func TestAuditPublicationCancelReleaseFailsClosedOnHeldHead(t *testing.T) {
 	}
 	wantEvents(t, ctx, db, "publication.cancel", admission, nodeCompletion(c.NodeID, "project", p.ID, canceled.CancelOperationID, receiptDigest(t, receipt)))
 }
+
+// A discovery cancel returns an idle-suspended machine to running on the
+// same start operation, so the controller's next pass replays its
+// idle-suspend admission: the replay records nothing. The cancel records
+// its own checkpoint.discovery.cancel event.
+func TestAuditIdleSuspendReplayRecordsNothing(t *testing.T) {
+	s, db, ctx, _, c, _ := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	if _, e := s.SetIdlePolicy(ctx, p, execProject, c.MachineID, IdlePolicy{1, 60, 0}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `WITH interval_update AS(UPDATE machine_running_intervals SET accepted_at=clock_timestamp()-interval '90 seconds' WHERE machine_id=$1) UPDATE machine_idle_policies SET last_activity_at=clock_timestamp()-interval '90 seconds' WHERE machine_id=$1`, c.MachineID); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ReconcileIdle(ctx); e != nil {
+		t.Fatal(e)
+	}
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1`, c.MachineID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	idle := registrationEvent{ActorKind: "system", ActorID: IdleController, Authn: "none", Outcome: "accepted", Reason: "idle", Project: execProject, TargetID: c.MachineID, Operation: r.Discovery.Source.SuspendOperationID, Details: map[string]string{"checkpoint_id": r.ID, "issuer_id": p.User.ID}}
+	wantEvents(t, ctx, db, "machine.suspend", idle)
+	if _, _, e = s.CancelCheckpointDiscovery(ctx, "operator", execProject, r.ID, "cancel-discovery"); e != nil {
+		t.Fatal(e)
+	}
+	if n := countRows(t, ctx, db, `SELECT count(*) FROM machines WHERE id=$1 AND desired_state='running' AND current_operation_id=$2`, c.MachineID, c.OperationID); n != 1 {
+		t.Fatal("cancel did not return the machine to running", n)
+	}
+	if e = s.ReconcileIdle(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if n := countRows(t, ctx, db, `SELECT count(*) FROM operations WHERE action='machine.suspend'`); n != 1 {
+		t.Fatal("the idle pass admitted a new suspend instead of replaying", n)
+	}
+	wantEvents(t, ctx, db, "machine.suspend", idle)
+}
