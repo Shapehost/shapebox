@@ -1,4 +1,4 @@
-# Owner decisions brief (27 Nov 2026)
+# Owner decisions brief (27 Nov 2026, updated 30 Nov)
 
 Status: **advice only.** This page decides nothing and changes no code. It gathers
 every owner decision that is still pending from the
@@ -19,7 +19,27 @@ decide it now, revisit later. **Costly** means expensive or irreversible: it cha
 format, on-disk record, policy fingerprint, install path or key trust root, or a published
 promise.
 
-## M5 track status (refreshed 27 Nov, evening)
+## M5 track status (refreshed 30 Nov)
+
+The REV_S4 cycle ([#785](https://github.com/ccycv/agents-cloud/pull/785), merged `c177c6b3`):
+
+- **W1‴ passed** ([#794](https://github.com/ccycv/agents-cloud/pull/794),
+  [report](reports/m5-lab02-w1ppp-2026-11-27.md)). B.2 passed on the Mac on 27 Nov. C.2 passed on lab02 on
+  30 Nov, on the coordinator-accepted boot `c1613882…`. A4 `bin/node-agent` = `HELPER_A4` `e126d95e…`, and B4
+  `bin/node-agent` = `HELPER_B4` `189d7110…`.
+- **M-C done, through MC-R r4** ([#798](https://github.com/ccycv/agents-cloud/pull/798),
+  [report](reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november)).
+  M-C r1 and r2 and MC-R r1 to r3 stopped. MC-R r4 passed MC-R.1–MC-R.7 on 30 Nov, on the accept-loss
+  route ([decided](#decided-since-the-27-nov-brief), item 4).
+- **m-c part L passed** ([#826](https://github.com/ccycv/agents-cloud/pull/826),
+  [report](reports/m5-lab02-purge-l-mc-2026-11-30.md)): plan `e485c54e…`, receipt `c773b181…`,
+  `secret_matches=0`.
+- **W2‴ passed** ([#827](https://github.com/ccycv/agents-cloud/pull/827), draft, awaiting its independent
+  review). It was a fresh A4 install on lab02. Node `e3165992…` was Ready at 2026-11-30T15:39:45Z. A.P passed
+  under the extended M5-H5 lab01 exclusion, with an approved margin of 198.56 GiB.
+- **W3‴ is running.** There is no report yet.
+
+Earlier (27 Nov):
 
 - **W1″ passed** ([#768](https://github.com/ccycv/agents-cloud/pull/768),
   [report](reports/m5-lab02-w1pp-2026-11-27.md)). C.2 passed in re-run r3 on lab02 boot `462f4777…`.
@@ -41,10 +61,10 @@ promise.
 - **Diagnosis confirmed.** In the read-only window m5-obs-e4,
   [`observe-suspend.sh`](reports/m5-lab02-w3pp-2026-11-27.md#read-only-diagnosis-window-m5-obs-e4) matched
   all six predicted values, and lab02's boot was unchanged.
-- **Next:** the M-C abandon teardown of the W3″-stuck W2″ install
-  ([#788](https://github.com/ccycv/agents-cloud/pull/788), open). Then comes the REV_S4 cycle in
-  [#785](https://github.com/ccycv/agents-cloud/pull/785) (open, proposed): the fix PR, freeze and delta,
-  REV_T4 and B.2, the audit, M5-H2 (M1 below), W1‴, the re-pins, W2‴ to W5‴, and W6.
+- **Lab host power.** The lab host lost power twice on 2026-11-28 (its journal ends at 12:10:28Z and at
+  17:28:26Z). The user confirmed that both were power outages
+  ([M-C report](reports/m5-lab02-mc-2026-11-28.md#the-boot-acceptance-mc-r1)). lab02 has been on boot
+  `c1613882…` since the coordinator started it at 08:16Z on 29 Nov.
 
 ## Decided since the 27 Nov brief
 
@@ -53,9 +73,20 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | Decision | Date | The user's choice | Recorded in |
 |---|---|---|---|
 | M5-H5 lab01 exclusion at A.P, for W2″ and for the A.P before W3″ | 2026-11-27 | "Approve lab01 exclusion (Recommended)". The option text was: "One-off approval for W2″, and for the check before W3″: lab01 stays off and its disks are left out of the growth count, the flag for the off VM is accepted, and the 30 GiB threshold stays. The operator checks that lab01 is still off with autostart disabled at the start and end of the window. Nothing is deleted. If the disk fills anyway, lab02 pauses rather than corrupting data, but that ends the window." | [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md#approval-for-r3-m5-h5-lab01-exclusion-at-ap-verbatim) (#777); also used at the W3″ A.P ([report](reports/m5-lab02-w3pp-2026-11-27.md)) |
-| Re-freeze to REV_S4 after the W3″ E.4 stop | 2026-11-27 | "Re-freeze REV_S4 with fix (Recommended)" | [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) (#782); the "Re-freeze revision (27 November)" section of [#785](https://github.com/ccycv/agents-cloud/pull/785) (open) |
-| D4: REV_S4 as a backport onto REV_S3 | 2026-11-27 | "Backport onto REV_S3 (Recommended)". REV_S4 = `3cadf7d1` plus the minimal snapshot-create timeout fix, on its own release branch. REV_T4 = that plus the marker-only commit. #784 stays on the integration branch for later releases | [#785](https://github.com/ccycv/agents-cloud/pull/785), its owner-decisions table (open); [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) |
-| A.1 deviation for the 27 Nov windows | 2026-11-27 | The user ran `sudo pmset -a disablesleep 1`, the alternative the runbook leaves to the user. A.1 then requires SleepDisabled = 1. **Still the user's to do:** run `sudo pmset -a disablesleep 0` to revert it after the lab windows. No delegate runs it | [W1″ report](reports/m5-lab02-w1pp-2026-11-27.md) r3, [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md) r3, [W3″ report](reports/m5-lab02-w3pp-2026-11-27.md) (each quotes it) |
+| Re-freeze to REV_S4 after the W3″ E.4 stop | 2026-11-27 | "Re-freeze REV_S4 with fix (Recommended)" | [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) (#782); the "Re-freeze revision (27 November)" section of [#785](https://github.com/ccycv/agents-cloud/pull/785) (merged `c177c6b3`) |
+| D4: REV_S4 as a backport onto REV_S3 | 2026-11-27 | "Backport onto REV_S3 (Recommended)". REV_S4 = `3cadf7d1` plus the minimal snapshot-create timeout fix, on its own release branch. REV_T4 = that plus the marker-only commit. #784 stays on the integration branch for later releases | [#785](https://github.com/ccycv/agents-cloud/pull/785), its owner-decisions table (merged `c177c6b3`); [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) |
+| A.1 deviation for the 27 Nov windows | 2026-11-27 | The user ran `sudo pmset -a disablesleep 1`, the alternative the runbook leaves to the user. A.1 then requires SleepDisabled = 1. Extended to the REV_S4 windows by D6 (next rows). **Still the user's to do:** run `sudo pmset -a disablesleep 0` to revert it after the last lab window. No delegate runs it | [W1″ report](reports/m5-lab02-w1pp-2026-11-27.md) r3, [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md) r3, [W3″ report](reports/m5-lab02-w3pp-2026-11-27.md) (each quotes it) |
+| D2: M5-H5 lab01 exclusion at A.P, extended to M-C, W2‴ and W3‴ (REV_S4 approvals item 1; M2 below) | 2026-11-28 (recorded by the coordinator at 07:07:49Z) | "Extend to M-C, W2‴, W3‴ (Recommended)". The option text: "The same approval text and conditions as W2″/W3″, for these three windows' A.P checks. Nothing is deleted. If lab01's state changes, or the margin falls below 30 GiB even with lab01 excluded, the window stops before changing anything." The conditions (a)–(f) and the disk-monitoring rule of the W2″/W3″ approval (first row) apply unchanged | [M-C report](reports/m5-lab02-mc-2026-11-28.md#m5-h5-window-approval-including-ap) (#798); W2‴ report ([#827](https://github.com/ccycv/agents-cloud/pull/827), draft) |
+| D6: the A.1 `disablesleep` deviation, kept for the REV_S4 windows (approvals item 2; M5 below) | 2026-11-28 (recorded by the coordinator at 07:07:49Z) | "Yes, keep disablesleep (Recommended)". The option text: "Use the same A.1 deviation for the REV_S4 windows. You turn it back off (`sudo pmset -a disablesleep 0`) after the last lab window; I won't." The windows covered: M-C, W1‴ C.2, W2‴, W3‴–W5‴ (and W6). **Still the user's to do:** `sudo pmset -a disablesleep 0` after the last window | [M-C report](reports/m5-lab02-mc-2026-11-28.md#a1-the-users-d6-deviation) (#798); [W1‴ report](reports/m5-lab02-w1ppp-2026-11-27.md) (#794) |
+| D1: M5-H2 for the REV_S4 pair (approvals item 3; M1 below) | 2026-11-28 (recorded by the coordinator at 07:19:42Z) | "Approve M5-H2". The option text: "Approve the pair, the audit hash 7f7d3c99…, and the E.4 rule exactly as stated in audit section A4.4. Your answer will be quoted word for word in the W1‴ report, and the W5‴ I.1 policy uses this hash." It covers `REV_T4` `98d28e2b…`, `HELPER_A4` `e126d95e…`, `HELPER_B4` `189d7110…`, the REV_S4 helper-pair audit (#795, `064a90c6`) with `audit_evidence_sha256` `7f7d3c99…`, and the runbook's "E.4 under REV_S4" stop rule for W3‴–W6 | [W1‴ report](reports/m5-lab02-w1ppp-2026-11-27.md#approvals-and-decisions-for-c2-30-november) (#794), with the question and the full values |
+| The lab-XFS image of the stuck W2″ install: ACCEPT LOSS (approvals item 4) | 2026-11-30 (recorded by the coordinator at 06:45:34Z) | "Accept losing it (Recommended)". The option text: "A reviewed decision: r4 removes the 64 GiB image without mounting it or archiving from it. It still dumps and drops the database, keeps all evidence outside the image, and gets the detach-timing fix. This is the simplest r4 revision and the fastest path to the A4 reinstall." It answers the runbook's "or a separate reviewed decision accepts losing it" | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-loss-decision-approvals-item-4) (#798), with the question; [runbook, accept-loss route](runbooks/m5-lab02-installed-transition.md#the-accept-loss-route-of-w3pp-e4-cold) |
+| The lab-host resets of 2026-11-28 were power outages; resume | 2026-11-29 | "we hade power outage, resume the tasks" (verbatim). The reports record it as "The user confirmed both were power outages." The boot acceptance that followed is the coordinator's, not the user's | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-boot-acceptance-mc-r1) (#798); the runbook's "Accepted-boot revision (29 November, after the second power loss)" |
+
+Resolved without a decision: **D3, the lab host disk** (M3 below). Space was recovered on the lab host: the
+coordinator's step 7 gate before W2‴ records "about 265 GiB available", and the W2‴ A.P observer read
+`avail_gib=269.5` (W2‴ report, [#827](https://github.com/ccycv/agents-cloud/pull/827), draft). W2‴'s A.P passed
+under the extended lab01 exclusion with an approved margin of 198.56 GiB, against the 30 GiB threshold.
+D3 no longer blocks anything.
 
 ## Decide these first
 
@@ -279,47 +310,62 @@ The ‴ windows are M5 below.
 ### M5 lab track
 
 These come from the owner-decisions list of the REV_S4 plan,
-[#785](https://github.com/ccycv/agents-cloud/pull/785) (open, proposed; its D1–D6). D4 is
-[decided](#decided-since-the-27-nov-brief). They are not ranked in the top 10, but M1 and M2 sit on the
-M5 critical path, and M3 gates every lab Go run and every A.P.
+[#785](https://github.com/ccycv/agents-cloud/pull/785) (merged `c177c6b3`; its D1–D6). D1, D2, D4 and D6
+are [decided](#decided-since-the-27-nov-brief). D3 was resolved by the recovered free space, not by a
+decision. D5 (M4) is open. M6 and M7 are lab-infrastructure items that are not in #785.
 
-**M1. M5-H2 for the `REV_S4`/`REV_T4` helper pair** (#785 D1; step 5), cheap. Human only.
-Approve `REV_T4`, `HELPER_A4`/`HELPER_B4`, the REV_S4 audit (`m5-helper-pair-audit-rev-s4.md`) and its
-`audit_evidence_sha256`.
-Blocks: W1‴ C.2 and everything after it.
-**Recommend approving** after reading A4.4 and the G12 REV_S4 verdict, once their runs are recorded.
+**M1. M5-H2 for the `REV_S4`/`REV_T4` helper pair** (#785 D1; step 5). **Decided** on 28 Nov: "Approve M5-H2"
+([decided](#decided-since-the-27-nov-brief)). W1‴ C.2 then passed (#794).
 
-**M2. M5-H5 lab01-exclusion approval for the A.P before W2‴ and W3‴** (#785 D2), cheap.
-This needs a new approval. The recorded one covers only W2″ and the check before W3″
-([decided](#decided-since-the-27-nov-brief)).
-Blocks: W2‴ and W3‴.
-**Recommend one approval for both A.Ps:**
-- the same six conditions (a)–(f), with lab01 still off and autostart disabled;
-- the 30 GiB threshold kept;
-- the coordinator's `df` stop rule for every window from W2‴ to W6: check at every step boundary, and stop below 10 GiB of `avail` minus lab02's remaining growth.
+**M2. M5-H5 lab01-exclusion approval for the A.P of the REV_S4 windows** (#785 D2). **Decided** on 28 Nov:
+"Extend to M-C, W2‴, W3‴ (Recommended)" ([decided](#decided-since-the-27-nov-brief)). M-C's MC-R r4 and W2‴
+passed A.P under it. The approval names only M-C, W2‴ and W3‴. It does not cover the A.P of W4‴, W5‴ or W6.
 
-**M3. Lab host disk** (#785 D3), mixed: it involves another project's data.
-Other tenants hold the lab host at about 109 GB free. It was 148 GB at 13:40Z on 27 Nov, and the writes
-come mostly from fiscal-central-pilot's postgres. The A.P pass line is about 108.43 GB.
-The coordinator lowered the labci test guard to 100 GB on 27 Nov. The A.P threshold is unchanged.
-Blocks: the REV_S4 Go runs (steps 0, 1, 3 and 4b) and every A.P.
-#785 recommends freeing or adding space to at least 120 GB, together with the other tenant's owner, and
-not lowering the gates.
-**Recommend** that the owner decide with the other tenant's owner, before W2‴, whether to free or add
-space, and whether to keep the lowered labci guard.
+**M3. Lab host disk** (#785 D3). **Resolved, not decided.** About 265 GiB is free now (the coordinator's
+step 7 gate before W2‴; [decided](#decided-since-the-27-nov-brief)). On 27 Nov it was about 109 GB, held
+there by other tenants, mostly fiscal-central-pilot's postgres. No owner decision was taken, and none is
+needed now.
 
-**M4. Typed recovery for a suspend that fails after Pause** (#785 D5; [CKP-105](security/findings-register.md#ckp-105) follow-up), costly: CP state and wire.
-The question is whether to resume from paused or to abort. A design is being written.
-Blocks: nothing in `REV_S4`. Until it exists, an S3 stop means an abandon teardown and a reinstall, as M-C
-does now (#788).
-**Recommend** a design on the integration branch after `REV_S4`.
+**M4. Typed recovery for a suspend that fails after Pause** (#785 D5; [CKP-105](security/findings-register.md#ckp-105) follow-up), costly: CP state and wire. **Open.**
+The design is [`checkpoint-post-pause-recovery.md`](design/checkpoint-post-pause-recovery.md)
+([#791](https://github.com/ccycv/agents-cloud/pull/791), merged, status Proposed). It proposes option B (a typed
+abort commanded by the CP) carried out as A (the helper resumes from paused), with D (`recovery_required`)
+as the fallback. Slices S0–S5 need no human decision except Q3, and Q6 for S5. S6 is human only.
+Blocks: nothing in `REV_S4`. Until it ships, an S3 stop means an abandon teardown and a reinstall, as M-C did.
+The open questions, from the design's §8:
+- **Q1. Who may admit the abort?** The S4 default is a project writer, as for the resume abort. The
+  alternatives are the platform operator only, or automatic once the observation is R0/R1.
+- **Q2. What is the tenant told?** The guest resumes with a clock jump. Should the failed suspend carry a
+  tenant-visible reason, or a separate event?
+- **Q3. Lab fault method for S0–S5.** The proposal is a cgroup v2 `io.max` write limit with a lab-only `io`
+  delegation override, with a lab-only `-tags ckp105fault` build as the fallback. The owner also decides
+  whether evidence from a fault build counts for S1–S5, or only for S0.
+- **Q4. R2 and R3.** For R3, may the helper roll forward and rebuild the receipt? For R2, is typed
+  collection of the partial publication allowed, or does it go to the CKP-10 operator disposal?
+- **Q5. Who re-issues the suspend after an abort?** The tenant, or the CP once (with a new checkpoint ID
+  and operation)?
+- **Q6. Who may admit the R4 residue disposal (S5)?** It is irreversible. A project writer, or the platform
+  operator only? And which existing path then returns the `recovery_required` machine to service?
 
-**M5. The `disablesleep` deviation for the ‴ windows** (#785 D6), cheap.
-Should A.1 run under `disablesleep 1` for W1‴ to W6? The 27 Nov decision covered only the 27 Nov windows.
-Blocks: A.1 of every ‴ window.
-**Options:**
-- restate the deviation once for W1‴ to W6;
-- revert it (`sudo pmset -a disablesleep 0`, the user's act) and keep the lid-open rule.
+**M5. The `disablesleep` deviation for the ‴ windows** (#785 D6). **Decided** on 28 Nov: "Yes, keep
+disablesleep (Recommended)", for M-C, W1‴ C.2, W2‴, W3‴–W5‴ (and W6)
+([decided](#decided-since-the-27-nov-brief)). **Still the user's to do:** run `sudo pmset -a disablesleep 0`
+after the last lab window.
+
+**M6. A UPS for the lab host**, cheap (money). Lab infrastructure.
+The lab host lost power twice on 2026-11-28. Each outage changed lab02's boot, which ends every boot-pinned
+route: each one cost a full revision and pins cycle
+([runbook](runbooks/m5-lab02-installed-transition.md), "Accepted-boot revision (29 November, after the second
+power loss)"). The outages shut off lab02, and the coordinator started it again at 08:16Z on 29 Nov.
+Blocks: nothing directly. It lowers the risk to every remaining window (W3‴ to W6) and to the later soak.
+**Decide** whether to put the lab host on a UPS.
+
+**M7. Archive and retire lab01** (`agents-cloud-m0-01`), **optional**.
+lab01 holds about 148 GiB allocated and carries about 36 GiB of growth commitment
+([lab-host survey](reports/lab-host-docker-cleanup-and-virsh-survey-2026-11-19.md)). It has been shut off
+since 2026-11-24. It is retained evidence under the runbooks, so retiring it needs its own archive or
+retirement review, with an archive copy elsewhere first.
+Blocks: nothing. The lab01 exclusion (M2) works around it at A.P.
 
 **O3. Hardware and pins** (D-01, D-02, INS-03, LNX-17, SNP-04, CKP-08), costly (money).
 **Recommend keeping VMs only** (the 23 Nov decision). Rent one Hetzner dedicated host only when the two-host gates are the last beta blockers.
@@ -366,9 +412,10 @@ The threat model §8 asks the reviewer to confirm them (G3).
 ## Cheap now vs costly later
 
 - **Cheap and reversible, decide this week:** G1, G5, O1, K3, K4, K5, K9, S2–S4, S6, S7, N2
-  (accept), N5, U1, U2, U3, A2, O4, M1, M2, M5, the accepted-risk table, and the soak and lab windows.
+  (accept), N5, U1, U2, U3, A2, O4, the accepted-risk table, and the soak and lab windows. M1, M2 and M5
+  are decided, and M3 is resolved.
 - **Costly or irreversible, decide deliberately:** K1 (the release trust root), K2 when it
   moves beyond files, K6 (a new root key), G4 (install paths and module path), S1 encryption
   (stored format), N1 if tightened later and SEC-75 (policy fingerprints and migrations),
-  S5 Q8, U4 `exit_class` and M4 (on-disk, CP state and wire formats), the N4 domain, O3 (money), and
-  M3 (another project's data).
+  S5 Q8, U4 `exit_class` and M4 (on-disk, CP state and wire formats), the N4 domain, and O3 and M6
+  (money). M7 is optional.
