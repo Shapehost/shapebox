@@ -232,22 +232,23 @@ type fakeGateway struct {
 	// replay answers creations as replays; stale is set once the "agent" died.
 	replay, stale bool
 	// presented answers an expired ticket (default 4410 every time).
-	presented        func(n int) (websocket.StatusCode, string)
-	reattach         websocket.StatusCode
-	reattachReason   string
-	staleStatus      string
-	tickets          map[string]fakeTicket
-	presentations    int
-	terminals        map[string]*fakeTerminal
-	desktopRevoked   bool
-	epoch            string
-	createdKeys      []string
-	cookieRefusals   int
-	ticketsDuringRun int
-	frames           int
-	rejectEpoch      string
-	rejectCode       string
-	reuseEpoch       bool
+	presented         func(n int) (websocket.StatusCode, string)
+	reattach          websocket.StatusCode
+	reattachReason    string
+	staleStatus       string
+	tickets           map[string]fakeTicket
+	presentations     int
+	terminals         map[string]*fakeTerminal
+	desktopRevoked    bool
+	epoch             string
+	createdKeys       []string
+	cookieRefusals    int
+	ticketsDuringRun  int
+	frames            int
+	rejectEpoch       string
+	rejectCode        string
+	reuseEpoch        bool
+	desktopGeneration int
 }
 type fakeTicket struct {
 	terminal string
@@ -265,7 +266,7 @@ type fakeTerminal struct {
 const fakeUser = "cccccccccccccccccccccccccccccccc"
 
 func newFake(t *testing.T) *fakeGateway {
-	g := &fakeGateway{t: t, ttl: time.Second, tickets: map[string]fakeTicket{}, terminals: map[string]*fakeTerminal{}, epoch: strings.Repeat("e", 32), reattach: 4422, reattachReason: "session_unavailable", staleStatus: "rejected"}
+	g := &fakeGateway{t: t, ttl: time.Second, tickets: map[string]fakeTicket{}, terminals: map[string]*fakeTerminal{}, epoch: strings.Repeat("e", 32), reattach: 4422, reattachReason: "session_unavailable", staleStatus: "rejected", desktopGeneration: 2}
 	g.presented = func(int) (websocket.StatusCode, string) { return 4410, "ticket_expired" }
 	g.srv = httptest.NewTLSServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.srv.Close)
@@ -321,7 +322,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 	case r.URL.Path == base+"/desktops" && r.Method == http.MethodPost:
 		g.createdKeys = append(g.createdKeys, "desktop")
-		g.json(w, 202, map[string]any{"replayed": g.replay, "desktop": map[string]any{"id": strings.Repeat("d", 32)}})
+		g.json(w, 202, map[string]any{"replayed": g.replay, "desktop": map[string]any{"id": strings.Repeat("d", 32), "discovery": map[string]any{"project_id": strings.Repeat("a", 32), "machine_id": strings.Repeat("b", 32), "machine_generation": g.desktopGeneration}}})
 	case r.URL.Path == base+"/desktops/"+strings.Repeat("d", 32)+"/tickets":
 		g.issue(w, "desktop")
 	case r.URL.Path == base+"/desktops/"+strings.Repeat("d", 32)+"/attach":
@@ -560,6 +561,9 @@ func TestT1FailsOnEveryOtherAnswer(t *testing.T) {
 				t.Fatalf("%s %s passed: %v", name, kase, r)
 			}
 			noSecrets(t, r)
+			if name == "consumed" && r["ticket_not_consumed"] != false {
+				t.Fatalf("%s: a 4411 second presentation recorded as not consumed", kase)
+			}
 			if kase == "T1-desktop" && !g.desktopRevoked {
 				t.Fatalf("%s: desktop left unrevoked", name)
 			}
@@ -569,6 +573,12 @@ func TestT1FailsOnEveryOtherAnswer(t *testing.T) {
 	g.replay = true
 	if _, e := g.client(t, "T1-terminal").t1(context.Background(), time.Sleep); e == nil || !strings.Contains(e.Error(), "replayed") {
 		t.Fatal("replayed terminal adopted", e)
+	}
+	// A desktop created for another machine generation is revoked unused.
+	g = newFake(t)
+	g.desktopGeneration = 3
+	if r, e := g.client(t, "T1-desktop").t1(context.Background(), time.Sleep); e == nil || !strings.Contains(e.Error(), "desktop_binding") || r["passed"] != false || !g.desktopRevoked || len(g.tickets) != 0 {
+		t.Fatal("desktop of another generation used", r, e)
 	}
 }
 
@@ -686,6 +696,45 @@ func TestG1RefusesToWaitPastTheQuietWindow(t *testing.T) {
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Fatal("quiet window unbounded")
+	}
+}
+
+// The quiet window starts from a fresh read, so the gateway's 60 s frame idle
+// bound cannot fire inside it even when the last poll was pollEvery ago.
+func TestG1ReadsOnceBeforeAcknowledgingQuiet(t *testing.T) {
+	g := newFake(t)
+	pollEvery = time.Hour
+	defer func() { pollEvery = 10 * time.Second }()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, e := g.client(t, "G1").g1(context.Background(), readLines(inR), outW)
+		outW.Close()
+		done <- e
+	}()
+	dec := json.NewDecoder(outR)
+	var v map[string]any
+	if dec.Decode(&v) != nil || v["stage"] != "armed" {
+		t.Fatal(v)
+	}
+	g.mu.Lock()
+	before := g.frames
+	g.mu.Unlock()
+	io.WriteString(inW, "quiet\n")
+	if dec.Decode(&v) != nil || v["stage"] != "quiet" {
+		t.Fatal(v)
+	}
+	g.mu.Lock()
+	after := g.frames
+	g.mu.Unlock()
+	if after != before+1 {
+		t.Fatalf("%d frames between quiet and its acknowledgement, want 1", after-before)
+	}
+	go io.Copy(io.Discard, outR)
+	inW.Close()
+	if e := <-done; e == nil {
+		t.Fatal("closed control channel passed")
 	}
 }
 

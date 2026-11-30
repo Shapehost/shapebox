@@ -647,6 +647,10 @@ func (c *client) t1(ctx context.Context, sleep func(time.Duration)) (map[string]
 			return r, fail(c.stage, "desktop_create_"+strconv.Itoa(a.Status))
 		}
 		r["desktop_id"] = id
+		// The session's discovery carries the machine runtime it was created
+		// for (guestdesktop.Runtime): the same binding as a terminal's.
+		discovery, _ := d["discovery"].(map[string]any)
+		bound := discovery != nil && discovery["project_id"] == c.cfg.Project && discovery["machine_id"] == c.cfg.Machine && discovery["machine_generation"] == float64(c.cfg.Generation)
 		cleanup = func() error {
 			c.stage = "cleanup"
 			a, e := c.call(ctx, http.MethodDelete, c.machineBase()+"/desktops/"+id, nil)
@@ -659,6 +663,9 @@ func (c *client) t1(ctx context.Context, sleep func(time.Duration)) (map[string]
 				return fail(c.stage, "desktop_revoke_"+strconv.Itoa(a.Status))
 			}
 			return nil
+		}
+		if !bound {
+			return r, errors.Join(fail(c.stage, "desktop_binding"), cleanup())
 		}
 		c.stage = "ticket"
 		// The first desktop ticket binds the session (discovery). The
@@ -744,8 +751,9 @@ func emit(out io.Writer, v any) {
 }
 
 // G1 timing: the hold polls a read every pollEvery (under the gateway's 60 s
-// frame idle bound). On "quiet" it sends nothing for at most quietMax, so no
-// frame is in flight while the agent dies.
+// frame idle bound). On "quiet" it reads once more, then sends nothing for at
+// most quietMax, so no frame is in flight while the agent dies and the idle
+// bound (60 s from that last read) cannot end the socket first.
 var (
 	holdMargin = 5 * time.Second
 	pollEvery  = 10 * time.Second
@@ -785,6 +793,18 @@ func (c *client) g1(ctx context.Context, control lines, out io.Writer) (map[stri
 	armed := time.After(armedMax)
 	quiet := false
 	var quietUntil <-chan time.Time
+	keepalive := func() error {
+		if writeJSON(ctx, w, map[string]any{"op": "read", "cursor": cursor, "max_bytes": 4096}) != nil {
+			return fail(c.stage, "keepalive_send")
+		}
+		f, o, e := readFrame(ctx, w, readerWait)
+		if e != nil || f == nil || f.Status != "running" || f.NextOffset < cursor {
+			r["hold_close"] = o
+			return fail(c.stage, "keepalive_read")
+		}
+		cursor = f.NextOffset
+		return nil
+	}
 	for killed := false; !killed; {
 		select {
 		case <-armed:
@@ -797,18 +817,15 @@ func (c *client) g1(ctx context.Context, control lines, out io.Writer) (map[stri
 			if quiet {
 				continue
 			}
-			if writeJSON(ctx, w, map[string]any{"op": "read", "cursor": cursor, "max_bytes": 4096}) != nil {
-				return r, fail(c.stage, "keepalive_send")
+			if e := keepalive(); e != nil {
+				return r, e
 			}
-			f, o, e := readFrame(ctx, w, readerWait)
-			if e != nil || f == nil || f.Status != "running" || f.NextOffset < cursor {
-				r["hold_close"] = o
-				return r, fail(c.stage, "keepalive_read")
-			}
-			cursor = f.NextOffset
 		case line := <-control.ch:
 			switch {
 			case line == "quiet" && !quiet:
+				if e := keepalive(); e != nil {
+					return r, e
+				}
 				quiet = true
 				quietUntil = time.After(quietMax)
 				emit(out, map[string]any{"stage": "quiet", "quiet_ms": quietMax.Milliseconds()})

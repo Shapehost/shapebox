@@ -237,15 +237,18 @@ e2e('another close, an unpinned key or another CA fails',{timeout:180000},async(
 
 test('an idle policy that could suspend the machine is refused before the browser starts',{timeout:60000},async()=>{
  if(!haveOpenSSL)return;
- const dir=privateTree();
- try{
-  const cp=await fakeControlPlane(dir);writeSession(dir,cp.origin);
-  cp.server.removeAllListeners('request');
-  cp.server.on('request',(req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(req.url.endsWith('/idle-policy')?{policy:{version:1,idle_seconds:900,max_runtime_seconds:0}}:{user:{id:'c'.repeat(32),platform_admin:false}}));});
-  let launched=false;const chromium={launch:async()=>{launched=true;throw Error('must not launch');}};
-  assert.equal(await main(envFor(dir,cp.origin),{chromium,timing:fast}),1);
-  const r=JSON.parse(readFileSync(join(dir,'receipts','t2-lw2-20261201-t2a.json'),'utf8'));
-  assert(!launched);assert.match(r.error,/idle policy/);
-  cp.server.close();
- }finally{stop();rmSync(dir,{recursive:true,force:true});}
+ // An idle timeout or a maximum runtime: either can suspend the machine.
+ for(const policy of [{version:1,idle_seconds:900,max_runtime_seconds:0},{version:1,idle_seconds:0,max_runtime_seconds:7200}]){
+  const dir=privateTree();
+  try{
+   const cp=await fakeControlPlane(dir);writeSession(dir,cp.origin);
+   cp.server.removeAllListeners('request');
+   cp.server.on('request',(req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(req.url.endsWith('/idle-policy')?{policy}:{user:{id:'c'.repeat(32),platform_admin:false}}));});
+   let launched=false;const chromium={launch:async()=>{launched=true;throw Error('must not launch');}};
+   assert.equal(await main(envFor(dir,cp.origin),{chromium,timing:fast}),1);
+   const r=JSON.parse(readFileSync(join(dir,'receipts','t2-lw2-20261201-t2a.json'),'utf8'));
+   assert(!launched);assert.match(r.error,/idle policy/);
+   cp.server.close();
+  }finally{stop();rmSync(dir,{recursive:true,force:true});}
+ }
 });
