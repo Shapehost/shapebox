@@ -44,6 +44,13 @@ RELEASE_CONSTANTS = ('RELEASE_VERSION', 'RELEASE_ARCHIVE_SHA', 'RELEASE_MANIFEST
                      'RELEASE_DIR_NAME', 'GUEST_AGENT_SHA', 'MIGRATION_COUNT', 'MIGRATION_LIST_SHA256', 'CANDIDATE_NAME')
 RELEASE_FILE_PINS = ('bin/control-plane', 'bin/control-plane-recovery', 'bin/vmctl', 'bin/node-agent')
 CANDIDATE_FILE_PINS = ('root.ext4', 'data.ext4', 'build-manifest.json', 'SHA256SUMS')
+# M6-S5: the opt-in Android steps. Their own rows and AWAITING, filled by the Android
+# pin PR after B.3a (the Android tool refuses while either pin set is unfilled).
+ANDROID_TOOL = 'scripts/lab/release_n_android.py'
+ANDROID_FILES = (ANDROID_TOOL, 'scripts/lab/test_release_n_android.py')
+ANDROID_AWAITING = True
+ANDROID_CONSTANTS = ('ANDROID_CANDIDATE_NAME', 'ANDROID_INITRD_SHA')
+ANDROID_FILE_PINS = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.json')
 
 
 # G3's own test (scripts/lab/test_m5_lab02_install.py, frozen at its M5 pin) reads Go
@@ -127,6 +134,44 @@ def check(text, root, awaiting=AWAITING):
     if unfilled:
         raise AssertionError('release-N pins still unfilled: ' + ','.join(unfilled))
     for path in FILES:
+        actual = hashlib.sha256((root / path).read_bytes()).hexdigest()
+        if r[path] != actual:
+            raise AssertionError('%s: pin %s != file %s' % (path, r[path], actual))
+
+
+def android_rows(text):
+    start = text.index('### Pins of the release-N Android files (M6-S5)')
+    end = text.find('\n## ', start)
+    out = {}
+    for line in text[start:end if end >= 0 else len(text)].splitlines():
+        match = re.fullmatch(r'\| `([^`]+)` \(M6-S5\) \| `([^`]+)` \|', line)
+        if match:
+            if match.group(1) in out:
+                raise AssertionError('duplicate row: ' + line)
+            out[match.group(1)] = match.group(2)
+    if set(out) != set(ANDROID_FILES):
+        raise AssertionError('rows %s != files %s' % (sorted(out), sorted(ANDROID_FILES)))
+    return out
+
+
+def android_unfilled(text):
+    names = [n for n in ANDROID_CONSTANTS if constant(text, n) == 'PLACEHOLDER']
+    pins = pins_dict(text, 'ANDROID_CANDIDATE_PINS')
+    return names + ['ANDROID_CANDIDATE_PINS[%s]' % k for k in ANDROID_FILE_PINS if pins.get(k, 'PLACEHOLDER') == 'PLACEHOLDER']
+
+
+def check_android(text, root, awaiting=ANDROID_AWAITING):
+    r = android_rows(text)
+    unfilled = android_unfilled((root / ANDROID_TOOL).read_text())
+    if awaiting:
+        if set(r.values()) != {PLACEHOLDER}:
+            raise AssertionError('ANDROID_AWAITING: every Android row must be the placeholder until the Android pin PR')
+        if not unfilled:
+            raise AssertionError('ANDROID_AWAITING but the Android tool carries filled pins: set ANDROID_AWAITING false')
+        return
+    if unfilled:
+        raise AssertionError('Android pins still unfilled: ' + ','.join(unfilled))
+    for path in ANDROID_FILES:
         actual = hashlib.sha256((root / path).read_bytes()).hexdigest()
         if r[path] != actual:
             raise AssertionError('%s: pin %s != file %s' % (path, r[path], actual))
@@ -219,6 +264,32 @@ class ReleaseNInstallPins(unittest.TestCase):
                       'share/sysusers.d/agents-cloud-control-plane.conf': 'packaging/sysusers.d/agents-cloud-control-plane.conf'}[name]
             self.assertEqual(hashlib.sha256((ROOT / source).read_bytes()).hexdigest(), pin, source)
         self.assertEqual(set(new), set(g3) | {'bin/control-plane-recovery'})
+
+    def test_android_rows_agree_with_android_awaiting(self):
+        check_android(self.text, ROOT)
+        android = (ROOT / ANDROID_TOOL).read_text(encoding='utf-8')
+        if ANDROID_AWAITING:
+            self.assertEqual(len(android_unfilled(android)), len(ANDROID_CONSTANTS) + len(ANDROID_FILE_PINS))
+            filled_row = self.text.replace('| `%s` (M6-S5) | `%s` |' % (ANDROID_TOOL, PLACEHOLDER),
+                                           '| `%s` (M6-S5) | `%s` |' % (ANDROID_TOOL, 'a' * 64))
+            self.assertNotEqual(filled_row, self.text)
+            with self.assertRaises(AssertionError):
+                check_android(filled_row, ROOT)
+            with tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                for path in ANDROID_FILES:
+                    (tmp / path).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(str(ROOT / path), str(tmp / path))
+                filled = re.sub(r'^(%s) = PLACEHOLDER' % '|'.join(ANDROID_CONSTANTS), lambda m: "%s = 'x'" % m.group(1), android, flags=re.M)
+                filled = re.sub(r"^(\s+'(?:root\.ext4|data\.ext4|SHA256SUMS|android-profile\.json)'): PLACEHOLDER",
+                                lambda m: "%s: '%s'" % (m.group(1), 'f' * 64), filled, flags=re.M)
+                (tmp / ANDROID_TOOL).write_text(filled)
+                with self.assertRaisesRegex(AssertionError, 'set ANDROID_AWAITING false'):
+                    check_android(self.text, tmp)
+                with self.assertRaisesRegex(AssertionError, 'pin .* != file'):
+                    check_android(self.text.replace(PLACEHOLDER, 'b' * 64), tmp, awaiting=False)
+        # The Android rows never name a G-N1 or M5 file.
+        self.assertFalse(set(ANDROID_FILES) & set(FILES))
 
     def test_forbidden_lists_cover_g3(self):
         version = constant(self.g3, 'RELEASE_VERSION').strip("'")
