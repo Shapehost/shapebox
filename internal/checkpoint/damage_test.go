@@ -142,7 +142,7 @@ func TestDamageDiagnosisValid(t *testing.T) {
 		"unreadable with digest": func(d *DamageDiagnosis) {
 			d.Objects[0].State, d.Objects[0].Errno, d.Class = ObjectUnreadable, 5, DamageD5
 		},
-		"missing with observation": func(d *DamageDiagnosis) { d.Objects[0].State, d.Class = ObjectMissing, DamageD3 },
+		"missing with observation":   func(d *DamageDiagnosis) { d.Objects[0].State, d.Class = ObjectMissing, DamageD3 },
 		"intact without observation": func(d *DamageDiagnosis) { d.Objects[0].Observed = nil },
 		"observation without digest": func(d *DamageDiagnosis) { d.Objects[0].Observed.SHA256 = "" },
 		"observation inode zero":     func(d *DamageDiagnosis) { d.Objects[0].Observed.Inode = 0 },
@@ -182,7 +182,9 @@ func TestDamageDiagnosisValid(t *testing.T) {
 		"unreadable without identity": func(d *DamageDiagnosis) {
 			d.Objects[0].State, d.Objects[0].Errno, d.Objects[0].Observed, d.Class = ObjectUnreadable, 5, nil, DamageD5
 		},
-		"missing": func(d *DamageDiagnosis) { d.Objects[0].State, d.Objects[0].Observed, d.Class = ObjectMissing, nil, DamageD3 },
+		"missing": func(d *DamageDiagnosis) {
+			d.Objects[0].State, d.Objects[0].Observed, d.Class = ObjectMissing, nil, DamageD3
+		},
 		"full truncated foreign": func(d *DamageDiagnosis) {
 			d.Class, d.Directory.ForeignTruncated = DamageD3, true
 			for i := 0; i < MaxForeignNames; i++ {

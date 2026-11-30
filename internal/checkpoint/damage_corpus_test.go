@@ -35,11 +35,11 @@ type damageKind struct {
 	// verifier authenticates content only and never reads provenance, so it
 	// accepts them today (see TestDamageCorpusHeldByEveryStrictPath).
 	strictAccepts bool
-	states map[string]string // object name -> state; absent means intact
-	dirSub bool
-	extra  bool
-	root   bool
-	inject func(t *testing.T, root string, m Manifest)
+	states        map[string]string // object name -> state; absent means intact
+	dirSub        bool
+	extra         bool
+	root          bool
+	inject        func(t *testing.T, root string, m Manifest)
 }
 
 func objectPath(root string, m Manifest, name string) string {
