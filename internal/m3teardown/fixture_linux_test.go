@@ -66,6 +66,9 @@ type fakeHost struct {
 	// counts the sshd -t/-T calls that got past that check.
 	privsep  bool
 	sshdRuns int
+	// unitHook, if set, runs before each Unit read (a state change between
+	// two reads).
+	unitHook func(name string)
 }
 
 func forwardingBefore() json.RawMessage {
@@ -125,6 +128,9 @@ func newFakeHost(e *Env, cp AccountSpec) *fakeHost {
 
 func (h *fakeHost) Identity(context.Context) (HostIdentity, error) { return h.id, nil }
 func (h *fakeHost) Unit(_ context.Context, n string) (UnitState, error) {
+	if h.unitHook != nil {
+		h.unitHook(n)
+	}
 	u, ok := h.units[n]
 	if !ok {
 		return u, errors.New("unknown unit")

@@ -384,6 +384,56 @@ func TestM5W3ppColdLossRunSSHDApplyRefuses(t *testing.T) {
 			}
 		})
 	}
+	// ssh.service changes state between 10-archive-00's /run/sshd check and
+	// its reload decision: the reload rule refuses on its own read.
+	t.Run("ssh.service changed before the reload", func(t *testing.T) {
+		cf := newLossFixture(t)
+		sha, _ := cf.mustPlanCold()
+		cf.env.Fault = func(p string) error {
+			if p == "archive:after-rename:"+SSHDFragment {
+				reads := 0
+				cf.host.unitHook = func(n string) {
+					if n != SSHUnit {
+						return
+					}
+					if reads++; reads == 2 {
+						u := cf.host.units[SSHUnit]
+						u.ActiveState, u.SubState = "reloading", "reload"
+						cf.host.units[SSHUnit] = u
+					}
+				}
+			}
+			return nil
+		}
+		if _, err := cf.apply(sha); err == nil || !strings.Contains(err.Error(), "after the fragment's removal, neither active/running") {
+			t.Fatalf("got %v", err)
+		}
+		if ok, _ := exists(cf.env.path(cf.env.stepFile(sshdStep(), "done"))); ok || cf.host.sshReloads != 0 {
+			t.Fatal("10-archive-00-sshd completed or reloaded")
+		}
+	})
+	// A re-creation record that is not r4's refuses the receipt.
+	t.Run("a malformed re-creation record", func(t *testing.T) {
+		cf := newLossFixture(t)
+		sha, _ := cf.mustPlanCold()
+		os.Remove(cf.env.path(RunSSHD))
+		cf.env.Fault = func(p string) error {
+			if p == "archive:after-rename:"+SSHDFragment {
+				f := cf.env.stepFile(sshdStep(), runSSHDKind(runSSHDBefore))
+				if err := os.Remove(cf.env.path(f)); err != nil {
+					return err
+				}
+				return cf.env.writeStep(sshdStep(), runSSHDKind(runSSHDBefore), sha, "made", false)
+			}
+			return nil
+		}
+		if _, err := cf.apply(sha); err == nil || !strings.Contains(err.Error(), "is malformed") {
+			t.Fatalf("got %v", err)
+		}
+		if ok, _ := exists(cf.env.path(StateDir + "/" + receiptName)); ok {
+			t.Fatal("a receipt was written")
+		}
+	})
 	t.Run("a tampered run_sshd", func(t *testing.T) {
 		for _, v := range []any{nil, "", "absent"} {
 			cf := newLossFixture(t)
@@ -410,4 +460,34 @@ func TestM5W3ppColdLossRunSSHDApplyRefuses(t *testing.T) {
 			cf.requireUnchanged(t)
 		}
 	})
+}
+
+// TestEnsureRunSSHDRace: ssh.service's RuntimeDirectory made /run/sshd
+// between the check and r4's mkdir. r4 takes it as present, but only in the
+// root:root 0755 form; a failed journal record makes nothing.
+func TestEnsureRunSSHDRace(t *testing.T) {
+	for _, c := range []struct {
+		mode os.FileMode
+		want string
+	}{{0o755, ""}, {0o777, "not the root:root 0755 directory"}} {
+		cf := newLossFixture(t)
+		got, err := cf.env.ensureRunSSHD(context.Background(), func() error {
+			cf.dir(RunSSHD, c.mode)
+			return nil
+		})
+		if c.want == "" {
+			if err != nil || got != runSSHDPresent {
+				t.Fatalf("%o: %q %v", c.mode, got, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%o: got %v", c.mode, err)
+		}
+	}
+	cf := newLossFixture(t)
+	if _, err := cf.env.ensureRunSSHD(context.Background(), func() error { return errors.New("journal full") }); err == nil || !strings.Contains(err.Error(), "journal full") {
+		t.Fatalf("a failed journal record: %v", err)
+	}
+	if ok, _ := exists(cf.env.path(RunSSHD)); ok {
+		t.Fatal("r4 made /run/sshd after its journal record failed")
+	}
 }
