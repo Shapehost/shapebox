@@ -63,8 +63,13 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # removes it unattached, and the loop release checks wait for the kernel's
 # detach) sets it true again until its own pins PR builds the binary twice
 # from its merge; that pins PR built it twice from #816's merge and filled the
-# five rows. A later r4 change sets this true again until its own pins PR.
-AWAITING = False
+# five rows. The post-reboot revision of the accept-loss route (MC-R r3's plan
+# refused at sshd -t on 30 November: /run/sshd is tmpfs and ssh.service never
+# ran on the accepted boot, so r4 re-creates it as route-account did and
+# leaves a stopped ssh.service unreloaded) sets it true again until its own
+# pins PR builds the binary twice from its merge. A later r4 change sets this
+# true again until its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '5f53623f'  # #816's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f'
@@ -73,11 +78,13 @@ TEARDOWN_SHA = '2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f
 # left staged by the refused 28 November M-C r2 attempt, and #810's merge
 # 6af00a44's (pinned by #812 for the first post-reset route, whose window never
 # sent), and #814's merge c2bafee3's (pinned by #815 for the accepted-boot
-# route; MC-R r2's MC-R.3 staged it, and the stage holds it). M-A's 1dc47bd4…
-# was on another stage.
+# route; MC-R r2's MC-R.3 staged it), and #816's merge 5f53623f's (pinned by
+# #818 for the accept-loss route; MC-R r3's MC-R.3 staged it, and the stage
+# holds it). M-A's 1dc47bd4… was on another stage.
 SUPERSEDED = ('3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d',
               '853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40',
-              'bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114')
+              'bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114',
+              '2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f')
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
 FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
          'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')
