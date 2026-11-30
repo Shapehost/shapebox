@@ -804,7 +804,10 @@ func m5Describe() []string {
 	if l := deadNodeDescription(); l != "" {
 		out = append(out, l)
 	}
-	if l := coldDescription(); l != "" {
+	if l := coldDescription(); l != "" && coldLoss() {
+		out[0] = fmt.Sprintf("binding: lab filesystem image %s (%d bytes) on %s, label %s; the data-fs receipt's loop %s, mount %s and data XFS mount %s were of boot %s: after the reset the accept-loss route removes the image unattached (below), on this boot's data XFS mount of %s", s.Image, s.ImageBytes, s.SharedSource, s.FSLabel, s.LoopDevice, s.LabMountID, s.DataMountID, BootID, s.SharedSource)
+		out = append(out, l)
+	} else if l != "" {
 		out[0] = fmt.Sprintf("binding: lab filesystem image %s (%d bytes) on %s, label %s; the data-fs receipt's loop %s, mount %s and data XFS mount %s were of boot %s: after the reset plan attaches the image read-only itself (below), on this boot's data XFS mount of %s", s.Image, s.ImageBytes, s.SharedSource, s.FSLabel, s.LoopDevice, s.LabMountID, s.DataMountID, BootID, s.SharedSource)
 		out = append(out, l)
 	}
@@ -903,6 +906,10 @@ func m5HandoffDescription(s *M5Spec) string {
 		return fmt.Sprintf("binding: ABANDON %s: %s; targets node unit %s, helper unit %s, preflight.json %s over backups %v; open rows exactly machine %s suspended/suspended gen %d on %s (reservation %d vCPU/%d MiB compute released, %d MiB disk held), checkpoint %s resume_retryable (suspend %s, reservation %d MiB), resume %s retired (%s, command %s) and disposed (%s, command %s, %d MiB), one execution each, no incomplete retirement; transition policies %v expired, unrevoked, never prepared; helper owner %s ownership %s manifest %s, the resume's records exactly %v; delivery stage exactly runs %v and inputs; drain without %v, moved by rename to %s/%s before 03; special files only the idle stopped-jail set below %s (bound, not copied); the owner's guest images verified in place, not copied",
 			a.Name, handoff, s.TargetNodeUnitSHA256, s.TargetHelperUnitSHA256, s.TargetPreflightSHA256, a.HandoffBackups, a.Machine, a.MachineGeneration, a.ResumeOp, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.ResumeOp, a.Retirement, a.RetirementCommandSHA, a.Disposal, a.DisposalCommandSHA, a.DisposalCopyMiB,
 			policies, a.Owner, a.OwnershipFileSHA256, a.ManifestSHA256, a.ResumeRecords, runs, abandonSkip(a), labMount(), a.Quarantine, abandonJail(workspaceRel+"/fleet", a))
+	}
+	if a := s.Abandon; a != nil && a.Kind == AbandonSuspending && a.Cold != nil && a.Cold.AcceptLoss {
+		return fmt.Sprintf("binding: ABANDON %s: no handoff (release %s alone, every installed file at the bytes the reviewed service plan fixes: the installer's completion receipt is in the lab image); open rows exactly machine %s suspended/running gen %d on its create operation %s (reservation %d vCPU/%d MiB/%d MiB, nothing released), checkpoint %s suspending (suspend %s, no receipt, reservation %d MiB), no attempt, retirement, disposal or policy; the helper owner %s, its retained intent, capture and dead jail are inside the lab image, which is removed unread (accept-loss route): no owner, intent, special file or guest image is checked, archived or verified in place",
+			a.Name, filepath.Dir(helperAExe()), a.Machine, a.MachineGeneration, a.Owner, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.Owner)
 	}
 	if a := s.Abandon; a != nil && a.Kind == AbandonSuspending && a.Cold != nil {
 		uid, gid, _ := a.jailIDs()

@@ -200,12 +200,21 @@ type M5Host interface {
 	LabLog(ctx context.Context, device string) (LabLog, error)
 	// ForwardingNotPreparedAfterReboot is the post-reboot forwarding check
 	// (serviceinstall.VerifyIPv4ForwardingNotPreparedAfterReboot against the
-	// installation's BootID, read-only); it returns the live snapshot.
+	// installation's BootID, read-only); it returns the live snapshot. On the
+	// accept-loss route, whose forwarding journal is in the unmounted image,
+	// it is serviceinstall.VerifyIPv4ForwardingNotPreparedAfterRebootFromPlan
+	// over the reviewed service plan's recorded pre-preparation state.
 	ForwardingNotPreparedAfterReboot(context.Context) (json.RawMessage, error)
 	// RuntimeDrainedExcept is RuntimeDrained over the workspace without the
 	// exact fleet entries named and with the one recorded pool claim held
 	// (serviceinstall.VerifyForwardingRuntimeDrainedExceptHeld, read-only).
 	RuntimeDrainedExcept(ctx context.Context, skip []string, held string) error
+	// RuntimeResidueAbsent is the runtime half of the drain verifier alone:
+	// no process in the runtime cgroups and no owned network namespace
+	// (serviceinstall.VerifyForwardingRuntimeResidueAbsent, read-only). The
+	// accept-loss route runs it at plan and 03: the workspace is in the lab
+	// image, which it never mounts.
+	RuntimeResidueAbsent(context.Context) error
 }
 
 // HeldNetwork is the held allocation's host network the forwarding check

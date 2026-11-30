@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -70,27 +69,37 @@ func (linuxHost) LabFS(ctx context.Context) (LabFSState, error) {
 			s.DataMounts++
 		}
 	}
-	if !loopDevice.MatchString(labLoopDevice()) {
+	// The device is the data-fs receipt's or the post-reset plan's own
+	// losetup output (coldLoop). It only selects a /sys/block entry: the
+	// sysfs path is built from the directory entry's name read here, never
+	// from the device string.
+	dev := labLoopDevice()
+	if !loopDevice.MatchString(dev) {
 		return s, errors.New("loop device outside teardown scope")
 	}
-	sysLoop := "/sys/block/" + filepath.Base(labLoopDevice())
-	if v, err := os.ReadFile(sysLoop + "/loop/backing_file"); err == nil {
-		s.LoopBacking = strings.TrimSpace(string(v))
-	} else if !os.IsNotExist(err) {
-		return s, err
-	}
-	if v, err := os.ReadFile(sysLoop + "/queue/discard_max_bytes"); err == nil {
-		s.LoopDiscard = strings.TrimSpace(string(v))
-	}
-	if v, err := os.ReadFile(sysLoop + "/ro"); err == nil {
-		s.LoopReadOnly = strings.TrimSpace(string(v))
-	}
-	// Every loop device backed by the image, from sysfs (what losetup -j
-	// reports), including a device that still holds the unlinked file.
 	names, err := readNames("/sys/block")
 	if err != nil {
 		return s, err
 	}
+	for _, n := range names {
+		if "/dev/"+n != dev {
+			continue
+		}
+		sysLoop := "/sys/block/" + n
+		if v, err := os.ReadFile(sysLoop + "/loop/backing_file"); err == nil {
+			s.LoopBacking = strings.TrimSpace(string(v))
+		} else if !os.IsNotExist(err) {
+			return s, err
+		}
+		if v, err := os.ReadFile(sysLoop + "/queue/discard_max_bytes"); err == nil {
+			s.LoopDiscard = strings.TrimSpace(string(v))
+		}
+		if v, err := os.ReadFile(sysLoop + "/ro"); err == nil {
+			s.LoopReadOnly = strings.TrimSpace(string(v))
+		}
+	}
+	// Every loop device backed by the image, from sysfs (what losetup -j
+	// reports), including a device that still holds the unlinked file.
 	seen := map[string]bool{}
 	for _, n := range names {
 		if !strings.HasPrefix(n, "loop") {
@@ -293,7 +302,17 @@ func (linuxHost) ForwardingNotPreparedAfterReboot(ctx context.Context) (json.Raw
 	if coldForm() == nil {
 		return nil, errors.New("post-reboot forwarding check outside the post-reset shape")
 	}
+	if coldLoss() {
+		return snapshotJSON(serviceinstall.VerifyIPv4ForwardingNotPreparedAfterRebootFromPlan(ctx, NetworkConfig, servicePlanPath(), BootID))
+	}
 	return snapshotJSON(serviceinstall.VerifyIPv4ForwardingNotPreparedAfterReboot(ctx, NetworkConfig, BootID))
+}
+
+func (linuxHost) RuntimeResidueAbsent(ctx context.Context) error {
+	if !coldLoss() {
+		return errors.New("runtime residue check alone outside the accept-loss route")
+	}
+	return serviceinstall.VerifyForwardingRuntimeResidueAbsent(ctx)
 }
 
 func (linuxHost) RuntimeDrainedExcept(ctx context.Context, skip []string, held string) error {

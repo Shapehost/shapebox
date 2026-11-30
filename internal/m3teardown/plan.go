@@ -334,10 +334,11 @@ func (e *Env) checkRelayInput() error {
 // Plan verifies the exact current state and writes the private manifest. It
 // performs no service, network, database, account or archive action.
 //
-// The post-reset shape (w3pp-e4-cold, m5_cold.go) is the one exception: it
+// The post-reset shape's attach route (m5_cold.go) is the one exception: it
 // attaches the lab image read-only and mounts it before it reads the lab
 // filesystem, keeps that attach when it writes the manifest (bound there),
-// and releases it again on every refusal after it.
+// and releases it again on every refusal after it. Its accept-loss route
+// (m5_cold_loss.go, the shape w3pp-e4-cold binds) attaches nothing.
 func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, retErr error) {
 	if selected == nil {
 		return "", nil, errors.New("no installation selected")
@@ -504,11 +505,19 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 		if err != nil {
 			return "", nil, err
 		}
-		att, err := e.coldAttach(ctx)
+		var att *ColdManifest
+		if coldLoss() {
+			// The accept-loss route attaches nothing (m5_cold_loss.go).
+			att, err = e.coldLossPlan(ctx)
+		} else {
+			att, err = e.coldAttach(ctx)
+		}
 		if err != nil {
 			return "", nil, err
 		}
-		attached, coldLoop = true, att.LoopDevice
+		if att.Loss == nil {
+			attached, coldLoop = true, att.LoopDevice
+		}
 		att.Units = units
 		m.M5.Cold = att
 		if att.Forwarding, err = e.coldForwarding(ctx); err != nil {
@@ -526,7 +535,13 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 		if err != nil {
 			return "", nil, err
 		}
-		if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a), drainClaim()); err != nil {
+		if coldLoss() {
+			// The workspace is in the lab image, which is not mounted: only
+			// the runtime half of the drain (m5_cold_loss.go).
+			if err = h.RuntimeResidueAbsent(ctx); err != nil {
+				return "", nil, fmt.Errorf("runtime residue verifier (the accept-loss route; the workspace is in the unread lab image) refused: %w", err)
+			}
+		} else if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a), drainClaim()); err != nil {
 			return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v) refused: %w", abandonSkip(a), err)
 		}
 	} else if err = e.Host.WorkspaceDrained(ctx); err != nil {

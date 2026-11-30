@@ -20,12 +20,14 @@ const (
 	coldTestBoot       = "5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b"
 	coldTestAcceptance = "4c1d2f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"
 	coldOtherBoot      = "c1613882-bc6d-4db9-8b52-352ee9565fe3"
+	// coldTestLoss stands for the SHA-256 of the recorded loss decision.
+	coldTestLoss = "7e2a9c4b1d0f8e3a6c5b4d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a"
 )
 
 // useColdAccepted selects the post-reset shape with coldTestBoot accepted.
 func useColdAccepted(t *testing.T) {
 	t.Helper()
-	useInstall(t, InstallM5W3ppColdAbandon)
+	useInstall(t, InstallM5W3ppColdAttachAbandon)
 	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
 		t.Fatal(err)
 	}
@@ -47,9 +49,21 @@ func TestM5W3ppColdAbandonValues(t *testing.T) {
 		t.Fatal("the post-reset shape aliases w3pp-e4's slices or maps")
 	}
 	want := ColdForm{RuntimeUID: 200000, RuntimeGID: 200000, HeldClaim: "833f57058976630f998b5fa73aa01e71",
-		SuspendIntentBytes: 2451, SnapshotStateBytes: 14749}
+		SuspendIntentBytes: 2451, SnapshotStateBytes: 14749, AcceptLoss: true}
 	if *a.Cold != want {
 		t.Fatalf("cold form %+v", *a.Cold)
+	}
+	// The attach route is the same shape without AcceptLoss: a record (MC-R
+	// r2's r4 bc5c119c), never the command's binding.
+	r := w3ppColdAttachAbandon
+	wantAttach := want
+	wantAttach.AcceptLoss = false
+	if *r.Cold != wantAttach || r.Cold == a.Cold || InstallM5W3ppColdAttachAbandon.M5.Abandon != &w3ppColdAttachAbandon || CurrentM5Abandon == InstallM5W3ppColdAttachAbandon {
+		t.Fatalf("attach record %+v", *r.Cold)
+	}
+	r.Cold = a.Cold
+	if !reflect.DeepEqual(r, a) || &r.OwnerRecords[0] == &a.OwnerRecords[0] {
+		t.Fatal("the attach record differs from the shape beyond AcceptLoss, or aliases it")
 	}
 	// The dead jail ran as the live VMM's ID, and its claim was the owner's.
 	if a.Cold.RuntimeUID != w.LiveVMM.UID || a.Cold.RuntimeGID != w.LiveVMM.GID || a.Cold.HeldClaim != w.LiveVMM.HeldClaim || a.Cold.HeldClaim != a.Owner {
@@ -78,6 +92,13 @@ func TestM5W3ppColdAbandonValues(t *testing.T) {
 	if err := AcceptBoot(coldTestBoot, coldTestAcceptance); err != nil {
 		t.Fatal(err)
 	}
+	// The accept-loss route also needs the decision digest.
+	if err := coldBootAccepted(); err == nil || !strings.Contains(err.Error(), "--loss-decision-sha256") {
+		t.Fatalf("the accept-loss route ran without its decision digest: %v", err)
+	}
+	if err := AcceptLoss(coldTestLoss); err != nil {
+		t.Fatal(err)
+	}
 	if runBootID() != coldTestBoot || coldBootAccepted() != nil || BootID != in.BootID || drainClaim() != want.HeldClaim || heldClaim() != "" || liveVMMForm() != nil || coldForm() == nil {
 		t.Fatalf("run boot %s, installation boot %s, drain claim %s", runBootID(), BootID, drainClaim())
 	}
@@ -89,7 +110,7 @@ func TestM5W3ppColdAbandonValues(t *testing.T) {
 		t.Fatal("the bound read-only loop device")
 	}
 	useInstall(t, InstallM5W3ppAbandon)
-	if coldLoop != "" || acceptedBoot != "" || acceptedBootSHA256 != "" || runBootID() != BootID || drainClaim() != w.Owner || coldForm() != nil || labLoopDevice() != m5().LoopDevice {
+	if coldLoop != "" || acceptedBoot != "" || acceptedBootSHA256 != "" || lossDecisionSHA256 != "" || runBootID() != BootID || drainClaim() != w.Owner || coldForm() != nil || labLoopDevice() != m5().LoopDevice {
 		t.Fatal("w3pp-e4 keeps the installation boot, the live claim and the receipt's loop")
 	}
 }
@@ -171,7 +192,7 @@ func TestColdMountOK(t *testing.T) {
 
 // TestM5CheckColdStack: the guard's rule for the planned read-only attach.
 func TestM5CheckColdStack(t *testing.T) {
-	useInstall(t, InstallM5W3ppColdAbandon)
+	useInstall(t, InstallM5W3ppColdAttachAbandon)
 	data := LabMount{MountID: "88", Device: "252:16", Source: m5().SharedSource, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "prjquota"}}
 	c := &ColdManifest{LoopDevice: "/dev/loop5", Mount: coldTestMount(), DataMount: data}
 	good := func() LabFSState {
@@ -445,7 +466,7 @@ func TestAcceptBoot(t *testing.T) {
 // TestColdDescriptionNamesTheAcceptance: the allowlist states the accepted
 // boot and its digest (a placeholder before them) and the retired boots.
 func TestColdDescriptionNamesTheAcceptance(t *testing.T) {
-	useInstall(t, InstallM5W3ppColdAbandon)
+	useInstall(t, InstallM5W3ppColdAttachAbandon)
 	before := coldDescription()
 	if !strings.Contains(before, "none given yet") || strings.Contains(before, coldTestBoot) {
 		t.Fatalf("before the acceptance: %s", before)

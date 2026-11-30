@@ -85,6 +85,22 @@ type fakeLab struct {
 	drainExcept    [][]string
 	drainExceptOn  []string
 	drainExceptErr error
+	// The accept-loss route's runtime residue check: its calls and answer.
+	residueReads int
+	residueErr   error
+	// releaseAfter: losetup -d succeeds, but the kernel finishes the detach
+	// only after this many more LabFS reads (the asynchronous autoclear);
+	// releasePending counts down the current detach's reads.
+	releaseAfter   int
+	releasePending int
+	// labReads counts LabFS calls; logReads LabLog calls.
+	labReads int
+	logReads int
+}
+
+func (h *fakeHost) RuntimeResidueAbsent(context.Context) error {
+	h.lab.residueReads++
+	return h.lab.residueErr
 }
 
 // coldMountedID is the fake read-only mount's ID on the new boot.
@@ -136,6 +152,7 @@ func (h *fakeHost) MountLabReadOnly(_ context.Context, dev string) error {
 }
 
 func (h *fakeHost) LabLog(_ context.Context, dev string) (LabLog, error) {
+	h.lab.logReads++
 	if !h.lab.attached || dev != h.lab.device {
 		return LabLog{}, errors.New("xfs_logprint: no such device")
 	}
@@ -183,6 +200,13 @@ func (h *fakeHost) WorkspaceDrainedExcept(_ context.Context, skip []string, held
 
 func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
 	l := h.lab
+	l.labReads++
+	if l.releasePending > 0 {
+		// The detach completes after this many reads.
+		if l.releasePending--; l.releasePending == 0 {
+			l.attached = false
+		}
+	}
 	s := LabFSState{Nested: l.nested, ProjectRows: l.projectRows, Persistent: l.persistent, LoopDiscard: l.discard,
 		DataMounts: 1, DataMount: LabMount{MountID: m5().DataMountID, Device: m5().DataDevice, Source: m5().SharedSource, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "prjquota"}}}
 	dev := l.device
@@ -267,6 +291,11 @@ func (h *fakeHost) DetachLoop(context.Context) error {
 		return nil
 	}
 	h.lab.detaches++
+	if h.lab.releaseAfter > 0 {
+		// The kernel's detach is still pending: the device stays visible.
+		h.lab.releasePending = h.lab.releaseAfter
+		return nil
+	}
 	h.lab.attached = false
 	return nil
 }
@@ -625,4 +654,7 @@ func (mf *m5Fixture) apply(sha string) (*Receipt, error) {
 	return mf.env.Apply(context.Background(), sha)
 }
 
-func init() { freedWait = 50 * time.Millisecond }
+func init() {
+	freedWait = 50 * time.Millisecond
+	loopReleaseWait, loopReleasePoll = 300*time.Millisecond, 5*time.Millisecond
+}

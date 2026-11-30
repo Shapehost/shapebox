@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -322,4 +323,103 @@ func rebootedBefore(before, now ForwardingSnapshot) ForwardingSnapshot {
 		out.Values[k] = v
 	}
 	return out
+}
+
+// VerifyForwardingRuntimeResidueAbsent is the runtime half of
+// VerifyForwardingRuntimeDrained alone: no process in the runtime cgroups and
+// no owned network namespace. It exists for the M5 r4 abandon mode
+// w3pp-e4-cold's accept-loss route only, whose workspace is inside a lab
+// filesystem image the teardown removes unread by a reviewed decision; it
+// is never a substitute for the full verifier. Read-only.
+func VerifyForwardingRuntimeResidueAbsent(ctx context.Context) error {
+	return forwardingRuntimeResidue(ctx)
+}
+
+// VerifyIPv4ForwardingNotPreparedAfterRebootFromPlan is
+// VerifyIPv4ForwardingNotPreparedAfterReboot when the forwarding journal is
+// not available: the M5 r4 w3pp-e4-cold accept-loss route, whose
+// service-network directory is inside the unmounted lab filesystem image the
+// teardown removes unread. The recorded pre-preparation state is the
+// reviewed plan's instead (Plan.Forwarding.Before, the state Apply requires
+// unchanged before it prepares, apply.go's "forwarding observation changed
+// since plan"; network-prepare records it as intent.json's before). It
+// requires all of these:
+//
+//   - the installed network configuration binds the plan (its plan_sha256 is
+//     the plan's digest and its data_dir the plan's), and the plan opted in
+//     to owned forwarding with a before snapshot of installBoot;
+//   - the boot is not installBoot;
+//   - no forwarding journal exists at the configuration's data directory
+//     (with the lab filesystem unmounted that is its empty mount point:
+//     network-prepare never ran on this boot);
+//   - the live snapshot equals the plan's before in every IPv4 setting and
+//     in the set of interface names, with the per-boot identities taken from
+//     the live snapshot (rebootedBefore), as the journal form requires.
+//
+// The first differing object is named. It takes no lock, creates no file and
+// writes no sysctl.
+func VerifyIPv4ForwardingNotPreparedAfterRebootFromPlan(ctx context.Context, configPath, planPath, installBoot string) (ForwardingSnapshot, error) {
+	c, _, e := loadNetworkConfig(configPath)
+	if e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	p, e := readTeardownPlan(planPath)
+	if e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	io, e := newForwardingIO()
+	if e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	now, e := io.Observe(ctx)
+	if e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	if e = verifyForwardingNotPreparedFromPlan(c, p, installBoot, now); e != nil {
+		return ForwardingSnapshot{}, e
+	}
+	return now, nil
+}
+
+func verifyForwardingNotPreparedFromPlan(c networkConfig, p Plan, installBoot string, now ForwardingSnapshot) error {
+	if !bootPattern.MatchString(installBoot) || !validForwardingSnapshot(now) {
+		return fmt.Errorf("%w: invalid installation boot or live forwarding snapshot", ErrRecoveryRequired)
+	}
+	if c.PlanDigest != p.Digest || c.DataDir != p.Config.Installer.DataDir {
+		return fmt.Errorf("%w: the installed network configuration does not bind this plan", ErrRecoveryRequired)
+	}
+	if p.Forwarding == nil || !validForwardingSnapshot(p.Forwarding.Before) || p.Forwarding.Before.BootID != installBoot {
+		return fmt.Errorf("%w: the plan records no owned forwarding preparation on the installation boot %s", ErrRecoveryRequired, installBoot)
+	}
+	if now.BootID == installBoot {
+		return fmt.Errorf("%w: the host is still on the installation boot %s; the post-reboot forwarding check applies only after a reboot", ErrRecoveryRequired, installBoot)
+	}
+	journal := filepath.Join(c.DataDir, "service-network")
+	if _, e := os.Lstat(journal); !os.IsNotExist(e) {
+		return fmt.Errorf("%w: %s exists: the forwarding journal is visible, so the plan-based check does not apply", ErrRecoveryRequired, journal)
+	}
+	if d := forwardingDifference(rebootedBefore(p.Forwarding.Before, now), now); d != "" {
+		return fmt.Errorf("%w: the live forwarding state is not the plan's recorded pre-preparation state, first at %s", ErrRecoveryRequired, d)
+	}
+	return nil
+}
+
+// readTeardownPlan reads a reviewed plan file read-only: a root-owned regular
+// file, not group or world writable, below root-protected directories,
+// bounded, strictly decoded and validated (ParsePlan). Its bytes are the
+// caller's to bind (the M5 r4 teardown pins their SHA-256).
+func readTeardownPlan(path string) (Plan, error) {
+	if e := rootPath(path, false); e != nil {
+		return Plan{}, e
+	}
+	f, e := readRegular(path, maxJSON)
+	if e != nil {
+		return Plan{}, e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, maxJSON+1))
+	if e != nil {
+		return Plan{}, e
+	}
+	return ParsePlan(b)
 }

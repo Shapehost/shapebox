@@ -392,6 +392,9 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 		return errors.New("network configuration is not bound to this installation")
 	}
 	m.NetworkConfigSHA256 = r.SHA256
+	if coldLoss() {
+		return e.lossInstallBinding(m, net.PlanDigest)
+	}
 	cr, err := e.fileRecord(ServiceJournal+"/complete.json", e.rootOnly())
 	if err != nil {
 		return err
@@ -476,15 +479,38 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 			return fmt.Errorf("the handoff replaced a file the installer did not install: %s", p)
 		}
 	}
-	for _, u := range []string{NodeUnit, HelperUnit, NetworkUnit} {
-		if !seen[UnitDir+"/"+u] {
-			return fmt.Errorf("install journal does not record %s", u)
-		}
-	}
 	helperBound := false
 	for _, f := range done.Files {
 		if f.Path == HelperConfig && f.SHA256 == m.HelperConfigSHA256 {
 			helperBound = true
+		}
+	}
+	return e.m5InstallTail(m, seen, helperBound)
+}
+
+// lossInstallBinding is m5InstallBinding on the accept-loss route: the
+// installer's completion receipt is in the lab image, so every installed
+// file is bound to the bytes of the reviewed service plan instead
+// (lossInstallFiles); the rest is m5InstallBinding's (no handoff ran).
+func (e *Env) lossInstallBinding(m *Manifest, planDigest string) error {
+	if m5HandoffRan() {
+		return errors.New("refusing: the accept-loss route binds no handoff")
+	}
+	seen, helperSHA, err := e.lossInstallFiles(m, planDigest)
+	if err != nil {
+		return err
+	}
+	m.InstallPlanSHA256 = planDigest
+	m.M5.Handoff = nil
+	return e.m5InstallTail(m, seen, seen[HelperConfig] && helperSHA == m.HelperConfigSHA256)
+}
+
+// m5InstallTail is the end of the install binding: the three units
+// installed, the helper configuration the recorded one, the release root.
+func (e *Env) m5InstallTail(m *Manifest, seen map[string]bool, helperBound bool) error {
+	for _, u := range []string{NodeUnit, HelperUnit, NetworkUnit} {
+		if !seen[UnitDir+"/"+u] {
+			return fmt.Errorf("install journal does not record %s", u)
 		}
 	}
 	if !helperBound || !m.HelperDelegated || !seen[HelperSmokeProfile] {
@@ -690,24 +716,45 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if err != nil {
 		return err
 	}
-	m.M5.LabMount, m.M5.DataMount, m.M5.DataFree = st.Mounts[0], st.DataMount, st.DataFree
+	loss := m.M5.Cold != nil && m.M5.Cold.Loss != nil
+	if !loss {
+		m.M5.LabMount = st.Mounts[0]
+	}
+	m.M5.DataMount, m.M5.DataFree = st.DataMount, st.DataFree
 	if m.M5.Image, m.M5.ImageDir, err = e.m5ImageRecords(); err != nil {
 		return err
+	}
+	if loss {
+		if err = e.lossImageIs(m.M5.Image, m.M5.Cold.Loss); err != nil {
+			return fmt.Errorf("refusing: the lab image changed during plan: %w", err)
+		}
 	}
 	if m.M5.LabRoot, err = e.inventoryRoot(labMount()); err != nil {
 		return err
 	}
 	// The mount itself is proven by mountinfo (m5CheckLabStack); the root of
-	// the fresh filesystem is root 0700 (data-fs chmod).
+	// the fresh filesystem is root 0700 (data-fs chmod). On the accept-loss
+	// route it is the empty mount point.
 	if m.M5.LabRoot.Kind != "dir" || m.M5.LabRoot.UID != e.RootUID || m.M5.LabRoot.Mode != 0o700 {
 		return errors.New("the lab filesystem root is not root 0700")
 	}
 	var specials []SpecialFile
-	if m.M5.LabFS, specials, err = e.labInventory(nil); err != nil {
-		return err
-	}
-	if err = e.m5CheckLabFS(m.M5.LabFS, m.M5.LabFS); err != nil {
-		return err
+	if loss {
+		// Nothing of the lab filesystem is visible or read: the binding is
+		// the empty mount point, re-checked at every later inventory.
+		if m.M5.LabFS, err = e.inventory(labMount(), e.labPolicy(), false); err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(m.M5.LabFS, Inventory{".": m.M5.Cold.MountPoint}) {
+			return errors.New("refusing: the lab mount point changed during plan")
+		}
+	} else {
+		if m.M5.LabFS, specials, err = e.labInventory(nil); err != nil {
+			return err
+		}
+		if err = e.m5CheckLabFS(m.M5.LabFS, m.M5.LabFS); err != nil {
+			return err
+		}
 	}
 	// The forwarding journal on the lab filesystem: the prepared same-boot
 	// journal and nothing else.
@@ -740,10 +787,15 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 			b, _ := json.Marshal(m.M5.NodeDetail)
 			return fmt.Errorf("refusing: the revoked node unit is not inactive/dead with no exec record on boot %s: %s", runBootID(), b)
 		}
-		if err = e.m5RevokedMarker(); err != nil {
-			return err
+		m.M5.RevokedExit = RevokedExitCold
+		if !loss {
+			if err = e.m5RevokedMarker(); err != nil {
+				return err
+			}
+			m.M5.RevokedSeen = true
 		}
-		m.M5.RevokedExit, m.M5.RevokedSeen = RevokedExitCold, true
+		// The accept-loss route: revoked.json is in the unread image; the
+		// CP's Revoked row (checkControlPlane) carries the revocation.
 	} else if f := deadNodeForm(); m.Revocation == RevocationRevoked && f != nil && m.Units[NodeUnit].ActiveState == "failed" {
 		// The w5-i2 dead node form (m5_dead_node.go): a CP-only revoke of
 		// an agent whose certificate expired; no exit 77, no marker.
@@ -866,7 +918,7 @@ func m5ManifestConsistent(m *Manifest) bool {
 	}
 	revoked := m.Revocation == RevocationRevoked
 	if x.Cold != nil {
-		if !revoked || x.RevokedExit != RevokedExitCold || !x.RevokedSeen || !neverStarted(x.NodeDetail) || x.DeadNode != nil {
+		if !revoked || x.RevokedExit != RevokedExitCold || x.RevokedSeen != (x.Cold.Loss == nil) || !neverStarted(x.NodeDetail) || x.DeadNode != nil {
 			return false
 		}
 	} else if x.DeadNode != nil {

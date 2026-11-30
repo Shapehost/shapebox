@@ -123,6 +123,13 @@ type ColdForm struct {
 	// observe-suspend printed (size=2451, state_bytes=14749).
 	SuspendIntentBytes int64
 	SnapshotStateBytes int64
+	// AcceptLoss is the accept-loss route (m5_cold_loss.go): the user's
+	// reviewed decision of 30 November accepts losing the lab image's
+	// contents, so r4 removes the image without attaching, mounting,
+	// log-checking or archiving it. Its decision digest is an input
+	// (AcceptLoss). Without it plan attaches the image read-only
+	// (coldAttach), the route MC-R r2 refused.
+	AcceptLoss bool
 }
 
 // coldMountOptions are the options plan mounts the lab filesystem with.
@@ -213,6 +220,9 @@ func coldBootAccepted() error {
 	if coldForm() != nil && (acceptedBoot == "" || acceptedBootSHA256 == "") {
 		return errors.New("refusing: the post-reset shape runs only on the coordinator-accepted boot; none was given (--accepted-boot-id with --boot-acceptance-sha256)")
 	}
+	if coldLoss() && lossDecisionSHA256 == "" {
+		return errors.New("refusing: the accept-loss route runs only with the SHA-256 of the user's recorded loss decision; none was given (--loss-decision-sha256)")
+	}
 	return nil
 }
 
@@ -288,6 +298,11 @@ type ColdManifest struct {
 	HeldClaim string `json:"dead_pool_claim_recorded"`
 	// Log is the lab XFS log's summary at the attach (labLogCovered).
 	Log LabLog `json:"xfs_log"`
+	// Loss is the accept-loss route's binding (nil on the attach route):
+	// the image that is not archived, its stat identity, the statement and
+	// the decision digest. LoopDevice, MountOptions, Mount and Log are then
+	// empty: nothing is attached or mounted.
+	Loss *LossManifest `json:"accept_loss,omitempty"`
 }
 
 var labLogBlock = regexp.MustCompile(`^[0-9]{1,12}$`)
@@ -517,7 +532,11 @@ func (e *Env) coldRelease(ctx context.Context, cause error) error {
 			}
 		}
 	}
-	if st, err = h.LabFS(ctx); err != nil {
+	// The kernel may finish a detach after losetup -d returns
+	// (loopReleaseWait, m5_apply.go): poll for the release, then judge
+	// strictly. MC-R r2 judged at once and reported a release that a disk
+	// survey 20 s later showed complete.
+	if st, _, err = awaitLoopRelease(ctx, h, func(st LabFSState) bool { return len(st.LoopsForImage) == 0 }); err != nil {
 		problems = append(problems, err.Error())
 	} else {
 		for _, mnt := range st.Mounts {
@@ -542,6 +561,9 @@ func m5CheckColdStack(st LabFSState, c *ColdManifest) error {
 	if c == nil {
 		return errors.New("the post-reset shape's read-only attach is not bound")
 	}
+	if c.Loss != nil {
+		return m5CheckLossStack(st, c)
+	}
 	if len(st.Mounts) != 1 || len(st.Nested) != 0 || !reflect.DeepEqual(st.Mounts[0], c.Mount) || !coldMountOK(st.Mounts[0], c.LoopDevice) {
 		b, _ := json.Marshal(st.Mounts)
 		return fmt.Errorf("the lab mount is not the planned read-only mount %s of %s: %s", c.Mount.MountID, c.LoopDevice, b)
@@ -563,6 +585,7 @@ func labMountID(m *Manifest) string {
 	if m.M5.Cold != nil {
 		return m.M5.Cold.Mount.MountID
 	}
+	// (The accept-loss route mounts nothing and runs no 09b.)
 	return m.M5.DataFS.MountID
 }
 
@@ -636,6 +659,19 @@ func (e *Env) stepForwardingCold(ctx context.Context, m *Manifest, sha string) (
 		return res, err
 	}
 	a := m5Abandon()
+	if m.M5.Cold.Loss != nil {
+		// The accept-loss route: the workspace and the forwarding journal are
+		// in the unread image; the runtime half of the drain and the network
+		// absence, and no journal to compare.
+		if err = h.RuntimeResidueAbsent(ctx); err != nil {
+			return res, fmt.Errorf("runtime residue verifier (the accept-loss route) refused: %w", err)
+		}
+		if err = e.checkNetworkAbsence(ctx); err != nil {
+			return res, err
+		}
+		res.Snapshot = now
+		return res, e.writeStep(stepForwarding, "done", sha, res, false)
+	}
 	if err = h.RuntimeDrainedExcept(ctx, abandonSkip(a), m.M5.Cold.HeldClaim); err != nil {
 		return res, fmt.Errorf("runtime drain verifier (without the abandoned %v, the dead claim %s recorded) refused: %w", abandonSkip(a), m.M5.Cold.HeldClaim, err)
 	}
@@ -660,6 +696,12 @@ func coldConsistent(x *M5Manifest) bool {
 	}
 	if c == nil {
 		return true
+	}
+	if c.AcceptLoss != (b.Loss != nil) {
+		return false
+	}
+	if b.Loss != nil {
+		return lossConsistent(x)
 	}
 	if acceptedBoot == "" || b.BootID != acceptedBoot || !hexPin.MatchString(b.BootAcceptanceSHA256) || b.BootAcceptanceSHA256 != acceptedBootSHA256 || b.InstallBootID != BootID || !coldLoopDevice.MatchString(b.LoopDevice) || b.MountOptions != coldMountOptions || !coldMountOK(b.Mount, b.LoopDevice) ||
 		!reflect.DeepEqual(x.LabMount, b.Mount) || !reflect.DeepEqual(x.DataMount, b.DataMount) || b.DataMount.Source != m5().SharedSource || b.HeldClaim != c.HeldClaim ||
@@ -698,6 +740,9 @@ func coldDescription() string {
 	c := coldForm()
 	if c == nil {
 		return ""
+	}
+	if c.AcceptLoss {
+		return lossDescription()
 	}
 	accepted := "the boot the coordinator accepted in writing (--accepted-boot-id with --boot-acceptance-sha256, the SHA-256 of the written acceptance; none given yet)"
 	if acceptedBoot != "" {

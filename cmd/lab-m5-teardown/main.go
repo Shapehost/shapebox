@@ -25,7 +25,7 @@ func main() {
 	}
 }
 
-const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA] | apply --manifest-sha256 SHA [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA] | parent-compare --before FILE --after FILE"
+const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA --loss-decision-sha256 SHA] | apply --manifest-sha256 SHA [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA --loss-decision-sha256 SHA] | parent-compare --before FILE --after FILE"
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -42,6 +42,7 @@ func run(args []string, out io.Writer) error {
 	after := flags.String("after", "", "parent observation after teardown")
 	acceptedBoot := flags.String("accepted-boot-id", "", "the post-reset shape's run boot, accepted in writing by the coordinator (runbook M-C post-reset route, MC-R.1); --abandon only")
 	acceptance := flags.String("boot-acceptance-sha256", "", "the SHA-256 of the coordinator's written acceptance of --accepted-boot-id; --abandon only")
+	lossDecision := flags.String("loss-decision-sha256", "", "the SHA-256 of the recorded user decision accepting the lab image's loss (runbook M-C post-reset route, accept-loss route); --abandon only")
 	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-C post-reset route: w3pp-e4-cold; M-A's w3c-f4, M-B's w5-i2 and M-C's w3pp-e4 are records); binds m3teardown.CurrentM5Abandon")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid arguments")
@@ -74,9 +75,22 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 	}
+	// The accept-loss route's decision digest: plan and apply of the bound
+	// shape only; AcceptLoss refuses it for every shape without that route.
+	if set["loss-decision-sha256"] {
+		if mode != "plan" && mode != "apply" {
+			return fmt.Errorf("%s does not accept --loss-decision-sha256", mode)
+		}
+		if err := m3teardown.AcceptLoss(*lossDecision); err != nil {
+			return err
+		}
+	}
 	boots := []string(nil)
 	if set["abandon"] {
 		boots = []string{"accepted-boot-id", "boot-acceptance-sha256"}
+		if m3teardown.CurrentM5Abandon.M5.Abandon.Cold != nil && m3teardown.CurrentM5Abandon.M5.Abandon.Cold.AcceptLoss {
+			boots = append(boots, "loss-decision-sha256")
+		}
 	}
 	only := func(required []string, optional ...string) error {
 		want := map[string]bool{}

@@ -436,11 +436,15 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 		if _, err = e.stepLabArchive(ctx, m, sha, fwd, settled); err != nil {
 			return nil, fmt.Errorf("%s: %w", stepLabArchive, err)
 		}
-		if err = e.stepLabUnmount(ctx, m, sha, fwd); err != nil {
-			return nil, fmt.Errorf("%s: %w", stepLabUnmount, err)
-		}
-		if err = e.stepLabDetach(ctx, m, sha, fwd); err != nil {
-			return nil, fmt.Errorf("%s: %w", stepLabDetach, err)
+		if m.M5.Cold == nil || m.M5.Cold.Loss == nil {
+			// The accept-loss route mounted and attached nothing: no 09b, no
+			// 09c (m5_cold_loss.go).
+			if err = e.stepLabUnmount(ctx, m, sha, fwd); err != nil {
+				return nil, fmt.Errorf("%s: %w", stepLabUnmount, err)
+			}
+			if err = e.stepLabDetach(ctx, m, sha, fwd); err != nil {
+				return nil, fmt.Errorf("%s: %w", stepLabDetach, err)
+			}
 		}
 		if _, err = e.stepLabImage(ctx, m, sha, fwd); err != nil {
 			return nil, fmt.Errorf("%s: %w", stepLabImage, err)
@@ -1115,7 +1119,17 @@ func (e *Env) verifyEntries(m *Manifest, fwd *forwardingResult) (map[string]Inve
 			return nil, fmt.Errorf("installation path changed since plan: %s", en.Source)
 		}
 	}
-	if m.M5 != nil {
+	if m.M5 != nil && m.M5.Cold != nil && m.M5.Cold.Loss != nil {
+		// The accept-loss route: the mount point stays the empty directory
+		// plan bound; nothing of the lab filesystem is settled or archived.
+		got, err := e.inventory(labMount(), e.labPolicy(), false)
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(got, m.M5.LabFS) {
+			return nil, errors.New("the lab mount point changed since plan (the accept-loss route mounts nothing there)")
+		}
+	} else if m.M5 != nil {
 		// The lab filesystem is written by the services until they stop:
 		// settled like the node state, shape-checked, its installer journal
 		// equal to the plan.

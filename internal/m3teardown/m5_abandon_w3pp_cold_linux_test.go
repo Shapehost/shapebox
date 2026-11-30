@@ -34,15 +34,21 @@ const (
 	coldNewDataID = "88"
 )
 
-// useM5W3ppColdAbandon selects a deep copy of InstallM5W3ppColdAbandon
-// whose dead jail is the fixture jail's runtime ID.
-func useM5W3ppColdAbandon(t *testing.T) *M5Spec {
+// useM5W3ppColdAbandon selects a deep copy of the attach route's record
+// (InstallM5W3ppColdAttachAbandon), or with loss of the accept-loss route
+// the command binds (InstallM5W3ppColdAbandon), whose dead jail is the
+// fixture jail's runtime ID.
+func useM5W3ppColdAbandon(t *testing.T, loss bool) *M5Spec {
 	t.Helper()
-	a := w3ppColdAbandon
-	a.OwnerRecords = append([]string(nil), w3ppColdAbandon.OwnerRecords...)
+	base := w3ppColdAttachAbandon
+	if loss {
+		base = w3ppColdAbandon
+	}
+	a := base
+	a.OwnerRecords = append([]string(nil), base.OwnerRecords...)
 	a.Artifacts = map[string]AbandonArtifact{}
 	a.Policies = []AbandonPolicy{}
-	c := *w3ppColdAbandon.Cold
+	c := *base.Cold
 	c.RuntimeUID, c.RuntimeGID = jailUID, jailUID
 	a.Cold = &c
 	in := abandonInstallation(InstallM520261127, &a)
@@ -54,18 +60,22 @@ type coldFixture struct {
 	*w3ppFixture
 	// tree is the lab tree's digest before plan (what nothing may change).
 	tree string
+	// layout is the accept-loss fixture's service plan layout.
+	layout *installLayout
 }
 
 func coldForwardingJSON(boot string) json.RawMessage {
 	return json.RawMessage(`{"boot_id":"` + boot + `","kernel":"6.8.0-151-generic","values":{"ip_forward":0}}`)
 }
 
-func newM5W3ppColdFixture(t *testing.T) *coldFixture {
+func newM5W3ppColdFixture(t *testing.T) *coldFixture { return newColdFixture(t, false) }
+
+func newColdFixture(t *testing.T, loss bool) *coldFixture {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("root required for ownership fixtures; run in the bounded Linux container")
 	}
-	useM5W3ppColdAbandon(t)
+	useM5W3ppColdAbandon(t, loss)
 	f := newFixtureCP(t, labCPID)
 	// The coordinator's recorded acceptance of the post-reset boot (MC-R.1),
 	// after the fixture's own Use.
