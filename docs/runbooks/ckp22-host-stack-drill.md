@@ -372,7 +372,8 @@ checkout. A changed file needs review and a new row before it is sent.
 
 The `path:line` citations were checked against `codex/network-retention-integration`
 at `b70c904d`; the K.5 citations at `3cfda9f0` (that base merged into this
-page's branch). Nothing was run on any host. The observer and its tests ran
+page's branch). The K.5 and K.5b citations were re-checked for the CKP-109
+fix ([#873](https://github.com/ccycv/agents-cloud/pull/873)) at its head. Nothing was run on any host. The observer and its tests ran
 only on a Mac and in a container, against a fake tree
 (`scripts/lab/test_ckp22_lab02_observe.py`); its `Stack.SHA256` and
 `cpuIdentity` recomputations are checked against Go vectors in
