@@ -5127,6 +5127,17 @@ absent. The CP tunnel state is read only as absence (`/run/user/999`, the
   - The equivalent survivor is the re-check right after r4's own `mkdir`,
     `chown` and `chmod`: only a change between those calls and the re-check
     could tell the two apart.
+  - Review (#820): 12 more mutants, 8 killed once three tests were added:
+    `TestM5W3ppColdLossRunSSHDUnderUmask077` (plan and apply under umask 077
+    still make root:root 0755: the `chmod` after the `mkdir` is needed),
+    `TestRunSSHDJournalRematchesOnResume` (a re-creation record without its
+    directory, as after a crash between the two, re-matches on resume), and
+    an `active/exited` `ssh.service` case in the plan refusals. The four
+    survivors are equivalent on lab02 or outside this shape: no `lchown` (a
+    root `mkdir` under a `/run` without setgid is already root:root), a
+    `mkdir` mode of 0700 (the `chmod` sets 0755), and the post-reset reload
+    rule applied to the non-cold M5 shapes. A real `sshd` probe
+    (`openssh-server 1:9.6p1-3ubuntu13.20`) repeated the table above.
 
 **Pins (post-reboot revision, 30 November).** This revision changes the r4
 binary and both payloads' `TEARDOWN_SHA`:

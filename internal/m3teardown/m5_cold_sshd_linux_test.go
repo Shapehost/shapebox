@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // The post-reboot state of lab02 for w3pp-e4-cold's accept-loss route, as the
@@ -303,6 +305,7 @@ func TestM5W3ppColdLossRunSSHDPlanRefuses(t *testing.T) {
 		{"ssh.service failed", "neither inactive/dead nor active/running", unit("failed", "failed", 0), false},
 		{"ssh.service starting", "neither inactive/dead nor active/running", unit("activating", "start-pre", 0), false},
 		{"ssh.service stopping", "neither inactive/dead nor active/running", unit("deactivating", "stop", 812), false},
+		{"ssh.service active/exited", "neither inactive/dead nor active/running", unit("active", "exited", 0), false},
 		{"ssh.service not found", "neither inactive/dead nor active/running", func(cf *coldFixture) {
 			u := cf.host.units[SSHUnit]
 			u.LoadState = "not-found"
@@ -489,5 +492,55 @@ func TestEnsureRunSSHDRace(t *testing.T) {
 	}
 	if ok, _ := exists(cf.env.path(RunSSHD)); ok {
 		t.Fatal("r4 made /run/sshd after its journal record failed")
+	}
+}
+
+// TestM5W3ppColdLossRunSSHDUnderUmask077: r4's mkdir is followed by its own
+// chmod, so a restrictive umask in the caller (the stage payloads run under
+// umask 077) still makes the root:root 0755 directory at plan and at
+// 10-archive-00.
+func TestM5W3ppColdLossRunSSHDUnderUmask077(t *testing.T) {
+	cf := newLossFixture(t)
+	old := unix.Umask(0o077)
+	t.Cleanup(func() { unix.Umask(old) })
+	sha, m := cf.mustPlanCold()
+	if m.M5.Cold.RunSSHD != runSSHDRecreated {
+		t.Fatalf("run_sshd %q", m.M5.Cold.RunSSHD)
+	}
+	cf.requireRunSSHD(t)
+	if err := os.Remove(cf.env.path(RunSSHD)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := cf.apply(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(r.M5.RunSSHDRecreated, []string{"plan", sshdStep() + ":" + runSSHDBefore}) {
+		t.Fatalf("recreated %v", r.M5.RunSSHDRecreated)
+	}
+	cf.requireRunSSHD(t)
+}
+
+// TestRunSSHDJournalRematchesOnResume: a crash after 10-archive-00's
+// re-creation record and before its mkdir leaves the record without the
+// directory; the resumed phase matches its own record and makes it.
+func TestRunSSHDJournalRematchesOnResume(t *testing.T) {
+	cf := newLossFixture(t)
+	sha, m := cf.mustPlanCold()
+	if err := os.Mkdir(cf.env.path(StateDir+"/"+stepsDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := os.Remove(cf.env.path(RunSSHD)); err != nil {
+			t.Fatal(err)
+		}
+		if err := cf.env.runSSHDAtApply(context.Background(), m, sha, runSSHDBefore); err != nil {
+			t.Fatalf("pass %d: %v", i, err)
+		}
+		cf.requireRunSSHD(t)
+	}
+	got, err := cf.env.runSSHDRecreatedBy(m, sha)
+	if err != nil || !reflect.DeepEqual(got, []string{"plan", sshdStep() + ":" + runSSHDBefore}) {
+		t.Fatalf("recreated %v %v", got, err)
 	}
 }
