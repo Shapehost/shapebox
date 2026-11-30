@@ -157,7 +157,7 @@ Tests:
 
 - Host (`reboot_inventory_deletions_linux_test.go`):
   - closures written by the real `StopAuthorized` and `Delete`, for a single start, a restarted head and a restricted owner;
-  - 39 tamper rows;
+  - 41 tamper rows;
   - a kill of the production `Delete` before every durable operation, for both chain lengths;
   - the real collection executor for both heads;
   - the `reboot-collection-deleted` crash and I/O sequence.

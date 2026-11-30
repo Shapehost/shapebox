@@ -166,6 +166,36 @@ func TestRebootDeletedCollectionCommandBindsDeletion(t *testing.T) {
 	if v1.ValidFor(g) {
 		t.Fatal("retirement-backed collection accepted a deletion binding")
 	}
+	// Both variants at once, even with each one bound by the graph.
+	withCleanup := g
+	withCleanup.Nodes = append(append([]RecoveryGraphNode(nil), g.Nodes...), RecoveryGraphNode{Kind: "result", OwnerOperationID: owner, Path: RebootCleanedOwnerRecordPath(owner, cleaned.CleanupOperationID), Identity: ObjectIdentity{1, 792}, Mode: 0600, Links: 1, Size: 10, ContentSHA256: cleaned.RecordSHA256})
+	sort.Slice(withCleanup.Nodes, func(i, j int) bool { return withCleanup.Nodes[i].key() < withCleanup.Nodes[j].key() })
+	if !RebootCleanedOwnerBound(withCleanup, cleaned) {
+		t.Fatal("cleaned binding fixture unbound")
+	}
+	both := c
+	both.CleanedOwner = &cleaned
+	both.Registration.GraphSHA256 = withCleanup.SHA256()
+	both.RegistrationSHA256 = both.Registration.SHA256()
+	both.OwnerSubgraphSHA256 = RebootCollectionOwnerSubgraphSHA256(withCleanup, c.ProjectID, c.MachineID)
+	if both.ValidFor(withCleanup) {
+		t.Fatal("version 2 command with both bound variants valid")
+	}
+	both.DeletedOwner = nil
+	if !both.ValidFor(withCleanup) {
+		t.Fatal("cleaned variant alone refused on the same graph")
+	}
+	// The binding's own rule: the delete operation is neither the owner nor
+	// the head, whichever of the two differs.
+	head := strings.Repeat("2e", 16)
+	for name, b := range map[string]RebootDeletedOwnerBinding{
+		"delete is owner": {OwnerOperationID: owner, HeadOperationID: head, DeleteOperationID: owner, CommandSHA256: binding.CommandSHA256, ReceiptSHA256: binding.ReceiptSHA256},
+		"delete is head":  {OwnerOperationID: owner, HeadOperationID: head, DeleteOperationID: head, CommandSHA256: binding.CommandSHA256, ReceiptSHA256: binding.ReceiptSHA256},
+	} {
+		if b.valid() {
+			t.Error("binding valid:", name)
+		}
+	}
 	if paths := map[string]bool{RebootDeletedOwnerRecordPath(owner, owner, "intent"): true}; !RebootDeletedOwnerHasRecords(owner, paths) || RebootDeletedOwnerHasRecords(strings.Repeat("9", 32), paths) {
 		t.Fatal("deletion record detection")
 	}

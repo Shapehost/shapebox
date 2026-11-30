@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"golang.org/x/sys/unix"
 )
 
 // Deleted-owner adapter tests (CKP-99, CKP-06 slice D1). Every accepted
@@ -339,6 +340,10 @@ func TestRebootInventoryRefusesUnfinishedOrSubstitutedDeletions(t *testing.T) {
 			write(t, root, family(owner)+"/"+head+".extra.json", []byte("{}"), 0600)
 			return RecoveryRefusalDeletionRecord, family(owner) + "/" + head + ".extra.json"
 		}},
+		{"non-operation-name", false, func(t *testing.T, root, owner, head string) (string, string) {
+			write(t, root, family(owner)+"/not-an-operation.intent.json", []byte("{}"), 0600)
+			return RecoveryRefusalDeletionRecord, family(owner) + "/not-an-operation.intent.json"
+		}},
 		{"nested-directory", false, func(t *testing.T, root, owner, head string) (string, string) {
 			if e := os.Mkdir(filepath.Join(root, family(owner), "nested"), 0700); e != nil {
 				t.Fatal(e)
@@ -426,6 +431,12 @@ func TestRebootInventoryRefusesUnfinishedOrSubstitutedDeletions(t *testing.T) {
 		{"storage-remains-file", false, func(t *testing.T, root, owner, head string) (string, string) {
 			write(t, root, "fleet/"+owner+"/persistent-disks/stray.json", []byte("{}"), 0600)
 			return RecoveryRefusalDeletedOwnerStorageRemains, "fleet/" + owner + "/persistent-disks/stray.json"
+		}},
+		{"storage-remains-special", false, func(t *testing.T, root, owner, head string) (string, string) {
+			if e := unix.Mkfifo(filepath.Join(root, "fleet", owner, "persistent-disks", "fifo"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			return RecoveryRefusalDeletedOwnerStorageRemains, "fleet/" + owner + "/persistent-disks/fifo"
 		}},
 		{"ordinary-cleanup-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
 			if e := os.Mkdir(filepath.Join(root, "fleet", owner, OrdinaryResumeCleanupFamily), 0700); e != nil {
