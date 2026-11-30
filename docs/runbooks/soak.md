@@ -235,11 +235,11 @@ Limits of the stream action:
 With `"preserve_on_failure": true`, the run's **first** failed action
 (any action, including a session exec, a drain resume or delete, or a drain
 snapshot delete, which counts as the failure of the snapshot's machine) changes
-the run (`internal/soak/runner.go:358-363`, `internal/soak/preserve.go:93-111`):
+the run (`internal/soak/runner.go:362-367`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:630-697`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:640-707`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -265,7 +265,7 @@ earlier failure drains everything, as without the option. Before a wait cut
 short by the signal (or by `action_timeout`) counts as cancelled, the harness
 lists the machines once more without the cut; a machine already in a bad
 state such as `recovery_required` is then a failure and is kept
-(`internal/soak/runner.go:412-428`). A failure after the
+(`internal/soak/runner.go:416-432`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
