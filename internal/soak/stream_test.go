@@ -441,7 +441,7 @@ func TestStreamSessionKeepsItsLoginAcrossRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer api.Close()
-	pinned, err := api.pin(context.Background())
+	pinned, err := api.pin(context.Background(), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,3 +479,35 @@ func TestStreamSessionKeepsItsLoginAcrossRotation(t *testing.T) {
 }
 
 var terminalOpenSpec = guestpty.OpenSpec{Rows: 24, Cols: 80, IdleTimeoutMS: 60000, MaxLifetimeMS: 600000}
+
+func TestStreamPinRotatesALoginThatWouldExpireMidSession(t *testing.T) {
+	var seen []string
+	srv := cookieControlPlane(t, &seen)
+	cfg := testConfig(t, Target{Name: "cp", URL: "http://127.0.0.1:9464/metrics"})
+	cfg.Origin, cfg.DevLoopback = srv.URL, true
+	state, _ := filepath.EvalSymlinks(t.TempDir())
+	os.Chmod(state, 0o700)
+	cfg.StateDirectory = state
+	api, err := NewUserAPI(context.Background(), cfg, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	// Each login of the fake lasts an hour.
+	short, err := api.pin(context.Background(), 25*time.Minute+streamLoginMargin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.unpin(short)
+	long, err := api.pin(context.Background(), 55*time.Minute+streamLoginMargin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.unpin(long)
+	api.mu.Lock()
+	rotation := api.rotation
+	api.mu.Unlock()
+	if short == long || rotation != 2 || time.Until(long.LoginExpiresAt()) < 55*time.Minute {
+		t.Fatalf("rotation %d, same client %v", rotation, short == long)
+	}
+}

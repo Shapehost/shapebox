@@ -250,8 +250,8 @@ Configuration (strict JSON; all fields optional; a `stream` block without
 - A session keeps the login it started with for its whole life, cleanup
   included: terminals, desktops and file transfers are bound to the login
   that created them. When the shared client rotates to a new login, the old
-  one stays open until its last session ends. A login that expires during a
-  session fails that session.
+  one stays open until its last session ends. A session starts only on a
+  login valid for its duration plus 10 minutes; the harness rotates first.
 
 Records. Each session is one event, `stream_terminal`, `stream_desktop` or
 `stream_file`, whose seconds are the whole session, and one line in

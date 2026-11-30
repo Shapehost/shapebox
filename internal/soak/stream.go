@@ -198,7 +198,7 @@ func (r *Runner) stream(ctx context.Context, w int, m *fleetMachine, kind stream
 // meanwhile. Control-plane calls take the client lock one at a time; the
 // WebSocket itself runs outside it, so a long session never blocks others.
 func (a *UserAPI) Stream(ctx context.Context, spec streamdriver.Spec) streamdriver.Result {
-	c, err := a.pin(ctx)
+	c, err := a.pin(ctx, spec.Duration+streamLoginMargin)
 	if err != nil {
 		return streamdriver.Result{Kind: spec.Kind, Started: time.Now().UTC(), Error: "login_failed"}
 	}
@@ -206,12 +206,18 @@ func (a *UserAPI) Stream(ctx context.Context, spec streamdriver.Spec) streamdriv
 	return streamdriver.Run(ctx, lockedClient{a, c}, spec)
 }
 
+// streamLoginMargin is the login lifetime a stream session needs beyond its
+// steady duration: setup, the last step and cleanup.
+const streamLoginMargin = 10 * time.Minute
+
 // pin returns the current client for one stream session, rotating first
-// when its request budget is spent.
-func (a *UserAPI) pin(ctx context.Context) (*userclient.Client, error) {
+// when its request budget is spent or its login expires within need. A
+// session cannot log in again (its resources are bound to the login that
+// created them), and a desktop session's lifetime ends with its login.
+func (a *UserAPI) pin(ctx context.Context, need time.Duration) (*userclient.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.client == nil || a.requests >= requestsPerState {
+	if a.client == nil || a.requests >= requestsPerState || time.Until(a.client.LoginExpiresAt()) < need {
 		if err := a.rotateLocked(ctx); err != nil {
 			return nil, err
 		}
