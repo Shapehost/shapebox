@@ -207,10 +207,17 @@ type fakeGW struct {
 	t           *testing.T
 	mu          sync.Mutex
 	terms       map[string]*fakeTerm
-	busy        int  // attaches still refused 4409 (terminal and desktop)
-	dropPending bool // L3: lose the mutation before the guest (gateway never forwards it)
-	reexecute   bool // a broken guest that executes an exact retry again
-	fillLimit   int  // U1: accepted fill frames before the write blocks
+	busy        int    // attaches still refused 4409 (terminal and desktop)
+	dropPending bool   // L3: lose the mutation before the guest (gateway never forwards it)
+	reexecute   bool   // a broken guest that executes an exact retry again
+	fillLimit   int    // U1: accepted fill frames before the write blocks
+	leakLease   bool   // a gateway that forwards the writer lease
+	reattachAs  string // a reattach that opens another session ("session") or epoch ("epoch")
+	replayAs    string // L3: the exact replay's answer status instead of the recorded one
+	blockedAs   string // U1: the blocked write's answer status instead of "unknown"
+	unknownSeq  bool   // U1: an UNKNOWN that leaves its sequence unconsumed
+	unknownEp   string // U1: the epoch the UNKNOWN answer names
+	attaches    int
 	desktops    map[string]bool
 	tickets     int
 	revoked     int
@@ -306,6 +313,16 @@ func (g *fakeGW) terminal(w http.ResponseWriter, r *http.Request, id string) {
 	g.mu.Lock()
 	s := g.terms[id]
 	opened := map[string]any{"status": "running", "session_id": s.id, "agent_epoch": s.epoch, "next_sequence": s.sequence + 1, "next_offset": len(s.output), "first_offset": 0}
+	g.attaches++
+	if g.attaches > 1 && g.reattachAs == "session" {
+		opened["session_id"] = strings.Repeat("9", 32)
+	}
+	if g.attaches > 1 && g.reattachAs == "epoch" {
+		opened["agent_epoch"] = strings.Repeat("b", 32)
+	}
+	if g.leakLease {
+		opened["writer_lease"] = "private-lease"
+	}
 	g.mu.Unlock()
 	write := func(v any) { b, _ := json.Marshal(v); c.Write(context.Background(), websocket.MessageText, b) }
 	write(opened)
@@ -367,6 +384,9 @@ func (g *fakeGW) guest(s *fakeTerm, f terminalFrameT, raw []byte) (map[string]an
 			if s.last["status"] == "unknown" {
 				return s.last, 4422
 			}
+			if g.replayAs != "" {
+				return with("status", g.replayAs, "error_code", "conflict"), 0
+			}
 			return s.last, 0
 		}
 		if f.Sequence != s.sequence+1 && !(g.reexecute && f.Sequence == s.sequence) {
@@ -381,7 +401,16 @@ func (g *fakeGW) guest(s *fakeTerm, f terminalFrameT, raw []byte) (map[string]an
 		if s.raw {
 			s.buffered++
 			if s.buffered > g.fillLimit {
+				if g.blockedAs != "" {
+					return with("status", g.blockedAs, "error_code", "busy"), 0
+				}
+				if g.unknownSeq {
+					s.sequence--
+				}
 				s.last = with("status", "unknown", "error_code", "outcome_unknown")
+				if g.unknownEp != "" {
+					s.last["agent_epoch"] = g.unknownEp
+				}
 				return s.last, 4422
 			}
 		} else if strings.Contains(text, `\114\063\122`) {
@@ -518,7 +547,7 @@ func TestL3ReattachRetriesOneBusyRefusal(t *testing.T) {
 }
 
 func TestU1ReachesUnknownAndTheRetryIsNotRewritten(t *testing.T) {
-	_, c, stop := newFake(t)
+	g, c, stop := newFake(t)
 	defer stop()
 	var out bytes.Buffer
 	if e := u1(context.Background(), c, opts(c, "u1"), &out); e != nil {
@@ -544,6 +573,68 @@ func TestU1ReachesUnknownAndTheRetryIsNotRewritten(t *testing.T) {
 	}
 	if r := byStage["u1_closed"]; r["terminal_status"] != "closed" || r["close"].(map[string]any)["close_code"] != float64(4000) {
 		t.Fatal(r)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, s := range g.terms {
+		if s.raw && s.buffered != g.fillLimit+1 {
+			t.Fatal("the retry reached the guest as a new write:", s.buffered)
+		}
+	}
+}
+
+func TestL3RefusesALeakedLeaseAReplacedSessionAndAnUnacknowledgedReplay(t *testing.T) {
+	for _, c := range []struct {
+		set  func(*fakeGW)
+		want string
+	}{
+		{func(g *fakeGW) { g.reattachAs = "session" }, "original_identity_not_recovered"},
+		{func(g *fakeGW) { g.reattachAs = "epoch" }, "original_identity_not_recovered"},
+		{func(g *fakeGW) { g.replayAs = "rejected" }, "replay_not_acknowledged"},
+		{func(g *fakeGW) { g.leakLease = true }, "writer_lease_exposed"},
+	} {
+		g, cl, stop := newFake(t)
+		pending, _ := sent(t, g, cl)
+		g.mu.Lock()
+		c.set(g)
+		g.mu.Unlock()
+		e := l3Replay(context.Background(), cl, replayOptions(cl, pending), &bytes.Buffer{})
+		stop()
+		if failure(e) != c.want {
+			t.Fatal(c.want, failure(e))
+		}
+	}
+}
+
+func u1Stages(t *testing.T, set func(*fakeGW)) (map[string]map[string]any, error) {
+	g, c, stop := newFake(t)
+	defer stop()
+	set(g)
+	var out bytes.Buffer
+	e := u1(context.Background(), c, opts(c, "u1"), &out)
+	byStage := map[string]map[string]any{}
+	for _, v := range stages(t, &out) {
+		byStage[v["stage"].(string)] = v
+	}
+	return byStage, e
+}
+
+func TestU1RecordsWhatDiffers(t *testing.T) {
+	s, e := u1Stages(t, func(g *fakeGW) { g.blockedAs = "rejected" })
+	if failure(e) != "unexpected_fill_answer" || s["unexpected_fill_answer"]["status"] != "rejected" {
+		t.Fatal(failure(e), s)
+	}
+	s, _ = u1Stages(t, func(g *fakeGW) { g.unknownSeq = true })
+	if s["reattached"]["sequence_consumed"] != false {
+		t.Fatal(s["reattached"])
+	}
+	s, _ = u1Stages(t, func(g *fakeGW) { g.unknownEp = strings.Repeat("c", 32) })
+	if s["unknown_answered"]["same_epoch"] != false || s["unknown_answered"]["same_session"] != true {
+		t.Fatal(s["unknown_answered"])
+	}
+	s, _ = u1Stages(t, func(g *fakeGW) { g.reattachAs = "epoch" })
+	if s["reattached"]["same_epoch"] != false || s["reattached"]["same_session"] != true {
+		t.Fatal(s["reattached"])
 	}
 }
 
