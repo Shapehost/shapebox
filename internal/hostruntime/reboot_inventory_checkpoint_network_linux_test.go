@@ -870,6 +870,100 @@ func inventoryCheckpointNetworkResume(t *testing.T, root, owner string, resume R
 	return proof
 }
 
+// inventoryCheckpointNetworkPartial stages a restricted warm resume's pool
+// claim with the given pool phases and writes only its journal request, as
+// a resume that stopped after prepareCheckpointNetwork leaves them: Resume
+// stages the claim, writes the request and only then prepares the runtime;
+// Close may later release the staged claim. It binds prepared to the
+// staged claim. The records are written by writePool, checkpointDirectory
+// and writeExclusive.
+func inventoryCheckpointNetworkPartial(t *testing.T, root, owner string, resume ResumeCommand, prepared *PersistentOwnership, phases ...string) {
+	t.Helper()
+	id := resume.Identity.OperationID
+	source := resume.Manifest.Network
+	slot := source.Config.Slot%persistentNetworkSlots + 1
+	a := persistentPoolAddresses(slot)
+	staged := poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: slot, Owner: recoveryOwner(*prepared), Uplink: "eth0", CreatedAt: prepared.PreparedAtUTC.Add(-time.Second), HostPolicySHA256: strings.Repeat("c", 64), NamespacePolicySHA256: strings.Repeat("d", 64), HostIfIndex: 13, InnerIfIndex: 2, TapIfIndex: 3, NamespaceDevice: prepared.Namespace.Device, NamespaceInode: prepared.Namespace.Inode, TapMAC: "06:11:22:33:44:66"}
+	for _, phase := range phases {
+		v := staged
+		if phase == "intent" {
+			v = poolBase(staged)
+		}
+		if e := writePool(root, "."+phase+".json", v); e != nil {
+			t.Fatal(e)
+		}
+	}
+	raw, _ := json.Marshal(staged)
+	prepared.NetworkClaimSHA256 = generationDigest(raw)
+	stage := PersistentNetworkStage{GatewayMAC: staged.TapMAC, Version: 1, OperationID: id, ClaimSHA256: prepared.NetworkClaimSHA256, Config: a.PersistentNetworkConfig}
+	target := guestprotocol.NetworkConfig{Slot: slot, GuestCIDR: a.GuestCIDR, Gateway: a.Gateway, MAC: a.MAC, GatewayMAC: stage.GatewayMAC}
+	q := guestprotocol.NetworkRebindRequest{Version: 1, ResumeOperationID: id, ResumeCommandSHA256: resume.SHA256(), RuntimeID: id, GuestBootID: resume.Manifest.Source.GuestBootID, AgentEpoch: source.AgentEpoch, Generation: source.RebindSequence + 1, ClaimSHA256: stage.ClaimSHA256, SourceConfig: source.Config, TargetConfig: target}
+	if !checkpointNetworkRequestValid(resume, stage, q) {
+		t.Fatal("invalid request fixture")
+	}
+	dir, e := checkpointDirectory(filepath.Join(root, "fleet", owner), checkpointNetworkFamily)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = writeExclusive(dir, id+".request.json", checkpointNetworkIntent{1, resume.ManifestSHA256, stage, q}); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// A real retained root holding a launched, never-acknowledged restricted
+// warm resume with a recorded ordinary terminal recovery (CKP-06 N2, the
+// open abandoned-restore question). Its journal holds only the request,
+// and its pool set is the staged claim, unreleased or released by Close.
+// Every other owner rule accepts the closed resume, so this reaches the
+// journal's deferred refusal through validateOwner: it refuses
+// unfinished_checkpoint_network at the request, named before N1's
+// unfinished_restore_network of the same set. Without the journal the set
+// keeps N1's refusal. Inspection changes no byte.
+func TestRebootInventoryCheckpointNetworkTerminalResumeStaysUnfinished(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		phases  []string
+		journal bool
+		reason  string
+		latest  string
+	}{
+		{"staged", []string{"intent", "staged"}, true, RecoveryRefusalUnfinishedCheckpointNetwork, ""},
+		{"released", []string{"intent", "staged", "released"}, true, RecoveryRefusalUnfinishedCheckpointNetwork, ""},
+		{"released_without_journal", []string{"intent", "staged", "released"}, false, RecoveryRefusalUnfinishedRestoreNetwork, "released"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inventoryFixtureRestricted = true
+			t.Cleanup(func() { inventoryFixtureRestricted = false })
+			f := newOrdinaryResumeInventory(t, ordinaryInventoryOptions{network: tc.phases})
+			q := f.q
+			root := q.FleetProfile.Workspace
+			owner := q.Owners[0].OwnerOperationID
+			id := f.id()
+			for _, name := range []string{"fleet", "fleet/" + owner, "persistent-network"} {
+				if e := os.Chown(filepath.Join(root, name), 0, 0); e != nil {
+					t.Fatal(e)
+				}
+			}
+			q.Root.Components[len(q.Root.Components)-1] = inventoryComponent(t, root)
+			if !tc.journal {
+				if e := os.RemoveAll(filepath.Join(root, "fleet", owner, checkpointNetworkFamily)); e != nil {
+					t.Fatal(e)
+				}
+			}
+			before := restoreTreeDigest(t, root)
+			_, err := InspectRecoveryInventory(context.Background(), q)
+			if restoreTreeDigest(t, root) != before {
+				t.Fatal("inspection changed the root")
+			}
+			path := checkpointNetworkPath(owner, id, "request")
+			if tc.latest != "" {
+				path = restorePoolPath(id, tc.latest)
+			}
+			checkpointNetworkRefusal(t, err, tc.reason, path)
+		})
+	}
+}
+
 // checkpointNetworkWarmFixture is the real warm checkpoint fixture of a
 // restricted owner: the source's ordinary pool set (released at suspend),
 // the published checkpoint with its network snapshot, and the completed
