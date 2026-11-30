@@ -467,4 +467,4 @@ it is sent or run.
 | `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `cf586977ce0dad35bc9d57b6f1eebcc6349a14b98374e1961a6c9f33bff04482` |
 | `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
 | `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `92da6e025eeb1d225cc33a81822efba936f88aca142fc182c6e9fae88d974f0d` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `527616d694042de33016f68382c3b2ca0f3e00e78381cc78b79b379fe4122f32` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `19e7813957c7182615d6cc28e979556b4bba1c0f237b6df692e96c1624946214` |

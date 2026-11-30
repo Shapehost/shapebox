@@ -743,6 +743,7 @@ class Kill(StoreFixture):
         self.stop = threading.Event()
         self.freeze_log = []
         self.restart = True
+        self.proof_code = '2'
         self.watch = threading.Thread(target=self.kernel_and_systemd, daemon=True)
         self.watch.start()
         self.addCleanup(self.stop.set)
@@ -764,7 +765,7 @@ class Kill(StoreFixture):
             kills = [k.split(':')[0] for k in p.read_text().split()] if p.exists() else []
             if len(kills) > seen:
                 seen = len(kills)
-                self.unit.update(MainPID='0', ExecMainPID=kills[-1], ExecMainCode='2', ExecMainStatus='9', ActiveState='activating',
+                self.unit.update(MainPID='0', ExecMainPID=kills[-1], ExecMainCode=self.proof_code, ExecMainStatus='9', ActiveState='activating',
                                  SubState='auto-restart')
                 self.save_unit()
                 killed_at = time.monotonic()
@@ -881,6 +882,39 @@ class Kill(StoreFixture):
         self.assertGreaterEqual(time.monotonic() - t, 10)
         self.assertEqual(self.freeze_log, [])
 
+    def race_on_freeze(self, action):
+        def go():
+            while not self.stop.is_set():
+                if (self.cg / 'cgroup.freeze').read_text().strip() == '1':
+                    action()
+                    return
+                time.sleep(0.001)
+        threading.Thread(target=go, daemon=True).start()
+
+    def test_a_result_or_manifest_that_lands_before_the_freeze_is_missed(self):
+        self.journal()
+        self.chunk()
+        self.race_on_freeze(lambda: self.journal(result=True))
+        self.assertEqual(self.kill(3)['verdict'], 'missed:passed')
+        shutil.rmtree(str(self.root / 'run'))
+        self.journal()
+        self.race_on_freeze(lambda: self.s3.put_object('%s/projects/%s/publications/%s/manifest-v1.json' % (PREFIX, PROJECT, PUB), b'{}'))
+        self.assertEqual(self.kill(3)['verdict'], 'missed:passed')
+        self.assertEqual(self.kills(), [])
+
+    def test_a_wrong_kill_proof_is_a_fault(self):
+        self.proof_code = '1'
+        self.restart = False
+        self.journal()
+        self.chunk()
+        v = self.values(NODE_STATE=str(self.state), WAIT_S='10', LAB_CONFIRM='--lab-confirm=a7:%s:%s' % (PUB, RUN))
+        real = ('def kill_main(pid):\n    fd = os.pidfd_open(pid)\n    try:\n        signal.pidfd_send_signal(fd, signal.SIGKILL)\n'
+                '    finally:\n        os.close(fd)\n')
+        d = self.result(self.run_payload('lw9-upload-kill.sh', v, replace=[
+            (real, FAKE_KILL), ('KILL_PROOF_S, RESTART_S = 30, 60', 'KILL_PROOF_S, RESTART_S = 2, 60')]), 4)
+        self.assertEqual(d['verdict'], 'fault')
+        self.assertNotIn('kill_proof', d)
+
     def test_no_restart_is_a_fault(self):
         self.restart = False
         self.journal()
@@ -938,6 +972,8 @@ if action == 'publication-retention':
     out = t
 elif action == 'publication-restore':
     if cp.get('tombstone') and not sc.get('r2_admitted'):
+        if sc.get('r2_adds_machine'):
+            cp['machines'].append({'id': 'mx', 'observed_state': 'pending'})
         save(); sys.stderr.write('API request rejected: %s\n' % sc.get('r2_error', 'conflict')); sys.exit(1)
     m = {'id': 'm%d' % (len(cp['machines']) + 1), 'observed_state': 'pending', 'desired_state': 'running'}
     cp['machines'].append(m)
@@ -1012,7 +1048,7 @@ class A8(unittest.TestCase):
                      ('VMCTL_STATE', str(self.vmctl)), ('PROJECT', 'a b'), ('MACHINE', 'm1')):
             with self.assertRaises((ValueError, OSError), msg=(k, x)):
                 self.m.env(self.environ(**{k: x}))
-        os.chmod(str(self.ev), 0o755)
+        os.chmod(str(self.ev), 0o750)
         with self.assertRaises(ValueError):
             self.m.env(self.environ())
         os.chmod(str(self.ev), 0o700)
@@ -1052,6 +1088,8 @@ class A8(unittest.TestCase):
         self.assertEqual(self.drive()['verdict'], 'fail:r2_not_conflict')
         self.cp(r2_error='conflicting')
         self.assertEqual(self.drive()['verdict'], 'fail:r2_not_conflict')
+        self.cp(r2_adds_machine=True)
+        self.assertEqual(self.drive()['verdict'], 'fail:r2_added_machine')
         self.cp(finish_before_delete=True)
         d = self.drive()
         self.assertEqual((d['verdict'], d['exit']), ('missed:restore_finished', 3))
