@@ -548,6 +548,51 @@ class Observe(unittest.TestCase):
         os.symlink(str(f.fc), str(f.root / 'etc/agents-cloud-services/smoke-profile.json'))
         self.assertIn('smoke profile: not a regular file', f.doc(code=3)['problems'])
 
+    def test_unreadable_or_invalid_host_inputs(self):
+        f = Fixture(self)
+        f.baseline()
+        write(f.root / 'proc/sys/kernel/random/boot_id', 'not-a-boot-id\n')
+        f.uname['release'] = '6.8.0-99-generic'
+        d = f.doc()
+        self.assertEqual((d['host']['boot_id'], d['host']['running_kernel_installed']), ('invalid', False))
+        self.assertEqual(d['decision']['observer']['changed_fields'], ['kernel'])
+        f.uname['release'] = RELEASE
+        for version in ('#89 SMP\x01x', '#89 SMP\x9fx'):
+            f.uname['version'] = version
+            d = f.doc()
+            self.assertIsNone(d['current'])
+            self.assertIn('kernel string is not bounded text', d['current_unverified'])
+            self.assertEqual(d['decision']['observer']['state'], 'unverified')
+        f.uname['version'] = VERSION
+        os.chmod(str(f.root / 'etc/machine-id'), 0o644)
+        for content, problem in (('NOT-HEX\n', 'machine-id: invalid machine identity'), ('A' * 32 + '\n', 'machine-id: invalid machine identity')):
+            write(f.root / 'etc/machine-id', content)
+            d = f.doc(code=3)
+            self.assertEqual(d['problems'], [problem])
+            self.assertEqual(d['decision']['observer']['state'], 'unverified')
+        os.remove(str(f.root / 'etc/machine-id'))
+        self.assertEqual(f.doc(code=3)['problems'], ['machine-id: FileNotFoundError'])
+        write(f.root / 'etc/machine-id', MID + '\n')
+        write(f.root / 'proc/cpuinfo', CPU_VECTOR.replace('vendor_id\t: GenuineIntel\n', '', 1))
+        self.assertEqual(f.doc(code=3)['problems'], ['cpuinfo: incomplete x86 CPU identity'])
+        os.remove(str(f.root / 'proc/cpuinfo'))
+        self.assertEqual(f.doc(code=3)['problems'], ['cpuinfo: FileNotFoundError'])
+
+    def test_a_verified_file_under_another_pin_is_still_unverified(self):
+        f = Fixture(self)
+        b = f.baseline()
+        write(f.fc, b'firecracker v1.17.0\n', 0o755)
+        new = sha(b'firecracker v1.17.0\n')
+        f.profile({'firecracker': {'path': str(f.fc), 'sha256': new}, 'jailer': {'path': str(f.jailer), 'sha256': f.jailer_sha}})
+        d = f.doc()
+        a = d['inputs']['artifacts']['firecracker']
+        self.assertEqual((a['matches_pin'], a['pin_is_v1_16_0']), (True, False))
+        self.assertIsNone(d['current'])
+        self.assertEqual(d['current_unverified'], ['firecracker pin is not the v1.16.0 pin'])
+        self.assertEqual((d['decision']['observer']['state'], d['decision']['observer']['baseline_sha256']), ('unverified', b['stack_sha256']))
+        f.profile({'firecracker': {'path': str(f.fc), 'sha256': new.upper()}, 'jailer': {'path': str(f.jailer), 'sha256': f.jailer_sha}})
+        self.assertIn('smoke profile: firecracker artifact is not a path and a SHA-256', f.doc(code=3)['problems'])
+
     def test_unsafe_or_invalid_baselines_are_unverified_never_unbaselined(self):
         f = Fixture(self)
         good = f.stack()

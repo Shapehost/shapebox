@@ -233,7 +233,8 @@ def mount_points():
     for line in raw.splitlines():
         parts = line.split(' ')
         if len(parts) > 4:
-            points.add(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), parts[4]))
+            # No octal escape to decode: PATH admits none of the characters mountinfo escapes.
+            points.add(parts[4])
     return points
 
 
