@@ -1,9 +1,16 @@
 # Reboot registration of deleted owners (design)
 
-**Status:** design only. This document changes no code, wire format, schema or
-on-disk layout. The implementation is a separate reviewed PR (CP and migration
-first, then the helper; §7). It closes [CKP-99](security/findings-register.md#ckp-99)
-and asks for the [CKP-38](security/findings-register.md#ckp-38) decision (§4).
+**Status:** implemented in #821 (slice D1 of
+[reboot-inventory-remaining-families.md](design/reboot-inventory-remaining-families.md)).
+The CP half, the migration and the helper half ship in one PR. The migration is
+**0086**, not 0069 (§3.4), because 0069–0085 were taken first. The readings that
+implementation records are in the remaining-families design's D1 status. In short:
+the §2.4 allowlist is used exactly as written, so the later `guest-files` and
+`exec-retirement` families refuse beside a completed delete. The design closes
+[CKP-99](security/findings-register.md#ckp-99) and asks for the
+[CKP-38](security/findings-register.md#ckp-38) decision (§4), which is still open. The
+class never reads `disk_released_at`, so it holds under either answer. Citations below
+are against the design base and were not re-pinned.
 
 Citations are `path:line` at `8973baa7` (`codex/network-retention-integration`)
 unless marked **#598**, which means PR #598's head `56527ce1`
