@@ -9,7 +9,7 @@ independent host (decision D-01), and what needs another owner decision.
 
 Sources: the tracker's M0, M2 and M4 tables and exit gates
 (`docs/implementation-tracker.md:397-418`, `:437-451`, `:469-481`), decisions
-D-01 to D-06 (`:574-583`), the [lab evidence plan](../lab-evidence-plan.md)
+D-01 to D-06 (`:580-585`), the [lab evidence plan](../lab-evidence-plan.md)
 (LW1–LW18), the [findings register](../security/findings-register.md), the
 [M0 baseline and compatibility report](m0-baseline-and-compatibility-2026-11-17.md),
 the [execution order](../runbooks/milestone-execution-order.md), the
@@ -33,7 +33,7 @@ not close any of them.
 ## Constraints shared by all three milestones
 
 1. **lab02 is not free yet.** It is running M5 step 5 with `REV_S4`. W2‴ passed
-   (open PR #827), and W3‴–W5‴, W6 and the M5-H9 purge still follow. Every LW
+   (#827, merged after this audit's base), and W3‴–W5‴, W6 and the M5-H9 purge still follow. Every LW
    window starts after W6 and the purge ([plan, inputs](../lab-evidence-plan.md#inputs-and-assumptions)).
    The first act after that is LW1: build release N and install it fresh. Most
    of the single-host lab work below needs source merged after `REV_S3`, so it
@@ -45,9 +45,11 @@ not close any of them.
    independent compute ([execution order, evidence boundaries](../runbooks/milestone-execution-order.md#evidence-boundaries)).
 3. **Parent disk is the binding single-host resource.** On 28 Nov the M-C stop
    rule measured a margin of 21.70 GiB below the 30 GiB floor: 99.49 GB
-   available minus 76.19 GB of lab02 thin-disk growth still to come. Another
-   project's container was writing heavily at the time
-   ([M-C report](m5-lab02-mc-2026-11-28.md), lines 68 and 284-291). On 30 Nov,
+   available minus 76.19 GB of lab02 thin-disk growth still to come. The
+   parent's free space had fallen 12.1 GB in 70 minutes; the window did not
+   observe which tenant wrote it, but the earlier approval had named another
+   project's PostgreSQL container as a heavy writer
+   ([M-C report](m5-lab02-mc-2026-11-28.md), lines 61-68 and 284-291). On 30 Nov,
    after the M-C accept-loss teardown, P had 289,520,857,088 B available
    ([part L report](m5-lab02-purge-l-mc-2026-11-30.md), line 146). Any
    lab03 (H-VM2), MinIO VM (H-OBJ) or Android-sized VM must be budgeted against
@@ -82,7 +84,7 @@ Not in the gate text, but blocking the M0 sign-off:
 
 - **M0-04, M0-05, M0-07 and M0-08 are IN_PROGRESS with no remaining list.**
   Their last tracker notes date from 6 Nov (`docs/implementation-tracker.md:733`,
-  `:751`, `:757`, `:759`). Much of their scope has since been covered by M2 and
+  `:751`, `:759`). Much of their scope has since been covered by M2 and
   M5 evidence: managed checkpoints, I/O drain, clock correction, session
   recovery and the M5-05 matrices. What is still missing is mostly active-I/O
   crash consistency (CKP-33, LW5/LW13), reclamation timing under sustained
@@ -157,8 +159,9 @@ Android to the dedicated host instead.
 ### M0 (d) Estimate
 
 - **Single-host part:** about 1.5–2 weeks of lab calendar once LW1 can start:
-  LW1 1 day, LW8 disk 1–2 days, LW7 1 day. Budget one rerun, because three of
-  the four earlier product-path 100-cycle attempts failed. Docs and tooling
+  LW1 1 day, LW8 disk 1–2 days, LW7 1 day. Budget one rerun, because every
+  earlier product-path 100-cycle attempt failed (the three managed disk runs
+  and the d03d network run). Docs and tooling
   (runbook, identity pin, boot and latency tools, the evidence map): about
   1 week of source work, in parallel, starting now.
 - **Second-host part:** about 2.5–4 weeks after the host is handed over.
@@ -186,7 +189,7 @@ IN_PROGRESS. The tracker's estimate is about 73%.
 | Enforce capacity | CP side: filters, transactional reservations, no overcommit, checkpoint headroom, the 64-way and exact-fit races ([#323](https://github.com/ccycv/agents-cloud/pull/323), simulated nodes). The ancestor cgroup admission fence is source-only (#701, INS-04 partial). The host-side pre-launch `MemAvailable` check has never been exercised (LNX-04) | **Partial** | **Yes.** LNX-04 and the INS-04 drill are per-host checks, so they run on lab02 in LW4 and LW7. [Scheduling evidence](../scheduling-capacity-evidence.md#still-requires-two-physical-hosts-m2-gate) lists the host-side check under "two physical hosts", but nothing in it needs a second host | Placement spill and races across two real nodes (LNX-05) |
 | Enforce project isolation | API: cross-project denial passed in M3 rerun 9 (single host); the cross-node and cross-project matrices are source tests (SEC-05, SEC-63 fixed). Network: two-guest bounded evidence ([concurrent runtime](m2-concurrent-networked-runtime-2026-11-11.md)); per-VM limits (#410) proven only in kernel namespaces | **Partial** | **Yes.** LW6 hostile-guest IPv4/IPv6 run (SEC-02 part, SEC-25, the single-host half of LNX-03). The runbook is drafted and NOT DRILLED; it still needs a reviewed raw-frame guest probe (gap G1) | Isolation between projects on separate hosts (the two-host half of LNX-03) |
 | Safely retry interrupted creates | CP side: crash before commit, lost response or ack, ack without observation, stale or foreign command rejection, all proven on PostgreSQL (#323). Helper side: explicit recovery for a create that died between its start intent and its started record ([#683](https://github.com/ccycv/agents-cloud/pull/683)), plus the process-death, power-loss and I/O-fault matrices with a fake kernel side ([step map](../lnx-01-interrupted-create.md)). The installed procedure and its `lab-create-kill` trigger exist ([LW4 runbook](../runbooks/lw4-create-family-kills.md), #770), NOT DRILLED | **Partial (source)** | **Mostly yes.** Every helper and node-agent kill point, recovery and absence check runs on one host in LW4. The power-loss kill points need H-PWR and run in LW13; the cross-boot outcome is LNX-02 | **LNX-17**: rescheduling an interrupted create onto another host after a host fault. **LNX-18 and LNX-19**: recovery refuses these two windows and the host stays fenced. They need decision N3 and then source work |
-| Remove resources without leaks | One host: [machine deletion](m2-machine-deletion-2026-11-11.md), [running delete](m2-running-delete-2026-11-11.md), rerun 9 deleted 3/3, and the M3/M5 teardowns with parent comparison. No installed leak check after an interrupted create | **Partial** | **Yes.** LW4 absence checks per kill point (TAP, netns, veth, nft, claim, cgroup, disks, jail, records, reservation). LW14 revocation and teardown (blocked on CKP-02 T3) | The same checks on host B, and on both hosts after a cross-host reschedule |
+| Remove resources without leaks | One host: [machine deletion](m2-machine-deletion-2026-11-11.md), [running delete](m2-running-delete-2026-11-11.md), rerun 9 deleted 3/3, and the M3/M5 teardowns with parent comparison. No installed leak check after an interrupted create | **Partial** | **Yes.** LW4 absence checks per kill point (TAP, netns, veth, nft, claim, cgroup, disks, jail, records, reservation). LW14 revocation and teardown (CKP-02 T3 merged in #760 but not drilled; the lab plan still lists it as unbuilt) | The same checks on host B, and on both hosts after a cross-host reschedule |
 
 Other M2 task remainders the gate does not name: M2-02 desktop rebuild for
 release N (LAB-21); M2-03 serial diagnostics and bounded cancellation of a
@@ -238,7 +241,8 @@ gate evidence.
 - **H-HOST (D-01)**: LNX-05, LNX-17 and the two-host half of LNX-03.
 - **N3**: LNX-18 and LNX-19 safety rules.
 - **H-PWR**: power-loss kill points (LW13).
-- **CKP-02 T3 source**: the LW14 teardown.
+- **CKP-02 T3 drill**: the LW14 teardown. The T3 source merged in #760
+  (27 Nov); the lab plan's "T3 is not built" note is stale.
 
 ### M2 (d) Estimate
 
