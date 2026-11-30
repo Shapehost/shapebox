@@ -706,6 +706,7 @@ func TestTeardownRecordBindings(t *testing.T) {
 		"receipt paths":           func(rc, m map[string]any) { rc["install_paths_absent"] = false },
 		"receipt accounts":        func(rc, m map[string]any) { rc["accounts_removed"] = []string{"a"} },
 		"receipt not unmounted":   func(rc, m map[string]any) { rc["m5"].(map[string]any)["lab_fs_unmounted"] = false },
+		"receipt loop attached":   func(rc, m map[string]any) { rc["m5"].(map[string]any)["loop_detached"] = false },
 		"receipt image kept":      func(rc, m map[string]any) { rc["m5"].(map[string]any)["image_removed"] = false },
 		"receipt secret purge":    func(rc, m map[string]any) { rc["m5"].(map[string]any)["secret_purge"] = "purged" },
 		"receipt no abandon":      func(rc, m map[string]any) { delete(rc["m5"].(map[string]any), "abandon") },

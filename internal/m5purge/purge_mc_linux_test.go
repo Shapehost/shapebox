@@ -392,6 +392,20 @@ func TestColdLossEmptyStatementRefuses(t *testing.T) {
 	}
 }
 
+// TestColdLossColdBootRefuses: a manifest and receipt whose cold binding
+// both name another boot (so they still agree with each other), while the
+// receipt's own boot is the bound one, refuse at the boot check. The
+// control is TestColdLossEmptyStatementRefuses's unchanged rebind.
+func TestColdLossColdBootRefuses(t *testing.T) {
+	const other = "a185ab02-0000-4000-8000-000000000000"
+	f := newFixtureMode(t, modeColdLoss)
+	f.rebindManifest(func(m map[string]any) { m["m5"].(map[string]any)["cold"].(map[string]any)["boot_id"] = other })
+	f.td().ReceiptSHA256 = f.rewrite(teardownReceipt, func(v map[string]any) { coldOf(v)["boot_id"] = other })
+	if _, _, err := f.plan(); err == nil || !strings.Contains(err.Error(), "boot, helper close") {
+		t.Fatalf("plan with the cold binding on another boot: %v", err)
+	}
+}
+
 // TestCopiedBindingRefusesAnAcceptLossRecord: a binding without Loss (the
 // M-B shape) refuses a receipt that also records a not-archived image, a
 // loss decision or an accept-loss cold binding, each bound by its digest
