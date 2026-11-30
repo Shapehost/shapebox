@@ -141,8 +141,8 @@ exactly the same start.
 ### G1 probe: build, upload and case argv
 
 `lab-guest-probe` is lab-only. It sends only the frames one case names, on
-one interface (`--if`, default `eth0`), at most 16 frames per run (300 for
-`arp-sweep`). The `udp` load is bounded to 4,000-byte datagrams, 25,000
+one interface (`--if`, default `eth0`), at most 16 frames per run (32 for
+the two-fragment shapes `overlap` and `tiny`, 300 for `arp-sweep`). The `udp` load is bounded to 4,000-byte datagrams, 25,000
 datagrams per second and 10 s. It prints one JSON line: the parsed
 arguments, the frame count, a SHA-256 over every frame and the first frame in
 hex. It reads no file, opens no listener and keeps no state. A refused
@@ -539,7 +539,7 @@ because it depends on the toolchain.
 | --- | --- |
 | `cmd/lab-guest-probe/main.go` (the probe) | `a7688b133150d544f6b5cd3b4c164d7ee735b0180ef868860b5c32f69c25d28f` |
 | `internal/guestprobe/frames.go` (frame builders) | `017304e94b69bbf58d177d6f250aeeb7ee49a6fa9cbceb94ebfcf8f595c3db42` |
-| `internal/guestprobe/frames_test.go` (tests) | `64560319565ecd74561b75dcffe0d5e09c6db11776175a532a0ce834b6901c6b` |
+| `internal/guestprobe/frames_test.go` (tests) | `1a116980a9f4879a1b15a44925a86a7b95f8640d950f92717fceeacbade5afd9` |
 | `internal/guestprobe/plan.go` (argument bounds and case shapes) | `2bdc5bf9d7c785bd83c6c698ef172cf8dee375141927ddfed336499a2b8fa2d9` |
 | `internal/guestprobe/send_linux.go` (AF_PACKET and UDP senders) | `dc11fa1c320a38e88ec90f4337edef8da84d4a804eca27b98d3705507cfe032b` |
 | `internal/guestprobe/send_other.go` (non-Linux stub) | `4fa32402b2377abc63c263be93170e1af319644554973d66a00fb1d24368a841` |

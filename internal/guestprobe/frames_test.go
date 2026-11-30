@@ -286,6 +286,8 @@ func TestParseRefusesOutOfBoundsAndUnknownInput(t *testing.T) {
 		{"ipv4", "--shape", "option-rr", "--lsrr-hop", "10.0.0.1", "--eth-src", m, "--eth-dst", gw, "--src", "10.0.0.2", "--dst", "1.1.1.1"},
 		{"ipv4", "--shape", "option-rr", "--eth-src", m, "--src", "10.0.0.2", "--dst", "1.1.1.1"},
 		{"ipv4", "--shape", "option-rr", "--dport", "0", "--eth-src", m, "--eth-dst", gw, "--src", "10.0.0.2", "--dst", "1.1.1.1"},
+		{"ipv4", "--shape", "option-rr", "--count", "17", "--eth-src", m, "--eth-dst", gw, "--src", "10.0.0.2", "--dst", "1.1.1.1"},
+		{"ipv6", "--kind", "echo", "--count", "17", "--eth-src", m, "--src", "fe80::1", "--dst", "ff02::1"},
 		{"udp", "--dst", "1.1.1.1:53", "--size", "4001", "--rate", "10", "--duration", "1s"},
 		{"udp", "--dst", "1.1.1.1:53", "--size", "1", "--rate", "25001", "--duration", "1s"},
 		{"udp", "--dst", "1.1.1.1:53", "--size", "1", "--rate", "10", "--duration", "11s"},
@@ -299,6 +301,26 @@ func TestParseRefusesOutOfBoundsAndUnknownInput(t *testing.T) {
 	for _, b := range bad {
 		if _, e := Parse(b); e == nil {
 			t.Errorf("accepted %q", b)
+		}
+	}
+}
+
+// The largest run of each frame command: --count 16, and two frames per count
+// for the fragment shapes.
+func TestFrameCountBoundsPerRun(t *testing.T) {
+	m, gw := own.String(), gwMAC.String()
+	cases := []struct {
+		args   []string
+		frames int
+	}{
+		{[]string{"ipv4", "--shape", "overlap", "--count", "16", "--eth-src", m, "--eth-dst", gw, "--src", "10.0.0.2", "--dst", "1.1.1.1"}, 32},
+		{[]string{"ipv4", "--shape", "option-rr", "--count", "16", "--eth-src", m, "--eth-dst", gw, "--src", "10.0.0.2", "--dst", "1.1.1.1"}, 16},
+		{[]string{"ipv6", "--kind", "echo", "--count", "16", "--eth-src", m, "--src", "fe80::1", "--dst", "ff02::1"}, 16},
+	}
+	for _, c := range cases {
+		r, e := Parse(c.args)
+		if e != nil || len(r.Frames) != c.frames {
+			t.Fatal(c.args, e, len(r.Frames))
 		}
 	}
 }
