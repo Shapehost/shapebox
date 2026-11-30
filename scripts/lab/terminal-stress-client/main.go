@@ -53,7 +53,7 @@ func parse(args []string) (options, error) {
 	f.DurationVar(&o.duration, "duration", 60*time.Second, "stress time 10s..120s")
 	f.StringVar(&o.scope.Run, "run", "", "window run ID")
 	f.StringVar(&o.scope.Boot, "boot-id", "", "lab02 boot ID observed before the case")
-	f.StringVar(&o.scope.Confirm, "lab-confirm", "", "--lab-confirm=s1:<machine>:<run>")
+	f.StringVar(&o.scope.Confirm, "lab-confirm", "", "exactly s1:<machine>:<run>")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return o, faultclient.ErrInvalid
 	}

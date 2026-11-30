@@ -1,0 +1,559 @@
+"""Tests for the fault-matrix P1 and N1 lab02 payloads in scripts/lab/m3_fault_psvn/.
+
+Run from the repository root (Mac /bin/bash 3.2, python3 3.9+):
+  python3 -B -m unittest discover -s scripts/lab -p test_m3_fault_psvn_payloads.py
+
+The payloads need root on lab02. These tests check that a missing or malformed
+prepended value, a wrong host, boot or confirmation is refused before anything
+runs, then run them past the host check on a relocated temporary root (fake
+/etc, /sys, /proc, /run) with fake id, systemctl, ss and nft:
+
+- P1 against a fake guest file-stream bridge on the fixture's vsock socket that
+  follows the real bridge's framing rules (internal/guestfilestream/wire.go,
+  internal/guestfilestreambridge/bridge.go), and against bridges that accept
+  what they must refuse (the payload must report UNEXPECTED_ACCEPT);
+- N1 with a fake nft that keeps its table in a file: the one table, its rule,
+  the hold, the removal, the signal path and MODE=remove.
+The real guest bridge is exercised by scripts/lab/p1bridgeharness (Linux).
+"""
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+LAB = Path(__file__).resolve().parent
+DIR = LAB / 'm3_fault_psvn'
+BASH = '/bin/bash'
+LAB02_UUID = 'cb9d447f-5fc1-4e42-9358-4db0d7925d83'
+BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
+GUEST_BOOT = '0b3b1c55-2a4f-4c5e-9d0e-1f2a3b4c5d6e'
+EPOCH = 'e' * 32
+RUN = 'lw2-20261201-t1'
+VM = 'a' * 32
+PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|sys|proc|run)(?=/)')
+META_MAX = 16 << 10
+CHUNK = 64 << 10
+REQUEST_KEYS = {'version', 'operation', 'discovery', 'command', 'descriptor', 'expires_at', 'renew'}
+COMMAND_KEYS = {'version', 'guest_boot_id', 'agent_epoch', 'project_id', 'machine_id', 'assignment_id', 'start_operation_id',
+                'start_command_sha256', 'node_id', 'node_generation_sha256', 'machine_generation', 'assignment_epoch',
+                'transfer_id', 'action', 'name', 'size', 'max_bytes', 'content_sha256', 'issued_at', 'expires_at'}
+
+
+def text(name):
+    return (DIR / name).read_text()
+
+
+def write(path, content, mode=0o644):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    os.chmod(str(path), mode)
+
+
+def plain(name, values):
+    header = ''.join('%s=%s\n' % (k, shlex.quote(v)) for k, v in values.items())
+    env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': tempfile.gettempdir(), 'LC_ALL': 'C'}
+    return subprocess.run([BASH, '-c', header + text(name)], capture_output=True, text=True, timeout=30, env=env)
+
+
+class Root:
+    """A short relocated root (AF_UNIX paths are limited to ~104 bytes) and fake binaries."""
+
+    def __init__(self, test):
+        self.dir = Path(tempfile.mkdtemp(prefix='fm', dir='/tmp'))
+        test.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.root, self.bin, self.fake = self.dir / 'r', self.dir / 'b', self.dir / 'f'
+        for d in (self.root, self.bin, self.fake):
+            d.mkdir()
+        write(self.root / 'etc/hostname', 'agents-cloud-m0-02\n')
+        write(self.root / 'sys/class/dmi/id/product_uuid', LAB02_UUID.upper() + '\n')
+        write(self.root / 'proc/sys/kernel/random/boot_id', BOOT + '\n')
+        write(self.bin / 'id', '#!/bin/sh\necho "${FAKE_UID:-0}"\n', 0o755)
+        self.env = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'HOME': str(self.dir), 'LC_ALL': 'C', 'FAKE': str(self.fake)}
+
+    def compose(self, name, values):
+        t = PATH_RE.sub(lambda m: str(self.root) + m.group(0), text(name))
+        t = t.replace("NFT = '/usr/sbin/nft'", 'NFT = %r' % str(self.bin / 'nft'))
+        return ''.join('%s=%s\n' % (k, shlex.quote(v)) for k, v in values.items()) + t
+
+    def popen(self, name, values, extra=None):
+        return subprocess.Popen([BASH, '-c', self.compose(name, values)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=dict(self.env, **(extra or {})))
+
+    def run(self, name, values, extra=None, timeout=120):
+        p = self.popen(name, values, extra)
+        out, err = p.communicate(timeout=timeout)
+        return p.returncode, out, err
+
+
+def doc_of(out):
+    lines = [l for l in out.splitlines() if l.startswith('{')]
+    assert len(lines) == 1, out
+    return json.loads(lines[0])
+
+
+# ------------------------------------------------------------------ fake bridge
+class FakeBridge:
+    """The guest side of vsock port 1026, after the real bridge's rules.
+
+    flaws: names of checks this bridge skips (to prove the payload notices)."""
+
+    def __init__(self, path, flaws=()):
+        self.path, self.flaws = str(path), set(flaws)
+        self.transfers, self.published = {}, {}
+        self.connections = 0
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(self.path)
+        self.sock.listen(16)
+        self.stop = False
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stop = True
+        self.sock.close()
+
+    def serve(self):
+        while not self.stop:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.conn, args=(c,), daemon=True).start()
+
+    @staticmethod
+    def exact(c, n):
+        b = b''
+        while len(b) < n:
+            part = c.recv(n - len(b))
+            if not part:
+                raise EOFError
+            b += part
+        return b
+
+    def meta(self, c):
+        (n,) = struct.unpack('>I', self.exact(c, 4))
+        if n == 0 or n > META_MAX:
+            raise ValueError
+        v = json.loads(self.exact(c, n).decode())
+        if not isinstance(v, dict):
+            raise ValueError
+        return v
+
+    def send(self, c, v):
+        b = json.dumps(v).encode()
+        c.sendall(struct.pack('>I', len(b)) + b)
+
+    def valid(self, q):
+        if 'unknown' not in self.flaws and (set(q) - REQUEST_KEYS or set(q.get('command') or {}) - COMMAND_KEYS):
+            return False
+        if q.get('version') != 2 or q.get('operation') not in ('discover', 'prepare', 'write', 'commit', 'lookup', 'release'):
+            return False
+        exp = time.mktime(time.strptime(q['expires_at'], '%Y-%m-%dT%H:%M:%SZ')) - time.timezone
+        if exp <= time.time() and 'expired' not in self.flaws:
+            return False
+        if q['operation'] in ('write', 'commit'):
+            d, cmd = q.get('descriptor') or {}, q.get('command') or {}
+            if (d.get('size') != cmd.get('size') or d.get('content_sha256') != cmd.get('content_sha256')) and 'descriptor' not in self.flaws:
+                return False
+        return True
+
+    def conn(self, c):
+        self.connections += 1
+        c.settimeout(5)
+        try:
+            line = b''
+            while not line.endswith(b'\n'):
+                line += self.exact(c, 1)
+            if line != b'CONNECT 1026\n':
+                return
+            c.sendall(b'OK 1073741824\n')
+            raw = self.meta(c)
+            if not self.valid(raw):
+                return
+            self.handle(c, raw)
+        except (EOFError, ValueError, OSError, KeyError):
+            pass
+        finally:
+            c.close()
+
+    def reply(self, c, q, status=None, discovery=None):
+        v = {'version': 2, 'request_sha256': hashlib.sha256(json.dumps(q, sort_keys=True).encode()).hexdigest(), 'accepted': True}
+        if status is not None:
+            v['status'] = status
+        if discovery is not None:
+            v['discovery'] = discovery
+        self.send(c, v)
+
+    def handle(self, c, q):
+        op = q['operation']
+        if op == 'discover':
+            d = dict(q['discovery'], guest_boot_id='', agent_epoch='')
+            self.reply(c, q, discovery={'version': 2, 'discovery': d, 'request_sha256': 'x' * 64, 'guest_boot_id': GUEST_BOOT, 'agent_epoch': EPOCH})
+            return
+        cmd = q['command']
+        tid = cmd['transfer_id']
+        t = self.transfers.get(tid)
+        desc = {'version': 2, 'transfer_id': tid, 'command_sha256': hashlib.sha256(json.dumps(cmd, sort_keys=True).encode()).hexdigest(),
+                'size': cmd['size'], 'content_sha256': cmd['content_sha256']}
+        if op == 'prepare':
+            self.transfers[tid] = {'state': 'intent', 'cmd': cmd}
+            self.reply(c, q, status={'command': cmd, 'state': 'reserved', 'descriptor': desc})
+        elif op == 'lookup':
+            self.reply(c, q, status={'command': cmd, 'state': t['state'] if t else 'absent'})
+        elif op == 'release':
+            if t is None:
+                return
+            t['state'] = 'released'
+            self.reply(c, q, status={'command': cmd, 'state': 'released'})
+        elif op == 'commit':
+            if t is None or (t['state'] != 'prepared' and 'commit' not in self.flaws):
+                return
+            t['state'] = 'committed'
+            self.published[cmd['name']] = cmd['size']
+            self.reply(c, q, status={'command': cmd, 'state': 'committed', 'descriptor': desc,
+                                     'receipt': {'state': 'committed'}})
+        elif op == 'write':
+            if t is None:
+                return
+            self.reply(c, q)
+            t['state'] = 'allocated'
+            if self.receive(c, q['descriptor']):
+                t['state'] = 'prepared'
+                self.send(c, {'command': cmd, 'state': 'prepared', 'descriptor': q['descriptor']})
+
+    def receive(self, c, d):
+        h, off = hashlib.sha256(), 0
+        while True:
+            try:
+                seq, size = struct.unpack('>QI', self.exact(c, 12))
+            except EOFError:
+                return 'eof' in self.flaws and off == d['size'] and h.hexdigest() == d['content_sha256']
+            if (seq != off and 'offset' not in self.flaws) or (size > CHUNK and 'chunk' not in self.flaws) or \
+                    (size > d['size'] - off and 'overrun' not in self.flaws):
+                return False
+            if size == 0:
+                return (off == d['size'] or 'short' in self.flaws) and (h.hexdigest() == d['content_sha256'] or 'digest' in self.flaws)
+            b = self.exact(c, size)
+            h.update(b)
+            off += size
+
+
+class P1Text(unittest.TestCase):
+    def test_parses(self):
+        self.assertEqual(subprocess.run([BASH, '-n', str(DIR / 'p1-guest-parser.sh')]).returncode, 0)
+
+    def test_refuses_bad_values_before_anything_runs(self):
+        good = {'BOOT_ID': BOOT, 'RUN': RUN, 'VM': VM, 'LAB_CONFIRM': '--lab-confirm=p1:%s:%s' % (VM, RUN)}
+        bad = [('BOOT_ID', BOOT.upper()), ('BOOT_ID', ''), ('RUN', 'lw7-20261201-t1'), ('RUN', RUN + '-x'), ('RUN', 'lw2-20261201-'),
+               ('VM', VM.upper()), ('VM', VM[:-1]), ('LAB_CONFIRM', '--lab-confirm=p1:%s:%s ' % (VM, RUN)),
+               ('LAB_CONFIRM', '--lab-confirm=n1:%s:%s' % (VM, RUN)), ('LAB_CONFIRM', '')]
+        for key, value in bad:
+            r = plain('p1-guest-parser.sh', dict(good, **{key: value}))
+            self.assertEqual(r.returncode, 2, (key, value))
+            self.assertTrue(r.stdout.startswith('refused: '), r.stdout)
+        r = plain('p1-guest-parser.sh', good)  # the Mac is not lab02, or not root
+        self.assertEqual(r.returncode, 2)
+        self.assertRegex(r.stdout, r'^refused: (run as root|not lab02)')
+
+    def test_never_sends_to_another_socket(self):
+        body = text('p1-guest-parser.sh')
+        self.assertEqual(body.count('s.connect('), 1)
+        self.assertIn("SOCK = '/proc/%d/root/vsock.sock' % vmms[0]", body)
+        for word in ('subprocess', 'os.system', 'cookie', 'password', 'O_TRUNC'):
+            self.assertNotIn(word, body)
+
+
+class P1Run(unittest.TestCase):
+    def setUp(self):
+        self.r = Root(self)
+        H = self.r.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service'
+        write(H / 'persistent' / VM / 'cgroup.procs', '4242\n4243\n')
+        write(self.r.root / 'proc/4242/comm', 'firecracker\n')
+        write(self.r.root / 'proc/4243/comm', 'fc_vcpu 0\n')
+        (self.r.root / 'proc/4242/root').mkdir(parents=True)
+        self.sock = self.r.root / 'proc/4242/root/vsock.sock'
+        self.values = {'BOOT_ID': BOOT, 'RUN': RUN, 'VM': VM, 'LAB_CONFIRM': '--lab-confirm=p1:%s:%s' % (VM, RUN)}
+
+    def bridge(self, flaws=()):
+        b = FakeBridge(self.sock, flaws)
+        self.addCleanup(b.close)
+        return b
+
+    def test_strict_guest_refuses_every_case(self):
+        b = self.bridge()
+        code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict']), (0, 'guest_refused'), (out, err))
+        self.assertEqual(d['cases_total'], 16)
+        self.assertEqual(d['cases_ok'], 16)
+        self.assertTrue(d['control']['committed'])
+        self.assertEqual(list(b.published), ['lw2-p1-t1-control'])
+        names = [c['case'] for c in d['cases']]
+        self.assertEqual(len(set(names)), 16)
+        for c in d['cases']:
+            if c['case'].startswith('stream_'):
+                self.assertEqual((c['commit_reply'], c['release']), ('none', 'released'), c)
+        self.assertTrue((self.r.root / 'run/agents-cloud-lab/lw2-p1' / RUN / 'started.json').exists())
+        # Never twice for one RUN.
+        code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+        self.assertEqual((code, doc_of(out)['verdict']), (2, 'refused'))
+
+    def test_a_guest_that_accepts_malformed_bytes_is_reported(self):
+        for flaws, case in (({'digest'}, 'stream_wrong_digest'), ({'short', 'digest'}, 'stream_truncated'),
+                            ({'eof'}, 'stream_missing_terminal'), ({'offset'}, 'stream_offset_gap'), ({'chunk'}, 'stream_oversize_chunk'),
+                            ({'overrun', 'short', 'digest'}, 'stream_overrun'), ({'commit'}, 'stream_truncated')):
+            with self.subTest(flaws=sorted(flaws)):
+                shutil.rmtree(str(self.r.root / 'run'), True)
+                if self.sock.exists():
+                    self.sock.unlink()
+                b = self.bridge(flaws)
+                code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+                d = doc_of(out)
+                self.assertEqual((code, d['verdict']), (3, 'UNEXPECTED_ACCEPT'), (flaws, out, err))
+                bad = [c['case'] for c in d['cases'] if not c['ok']]
+                self.assertIn(case, bad)
+                b.close()
+
+    def test_a_guest_that_answers_malformed_metadata_is_reported(self):
+        for flaw, case in (('unknown', 'meta_unknown_field'), ('expired', 'meta_expired_request'),
+                           ('descriptor', 'stream_descriptor_mismatch')):
+            with self.subTest(flaw=flaw):
+                shutil.rmtree(str(self.r.root / 'run'), True)
+                if self.sock.exists():
+                    self.sock.unlink()
+                b = self.bridge({flaw})
+                code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+                d = doc_of(out)
+                self.assertEqual(code, 3, (flaw, out, err))
+                self.assertIn(case, [c['case'] for c in d['cases'] if not c['ok']])
+                b.close()
+
+    def test_target_must_be_exactly_one_vmm_with_a_socket(self):
+        code, out, _ = self.r.run('p1-guest-parser.sh', self.values)  # no socket yet
+        self.assertEqual((code, doc_of(out)['refused']), (2, 'the jail root has no vsock socket'))
+        write(self.r.root / 'proc/4243/comm', 'firecracker\n')
+        self.bridge()
+        code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+        self.assertEqual(code, 2)
+        self.assertIn('2 firecracker processes', doc_of(out)['refused'])
+        other = dict(self.values, VM='b' * 32, LAB_CONFIRM='--lab-confirm=p1:%s:%s' % ('b' * 32, RUN))
+        code, out, _ = self.r.run('p1-guest-parser.sh', other)
+        self.assertEqual((code, doc_of(out)['refused']), (2, 'no runtime leaf %s under persistent' % ('b' * 32)))
+        self.assertFalse((self.r.root / 'run').exists())
+
+    def test_wrong_boot_or_host_is_refused(self):
+        for path, value, why in (('proc/sys/kernel/random/boot_id', '1' * 8 + BOOT[8:] + '\n', 'not the boot'),
+                                 ('etc/hostname', 'lab01\n', 'not lab02 (hostname)')):
+            r = Root(self)
+            write(r.root / path, value)
+            code, out, _ = r.run('p1-guest-parser.sh', self.values)
+            self.assertEqual(code, 2)
+            self.assertIn(why, out)
+
+    def test_control_failure_sends_nothing_else(self):
+        b = self.bridge({'nocontrol'})
+        b.handle_orig = b.handle
+
+        def no_commit(c, q, orig=b.handle):
+            if q['operation'] == 'commit':
+                return
+            orig(c, q)
+        b.handle = no_commit
+        code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict']), (4, 'control_FAILED'))
+        self.assertEqual(d['cases'], [])
+
+
+# ------------------------------------------------------------------ N1
+FAKE_NFT = r'''#!/usr/bin/python3
+import json, os, sys
+fake = os.environ['FAKE']
+st = os.path.join(fake, 'table.json')
+with open(os.path.join(fake, 'calls.log'), 'a') as f:
+    f.write('nft ' + ' '.join(sys.argv[1:]) + '\n')
+a = sys.argv[1:]
+if a == ['-f', '-']:
+    text = sys.stdin.read()
+    open(os.path.join(fake, 'ruleset.txt'), 'w').write(text)
+    if os.environ.get('NFT_FAIL_ADD'):
+        sys.exit(1)
+    json.dump({'packets': 0}, open(st, 'w')); sys.exit(0)
+if a[:3] == ['-j', 'list', 'table'] and a[3:] == ['inet', 'agents_cloud_drill']:
+    if not os.path.exists(st):
+        sys.stderr.write('Error: No such file or directory\n'); sys.exit(1)
+    s = json.load(open(st)); s['packets'] += 3; json.dump(s, open(st, 'w'))
+    print(json.dumps({'nftables': [{'metainfo': {}}, {'table': {'family': 'inet', 'name': 'agents_cloud_drill'}},
+        {'rule': {'family': 'inet', 'table': 'agents_cloud_drill', 'chain': 'node_to_cp', 'expr': [
+            {'match': {}}, {'counter': {'packets': s['packets'], 'bytes': 60 * s['packets']}}, {'drop': None}]}}]}))
+    sys.exit(0)
+if a == ['delete', 'table', 'inet', 'agents_cloud_drill']:
+    if os.environ.get('NFT_FAIL_DELETE'):
+        sys.exit(1)
+    os.unlink(st); sys.exit(0)
+sys.stderr.write('unexpected nft call\n'); sys.exit(9)
+'''
+
+FAKE_SYSTEMCTL = r'''#!/bin/sh
+echo "$*" >> "$FAKE/calls.log"
+printf 'MainPID=%s\nActiveState=active\nSubState=running\nNRestarts=0\n' "${NODE_PID:-700}"
+'''
+
+FAKE_SS = r'''#!/bin/sh
+echo "ss $*" >> "$FAKE/calls.log"
+printf '0 0 127.0.0.1:41000 127.0.0.1:%s users:(("node-agent",pid=%s,fd=9))\n' "${SS_PORT:-18443}" "${NODE_PID:-700}"
+printf '0 0 127.0.0.1:22 192.0.2.9:50000 users:(("sshd",pid=88,fd=3))\n'
+'''
+
+
+class N1(unittest.TestCase):
+    def setUp(self):
+        self.r = Root(self)
+        write(self.r.bin / 'nft', FAKE_NFT, 0o755)
+        write(self.r.bin / 'systemctl', FAKE_SYSTEMCTL, 0o755)
+        write(self.r.bin / 'ss', FAKE_SS, 0o755)
+        self.proc(700, 61002, 'agents-cloud-node.service')
+        self.proc(701, 61002, 'agents-cloud-node.service/child')
+        self.proc(88, 0, 'ssh.service')
+        self.values = {'BOOT_ID': BOOT, 'RUN': RUN, 'MODE': 'drop', 'NODE_UID': '61002', 'CP_PORT': '18443', 'HOLD_S': '30',
+                       'LAB_CONFIRM': '--lab-confirm=n1:61002:18443:%s' % RUN}
+
+    def proc(self, pid, uid, unit):
+        write(self.r.root / ('proc/%d/status' % pid), 'Name:\tx\nUid:\t%d\t%d\t%d\t%d\n' % (uid, uid, uid, uid))
+        write(self.r.root / ('proc/%d/cgroup' % pid), '0::/system.slice/%s\n' % unit)
+
+    def calls(self):
+        return (self.r.fake / 'calls.log').read_text().splitlines()
+
+    def fast(self, values=None, extra=None):
+        # The hold is real time; shorten it for the test by patching the payload text.
+        p = self.r.compose('n1-node-partition.sh', values or self.values).replace('SAMPLE_S = 5', 'SAMPLE_S = 0.05')
+        p = p.replace("if time.monotonic() - t0 >= hold_s:", "if time.monotonic() - t0 >= hold_s / 100.0:")
+        return subprocess.Popen([BASH, '-c', p], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=dict(self.r.env, **(extra or {})))
+
+    def test_parses_and_refuses_bad_values(self):
+        self.assertEqual(subprocess.run([BASH, '-n', str(DIR / 'n1-node-partition.sh')]).returncode, 0)
+        bad = [('NODE_UID', '0'), ('NODE_UID', '-1'), ('CP_PORT', '22'), ('CP_PORT', '70000'), ('CP_PORT', '0'), ('HOLD_S', '29'),
+               ('HOLD_S', '301'), ('MODE', 'add'), ('RUN', 'lw2-2026-x'), ('LAB_CONFIRM', '--lab-confirm=n1:61002:18443:lw2-20261201-t2')]
+        for key, value in bad:
+            r = plain('n1-node-partition.sh', dict(self.values, **{key: value}))
+            self.assertEqual(r.returncode, 2, (key, value, r.stdout))
+            self.assertTrue(r.stdout.startswith('refused: '))
+        r = plain('n1-node-partition.sh', dict(self.values, MODE='remove'))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('HOLD_S is only for MODE=drop', r.stdout)
+
+    def test_the_rule_names_only_the_node_uid_and_port(self):
+        body = text('n1-node-partition.sh')
+        self.assertIn("'    meta skuid %d tcp dport %d counter drop\\n  }\\n}\\n') % (FAMILY, TABLE, uid, port)", body)
+        self.assertIn("FAMILY, TABLE = 'inet', 'agents_cloud_drill'", body)
+        for word in ('flush ruleset', "'flush'", 'iptables', 'sysctl', 'policy drop', 'hook input', 'hook forward'):
+            self.assertNotIn(word, body)
+
+    def test_drop_holds_then_removes(self):
+        p = self.fast()
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict'], d['removed']), (0, 'removed', 'verified'), (out, err))
+        rules = (self.r.fake / 'ruleset.txt').read_text()
+        self.assertIn('meta skuid 61002 tcp dport 18443 counter drop', rules)
+        self.assertIn('hook output', rules)
+        self.assertFalse((self.r.fake / 'table.json').exists())
+        self.assertGreater(d['dropped_packets'], 0)
+        self.assertEqual(d['node_connections_before'], 1)
+        self.assertEqual(sum(1 for c in self.calls() if c.startswith('nft -f')), 1)
+        p = self.fast()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual((p.returncode, doc_of(out)['verdict']), (2, 'refused'))
+        self.assertIn('already recorded', doc_of(out)['refused'])
+
+    def test_refusals_write_nothing(self):
+        cases = [({'NODE_PID': '0'}, 'not active/running'), ({'SS_PORT': '9999'}, 'no established connection'),
+                 ({}, 'outside the node unit')]
+        for i, (extra, why) in enumerate(cases):
+            with self.subTest(why=why):
+                if i == 2:
+                    self.proc(900, 61002, 'user@1000.service')
+                p = self.fast(extra=extra)
+                out, _ = p.communicate(timeout=60)
+                self.assertEqual(p.returncode, 2, out)
+                self.assertIn(why, doc_of(out)['refused'])
+                self.assertFalse([c for c in self.calls() if c.startswith('nft -f')])
+                self.assertFalse((self.r.root / 'run').exists())
+        p = self.fast(dict(self.values, NODE_UID='61003', LAB_CONFIRM='--lab-confirm=n1:61003:18443:%s' % RUN))
+        out, _ = p.communicate(timeout=60)
+        self.assertIn('not the real UID', doc_of(out)['refused'])
+
+    def test_existing_table_is_refused(self):
+        (self.r.fake / 'table.json').write_text('{"packets": 0}')
+        p = self.fast()
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('already exists', doc_of(out)['refused'])
+        self.assertTrue((self.r.fake / 'table.json').exists())
+
+    def test_failed_add_still_removes(self):
+        p = self.fast(extra={'NFT_FAIL_ADD': '1'})
+        out, _ = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict']), (4, 'add_FAILED'))
+
+    def test_signal_during_hold_removes_and_exits_4(self):
+        p = self.r.popen('n1-node-partition.sh', self.values)
+        for _ in range(200):
+            if (self.r.fake / 'table.json').exists():
+                break
+            time.sleep(0.05)
+        time.sleep(0.3)
+        py = [l.split()[0] for l in subprocess.run(['ps', '-o', 'pid=,ppid=', '-A'], capture_output=True, text=True).stdout.splitlines()
+              if l.split()[1:2] == [str(p.pid)]]
+        for pid in py:
+            os.kill(int(pid), signal.SIGTERM)
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict'], d['removed']), (4, 'hold_FAILED', 'verified'), (out, err))
+        self.assertEqual(d['signal'], 'SIGTERM')
+        self.assertFalse((self.r.fake / 'table.json').exists())
+
+    def test_remove_mode_once_per_run(self):
+        rm = dict(self.values, MODE='remove')
+        del rm['HOLD_S']
+        code, out, _ = self.r.run('n1-node-partition.sh', rm)
+        self.assertEqual(code, 2)
+        self.assertIn('no N1 drop recorded', doc_of(out)['refused'])
+        write(self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'drop.json', json.dumps({'node_uid': 61002, 'cp_port': 18443}))
+        (self.r.fake / 'table.json').write_text('{"packets": 7}')
+        code, out, _ = self.r.run('n1-node-partition.sh', rm)
+        self.assertEqual((code, doc_of(out)['verdict']), (0, 'removed'))
+        self.assertFalse((self.r.fake / 'table.json').exists())
+        code, out, _ = self.r.run('n1-node-partition.sh', rm)
+        self.assertEqual(code, 2)
+        self.assertIn('already ran', doc_of(out)['refused'])
+        other = dict(rm, CP_PORT='8443', LAB_CONFIRM='--lab-confirm=n1:61002:8443:%s' % RUN)
+        code, out, _ = self.r.run('n1-node-partition.sh', other)
+        self.assertIn('another UID or port', doc_of(out)['refused'])
+
+    def test_failed_delete_is_a_stop(self):
+        write(self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'drop.json', json.dumps({'node_uid': 61002, 'cp_port': 18443}))
+        (self.r.fake / 'table.json').write_text('{"packets": 7}')
+        rm = dict(self.values, MODE='remove')
+        del rm['HOLD_S']
+        code, out, _ = self.r.run('n1-node-partition.sh', rm, extra={'NFT_FAIL_DELETE': '1'})
+        self.assertEqual((code, doc_of(out)['verdict'], doc_of(out)['removed']), (4, 'remove_FAILED', 'still_present'))
+
+
+if __name__ == '__main__':
+    unittest.main()

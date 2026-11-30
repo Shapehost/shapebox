@@ -18,7 +18,7 @@ user CLI only (`vmctl user ...`; no SQL, no service control, no host access):
   5. read the content back from the fork and compare every hash and the marker;
   6. record the comparison in receipt.json (and the source machine's state).
 
-It refuses (exit 2) unless --lab-confirm is exactly m305:<machine>:<run>, the run
+It refuses (exit 2) unless the argument is exactly --lab-confirm=m305:<machine>:<run>, the run
 and boot IDs have their forms, vmctl has the pinned SHA-256, the state directory
 and CA are protected, the work directory is a new 0700 directory, and the source
 machine runs. It never retries a mutating step with a new request name, prints
@@ -89,7 +89,7 @@ def parse(argv):
     o = a.parse_args(argv)
     require(RUN.fullmatch(o.run) and BOOT.fullmatch(o.boot_id), 'run or boot ID malformed', Refused)
     require(HEX.fullmatch(o.project) and HEX.fullmatch(o.machine), 'project or machine ID malformed', Refused)
-    require(o.lab_confirm == '--lab-confirm=m305:%s:%s' % (o.machine, o.run), 'lab-confirm must be exactly --lab-confirm=m305:<machine>:<run>', Refused)
+    require(o.lab_confirm == 'm305:%s:%s' % (o.machine, o.run), 'the confirmation must be exactly --lab-confirm=m305:<machine>:<run>', Refused)
     require(re.fullmatch(r'https://127\.0\.0\.1:[1-9][0-9]{0,4}', o.origin), 'origin must be the tunnelled loopback origin', Refused)
     require(300 <= o.deadline_seconds <= 3600, 'deadline must be 300..3600 s', Refused)
     protected(o.ca_file)
@@ -170,9 +170,9 @@ class Driver:
         save(self.path, self.receipt)
 
     def seconds(self, cap=120):
-        left = int(self.end - time.monotonic())
+        left = self.end - time.monotonic()
         require(left > 0, 'deadline exceeded')
-        return min(cap, left)
+        return min(cap, max(1, int(left)))
 
     def request(self, suffix):
         return '%s-m305-%s' % (self.o.run, suffix)

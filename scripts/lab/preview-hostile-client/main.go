@@ -24,13 +24,8 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/scripts/lab/faultclient"
+	"github.com/ccycv/agents-cloud/scripts/lab/previewhostile"
 )
-
-// PreviewCookie is the gateway's session cookie (internal/previewgateway).
-const PreviewCookie = "__Host-agents-cloud-preview"
-
-// HSTS is the gateway's fixed value; a guest cannot widen it.
-const HSTS = "max-age=31536000"
 
 type options struct {
 	origin, ca, state, project, machine string
@@ -52,7 +47,7 @@ func parse(args []string) (options, error) {
 	f.StringVar(&o.receipt, "receipt", "", "receipt path, created once")
 	f.StringVar(&o.scope.Run, "run", "", "window run ID")
 	f.StringVar(&o.scope.Boot, "boot-id", "", "lab02 boot ID observed before the case")
-	f.StringVar(&o.scope.Confirm, "lab-confirm", "", "--lab-confirm=v1:<machine>:<run>")
+	f.StringVar(&o.scope.Confirm, "lab-confirm", "", "exactly v1:<machine>:<run>")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return o, faultclient.ErrInvalid
 	}
@@ -70,112 +65,6 @@ func parse(args []string) (options, error) {
 	return o, nil
 }
 
-// Case is one hostile request and the gateway answer its source rule fixes.
-type Case struct {
-	Name, Path string
-	// Header is added to the request; Site is Sec-Fetch-Site ("" = same-origin).
-	Header map[string]string
-	Site   string
-	Status int
-	// Reached: the request must (true) or must not (false) reach the guest.
-	Reached bool
-	Check   func(*http.Response, []byte) string
-}
-
-func absent(names ...string) func(*http.Response, []byte) string {
-	return func(r *http.Response, _ []byte) string {
-		for _, n := range names {
-			if len(r.Header.Values(n)) > 0 {
-				return "header " + n + " reached the browser"
-			}
-		}
-		return ""
-	}
-}
-
-func noCookies(r *http.Response, b []byte) string {
-	if len(r.Header.Values("Set-Cookie")) > 0 {
-		return "a guest cookie reached the browser"
-	}
-	return ""
-}
-
-// Cases is the V1 set, in order. Statuses follow internal/previewgateway/gateway.go:
-// a refused guest Set-Cookie or an upstream failure is 502 (ErrorHandler); service
-// workers, cross-site and foreign-origin requests are 403 before any attach;
-// /_agents/ paths are 405.
-func Cases() []Case {
-	return []Case{
-		{Name: "domain_cookie_spaced", Path: "/h/cookie-domain-spaced", Status: 502, Reached: true, Check: noCookies},
-		{Name: "reserved_cookie", Path: "/h/cookie-reserved", Status: 502, Reached: true, Check: noCookies},
-		{Name: "reserved_cookie_case", Path: "/h/cookie-reserved-case", Status: 502, Reached: true, Check: noCookies},
-		{Name: "early_hints_cookie", Path: "/h/early-hints", Status: 200, Reached: true, Check: noCookies},
-		{Name: "stripped_headers", Path: "/h/strip", Status: 200, Reached: true,
-			Check: absent("Clear-Site-Data", "Service-Worker-Allowed", "Alt-Svc", "WWW-Authenticate", "Proxy-Authenticate")},
-		{Name: "huge_response_headers", Path: "/h/huge-headers", Status: 502, Reached: true, Check: absent("X-Hostile-Padding")},
-		{Name: "slow_response_headers", Path: "/h/slow-headers", Status: 502, Reached: true},
-		{Name: "request_credentials_stripped", Path: "/h/echo", Status: 200, Reached: true,
-			Header: map[string]string{"Authorization": "Bearer lw2-v1-not-a-secret", "Proxy-Authorization": "Basic bHcyOnYx",
-				"Forwarded": "for=192.0.2.1", "X-Forwarded-For": "192.0.2.1", "X-Agents-Lw2": "1", "Cookie": "guest-own=1"},
-			Check: echoStripped},
-		{Name: "service_worker_refused", Path: "/h/sw.js", Status: 403, Header: map[string]string{"Service-Worker": "script"}},
-		{Name: "cross_site_refused", Path: "/h/cross-site", Status: 403, Site: "same-site"},
-		{Name: "foreign_origin_refused", Path: "/h/foreign-origin", Status: 403, Header: map[string]string{"Origin": "https://lw2-v1.invalid"}},
-		{Name: "reserved_path_refused", Path: "/_agents/lw2-v1", Status: 405},
-		{Name: "allowed_cookie", Path: "/h/cookie-ok", Status: 200, Reached: true, Check: func(r *http.Response, _ []byte) string {
-			v := r.Header.Values("Set-Cookie")
-			if len(v) != 1 || !strings.HasPrefix(v[0], "guest-local=allowed") {
-				return "the allowed guest cookie did not pass"
-			}
-			return ""
-		}},
-		{Name: "hsts_not_widened", Path: "/h/hsts", Status: 200, Reached: true, Check: func(r *http.Response, _ []byte) string {
-			if v := r.Header.Values("Strict-Transport-Security"); len(v) != 1 || v[0] != HSTS {
-				return "HSTS is not the gateway's value"
-			}
-			return ""
-		}},
-	}
-}
-
-func echoStripped(_ *http.Response, b []byte) string {
-	var echo struct {
-		Headers        []string `json:"headers"`
-		Cookies        []string `json:"cookies"`
-		ForwardedProto string   `json:"forwarded_proto"`
-	}
-	if json.Unmarshal(b, &echo) != nil {
-		return "the echo answer is not JSON"
-	}
-	for _, h := range echo.Headers {
-		if h == "authorization" || h == "proxy-authorization" || h == "forwarded" || h == "x-forwarded-for" || strings.HasPrefix(h, "x-agents-") {
-			return "request header " + h + " reached the guest"
-		}
-	}
-	own := false
-	for _, c := range echo.Cookies {
-		if strings.HasPrefix(strings.ToLower(c), "__host-agents-") || strings.HasPrefix(strings.ToLower(c), "agents-cloud") {
-			return "a gateway cookie reached the guest"
-		}
-		own = own || c == "guest-own"
-	}
-	if !own || echo.ForwardedProto != "https" {
-		return "the guest's own cookie or X-Forwarded-Proto is missing"
-	}
-	return ""
-}
-
-// Result is one case's observation.
-type Result struct {
-	Name    string `json:"name"`
-	Status  int    `json:"status"`
-	Want    int    `json:"want"`
-	Hits    int    `json:"guest_hits"`
-	Reached bool   `json:"must_reach_guest"`
-	Problem string `json:"problem,omitempty"`
-	OK      bool   `json:"ok"`
-}
-
 type preview struct {
 	c         *http.Client
 	origin    string
@@ -183,24 +72,11 @@ type preview struct {
 	cookie    string
 }
 
-func (p *preview) do(path string, header map[string]string, site string) (*http.Response, []byte, error) {
-	r, e := http.NewRequest("GET", p.origin+path, nil)
+func (p *preview) do(c previewhostile.Case) (*http.Response, []byte, error) {
+	r, e := c.NewRequest(p.origin, p.cookie)
 	if e != nil {
 		return nil, nil, e
 	}
-	if site == "" {
-		site = "same-origin"
-	}
-	r.Header.Set("Sec-Fetch-Site", site)
-	cookie := "; " + PreviewCookie + "=" + p.cookie
-	for k, v := range header {
-		if k == "Cookie" {
-			cookie = "; " + v + cookie
-			continue
-		}
-		r.Header.Set(k, v)
-	}
-	r.Header.Set("Cookie", strings.TrimPrefix(cookie, "; "))
 	resp, e := p.c.Do(r)
 	if e != nil {
 		return nil, nil, e
@@ -225,7 +101,7 @@ func (p *preview) bootstrap(ticket string) error {
 	defer resp.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 65536))
 	for _, c := range resp.Cookies() {
-		if c.Name == PreviewCookie && c.Value != "" && c.Secure && c.HttpOnly {
+		if c.Name == previewhostile.PreviewCookie && c.Value != "" && c.Secure && c.HttpOnly {
 			p.cookie = c.Value
 		}
 	}
@@ -233,22 +109,6 @@ func (p *preview) bootstrap(ticket string) error {
 		return fmt.Errorf("bootstrap answered %d", resp.StatusCode)
 	}
 	return nil
-}
-
-// Judge compares one answer with its case.
-func Judge(c Case, status int, hits int, problem string) Result {
-	r := Result{Name: c.Name, Status: status, Want: c.Status, Hits: hits, Reached: c.Reached, Problem: problem}
-	if r.Problem == "" && status != c.Status {
-		r.Problem = "status differs"
-	}
-	if r.Problem == "" && c.Reached && hits < 1 {
-		r.Problem = "the request did not reach the guest"
-	}
-	if r.Problem == "" && !c.Reached && hits != 0 {
-		r.Problem = "a refused request reached the guest"
-	}
-	r.OK = r.Problem == ""
-	return r
 }
 
 func run(args []string, stdout io.Writer) int {
@@ -317,10 +177,10 @@ func run(args []string, stdout io.Writer) int {
 		return fail("bootstrap", e)
 	}
 	ticket.Ticket = ""
-	cases := Cases()
+	cases := previewhostile.Cases()
 	statuses, problems := make([]int, len(cases)), make([]string, len(cases))
 	for i, c := range cases {
-		resp, body, e := p.do(c.Path, c.Header, c.Site)
+		resp, body, e := p.do(c)
 		if e != nil {
 			problems[i] = "transport"
 			continue
@@ -330,18 +190,14 @@ func run(args []string, stdout io.Writer) int {
 			problems[i] = c.Check(resp, body)
 		}
 	}
-	resp, body, e := p.do("/hits", nil, "")
+	resp, body, e := p.do(previewhostile.Case{Path: "/hits"})
 	var hits map[string]int
 	if e != nil || resp.StatusCode != 200 || json.Unmarshal(body, &hits) != nil {
 		return fail("hits", errors.New("guest hit counters unreadable"))
 	}
-	results, ok := []Result{}, 0
+	results, ok := []previewhostile.Result{}, 0
 	for i, c := range cases {
-		path := c.Path
-		if strings.HasPrefix(path, "/_agents/") {
-			path = "other"
-		}
-		r := Judge(c, statuses[i], hits[path], problems[i])
+		r := previewhostile.Judge(c, statuses[i], hits[c.HitsPath()], problems[i])
 		if r.OK {
 			ok++
 		}

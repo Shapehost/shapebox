@@ -100,7 +100,7 @@ try:
     if len(vmms) != 1:
         refuse('the leaf holds %d firecracker processes, not exactly one' % len(vmms))
     SOCK = '/proc/%d/root/vsock.sock' % vmms[0]
-    if not stat.S_ISSOCK(os.lstat(SOCK).st_mode):
+    if not os.path.lexists(SOCK) or not stat.S_ISSOCK(os.lstat(SOCK).st_mode):
         refuse('the jail root has no vsock socket')
 except OSError as e:
     refuse('a pre-check read failed: %s' % type(e).__name__)
@@ -398,14 +398,33 @@ def stream_case(name, payload, claimed=None, tweak=None):
 
 
 other = hashlib.sha256(b'lw2-p1-other-digest').hexdigest()
+def frames_from(data, start, offset=None):
+    """data[start:] as ordinary chunks whose offsets start at offset (default: start)."""
+    out, off, wire = b'', start, start if offset is None else offset
+    while off < len(data):
+        part = data[off:off + CHUNK]
+        out += chunk(wire, part)
+        off += len(part)
+        wire += len(part)
+    return out
+
+
+# Each stream has exactly one defect; a guest missing only that check would accept it,
+# except where a second check necessarily covers the same bytes (noted).
 stream_case('stream_wrong_digest', lambda b: frames(b) + chunk(len(b), b''), claimed=other)
-stream_case('stream_truncated', lambda b: chunk(0, b[:CHUNK]))
+# A terminal frame before the declared size (the digest differs too).
+stream_case('stream_truncated', lambda b: frames(b[:CHUNK]) + chunk(CHUNK, b''))
+# Every byte, then EOF instead of the zero-length terminal frame.
 stream_case('stream_missing_terminal', lambda b: frames(b))
-stream_case('stream_offset_gap', lambda b: chunk(0, b[:CHUNK]) + chunk(CHUNK + 1, b[CHUNK:2 * CHUNK]))
-stream_case('stream_oversize_chunk', lambda b: chunk(0, b[:CHUNK] + b'x', CHUNK + 1))
+# Every byte, but the second and later chunks claim offsets one past the bytes sent.
+stream_case('stream_offset_gap', lambda b: chunk(0, b[:CHUNK]) + frames_from(b, CHUNK, CHUNK + 1) + chunk(len(b) + 1, b''))
+# Every byte, but the first chunk is one byte over the 64 KiB chunk bound.
+stream_case('stream_oversize_chunk', lambda b: chunk(0, b[:CHUNK + 1]) + frames_from(b, CHUNK + 1) + chunk(len(b), b''))
+# One byte past the declared size (the size at the terminal frame and the digest differ too).
 stream_case('stream_overrun', lambda b: frames(b) + chunk(len(b), b'x') + chunk(len(b) + 1, b''))
+# A descriptor for other bytes than the command's (a consistent shorter upload).
 stream_case('stream_descriptor_mismatch', lambda b: frames(b[:-1]) + chunk(len(b) - 1, b''),
-            tweak=lambda d: dict(d, size=d['size'] - 1))
+            tweak=lambda d: dict(d, size=d['size'] - 1, content_sha256=hashlib.sha256(content('stream_descriptor_mismatch')[:-1]).hexdigest()))
 
 doc['cases_total'] = len(results)
 doc['cases_ok'] = sum(1 for r in results if r['ok'])

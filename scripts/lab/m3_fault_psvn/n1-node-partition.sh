@@ -205,7 +205,7 @@ try:
         refuse('the node unit is not active/running')
     if status_uid(int(main)) != uid:
         refuse('NODE_UID is not the real UID of the node unit MainPID')
-    for p in os.listdir('/proc'):
+    for p in os.listdir('/proc/'):
         if p.isdigit():
             try:
                 if status_uid(int(p)) == uid and not in_unit(int(p)):

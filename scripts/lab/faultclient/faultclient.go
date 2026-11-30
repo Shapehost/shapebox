@@ -45,10 +45,10 @@ type Scope struct {
 }
 
 // Check refuses unless Run and Boot have their forms, Target is a 32-hex ID and
-// Confirm is exactly --lab-confirm=<case>:<target>:<run>.
+// Confirm (the value of --lab-confirm) is exactly <case>:<target>:<run>.
 func (s Scope) Check() error {
 	if !runPattern.MatchString(s.Run) || !bootID.MatchString(s.Boot) || !ID(s.Target) || s.Case == "" ||
-		s.Confirm != "--lab-confirm="+s.Case+":"+s.Target+":"+s.Run {
+		s.Confirm != s.Case+":"+s.Target+":"+s.Run {
 		return ErrInvalid
 	}
 	return nil
