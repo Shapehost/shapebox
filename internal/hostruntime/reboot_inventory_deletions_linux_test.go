@@ -433,10 +433,16 @@ func TestRebootInventoryRefusesUnfinishedOrSubstitutedDeletions(t *testing.T) {
 			return RecoveryRefusalDeletedOwnerStorageRemains, "fleet/" + owner + "/persistent-disks/stray.json"
 		}},
 		{"storage-remains-special", false, func(t *testing.T, root, owner, head string) (string, string) {
-			if e := unix.Mkfifo(filepath.Join(root, "fleet", owner, "persistent-disks", "fifo"), 0600); e != nil {
+			// A socket: the walk captures sockets and character devices.
+			fd, e := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+			if e != nil {
 				t.Fatal(e)
 			}
-			return RecoveryRefusalDeletedOwnerStorageRemains, "fleet/" + owner + "/persistent-disks/fifo"
+			defer unix.Close(fd)
+			if e = unix.Bind(fd, &unix.SockaddrUnix{Name: filepath.Join(root, "fleet", owner, "persistent-disks", "s")}); e != nil {
+				t.Fatal(e)
+			}
+			return RecoveryRefusalDeletedOwnerStorageRemains, "fleet/" + owner + "/persistent-disks/s"
 		}},
 		{"ordinary-cleanup-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
 			if e := os.Mkdir(filepath.Join(root, "fleet", owner, OrdinaryResumeCleanupFamily), 0700); e != nil {
