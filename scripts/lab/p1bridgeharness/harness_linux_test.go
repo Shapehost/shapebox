@@ -157,8 +157,10 @@ func TestP1PayloadAgainstTheRealGuestBridge(t *testing.T) {
 	if code != 0 || doc.Verdict != "guest_refused" || doc.CasesOK != 16 || doc.CasesTotal != 16 {
 		t.Fatalf("exit %d verdict %q %d/%d control %v\n%s", code, doc.Verdict, doc.CasesOK, doc.CasesTotal, doc.Control, out)
 	}
-	// Only the control upload was published; no malformed upload left a file.
-	entries, e := os.ReadDir(data)
+	// Only the control upload was published (the engine's workspace is
+	// <root>/workspace, so /data/workspace in a guest); no malformed upload left a file.
+	workspace := filepath.Join(data, "workspace")
+	entries, e := os.ReadDir(workspace)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -171,7 +173,7 @@ func TestP1PayloadAgainstTheRealGuestBridge(t *testing.T) {
 	if len(published) != 1 || published[0] != "lw2-p1-h1-control" {
 		t.Fatal("published files", published)
 	}
-	st, e := os.Stat(filepath.Join(data, "lw2-p1-h1-control"))
+	st, e := os.Stat(filepath.Join(workspace, "lw2-p1-h1-control"))
 	if e != nil || st.Size() != 2*65536+100 {
 		t.Fatal("control file", e)
 	}

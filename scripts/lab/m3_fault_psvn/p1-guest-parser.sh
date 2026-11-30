@@ -23,7 +23,8 @@
 #
 # Then, on fresh connections to that one socket, in order:
 #   1. discover: the guest's boot ID and agent epoch (a read);
-#   2. control: one valid 131172-byte upload (prepare, write, commit, release);
+#   2. control: one valid 131172-byte upload (prepare, write, commit, release),
+#      published by the guest as /data/workspace/lw2-p1-<run tail>-control;
 #      it must reach "committed". If it does not, nothing else is sent (exit 4);
 #   3. eight malformed metadata frames (zero length, over 16 KiB, not an
 #      object, unknown field, trailing value, unknown operation, wrong

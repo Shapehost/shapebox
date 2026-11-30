@@ -112,7 +112,7 @@ send "$E/p1" "$E/p1.sh"
 
 **Pass.** Exit 0, verdict `guest_refused`, `cases_ok` 16 of 16, and
 `control.committed` true. Then run one ordinary exec as the operator:
-`ls -1 /data | grep '^lw2-p1-'` must print exactly the control file name.
+`ls -1 /data/workspace | grep '^lw2-p1-'` must print exactly the control file name. The guest engine publishes into `/data/workspace`.
 `UNEXPECTED_ACCEPT` (exit 3) means the guest accepted malformed bytes. That
 is a BRW-20 finding. Stop and report it. Do not run the case again.
 
@@ -282,6 +282,29 @@ While it holds, from a second Mac shell:
 
 If the payload ended without `removed: verified`, the table may still be in
 place. Then send `MODE=remove` once, without `HOLD_S`, and stop.
+
+## Source observations made while building the drivers
+
+These come from the source and from the unit and harness runs. None of them
+is lab evidence, and they need an owner's triage before any register row
+changes.
+
+- **S1 bound is per node.** The node terminal relay's two-call in-flight limit
+  (`internal/terminalrelay/broker.go:421`) is shared by every project on the
+  node. A `4429 capacity` can therefore reach another project's stream. See
+  [S1](#s1-terminal-relay-stress-capacity-at-the-bound-brw-24).
+- **HSTS twice.** On a proxied answer, the real preview gateway sends its own
+  `Strict-Transport-Security` value twice. It sets the value on the writer
+  first, then on the proxied answer, and the proxy adds the answer's headers.
+  Both values are the gateway's, so a guest cannot widen HSTS. V1 accepts
+  repeated identical values.
+- **One open file transfer per guest.** The guest engine refuses every new
+  `prepare` while any transfer is neither released nor committed
+  (`internal/guestfilestream/engine_linux.go:427`). A transfer that a client
+  abandons therefore blocks all file streams on that machine until the
+  transfer is released or its command expires. P1 releases every transfer it
+  opens, including on its error paths. The control file lands in
+  `/data/workspace`.
 
 ## Pins
 
