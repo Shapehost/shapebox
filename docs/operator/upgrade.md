@@ -466,6 +466,18 @@ be retried after it. It changes no row, column or existing trigger, and nothing
 outside a live registration is refused. An older control plane cannot start
 against the upgraded database.
 
+Migration `0086` (typed checkpoint suspend failure, register CKP-105 follow-up
+slice S1) adds two nullable columns to `machine_checkpoints`,
+`suspend_failure` (a `jsonb` object of at most 65,536 bytes) and
+`suspend_failure_recorded_at`, two CHECKs (the pair is set together, and only
+on a checkpoint with a suspend command) and a `BEFORE UPDATE` row trigger,
+`checkpoint_suspend_failure_once`, that refuses any change of a recorded
+failure with SQLSTATE `23514`. A node's `suspend-failure` report fills them
+once; nothing changes state, holds or reservations. It changes no existing
+row, column, constraint or trigger. An older control plane cannot start
+against the upgraded database. The number is provisional: #821 also proposes
+`0086`, and whichever merges second renumbers.
+
 ## Rollback limits
 
 - Scheduled control-plane backup with `custody_identity_file`
