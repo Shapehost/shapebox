@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"crypto/x509"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ import (
 //     acknowledged command is not redelivered, the reservation stays held,
 //     and the agent's retry of the same command reports the runtime once.
 
-func n3Fixture(t *testing.T) (schedulingEnv, Command, string) {
+func n3Fixture(t *testing.T) (schedulingEnv, Command, string, *x509.Certificate) {
 	t.Helper()
 	f := schedulingFixture(t)
 	key, e := executiongrant.GenerateKey()
@@ -46,7 +47,7 @@ func n3Fixture(t *testing.T) (schedulingEnv, Command, string) {
 	if _, e = f.s.AckCommand(f.ctx, cert, c.OperationID, c.SHA256()); e != nil {
 		t.Fatal(e)
 	}
-	return f, *c, m.ID
+	return f, *c, m.ID, cert
 }
 
 func n3Held(t *testing.T, f schedulingEnv, machine string) (compute, disk, full bool) {
@@ -62,8 +63,7 @@ func n3Held(t *testing.T, f schedulingEnv, machine string) (compute, disk, full 
 func TestN3UnpinnedRecoveryTerminalReleasesComputeOnly(t *testing.T) {
 	for _, attribution := range []string{hostruntime.AttributionKernelIntent, hostruntime.AttributionOperatorEvidence} {
 		t.Run(attribution, func(t *testing.T) {
-			f, c, machine := n3Fixture(t)
-			cert := deliveryCert(t, f.db, f.ctx, "node-a")
+			f, c, machine, cert := n3Fixture(t)
 			stopped := runtimeReport(c, "stopped", false)
 			receipt := hostruntime.RecoveryReceipt{Version: 1, Scope: "persistent_linux_recovery", RecoveryRequest: hostruntime.RecoveryRequest{OperationID: c.OperationID, CommandSHA256: c.SHA256(), RecoveryID: strings.Repeat("e", 32)}, ProfileSHA256: stopped.Status.ProfileSHA256, RecoveredAtUTC: *stopped.Status.StoppedAt, Cause: hostruntime.RecoveryCauseInterruptedCreate, CleanupVerified: true, DisksPreserved: true, Status: stopped.Status, Attribution: attribution, AttributionSHA256: strings.Repeat("1", 64)}
 			if !receipt.Valid() {
@@ -96,8 +96,7 @@ func TestN3UnpinnedRecoveryTerminalReleasesComputeOnly(t *testing.T) {
 // TestN3DiscardedStartIntentRetriesTheSameCommand: nothing is observed while
 // the helper is fenced or after the discard; the retry reports the runtime.
 func TestN3DiscardedStartIntentRetriesTheSameCommand(t *testing.T) {
-	f, c, machine := n3Fixture(t)
-	cert := deliveryCert(t, f.db, f.ctx, "node-a")
+	f, c, machine, cert := n3Fixture(t)
 	if next, e := f.s.NextCommand(f.ctx, cert); e != nil || next != nil {
 		t.Fatal("acknowledged command redelivered", next, e)
 	}
