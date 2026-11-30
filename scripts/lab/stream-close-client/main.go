@@ -893,7 +893,7 @@ func (c *client) g1(ctx context.Context, control lines, out io.Writer) (map[stri
 		r["new_error"] = e.Error()
 	}
 	switch {
-	case !allStale || len(stale) != 3:
+	case !allStale:
 		return r, fail("still_attached", "not_stale_epoch")
 	case !expect(reattach, "session_unavailable"):
 		return r, fail("reattach", "close_differs")

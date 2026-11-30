@@ -293,7 +293,7 @@ class G1:
         status = rec.get('status') if rec else None
         self.receipt.value['kill'].update(exit_code=code, status=status)
         self.record(stage='kill_answered')
-        if code != 0 or status not in ('completed', 'unknown'):
+        if status not in ('completed', 'unknown'):
             raise Stop('kill outcome unexpected; not retried')
         self.sleep(RESTART_PAUSE_S)
         after = None

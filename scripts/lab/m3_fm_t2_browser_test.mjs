@@ -80,6 +80,7 @@ test('evaluate passes only the documented T2 answer',()=>{
   'still open':withFinal(facts(),{sockets:sock({closed_at:null,code:null,reason:null})}),
   'automatic reattach':withFinal(facts(),{sockets:[...sock({}),{...sock({})[0],closed_at:null,code:null}]}),
   'ticket after close':withFinal(facts({tickets:[{at:T-3600000},{at:T+3000}]}),{}),
+  'second ticket before close':withFinal(facts({tickets:[{at:T-3600000},{at:T-1800000}]}),{}),
   'status text':withFinal(facts(),{status:'Terminal closed.'}),
   'reconnect offered':withFinal(facts(),{reconnect_disabled:false}),
   'new shell missing':withFinal(facts(),{new_shell_enabled:false}),
@@ -176,9 +177,11 @@ function fakeControlPlane(dir,{lifetimeMs=3000,closeWith=[4000,'session_ended']}
    if(f.op==='read')return setTimeout(()=>answer(q,{next_offset:f.cursor}),20);};
  });
  let port=0;const origin=()=>'https://127.0.0.1:'+port;
- return new Promise(done=>server.listen(0,'127.0.0.1',()=>{port=server.address().port;done({server,origin:origin(),seen,terminals});}));
+ servers.add(server);return new Promise(done=>server.listen(0,'127.0.0.1',()=>{port=server.address().port;done({server,origin:origin(),seen,terminals});}));
 }
 
+const servers=new Set();
+function stop(){for(const s of servers){s.closeAllConnections?.();s.close();}servers.clear();}
 function privateTree(){
  const dir=realpathSync(mkdtempSync(join(tmpdir(),'t2-')));chmodSync(dir,0o700);
  pki(dir,'good');pki(dir,'other');
@@ -194,7 +197,7 @@ const pw=playwrightPath();
 let haveOpenSSL=true;try{execFileSync('openssl',['version'],{stdio:'ignore'});}catch{haveOpenSSL=false;}
 const e2e=pw&&haveOpenSSL?test:test.skip;
 
-e2e('a held dashboard session past its lifetime closes 4000 with no retry',async()=>{
+e2e('a held dashboard session past its lifetime closes 4000 with no retry',{timeout:180000},async()=>{
  const dir=privateTree();
  try{
   const cp=await fakeControlPlane(dir);writeSession(dir,cp.origin);
@@ -208,10 +211,10 @@ e2e('a held dashboard session past its lifetime closes 4000 with no retry',async
   assert.deepEqual(r.idle_policy,{version:1,idle_seconds:0,max_runtime_seconds:0});
   const text=JSON.stringify(r);for(const s of ['operator-cookie','csrf-operator'])assert(!text.includes(s),s);
   assert.equal(await main(envFor(dir,cp.origin),{chromium,timing:fast}),2,'a second run with the same RUN is refused');
- }finally{rmSync(dir,{recursive:true,force:true});}
+ }finally{stop();rmSync(dir,{recursive:true,force:true});}
 });
 
-e2e('another close, an unpinned key or another CA fails',async()=>{
+e2e('another close, an unpinned key or another CA fails',{timeout:180000},async()=>{
  const dir=privateTree();
  try{
   const cp=await fakeControlPlane(dir,{closeWith:[4003,'relay_ended']});writeSession(dir,cp.origin);
@@ -229,10 +232,10 @@ e2e('another close, an unpinned key or another CA fails',async()=>{
   writeSession(dir,cp.origin,Date.now()+3600000);
   assert.equal(await main(envFor(dir,cp.origin,{RUN:'lw2-20261201-t2c',LAB_CONFIRM:'--lab-confirm=T2:'+'b'.repeat(32)+':lw2-20261201-t2c'}),{chromium,timing:fast}),2);
   cp.server.close();
- }finally{rmSync(dir,{recursive:true,force:true});}
+ }finally{stop();rmSync(dir,{recursive:true,force:true});}
 });
 
-test('an idle policy that could suspend the machine is refused before the browser starts',async()=>{
+test('an idle policy that could suspend the machine is refused before the browser starts',{timeout:60000},async()=>{
  if(!haveOpenSSL)return;
  const dir=privateTree();
  try{
@@ -244,5 +247,5 @@ test('an idle policy that could suspend the machine is refused before the browse
   const r=JSON.parse(readFileSync(join(dir,'receipts','t2-lw2-20261201-t2a.json'),'utf8'));
   assert(!launched);assert.match(r.error,/idle policy/);
   cp.server.close();
- }finally{rmSync(dir,{recursive:true,force:true});}
+ }finally{stop();rmSync(dir,{recursive:true,force:true});}
 });

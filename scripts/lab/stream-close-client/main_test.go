@@ -136,6 +136,9 @@ func TestClassifyEachCloseCode(t *testing.T) {
 			t.Fatalf("%d %q parsed as %+v, want %+v", tc.code, tc.reason, got, tc.want)
 		}
 	}
+	if expect(closeObservation{Code: 4410, Reason: "ticket_expired", Class: "mismatch"}, "ticket_expired") {
+		t.Fatal("an untyped observation accepted")
+	}
 	if expect(closeObservation{Code: 4410, Reason: "ticket_expired", Class: "typed"}, "no_such_reason") {
 		t.Fatal("unknown expectation accepted")
 	}
@@ -253,6 +256,7 @@ type fakeTicket struct {
 }
 type fakeTerminal struct {
 	id, epoch string
+	fresh     bool
 	sequence  uint64
 	out       []byte
 	closed    bool
@@ -300,13 +304,14 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&in)
 		g.createdKeys = append(g.createdKeys, in.Key)
 		id := randomHex()
-		epoch := g.epoch
+		epoch, fresh := g.epoch, false
 		if g.reuseEpoch && len(g.terminals) > 0 {
+			// A broken agent that serves a new terminal under the old epoch.
 			for _, old := range g.terminals {
-				epoch = old.epoch
+				epoch, fresh = old.epoch, true
 			}
 		}
-		g.terminals[id] = &fakeTerminal{id: id, epoch: epoch, sequence: 1}
+		g.terminals[id] = &fakeTerminal{id: id, epoch: epoch, fresh: fresh, sequence: 1}
 		g.json(w, 202, map[string]any{"replayed": g.replay, "terminal": map[string]any{"id": id, "project_id": strings.Repeat("a", 32), "machine_id": strings.Repeat("b", 32), "machine_generation": 2}})
 	case strings.HasPrefix(r.URL.Path, base+"/terminals/") && strings.HasSuffix(r.URL.Path, "/tickets"):
 		g.issue(w, strings.Split(r.URL.Path, "/")[7])
@@ -390,7 +395,7 @@ func (g *fakeGateway) attach(w http.ResponseWriter, r *http.Request, target, pro
 	tk.used = true
 	g.tickets[hello.Ticket] = tk
 	term := g.terminals[target]
-	if term != nil && g.stale && term.epoch != g.epoch {
+	if term != nil && g.stale && term.epoch != g.epoch && !term.fresh {
 		code, reason := g.reattach, g.reattachReason
 		g.mu.Unlock()
 		c.Close(code, reason)
@@ -432,7 +437,7 @@ func (g *fakeGateway) pty(ctx context.Context, c *websocket.Conn, term *fakeTerm
 		json.Unmarshal(b, &f)
 		g.mu.Lock()
 		g.frames++
-		stale := g.stale && term.epoch != g.epoch
+		stale := g.stale && term.epoch != g.epoch && !term.fresh
 		status, epoch, code := g.staleStatus, g.rejectEpoch, g.rejectCode
 		g.mu.Unlock()
 		if stale {
@@ -531,6 +536,12 @@ func TestT1FailsOnEveryOtherAnswer(t *testing.T) {
 		"wrong reason": func(int) (websocket.StatusCode, string) { return 4410, "ticket_used" },
 		"accepted":     func(int) (websocket.StatusCode, string) { return 0, "" },
 		"second used":  func(n int) (websocket.StatusCode, string) { return 4410 + websocket.StatusCode(n-1), "ticket_expired" },
+		"first differs": func(n int) (websocket.StatusCode, string) {
+			if n == 1 {
+				return 4401, "unauthorized"
+			}
+			return 4410, "ticket_expired"
+		},
 	}
 	for name, presented := range cases {
 		for _, kase := range []string{"T1-terminal", "T1-desktop"} {

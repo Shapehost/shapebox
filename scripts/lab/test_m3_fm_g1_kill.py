@@ -44,6 +44,7 @@ args = sys.argv[1:]
 request = args[args.index('--request') + 1]
 q = json.loads(sys.stdin.read())
 s['calls'].append({'request': request, 'args': args, 'payload_keys': sorted(q), 'timeout_ms': q['timeout_ms'], 'max_output_bytes': q['max_output_bytes'], 'env': q['env'], 'cwd': q['cwd']})
+json.dump(s, open(STATE, 'w'))
 def out(status, exit_code=0, stdout=''):
     json.dump(s, open(STATE, 'w'))
     print(json.dumps({'status': status, 'result': {'exit_code': exit_code, 'stdout': base64.b64encode(stdout.encode()).decode(), 'stderr': '', 'timed_out': False, 'truncated': False}}))
