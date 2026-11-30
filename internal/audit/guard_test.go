@@ -68,6 +68,7 @@ var operationSites = map[string]string{
 	"internal/machines/checkpoint_transition_disposal.go machine.checkpoint-transition-disposal":                         "checkpoint.transition",
 	"internal/machines/reboot_collection.go machine.reboot.collect":                                                      "reboot.collect",
 	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "reboot.collect",
+	"internal/machines/reboot_deleted_owner.go machine.reboot.collect":                                                   "reboot.collect",
 }
 
 // operationInsert matches an operations insert in any letter case and
