@@ -107,6 +107,18 @@ class Transition(g5.Relocated):
                                                                                   {'table': {'family': 'inet', 'name': 'acpn_' + OP[:12], 'handle': 7}},
                                                                                   {'table': {'family': 'ip', 'name': 'docker', 'handle': 1}}]}))
 
+    def sock(self, directory, name):
+        """A Unix socket file, bound by a relative name (macOS caps socket paths at 104 bytes)."""
+        import socket
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        here = os.getcwd()
+        try:
+            os.chdir(str(directory))
+            s.bind(name)
+        finally:
+            os.chdir(here)
+        s.close()
+
     @staticmethod
     def mkdir(path, mode=0o700):
         path = Path(path)
@@ -213,9 +225,21 @@ class Transition(g5.Relocated):
             'another unreleased': (lambda: self.write(self.pool / (('e' * 32) + '.intent.json'), '{}'), 'pool', None),
             'another namespace': (lambda: self.write(self.at('/run/netns/ac-persistent-' + 'e' * 32), '', 0o444), 'netns', None),
             'no namespace': (lambda: os.remove(str(self.netns)), 'netns', 'netns name=ac-persistent-%s present=no other_managed=0' % OP),
-            'claim mismatch': (lambda: self.write(self.request, g5.go_json(dict(self.request_doc, stage=dict(self.request_doc['stage'], claim_sha256='4d' * 32)))), 'request', None),
+            'claim mismatch': (lambda: self.write(self.request, g5.go_json(dict(self.request_doc, stage=dict(self.request_doc['stage'], claim_sha256='4d' * 32)))), 'request',
+                               lambda: self.expected()['request'].replace('stage_claim_sha256=' + CLAIM, 'stage_claim_sha256=' + '4d' * 32).replace('claim_matches_prepared=yes', 'claim_matches_prepared=no')),
+            'stage of another op': (lambda: self.write(self.request, g5.go_json(dict(self.request_doc, stage=dict(self.request_doc['stage'], operation_id='e' * 32)))), 'request',
+                                    lambda: self.expected()['request'].replace('stage_operation_matches=yes', 'stage_operation_matches=no')),
+            'a socket in the jail': (lambda: self.sock(self.jail, 'api.socket'), 'target_work',
+                                     lambda: self.expected()['target_work'].replace('jail_entries=', 'jail_entries=api.socket:sock,')),
+            'prepared namespace differs': (lambda: self.write(self.prepared, g5.go_json(dict(self.prepared_doc, namespace={'device': 1, 'inode': 2}))), 'netns',
+                                           lambda: self.expected()['netns'].replace('matches_prepared=yes', 'matches_prepared=no')),
+            'prepared cgroup differs': (lambda: self.write(self.prepared, g5.go_json(dict(self.prepared_doc, cgroup={'device': 1, 'inode': 2}))), 'runtime_cgroup',
+                                        lambda: self.expected()['runtime_cgroup'].replace('matches_prepared=yes', 'matches_prepared=no')),
+            'only the arp table': (lambda: self.write(self.nft, json.dumps({'nftables': [{'table': {'family': 'arp', 'name': 'acpn_' + OP[:12]}}]})), 'nft_table',
+                                   'nft_table name=acpn_%s present=no other_pool_tables=1' % OP[:12]),
             'no request': (lambda: os.remove(str(self.request)), 'request', 'request present=no'),
-            'prepared for another op': (lambda: self.write(self.prepared, g5.go_json(dict(self.prepared_doc, operation_id='e' * 32))), 'prepared', None),
+            'prepared for another op': (lambda: self.write(self.prepared, g5.go_json(dict(self.prepared_doc, operation_id='e' * 32))), 'prepared',
+                                        lambda: self.expected()['prepared'].replace('operation_matches=yes', 'operation_matches=no')),
             'a pid file in the jail': (lambda: self.write(self.jail / 'firecracker.pid', '1'), 'target_work', None),
         }
         for name, (edit, field, line) in cases.items():
@@ -228,6 +252,8 @@ class Transition(g5.Relocated):
                     self.assertEqual(r.returncode, 0, name + r.stdout + r.stderr)
                     got = self.lines(r).get(field)
                     self.assertNotEqual(got, before, name)
+                    if callable(line):
+                        line = line()
                     if line is not None:
                         self.assertEqual(got, line, name)
                     self.assertNotIn(g5.SECRET, r.stdout + r.stderr)
@@ -238,6 +264,7 @@ class Transition(g5.Relocated):
         cases = {
             'route symlink': lambda: (os.remove(str(self.route)), os.symlink('/etc/hostname', str(self.route))),
             'route mode': lambda: os.chmod(str(self.route), 0o644),
+            'route a fifo': lambda: (os.remove(str(self.route)), os.mkfifo(str(self.route), 0o600), os.chmod(str(self.route), 0o600)),
             'prepared mode': lambda: os.chmod(str(self.prepared), 0o640),
             'prepared not json': lambda: self.write(self.prepared, 'x'),
             'record symlink': lambda: (os.remove(str(self.records['.transition-execution.json'])),
