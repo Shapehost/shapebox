@@ -330,7 +330,7 @@ type m5Fixture struct {
 
 func useM5(t *testing.T) *M5Spec {
 	t.Helper()
-	// The installation the command binds (the W2′ reinstall), so the r4
+	// The installation the command binds (the W2‴ reinstall), so the r4
 	// paths run over its names: anchors, stage, tool directory, database.
 	in := *CurrentM5
 	spec := *in.M5
