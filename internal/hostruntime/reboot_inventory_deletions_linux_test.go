@@ -467,11 +467,14 @@ func TestRebootInventoryRefusesUnfinishedOrSubstitutedDeletions(t *testing.T) {
 			}
 			return RecoveryRefusalDeletedOwnerHistory, "fleet/" + owner + "/persistent-checkpoints"
 		}},
-		{"guest-files-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
-			if e := os.Mkdir(filepath.Join(root, "fleet", owner, guestFileFamily), 0700); e != nil {
+		// guest-files and exec-retirement are admitted since CKP-06 D2
+		// (reboot_inventory_deleted_families_linux_test.go); dead-owner
+		// recovery history is still outside the allowlist.
+		{"recovery-history-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
+			if e := os.Mkdir(filepath.Join(root, "fleet", owner, persistentRecoveryFamily), 0700); e != nil {
 				t.Fatal(e)
 			}
-			return RecoveryRefusalDeletedOwnerHistory, "fleet/" + owner + "/" + guestFileFamily
+			return RecoveryRefusalDeletedOwnerHistory, "fleet/" + owner + "/" + persistentRecoveryFamily
 		}},
 		{"restore-marker-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
 			write(t, root, "fleet/"+owner+"/"+restoreMarkerName, []byte("{}"), 0600)

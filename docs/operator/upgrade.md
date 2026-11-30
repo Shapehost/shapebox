@@ -490,6 +490,15 @@ whose completion the control plane never recorded refuses registration with
 root is not yet fenced. Collect deleted owners in the first registration after
 a reboot.
 
+Since CKP-06 D2 a deleted owner that also holds `guest-files` or
+`exec-retirement` registers too. No migration and no wire change. Upgrade the
+control plane first: a D1 control plane accepts such an owner without binding
+its exec retirement row to the host state. An older helper still refuses the
+families beside a delete (`deleted_owner_history`). A deleted machine with a
+`machine_files` row that is pending or unknown, or an open file transfer,
+refuses `deleted_owner_file_outcome`, as such a machine was already refused
+before.
+
 ## Rollback limits
 
 - Scheduled control-plane backup with `custody_identity_file`

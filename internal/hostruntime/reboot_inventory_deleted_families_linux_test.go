@@ -223,6 +223,39 @@ func TestRebootInventoryDeletedOwnerFamilyClosures(t *testing.T) {
 			if !RebootDeletedExecRetirementBound(g, owner, digest) || RebootDeletedExecRetirementBound(g, owner, "") || RebootDeletedExecRetirementBound(g, owner, strings.Repeat("0", 64)) {
 				t.Fatal("exec retirement binding")
 			}
+			// Each fact of the binding refuses on its own.
+			changed := func(change func(*RecoveryGraph)) RecoveryGraph {
+				c := g
+				c.Nodes = append([]RecoveryGraphNode(nil), g.Nodes...)
+				change(&c)
+				return c
+			}
+			at := func(c *RecoveryGraph) *RecoveryGraphNode {
+				for i := range c.Nodes {
+					if c.Nodes[i].Path == state {
+						return &c.Nodes[i]
+					}
+				}
+				t.Fatal("state node missing")
+				return nil
+			}
+			for name, c := range map[string]RecoveryGraph{
+				"kind":  changed(func(c *RecoveryGraph) { at(c).Kind = "intent" }),
+				"owner": changed(func(c *RecoveryGraph) { at(c).OwnerOperationID = head + "x" }),
+				"sibling": changed(func(c *RecoveryGraph) {
+					n := *at(c)
+					n.Path = deletedFamilyPath(owner, execRetirementFamily, "state.pending.json")
+					c.Nodes = append(c.Nodes, n)
+				}),
+				"moved": changed(func(c *RecoveryGraph) {
+					at(c).Path = deletedFamilyPath(owner, execRetirementFamily, "state.pending.json")
+				}),
+				"dropped": changed(func(c *RecoveryGraph) { n := at(c); n.Path = "fleet/" + owner + "/elsewhere.json" }),
+			} {
+				if RebootDeletedExecRetirementBound(c, owner, digest) {
+					t.Fatal("exec retirement binding ignores", name)
+				}
+			}
 			if !edges["command_parent "+state+" fleet/"+owner+".json"] {
 				t.Fatal("state edge missing")
 			}

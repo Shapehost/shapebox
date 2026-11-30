@@ -6,7 +6,10 @@ The CP half, the migration and the helper half ship in one PR. The migration is
 **0086**, not 0069 (§3.4), because 0069–0085 were taken first. The readings that
 implementation records are in the remaining-families design's D1 status. In short:
 the §2.4 allowlist is used exactly as written, so the later `guest-files` and
-`exec-retirement` families refuse beside a completed delete. The design closes
+`exec-retirement` families refused beside a completed delete. Slice D2 admits
+both, composed with the delete from their writers (the remaining-families
+design's D2 status and the reader's
+[D2 section](reboot-inventory-reader.md#deleted-owners-with-guest-file-and-exec-retention-history-ckp-06-d2-2026-11-30)). The design closes
 [CKP-99](security/findings-register.md#ckp-99) and asks for the
 [CKP-38](security/findings-register.md#ckp-38) decision (§4), which is still open. The
 class never reads `disk_released_at`, so it holds under either answer. Citations below
@@ -304,6 +307,10 @@ Inventoried and allowed beside the completed pair:
   ends every job of a deleted machine)
 - once they ship: `retired-routes` (fleet route retention) and `persistent-network-released`
   (#592)
+- since CKP-06 D2: `guest-files` and `exec-retirement`, composed with the delete (the
+  fence is exactly its committed state with its receipt; every guest file intent names a
+  stopped start and precedes its stop), and on the CP side closed file outcomes and the
+  acknowledged retirement row bound to the graph's committed state
 
 Any other family (checkpoint, transition, resume, ordinary-resume, cleanup, cold,
 recovery or restarts) refuses as `deleted_owner_history`. This is decision B. Such
