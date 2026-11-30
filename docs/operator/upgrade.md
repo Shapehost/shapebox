@@ -472,8 +472,10 @@ and widens the one-authority check to three columns. It also adds the insert
 trigger `reboot_deleted_collection_authority`: a row naming a deletion is
 admitted only for a completed deletion of a deleted, released, never fenced
 machine without checkpoint history. A completed `machine_deletions` row
-becomes immutable: an `UPDATE`, `DELETE` or `TRUNCATE` of it fails with SQLSTATE
-`23514` and constraint `machine_deletion_history`. `CompleteDelete` writes a
+becomes immutable: an `UPDATE` or `DELETE` of it fails with SQLSTATE `23514`
+and constraint `machine_deletion_history`, and a `TRUNCATE` (also through
+`CASCADE` from `machines`) with constraint `retained_history_truncate`, as for
+the 0082 guards. `CompleteDelete` writes a
 row only once, while it is incomplete, so no product path is refused. The
 migration rewrites no row. An older control plane cannot start against the
 upgraded database.

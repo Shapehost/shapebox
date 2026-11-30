@@ -41,9 +41,10 @@ BEGIN
 END $$;
 CREATE TRIGGER machine_deletion_history BEFORE UPDATE OR DELETE ON machine_deletions FOR EACH ROW EXECUTE FUNCTION preserve_completed_machine_deletion();
 -- A row trigger never fires for TRUNCATE: refuse it too, as 0082 does for
--- retained history (SEC-83), including a TRUNCATE ... CASCADE from machines.
+-- retained history (SEC-83), including a TRUNCATE ... CASCADE from machines,
+-- with the same constraint name.
 CREATE FUNCTION refuse_machine_deletion_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- RAISE EXCEPTION 'completed machine deletions are retained and cannot be truncated' USING ERRCODE='23514',CONSTRAINT='machine_deletion_history';
+ RAISE EXCEPTION 'completed machine deletions are retained and cannot be truncated' USING ERRCODE='23514',CONSTRAINT='retained_history_truncate';
 END $$;
 CREATE TRIGGER machine_deletion_no_truncate BEFORE TRUNCATE ON machine_deletions FOR EACH STATEMENT EXECUTE FUNCTION refuse_machine_deletion_truncate();
