@@ -6,7 +6,7 @@ after the lab host's reset, w3pp-e4-cold, on the coordinator-accepted boot, by
 its accept-loss route) stages the r4 binary and sends the two teardown payloads
 to lab02 against these pins:
 
-- the binary row is the r4 binary built twice from #816's merge (M.1) and equals
+- the binary row is the r4 binary built twice from #820's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
 - the four file rows equal the SHA-256 of the files in this checkout:
   `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
@@ -67,12 +67,13 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # refused at sshd -t on 30 November: /run/sshd is tmpfs and ssh.service never
 # ran on the accepted boot, so r4 re-creates it as route-account did and
 # leaves a stopped ssh.service unreloaded) sets it true again until its own
-# pins PR builds the binary twice from its merge. A later r4 change sets this
-# true again until its own pins PR.
-AWAITING = True
+# pins PR builds the binary twice from its merge; that pins PR built it twice
+# from #820's merge and filled the five rows. A later r4 change sets this true
+# again until its own pins PR.
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
-G10_MERGE = '5f53623f'  # #816's merge: the r4 binary is built from it (M.1)
-TEARDOWN_SHA = '2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f'
+G10_MERGE = 'd3f761a2'  # #820's merge: the r4 binary is built from it (M.1)
+TEARDOWN_SHA = '49f6cfa3c10ed8567a72a31fd3f147822fa1869b8c83ae1e72b04874b79f8761'
 # The r4 binaries earlier pins staged, or pinned for staging, that
 # WHAT=replace may remove from the current stage: #788's merge 522e1e30's,
 # left staged by the refused 28 November M-C r2 attempt, and #810's merge
