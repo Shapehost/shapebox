@@ -218,7 +218,13 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		defer cancel()
 		result, err := manager.Suspend(ctx, c)
 		if err != nil || !result.ValidFor(c) {
-			logCheckpointSuspendFailure(c, hostruntime.CheckpointSuspendFailureCause(err))
+			// CKP-105 follow-up S1: the typed cause (its stage, or the
+			// intent_retained refusal) also rides on the 409 as the optional
+			// cause header, so the node can report it and stop retrying a
+			// suspend that cannot succeed. Status and body are unchanged.
+			cause := hostruntime.CheckpointSuspendFailureCause(err)
+			logCheckpointSuspendFailure(c, cause)
+			setFailureCause(w, cause)
 			unavailable()
 			return
 		}

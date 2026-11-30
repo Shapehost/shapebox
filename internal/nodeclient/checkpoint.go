@@ -800,6 +800,16 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 	if s.Completed {
 		return nil
 	}
+	// CKP-105 follow-up S1: the helper said this suspend can never succeed
+	// (a failure after its intent, or intent_retained). No authorize request
+	// and no helper call follow; only an unsettled CP report is retried.
+	if s.Phase == "suspend" && s.result() == nil {
+		if retained, e := c.readSuspendFailure(s); e != nil {
+			return e
+		} else if retained != nil {
+			return c.settleRetainedSuspend(ctx, s, *retained)
+		}
+	}
 	c.mu.Lock()
 	r, socket := c.checkpointRuntime, c.cfg.HelperSocket
 	c.mu.Unlock()
@@ -975,6 +985,13 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 			}
 			v, e := r.Suspend(ctx, socket, *s.Suspend, auth.Grant)
 			if e != nil {
+				// CKP-105 follow-up S1: journal the typed cause; a cause
+				// that leaves the intent retained is recorded and reported
+				// once, and ends this suspend's retries. The delivery still
+				// fails with the original error.
+				if _, ne := c.noteCheckpointSuspendFailure(ctx, s, e); ne != nil {
+					return errors.Join(e, ne)
+				}
 				return e
 			}
 			s.SuspendResult = &v
@@ -1098,6 +1115,9 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	// A durable validated CP ACK makes these local phase caches disposable.
 	// Authoritative helper receipts still recover exact re-delivery without mutation.
 	if e := c.compactCheckpointRecords(records, func(s checkpointState) bool { return s.Completed }); e != nil {
+		return e
+	}
+	if e := c.pruneSuspendFailures(records); e != nil {
 		return e
 	}
 

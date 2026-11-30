@@ -33,7 +33,7 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 
 // suspend takes the host compatibility observer so that root tests without a
 // KVM-capable x86 host can drive the real capture, exit and receipt path.
-func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (SuspendResult, error) {
+func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (_ SuspendResult, failure error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var zero SuspendResult
@@ -97,7 +97,9 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 		}
 		for _, old := range graph.suspends {
 			if old.Source.StartOperationID == c.Source.StartOperationID {
-				return zero, ErrRecoveryRequired
+				// Typed so the helper's cause names it (intent_retained);
+				// it still matches ErrRecoveryRequired.
+				return zero, ErrSuspendIntentRetained
 			}
 		}
 	}
@@ -175,10 +177,20 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 	if err = writeExclusive(dir, c.Source.SuspendOperationID+".suspend-intent.json", c); err != nil {
 		return zero, err
 	}
+	// From here every return leaves the intent retained. Each one names its
+	// step (CheckpointSuspendFailure) for the helper's typed cause, and the
+	// manager keeps that cause for its typed lifecycle-lookup answer
+	// (LookupSuspendUnsettled). Neither changes what the failure does.
+	defer func() {
+		if failure != nil {
+			cause := CheckpointSuspendFailureCause(failure)
+			m.suspendFailure = &suspendFailureRecord{SuspendOperationID: c.Source.SuspendOperationID, Cause: cause}
+		}
+	}()
 	// This state also fences already-authorized guest requests waiting on mu.
 	m.active.State = "suspending"
 	if err = m.cancelGuestExec(); err != nil {
-		return zero, err
+		return zero, checkpointSuspendFailure("pre_pause", err)
 	}
 	work, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(m.ctx, cancel)
@@ -189,17 +201,17 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 	}
 	defer capture.Close()
 	if !capture.Network.Equal(c.Network) {
-		return zero, ErrRecoveryRequired
+		return zero, checkpointSuspendFailure("network", ErrRecoveryRequired)
 	}
 	manifest := checkpoint.Manifest{Network: c.Network, Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: c.CheckpointID, Source: c.ManifestSource(), Compatibility: c.Compatibility, Resources: c.Resources, Artifacts: capture.Artifacts, CreatedAt: time.Now().UTC()}
 	manifest, err = store.Publish(work, manifest, capture.Sources())
 	if err != nil {
-		return zero, err
+		return zero, checkpointSuspendFailure("publish", err)
 	}
 	// Publication does not release compute. Only exact owned process exit does.
 	identity, err := b.CheckpointExit(work)
 	if err != nil {
-		return zero, err
+		return zero, checkpointSuspendFailure("exit", err)
 	}
 	proof := checkpoint.ExitProof{Runtime: identity, ExitedAt: time.Now().UTC()}
 	proof.ReceiptSHA256 = snapshotHash(struct {
@@ -208,42 +220,42 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 		ExitedAt time.Time
 	}{manifest.SHA256(), identity, proof.ExitedAt})
 	if _, err = store.RecordSourceExit(work, manifest.CheckpointID, manifest.SHA256(), proof); err != nil {
-		return zero, err
+		return zero, checkpointSuspendFailure("exit", err)
 	}
 	if raw, e := readJournalMode(filepath.Join(dir, c.Source.StartOperationID+".resume-intent.json"), true); e == nil {
 		var prior ResumeCommand
 		if decode(raw, &prior) != nil || !prior.Valid() || prior.SHA256() != c.Source.StartCommandSHA256 {
-			return zero, ErrRecoveryRequired
+			return zero, checkpointSuspendFailure("receipt", ErrRecoveryRequired)
 		}
 		if _, err = store.RecordResumeExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
-			return zero, err
+			return zero, checkpointSuspendFailure("receipt", err)
 		}
 		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
-			return zero, err
+			return zero, checkpointSuspendFailure("receipt", err)
 		}
 	} else if !os.IsNotExist(e) {
-		return zero, e
+		return zero, checkpointSuspendFailure("receipt", e)
 	}
 	if raw, e := readJournalMode(filepath.Join(dir, c.Source.StartOperationID+".transition-resume-intent.json"), true); e == nil {
 		var prior TransitionResumeCommand
 		if decode(raw, &prior) != nil || !prior.Valid() || prior.SHA256() != c.Source.StartCommandSHA256 || prior.Identity.NodeGenerationSHA256 != c.Source.NodeGenerationSHA256 {
-			return zero, ErrRecoveryRequired
+			return zero, checkpointSuspendFailure("receipt", ErrRecoveryRequired)
 		}
 		if _, err = store.RecordTransitionExit(work, prior.Manifest.CheckpointID, prior.ManifestSHA256, prior.ResumeIdentity(), proof); err != nil {
-			return zero, err
+			return zero, checkpointSuspendFailure("receipt", err)
 		}
 		if err = writeExclusive(dir, c.Source.StartOperationID+".resume-exited.json", proof); err != nil {
-			return zero, err
+			return zero, checkpointSuspendFailure("receipt", err)
 		}
 	} else if !os.IsNotExist(e) {
-		return zero, e
+		return zero, checkpointSuspendFailure("receipt", e)
 	}
 	result := SuspendResult{Version: 1, Command: c, Manifest: manifest, SourceExit: proof, CompletedAt: time.Now().UTC()}
 	if err = result.ValidateFor(c); err != nil {
-		return zero, errors.Join(ErrRecoveryRequired, err)
+		return zero, checkpointSuspendFailure("receipt", errors.Join(ErrRecoveryRequired, err))
 	}
 	if err = writeExclusive(dir, receiptName, result); err != nil {
-		return zero, err
+		return zero, checkpointSuspendFailure("receipt", err)
 	}
 	m.active.State = "suspended"
 	return result, nil
