@@ -735,7 +735,7 @@ func TestSessionPruneInterruptedLeavesNoPartialBatch(t *testing.T) {
 				deadline := time.Now().Add(20 * time.Second)
 				for {
 					var killed bool
-					e := f.db.QueryRowContext(f.ctx, `SELECT COALESCE(bool_or(pg_terminate_backend(pid)),false) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND wait_event_type='Lock' AND query LIKE '%FROM terminal_sessions WHERE project_id=%FOR UPDATE%'`).Scan(&killed)
+					e := f.db.QueryRowContext(f.ctx, `SELECT COALESCE(bool_or(pg_terminate_backend(pid)),false) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND wait_event_type='Lock' AND application_name=current_setting('application_name') AND query LIKE '%FROM terminal_sessions WHERE project_id=%FOR UPDATE%'`).Scan(&killed)
 					if e != nil {
 						t.Fatal(e)
 					}
