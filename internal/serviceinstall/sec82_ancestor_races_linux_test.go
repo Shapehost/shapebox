@@ -12,9 +12,9 @@ import (
 )
 
 var sec82AncestorRaceDefects = map[string]string{
-	"guest-file-intent": "SEC-84: checks the directory, then opens the record below it by path",
-	"guest-file-result": "SEC-84: checks the directory, then opens the record below it by path",
-	"stopped-status":    "SEC-84: checks the directory, then opens the record below it by path",
+	"guest-file-intent": "SEC-86: checks the directory, then opens the record below it by path",
+	"guest-file-result": "SEC-86: checks the directory, then opens the record below it by path",
+	"stopped-status":    "SEC-86: checks the directory, then opens the record below it by path",
 }
 
 func TestSEC82AncestorAndRootRacesAgainstForwardingDrain(t *testing.T) {

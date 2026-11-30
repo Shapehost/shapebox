@@ -133,12 +133,12 @@ func TestSEC82HostileRecordsRefusedByMoreHelperReaders(t *testing.T) {
 // ancestor or root exchange race: they check a directory and then open below
 // it by path.
 var sec82AncestorRaceDefects = map[string]string{
-	"network-pool-claims":            "SEC-84: checks the directory, then opens the record below it by path",
-	"guest-exec-intents":             "SEC-84: checks the directory, then opens the record below it by path",
-	"guest-file-intents":             "SEC-84: checks the directory, then opens the record below it by path",
-	"resume-retirement-plan":         "SEC-84: checks the directory, then opens the record below it by path",
-	"fleet-route-records":            "SEC-84: checks the directory, then opens the record below it by path",
-	"workspace-base-profile-binding": "SEC-84: checks the directory, then opens the record below it by path",
+	"network-pool-claims":            "SEC-86: checks the directory, then opens the record below it by path",
+	"guest-exec-intents":             "SEC-86: checks the directory, then opens the record below it by path",
+	"guest-file-intents":             "SEC-86: checks the directory, then opens the record below it by path",
+	"resume-retirement-plan":         "SEC-86: checks the directory, then opens the record below it by path",
+	"fleet-route-records":            "SEC-86: checks the directory, then opens the record below it by path",
+	"workspace-base-profile-binding": "SEC-86: checks the directory, then opens the record below it by path",
 }
 
 func TestSEC82AncestorAndRootRacesAgainstHelperReaders(t *testing.T) {

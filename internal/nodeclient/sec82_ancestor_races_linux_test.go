@@ -15,12 +15,12 @@ import (
 )
 
 var sec82AncestorRaceDefects = map[string]string{
-	"checkpoint":            "SEC-84: checks the directory, then opens the record below it by path",
-	"stop":                  "SEC-84: checks the directory, then opens the record below it by path",
-	"deletion":              "SEC-84: checks the directory, then opens the record below it by path",
-	"guest-exec":            "SEC-84: checks the directory, then opens the record below it by path",
-	"guest-file":            "SEC-84: checks the directory, then opens the record below it by path",
-	"qualification-history": "SEC-84: checks the directory, then opens the record below it by path",
+	"checkpoint":            "SEC-86: checks the directory, then opens the record below it by path",
+	"stop":                  "SEC-86: checks the directory, then opens the record below it by path",
+	"deletion":              "SEC-86: checks the directory, then opens the record below it by path",
+	"guest-exec":            "SEC-86: checks the directory, then opens the record below it by path",
+	"guest-file":            "SEC-86: checks the directory, then opens the record below it by path",
+	"qualification-history": "SEC-86: checks the directory, then opens the record below it by path",
 }
 
 func TestSEC82AncestorAndRootRacesAgainstNodeJournals(t *testing.T) {

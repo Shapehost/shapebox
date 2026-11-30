@@ -68,9 +68,12 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # ran on the accepted boot, so r4 re-creates it as route-account did and
 # leaves a stopped ssh.service unreloaded) sets it true again until its own
 # pins PR builds the binary twice from its merge; that pins PR built it twice
-# from #820's merge and filled the five rows. A later r4 change sets this true
-# again until its own pins PR.
-AWAITING = False
+# from #820's merge and filled the five rows. REV_S4 step 9 (CurrentM5 =
+# InstallM520261130, the W2‴ install's success-path binding, with r4's
+# found-/run/sshd route-account shape) changes the r4 binary, so it sets this
+# true again until its own pins PR builds the binary twice from its merge. A
+# later r4 change sets this true again until its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = 'd3f761a2'  # #820's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '49f6cfa3c10ed8567a72a31fd3f147822fa1869b8c83ae1e72b04874b79f8761'
