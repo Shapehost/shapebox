@@ -531,8 +531,8 @@ because it depends on the toolchain.
 | File | SHA-256 |
 | --- | --- |
 | `cmd/lab-guest-probe/main.go` (the probe) | `a7688b133150d544f6b5cd3b4c164d7ee735b0180ef868860b5c32f69c25d28f` |
-| `internal/guestprobe/frames.go` (frame builders) | `22a4136965dbfd716311ec95f7978a0ae098dc0ee2dbeb1948a6d0ea3f32e600` |
-| `internal/guestprobe/frames_test.go` (tests) | `56f77e485653a9360c0af25ba2e30ad3d959106d84a0cf6765f507ad46734307` |
+| `internal/guestprobe/frames.go` (frame builders) | `017304e94b69bbf58d177d6f250aeeb7ee49a6fa9cbceb94ebfcf8f595c3db42` |
+| `internal/guestprobe/frames_test.go` (tests) | `64560319565ecd74561b75dcffe0d5e09c6db11776175a532a0ce834b6901c6b` |
 | `internal/guestprobe/plan.go` (argument bounds and case shapes) | `7052917c5b6bd62b52c02d5c4fa5ebbf909b50e7846ed9856731df6fad28a98d` |
 | `internal/guestprobe/send_linux.go` (AF_PACKET and UDP senders) | `dc11fa1c320a38e88ec90f4337edef8da84d4a804eca27b98d3705507cfe032b` |
-| `internal/guestprobe/send_other.go` (non-Linux stub) | `e236a68173c9db2d9017e99c21ab09759de1e292dc633b55c68147a9f6f03688` |
+| `internal/guestprobe/send_other.go` (non-Linux stub) | `4fa32402b2377abc63c263be93170e1af319644554973d66a00fb1d24368a841` |

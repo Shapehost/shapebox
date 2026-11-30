@@ -205,8 +205,9 @@ func RouterAdvertisement(src netip.Addr, srcMAC MAC, prefix netip.Prefix) ([]byt
 		return nil, ErrInvalid
 	}
 	body := make([]byte, 12)
-	body[0] = 64                              // current hop limit
-	binary.BigEndian.PutUint16(body[2:], 1800) // router lifetime
+	// Current hop limit 64, router lifetime 1800 s.
+	body[0] = 64
+	binary.BigEndian.PutUint16(body[2:], 1800)
 	body = append(body, linkLayerOption(1, srcMAC)...)
 	pio := make([]byte, 32)
 	pio[0], pio[1], pio[2], pio[3] = 3, 4, byte(prefix.Bits()), 0xc0

@@ -18,5 +18,6 @@ type UDPResult struct {
 
 var errLinuxOnly = errors.New("lab-guest-probe sends only on Linux")
 
-func SendFrames(string, []Frame) (int, error)           { return 0, errLinuxOnly }
+func SendFrames(string, []Frame) (int, error) { return 0, errLinuxOnly }
+
 func SendUDP(context.Context, Request) (UDPResult, error) { return UDPResult{}, errLinuxOnly }

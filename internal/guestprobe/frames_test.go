@@ -59,7 +59,7 @@ func TestARPMatchesTheKernelTestLayout(t *testing.T) {
 		t.Fatal(e)
 	}
 	f := Ethernet(gwMAC, own, EtherTypeARP, body)
-	want := mustHex(t, "060000fc0101 060000fc0102 0806 0001 0800 06 04 0002 060000fc0202 0afc0006 060000fc0101 0afc0005")
+	want := mustHex(t, "0600fc000101 0600fc000102 0806 0001 0800 06 04 0002 0600fc000202 0afc0006 0600fc000101 0afc0005")
 	if !bytes.Equal(f, want) || len(f) != 42 {
 		t.Fatalf("frame\n%x\n%x", f, want)
 	}
