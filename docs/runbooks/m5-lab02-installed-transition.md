@@ -6624,9 +6624,11 @@ merge; head `ff3861a2`, whose file equals the merge's): `c00a5a96…`, so
 | `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `b4c92718a7a88b3ae765da8efb4aa5657db562055ea829be5ca9aa06675194e1` |
 | `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `e38e15e17d2bde87e15e7a27558c0de0a232dd38a59cf6f5a8c0d709b38b0851` |
 | `scripts/lab/m5_lab02/README.md` (G5) | `c364c4ea8377b1f1f1573aed9710af4615f7614409dc91e99bb15b607ee8093a` |
-| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `c00a5a96db2ae81d26b3996e51a6cd0558422d5f25ca1217fb5f99d8e201167b` |
+| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/observe-suspend.sh` (G5, read-only; W3″ E.4 suspend observer) | `8b3b12df406a24919b5b51681ef4818fdb2756537327bd6b814658990d1a4019` |
 | `scripts/lab/test_m5_lab02_observe_suspend.py` (its tests) | `fcc7f84462bc2535d90474f3e3d0044435bb30dfff96656401f100ef5803f5de` |
+| `scripts/lab/m5_lab02/observe-transition.sh` (G5, read-only; M-D.1 transition-launch observer) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_observe_transition.py` (its tests) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179` |
 | `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5` |
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `d05a6f082767c277d0c20d9b06315b03aee922036b8f88272054cb2335e2623e` |
