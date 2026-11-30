@@ -61,7 +61,7 @@ func TestDatabaseNotReadyClassification(t *testing.T) {
 }
 
 func TestDatabaseWaitReadyFirstTimeIsSilent(t *testing.T) {
-	c := &fakeClock{t: time.Unix(1000, 0)}
+	c := &fakeClock{t: time.Now()}
 	pings := 0
 	var log bytes.Buffer
 	err := testWaiter(c, func(context.Context) error { pings++; return nil }, &log).wait(context.Background())
@@ -71,7 +71,7 @@ func TestDatabaseWaitReadyFirstTimeIsSilent(t *testing.T) {
 }
 
 func TestDatabaseWaitRetriesUntilReady(t *testing.T) {
-	c := &fakeClock{t: time.Unix(1000, 0)}
+	c := &fakeClock{t: time.Now()}
 	pings := 0
 	var log bytes.Buffer
 	err := testWaiter(c, func(context.Context) error {
@@ -97,7 +97,7 @@ func TestDatabaseWaitRetriesUntilReady(t *testing.T) {
 }
 
 func TestDatabaseWaitStartingUpIsRetried(t *testing.T) {
-	c := &fakeClock{t: time.Unix(1000, 0)}
+	c := &fakeClock{t: time.Now()}
 	pings := 0
 	err := testWaiter(c, func(context.Context) error {
 		pings++
@@ -112,7 +112,7 @@ func TestDatabaseWaitStartingUpIsRetried(t *testing.T) {
 }
 
 func TestDatabaseWaitConfigurationFaultIsNotRetried(t *testing.T) {
-	c := &fakeClock{t: time.Unix(1000, 0)}
+	c := &fakeClock{t: time.Now()}
 	pings := 0
 	var log bytes.Buffer
 	auth := &pgconn.PgError{Code: "28P01"}
@@ -123,7 +123,7 @@ func TestDatabaseWaitConfigurationFaultIsNotRetried(t *testing.T) {
 }
 
 func TestDatabaseWaitIsBounded(t *testing.T) {
-	start := time.Unix(1000, 0)
+	start := time.Now()
 	c := &fakeClock{t: start}
 	pings := 0
 	var deadlines []time.Time
@@ -151,7 +151,7 @@ func TestDatabaseWaitIsBounded(t *testing.T) {
 }
 
 func TestDatabaseWaitStopsWhenSleepIsCancelled(t *testing.T) {
-	c := &fakeClock{t: time.Unix(1000, 0)}
+	c := &fakeClock{t: time.Now()}
 	w := testWaiter(c, func(context.Context) error { return errRefused }, io.Discard)
 	sleeps := 0
 	w.sleep = func(context.Context, time.Duration) error { sleeps++; return context.Canceled }
