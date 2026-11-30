@@ -40,6 +40,7 @@ OTHER_BOOT = '76543210-89ab-cdef-0123-456789abcdef'
 CONTAINER = 'ac-m3-executor-' + 'c' * 32
 RUN = 'lw2-test-run-0001'
 TRANSFER = '2' * 32
+NONCE = '3' * 32
 
 FAKE_CLIENT = r'''
 import json, os, sys, time
@@ -65,7 +66,10 @@ if mode == 'l3-send':
         time.sleep(1)
 elif mode == 'l3-replay':
     assert a[a.index('--sequence') + 1] == '5' and a[a.index('--terminal') + 1] == '%(terminal)s'
-    out(stage='reattached', next_sequence=6, executed_before_replay=True, busy_retries=0)
+    if s == 'l3_not_run_before':
+        out(stage='reattached', next_sequence=5, executed_before_replay=False, busy_retries=0)
+    else:
+        out(stage='reattached', next_sequence=6, executed_before_replay=True, busy_retries=0)
     if s == 'l3_unknown':
         out(stage='l3_result', outcome='unknown', error_code='outcome_unknown', close=close(4422, 'session_unavailable'))
     else:
@@ -230,10 +234,15 @@ class DriverTest(unittest.TestCase):
         self.stderr = ''.join(c.args[0] for c in err.write.call_args_list)
         return code
 
-    def progress(self, stage, phase='initial', recorded=None):
+    def progress(self, stage, phase='initial', recorded=None, receipt=NONCE, request=None):
         p = self.t.root / 'work' / ('%s-browser-progress.json' % phase)
-        p.write_text(json.dumps({'version': 1, 'phase': recorded or phase, 'stage': stage, 'memory': {'x': 1}}))
+        p.write_text(json.dumps({'version': 1, 'phase': recorded or phase, 'receipt_id': receipt, 'stage': stage, 'memory': {'x': 1}}))
         p.chmod(0o600)
+        q = self.t.root / 'work' / ('%s-browser-request.json' % phase)
+        binding = {'phase': phase, 'project_id': PROJECT, 'machine_id': MACHINE, 'generation': 1, 'receipt_id': NONCE}
+        binding.update(request or {})
+        q.write_text(json.dumps(binding))
+        q.chmod(0o600)
 
     def no_secret(self, case):
         raw = (self.t.root / 'evidence' / ('%s-%s.json' % (case, RUN))).read_text()
@@ -321,6 +330,11 @@ class DriverTest(unittest.TestCase):
         self.scenario('l3_double')
         self.assertEqual(self.run_case('L3'), 1)
         self.assertEqual(self.t.receipt('L3')['reasons'], ['not exactly one side effect'])
+
+    def test_l3_input_that_never_ran_is_not_a_lost_response(self):
+        self.scenario('l3_not_run_before')
+        self.assertEqual(self.run_case('L3'), 1)
+        self.assertEqual(self.t.receipt('L3')['reasons'], ['the input did not run before the replay: no lost response'])
 
     def test_l3_unknown_is_not_the_expected_row(self):
         self.scenario('l3_unknown')
@@ -438,6 +452,22 @@ class DriverTest(unittest.TestCase):
                 self.assertEqual(self.run_case('B1'), 3)
                 self.assertFalse((self.t.root / 'killed').exists())
                 self.assertEqual(self.t.calls('client'), [])
+
+    def test_b1_refuses_a_run_on_another_machine(self):
+        for over in ({'machine_id': 'b' * 32}, {'project_id': 'b' * 32}, {'phase': 'cold_restart'}, {'receipt_id': '4' * 32}, {'receipt_id': None}):
+            with self.subTest(over):
+                self.setUp()
+                self.progress('desktop_renewal', request=over)
+                self.assertEqual(self.run_case('B1'), 3)
+                r = self.t.receipt('B1')
+                self.assertEqual((r['verdict'], r['run_bound'], r['injected']), ('not_run', False, False))
+                self.assertFalse((self.t.root / 'killed').exists())
+                self.assertEqual(self.t.calls('client'), [])
+        self.setUp()
+        self.progress('desktop_renewal')
+        (self.t.root / 'work' / 'initial-browser-request.json').unlink()
+        self.assertEqual(self.run_case('B1'), 3)
+        self.assertFalse((self.t.root / 'killed').exists())
 
     def test_b1_waits_for_the_stream_stage(self):
         self.progress('desktop_control')

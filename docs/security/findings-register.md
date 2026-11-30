@@ -88,10 +88,10 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **65** · medium: **266** · low: **298**
-- Status: open: **164** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **381**
-- Category: security: **148** · reliability: **252** · operability: **96** · test-infra: **144**
-- Found by review and fixed: **154**. Found by review and not yet fixed: **12**.
+- Severity (proposed): blocker: **11** · high: **65** · medium: **267** · low: **298**
+- Status: open: **165** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **381**
+- Category: security: **148** · reliability: **253** · operability: **96** · test-infra: **144**
+- Found by review and fixed: **154**. Found by review and not yet fixed: **13**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -99,7 +99,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 17 | 2 | 1 | 6 | 8 | 11 | 0 | 1 | 5 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 41 | 1 | 6 | 22 | 12 | 17 | 2 | 4 | 18 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
-| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 13 | 12 | 12 | 42 |
+| [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 80 | 1 | 2 | 41 | 36 | 14 | 12 | 12 | 42 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 106 | 0 | 22 | 61 | 23 | 26 | 7 | 3 | 70 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 4 | 4 | 28 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **640** | **11** | **65** | **266** | **298** | **164** | **46** | **49** | **381** |
+| **Total** | **641** | **11** | **65** | **267** | **298** | **165** | **46** | **49** | **381** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -169,6 +169,7 @@ the maintenance plan's wait-only assessment of `transition_running` checkpoints 
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
+| [BRW-80](#brw-80) | One unreadable file-stream journal entry blocks every later file transfer on its machine | open | medium |
 | [CKP-101](#ckp-101) | Same-inode checkpoint damage found outside a pre-claim resume is held | open | medium |
 | [CKP-102](#ckp-102) | An integrity-recovered owner cannot be reboot-registered | open (partial: [#675](https://github.com/ccycv/agents-cloud/pull/675)) | medium |
 | [CKP-103](#ckp-103) | An admitted resume retirement that never completes has no cancel | open (partial: [#674](https://github.com/ccycv/agents-cloud/pull/674)) | medium |
@@ -333,7 +334,7 @@ Still open:
 ## Findings fixed during review
 
 **154** register entries were found by a review pass and fixed before or at
-merge. Another 12 review-found entries are still open (listed
+merge. Another 13 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -709,7 +710,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### BRW — M3 browser surfaces: terminal, exec, files, desktop, preview
 
-79 findings.
+80 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -721,6 +722,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="brw-06"></a>**BRW-06** | Retained desktop candidate stale; fresh desktop image unqualified | operability | medium — Old candidate embeds different guest agent and lacks file-stream service; new build is unqualified | open | `docs/reports/desktop-candidate-provenance-2026-11-17.md:9-27`; `docs/reports/desktop-candidate-provenance-2026-11-17.md:67-74`; `docs/reports/m0-baseline-and-compatibility-2026-11-17.md:296-299`; `docs/runbooks/m3-lab02-installation.md:29` | Qualify desktop candidate through M3 persistent workflow |
 | <a name="brw-07"></a>**BRW-07** | Terminal broader failure and lifetime gates open | reliability | medium — Scoped process-loss checks only | open | `docs/implementation-tracker.md:459` | broader failure/lifetime tests |
 | <a name="brw-08"></a>**BRW-08** | Terminal relay is single-control-plane broker; no multi-gateway operation | reliability | medium — Single gateway is availability SPOF; distributed relay unimplemented | open | `docs/reports/m3-terminal-websocket-relay-2026-11-13.md:7`; `docs/reports/m3-terminal-websocket-relay-2026-11-13.md:41`; `docs/reports/m3-browser-terminal-2026-11-13.md:23`; `docs/reports/m3-terminal-gateway-crash-2026-11-13.md:15` | design/qualify multi-gateway relay before HA claims |
+| <a name="brw-80"></a>**BRW-80** | One unreadable file-stream journal entry blocks every later file transfer on its machine, with no product recovery — the guest engine refuses a transfer whose journal holds any entry it cannot read: a name outside its fixed list, or a record that is not valid JSON (`internal/guestfilestream/engine_linux.go:186-207`, `:270-283`). `writeRecord` creates `<name>.pending` and leaves it behind when the write or sync fails (for example `/data` full) or the guest crashes before the rename (`:209-230`). From then on every Prepare on that machine is refused, because the capacity check reads every transfer's status (`:396-432`); Release of that transfer is refused (`:762-771`); and Sweep stops at the first failed Release, so expired transfers after it are not released either (`:822-829`). The journal is on `/data`, so the state survives reboots. Found while reviewing the J2 driver ([#849](https://github.com/ccycv/agents-cloud/pull/849), owner question Q-J2); not observed on an installed host. Not the same as [BRW-37](#brw-37) (a well-formed uncertain commit) or [BRW-38](#brw-38) (deliberate tampering by guest root) | reliability | medium — Any write failure or crash during a journal write disables file transfers on that machine until it is deleted; no data is lost or exposed, and the guest stays fail-closed | open · review | `internal/guestfilestream/engine_linux.go:186-230`; `internal/guestfilestream/engine_linux.go:261-283`; `internal/guestfilestream/engine_linux.go:396-432`; `internal/guestfilestream/engine_linux.go:756-771`; `internal/guestfilestream/engine_linux.go:810-829`; `docs/runbooks/m3-installed-fault-matrix.md` (Q-J2) | Needs an owner decision: accept machine deletion as the recovery, or specify a reviewed repair (for example, remove a stale `.pending` record and quarantine an unreadable transfer so the others proceed). No product change made |
 | <a name="brw-09"></a>**BRW-09** | Browser sandbox certification not established | security | low — Only Seccomp mode observed; Playwright container launch not Chromium sandbox evidence | open | `docs/reports/m3-desktop-integration-2026-11-14.md:225`; `docs/reports/m3-desktop-integration-2026-11-14.md:580`; `docs/reports/m3-browser-trust-preparation-2026-11-17.md:46` | decide whether certification needed |
 | <a name="brw-10"></a>**BRW-10** | Gateway-owned preview data connection cleanup boundary untested — Gateway report states cleanup joins owned I/O; no dedicated test of this boundary is cited. Fixed (test only, 2026-11-27): two tests drive `Gateway.attach` over a real broker and a fake node. After `Data.Ready` hands the connection over, `finish` closes it, joins a blocked reader and only then sends the node Close; ending the request closes the owned connection without `finish`. Both leave no stream slot, pending pairing or unreleased attachment. Two of three mutants killed: removing the request-end close, and sending Close before the local close; the third, a delayed cancel in `finish`, is timing-equivalent through the request-context close. | reliability | low — Broker cannot close connections handed to receiver; HTTP integration must test | fixed | `docs/reports/m3-private-preview-authority-2026-11-14.md:25`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:13`; `internal/previewgateway/attachment.go:196`; `internal/previewgateway/handoff_cleanup_test.go:128`; `internal/previewgateway/handoff_cleanup_test.go:187` | none |
 | <a name="brw-11"></a>**BRW-11** | Helper child processes send rejected systemd notifications | reliability | low — Log noise; helper started normally | open | `docs/reports/m3-lab02-install-2026-11-18.md:60` | investigate NotifyAccess |

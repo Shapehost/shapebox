@@ -436,6 +436,18 @@ class Driver:
         self.r['progress_stage'] = clean((stage or {}).get('stage'))
         if not stage or stage.get('stage') != B1_STAGE or stage.get('phase') != c['PHASE']:
             raise NotRun('the browser did not reach ' + B1_STAGE)
+        # The W1 run must be the one on PROJECT and MACHINE: the runner's
+        # request for this phase names them (persistent_user_workflow.py:330-334)
+        # and its receipt nonce is the one the adapter's progress reports.
+        # Otherwise a probe on another machine attaches at once and reads as
+        # release_path immediate.
+        request = read_small(Path(c['WORK_DIR']) / ('%s-browser-request.json' % c['PHASE'])) or {}
+        bound = (request.get('phase') == c['PHASE'] and request.get('project_id') == c['PROJECT'] and request.get('machine_id') == c['MACHINE']
+                 and isinstance(request.get('receipt_id'), str) and re.fullmatch(HEX32, request['receipt_id']) is not None
+                 and stage.get('receipt_id') == request['receipt_id'])
+        self.r['run_bound'] = bound
+        if not bound:
+            raise NotRun('the W1 run is not bound to PROJECT and MACHINE')
         before = self.snapshot()
         self.r['browsers_before'] = len(before)
         if len(before) != 1:
@@ -506,7 +518,13 @@ def l3_verdict(send_exit, replay_exit, pending, replay):
         reasons.append('replay incomplete')
     else:
         seq = pending['sequence']
-        if re_.get('next_sequence') not in (seq, seq + 1):
+        # The case is a lost response: the input ran and only its reply was
+        # lost, so the reattach must already show the pending sequence
+        # consumed. A reattach at the pending sequence means the first send
+        # never ran, and the replay would be a first write, not a replay.
+        if re_.get('next_sequence') == seq:
+            reasons.append('the input did not run before the replay: no lost response')
+        elif re_.get('next_sequence') != seq + 1:
             reasons.append('reattach sequence not recoverable')
         if result.get('outcome') != 'replayed':
             reasons.append('replay answered ' + str(result.get('outcome')))
