@@ -12,6 +12,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 type RecoveryTicket struct {
@@ -123,7 +125,14 @@ func (s *Store) IssueCertificateRecovery(ctx context.Context, actor, node, key, 
 	if e != nil {
 		return RecoveryTicket{}, e
 	}
-	return out, tx.Commit()
+	// SEC-07: the issuing administrator is recorded with the ticket; an
+	// issuance replay returned above and records nothing. Never the token or
+	// its hash.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "certificate.recovery.issue", audit.OutcomeSucceeded).Target("", node).With(
+		"recovery_id", out.ID, "prior_fingerprint", prior, "csr_sha256", csr, "ttl_seconds", int64(ttl/time.Second))); e != nil {
+		return RecoveryTicket{}, e
+	}
+	return out, nil
 }
 
 // RedeemCertificateRecovery is authorized by a one-use administrator ticket,
@@ -248,5 +257,11 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if e != nil {
 		return out, e
 	}
-	return Identity{node, pool, cert, ca, leaf.NotAfter}, tx.Commit()
+	// SEC-07: the consuming redeem is recorded with the replacement; the
+	// consumed replay returned above and records nothing.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Node(node, nf[:], "certificate.recovery.redeem", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, "").Target("", node).With(
+		"recovery_id", consumedID, "prior_fingerprint", hex.EncodeToString(prior), "fingerprint", hex.EncodeToString(nf[:]), "csr_sha256", hex.EncodeToString(ch[:]), "issuer_sha256", hex.EncodeToString(issuer))); e != nil {
+		return out, e
+	}
+	return Identity{node, pool, cert, ca, leaf.NotAfter}, nil
 }

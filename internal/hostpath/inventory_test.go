@@ -36,10 +36,11 @@ var tables = inventoryTables{
 	hostFuncs:       map[string]string{},
 	untrustedFields: map[string]string{},
 	configPackages: map[string]string{
-		"m3teardown":  "one-run lab teardown tool: compiled-in installation specs and its own root-owned manifest (LAB register)",
-		"d03teardown": "one-run lab teardown tool: compiled-in specs and its own root-owned manifest (LAB register)",
-		"m3purge":     "one-run lab purge tool: compiled-in purge spec and its own root-owned plan (LAB register)",
-		"m5purge":     "one-run lab purge tool: compiled-in purge spec and its own root-owned plan; fd-relative O_NOFOLLOW removal (LAB register)",
+		"m3teardown":            "one-run lab teardown tool: compiled-in installation specs and its own root-owned manifest (LAB register)",
+		"d03teardown":           "one-run lab teardown tool: compiled-in specs and its own root-owned manifest (LAB register)",
+		"m3purge":               "one-run lab purge tool: compiled-in purge spec and its own root-owned plan (LAB register)",
+		"m5purge":               "one-run lab purge tool: compiled-in purge spec and its own root-owned plan; fd-relative O_NOFOLLOW removal (LAB register)",
+		"hostpath/hostpathtest": "SEC-16/SEC-65 test harness, imported only by _test.go files: every root is a t.TempDir() layout the test builds",
 	},
 	reviewedValidators: map[string]string{
 		"release.validPath":      "relative release path: 1-100 bytes of [A-Za-z0-9._+-/], no leading '/', every component non-empty and not '.' or '..'",
@@ -62,6 +63,8 @@ var tables = inventoryTables{
 			[]string{"c:outparam:address of manifest taken in releasebuild.vendoredComponents[UNVALIDATED]"}},
 		"hostruntime.fleetRetiredRoutePath|path/filepath.Join": {"no product caller (fleet route retention tests only); the product reader retiredRoute checks owner and id with operationPattern before its own join",
 			[]string{"c:entry:parameter fleetDir of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter id of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter owner of hostruntime.fleetRetiredRoutePath[UNVALIDATED]"}},
+		"cprecovery.guardOutputParent|path/filepath.Join": {"no product caller of ExportKeys since OPS-05 K6 (tests only; control-plane-recovery export-keys calls ExportKeysWithIdentity with its operator flags). Both joins append the constant \".git\" to an ancestor of a path guardOutputParent has already required to be clean and absolute (filepath.Dir of it, or of its EvalSymlinks result) and only Lstat it as a Git work tree probe; nothing is opened or created at the joined path",
+			[]string{"c:entry:parameter output of cprecovery.ExportKeys[UNVALIDATED]"}},
 	},
 }
 

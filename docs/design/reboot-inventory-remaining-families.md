@@ -170,6 +170,14 @@ is answered, the class only preserves.
   `unfinished_checkpoint_network`, and so does an `active` record without its completed
   resume. The live verifier treats such a journal as uncertainty (F12).
 - One ID matching two forms, or a journal entry without its stage-shaped set, refuses.
+- **Open for N2 (recorded by N1, #780).** An abandoned restore, `intent`, `staged`,
+  optionally `activation-intent`, then `released`, is also a closed state of the pool
+  writer: `Close` writes `released`, equal to the staged claim, only after
+  `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1284-1295`). The table
+  above lists only the sets with an `active` record, so N1 refuses this one as
+  `unfinished_restore_network`. N2 decides whether it becomes a form beside the journal
+  of a resume that failed before activation. **N2 keeps it refused** (see the N2 status
+  below).
 - **Ordering with #635.** The prune keeps checkpoint owners `owner_fenced`, and D1 keeps
   every stage-shaped set whatever its owner (`internal/hostruntime/tenant_network_retention.go:25-31`).
   So these sets are never tombstoned, and the inventory needs no tombstone form for them. A later prune of
@@ -228,7 +236,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 | N2 | `checkpoint-network` | N1 | Journal adapter and composition (§3.2) |
 | R1 | owner-bound restore and import (§3.1 a) | N1 for restricted restores | Markers, allocation journal, restore references; CP restore-reference check |
 | F1′ | CP fence | none | One migration classifying the 0020–0025 snapshot and publication tables as fenced or exempt, a node-scoped fence for the snapshot rows S1 binds (F11), and widening the completeness test |
-| S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only |
+| S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only. Also the node-scoped fence for the snapshot rows it binds (F11), moved here from F1′ because only S1 defines that binding |
 | S2 | snapshot restore after reboot | **HUMAN** Q1 | Lift the preserve-only rule |
 | D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A |
 | D2 | `checkpoint-deletions` | design review (decision B) | Deleted owner with checkpoint history |
@@ -238,12 +246,115 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 Recommended order: P1 (it unblocks every real root), A0, N1, N2, F1′, S1, R1. D1 runs
 in parallel.
 
+Status: F1′ is built in migration 0084, except the node-scoped fence. 0084 fences eight
+of the nine tables of F11 by their machine lineage. Snapshot and publication holds follow
+the snapshot's source machine, as the 0047 rows do. Restore references and restore
+aborts follow the restored machine only: a reference is the target's hold, and keying it
+on the source too would refuse deleting a restored machine whose source is fenced.
+`snapshot_publication_quotas` is project scoped and exempt. The node-scoped fence for the
+snapshot rows S1 binds moves to S1, because only S1 defines which rows a registration
+binds.
+
+Status: S1 is built in #806, with migration 0085 for the node-scoped fence. The
+implementation records four readings of §3.1 b for review. None of them is a human question:
+
+- **Deleted pair directory.** `deleteSnapshotPair` unlinks only the two disks. The pair
+  directory and its `seals.json` stay, and `snapshotDeletedPairAbsent` requires them. So the
+  `deleted` form is "both disks absent, `seals.json` present", not "the directory absent".
+- **Publication scope.** A publication follows its snapshot's scope. A publication of a
+  deleted snapshot whose host tombstone is gone carries no host set. A publication still
+  `pending` (including one not yet dispatched), `verified` or `canceling` refuses, whatever
+  its snapshot's scope. "Settled by publication journal retention" is read as the settled
+  states of [publication journal retention](../publication-journal-retention.md): `released`
+  and `canceled_dispatched`, each bound by its stored release receipt. The node's journal
+  retirement row is not required, because the node keeps its 512 newest records unretired.
+- **Fence lifetime.** A registration has no retired state. The fence lasts the
+  registration's own lifetime (its `expires_at`, at most 15 minutes). Every later use
+  (confirmation, retirement or collection admission) re-reads the rows `FOR SHARE` under a
+  fresh registration. A longer hold, for example until a reboot collection, would be a new
+  rule.
+- **Closure version.** The closure field takes closure version 3, because version 2 is
+  the reserved multi-generation closure that the step 2 gate refuses.
+
+Status: R1 is built in #813. No migration: the restore reference rows are fenced by
+0084 through the restored machine, and registration reads them after the machine locks.
+The implementation records these readings of §3.1 a for review:
+
+- **No restore form of the tenant pool.** A snapshot restore or a publication import of
+  a restricted owner starts through the ordinary `Setup`, which leaves the active-shape
+  set that the pool reader already accepts. Only a warm checkpoint resume calls
+  `SetupForRestore`. So §3.2 (ii) has no writer, and R1 binds no stage-shaped set. The
+  gate "N1 for restricted restores" is met without a binding.
+- **The import's prepared marker is optional.** `SealPublicationRestore` writes
+  `restore-prepared.json` and then `publication-import-prepared.json`.
+  `StartPublicationRestore` starts from the first alone, so an import that crashed
+  between the two writes is a closed state. When present, the second must be the
+  `prepared` form of the receiving marker.
+- **`publication-import-disks.json`.** The fifth marker (found by A0) holds the complete
+  attempt's pair seals. It must equal that attempt, and the prepared runtime must
+  have opened exactly that pair in that jail.
+- **Pre-journal import.** The live reader still reads a completed import whose
+  `publication-import-disks.json` has no allocation journal. R1 keeps that form refused
+  as `snapshot_publication_history`, because no current writer leaves it. Accepting it is
+  a question for review, not for the owner.
+- **Collection.** The root reference `snapshot-restores/<op>.json` stays in the root,
+  because the snapshot's delete reads it. A storage collection selects only
+  `fleet/<owner>/`, so a snapshot-restored owner is registrable but not collectable. An
+  imported owner has no root record.
+- **Graph version.** R1 adds no node kind. The binding is a new `omitempty` field
+  `restore` on the owner's `restore.json` node. An older control plane refuses it as an
+  unknown field (`DecodeRecoveryGraph`), and a graph without a restored owner is
+  byte-identical. So the version stays, as for P1 and S1.
+
+Status: N2 is built (no migration, no control-plane change). The implementation
+records these readings of §3.2 for review. None of them is a human question:
+
+- **Abandoned restore stays refused.** Every warm resume that stages a claim writes
+  its journal request before it prepares a runtime. So an abandoned set lies beside a
+  partial journal entry, which this section refuses as `unfinished_checkpoint_network`,
+  or beside no entry if the crash came before the request (`unfinished_restore_network`).
+  Accepting the pool form alone would make no root registrable. Accepting it together
+  with the partial journal needs a closed resume outcome that names that journal (an
+  ordinary terminal recovery of a launched, never-acknowledged resume, or a
+  never-launched retirement or abort). No adapter binds a network journal to one yet.
+  The resume retirement executor already requires this pool state
+  (`retirementNetworkAbsent` refuses an unreleased entry and proves the namespace
+  gone), so a retired restricted resume is the natural first owner of that form.
+  When both refuse, the journal's reason is named first.
+- **Empty journal directory.** `checkpointDirectory` makes the directory before the
+  request write, so an empty directory is a writer state of a resume that never wrote
+  its request. It refuses `unfinished_checkpoint_network`, not silently.
+- **Two-forms rule.** A completed journal whose ID has no stage-shaped set (absent,
+  ordinary or tombstone form) refuses `checkpoint_network_record`. A stage-shaped set no
+  journal binds keeps its N1 refusal. The claim binding is the staged claim's digest
+  plus the stage fields `restoreStage` derives from the claim (the slot's addresses and
+  the tap MAC as gateway MAC), because the digest does not constrain those fields.
+- **Typed reasons.** `checkpoint_network_record` for any state the writers cannot
+  leave, `unfinished_checkpoint_network` for a resume that did not complete, an empty
+  directory or a torn record. `restricted_checkpoint_network_history` is retired.
+
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
-  An older CP refuses both through `RecoveryGraphNode.valid()` (F5), so the graph version
-  must be raised, and an older helper never emits either. N1, N2, R1 and A0 add no kind:
-  `network`, `intent` and `result` are enough, as #675 showed.
+  An older CP refuses both through `RecoveryGraphNode.valid()` (F5), and an older helper
+  never emits either. N1, N2, R1 and A0 add no kind: `network`, `intent` and `result`
+  are enough, as #675 showed.
+- **Decision (2026-11-27, #756): P1 keeps the graph version.** This note first said the
+  version must be raised for P1. The coordinator decided to keep it, as the P1 author
+  did. Reason: a CP that predates the `qualification-provenance` kind refuses the graph
+  through `RecoveryGraphNode.valid()` whether or not the version changes, so a bump adds
+  no safety. It would also change the graph schema for every root, including roots
+  without the directory, whose graphs P1 leaves byte-identical. S1 is decided separately
+  when it is written.
+- **N2 keeps the graph version.** It adds no node kind and no field: the journal
+  records are owner nodes of kinds `intent` and `result`, and the pool records of kind
+  `network`, as §5 foresaw. A graph without a restricted warm resume is byte-identical.
+  An older control plane accepts the graph unchanged, which is safe because it reads no
+  pool or journal record either. An older helper refuses the family by name.
+- **S1 keeps the graph version too (#806, for confirmation in review).** The reason is
+  the one above. S1's three node kinds (`snapshot`, `snapshot-export`, `import-abort`) are
+  refused by an older CP's `RecoveryGraphNode.valid()`. Their bindings are new `omitempty`
+  fields, so a graph without these directories stays byte-identical.
 - **Closure.** S1 adds a closure field, which needs a new closure version. A registration
   under the old version keeps today's refusal of snapshot machines.
 - **Migrations.** F1′ and S1 need at most one migration each, at the next free number when

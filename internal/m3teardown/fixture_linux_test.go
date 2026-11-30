@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // ---------- fake host ----------
@@ -51,6 +53,22 @@ type fakeHost struct {
 	resets     map[string]int
 	drops      []string
 	lab        *fakeLab // M5 only
+	// fwdExtra are host interfaces not in the boot's forwarding record
+	// (the real check's first difference); fwdHeld is the live pool
+	// allocation the held-network variant may exempt (nil: none active).
+	fwdExtra   []string
+	fwdHeld    *HeldNetwork
+	heldChecks int
+
+	// privsep models OpenSSH 9.6p1's privilege-separation directory check,
+	// which sshd -t and -T run as root before they exit (fakeSSHDPrivsep).
+	// The post-reset fixture sets it: a reboot cleared /run/sshd. sshdRuns
+	// counts the sshd -t/-T calls that got past that check.
+	privsep  bool
+	sshdRuns int
+	// unitHook, if set, runs before each Unit read (a state change between
+	// two reads).
+	unitHook func(name string)
 }
 
 func forwardingBefore() json.RawMessage {
@@ -110,6 +128,9 @@ func newFakeHost(e *Env, cp AccountSpec) *fakeHost {
 
 func (h *fakeHost) Identity(context.Context) (HostIdentity, error) { return h.id, nil }
 func (h *fakeHost) Unit(_ context.Context, n string) (UnitState, error) {
+	if h.unitHook != nil {
+		h.unitHook(n)
+	}
 	u, ok := h.units[n]
 	if !ok {
 		return u, errors.New("unknown unit")
@@ -140,6 +161,11 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 		h.units[unit] = u
 		delete(h.procs, pid)
 		h.running = remove(h.running, unit)
+		if h.lab != nil && h.lab.onStop[unit] != nil {
+			// What the unit's own shutdown does (the w3pp-e4 helper fences
+			// its live VMM).
+			h.lab.onStop[unit]()
+		}
 		switch unit {
 		case HelperUnit:
 			os.RemoveAll(h.env.path(HelperRuntimeDir))
@@ -243,7 +269,33 @@ func (h *fakeHost) ForwardingPrepared(context.Context) error {
 	if h.fwd != "prepared" {
 		return errors.New("not prepared")
 	}
+	if len(h.fwdExtra) > 0 {
+		return fmt.Errorf("live forwarding state differs from the boot's completion record, first at interface %s, which is not in the record", h.fwdExtra[0])
+	}
 	return nil
+}
+
+// ForwardingPreparedExceptHeld models the held-network variant: only the
+// active allocation held, and among the extra interfaces exactly its link.
+func (h *fakeHost) ForwardingPreparedExceptHeld(_ context.Context, held string) (HeldNetwork, error) {
+	h.heldChecks++
+	if h.fwd != "prepared" {
+		return HeldNetwork{}, errors.New("not prepared")
+	}
+	if h.fwdHeld == nil || h.fwdHeld.ID != held {
+		return HeldNetwork{}, fmt.Errorf("the held network allocation %s is not exactly the product's", held)
+	}
+	seen := false
+	for _, n := range h.fwdExtra {
+		if n != h.fwdHeld.HostLink {
+			return HeldNetwork{}, fmt.Errorf("first at interface %s, which is not in the record", n)
+		}
+		seen = true
+	}
+	if !seen {
+		return HeldNetwork{}, fmt.Errorf("the held allocation's host link %s is not on the host", h.fwdHeld.HostLink)
+	}
+	return *h.fwdHeld, nil
 }
 func (h *fakeHost) ForwardingRolledBack(context.Context) (json.RawMessage, error) {
 	if h.fwd != "rolled_back" {
@@ -252,6 +304,10 @@ func (h *fakeHost) ForwardingRolledBack(context.Context) (json.RawMessage, error
 	return forwardingBefore(), nil
 }
 func (h *fakeHost) ObserveForwarding(context.Context) (json.RawMessage, error) {
+	if h.fwd == "cold" {
+		// The post-reset fixture: the boot defaults (m5_cold.go).
+		return h.lab.coldFwd, nil
+	}
 	if h.fwd == "rolled_back" {
 		return forwardingBefore(), nil
 	}
@@ -323,8 +379,37 @@ func (h *fakeHost) RemoveAccount(_ context.Context, kind, name string) error {
 	h.accounts[name] = a
 	return nil
 }
-func (h *fakeHost) SSHDTest(context.Context) error { return h.sshdErr }
+
+// fakeSSHDPrivsep is sshd.c main()'s check (OpenSSH V_9_6_P1, lines
+// 1981-1997), which privsep_chroot (sshd run as root) makes it run in -t and
+// -T modes too: stat() (following a symlink) of /run/sshd must give a
+// directory owned by uid 0 and not group or world writable. The messages are
+// the ones lab02's sshd printed (MC-R r3 plan stderr) and the 30 November
+// probe of openssh-server 1:9.6p1-3ubuntu13.20 printed, exit status 255.
+func (h *fakeHost) fakeSSHDPrivsep() error {
+	if !h.privsep {
+		return nil
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(h.env.path(RunSSHD), &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return errors.New("sshd -t failed: exit status 255: Missing privilege separation directory: /run/sshd")
+	}
+	if st.Uid != 0 || st.Mode&0o022 != 0 {
+		return errors.New("sshd -t failed: exit status 255: /run/sshd must be owned by root and not group or world-writable.")
+	}
+	h.sshdRuns++
+	return nil
+}
+func (h *fakeHost) SSHDTest(context.Context) error {
+	if err := h.fakeSSHDPrivsep(); err != nil {
+		return err
+	}
+	return h.sshdErr
+}
 func (h *fakeHost) SSHDEffective(_ context.Context, user, addr string) ([]string, error) {
+	if err := h.fakeSSHDPrivsep(); err != nil {
+		return nil, err
+	}
 	lines := []string{"allowtcpforwarding yes", "permittty yes", "user " + user + "@" + addr}
 	if h.sshdDrift {
 		if ok, _ := exists(h.env.path(SSHDFragment)); ok && user == "ubuntu" {

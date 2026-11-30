@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """The five G10 rows of the M5 runbook's pins table equal the committed bytes.
 
-The M-B window (the r4 abandon teardown of the W5-stuck W2′ install) stages the
-r4 binary and sends the two teardown payloads to lab02 against these pins:
+The M-C post-reset window (the r4 abandon teardown of the W3″-stuck W2″ install
+after the lab host's reset, w3pp-e4-cold, on the coordinator-accepted boot, by
+its accept-loss route) stages the r4 binary and sends the two teardown payloads
+to lab02 against these pins:
 
-- the binary row is the r4 binary built twice from #607's merge (M.1) and equals
+- the binary row is the r4 binary built twice from #820's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
 - the four file rows equal the SHA-256 of the files in this checkout:
   `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
   `TEARDOWN_SHA` filled; `teardown-observe.sh` and the payload tests as merged;
-- the G10 gap row and M-B.0 name the merge and the binary;
+- the G10 gap row and M-C.0 name the merge and the binary;
 - `teardown-stage.sh`'s `SUPERSEDED_SHA` (what `WHAT=replace` may remove) names
   exactly the binaries earlier pins staged, and never the current pin.
 
@@ -43,16 +45,47 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # The M-B attempt-3 revision (#607, the w5-i2 dead node form) set it true
 # again until its own pins PR, which built the binary twice from #607's merge
 # and filled the five rows. REV_S3 step 9 (CurrentM5 = InstallM520261127, the
-# W2″ install) changes the r4 binary, so it sets this true again until its own
-# pins PR builds the binary twice from its merge. A later r4 change sets this
-# true again until its own pins PR.
-AWAITING = True
+# W2″ install) changed the r4 binary, so it set this true again, and the M-C
+# revision (#788, the w3pp-e4 abandon shape) kept it true; their one pins PR
+# built the binary twice from #788's merge (which carries #783) and filled the
+# five rows. The M-C r4 revision after the M-C r2 refusal (the live VMM's
+# held-network forwarding exemption) sets it true again until its own pins PR
+# builds the binary twice from its merge; it was never pinned. The M-C
+# post-reset route (#810, the w3pp-e4-cold abandon shape) kept it true; its
+# pins PR built the binary twice from #810's merge and filled the five rows.
+# The accepted-boot revision of the post-reset route (the w3pp-e4-cold boot
+# taken as the coordinator's recorded acceptance, after the lab host's second
+# power loss ended a185ab02…) sets it true again until its own pins PR builds
+# the binary twice from its merge; that pins PR built it twice from #814's
+# merge and filled the five rows. The accept-loss revision of the post-reset
+# route (MC-R r2's plan refused the lab XFS log on 29 November; the user's
+# reviewed decision of 30 November accepts losing the lab image, so r4
+# removes it unattached, and the loop release checks wait for the kernel's
+# detach) sets it true again until its own pins PR builds the binary twice
+# from its merge; that pins PR built it twice from #816's merge and filled the
+# five rows. The post-reboot revision of the accept-loss route (MC-R r3's plan
+# refused at sshd -t on 30 November: /run/sshd is tmpfs and ssh.service never
+# ran on the accepted boot, so r4 re-creates it as route-account did and
+# leaves a stopped ssh.service unreloaded) sets it true again until its own
+# pins PR builds the binary twice from its merge; that pins PR built it twice
+# from #820's merge and filled the five rows. A later r4 change sets this true
+# again until its own pins PR.
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
-G10_MERGE = '0762d7bc'  # #607's merge: the r4 binary is built from it (M.1)
-TEARDOWN_SHA = '7b36a63980ffe5c9155bfab820735c590874b6c036cc7894f821027f0a7f4080'
-# The r4 binaries earlier pins staged that WHAT=replace may remove: #546's
-# merge 7ae019d7's, left staged by the refused 22 November M-A attempt.
-SUPERSEDED = ('1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772',)
+G10_MERGE = 'd3f761a2'  # #820's merge: the r4 binary is built from it (M.1)
+TEARDOWN_SHA = '49f6cfa3c10ed8567a72a31fd3f147822fa1869b8c83ae1e72b04874b79f8761'
+# The r4 binaries earlier pins staged, or pinned for staging, that
+# WHAT=replace may remove from the current stage: #788's merge 522e1e30's,
+# left staged by the refused 28 November M-C r2 attempt, and #810's merge
+# 6af00a44's (pinned by #812 for the first post-reset route, whose window never
+# sent), and #814's merge c2bafee3's (pinned by #815 for the accepted-boot
+# route; MC-R r2's MC-R.3 staged it), and #816's merge 5f53623f's (pinned by
+# #818 for the accept-loss route; MC-R r3's MC-R.3 staged it, and the stage
+# holds it). M-A's 1dc47bd4… was on another stage.
+SUPERSEDED = ('3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d',
+              '853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40',
+              'bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114',
+              '2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f')
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
 FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
          'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')
@@ -129,7 +162,7 @@ def check(text, root):
     if len(gap) != 1 or 'filled at `%s`' % G10_MERGE not in gap[0] or '`%s…`' % TEARDOWN_SHA[:8] not in gap[0]:
         raise AssertionError('the G10 gap row does not name the merge %s and the binary' % G10_MERGE)
     if 'merge `%s`:** `TEARDOWN_SHA`\n   `%s`' % (G10_MERGE, TEARDOWN_SHA) not in text:
-        raise AssertionError('M-B.0 does not record the fill from %s' % G10_MERGE)
+        raise AssertionError('M-C.0 does not record the fill from %s' % G10_MERGE)
 
 
 class G10Pins(unittest.TestCase):
@@ -186,7 +219,7 @@ class G10Pins(unittest.TestCase):
         gap = re.findall(r'^\| \*\*G10\*\* \|[^\n]*$', self.text, re.M)[0]
         with self.assertRaisesRegex(AssertionError, 'G10 gap row'):
             check(self.text.replace(gap, gap.replace('filled at `%s`' % G10_MERGE, 'filled at `21ef7ca9`')), ROOT)
-        with self.assertRaisesRegex(AssertionError, 'M-B.0'):
+        with self.assertRaisesRegex(AssertionError, 'M-C.0'):
             check(self.text.replace('merge `%s`:** `TEARDOWN_SHA`' % G10_MERGE, 'merge `0123abcd`:** `TEARDOWN_SHA`'), ROOT)
 
     def test_a_changed_byte_or_embedded_pin_fails(self):

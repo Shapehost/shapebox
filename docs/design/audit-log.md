@@ -169,7 +169,8 @@ event reuses (§2.1).
   revoke, machine create/stop/start/delete with the user cancels and aborts of §1.3,
   snapshot create/delete/restore, publication create, node revoke, host-stack sanction and
   disarm.
-  OIDC bind and unbind and local recovery name the target user, not the operator.
+  OIDC bind and local recovery name the target user, not the operator. OIDC unbind
+  now records an `operator_cli` event (§8).
 - **Record lost later (8):** sessions (pruned at login), logout (pruned), tickets (pruned),
   terminal attach (overwritten), preview attach (deleted at detach), exec rows (retention),
   qualification rows (retention), bootstrap row (overwritten).
@@ -246,6 +247,20 @@ for the first release, keyed to §1:
   `certificate.recovery.redeem`, `certificate.recovery.cancel`,
   `qualification.accept`, `qualification.retire`, and `node.host_stack.changed` (an
   observation; §2.5).
+  - **Proposed, not built (needs design review):** `certificate.rotate.acknowledge`, the
+    acknowledgement that retires the predecessor certificate after a rotation
+    (`POST /v1/nodes/rotate/ack`, `internal/enrollment/rotation.go`
+    `AcknowledgeRotation`). The actor is the node under the **new** certificate it
+    presents, with `node_mtls`, because the acknowledgement requires that certificate. The
+    target is the node, like the other certificate events. The details are
+    `retired_fingerprint` and `fingerprint` (hex SHA-256 of the predecessor and the new
+    certificate). The rotation key is node-chosen text and is not recorded; the
+    `certificate.rotate` event that the acknowledgement completes is found by
+    `fingerprint`. Only the first acknowledgement records an event; a repeat finds
+    `acknowledged_at` set and records nothing. Questions for the review: whether this
+    should instead be a completion event of `certificate.rotate` (§4.1) linked by an
+    operation ID, which rotations do not have today; and whether the retirement of an
+    overlap certificate that is never acknowledged (it expires) needs a `system` event.
 - **audit itself:** `audit.read`, `audit.export`, `audit.checkpoint`, `audit.prune`.
 
 A registry test (§6, slice S1) fails when an `INSERT INTO operations` call site, or an admin
@@ -575,9 +590,11 @@ adds these rules:
   today, for example logout (`internal/auth/auth.go:372`) and preview detach
   (`internal/machines/preview_session.go:385`). S3 and S4 wrap each one in a transaction.
 - **CLI writers need the MAC secret.** `vmctl` paths that write directly to the database
-  (bootstrap, OIDC bind, local recovery, user provisioning) call the same `RecordAndCommit`.
-  They therefore need `audit_mac_key_file`, and they run where that file is readable. When
-  the secret is missing, a CLI refuses the action. It never writes an un-MACed row.
+  (bootstrap, OIDC bind and unbind, local recovery, user provisioning) call the same
+  `RecordAndCommit`. They therefore need `audit_mac_key_file`, and they run where that file
+  is readable. When the secret is missing, a CLI refuses the action. It never writes an
+  un-MACed row. Until S2 adds the MAC no writer has one, so OIDC unbind records its events
+  without it, like the API producers (§8).
 
 **Actions that complete on a node receipt** have no single CP transaction. Machine
 create, stop, delete, snapshot, publication and checkpoint actions are admitted in a user
@@ -914,6 +931,71 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     maps to `<action> via <file> <helper>`, the caller that records it. A site whose
     action is a variable maps to `a|b|…`.
 
+- **S3 node-identity producers**, built by
+  [#807](https://github.com/ccycv/agents-cloud/pull/807). Each is written in its action's
+  transaction by `RecordAndCommit`; replays and refusals record nothing.
+  - `certificate.rotate`: the node is the actor under the certificate it presented. The
+    details are the new certificate's fingerprint, the CSR digest and the SHA-256 of the
+    issuing CA certificate. The rotation key is node-chosen text and is not recorded.
+  - `certificate.recovery.issue`: the administrator, with the ticket ID, the prior
+    fingerprint, the CSR digest and the TTL. Never the token or its hash.
+  - `certificate.recovery.redeem`: authorized by the administrator's one-use ticket, so,
+    like `enrollment.redeem`, the actor is the node under its replacement certificate,
+    with the `ticket` method. The details are the ticket ID, the prior and new
+    fingerprints, the CSR digest and the issuing CA digest.
+  - `certificate.recovery.cancel`: the administrator, the typed reason and the ticket
+    state (`pending` or `expired`).
+  - `artifact_policy.create`: the administrator and the manifest digest. The pool name is
+    free text and is not recorded.
+
+  The certificate events target the node (`target_kind` `node`), so a node's identity
+  history reads from one index range. The acknowledgement that retires the predecessor
+  after a rotation is not recorded yet; §2.2 proposes `certificate.rotate.acknowledge`
+  for design review.
+
+- **S3 account and registration producers**, built by
+  [#811](https://github.com/ccycv/agents-cloud/pull/811). Each is written by
+  `RecordAndCommit` as the last step of its action's transaction, after the action's own
+  locks. Replays, refusals and no-op repeats record nothing.
+  - `auth.password.change`: the user, under the auth session that authorized the
+    self-service change, naming the `auth_password_changes` row. Never a password, a
+    password hash, a token or the email. The change is not idempotent by design
+    (`internal/auth/password.go`): a repeat is refused, because the session is revoked
+    and the old password no longer matches, so it records nothing.
+  - `auth.oidc.unbind`: the first `operator_cli` producer. The actor is the literal
+    `local` with the `local_cli` method, because `vmctl auth oidc unbind` writes to the
+    database directly and the host operator is not known to it. The event names the
+    `auth_oidc_changes` row; the issuer and subject stay in that table and wait for the
+    side table (§2.3 rule 3). The exact retry after a completed removal records nothing.
+    `vmctl` applies the configured `audit_head_lock_timeout_ms`. A held head fails the
+    command with nothing committed, and the command already says that exact retries are
+    safe. The command reads the database secret, so it has the same access as the other
+    CLI writers. It does not yet read a MAC secret, because the MAC does not exist yet (S2,
+    Q1).
+  - `auth.session.revoke_all`: the second event of a password change, an unbind and a
+    user disable, written in the same `RecordAndCommit` call as the first, so the two
+    events have adjacent `seq` and one `occurred_at`. `details.sessions_revoked` counts
+    only the sessions that the action revoked. A session already logged out keeps its
+    first `revoked_at`, as before.
+  - `transition_policy.create`: the administrator, with the policy digest and the source
+    and target helper digests. `transition_policy.revoke`: the administrator, recorded
+    only by the first revocation. The pool name is free text and is not recorded.
+  - `template.register`: the administrator, with the stored sizes, the artifact policy,
+    and, when set, the network mode and the runtime profile digest. The template name and
+    pool are free text and are not recorded. The request digest is not recorded either,
+    because it covers the name.
+  - The local administrator recovery (`auth.password.recover_local`), OIDC bind, the
+    bootstrap issue and renew and CLI provisioning still record nothing. They wait for
+    the CLI MAC secret (Q1).
+
+  No wire, route or migration change. Every path answers a held head as before: the
+  browser and `vmctl user` routes give `503 temporarily_unavailable`, and `vmctl auth oidc
+  unbind` gives its "outcome unknown; exact retries are safe" error. Retrying is safe on
+  every path. Template registration and policy approval are keyed, and the `vmctl user`
+  client keeps the key. A policy revocation is idempotent. A 503 password change commits
+  nothing, so the browser's "try the new password, then the previous one" message still
+  holds, and the change can be repeated.
+
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
@@ -921,8 +1003,10 @@ blocker:
 
 - **Q1, Q2, Q4:** the per-row MAC, signed checkpoints, off-host anchors and key custody.
 - **Q1, Q3, Q7:** the subject side table, refused logins and refusal events.
-- **Q1:** CLI writers (bootstrap issue and renew, OIDC bind, local recovery, provisioning).
-  §4.1 makes them need the MAC secret.
+- **Q1:** the other CLI writers (bootstrap issue and renew, OIDC bind, local recovery,
+  provisioning). §4.1 makes them need the MAC secret. OIDC unbind is recorded now, like
+  every API producer, without a MAC; once S2 adds the MAC it must refuse without the
+  secret, like the others.
 - **S3/S4 remainder, no human answer needed:**
   - completion events for the remaining completion-audited admissions: create, start and
     restore settle through runtime observations; the checkpoint operator families settle
@@ -931,10 +1015,8 @@ blocker:
   - `machine.suspend` and `machine.resume`. The idle controller suspends on the issuer's
     behalf, so it needs a `system` actor;
   - publication tombstone, collection reassign and publication restore;
-  - the other S3 producers: password change, OIDC unbind, certificate rotation and
-    recovery, artifact and transition policy create, transition policy revoke,
-    `template.register`, and the `auth.session.revoke_all` that goes with a disable or a
-    password change;
+  - the rotation acknowledgement: `certificate.rotate.acknowledge` is proposed in §2.2 and
+    needs design review before it is built;
   - the cross-node matrix assertion for node routes that write events (§6, S3);
   - `node.host_stack.changed`.
 - **S5 (Q5):** the read API and export.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/hostpath"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"os"
 	"path/filepath"
@@ -20,6 +21,25 @@ import (
 // Conservative drain verification: unsupported historical restart journals are
 // retained for explicit investigation, never interpreted as proof of no runtime.
 func forwardingRuntimeDrained(ctx context.Context) error {
+	if e := forwardingRuntimeResidue(ctx); e != nil {
+		return e
+	}
+	return forwardingWorkspaceDrained(ctx)
+}
+
+// forwardingRuntimeDrainedExceptHeld is forwardingRuntimeDrained whose
+// workspace half is forwardingWorkspaceDrainedExceptHeld: the runtime
+// cgroups and the owned namespaces are checked unchanged.
+func forwardingRuntimeDrainedExceptHeld(ctx context.Context, skip []string, held string) error {
+	if e := forwardingRuntimeResidue(ctx); e != nil {
+		return e
+	}
+	return forwardingWorkspaceDrainedExceptHeld(ctx, skip, held)
+}
+
+// forwardingRuntimeResidue is the runtime half of the drain verifier: no
+// process in the runtime cgroups and no owned network namespace.
+func forwardingRuntimeResidue(ctx context.Context) error {
 	for _, root := range forwardingCgroupRoots {
 		if _, e := os.Lstat(root); os.IsNotExist(e) {
 			continue
@@ -64,7 +84,7 @@ func forwardingRuntimeDrained(ctx context.Context) error {
 			return errors.New("owned runtime namespace blocks forwarding recovery")
 		}
 	}
-	return forwardingWorkspaceDrained(ctx)
+	return nil
 }
 
 // forwardingWorkspaceDrained is the installed-workspace half of the drain
@@ -97,6 +117,79 @@ func forwardingWorkspaceDrainedExcept(ctx context.Context, skip []string) error 
 	return drainedWorkspaceExcept(ctx, p.Workspace, paths)
 }
 
+func forwardingWorkspaceDrainedExceptHeld(ctx context.Context, skip []string, held string) error {
+	paths, e := abandonedFleetPaths(skip)
+	if e != nil {
+		return e
+	}
+	p, e := hostruntime.LoadProfileForInspection(configRoot + "/smoke-profile.json")
+	if e != nil {
+		return e
+	}
+	return drainedWorkspaceExceptHeld(ctx, p.Workspace, paths, held)
+}
+
+// forwardingPreparedExceptHeld is VerifyIPv4ForwardingPreparedExceptHeld.
+func forwardingPreparedExceptHeld(ctx context.Context, path, held string) (hostruntime.HeldPersistentNetwork, error) {
+	c, sha, e := loadNetworkConfig(path)
+	if e != nil {
+		return hostruntime.HeldPersistentNetwork{}, e
+	}
+	p, e := hostruntime.LoadProfileForInspection(configRoot + "/smoke-profile.json")
+	if e != nil {
+		return hostruntime.HeldPersistentNetwork{}, e
+	}
+	h, e := hostruntime.InspectHeldPersistentNetwork(ctx, p.Workspace, held)
+	if e != nil {
+		return hostruntime.HeldPersistentNetwork{}, fmt.Errorf("the held network allocation %s is not exactly the product's: %w", held, e)
+	}
+	io, e := newForwardingIO()
+	if e != nil {
+		return hostruntime.HeldPersistentNetwork{}, e
+	}
+	now, e := io.Observe(ctx)
+	if e != nil {
+		return hostruntime.HeldPersistentNetwork{}, e
+	}
+	if e = verifyForwardingJournalExceptHeld(filepath.Join(c.DataDir, "service-network", now.BootID), sha, now, h, readInterfaceAlias); e != nil {
+		return hostruntime.HeldPersistentNetwork{}, e
+	}
+	return h, nil
+}
+
+// verifyForwardingJournalExceptHeld is verifyForwardingJournal over now
+// without exactly h's host link (withoutHeldLink).
+func verifyForwardingJournalExceptHeld(dir, sha string, now ForwardingSnapshot, h hostruntime.HeldPersistentNetwork, alias func(string) (string, error)) error {
+	if h.HostLink != hostruntime.HeldHostLink(h.ID) || !heldClaimID.MatchString(h.ID) || hostpath.Component(h.HostLink) != nil {
+		return fmt.Errorf("%w: the held host link %q is not claim %q's", ErrRecoveryRequired, h.HostLink, h.ID)
+	}
+	got, e := alias(h.HostLink)
+	if e != nil {
+		return fmt.Errorf("%w: the held host link %s's alias is unreadable: %v", ErrRecoveryRequired, h.HostLink, e)
+	}
+	rest, e := withoutHeldLink(now, h.HostLink, h.HostIfIndex, "agents-cloud:"+h.ID, got)
+	if e != nil {
+		return e
+	}
+	return verifyForwardingJournal(dir, sha, rest)
+}
+
+// readInterfaceAlias reads a host interface's alias from sysfs (read-only;
+// the kernel bounds an alias to IFALIASZ, 256 bytes).
+func readInterfaceAlias(name string) (string, error) {
+	if !interfaceName.MatchString(name) || hostpath.Component(name) != nil {
+		return "", errors.New("unsafe interface")
+	}
+	b, e := os.ReadFile("/sys/class/net/" + name + "/ifalias")
+	if e != nil {
+		return "", e
+	}
+	if len(b) > 257 {
+		return "", errors.New("oversized interface alias")
+	}
+	return strings.TrimSuffix(string(b), "\n"), nil
+}
+
 func drainedWorkspace(ctx context.Context, workspace string) error {
 	return drainedWorkspaceExcept(ctx, workspace, nil)
 }
@@ -106,20 +199,35 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 // path must exist and be seen exactly once (a skip that matches nothing is a
 // binding error, not a pass). A nil skip is the full verifier.
 func drainedWorkspaceExcept(ctx context.Context, workspace string, skip map[string]bool) error {
+	return drainedWorkspaceExceptHeld(ctx, workspace, skip, "")
+}
+
+// drainedWorkspaceExceptHeld is drainedWorkspaceExcept that, when held is
+// not empty, also accepts exactly that one unreleased, active persistent
+// network allocation (VerifyForwardingWorkspaceDrainedExceptHeld).
+func drainedWorkspaceExceptHeld(ctx context.Context, workspace string, skip map[string]bool, held string) error {
 	if e := rootPath(workspace, true); e != nil {
 		return e
 	}
 	seen := map[string]bool{}
-	if e := drainedWorkspaceWalk(ctx, workspace, skip, seen); e != nil {
+	if e := drainedWorkspaceWalk(ctx, workspace, skip, seen, held); e != nil {
 		return e
 	}
 	if len(seen) != len(skip) {
 		return fmt.Errorf("%w: an exempted workspace path is missing", ErrRecoveryRequired)
 	}
+	if held != "" {
+		// The walk verifies the pool only if its directory exists. The held
+		// claim must be there: a missing pool (or claim) refuses here, at
+		// plan, not after the helper stop has fenced the VMM. Read-only.
+		if e := hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(workspace, held); e != nil {
+			return e
+		}
+	}
 	return nil
 }
 
-func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool) error {
+func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool, held string) error {
 	checkpointHistories := map[string]*hostruntime.CheckpointDrainHistory{}
 	checkpointHistory := func(owner string) (*hostruntime.CheckpointDrainHistory, error) {
 		if value, ok := checkpointHistories[owner]; ok {
@@ -224,7 +332,14 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				}
 				return filepath.SkipDir
 			case "persistent-network":
-				if e := hostruntime.VerifyReleasedPersistentNetworkHistory(filepath.Dir(path)); e != nil {
+				var e error
+				if held != "" && filepath.Dir(path) == workspace {
+					// Only the workspace's own pool may hold the live claim.
+					e = hostruntime.VerifyReleasedPersistentNetworkHistoryExcept(filepath.Dir(path), held)
+				} else {
+					e = hostruntime.VerifyReleasedPersistentNetworkHistory(filepath.Dir(path))
+				}
+				if e != nil {
 					return e
 				}
 				return filepath.SkipDir

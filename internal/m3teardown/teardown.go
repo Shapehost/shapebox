@@ -30,6 +30,11 @@ type Env struct {
 	// cp is the control-plane account as the installation's cp-prepare
 	// receipt records it (plan) or as the reviewed manifest binds it (apply).
 	cp *AccountSpec
+	// liveHolder is the w3pp-e4 live VMM's PID while the latest guard
+	// (liveVMMGuard) saw it alive exactly as planned, so before r4's helper
+	// stop; 0 otherwise. A lab inventory taken then lets that process alone
+	// hold the jail, as plan's does (labInventory).
+	liveHolder int
 }
 
 // cpAccount returns the bound control-plane account. Before plan has read
@@ -247,8 +252,11 @@ func (e *Env) checkIdentity(ctx context.Context) error {
 	if id.Hostname != Hostname || id.ProductUUID != VMUUID {
 		return fmt.Errorf("wrong host %q uuid %q", id.Hostname, id.ProductUUID)
 	}
-	if id.BootID != BootID {
-		return fmt.Errorf("refusing boot %s: teardown is bound to boot %s only", id.BootID, BootID)
+	if err := coldBootAccepted(); err != nil {
+		return err
+	}
+	if id.BootID != runBootID() {
+		return fmt.Errorf("refusing boot %s: teardown is bound to boot %s only", id.BootID, runBootID())
 	}
 	return nil
 }
@@ -798,7 +806,7 @@ func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped, stopping ma
 	if err := e.checkIdentity(ctx); err != nil {
 		return err
 	}
-	if m.BootID != BootID {
+	if m.BootID != runBootID() {
 		return errors.New("manifest boot differs")
 	}
 	if err := e.checkPreserved(m); err != nil {
@@ -814,13 +822,18 @@ func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped, stopping ma
 	if err != nil {
 		return err
 	}
+	// The w3pp-e4 live VMM, until r4's helper stop (m5_abandon_live.go).
+	live, err := e.liveVMMGuard(m, mustBeStopped, stopping, allowed)
+	if err != nil {
+		return err
+	}
 	if err := e.processGuard(allowed); err != nil {
 		return err
 	}
 	if err := e.checkMounts(); err != nil {
 		return err
 	}
-	if err := e.checkNetworkAbsence(ctx); err != nil {
+	if err := e.checkNetworkAbsenceFor(ctx, live); err != nil {
 		return err
 	}
 	if forwarding != nil {

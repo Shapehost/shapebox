@@ -53,6 +53,9 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if !hexPin.MatchString(sha) {
 		return nil, errors.New("exact manifest sha256 required")
 	}
+	if err := coldBootAccepted(); err != nil {
+		return nil, err
+	}
 	r, err := e.fileRecord(StateDir+"/"+manifestName, e.rootOnly())
 	if err != nil {
 		return nil, err
@@ -64,7 +67,7 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if err = e.readPrivate(StateDir+"/"+manifestName, &m); err != nil {
 		return nil, err
 	}
-	if m.Version != ManifestVersion || m.Scope != scope || m.Installation != ArchiveID || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != BootID {
+	if m.Version != ManifestVersion || m.Scope != scope || m.Installation != ArchiveID || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != runBootID() {
 		return nil, errors.New("manifest is not bound to this teardown")
 	}
 	if m.CPAccount.Name != CPUser || !validCPAccount(m.CPAccount) || m.RelayProjectPercent != selected.RelayProjectPercent {
@@ -355,9 +358,14 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 		return nil, err
 	}
 	defer l.Close()
+	coldLoop = ""
 	m, err := e.loadManifest(sha)
 	if err != nil {
 		return nil, err
+	}
+	if m.M5 != nil && m.M5.Cold != nil {
+		// The post-reset form's read-only attach (m5_cold.go).
+		coldLoop = m.M5.Cold.LoopDevice
 	}
 	cp := m.CPAccount
 	e.cp = &cp
@@ -383,7 +391,9 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 			return nil, fmt.Errorf("%s: %w", stopStepFor(u), err)
 		}
 	}
-	if m5Abandon() != nil {
+	if m5Abandon() != nil && coldForm() == nil {
+		// The post-reset form moves nothing: its lab filesystem is mounted
+		// read-only (m5_cold.go).
 		if err = e.stepAbandonQuarantine(ctx, m, sha); err != nil {
 			return nil, fmt.Errorf("%s: %w", stepQuarantine, err)
 		}
@@ -426,11 +436,15 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 		if _, err = e.stepLabArchive(ctx, m, sha, fwd, settled); err != nil {
 			return nil, fmt.Errorf("%s: %w", stepLabArchive, err)
 		}
-		if err = e.stepLabUnmount(ctx, m, sha, fwd); err != nil {
-			return nil, fmt.Errorf("%s: %w", stepLabUnmount, err)
-		}
-		if err = e.stepLabDetach(ctx, m, sha, fwd); err != nil {
-			return nil, fmt.Errorf("%s: %w", stepLabDetach, err)
+		if m.M5.Cold == nil || m.M5.Cold.Loss == nil {
+			// The accept-loss route mounted and attached nothing: no 09b, no
+			// 09c (m5_cold_loss.go).
+			if err = e.stepLabUnmount(ctx, m, sha, fwd); err != nil {
+				return nil, fmt.Errorf("%s: %w", stepLabUnmount, err)
+			}
+			if err = e.stepLabDetach(ctx, m, sha, fwd); err != nil {
+				return nil, fmt.Errorf("%s: %w", stepLabDetach, err)
+			}
 		}
 		if _, err = e.stepLabImage(ctx, m, sha, fwd); err != nil {
 			return nil, fmt.Errorf("%s: %w", stepLabImage, err)
@@ -470,6 +484,9 @@ func (e *Env) guardStep(ctx context.Context, m *Manifest, sha string, fwd json.R
 		if err = e.m5Guard(ctx, m, sha); err != nil {
 			return err
 		}
+		if err = e.coldGuard(ctx, m); err != nil {
+			return err
+		}
 		return e.deadNodeGuard(ctx, m, sha)
 	}
 	return nil
@@ -488,6 +505,12 @@ func (e *Env) stepRecheck(ctx context.Context, m *Manifest, sha string) error {
 		return err
 	}
 	if err := e.checkLinks(m); err != nil {
+		return err
+	}
+	if err := e.recheckHeldForwarding(ctx, m); err != nil {
+		return err
+	}
+	if err := e.recheckColdForwarding(ctx, m); err != nil {
 		return err
 	}
 	cp, err := e.recheckControlPlane(ctx, m)
@@ -636,6 +659,11 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 	if err != nil {
 		return err
 	}
+	// The w3pp-e4 live VMM is still allowed after the node stop; after the
+	// helper stop (st[HelperUnit]) it must be gone.
+	if _, err = e.liveVMMGuard(m, st, nil, allowed); err != nil {
+		return err
+	}
 	if err = e.processGuard(allowed); err != nil {
 		return err
 	}
@@ -682,6 +710,9 @@ func (e *Env) verifyVMCTL() error {
 }
 
 func (e *Env) stepForwarding(ctx context.Context, m *Manifest, sha string) (forwardingResult, error) {
+	if m.M5 != nil && m.M5.Cold != nil {
+		return e.stepForwardingCold(ctx, m, sha)
+	}
 	var res forwardingResult
 	if ok, detail, err := e.readStep(stepForwarding, "done", sha); err != nil || ok {
 		if err == nil {
@@ -1088,7 +1119,17 @@ func (e *Env) verifyEntries(m *Manifest, fwd *forwardingResult) (map[string]Inve
 			return nil, fmt.Errorf("installation path changed since plan: %s", en.Source)
 		}
 	}
-	if m.M5 != nil {
+	if m.M5 != nil && m.M5.Cold != nil && m.M5.Cold.Loss != nil {
+		// The accept-loss route: the mount point stays the empty directory
+		// plan bound; nothing of the lab filesystem is settled or archived.
+		got, err := e.inventory(labMount(), e.labPolicy(), false)
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(got, m.M5.LabFS) {
+			return nil, errors.New("the lab mount point changed since plan (the accept-loss route mounts nothing there)")
+		}
+	} else if m.M5 != nil {
 		// The lab filesystem is written by the services until they stop:
 		// settled like the node state, shape-checked, its installer journal
 		// equal to the plan.
@@ -1108,6 +1149,10 @@ func (e *Env) verifyEntries(m *Manifest, fwd *forwardingResult) (map[string]Inve
 			if _, ok := m.M5.LabFS[k]; under(k, "service-install") && !ok {
 				return nil, fmt.Errorf("installer journal on the lab filesystem changed since plan: %s", k)
 			}
+		}
+		if m.M5.Cold != nil && !reflect.DeepEqual(got, m.M5.LabFS) {
+			// Mounted read-only and nothing running: nothing may differ.
+			return nil, errors.New("the read-only lab filesystem changed since plan")
 		}
 		settled[labMount()] = got
 	}
@@ -1353,7 +1398,7 @@ func (e *Env) stepArchive(ctx context.Context, m *Manifest, sha string, fwd forw
 		}
 		var sshdBefore map[string]any
 		if en.Mutation == sshdFragment {
-			if sshdBefore, err = e.sshdBefore(ctx, sha, srcOK); err != nil {
+			if sshdBefore, err = e.sshdBefore(ctx, m, sha, srcOK); err != nil {
 				return nil, false, err
 			}
 		}
@@ -1411,7 +1456,7 @@ func (e *Env) stepArchive(ctx context.Context, m *Manifest, sha string, fwd forw
 
 // sshdBefore records the other accounts' effective settings while the
 // fragment is still in place, or recovers the recorded value on resume.
-func (e *Env) sshdBefore(ctx context.Context, sha string, fragmentPresent bool) (map[string]any, error) {
+func (e *Env) sshdBefore(ctx context.Context, m *Manifest, sha string, fragmentPresent bool) (map[string]any, error) {
 	ok, detail, err := e.readStep(sshdStep(), "intent", sha)
 	if err != nil {
 		return nil, err
@@ -1425,6 +1470,9 @@ func (e *Env) sshdBefore(ctx context.Context, sha string, fragmentPresent bool) 
 	}
 	if !fragmentPresent {
 		return nil, errors.New("sshd fragment archived without a recorded comparison")
+	}
+	if err = e.runSSHDAtApply(ctx, m, sha, runSSHDBefore); err != nil {
+		return nil, err
 	}
 	if err = e.Host.SSHDTest(ctx); err != nil {
 		return nil, err
@@ -1455,6 +1503,9 @@ func (e *Env) sshdAfter(ctx context.Context, m *Manifest, sha string, before map
 		reloaded, _ := r["reloaded"].(bool)
 		return reloaded, err
 	}
+	if err := e.runSSHDAtApply(ctx, m, sha, runSSHDAfter); err != nil {
+		return false, err
+	}
 	if err := e.Host.SSHDTest(ctx); err != nil {
 		return false, fmt.Errorf("sshd -t after fragment removal: %w", err)
 	}
@@ -1473,8 +1524,18 @@ func (e *Env) sshdAfter(ctx context.Context, m *Manifest, sha string, before map
 	if err != nil {
 		return false, err
 	}
+	reload := u.ActiveState == "active"
+	if m.M5 != nil && m.M5.Cold != nil {
+		// The post-reset shape: an inactive ssh.service never ran on this
+		// boot and is left stopped (its next start reads the configuration
+		// without the fragment); only active/running reloads, and any other
+		// state refuses (m5_cold_sshd.go).
+		if reload, err = sshReloadCold(u); err != nil {
+			return false, err
+		}
+	}
 	reloaded := false
-	if u.ActiveState == "active" {
+	if reload {
 		if err = e.Host.Systemctl(ctx, "reload", SSHUnit); err != nil {
 			return false, err
 		}
@@ -1674,7 +1735,7 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 	}
 	revoked := m.Revocation == RevocationRevoked
 	r := &Receipt{M5: m5r,
-		Version: ReceiptVersion, Scope: scope, Installation: ArchiveID, VMUUID: VMUUID, BootID: BootID, ManifestSHA256: sha, InstallJournalSHA256: m.Journal.SHA256,
+		Version: ReceiptVersion, Scope: scope, Installation: ArchiveID, VMUUID: VMUUID, BootID: runBootID(), ManifestSHA256: sha, InstallJournalSHA256: m.Journal.SHA256,
 		Revocation: m.Revocation, NodeRevoked: revoked, CPAccount: m.CPAccount, Decision: m.Decision, ControlPlane: m.ControlPlane, StoppedUnits: installUnits,
 		ForwardingSnapshot: fwd.Snapshot, DatabaseDump: dump, Database: m.Database, DatabasePresent: keep, SSHDReloaded: reloaded,
 		SSHDOthersUnchanged: true, Archived: archived, Anchors: anchors, AccountsRemoved: removed, ServicesAbsent: true,

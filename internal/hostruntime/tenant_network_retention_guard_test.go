@@ -29,6 +29,8 @@ var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/network_pool_restore_linux.go:PersistentNetwork.verifyStageLocked":                                "R7 live restore's own staged entry (pool lock)",
 	"internal/hostruntime/network_pool_restore_linux.go:PersistentNetwork.ActivateForRestore":                               "R7 live restore's own staged entry (pool lock)",
 	"internal/hostruntime/network_pool_restore_linux.go:VerifyReleasedPersistentNetworkHistory":                             "R17 drain verifier: every allocation released (unlocked by design)",
+	"internal/hostruntime/network_pool_restore_linux.go:VerifyReleasedPersistentNetworkHistoryExcept":                       "R17 drain verifier, held-claim variant (M5 r4 abandon w3pp-e4): through readPool, so R1's midpoint rule applies; every allocation released except exactly the one live active claim, which a prune never selects (D5); unlocked by design like VerifyReleasedPersistentNetworkHistory",
+	"internal/hostruntime/network_pool_restore_linux.go:inspectHeldPersistentNetwork":                                       "R18 held-network forwarding exemption (M5 r4 abandon w3pp-e4 plan and 00): through readPool after R17, so R1's midpoint rule applies; reads exactly the one live active claim's record (owner, slot, ifindex, digests) for the read-only owned-inventory proof; unlocked and read-only by design",
 	"internal/hostruntime/persistent_recovery_linux.go:interruptedStartAbsent":                                              "LNX-01 interrupted-create absence proof: its own id only, under the pool lock; recoverInterruptedStart runs it only while persistent/X.stopped.json is absent (no D3 evidence)",
 	"internal/hostruntime/persistent_recovery_linux.go:recoveryNetworkClaim":                                                "R11 recovery: pool record or the owner's tombstone (pool lock)",
 	"internal/hostruntime/persistent_ownership_linux.go:persistentSession.ownershipNetworkClaim":                            "R6 its own live active record",
@@ -41,12 +43,15 @@ var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/tenant_network_retention_linux.go:PersistentFleet.pruneTenantNetworkHistoryLocked":                "the tenant prune itself (pool lock)",
 	"internal/hostruntime/reboot_retirement.go:RecoveryGraph.wellFormed":                                                    "R14 graph: network directory identity",
 	"internal/hostruntime/reboot_retirement.go:qualificationPoolRecordPath":                                                 "R18 qualification graph classifier",
-	"internal/hostruntime/reboot_inventory_linux.go:recoveryInventorySnapshot.walk":                                         "R13 inventory capture",
+	"internal/hostruntime/reboot_inventory_linux.go:inventoryPathRefusal":                                                   "R13 inventory capture: the walk's name-only root-family verdict (admits persistent-network, refuses a nested namespace); reads no record, inspectRetainedNetwork validates the content",
 	"internal/hostruntime/reboot_inventory_linux.go:inspectRecoveryInventoryPinned":                                         "R13 inventory: network directory node",
-	"internal/hostruntime/reboot_inventory_network_linux.go:recoveryInventorySnapshot.inspectRetainedNetwork":               "R13 inventory: pool records and tombstones",
+	"internal/hostruntime/reboot_inventory_network_linux.go:recoveryInventorySnapshot.inspectRetainedNetworkJournal":        "R13 inventory: pool records and tombstones, with the owner's checkpoint-network journal (CKP-06 N2); inspectRetainedNetwork is its journal-less wrapper",
 	"internal/hostruntime/reboot_inventory_qualification_pool_linux.go:recoveryInventorySnapshot.validateQualificationPool": "R18 qualification pool records only",
+	"internal/hostruntime/reboot_inventory_restore_network_linux.go:restorePoolPath":                                        "R13 inventory: restore pool record names of the captured snapshot (CKP-06 N1); reads nothing",
 	"internal/hostruntime/reboot_inventory_retired_routes_linux.go:recoveryInventorySnapshot.networkRecordsNamed":           "R13 inventory: a retired restricted route has no pool record (K8, fleet-route-retention.md §5)",
 	"internal/serviceinstall/forwarding_runtime_linux.go:drainedWorkspaceWalk":                                              "R17 drain walk: skips the pool, ignores tombstones",
+	"internal/nodeteardown/workspace_linux.go:planner.classifyWorkspace":                                                    "R17/R13 node teardown: name-only root-child admission of an owner-less root after the R17 drain verifier passed; reads no record, an owned root goes through the R13 inventory reader",
+	"internal/createkill/names.go:NewNames":                                                                                 "R19 lab observer (LW4 create-kill payload, lab-only): names one live create operation's own claim records; Observe reads them read-only while the helper's supervisor cgroup is frozen, and absent is an accepted state",
 }
 
 // tenantRecoveryCallers lists every non-test call of inspectRecoveryResources*
