@@ -58,7 +58,7 @@ func rebootCheckpointNetworkGraph(t *testing.T, in RebootRegistration) RebootReg
 // registration is confirmed. The nodes add no closure field, version or
 // row.
 func TestRebootRegistrationCheckpointNetworkNodesBindNoRow(t *testing.T) {
-	s, db, ctx, cert, start, input := rebootCPFixture(t, true)
+	s, db, ctx, cert, start, input := rebootCPFixture(t)
 	rebootSuspendIntoGraph(t, s, db, ctx, cert, start, &input)
 	with := rebootCheckpointNetworkGraph(t, input)
 	closure := func(in RebootRegistration) RebootOwnershipClosure {
@@ -106,7 +106,7 @@ func TestRebootRegistrationCheckpointNetworkNodesBindNoRow(t *testing.T) {
 // evidence, whose CheckpointNetwork the journal mirrors, after locking the
 // machine), then succeeds once the writer committed its observation row.
 func TestRebootRegistrationCheckpointNetworkLockOrder(t *testing.T) {
-	s, db, ctx, cert, start, input := rebootCPFixture(t, true)
+	s, db, ctx, cert, start, input := rebootCPFixture(t)
 	rebootSuspendIntoGraph(t, s, db, ctx, cert, start, &input)
 	with := rebootCheckpointNetworkGraph(t, input)
 	writer, e := db.BeginTx(ctx, nil)
