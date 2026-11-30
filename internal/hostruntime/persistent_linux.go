@@ -104,6 +104,9 @@ type persistentSession struct {
 	// unspawned: this guarded boot's unspawned record (CKP-108) may exist; the
 	// spawn commit clears it just before command.Start.
 	unspawned bool
+	// unspawnedRecord is the record recordUnspawned wrote, kept to re-record
+	// it, byte for byte, after a spawn that started no child.
+	unspawnedRecord *persistentUnspawned
 }
 
 func startPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
@@ -324,6 +327,12 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)
 	cgFile.Close()
 	if e != nil {
+		// CKP-108: a failed spawn commit or command.Start left no child, so
+		// the launch is still unspawned; re-record that before the deferred
+		// settlement runs. A failure here leaves the ambiguous state.
+		if beforeSpawn != nil && !s.unspawned && s.unspawnedRecord != nil && s.command.Process == nil {
+			e = errors.Join(e, s.restoreUnspawnedAfterFailedStart())
+		}
 		return nil, e
 	}
 	s.done = make(chan error, 1)

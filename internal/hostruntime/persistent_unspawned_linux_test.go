@@ -540,3 +540,75 @@ func TestTransitionProvenanceRefusalNamesTheDifference(t *testing.T) {
 		}
 	}
 }
+
+// A spawn commit or command.Start that failed without a child leaves the
+// launch unspawned: the boot re-records the same record, byte for byte, so its
+// deferred settlement (or never_launched) can drain the preparation instead of
+// leaving the ambiguous state. A started child is never re-recorded.
+func TestTransitionFailedStartStaysUnspawned(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root required: ownership records are root-owned")
+	}
+	id := strings.Repeat("c", 32)
+	hash := strings.Repeat("d", 64)
+	guard := func(context.Context) error { return nil }
+	for _, fault := range []string{"start", "commit-before-unlink", "commit-after-unlink", "started"} {
+		t.Run(fault, func(t *testing.T) {
+			workspace := t.TempDir()
+			if err := os.Chmod(workspace, 0700); err != nil {
+				t.Fatal(err)
+			}
+			s := &persistentSession{id: id, p: Profile{Workspace: workspace}}
+			// A path that cannot be executed: Start fails and leaves no child.
+			s.command = exec.Command(filepath.Join(workspace, "no-such-jailer"))
+			if err := s.recordUnspawned(hash); err != nil {
+				t.Fatal(err)
+			}
+			original, err := os.ReadFile(filepath.Join(workspace, "persistent-ownership", id+unspawnedSuffix))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { durableHook = nil })
+			switch fault {
+			case "commit-before-unlink", "commit-after-unlink":
+				durableHook = func(op durableOp) error {
+					if op.Label == "unspawned:spawn" && op.Kind == "unlink" && op.Done == (fault == "commit-after-unlink") {
+						return unix.EIO
+					}
+					return nil
+				}
+			}
+			err = startGuardedPersistentCommand(context.Background(), s.command, guard, s.releaseUnspawned)
+			durableHook = nil
+			if err == nil || s.command.Process != nil || s.unspawned {
+				t.Fatal("the spawn did not fail as arranged", err, s.command.Process, s.unspawned)
+			}
+			if fault == "started" {
+				// A child exists: the launch is no longer provably unspawned.
+				self, findErr := os.FindProcess(os.Getpid())
+				if findErr != nil {
+					t.Fatal(findErr)
+				}
+				s.command.Process = self
+				if err = s.restoreUnspawnedAfterFailedStart(); err == nil || s.unspawned {
+					t.Fatal("a started launch was re-recorded as unspawned", err)
+				}
+				if _, statErr := os.Lstat(filepath.Join(workspace, "persistent-ownership", id+unspawnedSuffix)); !os.IsNotExist(statErr) {
+					t.Fatal("record present after a started child", statErr)
+				}
+				return
+			}
+			if err = s.restoreUnspawnedAfterFailedStart(); err != nil || !s.unspawned {
+				t.Fatal("failed start not re-recorded as unspawned", err)
+			}
+			again, err := os.ReadFile(filepath.Join(workspace, "persistent-ownership", id+unspawnedSuffix))
+			if err != nil || string(again) != string(original) {
+				t.Fatal("the re-recorded record differs", err)
+			}
+			u, err := readUnspawned(workspace, id)
+			if err != nil || u == nil || u.Prepared != nil || u.Record != *s.unspawnedRecord {
+				t.Fatal("re-recorded launch unreadable", err, u)
+			}
+		})
+	}
+}

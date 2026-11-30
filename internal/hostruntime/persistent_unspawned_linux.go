@@ -126,7 +126,31 @@ func (s *persistentSession) recordUnspawned(commandSHA string) error {
 		return e
 	}
 	s.unspawned = true
+	s.unspawnedRecord = &r
 	return ownershipWrite(dir, s.id+unspawnedSuffix, r)
+}
+
+// restoreUnspawnedAfterFailedStart re-records the unspawned record when the
+// spawn commit or command.Start failed. exec.Cmd.Start leaves Process nil only
+// when no child exists: a child whose exec failed is reaped before Start
+// returns. The same bytes are written again, so a commit that never unlinked
+// the record is accepted as it is (ownershipWrite's EEXIST replay). The
+// settlement still proves the cgroup empty and the namespace unused.
+func (s *persistentSession) restoreUnspawnedAfterFailedStart() error {
+	if s.unspawned || s.unspawnedRecord == nil || s.command == nil || s.command.Process != nil || s.done != nil {
+		return ErrRecoveryRequired
+	}
+	work, dir, e := ownershipDir(s.p.Workspace, false)
+	if e != nil {
+		return e
+	}
+	defer work.Close()
+	defer dir.Close()
+	if e = ownershipWrite(dir, s.id+unspawnedSuffix, *s.unspawnedRecord); e != nil {
+		return e
+	}
+	s.unspawned = true
+	return nil
 }
 
 // releaseUnspawned is the spawn commit: the last step before command.Start.
