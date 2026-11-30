@@ -535,9 +535,10 @@ class SharedCheckTests(unittest.TestCase):
         for name in ("leak_checks", "reserved_machines", "reserved_vcpu", "reserved_memory_mib", "reserved_disk_mib",
                      "holds_checkpoint", "holds_resume_copy", "active_operations", "active_sessions", "open_streams",
                      "open_fds", "goroutines", "series_refused", "resident_growth_ratio", "gc_pause_p99",
-                     "helper_processes", "disk_free_runtime", "disk_free_snapshot"):
+                     "helper_processes", "disk_free_runtime", "disk_free_snapshot", "kernel_objects"):
             self.assertTrue(cp.shared_check(name), name)
-        for name in ("action_failure_ratio", "drain_complete", "helper_oom_kills", "host_oom_kills", "x_reserved_"):
+        for name in ("action_failure_ratio", "drain_complete", "helper_oom_kills", "host_oom_kills", "x_reserved_",
+                     "state_loss", "combined_window"):
             self.assertFalse(cp.shared_check(name), name)
 
     def test_failed_report_without_a_failed_check_fails(self):
