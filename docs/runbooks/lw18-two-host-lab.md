@@ -27,8 +27,9 @@ It covers:
 - **§9** stop conditions, teardown and evidence.
 
 Durable suspend and fenced recovery have their own design: M5-06,
-`docs/design/m5-06-durable-suspend-fenced-recovery.md`, proposed in
-[PR #842](https://github.com/ccycv/agents-cloud/pull/842). This page does not
+[`docs/design/m5-06-durable-suspend-fenced-recovery.md`](../design/m5-06-durable-suspend-fenced-recovery.md)
+(status Proposed, merged in [PR #842](https://github.com/ccycv/agents-cloud/pull/842)).
+Its source slices S0–S9 are not implemented yet. This page does not
 repeat that design. It prepares the hosts, the fence targets and the
 fingerprints that design's §9 lab plan assumes, and it points to the design
 by section. When #842 or a later version changes those sections, follow the
@@ -74,7 +75,7 @@ missing.
 | H-HOST-A | Tier 1 only: does lab02 on P count as host A for M0? (audit, M0 (c)) | §7 |
 | H-PIN | Approval of the reviewed `lab_identity.py` pin for host B (§2) | §3 onward, every harness |
 | H-TUN | Authorization for the tunnel end on P or lab02 (P is shared, so its firewall is not ours to change unasked) | §4 |
-| H-OBJ | The object store: MinIO on a separate small VM (decisions brief recommendation) or a provider bucket; versioning on | §5, §8 M4 and M5 cases |
+| H-OBJ | The object store: MinIO on a separate small VM (decisions brief recommendation) or a provider bucket; versioning on. For the M5-06 cases also object lock with a default retention, kept at least as long as the CP backup retention (the consumption marker's preconditions, M5-06 §4.6 and Q8) | §5, §8 M4 and M5 cases |
 | H-PWR | Power control of the source host for the fence drills: `virsh destroy` for lab02, BMC or provider reset API for host B | §6, §8 |
 | M5-06 Q1, Q2 | M5-06 owner questions: whether lab03 counts as same-class, and who may attest fence evidence (design §10) | §6, §8 M5 cases |
 
@@ -117,10 +118,15 @@ secrets:
 | Packages | `dpkg-query -W` output, hashed and kept |
 
 The checkpoint class tuple (CPU fingerprint, microcode fingerprint, host
-kernel, Firecracker and jailer versions, device layout) and its digest are
-defined in the **M5-06 design §3.1**. Record the tuple for each host with the
-product's own `Compatibility` fields once a release that reports them is
-installed (§3). Do not compute it by hand here. The class rule decides
+kernel, Firecracker and jailer versions, device layout, plus a **KVM
+platform** component: KVM supported CPUID, MSR lists and feature values, KVM
+module parameters, TSC frequency and scaling, clock source, `address sizes`
+and `bugs`) and its digest are defined in the **M5-06 design §3.1**. Record
+the tuple for each host with the product's own `Compatibility` fields and the
+helper's KVM platform observation, once a release that reports them is
+installed (§3). No KVM platform collector exists today; the design's slices
+S2 and S3 add it. Do not compute the tuple or the digest by hand here: the
+§1.2 KVM and `/proc/cpuinfo` facts are inventory, not the class. The class rule decides
 whether a RAM checkpoint may move. Disk restore (M4) has no CPU requirement.
 
 **Homogeneous-pool answer (M0-01).** Compare host A and host B field by field.
@@ -161,18 +167,22 @@ hosts, with receipts that show it.
    - create `reports/` and `runs/` as root:root mode 0700 directories, as in
      [the lab README, "Fresh lab harness storage prerequisites"](../../scripts/lab/README.md#fresh-lab-harness-storage-prerequisites);
    - add our own nftables table only, and change no other ruleset.
-3. **Pre-install slot on host B.** The Linux 100-cycle harness
+3. **Deliver release N to host B.** Use the same signed archive and the same
+   digests as host A (LW1 B.1 and B.2). Check every digest on host B before
+   use. A rebuild is not the same release: if the digests differ, stop.
+4. **Pre-install slot on host B.** The Linux 100-cycle harness
    (`service_split_smoke.py`, used by the
    [release-N 100-cycle runbook](release-n-linux-100-cycle.md)) refuses a host
    that already has installation paths, a loaded node or helper unit, or the
-   `agents-cloud` account. Run it on host B after the §2 pin and step 2, and
-   **before** step 5, as LW8 runs in slot S0 before
-   install A. In tier 2, reserve the same slot on host A. The cycle result is
-   reported under §7. Running it after the install would need a reviewed
-   installed-product driver, which does not exist today.
-4. **Deliver release N to host B.** Use the same signed archive and the same
-   digests as host A (LW1 B.1 and B.2). Check every digest on host B before
-   use. A rebuild is not the same release: if the digests differ, stop.
+   `agents-cloud` account. Run it on host B after the §2 pin and steps 2–3,
+   and **before** step 5, as LW8 runs in slot S0 after release N is delivered
+   and before install A. It also needs host B's own disposable localhost
+   database `agents_cloud_test` (the harness refuses any other). A failed run
+   that is `retained_for_recovery` keeps its installation paths and blocks
+   step 5 until its typed recovery is done. In tier 2, reserve the same slot
+   on host A before step 1's install. The cycle result is reported under §7.
+   Running it after the install would need a reviewed installed-product
+   driver, which does not exist today.
 5. **Node install on host B.** Follow [service install](service-install.md)
    and [node enrollment](../node-enrollment-setup.md):
    - the CP issues an enrollment ticket for pool `lab`;
@@ -203,8 +213,9 @@ it without a tunnel.
    from host B only through the tunnel. Expose nothing publicly.
 2. **The listener does not accept tunnel traffic as installed.** The LW1
    install binds the CP to `127.0.0.1:18443` only, and its server certificate
-   names only `127.0.0.1` (`scripts/lab/release_n_lab02_install.py`, `PORT`,
-   `ORIGIN`, `cp_config()`, `server_ca()`). A route to lab02's tunnel address
+   names only `127.0.0.1` (`scripts/lab/release_n_lab02_install.py`: `PORT`,
+   `ORIGIN`, `control_plane_config()`, `server_tls()`, and the post-install
+   check "CP must listen on loopback only"). A route to lab02's tunnel address
    alone therefore reaches nothing, and a node that dials the tunnel address
    fails certificate verification. Before §3 step 5, one of these must be
    reviewed and in place. Neither exists today:
@@ -238,8 +249,10 @@ it without a tunnel.
    - that no machine is rescheduled because of it;
    - recovery after the tunnel returns.
 
-   This rehearses the partition case that M5-06 §4.4 calls C6 ("do not launch
-   a second copy").
+   This rehearses only the node-state half of the partition case that M5-06
+   §4.4 calls C6. With no workload on host B it cannot show C6's rule ("do not
+   launch a second copy"); that needs a running machine and is not part of
+   this step.
 8. Tier 2: put both hosts on a private link in one datacenter, and move the
    CP to a host that both nodes reach without NAT. This section then reduces
    to steps 4–7, and option (b) of step 2 becomes the normal listener.
@@ -283,8 +296,13 @@ before any failure:
    (`virsh domstate`, BMC or provider status) and record it. Do not cut power
    in this section.
 4. **E1 capture form.** Prepare a template that a later drill fills in:
-   target ID, power state before and after, timestamps from the controlling
-   side, and the digest of the console or API output. The drill itself belongs
+   target ID, the UUID observed on the hypervisor or BMC side, the fence
+   intent's nonce, power state before and after, timestamps from the
+   controlling side (information only; M5-06 §4.1 orders by CP time), and the
+   digest of the console or API output. For a libvirt target also record the
+   state reason (`destroyed` or `shutdown`, never `saved`), that
+   `virsh dominfo` shows no managed save, and that the domain has no snapshot
+   with memory state; M5-06 §4.1 refuses a power-off that preserves memory. The drill itself belongs
    to §8 and M5-06 §9.
 
 ## §7 The P0-12 record and the M0 matrix
@@ -300,7 +318,7 @@ and fill it as follows:
 |---|---|
 | Two-host run instructions | This page, as drilled, with every deviation recorded |
 | Exact dependency matrix | §1.2 for both hosts. This adds the Host B column to the [baseline report](../reports/m0-baseline-and-compatibility-2026-11-17.md), plus the facts that report lists as not recorded |
-| 100 Linux cycles | [Release-N Linux 100-cycle](release-n-linux-100-cycle.md) on host B (and on host A in tier 2), in the pre-install slot of §3 step 3, after the §2 pin |
+| 100 Linux cycles | [Release-N Linux 100-cycle](release-n-linux-100-cycle.md) on host B (and on host A in tier 2), in the pre-install slot of §3 step 4, after the §2 pin |
 | 100 Android cycles | [Android managed acceptance](android-managed-acceptance.md) on host B: cold run, then 2 cycles, then 100. Host B must pass `admit()` of `scripts/lab/android_managed_contract.py` |
 | Latency and resource measurements | The M0 baseline measurement tools ([PR #854](https://github.com/ccycv/agents-cloud/pull/854), NOT DRILLED): cold and cached boot timing per image, and terminal and desktop latency through the product route. Both need the §2 pin to run on host B. Record the §4 link numbers beside them |
 | Failure analysis | Every failed run kept and diagnosed before a rerun (M0 gate: "without unexplained state loss") |
@@ -316,7 +334,7 @@ inputs, not the steps.
 
 1. **M2 (LNX-05, LNX-17, LNX-03 part).** Placement races and spill across the
    two Ready nodes. Rescheduling of an interrupted create after a host fault on
-   host A, with the same absence checks as [LW4](lw4-create-family-kills.md)
+   the node without the CP (host B in tier 1), with the same absence checks as [LW4](lw4-create-family-kills.md)
    on both hosts. Hostile-guest isolation across hosts with the
    [LW6](lw6-hostile-guest-network.md) probes. LNX-18 and LNX-19 stay blocked
    on decision N3.
@@ -331,8 +349,10 @@ inputs, not the steps.
    read that as **host B** (the source) and restore on lab02, because lab02
    carries the CP. In tier 1 a same-class pair also needs the class digests of
    §1 to match, which a nested lab02 and a bare-metal host B do not (§1.2). So
-   the RAM cases need tier 2 or the owner's M5-06 Q1 answer. These run only after its source slices are merged,
-   in release N or a later release on both hosts.
+   the RAM cases need tier 2, or the owner's M5-06 Q1 answer that a nested
+   lab03 on P counts as same-class (then the pair is lab02 and lab03 under
+   H-VM2, not host B). These run only after the design's source slices
+   (through S7b and S8) are merged, in one release installed on both hosts.
 4. **M0.** §7's cycles and baselines, then the M0-12 review.
 
 ## §9 Stop conditions, teardown and evidence
