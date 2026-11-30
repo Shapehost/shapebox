@@ -24,7 +24,7 @@ outcomes in the [findings register](findings-register.md), the
 ## 1. What the review is asked to produce
 
 1. A pass over the [threat model](threat-model.md) against its §8 checklist
-   (`docs/security/threat-model.md:307-315`). §9.5 maps each checklist line to
+   (`docs/security/threat-model.md:308-316`). §9.5 maps each checklist line to
    its evidence and to what is still open.
 2. Answers to the security-design questions that wait on a reviewer:
    - the multi-generation reboot contract, Q1–Q11
@@ -212,7 +212,7 @@ recommendations below are the brief's (`docs/decisions-brief.md:398-412`).
 ## 7. Lab runs the review depends on
 
 §8 of the threat model names §5 items 1, 3 and 4 as needing lab hosts
-(`docs/security/threat-model.md:311`). Two lab windows cover most of them,
+(`docs/security/threat-model.md:312`). Two lab windows cover most of them,
 LW6 and LW10. Neither has run. Both come after the current M5 lab cycle: the
 lab plan starts every LW window after M5 W6 ([lab evidence plan](../lab-evidence-plan.md),
 "Inputs and assumptions"). Item 4's node CA part, the drill of the interim
