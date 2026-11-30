@@ -96,6 +96,19 @@ type fakeLab struct {
 	// labReads counts LabFS calls; logReads LabLog calls.
 	labReads int
 	logReads int
+	// The transitioning shape (w5ppp-i5): the staged allocation the staged
+	// forwarding check reports (nil: none), its answers, the skips the
+	// staged drain saw, the releases, and the runtime cgroups by path.
+	staged          *StagedNetwork
+	stagedErr       error
+	stagedChecks    int
+	stagedSkips     [][]string
+	stagedOn        []string
+	stagedDrainErr  error
+	stagedReleases  int
+	stagedReleaseOK bool
+	releaseErr      error
+	cgroups         map[string]CgroupState
 }
 
 func (h *fakeHost) RuntimeResidueAbsent(context.Context) error {
@@ -657,4 +670,70 @@ func (mf *m5Fixture) apply(sha string) (*Receipt, error) {
 func init() {
 	freedWait = 50 * time.Millisecond
 	loopReleaseWait, loopReleasePoll = 300*time.Millisecond, 5*time.Millisecond
+}
+
+// WorkspaceDrainedExceptStaged models the staged drain variant: it records
+// the skip and the staged claim and refuses unless that claim is staged.
+func (h *fakeHost) WorkspaceDrainedExceptStaged(_ context.Context, skip []string, staged string) error {
+	h.lab.stagedSkips = append(h.lab.stagedSkips, append([]string(nil), skip...))
+	h.lab.stagedOn = append(h.lab.stagedOn, staged)
+	if h.lab.staged == nil || h.lab.staged.ID != staged {
+		return errors.New("recovery required: the staged allocation is not in the pool")
+	}
+	return h.lab.stagedDrainErr
+}
+
+// ForwardingPreparedExceptStaged models the staged forwarding check: only
+// the staged allocation, and among the extra interfaces exactly its link.
+func (h *fakeHost) ForwardingPreparedExceptStaged(_ context.Context, staged string) (StagedNetwork, error) {
+	h.lab.stagedChecks++
+	if h.fwd != "prepared" {
+		return StagedNetwork{}, errors.New("not prepared")
+	}
+	if h.lab.stagedErr != nil {
+		return StagedNetwork{}, h.lab.stagedErr
+	}
+	if h.lab.staged == nil || h.lab.staged.ID != staged {
+		return StagedNetwork{}, errors.New("the staged network allocation is not exactly the product's closed stage")
+	}
+	seen := false
+	for _, n := range h.fwdExtra {
+		if n != h.lab.staged.HostLink {
+			return StagedNetwork{}, errors.New("first at interface " + n + ", which is not in the record")
+		}
+		seen = true
+	}
+	if !seen {
+		return StagedNetwork{}, errors.New("the staged allocation's host link is not on the host")
+	}
+	return *h.lab.staged, nil
+}
+
+// ReleaseStagedNetwork models the product's release: exactly the planned
+// value, with the helper stopped; it removes the namespace, the tables and
+// the host end.
+func (h *fakeHost) ReleaseStagedNetwork(_ context.Context, staged string, want StagedNetwork) error {
+	h.lab.stagedReleases++
+	if h.lab.releaseErr != nil {
+		return h.lab.releaseErr
+	}
+	if h.lab.stagedReleaseOK {
+		return nil // already released: a rerun verifies only
+	}
+	if h.lab.staged == nil || *h.lab.staged != want || want.ID != staged || h.units[HelperUnit].MainPID != 0 {
+		return errors.New("recovery required: not the planned staged allocation")
+	}
+	h.netns = remove(h.netns, want.Namespace)
+	h.fw = FirewallState{}
+	h.fwdExtra = remove(h.fwdExtra, want.HostLink)
+	h.lab.staged = nil
+	h.lab.stagedReleaseOK = true
+	return nil
+}
+
+func (h *fakeHost) RuntimeCgroup(_ context.Context, path string) (CgroupState, error) {
+	if c, ok := h.lab.cgroups[path]; ok {
+		return c, nil
+	}
+	return CgroupState{Path: path, Children: []string{}}, nil
 }

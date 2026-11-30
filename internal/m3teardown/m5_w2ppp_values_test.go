@@ -301,13 +301,13 @@ func TestM5W2pppRecordedValuesCatchMutations(t *testing.T) {
 // installations and their abandon derivations stay the records M-A, M-B and
 // M-C ran with: same name, stage, database, node and pending set as before.
 func TestM5CurrentIsTheW2pppInstallation(t *testing.T) {
-	if CurrentM5 != InstallM520261130 || CurrentM5Abandon != InstallM5W3ppColdAbandon {
-		t.Fatal("r4 binds the W2‴ reinstall, and --abandon still binds the W2″ install's W3″ shape after the reset (M-C)")
+	if CurrentM5 != InstallM520261130 || CurrentM5Abandon != InstallM5W5pppAbandon {
+		t.Fatal("r4 binds the W2‴ reinstall, and --abandon binds its W5‴-stuck shape (M-D)")
 	}
 	in := CurrentM5
 	if in.Name != "m5-20261130" || in.Stage != "/opt/agents-cloud-lab/m5-teardown-20261130" || in.ReservedNodeID != "e316599210fc843bb25cb386148ce1d0" ||
 		in.DatabaseName != "ac_m5_fb8193ae1888" || in.DatabaseRole != "ac_m5_0ddf865f654b" || in.BootID != "c1613882-bc6d-4db9-8b52-352ee9565fe3" ||
-		in.SSHActive || !in.RunSSHDFound || in.runSSHDCreated() || in.M5.Abandon != nil || len(in.M5.Pending) != 11 {
+		in.SSHActive || !in.RunSSHDFound || in.runSSHDCreated() || in.M5.Abandon != nil || len(in.M5.Pending) != 1 || in.M5.Pending[0].Field != "M5.Transition" {
 		t.Fatalf("current M5 installation %+v", in)
 	}
 	useInstall(t, in)

@@ -545,6 +545,11 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 			if err = h.RuntimeResidueAbsent(ctx); err != nil {
 				return "", nil, fmt.Errorf("runtime residue verifier (the accept-loss route; the workspace is in the unread lab image) refused: %w", err)
 			}
+		} else if op := stagedClaim(); op != "" {
+			// The w5ppp-i5 shape: exactly its one staged pool entry.
+			if err = h.WorkspaceDrainedExceptStaged(ctx, abandonSkip(a), op); err != nil {
+				return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v, with exactly the staged allocation %s) refused: %w", abandonSkip(a), op, err)
+			}
 		} else if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a), drainClaim()); err != nil {
 			return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v) refused: %w", abandonSkip(a), err)
 		}
