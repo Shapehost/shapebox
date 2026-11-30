@@ -164,9 +164,11 @@ func refuseRawAndroid(c Command) error {
 	return nil
 }
 
-// ForkDisclosure returns the Android fork disclosure for a machine's immutable
-// template, or nil for non-Android templates. Callers use it only after an
-// authorized restore admission has returned that machine.
+// ForkDisclosure returns the fork disclosure for a machine's immutable
+// template: the Android disclosure for Android templates and the Linux
+// disclosure for every other template. It never returns nil without an error.
+// Callers use it only after an authorized restore admission has returned that
+// machine.
 func (s *Store) ForkDisclosure(ctx context.Context, templateID string) (*androidruntime.ForkDisclosure, error) {
 	if !text(templateID, 128) {
 		return nil, ErrInvalid
@@ -178,9 +180,14 @@ func (s *Store) ForkDisclosure(ctx context.Context, templateID string) (*android
 	if e != nil {
 		return nil, e
 	}
-	if !androidSpec(t.Spec) {
-		return nil, nil
-	}
-	d := androidruntime.AndroidForkDisclosure()
+	d := templateForkDisclosure(t.Spec)
 	return &d, nil
+}
+
+// templateForkDisclosure selects the fixed disclosure for a template spec.
+func templateForkDisclosure(spec TemplateSpec) androidruntime.ForkDisclosure {
+	if androidSpec(spec) {
+		return androidruntime.AndroidForkDisclosure()
+	}
+	return LinuxForkDisclosure()
 }

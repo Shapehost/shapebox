@@ -136,6 +136,13 @@ var Actions = map[string]Spec{
 	"machine.stop":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Completion: receiptCompletion},
 	"machine.start":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted},
 	"machine.delete": {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"stop_operation_id": String}, Completion: receiptCompletion},
+	// RAM checkpoint suspend and resume (design §1.4), each completed by the
+	// node's suspend or resume receipt. The idle controller suspends on the
+	// policy issuer's behalf: its actor is the system component, the reason
+	// is idle or max_runtime and details.issuer_id names the issuer. A wake
+	// is a resume by the user whose access triggered it, with reason wake.
+	"machine.suspend": {TargetKind: "machine", Actors: []ActorKind{ActorUser, ActorSystem}, Outcomes: accepted, Reasons: []string{"idle", "max_runtime"}, Details: map[string]Kind{"checkpoint_id": String, "issuer_id": String}, Completion: receiptCompletion},
+	"machine.resume":  {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Reasons: []string{"wake"}, Details: map[string]Kind{"checkpoint_id": String, "retry": Bool}, Completion: receiptCompletion},
 
 	// Snapshots and publications (design §1.4).
 	"snapshot.create":    {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}, Completion: receiptCompletion},
@@ -145,8 +152,9 @@ var Actions = map[string]Spec{
 
 	// User cancels and aborts (design §1.4). A cancel of an undispatched
 	// publication completes in its transaction; a dispatched one is admitted
-	// and completes on the node's drain receipt.
-	"publication.cancel":          {TargetKind: "publication", Actors: userActor, Outcomes: []Outcome{OutcomeAccepted, OutcomeSucceeded}, Details: map[string]Kind{"publication_operation_id": String}},
+	// and completes on the node's release receipt, which settles the cancel
+	// operation after the drain.
+	"publication.cancel":          {TargetKind: "publication", Actors: userActor, Outcomes: []Outcome{OutcomeAccepted, OutcomeSucceeded}, Details: map[string]Kind{"publication_operation_id": String}, Completion: receiptCompletion},
 	"publication.restore.abort":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String}},
 	"checkpoint.discovery.cancel": {TargetKind: "checkpoint", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machine_id": String, "suspend_operation_id": String}},
 	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
