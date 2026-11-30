@@ -869,3 +869,48 @@ func TestN3CreateWindowChildrenHoldOwnerLock(t *testing.T) {
 		t.Fatal("cleared window still names the lock")
 	}
 }
+
+// TestRecoveryUnpublishedStopNeedsItsReceipt: a zero-length stopped record is
+// rebuilt only from this request's committed receipt; without it (or for
+// another recovery identity) it stays refused.
+func TestRecoveryUnpublishedStopNeedsItsReceipt(t *testing.T) {
+	x, m := n3Window(t, false, "kernel:cgroup-create")
+	if _, err := x.recoverN3(m); err != nil {
+		t.Fatal(err)
+	}
+	id := x.in.Entry.OperationID
+	stopped := filepath.Join(m.p.Workspace, "persistent", id+".stopped.json")
+	if e := os.Truncate(stopped, 0); e != nil {
+		t.Fatal(e)
+	}
+	other := x.request()
+	other.RecoveryID = strings.Repeat("9", 32)
+	validate, cleanup, interrupted := createKernel(x.in.Kernel).proofs()
+	if _, err := m.recoverStoppedWith(context.Background(), other, validate, cleanup, interrupted); err == nil {
+		t.Fatal("another recovery identity rebuilt the stopped record")
+	}
+	if st, e := os.Lstat(stopped); e != nil || st.Size() != 0 {
+		t.Fatal("refused repair touched the record", e)
+	}
+	receipt := filepath.Join(m.p.Workspace, "persistent-recovery", id+".receipt.json")
+	saved, e := os.ReadFile(receipt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(receipt); e != nil {
+		t.Fatal(e)
+	}
+	if _, err := x.recoverN3(m); err == nil {
+		t.Fatal("stopped record rebuilt without a committed receipt")
+	}
+	if e = os.WriteFile(receipt, saved, 0600); e != nil {
+		t.Fatal(e)
+	}
+	r, err := x.recoverN3(m)
+	if err != nil || !r.Valid() {
+		t.Fatal("repair from the committed receipt", err)
+	}
+	if st, e := os.Lstat(stopped); e != nil || st.Size() == 0 {
+		t.Fatal("stopped record not republished", e)
+	}
+}

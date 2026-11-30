@@ -140,6 +140,9 @@ func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRe
 			return zero, e
 		}
 	}
+	if e = discardUnpublishedRecoveredStop(m.p.Workspace, r); e != nil {
+		return zero, e
+	}
 	history, e := m.historyForRecovery(r.OperationID)
 	if e != nil {
 		return zero, e
@@ -351,6 +354,55 @@ func discardUncommittedRecovery(journal *os.File, id string) error {
 		}
 	}
 	return nil
+}
+
+// discardUnpublishedRecoveredStop: a kill inside publishRecoveredStopped's
+// write leaves persistent/<id>.stopped.json zero-length, which fences history.
+// When this request's receipt is committed, that record's exact bytes are the
+// receipt's status, so nothing was lost: the zero-length record is unlinked
+// under the owner lock and the replay below proves the resources gone again
+// and publishes it (the receipt-gap path). Without a committed receipt of this
+// request (for example failedCleanStart's own terminal) it stays refused.
+// Found by the N3 crash-at-each-step tests; it applies to every recovery.
+func discardUnpublishedRecoveredStop(workspace string, r RecoveryRequest) error {
+	dir := filepath.Join(workspace, "persistent")
+	name := r.OperationID + ".stopped.json"
+	st, e := os.Lstat(filepath.Join(dir, name))
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if st.Size() != 0 {
+		return nil
+	}
+	sys, ok := st.Sys().(*unix.Stat_t)
+	if !ok || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || sys.Uid != uint32(os.Geteuid()) || sys.Nlink != 1 {
+		return ErrRecoveryRequired
+	}
+	if _, e = os.Lstat(filepath.Join(workspace, "persistent-recovery")); e != nil {
+		return ErrRecoveryRequired
+	}
+	work, journal, e := recoveryDir(workspace)
+	if e != nil {
+		return e
+	}
+	defer work.Close()
+	defer journal.Close()
+	var receipt RecoveryReceipt
+	if e = ownershipRead(journal, r.OperationID+".receipt.json", &receipt); e != nil || !receipt.Valid() || receipt.RecoveryRequest != r {
+		return ErrRecoveryRequired
+	}
+	fd, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(fd)
+	if e = durableNamespace("unlink", "recovery-unpublished:"+name, func() error { return unix.Unlinkat(fd, name, 0) }); e != nil {
+		return e
+	}
+	return durableSyncDir(fd, "recovery-unpublished:persistent")
 }
 
 // Separate namespace keeps existing lifecycle/history grammars unchanged.
