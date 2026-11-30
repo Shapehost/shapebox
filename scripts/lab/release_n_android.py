@@ -25,7 +25,8 @@ Subcommands, in order:
   specs            Mac, writes: a new 0700 directory with artifact-policy.json,
                    node-capacity.json and project-quota.json for the Android node and
                    project, and the vmctl commands of E.3a. Refuses while any
-                   release-N or Android pin is unfilled.
+                   release-N or Android pin is unfilled, and unless the CP's own
+                   `vmctl user nodes` listing agrees with the targets.
   template         Mac, writes: android-template.json from the artifact-policy-register
                    receipt, after checking that the receipt is exactly the expected
                    policy (pool, artifacts, manifest hash). Refuses while unpinned.
@@ -37,8 +38,9 @@ The Android node and project are never lab02's Linux node or the LW project: nod
 capacity is one row per node and project quota one row per project (one pool), so
 writing Android values to either would replace the Linux ones. `specs` takes either
 --standalone-install (a separate release-N install whose CP serves only the Android
-node) or both Linux targets, which must differ from the Android ones. The Android
-node enrolls in its own pool, ANDROID_POOL.
+node) or both Linux targets, which must differ from the Android ones. Either form is
+checked against the CP's `vmctl user nodes` listing (check_nodes). The Android node
+enrolls in its own pool, ANDROID_POOL.
 
 Python 3.9, standard library only; run with `python3 -I`. Exit 0 pass, 2 refused.
 """
@@ -281,10 +283,40 @@ def distinct_targets(android_node, android_project, linux_node, linux_project, s
     require(android_project != linux_project, 'the Android project must not be the LW project (one quota row per project)')
 
 
-def write_specs(out, cycles, day, android_node, android_project, linux_node=None, linux_project=None, standalone=False):
+def check_nodes(listing, android_node, linux_node, standalone):
+    """The target CP's own `vmctl user nodes`, so the node rules never rest on typed IDs alone.
+
+    node-capacity-set and project-quota-set upsert one row per node and per project
+    (internal/machines/store.go). The Android node must be enrolled in ANDROID_POOL.
+    A standalone install's CP serves no node outside it, so it is not install A's CP
+    and holds neither lab02's capacity row nor the LW project's quota. Otherwise the
+    named Linux node is on this CP and outside ANDROID_POOL.
+    """
+    require(isinstance(listing, dict) and isinstance(listing.get('nodes'), list), 'nodes output malformed')
+    require('next_after' not in listing, 'nodes output is one page: give the complete `vmctl user nodes` listing')
+    pools = {}
+    for node in listing['nodes']:
+        require(isinstance(node, dict) and isinstance(node.get('id'), str) and isinstance(node.get('pool'), str),
+                'nodes output malformed')
+        require(node['id'] not in pools, 'nodes output lists node %s twice' % node['id'])
+        pools[node['id']] = node['pool']
+    require(pools.get(android_node) == ANDROID_POOL,
+            'the Android node is not enrolled in pool %s on this CP' % ANDROID_POOL)
+    if standalone:
+        others = sorted(n for n, pool in pools.items() if pool != ANDROID_POOL)
+        require(not others, '--standalone-install, but this CP serves nodes outside %s: %s'
+                % (ANDROID_POOL, ','.join(others)))
+    else:
+        require(linux_node in pools, 'the Linux node is not on this CP')
+        require(pools[linux_node] != ANDROID_POOL, 'the Linux node is in pool %s' % ANDROID_POOL)
+
+
+def write_specs(out, cycles, day, android_node, android_project, linux_node=None, linux_project=None, standalone=False,
+                nodes=None):
     require(type(cycles) is int and cycles in CYCLES, 'cycles must be 2 or 100 (the managed contract)')
     require(isinstance(day, str) and DAY_RE.match(day), 'DAY must be YYYYMMDD')
     distinct_targets(android_node, android_project, linux_node, linux_project, standalone)
+    check_nodes(nodes, android_node, linux_node, standalone)
     require_pins()
     specs = cp_specs(cycles)
     directory = new_directory(out)
@@ -380,6 +412,7 @@ def main(argv=None, validator=default_validator):
         p.add_argument('--' + name, help='the Linux node/project the same CP serves (install A); must differ')
     p.add_argument('--standalone-install', action='store_true',
                    help='the CP serves only the Android node (a separate release-N install): no Linux targets')
+    p.add_argument('--nodes', required=True, help="the operator's complete `vmctl user nodes` output from the same CP")
     p = sub.add_parser('template')
     p.add_argument('--policy-receipt', required=True)
     p.add_argument('--out', required=True, help='new absolute directory')
@@ -394,7 +427,7 @@ def main(argv=None, validator=default_validator):
             out = candidate_verify(args.image_dir, args.guest_agent_sha256, validator)
         elif args.command == 'specs':
             out = write_specs(args.out, args.cycles, args.day, args.android_node, args.android_project,
-                              args.linux_node, args.linux_project, args.standalone_install)
+                              args.linux_node, args.linux_project, args.standalone_install, read_json(args.nodes))
         elif args.command == 'template':
             out = write_template(args.policy_receipt, args.out)
         else:

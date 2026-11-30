@@ -209,7 +209,7 @@ these steps are tooling only.
 | B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `9373ab7b…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `4fea37d5…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
 | B.3a verify | build VM, root | `candidate-verify --image-dir D --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android needs the eleven-file candidate); a guest agent other than release N's |
 | Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) and `ANDROID_INITRD_SHA` (a SHA-256, or `''` for no initrd) from the verify output, then the rows below | — | — |
-| E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P`, then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `vmctl user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; cycles other than 2 or 100; an existing or relative `DIR` |
+| E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P --nodes F` (`F`: the complete `vmctl user nodes` output of the same CP, after the Android node enrolls), then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `vmctl user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; a node listing that is paged, or where the Android node is not in `lab-android`, or (shared CP) the Linux node is absent or in `lab-android`, or (`--standalone-install`) any node is outside `lab-android`; cycles other than 2 or 100; an existing or relative `DIR` |
 | E.3a template | Mac | `template --policy-receipt F --out DIR` | `DIR/android-template.json` | unfilled pins; a receipt whose pool, artifacts, `manifest_sha256` (recomputed in Go field order), ID or revocation differ from the pinned Android policy |
 | E.3a check | Mac | `check-templates --templates F --policy-id ID` | nothing | operator discovery without exactly one `release-n-android` template bound to that policy in pool `lab-android`; another shape; any `network_mode`; no Android block; `raw_adb` true; ADB exposure other than guest loopback; `runtime_acceptance` other than `pending` |
 
@@ -231,7 +231,13 @@ Two rules keep the Linux path intact:
 
 - **Separate node and project.** The CP stores one capacity row per node and one
   quota row (one pool) per project. Android values written to lab02's node or to
-  the LW project would replace the Linux values. `specs` refuses either.
+  the LW project would replace the Linux values (`internal/machines/store.go`
+  upserts both). `specs` refuses either. It also checks the node IDs against the
+  CP's own `vmctl user nodes` listing, not only the typed IDs. The Android node
+  must be in `lab-android`. On a shared CP, the Linux node must be on it and
+  outside `lab-android`. With `--standalone-install`, no node may be outside
+  `lab-android`, which shows that the CP is not install A's. On a shared CP, the
+  project rule still rests on the typed LW project ID.
 - **Separate pool.** The Android node enrolls with
   `vmctl user enrollment-ticket --pool lab-android`. Discovery then never shows
   the Linux template in the Android project, or the Android template in the LW

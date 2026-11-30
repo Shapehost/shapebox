@@ -57,8 +57,9 @@ it.
 
 | Figure | Value | Source |
 | --- | --- | --- |
-| Free on 27 Nov | about 109 GB (101.5 GiB) | decisions brief **M3** (`docs/decisions-brief.md:301`) |
-| A.P pass line | about 108.43 GB | the same. It is 30 GiB of margin plus the committed sparse growth of the writable lab images (about 76 GB) |
+| Free on 27 Nov (the low point) | about 109 GB (101.5 GiB), held there by other tenants | decisions brief **M3** at `65500b6f` (`docs/decisions-brief.md:301-303` there); [M6/M7 audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md) `:85-87` |
+| A.P pass line | about 108.43 GB (101 GiB) | the same. It is the 30 GiB floor plus lab02's remaining thin-disk growth, 76.19 GB (71 GiB) on 28 Nov ([M0/M2/M4 audit](../reports/m0-m2-m4-exit-gate-audit-2026-11-30.md) `:46-48`) |
+| Free on 30 Nov | 289,520,857,088 B (269.6 GiB) available. W2‴'s A.P read `avail_gib=269.5`. Brief **M3** is now "Resolved, not decided" at about 265 GiB. The figure is volatile and not reserved | M6/M7 audit `:88-90` (`m5-lab02-purge-l-mc-2026-11-30.md:146`); `docs/decisions-brief.md:84-90,326-329` |
 | lab02 `vdb` | 96 GiB sparse raw. 39.6 GiB was allocated on 19 Nov | survey `:275` |
 | labci guard | refuses below 95 GiB free | `labci-README.md` (the coordinator lowered it on 28 Nov) |
 | Second NVMe `nvme0n1` | 931.5 GiB, **unmounted**, NTFS (looks like a Windows install). Its contents and free space were not measured | survey `:53` |
@@ -66,17 +67,21 @@ it.
 
 Arithmetic for any new Android disk on the root filesystem:
 
-- **Fully allocated, 256 GiB.** This needs 256 GiB free now, and 101.5 GiB is
-  free, so it is short by about **155 GiB before any reserve**. Under the
-  16 November admission rule (free ≥ sparse growth + new full disks + 100 GiB
-  reserve), it is short by about 325 GiB.
+- **Fully allocated, 256 GiB.** At the 30 Nov figure (269.6 GiB) it fits, but it
+  leaves about 13.6 GiB. Every later A.P then needs about 101 GiB, so it fails by
+  about **87 GiB**. Under the 16 November admission rule (free ≥ sparse growth +
+  new full disks + 100 GiB reserve, about 427 GiB), it is short by about 157 GiB.
+  At the 27 Nov low point (101.5 GiB) it would not fit at all.
 - **Sparse, 256 GiB.** It is created at once, but A.P counts its remaining growth.
-  The pass line rises from about 108 GB to about **383 GB**. With about 109 GB free,
-  **every later A.P fails**, so every M5 and M7 window on lab02 is blocked unless the
-  owner approves an overcommit, as for M5-H5. If the Android run really writes its
-  budget, the parent fills. QEMU's default `werror=enospc` then **pauses lab02 and
-  the Android VM together** (the A.P runbook's `pause_on_enospc`). That is a stop
-  for whichever lab02 window is running.
+  The pass line rises from about 101 GiB (108 GB) to about **357 GiB (383 GB)**.
+  With 269.6 GiB free, **every later A.P fails** by about 87 GiB, so every M5 and M7
+  window on lab02 is blocked unless the owner approves an overcommit, as for M5-H5.
+  If the Android run really writes its budget, the parent fills. QEMU's default
+  `werror=enospc` then **pauses lab02 and the Android VM together** (the A.P
+  runbook's `pause_on_enospc`). That is a stop for whichever lab02 window is running.
+
+Both conclusions hold at either measured figure. The free space moved by about
+160 GiB in three days because of other tenants, so no option may rely on it.
 
 The managed run's real allocation is unmeasured. The contract counts full sizes, and
 the disks and checkpoints may be sparse or reflinked inside the guest. No figure
@@ -95,7 +100,7 @@ filesystem.
 | | |
 | --- | --- |
 | Money | none |
-| Disk | +204 GiB of sparse commitment on a root filesystem that has about 101 GiB free. A.P fails (§2). Before it can pass, it needs either brief M3 (free or add space with the other tenant's owner) or an overcommit approval |
+| Disk | +204 GiB of sparse commitment on the root filesystem: about 101 GiB of A.P pass line plus 204 GiB is above the 269.6 GiB measured on 30 Nov, so A.P fails (§2). Before it can pass, it needs more space on the parent (brief M3 is resolved only for now, and the figure is volatile) or an overcommit approval |
 | Schedule | **Serial with M7.** One node holds one qualification, and lab02's node is install A's Linux node until LW14. Changing vCPU and RAM needs a domain restart, which is a D-01 "authorized changes" question, and it cannot happen while M5 W3‴–W6 or the LW windows run. Android evidence: **February 2027** (audit) |
 | New code | the least. lab02's identity is already admitted by the builder, `lab_identity.py` and the G-N1 tool. A fresh Android-only install on lab02 still needs `specs --standalone-install` and a capacity re-derivation |
 | Risk | the highest for M7. An ENOSPC pause or a failed resize stops lab02, which is M7's only path (LW1 → LW14). lab02's M5 recorded shape changes |
@@ -122,14 +127,15 @@ The VM: 8 vCPU, 28 GiB RAM, and a 256 GiB data disk.
 ### Option C: a rented dedicated host
 
 An example of the class is Hetzner AX42: 8 cores and 16 threads, 64 GB DDR5 ECC, and
-2 × 512 GB NVMe. Hetzner's current listing is **€99 a month plus a €49 setup fee,
-excluding VAT**. It is billed hourly up to the monthly price
+2 × 512 GB NVMe. **External price, not lab evidence:** Hetzner's listing on
+30 Nov 2026 was **€99 a month plus a €49 one-time setup fee, excluding VAT**. It also
+showed an hourly rate (€0.1586) and no minimum contract term
 ([product page](https://www.hetzner.com/dedicated-rootserver/ax42/), checked
-30 Nov 2026). Check the price again at order time.
+30 Nov 2026). Prices change: check again at order time.
 
 | | |
 | --- | --- |
-| Money | about **€150 for one month, or €250 for two** (excluding VAT), with no commitment beyond the month |
+| Money | about **€150 for one month, or €250 for two** (excluding VAT, from the 30 Nov listing above), with no minimum term |
 | Disk | about 475 GiB usable on RAID 1. No sharing |
 | Schedule | parallel with M7. Provisioning is usually same-day; then the same code as B. Android evidence: **mid-January 2027** if decided this week |
 | New code | as B, plus a host-firewall step before Docker (the G6.3 rules), and SSH-only CP access through a local forward, as lab02 does |
@@ -154,8 +160,8 @@ excluding VAT**. It is billed hourly up to the monthly price
 2. If the owner prefers no spending **and** confirms that `nvme0n1` is expendable:
    **option B2**. It also requires lab01 to stay off and labci to drop to one run
    during Android windows.
-3. **Option A** only as a fallback after LW14 (February). Even then, add disk space
-   first (brief M3) rather than overcommit.
+3. **Option A** only as a fallback after LW14 (February). Even then, re-measure and,
+   if needed, add disk space first (brief M3) rather than overcommit.
 
 B and C need the same follow-up code, which can start before the choice: (i) the
 admitted identity, and (ii) a standalone release-N install for a non-lab02 host. Two
@@ -241,9 +247,10 @@ Why RFB:
   relay and noVNC in the browser. The gateway checks the signed policy and exact
   720×1280 geometry, and refuses viewer keyboard, pointer, clipboard, resize and
   extension messages. Input is a fixed allowlist of tap, swipe and keys.
-- **It keeps G6.3 simple.** The guest service runs fixed `screencap` and `input`
-  commands against the exact container, over the host-CID vsock port, with **no
-  TCP listener and no ADB endpoint**. scrcpy works by pushing `scrcpy-server` over
+- **It keeps G6.3 simple.** The guest agent runs fixed `docker exec <container>
+  /system/bin/screencap -p` and `/system/bin/input` commands against the exact
+  container (`internal/guestprotocol/android_display_linux.go:159,205-216`), and
+  is reached over its vsock port, with **no TCP listener and no ADB endpoint**. scrcpy works by pushing `scrcpy-server` over
   ADB and streaming through an ADB-forwarded socket. That needs exactly the raw ADB
   path the product refuses (`raw_android_access_not_offered`, threat model B10), or
   a new guest-side bridge with its own review.
@@ -258,7 +265,11 @@ Why RFB:
 
 What the owner accepts with RFB:
 
-- frames arrive **at most once every two seconds**, as full PNG captures;
+- frames arrive **at most once every two seconds**
+  (`androiddisplay.FrameInterval = 2 * time.Second`,
+  `internal/androiddisplay/display.go:16`, enforced before each capture at
+  `internal/androiddisplay/rfb.go:159-177`). Each one is a full-screen raw RFB update
+  decoded from a `screencap -p` PNG (`internal/guestprotocol/android_display_linux.go:159`);
 - no audio, no clipboard, no text through the viewer (managed text is a separate
   action), and no multi-touch.
 

@@ -78,6 +78,8 @@ def go_struct_tags(path, struct):
 
 
 ARGS = dict(android_node='node-android', linux_node='node-lab02', android_project='proj-android', linux_project='proj-lw')
+SHARED_NODES = {'nodes': [{'id': 'node-lab02', 'pool': 'lab'}, {'id': 'node-android', 'pool': 'lab-android'}]}
+STANDALONE_NODES = {'nodes': [{'id': 'node-android', 'pool': 'lab-android'}]}
 
 
 class FixedInputs(unittest.TestCase):
@@ -186,8 +188,9 @@ class Specs(unittest.TestCase):
 
     def write(self, cycles=2, **over):
         args = dict(ARGS, **over)
+        nodes = args.get('nodes', STANDALONE_NODES if args.get('standalone') is True else SHARED_NODES)
         return ra.write_specs(str(self.out), cycles, '20261201', args['android_node'], args['android_project'],
-                              args['linux_node'], args['linux_project'], args.get('standalone', False))
+                              args['linux_node'], args['linux_project'], args.get('standalone', False), nodes)
 
     def test_artifacts_follow_go_field_order_and_pins(self):
         tags = go_struct_tags('internal/hostruntime/artifacts.go', 'RuntimeArtifacts')
@@ -293,7 +296,37 @@ class Specs(unittest.TestCase):
             with self.assertRaisesRegex(ra.Refused, 'already exists'):
                 self.write()
             with self.assertRaisesRegex(ra.Refused, 'absolute'):
-                ra.write_specs('relative/specs', 2, '20261201', 'node-android', 'proj-android', 'node-lab02', 'proj-lw')
+                ra.write_specs('relative/specs', 2, '20261201', 'node-android', 'proj-android', 'node-lab02', 'proj-lw',
+                               nodes=SHARED_NODES)
+
+    def test_targets_must_agree_with_the_cps_own_node_listing(self):
+        lab02 = {'id': 'node-lab02', 'pool': 'lab'}
+        android = {'id': 'node-android', 'pool': 'lab-android'}
+        shared_cases = [(None, 'nodes output malformed'),
+                         ({'nodes': {}}, 'nodes output malformed'),
+                         ({'nodes': [lab02, 'node-android']}, 'nodes output malformed'),
+                         ({'nodes': [lab02, {'id': 'node-android'}]}, 'nodes output malformed'),
+                         (dict(SHARED_NODES, next_after='x'), 'one page'),
+                         ({'nodes': [lab02, android, android]}, 'twice'),
+                         ({'nodes': [lab02]}, 'Android node is not enrolled'),
+                         ({'nodes': [lab02, dict(android, pool='lab')]}, 'Android node is not enrolled'),
+                         ({'nodes': [android]}, 'Linux node is not on this CP'),
+                         ({'nodes': [dict(lab02, pool='lab-android'), android]}, 'Linux node is in pool lab-android')]
+        standalone_cases = [(SHARED_NODES, 'serves nodes outside lab-android: node-lab02'),
+                            ({'nodes': [android, {'id': 'other', 'pool': ''}]}, 'outside lab-android: other'),
+                            ({'nodes': []}, 'Android node is not enrolled')]
+        with pinned():
+            for nodes, message in shared_cases:
+                with self.assertRaisesRegex(ra.Refused, message):
+                    self.write(nodes=nodes)
+                self.assertFalse(self.out.exists(), nodes)
+            for nodes, message in standalone_cases:
+                with self.assertRaisesRegex(ra.Refused, message):
+                    self.write(linux_node=None, linux_project=None, standalone=True, nodes=nodes)
+                self.assertFalse(self.out.exists(), nodes)
+            # A Linux node that is lab02's on a shared CP is accepted alongside other Linux nodes.
+            out = self.write(nodes={'nodes': [{'id': 'n3', 'pool': 'lab'}, lab02, android]})
+        self.assertIn('--node node-android ', out['commands'][1])
 
     def test_standalone_install_needs_no_linux_targets(self):
         with pinned():
@@ -558,14 +591,24 @@ class Cli(unittest.TestCase):
 
     def test_mutating_steps_refuse_with_exit_2_while_unpinned(self):
         with tempfile.TemporaryDirectory() as d:
+            nodes = Path(d, 'nodes.json')
+            nodes.write_text(json.dumps({'nodes': [{'id': 'n1', 'pool': 'lab-android'}, {'id': 'n2', 'pool': 'lab'}]}))
             code, out, err = self.run_main(['specs', '--out', d + '/s', '--cycles', '2', '--day', '20261201',
                                             '--android-node', 'n1', '--linux-node', 'n2', '--android-project', 'p1',
-                                            '--linux-project', 'p2'])
+                                            '--linux-project', 'p2', '--nodes', str(nodes)])
             self.assertEqual((code, out), (2, ''))
             self.assertEqual(json.loads(err)['command'], 'specs')
+            self.assertIn('pins not filled', json.loads(err)['refused'])
+            code, out, err = self.run_main(['specs', '--out', d + '/s', '--cycles', '2', '--day', '20261201',
+                                            '--android-node', 'n1', '--android-project', 'p1', '--standalone-install',
+                                            '--nodes', str(nodes)])
+            self.assertEqual(code, 2)
+            self.assertIn('serves nodes outside lab-android: n2', json.loads(err)['refused'])
+            nodes.write_text(json.dumps({'nodes': [{'id': 'n1', 'pool': 'lab-android'}]}))
             for extra in ([], ['--standalone-install']):
                 code, out, err = self.run_main(['specs', '--out', d + '/s', '--cycles', '2', '--day', '20261201',
-                                                '--android-node', 'n1', '--android-project', 'p1'] + extra)
+                                                '--android-node', 'n1', '--android-project', 'p1',
+                                                '--nodes', str(nodes)] + extra)
                 self.assertEqual(code, 2)
                 self.assertIn('standalone-install' if not extra else 'pins not filled', json.loads(err)['refused'])
             self.assertIn('pins not filled', json.loads(err)['refused'])
