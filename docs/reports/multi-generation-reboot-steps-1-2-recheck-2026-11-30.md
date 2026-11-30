@@ -134,7 +134,8 @@ exact protected artifacts") and need `/etc/machine-id`
   gave 639 rows after the `395f18de` base merge, which brought in #821's CKP-99: open 164,
   needs-lab-evidence 47, accepted-risk-proposed 49, fixed 379. At review, after the next base
   merge (`2bb27e42`), the recount gives 640 rows: open 164, needs-lab-evidence 46,
-  accepted-risk-proposed 49, fixed 381. Both match the register's totals line at their commit;
+  accepted-risk-proposed 49, fixed 381. After the last base merge (`241624bc`) it gives 642 rows:
+  open 166, needs-lab-evidence 46, accepted-risk-proposed 49, fixed 381. Each matches the register's totals line at its commit;
   the changes come from the base, not from this change.
 - Not done here: steps 3 to 7, which need the §9 security review. Reboot item 6 of the audit
   still needs either those steps plus CKP-05, or an owner decision that a typed refusal across
