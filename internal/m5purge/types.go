@@ -50,6 +50,12 @@ type TeardownBinding struct {
 	LabSkipped map[string]string `json:"lab_verified_not_copied"`
 	// LabSpecials are the special files r4 recorded and did not copy.
 	LabSpecials []string `json:"lab_special_files_not_copied"`
+	// LabNotArchived and LossDecisionSHA256 are the accept-loss route's
+	// record (receipt m5.lab_fs_archive.not_archived and its decision
+	// digest): the lab image r4 removed unattached, whose contents are not
+	// archived. Empty for a teardown that copied its lab filesystem.
+	LabNotArchived     string `json:"lab_not_archived,omitempty"`
+	LossDecisionSHA256 string `json:"loss_decision_sha256,omitempty"`
 }
 
 // Removal is one file the purge unlinks. For a renamed tree its Record is
