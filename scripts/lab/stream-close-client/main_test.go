@@ -241,6 +241,10 @@ type fakeGateway struct {
 	createdKeys      []string
 	cookieRefusals   int
 	ticketsDuringRun int
+	frames           int
+	rejectEpoch      string
+	rejectCode       string
+	reuseEpoch       bool
 }
 type fakeTicket struct {
 	terminal string
@@ -296,7 +300,13 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&in)
 		g.createdKeys = append(g.createdKeys, in.Key)
 		id := randomHex()
-		g.terminals[id] = &fakeTerminal{id: id, epoch: g.epoch, sequence: 1}
+		epoch := g.epoch
+		if g.reuseEpoch && len(g.terminals) > 0 {
+			for _, old := range g.terminals {
+				epoch = old.epoch
+			}
+		}
+		g.terminals[id] = &fakeTerminal{id: id, epoch: epoch, sequence: 1}
 		g.json(w, 202, map[string]any{"replayed": g.replay, "terminal": map[string]any{"id": id, "project_id": strings.Repeat("a", 32), "machine_id": strings.Repeat("b", 32), "machine_generation": 2}})
 	case strings.HasPrefix(r.URL.Path, base+"/terminals/") && strings.HasSuffix(r.URL.Path, "/tickets"):
 		g.issue(w, strings.Split(r.URL.Path, "/")[7])
@@ -421,15 +431,23 @@ func (g *fakeGateway) pty(ctx context.Context, c *websocket.Conn, term *fakeTerm
 		}
 		json.Unmarshal(b, &f)
 		g.mu.Lock()
+		g.frames++
 		stale := g.stale && term.epoch != g.epoch
-		status := g.staleStatus
+		status, epoch, code := g.staleStatus, g.rejectEpoch, g.rejectCode
 		g.mu.Unlock()
 		if stale {
 			if status == "close" {
 				c.Close(4003, "relay_ended")
 				return
 			}
-			c.Write(ctx, websocket.MessageText, g.result(term, map[string]any{"status": status, "error_code": "stale_epoch", "next_sequence": 0, "next_offset": 0}))
+			extra := map[string]any{"status": status, "error_code": "stale_epoch", "next_sequence": 0, "next_offset": 0}
+			if epoch != "" {
+				extra["agent_epoch"] = epoch
+			}
+			if code != "" {
+				extra["error_code"] = code
+			}
+			c.Write(ctx, websocket.MessageText, g.result(term, extra))
 			continue
 		}
 		switch f.Op {
@@ -579,6 +597,15 @@ func g1Run(t *testing.T, g *fakeGateway, kill bool) (map[string]any, []map[strin
 	if v := next(); v == nil || v["stage"] != "quiet" {
 		t.Fatalf("quiet: %v", v)
 	}
+	g.mu.Lock()
+	quietFrames := g.frames
+	g.mu.Unlock()
+	time.Sleep(300 * time.Millisecond) // six poll periods
+	g.mu.Lock()
+	if g.frames != quietFrames {
+		t.Errorf("%d frames sent inside the quiet window", g.frames-quietFrames)
+	}
+	g.mu.Unlock()
 	if kill {
 		g.mu.Lock()
 		g.stale, g.epoch = true, strings.Repeat("9", 32)
@@ -626,6 +653,9 @@ func TestG1FailsWhenTheOldSessionIsNotStaleOrTheCloseDiffers(t *testing.T) {
 		"reattach 4003":    func(g *fakeGateway) { g.reattach, g.reattachReason = 4003, "relay_ended" },
 		"reattach 4412":    func(g *fakeGateway) { g.reattach, g.reattachReason = 4412, "generation_mismatch" },
 		"reattach untyped": func(g *fakeGateway) { g.reattach, g.reattachReason = 4422, "" },
+		"other epoch":      func(g *fakeGateway) { g.rejectEpoch = strings.Repeat("7", 32) },
+		"other error":      func(g *fakeGateway) { g.rejectCode = "not_found" },
+		"epoch reused":     func(g *fakeGateway) { g.reuseEpoch = true },
 	} {
 		g := newFake(t)
 		set(g)
@@ -763,5 +793,45 @@ func TestReceiptDirectoryMustBePrivate(t *testing.T) {
 	}
 	if writeReceipt(base, "x.json", map[string]any{}) == nil {
 		t.Fatal("receipt overwritten")
+	}
+}
+
+func TestSessionMustBeCurrentPrivateAndForTheOrigin(t *testing.T) {
+	base, e := os.MkdirTemp(os.Getenv("HOME"), ".stream-close-session-")
+	if e != nil {
+		t.Skip("no HOME")
+	}
+	defer os.RemoveAll(base)
+	os.Chmod(base, 0700)
+	path := filepath.Join(base, "session.json")
+	now := time.Now()
+	write := func(s session) {
+		b, _ := json.Marshal(s)
+		os.WriteFile(path, b, 0600)
+		os.Chmod(path, 0600)
+	}
+	good := session{Version: 1, Origin: "https://127.0.0.1:1", UserID: fakeUser, Cookie: "c", CSRF: "x", ExpiresAt: now.Add(time.Hour)}
+	write(good)
+	if _, e := protected(path, 16384); e != nil {
+		t.Skip("HOME has a group- or world-writable ancestor")
+	}
+	if _, e := loadSession(path, good.Origin, now); e != nil {
+		t.Fatal(e)
+	}
+	for name, s := range map[string]session{
+		"expiring": func() session { s := good; s.ExpiresAt = now.Add(5 * time.Minute); return s }(),
+		"origin":   func() session { s := good; s.Origin = "https://127.0.0.1:2"; return s }(),
+		"version":  func() session { s := good; s.Version = 2; return s }(),
+		"user":     func() session { s := good; s.UserID = "x"; return s }(),
+		"cookie":   func() session { s := good; s.Cookie = ""; return s }(),
+	} {
+		write(s)
+		if _, e := loadSession(path, good.Origin, now); e == nil {
+			t.Fatal(name, "accepted")
+		}
+	}
+	os.WriteFile(path, []byte(`{"version":1,"extra":true}`), 0600)
+	if _, e := loadSession(path, good.Origin, now); e == nil {
+		t.Fatal("unknown field accepted")
 	}
 }
