@@ -28,6 +28,7 @@ func (e suspendCausedRejection) FailureCause() (hostruntime.FailureCause, bool) 
 type suspendFailureHarness struct {
 	t                                  *testing.T
 	command                            hostruntime.SuspendCommand
+	result                             hostruntime.SuspendResult
 	grants, suspends, lookups, reports int
 	completions                        int
 	reportStatus                       []int // status per report call; 0 = 200 recorded
@@ -42,7 +43,7 @@ type suspendFailureHarness struct {
 
 func newSuspendFailureHarness(t *testing.T, suspendErr func(int) error, reportStatus ...int) *suspendFailureHarness {
 	t.Helper()
-	command, _ := nodeCheckpointFixture()
+	command, result := nodeCheckpointFixture()
 	key, e := executiongrant.GenerateKey()
 	if e != nil {
 		t.Fatal(e)
@@ -51,7 +52,7 @@ func newSuspendFailureHarness(t *testing.T, suspendErr func(int) error, reportSt
 	if e != nil {
 		t.Fatal(e)
 	}
-	x := &suspendFailureHarness{t: t, command: command, suspendErr: suspendErr, reportStatus: reportStatus}
+	x := &suspendFailureHarness{t: t, command: command, result: result, suspendErr: suspendErr, reportStatus: reportStatus}
 	x.open, _ = commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/nodes/checkpoints/next":
@@ -158,8 +159,8 @@ func TestCheckpointSuspendRetainedCauseStopsRetries(t *testing.T) {
 // error or a missing receipt keeps the retained behavior: no authorize
 // request and no suspend call.
 func TestCheckpointSuspendRetainedReceiptStillAdopted(t *testing.T) {
-	_, result := nodeCheckpointFixture()
 	x := newSuspendFailureHarness(t, func(int) error { return retainedCause("receipt", "unknown") })
+	result := x.result
 	x.receipt = &result
 	x.lookup = func(n int) (hostruntime.SuspendResult, bool, error) {
 		switch n {
