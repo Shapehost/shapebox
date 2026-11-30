@@ -454,7 +454,9 @@ qualification. Today that holds by construction, not by check:
 - cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:140`),
   but its eligibility check requires the node to be Ready on it (`checkpointLaunchEligible`,
   `internal/machines/checkpoint_resume.go:26`);
-- an ordinary resume inherits the old generation;
+- an ordinary resume inherits the old generation (so does the probe-only attempt after a
+  same-boot generation change, `internal/machines/checkpoint_resume_generation.go`, which
+  adds no generation);
 - a transition's target needs the node's current accepted qualification (F1).
 
 The v3 rule therefore makes this a checked invariant. Take every machine with an open

@@ -153,14 +153,12 @@ func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T)
 		t.Fatal(e)
 	}
 	// An idle wake is not an explicit resume and keeps the plain refusal.
-	tx, e := db.BeginTx(ctx, nil)
-	if e != nil {
+	if _, e = db.ExecContext(ctx, `UPDATE machine_idle_policies SET suspension_reason='idle' WHERE machine_id=$1`, start.MachineID); e != nil {
 		t.Fatal(e)
 	}
-	_, _, e = s.resumeTx(ctx, tx, "operator", execProject, start.MachineID, "idle-wake:"+r.ID, false)
-	tx.Rollback()
-	if !errors.Is(e, ErrNoCapacity) {
-		t.Fatal("idle wake", e)
+	wake, e := s.Wake(ctx, terminalTestPrincipal(t, db, ctx, "operator"), execProject, start.MachineID)
+	if e != nil || wake.Status != "capacity_unavailable" {
+		t.Fatal("idle wake", wake.Status, e)
 	}
 	unchanged("idle", "idle-wake:"+r.ID)
 
