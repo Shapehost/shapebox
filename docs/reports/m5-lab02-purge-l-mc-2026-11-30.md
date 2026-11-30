@@ -466,18 +466,22 @@ The gate was reopened at 15:17:17Z.
 
 ## Deviations and notes
 
-- **L.2 ran inside the closed window, before L.1**, as in M-A and M-B. It
-  was a Mac-only build on Colima, under the window's own gate line, and the
-  window-hygiene rule allows it ("an r4 or tool build the step needs"). The
-  lab02 sends ran in the runbook's order (L.1, L.3, L.4, L.5, L.6).
+- **L.2 ran inside the closed window, before L.1**, as in M-A (built during
+  its drain wait, after its gate closed). M-B's build ran just before its
+  gate closed. It was a Mac-only build on Colima, under the window's own
+  gate line. The window-hygiene rule lists "an r4 or tool build the step
+  needs" among the window's own short containers, but its next bullet says
+  "builds a window needs are done before the window", so this is a
+  deviation, as it was in M-A. The lab02 sends ran in the runbook's order
+  (L.1, L.3, L.4, L.5, L.6).
 - **L.2 built from `bf29e5dc`, not `17779338`.** The brief and the pin
   record ("built twice from `git archive bf29e5dc`") name `bf29e5dc`. L.2's
   text names "this tool's pins merge". The two commits differ in no Go file
   (see L.2), and the hash equals `PURGE_SHA`.
 - **Lid closed, `AppleClamshellCausesSleep = Yes`.** This is the user's D6
   deviation (`SleepDisabled 1`), as in MC-R r4. The window-hygiene text
-  advises the lid open. No Sleep/DarkWake/Wake line occurred during the
-  window.
+  says "The lid stays open on AC for every window". No Sleep/DarkWake/Wake
+  line occurred during the window.
 - **M5-H9(b) was asked after the plan, not given in advance.** The answer
   names `plan_sha256` and is quoted verbatim above.
 - **The L.1 review script's first run printed one `FAIL`.** It came from the
