@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -124,8 +125,11 @@ func (c *Client) AttachDesktop(ctx context.Context, project, machine, id string)
 	client := *c.http
 	client.Timeout = 0
 	origin := strings.Replace(strings.Replace(c.cfg.Origin, "https://", "wss://", 1), "http://", "ws://", 1)
-	ws, _, e := websocket.Dial(ctx, origin+path+"/attach", &websocket.DialOptions{HTTPClient: &client, HTTPHeader: headers, Subprotocols: []string{desktoprelay.BrowserProtocol}, CompressionMode: websocket.CompressionDisabled})
+	ws, response, e := websocket.Dial(ctx, origin+path+"/attach", &websocket.DialOptions{HTTPClient: &client, HTTPHeader: headers, Subprotocols: []string{desktoprelay.BrowserProtocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
+		if refused := attachRefusal(response); refused != nil {
+			return nil, refused
+		}
 		return nil, errors.New("desktop attachment connection failed")
 	}
 	if ws.Subprotocol() != desktoprelay.BrowserProtocol {
@@ -185,4 +189,22 @@ func (c *Client) ProbeRead(ctx context.Context, path string) (*APIError, error) 
 		return nil, e
 	}
 	return nil, errors.New("probe read was accepted")
+}
+
+// attachRefusal types a gateway refusal of the attach upgrade (for example
+// 429 desktop_capacity when a stream pool is full). Only a complete 4xx JSON
+// refusal with a well-formed code is typed; anything else stays a transport
+// failure whose outcome is unknown.
+func attachRefusal(response *http.Response) *APIError {
+	if response == nil || response.StatusCode < 400 || response.StatusCode >= 500 || response.Body == nil {
+		return nil
+	}
+	data, e := io.ReadAll(io.LimitReader(response.Body, 1024))
+	var result struct {
+		Error string `json:"error"`
+	}
+	if e != nil || json.Unmarshal(data, &result) != nil || !codePattern.MatchString(result.Error) {
+		return nil
+	}
+	return &APIError{Status: response.StatusCode, Code: result.Error}
 }
