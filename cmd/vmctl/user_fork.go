@@ -37,11 +37,13 @@ func forkDisclosureNotice(data json.RawMessage) string {
 	return "Fork disclosure: " + terminalText(body.ForkDisclosure.Summary)
 }
 
-// terminalText replaces control characters so server text cannot drive the
-// terminal.
+// terminalText replaces control characters (C0 and C1, including ESC and
+// CSI), format characters (bidirectional overrides, zero-width characters) and
+// line/paragraph separators, so server text can neither drive the terminal nor
+// reorder or split the line it is shown on.
 func terminalText(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return ' '
 		}
 		return r

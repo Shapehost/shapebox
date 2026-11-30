@@ -120,6 +120,10 @@ func TestForkDisclosureFallbackStatesCopiedCredentials(t *testing.T) {
 			t.Fatal("fallback misses", phrase)
 		}
 	}
+	// Format characters and separators cannot reorder or split the notice.
+	if got := terminalText("a\u202eb\u200bc\u2028d\u2029e\u009bf\x7fg"); got != "a b c d e f g" {
+		t.Fatalf("terminal text %q", got)
+	}
 	if !forkRestoreAction("snapshot-restore") || !forkRestoreAction("publication-restore") || forkRestoreAction("snapshot-create") || forkRestoreAction("publication-restore-abort") {
 		t.Fatal("fork action classification")
 	}
