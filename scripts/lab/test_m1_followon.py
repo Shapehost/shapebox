@@ -126,6 +126,8 @@ if a[0] == 'restart':
     else:
         if beh.get('heartbeat', True):
             journal('node-agent[%s]' % units['agents-cloud-node.service']['MainPID'], 'Heartbeat accepted', time.time() + 1.5)
+    if beh.get('bump_other'):
+        bump(beh['bump_other'])
     if beh.get('agent_failed'):
         journal('node-agent[%s]' % units['agents-cloud-node.service']['MainPID'], 'node agent failed: boom', time.time() + 1.2)
     if beh.get('kill_vmm'):
@@ -149,6 +151,13 @@ if a[0] == 'start':
         journal('node-agent[%s]' % pid, 'node revoked by control plane; stopping', now + 0.2)
         journal('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=77/n/a', now + 0.3)
         journal('systemd[1]', 'agents-cloud-node.service: Deactivated successfully.', now + 0.35)
+    elif mode == 'noisy':
+        st.update(ActiveState='inactive', SubState='dead', Result='success', ExecMainCode='1', ExecMainStatus='77', NRestarts='0',
+                  ExecMainExitTimestampMonotonic=str(int((now + 0.4) * 1e6)))
+        journal('node-agent[%s]' % pid, 'Heartbeat accepted', now + 0.1)
+        journal('node-agent[%s]' % pid, 'node revoked by control plane; stopping', now + 0.2)
+        journal('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=77/n/a', now + 0.3)
+        journal('systemd[1]', 'agents-cloud-node.service: Main process exited, code=exited, status=77/n/a', now + 0.31)
     elif mode == 'loop':
         st.update(ActiveState='activating', SubState='auto-restart', Result='exit-code', ExecMainCode='1', ExecMainStatus='1',
                   NRestarts='1', ExecMainExitTimestampMonotonic=str(int((now + 0.3) * 1e6)))
@@ -209,7 +218,7 @@ if a[:2] == ['node', 'service-apply']:
         if beh.get('control_fails') and plan['plan_sha256'] == done['plan_sha256']:
             sys.stderr.write('host observation changed\n'); sys.exit(1)
         print(json.dumps({'status': 'SplitServicesRunning', 'plan_sha256': plan['plan_sha256'], 'journal_path': '/x',
-                          'node': {}, 'helper': {}, 'replayed': True}, indent=2))
+                          'node': {}, 'helper': {}, 'replayed': not beh.get('control_not_replayed')}, indent=2))
         sys.exit(0)
     sys.stderr.write(beh.get('apply_error', 'split service installation requires explicit recovery') + '\n')
     sys.exit(1)
@@ -522,7 +531,7 @@ class Restart(unittest.TestCase):
     def test_failures(self):
         cases = (({'heartbeat': False}, 'cp', 'observed'), ({'agent_failed': True}, 'cp', 'no_failure_lines'),
                  ({'kill_vmm': True}, 'cp', 'vmm_kept'), ({'change_identity': True}, 'cp', 'identity_unchanged'),
-                 ({'restart_rc': 1}, 'cp', 'restart_rc_0'))
+                 ({'restart_rc': 1}, 'cp', 'restart_rc_0'), ({'bump_other': 'agents-cloud-node.service'}, 'cp', 'others_kept'))
         for beh, side, check in cases:
             f = self.live()
             f.behave(beh)
@@ -676,11 +685,22 @@ class Revoked(unittest.TestCase):
         self.assertFalse(d['checks']['no_failure_lines'])
         self.assertTrue(d['settle']['restarted'])
 
-    def test_watch_status_one_fails(self):
+    def test_watch_exit_sample_fields(self):
+        for bad in ({'ExecMainStatus': '1', 'Result': 'exit-code'}, {'Result': 'exit-code'}, {'NRestarts': '1'},
+                    {'ExecMainCode': '2', 'ExecMainStatus': '9'}, {'ActiveState': 'failed', 'SubState': 'failed'}):
+            f = self.fixture()
+            self.stop_later(f, 0.5, dict(self.CLEAN, **bad), self.LINES)
+            d = doc(self.watch(f))
+            self.assertFalse(d['checks']['exit_sample'], bad)
+            self.assertEqual(d['verdict'], 'fail', bad)
+
+    def test_watch_needs_the_revocation_line(self):
         f = self.fixture()
-        self.stop_later(f, 0.5, dict(self.CLEAN, ExecMainStatus='1', Result='exit-code'), self.LINES)
+        self.stop_later(f, 0.5, self.CLEAN, self.LINES[1:])
         d = doc(self.watch(f))
-        self.assertFalse(d['checks']['exit_sample'])
+        self.assertFalse(d['checks']['revocation_line'])
+        self.assertTrue(d['checks']['exit_sample'])
+        self.assertEqual(d['verdict'], 'fail')
 
     def test_watch_restart_after_exit_fails(self):
         f = self.fixture()
@@ -760,6 +780,14 @@ class Revoked(unittest.TestCase):
             d = doc(self.start(f))
             self.assertEqual(d['verdict'], 'fail', beh)
             self.assertFalse(d['checks'][check], (beh, d['checks']))
+        f = self.fixture()
+        self.stopped(f)
+        f.behave({'start': 'noisy'})
+        d = doc(self.start(f))
+        self.assertEqual(d['verdict'], 'fail')
+        self.assertTrue(d['checks']['exit_sample'])
+        self.assertFalse(d['checks']['one_exit_77'])
+        self.assertFalse(d['checks']['no_other_lines'])
         f = self.fixture()
         self.stopped(f)
         f.behave({'start': 'heartbeat'})
@@ -864,7 +892,8 @@ class InstallerNegative(unittest.TestCase):
         for beh, verdict, check in (({'apply_accepts': True}, 'fail', 'refused_recovery_required'),
                                     ({'apply_damage': True}, 'fail', 'unchanged'),
                                     ({'apply_error': 'host observation changed'}, 'inconclusive', 'refused_recovery_required'),
-                                    ({'control_fails': True}, 'inconclusive', 'control_replayed')):
+                                    ({'control_fails': True}, 'inconclusive', 'control_replayed'),
+                                    ({'control_not_replayed': True}, 'inconclusive', 'control_replayed')):
             f = self.fixture()
             f.behave(beh)
             r = f.run('m1f-installer-negative.sh', self.values(f))
@@ -895,6 +924,12 @@ class InstallerNegative(unittest.TestCase):
         self.assertIn('differs from VMCTL_SHA', doc(f.run('m1f-installer-negative.sh', self.values(f, VMCTL_SHA='0' * 64)))['refused'])
         self.assertIn('differs from VMCTL_SHA', doc(f.run('m1f-installer-negative.sh', self.values(f, PLAN_SHA='0' * 64)))['refused'])
         f.vmm()
+        self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
+        f = self.fixture()
+        (f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / ('1' * 32)).mkdir()
+        self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
+        f = self.fixture()
+        write(f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/smoke/cgroup.procs', '12\n')
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
         self.assertFalse(any(c.startswith('vmctl') for c in f.calls()))
 
@@ -1221,6 +1256,14 @@ class MacTool(unittest.TestCase):
             r = self.tool('revoked', '--wait', '2')
             self.assertEqual(r.returncode, 1, node)
             self.assertFalse(self.record('revoked')['checks'][check], node)
+
+    def test_create_refuses_a_second_machine(self):
+        self.assertEqual(self.tool('precheck').returncode, 0)
+        self.vm(machines=[self.machine(id='2' * 32)])
+        r = self.tool('create')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('refusing a second machine', r.stderr)
+        self.assertNotIn('created', self.vm())
 
     def test_create_failure_records_nothing(self):
         self.assertEqual(self.tool('precheck').returncode, 0)
