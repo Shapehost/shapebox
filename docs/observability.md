@@ -121,6 +121,8 @@ read-only.
 | `agents_cloud_database_read_only` | gauge | —: 1 when the snapshot session found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails; the `/readyz` condition), else 0; 0 before the first snapshot. The snapshot itself is read-only and keeps succeeding then |
 | `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
 | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
+| `agents_cloud_checkpoint_suspending_oldest_age_seconds` | gauge | —: age of the oldest checkpoint still `suspending`, from its admission; 0 when none. A suspend grant lasts at most 30 s (CKP-105) |
+| `agents_cloud_checkpoint_suspend_failures_recorded` | gauge | —: `suspending` checkpoints with a recorded typed suspend failure (`suspend-failure`, migration 0086): the suspend can no longer succeed and stays held (CKP-105) |
 | `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
@@ -538,6 +540,7 @@ not tuned on an installed system.
 | Helper probe rejections, resume failures (CKP-12) | [`AgentsCloudCheckpointResumeFailed`](runbooks/alerts.md#agentscloudcheckpointresumefailed) | `agents_cloud_checkpoint_resume_failures_recent` (CP) | > 0 | warning |
 | | `AgentsCloudNodeCheckpointResumeFailed` (same section) | `agents_cloud_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}` (node) | any in 1h | warning |
 | | [`AgentsCloudMachinesNeedRecovery`](runbooks/alerts.md#agentscloudmachinesneedrecovery) | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` (CP) | > 0 for 10m | warning |
+| Stuck suspend (CKP-105) | [`AgentsCloudCheckpointSuspendUnsettled`](runbooks/alerts.md#agentscloudcheckpointsuspendunsettled) | `agents_cloud_checkpoint_suspending_oldest_age_seconds` (CP) | > 5 min | warning |
 | Stuck retirement (CKP-103) | [`AgentsCloudCheckpointRetirementStuck`](runbooks/alerts.md#agentscloudcheckpointretirementstuck) | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
 | Holds on revoked nodes (CKP-104) | [`AgentsCloudRevokedNodeHoldsCharged`](runbooks/alerts.md#agentscloudrevokednodeholdscharged) | `agents_cloud_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
 | Reservations near capacity | [`AgentsCloudCapacityDiskNearlyFull`](runbooks/alerts.md#agentscloudcapacitydisknearlyfull) | `agents_cloud_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |
