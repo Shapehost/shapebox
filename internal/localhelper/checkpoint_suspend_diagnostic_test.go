@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -259,5 +260,73 @@ func TestCheckpointSuspendTimingEventProjection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// deliveredSuspendRuntime drives the real timer like timedSuspendRuntime, then
+// returns a result valid for the command, so the handler delivers it.
+type deliveredSuspendRuntime struct {
+	suspendDiagnosticRuntime
+	result hostruntime.SuspendResult
+}
+
+func (f *deliveredSuspendRuntime) Suspend(ctx context.Context, c hostruntime.SuspendCommand) (hostruntime.SuspendResult, error) {
+	f.calls++
+	if _, e := (&hostruntime.PersistentManager{}).Suspend(ctx, hostruntime.SuspendCommand{}); !errors.Is(e, hostruntime.ErrInvalid) {
+		return hostruntime.SuspendResult{}, fmt.Errorf("zero manager admitted an empty command: %v", e)
+	}
+	return f.result, nil
+}
+
+// A delivered suspend logs its timing line too, and only that line: the
+// completed suspends are the ones the I5 harness summarizes. The outcome is
+// the manager's own report (here the zero manager's refusal at admission);
+// delivery never turns a reported timing into another outcome.
+func TestCheckpointSuspendTimingLoggedOnDelivery(t *testing.T) {
+	c, _, _ := helperRecoveryCommands()
+	observation := runtimeObservation()
+	a := observation.Generation.Artifacts
+	c.Source.NodeGenerationSHA256 = observation.SHA256
+	c.Source.KernelSHA256, c.Source.RootFSSHA256, c.Source.DataDiskSHA256 = a.Kernel, a.RootFS, a.DataDisk
+	c.Source.FirecrackerSHA256, c.Source.JailerSHA256, c.Source.InitrdSHA256 = a.Firecracker, a.Jailer, a.Initrd
+	c.Resources = observation.Generation.EffectiveRuntimeProfile()
+	c.Source.RuntimeProfileSHA256 = c.Resources.SHA256()
+	hash := strings.Repeat("b", 64)
+	m := checkpoint.Manifest{Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: c.CheckpointID, Source: c.ManifestSource(), Network: c.Network, Compatibility: c.Compatibility, Resources: c.Resources, Artifacts: checkpoint.Artifacts{Root: checkpoint.Artifact{Bytes: 64 << 20, SHA256: hash}, Data: checkpoint.Artifact{Bytes: 64 << 20, SHA256: hash}, Memory: checkpoint.Artifact{Bytes: c.Resources.MemoryMiB << 20, SHA256: hash}, State: checkpoint.Artifact{Bytes: 4096, SHA256: hash}}, CreatedAt: c.IssuedAt.Add(time.Second)}
+	result := hostruntime.SuspendResult{Version: 1, Command: c, Manifest: m, SourceExit: checkpoint.ExitProof{Runtime: helperCollectRuntime(c.Source.StartOperationID, c.Source.StartCommandSHA256, c.Compatibility.HostBootID), ReceiptSHA256: strings.Repeat("1", 64), ExitedAt: m.CreatedAt.Add(time.Second)}, CompletedAt: m.CreatedAt.Add(2 * time.Second)}
+	if !c.Valid() || !result.ValidFor(c) {
+		t.Fatal("invalid delivered suspend fixture")
+	}
+	fake := &deliveredSuspendRuntime{result: result}
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	now := time.Now().UTC()
+	grant, err := signer.SignCheckpoint(executiongrant.CheckpointSuspendScope, c.SHA256(), c.Source.NodeID, c.Source.NodeGenerationSHA256, c.Source.SuspendOperationID, now, now.Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Source.NodeID, PublicKey: signer.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return observation, nil }}
+	raw, _ := json.Marshal(RuntimeCheckpointSuspendRequest{Command: c, Grant: grant})
+	request := httptest.NewRequest("POST", checkpointPrefix+"suspend", bytes.NewReader(raw))
+	request.Header.Set("Content-Type", "application/json")
+	var logs bytes.Buffer
+	old, flags, prefix := log.Writer(), log.Flags(), log.Prefix()
+	log.SetOutput(&logs)
+	log.SetFlags(0)
+	log.SetPrefix("")
+	defer func() { log.SetOutput(old); log.SetFlags(flags); log.SetPrefix(prefix) }()
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	var delivered hostruntime.SuspendResult
+	if response.Code != 200 || fake.calls != 1 || json.Unmarshal(response.Body.Bytes(), &delivered) != nil || !delivered.ValidFor(c) {
+		t.Fatalf("suspend not delivered: %d calls %d %s", response.Code, fake.calls, response.Body.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(logs.String(), "\n"), "\n")
+	if len(lines) != 1 || strings.Contains(logs.String(), grant.Signature) {
+		t.Fatalf("want exactly the timing event, got %q", logs.String())
+	}
+	var event map[string]any
+	if json.Unmarshal([]byte(lines[0]), &event) != nil || event["event"] != "checkpoint_suspend_timing" || event["checkpoint_id"] != c.CheckpointID || event["command_sha256"] != c.SHA256() || event["outcome"] != "failed" || event["stage"] != "admission" {
+		t.Fatal("delivered suspend timing event", lines[0])
 	}
 }
