@@ -71,6 +71,8 @@ func TestRebootDeletedOwnerCollectionMigration(t *testing.T) {
 	}
 	seed = append(seed, machine("gone", hexID("a", "1"), "deleted", true)...)
 	seed = append(seed, deletion("gone", hexID("a", "1"), hexID("d", "1"), true)...)
+	seed = append(seed, machine("gone2", hexID("a", "3"), "deleted", true)...)
+	seed = append(seed, deletion("gone2", hexID("a", "3"), hexID("d", "3"), true)...)
 	seed = append(seed, machine("going", hexID("a", "2"), "stopped", false)...)
 	seed = append(seed, deletion("going", hexID("a", "2"), hexID("d", "2"), false)...)
 	seed = append(seed, `UPDATE machines SET desired_state='deleted' WHERE id='going'`, `COMMIT`)
@@ -138,14 +140,18 @@ func TestRebootDeletedOwnerCollectionMigration(t *testing.T) {
 		pre []string
 		row []string
 	}{
-		"pending deletion":    {nil, collection(hexID("c", "2"), "going", "project", "node-a", hexID("d", "2"))},
-		"other machine":       {nil, collection(hexID("c", "3"), "going", "project", "node-a", hexID("d", "1"))},
-		"other node":          {nil, collection(hexID("c", "4"), "gone", "project", "node-b", hexID("d", "1"))},
-		"other project":       {nil, collection(hexID("c", "5"), "gone", "other", "node-a", hexID("d", "1"))},
-		"machine not deleted": {[]string{`UPDATE machines SET observed_state='stopped' WHERE id='gone'`}, good},
-		"desired not deleted": {[]string{`UPDATE machines SET desired_state='stopped' WHERE id='gone'`}, good},
-		"reservation held":    {[]string{`UPDATE machine_reservations SET released_at=NULL WHERE machine_id='gone'`}, good},
-		"compute held":        {[]string{`UPDATE machine_reservations SET compute_released_at=NULL,released_at=NULL WHERE machine_id='gone'`}, good},
+		"pending deletion": {nil, collection(hexID("c", "2"), "going", "project", "node-a", hexID("d", "2"))},
+		"other machine":    {nil, collection(hexID("c", "3"), "going", "project", "node-a", hexID("d", "1"))},
+		"other node":       {nil, collection(hexID("c", "4"), "gone", "project", "node-b", hexID("d", "1"))},
+		// Each of these violates exactly one condition of the trigger.
+		"deletion of another deleted machine": {nil, collection(hexID("c", "6"), "gone2", "project", "node-a", hexID("d", "1"))},
+		"deletion not completed":              {[]string{`SET LOCAL session_replication_role=replica`, `UPDATE machine_deletions SET completed_at=NULL,receipt_sha256=NULL,runtime_receipt=NULL,completion=NULL WHERE machine_id='gone'`, `SET LOCAL session_replication_role=origin`}, good},
+		"deletion on another node":            {[]string{`SET LOCAL session_replication_role=replica`, `UPDATE machine_deletions SET node_id='node-b' WHERE machine_id='gone'`, `SET LOCAL session_replication_role=origin`}, good},
+		"other project":                       {nil, collection(hexID("c", "5"), "gone", "other", "node-a", hexID("d", "1"))},
+		"machine not deleted":                 {[]string{`UPDATE machines SET observed_state='stopped' WHERE id='gone'`}, good},
+		"desired not deleted":                 {[]string{`UPDATE machines SET desired_state='stopped' WHERE id='gone'`}, good},
+		"reservation held":                    {[]string{`UPDATE machine_reservations SET released_at=NULL WHERE machine_id='gone'`}, good},
+		"compute held":                        {[]string{`UPDATE machine_reservations SET compute_released_at=NULL,released_at=NULL WHERE machine_id='gone'`}, good},
 		// Rows no product path writes for a deleted machine, seeded with
 		// foreign keys and user triggers off (replica role).
 		"storage receipted":  {[]string{`SET LOCAL session_replication_role=replica`, `UPDATE machine_reservations SET disk_released_at=clock_timestamp(),reboot_storage_release_receipt='{}' WHERE machine_id='gone'`, `SET LOCAL session_replication_role=origin`}, good},
