@@ -162,10 +162,17 @@ func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T)
 	}
 	unchanged("idle", "idle-wake:"+r.ID)
 
-	// The explicit resume is admitted, still bound to the source generation.
+	// The explicit resume is admitted, still bound to the source generation,
+	// on a draining node too (draining keeps same-host resume).
+	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=true,drain_only=true WHERE node_id=$1`, start.NodeID); e != nil {
+		t.Fatal(e)
+	}
 	admitted, replayed, e := s.Resume(ctx, "operator", execProject, start.MachineID, "resume-changed")
 	if e != nil || replayed {
 		t.Fatal("probe-only admission", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_capacities SET maintenance=false,drain_only=false WHERE node_id=$1`, start.NodeID); e != nil {
+		t.Fatal(e)
 	}
 	current := *admitted.ResumeCommand
 	if current.NodeGeneration != oldGeneration || current.CheckpointResume.Identity.NodeGenerationSHA256 != oldGeneration || current.Generation != start.Generation+1 || admitted.State != "resuming" {
