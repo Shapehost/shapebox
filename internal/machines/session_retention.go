@@ -102,7 +102,12 @@ func (v sessionSurface) tombstoneColumns() string {
 	if v.table == "file_transfers" {
 		created, expires = `(body->>'created_at')::timestamptz`, `(body->>'expires_at')::timestamptz`
 	}
-	return `'` + v.name + `',id,project_id,machine_id,user_id,sha256(convert_to(request_key,'UTF8')),request_sha256,` + created + `,` + expires + `,` + v.ended
+	host := `NULL`
+	if v.table == "preview_routes" {
+		// SEC-08: the tombstone keeps the host reserved for this route.
+		host = `expected_host`
+	}
+	return `'` + v.name + `',id,project_id,machine_id,user_id,sha256(convert_to(request_key,'UTF8')),request_sha256,` + created + `,` + expires + `,` + v.ended + `,` + host
 }
 
 // SessionRecordRetention reports one bounded retention pass.
@@ -293,7 +298,7 @@ func (s *Store) pruneSessionBatch(ctx context.Context, v sessionSurface, project
 			return 0, e
 		}
 	}
-	result, e := tx.ExecContext(ctx, `INSERT INTO session_record_tombstones(surface,id,project_id,machine_id,user_id,request_key_sha256,request_sha256,created_at,expires_at,ended_at) SELECT `+v.tombstoneColumns()+` FROM `+v.table+` WHERE id IN(SELECT jsonb_array_elements_text($1::jsonb))`, string(raw))
+	result, e := tx.ExecContext(ctx, `INSERT INTO session_record_tombstones(surface,id,project_id,machine_id,user_id,request_key_sha256,request_sha256,created_at,expires_at,ended_at,preview_host) SELECT `+v.tombstoneColumns()+` FROM `+v.table+` WHERE id IN(SELECT jsonb_array_elements_text($1::jsonb))`, string(raw))
 	if e != nil {
 		return 0, e
 	}

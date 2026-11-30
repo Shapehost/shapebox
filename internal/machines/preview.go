@@ -168,6 +168,14 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if e = sessionKeyPruned(ctx, tx, "preview", project, key); e != nil {
 		return empty, false, e
 	}
+	// SEC-08: a pruned route's host stays bound to it (its tombstone).
+	var hostPruned bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_record_tombstones WHERE preview_host=$1)`, expectedHost).Scan(&hostPruned); e != nil {
+		return empty, false, e
+	}
+	if hostPruned {
+		return empty, false, ErrConflict
+	}
 	c, e := execRuntime(ctx, tx, project, machine, "")
 	if e != nil {
 		return empty, false, e

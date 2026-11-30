@@ -30,7 +30,11 @@ CREATE TABLE session_record_tombstones (
  created_at timestamptz NOT NULL,
  expires_at timestamptz NOT NULL,
  ended_at timestamptz,
+ -- A preview route's host stays bound to its route forever (SEC-08): the
+ -- tombstone keeps it, unique, so a pruned host is never issued again.
+ preview_host text UNIQUE CHECK(length(preview_host) BETWEEN 3 AND 253),
  pruned_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ CHECK((surface='preview')=(preview_host IS NOT NULL)),
  PRIMARY KEY(surface,id),
  UNIQUE(surface,project_id,request_key_sha256)
 );
@@ -50,29 +54,33 @@ CREATE FUNCTION session_record_surface(t text) RETURNS text LANGUAGE sql IMMUTAB
  SELECT CASE t WHEN 'terminal_sessions' THEN 'terminal' WHEN 'desktop_sessions' THEN 'desktop' WHEN 'file_transfers' THEN 'file_transfer' WHEN 'preview_routes' THEN 'preview' END
 $$;
 
--- One request key, one record, forever: a tombstoned ID or request key is
--- never inserted again, and no live row is renamed to one.
+-- One request key, one record, forever: a tombstoned ID or request key (or
+-- preview host) is never inserted again, and no live row is renamed to one.
 CREATE FUNCTION reject_tombstoned_session_record() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE host text;
 BEGIN
- IF EXISTS(SELECT 1 FROM session_record_tombstones WHERE surface=session_record_surface(TG_TABLE_NAME) AND (id=NEW.id OR (project_id=NEW.project_id AND request_key_sha256=sha256(convert_to(NEW.request_key,'UTF8'))))) THEN
-  RAISE EXCEPTION '% request key or ID was pruned', TG_TABLE_NAME USING ERRCODE='23505',CONSTRAINT='session_record_tombstoned';
+ IF TG_TABLE_NAME='preview_routes' THEN host:=NEW.expected_host; END IF;
+ IF EXISTS(SELECT 1 FROM session_record_tombstones WHERE surface=session_record_surface(TG_TABLE_NAME) AND (id=NEW.id OR (project_id=NEW.project_id AND request_key_sha256=sha256(convert_to(NEW.request_key,'UTF8'))) OR preview_host=host)) THEN
+  RAISE EXCEPTION '% request key, ID or host was pruned', TG_TABLE_NAME USING ERRCODE='23505',CONSTRAINT='session_record_tombstoned';
  END IF;
  RETURN NEW;
 END $$;
 CREATE TRIGGER terminal_session_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key ON terminal_sessions FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
 CREATE TRIGGER desktop_session_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key ON desktop_sessions FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
 CREATE TRIGGER file_transfer_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key ON file_transfers FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
-CREATE TRIGGER preview_route_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key ON preview_routes FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
+CREATE TRIGGER preview_route_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key,expected_host ON preview_routes FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
 
 -- A row leaves its table only with its exact tombstone, checked at commit,
 -- and only once it has been ended for at least 24 hours (the smallest
 -- configurable retention). A live record is never removed: a terminal,
 -- desktop or preview record ends by its expiry (a close or revocation comes
 -- earlier), and a file transfer by its ended_at or, for a row that ended
--- before this migration, a terminal phase aged from its expiry.
+-- before this migration, a terminal phase aged from its expiry. A preview
+-- route's tombstone must hold its host.
 CREATE FUNCTION require_session_record_tombstone() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE ended timestamptz;
+DECLARE ended timestamptz; host text;
 BEGIN
+ IF TG_TABLE_NAME='preview_routes' THEN host:=OLD.expected_host; END IF;
  IF TG_TABLE_NAME='file_transfers' THEN
   IF OLD.ended_at IS NOT NULL THEN ended:=OLD.ended_at;
   ELSIF OLD.body->>'phase' IN('released','committed','canceled') THEN ended:=GREATEST((OLD.body->>'expires_at')::timestamptz,OLD.cleanup_attempt_at);
@@ -81,7 +89,7 @@ BEGIN
   ended:=OLD.expires_at;
  END IF;
  IF ended IS NULL OR ended>clock_timestamp()-interval '24 hours'
-  OR NOT EXISTS(SELECT 1 FROM session_record_tombstones t WHERE t.surface=session_record_surface(TG_TABLE_NAME) AND t.id=OLD.id AND t.project_id=OLD.project_id AND t.machine_id=OLD.machine_id AND t.user_id=OLD.user_id AND t.request_key_sha256=sha256(convert_to(OLD.request_key,'UTF8')) AND t.request_sha256=OLD.request_sha256) THEN
+  OR NOT EXISTS(SELECT 1 FROM session_record_tombstones t WHERE t.surface=session_record_surface(TG_TABLE_NAME) AND t.id=OLD.id AND t.project_id=OLD.project_id AND t.machine_id=OLD.machine_id AND t.user_id=OLD.user_id AND t.request_key_sha256=sha256(convert_to(OLD.request_key,'UTF8')) AND t.request_sha256=OLD.request_sha256 AND t.preview_host IS NOT DISTINCT FROM host) THEN
   RAISE EXCEPTION '% row removed while live or without its tombstone', TG_TABLE_NAME USING ERRCODE='23514',CONSTRAINT='session_record_tombstone_required';
  END IF;
  RETURN NULL;

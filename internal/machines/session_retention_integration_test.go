@@ -979,3 +979,63 @@ func TestFileTransferOpenRowNeverDeleted(t *testing.T) {
 func (v retentionSurface) tombstoneColumnsAfterSurface() string {
 	return `id,project_id,machine_id,user_id,sha256(convert_to(request_key,'UTF8')),request_sha256,(body->>'created_at')::timestamptz,(body->>'expires_at')::timestamptz`
 }
+
+// TestPrunedPreviewHostIsNeverReissued keeps SEC-08 across pruning: the
+// tombstone holds the route's host, so neither the store nor a direct insert
+// can bind it to another route, and a route cannot be removed without it.
+func TestPrunedPreviewHostIsNeverReissued(t *testing.T) {
+	f := newRetentionFixture(t)
+	if e := f.s.SetSessionRecordRetention(MinSessionRecordRetention); e != nil {
+		t.Fatal(e)
+	}
+	v := retentionSurfaces[3]
+	host := previewHostFor("pruned-host")
+	r, _, e := f.s.CreatePreview(f.ctx, f.p, execProject, f.first.MachineID, "pruned-host", 8080, host)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = v.end(f, f.p, f.first.MachineID, r.ID); e != nil {
+		t.Fatal(e)
+	}
+	f.exec(t, v.age, r.ID, "72 hours")
+	// A forged tombstone without the host cannot cover the route's removal.
+	tx, e := f.db.BeginTx(f.ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, q := range []string{
+		`INSERT INTO session_record_tombstones(surface,id,project_id,machine_id,user_id,request_key_sha256,request_sha256,created_at,expires_at,preview_host) SELECT 'preview',id,project_id,machine_id,user_id,sha256(convert_to(request_key,'UTF8')),request_sha256,created_at,expires_at,'other.preview.test' FROM preview_routes WHERE id=$1`,
+		`DELETE FROM preview_routes WHERE id=$1`,
+	} {
+		if _, e = tx.ExecContext(f.ctx, q, r.ID); e != nil {
+			t.Fatal(q, e)
+		}
+	}
+	var pe *pgconn.PgError
+	if e = tx.Commit(); !errors.As(e, &pe) || pe.ConstraintName != "session_record_tombstone_required" {
+		t.Fatal("route removed without its host", e)
+	}
+	if got, e := f.s.RetainSessionRecords(f.ctx, 256); e != nil || got.Pruned["preview"] != 1 {
+		t.Fatal(got, e)
+	}
+	if f.count(t, `SELECT count(*) FROM session_record_tombstones WHERE surface='preview' AND id=$1 AND preview_host=$2`, r.ID, host) != 1 {
+		t.Fatal("tombstone does not hold the host")
+	}
+	for _, p := range []auth.Principal{f.p, f.other} {
+		if _, _, e = f.s.CreatePreview(f.ctx, p, execProject, f.second.MachineID, "another-key", 8080, host); !errors.Is(e, ErrConflict) {
+			t.Fatal("pruned host reissued", e)
+		}
+	}
+	live, _, e := f.s.CreatePreview(f.ctx, f.p, execProject, f.first.MachineID, "live-host", 8080, previewHostFor("live-host"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, q := range []string{
+		`INSERT INTO preview_routes(id,project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,assignment_id,expected_host,discovery,phase,request_key,request_sha256,created_at,expires_at,discovery_expires_at) SELECT md5('rebound'),project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,assignment_id,$2,discovery,phase,'rebound',request_sha256,created_at,expires_at,discovery_expires_at FROM preview_routes WHERE id=$1`,
+		`UPDATE preview_routes SET expected_host=$2 WHERE id=$1`,
+	} {
+		if _, e = f.db.ExecContext(f.ctx, q, live.ID, host); !errors.As(e, &pe) || pe.ConstraintName != "session_record_tombstoned" {
+			t.Fatal("pruned host bound by SQL", q, e)
+		}
+	}
+}

@@ -72,6 +72,9 @@ removed. Afterwards:
   body; the key is never reused for a new record;
 - the pruned record's ID answers like an unknown ID (`403`), as for any
   record the caller cannot see.
+- a pruned preview route's host stays reserved: the tombstone holds it
+  (`preview_host`, unique) and a create naming it answers `409`, so a host is
+  never bound to another route (SEC-08).
 
 The database enforces both rules, independently of the store code: an insert
 or key change to a tombstoned ID or request key fails with constraint
