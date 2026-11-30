@@ -180,8 +180,9 @@ func (d *desktopSession) step(spec Spec, r *Result) error {
 	if _, err := io.ReadFull(d.conn, head[:]); err != nil {
 		return err
 	}
+	// An update without rectangles fails the coverage check below.
 	count := binary.BigEndian.Uint16(head[1:3])
-	if head[0] != 0 || count == 0 {
+	if head[0] != 0 {
 		r.IntegrityFailures++
 		return errIntegrity
 	}

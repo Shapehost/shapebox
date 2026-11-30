@@ -249,7 +249,7 @@ var (
 
 // category reduces an error to a bounded token and records a stream close.
 func (r *Result) fail(err error) {
-	if err == nil || r.Error != "" {
+	if err == nil {
 		return
 	}
 	if c, ok := ReadClose(err); ok {
@@ -301,6 +301,14 @@ func Run(ctx context.Context, c Client, spec Spec) Result {
 		err = runFile(ctx, c, spec, &r)
 	}
 	r.fail(err)
+	if r.Error == "transport" && ctx.Err() != nil {
+		// userclient reports a request the caller's context cut short as a
+		// transport failure; the context says why.
+		r.Error = "canceled"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			r.Error = "timeout"
+		}
+	}
 	r.Seconds = time.Since(start).Seconds()
 	return r
 }

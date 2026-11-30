@@ -317,6 +317,34 @@ func TestCleanupFailures(t *testing.T) {
 	}
 }
 
+func TestContextEndDuringRequestIsNotTransport(t *testing.T) {
+	for _, kind := range Kinds {
+		g := newFakeGateway(t)
+		g.slowCreate = 300 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		r := Run(ctx, g.client(t), spec(kind))
+		cancel()
+		if r.Error != "timeout" {
+			t.Fatalf("%s: %+v", kind, r)
+		}
+		g = newFakeGateway(t)
+		g.slowCreate = 300 * time.Millisecond
+		ctx, cancel = context.WithCancel(context.Background())
+		time.AfterFunc(50*time.Millisecond, cancel)
+		if r = Run(ctx, g.client(t), spec(kind)); r.Error != "canceled" {
+			t.Fatalf("%s: %+v", kind, r)
+		}
+	}
+}
+
+func TestTerminalCreateRefusalNotRetried(t *testing.T) {
+	g := newFakeGateway(t)
+	g.refuseTerm = true
+	if r := Run(context.Background(), g.client(t), spec(Terminal)); r.Error != "api_conflict" || g.creates["terminals"] != 1 {
+		t.Fatalf("result %+v creates %d", r, g.creates["terminals"])
+	}
+}
+
 func TestAPIRefusalCategory(t *testing.T) {
 	g := newFakeGateway(t)
 	s := spec(Terminal)
@@ -416,6 +444,9 @@ func TestTerminalSpecFitsLifetime(t *testing.T) {
 	if s := terminalSpec(time.Second); s.MaxLifetimeMS != int((3*time.Minute+time.Second)/time.Millisecond) || s.IdleTimeoutMS != int((3*time.Minute+time.Second)/time.Millisecond) {
 		t.Fatalf("short: %+v", s)
 	}
+	if s := terminalSpec(59 * time.Minute); s.MaxLifetimeMS != 3600000 || s.Validate() != nil {
+		t.Fatalf("capped: %+v", s)
+	}
 	if s := terminalSpec(MaxTerminalSession); s.MaxLifetimeMS != int(58*time.Minute/time.Millisecond) || s.IdleTimeoutMS != 300000 || s.Cols < 40 {
 		t.Fatalf("long: %+v", s)
 	}
@@ -430,6 +461,8 @@ func TestReadClose(t *testing.T) {
 		{nil, Close{}, false},
 		{context.DeadlineExceeded, Close{}, false},
 		{fmt.Errorf("read: %w", context.Canceled), Close{}, false},
+		// coder/websocket closes the socket when a read's context expires.
+		{fmt.Errorf("read: %w: %w", context.DeadlineExceeded, net.ErrClosed), Close{}, false},
 		{errors.New("local check"), Close{}, false},
 		{userclient.ErrStreamDial, Close{Category: "dial_failed"}, true},
 		{fmt.Errorf("x: %w", io.EOF), Close{Code: 1006, Category: "abnormal_1006"}, true},
@@ -496,5 +529,85 @@ func TestHistogram(t *testing.T) {
 	small.Merge(h)
 	if small.Max != 40 {
 		t.Fatal("merge max")
+	}
+}
+
+func TestServerContractViolations(t *testing.T) {
+	cases := []struct {
+		name  string
+		kind  Kind
+		set   func(g *fakeGateway)
+		want  string
+		steps int
+	}{
+		{"next_offset_skew", Terminal, func(g *fakeGateway) { g.skewNext = true }, "integrity", 0},
+		{"wrong_session", Terminal, func(g *fakeGateway) { g.wrongSess = true }, "protocol", 0},
+		{"close_still_running", Terminal, func(g *fakeGateway) { g.closeAnswer = "running" }, "protocol", -1},
+		{"closed_without_flag", Terminal, func(g *fakeGateway) { g.closeAnswer = "noflag" }, "protocol", -1},
+		{"rfb_version", Desktop, func(g *fakeGateway) { g.badVersion = true }, "protocol", 0},
+		{"long_name", Desktop, func(g *fakeGateway) { g.longName = true }, "protocol", 0},
+		{"rect_outside", Desktop, func(g *fakeGateway) { g.rectOutside = true }, "integrity", 0},
+		{"colour_map", Desktop, func(g *fakeGateway) { g.colourMap = true }, "protocol", 0},
+		{"no_receipt", File, func(g *fakeGateway) { g.noReceipt = true }, "integrity", 1},
+		{"put_phase", File, func(g *fakeGateway) { g.putPrepared = true }, "protocol", 0},
+		{"extra_data", File, func(g *fakeGateway) { g.extraData = true }, "protocol", 0},
+		{"read_closed_without_flag", Terminal, func(g *fakeGateway) { g.readNoFlag = true }, "protocol", 0},
+		{"pixel_format", Desktop, func(g *fakeGateway) { g.badPixel = true }, "protocol", 0},
+		{"encoding", Desktop, func(g *fakeGateway) { g.badEncoding = true }, "integrity", 0},
+		{"text_frame", Desktop, func(g *fakeGateway) { g.textFrame = true }, "protocol", 0},
+		{"status_binding", File, func(g *fakeGateway) { g.skewStatus = true }, "integrity", 0},
+		{"upload_status", File, func(g *fakeGateway) { g.putStreamed = true }, "integrity", 0},
+		{"release_phase", File, func(g *fakeGateway) { g.releasing = true }, "release_failed", 1},
+		{"commit_phase", File, func(g *fakeGateway) { g.commitLate = true }, "integrity", 0},
+		{"first_offset_skew", Terminal, func(g *fakeGateway) { g.firstSkew = true }, "integrity", 0},
+		{"status_descriptor", File, func(g *fakeGateway) { g.skewDesc = true }, "integrity", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := newFakeGateway(t)
+			c.set(g)
+			r := Run(context.Background(), g.client(t), spec(c.kind))
+			if r.Error != c.want || (c.steps >= 0 && r.Steps != c.steps) || (c.want == "integrity") != (r.IntegrityFailures == 1) {
+				t.Fatalf("result %+v", r)
+			}
+		})
+	}
+}
+
+func TestTerminalTokenSplitAcrossReads(t *testing.T) {
+	g := newFakeGateway(t)
+	g.chunk = 5
+	r := Run(context.Background(), g.client(t), spec(Terminal))
+	if r.Error != "" || r.Steps < 2 {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+func TestFailedTransfersAreReleased(t *testing.T) {
+	for name, set := range map[string]func(g *fakeGateway){
+		"drop":    func(g *fakeGateway) { g.afterSteps, g.drop = 1, true },
+		"corrupt": func(g *fakeGateway) { g.corrupt = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newFakeGateway(t)
+			set(g)
+			s := spec(File)
+			s.Duration = time.Minute
+			r := Run(context.Background(), g.client(t), s)
+			if r.Error == "" {
+				t.Fatalf("result %+v", r)
+			}
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			// The upload committed; the failed download was released.
+			if len(g.xfers) != 2 || len(g.released) != 1 {
+				t.Fatalf("transfers %d released %v", len(g.xfers), g.released)
+			}
+			for id, x := range g.xfers {
+				if x.t.Input.Action == "get" && !g.released[id] {
+					t.Fatal("failed download not released")
+				}
+			}
+		})
 	}
 }

@@ -57,25 +57,49 @@ type fakeGateway struct {
 	attaches int
 
 	// Knobs.
-	refuse      int        // HTTP status for every upgrade (0: none)
-	onTicket    *closeSpec // close right after a valid ticket
-	afterSteps  int        // with midClose, drop or stall: steps served first
-	midClose    *closeSpec // typed close mid-stream
-	drop        bool       // drop the transport mid-stream, no close frame
-	stall       bool       // stop answering mid-stream
-	corrupt     bool       // corrupt echo, framebuffer coverage or file bytes
-	gap         bool       // terminal read answers gap
-	endClose    *closeSpec // terminal/file: close used after a normal end
-	resuming    bool       // terminal create answers a wake in progress
-	failRelease bool       // file release refused
-	failRevoke  bool       // desktop revoke refused
-	badCommit   bool       // commit answers a non-committed phase
-	ackSkew     uint64     // terminal input ack sequence offset
-	wrongEpoch  bool       // terminal answers another agent epoch after open
-	openStatus  string     // terminal open result status (default running)
-	dropCreate  bool       // drop the first terminal create's reply
-	keys        []string   // terminal create keys, in order
-	region      [2]uint16  // desktop framebuffer size
+	refuse      int             // HTTP status for every upgrade (0: none)
+	onTicket    *closeSpec      // close right after a valid ticket
+	afterSteps  int             // with midClose, drop or stall: steps served first
+	midClose    *closeSpec      // typed close mid-stream
+	drop        bool            // drop the transport mid-stream, no close frame
+	stall       bool            // stop answering mid-stream
+	corrupt     bool            // corrupt echo, framebuffer coverage or file bytes
+	gap         bool            // terminal read answers gap
+	endClose    *closeSpec      // terminal/file: close used after a normal end
+	resuming    bool            // terminal create answers a wake in progress
+	failRelease bool            // file release refused
+	failRevoke  bool            // desktop revoke refused
+	badCommit   bool            // commit answers a non-committed phase
+	ackSkew     uint64          // terminal input ack sequence offset
+	wrongEpoch  bool            // terminal answers another agent epoch after open
+	openStatus  string          // terminal open result status (default running)
+	dropCreate  bool            // drop the first terminal create's reply
+	skewNext    bool            // terminal read answers a next offset one too far
+	chunk       int             // terminal reads return at most this many bytes
+	wrongSess   bool            // terminal answers another session ID after open
+	closeAnswer string          // terminal close answer: "running" or "noflag"
+	badVersion  bool            // desktop server sends RFB 3.3
+	longName    bool            // desktop ServerInit name of 129 bytes
+	rectOutside bool            // desktop adds a rectangle past the framebuffer
+	colourMap   bool            // desktop sends SetColourMapEntries before the update
+	noReceipt   bool            // file download status without a receipt
+	putPrepared bool            // upload prepare answers "prepared", not "allocated"
+	extraData   bool            // file stream sends a byte after its status
+	refuseTerm  bool            // terminal create answers 409 conflict
+	readNoFlag  bool            // terminal reads answer closed without the flag
+	badPixel    bool            // desktop ServerInit with another pixel format
+	badEncoding bool            // desktop rectangle with a non-Raw encoding
+	textFrame   bool            // desktop sends its Bell as a text message
+	skewStatus  bool            // file stream status names another command
+	putStreamed bool            // upload status "streamed" instead of "prepared"
+	releasing   bool            // release answers phase "releasing"
+	commitLate  bool            // commit answers "releasing" with a committed receipt
+	slowCreate  time.Duration   // delay before answering a create
+	firstSkew   bool            // terminal read answers a first offset past the cursor
+	skewDesc    bool            // file stream status carries another descriptor
+	released    map[string]bool // transfer IDs released or canceled
+	keys        []string        // terminal create keys, in order
+	region      [2]uint16       // desktop framebuffer size
 	steps       map[string]int
 	ticketSeen  map[string]bool
 	creates     map[string]int
@@ -87,7 +111,7 @@ type fakeTransfer struct {
 }
 
 func newFakeGateway(t *testing.T) *fakeGateway {
-	g := &fakeGateway{t: t, tickets: map[string]string{}, used: map[string]bool{}, files: map[string][]byte{}, xfers: map[string]*fakeTransfer{}, revoked: map[string]bool{}, region: [2]uint16{320, 200}, steps: map[string]int{}, ticketSeen: map[string]bool{}, creates: map[string]int{}}
+	g := &fakeGateway{t: t, tickets: map[string]string{}, used: map[string]bool{}, files: map[string][]byte{}, xfers: map[string]*fakeTransfer{}, revoked: map[string]bool{}, region: [2]uint16{320, 200}, released: map[string]bool{}, steps: map[string]int{}, ticketSeen: map[string]bool{}, creates: map[string]int{}}
 	g.server = httptest.NewServer(http.HandlerFunc(g.serve))
 	t.Cleanup(g.server.Close)
 	return g
@@ -176,6 +200,9 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *fakeGateway) create(w http.ResponseWriter, r *http.Request, kind string) {
+	if g.slowCreate > 0 {
+		time.Sleep(g.slowCreate)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.creates[kind]++
@@ -190,6 +217,10 @@ func (g *fakeGateway) create(w http.ResponseWriter, r *http.Request, kind string
 			return
 		}
 		g.keys = append(g.keys, in.Key)
+		if g.refuseTerm {
+			writeJSON(w, 409, map[string]string{"error": "conflict"})
+			return
+		}
 		if g.dropCreate && g.creates[kind] == 1 {
 			conn, _, _ := w.(http.Hijacker).Hijack()
 			conn.Close()
@@ -273,6 +304,9 @@ func (g *fakeGateway) transferAction(w http.ResponseWriter, id, action string) {
 			d.Size, d.ContentSHA256 = int64(len(content)), guestfile.ContentHash(content)
 			x.t.Phase = "prepared"
 		}
+		if g.putPrepared && x.t.Input.Action == "put" {
+			x.t.Phase = "prepared"
+		}
 		x.t.Command, x.t.Descriptor = &c, &d
 	case "commit":
 		if x.t.Phase != "prepared" || x.t.Input.Action != "put" {
@@ -286,11 +320,15 @@ func (g *fakeGateway) transferAction(w http.ResponseWriter, id, action string) {
 		if g.badCommit {
 			x.t.Phase, x.t.Receipt = "prepared", nil
 		}
+		if g.commitLate {
+			x.t.Phase = "releasing"
+		}
 	case "release":
 		if g.failRelease {
 			writeJSON(w, 503, map[string]string{"error": "file_stream_unavailable"})
 			return
 		}
+		g.released[id] = true
 		if x.t.Command == nil {
 			x.t.Phase = "canceled"
 			break
@@ -298,6 +336,9 @@ func (g *fakeGateway) transferAction(w http.ResponseWriter, id, action string) {
 		h, _ := x.t.Command.SHA256()
 		dh, _ := x.t.Descriptor.SHA256()
 		x.t.Phase, x.t.Receipt = "released", &fs.Receipt{Version: 2, TransferID: id, CommandSHA256: h, DescriptorSHA256: dh, State: "released", CompletedAt: now}
+		if g.releasing {
+			x.t.Phase, x.t.Receipt = "releasing", nil
+		}
 	default:
 		writeJSON(w, 405, map[string]string{"error": "method_not_allowed"})
 		return
@@ -392,6 +433,9 @@ func (g *fakeGateway) serveTerminal(ctx context.Context, c *websocket.Conn, id s
 		if r.AgentEpoch == "" {
 			r.AgentEpoch = epoch
 		}
+		if g.wrongSess && r.Status != "" && seq > 1 {
+			r.SessionID = strings.Repeat("8", 32)
+		}
 		b, _ := json.Marshal(r)
 		return c.Write(ctx, websocket.MessageText, b) == nil
 	}
@@ -445,6 +489,10 @@ func (g *fakeGateway) serveTerminal(ctx context.Context, c *websocket.Conn, id s
 				c.Close(4002, "invalid_message")
 				return
 			}
+			if g.readNoFlag && seq > 1 {
+				send(guestpty.Result{Status: "closed", NextOffset: f.Cursor})
+				continue
+			}
 			if g.gap {
 				send(guestpty.Result{Status: "gap", ErrorCode: "output_gap", FirstOffset: uint64(len(output)), NextOffset: uint64(len(output))})
 				continue
@@ -453,11 +501,29 @@ func (g *fakeGateway) serveTerminal(ctx context.Context, c *websocket.Conn, id s
 			if len(data) > f.MaxBytes {
 				data = data[:f.MaxBytes]
 			}
-			if !send(guestpty.Result{Status: "running", NextOffset: f.Cursor + uint64(len(data)), Data: data}) {
+			if g.chunk > 0 && len(data) > g.chunk {
+				data = data[:g.chunk]
+			}
+			next := f.Cursor + uint64(len(data))
+			if g.skewNext && seq > 1 {
+				next++
+			}
+			first := uint64(0)
+			if g.firstSkew && seq > 1 {
+				first = f.Cursor + 1
+			}
+			if !send(guestpty.Result{Status: "running", FirstOffset: first, NextOffset: next, Data: data}) {
 				return
 			}
 		case "close":
-			send(guestpty.Result{Status: "closed", Closed: true, NextOffset: uint64(len(output))})
+			answer := guestpty.Result{Status: "closed", Closed: true, NextOffset: uint64(len(output))}
+			switch g.closeAnswer {
+			case "running":
+				answer = guestpty.Result{Status: "running", NextSequence: seq, NextOffset: uint64(len(output))}
+			case "noflag":
+				answer.Closed = false
+			}
+			send(answer)
 			end := closeSpec{4000, "session_ended"}
 			if g.endClose != nil {
 				end = *g.endClose
@@ -478,7 +544,11 @@ func (g *fakeGateway) serveDesktop(ctx context.Context, c *websocket.Conn) {
 		got := make([]byte, len(want))
 		return readFull(conn, got) && bytes.Equal(got, want)
 	}
-	conn.Write(rfbVersion)
+	if g.badVersion {
+		conn.Write([]byte("RFB 003.003\n"))
+	} else {
+		conn.Write(rfbVersion)
+	}
 	if !expect(rfbVersion) {
 		c.Close(4003, "relay_ended")
 		return
@@ -495,8 +565,15 @@ func (g *fakeGateway) serveDesktop(ctx context.Context, c *websocket.Conn) {
 	binary.BigEndian.PutUint16(init[0:], width)
 	binary.BigEndian.PutUint16(init[2:], height)
 	copy(init[4:20], serverPixelFormat)
-	binary.BigEndian.PutUint32(init[20:], 4)
-	conn.Write(append(init, "fake"...))
+	if g.badPixel {
+		init[14] = 0
+	}
+	name := []byte("fake")
+	if g.longName {
+		name = bytes.Repeat([]byte("n"), 129)
+	}
+	binary.BigEndian.PutUint32(init[20:], uint32(len(name)))
+	conn.Write(append(init, name...))
 	if !expect(append([]byte{0, 0, 0, 0}, clientPixelFormat...)) || !expect([]byte{2, 0, 0, 1, 0, 0, 0, 0}) {
 		c.Close(4003, "relay_ended")
 		return
@@ -537,11 +614,31 @@ func (g *fakeGateway) serveDesktop(ctx context.Context, c *websocket.Conn) {
 				h-- // leave one row of the request uncovered
 			}
 			msg := []byte{2, 0, 0, 0, 1} // a Bell first, then the update
+			if g.colourMap {
+				msg = []byte{1, 0, 0, 0, 0, 0, 0, 0, 1}
+			}
+			if g.rectOutside {
+				msg[4] = 2
+				outside := make([]byte, 12)
+				binary.BigEndian.PutUint16(outside[0:], width-1)
+				binary.BigEndian.PutUint16(outside[4:], 2)
+				binary.BigEndian.PutUint16(outside[6:], 1)
+				msg = append(append(msg, outside...), make([]byte, 8)...)
+			}
 			rect := make([]byte, 12)
 			binary.BigEndian.PutUint16(rect[0:], x)
 			binary.BigEndian.PutUint16(rect[2:], y)
 			binary.BigEndian.PutUint16(rect[4:], w)
 			binary.BigEndian.PutUint16(rect[6:], h)
+			if g.badEncoding {
+				rect[11] = 7
+			}
+			if g.textFrame {
+				if c.Write(ctx, websocket.MessageText, []byte{2}) != nil {
+					return
+				}
+				msg = msg[1:]
+			}
 			msg = append(msg, rect...)
 			msg = append(msg, make([]byte, int(w)*int(h)*4)...)
 			if _, err := conn.Write(msg); err != nil {
@@ -587,6 +684,9 @@ func (g *fakeGateway) serveFile(ctx context.Context, c *websocket.Conn, id strin
 		x.t.Phase = "prepared"
 		g.mu.Unlock()
 		status.State = "prepared"
+		if g.putStreamed {
+			status.State = "streamed"
+		}
 	} else {
 		if fs.SendPayload(conn, bytes.NewReader(x.content), *x.t.Descriptor) != nil {
 			return
@@ -594,9 +694,23 @@ func (g *fakeGateway) serveFile(ctx context.Context, c *websocket.Conn, id strin
 		h, _ := x.t.Command.SHA256()
 		dh, _ := x.t.Descriptor.SHA256()
 		status.State, status.Receipt = "streamed", &fs.Receipt{Version: 2, TransferID: id, CommandSHA256: h, DescriptorSHA256: dh, State: "streamed", CompletedAt: time.Now().UTC()}
+		if g.noReceipt {
+			status.Receipt = nil
+		}
+	}
+	if g.skewDesc {
+		d := *status.Descriptor
+		d.Size++
+		status.Descriptor = &d
+	}
+	if g.skewStatus {
+		status.Command.IssuedAt = status.Command.IssuedAt.Add(-time.Second)
 	}
 	if fs.WriteMetadata(conn, status) != nil {
 		return
+	}
+	if g.extraData {
+		conn.Write([]byte{0})
 	}
 	end := closeSpec{4000, "session_ended"}
 	if g.endClose != nil {

@@ -156,10 +156,10 @@ func runTerminal(ctx context.Context, c Client, spec Spec, r *Result) error {
 	if !ok {
 		return cerr
 	}
-	r.closed(got)
 	if got.Category != "session_ended" {
-		r.Error = got.Category
+		return cerr
 	}
+	r.closed(got)
 	return err
 }
 
@@ -186,11 +186,8 @@ func terminalStep(ctx context.Context, t *terminalSession, r *Result) error {
 		if err != nil {
 			return err
 		}
-		if res.Status == "gap" {
-			// Output the driver has not read was discarded: the echo may be lost.
-			r.IntegrityFailures++
-			return errIntegrity
-		}
+		// A gap (output the driver has not read was discarded, so the echo
+		// may be lost) has a first offset beyond the cursor.
 		if res.FirstOffset > t.cursor || res.NextOffset != t.cursor+uint64(len(res.Data)) {
 			r.IntegrityFailures++
 			return errIntegrity

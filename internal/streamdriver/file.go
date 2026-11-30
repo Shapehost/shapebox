@@ -118,7 +118,7 @@ func (f *fileSession) transfer(ctx context.Context, get bool) (err error) {
 		return errIntegrity
 	}
 	if get {
-		if status.State != "streamed" || status.Receipt == nil || status.Receipt.State != "streamed" || received.Len() != len(f.data) || !bytes.Equal(received.Bytes(), f.data) || guestfile.ContentHash(received.Bytes()) != f.sum {
+		if status.State != "streamed" || status.Receipt == nil || !status.Receipt.ValidFor(*t.Command) || status.Receipt.State != "streamed" || !bytes.Equal(received.Bytes(), f.data) {
 			f.r.IntegrityFailures++
 			return errIntegrity
 		}
