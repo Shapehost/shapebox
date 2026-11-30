@@ -4384,6 +4384,22 @@ MC-R table stands):
   - The first mutant pass also exposed a fixture fault: under
     `TMPDIR=/root/tmp` a re-created image reused the inode number, so the
     image identity now binds the ctime and mtime too.
+- Review mutation pass (#816 review, 30 November; the merge with the base,
+  `TMPDIR=/root/tmp`): 47 behavioural mutants of their own, 39 killed at
+  first. Three survivors were real test gaps, and the review added tests for
+  them, which kill all three:
+  - 09d with the dump's bytes changed at the same size: only the SHA-256
+    comparison catches it;
+  - 09d with the dump no longer root 0400;
+  - `TestM5W3ppColdLossUnrelatedLoopOnReceiptDevice`: the receipt's
+    `/dev/loop0` backed by another file on the run boot. Apply completes,
+    because only a device backed by the image refuses, at 09d and in
+    `m5Finish`. A stricter check there would refuse after the image is gone.
+
+  The other five survivors are redundant: the two 09c release predicates,
+  each covered by the other, and `m5Finish` and 09d's `LoopBacking == image`,
+  which `LoopsForImage` covers (sysfs lists the bound device too). The fifth
+  is plan's re-check of the image identity, already listed above.
 
 **Pins (accept-loss revision, 30 November).** This revision changes the r4
 binary and both payloads:

@@ -186,6 +186,26 @@ func TestM5W3ppColdLossEndToEnd(t *testing.T) {
 	}
 }
 
+// TestM5W3ppColdLossUnrelatedLoopOnReceiptDevice (review #816): the data-fs
+// receipt's loop device was of the installation boot. On the run boot the
+// kernel may have given that device number to another backing file; the
+// accept-loss route never attaches, so only a device backed by the image
+// refuses, through to the receipt (m5Finish), whose refusal would come after
+// the image is gone.
+func TestM5W3ppColdLossUnrelatedLoopOnReceiptDevice(t *testing.T) {
+	cf := newLossFixture(t)
+	l := cf.host.lab
+	l.attached, l.device, l.backing = true, "", "/var/lib/snapd/snaps/core22_1380.snap"
+	sha, _ := cf.mustPlanCold()
+	r, err := cf.apply(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.M5.ImageRemoved || r.M5.LoopDetached || l.detaches != 0 || !l.attached {
+		t.Fatalf("receipt %+v; detaches %d", r.M5, l.detaches)
+	}
+}
+
 // TestM5W3ppColdLossPlanRefuses: every plan refusal leaves lab02 unchanged
 // (no attach, no mount, no manifest).
 func TestM5W3ppColdLossPlanRefuses(t *testing.T) {
@@ -373,8 +393,22 @@ func TestM5W3ppColdLossApplyRefuses(t *testing.T) {
 			os.WriteFile(p, []byte("not the dump"), 0o400)
 			os.Chmod(p, 0o400)
 		},
-		"the dump gone": func(cf *coldFixture) { os.Remove(cf.env.path(StateDir + "/" + dumpName)) },
-		"no 08 record":  func(cf *coldFixture) { os.Remove(cf.env.path(cf.env.stepFile(stepDatabase, "done"))) },
+		// Review #816: the same size with other bytes (only the SHA-256
+		// tells), and the verified bytes no longer root 0400.
+		"the dump's bytes changed, same size": func(cf *coldFixture) {
+			p := cf.env.path(StateDir + "/" + dumpName)
+			b, err := os.ReadFile(p)
+			if err != nil || len(b) == 0 {
+				panic("the fixture's dump is unreadable or empty")
+			}
+			b[len(b)-1] ^= 0xff
+			os.Chmod(p, 0o600)
+			os.WriteFile(p, b, 0o400)
+			os.Chmod(p, 0o400)
+		},
+		"the dump writable": func(cf *coldFixture) { os.Chmod(cf.env.path(StateDir+"/"+dumpName), 0o600) },
+		"the dump gone":     func(cf *coldFixture) { os.Remove(cf.env.path(StateDir + "/" + dumpName)) },
+		"no 08 record":      func(cf *coldFixture) { os.Remove(cf.env.path(cf.env.stepFile(stepDatabase, "done"))) },
 	} {
 		t.Run("09d: "+name, func(t *testing.T) {
 			cf := newLossFixture(t)
