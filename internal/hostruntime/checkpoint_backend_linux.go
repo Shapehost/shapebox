@@ -570,6 +570,8 @@ type checkpointPauser interface {
 // snapshot create carry host-authored details for the helper's suspend
 // failure event (W3″: a cut snapshot create left no helper reason).
 func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(context.Context) error, outputsAbsent func() error, paths firecracker.SnapshotPaths) error {
+	timer := suspendTimerFrom(ctx)
+	timer.enter(SuspendStagePause)
 	if e := client.Pause(ctx); e != nil {
 		return withHostDetail("checkpoint pause", e)
 	}
@@ -579,9 +581,11 @@ func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(
 	if e := outputsAbsent(); e != nil {
 		return e
 	}
+	timer.enter(SuspendStageSnapshotCreate)
 	if e := client.CreateFullSnapshot(ctx, paths); e != nil {
 		return withHostDetail("checkpoint snapshot create", e)
 	}
+	timer.enter(SuspendStageCaptureCopy)
 	return nil
 }
 
