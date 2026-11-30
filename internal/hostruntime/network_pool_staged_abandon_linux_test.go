@@ -197,6 +197,10 @@ func TestReleaseStagedPersistentNetworkThenTheUnmodifiedDrain(t *testing.T) {
 	if e := VerifyReleasedPersistentNetworkHistory(ws); e != nil {
 		t.Fatalf("the unmodified drain verifier refused after the release: %v", e)
 	}
+	// The staged variant needs its staged entry: after the release it refuses.
+	if e := VerifyReleasedPersistentNetworkHistoryExceptStaged(ws, id); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatalf("the staged variant accepted a pool without its staged entry: %v", e)
+	}
 	if _, e := os.Stat(filepath.Join(ws, "persistent-network", id+".released.json")); e != nil {
 		t.Fatal(e)
 	}
@@ -210,6 +214,22 @@ func TestReleaseStagedPersistentNetworkThenTheUnmodifiedDrain(t *testing.T) {
 		}
 	}
 
+	t.Run("an object of the allocation back after the release refuses the rerun", func(t *testing.T) {
+		n, k, _ := stagedFixture(t)
+		id, ws := n.claim.ID, n.workspace
+		run := stagedAbandonKernel(k)
+		want, e := inspectStagedPersistentNetwork(ctx, ws, id, run, stagedAbandonIdentity)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = releaseStagedPersistentNetwork(ctx, ws, id, want, run, stagedAbandonIdentity); e != nil {
+			t.Fatal(e)
+		}
+		k.tables[""][n.net.table] = "table inet " + n.net.table
+		if e := releaseStagedPersistentNetwork(ctx, ws, id, want, run, stagedAbandonIdentity); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatalf("a rerun accepted the allocation's host table back: %v", e)
+		}
+	})
 	t.Run("a namespace left by an interrupted first run", func(t *testing.T) {
 		n, k, _ := stagedFixture(t)
 		id, ws := n.claim.ID, n.workspace

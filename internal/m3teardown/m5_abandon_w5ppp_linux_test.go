@@ -513,6 +513,65 @@ func TestM5W5pppAbandonApplyDrift(t *testing.T) {
 			t.Fatal("released before the stops")
 		}
 	})
+	t.Run("a firewall drift before 02n refuses before any stop", func(t *testing.T) {
+		wf := newM5W5pppAbandonFixture(t)
+		sha := wf.mustPlanAbandon()
+		wf.host.fw.NftablesLines++
+		if _, err := wf.apply(sha); err == nil || !strings.Contains(err.Error(), "firewall rules differ from the staged allocation's planned tables") {
+			t.Fatalf("apply: %v", err)
+		}
+		if len(wf.host.stops) != 0 || wf.host.lab.stagedReleases != 0 {
+			t.Fatal("a unit was stopped or the allocation released after a firewall drift")
+		}
+	})
+	t.Run("the release reports success but leaves the namespace: 02n refuses", func(t *testing.T) {
+		wf := newM5W5pppAbandonFixture(t)
+		sha := wf.mustPlanAbandon()
+		ns := wf.host.lab.staged.Namespace
+		wf.host.lab.onRelease = func() { wf.host.netns = append(wf.host.netns, ns) }
+		if _, err := wf.apply(sha); err == nil || !strings.Contains(err.Error(), "after the staged release") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(wf.env.path(wf.owner)); !ok {
+			t.Fatal("moved after a refused 02n")
+		}
+	})
+	t.Run("a foreign managed namespace while 02n resumes refuses", func(t *testing.T) {
+		wf := newM5W5pppAbandonFixture(t)
+		sha := wf.mustPlanAbandon()
+		wf.host.lab.releaseErr = errors.New("recovery required: partial state")
+		if _, err := wf.apply(sha); err == nil {
+			t.Fatal("no refusal")
+		}
+		wf.host.lab.releaseErr = nil
+		wf.host.netns = append(wf.host.netns, "ac-persistent-"+strings.Repeat("e", 32))
+		before := wf.host.lab.stagedReleases
+		if _, err := wf.apply(sha); err == nil || !strings.Contains(err.Error(), "is not the staged allocation's") {
+			t.Fatalf("resume: %v", err)
+		}
+		if wf.host.lab.stagedReleases != before {
+			t.Fatal("released beside a foreign namespace")
+		}
+	})
+	t.Run("the helper running again before 02n resumes refuses", func(t *testing.T) {
+		wf := newM5W5pppAbandonFixture(t)
+		sha := wf.mustPlanAbandon()
+		wf.host.lab.releaseErr = errors.New("recovery required: partial state")
+		if _, err := wf.apply(sha); err == nil {
+			t.Fatal("no refusal")
+		}
+		wf.host.lab.releaseErr = nil
+		st := wf.host.units[HelperUnit]
+		st.ActiveState, st.SubState, st.MainPID = "active", "running", 4242
+		wf.host.units[HelperUnit] = st
+		before := wf.host.lab.stagedReleases
+		if _, err := wf.apply(sha); err == nil {
+			t.Fatal("02n resumed with the helper running")
+		}
+		if wf.host.lab.stagedReleases != before {
+			t.Fatal("released with the helper running")
+		}
+	})
 	t.Run("interrupted after the release", func(t *testing.T) {
 		wf := newM5W5pppAbandonFixture(t)
 		sha := wf.mustPlanAbandon()
