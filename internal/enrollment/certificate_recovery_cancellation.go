@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // Typed states of a certificate recovery ticket at the moment it is cancelled.
@@ -115,7 +117,9 @@ func (s *Store) CancelCertificateRecovery(ctx context.Context, actor, node, reco
 		return RecoveryCancellation{}, err
 	}
 	out.Reason, out.CancelledBy = reason, actor
-	if err = tx.Commit(); err != nil {
+	// SEC-07: the first cancellation is recorded with its durable row; a
+	// replay returned above and records nothing.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "certificate.recovery.cancel", audit.OutcomeSucceeded).Target("", node).Reason(reason).With("recovery_id", recovery, "ticket_state", out.TicketState)); err != nil {
 		return RecoveryCancellation{}, err
 	}
 	return out, nil

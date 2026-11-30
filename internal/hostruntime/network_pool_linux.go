@@ -582,6 +582,14 @@ type poolRoute struct {
 	Destination string `json:"dst"`
 	Dev         string `json:"dev"`
 	Gateway     string `json:"gateway"`
+	// Type, Table and Nexthops are read by InspectHeldPersistentNetwork
+	// only (iproute2 omits a unicast type and the main table).
+	Type     string        `json:"type,omitempty"`
+	Table    string        `json:"table,omitempty"`
+	Nexthops []poolNexthop `json:"nexthops,omitempty"`
+}
+type poolNexthop struct {
+	Dev string `json:"dev"`
 }
 
 func poolPrefix(destination string) (netip.Prefix, error) {
