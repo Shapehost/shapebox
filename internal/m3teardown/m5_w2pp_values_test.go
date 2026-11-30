@@ -95,8 +95,8 @@ func m5W2ppProblems(in *Installation, w2pp, w1pp string) []string {
 	// says step 9 must bind them from it.
 	was := map[bool]string{true: "active", false: "inactive"}[in.SSHActive]
 	row("SSHActive/RelayProjectPercent", fmt.Sprintf("| `SSHActive`, `RelayProjectPercent` | **`route-account` printed `ssh_service_was: %s`, `reloaded: %t`, `run_sshd_created: %t`** (W2′: `active`, `true`), so **`SSHActive` = `%t`** (r4's inactive shape, as for the M3 18 November install), not W2′'s `true`; `%d` |",
-		was, in.SSHActive, !in.SSHActive, in.SSHActive, in.RelayProjectPercent), w2pp)
-	row("SSHActive (route-account)", fmt.Sprintf("| `ssh_service_was`, `reloaded`, `run_sshd_created` | **`%s`, `%t`, `%t`**", was, in.SSHActive, !in.SSHActive), w2pp)
+		was, in.SSHActive, in.runSSHDCreated(), in.SSHActive, in.RelayProjectPercent), w2pp)
+	row("SSHActive (route-account)", fmt.Sprintf("| `ssh_service_was`, `reloaded`, `run_sshd_created` | **`%s`, `%t`, `%t`**", was, in.SSHActive, in.runSSHDCreated()), w2pp)
 	row("RelayProjectPercent (node-prepare)", fmt.Sprintf("| `relay_project_percent` | %d |", in.RelayProjectPercent), w2pp)
 	row("Layout.ForwardUID/GID", fmt.Sprintf("| `Layout.ForwardUID`/`ForwardGID` | `%d`/`%d` |", in.Layout.ForwardUID, in.Layout.ForwardGID), w2pp)
 	same("JournalPrefix", in.JournalPrefix, "")
@@ -225,6 +225,8 @@ func TestM5W2ppRecordedValuesCatchMutations(t *testing.T) {
 		// W2′'s route-account form (ssh.service active, reloaded): the
 		// likeliest copy error, which the W2″ report warns of.
 		"SSHActive":           func(in *Installation, s *M5Spec) { in.SSHActive = prev.SSHActive },
+		// W2‴'s shape (inactive, /run/sshd found): W2″ created it.
+		"RunSSHDFound": func(in *Installation, s *M5Spec) { in.RunSSHDFound = true },
 		"RelayProjectPercent": func(in *Installation, s *M5Spec) { in.RelayProjectPercent = 0 },
 		"ForwardUID":          func(in *Installation, s *M5Spec) { l := *in.Layout; l.ForwardUID = 998; in.Layout = &l },
 		"Inputs[0]":           func(in *Installation, s *M5Spec) { in.Inputs[0] = prev.Inputs[0] },
@@ -272,53 +274,5 @@ func TestM5W2ppRecordedValuesCatchMutations(t *testing.T) {
 	// The copies are independent: the bound installation still passes.
 	if p := m5W2ppProblems(InstallM520261127, w2pp, w1pp); len(p) != 0 {
 		t.Fatalf("a mutant changed the bound installation: %v", p)
-	}
-}
-
-// TestM5CurrentIsTheW2ppInstallation: since REV_S3 step 9 the r4 command
-// binds the W2″ reinstall, and since M-C --abandon binds the W2″ install's
-// W3″ shape (InstallM5W3ppAbandon); M-B's W5 shape (applied on 23 November) is
-// a record like M-A's before it. The earlier
-// installations and their abandon derivations stay the records M-A and M-B
-// ran with: same name, stage, database, node and pending set as before.
-func TestM5CurrentIsTheW2ppInstallation(t *testing.T) {
-	if CurrentM5 != InstallM520261127 || CurrentM5Abandon != InstallM5W3ppColdAbandon {
-		t.Fatal("r4 binds the W2″ reinstall, and --abandon binds the W2″ install's W3″ shape after the reset (the M-C post-reset route)")
-	}
-	in := CurrentM5
-	if in.Name != "m5-20261127" || in.Stage != "/opt/agents-cloud-lab/m5-teardown-20261127" || in.ReservedNodeID != "0eabb6edc0672556cb4795cbfb0a2277" ||
-		in.DatabaseName != "ac_m5_4a3825f4b439" || in.DatabaseRole != "ac_m5_2cee2c8ed52e" || in.BootID != "462f4777-1321-45d4-9d3e-eb7388c580bf" ||
-		in.SSHActive || in.M5.Abandon != nil || len(in.M5.Pending) != 11 {
-		t.Fatalf("current M5 installation %+v", in)
-	}
-	useInstall(t, in)
-	for i, want := range []string{"/etc/.agents-cloud-recovery-m5-20261127", "/opt/.agents-cloud-recovery-m5-20261127",
-		"/var/lib/.agents-cloud-recovery-m5-20261127", "/var/lib/agents-cloud/.recovery-m5-20261127"} {
-		if Anchors[i] != want {
-			t.Fatalf("anchor %d: %s", i, Anchors[i])
-		}
-	}
-	// /run/sshd: route-account created it (ssh.service was inactive), and r4
-	// leaves it in place, as in r3's 18 November form.
-	if LeftInPlace[RunSSHD] == "" {
-		t.Fatal("the W2″ install created /run/sshd; r4 must leave it in place")
-	}
-	// The W2′ record M-B ran with is unchanged (its abandon binding and the
-	// purge's m-b binding read it).
-	w2p := InstallM520261122
-	if w2p.Name != "m5-20261122" || w2p.Stage != "/opt/agents-cloud-lab/m5-teardown-20261122" || w2p.ReservedNodeID != "4f11d9de8b85b2f0cf620a6014facd66" ||
-		w2p.DatabaseName != "ac_m5_77b353e6872a" || w2p.ToolSHA256 != "a2f00b25fd185b6e453cea99f34e240d7a7698f68fd4b15cf8ce6599b5f88966" ||
-		w2p.BootID != "d7a1d856-0f6c-4926-9782-064907e41b68" || !w2p.SSHActive || len(w2p.M5.Pending) != 1 || w2p.M5.Transition != m5RerunSuccessTransition {
-		t.Fatalf("the W2′ install's record changed: %+v", w2p)
-	}
-	if w := InstallM5W5Abandon; w.Name != w2p.Name || w.Stage != w2p.Stage || w.DatabaseName != w2p.DatabaseName || w.ReservedNodeID != w2p.ReservedNodeID ||
-		w.M5.Abandon == nil || w.M5.Abandon.Name != "w5-i2" || w.M5.HandoffReceiptSHA256 != w2p.M5.HandoffReceiptSHA256 || len(w.M5.Pending) != 0 {
-		t.Fatal("the W5 abandon binding is not the W2′ installation")
-	}
-	for _, other := range []*Installation{InstallM520261120, InstallM5W3cAbandon, w2p, InstallM5W5Abandon} {
-		if in.Name == other.Name || in.Stage == other.Stage || in.DatabaseName == other.DatabaseName || in.DatabaseRole == other.DatabaseRole ||
-			in.ReservedNodeID == other.ReservedNodeID || in.ToolDir == other.ToolDir || in.ToolKeySHA256 == other.ToolKeySHA256 || in.BootID == other.BootID {
-			t.Fatalf("the W2″ installation shares an identity with %s", other.Name)
-		}
 	}
 }

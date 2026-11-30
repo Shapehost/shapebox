@@ -3,8 +3,10 @@
 The W2″ installation (REV_S3 step 8) ran on lab02 in runbook part D on
 2026-11-27, re-run r3 (`docs/reports/m5-lab02-w2pp-2026-11-27.md`). It is a
 fresh install from release A3 (`REV_S3` `3cadf7d1`). This directory freezes
-the exact bytes that r4 binds as `InstallM520261127` in `../../m5.go`; that
-installation is `CurrentM5` (REV_S3 step 9):
+the exact bytes that r4 binds as `InstallM520261127` in `../../m5.go`. That
+installation was `CurrentM5` from REV_S3 step 9 until REV_S4 step 9 bound the
+W2‴ install (`../install-m5-20261130/`); M-C tore it down, and it is now a
+record:
 
 | File | SHA-256 | Bound to |
 | --- | --- | --- |
@@ -13,11 +15,13 @@ installation is `CurrentM5` (REV_S3 step 9):
 | `checkpoint_transition_handoff.py` | `407fc408beb5d655189a838c15af6aeaac7dfe65ca8b656f5ca92828f72b85ff` | `HandoffToolSHA256` (`HT`, sealed at W4″ H.1; unchanged since the first install). Also the handoff receipt keys (`handoffReceipt`, `handoffConfig`) |
 | `checkpoint_transition_delivery.py` | `ec0c353235ebdd73622ef86751b37d267cc01f45b504bf30b7af290e8a66b814` | `DeliveryToolSHA256` (`DT`, sealed again at W3″ F.0; unchanged) |
 
-`TestM5InstallInputsAreFrozen` requires each live file under `scripts/lab/`
-to equal its copy here **byte for byte**, with no exception: step 9 ends the
-step-6b allowances (the release-pin regions and the two test rewrites,
-`m5REVS3Rewrites`). A change to any of them needs its own re-pin and a new
-frozen copy. The earlier copies are history:
+`TestM5InstallInputsAreFrozen` required each live file under `scripts/lab/`
+to equal its copy here **byte for byte**, with no exception, from REV_S3
+step 9 (which ended the REV_S3 step-6b allowances: the release-pin regions
+and the two test rewrites, `m5REVS3Rewrites`) until REV_S4 step 6b re-pinned
+the G3 tool for release A4. Since REV_S4 step 9 it compares the live files
+with `../install-m5-20261130/`, and this copy may differ from that one only
+inside the G3 tool's release-pin regions. The earlier copies are history:
 - `../install-m5-20261122/` stays bound to `InstallM520261122` (W2′, torn
   down by M-B). It may differ from this directory only inside the G3 tool's
   release-pin regions and by exactly the two `m5REVS3Rewrites` of the test.
