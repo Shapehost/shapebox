@@ -5304,9 +5304,9 @@ Status (M-C): **the `m-c` binding is written** (MC-R r4 applied on
 values in [the plan](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss)),
 with its exact rows and a `Loss` binding: no `lab-fs` exists, so the purge
 removes only the eight required secrets archived outside the image.
-**Part L for `m-c` has not run**: it waits for the pins PR after the binding
-PR merges (`PURGE_SHA` is `<pinned at merge>`, so both payloads refuse),
-then one run. **Part M for the W2″ install**
+**Part L for `m-c` has not run**: the binding merged as `bf29e5dc` (#823)
+and its pins PR filled `PURGE_SHA` (`300992d5…`) and the six rows, so part L
+is one run from here. **Part M for the W2″ install**
 (`m5-lab02-install-20261127/private`) is REV_S4 step 8b, after the W2‴
 reinstall has started from fresh keys and sessions. W6's binding moves to
 the REV_S4 reinstall (W2‴).
@@ -5322,7 +5322,7 @@ The same code serves every bound teardown. One binary binds them all
 | --- | --- | --- | --- |
 | `m-a` | the [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november) abandon teardown of the W3c-stuck install (r4 `ac5440b3`, applied 22 November, [report](../reports/m5-lab02-ma2-2026-11-22.md)) | `m5-20261120` | **bound**: every value below is from the M-A report and receipt. Part L **done** 2026-11-22 (receipt `b4c1de6f…`); part M **done** 2026-11-22 (Mac receipt `10ec8c5c…`) |
 | `m-b` | the [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) abandon teardown of the W5-stuck W2′ install (r4 `7b36a639`, dead node form, applied 23 November, [report](../reports/m5-lab02-mb3-2026-11-23.md)) | `m5-20261122` | **bound** with exact rows ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)); merged `64ebdc32` (#618), `PURGE_SHA` `711ed625…` pinned at that merge. Part L **done** 2026-11-24 (receipt `30047db5…`, [report](../reports/m5-lab02-purge-l-mb-2026-11-24.md)); part M of `install-20261122/private` after W2″ has fresh secrets |
-| `m-c` | the [M-C](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november) abandon teardown of the W3″-stuck W2″ install on r4's accept-loss route (r4 `49f6cfa3`, `w3pp-e4-cold`, applied 30 November, [report](../reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november)) | `m5-20261127` | **bound** with exact rows and `Loss` ([plan](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss)); `PURGE_SHA` re-pin pending (pins PR after merge). Part L **not run**; part M (`install-20261127/private`) is REV_S4 step 8b |
+| `m-c` | the [M-C](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november) abandon teardown of the W3″-stuck W2″ install on r4's accept-loss route (r4 `49f6cfa3`, `w3pp-e4-cold`, applied 30 November, [report](../reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november)) | `m5-20261127` | **bound** with exact rows and `Loss` ([plan](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss)); merged `bf29e5dc` (#823), `PURGE_SHA` `300992d5…` pinned at that merge. Part L **not run**; part M (`install-20261127/private`) is REV_S4 step 8b |
 | `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)); the W2′ and W2″ installs never reach it (M-B and M-C replace it), so it moves to the REV_S4 reinstall (W2‴) | that reinstall's name | **pending**: plan, apply and all three payloads refuse until the [W6 binding](#w6-binding-checklist) is filled |
 
 ### M5-H9 for M-C: the m-c purge binding (accept-loss)
@@ -5342,10 +5342,10 @@ not the earlier `lab-fs` expectations of M-C.0 and the accepted-boot list
 **Status: the `m-c` binding is written** (`internal/m5purge` `MC`, the m-c
 binding PR after MC-R r4 applied,
 [report](../reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november),
-PR #798 merged as `9efa7ae6`; this binding is PR #823). Its `PURGE_SHA` and the M5-H9 pin rows are
-re-pinned by a pins PR after it merges ([pins](#pins-of-the-m5-h9-purge-files):
-`AWAITING` is true, every row is `<pinned at merge>` and both payloads
-refuse until then). Part L for `m-c` has not run.
+PR #798 merged as `9efa7ae6`; this binding is PR #823, merged as
+`bf29e5dc`). Its `PURGE_SHA` and the M5-H9 pin rows are re-pinned at that
+merge by its pins PR ([pins](#pins-of-the-m5-h9-purge-files):
+`lab-m5-purge` `300992d5…`; `AWAITING` is false). Part L for `m-c` has not run.
 
 1. `MC = &Teardown{Name: "m-c", Report: "docs/reports/m5-lab02-mc-2026-11-28.md",
    Install: m3teardown.InstallM5W3ppColdAbandon, Abandon: "w3pp-e4-cold", Loss: &Loss{…}, …}`.
@@ -5970,10 +5970,11 @@ Filled by this tool's pins PR from its merge commit, like the G10 rows
 and both payloads' `PURGE_SHA` are `<pinned at merge>` and the payloads
 refuse):
 
-**Reset by the m-c binding PR #823** (30 November): `MC` changes the binary and
-the three payloads, so every row and both payloads' `PURGE_SHA` are
-`<pinned at merge>` and `AWAITING` is true until its pins PR rebuilds
-`lab-m5-purge` twice from that merge. Part L for `m-c` uses that pin.
+Filled at `bf29e5dc` (#823's merge, the m-c purge binding, which had reset
+every row): `lab-m5-purge` built twice from `git archive bf29e5dc` piped into
+fresh `golang:1.27.3` containers with empty caches and no volumes (release
+flags as in L.2), both `300992d56b6f5430b6f178d91bc7c5ab9f7c92134426edb233b059e126f80f49`, 9,234,237 B; the payload rows include the
+filled `PURGE_SHA`, and `AWAITING` is false. Part L for `m-c` uses this pin.
 
 Earlier: filled at `64ebdc32` (#618's merge, the M-B purge binding, which
 had reset every row): `lab-m5-purge` built twice from `git archive 64ebdc32`
@@ -5986,12 +5987,12 @@ M-A's part L ran with the earlier pin, filled at `7dfe1681` (#556's merge) by #5
 
 | File | SHA-256 |
 | --- | --- |
-| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `<pinned at merge>` |
+| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `300992d56b6f5430b6f178d91bc7c5ab9f7c92134426edb233b059e126f80f49` |
+| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `8b40c0dda15e5066ce1a72820a59b58c3b6c2c46a29e7018394bc2626e5d8449` |
+| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `15102ddb094f97744a0f5707eabb1bc14897f1f57f60eebe95ed81a8d7efcef1` |
+| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `abab7bfa9a7bcbf9e481086556b5e23225e1428835d9b6b283795cdf1d0dc076` |
+| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `95ed3d546d4250b65ce335ee1c5e47120081b45706b24d6eb58feb9886bb1903` |
+| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `96628c36a82141f5ac758a61338502aa474efa0ced0164e9ca04239661574665` |
 
 ## Settlement and stop table
 
@@ -9886,7 +9887,7 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
 | 0 | **M-C** abandon teardown of the W2″ install that W3″ left stuck. It is designed in its own PR, "M-C: abandon teardown of the W3″-stuck installation": the r4 form for a `suspending` checkpoint with a live, paused VMM, the node and CP state, and the route. It builds on #783's installation binding ([step 9 and #783](#step-9-and-783-under-rev_s4)). It runs on A3 with the REV_S3 payloads. `REV_S4` does not gate it. [Node unit failure](#node-unit-failure-during-a-window) and window hygiene apply. **Status (27 November):** #783 merged at `e7abe3ec`; the M-C design and r4 revision is #788 ("M-C: r4 abandon mode w3pp-e4…"), under review by rv788 | first run | #783 merged (**done**), #788 merged, the single G10 pins PR that covers #783 and M-C, and the coordinator's route decision | M-C review 0.5 d; G10 pins 0.5 d; window about 1 h |
-| 0b | **m-c purge, part L**, after M-C's last step has passed: the binding PR (`MC`, `Teardowns = {MA, MB, MC, W6}`, the `w6` row re-pointed to the REV_S4 install), a pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-c`, one run). **Part M** (`m5-lab02-install-20261127/private`) is step 8b, because M5-H9(c) allows it only once the reinstall has started from fresh keys. **Status (30 November):** the binding is written ([M5-H9 for M-C](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss), the m-c binding PR #823): `MC` with a `Loss` binding for MC-R r4's accept-loss receipt, `PURGE_SHA` and the M5-H9 rows `<pinned at merge>` (`AWAITING` true) until its pins PR | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
+| 0b | **m-c purge, part L**, after M-C's last step has passed: the binding PR (`MC`, `Teardowns = {MA, MB, MC, W6}`, the `w6` row re-pointed to the REV_S4 install), a pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-c`, one run). **Part M** (`m5-lab02-install-20261127/private`) is step 8b, because M5-H9(c) allows it only once the reinstall has started from fresh keys. **Status (30 November):** the binding is written ([M5-H9 for M-C](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss), the m-c binding PR #823): `MC` with a `Loss` binding for MC-R r4's accept-loss receipt, merged as `bf29e5dc`; its pins PR filled `PURGE_SHA` `300992d5…` and the M5-H9 rows (`AWAITING` false), so part L is one run | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
 | 1 | **The fix PR** (`codex/rev-s4-snapshot-timeout` into `release/m5-rev-s4-base`) merges after its independent review, with its runs recorded. **Done (27 November):** #786 merged at `1931f0d5`, rv786's runs and mutants recorded on #786 ([REV_S4 and REV_T4](#rev_s4-and-rev_t4)) | new | — | done |
 | 1b | **`observe-suspend.sh`**, a new G5 observer, with its pins PR and new G5 rows. It is required at E.4 and K.1 ([E.4 rule](#e4-under-rev_s4-a-suspend-that-fails-after-pause)). It is a lab payload, so it does not gate the freeze. It must be pinned before step 7. **Done (27 November):** #787 merged at `7ae4f376`, and its pins PR #789 pinned it there: `observe-suspend.sh` `8b3b12df…`, its test `fcc7f844…`. It ran read-only on the W2″ (A3) install in the m5-obs-e4 window, and its six lines were the predicted ones. It is also M-C.1's pinned observer (M-C.0 item 2) | new | — | done |
 | 2 | **Freeze `REV_S4`**: the merge commit of step 1, with the [freeze checks](#rev_s4-and-rev_t4). **Done: `REV_S4` = `1931f0d5bb5c7caeed8efe70b5a6de0a7a27c350`**, all four checks held | new | 1 | done |
