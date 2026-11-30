@@ -2,11 +2,11 @@
 """The five G10 rows of the M5 runbook's pins table equal the committed bytes.
 
 The M-C post-reset window (the r4 abandon teardown of the W3″-stuck W2″ install
-after the lab host's reset, w3pp-e4-cold, on the coordinator-accepted boot)
-stages the r4 binary and sends the two teardown payloads to lab02 against these
-pins:
+after the lab host's reset, w3pp-e4-cold, on the coordinator-accepted boot, by
+its accept-loss route) stages the r4 binary and sends the two teardown payloads
+to lab02 against these pins:
 
-- the binary row is the r4 binary built twice from #814's merge (M.1) and equals
+- the binary row is the r4 binary built twice from #816's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
 - the four file rows equal the SHA-256 of the files in this checkout:
   `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
@@ -61,13 +61,13 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # route (MC-R r2's plan refused the lab XFS log on 29 November; the user's
 # reviewed decision of 30 November accepts losing the lab image, so r4
 # removes it unattached, and the loop release checks wait for the kernel's
-# asynchronous detach) sets it true again until its own pins PR builds the
-# binary twice from its merge. A later r4 change sets this true again until
-# its own pins PR.
-AWAITING = True
+# detach) sets it true again until its own pins PR builds the binary twice
+# from its merge; that pins PR built it twice from #816's merge and filled the
+# five rows. A later r4 change sets this true again until its own pins PR.
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
-G10_MERGE = 'c2bafee3'  # #814's merge: the r4 binary is built from it (M.1)
-TEARDOWN_SHA = 'bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114'
+G10_MERGE = '5f53623f'  # #816's merge: the r4 binary is built from it (M.1)
+TEARDOWN_SHA = '2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f'
 # The r4 binaries earlier pins staged, or pinned for staging, that
 # WHAT=replace may remove from the current stage: #788's merge 522e1e30's,
 # left staged by the refused 28 November M-C r2 attempt, and #810's merge
