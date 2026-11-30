@@ -3,8 +3,8 @@
 // lab02 (M5-H9 = archive then purge). It is the M5 counterpart of
 // internal/m3purge (H3′): one binary binds each completed r4 teardown by its
 // reviewed records (Teardown), and the code that reads them is the same for
-// the abandon teardowns (M-A, 22 November; M-B, 23 November) and the
-// success-path teardown (W6).
+// the abandon teardowns (M-A, 22 November; M-B, 23 November; M-C, 30
+// November) and the success-path teardown (W6).
 //
 // Nothing is derived from the live archive alone. The removal set is computed
 // from the teardown's own records (the receipt, the manifest it names, the
@@ -146,6 +146,10 @@ type Teardown struct {
 	// Exact is what the teardown's records must derive beyond their hashes
 	// (M-B onward; nil for M-A, bound before these rows existed and purged).
 	Exact *Exact
+	// Loss binds the accept-loss shape of an r4 w3pp-e4-cold teardown (M-C):
+	// nil for every teardown that archived its lab filesystem. Set, the
+	// binding has no LabArchive and accepts only that receipt shape.
+	Loss *Loss
 	// Pending names the values a later window still has to give; plan and
 	// apply refuse while it is not empty.
 	Pending []string
@@ -169,6 +173,33 @@ type Exact struct {
 	// KeptSecretLike is the derived kept_secret_like_names, exactly (sorted;
 	// empty means none).
 	KeptSecretLike []string
+}
+
+// Loss is the accept-loss receipt shape (runbook "M-C post-reset route",
+// "The accept-loss route of w3pp-e4-cold"): r4 never attached, mounted or
+// archived the lab image and removed it unattached, under the recorded loss
+// decision. The receipt records m5.lab_fs_unmounted and m5.loop_detached
+// false, m5.image_removed true, m5.lab_fs_archive.not_archived (the image,
+// the manifest's statement and the decision digest, nothing copied), and
+// its post-reboot form: the accepted boot, the helper close, where r4
+// re-created /run/sshd and the unrelated services it recorded as started. Step 06 settled no lab tree and the data anchor
+// holds no lab-fs. Plan and apply require exactly these values.
+type Loss struct {
+	// Image is the lab image whose contents are not archived.
+	Image string
+	// DecisionSHA256 is the recorded loss decision's digest
+	// (LOSS_DECISION_SHA, m5.cold.accept_loss.loss_decision_sha256).
+	DecisionSHA256 string
+	// BootID is the coordinator-accepted boot the teardown ran on.
+	BootID string
+	// HelperClose is m5.helper_close.
+	HelperClose string
+	// RunSSHDRecreated is m5.run_sshd_recreated, in order (bound even when
+	// empty: nil is an unfilled binding).
+	RunSSHDRecreated []string
+	// RunningServicesAdded is the receipt's unrelated_running_services_added
+	// (recorded by r4, not part of the installation), exactly.
+	RunningServicesAdded []string
 }
 
 // MA is the M-A abandon teardown of the W3c-stuck installation (r4
@@ -291,17 +322,84 @@ var MB = &Teardown{
 	},
 }
 
-// W6 is the success-path teardown of the REV_S3 reinstall (W2″). The W2′
-// installation never reaches W6: M-B tore it down instead (MB). Install
-// stays unset until the reinstall's W6 teardown has run with its r4
-// Installation, and every value comes from that W6 report: a pin PR after
-// M.6 fills them, Exact included (runbook "M5-H9 purge", the W6 binding
-// checklist), and empties Pending.
+// MC is the M-C abandon teardown of the W3″-stuck W2″ installation, on the
+// accept-loss route (r4 49f6cfa3, InstallM5W3ppColdAbandon, --abandon
+// w3pp-e4-cold, applied 2026-11-30 13:39:12-13:39:20Z on the accepted boot
+// c1613882…; docs/reports/m5-lab02-mc-2026-11-28.md, "MC-R r4"). Every
+// value was copied by script from the MC-R r4 evidence
+// (m5-lab02-mc-20261130-cold-r4): the receipt line apply/output.txt line 3
+// (= receipt.json; its sha256 with the trailing newline is ReceiptSHA256),
+// the manifest the plan printed, and loss-decision.txt's digest. The 17
+// archive targets are r4's allowlist for InstallM5W3ppColdAbandon (no
+// delivery, handoff or G4 stage existed); none is in the data anchor, which
+// holds only owner.json. Exact: no lab image was verified or copied, no
+// special file was recorded, and the removals are the eight required
+// secrets archived outside the image (the five CP files, the server CA key,
+// the two tickets); the node identity went with the image. No kept
+// secret-like name.
+var MC = &Teardown{
+	Name:           "m-c",
+	Report:         "docs/reports/m5-lab02-mc-2026-11-28.md",
+	Install:        m3teardown.InstallM5W3ppColdAbandon,
+	Abandon:        "w3pp-e4-cold",
+	ManifestSHA256: "6eb82ab6d99d91d82632176b05bdfc157e59f17ede0fbaf621ca5a3c0ca3e169",
+	ReceiptSHA256:  "54dece84e0d54df5622f309f59bb135faf4ed589ca22fb8469aa752157a4b821",
+	JournalSHA256:  "690b69ea714da16000f0c701103e0b81d29aa2d2dd20d257defac3e92e2a4134",
+	DumpSHA256:     "ba92ed3ca1e70346b456f1a68e4f2fb80183acac23e0980ae0597f4c458a356b",
+	Loss: &Loss{
+		Image:                "/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
+		DecisionSHA256:       "689a63ccef878fecfcadfd6a852661efd22619483d953be7e062eb5d54808bf8",
+		BootID:               "c1613882-bc6d-4db9-8b52-352ee9565fe3",
+		HelperClose:          "never-started-after-reboot",
+		RunSSHDRecreated:     []string{"plan"},
+		RunningServicesAdded: []string{"fwupd.service"},
+	},
+	Archived: map[string]string{
+		"/etc/.agents-cloud-recovery-m5-20261127/sshd-fragment.conf":                             "18c24065e0d346c87a3fed027ab69e444e513c9ec70889df9ff0aaf08ff72394",
+		"/var/lib/.agents-cloud-recovery-m5-20261127/forward-home":                               "1813b92447c1b87fe338985ac5e9852b78c8ffc780055fb9edeee77b0caa6c2f",
+		"/etc/.agents-cloud-recovery-m5-20261127/agents-cloud-control-plane.service.enable-link": "643a181ab7ca096924adcde765c548998ace42e8fc91e975b66bc46fb0085432",
+		"/etc/.agents-cloud-recovery-m5-20261127/agents-cloud-control-plane.service":             "dc9aaaa112d71eda1e8e8e14de796f50e66ad85561c1afc3eacf16b8125ee696",
+		"/etc/.agents-cloud-recovery-m5-20261127/agents-cloud-node.service":                      "a9f8d465f5fad49973d728cb5de91bf99de0e623821018807df62663e0bf5e63",
+		"/etc/.agents-cloud-recovery-m5-20261127/agents-cloud-helper.service":                    "ead2f1ca7ff18887a7d0afaa375e868662670761738d7902d78bfc829a9aceac",
+		"/etc/.agents-cloud-recovery-m5-20261127/agents-cloud-network.service":                   "2d3940b195b3edd9059e6ecd1d80bc6de5bbeeb4e3149f5a23d84d7d5e5f7ed9",
+		"/etc/.agents-cloud-recovery-m5-20261127/services-configuration":                         "7bf37149a146220a482e23613fd013e96b94dd43ea52880f0cc11a58a6c6d931",
+		"/etc/.agents-cloud-recovery-m5-20261127/input-configuration":                            "2bff890f329cc592d14ac7483f93d22c8fdb0c20af42e4c87a97c5b58265326c",
+		"/etc/.agents-cloud-recovery-m5-20261127/control-plane-configuration":                    "4024380b8a1b81ca3a22bec26b3d29aaf83fa5d051a3fcb3c50ee304a4e98d7c",
+		"/opt/.agents-cloud-recovery-m5-20261127/services-release":                               "55bf104522701d71a2083049258668fc431d42fe5b2d0db3c93ef6795402567d",
+		"/opt/.agents-cloud-recovery-m5-20261127/input-binaries":                                 "61a30dc774371595615a3dede28e760e739086dc672163ba4621d0b0c71d5ae7",
+		"/opt/.agents-cloud-recovery-m5-20261127/control-plane-binaries":                         "3a0f754812dce04351f0b41d12f05fbd7e4de25dede9d844093ebf0b01fe6bba",
+		"/opt/.agents-cloud-recovery-m5-20261127/install-tool":                                   "1aab6b153785a32e6afd94b7b21fecd2647178e9b6fafb71e8e25fad96504cc1",
+		"/var/lib/.agents-cloud-recovery-m5-20261127/server-ca":                                  "b8388b27d69854cfc2c4f2e9f5699b7b8bd8a0ce570b1348f53f4dbc2a8ea576",
+		"/var/lib/.agents-cloud-recovery-m5-20261127/node-mount-target":                          "9e014951624e71575a3217f8d1dad98cd45d4b4d6013460520d08cc7b4cb519f",
+		"/var/lib/.agents-cloud-recovery-m5-20261127/install-journal":                            "757b05e35c93e6f7662d248e63994e2829afcda11c11bdc925822ca99e4ecf4b",
+	},
+	Exact: &Exact{
+		VerifiedInPlace: map[string]string{},
+		Removals: map[string]string{
+			"/etc/.agents-cloud-recovery-m5-20261127/services-configuration/ticket":                          "enrollment-ticket",
+			"/etc/.agents-cloud-recovery-m5-20261127/input-configuration/ticket":                             "enrollment-ticket",
+			"/etc/.agents-cloud-recovery-m5-20261127/control-plane-configuration/private/bootstrap.token":    "bootstrap-token",
+			"/etc/.agents-cloud-recovery-m5-20261127/control-plane-configuration/private/database-url":       "database-url",
+			"/etc/.agents-cloud-recovery-m5-20261127/control-plane-configuration/private/execution.key":      "execution-signing-key",
+			"/etc/.agents-cloud-recovery-m5-20261127/control-plane-configuration/private/node-ca/ca-key.pem": "node-issuer-key",
+			"/etc/.agents-cloud-recovery-m5-20261127/control-plane-configuration/private/server-key.pem":     "server-tls-key",
+			"/var/lib/.agents-cloud-recovery-m5-20261127/server-ca/ca-key.pem":                               "server-ca-key",
+		},
+		KeptSecretLike: []string{},
+	},
+}
+
+// W6 is the success-path teardown of the REV_S4 reinstall (W2‴). The W2′
+// and W2″ installations never reach W6: M-B and M-C tore them down instead
+// (MB, MC). Install stays unset until the reinstall's W6 teardown has run
+// with its r4 Installation, and every value comes from that W6 report: a
+// pin PR after M.6 fills them, Exact included (runbook "M5-H9 purge", the
+// W6 binding checklist), and empties Pending.
 var W6 = &Teardown{
 	Name:   "w6",
-	Report: "the W6 report of the REV_S3 reinstall (after M.6)",
+	Report: "the W6 report of the REV_S4 reinstall (after M.6)",
 	Pending: []string{
-		"Install: r4's Installation for the REV_S3 reinstall (its r4 pin PR)",
+		"Install: r4's Installation for the REV_S4 reinstall (its r4 pin PR)",
 		"ManifestSHA256, ReceiptSHA256, JournalSHA256, DumpSHA256: the M.3 plan and M.5 receipt",
 		"LabArchive: the receipt's m5.lab_fs_archive inventory_sha256, files, dirs, bytes",
 		"Archived: the receipt's archived[] inventory_sha256 by target",
@@ -310,7 +408,7 @@ var W6 = &Teardown{
 }
 
 // Teardowns are the teardowns this binary knows, by --teardown name.
-var Teardowns = []*Teardown{MA, MB, W6}
+var Teardowns = []*Teardown{MA, MB, MC, W6}
 
 // Lookup returns the named teardown.
 func Lookup(name string) (*Teardown, error) {
@@ -343,7 +441,10 @@ func (t *Teardown) check() error {
 	if (t.Abandon == "") != (t.Install.M5.Abandon == nil) || (t.Abandon != "" && t.Install.M5.Abandon.Name != t.Abandon) {
 		return fmt.Errorf("teardown %s abandon binding differs from its installation", t.Name)
 	}
-	for _, v := range []string{t.ManifestSHA256, t.ReceiptSHA256, t.JournalSHA256, t.DumpSHA256, t.LabArchive.SHA256} {
+	if (t.Loss != nil) != acceptLoss(t.Install) {
+		return fmt.Errorf("teardown %s accept-loss binding differs from its installation", t.Name)
+	}
+	for _, v := range []string{t.ManifestSHA256, t.ReceiptSHA256, t.JournalSHA256, t.DumpSHA256} {
 		if !hexPin.MatchString(v) {
 			return fmt.Errorf("teardown %s has an unfilled sha256 value", t.Name)
 		}
@@ -353,15 +454,35 @@ func (t *Teardown) check() error {
 			return fmt.Errorf("teardown %s archive binding %s is malformed", t.Name, k)
 		}
 	}
-	if t.LabArchive.Files <= 0 || t.LabArchive.Dirs <= 0 || t.LabArchive.Bytes <= 0 || len(t.Archived) == 0 {
+	if len(t.Archived) == 0 {
+		return fmt.Errorf("teardown %s archive binding is empty", t.Name)
+	}
+	if l := t.Loss; l != nil {
+		// No lab archive exists on the accept-loss route.
+		if t.LabArchive != (LabArchive{}) {
+			return fmt.Errorf("teardown %s binds a lab archive on the accept-loss route", t.Name)
+		}
+		if !strings.HasPrefix(l.Image, "/") || l.Image != t.Install.M5.Image || !hexPin.MatchString(l.DecisionSHA256) || !bootPin.MatchString(l.BootID) ||
+			l.HelperClose == "" || l.RunSSHDRecreated == nil || l.RunningServicesAdded == nil {
+			return fmt.Errorf("teardown %s accept-loss binding is incomplete", t.Name)
+		}
+		if t.Exact == nil {
+			return fmt.Errorf("teardown %s exact binding is incomplete", t.Name)
+		}
+	} else if !hexPin.MatchString(t.LabArchive.SHA256) || t.LabArchive.Files <= 0 || t.LabArchive.Dirs <= 0 || t.LabArchive.Bytes <= 0 {
 		return fmt.Errorf("teardown %s lab archive binding is empty", t.Name)
 	}
 	if x := t.Exact; x != nil {
-		if len(x.VerifiedInPlace) == 0 || len(x.Removals) == 0 || x.KeptSecretLike == nil {
+		// Accept-loss: nothing was verified in place or recorded as special
+		// (the map is present and empty); otherwise both are r4's lists.
+		if (t.Loss == nil && len(x.VerifiedInPlace) == 0) || x.VerifiedInPlace == nil || len(x.Removals) == 0 || x.KeptSecretLike == nil {
 			return fmt.Errorf("teardown %s exact binding is incomplete", t.Name)
 		}
-		if (t.Abandon != "") != (len(x.SpecialFiles) != 0) {
+		if (t.Abandon != "" && t.Loss == nil) != (len(x.SpecialFiles) != 0) {
 			return fmt.Errorf("teardown %s exact special files do not fit its mode", t.Name)
+		}
+		if t.Loss != nil && len(x.VerifiedInPlace) != 0 {
+			return fmt.Errorf("teardown %s exact verified-in-place images on the accept-loss route", t.Name)
 		}
 		for k, v := range x.VerifiedInPlace {
 			if !hexPin.MatchString(v) || k == "" || strings.HasPrefix(k, "/") {
@@ -381,6 +502,9 @@ func (t *Teardown) check() error {
 			if !classes[c] || !in {
 				return fmt.Errorf("teardown %s exact removal %s (%s) is not a class in the teardown's anchors", t.Name, p, c)
 			}
+			if t.Loss != nil && strings.HasPrefix(p, anchors[3]+"/") {
+				return fmt.Errorf("teardown %s exact removal %s is in the data anchor; the accept-loss route archived no lab filesystem", t.Name, p)
+			}
 		}
 		if !sort.StringsAreSorted(x.KeptSecretLike) {
 			return fmt.Errorf("teardown %s exact kept secret-like names are not sorted", t.Name)
@@ -388,6 +512,14 @@ func (t *Teardown) check() error {
 	}
 	return nil
 }
+
+// acceptLoss reports whether an r4 installation is the accept-loss form of
+// the w3pp-e4-cold shape (m3teardown ColdForm.AcceptLoss).
+func acceptLoss(in *m3teardown.Installation) bool {
+	return in != nil && in.M5 != nil && in.M5.Abandon != nil && in.M5.Abandon.Cold != nil && in.M5.Abandon.Cold.AcceptLoss
+}
+
+var bootPin = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // bind selects the teardown's installation in m3teardown, whose Allowlist,
 // Anchors, StateDir and layout the purge reads.
@@ -547,11 +679,21 @@ func PrintAllowlist(w io.Writer, t *Teardown) {
 		mode = "abandon " + t.Abandon
 	}
 	fmt.Fprintf(w, "scope: %s\n", scopeOf(t))
-	fmt.Fprintf(w, "input: r4 teardown (%s) state %s: receipt %s sha256 %s, manifest %s sha256 %s, %s, %s; lab archive %s/%s inventory %s (%d files, %d dirs, %d bytes)\n",
-		mode, t.TeardownState(), teardownReceipt, t.ReceiptSHA256, teardownManifest, t.ManifestSHA256, teardownSettledStep, teardownLabStep,
-		AnchorsOf(in.Name)[3], labFS, t.LabArchive.SHA256, t.LabArchive.Files, t.LabArchive.Dirs, t.LabArchive.Bytes)
+	if l := t.Loss; l != nil {
+		fmt.Fprintf(w, "input: r4 teardown (%s, accept-loss route) state %s: receipt %s sha256 %s, manifest %s sha256 %s, %s (no lab tree settled), %s (not archived)\n",
+			mode, t.TeardownState(), teardownReceipt, t.ReceiptSHA256, teardownManifest, t.ManifestSHA256, teardownSettledStep, teardownLabStep)
+		fmt.Fprintf(w, "accept-loss: lab image %s removed unattached, its contents NOT ARCHIVED (loss decision sha256 %s); receipt lab_fs_unmounted false, loop_detached false, image_removed true, boot %s, helper close %s, run_sshd_recreated %v, unrelated_running_services_added %v; no %s in %s (only %s), so no lab secret to purge; any other shape refuses\n",
+			l.Image, l.DecisionSHA256, l.BootID, l.HelperClose, l.RunSSHDRecreated, l.RunningServicesAdded, labFS, AnchorsOf(in.Name)[3], teardownAnchorOwner)
+	} else {
+		fmt.Fprintf(w, "input: r4 teardown (%s) state %s: receipt %s sha256 %s, manifest %s sha256 %s, %s, %s; lab archive %s/%s inventory %s (%d files, %d dirs, %d bytes)\n",
+			mode, t.TeardownState(), teardownReceipt, t.ReceiptSHA256, teardownManifest, t.ManifestSHA256, teardownSettledStep, teardownLabStep,
+			AnchorsOf(in.Name)[3], labFS, t.LabArchive.SHA256, t.LabArchive.Files, t.LabArchive.Dirs, t.LabArchive.Bytes)
+	}
 	m3teardown.Use(in)
 	for _, s := range Secrets() {
+		if t.Loss != nil && s.Source == LabSource {
+			continue
+		}
 		name := s.Rel
 		if name == "" {
 			name = "/^" + s.Pattern + "$/"
@@ -578,7 +720,11 @@ func PrintAllowlist(w io.Writer, t *Teardown) {
 			fmt.Fprintf(w, "exact removal: %s: %s\n", x.Removals[p], p)
 		}
 	}
-	fmt.Fprintf(w, "keep: every other archived file and directory (the lab filesystem's workspace records, journals, manifests, state.bin, kernels and binaries), the anchors' %s, the teardown state (manifest, steps, database dump, receipt)\n", teardownAnchorOwner)
+	if t.Loss != nil {
+		fmt.Fprintf(w, "keep: every other archived file and directory, the anchors' %s, the teardown state (manifest, steps, database dump, receipt)\n", teardownAnchorOwner)
+	} else {
+		fmt.Fprintf(w, "keep: every other archived file and directory (the lab filesystem's workspace records, journals, manifests, state.bin, kernels and binaries), the anchors' %s, the teardown state (manifest, steps, database dump, receipt)\n", teardownAnchorOwner)
+	}
 	fmt.Fprintf(w, "never touched: every other recovery anchor below %s, verified unchanged (stat-only, ctime included)\n", anchorParentList())
 	fmt.Fprintf(w, "removal: unlinkat(2) of a single-link regular file whose identity (renamed trees: device, inode, owner, mode, size, sha256 as r4 recorded; lab copy: owner, mode, size, sha256 as r4 recorded, device and inode as plan observed) holds, through directory descriptors opened without following links, on ext4 or XFS only, with no mount under an anchor and no process holding it open; no overwrite (see the runbook)\n")
 	fmt.Fprintf(w, "state: %s\n", t.StateDir())

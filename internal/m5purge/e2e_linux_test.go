@@ -16,8 +16,9 @@ import (
 
 // TestEndToEndOnRealR4Archives runs the purge on teardown states and anchors
 // that r4's own code wrote and applied (internal/m3teardown
-// TestExportM5ArchivesForPurge: the success path, the W3c abandon mode and
-// the W5 abandon mode in its dead node form, the M-B shape):
+// TestExportM5ArchivesForPurge: the success path, the W3c abandon mode, the
+// W5 abandon mode in its dead node form, the M-B shape, and the w3pp-e4-cold
+// accept-loss route, the M-C shape):
 //
 //	d=$(mktemp -d); M5PURGE_EXPORT=$d go test -run TestExportM5ArchivesForPurge ./internal/m3teardown && \
 //	  M5PURGE_EXPORT=$d go test -run TestEndToEnd ./internal/m5purge
@@ -29,14 +30,18 @@ import (
 // with MB's own exact rows re-read for the export (its removal set and kept
 // names verbatim: r4's W5 fixture is the m5-20261122 installation; the lab
 // exceptions from the export's receipt, whose bytes are the fixture's), so
-// r4's real W5 archive layout derives exactly the reviewed removal set.
+// r4's real W5 archive layout derives exactly the reviewed removal set. The
+// M-C shape is bound likewise with MC's exact rows (r4's cold fixture is the
+// m5-20261127 installation) and a Loss built from the export's receipt: no
+// lab archive exists, the data anchor holds only its owner record, and the
+// removals are exactly MC's eight, none in the lab filesystem.
 func TestEndToEndOnRealR4Archives(t *testing.T) {
 	dir := os.Getenv("M5PURGE_EXPORT")
 	if dir == "" {
 		t.Skip("M5PURGE_EXPORT not set")
 	}
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
-	for _, mode := range []string{"success", "abandon", "abandon-w5-dead"} {
+	for _, mode := range []string{"success", "abandon", "abandon-w5-dead", "cold-loss"} {
 		t.Run(mode, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, mode+".json"))
 			if err != nil {
@@ -51,6 +56,10 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 				DumpSHA256     string                  `json:"dump_sha256"`
 				LabArchive     m3teardown.LabArchive   `json:"lab_archive"`
 				Archived       map[string]string       `json:"archived"`
+				BootID         string                  `json:"boot_id"`
+				HelperClose    string                  `json:"helper_close"`
+				RunSSHD        []string                `json:"run_sshd_recreated"`
+				Services       []string                `json:"running_services_added"`
 			}
 			if err = json.Unmarshal(raw, &b); err != nil {
 				t.Fatal(err)
@@ -87,6 +96,25 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 				td.Exact = &Exact{VerifiedInPlace: b.LabArchive.VerifiedInPlace, SpecialFiles: b.LabArchive.SpecialNotCopied,
 					Removals: MB.Exact.Removals, KeptSecretLike: MB.Exact.KeptSecretLike}
 			}
+			loss := mode == "cold-loss"
+			if loss {
+				if in.Name != MC.Archive() || b.Abandon != MC.Abandon || len(b.Archived) != len(MC.Archived) || !acceptLoss(&in) {
+					t.Fatalf("the cold export is not the M-C installation: %s %s %d", in.Name, b.Abandon, len(b.Archived))
+				}
+				for target := range MC.Archived {
+					if _, ok := b.Archived[target]; !ok {
+						t.Fatalf("r4's accept-loss archive lacks the bound target %s", target)
+					}
+				}
+				la := b.LabArchive
+				if la.NotArchived != in.M5.Image || la.Target != "" || la.Files != 0 || la.InventorySHA256 != "" || len(la.VerifiedInPlace) != 0 || len(la.SpecialNotCopied) != 0 {
+					t.Fatalf("r4's accept-loss lab record %+v", la)
+				}
+				td.LabArchive = LabArchive{}
+				td.Loss = &Loss{Image: la.NotArchived, DecisionSHA256: la.LossDecisionSHA256, BootID: b.BootID, HelperClose: b.HelperClose,
+					RunSSHDRecreated: append([]string{}, b.RunSSHD...), RunningServicesAdded: append([]string{}, b.Services...)}
+				td.Exact = &Exact{VerifiedInPlace: map[string]string{}, Removals: MC.Exact.Removals, KeptSecretLike: MC.Exact.KeptSecretLike}
+			}
 			f := &fixture{t: t, host: Identity{m3teardown.Hostname, m3teardown.VMUUID, in.BootID}, fstype: map[string]int64{}, in: &in}
 			f.env = testEnv(filepath.Join(dir, mode), f)
 			f.env.Teardown = td
@@ -94,11 +122,18 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 				os.MkdirAll(f.p(p.Dir), 0o755)
 			}
 			f.mk(d(".", 0, 0, 0o700), td.Stage())
-			// The lab archive is where the purge expects it, and r4's digest
-			// is the purge's labDigest of the copy.
-			live := f.inv(AnchorsOf(in.Name)[3] + "/" + labFS)
-			if b.LabArchive.Target != AnchorsOf(in.Name)[3]+"/"+labFS || labDigest(live) != b.LabArchive.InventorySHA256 {
-				t.Fatalf("r4's lab archive %s (%s) is not the purge's derivation %s", b.LabArchive.Target, b.LabArchive.InventorySHA256, labDigest(live))
+			if loss {
+				// No lab archive: the data anchor holds its owner record only.
+				if names, err := readNames(f.p(AnchorsOf(in.Name)[3])); err != nil || !reflect.DeepEqual(names, []string{teardownAnchorOwner}) {
+					t.Fatalf("r4's accept-loss data anchor holds %v (%v)", names, err)
+				}
+			} else {
+				// The lab archive is where the purge expects it, and r4's digest
+				// is the purge's labDigest of the copy.
+				live := f.inv(AnchorsOf(in.Name)[3] + "/" + labFS)
+				if b.LabArchive.Target != AnchorsOf(in.Name)[3]+"/"+labFS || labDigest(live) != b.LabArchive.InventorySHA256 {
+					t.Fatalf("r4's lab archive %s (%s) is not the purge's derivation %s", b.LabArchive.Target, b.LabArchive.InventorySHA256, labDigest(live))
+				}
 			}
 			before := f.snapshot()
 			sha, p := f.mustPlan()
@@ -114,6 +149,14 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 			}
 			sort.Strings(got)
 			want := []string{"bootstrap-token", "database-url", "enrollment-ticket", "execution-signing-key", "node-identity", "node-issuer-key", "server-ca-key", "server-tls-key"}
+			if loss {
+				// The node identity went with the image.
+				want = []string{"bootstrap-token", "database-url", "enrollment-ticket", "execution-signing-key", "node-issuer-key", "server-ca-key", "server-tls-key"}
+				identity = !identity
+				if len(p.Removals) != len(MC.Exact.Removals) || p.Teardown.LabNotArchived != in.M5.Image || len(p.KeptGuestData) != 0 {
+					t.Fatalf("accept-loss plan: %v, not archived %q, kept guest data %v", removalPaths(p.Removals), p.Teardown.LabNotArchived, p.KeptGuestData)
+				}
+			}
 			if !reflect.DeepEqual(got, want) || !identity {
 				t.Fatalf("removal classes %v (identity %v), want %v: %v", got, identity, want, removalPaths(p.Removals))
 			}

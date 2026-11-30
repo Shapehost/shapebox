@@ -351,6 +351,190 @@ func TestMBBindingIsTheReport(t *testing.T) {
 	}
 }
 
+// TestMCBindingIsTheReport: the M-C binding is r4's w3pp-e4-cold abandon
+// installation on its accept-loss route and the values of the MC-R r4
+// receipt (evidence m5-lab02-mc-20261130-cold-r4/apply/output.txt line 3 =
+// receipt.json) and report, written out; its archive targets are exactly
+// r4's allowlist for that installation (17, none in the data anchor), it
+// binds no lab archive, and its exact rows are the eight required secrets
+// archived outside the image.
+func TestMCBindingIsTheReport(t *testing.T) {
+	defer m3teardown.Use(m3teardown.Current)
+	if err := MC.bind(); err != nil {
+		t.Fatal(err)
+	}
+	if MC.Install != m3teardown.InstallM5W3ppColdAbandon || MC.Archive() != "m5-20261127" || MC.Abandon != "w3pp-e4-cold" || MC.Report != "docs/reports/m5-lab02-mc-2026-11-28.md" {
+		t.Fatal("M-C is not r4's w3pp-e4-cold abandon installation")
+	}
+	if a := MC.Install.M5.Abandon; a.Cold == nil || !a.Cold.AcceptLoss || !acceptLoss(MC.Install) {
+		t.Fatal("M-C's installation is not the accept-loss route")
+	}
+	// The attach route's record is never bound.
+	if acceptLoss(m3teardown.InstallM5W3ppColdAttachAbandon) {
+		t.Fatal("the attach record is the accept-loss form")
+	}
+	for got, want := range map[string]string{
+		MC.ManifestSHA256:      "6eb82ab6d99d91d82632176b05bdfc157e59f17ede0fbaf621ca5a3c0ca3e169",
+		MC.ReceiptSHA256:       "54dece84e0d54df5622f309f59bb135faf4ed589ca22fb8469aa752157a4b821",
+		MC.JournalSHA256:       "690b69ea714da16000f0c701103e0b81d29aa2d2dd20d257defac3e92e2a4134",
+		MC.DumpSHA256:          "ba92ed3ca1e70346b456f1a68e4f2fb80183acac23e0980ae0597f4c458a356b",
+		MC.Loss.Image:          "/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
+		MC.Loss.DecisionSHA256: "689a63ccef878fecfcadfd6a852661efd22619483d953be7e062eb5d54808bf8",
+		MC.Loss.BootID:         "c1613882-bc6d-4db9-8b52-352ee9565fe3",
+		MC.Loss.HelperClose:    "never-started-after-reboot",
+		MC.TeardownState():     "/opt/agents-cloud-lab/m5-teardown-20261127/state",
+		MC.StateDir():          "/opt/agents-cloud-lab/m5-purge-m5-20261127/state",
+		m3teardown.RuntimeRoot: "/var/lib/agents-cloud/m5-desktop-runtime",
+	} {
+		if got != want {
+			t.Fatalf("binding %q, want %q", got, want)
+		}
+	}
+	if MC.Loss.Image != MC.Install.M5.Image || !reflect.DeepEqual(MC.Loss.RunSSHDRecreated, []string{"plan"}) ||
+		!reflect.DeepEqual(MC.Loss.RunningServicesAdded, []string{"fwupd.service"}) {
+		t.Fatalf("loss %+v", MC.Loss)
+	}
+	if MC.LabArchive != (LabArchive{}) {
+		t.Fatalf("lab archive %+v on the accept-loss route", MC.LabArchive)
+	}
+	targets := map[string]string{}
+	for _, s := range m3teardown.Allowlist() {
+		targets[s.Target] = s.Source
+		if filepathDir(s.Target) == AnchorsOf(MC.Archive())[3] {
+			t.Fatalf("an r4 entry is archived in the data anchor: %s", s.Target)
+		}
+	}
+	if len(targets) != 17 || len(MC.Archived) != 17 {
+		t.Fatalf("%d targets, %d bound", len(targets), len(MC.Archived))
+	}
+	for target := range MC.Archived {
+		if _, ok := targets[target]; !ok {
+			t.Fatalf("bound target %s is not in r4's allowlist", target)
+		}
+	}
+	// M-B's three stages did not exist for the W2″ install.
+	for _, n := range []string{"handoff-stage", "delivery-stage", "g4-fault"} {
+		if _, ok := MC.Archived[AnchorsOf(MC.Archive())[1]+"/"+n]; ok {
+			t.Fatalf("M-C binds %s", n)
+		}
+	}
+	if !reflect.DeepEqual(m3teardown.Anchors, AnchorsOf(MC.Archive())) {
+		t.Fatal("anchors")
+	}
+	x := MC.Exact
+	if x == nil || x.VerifiedInPlace == nil || len(x.VerifiedInPlace) != 0 || len(x.SpecialFiles) != 0 || x.KeptSecretLike == nil || len(x.KeptSecretLike) != 0 {
+		t.Fatalf("exact %+v", x)
+	}
+	// The removals: every required secret archived outside the lab
+	// filesystem, at the M-C anchors; none in the data anchor.
+	etc, varlib := AnchorsOf(MC.Archive())[0], AnchorsOf(MC.Archive())[2]
+	wantRemovals := map[string]string{
+		etc + "/services-configuration/ticket":                          "enrollment-ticket",
+		etc + "/input-configuration/ticket":                             "enrollment-ticket",
+		etc + "/control-plane-configuration/private/bootstrap.token":    "bootstrap-token",
+		etc + "/control-plane-configuration/private/database-url":       "database-url",
+		etc + "/control-plane-configuration/private/execution.key":      "execution-signing-key",
+		etc + "/control-plane-configuration/private/node-ca/ca-key.pem": "node-issuer-key",
+		etc + "/control-plane-configuration/private/server-key.pem":     "server-tls-key",
+		varlib + "/server-ca/ca-key.pem":                                "server-ca-key",
+	}
+	if !reflect.DeepEqual(x.Removals, wantRemovals) {
+		t.Fatalf("removals %v", x.Removals)
+	}
+	for _, s := range Secrets() {
+		if !s.Required || s.Source == LabSource {
+			continue
+		}
+		hit := false
+		for p, c := range x.Removals {
+			hit = hit || (c == s.Class && p == targets2(targets, s.Source)+"/"+s.Rel)
+		}
+		if !hit {
+			t.Fatalf("required %s/%s not bound", s.Class, s.Rel)
+		}
+	}
+	// M-C binds its own archive, stage and teardown state.
+	for _, o := range []*Teardown{MA, MB} {
+		if MC.Archive() == o.Archive() || MC.StateDir() == o.StateDir() || MC.TeardownState() == o.TeardownState() {
+			t.Fatalf("M-C binds %s's archive", o.Name)
+		}
+	}
+}
+
+// targets2 is the archive target of an allowlisted source.
+func targets2(targets map[string]string, source string) string {
+	for tg, src := range targets {
+		if src == source {
+			return tg
+		}
+	}
+	return ""
+}
+
+// TestLossBindingChecks: the accept-loss binding is exact at check: only
+// on the accept-loss installation, never with a lab archive, verified
+// images, special files or a data-anchor removal; and no other binding
+// may carry it.
+func TestLossBindingChecks(t *testing.T) {
+	clone := func() *Teardown {
+		td := *MC
+		l := *MC.Loss
+		l.RunSSHDRecreated = append([]string(nil), MC.Loss.RunSSHDRecreated...)
+		l.RunningServicesAdded = append([]string{}, MC.Loss.RunningServicesAdded...)
+		td.Loss = &l
+		x := *MC.Exact
+		x.VerifiedInPlace, x.Removals = map[string]string{}, map[string]string{}
+		for k, v := range MC.Exact.Removals {
+			x.Removals[k] = v
+		}
+		x.KeptSecretLike = []string{}
+		td.Exact = &x
+		return &td
+	}
+	if err := clone().check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(td *Teardown){
+		"no loss binding":        func(td *Teardown) { td.Loss = nil },
+		"attach installation":    func(td *Teardown) { td.Install = m3teardown.InstallM5W3ppColdAttachAbandon },
+		"lab archive bound":      func(td *Teardown) { td.LabArchive = MB.LabArchive },
+		"lab archive files only": func(td *Teardown) { td.LabArchive.Files = 1 },
+		"image empty":            func(td *Teardown) { td.Loss.Image = "" },
+		"image another path":     func(td *Teardown) { td.Loss.Image = "/var/lib/agents-cloud/other.xfs" },
+		"decision not hex":       func(td *Teardown) { td.Loss.DecisionSHA256 = "689a63cc" },
+		"boot not a uuid":        func(td *Teardown) { td.Loss.BootID = "c1613882" },
+		"helper close empty":     func(td *Teardown) { td.Loss.HelperClose = "" },
+		"run sshd record unset":  func(td *Teardown) { td.Loss.RunSSHDRecreated = nil },
+		"services record unset":  func(td *Teardown) { td.Loss.RunningServicesAdded = nil },
+		"no exact rows":          func(td *Teardown) { td.Exact = nil },
+		"verified map unset":     func(td *Teardown) { td.Exact.VerifiedInPlace = nil },
+		"verified image bound":   func(td *Teardown) { td.Exact.VerifiedInPlace["linux-images/c/root.ext4"] = strings.Repeat("a", 64) },
+		"special file bound":     func(td *Teardown) { td.Exact.SpecialFiles = MB.Exact.SpecialFiles[:1] },
+		"lab removal bound": func(td *Teardown) {
+			td.Exact.Removals[AnchorsOf(MC.Archive())[3]+"/"+labFS+"/service-agent/identity.json"] = "node-identity"
+		},
+		"data anchor removal bound": func(td *Teardown) { td.Exact.Removals[AnchorsOf(MC.Archive())[3]+"/x"] = "server-ca-key" },
+		"no removals":               func(td *Teardown) { td.Exact.Removals = map[string]string{} },
+		"kept list unset":           func(td *Teardown) { td.Exact.KeptSecretLike = nil },
+		"journal unfilled":          func(td *Teardown) { td.JournalSHA256 = "" },
+		"no archive targets":        func(td *Teardown) { td.Archived = nil },
+	} {
+		td := clone()
+		edit(td)
+		if err := td.check(); err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+	}
+	// A binding that copied its lab filesystem never carries Loss.
+	for _, o := range []*Teardown{MA, MB} {
+		td := *o
+		td.Loss = MC.Loss
+		if err := td.check(); err == nil || !strings.Contains(err.Error(), "accept-loss binding") {
+			t.Fatalf("%s with a loss binding: %v", o.Name, err)
+		}
+	}
+}
+
 // TestExactBindingChecks: a malformed exact binding refuses at check.
 func TestExactBindingChecks(t *testing.T) {
 	clone := func() *Teardown {
@@ -408,10 +592,13 @@ func TestTeardownsAndLookup(t *testing.T) {
 	if t3, err := Lookup("m-b"); err != nil || t3 != MB {
 		t.Fatal("m-b")
 	}
+	if t4, err := Lookup("m-c"); err != nil || t4 != MC {
+		t.Fatal("m-c")
+	}
 	if t2, err := Lookup("w6"); err != nil || t2 != W6 {
 		t.Fatal("w6")
 	}
-	if names := teardownNames(); !reflect.DeepEqual(names, []string{"m-a", "m-b", "w6"}) {
+	if names := teardownNames(); !reflect.DeepEqual(names, []string{"m-a", "m-b", "m-c", "w6"}) {
 		t.Fatalf("teardowns %v", names)
 	}
 	if _, err := Lookup("m3"); err == nil {
@@ -425,6 +612,15 @@ func TestTeardownsAndLookup(t *testing.T) {
 	}
 	if err := MB.check(); err != nil {
 		t.Fatal(err)
+	}
+	if err := MC.check(); err != nil {
+		t.Fatal(err)
+	}
+	// Only M-C binds the accept-loss shape.
+	for _, td := range Teardowns {
+		if (td.Loss != nil) != (td == MC) {
+			t.Fatalf("teardown %s accept-loss binding", td.Name)
+		}
 	}
 	// Every filled binding after M-A carries its exact rows (M-A's part L ran
 	// before they existed); W6 must add them with its values.
@@ -456,9 +652,12 @@ func TestTeardownsAndLookup(t *testing.T) {
 		}
 		seen[td.Name] = true
 	}
-	// A filled W6 must bind another archive than M-A's and M-B's (anchors and stage).
-	if W6.Install != nil && (W6.Archive() == MA.Archive() || W6.Archive() == MB.Archive()) {
-		t.Fatal("W6 binds M-A's or M-B's archive")
+	// A filled W6 must bind another archive than M-A's, M-B's and M-C's (anchors and stage).
+	if W6.Install != nil && (W6.Archive() == MA.Archive() || W6.Archive() == MB.Archive() || W6.Archive() == MC.Archive()) {
+		t.Fatal("W6 binds M-A's, M-B's or M-C's archive")
+	}
+	if !strings.Contains(W6.Report, "REV_S4") || !strings.Contains(W6.Pending[0], "REV_S4") {
+		t.Fatalf("W6 is not re-pointed to the REV_S4 reinstall: %q %q", W6.Report, W6.Pending[0])
 	}
 	if got := AnchorsOf("x"); !reflect.DeepEqual(got, []string{"/etc/.agents-cloud-recovery-x", "/opt/.agents-cloud-recovery-x", "/var/lib/.agents-cloud-recovery-x", "/var/lib/agents-cloud/.recovery-x"}) {
 		t.Fatalf("anchors %v", got)

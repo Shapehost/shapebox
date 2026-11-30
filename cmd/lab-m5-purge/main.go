@@ -1,8 +1,9 @@
 // Command lab-m5-purge is the one-run, allowlisted purge of the secret files
 // that an M5 teardown (internal/m3teardown revision r4) archived on lab02
-// (M5-H9 = archive then purge): the M-A and M-B abandon teardowns ("m-a",
-// "m-b") and, once its values are pinned, the W6 teardown of the REV_S3
-// reinstall ("w6"). See internal/m5purge and
+// (M5-H9 = archive then purge): the M-A, M-B and M-C abandon teardowns
+// ("m-a", "m-b", "m-c": M-C on r4's accept-loss route, with no lab
+// filesystem archive) and, once its values are pinned, the W6 teardown of
+// the REV_S4 reinstall ("w6"). See internal/m5purge and
 // docs/runbooks/m5-lab02-installed-transition.md, section "M5-H9: purge of
 // the archived secrets".
 package main
