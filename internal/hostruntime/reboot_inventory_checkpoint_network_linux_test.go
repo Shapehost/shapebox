@@ -344,6 +344,26 @@ func (k *checkpointNetworkCase) otherResume(id string) (ResumeCommand, Checkpoin
 	return c, p
 }
 
+// restage rewrites k's proof, journal and resumed evidence for a stage of
+// the same claim digest with slot's addresses and gateway MAC: a
+// self-consistent journal that restoreStage could not have produced for
+// k's staged claim.
+func (k *checkpointNetworkCase) restage(slot int, gateway string) {
+	a := persistentPoolAddresses(slot)
+	p := k.proof
+	p.Stage.Config, p.Stage.GatewayMAC = a.PersistentNetworkConfig, gateway
+	p.Request.TargetConfig = guestprotocol.NetworkConfig{Slot: slot, GuestCIDR: a.GuestCIDR, Gateway: a.Gateway, MAC: a.MAC, GatewayMAC: gateway}
+	p.Acknowledgement.RequestSHA256 = p.Request.SHA256()
+	p.Acknowledgement.Observed.Config = p.Request.TargetConfig
+	p.Activation.Stage = p.Stage
+	if !checkpointNetworkProofValid(k.c, p) {
+		panic("restaged proof invalid")
+	}
+	k.proof = p
+	k.setJournal("request", "ack", "active")
+	k.resumed[k.id] = ResumeResult{Command: k.c, Status: PersistentStatus{Evidence: Evidence{CheckpointNetwork: &p}}}
+}
+
 // restoreNetworkSecond adds a complete stage-shaped set of another resume
 // of k's owner that no journal binds (N1's unbound form), on slot.
 func restoreNetworkSecond(k *checkpointNetworkCase, digit string, slot int) string {
@@ -559,6 +579,14 @@ func TestRebootInventoryCheckpointNetworkRecordRules(t *testing.T) {
 		{"set_other_owner", func(k *checkpointNetworkCase) {
 			k.routes[k.id] = RecoveryFleetRoute{Owner: strings.Repeat("e", 32), NetworkMode: "restricted_ipv4_egress"}
 		}, func(k *checkpointNetworkCase) string { return k.path("active") }},
+		{"stage_other_slot", func(k *checkpointNetworkCase) {
+			// The journal and the result consistently name the staged
+			// claim's digest but another slot's addresses.
+			k.restage(3, k.proof.Stage.GatewayMAC)
+		}, func(k *checkpointNetworkCase) string { return k.path("request") }},
+		{"stage_other_gateway", func(k *checkpointNetworkCase) {
+			k.restage(k.proof.Request.TargetConfig.Slot, "06:11:22:33:44:77")
+		}, func(k *checkpointNetworkCase) string { return k.path("request") }},
 		{"set_other_claim", func(k *checkpointNetworkCase) {
 			// The set stages another claim than the journal names; the
 			// prepared runtime follows the set.

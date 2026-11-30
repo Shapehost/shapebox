@@ -327,8 +327,8 @@ records these readings of §3.2 for review. None of them is a human question:
 - **Two-forms rule.** A completed journal whose ID has no stage-shaped set (absent,
   ordinary or tombstone form) refuses `checkpoint_network_record`. A stage-shaped set no
   journal binds keeps its N1 refusal. The claim binding is the staged claim's digest
-  alone: it covers the slot and the tap MAC, from which the request's target and the
-  stage's gateway MAC derive.
+  plus the stage fields `restoreStage` derives from the claim (the slot's addresses and
+  the tap MAC as gateway MAC), because the digest does not constrain those fields.
 - **Typed reasons.** `checkpoint_network_record` for any state the writers cannot
   leave, `unfinished_checkpoint_network` for a resume that did not complete, an empty
   directory or a torn record. `restricted_checkpoint_network_history` is retired.

@@ -248,11 +248,12 @@ func (s *recoveryInventorySnapshot) bindRestoreNetwork(owner RecoveryOwnerProfil
 	}
 	staged := phases["staged"]
 	stagedPath := restorePoolPath(id, "staged")
-	if s.files[stagedPath].node.ContentSHA256 != proof.Stage.ClaimSHA256 {
+	// restoreStage derives the stage from the staged claim: its digest,
+	// the slot's addresses and the tap MAC as the gateway MAC. The digest
+	// alone does not constrain the stage's other fields, so a proof that
+	// names this claim with another slot or gateway refuses too.
+	if s.files[stagedPath].node.ContentSHA256 != proof.Stage.ClaimSHA256 || proof.Stage.Config != persistentPoolAddresses(staged.Slot).PersistentNetworkConfig || proof.Stage.GatewayMAC != staged.TapMAC {
 		// The journal names another claim than the one this set staged.
-		// The digest covers the claim's slot and tap MAC, which the
-		// request's target configuration and the stage's gateway MAC
-		// derive from (restoreStage).
 		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointNetworkRecord, Path: requestPath}
 	}
 	p, ok := prepared[id]
