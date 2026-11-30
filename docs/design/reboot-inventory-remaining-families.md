@@ -176,7 +176,8 @@ is answered, the class only preserves.
   `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1284-1295`). The table
   above lists only the sets with an `active` record, so N1 refuses this one as
   `unfinished_restore_network`. N2 decides whether it becomes a form beside the journal
-  of a resume that failed before activation.
+  of a resume that failed before activation. **N2 keeps it refused** (see the N2 status
+  below).
 - **Ordering with #635.** The prune keeps checkpoint owners `owner_fenced`, and D1 keeps
   every stage-shaped set whatever its owner (`internal/hostruntime/tenant_network_retention.go:25-31`).
   So these sets are never tombstoned, and the inventory needs no tombstone form for them. A later prune of
@@ -305,6 +306,30 @@ The implementation records these readings of §3.1 a for review:
   unknown field (`DecodeRecoveryGraph`), and a graph without a restored owner is
   byte-identical. So the version stays, as for P1 and S1.
 
+Status: N2 is built (no migration, no control-plane change). The implementation
+records these readings of §3.2 for review. None of them is a human question:
+
+- **Abandoned restore stays refused.** Every warm resume that stages a claim writes
+  its journal request before it prepares a runtime. So an abandoned set lies beside a
+  partial journal entry, which this section refuses as `unfinished_checkpoint_network`,
+  or beside no entry if the crash came before the request (`unfinished_restore_network`).
+  Accepting the pool form alone would make no root registrable. Accepting it together
+  with the partial journal needs a closed resume outcome that names that journal (an
+  ordinary terminal recovery of a launched, never-acknowledged resume, or a
+  never-launched retirement or abort). No adapter binds a network journal to one yet.
+  When both refuse, the journal's reason is named first.
+- **Empty journal directory.** `checkpointDirectory` makes the directory before the
+  request write, so an empty directory is a writer state of a resume that never wrote
+  its request. It refuses `unfinished_checkpoint_network`, not silently.
+- **Two-forms rule.** A completed journal whose ID has no stage-shaped set (absent,
+  ordinary or tombstone form) refuses `checkpoint_network_record`. A stage-shaped set no
+  journal binds keeps its N1 refusal. The claim binding is the staged claim's digest
+  alone: it covers the slot and the tap MAC, from which the request's target and the
+  stage's gateway MAC derive.
+- **Typed reasons.** `checkpoint_network_record` for any state the writers cannot
+  leave, `unfinished_checkpoint_network` for a resume that did not complete, an empty
+  directory or a torn record. `restricted_checkpoint_network_history` is retired.
+
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
@@ -318,6 +343,11 @@ The implementation records these readings of §3.1 a for review:
   no safety. It would also change the graph schema for every root, including roots
   without the directory, whose graphs P1 leaves byte-identical. S1 is decided separately
   when it is written.
+- **N2 keeps the graph version.** It adds no node kind and no field: the journal
+  records are owner nodes of kinds `intent` and `result`, and the pool records of kind
+  `network`, as §5 foresaw. A graph without a restricted warm resume is byte-identical.
+  An older control plane accepts the graph unchanged, which is safe because it reads no
+  pool or journal record either. An older helper refuses the family by name.
 - **S1 keeps the graph version too (#806, for confirmation in review).** The reason is
   the one above. S1's three node kinds (`snapshot`, `snapshot-export`, `import-abort`) are
   refused by an older CP's `RecoveryGraphNode.valid()`. Their bindings are new `omitempty`
