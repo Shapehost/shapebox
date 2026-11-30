@@ -18,9 +18,11 @@ func TestArguments(t *testing.T) {
 		nil,
 		{"unknown"},
 		{"allowlist"},
-		{"allowlist", "--teardown", "m-c"},
+		{"allowlist", "--teardown", "m-d"},
 		{"plan", "--teardown", "m-b", "--manifest-sha256", sha},
 		{"apply", "--teardown", "m-b"},
+		{"plan", "--teardown", "m-c", "--manifest-sha256", sha},
+		{"apply", "--teardown", "m-c"},
 		{"allowlist", "--teardown", "m-a", "--plan-sha256", sha},
 		{"plan", "--teardown", "m-a"},
 		{"plan", "--teardown", "m-a", "--manifest-sha256", sha},
@@ -72,6 +74,29 @@ func TestAllowlistIsStatic(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "m5-20261120") || strings.Count(out.String(), "exact removal: ") != 9 {
 		t.Fatalf("m-b allowlist:\n%s", out.String())
+	}
+	out.Reset()
+	if err := run([]string{"allowlist", "--teardown", "m-c"}, &out, nowhere); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"teardown: m-c (docs/reports/m5-lab02-mc-2026-11-28.md)", "installation: m5-20261127", "/etc/.agents-cloud-recovery-m5-20261127",
+		"abandon w3pp-e4-cold, accept-loss route", "6eb82ab6d99d91d82632176b05bdfc157e59f17ede0fbaf621ca5a3c0ca3e169",
+		"54dece84e0d54df5622f309f59bb135faf4ed589ca22fb8469aa752157a4b821",
+		"accept-loss: lab image /var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs removed unattached, its contents NOT ARCHIVED (loss decision sha256 689a63ccef878fecfcadfd6a852661efd22619483d953be7e062eb5d54808bf8)",
+		"boot c1613882-bc6d-4db9-8b52-352ee9565fe3, helper close never-started-after-reboot, run_sshd_recreated [plan]",
+		"no lab-fs in /var/lib/agents-cloud/.recovery-m5-20261127 (only owner.json)",
+		"exact: lab archive verified in place, not copied: 0 images; special files not copied: 0; removals: exactly 8 files; kept secret-like names: exactly 0",
+		"exact removal: server-ca-key: /var/lib/.agents-cloud-recovery-m5-20261127/server-ca/ca-key.pem",
+		"exact removal: enrollment-ticket: /etc/.agents-cloud-recovery-m5-20261127/services-configuration/ticket",
+		"/opt/agents-cloud-lab/m5-teardown-20261127/state", "state: /opt/agents-cloud-lab/m5-purge-m5-20261127/state"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("m-c allowlist output omits %q:\n%s", want, out.String())
+		}
+	}
+	// No lab class is offered for removal: nothing of the lab filesystem was archived.
+	if strings.Contains(out.String(), "m5-20261122") || strings.Contains(out.String(), "identity.json") || strings.Contains(out.String(), "lab-fs/") ||
+		strings.Count(out.String(), "exact removal: ") != 8 || strings.Count(out.String(), "remove: ") != 9 {
+		t.Fatalf("m-c allowlist:\n%s", out.String())
 	}
 	out.Reset()
 	if err := run([]string{"allowlist", "--teardown", "w6"}, &out, nowhere); err != nil {
