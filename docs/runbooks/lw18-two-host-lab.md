@@ -39,7 +39,11 @@ design.
 - **Host A**: the node of install A. In tier 1 this is lab02 on parent P. In
   tier 2 it is the first of two dedicated hosts.
 - **Host B**: the new independent host (H-HOST).
-- **CP**: install A's control plane. In tier 1 it runs on lab02.
+- **CP**: install A's control plane. In tier 1 it runs on lab02, so lab02 is
+  both host A and the CP. Every drill that makes a host unavailable must
+  therefore make **host B** the unavailable source in tier 1, with host A as
+  the destination (§8). Powering off lab02 would remove the CP that admits the
+  restore.
 - **Tier 1 / tier 2**: the two options for the second host in the
   [audit, "The second host: what to provide"](../reports/m0-m2-m4-exit-gate-audit-2026-11-30.md#the-second-host-what-to-provide).
   Tier 1 is enough for M2 and M4, and for M0 if the owner accepts lab02 as
@@ -157,19 +161,28 @@ hosts, with receipts that show it.
    - create `reports/` and `runs/` as root:root mode 0700 directories, as in
      [the lab README, "Fresh lab harness storage prerequisites"](../../scripts/lab/README.md#fresh-lab-harness-storage-prerequisites);
    - add our own nftables table only, and change no other ruleset.
-3. **Deliver release N to host B.** Use the same signed archive and the same
+3. **Pre-install slot on host B.** The Linux 100-cycle harness
+   (`service_split_smoke.py`, used by the
+   [release-N 100-cycle runbook](release-n-linux-100-cycle.md)) refuses a host
+   that already has installation paths, a loaded node or helper unit, or the
+   `agents-cloud` account. Run it on host B after the §2 pin and step 2, and
+   **before** step 5, as LW8 runs in slot S0 before
+   install A. In tier 2, reserve the same slot on host A. The cycle result is
+   reported under §7. Running it after the install would need a reviewed
+   installed-product driver, which does not exist today.
+4. **Deliver release N to host B.** Use the same signed archive and the same
    digests as host A (LW1 B.1 and B.2). Check every digest on host B before
    use. A rebuild is not the same release: if the digests differ, stop.
-4. **Node install on host B.** Follow [service install](service-install.md)
+5. **Node install on host B.** Follow [service install](service-install.md)
    and [node enrollment](../node-enrollment-setup.md):
    - the CP issues an enrollment ticket for pool `lab`;
    - host B's agent enrolls over §4's tunnel with the pinned server CA and
      node CA;
    - run the split services (helper as root, node agent as its own account)
      and the same service-split checks as LW1 E.2.
-5. **Ready.** Host B shows Ready, with `artifact_policy_approved` and
+6. **Ready.** Host B shows Ready, with `artifact_policy_approved` and
    `linux_smoke_current` true, within 5 minutes, as in LW1 E.3.
-6. **Reproducibility evidence.** For both hosts:
+7. **Reproducibility evidence.** For both hosts:
    - the install receipts;
    - a digest comparison of every installed artifact (they must be equal);
    - the package lists from §1.2, with differences listed;
@@ -188,19 +201,37 @@ it without a tunnel.
    end is on lab02 itself (preferred, because it touches no shared
    configuration on P), or on P with H-TUN. The CP's node listener is reachable
    from host B only through the tunnel. Expose nothing publicly.
-2. **Keys.** Generate the WireGuard keys on each end, and keep the private
+2. **The listener does not accept tunnel traffic as installed.** The LW1
+   install binds the CP to `127.0.0.1:18443` only, and its server certificate
+   names only `127.0.0.1` (`scripts/lab/release_n_lab02_install.py`, `PORT`,
+   `ORIGIN`, `cp_config()`, `server_ca()`). A route to lab02's tunnel address
+   alone therefore reaches nothing, and a node that dials the tunnel address
+   fails certificate verification. Before §3 step 5, one of these must be
+   reviewed and in place. Neither exists today:
+   - **(a) Loopback-preserving forward, no install change.** On host B, a
+     supervised forward from host B's `127.0.0.1:18443` to lab02's
+     `127.0.0.1:18443`, carried over the tunnel. For example, an SSH local
+     forward to a restricted account with `permitopen="127.0.0.1:18443"`, the
+     same pattern as LW1's `route-account`. The node's `server_url` is then
+     `https://127.0.0.1:18443`, so the certificate still matches. The forward
+     needs its own systemd unit on host B with restart, and its own review.
+   - **(b) Install-tool change.** A reviewed install-tool change that adds a
+     listener on the tunnel address and a certificate SAN for it. This changes
+     install A's shape, so it belongs to the H-N2 install-shape decisions of
+     LW1, not to this window.
+3. **Keys.** Generate the WireGuard keys on each end, and keep the private
    keys in root-only files outside Git and outside evidence folders. Record
    only the public keys and their SHA-256.
-3. **Allowed IPs.** Allow only the two tunnel addresses and the CP's node
+4. **Allowed IPs.** Allow only the two tunnel addresses and the CP's node
    listener port. The tunnel does not carry guest traffic, and it is not a
    route between the guest networks of the two hosts.
-4. **MTU.** Set the MTU explicitly, then check it with a do-not-fragment
+5. **MTU.** Set the MTU explicitly, then check it with a do-not-fragment
    probe of the TLS record size.
-5. **Measure the link.** Before enrollment, and again at each window: RTT
+6. **Measure the link.** Before enrollment, and again at each window: RTT
    (p50/p95 of 100 probes), loss, and the CP's TLS handshake time measured
    from host B. These numbers are part of the M0 record, because every two-host
    latency includes them.
-6. **Failure behaviour (observe, do not assume).** Bring the tunnel down for
+7. **Failure behaviour (observe, do not assume).** Bring the tunnel down for
    longer than the heartbeat bound on purpose, once, with no workload on host
    B. Record:
    - how host B's node state changes in the inventory;
@@ -209,9 +240,9 @@ it without a tunnel.
 
    This rehearses the partition case that M5-06 §4.4 calls C6 ("do not launch
    a second copy").
-7. Tier 2: put both hosts on a private link in one datacenter, and move the
+8. Tier 2: put both hosts on a private link in one datacenter, and move the
    CP to a host that both nodes reach without NAT. This section then reduces
-   to steps 3–6.
+   to steps 4–7, and option (b) of step 2 becomes the normal listener.
 
 ## §5 Object store
 
@@ -269,7 +300,7 @@ and fill it as follows:
 |---|---|
 | Two-host run instructions | This page, as drilled, with every deviation recorded |
 | Exact dependency matrix | §1.2 for both hosts. This adds the Host B column to the [baseline report](../reports/m0-baseline-and-compatibility-2026-11-17.md), plus the facts that report lists as not recorded |
-| 100 Linux cycles | [Release-N Linux 100-cycle](release-n-linux-100-cycle.md) on host B (and on host A in tier 2), after the §2 pin |
+| 100 Linux cycles | [Release-N Linux 100-cycle](release-n-linux-100-cycle.md) on host B (and on host A in tier 2), in the pre-install slot of §3 step 3, after the §2 pin |
 | 100 Android cycles | [Android managed acceptance](android-managed-acceptance.md) on host B: cold run, then 2 cycles, then 100. Host B must pass `admit()` of `scripts/lab/android_managed_contract.py` |
 | Latency and resource measurements | The M0 baseline measurement tools ([PR #854](https://github.com/ccycv/agents-cloud/pull/854), NOT DRILLED): cold and cached boot timing per image, and terminal and desktop latency through the product route. Both need the §2 pin to run on host B. Record the §4 link numbers beside them |
 | Failure analysis | Every failed run kept and diagnosed before a rerun (M0 gate: "without unexplained state loss") |
@@ -289,12 +320,18 @@ inputs, not the steps.
    on both hosts. Hostile-guest isolation across hosts with the
    [LW6](lw6-hostile-guest-network.md) probes. LNX-18 and LNX-19 stay blocked
    on decision N3.
-2. **M4-02 (SNP-04).** Publish a verified snapshot from host A to §5's store.
-   Make host A unavailable with H-PWR. Restore on host B. Corruption and
+2. **M4-02 (SNP-04).** In tier 1: publish a verified snapshot from **host B**
+   to §5's store, make host B unavailable with H-PWR, and restore on host A,
+   where the CP keeps running. In tier 2, with the CP on neither node, either
+   direction works. Corruption and
    missing-object refusals are as in [LW9](object-store-provider-acceptance.md).
 3. **M5-06 (CKP-08).** Fingerprints, class canary, C2 failover with E1, the
-   tripwire, the C3 refusal, host A's return, tamper and cleanup: in the order
-   of the M5-06 design §9. These run only after its source slices are merged,
+   tripwire, the C3 refusal, the source's return, tamper and cleanup: in the
+   order of the M5-06 design §9. The design's sketch powers off "A". In tier 1,
+   read that as **host B** (the source) and restore on lab02, because lab02
+   carries the CP. In tier 1 a same-class pair also needs the class digests of
+   §1 to match, which a nested lab02 and a bare-metal host B do not (§1.2). So
+   the RAM cases need tier 2 or the owner's M5-06 Q1 answer. These run only after its source slices are merged,
    in release N or a later release on both hosts.
 4. **M0.** §7's cycles and baselines, then the M0-12 review.
 
@@ -308,6 +345,7 @@ Stop, record the state and ask the coordinator when:
 - the tunnel carries anything other than CP node traffic, or the CP becomes
   reachable outside it;
 - a fence target's two UUID views disagree;
+- a drill would power off the host that carries the CP;
 - any harness refuses identity on host B. Do not work around the pin.
 
 **Teardown.** Take down the host B install with the reviewed teardown tool for
