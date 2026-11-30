@@ -636,3 +636,21 @@ func TestFailedTransfersAreReleased(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelDuringStalledStepIsCanceled(t *testing.T) {
+	for _, kind := range []Kind{Desktop, File} {
+		t.Run(string(kind), func(t *testing.T) {
+			g := newFakeGateway(t)
+			g.afterSteps, g.stall = 1, true
+			s := spec(kind)
+			s.Duration, s.StepTimeout = time.Minute, 5*time.Second
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// The second step stalls for 1.5 s; cancel well inside it.
+			time.AfterFunc(400*time.Millisecond, cancel)
+			if r := Run(ctx, g.client(t), s); r.Error != "canceled" || r.Steps != 1 {
+				t.Fatalf("result %+v", r)
+			}
+		})
+	}
+}
