@@ -68,8 +68,8 @@ func CollectInventory(root, node string) (Inventory, error) {
 		{KindNetns, func() ([]string, error) { return netns(at("run/netns"), at("proc")) }},
 		{KindTap, func() ([]string, error) { return taps(at("sys/class/net")) }},
 		{KindCgroup, func() ([]string, error) { return cgroups(at("sys/fs/cgroup")) }},
-		{KindLoop, func() ([]string, error) { return blockDevices(at("sys/block"), "loop", "loop/backing_file") }},
-		{KindDM, func() ([]string, error) { return blockDevices(at("sys/block"), "dm-", "dm/name") }},
+		{KindLoop, func() ([]string, error) { return blockDevices(at("sys/block"), "loop/backing_file") }},
+		{KindDM, func() ([]string, error) { return blockDevices(at("sys/block"), "dm/name") }},
 		{KindMount, func() ([]string, error) { return mounts(at("proc/self/mountinfo")) }},
 	}
 	for _, s := range steps {
@@ -179,19 +179,17 @@ func cgroups(root string) ([]string, error) {
 	return out, err
 }
 
-// blockDevices lists block devices named prefix* that expose attr; the
-// identity is the device name and the attribute's first line, so a loop
+// blockDevices lists block devices that expose attr (only bound loop
+// devices have loop/backing_file; only device-mapper devices have dm/name).
+// The identity is the device name and the attribute's first line, so a loop
 // device bound to another file counts as a different object.
-func blockDevices(dir, prefix, attr string) ([]string, error) {
+func blockDevices(dir, attr string) ([]string, error) {
 	e, err := readDirOptional(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, d := range e {
-		if !strings.HasPrefix(d.Name(), prefix) {
-			continue
-		}
 		b, err := os.ReadFile(filepath.Join(dir, d.Name(), attr))
 		if err != nil {
 			// An unbound loop device has no backing_file.

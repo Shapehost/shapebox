@@ -131,8 +131,8 @@ func TestStateCanaryLossIsTyped(t *testing.T) {
 			}
 		}, StateRAMChanged, "checkpoint_cycle"},
 		{"ram process lost after checkpoint", Mix{Create: 1, CheckpointCycle: 3}, "resume", func(g *fakeGuest) { g.proc = map[string]bool{} }, StateRAMProcessLost, "checkpoint_cycle"},
-		{"disk missing after restore", Mix{Create: 1, SnapshotRestore: 3}, "restore", func(g *fakeGuest) { g.disk = map[string]string{} }, StateDiskMissing, "snapshot_restore"},
-		{"disk changed after restore", Mix{Create: 1, SnapshotRestore: 3}, "restore", func(g *fakeGuest) {
+		{"disk missing after restore", Mix{Create: 1, SnapshotRestore: 3, Delete: 1}, "restore", func(g *fakeGuest) { g.disk = map[string]string{} }, StateDiskMissing, "snapshot_restore"},
+		{"disk changed after restore", Mix{Create: 1, SnapshotRestore: 3, Delete: 1}, "restore", func(g *fakeGuest) {
 			for p := range g.disk {
 				g.disk[p] = "y"
 			}
@@ -365,6 +365,27 @@ func TestStateCanaryLossPreservesMachine(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.machines[p.Kept[0].MachineID] == nil {
 		t.Fatal("kept machine was drained")
+	}
+}
+
+func TestNoVerificationAfterAFailedLifecycleStep(t *testing.T) {
+	// A start or resume that failed leaves nothing to verify: no canary
+	// command runs on a machine that is not running.
+	for _, action := range []string{"stop_start", "checkpoint_cycle"} {
+		f := newFakeCluster()
+		ctx := context.Background()
+		r, c := drainRunner(t, f, false, nil, nil)
+		r.Cfg.StateCanary = &StateCanary{}
+		r.Cfg.StateCanary.validate()
+		r.Rand = func(int) int { return 0 }
+		r.runAction(ctx, 1, "create")
+		f.failAct = func(_ *fakeCluster, a, _ string) bool { return a == "start" || a == "resume" }
+		r.runAction(ctx, 1, action)
+		for _, e := range eventsOf(t, c.OutputDirectory) {
+			if e.Action == ActionCanaryVerify || (e.Action == ActionCanaryPlant && e.Step != "create") {
+				t.Fatalf("%s: canary event after a failed step: %+v", action, e)
+			}
+		}
 	}
 }
 
@@ -611,7 +632,9 @@ func TestCanaryScriptRAM(t *testing.T) {
 	var planted []int
 	t.Cleanup(func() {
 		for _, p := range planted {
-			syscall.Kill(-p, syscall.SIGKILL)
+			if p > 1 {
+				syscall.Kill(-p, syscall.SIGKILL)
+			}
 		}
 		os.RemoveAll(dir)
 	})
@@ -670,7 +693,9 @@ func TestCanaryScriptRAM(t *testing.T) {
 	if code := shellCanary(t, "ram-verify", dir, "tok3"); code != exitRAMProcessLost {
 		t.Fatalf("foreign pid: %d", code)
 	}
-	for _, bad := range []string{"", "abc\n", "1 2\n", "-1\n"} {
+	// A path that resolves to the canary's /proc entry is still refused:
+	// the pid file must hold a plain number.
+	for _, bad := range []string{"", "abc\n", "1 2\n", "-1\n", "1/../" + strconv.Itoa(p3) + "\n", "self\n"} {
 		os.WriteFile(filepath.Join(dir, "pid"), []byte(bad), 0o600)
 		if code := shellCanary(t, "ram-verify", dir, "tok3"); code != exitRAMProcessLost {
 			t.Fatalf("pid file %q: %d", bad, code)

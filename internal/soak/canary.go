@@ -195,15 +195,16 @@ func (r *Runner) plantRAM(ctx context.Context, w int, step string, m *fleetMachi
 	}
 }
 
-// verify checks m's disk markers and, with ram, its RAM canary. It records
-// nothing when m has no planted canary to check.
-func (r *Runner) verify(ctx context.Context, w int, step string, m *fleetMachine, ram bool) error {
+// verify checks m's disk markers and its live RAM canary, if any (a stop
+// drops the RAM record, and a restored machine starts without one). It
+// records nothing when m has no planted canary to check.
+func (r *Runner) verify(ctx context.Context, w int, step string, m *fleetMachine) error {
 	c := r.canaryOf(m)
 	var ops []string
 	for _, d := range c.disk {
 		ops = append(ops, "disk-verify", d.path, d.sha)
 	}
-	if ram && c.ram != "" {
+	if c.ram != "" {
 		ops = append(ops, "ram-verify", r.Cfg.StateCanary.RAMDirectory, c.ram)
 	}
 	if len(ops) == 0 {
@@ -240,7 +241,7 @@ func (r *Runner) afterStopStart(ctx context.Context, w int, m *fleetMachine) {
 		return
 	}
 	// The stop already dropped the RAM canary record (actAs).
-	if r.verify(ctx, w, "stop_start", m, false) != nil || r.fleet.isKept(m) {
+	if r.verify(ctx, w, "stop_start", m) != nil || r.fleet.isKept(m) {
 		return
 	}
 	r.plantRAM(ctx, w, "stop_start", m)
@@ -249,7 +250,7 @@ func (r *Runner) afterStopStart(ctx context.Context, w int, m *fleetMachine) {
 // afterCheckpointCycle verifies disk markers and the RAM canary after resume.
 func (r *Runner) afterCheckpointCycle(ctx context.Context, w int, m *fleetMachine) {
 	if r.canaryOn() {
-		r.verify(ctx, w, "checkpoint_cycle", m, true)
+		r.verify(ctx, w, "checkpoint_cycle", m)
 	}
 }
 
@@ -261,7 +262,7 @@ func (r *Runner) afterRestore(ctx context.Context, w int, source, restored *flee
 	}
 	disk := r.canaryOf(source).disk
 	r.setCanary(restored, func(c *machineCanary) { c.disk = disk })
-	if r.verify(ctx, w, "snapshot_restore", restored, false) != nil || r.fleet.isKept(restored) {
+	if r.verify(ctx, w, "snapshot_restore", restored) != nil || r.fleet.isKept(restored) {
 		return
 	}
 	r.plantRAM(ctx, w, "snapshot_restore", restored)

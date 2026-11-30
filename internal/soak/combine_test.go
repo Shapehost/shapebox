@@ -25,6 +25,8 @@ type fakeRun struct {
 	events                  []Event
 	finished                int
 	failedFinal, noFinished bool
+	// badFinal marks final samples (by minute) whose scrape failed.
+	badFinal map[int]bool
 }
 
 func at(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
@@ -44,7 +46,7 @@ func writeRun(t *testing.T, r fakeRun) string {
 	}
 	rec.Sample(Sample{Time: at(r.steady), Target: "cp", Phase: PhaseSteady, OK: true, Values: cp(5)})
 	for _, m := range r.final {
-		rec.Sample(Sample{Time: at(m), Target: "cp", Phase: PhaseFinal, OK: !r.failedFinal, Values: cp(r.finalReserved)})
+		rec.Sample(Sample{Time: at(m), Target: "cp", Phase: PhaseFinal, OK: !r.failedFinal && !r.badFinal[m], Values: cp(r.finalReserved)})
 	}
 	ev := r.events
 	if ev == nil {
@@ -163,6 +165,14 @@ func TestCombineChoosesWindowSamples(t *testing.T) {
 	if !rep.Pass {
 		t.Fatalf("two finals:\n%s", Markdown(rep))
 	}
+	// The window starts at each run's first final sample, whether or not
+	// that scrape succeeded: A's later failed final does not move it.
+	a, b = overlapping()
+	a.final, a.badFinal = []int{12, 20}, map[int]bool{20: true}
+	rep, _ = Combine([]string{writeRun(t, a), writeRun(t, b)})
+	if c := check(rep, "reserved_machines"); !rep.Pass || c == nil || c.Final != 1 {
+		t.Fatalf("failed later final: %+v\n%s", c, Markdown(rep))
+	}
 	// A failed final scrape is no evidence.
 	a, b = overlapping()
 	b.failedFinal = true
@@ -228,7 +238,8 @@ func TestCombineRunLevelChecks(t *testing.T) {
 		var info RunInfo
 		raw, _ := os.ReadFile(filepath.Join(d, RunFile))
 		json.Unmarshal(raw, &info)
-		info.StateCanary = d == db
+		// Only the earlier run had canaries: the combined run still does.
+		info.StateCanary = d == da
 		raw, _ = json.Marshal(info)
 		os.WriteFile(filepath.Join(d, RunFile), raw, 0o600)
 	}

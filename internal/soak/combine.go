@@ -136,16 +136,20 @@ func Combine(dirs []string) (Report, error) {
 
 	targets, phases := groupSamples(samples)
 	for _, t := range targets {
+		// Without a window no sample is evidence; leak_checks then fails.
 		t.lastBaseline, t.lastFinal = nil, nil
+		if len(w.problems) > 0 {
+			continue
+		}
 		for i := range t.all {
 			s := &t.all[i]
 			if !s.OK {
 				continue
 			}
-			if s.Phase == PhaseBaseline && len(w.problems) == 0 && !s.Time.After(w.base) {
+			if s.Phase == PhaseBaseline && !s.Time.After(w.base) {
 				t.lastBaseline = s
 			}
-			if s.Phase == PhaseFinal && len(w.problems) == 0 && !s.Time.Before(w.final) {
+			if s.Phase == PhaseFinal && !s.Time.Before(w.final) {
 				t.lastFinal = s
 			}
 		}

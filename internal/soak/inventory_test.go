@@ -84,7 +84,9 @@ func (f *nodeFixture) addVM(n int) {
 func TestCollectInventoryReadsEveryKind(t *testing.T) {
 	f := newNodeFixture(t)
 	f.addVM(1)
-	f.dir("proc/self/ns") // non-numeric entries are not processes
+	// Non-numeric /proc entries are not processes, even with a net link.
+	f.dir("proc/self/ns")
+	os.Symlink("net:[4026539999]", filepath.Join(f.root, "proc/self/ns/net"))
 	inv := f.collect("lab02")
 	want := map[ObjectKind][]string{
 		KindNetns:  {"inode:4026531840", "inode:4026532001", "name:vm1"},
