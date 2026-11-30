@@ -57,6 +57,9 @@ func fixedCommand(ctx context.Context, args ...string) error {
 	cmd := exec.CommandContext(ctx, "/usr/sbin/ip", args...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 	cmd.WaitDelay = time.Second
+	if lock := createWindowLock(ctx); lock != nil {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
 	var output serialBound
 	cmd.Stdout = &output
 	cmd.Stderr = &output

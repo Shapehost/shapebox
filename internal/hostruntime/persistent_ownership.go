@@ -166,6 +166,9 @@ func ownershipDir(workspace string, create bool) (*os.File, *os.File, error) {
 			suffix = ".containment.json"
 		} else if strings.HasSuffix(name, ".launched.json") {
 			suffix = ".launched.json"
+		} else if strings.HasSuffix(name, createKernelIntentSuffix) {
+			// N3, LNX-18 (a): a fresh create's kernel intent.
+			suffix = createKernelIntentSuffix
 		}
 		if suffix == "" || !operationPattern.MatchString(strings.TrimSuffix(name, suffix)) {
 			dir.Close()

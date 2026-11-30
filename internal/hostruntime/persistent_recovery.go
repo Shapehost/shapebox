@@ -37,6 +37,12 @@ type RecoveryReceipt struct {
 	CleanupVerified bool             `json:"cleanup_verified"`
 	DisksPreserved  bool             `json:"disks_preserved"`
 	Status          PersistentStatus `json:"status"`
+	// Attribution and AttributionSHA256 name the N3 rule (LNX-18 option (a)
+	// or (b)) under which an interrupted create's unpinned kernel objects
+	// were removed, and the record it rests on. Absent on every other
+	// receipt, so older receipts keep their exact bytes.
+	Attribution       string `json:"attribution,omitempty"`
+	AttributionSHA256 string `json:"attribution_sha256,omitempty"`
 }
 
 // RecoveryCauseInterruptedCreate is the cause of a receipt that retired a
@@ -49,11 +55,20 @@ func (r RecoveryReceipt) Valid() bool {
 	base := r.Version == 1 && r.Scope == "persistent_linux_recovery" && r.RecoveryRequest.Valid() && digestPattern.MatchString(r.ProfileSHA256) && ownershipTime(r.RecoveredAtUTC) && r.CleanupVerified && r.DisksPreserved && r.Status.ValidObservation() && r.Status.State == "stopped" && r.Status.OperationID == r.OperationID && r.Status.CommandSHA256 == r.CommandSHA256 && r.Status.ProfileSHA256 == r.ProfileSHA256 && r.Status.StoppedAt != nil && r.Status.StoppedAt.Equal(r.RecoveredAtUTC)
 	switch r.Cause {
 	case "helper_owner_lost":
-		return base && digestPattern.MatchString(r.PreparedSHA256) && r.Status.StartedSuccessfully()
+		return base && r.Attribution == "" && r.AttributionSHA256 == "" && digestPattern.MatchString(r.PreparedSHA256) && r.Status.StartedSuccessfully()
 	case RecoveryCauseInterruptedCreate:
-		return base && (r.PreparedSHA256 == "" || digestPattern.MatchString(r.PreparedSHA256)) && !r.Status.StartedSuccessfully()
+		return base && validInterruptedAttribution(r.PreparedSHA256, r.Attribution, r.AttributionSHA256) && (r.PreparedSHA256 == "" || digestPattern.MatchString(r.PreparedSHA256)) && !r.Status.StartedSuccessfully()
 	}
 	return false
+}
+
+// validInterruptedAttribution: an N3 attribution exists only for a create
+// that died before its prepared record (LNX-18), and names its record.
+func validInterruptedAttribution(prepared, kind, digest string) bool {
+	if kind == "" {
+		return digest == ""
+	}
+	return prepared == "" && (kind == AttributionKernelIntent || kind == AttributionOperatorEvidence) && digestPattern.MatchString(digest)
 }
 
 type persistentRecoveryIntent struct {
@@ -62,6 +77,9 @@ type persistentRecoveryIntent struct {
 	RecoveryRequest
 	ProfileSHA256  string `json:"profile_sha256"`
 	PreparedSHA256 string `json:"prepared_sha256"`
+	// As in RecoveryReceipt: the N3 attribution an LNX-18 recovery binds.
+	Attribution       string `json:"attribution,omitempty"`
+	AttributionSHA256 string `json:"attribution_sha256,omitempty"`
 }
 type persistentRecoveryProof func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error
 
@@ -73,13 +91,20 @@ type persistentRecoveryProof func(context.Context, Profile, PersistentOwnership,
 // proofs of recoverStopped for a prepared start, with launched nil when the
 // start died before its launched record: the pinned cgroup must then be empty
 // or gone, which proves that no spawned process survives.
+//
+// unpinned is the N3 proof of the LNX-18 window (a create that died between
+// its network namespace and its prepared record): under an attribution
+// (interrupted_create_n3.go) it validates every object of the window by its
+// derived name (drain false) or removes them and releases the network claim
+// (drain true). nil refuses every attributed recovery.
 type interruptedStartProofs struct {
 	absent            func(context.Context, Profile, string) error
 	validate, cleanup func(context.Context, Profile, PersistentOwnership, *LaunchedOwnership) error
+	unpinned          func(context.Context, Profile, string, unpinnedAttribution, bool) error
 }
 
 func (m *PersistentManager) RecoverStopped(ctx context.Context, r RecoveryRequest) (RecoveryReceipt, error) {
-	return m.recoverStoppedWith(ctx, r, validatePersistentRecoveryResources, recoverPersistentResources, &interruptedStartProofs{interruptedStartAbsent, validateInterruptedStartResources, recoverInterruptedStartResources})
+	return m.recoverStoppedWith(ctx, r, validatePersistentRecoveryResources, recoverPersistentResources, &interruptedStartProofs{absent: interruptedStartAbsent, validate: validateInterruptedStartResources, cleanup: recoverInterruptedStartResources, unpinned: interruptedUnpinnedResources})
 }
 
 // recoverStopped retires only a start that published its started record; an
@@ -108,6 +133,13 @@ func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRe
 		return zero, e
 	}
 	defer lock.Close()
+	// N3, LNX-19: a zero-length start intent fences history for every owner
+	// on the host; the rule discards it before history is read.
+	if interrupted != nil {
+		if handled, e := m.discardEmptyStartIntent(ctx, r, interrupted.absent); handled {
+			return zero, e
+		}
+	}
 	history, e := m.historyForRecovery(r.OperationID)
 	if e != nil {
 		return zero, e

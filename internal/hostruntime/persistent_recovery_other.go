@@ -17,3 +17,6 @@ func validateInterruptedStartResources(context.Context, Profile, PersistentOwner
 func recoverInterruptedStartResources(context.Context, Profile, PersistentOwnership, *LaunchedOwnership) error {
 	return ErrRecoveryRequired
 }
+func interruptedUnpinnedResources(context.Context, Profile, string, unpinnedAttribution, bool) error {
+	return ErrRecoveryRequired
+}
