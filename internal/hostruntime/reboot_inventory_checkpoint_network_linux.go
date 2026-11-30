@@ -119,7 +119,9 @@ func (s *recoveryInventorySnapshot) inspectCheckpointNetwork(owner RecoveryOwner
 	var ids []string
 	for _, name := range names {
 		parts := strings.Split(strings.TrimPrefix(name, dir+"/"), ".")
-		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "request" && parts[1] != "ack" && parts[1] != "active") {
+		// The ID is checked as a key of resumes below: every resume ID
+		// is an operation ID.
+		if len(parts) != 3 || parts[2] != "json" || (parts[1] != "request" && parts[1] != "ack" && parts[1] != "active") {
 			return nil, refuse(RecoveryRefusalCheckpointNetworkRecord, name)
 		}
 		if entries[parts[0]] == nil {
@@ -143,9 +145,10 @@ func (s *recoveryInventorySnapshot) inspectCheckpointNetwork(owner RecoveryOwner
 			}
 		}
 		c, ok := resumes[id]
-		if !ok || c.Manifest.Network == nil {
-			// Only a claimed warm resume of a restricted checkpoint
-			// writes a journal entry.
+		if !ok {
+			// Only a claimed warm resume writes a journal entry. One of an
+			// unrestricted checkpoint (no manifest network) fails the
+			// request rule below.
 			return nil, refuse(RecoveryRefusalCheckpointNetworkRecord, first)
 		}
 		requestPath, ackPath, activePath := checkpointNetworkPath(owner.OwnerOperationID, id, "request"), checkpointNetworkPath(owner.OwnerOperationID, id, "ack"), checkpointNetworkPath(owner.OwnerOperationID, id, "active")
@@ -174,7 +177,12 @@ func (s *recoveryInventorySnapshot) inspectCheckpointNetwork(owner RecoveryOwner
 		if e != nil {
 			return nil, e
 		}
-		if hasActive && (!hasAck || !checkpointNetworkProofValid(c, active) || active.Stage != intent.Stage || active.Request != intent.Request || active.Acknowledgement != ack) {
+		// A valid proof's request is determined by the command and its
+		// stage, and its acknowledgement by the request and the manifest's
+		// NIC, so equal stages make the proof's request and
+		// acknowledgement equal to the journal's (the live verifier also
+		// compares them).
+		if hasActive && (!hasAck || !checkpointNetworkProofValid(c, active) || active.Stage != intent.Stage) {
 			return nil, refuse(RecoveryRefusalCheckpointNetworkRecord, activePath)
 		}
 		result, completed := resumed[id]

@@ -158,6 +158,12 @@ func TestRebootInventoryCheckpointNetworkAccepted(t *testing.T) {
 		if released {
 			k.setPool(k.id, "intent", "staged", "activation-intent", "active", "released")
 		}
+		// A completed resume of an unrestricted checkpoint has no
+		// journal entry.
+		isolated, _ := k.otherResume(strings.Repeat("0", 32))
+		isolated.Manifest.Network = nil
+		k.resumes[isolated.Identity.OperationID] = isolated
+		k.resumed[isolated.Identity.OperationID] = ResumeResult{Command: isolated}
 		s, err := k.inspect()
 		if err != nil {
 			t.Fatal(err)
@@ -374,14 +380,6 @@ func TestRebootInventoryCheckpointNetworkRecordRules(t *testing.T) {
 	file := func(raw []byte, mode, uid uint32) *recoveryInventoryFile {
 		return &recoveryInventoryFile{raw: raw, node: RecoveryGraphNode{UID: uid, Mode: mode, Size: int64(len(raw)), ContentSHA256: generationDigest(raw)}}
 	}
-	reencode := func(k *checkpointNetworkCase, phase string, change func(map[string]any)) {
-		var v map[string]any
-		if e := json.Unmarshal(k.journal[phase], &v); e != nil {
-			panic(e)
-		}
-		change(v)
-		k.journal[phase], _ = json.Marshal(v)
-	}
 	cases := []struct {
 		name  string
 		setup func(*checkpointNetworkCase)
@@ -418,7 +416,9 @@ func TestRebootInventoryCheckpointNetworkRecordRules(t *testing.T) {
 			k.journal["ack"] = append([]byte(" "), k.journal["ack"]...)
 		}, func(k *checkpointNetworkCase) string { return k.path("ack") }},
 		{"unknown_field", func(k *checkpointNetworkCase) {
-			reencode(k, "request", func(v map[string]any) { v["extra"] = 1 })
+			// The writer's bytes with one more member.
+			raw := k.journal["request"]
+			k.journal["request"] = append(append([]byte(nil), raw[:len(raw)-1]...), []byte(`,"extra":1}`)...)
 		}, func(k *checkpointNetworkCase) string { return k.path("request") }},
 		{"unknown_phase", func(k *checkpointNetworkCase) {
 			k.files[checkpointNetworkPath(k.owner, k.id, "rebind")] = file(k.journal["ack"], 0600, 0)
@@ -460,10 +460,10 @@ func TestRebootInventoryCheckpointNetworkRecordRules(t *testing.T) {
 			k.setJournal("request", "active")
 		}, func(k *checkpointNetworkCase) string { return k.path("active") }},
 		{"request_version", func(k *checkpointNetworkCase) {
-			reencode(k, "request", func(v map[string]any) { v["version"] = 2 })
+			k.journal["request"], _ = json.Marshal(checkpointNetworkIntent{2, k.c.ManifestSHA256, k.proof.Stage, k.proof.Request})
 		}, func(k *checkpointNetworkCase) string { return k.path("request") }},
 		{"request_manifest", func(k *checkpointNetworkCase) {
-			reencode(k, "request", func(v map[string]any) { v["manifest_sha256"] = strings.Repeat("e", 64) })
+			k.journal["request"], _ = json.Marshal(checkpointNetworkIntent{1, strings.Repeat("e", 64), k.proof.Stage, k.proof.Request})
 		}, func(k *checkpointNetworkCase) string { return k.path("request") }},
 		{"request_generation", func(k *checkpointNetworkCase) {
 			q := k.proof.Request
@@ -483,6 +483,13 @@ func TestRebootInventoryCheckpointNetworkRecordRules(t *testing.T) {
 			k.journal["ack"], _ = json.Marshal(ack)
 		}, func(k *checkpointNetworkCase) string { return k.path("ack") }},
 		{"active_invalid", func(k *checkpointNetworkCase) {
+			p := k.proof
+			p.Activation.Version = 2
+			k.journal["active"], _ = json.Marshal(p)
+		}, func(k *checkpointNetworkCase) string { return k.path("active") }},
+		{"active_invalid_unfinished", func(k *checkpointNetworkCase) {
+			// Not a writer state even before the result exists.
+			delete(k.resumed, k.id)
 			p := k.proof
 			p.Activation.Version = 2
 			k.journal["active"], _ = json.Marshal(p)
