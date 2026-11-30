@@ -19,7 +19,7 @@ the one gate the base lacked: the teardown planner, an inventory entry point add
 Nothing accepts version 3. Steps 3 to 7 still need the human security review (§9, Q1–Q11).
 
 - **No migration.** Design §5.1 puts the only migration in step 7. The next free number after
-  the base (0085) is 0086, which #821 holds. This change takes none.
+  the base (0085) was 0086, which #821 held. #821 has since merged, and this change takes none.
 - **No wire or on-disk change.** The planner's typed reason is a string in the plan's
   `unattributed` list, which already carries the reader's typed reasons. A plan that would show
   `reboot_registration_v3_unsupported` showed `inventory_refused` before, and both make the plan
@@ -47,7 +47,7 @@ The other `hostruntime` reboot types used outside the package carry no version 3
 - `allowsRoot` and `generationGraphMatches` run only after the gates above;
 - `RetainedRecoveryBinding` has no registration.
 
-#821 (open, CKP-06 D1) adds a version 2 collection variant only. Its `ValidFor` keeps the rule
+#821 (CKP-06 D1, merged into this branch after the re-check) adds a version 2 collection variant only. Its `ValidFor` keeps the rule
 that version 3 never carries it.
 
 ## 2. The change
@@ -106,7 +106,8 @@ test fails. **8 of 8 killed.** No mutant failed to compile.
 
 - Design §7 step 2's TODO is closed, and the status line names this re-check.
 - Register: CKP-05 notes the contract's state. No status changes. The recount from the rows
-  gives 638 rows: open 164, needs-lab-evidence 47, accepted-risk-proposed 49, fixed 378. That
+  gives 639 rows after the base merge, which brought in #821's CKP-99: open 164, needs-lab-evidence 47,
+  accepted-risk-proposed 49, fixed 379. That
   matches the register's totals line.
 - Not done here: steps 3 to 7, which need the §9 security review. Reboot item 6 of the audit
   still needs either those steps plus CKP-05, or an owner decision that a typed refusal across
