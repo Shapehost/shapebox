@@ -15,6 +15,9 @@ The helper code was read at `REV_S4` `1931f0d5`. Helper B4 runs `REV_T4` `98d28e
   is started (`persistent_linux.go:285-289` → `:593-602`). Within it, either the spawn guard `verify(true)`
   (`checkpoint_transition_launch_linux.go:206-226`) refused or `command.Start()` failed. Every earlier
   check had passed, because they are all followed by durable writes that exist.
+
+  The durable state alone does not exclude one later case. A spawned child killed before its launch
+  receipt leaves the same state (§2.1, 3h-early). Timing excludes that case, and it is ranked with 4.
 - **Ranked causes** (§3):
   1. The guard's provenance re-validation refused (`checkpoint_transition_provenance.go:79-99`). Either a
      host observation failed or the root/lane generation or compatibility differed. The helper's child
@@ -125,18 +128,21 @@ In launch order, with the durable effect each step leaves:
 | **3g** | **`stage = "runtime_spawn"` (`persistent_linux.go:285`) → `startGuardedPersistentCommand` (`:593-602`)**, which runs these in order: | **as 3f; on failure the deferred handler sees `prepared.json` and stops only the (non-existent) child (`:175-181`), keeping cgroup, netns, backing and `prepared.json`** | **yes** |
 | | (i) `beforeSpawn` = `verify(true)` (`checkpoint_transition_launch_linux.go:206-226`): `call.Err()` (`:207`), `a.ValidAt` (`:210`), **provenance re-validation** (`:213` → `checkpoint_transition_provenance.go:79-99`: policy/acceptance/pin window `:84-86`, observe root `:87-90`, observe lane `:91-94`, `ErrGenerationConflict` `:95-97`), **payload re-validation** (`:216` → `checkpoint_transition_payload_linux.go:93-114`), **source fence** `claimed=true` (`:219` → `checkpoint_transition_launch_fence_linux.go:16-96`), `a.ValidAt` (`:222`) | | |
 | | (ii) `ctx.Err()` (`persistent_linux.go:599`); (iii) `command.Start()` (`:602`), i.e. clone3 into the runtime cgroup and exec of the copied jailer | | |
-| 3h | Anything after a spawn (API wait up to 10 s at `:303-313`, launch receipt `:315`, snapshot load) | `.launched.json`, or a process in the cgroup | no: no `.launched.json`, cgroup procs 0, no VMM, and the answer came 39 ms after the last helper activity (§2.2), not after a 10 s wait |
+| 3h | A spawn that succeeded, then any failure after it: `PidfdOpen` (`:292`), `firecracker.New` (`:299`), the API wait of up to 10 s (`:303-313`), the launch receipt (`:315`), snapshot load | **3h-early** (`:292`, `:299`, or `:315` after a fast API answer): the error defer kills and reaps the child (`stopOwnedProcess`, `:178`) and keeps the rest. That is **the same durable state as 3g**: `prepared.json`, an empty cgroup, no `.launched.json`. **3h-late** (receipt written): `.launched.json` | 3h-late: no (no `.launched.json`). 3h-early: **not excluded by the durable state**. Only timing excludes it: it needs the whole guard to pass first (§2.2), and the API wait does not end early when the child dies (`waitTick`). It can be told apart by jailer residue under `persistent-disks/8f6031a3…/jails/…/root` (for example `api.socket` or device nodes; §2.4 item 2) |
 
-**Conclusion (hard evidence):** the refusal is 3g. Either the spawn guard refused, or the spawn itself
-failed.
+**Conclusion.** From the durable state alone, the refusal is 3g or 3h-early: the guard refused,
+`Start()` failed, or a spawned child was killed before its launch receipt. The timing in §2.2 favours 3g,
+and within 3g the guard. 3h-early is a fifth candidate, ranked with 4. The ~11 s from CLI start to the
+answer fits: prepare took about 2 s, the CP grant about 0.1 s, and the launch about 7 s, including a
+~1 GiB memory-image copy. A D2 fix must cover 3h-early too: a "spawn-refused" record cannot, but the
+write-ahead spawn intent in §5 does, because 3h-early leaves an intent behind and so goes to ambiguous.
 
-On 3g's failure the guarded boot returns its session as a non-nil backend (`persistent_linux.go:179`).
+On 3g's or 3h-early's failure the guarded boot returns its session as a non-nil backend (`persistent_linux.go:179`).
 So the launch core registers the manager for the owner (`f.managers[owner] = m`) and keeps the
 manager's profile lock (`borrowedLock = false`, `checkpoint_transition_launch_linux.go:276-280`). It
 sets `m.active` to the `resuming` status of `8f6031a3…`, and the failure defer sets only
 `m.session = nil` (`:325-348`). That in-memory state is why helper inspect answers recovery-required. It
-also decides the helper's 02 close (§4.4). The ~11 s from CLI start to the answer fits: prepare took about 2 s, the CP grant about 0.1 s,
-and the launch about 7 s, including a ~1 GiB memory-image copy.
+also decides the helper's 02 close (§4.4).
 
 ### 2.2 Which part of 3g: the helper's child timings (soft evidence)
 
@@ -236,7 +242,7 @@ Each of these needs its own reviewed read-only payload. None needs a `private/` 
 2. **Helper-side names** under owner `4e17ad4d…`. Confirm in `persistent-checkpoints/` that
    `8f6031a3….transition-execution.json` and `….transition-resume-intent.json` are present and
    `….transition-resumed.json` is absent; that the checkpoint store ownership phase is `transition_claimed`;
-   and the `persistent-disks/8f6031a3…/` inventory (names, sizes, owners). This confirms 3d–3f.
+   and the `persistent-disks/8f6031a3…/` inventory (names, sizes, owners). This confirms 3d–3f. Jailer residue in the jail root (`api.socket`, device nodes) would show 3h-early (a child was spawned); its absence supports 3g.
 3. **Network objects of the target.** Check `/run/netns/ac-persistent-8f6031a3…`, host link
    `acpo8f6031a362`, the nft table `acpn_8f6031a36244`, the pool record's state (staged versus active)
    and the owner's `checkpoint-network/8f6031a3….request.json`. This confirms `runtime_network`
