@@ -1,8 +1,10 @@
 # Recovery from a suspend that fails after Pause (design, CKP-105 follow-up)
 
-Status: **Proposed.** This is a design only. This PR changes no code, migration, wire format or
-on-disk format. Decisions that belong to the human owner are in §8, and every section that
-depends on one is marked **HUMAN**.
+Status: **Proposed; slices S0 and S1 implemented in
+[#850](https://github.com/ccycv/agents-cloud/pull/850) (open, not reviewed).** S2–S6 are not
+implemented. #791 was design only. Decisions that belong to the human owner are in §8, and
+every section that depends on one is marked **HUMAN**. Q1–Q6 are still open. §10 records how
+S0 and S1 were built.
 
 Base: `codex/network-retention-integration` at `6a969415` (#784 merged as `ff9f4ad5`). Every
 `path:line` citation is against that commit, and still holds at `c4dbe458` (#790 changed only
@@ -721,3 +723,57 @@ runbook. Those windows use a frozen release that contains the slice.
 - [failed-installation-teardown.md](failed-installation-teardown.md) (CKP-02): unchanged (§5).
 - SEC-15 ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)): the two new scopes join
   the replay matrix, so S2 and S3 extend its tests.
+
+## 10. Implementation status (S0, S1)
+
+[#850](https://github.com/ccycv/agents-cloud/pull/850) builds S0 and S1 on
+`codex/network-retention-integration` at `b70c904d`. It decides none of Q1–Q6.
+
+**S0** (test-only; nothing calls it):
+
+- `classifySuspendResidue` (`internal/hostruntime/checkpoint_suspend_residue.go`) and its
+  durable reader (`checkpoint_suspend_residue_linux.go`).
+- `checkpoint.Reader.PublicationTrace`. It reads the trace without the store lock and without
+  the orphan sweep.
+- A table that gives every return after the intent its class. Named tests cover the five
+  §7 mutants.
+- A process-death test at every Publish boundary.
+- `testdata/firecracker-api-serialization.json`, which pins S0(a) to v1.16.0 and the lab
+  binary digest. Every Firecracker version the helper accepts must equal the pin, or a
+  source-scan test fails.
+- A real-Firecracker test of S0(a) and S0(b). It skips without KVM and the artifacts, so it has
+  not run yet. S0(c) needs Q3.
+
+**S1:**
+
+- The eleven stages of §6 and the class `intent_retained`.
+- The cause header on the suspend 409.
+- The typed lookup answer `persistent_runtime_suspend_unsettled`.
+- The node stops after a retained cause and reports `suspend-failure` once.
+- Migration 0086, the `suspend_failure` column. The number is provisional, because #821 also
+  proposes 0086.
+- The `vmctl user checkpoint` field. It shows only the stage and class.
+- The alert `AgentsCloudCheckpointSuspendUnsettled`.
+
+**Differences from the text above:**
+
+- **Retry refusal of a create-operation source.** For such a source, the retained-intent retry
+  refused at `transitionSuspendParent` (`persistent_checkpoint_manager.go:95`), not at
+  `:98-101`, so the refusal was untyped. That is the W3″ path. The retained-intent check now
+  runs first. Only the error type changes: every case that refused still refuses.
+- **When the node stops retrying.** It stops after any cause that leaves the intent retained:
+  any of the eleven stages, or `intent_retained`. §6 says "after `intent_retained`". The
+  stricter reading keeps the node from looping on `suspend-authorize`, which fails once
+  `runtime_current` expires (W3″ from 16:34Z).
+- **Where the node keeps its record.** The node keeps its retained-suspend record in a separate
+  directory, `checkpoint-suspend-failures/`. The strictly decoded checkpoint journal is not
+  changed.
+- **Capture staging ownership.** R1 requires the capture staging to be owned by the helper, not
+  by the runtime uid. The helper creates those files.
+- **Class in the lookup answer.** The `class` (and `stage`) in the lookup answer is the
+  failure cause that this helper process saw. After a helper restart it is `unknown`. The
+  residue class comes with the S2 probe.
+- **What the alert measures.** It fires when a checkpoint has been `suspending` for more than
+  5 minutes, measured from the checkpoint's admission. `suspend_recovery_required` does not
+  exist until S2.
+
