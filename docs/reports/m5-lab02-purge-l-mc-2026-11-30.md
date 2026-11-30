@@ -108,7 +108,8 @@ every item (`precheck-l1.txt`, `precheck-l3.txt`, `precheck-l4.txt`,
 - AC power and `SleepDisabled 1`;
 - the lid is closed with `AppleClamshellCausesSleep = Yes`. D6 covers this:
   `disablesleep` keeps the Mac awake with the lid closed, as in MC-R r4;
-- `pmset -g systemstate` lists `CPU Graphics Audio Network`;
+- `pmset -g systemstate` lists Graphics among its capabilities (`graphics=yes`;
+  `precheck.sh` checks only for Graphics);
 - the newest `Sleep`/`DarkWake`/`Wake` line is from 2026-11-27 06:56:27Z,
   more than 30 minutes old and before the window. There is no such line
   during the window. The newest Thermal line is also from 27 November;
@@ -425,7 +426,8 @@ The gate was reopened at 15:17:17Z.
 | 15:15:45–15:15:48 | L.5 apply |
 | 15:15:55 / 15:16:03 | L.6 observe-after / `parent-after.json` |
 | 15:16:16–15:16:25 | `parent-compare` equal |
-| 15:17:17 | close check; caffeinate stopped; gate reopened |
+| 15:16:57 | close check passes (`close-check.txt`) |
+| 15:17:17 | caffeinate stopped; gate reopened |
 
 ## What remains by design
 
