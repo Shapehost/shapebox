@@ -43,3 +43,7 @@ func VerifyReleasedPersistentNetworkHistoryExcept(string, string) error { return
 func (*PersistentNetwork) SetupForRestorePreferringFreshSlot(context.Context, uint32, int) (PersistentNetworkStage, error) {
 	return PersistentNetworkStage{}, ErrRecoveryRequired
 }
+
+func InspectHeldPersistentNetwork(context.Context, string, string) (HeldPersistentNetwork, error) {
+	return HeldPersistentNetwork{}, ErrRecoveryRequired
+}

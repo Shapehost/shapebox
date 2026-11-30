@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"strings"
 )
 
@@ -12,6 +13,18 @@ import (
 // intentionally unsuitable here: it syncs directories and uses current paths.
 // Unreleased old-boot claims remain retained uncertainty, never cleanup proof.
 func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute) error {
+	return s.inspectRetainedNetworkJournal(owner, prepared, routes, nil)
+}
+
+// inspectRetainedNetworkJournal is inspectRetainedNetwork with owner's
+// checkpoint-network journal (CKP-06 N2): a stage-shaped set its journal
+// binds is accepted, every bound ID must have one, and an unfinished
+// journal entry refuses after every other pool rule passed. A nil journal
+// binds nothing.
+func (s *recoveryInventorySnapshot) inspectRetainedNetworkJournal(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute, journal *inventoryCheckpointNetwork) error {
+	if journal == nil {
+		journal = &inventoryCheckpointNetwork{}
+	}
 	const base = "persistent-network"
 	if d, ok := s.dirs[base]; ok && (d.UID != 0 || d.GID != s.dirs["fleet"].GID || d.Mode != 0700) {
 		return inventoryFailure("network directory identity")
@@ -50,9 +63,9 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 	for id, phases := range records {
 		if restorePoolSet(phases) {
 			// A restore's stage-shaped set (CKP-06 N1). It is classified
-			// and bound here, and refused below until N2 or R1 binds its
-			// provenance.
-			refusal, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links)
+			// here, accepted when owner's checkpoint-network journal binds
+			// it (N2), and otherwise refused below.
+			refusal, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links, journal.bound)
 			if e != nil {
 				return e
 			}
@@ -187,6 +200,18 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 		s.edge("command_parent", name, s.routePath(id))
 		s.edge("command_parent", "fleet/"+owner.OwnerOperationID+"/persistent-ownership/"+id+".prepared.json", name)
 	}
+	var unmatched []string
+	for id := range journal.bound {
+		if !restorePoolSet(records[id]) {
+			// A journal entry without its stage-shaped set: the ID's pool
+			// set is absent or of another form.
+			unmatched = append(unmatched, checkpointNetworkPath(owner.OwnerOperationID, id, "active"))
+		}
+	}
+	if len(unmatched) > 0 {
+		sort.Strings(unmatched)
+		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointNetworkRecord, Path: unmatched[0]}
+	}
 	for id, p := range prepared {
 		_, tombstoned := tombstones[id]
 		if p.NetworkMode == "restricted_ipv4_egress" && records[id] == nil && !tombstoned {
@@ -195,6 +220,9 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 		if p.NetworkMode == "isolated_no_nic" && (records[id] != nil || tombstoned) {
 			return inventoryFailure("no-NIC runtime has network claim")
 		}
+	}
+	if journal.unfinished != nil {
+		return journal.unfinished
 	}
 	if pending != nil {
 		return pending

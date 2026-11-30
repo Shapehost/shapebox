@@ -78,7 +78,10 @@ those, restore first asks `pg_restore --list` to read the archive.
 # Once per key-custody rotation, by the custodian:
 control-plane-recovery generate-wrapping-key --output /CUSTODY/wrapping.key
 control-plane-recovery export-keys --config /etc/agents-cloud/server.json \
-  --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle
+  --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle \
+  --identity-output /CUSTODY/custody-identity-YYYYMMDD.json
+# (optional; the public identity lets scheduled backups report a stale bundle:
+# control-plane-backup-schedule.md#key-bundle-check)
 
 # Each metadata backup (new directory every time):
 control-plane-recovery backup --config /etc/agents-cloud/server.json \

@@ -75,8 +75,9 @@ func suspendingShape(inv Inventory, fleet string, a *AbandonSpec) error {
 	if inv[w].Kind != "dir" || inv[fleet+"/"+a.Owner+".json"].Kind != "file" {
 		return differs(w)
 	}
-	if len(a.OwnerRecords) == 0 || a.SnapshotMemoryBytes <= 0 || a.SnapshotStateMaxBytes <= 0 || a.LiveVMM == nil {
-		return fmt.Errorf("refusing: the abandon shape %s binds no owner record, snapshot output or live VMM", a.Name)
+	uid, gid, bound := a.jailIDs()
+	if len(a.OwnerRecords) == 0 || a.SnapshotMemoryBytes <= 0 || a.SnapshotStateMaxBytes <= 0 || !bound || (a.LiveVMM != nil) == (a.Cold != nil) {
+		return fmt.Errorf("refusing: the abandon shape %s binds no owner record, snapshot output, or exactly one of a live VMM and a post-reset form", a.Name)
 	}
 	ownership := []string{}
 	for _, r := range a.OwnerRecords {
@@ -103,7 +104,7 @@ func suspendingShape(inv Inventory, fleet string, a *AbandonSpec) error {
 	memName, stateName := snapshotOutputs(a)
 	output := func(rel string, ok func(int64) bool) error {
 		r := inv[rel]
-		if r.Kind != "file" || r.UID != a.LiveVMM.UID || r.GID != a.LiveVMM.GID || r.Mode&0o022 != 0 || !ok(r.Size) {
+		if r.Kind != "file" || r.UID != uid || r.GID != gid || r.Mode&0o022 != 0 || !ok(r.Size) {
 			return fmt.Errorf("refusing: the snapshot output %s is not Firecracker's (%s %d:%d %o %d bytes; abandon %s)", rel, r.Kind, r.UID, r.GID, r.Mode, r.Size, a.Name)
 		}
 		return nil
@@ -111,7 +112,10 @@ func suspendingShape(inv Inventory, fleet string, a *AbandonSpec) error {
 	if err := output(jail+"/"+memName, func(n int64) bool { return n == a.SnapshotMemoryBytes }); err != nil {
 		return err
 	}
-	if err := output(jail+"/"+stateName, func(n int64) bool { return n > 0 && n <= a.SnapshotStateMaxBytes }); err != nil {
+	if err := output(jail+"/"+stateName, func(n int64) bool {
+		// The post-reset form binds the size M-C r2 observed exactly.
+		return n > 0 && n <= a.SnapshotStateMaxBytes && (a.Cold == nil || n == a.Cold.SnapshotStateBytes)
+	}); err != nil {
 		return err
 	}
 	allowed := map[string]bool{intent: true, capture: true, jail + "/" + memName: true, jail + "/" + stateName: true}
@@ -133,6 +137,9 @@ func (e *Env) checkSuspendIntent(inv Inventory, a *AbandonSpec) error {
 	r := inv[rel]
 	if r.Kind != "file" || r.UID != e.RootUID || r.Mode != 0o600 || r.Size > 1<<20 {
 		return fmt.Errorf("refusing: the retained suspend intent is not the helper's root 0600 journal record: %s", rel)
+	}
+	if a.Cold != nil && r.Size != a.Cold.SuspendIntentBytes {
+		return fmt.Errorf("refusing: the retained suspend intent %s is %d bytes, not the %d M-C r2 observed (abandon %s)", rel, r.Size, a.Cold.SuspendIntentBytes, a.Name)
 	}
 	raw, err := e.readSmallBounded(labMount()+"/"+rel, r)
 	if err != nil {

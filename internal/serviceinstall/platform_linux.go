@@ -10,6 +10,10 @@ import (
 	"syscall"
 )
 
+// errUnprotectedPath is rootPath's refusal of a component that is not a
+// root-owned, unwritable non-symlink (a planted link or a foreign root).
+var errUnprotectedPath = errors.New("root-owned protected path required")
+
 func rootPath(path string, dir bool) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("absolute clean path required")
@@ -21,7 +25,7 @@ func rootPath(path string, dir bool) error {
 		}
 		st, ok := s.Sys().(*syscall.Stat_t)
 		if !ok || st.Uid != 0 || s.Mode()&os.ModeSymlink != 0 || s.Mode().Perm()&0022 != 0 {
-			return errors.New("root-owned protected path required")
+			return errUnprotectedPath
 		}
 		if dir || p != path {
 			if !s.IsDir() {

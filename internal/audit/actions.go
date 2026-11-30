@@ -50,6 +50,7 @@ var receiptCompletion = &Completion{Outcomes: []Outcome{OutcomeSucceeded}, Detai
 var (
 	userActor = []ActorKind{ActorUser}
 	nodeActor = []ActorKind{ActorNode}
+	cliActor  = []ActorKind{ActorOperatorCLI}
 	succeeded = []Outcome{OutcomeSucceeded}
 	accepted  = []Outcome{OutcomeAccepted}
 )
@@ -62,6 +63,15 @@ var Actions = map[string]Spec{
 	// subject commitments of §4.4 (Q1) and the refusal policy (Q7).
 	"auth.login":  {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
 	"auth.logout": {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
+	// Credential changes (design §1.1). The password change names its
+	// auth_password_changes row and the OIDC unbind its auth_oidc_changes row;
+	// never a password, hash, token, issuer or subject. Unbind is a host CLI
+	// writer with direct database access, so its actor is operator_cli.
+	// Each also revokes every session of the account, recorded as a second
+	// event, auth.session.revoke_all, with the number of sessions it revoked.
+	"auth.password.change":    {TargetKind: "user", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"password_change_id": String}},
+	"auth.oidc.unbind":        {TargetKind: "user", Actors: cliActor, Outcomes: succeeded, Details: map[string]Kind{"change_id": String}},
+	"auth.session.revoke_all": {TargetKind: "user", Actors: []ActorKind{ActorUser, ActorOperatorCLI}, Outcomes: succeeded, Details: map[string]Kind{"sessions_revoked": Int}},
 
 	// Provisioning (design §1.2) through the admin API; each change commits
 	// with its provisioning receipt, the event's operation. The email at
@@ -77,6 +87,16 @@ var Actions = map[string]Spec{
 	"quota.publication.set":  {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"remote_mib": Int, "pending_limit": Int, "previous_remote_mib": Int, "previous_pending_limit": Int}},
 	"node.capacity.set":      {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"vcpus": Int, "memory_mib": Int, "disk_mib": Int, "maintenance": Bool, "resource_policy_sha256": String, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int, "previous_maintenance": Bool, "previous_resource_policy_sha256": String}},
 	"artifact_policy.revoke": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded},
+	// The pool name is free text, so only the manifest digest is kept.
+	"artifact_policy.create": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"manifest_sha256": String}},
+	// Checkpoint transition policies (design §1.2): the policy digest and
+	// its helper pair; the pool name is free text and is not recorded.
+	"transition_policy.create": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"policy_sha256": String, "source_helper_sha256": String, "target_helper_sha256": String}},
+	"transition_policy.revoke": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded},
+	// Template registration (design §1.2): the sizes, the artifact policy,
+	// the network mode and the runtime profile digest. The name and pool are
+	// free text and are not recorded.
+	"template.register": {TargetKind: "template", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"artifact_policy_id": String, "vcpus": Int, "memory_mib": Int, "overhead_mib": Int, "disk_mib": Int, "snapshot_mib": Int, "network_mode": String, "runtime_profile_sha256": String}},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
 	"node.revoke":              {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
@@ -84,6 +104,19 @@ var Actions = map[string]Spec{
 	"enrollment.ticket.cancel": {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}},
 	"enrollment.redeem":        {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"ticket_id": String, "csr_sha256": String}},
 	"qualification.accept":     {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
+
+	// Node certificates (design §1.6). Every event targets the node, so its
+	// identity history reads from one index range. Details hold IDs and
+	// SHA-256 digests only (hex): certificate fingerprints, the CSR digest and
+	// the issuing CA certificate's digest; never a token, its hash, a CSR or a
+	// certificate. A rotation's actor is the node under the certificate it
+	// presented (the predecessor); a recovery redeem is authorized by the
+	// administrator's one-use ticket, so, like enrollment.redeem, its actor is
+	// the node under the new certificate, with the ticket method.
+	"certificate.rotate":          {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"fingerprint": String, "csr_sha256": String, "issuer_sha256": String}},
+	"certificate.recovery.issue":  {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"recovery_id": String, "prior_fingerprint": String, "csr_sha256": String, "ttl_seconds": Int}},
+	"certificate.recovery.redeem": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"recovery_id": String, "prior_fingerprint": String, "fingerprint": String, "csr_sha256": String, "issuer_sha256": String}},
+	"certificate.recovery.cancel": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}, Details: map[string]Kind{"recovery_id": String, "ticket_state": String}},
 
 	// Node CA rotation (OPS-05 K2b, docs/design/authority-key-rotation.md
 	// §6.1). Details hold public identities only: SHA-256 of the CA

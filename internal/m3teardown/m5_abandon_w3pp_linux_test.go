@@ -4,6 +4,7 @@ package m3teardown
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -140,12 +141,18 @@ func newM5W3ppAbandonFixture(t *testing.T) *w3ppFixture {
 	f.host.exeSHA[l.PID] = FirecrackerSHA256
 	f.host.netns = []string{l.Netns, "lab-unrelated"}
 	f.host.fw = FirewallState{NftablesLines: fixtureNftLines}
+	// Its host link is the one interface beyond the boot's forwarding
+	// record (what refused M-C r2's plan before the held exemption).
+	held := fixtureHeldNetwork(l)
+	f.host.fwdHeld = &held
+	f.host.fwdExtra = []string{held.HostLink}
 	// The helper's shutdown fence: the VMM ends, its session's namespace,
 	// table and tap go, the pool records the release; the jail stays.
 	f.host.lab.onStop = map[string]func(){HelperUnit: func() {
 		delete(f.host.procs, l.PID)
 		f.host.netns = []string{"lab-unrelated"}
 		f.host.fw = FirewallState{}
+		f.host.fwdHeld, f.host.fwdExtra = nil, nil
 		if wf.api >= 0 {
 			unix.Close(wf.api)
 			wf.api = -1
@@ -158,6 +165,13 @@ func newM5W3ppAbandonFixture(t *testing.T) *w3ppFixture {
 		}
 	})
 	return wf
+}
+
+// fixtureHeldNetwork is the live VMM's pool allocation as the product
+// creates it (slot 1, as W3″'s suspend command records).
+func fixtureHeldNetwork(l *LiveVMMForm) HeldNetwork {
+	return HeldNetwork{ID: l.HeldClaim, Namespace: l.Netns, Slot: 1, HostLink: "acpo" + l.HeldClaim[:10], HostIfIndex: 9, HostAddress: "10.253.0.5/30",
+		HostTable: "acpn_" + l.HeldClaim[:12], HostPolicySHA256: strings.Repeat("a", 64), NamespacePolicySHA256: strings.Repeat("b", 64), GuestRoute: "10.252.0.4/30 via 10.253.0.6"}
 }
 
 // writeLiveOwner writes the owner's tree as W3″ left it: the launch records,
@@ -231,7 +245,14 @@ func TestM5W3ppAbandonEndToEnd(t *testing.T) {
 	wf := newM5W3ppAbandonFixture(t)
 	a := wf.a
 	intent, _ := os.ReadFile(wf.env.path(wf.owner + "/" + suspendIntentRel(a)))
+	// The unmodified forwarding check refuses the live shape (M-C r2).
+	if err := wf.host.ForwardingPrepared(context.Background()); err == nil || !strings.Contains(err.Error(), "acpo833f570589") {
+		t.Fatalf("the unmodified forwarding check passed the live VMM's host link: %v", err)
+	}
 	sha, m := wf.mustPlan()
+	if held := fixtureHeldNetwork(a.LiveVMM); m.M5.LiveVMM == nil || m.M5.LiveVMM.HeldNetwork == nil || *m.M5.LiveVMM.HeldNetwork != held || wf.host.heldChecks != 1 {
+		t.Fatalf("plan's held network %+v (checks %d)", m.M5.LiveVMM, wf.host.heldChecks)
+	}
 	if m.M5.Abandon == nil || m.M5.Abandon.Name != "w3pp-e4" || len(m.M5.Handoff) != 0 || !reflect.DeepEqual(m.M5.Abandon.CP, expectedAbandonCP(a)) || m.M5.Transition != w3ppAbandonTransition {
 		t.Fatalf("manifest abandon binding %+v", m.M5.Abandon)
 	}
@@ -254,6 +275,10 @@ func TestM5W3ppAbandonEndToEnd(t *testing.T) {
 	r, err := wf.apply(sha)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 00 re-ran the held variant once; 02q and 03 ran the unmodified check.
+	if wf.host.heldChecks != 2 {
+		t.Fatalf("held-network forwarding checks %d, want plan and 00", wf.host.heldChecks)
 	}
 	if r.M5 == nil || r.M5.Abandon == nil || r.M5.HelperClose != helperCloseRecovery || !r.M5.Unmounted || !r.M5.ImageRemoved || len(r.M5.Abandon.Moved) != 2 || len(r.M5.Abandon.Added) != 0 ||
 		!reflect.DeepEqual(r.M5.LiveVMM, m.M5.LiveVMM) || r.Database != DatabaseDrop || r.DatabasePresent {
@@ -439,8 +464,26 @@ func TestM5W3ppAbandonPlanRefusesMutations(t *testing.T) {
 		{"no nftables table", func(wf *w3ppFixture) { wf.host.fw = FirewallState{} }, "host firewall"},
 		{"an iptables rule", func(wf *w3ppFixture) { wf.host.fw.IPv4Rules = 1 }, "host firewall"},
 		{"drain refuses the rest", func(wf *w3ppFixture) { wf.host.lab.exceptErr = errors.New("another owner") }, "without the abandoned"},
+		// The forwarding check's one exemption: exactly the held link.
+		{"an extra host interface", func(wf *w3ppFixture) { wf.host.fwdExtra = append(wf.host.fwdExtra, "veth9") }, "first at interface veth9"},
+		{"an extra interface before the held link", func(wf *w3ppFixture) { wf.host.fwdExtra = append([]string{"acpo0000000000"}, wf.host.fwdExtra...) }, "first at interface acpo0000000000"},
+		{"the held link absent", func(wf *w3ppFixture) { wf.host.fwdExtra = nil }, "is not on the host"},
+		{"another allocation held", func(wf *w3ppFixture) { wf.host.fwdHeld.ID = strings.Repeat("e", 32) }, "exempting only the abandoned VMM's held network"},
+		{"no allocation held", func(wf *w3ppFixture) { wf.host.fwdHeld = nil }, "exempting only the abandoned VMM's held network"},
+		{"held network in another namespace", func(wf *w3ppFixture) { wf.host.fwdHeld.Namespace = "ac-persistent-" + strings.Repeat("e", 32) }, "not the abandoned VMM's allocation"},
+		{"held network another link name", func(wf *w3ppFixture) {
+			wf.host.fwdHeld.HostLink = "acpo9999999999"
+			wf.host.fwdExtra = []string{"acpo9999999999"}
+		}, "not the abandoned VMM's allocation"},
+		{"held network another table", func(wf *w3ppFixture) { wf.host.fwdHeld.HostTable = "acpn_" + strings.Repeat("e", 12) }, "not the abandoned VMM's allocation"},
+		{"held network another slot's address", func(wf *w3ppFixture) { wf.host.fwdHeld.HostAddress = "10.253.0.9/30" }, "not the abandoned VMM's allocation"},
+		{"held network another guest route", func(wf *w3ppFixture) { wf.host.fwdHeld.GuestRoute = "10.252.0.8/30 via 10.253.0.6" }, "not the abandoned VMM's allocation"},
+		{"held network no ifindex", func(wf *w3ppFixture) { wf.host.fwdHeld.HostIfIndex = 0 }, "not the abandoned VMM's allocation"},
+		{"held network policy digest", func(wf *w3ppFixture) { wf.host.fwdHeld.HostPolicySHA256 = "x" }, "not the abandoned VMM's allocation"},
+		{"forwarding not prepared", func(wf *w3ppFixture) { wf.host.fwd = "rolled_back" }, "same-boot forwarding preparation not verified"},
 		// The jail held by a process other than the VMM.
 		{"a jail device held by another process", func(wf *w3ppFixture) {
+			requireOpenableDevices(wf.t, wf.env.path(wf.jail()+"/dev"))
 			fd, err := unix.Open(wf.env.path(wf.jail()+"/dev/urandom"), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 			if err != nil {
 				wf.t.Fatal(err)
@@ -468,6 +511,23 @@ func TestM5W3ppAbandonPlanRefusesMutations(t *testing.T) {
 	}
 }
 
+// requireOpenableDevices skips a test that opens a fixture device node when
+// the fixture's filesystem is mounted nodev: the kernel refuses to open any
+// device node there (EACCES, "permission denied"), whatever the node's
+// mode, owner or the container's device rules. The lab runner's /tmp is such
+// a tmpfs (Docker mounts --tmpfs nodev); run these with TMPDIR on a
+// filesystem without nodev (the container's own root, for example).
+func requireOpenableDevices(t *testing.T, dir string) {
+	t.Helper()
+	var s unix.Statfs_t
+	if err := unix.Statfs(dir, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Flags&unix.ST_NODEV != 0 {
+		t.Skipf("%s is on a filesystem mounted nodev, where no device node can be opened; set TMPDIR to a filesystem without nodev to run this test", dir)
+	}
+}
+
 // TestM5W3ppAbandonLiveHolderProbe: the plan's probe accepts the jail held
 // by the bound VMM only: with this test process as the bound VMM, its open
 // jail device passes.
@@ -479,6 +539,7 @@ func TestM5W3ppAbandonLiveHolderProbe(t *testing.T) {
 	delete(wf.host.exeSHA, l.PID)
 	l.PID, p.PID = os.Getpid(), os.Getpid()
 	wf.host.procs[l.PID], wf.host.exeSHA[l.PID] = p, FirecrackerSHA256
+	requireOpenableDevices(t, wf.env.path(wf.jail()+"/dev"))
 	fd, err := unix.Open(wf.env.path(wf.jail()+"/dev/urandom"), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -509,6 +570,17 @@ func TestM5W3ppAbandonApplyRefusesDrift(t *testing.T) {
 		{"another namespace", func(wf *w3ppFixture) { wf.host.netns = append(wf.host.netns, "ac-persistent-"+strings.Repeat("c", 32)) }, true, "differ from the abandoned VMM's planned"},
 		{"firewall changed", func(wf *w3ppFixture) { wf.host.fw.NftablesLines++ }, true, "firewall rules differ"},
 		{"rows changed", func(wf *w3ppFixture) { wf.host.lab.abandon.Checkpoints[0].Abort = true }, true, "changed since plan"},
+		{"an extra host interface before 00", func(wf *w3ppFixture) { wf.host.fwdExtra = append(wf.host.fwdExtra, "veth9") }, true, "first at interface veth9"},
+		{"held link recreated before 00", func(wf *w3ppFixture) { wf.host.fwdHeld.HostIfIndex++ }, true, "held network changed since plan"},
+		{"held link gone before 00", func(wf *w3ppFixture) { wf.host.fwdExtra = nil }, true, "is not on the host"},
+		{"host link left after the helper stop", func(wf *w3ppFixture) {
+			stop := wf.host.lab.onStop[HelperUnit]
+			wf.host.lab.onStop[HelperUnit] = func() { stop(); wf.host.fwdExtra = []string{"acpo833f570589"} }
+		}, false, "after r4's helper stop (unmodified check, no exemption; nothing moved)"},
+		{"held claim still active after the helper stop", func(wf *w3ppFixture) {
+			stop := wf.host.lab.onStop[HelperUnit]
+			wf.host.lab.onStop[HelperUnit] = func() { h := *wf.host.fwdHeld; stop(); wf.host.fwdHeld, wf.host.fwdExtra = &h, []string{h.HostLink} }
+		}, false, "unmodified check, no exemption"},
 		{"vmm survives the helper stop", func(wf *w3ppFixture) {
 			stop := wf.host.lab.onStop[HelperUnit]
 			wf.host.lab.onStop[HelperUnit] = func() {
@@ -641,6 +713,12 @@ func TestM5W3ppAbandonBinding(t *testing.T) {
 		"a fault record":   func(x *M5Manifest) { x.FaultRecord = LabRoot + "/m5-g4-fault/" + a.Checkpoint },
 		"parent pid 1":     func(x *M5Manifest) { x.LiveVMM.PPID = 1 },
 		"iptables counted": func(x *M5Manifest) { x.LiveVMM.Firewall.IPv4Rules = 1 },
+		"no held network":  func(x *M5Manifest) { x.LiveVMM.HeldNetwork = nil },
+		"held link":        func(x *M5Manifest) { x.LiveVMM.HeldNetwork.HostLink = "acpo0000000000" },
+		"held claim":       func(x *M5Manifest) { x.LiveVMM.HeldNetwork.ID = strings.Repeat("e", 32) },
+		"held slot":        func(x *M5Manifest) { x.LiveVMM.HeldNetwork.Slot = 2 },
+		"held ifindex":     func(x *M5Manifest) { x.LiveVMM.HeldNetwork.HostIfIndex = -1 },
+		"held netns":       func(x *M5Manifest) { x.LiveVMM.HeldNetwork.Namespace = "ac-x" },
 	} {
 		var x M5Manifest
 		raw, _ := json.Marshal(m.M5)
@@ -667,9 +745,50 @@ func TestM5W3ppAbandonAllowlist(t *testing.T) {
 	useM5W3ppAbandon(t)
 	var b bytes.Buffer
 	PrintAllowlist(&b)
-	for _, want := range []string{"ABANDON w3pp-e4", "suspending", "live paused source VMM", "no G4 fault record, delivery or handoff stage"} {
+	for _, want := range []string{"ABANDON w3pp-e4", "suspending", "live paused source VMM", "no G4 fault record, delivery or handoff stage", "without exactly that allocation's host link acpo833f570589", "unmodified at 02q and 03"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("allowlist lacks %q:\n%s", want, b.String())
 		}
+	}
+}
+
+// TestM5ForwardingExemptionOnlyForTheLiveVMM: a shape that binds no live VMM
+// (the success path, w3c-f4, w5-i2) has no held-network exemption: a pool
+// host link left beyond the boot's forwarding record refuses at plan with the
+// unmodified check, which names it, and the held variant never runs, even
+// when a pool allocation is still held.
+func TestM5ForwardingExemptionOnlyForTheLiveVMM(t *testing.T) {
+	owner := strings.Repeat("a", 32)
+	held := HeldNetwork{ID: owner, Namespace: "ac-persistent-" + owner, Slot: 1, HostLink: "acpo" + owner[:10], HostIfIndex: 9, HostAddress: "10.253.0.5/30",
+		HostTable: "acpn_" + owner[:12], HostPolicySHA256: strings.Repeat("a", 64), NamespacePolicySHA256: strings.Repeat("b", 64), GuestRoute: "10.252.0.4/30 via 10.253.0.6"}
+	for name, plan := range map[string]func(t *testing.T) (*fakeHost, error){
+		"success path": func(t *testing.T) (*fakeHost, error) {
+			mf := newM5Fixture(t)
+			mf.host.fwdHeld, mf.host.fwdExtra = &held, []string{held.HostLink}
+			_, _, err := mf.planM5()
+			return mf.host, err
+		},
+		"w3c-f4": func(t *testing.T) (*fakeHost, error) {
+			af := newM5AbandonFixture(t)
+			af.host.fwdHeld, af.host.fwdExtra = &held, []string{held.HostLink}
+			_, _, err := af.planM5()
+			return af.host, err
+		},
+		"w5-i2": func(t *testing.T) (*fakeHost, error) {
+			af := newM5W5AbandonFixture(t)
+			af.host.fwdHeld, af.host.fwdExtra = &held, []string{held.HostLink}
+			_, _, err := af.planM5()
+			return af.host, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, err := plan(t)
+			if err == nil || !strings.Contains(err.Error(), "same-boot forwarding preparation not verified: ") || !strings.Contains(err.Error(), "interface "+held.HostLink) {
+				t.Fatalf("plan: %v", err)
+			}
+			if h.heldChecks != 0 {
+				t.Fatalf("the held-network variant ran %d times for a shape without a live VMM", h.heldChecks)
+			}
+		})
 	}
 }

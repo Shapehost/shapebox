@@ -168,6 +168,9 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	if len(data) > qualificationArchiveBound {
 		return errors.New("qualification archive exceeds bound")
 	}
+	if e = stateDirectoryCurrent(c.cfg.StateDirectory); e != nil {
+		return e
+	}
 	dir := filepath.Join(c.cfg.StateDirectory, "qualification-history")
 	created := false
 	if e = os.Mkdir(dir, 0700); e == nil {
@@ -181,7 +184,7 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errors.New("unsafe qualification history directory")
+		return errUnsafeQualificationDirectory
 	}
 	if created {
 		if e = syncQualificationDir(c.cfg.StateDirectory); e != nil {
@@ -201,15 +204,17 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	}
 	name := p.Key + ".json"
 	path := filepath.Join(dir, name)
-	existing, present, e := readQualificationArchiveRecord(path)
+	existing, record, e := readQualificationArchiveRecord(path)
 	if e != nil {
 		return e
 	}
-	if present {
+	if record != nil {
+		defer record.Close()
 		if bytes.Equal(existing, data) {
 			// A replay (a crash after the archive, before progress was
-			// cleared): make it durable and accept it.
-			return syncQualificationArchive(dir, path)
+			// cleared): make it durable through the descriptor it was read
+			// from and accept it.
+			return syncQualificationArchive(dir, record)
 		}
 		if len(existing) < len(data) && bytes.HasPrefix(data, existing) {
 			return publishQualificationArchive(dir, name, data, true)
@@ -226,40 +231,41 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	return publishQualificationArchive(dir, name, data, false)
 }
 
-// readQualificationArchiveRecord reads the record at path, if there is one.
-func readQualificationArchiveRecord(path string) ([]byte, bool, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+// readQualificationArchiveRecord reads the record at path, if there is one,
+// through a no-follow, non-blocking descriptor and returns that descriptor
+// open (nil when the record is absent); the caller closes it.
+func readQualificationArchiveRecord(path string) ([]byte, *os.File, error) {
+	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if errors.Is(e, syscall.ENOENT) {
-		return nil, false, nil
+		return nil, nil, nil
 	}
 	if e != nil {
-		return nil, false, e
+		return nil, nil, e
 	}
 	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
 	st, e := f.Stat()
 	if e != nil {
-		return nil, false, e
+		f.Close()
+		return nil, nil, e
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || st.Size() > qualificationArchiveBound {
-		return nil, false, errors.New("unsafe qualification history record")
+		f.Close()
+		return nil, nil, errUnsafeQualificationRecord
 	}
 	b, e := io.ReadAll(io.LimitReader(f, qualificationArchiveBound+1))
 	if e != nil {
-		return nil, false, e
+		f.Close()
+		return nil, nil, e
 	}
-	return b, true, nil
+	return b, f, nil
 }
 
-func syncQualificationArchive(dir, path string) error {
-	f, e := os.Open(path)
-	if e != nil {
-		return e
-	}
-	e = archiveStep("fsync", filepath.Base(path), f.Sync)
-	f.Close()
-	if e != nil {
+// syncQualificationArchive makes a replayed record durable through the
+// descriptor it was read from (SEC-65): the record is never re-opened by
+// path, so one exchanged after the read is neither followed nor waited on.
+func syncQualificationArchive(dir string, record *os.File) error {
+	if e := archiveStep("fsync", filepath.Base(record.Name()), record.Sync); e != nil {
 		return e
 	}
 	return archiveStep("dirfsync", "", func() error { return syncQualificationDir(dir) })
@@ -395,8 +401,10 @@ func pruneQualificationHistory(dir string, now time.Time, archiving, current str
 	return count, nil
 }
 
+// syncQualificationDir opens path as a directory only: one replaced by a
+// FIFO or another file is refused (ENOTDIR), never opened or waited on.
 func syncQualificationDir(path string) error {
-	f, e := os.Open(path)
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return e
 	}

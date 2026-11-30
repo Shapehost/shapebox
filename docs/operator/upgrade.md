@@ -439,8 +439,39 @@ schema instead. The tables' owner, which is the control plane role, can still
 disable the triggers; that boundary is the SEC-07 role split (Q12). An older
 control plane cannot start against the upgraded database.
 
+Migration `0084` (reboot fence for snapshot and publication holds, register
+CKP-06 slice F1′) adds a `BEFORE INSERT OR UPDATE OR DELETE` row trigger,
+`reboot_fence_<table>`, to eight tables of 0020–0025:
+`snapshot_reservations`, `snapshot_publication_reservations`,
+`snapshot_transfer_references`, `snapshot_publication_dispatch` and
+`snapshot_publication_cancellations` (by the snapshot's source machine), and
+`snapshot_restore_references`, `publication_restore_references` and
+`publication_restore_aborts` (by the restored machine). A write of a row whose
+machine has a reboot retirement, or whose lineage does not resolve, fails with
+SQLSTATE `23514` and constraint `machine_reboot_recovery_fence`, as the 0047
+and 0062 fences do. It changes no row, column or existing trigger, and no
+product path that reboot admission leaves open is refused. A manual SQL release
+of a fenced machine's snapshot or restore hold is now refused. An older control
+plane cannot start against the upgraded database.
+
+Migration `0085` (node-scoped reboot fence for node-held snapshots, register
+CKP-06 slice S1) adds a `BEFORE INSERT OR UPDATE OR DELETE` row trigger,
+`reboot_node_fence_<table>`, to `disk_snapshots` and `snapshot_reservations`.
+While a reboot registration on the row's node binds the snapshot in its
+ownership closure (`snapshots`, closure version 3), a write of that row fails
+with SQLSTATE `23514` and constraint `machine_reboot_recovery_fence`, until the
+registration's `expires_at` (at most 15 minutes after it was issued). A
+snapshot delete request on such a node during that window is refused and can
+be retried after it. It changes no row, column or existing trigger, and nothing
+outside a live registration is refused. An older control plane cannot start
+against the upgraded database.
+
 ## Rollback limits
 
+- Scheduled control-plane backup with `custody_identity_file`
+  ([key bundle check](../runbooks/control-plane-backup-schedule.md#key-bundle-check)):
+  an older release refuses the schedule configuration, so every run takes no
+  backup. Remove the field before you roll the control-plane host back.
 - Node services: no rollback or uninstall command. A failed apply keeps its
   intent and every owned file ([install](install.md#what-apply-does)).
 - Managed IPv4 forwarding is the only installer change with an explicit

@@ -18,6 +18,13 @@ import (
 
 func testClient(t *testing.T, handler http.HandlerFunc, timeout time.Duration) *Client {
 	t.Helper()
+	return testClientConns(t, handler, timeout, nil)
+}
+
+// testClientConns is testClient whose server reports each connection's
+// state changes to connState (nil: none).
+func testClientConns(t *testing.T, handler http.HandlerFunc, timeout time.Duration, connState func(net.Conn, http.ConnState)) *Client {
+	t.Helper()
 	// Keep paths below sockaddr_un's limit even on macOS's long test-temp paths.
 	dir, err := os.MkdirTemp("/tmp", "fc-test-")
 	if err != nil {
@@ -29,7 +36,7 @@ func testClient(t *testing.T, handler http.HandlerFunc, timeout time.Duration) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http.Server{Handler: handler}
+	server := &http.Server{Handler: handler, ConnState: connState}
 	go server.Serve(listener)
 	t.Cleanup(func() { server.Close() })
 	client, err := New(socket, timeout)
@@ -366,5 +373,122 @@ func TestSnapshotCreateCancelAbortsExchange(t *testing.T) {
 	case <-ended:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Firecracker side never observed the aborted exchange")
+	}
+}
+
+// connCounter records the server-side connections a test client opened and
+// how many of them the server has seen closed.
+type connCounter struct{ opened, closed atomic.Int32 }
+
+func (c *connCounter) state(_ net.Conn, s http.ConnState) {
+	switch s {
+	case http.StateNew:
+		c.opened.Add(1)
+	case http.StateClosed, http.StateHijacked:
+		c.closed.Add(1)
+	}
+}
+
+// The snapshot-create client shares the session's single connection slot: a
+// per-call request issued while PUT /snapshot/create is in flight waits for
+// it and then reuses the same connection, rather than reaching Firecracker
+// on a second one.
+func TestSnapshotCreateSharesTheSessionConnectionSlot(t *testing.T) {
+	var conns connCounter
+	var inFlight atomic.Bool
+	started, release := make(chan struct{}), make(chan struct{})
+	c := testClientConns(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			inFlight.Store(true)
+			close(started)
+			<-release
+			inFlight.Store(false)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			if inFlight.Load() {
+				t.Error("a per-call request reached Firecracker while the snapshot create held the connection slot")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}, 2*time.Second, conns.state)
+	snapshot := make(chan error, 1)
+	go func() {
+		snapshot <- c.CreateFullSnapshot(context.Background(), SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	}()
+	<-started
+	pause := make(chan error, 1)
+	go func() { pause <- c.Pause(context.Background()) }()
+	select {
+	case e := <-pause:
+		t.Fatalf("pause finished while the snapshot create held the slot: %v", e)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if e := <-snapshot; e != nil {
+		t.Fatal(e)
+	}
+	if e := <-pause; e != nil {
+		t.Fatal(e)
+	}
+	if n := conns.opened.Load(); n != 1 {
+		t.Fatalf("connections opened = %d, want 1 shared by both clients", n)
+	}
+}
+
+// One Close releases the connection the snapshot-create client used: both
+// clients share the transport Close drains.
+func TestCloseReleasesTheSnapshotCreateConnection(t *testing.T) {
+	var conns connCounter
+	c := testClientConns(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}, 2*time.Second, conns.state)
+	if e := c.CreateFullSnapshot(context.Background(), SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"}); e != nil {
+		t.Fatal(e)
+	}
+	if n := conns.opened.Load(); n != 1 {
+		t.Fatalf("connections opened = %d, want 1", n)
+	}
+	c.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for conns.closed.Load() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("Close left the snapshot create's connection open")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// PUT /snapshot/create never follows a redirect, even one back to the same
+// socket: the redirect is returned as an API error and the target is never
+// requested.
+func TestSnapshotCreateNoRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect, http.StatusFound, http.StatusSeeOther} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			var snapshots, followed atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if r.Method == http.MethodPut && r.URL.Path == "/snapshot/create" {
+					snapshots.Add(1)
+					w.Header().Set("Location", "/snapshot/redirected")
+					w.WriteHeader(status)
+					return
+				}
+				followed.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}, time.Second)
+			err := c.CreateFullSnapshot(context.Background(), SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+			var api *APIError
+			if !errors.As(err, &api) || api.StatusCode != status || api.Path != "/snapshot/create" {
+				t.Fatalf("want the %d as an API error, got %v", status, err)
+			}
+			if snapshots.Load() != 1 || followed.Load() != 0 {
+				t.Fatalf("snapshot requests %d, followed %d: the redirect was followed", snapshots.Load(), followed.Load())
+			}
+		})
 	}
 }
