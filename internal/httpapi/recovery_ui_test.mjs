@@ -56,7 +56,7 @@ test('restore answers show the returned fork disclosure; other recovery actions 
  assert.ok(m.startsWith('Fork disclosure: '+fallback+' Request accepted'),m);
  m=await restore(a,'/v1/projects/project/snapshots/s/restore',{machine:{id:'m4'},fork_disclosure:{version:1,summary:7}});
  assert.ok(m.startsWith('Fork disclosure: '+fallback+' Request accepted'),m);
- for(const path of ['/v1/projects/project/machines/m/publication-restore-abort','/v1/projects/project/snapshots/s/publications']){
+ for(const path of ['/v1/projects/project/machines/m/publication-restore-abort','/v1/projects/project/snapshots/s/publications','/v1/projects/project/publications/p/restore-abort']){
   a.responses.push(reply({machine:{id:'m'},fork_disclosure:linuxFork}),refresh());await a.run("beginRecovery('publish','"+path+"',{eligible:true})");
   assert.doesNotMatch(a.get('recovery-message').textContent,/Fork disclosure/);
  }
