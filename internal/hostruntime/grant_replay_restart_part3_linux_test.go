@@ -222,12 +222,13 @@ func sec15OrdinaryRepairCase(t *testing.T) *sec15PrepCase {
 	// The repair continues an original execution that was prepared and never
 	// delivered (TestOrdinaryRepairBeforeOriginalExecutionDelivery).
 	now := time.Now().UTC()
-	prep, err := f.PrepareOrdinaryResumeRecovery(context.Background(), OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(500 * time.Millisecond)}, public)
+	prep, err := f.PrepareOrdinaryResumeRecovery(context.Background(), OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(ordinaryLapsedPreparation)}, public)
 	if err != nil {
 		t.Fatal(err)
 	}
 	original := OrdinaryResumeRecoveryExecution{Command: c, Preparation: prep}
-	time.Sleep(time.Until(prep.ExpiresAt) + 20*time.Millisecond)
+	// The test's own preparations must not meet this session's locks.
+	awaitOrdinarySessionReleased(t, f, c.Resume.Manifest.Source.DiskOwnerOperationID, prep.SessionID)
 	repair := repairDiskCommand(c, 1, strings.Repeat("8", 32), "", original.SHA256())
 	return &sec15PrepCase{
 		f: f, roots: sec15Roots(f, c.Resume.Manifest.Source.DiskOwnerOperationID),
@@ -515,6 +516,26 @@ var sec15PrepScopes = []struct {
 	{"resume-retirement", sec15ResumeRetirementCase},
 }
 
+// awaitFleetSessionsClosed waits until no preparation session of f is open.
+// Each session is closed by its own goroutine once its deadline passes (or
+// by its execution) and removed from the fleet only after it has released
+// its locks, so an empty set of sessions means the next preparation cannot
+// be refused as busy because of a lapsed one.
+func awaitFleetSessionsClosed(t *testing.T, f *PersistentFleet) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+		f.mu.Lock()
+		open := f.tenantNetworkSessionsInFlight()
+		f.mu.Unlock()
+		if !open {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a preparation session is still open a minute later")
+		}
+	}
+}
+
 // refusedReplay runs one execution that must be refused and checks that it
 // changed no byte and recorded no result.
 func (c *sec15PrepCase) refusedReplay(t *testing.T, f *PersistentFleet, e any, what string) {
@@ -559,6 +580,9 @@ func TestSEC15CheckpointPreparationReplayAcrossHelperRestart(t *testing.T) {
 			}
 			time.Sleep(3*time.Second + 100*time.Millisecond)
 			c.refusedReplay(t, c.f, short, "execution after its preparation expired")
+			// The lapsed session is closed by a goroutine after its deadline;
+			// the next preparation must not meet its locks (ErrBusy).
+			awaitFleetSessionsClosed(t, c.f)
 			if c.rebooted != nil {
 				before = sec15TreeDigest(t, c.roots...)
 				if err := c.rebooted(c.f, issued, expires); err == nil {
