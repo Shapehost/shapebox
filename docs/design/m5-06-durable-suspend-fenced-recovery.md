@@ -799,7 +799,8 @@ following facts in the schema:
 - the attempt's T is M′'s own node.
 
 The partial unique index allows at most one non-aborted attempt per checkpoint, so K has a single
-consumer in the CP. M′'s reservation is a new `machine_reservations` row keyed by M′, so the
+consumer in the CP. In the reboot-fence lineage function, an attempt row resolves to both M and
+M′, so a reboot fence of either machine covers it. M′'s reservation is a new `machine_reservations` row keyed by M′, so the
 existing reservation FK holds unchanged. Both tables are append-only, with update guards in the
 style of 0063. Only the listed columns are set once, and `state` moves only forward.
 
@@ -818,8 +819,9 @@ It resolves each row's lineage with the existing `reboot_fence_lineage_machine`
 
 - the transfer's own transitions: M from `transfer_fenced` to `transferred`, and K likewise;
 - the C1 relinquish, and the typed collection of the relinquished copy (§5.3);
-- M's source cleanup, which is M's ordinary deletion. It is allowed only after the fence has a
-  `transferred_attempt_id`, and its only target state is `deleted`;
+- M's source cleanup, which is M's ordinary deletion. The delete admission gains `transferred`
+  as an accepted source state, and the trigger allows the deletion only after the fence has a
+  `transferred_attempt_id`. Its only target state is `deleted`;
 - the 0047 reboot-retirement transition of M on S, which is destruction only. The fence row stays
   and keeps refusing every other write.
 
