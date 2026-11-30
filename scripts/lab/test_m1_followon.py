@@ -151,6 +151,13 @@ if a[0] == 'start':
     pid = str(int(st.get('ExecMainPID', '100') or 100) + 1000)
     if beh.get('marker_mode'):
         os.chmod(os.path.join(os.environ['FAKE_ROOT'], beh['marker_mode']), 0o644)
+    if beh.get('marker_rewrite'):
+        m = os.path.join(os.environ['FAKE_ROOT'], beh['marker_rewrite'])
+        body = open(m).read()
+        os.unlink(m)
+        fd = os.open(m, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, body.encode())
+        os.close(fd)
     mode = beh.get('start', 'exit77')
     st.update(ExecMainPID=pid, MainPID='0', InvocationID=os.urandom(16).hex(), ExecMainStartTimestampMonotonic=str(int(now * 1e6)))
     if mode == 'exit77':
@@ -509,6 +516,10 @@ class Restart(unittest.TestCase):
         f.vmm(pid=77, cls='smoke')
         r = f.run('m1f-restart.sh', self.values('cp'))
         self.assertIn('no live machine', doc(r)['refused'])
+        (f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / ('9' * 32)).mkdir()
+        r = f.run('m1f-restart.sh', self.values('cp'))
+        self.assertIn('no live machine', doc(r)['refused'])
+        self.assertFalse(any(c.startswith('systemctl restart') for c in f.calls()))
         f = self.live()
         f.behave({'smoke_vmm': True})
         d = doc(f.run('m1f-restart.sh', self.values('cp')))
@@ -850,6 +861,16 @@ class Revoked(unittest.TestCase):
         self.assertEqual(d['marker_before']['mode'], '0600')
         self.assertEqual(d['marker']['mode'], '0644')
         self.assertFalse(d['checks']['marker'])
+        f = self.fixture()
+        self.stopped(f)
+        keep = f.root / 'keep-inode'
+        os.link(str(f.data / 'service-agent/revoked.json'), str(keep))  # the old inode stays in use
+        f.behave({'start': 'exit77', 'marker_rewrite': str((f.data / 'service-agent/revoked.json').relative_to(f.root))})
+        d = doc(self.start(f))
+        self.assertNotEqual(d['marker_before']['ino'], d['marker']['ino'])
+        self.assertEqual(d['marker']['mode'], '0600')
+        self.assertFalse(d['checks']['marker'])
+        self.assertEqual(d['verdict'], 'fail')
         f = self.fixture()
         self.stopped(f)
         f.behave({'start': 'noisy'})

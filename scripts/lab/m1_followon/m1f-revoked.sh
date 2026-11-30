@@ -34,7 +34,8 @@
 # The marker (<data dir>/service-agent/revoked.json, the data directory read from
 # the installed service plan) is read with O_NOFOLLOW: only whether it exists, its
 # owner, group and mode, and its node_id (compared with NODE) are kept. Nothing
-# else of it is printed or stored. Its other fields include a certificate hash.
+# else of it is printed or stored (the inode is kept to show that a start does not
+# rewrite it). Its other fields include a certificate hash.
 #
 # Pass (watch): the first exit sample has ExecMainCode=1 (exited),
 # ExecMainStatus=77, Result=success, NRestarts=0 and ActiveState=inactive; no
@@ -128,7 +129,7 @@ def data_dir():
 
 
 def marker(d):
-    """Existence, owner, group, mode and node_id of revoked.json; nothing else."""
+    """Existence, owner, group, mode, inode and node_id of revoked.json; nothing else of it."""
     path = d + '/service-agent/revoked.json'
     try:
         st = os.lstat(path)
@@ -137,7 +138,7 @@ def marker(d):
     except OSError as e:
         return {'exists': 'unreadable_' + type(e).__name__}
     out = {'exists': True, 'regular': stat.S_ISREG(st.st_mode), 'uid': st.st_uid, 'gid': st.st_gid,
-           'mode': '%04o' % stat.S_IMODE(st.st_mode)}
+           'mode': '%04o' % stat.S_IMODE(st.st_mode), 'ino': st.st_ino}
     if not stat.S_ISREG(st.st_mode):
         out['node_id'] = 'not_regular'
         return out

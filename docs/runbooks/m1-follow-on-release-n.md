@@ -238,7 +238,7 @@ Never re-enroll the same identity.
      heartbeat, `node agent failed`, restart-counter or start-limit line;
    - the marker unchanged.
 
-Only these marker facts leave the host: existence, owner, group, mode and
+Only these marker facts leave the host: existence, owner, group, mode, inode and
 `node_id`. The payload never prints the marker's other fields, a journal line,
 a key or a token.
 
