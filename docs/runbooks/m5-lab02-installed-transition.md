@@ -9922,8 +9922,9 @@ G5 observe test, and `test_m5_lab02_observe.py` passes at this base. The
 install test's two REV_S3 rewrites are part of the W2″ frozen copy, so this
 re-pin changes nothing outside the tool's release block and the test's pins
 section. `TestM5InstallInputsAreFrozen` allows only those two regions against
-`install-m5-20261127`. #797 (test-only `hostruntime` infrastructure) is still
-open. It touches no G3, G5 or runbook file, so it does not change this step.
+`install-m5-20261127`. #797 (test-only `hostruntime` infrastructure, merged
+`3b437c77`) and the M-C and W1‴ C.2 merges up to `1a3da354` touch no G3 or G5
+file, so they do not change this step.
 
 ### E.4 under REV_S4: a suspend that fails after Pause
 
