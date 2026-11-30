@@ -16,13 +16,13 @@ From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:105` (LW11).
 | --- | --- | --- |
 | OPS-02 part (LW7: nested-host capacity, latency and p99 baselines) | the load ladder, its reports and the capacity proposal below | p99, memory growth and GC over days (LW11); reference hardware (LW18); the D-06 decision itself (human: H-SOAK) |
 | SEC-28 part (LW3: request limits with several CP processes) | the shared-budget probe definition | **MISSING**: an installed layout with two control-plane processes (see below). The preview rate-limit choice stays human |
-| BRW-24 (relay stress) | nothing yet | **MISSING**: a browser-stream load driver |
+| BRW-24 (relay stress) | the source stream driver (`internal/streamdriver`), run as the soak harness's optional `stream` action ([soak runbook, browser stream sessions](soak.md#browser-stream-sessions-optional)). It drives terminal, desktop and file sessions, verifies every round trip and records latency and typed close codes. Tested only against an in-process fake gateway | an installed run; `4429 capacity` at the bound with other projects' streams continuing needs one harness process per project (below) |
 
 ## What exists
 
 | Tool | Facts that bound its use |
 | --- | --- |
-| `cmd/soak-harness` (`run`, `report`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle` and `storage_pressure` (`internal/soak/config.go:50-57`, picked at `internal/soak/runner.go:448`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:181-182`); `mix.create` must be positive (`internal/soak/config.go:190-191`). Each action is one event, `success` or `failure` with a category (`internal/soak/runner.go:338`, `:343`). It reads only the user API and the metrics listeners |
+| `cmd/soak-harness` (`run`, `report`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle`, `storage_pressure` and the optional `stream` (`internal/soak/config.go:50-59`, picked at `internal/soak/runner.go:452`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:186-187`); `mix.create` must be positive (`internal/soak/config.go:195-196`). Each action is one event, `success` or `failure` with a category (`internal/soak/runner.go:342`, `:343`). It reads only the user API and the metrics listeners |
 | `vmctl user user-create`, `project-create`, `member-set`, `project-quota-set`, `template-register` (`cmd/vmctl/user.go:68`) | create the tenants, as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions) |
 | Metrics listeners | CP `"metrics": {"listen": "127.0.0.1:9464"}`, node `"metrics_listen": "127.0.0.1:9465"` and `"metrics_filesystems"` ([soak runbook, what it needs](soak.md#what-it-needs)) |
 | Alert rules and dashboards (#676, #695, #734) | `packaging/prometheus/*-alerts.yml` and `packaging/grafana/{control-plane,node-agent,backup}.json`; their drift tests prove every panel names an exported family ([observability, dashboards](../observability.md#dashboards)). No installed Grafana has rendered them. They are **not** evidence here; the harness samples are |
@@ -37,11 +37,17 @@ From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:105` (LW11).
   other harness drained (compare the phase times in each `run.json`). The
   others' leak checks are informational. A combined-run leak check is
   **MISSING**.
-- **Browser streams.** The harness does not drive desktop, terminal, file or
-  preview WebSockets; it models sessions as guest exec
-  ([soak runbook, limits](soak.md#limits)). Stream concurrency, relay
-  bytes and `4429 capacity` under load need a stream driver: **MISSING**
-  (blocks BRW-24).
+- **Browser streams on an installed host.** The harness's optional `stream`
+  action drives terminal, desktop and file WebSockets through
+  `internal/streamdriver` ([soak runbook, browser stream sessions](soak.md#browser-stream-sessions-optional)),
+  but it has run only against an in-process fake gateway. Preview is not
+  driven (its WebSocket belongs to the guest application). Stream
+  concurrency is `workers` sessions at most per harness process, each held
+  for `stream.session_duration`, so `4429 capacity` at the node or project
+  bound needs enough workers and machines, and the "other projects' streams
+  continue" half needs a second harness process for another project. A
+  procedure that does this is **MISSING** (BRW-24 stays
+  `needs-lab-evidence`).
 - **Two control-plane processes.** The installer writes one CP unit. No page
   documents two CP processes on one database as a supported layout. The
   shared budgets were tested only with several limiter instances in
@@ -159,7 +165,7 @@ From each `report.json`. The families are the CP and node exports listed in
   not a load result).
 - A machine reaches `recovery_required` or `resume_refused`. Do not run the
   next step. The harness's drain will still try to resume and delete it
-  (`internal/soak/runner.go:663-686`); record the drain's answer, and
+  (`internal/soak/runner.go:674-697`); record the drain's answer, and
   diagnose whatever remains with
   [checkpoint resume diagnostics](checkpoint-resume-diagnostics.md). The
   load ladder does not set `preserve_on_failure`, so it does not preserve
@@ -216,7 +222,7 @@ limit.
 | Machines per node, fixture shape | last passing step's peak running machines | 75 % of the measured capacity point | headroom for checkpoint resume copies and staging | |
 | Concurrent tenants per node | last passing step's tenant count | that count | — | |
 | Lifecycle latency SLO (create to running, p99) | client p99 at the proposed load | measured p99 × 2, rounded up | nested-VM numbers are not reference hardware | |
-| Suspend and resume latency (p99) | client p99 of the `suspend` and `resume` events (a `checkpoint_cycle` pick records those two, `internal/soak/runner.go:529-538`) | measured × 2 | as above | |
+| Suspend and resume latency (p99) | client p99 of the `suspend` and `resume` events (a `checkpoint_cycle` pick records those two, `internal/soak/runner.go:533-542`) | measured × 2 | as above | |
 | CP API p99 per route class | server-side p99 | measured × 2 | bucket upper bounds are conservative | |
 | CP and node RSS at the proposed load | peak | alert at 1.5 × peak | — | |
 | `gc_pause_p99` | worst sample | the soak tolerance if below it | — | |

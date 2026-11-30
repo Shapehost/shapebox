@@ -51,7 +51,7 @@ window report is merged and cited in the register row.
 | BRW-19 helper and browser crash | H1, B1 | **MISSING** (both) |
 | BRW-21 lost response, exec/files/PTY | L1 (exec), L2 (file Commit); L3 (PTY) | L1, L2 exist; L3 **MISSING** |
 | BRW-25 UNKNOWN branch, in-flight crash | U1 | **MISSING** |
-| BRW-24 relay failure and stress | S1 | **MISSING** (no stream load driver; see the [load test](lab-load-test.md#what-is-missing)) |
+| BRW-24 relay failure and stress | S1 | **MISSING** on an installed host. A source stream driver exists (`internal/streamdriver`, the soak harness's optional `stream` action; [soak runbook](soak.md#browser-stream-sessions-optional)) and reads the typed close codes, but no installed procedure drives the bound; see the [load test](lab-load-test.md#what-is-missing) |
 | BRW-26 browser absolute lifetime | T2 | **MISSING** (no scripted long-held browser session) |
 | BRW-20 guest-parser adversarial rejection | P1 | **MISSING** on an installed host |
 | BRW-18 part (crash and malformed journal; reboot cases are LW13) | J1 (node restart mid-read); J2 (malformed journal) | J1 exists; J2 **MISSING** |
@@ -160,7 +160,7 @@ retry it.
 | **J1** | file-stream read spool (BRW-18) | `scripts/lab/file-stream-replay-client` (same `--origin`, `--ca-file`, `--state-dir`, `--project`, `--machine` each time): `--mode prepare --request <name> --name <guest file larger than one chunk>` prints the transfer ID; then `--mode partial --transfer-id <ID>`; then R2; then `--mode read --transfer-id <ID>` and `--mode release --transfer-id <ID>`. Every mode but `prepare` refuses `--request` and `--name` (`scripts/lab/file-stream-replay-client/main.go:81-99`) | the spool replays from its journal; `read` prints `streamed` with the descriptor's size and SHA-256; `release` prints `released` and frees the hold | client JSON per mode, node journal |
 | **J2** | file-stream journal (BRW-18) | **MISSING**: a reviewed payload that writes a malformed journal record | typed refusal, no partial file adopted | — |
 | **P1** | guest parser (BRW-20) | **MISSING** on an installed host: a direct signed guest-path malformed-stream client | the guest refuses independently of the gateway | — |
-| **S1** | terminal relay stress (BRW-24) | **MISSING** | 4429 `capacity` at the bound; other projects' streams continue | — |
+| **S1** | terminal relay stress (BRW-24) | **MISSING**: an installed procedure. The source driver (`internal/streamdriver`) records each stream's close category (for example `capacity` for 4429) and per-step latency, so one harness process per project could drive it | 4429 `capacity` at the bound; other projects' streams continue | — |
 
 ### Authorization and revocation (LW3)
 
