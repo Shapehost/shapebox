@@ -10,7 +10,7 @@ and never contacts the control plane. Raw identifier values stay on the node;
 only SHA-256 digests are printed.
 
 Usage (all identities are the control plane's machine row fields):
-  android_acceptance_observer.py --workspace DIR readiness|exposure|clock|identity \
+  android_acceptance_observer.py --workspace DIR readiness|exposure|clock|identity|cpu \
       --machine ID --owner-operation OP --current-operation OP
   android_acceptance_observer.py --workspace DIR leaks --operation OP [--operation OP ...]
 """
@@ -146,6 +146,25 @@ def identity(rt):
     }
 
 
+def cpu(current, *, cgroups=HELPER_CGROUP, monotonic_ns=time.monotonic_ns):
+    """Cumulative CPU of the runtime's helper cgroup (M6-04 graphics profile)."""
+    group = cgroups / current
+    with open(group / 'cpu.stat', 'rb') as f:
+        raw = f.read(4097)
+    if len(raw) > 4096:
+        raise RuntimeError('cpu.stat exceeds bound')
+    usage = None
+    for line in raw.decode('ascii').splitlines():
+        key, _, value = line.partition(' ')
+        if key == 'usage_usec':
+            if usage is not None or not value.isdigit():
+                raise RuntimeError('cpu.stat usage_usec malformed')
+            usage = int(value)
+    if usage is None:
+        raise RuntimeError('cpu.stat lacks usage_usec')
+    return {'cgroup': HELPER_CGROUP_REL + '/' + current, 'usage_usec': usage, 'host_monotonic_ns': monotonic_ns()}
+
+
 def adb_listeners(raw):
     found = []
     for line in raw.splitlines():
@@ -228,7 +247,7 @@ def leaks(workspace, operations, *, proc=Path('/proc'), cgroups=HELPER_CGROUP, n
 def parse(argv):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('--workspace', required=True)
-    p.add_argument('verb', choices=('readiness', 'exposure', 'clock', 'identity', 'leaks'))
+    p.add_argument('verb', choices=('readiness', 'exposure', 'clock', 'identity', 'cpu', 'leaks'))
     p.add_argument('--machine')
     p.add_argument('--owner-operation')
     p.add_argument('--current-operation')
@@ -258,7 +277,8 @@ def main(argv=None):
     else:
         rt, proof = runtime(a.workspace, a.owner_operation, a.current_operation)
         values = {'readiness': lambda: readiness(rt), 'exposure': lambda: exposure(rt, proof),
-                  'clock': lambda: clock(rt), 'identity': lambda: identity(rt)}[a.verb]()
+                  'clock': lambda: clock(rt), 'identity': lambda: identity(rt),
+                  'cpu': lambda: cpu(a.current_operation)}[a.verb]()
         body = {'version': 1, 'verb': a.verb, 'machine_id': a.machine, **values}
     sys.stdout.write(json.dumps(body, separators=(',', ':')) + '\n')
 
