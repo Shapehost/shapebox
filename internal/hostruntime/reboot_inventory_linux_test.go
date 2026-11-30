@@ -187,6 +187,9 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 			}
 			raw, _ := json.Marshal(claim)
 			prepared.NetworkClaimSHA256 = generationDigest(raw)
+		} else if inventoryFixtureRestricted {
+			// Replaced with the staged claim's digest by the caller.
+			prepared.NetworkClaimSHA256 = strings.Repeat("0", 64)
 		}
 		preparedHash, e := prepared.SHA256()
 		if e != nil {
