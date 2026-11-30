@@ -156,11 +156,6 @@ const (
 // audit). Transition families, persistent-deletions and the families the
 // CKP-102 adapter (#675) types are handled before these tables.
 const (
-	// RecoveryRefusalRestrictedCheckpointNetwork: checkpoint-network, the
-	// network rebind journal of a restricted-network warm checkpoint. Its
-	// records bind tenant pool claims across suspend and resume; no adapter
-	// composes them with the persistent-network pool yet (CKP-06 remainder).
-	RecoveryRefusalRestrictedCheckpointNetwork = "restricted_checkpoint_network_history"
 	// RecoveryRefusalRestartOwnershipHistory: persistent-restarts. No writer
 	// exists in this tree; live readers (cold launch, cold contained, cold
 	// disposal, forwarding teardown) refuse any entry, so a present one is
@@ -180,8 +175,10 @@ const (
 // inventoryRefusedOwnerFamilies maps an owner-directory family, or an
 // owner-root record file, with no adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
-	"checkpoint-network":  RecoveryRefusalRestrictedCheckpointNetwork,
 	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
+	// checkpoint-network, the network rebind journal of a restricted warm
+	// resume, is accepted by slice N2
+	// (reboot_inventory_checkpoint_network_linux.go).
 	// The owner-root restore and import markers and the per-owner
 	// publication-import-allocation journal, typed by CKP-06 A0, are
 	// accepted by slice R1 (reboot_inventory_restore_linux.go).
@@ -277,10 +274,31 @@ const (
 	RecoveryRefusalUnfinishedRestoreNetwork = "unfinished_restore_network"
 	// RecoveryRefusalUnboundRestoreNetwork: a complete restore pool set
 	// (active, and possibly released), bound to its owner's prepared
-	// runtime by the staged claim digest, that no provenance binds yet.
-	// Design §3.2 accepts it only with the checkpoint-network journal of
-	// a completed warm resume (slice N2) or a restore marker (slice R1).
+	// runtime by the staged claim digest, that no provenance binds. Design
+	// §3.2 accepts it only with the checkpoint-network journal of a
+	// completed warm resume (slice N2); a restore marker (R1) never binds
+	// one, because a snapshot restore or import never stages a claim.
 	RecoveryRefusalUnboundRestoreNetwork = "unbound_restore_network"
+)
+
+// Refusal reasons of the checkpoint-network journal adapter
+// (reboot_inventory_checkpoint_network_linux.go, CKP-06 N2).
+const (
+	// RecoveryRefusalCheckpointNetworkRecord: a name, object or record in
+	// checkpoint-network/ that is not exactly what prepareCheckpointNetwork
+	// and checkpointRebindAndActivate leave for a claimed warm resume of a
+	// restricted checkpoint of this owner: a record that does not bind its
+	// resume command, manifest or predecessor, a completed restricted
+	// resume without its whole journal or with a proof that differs from
+	// its result's evidence, or a completed journal whose stage-shaped
+	// pool set is absent, incomplete or stages another claim.
+	RecoveryRefusalCheckpointNetworkRecord = "checkpoint_network_record"
+	// RecoveryRefusalUnfinishedCheckpointNetwork: a journal entry of a
+	// resume that did not complete (request alone, request and ack, or an
+	// active proof without its resumed result), an empty journal
+	// directory, or a record an interrupted exclusive write left empty or
+	// torn. The live verifier treats it as retained uncertainty.
+	RecoveryRefusalUnfinishedCheckpointNetwork = "unfinished_checkpoint_network"
 )
 
 // Refusal reasons of the node-held artifact class

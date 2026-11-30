@@ -549,6 +549,14 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.write(ws+"/fleet/"+owner+"/restore.json", []byte("{}"), 0600, 0, 0)
 		}, ws, ReasonInventoryRequired, true},
+		// The checkpoint-network journal (CKP-06 N2) is admitted by name
+		// to the inventory's content checks; before N2 it was typed
+		// restricted_checkpoint_network_history.
+		"checkpoint network journal needs request": {func(f *fixture) {
+			f.mkdir(ws+"/fleet", 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-network", 0700, 0, 0)
+		}, ws, ReasonInventoryRequired, true},
 		"accepted family needs request": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
