@@ -724,8 +724,10 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if m.M5.Image, m.M5.ImageDir, err = e.m5ImageRecords(); err != nil {
 		return err
 	}
-	if loss && m.M5.Image != m.M5.Cold.Loss.Stat {
-		return errors.New("refusing: the lab image changed during plan")
+	if loss {
+		if err = e.lossImageIs(m.M5.Image, m.M5.Cold.Loss); err != nil {
+			return fmt.Errorf("refusing: the lab image changed during plan: %w", err)
+		}
 	}
 	if m.M5.LabRoot, err = e.inventoryRoot(labMount()); err != nil {
 		return err

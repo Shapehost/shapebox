@@ -96,7 +96,7 @@ func lossTestManifest() *M5Manifest {
 	mp := Record{Kind: "dir", Mode: 0o700, Device: 64768, Inode: 132}
 	c := &ColdManifest{BootID: coldTestBoot, BootAcceptanceSHA256: coldTestAcceptance, InstallBootID: BootID, DataMount: data, MountPoint: mp,
 		Forwarding: json.RawMessage(`{"boot_id":"` + coldTestBoot + `"}`), Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim,
-		Loss: &LossManifest{Image: m5().Image, Stat: img, NotArchived: lossStatement(), DecisionSHA256: coldTestLoss}}
+		Loss: &LossManifest{Image: m5().Image, Stat: img, CtimeNs: 1764400000000000000, MtimeNs: 1764300000000000000, NotArchived: lossStatement(), DecisionSHA256: coldTestLoss}}
 	return &M5Manifest{Cold: c, DataMount: data, Image: img, ImageDir: Record{Kind: "dir", Device: 64768}, LabFS: Inventory{".": mp}}
 }
 
@@ -115,6 +115,8 @@ func TestLossConsistent(t *testing.T) {
 		"another image":         func(x *M5Manifest) { x.Cold.Loss.Image = m5().ImageDir + "/other.xfs" },
 		"another inode":         func(x *M5Manifest) { x.Cold.Loss.Stat.Inode++ },
 		"no inode":              func(x *M5Manifest) { x.Cold.Loss.Stat.Inode, x.Image.Inode = 0, 0 },
+		"no ctime":              func(x *M5Manifest) { x.Cold.Loss.CtimeNs = 0 },
+		"no mtime":              func(x *M5Manifest) { x.Cold.Loss.MtimeNs = 0 },
 		"another size":          func(x *M5Manifest) { x.Cold.Loss.Stat.Size--; x.Image.Size-- },
 		"not a file":            func(x *M5Manifest) { x.Cold.Loss.Stat.Kind, x.Image.Kind = "dir", "dir" },
 		"image off the data":    func(x *M5Manifest) { x.Cold.Loss.Stat.Device, x.Image.Device = 1, 1 },

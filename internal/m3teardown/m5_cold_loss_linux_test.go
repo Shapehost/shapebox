@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 )
@@ -64,11 +65,12 @@ func newLossFixture(t *testing.T) *coldFixture {
 		}
 		return "", "", false
 	}
+	derived := mustRead(t, cf.env.path(ConfigRoot+"/preflight.json"))
 	l.derive = func(path string, src []byte) ([]byte, error) {
 		if digest(src) != pin {
 			return nil, errors.New("source pin changed")
 		}
-		return mustRead(t, cf.env.path(ConfigRoot+"/preflight.json")), nil
+		return derived, nil
 	}
 	cf.layout = &l
 	old := loadInstallLayout
@@ -129,7 +131,7 @@ func TestM5W3ppColdLossEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Loss.Image != m5().Image || c.Loss.Stat != img || c.Loss.Stat != m.M5.Image || c.Loss.Stat.Inode == 0 || c.Loss.Stat.Size != m5().ImageBytes ||
-		c.Loss.NotArchived != lossStatement() || c.Loss.DecisionSHA256 != coldTestLoss || !strings.Contains(c.Loss.NotArchived, "or a separate reviewed decision accepts losing it") {
+		c.Loss.CtimeNs <= 0 || c.Loss.MtimeNs <= 0 || c.Loss.NotArchived != lossStatement() || c.Loss.DecisionSHA256 != coldTestLoss || !strings.Contains(c.Loss.NotArchived, "or a separate reviewed decision accepts losing it") {
 		t.Fatalf("loss binding %+v", c.Loss)
 	}
 	if c.BootID != coldTestBoot || c.BootAcceptanceSHA256 != coldTestAcceptance || len(c.Units) != 3 || !sameJSON(c.Forwarding, l.coldFwd) || c.MountPoint.Mode != 0o700 {
@@ -232,6 +234,10 @@ func TestM5W3ppColdLossPlanRefuses(t *testing.T) {
 			src := cf.layout.source
 			cf.layout.source = func(p string) (string, string, bool) { s, _, ok := src(p); return s, strings.Repeat("0", 64), ok }
 		}, "pinned source of"},
+		{"a derived file drifted", func(cf *coldFixture) {
+			os.Remove(cf.env.path(ConfigRoot + "/preflight.json"))
+			cf.file(ConfigRoot+"/preflight.json", `{"artifacts":[]}`, 0o600)
+		}, "not the bytes the service plan derives"},
 		{"a derived file from elsewhere", func(cf *coldFixture) {
 			cf.layout.source = func(string) (string, string, bool) { return "/etc/other/preflight.json", "", true }
 		}, "has no pinned source"},
@@ -272,6 +278,9 @@ func TestM5W3ppColdLossPlanRefuses(t *testing.T) {
 // with lab02 unchanged by the refused step.
 func TestM5W3ppColdLossApplyRefuses(t *testing.T) {
 	replaceImage := func(cf *coldFixture) {
+		// A re-created file may get the same inode number (overlayfs, XFS);
+		// its ctime is new.
+		time.Sleep(10 * time.Millisecond)
 		os.Remove(cf.env.path(m5().Image))
 		f, err := os.OpenFile(cf.env.path(m5().Image), os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -288,6 +297,18 @@ func TestM5W3ppColdLossApplyRefuses(t *testing.T) {
 		{"the image replaced (another inode)", "not the planned inode", replaceImage},
 		{"the image gone", "not the planned inode", func(cf *coldFixture) { os.Remove(cf.env.path(m5().Image)) }},
 		{"the image's mode", "not the planned inode", func(cf *coldFixture) { os.Chmod(cf.env.path(m5().Image), 0o644) }},
+		// A chmod there and back keeps every stat field but the ctime.
+		{"the image's ctime", "not the planned inode", func(cf *coldFixture) {
+			time.Sleep(10 * time.Millisecond)
+			os.Chmod(cf.env.path(m5().Image), 0o644)
+			os.Chmod(cf.env.path(m5().Image), 0o600)
+		}},
+		{"the image written", "not the planned inode", func(cf *coldFixture) {
+			time.Sleep(10 * time.Millisecond)
+			f, _ := os.OpenFile(cf.env.path(m5().Image), os.O_WRONLY, 0)
+			f.WriteAt([]byte("x"), 0)
+			f.Close()
+		}},
 		{"a loop attached", "a loop device holds the lab image", func(cf *coldFixture) {
 			l := cf.host.lab
 			l.attached, l.backing, l.device = true, m5().Image, "/dev/loop5"
@@ -391,6 +412,10 @@ func TestM5W3ppColdLossApplyRefuses(t *testing.T) {
 				st := m["cold"].(map[string]any)["accept_loss"].(map[string]any)["image_stat"].(map[string]any)
 				st["inode"] = st["inode"].(float64) + 1
 			},
+			"the image ctime": func(m map[string]any) {
+				l := m["cold"].(map[string]any)["accept_loss"].(map[string]any)
+				l["image_ctime_ns"] = l["image_ctime_ns"].(float64) + 1e9
+			},
 			"no loss binding": func(m map[string]any) { delete(m["cold"].(map[string]any), "accept_loss") },
 			"a loop device":   func(m map[string]any) { m["cold"].(map[string]any)["loop_device"] = "/dev/loop5" },
 			"the marker seen": func(m map[string]any) { m["revoked_marker"] = true },
@@ -413,11 +438,57 @@ func TestM5W3ppColdLossApplyRefuses(t *testing.T) {
 				if err = os.WriteFile(cf.env.path(p), out, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = cf.apply(digest(out)); err == nil || !strings.Contains(err.Error(), "manifest M5 binding differs") {
+				// A bound ctime that is not the image's passes the binding's
+				// shape check and refuses at 00's identity guard.
+				want := "manifest M5 binding differs"
+				if name == "the image ctime" {
+					want = "00-workload-recheck: refusing: the lab image is not the planned inode"
+				}
+				if _, err = cf.apply(digest(out)); err == nil || !strings.Contains(err.Error(), want) {
 					t.Fatalf("got %v", err)
 				}
 				cf.requireUnchanged(t)
 			})
+		}
+	})
+	// After 09d's intent the guard no longer looks at the image (its unlink
+	// may have happened); 09d itself re-checks the identity on a resume.
+	t.Run("the image replaced after 09d's intent", func(t *testing.T) {
+		cf := newLossFixture(t)
+		sha, _ := cf.mustPlanCold()
+		cf.env.Fault = func(p string) error {
+			if p == "lab-image:after-intent" {
+				replaceImage(cf)
+				return errors.New("injected crash")
+			}
+			return nil
+		}
+		if _, err := cf.apply(sha); err == nil || !strings.Contains(err.Error(), "injected crash") {
+			t.Fatalf("got %v", err)
+		}
+		cf.env.Fault = nil
+		if _, err := cf.apply(sha); err == nil || !strings.HasPrefix(err.Error(), stepLabImage+": ") || !strings.Contains(err.Error(), "not the planned inode") {
+			t.Fatalf("got %v", err)
+		}
+		if ok, _ := exists(cf.env.path(m5().Image)); !ok {
+			t.Fatal("09d removed a replaced image on resume")
+		}
+	})
+	// 09a on the accept-loss route refuses a lab-fs archive it did not make.
+	t.Run("a lab archive in the data anchor", func(t *testing.T) {
+		cf := newLossFixture(t)
+		sha, _ := cf.mustPlanCold()
+		cf.env.Fault = func(p string) error {
+			if p == "anchor:before-rename:"+labDataAnchor() {
+				cf.dir(labDataAnchor()+anchorCreating+"/"+labFSDir, 0o700)
+			}
+			return nil
+		}
+		if _, err := cf.apply(sha); err == nil || !strings.HasPrefix(err.Error(), stepLabArchive+": ") || !strings.Contains(err.Error(), "a lab filesystem archive exists") {
+			t.Fatalf("got %v", err)
+		}
+		if !cf.host.catalog.DatabaseExists {
+			t.Fatal("the database was dropped")
 		}
 	})
 	t.Run("a crash before 09d resumes", func(t *testing.T) {

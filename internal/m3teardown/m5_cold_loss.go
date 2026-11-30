@@ -103,7 +103,12 @@ type LossManifest struct {
 	Image string `json:"image"`
 	// Stat is the image's identity at plan (kind, device, inode, owner,
 	// mode, size; the image is never opened). 09d removes only this inode.
-	Stat           Record `json:"image_stat"`
+	Stat Record `json:"image_stat"`
+	// CtimeNs and MtimeNs are its status-change and modification times
+	// (ns): a removed and re-created file has a new ctime even when the
+	// filesystem reuses its inode number.
+	CtimeNs        int64  `json:"image_ctime_ns"`
+	MtimeNs        int64  `json:"image_mtime_ns"`
 	NotArchived    string `json:"not_archived"`
 	DecisionSHA256 string `json:"loss_decision_sha256"`
 }
@@ -136,6 +141,10 @@ func (e *Env) coldLossPlan(ctx context.Context) (*ColdManifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctime, mtime, err := e.imageTimes()
+	if err != nil {
+		return nil, err
+	}
 	mp, err := e.inventoryRoot(labMount())
 	if err != nil {
 		return nil, err
@@ -148,7 +157,7 @@ func (e *Env) coldLossPlan(ctx context.Context) (*ColdManifest, error) {
 		return nil, fmt.Errorf("refusing: the lab mount point %s is not the empty root 0700 directory on the data XFS (%d entries)", labMount(), len(names))
 	}
 	return &ColdManifest{BootID: runBootID(), BootAcceptanceSHA256: acceptedBootSHA256, InstallBootID: BootID, DataMount: st.DataMount, MountPoint: mp, HeldClaim: coldForm().HeldClaim,
-		Loss: &LossManifest{Image: m5().Image, Stat: img, NotArchived: lossStatement(), DecisionSHA256: lossDecisionSHA256}}, nil
+		Loss: &LossManifest{Image: m5().Image, Stat: img, CtimeNs: ctime, MtimeNs: mtime, NotArchived: lossStatement(), DecisionSHA256: lossDecisionSHA256}}, nil
 }
 
 // m5CheckLossStack is m5CheckColdStack for the accept-loss route (plan and
@@ -180,7 +189,7 @@ func lossConsistent(x *M5Manifest) bool {
 		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) {
 		return false
 	}
-	if l.Image != m5().Image || l.Stat != x.Image || l.Stat.Kind != "file" || l.Stat.Size != m5().ImageBytes || l.Stat.Inode == 0 || l.Stat.Device != x.ImageDir.Device ||
+	if l.Image != m5().Image || l.Stat != x.Image || l.Stat.Kind != "file" || l.Stat.Size != m5().ImageBytes || l.Stat.Inode == 0 || l.CtimeNs <= 0 || l.MtimeNs <= 0 || l.Stat.Device != x.ImageDir.Device ||
 		l.NotArchived != lossStatement() || lossDecisionSHA256 == "" || !hexPin.MatchString(l.DecisionSHA256) || l.DecisionSHA256 != lossDecisionSHA256 {
 		return false
 	}
@@ -211,8 +220,26 @@ func (e *Env) lossImageGuard(m *Manifest, sha string) error {
 	if err != nil {
 		return fmt.Errorf("the lab image is not the planned inode: %w", err)
 	}
-	if img != m.M5.Cold.Loss.Stat {
-		return fmt.Errorf("refusing: the lab image is not the planned inode (planned %d:%d %d bytes, now %d:%d %d bytes); its identity changed since plan", m.M5.Cold.Loss.Stat.Device, m.M5.Cold.Loss.Stat.Inode, m.M5.Cold.Loss.Stat.Size, img.Device, img.Inode, img.Size)
+	return e.lossImageIs(img, m.M5.Cold.Loss)
+}
+
+// imageTimes reads the lab image's ctime and mtime (never opening it).
+func (e *Env) imageTimes() (int64, int64, error) {
+	_, fi, err := e.stat(m5().Image)
+	if err != nil {
+		return 0, 0, err
+	}
+	return fileTimes(fi)
+}
+
+// lossImageIs requires img and the image's times to be the planned ones.
+func (e *Env) lossImageIs(img Record, l *LossManifest) error {
+	ctime, mtime, err := e.imageTimes()
+	if err != nil {
+		return fmt.Errorf("the lab image is not the planned inode: %w", err)
+	}
+	if img != l.Stat || ctime != l.CtimeNs || mtime != l.MtimeNs {
+		return fmt.Errorf("refusing: the lab image is not the planned inode (planned %d:%d %d bytes ctime %d, now %d:%d %d bytes ctime %d); its identity changed since plan", l.Stat.Device, l.Stat.Inode, l.Stat.Size, l.CtimeNs, img.Device, img.Inode, img.Size, ctime)
 	}
 	return nil
 }

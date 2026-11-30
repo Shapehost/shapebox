@@ -685,14 +685,22 @@ func (e *Env) stepLabImage(ctx context.Context, m *Manifest, sha string, fwd for
 		if err = e.writeStep(stepLabImage, "intent", sha, rec, true); err != nil {
 			return rec, err
 		}
+		if err = e.fault("lab-image:after-intent"); err != nil {
+			return rec, err
+		}
 	}
 	if present {
 		img, _, err := e.stat(m5().Image)
 		if err != nil {
 			return rec, err
 		}
-		if img != m.M5.Image || (m.M5.Cold != nil && m.M5.Cold.Loss != nil && img != m.M5.Cold.Loss.Stat) {
+		if img != m.M5.Image {
 			return rec, errors.New("lab image is not the planned inode")
+		}
+		if m.M5.Cold != nil && m.M5.Cold.Loss != nil {
+			if err = e.lossImageIs(img, m.M5.Cold.Loss); err != nil {
+				return rec, err
+			}
 		}
 		if err = os.Remove(e.path(m5().Image)); err != nil {
 			return rec, err

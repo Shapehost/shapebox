@@ -316,8 +316,8 @@ func TestReadTeardownPlanRefusesAnUnprotectedFile(t *testing.T) {
 		t.Fatal(e)
 	}
 	os.Chmod(p, 0o666)
-	if _, e := readTeardownPlan(p); e == nil {
-		t.Fatal("a world-writable plan was read")
+	if _, e := readTeardownPlan(p); !errors.Is(e, errUnprotectedPath) {
+		t.Fatalf("a world-writable plan: %v", e)
 	}
 	if _, e := readTeardownPlan("relative/plan.json"); e == nil {
 		t.Fatal("a relative path was read")

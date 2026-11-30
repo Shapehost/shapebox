@@ -4212,8 +4212,8 @@ capture and the dead jail).
 | Bound | Value |
 | --- | --- |
 | lab stack at plan | no loop device backed by the image (sysfs and `losetup -j`), nothing mounted at or below `/var/lib/agents-cloud/m5-desktop-runtime`, no persistent mount record, the data XFS one rw mount of `/dev/vdb`, and the mount point the empty root 0700 directory on the data XFS. Any other state refuses with nothing changed: `the accept-loss route removes the lab image unattached` |
-| `m5.cold.accept_loss` | `image` (the path), `image_stat` (kind, device, inode, owner, mode, size 68,719,476,736 B: stat only, the image is never opened), `not_archived` (the statement that its contents are deliberately not archived, attached, mounted or read under the user's decision, quoting the clause above), and `loss_decision_sha256` (`LOSS_DECISION_SHA`). `loop_device`, `mount_options`, `lab_mount` and `xfs_log` are empty; `m5.lab_fs` is the empty mount point alone |
-| image identity | re-checked before every guarded step until 09d's intent (`lossImageGuard`: `the lab image is not the planned inode`), and again by 09d before the unlink |
+| `m5.cold.accept_loss` | `image` (the path), `image_stat` (kind, device, inode, owner, mode, size 68,719,476,736 B: stat only, the image is never opened), `image_ctime_ns` and `image_mtime_ns` (a removed and re-created file has a new ctime even when the filesystem reuses its inode number, as the fake tree's overlay showed), `not_archived` (the statement that its contents are deliberately not archived, attached, mounted or read under the user's decision, quoting the clause above), and `loss_decision_sha256` (`LOSS_DECISION_SHA`). `loop_device`, `mount_options`, `lab_mount` and `xfs_log` are empty; `m5.lab_fs` is the empty mount point alone |
+| image identity | the stat record, ctime and mtime re-checked before every guarded step until 09d's intent (`lossImageGuard`: `the lab image is not the planned inode`), and again by 09d before the unlink |
 | 09d | only after 08 is journaled and the dump on disk is again exactly 07's record: root 0400, the recorded size and SHA-256 (`lossDumpVerified`). Otherwise `the database dump is not verified` or `is not the verified 07 dump`, with the image kept and no 09d intent |
 | forwarding | the forwarding journal is in the image, so the check takes the recorded pre-preparation state from the reviewed service plan instead: `serviceinstall.VerifyIPv4ForwardingNotPreparedAfterRebootFromPlan` over `/etc/agents-cloud-input/service-plan.json` (its bytes pinned by the `ServicePlanPrefix` shape rule). Its rules: `network.json` binds the plan's digest and data directory; the plan's `forwarding.before` is of boot `462f4777…`; no `service-network` is visible at the data directory (the empty mount point); and the live IPv4 settings and interface names equal that `before` |
 | install binding | `complete.json` is in the image, so every installed file is bound to the bytes the same plan fixes (`serviceinstall.TeardownLayoutOf`, the CKP-02 planner's view; `TestTeardownLayoutAgreesWithReplay` pins it to replay). Each file is bound with its mode. `node.json` and `preflight.json` are re-derived from their pinned sources in `/etc/agents-cloud-input` (`DeriveTeardownFile`). The ticket must be present, and is not hashed. The release root, `helper.json` and the three units are bound as before |
@@ -4265,6 +4265,19 @@ that close queues it on a workqueue (`drivers/block/loop.c`, `loop_clr_fd`,
 name the image. The cause of MC-R r2's observation is **inferred** from that,
 and from the disk survey 20 s later.
 
+A real-kernel probe on the Mac's Colima (one privileged `ubuntu:24.04`
+container, `--memory 3g`, kernel `6.8.0-100-generic`; lab02 runs
+`6.8.0-151`) showed the delay:
+- with no other opener, `losetup -d` returned 0 while sysfs `backing_file`
+  still named the image right after (`losetup -j` was already empty), and the
+  device was gone at the first 10 ms poll;
+- with the device held open by another descriptor, both still named the
+  image 1 s later, and the device went within 10 ms of that descriptor's
+  close.
+
+r4's `LabFS` reads sysfs, so a check made at once can see the device that
+MC-R r2 saw.
+
 Tests: `TestLoopReleaseWaitsForTheKernel` (09c and the plan's release, each
 with the device gone only after five more reads, pass; a device that never
 goes still refuses; with the wait set to 0 the plan's release refuses as
@@ -4307,17 +4320,18 @@ MC-R table stands):
     manifest): the missing decision, the boot, a unit, a row, the node, a
     loop, a mount, an fstab line, the mount point, the data XFS, the image,
     the forwarding check, the residue, the plan's digest or data directory, a
-    drifted file, a mode, a missing planned file, a derived file's pin or
-    source, and `helper.json`;
+    drifted file, a mode, a missing planned file, a drifted derived file,
+    a derived file's pin or source, and `helper.json`;
   - `TestM5W3ppColdLossApplyRefuses`. These refuse with the database kept
-    and the image present: a replaced, removed or chmodded image (also after
-    07, before 08); a loop; a mount; a written mount point; a started unit;
+    and the image present: a replaced (on a reused inode number too),
+    removed, chmodded, chmodded-and-back or written image (also after 07,
+    before 08, and on a resume after 09d's intent); a loop; a mount; a written mount point; a started unit;
     the forwarding; a new row; the residue at 03; no decision; another
     decision. At 09d, these refuse with the image kept and no 09d intent: no
     07 record, a replaced or missing dump, no 08 record. A tampered manifest
-    refuses: the digest, the statement, the inode, no loss binding, a loop
+    refuses: the digest, the statement, the inode, the ctime (at 00's guard), no loss binding, a loop
     device, the marker, an owner subtree, a lab inventory. A crash after the
-    unlink resumes;
+    unlink resumes. A `lab-fs` directory in the data anchor refuses at 09a;
 - values (`m5_cold_loss_values_test.go`): `TestAcceptLoss` (every other shape
   refuses the input, the attach record included), `TestLossConsistent` (every
   bound field), `TestM5CheckLossStack`, `TestLossDescription` and
@@ -4334,6 +4348,29 @@ MC-R table stands):
   now builds those paths from the `/sys/block` readdir entry whose `/dev/`
   name is the device (the path use classified after reading it), not from
   the device string; the guard is unchanged.
+
+- Code mutations (the new and changed lines of `internal/m3teardown`,
+  `internal/serviceinstall` and `cmd/lab-m5-teardown`; the scoped tests,
+  `TMPDIR=/root/tmp`): **68 behavioural mutants, 60 killed, 8 equivalent.**
+  - Eleven mutants that first failed to build were rewritten as behavioural
+    ones.
+  - Four survivors were killed by tests added for them: 09a with a foreign
+    `lab-fs`, 09d's identity check on a resume after its intent, a drifted
+    derived file, and the plan read from an unprotected path.
+  - The eight equivalent survivors are redundant checks:
+    - two re-checks within plan (the mount point's inventory, the image's
+      identity) of what `coldLossPlan` has just bound;
+    - plan's data-XFS check, which `m5CheckLossStack` repeats;
+    - `lossConsistent`'s empty-decision check (`coldBootAccepted` refuses
+      first);
+    - the stat and mtime comparisons (a ctime change covers them);
+    - a missing 07 record (the dump-file check then refuses on the zero
+      record);
+    - the helper digest of the loss install binding (the same file read
+      twice).
+  - The first mutant pass also exposed a fixture fault: under
+    `TMPDIR=/root/tmp` a re-created image reused the inode number, so the
+    image identity now binds the ctime and mtime too.
 
 **Pins (accept-loss revision, 30 November).** This revision changes the r4
 binary and both payloads:
