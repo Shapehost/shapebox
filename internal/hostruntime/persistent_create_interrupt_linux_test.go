@@ -1030,7 +1030,9 @@ func (x *createInterrupt) state(list func(string) []string) string {
 		return "prepared ownership without a start intent"
 	case has(own, id+".launched.json") && !has(own, id+".prepared.json"):
 		return "launch record without prepared ownership"
-	case has(own, id+createKernelIntentSuffix) && !has(filepath.Join(ws, "persistent-disks"), id):
+	case has(own, id+createKernelIntentSuffix) && !has(filepath.Join(ws, "persistent-disks"), id) && !has(persistent, id+".stopped.json"):
+		// Ordinary deletion removes the work directory after the terminal;
+		// the kernel intent stays as history.
 		return "kernel intent without its work directory"
 	case has(own, id+".prepared.json") && n3Rules.PinBeforeKernel && !has(own, id+createKernelIntentSuffix):
 		return "prepared ownership without its kernel intent"
