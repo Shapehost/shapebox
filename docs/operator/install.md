@@ -136,6 +136,17 @@ with a reviewed drop-in (`systemctl edit`); a port below 1024 needs both
 the shipped file. There is no upgrade procedure for the binary
 ([upgrade](upgrade.md#control-plane)).
 
+The unit orders only after `network-online.target`, not after PostgreSQL,
+because the database may be remote. At start the control plane waits up to 30 s
+for the database while the connection is refused, times out or the server
+answers "starting up" (SQLSTATE `57P03`), and logs `database not reachable yet`
+once. Any other server answer, such as a wrong password or a missing database,
+fails at once with `database initialization failed`. After the wait, systemd's
+`Restart=on-failure` retries every 10 s. With PostgreSQL on the same host you
+may add a reviewed drop-in with `After=postgresql.service` (and the cluster's
+own unit, such as `postgresql@16-main.service`), but it is not needed
+([INS-41](../security/findings-register.md#ins-41)).
+
 [Development Compose](../control-plane-compose.md) is an alternative for
 development only. Its initializer creates random credentials, the node CA, the
 execution signing key and a 30-day development TLS certificate. It refuses
