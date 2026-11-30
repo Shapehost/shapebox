@@ -166,39 +166,33 @@ const (
 	// disposal, forwarding teardown) refuse any entry, so a present one is
 	// pre-lineage restart ownership needing explicit reconciliation.
 	RecoveryRefusalRestartOwnershipHistory = "restart_ownership_history"
-	// RecoveryRefusalSnapshotPublicationHistory: snapshot-restores,
-	// publication-import-allocation and the owner-root restore and import
-	// markers. These records bind a restored or imported machine to the
-	// snapshot or publication it was restored from; their adapter is slice
-	// R1 of docs/design/reboot-inventory-remaining-families.md (CKP-06
-	// remainder).
+	// RecoveryRefusalSnapshotPublicationHistory: restore and import records
+	// no adapter binds. Since CKP-06 R1 these are a root
+	// publication-import-allocation directory (no writer names one: the
+	// journal is per owner), a root restore reference
+	// snapshot-restores/<op>.json whose operation is no graph owner's restore
+	// route (for example, its machine was deleted), and an import without its
+	// allocation journal (the pre-journal import form, which the live reader
+	// still reads but R1 does not accept; an open question for review).
 	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
 )
 
 // inventoryRefusedOwnerFamilies maps an owner-directory family, or an
 // owner-root record file, with no adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
-	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
-	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
-	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	// The owner-root restore and import markers (CKP-06 A0): files, not
-	// directories, written into fleet/<owner>/ by a snapshot restore
-	// (persistent_snapshot_restore.go) and a publication import
-	// (publication_import.go, publication_import_allocation_linux.go).
-	// Their adapter is slice R1 of
-	// docs/design/reboot-inventory-remaining-families.md.
-	"restore.json":                     RecoveryRefusalSnapshotPublicationHistory,
-	"restore-prepared.json":            RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import.json":          RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-prepared.json": RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-disks.json":    RecoveryRefusalSnapshotPublicationHistory,
+	"checkpoint-network":  RecoveryRefusalRestrictedCheckpointNetwork,
+	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
+	// The owner-root restore and import markers and the per-owner
+	// publication-import-allocation journal, typed by CKP-06 A0, are
+	// accepted by slice R1 (reboot_inventory_restore_linux.go).
 }
 
 // inventoryRefusedRootContexts maps a registered-root child with no adapter
 // to its typed refusal. Other unknown names refuse as unsupported_root_context.
 var inventoryRefusedRootContexts = map[string]string{
-	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	// snapshot-restores is the owner-bound restore reference directory
+	// since CKP-06 R1 (reboot_inventory_restore_linux.go).
 	// paired-snapshots, snapshot-exports and publication-import-aborts are
 	// the node-held artifact class since CKP-06 S1
 	// (reboot_inventory_node_held_linux.go).
@@ -319,4 +313,22 @@ const (
 	// without its receipt, or a record an interrupted write left empty or
 	// torn. Only a live AbortPublicationRestore replay finishes it.
 	RecoveryRefusalUnfinishedPublicationImport = "unfinished_publication_import"
+)
+
+// Refusal reasons of the owner-bound restore and import adapter
+// (reboot_inventory_restore_linux.go, CKP-06 R1): the owner-root restore and
+// import markers, the per-owner publication-import-allocation journal and
+// the root snapshot-restores references.
+const (
+	// RecoveryRefusalRestoreRecord: a name, object or record that is not
+	// exactly what RestoreSnapshot, BeginPublicationRestore,
+	// allocatePublicationPair or SealPublicationRestore leaves, or a record
+	// not bound to its owner's restore route, spec and prepared disks.
+	RecoveryRefusalRestoreRecord = "restore_record"
+	// RecoveryRefusalUnfinishedRestore: a restore or import the writer did
+	// not finish: a restore route without restore.json, a marker without its
+	// prepared marker, an allocation attempt that is not complete, a prepared
+	// marker without the owner's prepared runtime, or a record an interrupted
+	// exclusive write left empty or torn.
+	RecoveryRefusalUnfinishedRestore = "unfinished_restore"
 )

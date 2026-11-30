@@ -16,7 +16,12 @@ func (s *recoveryInventorySnapshot) validateRootArtifacts(q RecoveryInventoryReq
 	if e := s.validateQualificationProvenance(q, root); e != nil {
 		return e
 	}
-	return s.validateNodeHeldArtifacts(q)
+	if e := s.validateNodeHeldArtifacts(q); e != nil {
+		return e
+	}
+	// The owner-bound restore references (CKP-06 R1): their directory here,
+	// each record in its owner's pass.
+	return s.validateRestoreReferenceDirectory()
 }
 
 // validateNodeHeldArtifacts accepts the registered root's paired-snapshots,

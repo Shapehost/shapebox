@@ -275,6 +275,36 @@ implementation records four readings of §3.1 b for review. None of them is a hu
 - **Closure version.** The closure field takes closure version 3, because version 2 is
   the reserved multi-generation closure that the step 2 gate refuses.
 
+Status: R1 is built in #813. No migration: the restore reference rows are fenced by
+0084 through the restored machine, and registration reads them after the machine locks.
+The implementation records these readings of §3.1 a for review:
+
+- **No restore form of the tenant pool.** A snapshot restore or a publication import of
+  a restricted owner starts through the ordinary `Setup`, which leaves the active-shape
+  set that the pool reader already accepts. Only a warm checkpoint resume calls
+  `SetupForRestore`. So §3.2 (ii) has no writer, and R1 binds no stage-shaped set. The
+  gate "N1 for restricted restores" is met without a binding.
+- **The import's prepared marker is optional.** `SealPublicationRestore` writes
+  `restore-prepared.json` and then `publication-import-prepared.json`.
+  `StartPublicationRestore` starts from the first alone, so an import that crashed
+  between the two writes is a closed state. When present, the second must be the
+  `prepared` form of the receiving marker.
+- **`publication-import-disks.json`.** The fifth marker (found by A0) holds the complete
+  attempt's pair seals. It must equal that attempt, and the prepared runtime must
+  have opened exactly that pair in that jail.
+- **Pre-journal import.** The live reader still reads a completed import whose
+  `publication-import-disks.json` has no allocation journal. R1 keeps that form refused
+  as `snapshot_publication_history`, because no current writer leaves it. Accepting it is
+  a question for review, not for the owner.
+- **Collection.** The root reference `snapshot-restores/<op>.json` stays in the root,
+  because the snapshot's delete reads it. A storage collection selects only
+  `fleet/<owner>/`, so a snapshot-restored owner is registrable but not collectable. An
+  imported owner has no root record.
+- **Graph version.** R1 adds no node kind. The binding is a new `omitempty` field
+  `restore` on the owner's `restore.json` node. An older control plane refuses it as an
+  unknown field (`DecodeRecoveryGraph`), and a graph without a restored owner is
+  byte-identical. So the version stays, as for P1 and S1.
+
 ## 5. Compatibility
 
 - **Graph.** P1 adds a node kind. S1 adds a typed snapshot binding beside `Manifest`.
