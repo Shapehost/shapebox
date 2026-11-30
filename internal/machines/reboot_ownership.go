@@ -169,6 +169,10 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	if len(operations) != len(routes) {
 		return empty, ErrConflict
 	}
+	// Owner-bound restore and import records (CKP-06 R1), checked against
+	// each owner's start command and restore reference rows. The rows are read
+	// here, after the machine locks (lock order: rebootRestoreBound).
+	restores := hostruntime.RebootRestoreBindings(g)
 	for _, op := range operations {
 		c, e := loadCommand(ctx, tx, registration.NodeID, op)
 		if e != nil {
@@ -181,6 +185,12 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 		}
 		if op != r.Owner && c.DiskOwnerOperationID != r.Owner {
 			return empty, ErrConflict
+		}
+		if op == r.Owner {
+			b, bound := restores[op]
+			if e = rebootRestoreBound(ctx, tx, registration.NodeID, o.MachineID, c, b, bound); e != nil {
+				return empty, e
+			}
 		}
 	}
 	// Node-held import aborts (CKP-06 S1), after the machine locks.
