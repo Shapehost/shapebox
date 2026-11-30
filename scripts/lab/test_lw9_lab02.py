@@ -360,7 +360,7 @@ class StoreFixture(unittest.TestCase):
 
     def publish(self, version=1, project=PROJECT, pub=PUB, chunks=None):
         if chunks is None:
-            chunks = [('root', os.urandom(3000), 'raw'), ('root', b'\0' * 512, 'zero'), ('data', b'\0' * 4096, 'zero'),
+            chunks = [('root', os.urandom(3000), 'gzip' if version == 2 else 'raw'), ('root', b'\0' * 512, 'zero'), ('data', b'\0' * 4096, 'zero'),
                       ('data', os.urandom(5000), 'gzip' if version == 2 else 'raw'), ('data', os.urandom(700), 'raw')]
         raw, stored = manifest(version, project, chunks)
         base = '%s/projects/%s/' % (PREFIX, project)
@@ -601,13 +601,13 @@ class Store(StoreFixture):
         key = t['key']
         self.assertIn(key, data_keys)
         original = stored[key]
-        self.assertEqual(len(original), 5000)  # the first stored extent of the data disk
+        self.assertEqual(len(original), 3000)  # the first stored extent of the root disk, the restore's first read
         now = self.s3.current(base + key)
         self.assertEqual(len(now), len(original))
         diff = [i for i in range(len(now)) if now[i] != original[i]]
         self.assertEqual(diff, [len(original) // 2])
         self.assertEqual(now[diff[0]], original[diff[0]] ^ 0xff)
-        self.assertEqual((t['original_sha256'], t['tampered_sha256'], t['inverted_offset']), (sha(original), sha(now), 2500))
+        self.assertEqual((t['original_sha256'], t['tampered_sha256'], t['inverted_offset']), (sha(original), sha(now), 1500))
         self.assertEqual(len(self.s3.objects[base + key]), 2)  # a new version; the original version is kept
         self.assertEqual(len(self.puts()), 1)
         run = self.root / 'run/agents-cloud-lab/lw9' / RUN
@@ -630,8 +630,8 @@ class Store(StoreFixture):
         self.assertTrue(d['tamper']['key'].startswith('chunks/gzip/'))
         self.assertEqual(d['tamper']['manifest_version'], 2)
 
-    def test_tamper_falls_back_to_the_root_disk(self):
-        pin, stored, base = self.publish(chunks=[('root', os.urandom(100), 'raw'), ('data', b'\0' * 64, 'zero')])
+    def test_tamper_falls_back_to_the_data_disk(self):
+        pin, stored, base = self.publish(chunks=[('root', b'\0' * 64, 'zero'), ('data', os.urandom(100), 'raw')])
         d = self.store('tamper', 0, pin=pin)
         self.assertEqual(d['tamper']['bytes'], 100)
 
@@ -671,7 +671,7 @@ class Store(StoreFixture):
         self.s3.put_object(base + 'publications/%s/manifest-v1.json' % OTHER, b'{}')
         self.assertIn('exactly this publication', self.store('tamper', 2, pin=pin))
         self.s3.objects[base + 'publications/%s/manifest-v1.json' % OTHER].append(('vd', None))
-        first = [k for k in stored if k.startswith('chunks/') and len(stored[k]) == 5000][0]
+        first = [k for k in stored if k.startswith('chunks/') and len(stored[k]) == 3000][0]
         bad = bytearray(stored[first])
         bad[0] ^= 1
         self.s3.put_object(base + first, bytes(bad))  # same length, other bytes

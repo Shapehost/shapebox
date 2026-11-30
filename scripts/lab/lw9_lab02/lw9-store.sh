@@ -36,7 +36,9 @@
 # tamper (A6): refuses unless the project's publications/ listing holds exactly
 #   PUBLICATION's manifest (chunks are shared within a project), the manifest's
 #   bytes hash to MANIFEST_SHA256, and the chosen chunk (the first stored extent
-#   of the data disk, else of the root disk) hashes to its manifest digest. It
+#   of the root disk, else of the data disk) hashes to its manifest digest. The
+#   restore reads the root disk first, so each 2 s retry of a held restore stops
+#   at its first chunk read instead of re-reading the whole root disk. It
 #   saves the chunk's bytes and a record under /run/agents-cloud-lab/lw9/<RUN>/
 #   (O_EXCL, once per RUN) BEFORE it writes, then PUTs the same bytes with one
 #   byte inverted (a new current version; nothing is deleted) and reads back.
@@ -293,13 +295,13 @@ class S3:
 
 
 def referenced(raw):
-    """(version, [(key below the project prefix, digest, stored bytes)]) of a manifest, data disk first."""
+    """(version, [(key below the project prefix, digest, stored bytes)]) of a manifest, root disk first (the restore's read order)."""
     m = json.loads(raw.decode('utf-8'))
     version = m.get('version')
     if version not in (1, 2) or m.get('project_id') != project:
         raise ValueError('manifest version or project differs')
     keys = []
-    for disk in ('data', 'root'):
+    for disk in ('root', 'data'):
         for e in m[disk]['extents']:
             enc = e['encoding']
             if enc == 'zero':

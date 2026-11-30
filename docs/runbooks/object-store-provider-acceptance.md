@@ -197,7 +197,23 @@ tests on a fake tree only; none has run on any host:
   (`internal/nodeclient/publication_restore.go:413-429`). So "refused before a
   machine is admitted" holds here only as "no import is sealed and no VMM is
   launched; the machine stays `pending` until `publication-restore-abort`".
-  See owner question Q4.
+  See owner question Q4 and [SNP-56](../security/findings-register.md#snp-56).
+  Three consequences shape A6 and A8b:
+  - The error text is never logged. The worker's error callback takes no
+    error, so the node journal shows only `Publication restore incomplete;
+    retaining exact import identity and reservations` on each failed pass
+    (`cmd/node-agent/main.go:476-478`, `cmd/node-agent/metrics.go:174-181`).
+    That a held restore was held by the tamper is shown by the A6 control
+    (step 9), not by the journal.
+  - Each retry reads the publication again from its first chunk, root disk
+    first (`internal/snapshotexport/stream.go:159-193`). `lw9-store.sh`
+    therefore tampers the first stored chunk of the root disk, so a retry
+    stops at its first chunk read.
+  - The worker handles the node's restores in operation-ID order and returns
+    at the first that fails (`internal/nodeclient/publication_restore.go:383-409`).
+    While `M6` (A6) or A8b's R1 is held, a restore on lab02 whose operation
+    ID sorts after it does not progress. Start no other publication restore
+    on lab02 until the held one is aborted.
 - **A7.** Chunks are created with `If-None-Match: *`
   (`internal/snapshotstore/s3.go:238`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
@@ -262,8 +278,9 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
    --request a6-r1`. Record the machine `M6`, which is `pending`.
 6. For 10 minutes, every minute: `vmctl user machines --project $P6`. Read
    the node and helper journals once at the end, as the M3 fresh cycle reads
-   them. Pass: `M6` stays `pending`. The node logs the integrity
-   mismatch again and again, and
+   them. Pass: `M6` stays `pending`. The node journal repeats `Publication
+   restore incomplete; retaining exact import identity and reservations`
+   (the integrity error text itself is not logged; see above), and
    `agents_cloud_node_worker_errors_total{worker="publication_restore"}`
    rises. The node's `agents_cloud_node_helper_call_duration_seconds` shows no
    new `publication_restore_seal` call, and the helper journal no runtime start
@@ -285,7 +302,10 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
 
 Stop: `M6` reaches `running`, or the helper seals an import while the chunk is
 tampered (a finding: corrupt bytes accepted). A pending `M6` without the
-integrity error in the node journal is not a pass. Record it and stop.
+repeated `Publication restore incomplete` line and a rising
+`worker="publication_restore"` error count is not a pass. Record it and stop.
+If the control in step 9 does not reach `running`, the hold in step 6 is not
+attributed to the tamper: record it and stop.
 
 ### A7: node-agent kill in the middle of an upload on release N
 
@@ -355,7 +375,9 @@ A8=(VMCTL=<release N vmctl> VMCTL_STATE=<vmctl state dir> EVIDENCE=$E)
    `LAB_CONFIRM=--lab-confirm=a6:$PUB8b:$RUN8B`.
 2. `… VARIANT=held PHASE=start WAIT_S=300 …`. Pass: R1 is admitted and
    stays `pending`, held by the integrity error as in A6 step 6. R2 is
-   refused with `conflict`. Record `r1_machine`.
+   refused with `conflict`. Record `r1_machine`. Until step 4 aborts R1, start
+   no other publication restore on lab02 (see A6 in "What the source
+   predicts").
 3. After `grace_until`, and once a collection pass has run (the collector
    polls; allow 15 minutes): `… PHASE=after-grace WAIT_S=60 …`. Pass:
    `deferred_reason` `restore_reference` and no `collection_started_at`.
@@ -393,7 +415,9 @@ verbatim in the report.
   `publication-restore-abort` releases it. Is "never sealed, never launched,
   released by abort" enough for the gate's "detect corruption"? Or should a
   restore fail on its own with a typed reason? The second is a source change
-  and is not part of this page.
+  and is not part of this page. The gap, with the unlogged error and the
+  per-node blocking, is register row
+  [SNP-56](../security/findings-register.md#snp-56).
 
 Not covered here: the same-node restore regression of `c61e0da5391d` with
 the source machine and local snapshot deleted, which the audit also lists.
@@ -466,7 +490,7 @@ it is sent or run.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `cf586977ce0dad35bc9d57b6f1eebcc6349a14b98374e1961a6c9f33bff04482` |
+| `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `dd7345c4f4e2d0e1f38a255aa59f752bdba7394fb00b52561a61c3ceaa8485d5` |
 | `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
 | `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `d96a056473ffe7fe3d2a20f3fb97c149a939f6375e259c3e09aedbb0adde2cea` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `4b0dda3ea254252b0726c2d887f9299f0eb94f018a1c6d1bb1a404555c934d04` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `255f8d827dd700940f747a8a70d4de9c165a668eb81545a2f3b6baf862a7be79` |
