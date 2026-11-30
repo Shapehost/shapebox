@@ -289,7 +289,9 @@ integrity error in the node journal is not a pass. Record it and stop.
 
 ### A7: node-agent kill in the middle of an upload on release N
 
-1. `obs a7-observe-0 $RUN7 $P7 none`. Expected: no key under the project.
+1. `obs a7-observe-0 $RUN7 $P7 00000000000000000000000000000000` (a placeholder
+   publication ID; the listing covers the whole project). Expected: no key
+   under the project, and `target.manifest` `absent`.
 2. Start the upload: `vmctl user snapshot-publish --project $P7 --snapshot
    $S7 --request a7-pub`. Record `PUB7`. At once, send the trigger:
 
@@ -466,5 +468,5 @@ it is sent or run.
 | --- | --- |
 | `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `cf586977ce0dad35bc9d57b6f1eebcc6349a14b98374e1961a6c9f33bff04482` |
 | `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
-| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `92da6e025eeb1d225cc33a81822efba936f88aca142fc182c6e9fae88d974f0d` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `2b0cf2f1327a9042c8bca035821cb4d95cba96e1af8517d514843802065c2177` |
+| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `d96a056473ffe7fe3d2a20f3fb97c149a939f6375e259c3e09aedbb0adde2cea` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `4b0dda3ea254252b0726c2d887f9299f0eb94f018a1c6d1bb1a404555c934d04` |

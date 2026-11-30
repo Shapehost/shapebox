@@ -130,15 +130,20 @@ class Driver:
             raise Done(4, 'fail:%s' % call['action'])
         return call['result']
 
+    def unwrap(self, result, key):
+        """The API wraps each answer: {"tombstone": …}, {"machine": …}, {"machines": […]}, {"abort": …}."""
+        if not isinstance(result, dict) or key not in result:
+            raise Done(4, 'fail:%s_shape' % key)
+        return result[key]
+
     def tombstone(self):
-        t = self.ok(self.vmctl('publication-retention', publication=self.v['PUBLICATION']))
+        t = self.unwrap(self.ok(self.vmctl('publication-retention', publication=self.v['PUBLICATION'])), 'tombstone')
         if t is not None and not isinstance(t, dict):
-            raise Done(4, 'fail:retention_shape')
+            raise Done(4, 'fail:tombstone_shape')
         return t
 
     def machine(self, mid):
-        r = self.ok(self.vmctl('machines'))
-        items = r.get('machines') if isinstance(r, dict) else r
+        items = self.unwrap(self.ok(self.vmctl('machines')), 'machines')
         if not isinstance(items, list):
             raise Done(4, 'fail:machines_shape')
         found = [m for m in items if isinstance(m, dict) and m.get('id') == mid]
@@ -160,12 +165,13 @@ class Driver:
         t = self.tombstone()
         if t is not None and not t.get('revoked_at'):
             raise Done(2, 'refused:live_tombstone')
-        r1 = self.ok(self.vmctl('publication-restore', publication=v['PUBLICATION'], request=run + '-a8-r1'))
+        r1 = self.unwrap(self.ok(self.vmctl('publication-restore', publication=v['PUBLICATION'], request=run + '-a8-r1')), 'machine')
         m1 = r1.get('id') if isinstance(r1, dict) else None
         if not isinstance(m1, str) or not re.fullmatch(MACHINE_RE, m1) or r1.get('observed_state') != 'pending':
             raise Done(4, 'fail:r1_not_pending')
         self.doc['r1_machine'] = m1
-        self.doc['tombstone'] = self.ok(self.vmctl('publication-delete', publication=v['PUBLICATION'], request=run + '-a8-d1'))
+        self.doc['tombstone'] = self.unwrap(self.ok(self.vmctl('publication-delete', publication=v['PUBLICATION'], request=run + '-a8-d1')),
+                                            'tombstone')
         m, count = self.machine(m1)
         self.doc['r1_state_after_delete'] = m and m.get('observed_state')
         if m is None:
@@ -218,7 +224,8 @@ class Driver:
         t = self.tombstone()
         if not t or t.get('deferred_reason') != 'restore_reference' or t.get('collection_started_at'):
             raise Done(2, 'refused:not_deferred_by_restore')
-        self.doc['abort'] = self.ok(self.vmctl('publication-restore-abort', machine=self.v['MACHINE'], request=self.v['RUN'] + '-a8-abort'))
+        self.doc['abort'] = self.unwrap(self.ok(self.vmctl('publication-restore-abort', machine=self.v['MACHINE'],
+                                                           request=self.v['RUN'] + '-a8-abort')), 'abort')
         if not self.until('collected', self.collected, int(self.v['WAIT_S'])):
             raise Done(3, 'missed:not_collected_yet')
         raise Done(0, 'pass')

@@ -983,7 +983,7 @@ if action == 'publication-retention':
         if sc.get('collect_after') is not None and t.get('releasable') and t['reads'] >= sc['collect_after']:
             t['collected_at'] = '2026-12-01T10:00:00Z'
             t.pop('deferred_reason', None)
-    out = t
+    out = {'tombstone': t}
 elif action == 'publication-restore':
     if cp.get('tombstone') and not sc.get('r2_admitted'):
         if sc.get('r2_adds_machine'):
@@ -991,7 +991,7 @@ elif action == 'publication-restore':
         save(); sys.stderr.write('API request rejected: %s\n' % sc.get('r2_error', 'conflict')); sys.exit(1)
     m = {'id': 'm%d' % (len(cp['machines']) + 1), 'observed_state': 'pending', 'desired_state': 'running'}
     cp['machines'].append(m)
-    out = m
+    out = {'machine': m, 'replayed': False}
 elif action == 'publication-delete':
     if sc.get('finish_before_delete'):
         cp['machines'][0]['observed_state'] = 'running'
@@ -1000,7 +1000,7 @@ elif action == 'publication-delete':
         cp['tombstone']['deferred_reason'] = 'restore_reference'
     if sc.get('releasable'):
         cp['tombstone']['releasable'] = True
-    out = cp['tombstone']
+    out = {'tombstone': cp['tombstone'], 'replayed': False}
 elif action == 'machines':
     cp['machine_reads'] = cp.get('machine_reads', 0) + 1
     if sc.get('running_after') is not None and cp['machine_reads'] >= sc['running_after']:
@@ -1008,9 +1008,11 @@ elif action == 'machines':
     out = {'machines': cp['machines']}
 elif action == 'publication-restore-abort':
     cp['tombstone']['releasable'] = True
-    out = {'machine_id': flags['--machine'], 'state': 'aborting'}
+    out = {'abort': {'machine_id': flags['--machine'], 'state': 'aborting'}, 'replayed': False}
 else:
     sys.exit(9)
+if sc.get('bare') and isinstance(out, dict) and len(out) <= 2:
+    out = list(out.values())[0]
 save()
 print(json.dumps(out, indent=2))
 '''
@@ -1113,6 +1115,12 @@ class A8(unittest.TestCase):
         self.cp(tombstone={'publication_id': PUB})
         d = self.drive()
         self.assertEqual((d['verdict'], d['exit']), ('refused:live_tombstone', 2))
+        self.assertEqual([c[0] for c in self.log()], ['publication-retention'])
+
+    def test_unwrapped_or_bare_answers_are_shape_failures(self):
+        self.cp(bare=True)
+        d = self.drive()
+        self.assertEqual((d['verdict'], d['exit']), ('fail:tombstone_shape', 4))
         self.assertEqual([c[0] for c in self.log()], ['publication-retention'])
 
     def test_after_grace(self):
