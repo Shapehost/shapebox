@@ -855,7 +855,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### CKP — M5 checkpoints, recovery and reboot retirement
 
-105 findings.
+106 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
