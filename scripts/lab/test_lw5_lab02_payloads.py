@@ -319,6 +319,10 @@ class IOWriter(unittest.TestCase):
         self.assertEqual(d['verdict'], 'STOP')
         self.assertIn('did not advance', d['stop'])
         self.assertIn('recorded first', self.go('continuity', 2, LW5_BEFORE='before-k5', LW5_AFTER='nope')['refused'])
+        (self.fake / 'corrupt').write_text('1')
+        self.assertEqual(self.go('probe', 4, LW5_LABEL='bad-k5')['verdict'], 'STOP')
+        (self.fake / 'corrupt').unlink()
+        self.assertIn('verified records', self.go('continuity', 2, LW5_BEFORE='before-k5', LW5_AFTER='bad-k5')['refused'])
         s = self.go('stop')
         self.assertEqual(s['verdict'], 'stopped')
         self.assertEqual(self.log()[-1]['input']['argv'], ['/bin/systemctl', 'stop', 'agents-cloud-checkpoint-io'])
@@ -876,6 +880,7 @@ class StaleGrant(unittest.TestCase):
         check('expires in', lambda f: f.request(time.time() - 28, time.time() + 1), REQUEST_SHA256=None)
         check('at or after the fence', lambda f: f.request(time.time() + 2, time.time() + 25), REQUEST_SHA256=None)
         check('no abort fence', lambda f: (f.pc / (OPA + '.abort-intent.json')).unlink())
+        check('not a regular file', lambda f: ((f.pc / (OPA + '.abort-intent.json')).unlink(), (f.pc / (OPA + '.abort-intent.json')).mkdir()))
         check('resume intent', lambda f: write(f.pc / (OPA + '.resume-intent.json'), '{}'))
         check('leaf', lambda f: (f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / OPA).mkdir())
         check('ownership record', lambda f: (f.fleet / 'checkpoint-artifacts' / (OPC + '.ownership.json')).unlink())
@@ -1076,7 +1081,8 @@ elif tool == 'dmsetup':
             m['table'], m['inactive'] = m['inactive'], None
         m['suspended'] = False
     elif a[0] == 'mknodes':
-        pass
+        if os.environ.get('FAKE_MKNODES_FAIL'):
+            fail('mknodes failed')
     elif a[0] == 'remove':
         s['maps'].pop(a[1])
     else:
@@ -1247,6 +1253,18 @@ class DmFsync(unittest.TestCase):
         rec = json.loads((f.root / 'run/agents-cloud-lab/lw5' / RUN / 'dm-fsync.json').read_text())
         self.assertEqual(rec['stage'], 'mapping')
         self.assertIn('only MODE=remove', f.go('arm', 2)['refused'])
+        self.assertEqual(f.go('remove')['verdict'], 'removed')
+        s = f.block()
+        self.assertEqual((s['maps'], s['loops']), ({}, {}))
+
+    def test_a_create_that_fails_right_after_the_mapping_is_removed_whole(self):
+        f = dm(self)
+        f.extra_env = {'FAKE_MKNODES_FAIL': '1'}
+        self.assertEqual(f.go('create', 4)['verdict'], 'STOP')
+        rec = json.loads((f.root / 'run/agents-cloud-lab/lw5' / RUN / 'dm-fsync.json').read_text())
+        self.assertEqual(rec['stage'], 'loop')
+        self.assertIn(NAME, f.block()['maps'])
+        f.extra_env = {}
         self.assertEqual(f.go('remove')['verdict'], 'removed')
         s = f.block()
         self.assertEqual((s['maps'], s['loops']), ({}, {}))

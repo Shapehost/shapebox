@@ -283,7 +283,7 @@ try:
         if r.returncode != 0:
             refuse('the mount is busy or cannot be unmounted; nothing removed')
     changed['any'] = True
-    if target is not None or rec.get('stage') == 'mapping':
+    if target is not None or rec.get('stage') in ('loop', 'mapping'):  # 'loop': create may have made the mapping
         info = run('dmsetup', 'info', '-c', '--noheadings', '--separator', '|', '-o', 'name,uuid', NAME, check=False, quiet=True).strip()
         if info.split('|')[:2] == [NAME, UUID]:
             run('dmsetup', 'remove', NAME)
