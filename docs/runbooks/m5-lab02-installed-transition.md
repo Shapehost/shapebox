@@ -4222,6 +4222,17 @@ capture and the dead jail).
 | abandon | `m5.abandon` binds the rows and the two drain exemptions; `owner_inventory_sha256` is empty, with no `accepted_special_files` and no `verified_not_copied`. The intent's 2451 B and the state's 14,749 B are record values only |
 | receipt | `m5.lab_fs_unmounted` and `m5.loop_detached` false (nothing was mounted or attached), `image_removed` true, `m5.lab_fs_archive.not_archived` the image with the statement and the decision digest, `m5.cold` equal to the plan's |
 
+**M5-H9 and the `m-c` purge binding.** This route's receipt is not the one
+the M-C.0 M5-H9 item above expects ("the owner at `lab-fs/workspace/fleet/…`"):
+`lab_fs_unmounted` and `loop_detached` are false, 06 records no settled lab
+tree, 09a records `not_archived`, and the data anchor holds no `lab-fs`.
+`internal/m5purge`'s `derive` refuses such a receipt today (it requires both
+flags true, a settled lab tree and a 09a copy), and it has no `m-c` binding
+yet. Nothing in MC-R reads `m5purge`, so MC-R does not wait for it. The `m-c`
+binding PR (step 0b, after M-C.7) must bind this receipt shape: no lab-fs
+secrets to purge (they went with the image), the secrets archived outside
+the image still purged.
+
 **The input `LOSS_DECISION_SHA`.**
 - `teardown-run.sh` with `ABANDON=w3pp-e4-cold` needs `LOSS_DECISION_SHA=<64
   hex>` on plan and apply, besides `ACCEPTED_BOOT` and `ACCEPTANCE_SHA`. It
@@ -4255,15 +4266,17 @@ in every shape. The check itself stays strict: a device still backed by the
 image when the wait ends refuses as before (`still holds the image`, or
 `releasing the read-only lab attach failed`).
 
-The kernel behaviour, from the loop driver's source as recalled and **not
-re-read for lab02's 6.8 kernel**: when `LOOP_CLR_FD` finds another opener of
-the device (udev's probe of the change event, a `blkid`), it only sets
-`LO_FLAGS_AUTOCLEAR` and returns success. The detach then runs on the last
-close, and since "loop: make autoclear operation asynchronous" (Linux 5.19)
-that close queues it on a workqueue (`drivers/block/loop.c`, `loop_clr_fd`,
-`lo_release`). Until it runs, sysfs `backing_file` and `losetup -j` still
-name the image. The cause of MC-R r2's observation is **inferred** from that,
-and from the disk survey 20 s later.
+The kernel behaviour, re-read by the #816 review in the mainline v6.8 loop
+driver (`drivers/block/loop.c`; lab02 runs Ubuntu's `6.8.0-151`, whose
+patches were **not** re-read): when `LOOP_CLR_FD` finds another opener of the
+device (`disk_openers > 1`: udev's probe of the change event, a `blkid`),
+`loop_clr_fd` only sets `LO_FLAGS_AUTOCLEAR` and returns 0. The detach then
+runs in that opener's last close: `lo_release` calls `__loop_clr_fd`, which
+removes the sysfs `loop/` attributes. Mainline v6.8 runs it in that close
+itself, not on a workqueue: "loop: make autoclear operation asynchronous"
+is in none of the v5.16–v5.19 or v6.8 releases. Until that close, sysfs
+`backing_file` and `losetup -j` still name the image. The cause of MC-R r2's
+observation is **inferred** from that, and from the disk survey 20 s later.
 
 A real-kernel probe on the Mac's Colima (one privileged `ubuntu:24.04`
 container, `--memory 3g`, kernel `6.8.0-100-generic`; lab02 runs

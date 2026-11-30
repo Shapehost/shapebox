@@ -31,13 +31,14 @@ const (
 // Why a wait: LOOP_CLR_FD does not always detach synchronously. When the
 // device has another opener (udev's probe of the change event, a blkid, the
 // read-only mount's last reference being dropped), the loop driver only sets
-// LO_FLAGS_AUTOCLEAR and returns success, and the detach runs on the last
-// close; since "loop: make autoclear operation asynchronous" (Linux 5.19)
-// that last close queues it on a workqueue (drivers/block/loop.c,
-// loop_clr_fd and lo_release). The sysfs backing_file and losetup -j keep
-// naming the image until that work has run. This is the kernel source's
-// behaviour as recalled, not re-read for lab02's 6.8 kernel, and the cause
-// of MC-R r2's observation is inferred: its release re-check right after
+// LO_FLAGS_AUTOCLEAR and returns success, and the detach runs in the last
+// opener's close (drivers/block/loop.c v6.8: loop_clr_fd returns 0 when
+// disk_openers > 1; lo_release calls __loop_clr_fd, which removes the sysfs
+// loop attributes, when the last opener closes; mainline v6.8 has no
+// workqueue for it). The sysfs backing_file and losetup -j keep naming the
+// image until that close. This was re-read in the mainline v6.8 source
+// (lab02 runs Ubuntu's 6.8.0-151, not re-read), and the cause of MC-R r2's
+// observation is inferred: its release re-check right after
 // losetup -d saw /dev/loop0 still holding the image, and a disk survey 20 s
 // later showed no loop device and no mount. The check itself stays strict:
 // a device that is still there when the wait ends refuses, as before.
