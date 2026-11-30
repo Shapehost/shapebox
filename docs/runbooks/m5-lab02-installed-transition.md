@@ -5342,7 +5342,7 @@ not the earlier `lab-fs` expectations of M-C.0 and the accepted-boot list
 **Status: the `m-c` binding is written** (`internal/m5purge` `MC`, the m-c
 binding PR after MC-R r4 applied,
 [report](../reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november),
-PR #798 merged as `9efa7ae6`). Its `PURGE_SHA` and the M5-H9 pin rows are
+PR #798 merged as `9efa7ae6`; this binding is PR #823). Its `PURGE_SHA` and the M5-H9 pin rows are
 re-pinned by a pins PR after it merges ([pins](#pins-of-the-m5-h9-purge-files):
 `AWAITING` is true, every row is `<pinned at merge>` and both payloads
 refuse until then). Part L for `m-c` has not run.
@@ -5970,7 +5970,7 @@ Filled by this tool's pins PR from its merge commit, like the G10 rows
 and both payloads' `PURGE_SHA` are `<pinned at merge>` and the payloads
 refuse):
 
-**Reset by the m-c binding PR** (30 November): `MC` changes the binary and
+**Reset by the m-c binding PR #823** (30 November): `MC` changes the binary and
 the three payloads, so every row and both payloads' `PURGE_SHA` are
 `<pinned at merge>` and `AWAITING` is true until its pins PR rebuilds
 `lab-m5-purge` twice from that merge. Part L for `m-c` uses that pin.
@@ -9878,7 +9878,7 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
 | 0 | **M-C** abandon teardown of the W2″ install that W3″ left stuck. It is designed in its own PR, "M-C: abandon teardown of the W3″-stuck installation": the r4 form for a `suspending` checkpoint with a live, paused VMM, the node and CP state, and the route. It builds on #783's installation binding ([step 9 and #783](#step-9-and-783-under-rev_s4)). It runs on A3 with the REV_S3 payloads. `REV_S4` does not gate it. [Node unit failure](#node-unit-failure-during-a-window) and window hygiene apply. **Status (27 November):** #783 merged at `e7abe3ec`; the M-C design and r4 revision is #788 ("M-C: r4 abandon mode w3pp-e4…"), under review by rv788 | first run | #783 merged (**done**), #788 merged, the single G10 pins PR that covers #783 and M-C, and the coordinator's route decision | M-C review 0.5 d; G10 pins 0.5 d; window about 1 h |
-| 0b | **m-c purge, part L**, after M-C's last step has passed: the binding PR (`MC`, `Teardowns = {MA, MB, MC, W6}`, the `w6` row re-pointed to the REV_S4 install), a pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-c`, one run). **Part M** (`m5-lab02-install-20261127/private`) is step 8b, because M5-H9(c) allows it only once the reinstall has started from fresh keys. **Status (30 November):** the binding is written ([M5-H9 for M-C](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss), the m-c binding PR): `MC` with a `Loss` binding for MC-R r4's accept-loss receipt, `PURGE_SHA` and the M5-H9 rows `<pinned at merge>` (`AWAITING` true) until its pins PR | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
+| 0b | **m-c purge, part L**, after M-C's last step has passed: the binding PR (`MC`, `Teardowns = {MA, MB, MC, W6}`, the `w6` row re-pointed to the REV_S4 install), a pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-c`, one run). **Part M** (`m5-lab02-install-20261127/private`) is step 8b, because M5-H9(c) allows it only once the reinstall has started from fresh keys. **Status (30 November):** the binding is written ([M5-H9 for M-C](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss), the m-c binding PR #823): `MC` with a `Loss` binding for MC-R r4's accept-loss receipt, `PURGE_SHA` and the M5-H9 rows `<pinned at merge>` (`AWAITING` true) until its pins PR | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
 | 1 | **The fix PR** (`codex/rev-s4-snapshot-timeout` into `release/m5-rev-s4-base`) merges after its independent review, with its runs recorded. **Done (27 November):** #786 merged at `1931f0d5`, rv786's runs and mutants recorded on #786 ([REV_S4 and REV_T4](#rev_s4-and-rev_t4)) | new | — | done |
 | 1b | **`observe-suspend.sh`**, a new G5 observer, with its pins PR and new G5 rows. It is required at E.4 and K.1 ([E.4 rule](#e4-under-rev_s4-a-suspend-that-fails-after-pause)). It is a lab payload, so it does not gate the freeze. It must be pinned before step 7. **Done (27 November):** #787 merged at `7ae4f376`, and its pins PR #789 pinned it there: `observe-suspend.sh` `8b3b12df…`, its test `fcc7f844…`. It ran read-only on the W2″ (A3) install in the m5-obs-e4 window, and its six lines were the predicted ones. It is also M-C.1's pinned observer (M-C.0 item 2) | new | — | done |
 | 2 | **Freeze `REV_S4`**: the merge commit of step 1, with the [freeze checks](#rev_s4-and-rev_t4). **Done: `REV_S4` = `1931f0d5bb5c7caeed8efe70b5a6de0a7a27c350`**, all four checks held | new | 1 | done |
