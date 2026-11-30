@@ -93,14 +93,14 @@ test fails. **8 of 8 killed.** No mutant failed to compile.
 
 ## 4. Runs (lab host, guarded runner, gate open, one container at a time)
 
-`golang:1.27.3`, 4 CPU / 8 GB, `TMPDIR=/tmp/w` (docs/testing/hostruntime-test-environment.md).
+`golang:1.27.3`, 4 CPU / 8 GB, `TMPDIR=/tmp/w` (docs/testing/hostruntime-test-environment.md). Code at `f2d517d7`. The later commits change only docs. Each run started while the gate read "open". Two queued attempts were refused when the gate closed for W4‴ and W5‴, before any container started.
 
 | Run | Scope | Result |
 |---|---|---|
 | `c8-unit` | `gofmt -l`, `go vet` (nodeteardown, vmctl, hostruntime; machines with `-tags integration`); `./internal/nodeteardown`, `./cmd/vmctl`, `./cmd/reboot-inventory-inspect`, `./internal/nodeclient`, `./internal/localhelper` in full; the step 2 guards and gate tests in `internal/machines`; `TestMultiGenerationLineageGolden` | all pass. gofmt flagged the new test file, fixed in `f2d517d7` |
 | `c8-mut` | the 8 mutants of §3 | 8/8 killed |
-| `c8-reboot` | hostruntime chunk group `reboot` (`^Test(Reboot\|Transition)`), the group that holds `TestRebootV3*`, `TestRebootInventoryRefusesCollectedMultiGenerationLineage` and `TestRebootInventoryFamilyAuditCoversWriters` | pending (gate closed for W4‴) |
-| `c8-pg` | `go test -tags integration -p 1 ./internal/machines` on PostgreSQL 16 (holds `TestRebootV3RefusedAtEveryCPCallSite`, the #459 lineage and race tests) | pending |
+| `c8-reboot` | hostruntime chunk group `reboot` (`^Test(Reboot\|Transition)`), the group that holds `TestRebootV3*`, `TestRebootInventoryRefusesCollectedMultiGenerationLineage` and `TestRebootInventoryFamilyAuditCoversWriters`; `gofmt -l internal cmd` first | **281 passed, 0 failed, 6 skipped** (1362 s). The 6 skips are the `*CrashChild` helpers, which only run as children of their crash matrices. gofmt is clean. Every test named here passed, as did `TestRebootLegacyRoleBytesRemainUnchanged` |
+| `c8-pg` | `go test -tags integration -p 1 ./internal/machines` on PostgreSQL 16.16 (tmpfs), the full package | **454 passed, 0 failed, 2 skipped** (800 s). The run kept only a summary, so the names of the 2 skipped tests were not recorded. #459 also reported 2 skips on this suite. Passed: `TestRebootV3RefusedAtEveryCPCallSite`, `TestMultiGenerationLineageFixtureIsRealCollectedTransition`, `TestRebootRegistrationRefusesMultiGenerationLineage`, `TestIncarnationQualificationCheckRefusesSeededRow`, `TestRebootFenceSerializesWithCheckpointGrantPrologue`, and both step 2 guards |
 
 ## 5. Status
 
