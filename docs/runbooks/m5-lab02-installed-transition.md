@@ -9869,11 +9869,12 @@ against `CurrentM5`'s copy: `install-m5-20261127` once #783 has merged, as
 
 No G14 driver or G16 row changes.
 
-**Step 6b values (prepared 28 November; W1‴ C.2 pending).** The re-pin PR
-is drafted after W1‴ B.2 and M5-H2, and before W1‴ C.2, which runs after
-M-C's last step. W1‴ B.2 passed (draft report #794,
-`docs/reports/m5-lab02-w1ppp-2026-11-27.md` on `codex/m5-w1ppp-report`, head
-`f84e4d0d`, reviewed; not merged before C.2). M5-H2 for the REV_S4 pair
+**Step 6b values (prepared 28 November, completed 30 November).** The re-pin
+PR was drafted after W1‴ B.2 and M5-H2, and before W1‴ C.2, which ran after
+M-C's last step. The W1‴ report
+([`m5-lab02-w1ppp-2026-11-27.md`](../reports/m5-lab02-w1ppp-2026-11-27.md),
+#794, merged `1a3da354`) records B.2 passed (27 November) and C.2 passed on
+lab02 (30 November, boot `c1613882…`). M5-H2 for the REV_S4 pair
 was given on 28 November. The user's answer, verbatim: "Approve M5-H2". Its
 option text: "Approve the pair, the audit hash 7f7d3c99…, and the E.4 rule
 exactly as stated in audit section A4.4. Your answer will be quoted word for
@@ -9881,7 +9882,7 @@ word in the W1‴ report, and the W5‴ I.1 policy uses this hash." The values c
 from the G12 REV_S4 delta (F4; #793, merged `e22d18b5`), the REV_S4 audit
 (#795, merged `064a90c6`; `audit_evidence_sha256`
 `7f7d3c99f6aa1cdada67c12030caa39b1c5fdbb07a27ce8131f10ea48fae31d8`) and the
-W1‴ B.2 report. Rows marked **C.2 pending** are confirmed only by C.2:
+W1‴ report. C.2 confirmed the two values only it could, and filled none:
 
 | Value | REV_S4 value | Source |
 | --- | --- | --- |
@@ -9891,27 +9892,30 @@ W1‴ B.2 report. Rows marked **C.2 pending** are confirmed only by C.2:
 | `RELEASE_PINS` `bin/node-agent` (`HELPER_A4`) | `e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11` | audit A4.2; F4; W1‴ release bindings |
 | `HELPER_B4` (install test, H.1, I.1) | `189d711039c541ff638be63161423bca9db87fbfbd2a5a637a9762842b49058f` | audit A4.2; W1‴ release bindings (B4) |
 | unit, sysusers | unchanged (`6178afe7…`, `648519ac…`) | W1‴ B.2 (both releases) |
-| `GUEST_AGENT_SHA`, `CANDIDATE_*` | unchanged (`656c6a33…`, `candidate-aXSTmFd4`), **C.2 pending** | signed half: F4, audit A4.2 and W1‴ release bindings; extracted half: C.2's guest-agent reuse check |
+| `GUEST_AGENT_SHA`, `CANDIDATE_*` | unchanged (`656c6a33…`, `candidate-aXSTmFd4`) | signed half: F4, audit A4.2 and W1‴ release bindings; extracted half: C.2's guest-agent reuse check (holds in both extracted releases; B.3 not run) |
 | `AUDIT`, `AUDIT_EVIDENCE_SHA` (install test) | `m5-helper-pair-audit-rev-s4.md`, `7f7d3c99…` | M5-H2 (step 5) |
 | `RELEASE_ARCHIVE_SHA` | `ff945d7699c94a3aad6c2bdae1725867edfa0758ba9ce7234245221ead5fb1e4` | W1‴ B.2 archive |
 | `RELEASE_MANIFEST_SHA` | `6cb047b2b079227274d3fab3c82910a90efcda2d4fd69a0abb4c3baa6515e01e` | W1‴ B.2 manifest; the appendix's verbatim manifest (2,236 B with its newline) |
 | `RELEASE_KEY_ID` | `0d5a31413b8fb2d278905b019e326e200a1fdd714ef250796f9bb863ebac89ee` | W1‴ B.2 `key_id` |
-| `RELEASE_DIR_NAME` | `release-m3-1931f0d5-20261127` (`DAY1‴` `20261127`), **C.2 pending** | W1‴ frozen inputs (`DAY1‴`); C.2's release dir on lab02 |
-| W1‴ report (install test `W1PPP_REPORT`) | `docs/reports/m5-lab02-w1ppp-2026-11-27.md`, **C.2 pending** (`None` until it records C.2 passed and merges) | #794 |
+| `RELEASE_DIR_NAME` | `release-m3-1931f0d5-20261127` (`DAY1‴` `20261127`) | W1‴ frozen inputs (`DAY1‴`); C.2's release dir on lab02 (`/opt/agents-cloud-lab/release-m3-1931f0d5-20261127`) |
+| W1‴ report (install test `W1PPP_REPORT`) | `docs/reports/m5-lab02-w1ppp-2026-11-27.md` | #794, merged `1a3da354`; C.2 passed |
 | `RA`, `V`, the G14 `vmctl_sha256` | runbook values only, not in this PR: `RA=~/.local/share/agents-cloud-tools/m3-release-1931f0d5-20261127`, `V=$RA/tools/vmctl-darwin` `edba74cc381ece77c004d88683319c702d4d871b10912f9f04a9fe4558fde1da` | W1‴ B.2 (`vmctl-darwin`) |
 | H.1 `REL_T`, `DAY_T` | `98d28e2b`, `20261127` | W1‴ B.2 |
 | `TOOL_SHA`, the two G3 pin rows | `<pinned at merge>` | the pins PR after the re-pin merges |
 
-**The C.2-dependent items.** The tool holds every value above, so
-`require_pins()` passes; C.2 confirms two of them and fills nothing. Until the
-W1‴ report records C.2 passed and merges, `test_m5_lab02_install.py` keeps
-`W1PPP_REPORT = None` and `W1PPP_C2_PENDING` names `W1PPP_REPORT`,
-`RELEASE_DIR_NAME` and `GUEST_AGENT_SHA`. Each test that reads the report
-fails in `w1ppp_report()` with "W1‴ C.2 pending". After C.2 the re-pin
-PR sets `W1PPP_REPORT`, empties `W1PPP_C2_PENDING` and re-reads the C.2 labels
+**The C.2-dependent items: resolved.** The tool holds every value above, so
+`require_pins()` passes; C.2 confirmed two of them and filled nothing. While
+C.2 was pending, `test_m5_lab02_install.py` kept `W1PPP_REPORT = None`, and
+`W1PPP_C2_PENDING` named `W1PPP_REPORT`, `RELEASE_DIR_NAME` and
+`GUEST_AGENT_SHA`, so each test that reads the report failed in
+`w1ppp_report()` with "W1‴ C.2 pending". With the report merged, the re-pin
+PR sets `W1PPP_REPORT`, empties `W1PPP_C2_PENDING` and reads the C.2 labels
 (the release dir on lab02, the guest-agent reuse sentence) from the merged
-report, as #623 did for W1″. If C.2's extracted `bin/guest-agent` is not
-`656c6a33…`, the candidate is not reused, and this table stops at B.3.
+report, as #623 did for W1″. C.2's extracted `bin/guest-agent` is
+`656c6a33…` in both releases, so the candidate is reused and B.3 is not run.
+`CurrentM5` stays `InstallM520261127` until REV_S4 step 9 binds the W2‴
+install, so `TestM5InstallInputsAreFrozen` keeps the two-region allowance
+against `install-m5-20261127`.
 
 **Source drift.** #783 (REV_S3 step 9, merged `e7abe3ec`) already fixed the
 G5 observe test, and `test_m5_lab02_observe.py` passes at this base. The

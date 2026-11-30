@@ -159,15 +159,13 @@ def journal_lines():
 
 # ---- pins ------------------------------------------------------------------
 
-# Release A4 (REV_S4; the runbook's REV_S4 re-freeze revision, step 6b). This re-pin is prepared
-# before W1''' C.2: every tool value is filled from what W1''' B.2 fixed (draft report #794, B.2
-# passed), the G12 REV_S4 delta (F4, reproduced three times) and the REV_S4 helper-pair audit
-# (HELPER_A4, HELPER_B4, audit_evidence_sha256; M5-H2 of 2026-11-28). W1''' C.2 PENDING: C.2 has
-# not run on lab02, so the W1''' report is not merged and W1PPP_REPORT is None. W1PPP_C2_PENDING
-# names what only C.2 confirms (the report itself, the stage RELEASE_DIR_NAME names and the
-# extracted half of the GUEST_AGENT_SHA reuse check); every test that reads the report fails in
-# w1ppp_report() with "W1''' C.2 pending" until the report records C.2 passed and has merged, and
-# W1PPP_C2_PENDING is emptied (the re-pin does not merge before that).
+# Release A4 (REV_S4; the runbook's REV_S4 re-freeze revision, step 6b). Every tool value is
+# filled from what W1''' B.2 fixed, the G12 REV_S4 delta (F4, reproduced three times) and the
+# REV_S4 helper-pair audit (HELPER_A4, HELPER_B4, audit_evidence_sha256; M5-H2 of 2026-11-28).
+# W1''' C.2 confirmed the C.2-dependent items on lab02 on 2026-11-30: the merged W1''' report
+# (#794, merge 1a3da354) records C.2 passed, the stage RELEASE_DIR_NAME names, and the extracted
+# half of the GUEST_AGENT_SHA reuse check. So W1PPP_C2_PENDING is empty and w1ppp_report() returns
+# the report.
 # The candidate is W1's, reused unchanged: release A4's signed bin/guest-agent is release A3's.
 # Releases A (REV_S, W1 2026-11-21), A2 (REV_S2, W1' 2026-11-22) and A3 (REV_S3, W1'' 2026-11-24/27)
 # stay as history: the frozen copies under internal/m3teardown/testdata/install-m5-20261121/,
@@ -178,7 +176,7 @@ REV_T4 = '98d28e2bb9a6c6b17bcdc585218e22022bd3cdde'
 AUDIT = ROOT / 'docs/runbooks/m5-helper-pair-audit-rev-s4.md'
 AUDIT_EVIDENCE_SHA = '7f7d3c99f6aa1cdada67c12030caa39b1c5fdbb07a27ce8131f10ea48fae31d8'
 DELTA_REVIEW = ROOT / 'docs/runbooks/m5-rev-s-review.md'
-W1PPP_REPORT = None   # docs/reports/m5-lab02-w1ppp-2026-11-27.md (#794), once W1''' C.2 has passed and it has merged
+W1PPP_REPORT = ROOT / 'docs/reports/m5-lab02-w1ppp-2026-11-27.md'   # W1''' C.2 passed (2026-11-30), #794
 W1_RESUME = ROOT / 'docs/reports/m5-lab02-w1-resume-2026-11-21.md'
 HELPER_A4 = 'e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11'
 HELPER_B4 = '189d711039c541ff638be63161423bca9db87fbfbd2a5a637a9762842b49058f'
@@ -186,17 +184,17 @@ CANDIDATE_PINS = {'root.ext4': '5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e
                   'data.ext4': '93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17',
                   'build-manifest.json': 'c3dcc2e7dc6b6d233b189dacd0dbc317fb6df8d757db8965c3136ba3d9fc22ac',
                   'SHA256SUMS': 'bf2197b4353e147a2e6d7e5cf3c6d3f2d1109617a60aabe04f1e44b6b48cfe6a'}
-# What only W1''' C.2 confirms (step 6b's C.2-dependent items); empty once the merged report
-# records C.2 passed.
-W1PPP_C2_PENDING = ('W1PPP_REPORT', 'RELEASE_DIR_NAME', 'GUEST_AGENT_SHA')
+# What only W1''' C.2 confirms (step 6b's C.2-dependent items); empty: the merged report records
+# C.2 passed.
+W1PPP_C2_PENDING = ()
 W1PPP_PINS = {
     'RELEASE_VERSION': 'v0.0.0-lab+m5.1931f0d5',
-    'RELEASE_DIR_NAME': 'release-m3-1931f0d5-20261127',   # DAY1''' = 20261127; W1''' C.2 PENDING (its stage on lab02)
+    'RELEASE_DIR_NAME': 'release-m3-1931f0d5-20261127',   # DAY1''' = 20261127; C.2's stage on lab02
     'RELEASE_ARCHIVE_SHA': 'ff945d7699c94a3aad6c2bdae1725867edfa0758ba9ce7234245221ead5fb1e4',
     'RELEASE_MANIFEST_SHA': '6cb047b2b079227274d3fab3c82910a90efcda2d4fd69a0abb4c3baa6515e01e',
     'RELEASE_COMPANION_SHA': 'c511f9dc33d1da006ee65bef181e883821d18bb82c97608c749a5df9c7a17551',   # = bin/vmctl
     'RELEASE_KEY_ID': '0d5a31413b8fb2d278905b019e326e200a1fdd714ef250796f9bb863ebac89ee',
-    'GUEST_AGENT_SHA': '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356',   # W1''' C.2 PENDING (extracted half)
+    'GUEST_AGENT_SHA': '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356',   # signed and C.2-extracted halves
     'RELEASE_PINS': {'bin/control-plane': '12c01bac218033515f555b5d279c54b62c41b8672bba163bbc67f68b67219256',
                      'bin/vmctl': 'c511f9dc33d1da006ee65bef181e883821d18bb82c97608c749a5df9c7a17551',
                      'bin/node-agent': HELPER_A4,
@@ -357,7 +355,7 @@ def release_stage_fixture(root, version='v0.0.0-lab+m5.0123abcd'):
 class PinTests(unittest.TestCase):
     def test_tool_carries_release_a4_and_the_reused_candidate(self):
         # Every tool value is filled from W1''' B.2, the F4 delta and the REV_S4 audit; C.2 only
-        # confirms RELEASE_DIR_NAME and GUEST_AGENT_SHA (W1PPP_C2_PENDING), it fills nothing.
+        # confirmed RELEASE_DIR_NAME and GUEST_AGENT_SHA, it filled nothing.
         self.assertEqual(tool.missing_pins(), [])
         for name, value in W1PPP_PINS.items():
             self.assertEqual(getattr(tool, name), value, name)
@@ -431,10 +429,9 @@ class PinTests(unittest.TestCase):
 
     def test_pins_are_the_w1ppp_reports_tables(self):
         # The W1''' report records release A4's signed manifest (never the audit). It must be the
-        # final report: C.2 passed on lab02, nothing left to fill. The B.2 labels (frozen inputs,
-        # the B.2 table, the W1''' release bindings) are those of the B.2 draft (#794 at f84e4d0d);
-        # the C.2 ones (the release dir on lab02, the guest-agent reuse sentence) follow W1''''s
-        # C.2 table and are re-read from the merged report when W1PPP_C2_PENDING is emptied.
+        # final report: C.2 passed on lab02, nothing left to fill. All labels (frozen inputs, the
+        # B.2 table, the W1''' release bindings, the C.2 table's release dir on lab02 and the
+        # guest-agent reuse sentence) are those of the merged report (#794, merge 1a3da354).
         report = w1ppp_report()
         text = report.read_text()
         flat = ' '.join(text.split())
