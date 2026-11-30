@@ -163,7 +163,10 @@ Upload once into `M1` through the streaming file path, since the binary
 ([file streaming](../file-streaming-implementation.md#cli-implementation-in-the-transport-branch)):
 `vmctl user file-upload --project $P1 --machine $M1 --name lab-guest-probe
 --input <binary> --request lw6-probe-upload`. It lands in the guest
-workspace `/data/workspace/` (`internal/guestfile/command.go:16`). Copy it to an executable location with mode 0700, and
+workspace `/data/workspace/`: the streaming engine is rooted at `/data`
+(`internal/guestfilestreambridge/service_linux.go:33`) and renames each upload
+into its `workspace` directory (`internal/guestfilestream/engine_linux.go:171`,
+`internal/guestfilestream/engine_linux.go:696`). Copy it to an executable location with mode 0700, and
 check its digest before every case, in the same exec:
 
 ```bash

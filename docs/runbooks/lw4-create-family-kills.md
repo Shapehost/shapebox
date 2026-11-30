@@ -326,9 +326,15 @@ from the host: the helper's open fds and soft `RLIMIT_NOFILE`
 (`/proc/<MainPID>/fd`, `/proc/<MainPID>/limits`); the helper cgroup's
 `pids.current`, `memory.current` and `memory.events`; `/proc/vmstat`
 `oom_kill`; and `statvfs` of each monitored filesystem. It compares each
-pair within a fixed tolerance. The node caches these values and refreshes
-them at most every 30 s ([observability, node agent](../observability.md#node-agent)).
+pair within a fixed tolerance. The node caches these values. The helper
+values are polled on their own 30 s ticker
+(`cmd/node-agent/helper_metrics.go:24`). The cgroup, OOM and filesystem
+values are refreshed once per run-loop iteration, after the heartbeat and the
+reconcile, followed by a 30 s sleep (`cmd/node-agent/main.go:678-708`). Their
+interval is therefore 30 s plus that iteration's work, not at most 30 s as
+[observability, node agent](../observability.md#node-agent) puts it.
 So the payload reads the host, waits 35 s, scrapes, and reads the host again.
+That covers an iteration of up to 5 s of work.
 A node value matches if it is within tolerance of either host read. The first
 scrape is printed only as evidence. Each observe therefore takes about 40 s. It also prints
 every launch-stage, launch-outcome and relay series for the deltas below.
@@ -353,7 +359,11 @@ reviewed node configuration change before the window.
 | O.6 end | after teardown | `all_match` true |
 
 A `differs`, `nan` or `missing` row is an OPS-10 finding. Record it with both
-values and report it. It is not a window stop. A `refused` observation
+values and report it. It is not a window stop. A `differs` row on a cgroup,
+OOM or filesystem value taken while the node is busy (O.2 just after a
+create, O.4 just after a helper restart) can come from a loop iteration that
+took more than 5 s. Run `ops10` once more before reporting it. Report it if
+the second run differs too. A `refused` observation
 changed nothing: fix the inputs and send it again. Thresholds for the
 launch and relay alerts stay an operator decision.
 
