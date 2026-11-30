@@ -114,6 +114,19 @@ test fails. **8 of 8 killed.** No mutant failed to compile.
 | `c8m-reboot`: the hostruntime `reboot` group | 288 passed, 0 failed, 6 skipped (`*CrashChild`) |
 | `c8m-pg`: the full `internal/machines` suite on PostgreSQL 16.16 | 458 passed, 0 failed, 2 skipped |
 
+**Independent review** (head after merging the base at `2bb27e42`, docs-only commit on top), same runner:
+
+| Run | Result |
+|---|---|
+| `rv837-unit`: gofmt (clean), vet, the five packages, the new test's five subtests, the lineage golden and step 2 unit guards, then the 8 mutants re-implemented by the reviewer | all pass; 8/8 killed, none failed to compile |
+| `rv837-reboot2`: the hostruntime `reboot` group with `TMPDIR=/root/tmp` (mode 0700) and an `/etc/machine-id` | 288 passed, 0 failed, 6 skipped (`*CrashChild`) |
+| `rv837-pg`: the full `internal/machines` suite on PostgreSQL 16.16 | 458 passed, 0 failed, 2 skipped (`TestControlPlaneDisasterRecovery`, `TestControlPlaneDisasterRecoveryDrillSeed`) |
+
+A first `reboot` run with `TMPDIR=/tmp/w` failed 59 `Transition*` tests: the base's hostruntime
+preconditions now refuse a TMPDIR under the world-writable `/tmp` ("checkpoint store requires
+exact protected artifacts") and need `/etc/machine-id`
+(docs/testing/hostruntime-test-environment.md). It was the environment, not this change.
+
 ## 5. Status
 
 - Design §7 step 2's TODO is closed, and the status line names this re-check.
