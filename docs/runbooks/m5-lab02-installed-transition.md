@@ -5517,11 +5517,16 @@ command digest). It is empty for every earlier shape.
 4. The deadline: M-D.1 starts early enough that M-D.6 completes before
    2026-12-09T15:39:45Z.
 5. **The M-D.1 observer `observe-transition.sh`** (G5, read-only, new in #875;
-   rows `<pinned at merge>` until the combined pins PR). From files, sysfs and
-   `nft -j list tables` only, it prints names, sizes, modes, owners, SHA-256
-   digests and named identity fields, never other contents, and nothing under a
-   private path; it enters no namespace and writes nothing. Expected lines
-   (each value from the W5‴ evidence, or recorded at M-D.1 where marked):
+   rows `<pinned at merge>` until the combined pins PR). From files, sysfs,
+   `nft -j list tables` and one read-only SELECT of the transition's command
+   receipt (`machine_command_receipts` by its primary key, the operation; one
+   `REPEATABLE READ READ ONLY` transaction as the postgres OS user, as
+   `observe-holds.sh` reads the CP; added by the #875 review so that decision
+   5's receipt is seen before the revoke, not first at M-D.4), it prints names,
+   sizes, modes, owners, SHA-256 digests and named identity fields, never other
+   contents, and nothing under a private path; it enters no namespace and writes
+   nothing. Expected lines (each value from the W5‴ evidence, or recorded at
+   M-D.1 where marked):
    - `fleet entries=4e17ad4d…,4e17ad4d….json,620316c8….json,8f6031a3….json`;
    - `route present=yes size=575 mode=600 uid=0 sha256=<recorded>`;
    - `ownership_records entries=4e17ad4d….launched.json:317,4e17ad4d….prepared.json:955,8f6031a3….prepared.json:975`;
@@ -5534,7 +5539,21 @@ command digest). It is empty for every earlier shape.
    - `netns name=ac-persistent-8f6031a3… present=yes … matches_prepared=yes matches_staged=yes other_managed=0`;
    - `host_link name=acpo8f6031a362 present=yes … operstate=down up=no alias_matches=yes matches_staged=yes`;
    - `nft_table name=acpn_8f6031a36244 present=yes other_pool_tables=0`;
-   - `runtime_cgroup present=yes inode=24035 procs=0 children=0 matches_prepared=yes`.
+   - `runtime_cgroup present=yes inode=24035 procs=0 children=0 matches_prepared=yes`;
+   - `command_receipt database=ac_m5_fb8193ae1888 present=yes assignment=fdb0cbae6ab1f2d6dbc02327f990ef2e node=e316599210fc843bb25cb386148ce1d0 machine=32e8d6cd553ac6d373f776401257c321 command_sha256=e776c0d94a797674959c3d9df94d0d4d6e808c9255a32ab5d2959dba2763823a received_at=<recorded>` (`present=no`, another value, or `present=unreadable` with exit 3: stop).
+
+   The v3 ownership record's revision 4 is inferred from the code
+   (`ClaimTransitionResume` writes `prior.Revision + 1` with `prior_revision`
+   equal to the prior's, `internal/checkpoint/ownership_transition.go`; the
+   prior was v2 revision 3 at `ownership-i2a`), and r4's plan decodes it. The
+   pinned `observe-ownership.sh` already prints it from the same file, so M-D.1
+   checks it before the revoke: `ownership version=3 revision=4
+   phase=transition_claimed checkpoint_matches=yes manifest_sha256=614ff7074d0e493df894eb9cfa942bd0e0f3bdacedd0996cbc86e9a763976704`,
+   `ownership resume=8f6031a36244d5309715b25455eb6fdf …`, `transition
+   id=4644adcbc930e860dc6cc5cacd5801e7 operation=8f6031a36244d5309715b25455eb6fdf …
+   prior_phase=resume_retryable prior_revision=3`, `transition
+   unlaunched_retirement=absent ambiguous_retirement=absent prior_disposals=0
+   transition_disposal=absent`.
 
    Any other line, or exit 3, is a stop before the revoke. The recorded values
    are compared again with r4's plan at M-D.4.
@@ -5543,7 +5562,7 @@ command digest). It is empty for every earlier shape.
 
 | Step | Action | Pass |
 | --- | --- | --- |
-| M-D.1 | A (every pre-check, A.P under M-D's M5-H5), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=32e8d6cd…`, `observe-runtime.sh OPERATION=8f6031a3…`, `observe-ownership.sh CHECKPOINT=85953374… OWNER=4e17ad4d…`, **`observe-transition.sh OWNER=4e17ad4dd623897b8245f42335ccc7c9 CHECKPOINT=85953374cbc838f3298516bfaba61ff1 OPERATION=8f6031a36244d5309715b25455eb6fdf`** (M-D.0 item 5), `observe-state.sh`, `observe-qualification.sh`, `node-journal.sh` | boot `c1613882…`; `observe-transition.sh` exit 0 with every M-D.0 item 5 line; holds and rows exactly the table (`OPEN-HOLDS` `1 3584 7296 0 3648 1`; the grant expired; no lifecycle, cancellation or owner observation row); `runtime-*`: `vmm_processes=0`, `kvm_holders=0`, `runtime_uid_processes=0`, the runtime cgroup `inode=24035 procs=0`, `fleet entries=4`, `prepared=1 launched=0` for `8f6031a3…`; the node and helper `active/running`, `NRestarts=0`, helper PID 54105. Anything else: stop, **no revoke** |
+| M-D.1 | A (every pre-check, A.P under M-D's M5-H5), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=32e8d6cd…`, `observe-runtime.sh OPERATION=8f6031a3…`, `observe-ownership.sh CHECKPOINT=85953374… OWNER=4e17ad4d…`, **`observe-transition.sh OWNER=4e17ad4dd623897b8245f42335ccc7c9 CHECKPOINT=85953374cbc838f3298516bfaba61ff1 OPERATION=8f6031a36244d5309715b25455eb6fdf DB=ac_m5_fb8193ae1888`** (M-D.0 item 5), `observe-state.sh`, `observe-qualification.sh`, `node-journal.sh` | boot `c1613882…`; `observe-transition.sh` exit 0 with every M-D.0 item 5 line (the command receipt included); `observe-ownership.sh` the v3 `transition_claimed` revision 4 lines of M-D.0 item 5; holds and rows exactly the table (`OPEN-HOLDS` `1 3584 7296 0 3648 1`; the grant expired; no lifecycle, cancellation or owner observation row); `runtime-*`: `vmm_processes=0`, `kvm_holders=0`, `runtime_uid_processes=0`, the runtime cgroup `inode=24035 procs=0`, `fleet entries=4`, `prepared=1 launched=0` for `8f6031a3…`; the node and helper `active/running`, `NRestarts=0`, helper PID 54105. Anything else: stop, **no revoke** |
 | M-D.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): `vmctl user node-revoke --node e316599210fc843bb25cb386148ce1d0 --confirm e316599210fc843bb25cb386148ce1d0` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form) and `revoked.json` (#472); `observe-runtime.sh` again: the cgroup and the helper unchanged. **Never revoke twice**: a resumed M-D starts at M-D.2b |
 | M-D.2b | **Close the CP tunnel**, as M-A.2b | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent |
 | M-D.3 | [M.2](#m2m6-run) staging: `teardown-stage.sh WHAT=dirs` (the new stage `m5-teardown-20261130`), `upload.py` of the pinned binary, `WHAT=binary` | `teardown_r4_stage_dirs_done`; binary pin `OK`, root 0500 single-link |
@@ -5556,7 +5575,7 @@ command digest). It is empty for every earlier shape.
 
 | Where | State left | What to do |
 | --- | --- | --- |
-| M-D.1 differs (a settlement or cancel row, a second grant, a launched record, a VMM, a process in the runtime cgroup, another cgroup inode, a helper restart, the node not running, a new row) | nothing changed; M5-H7 not spent | stop before M-D.2, **no revoke**. Never kill, signal, restart, `reset-failed` or reboot anything to fit; report and escalate |
+| M-D.1 differs (a settlement or cancel row, a second grant, a launched record, a VMM, a process in the runtime cgroup, another cgroup inode, a helper restart, the node not running, a new row, no or another command receipt, another ownership revision or phase) | nothing changed; M5-H7 not spent | stop before M-D.2, **no revoke**. Never kill, signal, restart, `reset-failed` or reboot anything to fit; report and escalate |
 | M-D.4 refuses on the staged allocation ("not exactly the product's closed stage", "managed network namespaces", "host firewall", "first at interface") | node revoked; nothing else changed | stop and escalate; the helper and the allocation are untouched. A binding fix is a reviewed r4 revision and a new pins PR, then `WHAT=replace` |
 | M-D.4 refuses on the shape, the allowlist, the ownership record or the runtime cgroup | as above | as above; report the printed path or value |
 | 00 refuses "the abandoned transition's staged network changed since plan" or "runtime cgroup changed since plan" | nothing changed | stop and escalate before 01 |
@@ -5609,7 +5628,10 @@ privileged; the SQL on a migrated PostgreSQL 16; `scripts/lab` on Python
 - the observer (`test_m5_lab02_observe_transition.py`, Python 3.9 and 3.11,
   on the G5 relocated root): the W5‴ lines exactly, each drift in its line,
   each unsafe path a fail-closed exit 3, every value refused before anything
-  runs, no secret in the output, no write in the text;
+  runs (the database selection too), the command receipt's forms (present, no
+  row, another digest; two rows, a malformed reply or a failed `psql` refuse
+  with exit 3) and its one read-only SELECT, no secret in the output, no write
+  in the text;
 - the SQL: the W5‴ rows on the migrated schema equal the shape and
   `w5pppAbandonTransition`, and every settlement, cancel, grant, result or
   release row makes them differ (`TestAbandonQueryW5pppShape`).

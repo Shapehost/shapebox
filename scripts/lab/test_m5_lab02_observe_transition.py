@@ -8,7 +8,8 @@ The payload runs past the host check on the G5 relocated root
 (test_m5_lab02_observe.Relocated: lab02's identity files and fakes for id) with the
 owner workspace, the pool, /run/netns, /sys/class/net and the runtime cgroup laid
 out as the REV_S4 helper leaves them after a transition launch whose spawn guard
-refused (the W5‴ I.5 stop), and a fake `nft` that prints a table list. One
+refused (the W5‴ I.5 stop), a fake `nft` that prints a table list, and a fake `runuser` that answers the
+database list and the receipt SELECT (the W5‴ receipt row by default). One
 constant is rewritten in the sent copy only, besides the path relocation: ROOT_UID
 (the files here belong to the test user); test_shipped_constants pins it.
 """
@@ -35,9 +36,28 @@ CLAIM = '3c' * 32
 MANIFEST = '614ff7074d0e493df894eb9cfa942bd0e0f3bdacedd0996cbc86e9a763976704'
 BOOT = 'c1613882-bc6d-4db9-8b52-352ee9565fe3'
 PREPARED_AT = '2026-11-30T17:23:24.884019Z'
+DB = 'ac_m5_fb8193ae1888'
+ASSIGNMENT = 'fdb0cbae6ab1f2d6dbc02327f990ef2e'
+NODE = 'e316599210fc843bb25cb386148ce1d0'
+MACHINE = '32e8d6cd553ac6d373f776401257c321'
+COMMAND = 'e776c0d94a797674959c3d9df94d0d4d6e808c9255a32ab5d2959dba2763823a'
+RECEIVED = '2026-11-30T17:23:20.512345Z'
+RECEIPT_ROW = '%s %s %s %s %s\n' % (ASSIGNMENT, NODE, MACHINE, COMMAND, RECEIVED)
+# The database list, then the receipt SELECT (its stdin kept in $FAKE_LOG.sql).
+FAKE_RUNUSER = r"""#!/bin/sh
+echo "runuser $*" >> "$FAKE_LOG"
+case "$*" in
+  *pg_database*) [ -z "${FAKE_DBLIST_FAIL-}" ] || exit 2; printf '%s\n' "${FAKE_DBS-ac_m5_fb8193ae1888}" ;;
+  *) cat > "$FAKE_LOG.sql"; [ -z "${FAKE_RECEIPT_FAIL-}" ] || exit 3; printf '%s' "$FAKE_RECEIPT" ;;
+esac
+"""
+RECEIPT_SQL = ['BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;', "SET LOCAL statement_timeout = '15s';", "SET LOCAL lock_timeout = '1s';",
+               "SET LOCAL TIME ZONE 'UTC';",
+               "SELECT r.assignment_id, r.node_id, r.machine_id, r.command_sha256, to_char(r.received_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') "
+               "FROM machine_command_receipts r WHERE r.operation_id = :'op';", 'COMMIT;']
 FAKE_NFT = '#!/bin/sh\n[ "$*" = "-j list tables" ] || { echo "unexpected nft $*" >&2; exit 9; }\necho "nft $*" >> "$FAKE_LOG"\ncat "$FAKE_NFT_JSON"\n'
 FIELDS = ('fleet', 'route', 'ownership_records', 'prepared', 'launched', 'transition_records', 'network_records', 'request', 'target_work', 'pool',
-          'netns', 'host_link', 'nft_table', 'runtime_cgroup')
+          'netns', 'host_link', 'nft_table', 'runtime_cgroup', 'command_receipt')
 
 
 def sha(b):
@@ -50,6 +70,7 @@ class Transition(g5.Relocated):
     def setUp(self):
         super().setUp()
         self.write(self.bin / 'nft', FAKE_NFT, 0o755)
+        self.write(self.bin / 'runuser', FAKE_RUNUSER, 0o755)
         self.ws = self.at(G3_WORKSPACE)
         self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'),
                    json.dumps({'version': 1, 'workspace': str(self.ws), 'uid': 61010, 'restricted_network': True}))
@@ -130,11 +151,12 @@ class Transition(g5.Relocated):
         text = PAYLOAD.read_text().replace('\nROOT_UID = 0\n', '\nROOT_UID = %d\n' % os.getuid())
         return g5.PATH_RE.sub(lambda m: str(self.root) + m.group(0), text)
 
-    def run_payload(self, values=None, uid='0'):
+    def run_payload(self, values=None, uid='0', **fake):
         values = VALUES if values is None else values
         header = ''.join('%s=%s\n' % (k, shlex.quote(v)) for k, v in values.items())
         env = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'HOME': str(self.root), 'LC_ALL': 'C', 'FAKE_LOG': str(self.log),
-               'FAKE_NFT_JSON': str(self.nft), 'FAKE_UID': uid}
+               'FAKE_NFT_JSON': str(self.nft), 'FAKE_UID': uid, 'FAKE_RECEIPT': RECEIPT_ROW}
+        env.update(fake)
         return subprocess.run([g5.BASH, '-c', header + self.text()], capture_output=True, text=True, env=env, timeout=60)
 
     def lines(self, r=None):
@@ -168,6 +190,8 @@ class Transition(g5.Relocated):
             'host_link': 'host_link name=acpo%s present=yes ifindex=31 operstate=down up=no alias_matches=yes matches_staged=yes' % OP[:10],
             'nft_table': 'nft_table name=acpn_%s present=yes other_pool_tables=0' % OP[:12],
             'runtime_cgroup': 'runtime_cgroup present=yes inode=%d procs=0 children=0 matches_prepared=yes' % cg.st_ino,
+            'command_receipt': 'command_receipt database=%s present=yes assignment=%s node=%s machine=%s command_sha256=%s received_at=%s'
+                               % (DB, ASSIGNMENT, NODE, MACHINE, COMMAND, RECEIVED),
         }
 
     def check(self, code=0, **changed):
@@ -233,6 +257,8 @@ class Transition(g5.Relocated):
                                      lambda: self.expected()['target_work'].replace('jail_entries=', 'jail_entries=api.socket:sock,')),
             'prepared namespace differs': (lambda: self.write(self.prepared, g5.go_json(dict(self.prepared_doc, namespace={'device': 1, 'inode': 2}))), 'netns',
                                            lambda: self.expected()['netns'].replace('matches_prepared=yes', 'matches_prepared=no')),
+            'staged namespace differs': (lambda: self.write(self.staged, json.dumps(dict(self.staged_doc, namespace_inode=self.staged_doc['namespace_inode'] + 1))), 'netns',
+                                         lambda: self.expected()['netns'].replace('matches_staged=yes', 'matches_staged=no')),
             'prepared cgroup differs': (lambda: self.write(self.prepared, g5.go_json(dict(self.prepared_doc, cgroup={'device': 1, 'inode': 2}))), 'runtime_cgroup',
                                         lambda: self.expected()['runtime_cgroup'].replace('matches_prepared=yes', 'matches_prepared=no')),
             'only the arp table': (lambda: self.write(self.nft, json.dumps({'nftables': [{'table': {'family': 'arp', 'name': 'acpn_' + OP[:12]}}]})), 'nft_table',
@@ -282,7 +308,7 @@ class Transition(g5.Relocated):
                     edit()
                     r = self.run_payload()
                     self.assertEqual(r.returncode, 3, name + r.stdout + r.stderr)
-                    self.assertTrue(r.stdout.rstrip().endswith('observation=refused files_exit=3'), name + r.stdout)
+                    self.assertTrue(r.stdout.rstrip().endswith('observation=refused files_exit=3 receipt_exit=0'), name + r.stdout)
                     self.assertIn('files_refused=', r.stdout)
                     self.assertNotIn(g5.SECRET, r.stdout + r.stderr)
                 finally:
@@ -313,11 +339,64 @@ class Transition(g5.Relocated):
         text = PAYLOAD.read_text()
         body = '\n'.join(l for l in text.splitlines() if not l.startswith('#'))
         for verb in ('ip netns exec', 'netns delete', 'nft delete', 'nft add', 'nft flush', 'nft -f', 'systemctl', 'rm ', 'mkdir', 'mv ', 'chmod', 'chown',
-                     'AF_UNIX', 'connect(', 'O_WRONLY', 'O_RDWR', 'O_CREAT', 'shutil', 'subprocess', 'curl', 'psql', '/private'):
+                     'AF_UNIX', 'connect(', 'O_WRONLY', 'O_RDWR', 'O_CREAT', 'shutil', 'subprocess', 'curl', '/private'):
             self.assertNotIn(verb, body, verb)
+        # psql twice: the database list and the receipt SELECT, both as the postgres OS user.
+        self.assertEqual(body.count('psql'), 2)
+        self.assertEqual(body.count('runuser -u postgres -- psql -XAtq '), 2)
+        sql = body[body.index("<<'SQL'\n") + 8:body.index('\nSQL\n')]
+        self.assertEqual(sql.splitlines(), RECEIPT_SQL)
         self.assertIsNone(re.search(r'(?<![.\w])open\(', body), 'a builtin open')
         self.assertEqual(body.count('nft '), 1)
         self.assertIn('nft -j list tables', body)
+
+
+    def test_receipt_sql_and_variable(self):
+        self.check()
+        self.assertEqual(Path(str(self.log) + '.sql').read_text().splitlines(), RECEIPT_SQL)
+        calls = Path(str(self.log)).read_text()
+        self.assertIn('-v ON_ERROR_STOP=1 -v op=%s -d %s' % (OP, DB), calls)
+        self.assertNotIn(OP, Path(str(self.log) + '.sql').read_text())
+
+    def test_receipt_forms(self):
+        # No row, or another row, is an answer (a stop at M-D.1); anything but one well-formed row refuses.
+        r = self.run_payload(FAKE_RECEIPT='')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.lines(r)['command_receipt'], 'command_receipt database=%s present=no' % DB)
+        r = self.run_payload(FAKE_RECEIPT=RECEIPT_ROW.replace(COMMAND, '0' * 64))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.lines(r)['command_receipt'], self.expected()['command_receipt'].replace(COMMAND, '0' * 64))
+        for name, fake in (('two rows', {'FAKE_RECEIPT': RECEIPT_ROW * 2}), ('a secret', {'FAKE_RECEIPT': RECEIPT_ROW.replace(RECEIVED, g5.SECRET)}),
+                           ('uppercase', {'FAKE_RECEIPT': RECEIPT_ROW.upper()}), ('extra column', {'FAKE_RECEIPT': RECEIPT_ROW.rstrip() + ' x\n'}),
+                           ('psql failed', {'FAKE_RECEIPT_FAIL': '1'})):
+            with self.subTest(name):
+                r = self.run_payload(**fake)
+                self.assertEqual(r.returncode, 3, name + r.stdout)
+                self.assertEqual(self.lines(r)['command_receipt'], 'command_receipt database=%s present=unreadable' % DB)
+                self.assertTrue(r.stdout.rstrip().endswith('observation=refused files_exit=0 receipt_exit=3'), r.stdout)
+                self.assertNotIn(g5.SECRET, r.stdout + r.stderr)
+                self.assertEqual(self.lines(r)['runtime_cgroup'], self.expected()['runtime_cgroup'])
+
+    def test_database_selection_refuses_before_anything(self):
+        many = 'expected exactly one ac_m3_/ac_m5_ database (prepend DB=<cp-prepare database.name> to select one)'
+        for fake, text in (({'FAKE_DBLIST_FAIL': '1'}, 'database list unreadable'), ({'FAKE_DBS': ''}, many),
+                           ({'FAKE_DBS': DB + '\nac_m3_0123456789ab'}, many), ({'FAKE_DBS': 'ac_m5_FB8193AE1888'}, many)):
+            with self.subTest(text, fake=fake):
+                if self.log.exists():
+                    self.log.unlink()
+                r = self.run_payload(**fake)
+                self.assertEqual((r.returncode, r.stdout), (2, 'refused: %s\n' % text))
+                self.assertNotIn('nft', Path(str(self.log)).read_text())
+                self.assertFalse(Path(str(self.log) + '.sql').exists())
+        r = self.run_payload(dict(VALUES, DB=DB), FAKE_DBS=DB + '\nac_m3_0123456789ab')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.lines(r)['command_receipt'], self.expected()['command_receipt'])
+        self.assertIn('-d %s' % DB, Path(str(self.log)).read_text())
+        r = self.run_payload(dict(VALUES, DB='ac_m3_aaaaaaaaaaaa'), FAKE_DBS=DB)
+        self.assertEqual((r.returncode, r.stdout), (2, 'refused: database ac_m3_aaaaaaaaaaaa not found\n'))
+        # Only a whole name selects: a listed name that merely contains DB does not.
+        r = self.run_payload(dict(VALUES, DB=DB), FAKE_DBS=DB + '_old')
+        self.assertEqual((r.returncode, r.stdout), (2, 'refused: database %s not found\n' % DB))
 
 
 if __name__ == '__main__':

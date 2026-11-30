@@ -8,6 +8,10 @@
 #   OWNER=<32 hex>       the fleet owner (the machine's source operation)
 #   CHECKPOINT=<32 hex>  the checkpoint
 #   OPERATION=<32 hex>   the transition's operation (TRANSITION_OP; not OWNER)
+# Optional:
+#   DB=ac_m3_<12 hex> | ac_m5_<12 hex>   the product database (the cp-prepare
+#        receipt's database.name), as in observe-holds.sh. Without DB the host must
+#        hold exactly one ac_m3_/ac_m5_ database; with DB that database must exist.
 #
 # Paths, all from REV_S4 1931f0d5 (release A4/B4). The workspace is the G3 one,
 # /var/lib/agents-cloud/m5-desktop-runtime/workspace, and must equal the
@@ -51,32 +55,54 @@
 # - nft_table name= present= other_pool_tables=: `nft -j list tables` (table
 #   names and families only; no rule is read);
 # - runtime_cgroup present= inode= procs= children= matches_prepared=:
-#   /sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent/<OPERATION>.
+#   /sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent/<OPERATION>;
+# - command_receipt database= present= assignment= node= machine= command_sha256=
+#   received_at=: the node's receipt of the transition command, the one
+#   machine_command_receipts row whose primary key is OPERATION (migrations/0010;
+#   inserted by checkpoint_transition_delivery.go when the node takes the command),
+#   which r4's abandon snapshot binds. One SELECT in one REPEATABLE READ READ ONLY
+#   transaction as the postgres OS user (peer authentication, no password or URL),
+#   OPERATION only as a psql variable; only the three IDs, the digest and the time
+#   are selected, and a reply of any other form prints present=unreadable.
 # Expected on the W5‴ evidence and the diagnosis: route 575 B, prepared 975 B,
 # launched present=no, the two transition records, the request present with
 # claim_matches_prepared=yes, the pool records intent and staged only,
 # other_unreleased=0, the netns, link (DOWN, alias yes) and table present and
 # matching, other_managed=0, other_pool_tables=0, the cgroup inode 24035 with
-# procs=0 children=0 and matches_prepared=yes.
+# procs=0 children=0 and matches_prepared=yes, and the receipt present with
+# assignment fdb0cbae…, the node, the machine and command e776c0d9….
 #
 # Directories are opened without following a symlink, each relative to its
 # verified parent; the helper's own directories must be root-owned and not
 # group- or other-writable, its records root-owned 0600 regular files of at
 # most 65536 bytes (journal.go). A missing path prints present=no: an answer.
-# Exit: 2 refused before anything was read (one `refused:` line); 3 observed
-# but fail-closed (an unsafe path, a workspace that is not the G3 one, an
-# unreadable record); the last line is then `observation=refused …`. 0
-# otherwise. Output is bounded. It opens no socket, enters no namespace,
-# changes nothing and writes nothing.
+# Exit: 2 refused before anything was read (one `refused:` line; also when the
+# database cannot be selected, as in observe-holds.sh); 3 observed but
+# fail-closed (an unsafe path, a workspace that is not the G3 one, an
+# unreadable record or receipt reply); the last line is then
+# `observation=refused …`. 0 otherwise. Output is bounded. It opens no socket
+# but psql's local PostgreSQL one, enters no namespace, changes nothing and
+# writes nothing.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 [[ ${OWNER-} =~ ^[0-9a-f]{32}$ ]] || refuse 'OWNER must be prepended as 32 lowercase hex'
 [[ ${CHECKPOINT-} =~ ^[0-9a-f]{32}$ ]] || refuse 'CHECKPOINT must be prepended as 32 lowercase hex'
 [[ ${OPERATION-} =~ ^[0-9a-f]{32}$ ]] || refuse 'OPERATION must be prepended as 32 lowercase hex'
 [ "$OPERATION" != "$OWNER" ] || refuse 'OPERATION must be prepended as an operation other than OWNER'
+if [ -n "${DB+set}" ]; then
+  [[ $DB =~ ^ac_m[35]_[0-9a-f]{12}$ ]] || refuse 'DB must be prepended as ac_m3_ or ac_m5_ and 12 lowercase hex'
+fi
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
+dbs=$(runuser -u postgres -- psql -XAtq -d postgres -c "SELECT datname FROM pg_database WHERE datname LIKE 'ac\_m3\_%' OR datname LIKE 'ac\_m5\_%'") || refuse 'database list unreadable'
+if [ -n "${DB+set}" ]; then
+  [ "$(printf '%s\n' "$dbs" | grep -cxF "$DB")" -eq 1 ] || refuse "database $DB not found"
+  db=$DB
+else
+  [ "$(printf '%s\n' "$dbs" | grep -c .)" -eq 1 ] && printf '%s\n' "$dbs" | grep -Eqx 'ac_m[35]_[0-9a-f]{12}' || refuse 'expected exactly one ac_m3_/ac_m5_ database (prepend DB=<cp-prepare database.name> to select one)'
+  db=$dbs
+fi
 date -u +%FT%TZ
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "owner=$OWNER checkpoint=$CHECKPOINT operation=$OPERATION"
@@ -448,8 +474,34 @@ if REFUSED:
     sys.exit(3)
 PY
 files_rc=${PIPESTATUS[0]}
+# The transition's command receipt (r4's abandon snapshot binds it): IDs, digest, time.
+receipt_rows() {
+  runuser -u postgres -- psql -XAtq -F ' ' -v ON_ERROR_STOP=1 -v op="$OPERATION" -d "$db" <<'SQL'
+BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '15s';
+SET LOCAL lock_timeout = '1s';
+SET LOCAL TIME ZONE 'UTC';
+SELECT r.assignment_id, r.node_id, r.machine_id, r.command_sha256, to_char(r.received_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM machine_command_receipts r WHERE r.operation_id = :'op';
+COMMIT;
+SQL
+}
+receipt_rc=0
+receipt=$(receipt_rows 2>/dev/null) || receipt=unreadable
+receipt_shape='^[0-9a-f]{32} [0-9a-f]{32} [0-9a-f]{32} [0-9a-f]{64} [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$'
+if [ "$receipt" = unreadable ]; then
+  echo "command_receipt database=$db present=unreadable"
+  receipt_rc=3
+elif [ -z "$receipt" ]; then
+  echo "command_receipt database=$db present=no"
+elif [[ $receipt =~ $receipt_shape ]]; then
+  set -- $receipt
+  echo "command_receipt database=$db present=yes assignment=$1 node=$2 machine=$3 command_sha256=$4 received_at=$5"
+else
+  echo "command_receipt database=$db present=unreadable"
+  receipt_rc=3
+fi
 date -u +%FT%TZ
-if [ "$files_rc" != 0 ]; then
-  echo "observation=refused files_exit=$files_rc"
+if [ "$files_rc" != 0 ] || [ "$receipt_rc" != 0 ]; then
+  echo "observation=refused files_exit=$files_rc receipt_exit=$receipt_rc"
   exit 3
 fi
