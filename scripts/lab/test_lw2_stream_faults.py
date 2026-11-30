@@ -59,6 +59,8 @@ if mode == 'l3-send':
     if s == 'l3_nosend':
         sys.exit(1)
     out(stage='input_sent_unacknowledged', terminal_id='%(terminal)s', agent_epoch='%(epoch)s', sequence=5, marker='/tmp/lw2-l3-' + 'e' * 32)
+    if s == 'l3_exits':
+        sys.exit(1)
     while True:
         time.sleep(1)
 elif mode == 'l3-replay':
@@ -85,6 +87,8 @@ elif mode == 'j2-stage':
 elif mode == 'j2-commit':
     if s == 'j2_committed':
         out(stage='j2-commit', refused=False, transfer_id='%(transfer)s', phase='committed', receipt_state='committed')
+    elif s == 'j2_untyped':
+        out(stage='j2-commit', refused=True, http_status=409, code='untyped')
     else:
         out(stage='j2-commit', refused=True, http_status=409, code='conflict')
 elif mode == 'j2-status':
@@ -148,7 +152,8 @@ elif a[0] == 'exec':
         if s == 'b1_kill_fails':
             print('refused: start time differs'); sys.exit(2)
         open(state, 'w').close()
-        print('killed')
+        if s != 'b1_kill_silent':
+            print('killed')
 '''
 
 
@@ -225,9 +230,9 @@ class DriverTest(unittest.TestCase):
         self.stderr = ''.join(c.args[0] for c in err.write.call_args_list)
         return code
 
-    def progress(self, stage, phase='initial'):
+    def progress(self, stage, phase='initial', recorded=None):
         p = self.t.root / 'work' / ('%s-browser-progress.json' % phase)
-        p.write_text(json.dumps({'version': 1, 'phase': phase, 'stage': stage, 'memory': {'x': 1}}))
+        p.write_text(json.dumps({'version': 1, 'phase': recorded or phase, 'stage': stage, 'memory': {'x': 1}}))
         p.chmod(0o600)
 
     def no_secret(self, case):
@@ -321,6 +326,13 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.run_case('L3'), 1)
         self.assertIn('replay answered unknown', self.t.receipt('L3')['reasons'])
 
+    def test_l3_sender_that_ends_on_its_own_fails(self):
+        self.scenario('l3_exits')
+        self.assertEqual(self.run_case('L3'), 1)
+        r = self.t.receipt('L3')
+        self.assertEqual(r['send_exit'], 1)
+        self.assertEqual(r['reasons'], ['the send client was not ended by SIGKILL'])
+
     def test_l3_wrong_guest_boot_runs_nothing(self):
         self.assertEqual(self.run_case('L3', GUEST_BOOT_ID=OTHER_BOOT), 3)
         r = self.t.receipt('L3')
@@ -374,7 +386,8 @@ class DriverTest(unittest.TestCase):
         self.no_secret('J2')
 
     def test_j2_failures(self):
-        for scenario, reason in (('j2_committed', 'commit was not a typed refusal'), ('j2_published', 'a file was published or the guest read failed')):
+        for scenario, reason in (('j2_committed', 'commit was not a typed refusal'), ('j2_untyped', 'commit was not a typed refusal'),
+                                 ('j2_published', 'a file was published or the guest read failed')):
             with self.subTest(scenario):
                 self.setUp()
                 self.scenario(scenario)
@@ -434,16 +447,35 @@ class DriverTest(unittest.TestCase):
         self.progress('desktop_renewal', phase='cold')
         self.assertEqual(self.run_case('B1'), 3)
 
+    def test_b1_waits_through_another_phases_stage(self):
+        self.progress('desktop_renewal', recorded='cold')
+        import threading
+        t = threading.Timer(0.8, self.progress, ('desktop_renewal',))
+        t.start()
+        self.addCleanup(t.cancel)
+        self.assertEqual(self.run_case('B1'), 0)
+        self.assertEqual(self.t.receipt('B1')['progress_stage'], 'desktop_renewal')
+
     def test_b1_failures(self):
         for scenario, reason in (('b1_other', 'a refusal other than 4409 attachment_busy before the attach'),
                                  ('b1_never', 'no attach admitted within the probe window'),
-                                 ('b1_kill_fails', 'the kill was not delivered')):
+                                 ('b1_kill_fails', 'the kill was not delivered'), ('b1_kill_silent', 'the kill was not delivered')):
             with self.subTest(scenario):
                 self.setUp()
                 self.progress('desktop_renewal')
                 self.scenario(scenario)
                 self.assertEqual(self.run_case('B1'), 1)
                 self.assertIn(reason, self.t.receipt('B1')['reasons'])
+
+
+class Verdicts(unittest.TestCase):
+    def test_j2_commit_must_say_refused(self):
+        observe = {'completed': True, 'target': 'absent', 'names': lw2.J2_NAMES_AFTER.split()}
+        status = [{'stage': 'j2-status', 'phase': 'prepared'}]
+        ok = [{'stage': 'j2-commit', 'refused': True, 'http_status': 409, 'code': 'conflict'}]
+        self.assertEqual(lw2.j2_verdict(True, 0, ok, status, observe), [])
+        for bad in (dict(ok[0], refused=False), dict(ok[0], http_status=200), dict(ok[0], code='request_failed'), dict(ok[0], code='<unsafe>')):
+            self.assertEqual(lw2.j2_verdict(True, 0, [bad], status, observe), ['commit was not a typed refusal'], bad)
 
 
 class Sanitizing(unittest.TestCase):

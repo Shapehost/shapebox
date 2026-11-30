@@ -340,7 +340,10 @@ class Driver:
             self.injected = True
             self.r['input_sent_at'] = now()
             time.sleep(L3_HOLD_S)
-            os.killpg(child.pid, signal.SIGKILL)
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError:
+                pass  # already gone: send_exit records how it ended
             self.r['client_killed_at'] = now()
         finally:
             if 'client_killed_at' not in self.r and child.poll() is None:
