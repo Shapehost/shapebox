@@ -460,6 +460,21 @@ class Text(unittest.TestCase):
             for bad in ('INSERT', 'UPDATE', 'DELETE', 'DROP', 'CREATE', 'ALTER', 'TRUNCATE'):
                 self.assertNotIn(bad, seg.split('COMMIT;')[0], bad)
 
+    def test_publications_are_counted_as_the_artifact_manifest_counts_them(self):
+        body = python_body('lw12-dr-restore.sh')
+        q = body[body.index("'restorable_publications'"):body.index('COMMIT;', body.index('-- q:target'))]
+        for part in ("p.state IN ('verified', 'released')", 'snapshot_publication_dispatch d WHERE d.publication_id = p.id AND d.result IS NOT NULL',
+                     'snapshot_publication_reservations r WHERE r.publication_id = p.id AND r.remote_released_at IS NULL',
+                     'NOT EXISTS (SELECT 1 FROM snapshot_publication_cancellations c WHERE c.publication_id = p.id)',
+                     'NOT EXISTS (SELECT 1 FROM snapshot_publication_tombstones t WHERE t.publication_id = p.id AND t.revoked_at IS NULL)'):
+            self.assertIn(part, q)
+        src = (LAB.parents[1] / 'internal/cprecovery/artifacts.go')
+        if src.exists():
+            go = src.read_text()
+            for table in ('snapshot_publication_dispatch', 'snapshot_publication_reservations', 'snapshot_publication_cancellations',
+                          'snapshot_publication_tombstones', 'remote_released_at IS NULL', 't.revoked_at IS NULL'):
+                self.assertIn(table, go)
+
     def test_original_projects_are_those_at_the_snapshot(self):
         body = python_body('lw12-dr-restore.sh')
         q = body[body.index('-- q:original'):body.index('COMMIT;', body.index('-- q:original'))]
@@ -1101,6 +1116,7 @@ class Record(unittest.TestCase):
                 'times_utc': {'t0': '2026-12-14T10:00:00.000Z', 't_serving': '2026-12-14T10:00:30.000Z'},
                 'rpo_s': 25000.0 + n, 'durations_s': {'rto_total': 30.0 + n, 'copy': 1.0, 'restore': 10.0}})
             put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n})
+            put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'status': status})
             if key_custody == 'offhost':
                 put('key-bundle-r%d.json' % n, {'key_bundle': 'verified', 'keys': {}})
         return d
@@ -1195,8 +1211,16 @@ class Record(unittest.TestCase):
              'no-secrets'),
             ('key', lambda d: (d / 'r2.json').write_text('-----BEGIN PRIVATE KEY-----\n' + (d / 'r2.json').read_text()), 'no-secrets'),
             ('wrong n', set_('r2.json', ['n'], 3), 'r2: RUN or N'),
-            ('secret elsewhere', lambda d: (d / 'observe-after-r1.json').write_text('{"x": "password=hunter2"}\n'),
-             'observe-after-r1.json: matches the no-secrets'),
+            ('secret elsewhere', lambda d: (d / 'notes.txt').write_text('password=hunter2\n'), 'notes.txt: matches the no-secrets'),
+            ('secret nested', lambda d: ((d / 'qga-r1').mkdir(), (d / 'qga-r1' / 'stderr').write_text('postgres://u:p@h/db\n')),
+             'qga-r1/stderr: matches the no-secrets'),
+            ('after cp', set_('observe-after-r2.json', ['units', 'agents-cloud-control-plane.service', 'ActiveState'], 'failed'),
+             'r2: the original or its backup schedule was not healthy'),
+            ('after timer', set_('observe-after-r1.json', ['units', 'agents-cloud-control-plane-backup.timer', 'ActiveState'], 'inactive'),
+             'r1: the original or its backup schedule'),
+            ('after status', set_('observe-after-r3.json', ['status', 'success'], False), 'r3: the original or its backup schedule'),
+            ('after refused', set_('observe-after-r1.json', ['observation'], 'refused'), 'r1: the original or its backup schedule'),
+            ('after missing', lambda d: (d / 'observe-after-r2.json').unlink(), 'r2: missing evidence file'),
         ]
         for name, mutate, expect in cases:
             with self.subTest(name=name):

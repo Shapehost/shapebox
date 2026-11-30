@@ -23,11 +23,15 @@ connects to any host. Python 3.9+, standard library only; run with `python3 -I`.
       "not judged"; nothing is assumed.
 
 Evidence names (each holds the payload's JSON document; the last line that
-starts with "{" is used). Every file in EVIDENCE_DIR, named here or not, is
-scanned for credential-like text:
+starts with "{" is used). Every file under EVIDENCE_DIR, named here or not and
+in any subdirectory (the QGA runner's per-call directories), is scanned for
+credential-like text:
   observe-before.json        lw12-dr-observe.sh before the window (O.1)
   scratch-provision.json     lw12-dr-scratch-pg.sh MODE=provision (P.1)
   r<N>.json                  lw12-dr-restore.sh, one per run (R.2)
+  observe-after-r<N>.json    lw12-dr-observe.sh after each run (R.3): the original's
+                             control plane and backup timer active, its last
+                             scheduled run successful
   key-bundle-r<N>.json       offhost only: custody-side verify-key-bundle output
   cleanup-r<N>.json          lw12-dr-cleanup.sh, one per run (C.1)
   scratch-destroy.json       lw12-dr-scratch-pg.sh MODE=destroy (C.3)
@@ -222,6 +226,16 @@ def evaluate(evidence, key_custody, objectives, tool):
             ok &= need(c.get('verdict') == 'clean' and c.get('n') == n and c.get('run') == window, '%s: cleanup not clean' % tag)
         except Refused as e:
             ok &= need(False, '%s: %s' % (tag, e))
+        try:
+            oa = get('observe-after-r%d.json' % n)
+            u = oa.get('units') or {}
+            ok &= need(oa.get('observation') == 'complete' and oa.get('run') == window
+                       and (u.get('agents-cloud-control-plane.service') or {}).get('ActiveState') == 'active'
+                       and (u.get('agents-cloud-control-plane-backup.timer') or {}).get('ActiveState') == 'active'
+                       and (oa.get('status') or {}).get('success') is True,
+                       '%s: the original or its backup schedule was not healthy after the run' % tag)
+        except Refused as e:
+            ok &= need(False, '%s: %s' % (tag, e))
         d = r.get('durations_s') or {}
         rec.update({'pass': bool(ok), 'manifest_sha256': manifest, 'snapshot_at': (r.get('entry_record') or {}).get('snapshot_at'),
                     't0': (r.get('times_utc') or {}).get('t0'), 't_serving': (r.get('times_utc') or {}).get('t_serving'),
@@ -246,12 +260,13 @@ def evaluate(evidence, key_custody, objectives, tool):
     need(st_final.get('success') is True, 'the schedule\'s last run did not succeed (status.json)')
     need(str(st_final.get('finished_at') or '') >= str(st_before.get('finished_at') or ''), 'status.json went backwards')
 
-    for p in sorted(ev.iterdir()):
-        if p.is_file() and p.name not in texts:
+    for p in sorted(ev.rglob('*')):
+        rel = p.relative_to(ev).as_posix()
+        if p.is_file() and rel not in texts:
             try:
-                texts[p.name] = p.read_text(encoding='utf-8', errors='replace')
+                texts[rel] = p.read_text(encoding='utf-8', errors='replace')
             except OSError:
-                failures.append('%s: unreadable' % p.name)
+                failures.append('%s: unreadable' % rel)
     for name, text in sorted(texts.items()):
         for rx in SECRET:
             if rx.search(text):

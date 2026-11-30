@@ -157,7 +157,8 @@ Each is sent once through the UUID-pinned QGA runner (`compose`, then `send`,
 as in the [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)),
 and only while its bytes equal the [pin rows](#pins-of-the-lw12a-payloads).
 Save each payload's JSON output in the evidence directory under the name
-given below; `lw12_dr_record.py evaluate` reads them.
+given below; `lw12_dr_record.py evaluate` reads them and scans every file
+under that directory, subdirectories included, for credential-like text.
 
 ### Named inputs (no defaults)
 
@@ -209,7 +210,9 @@ directory. Every step with a `LAB_CONFIRM` names exactly what it changes.
       Exit 0 is a passing run; 5 is a run whose checks failed; 4 is a stop
       condition (a step failed or a signal came; the target is stopped).
    3. **R.3 Read after.** `lw12-dr-observe.sh` → `observe-after-r<N>.json`:
-      the original's control plane and timer are still active.
+      the original's control plane and timer are still active and its last
+      scheduled run succeeded. `evaluate` requires this file for every run, so
+      a failure during a run cannot be hidden by a recovery before O.3.
    4. **C.1 Clean the run.** `lw12-dr-cleanup.sh N=<N>
       LAB_CONFIRM=--lab-confirm=cleanup:<RUN>:<N>` → `cleanup-r<N>.json`. Run it
       after every run, including a failed one, before the next run.
@@ -236,7 +239,7 @@ in `/var/lib/agents-cloud-lab-dr/<RUN>/journal.jsonl`:
 | `provision_target` | yes | `CREATE DATABASE ac_dr_<date>_<suffix>_r<N> OWNER ac_dr_restore` with the backup's encoding and collation; TLS; `server.json` (listen `127.0.0.1:18544`, origin `https://lw12-dr-target.invalid:18544`) |
 | `restore` | yes | `restore --mode fenced`, with `publication-backend.json` if present and never a key bundle |
 | `startup` | yes | the target control plane as `agents-cloud-cp`, until "is serving" (`t_serving`); RTO is `t_serving − t0` |
-| restored state | no | counts only, `READ ONLY`: marker rows (target 0; original 1, created after `snapshot_at`), projects at `snapshot_at` missing in the target (0), nodes not `Revoked` (0), unrevoked sessions (0), restorable publications (= the manifest's references) |
+| restored state | no | counts only, `READ ONLY`: marker rows (target 0; original 1, created after `snapshot_at`), projects at `snapshot_at` missing in the target (0), nodes not `Revoked` (0), unrevoked sessions (0), restorable publications (= the manifest's references, counted with the manifest's own predicate: verified or released, dispatched, reservation held, not cancelled, not tombstoned) |
 | stop, refusals | no | the target is stopped; then the five step-9 probes each must exit without serving within 20 s |
 
 The original's database is read in one `READ ONLY` transaction and its
@@ -275,7 +278,7 @@ it is sent or run.
 | --- | --- |
 | `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `0e9f5540b28f925286680912d26daa83b6d15cf77bf5468516af5d78aa505b8c` |
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
-| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `dc5308a196ad0518556825069c695dbd74bb78d42c4d726e7f0193f917cb5180` |
+| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `b24def864ebce72932c532af1e04c25a98c4793e9edea730005b9ae291ffe297` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `2e2a503e0255ec5fdc8f804d0cdab8bc7e299ad876a0a3e89f8243151debf6cb` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `83f43682fe872d4078cf834a90f82ecc72ea88fffaa2e3e6a17ecdd7241a6ad6` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `bb955a4d15a8784c6fea2f3f0d90a0b26bf63207a2707b4062bc2276616aeec7` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `2620a10df71dbf19b445830e9df8b1dcca134487b7d3f981d15b3137b5b865cd` |

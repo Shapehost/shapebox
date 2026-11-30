@@ -39,6 +39,9 @@
 #   backup's encoding and collation, TLS, server.json) -> restore --mode fenced
 #   (with CUSTODY_DIR/publication-backend.json if present; never a key bundle) ->
 #   start the target and wait for "is serving" (t_serving).
+# Restorable publications are counted with the predicate the backup's artifact
+# manifest uses (internal/cprecovery/artifacts.go collectArtifacts): verified or
+# released, dispatched, reservation held, not cancelled, not tombstoned.
 # Then, outside the timed path: the restored-state checks (counts only; project
 # IDs are compared in memory and never printed), the original's marker read, the
 # target stop and the five refusal probes (impersonating origin, wrong execution
@@ -544,7 +547,11 @@ SELECT json_build_object(
  'nodes_total', (SELECT count(*) FROM nodes),
  'nodes_not_revoked', (SELECT count(*) FROM nodes WHERE state <> 'Revoked'),
  'unrevoked_sessions', (SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),
- 'restorable_publications', (SELECT count(*) FROM snapshot_publications WHERE state IN ('verified', 'released')));
+ 'restorable_publications', (SELECT count(*) FROM snapshot_publications p WHERE p.state IN ('verified', 'released')
+   AND EXISTS (SELECT 1 FROM snapshot_publication_dispatch d WHERE d.publication_id = p.id AND d.result IS NOT NULL)
+   AND EXISTS (SELECT 1 FROM snapshot_publication_reservations r WHERE r.publication_id = p.id AND r.remote_released_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM snapshot_publication_cancellations c WHERE c.publication_id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM snapshot_publication_tombstones t WHERE t.publication_id = p.id AND t.revoked_at IS NULL)));
 COMMIT;
 """, variables=(('marker', MARKER),))
     lines = [l for l in out.splitlines() if l.startswith('{')]
