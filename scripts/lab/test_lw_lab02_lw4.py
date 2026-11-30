@@ -8,12 +8,15 @@ The payloads need root on lab02. These tests run them past the host check on
 the relocated temporary root of test_lw_lab02_payloads.Fixture. For the
 balloon, the allocation and its release are replaced by a recorder that moves
 a fake /proc/meminfo MemAvailable by the same amount, so the fill loop, the
-floor, the not-reached and the signal paths run without allocating. For the
+floor, the not-reached and the signal paths run without allocating. The real
+allocate() is tested on its own, with a fake libc mlock. For the
 OPS-10 observe, a fake loopback metrics endpoint serves values derived from
 the fake /proc, cgroup and real statvfs values, with chosen deviations. The
 pin rows are checked by test_lw_lab02_pins.py.
 """
+import ctypes
 import json
+import mmap
 import os
 import re
 import shlex
@@ -22,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,6 +54,14 @@ FAKE_ALLOCATE = r'''def allocate(mib, swap_on):
         def close(self):
             mem(mib)
     mem(-mib)
+    after = os.environ.get('FAKE_PRESSURE_AFTER')
+    if after and len(open(os.path.join(os.environ['FAKE'], 'mem.log')).read().split()) == int(after):
+        # another process takes memory during the fill: MemAvailable drops, not logged as the balloon's
+        p = os.path.join(os.environ['FAKE'], 'avail')
+        a = int(open(p).read()) - int(os.environ['FAKE_PRESSURE_MIB'])
+        open(p, 'w').write(str(a))
+        t = open('/proc/meminfo').read()
+        open('/proc/meminfo', 'w').write(_re.sub(r'MemAvailable: +[0-9]+ kB', 'MemAvailable: %d kB' % (a * 1024), t))
     return (Held(), None)
 
 
@@ -200,6 +212,57 @@ class Balloon(unittest.TestCase):
         self.assertEqual(d['verdict'], 'fault')
         self.assertIn('mlock failed', d['failure'])
         self.assertEqual(sum(f.log()), 0)
+
+    def test_floor_during_the_fill_frees_and_stops(self):
+        # Another process takes memory while the balloon fills: the fill stops at the floor, frees and never holds.
+        f = BalloonFixture(self, avail=8192)
+        d = self.done(f.balloon(values(leave='4096'), {'FAKE_PRESSURE_AFTER': '3', 'FAKE_PRESSURE_MIB': '7700'}), 4)
+        self.assertEqual(d['verdict'], 'floor')
+        self.assertEqual(d['floor_at_fill_mib'], 192)
+        self.assertNotIn('held_from', d)
+        self.assertEqual(sum(x for x in f.log() if x > 0), 192)
+        self.assertEqual(sum(f.log()), 0)
+
+    def test_the_real_allocate_locks_or_refuses_with_swap(self):
+        # The fixture replaces allocate(); this runs the payload's own allocate() with a fake libc mlock.
+        src = python_def(text('lw4-mem-balloon.sh'), 'allocate')
+
+        def run(rc, swap_on):
+            calls = []
+
+            class Libc:
+                def mlock(self, addr, size):
+                    calls.append(size.value)
+                    return rc
+            fake = types.SimpleNamespace(c_char=ctypes.c_char, addressof=ctypes.addressof, c_void_p=ctypes.c_void_p,
+                                         c_size_t=ctypes.c_size_t, CDLL=lambda *a, **k: Libc(), get_errno=lambda: 12)
+            ns = {'mmap': mmap, 'ctypes': fake, 'doc': {}, 'MIB': MIB, 'OSError': OSError}
+            exec(src, ns)
+            try:
+                held = ns['allocate'](4, swap_on)
+            except OSError as e:
+                return calls, ns['doc'], None, e
+            return calls, ns['doc'], held, None
+
+        calls, doc, held, err = run(-1, True)
+        self.assertEqual((calls, held), ([4 * MIB], None))
+        self.assertIn('mlock failed while swap is on', str(err))
+        self.assertNotIn('mlock', doc)
+        calls, doc, held, err = run(-1, False)
+        self.assertIsNone(err)
+        m, buf = held
+        held = None
+        self.assertTrue(doc['mlock'].startswith('failed (errno 12)'), doc)
+        self.assertEqual((m[0], m[mmap.PAGESIZE], m[4 * MIB - mmap.PAGESIZE]), (1, 1, 1))  # touched instead
+        del buf
+        m.close()
+        calls, doc, held, err = run(0, True)
+        self.assertEqual((calls, doc, err), ([4 * MIB], {}, None))
+        m, buf = held
+        held = None
+        self.assertEqual(m[0], 0)
+        del buf
+        m.close()
 
     def test_sigterm_frees_and_exits_4(self):
         f = BalloonFixture(self, avail=8192)
@@ -382,6 +445,22 @@ class Ops10(unittest.TestCase):
         f.dev = {'agents_cloud_node_helper_cgroup_pids': after_change}
         d = f.observe()
         self.assertEqual((d['host']['cgroup_pids'], d['host_after']['cgroup_pids']), (12, 30))
+        self.assertEqual(self.rows(d)['helper cgroup pids'], 'match', d['comparisons'])
+
+    def test_the_compared_scrape_comes_one_refresh_after_the_first_host_read(self):
+        # The node serves a fresh value only one refresh after the host read: a scrape taken right after
+        # H1 (no wait between them) would compare a stale value.
+        f = Ops10Fixture(self)
+        f.refresh = 0.5
+        stamp = f.fake / 'systemctl.stamp'
+        write(f.bin / 'systemctl', FAKE_SYSTEMCTL.replace('echo ', 'touch "$FAKE/systemctl.stamp"\necho ', 1), 0o755)
+
+        def fresh_after_wait(x):
+            ok = stamp.exists() and time.time() - stamp.stat().st_mtime >= 0.4
+            return x if ok else 999
+        f.dev = {'agents_cloud_node_helper_cgroup_pids': fresh_after_wait}
+        d = f.observe()
+        self.assertEqual(d['first_scrape']['agents_cloud_node_helper_cgroup_pids'], 999)
         self.assertEqual(self.rows(d)['helper cgroup pids'], 'match', d['comparisons'])
 
     def test_within_tolerance_and_nan_and_missing(self):
