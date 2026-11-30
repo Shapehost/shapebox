@@ -88,6 +88,13 @@ M5 W5‴ I.5 stopped in the window between the prepared record and the spawn
   terminal and its disposal, as before. A refused boot returns no backend, so
   the manager is not left registered as resuming.
 
+  A spawn commit or `command.Start` that fails leaves no child
+  (`exec.Cmd.Start` reaps a child whose exec failed), so the boot writes the
+  same record again, byte for byte, and settles as above. Still ambiguous:
+  a crash between the commit and `Start`, or before that re-record, and a
+  child that was spawned and then lost before its launch receipt. Ambiguous
+  needs the exact runtime cgroup, which a systemd stop of the helper removes.
+
 The guard's provenance refusals now name their step: `host generation`,
 `helper cgroup delegation`, `resource envelope`, `preflight policy` or
 `checkpoint compatibility` for an observation error, and the differing fields
