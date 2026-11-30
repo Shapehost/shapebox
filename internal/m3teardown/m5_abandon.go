@@ -781,13 +781,39 @@ var w3ppColdAbandon = func() AbandonSpec {
 		// jail_snapshot state_bytes=14749.
 		SuspendIntentBytes: 2451,
 		SnapshotStateBytes: 14749,
+		// The user's reviewed decision of 30 November accepts losing the
+		// lab image's contents (m5_cold_loss.go): MC-R r2's attach route
+		// refused the lab XFS log.
+		AcceptLoss: true,
 	}
 	return a
 }()
 
+// w3ppColdAttachAbandon is the attach route of the same post-reset shape:
+// r4 bc5c119c's binding (#814), which MC-R r2 ran on 29 November and whose
+// plan refused the lab XFS log. It is a record, never selected by the
+// command; its tests keep the read-only attach (coldAttach, coldRelease) and
+// its release check covered.
+var w3ppColdAttachAbandon = func() AbandonSpec {
+	a := w3ppColdAbandon
+	a.OwnerRecords = append([]string(nil), w3ppColdAbandon.OwnerRecords...)
+	a.Artifacts = map[string]AbandonArtifact{}
+	for k, v := range w3ppColdAbandon.Artifacts {
+		a.Artifacts[k] = v
+	}
+	a.Policies = []AbandonPolicy{}
+	c := *w3ppColdAbandon.Cold
+	c.AcceptLoss = false
+	a.Cold = &c
+	return a
+}()
+
 // InstallM5W3ppColdAbandon is the W2″ install in the W3″-stuck shape after
-// the reset, for the M-C post-reset route.
+// the reset, for the M-C post-reset route (its accept-loss route).
 var InstallM5W3ppColdAbandon = abandonInstallation(InstallM520261127, &w3ppColdAbandon)
+
+// InstallM5W3ppColdAttachAbandon is the attach route's record (MC-R r2).
+var InstallM5W3ppColdAttachAbandon = abandonInstallation(InstallM520261127, &w3ppColdAttachAbandon)
 
 // CurrentM5Abandon is what lab-m5-teardown --abandon binds (the M-C
 // post-reset route). M-B's InstallM5W5Abandon is a record since M-B applied
@@ -924,6 +950,12 @@ func (e *Env) abandonPlan(ctx context.Context, m *Manifest, specials []SpecialFi
 		b, _ := json.Marshal(cp)
 		return fmt.Errorf("refusing: the open control-plane rows differ from the abandoned shape %s: %s", a.Name, b)
 	}
+	if m.M5.Cold != nil && m.M5.Cold.Loss != nil {
+		// The accept-loss route: the owner, its intent, its jail and their
+		// specials are in the unread image; only the rows are bound.
+		m.M5.Abandon = &AbandonManifest{Name: a.Name, CP: cp, Skip: abandonSkip(a), Owner: "", Specials: []SpecialFile{}, InPlace: map[string]string{}}
+		return nil
+	}
 	if _, ok := m.M5.LabFS[a.Quarantine]; ok {
 		return fmt.Errorf("refusing: the quarantine %s already exists on the lab filesystem", a.Quarantine)
 	}
@@ -963,6 +995,11 @@ func abandonConsistent(x *M5Manifest) bool {
 	}
 	if a == nil {
 		return true
+	}
+	if x.Cold != nil && x.Cold.Loss != nil {
+		// The accept-loss route binds no owner subtree, special or image.
+		return x.Abandon.Name == a.Name && reflect.DeepEqual(x.Abandon.CP, expectedAbandonCP(a)) && reflect.DeepEqual(x.Abandon.Skip, abandonSkip(a)) &&
+			x.Abandon.Owner == "" && x.Abandon.Specials != nil && len(x.Abandon.Specials) == 0 && x.Abandon.InPlace != nil && len(x.Abandon.InPlace) == 0
 	}
 	if x.Abandon.Specials == nil || !specialsConsistent(x.Abandon.Specials, a) || x.Abandon.InPlace == nil {
 		return false

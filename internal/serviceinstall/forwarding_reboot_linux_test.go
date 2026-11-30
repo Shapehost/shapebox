@@ -226,3 +226,100 @@ func TestRuntimeDrainedExceptHeldChecksTheRuntimeFirst(t *testing.T) {
 		t.Fatalf("the residue half: %v", e)
 	}
 }
+
+// TestForwardingNotPreparedFromPlan: the accept-loss form of the post-reboot
+// check (M5 r4 w3pp-e4-cold, the forwarding journal inside the unmounted lab
+// image). It passes exactly when the installed configuration binds the plan,
+// the plan recorded the installation boot's pre-preparation state, no
+// journal is visible, and the live snapshot of another boot is that state in
+// every IPv4 setting and interface name.
+func TestForwardingNotPreparedFromPlan(t *testing.T) {
+	const installBoot = "00000000-0000-0000-0000-000000000001"
+	const coldBoot = "00000000-0000-0000-0000-0000000000c0"
+	sha := strings.Repeat("a", 64)
+	before := forwardingFixture()
+	live := func() ForwardingSnapshot {
+		return rebootedBefore(before, ForwardingSnapshot{BootID: coldBoot, Kernel: "6.8.0-151-generic", Namespace: "net:[4026531840]", Interfaces: map[string]int{"eth0": 3}})
+	}
+	setup := func(t *testing.T) (networkConfig, Plan) {
+		t.Helper()
+		data := t.TempDir()
+		p := Plan{Digest: sha, Forwarding: &ForwardingPlan{Before: before}}
+		p.Config.Installer.DataDir = data
+		return networkConfig{Version: 1, DataDir: data, PlanDigest: sha}, p
+	}
+	c, p := setup(t)
+	if e := verifyForwardingNotPreparedFromPlan(c, p, installBoot, live()); e != nil {
+		t.Fatal(e)
+	}
+	refuse := func(t *testing.T, c networkConfig, p Plan, now ForwardingSnapshot, want string) {
+		t.Helper()
+		e := verifyForwardingNotPreparedFromPlan(c, p, installBoot, now)
+		if e == nil || !errors.Is(e, ErrRecoveryRequired) || !strings.Contains(e.Error(), want) {
+			t.Fatalf("got %v, want a refusal naming %q", e, want)
+		}
+	}
+	for name, c0 := range map[string]struct {
+		edit func(c *networkConfig, p *Plan, now *ForwardingSnapshot)
+		want string
+	}{
+		"still on the installation boot": {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) { now.BootID = installBoot }, "still on the installation boot"},
+		"another plan digest":            {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) { c.PlanDigest = strings.Repeat("b", 64) }, "does not bind this plan"},
+		"another data directory":         {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) { c.DataDir = "/var/lib/other" }, "does not bind this plan"},
+		"no forwarding in the plan":      {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) { p.Forwarding = nil }, "records no owned forwarding"},
+		"a before of another boot": {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) {
+			b := before
+			b.BootID = "00000000-0000-0000-0000-000000000002"
+			p.Forwarding = &ForwardingPlan{Before: b}
+		}, "records no owned forwarding"},
+		"an invalid before": {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) {
+			p.Forwarding = &ForwardingPlan{Before: ForwardingSnapshot{BootID: installBoot}}
+		}, "records no owned forwarding"},
+		"ip_forward on": {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) {
+			now.Values["ip_forward"], now.Values["all/forwarding"] = 1, 1
+		}, "all/forwarding=1 (record 0)"},
+		"another setting": {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) { now.Values["all/rp_filter"] = 1 }, "all/rp_filter=1"},
+		"an extra interface": {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) {
+			now.Interfaces["acpo833f570589"] = 9
+			now.Values["acpo833f570589/forwarding"] = 0
+		}, "interface acpo833f570589 (ifindex 9), which is not in the record"},
+		"an invalid live snapshot": {func(c *networkConfig, p *Plan, now *ForwardingSnapshot) { now.Kernel = "5.15" }, "invalid installation boot or live forwarding snapshot"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, p := setup(t)
+			now := live()
+			c0.edit(&c, &p, &now)
+			refuse(t, c, p, now, c0.want)
+		})
+	}
+	t.Run("a visible journal", func(t *testing.T) {
+		c, p := setup(t)
+		if e := os.Mkdir(filepath.Join(c.DataDir, "service-network"), 0o700); e != nil {
+			t.Fatal(e)
+		}
+		refuse(t, c, p, live(), "the forwarding journal is visible")
+	})
+	t.Run("an invalid installation boot", func(t *testing.T) {
+		c, p := setup(t)
+		if e := verifyForwardingNotPreparedFromPlan(c, p, "462f4777", live()); e == nil {
+			t.Fatal("an invalid installation boot passed")
+		}
+	})
+}
+
+// TestReadTeardownPlanRefusesAnUnprotectedFile: the plan is read only from a
+// root-protected path.
+func TestReadTeardownPlanRefusesAnUnprotectedFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "plan.json")
+	if e := os.WriteFile(p, []byte(`{}`), 0o666); e != nil {
+		t.Fatal(e)
+	}
+	os.Chmod(p, 0o666)
+	if _, e := readTeardownPlan(p); e == nil {
+		t.Fatal("a world-writable plan was read")
+	}
+	if _, e := readTeardownPlan("relative/plan.json"); e == nil {
+		t.Fatal("a relative path was read")
+	}
+}

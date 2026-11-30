@@ -27,7 +27,10 @@ NEXT_BOOT = 'c1613882-bc6d-4db9-8b52-352ee9565fe3'
 ACCEPTANCE = '4c1d2f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d'
 # lab02's ended boots: M-A and M-B's, the W2″ install's, the first post-reset route's.
 RETIRED = ('d7a1d856-0f6c-4926-9782-064907e41b68', M5_BOOT, 'a185ab02-cb3d-4dd0-a176-66f6d902332f')
-ACCEPT = {'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE}
+# The shape's accept-loss route also takes the SHA-256 of the recorded loss
+# decision (LOSS_DECISION_SHA) on both actions.
+LOSS = '7e2a9c4b1d0f8e3a6c5b4d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a'
+ACCEPT = {'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE, 'LOSS_DECISION_SHA': LOSS}
 SPEC = (ROOT / 'internal' / 'm3teardown' / 'm5.go').read_text()
 # What the tool's process guard treats as the installation's (ownedText for M5):
 # a payload whose own command line names one would be refused by the guard.
@@ -149,6 +152,8 @@ class RelocatedTeardownR4(Relocated):
                              (dict({'ACTION': 'apply', 'MANIFEST_SHA': H64}, **ACCEPT), 'apply only to ABANDON=w3pp-e4-cold'),
                              ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ACCEPTED_BOOT': ''}, 'apply only to ABANDON=w3pp-e4-cold'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ACCEPTANCE_SHA': ACCEPTANCE}, 'apply only to ABANDON=w3pp-e4-cold'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'LOSS_DECISION_SHA': LOSS}, 'apply only to ABANDON=w3pp-e4-cold'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'LOSS_DECISION_SHA': ''}, 'apply only to ABANDON=w3pp-e4-cold'),
                              (dict({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4'}, **ACCEPT), 'must be w3pp-e4-cold'),
                              (dict({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5-i2'}, **ACCEPT), 'must be w3pp-e4-cold')):
             self.assert_refused(self.run_payload('teardown-run.sh', values), text)
@@ -173,7 +178,14 @@ class RelocatedTeardownR4(Relocated):
                                 ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE + '0'}, 'needs ACCEPTANCE_SHA'),
                                 ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': 'x' + ACCEPTANCE}, 'needs ACCEPTANCE_SHA'),
                                 ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE.upper()}, 'needs ACCEPTANCE_SHA')) + tuple(
-                    ({'ACCEPTED_BOOT': b, 'ACCEPTANCE_SHA': ACCEPTANCE}, 'ACCEPTED_BOOT %s is a retired lab02 boot' % b) for b in RETIRED):
+                    ({'ACCEPTED_BOOT': b, 'ACCEPTANCE_SHA': ACCEPTANCE}, 'ACCEPTED_BOOT %s is a retired lab02 boot' % b) for b in RETIRED) + (
+                    # The accept-loss route's decision digest: 64 lowercase hex, anchored.
+                    ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE}, 'needs LOSS_DECISION_SHA'),
+                    ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE, 'LOSS_DECISION_SHA': ''}, 'needs LOSS_DECISION_SHA'),
+                    ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE, 'LOSS_DECISION_SHA': LOSS[:63]}, 'needs LOSS_DECISION_SHA'),
+                    ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE, 'LOSS_DECISION_SHA': LOSS + '0'}, 'needs LOSS_DECISION_SHA'),
+                    ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE, 'LOSS_DECISION_SHA': 'x' + LOSS}, 'needs LOSS_DECISION_SHA'),
+                    ({'ACCEPTED_BOOT': COLD_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE, 'LOSS_DECISION_SHA': LOSS.upper()}, 'needs LOSS_DECISION_SHA')):
                 self.assert_refused(self.run_payload('teardown-run.sh', dict(action, **extra)), text)
         self.assertFalse(Path(str(self.log) + '.argv').exists())
 
@@ -312,13 +324,15 @@ class RelocatedTeardownR4(Relocated):
                 ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64]),
                 (dict({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold'}, **ACCEPT),
                  ['plan', '--boot-id', COLD_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w3pp-e4-cold',
-                  '--accepted-boot-id', COLD_BOOT, '--boot-acceptance-sha256', ACCEPTANCE]),
+                  '--accepted-boot-id', COLD_BOOT, '--boot-acceptance-sha256', ACCEPTANCE, '--loss-decision-sha256', LOSS]),
                 (dict({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4-cold'}, **ACCEPT),
-                 ['apply', '--manifest-sha256', H64, '--abandon', 'w3pp-e4-cold', '--accepted-boot-id', COLD_BOOT, '--boot-acceptance-sha256', ACCEPTANCE]),
+                 ['apply', '--manifest-sha256', H64, '--abandon', 'w3pp-e4-cold', '--accepted-boot-id', COLD_BOOT, '--boot-acceptance-sha256', ACCEPTANCE,
+                  '--loss-decision-sha256', LOSS]),
                 # lab02's next boot, once accepted, runs with no revision.
-                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold', 'ACCEPTED_BOOT': NEXT_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE},
+                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold', 'ACCEPTED_BOOT': NEXT_BOOT, 'ACCEPTANCE_SHA': ACCEPTANCE,
+                  'LOSS_DECISION_SHA': LOSS},
                  ['plan', '--boot-id', NEXT_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w3pp-e4-cold',
-                  '--accepted-boot-id', NEXT_BOOT, '--boot-acceptance-sha256', ACCEPTANCE])):
+                  '--accepted-boot-id', NEXT_BOOT, '--boot-acceptance-sha256', ACCEPTANCE, '--loss-decision-sha256', LOSS])):
             boot = values.get('ACCEPTED_BOOT', M5_BOOT)
             (self.root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
             r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)])

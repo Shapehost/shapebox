@@ -57,9 +57,14 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # taken as the coordinator's recorded acceptance, after the lab host's second
 # power loss ended a185ab02…) sets it true again until its own pins PR builds
 # the binary twice from its merge; that pins PR built it twice from #814's
-# merge and filled the five rows. A later r4 change sets this true again
-# until its own pins PR.
-AWAITING = False
+# merge and filled the five rows. The accept-loss revision of the post-reset
+# route (MC-R r2's plan refused the lab XFS log on 29 November; the user's
+# reviewed decision of 30 November accepts losing the lab image, so r4
+# removes it unattached, and the loop release checks wait for the kernel's
+# asynchronous detach) sets it true again until its own pins PR builds the
+# binary twice from its merge. A later r4 change sets this true again until
+# its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = 'c2bafee3'  # #814's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = 'bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114'
@@ -67,9 +72,12 @@ TEARDOWN_SHA = 'bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114
 # WHAT=replace may remove from the current stage: #788's merge 522e1e30's,
 # left staged by the refused 28 November M-C r2 attempt, and #810's merge
 # 6af00a44's (pinned by #812 for the first post-reset route, whose window never
-# sent). M-A's 1dc47bd4… was on another stage.
+# sent), and #814's merge c2bafee3's (pinned by #815 for the accepted-boot
+# route; MC-R r2's MC-R.3 staged it, and the stage holds it). M-A's 1dc47bd4…
+# was on another stage.
 SUPERSEDED = ('3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d',
-              '853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40')
+              '853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40',
+              'bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114')
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
 FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
          'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')

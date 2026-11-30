@@ -153,15 +153,16 @@ func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{"installation: m5-20261127\n", "ABANDON w3pp-e4-cold", "18e165293dc108eebe67b43ae7f0e966", "1189de3d0c794ec624593da772dc2cd2 suspending",
-		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "ac_m5_4a3825f4b439", "no G4 fault record, delivery or handoff stage", "suspend-intent.json",
-		"boot <the coordinator-accepted boot> (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "none given yet", "ro,norecovery,nodev,nosuid,noexec",
-		"losetup --find --show --read-only", "no network-recover", "no 02q", "exactly 2451 bytes", "exactly 14749 bytes"} {
+		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "ac_m5_4a3825f4b439", "no G4 fault record, delivery or handoff stage", "removed unread (accept-loss route)",
+		"boot <the coordinator-accepted boot> (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "none given yet", "ACCEPT-LOSS route",
+		"--loss-decision-sha256; none given yet", "NO losetup, mount or log check", "no network-recover", "no 02q", "09a-lab-fs-archive: NOT ARCHIVED", "09b-lab-fs-unmount and 09c-loop-detach: none",
+		"runtime residue check", "the accept-loss route removes the image unattached"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist lacks %q:\n%s", want, text)
 		}
 	}
 	for _, not := range []string{"PENDING", "m5-20261120", "m5-20261122", "w3c-f4", "w5-i2", "handoff-stage", "delivery-stage", "g4-fault\n", "-pending", "pid 5890",
-		"live paused source VMM", "moved by rename", "node network-recover --config"} {
+		"live paused source VMM", "moved by rename", "node network-recover --config", "ro,norecovery", "losetup --find", "losetup -d", "copy the settled lab filesystem", "umount "} {
 		if strings.Contains(text, not) {
 			t.Fatalf("abandon allowlist names %q", not)
 		}
@@ -187,6 +188,7 @@ func TestAcceptedBootArguments(t *testing.T) {
 		return append([]string{"plan", "--boot-id", boot, "--revocation", "revoked", "--database", "drop"}, extra...)
 	}
 	apply := func(extra ...string) []string { return append([]string{"apply", "--manifest-sha256", man}, extra...) }
+	loss := strings.Repeat("5d", 32)
 	cold := []string{"--abandon", "w3pp-e4-cold"}
 	for _, c := range []struct {
 		args []string
@@ -212,6 +214,17 @@ func TestAcceptedBootArguments(t *testing.T) {
 		{plan(append(cold, "--accepted-boot-id", "", "--boot-acceptance-sha256", acc)...), "not a canonical boot UUID"},
 		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", "")...), "64 lowercase hex digits"},
 		{apply(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc[:62])...), "64 lowercase hex digits"},
+		// The accept-loss route's decision digest: required for plan and
+		// apply of the bound shape, refused everywhere else.
+		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc)...), "plan requires --loss-decision-sha256"},
+		{apply(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc)...), "apply requires --loss-decision-sha256"},
+		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc, "--loss-decision-sha256", loss[:63])...), "64 lowercase hex digits"},
+		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc, "--loss-decision-sha256", strings.ToUpper(loss))...), "64 lowercase hex digits"},
+		{plan("--loss-decision-sha256", loss), "accept-loss route of the post-reset shape only; the success path"},
+		{apply("--loss-decision-sha256", loss), "accept-loss route of the post-reset shape only"},
+		{plan("--abandon", "w3pp-e4", "--loss-decision-sha256", loss), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
+		{[]string{"allowlist", "--abandon", "w3pp-e4-cold", "--loss-decision-sha256", loss}, "allowlist does not accept --loss-decision-sha256"},
+		{[]string{"parent-compare", "--before", "x", "--after", "y", "--loss-decision-sha256", loss}, "parent-compare does not accept --loss-decision-sha256"},
 	} {
 		err := run(c.args, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
