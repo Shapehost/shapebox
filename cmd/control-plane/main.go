@@ -92,8 +92,11 @@ func run() error {
 		}
 		restored = &receipt
 	}
+	// INS-41: wait a bounded time for a database that is still starting (for
+	// example a co-located PostgreSQL after a host reset) before migrating.
+	err = newDatabaseWaiter(db.PingContext, os.Stderr).wait(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if err = db.PingContext(ctx); err == nil && restored != nil {
+	if err == nil && restored != nil {
 		if restored.CheckDatabase(ctx, db) != nil {
 			cancel()
 			return errors.New("restored installation database does not match its receipt")
