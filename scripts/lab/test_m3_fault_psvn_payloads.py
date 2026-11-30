@@ -365,6 +365,40 @@ class P1Run(unittest.TestCase):
         code, out, _ = Root(self).run('p1-guest-parser.sh', self.values, extra={'FAKE_UID': '1000'})
         self.assertEqual((code, out.strip()), (2, 'refused: run as root'))
 
+    def test_a_malformed_discovery_answer_stops_before_any_upload(self):
+        for answer in ({'version': 2, 'accepted': True, 'request_sha256': 'x'}, {'version': 2, 'accepted': False, 'request_sha256': 'x',
+                       'discovery': {'guest_boot_id': GUEST_BOOT, 'agent_epoch': EPOCH}},
+                       {'version': 2, 'accepted': True, 'request_sha256': 'x', 'discovery': {'guest_boot_id': 'nope', 'agent_epoch': EPOCH}}):
+            with self.subTest(answer=answer):
+                shutil.rmtree(str(self.r.root / 'run'), True)
+                if self.sock.exists():
+                    self.sock.unlink()
+                b = self.bridge()
+
+                def bad_discover(c, q, orig=b.handle, answer=answer):
+                    if q['operation'] == 'discover':
+                        b.send(c, answer)
+                        return
+                    orig(c, q)
+                b.handle = bad_discover
+                code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+                d = doc_of(out)
+                self.assertEqual((code, d['verdict']), (4, 'setup_FAILED'))
+                self.assertEqual((b.transfers, d['cases']), ({}, []))
+                b.close()
+
+    def test_an_oversized_guest_frame_is_a_transport_failure(self):
+        b = self.bridge()
+
+        def huge(c, q, orig=b.handle):
+            if q['operation'] == 'discover':
+                c.sendall(struct.pack('>I', META_MAX + 1) + b'{' * 10)
+                return
+            orig(c, q)
+        b.handle = huge
+        code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+        self.assertEqual((code, doc_of(out)['verdict']), (4, 'setup_FAILED'))
+
     def test_control_failure_sends_nothing_else(self):
         b = self.bridge({'nocontrol'})
         b.handle_orig = b.handle
