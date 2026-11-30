@@ -185,8 +185,10 @@ func drive(ctx context.Context, s *stream, start time.Time, pause time.Duration)
 }
 
 // end records how a stream ended: a typed close from the gateway, the end of
-// the stress window (ctx done; the library may report it as a closed
-// connection rather than the context's error), or a transport failure.
+// the stress window (the window ctx is done; the library may report it as a
+// closed connection rather than the context's error), or a failure: a
+// transport error or a call that timed out on its own bound while the window
+// was still open.
 func (s *stream) end(ctx context.Context, e error, start time.Time) {
 	s.EndedAtMS = time.Since(start).Milliseconds()
 	var ce websocket.CloseError
@@ -194,11 +196,14 @@ func (s *stream) end(ctx context.Context, e error, start time.Time) {
 		s.CloseCode, s.CloseReason = int(ce.Code), ce.Reason
 		return
 	}
-	if ctx.Err() != nil || errors.Is(e, context.DeadlineExceeded) || errors.Is(e, context.Canceled) {
+	if ctx.Err() != nil {
 		s.EndedAtMS = 0
 		return
 	}
 	s.Error = "transport"
+	if errors.Is(e, context.DeadlineExceeded) {
+		s.Error = "call_timeout"
+	}
 }
 
 // verdict applies the S1 row: a stress stream closed 4429 capacity at the

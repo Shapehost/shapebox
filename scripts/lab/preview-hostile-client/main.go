@@ -72,18 +72,12 @@ type preview struct {
 	cookie    string
 }
 
-func (p *preview) do(c previewhostile.Case) (*http.Response, []byte, error) {
+func (p *preview) do(c previewhostile.Case) (*http.Response, []byte, string, error) {
 	r, e := c.NewRequest(p.origin, p.cookie)
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, "", e
 	}
-	resp, e := p.c.Do(r)
-	if e != nil {
-		return nil, nil, e
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
-	return resp, b, nil
+	return c.Observe(p.c, r)
 }
 
 func (p *preview) bootstrap(ticket string) error {
@@ -180,17 +174,14 @@ func run(args []string, stdout io.Writer) int {
 	cases := previewhostile.Cases()
 	statuses, problems := make([]int, len(cases)), make([]string, len(cases))
 	for i, c := range cases {
-		resp, body, e := p.do(c)
+		resp, _, problem, e := p.do(c)
 		if e != nil {
 			problems[i] = "transport"
 			continue
 		}
-		statuses[i] = resp.StatusCode
-		if c.Check != nil && resp.StatusCode == c.Status {
-			problems[i] = c.Check(resp, body)
-		}
+		statuses[i], problems[i] = resp.StatusCode, problem
 	}
-	resp, body, e := p.do(previewhostile.Case{Path: "/hits"})
+	resp, body, _, e := p.do(previewhostile.Case{Path: "/hits"})
 	var hits map[string]int
 	if e != nil || resp.StatusCode != 200 || json.Unmarshal(body, &hits) != nil {
 		return fail("hits", errors.New("guest hit counters unreadable"))

@@ -160,7 +160,9 @@ stayed open and kept answering. The other outcomes are:
 - `bound_not_reached` (exit 3): no capacity close was observed. Record it;
   do not raise `--streams` past 4.
 - `UNEXPECTED_CLOSE` (exit 3): a stream closed with any other code.
-- `OBSERVER_AFFECTED` (exit 3): see above.
+- `OBSERVER_AFFECTED` (exit 3): see above. This includes an observer that
+  stops answering inside the window: a call that outlives its own 10 s bound
+  is recorded as `call_timeout`, not as the end of the window.
 
 `4429` is expected here only. The matrix's stop condition "4429 outside S1"
 still applies to every other case.
@@ -222,6 +224,10 @@ listener, V1 is `not run: no preview listener`.
   --preview-connect=127.0.0.1:<tunnelled preview port> --preview-ca-file="$P/preview-ca.pem" \
   --run=$RUN --boot-id=$BOOT --lab-confirm=v1:<fixture>:$RUN --receipt="$E/v1/receipt.json"
 ```
+
+Every case also fails if any informational (1xx) answer reaches the client.
+The Go client would otherwise hide a forwarded `103` behind the final
+answer (SEC-78).
 
 **Pass.** Exit 0 with verdict `gateway_refused_hostile_guest`: 14 of 14
 cases, and `revoke_status` 200. `check_FAILED` (exit 3) lists each case that

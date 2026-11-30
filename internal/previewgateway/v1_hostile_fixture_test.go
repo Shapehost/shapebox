@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -109,15 +108,9 @@ func TestV1HostileFixtureAnswersMatchTheGateway(t *testing.T) {
 		if strings.HasPrefix(base, "http://") {
 			cl = &http.Client{Timeout: 30 * time.Second}
 		}
-		resp, e := cl.Do(r.WithContext(ctx))
+		resp, _, problem, e := c.Observe(cl, r.WithContext(ctx))
 		if e != nil {
 			t.Fatal(c.Name, e)
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
-		problem := ""
-		if c.Check != nil && resp.StatusCode == c.Status {
-			problem = c.Check(resp, b)
 		}
 		return resp.StatusCode, problem
 	}
@@ -141,8 +134,9 @@ func TestV1HostileFixtureAnswersMatchTheGateway(t *testing.T) {
 			t.Errorf("%s: %+v", c.Name, got)
 		}
 	}
-	// Straight to the guest (no gateway), every guarded case must fail.
-	direct := map[string]bool{"allowed_cookie": true, "early_hints_cookie": true, "slow_response_headers": true}
+	// Straight to the guest (no gateway), every guarded case must fail; the
+	// early-hints case fails through its 103, which only Observe can see.
+	direct := map[string]bool{"allowed_cookie": true, "slow_response_headers": true}
 	for _, c := range cases {
 		if direct[c.Name] || !c.Reached {
 			continue

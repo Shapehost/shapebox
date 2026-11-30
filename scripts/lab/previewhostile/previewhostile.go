@@ -12,7 +12,10 @@ package previewhostile
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
 	"regexp"
 	"sort"
 	"strings"
@@ -303,4 +306,38 @@ func (c Case) HitsPath() string {
 		}
 	}
 	return "other"
+}
+
+// Observe sends r once and returns the final answer, its body (at most
+// 64 KiB) and what the case's check found. Any informational (1xx) answer
+// other than 101 that reaches the client is a problem for every case: the
+// gateway drops them all (noInformational, SEC-78), and the Go client would
+// otherwise hide a forwarded 103 behind the final answer.
+func (c Case) Observe(client *http.Client, r *http.Request) (*http.Response, []byte, string, error) {
+	var mu sync.Mutex
+	informational := []int{}
+	trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+		if code != http.StatusSwitchingProtocols {
+			mu.Lock()
+			informational = append(informational, code)
+			mu.Unlock()
+		}
+		return nil
+	}}
+	resp, e := client.Do(r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
+	if e != nil {
+		return nil, nil, "", e
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(informational) > 0 {
+		return resp, b, fmt.Sprintf("an informational answer %v reached the browser", informational), nil
+	}
+	problem := ""
+	if c.Check != nil && resp.StatusCode == c.Status {
+		problem = c.Check(resp, b)
+	}
+	return resp, b, problem, nil
 }

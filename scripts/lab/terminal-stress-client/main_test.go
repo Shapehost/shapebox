@@ -89,6 +89,10 @@ func (f *fakeCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ws.Close(4002, "invalid_message")
 				return
 			}
+			if !stress && f.mode == "observer_stall" && offset >= 9 {
+				<-ctx.Done() // answers three calls, then never again
+				return
+			}
 			if !stress && f.mode == "observer_hit" {
 				ws.Close(4429, "capacity")
 				return
@@ -210,11 +214,17 @@ func TestBoundReachedWhileTheObserverContinues(t *testing.T) {
 }
 
 func TestDeviationsAreReported(t *testing.T) {
-	for mode, want := range map[string]string{"no_bound": "bound_not_reached", "observer_hit": "OBSERVER_AFFECTED", "server_error": "UNEXPECTED_CLOSE"} {
+	for mode, want := range map[string]string{"no_bound": "bound_not_reached", "observer_hit": "OBSERVER_AFFECTED",
+		"observer_stall": "OBSERVER_AFFECTED", "server_error": "UNEXPECTED_CLOSE"} {
 		t.Run(mode, func(t *testing.T) {
 			ev := setup(t, mode)
+			var over map[string]string
+			if mode == "observer_stall" {
+				// The stall must outlast the 10 s per-call bound inside the window.
+				over = map[string]string{"duration": "15s"}
+			}
 			var out bytes.Buffer
-			if code := run(ev.args(nil), &out); code != 3 {
+			if code := run(ev.args(over), &out); code != 3 {
 				t.Fatal(code, out.String())
 			}
 			if v := receipt(t, ev)["verdict"]; v != want {
@@ -236,6 +246,11 @@ func TestEndOfWindowIsNotATransportError(t *testing.T) {
 	s.end(context.Background(), errors.New("connection reset"), time.Now())
 	if s.Error != "transport" {
 		t.Fatal("a transport failure inside the window was not recorded")
+	}
+	s = &stream{}
+	s.end(context.Background(), context.DeadlineExceeded, time.Now())
+	if s.Error != "call_timeout" {
+		t.Fatal("a per-call timeout inside the window was not recorded", s)
 	}
 	s = &stream{}
 	s.end(done, websocket.CloseError{Code: 4429, Reason: "capacity"}, time.Now())

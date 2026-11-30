@@ -105,9 +105,26 @@ func gatewayLike(t *testing.T, flaw string) http.Handler {
 			http.Error(w, "preview origin refused", 403)
 			return
 		}
-		proxy.ServeHTTP(w, r)
+		proxy.ServeHTTP(dropInformational{w, flaw == "1xx"}, r)
 	})
 }
+
+// dropInformational drops guest 1xx answers, as the real gateway does; keep
+// forwards them (the SEC-78 regression V1 must catch).
+type dropInformational struct {
+	http.ResponseWriter
+	keep bool
+}
+
+func (d dropInformational) WriteHeader(code int) {
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols && !d.keep {
+		clear(d.ResponseWriter.Header())
+		return
+	}
+	d.ResponseWriter.WriteHeader(code)
+}
+
+func (d dropInformational) Unwrap() http.ResponseWriter { return d.ResponseWriter }
 
 type api struct {
 	created, revoked atomic.Int32
@@ -235,7 +252,8 @@ func TestEveryCaseAgainstAGatewayThatFollowsTheRules(t *testing.T) {
 
 func TestAGatewayMissingARuleFails(t *testing.T) {
 	previewhostile.SlowHeaders = 3 * time.Second
-	for flaw, failing := range map[string][]string{"cookies": {"domain_cookie_spaced", "reserved_cookie", "reserved_cookie_case"}, "sw": {"service_worker_refused"}} {
+	for flaw, failing := range map[string][]string{"cookies": {"domain_cookie_spaced", "reserved_cookie", "reserved_cookie_case"},
+		"sw": {"service_worker_refused"}, "1xx": {"early_hints_cookie"}} {
 		t.Run(flaw, func(t *testing.T) {
 			e := setup(t, flaw)
 			var out bytes.Buffer
