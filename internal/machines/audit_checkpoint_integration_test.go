@@ -545,3 +545,53 @@ func TestAuditIdleSuspendReplayRecordsNothing(t *testing.T) {
 	}
 	wantEvents(t, ctx, db, "machine.suspend", idle)
 }
+
+// A resume that retries a retired attempt records details.retry true; the
+// retired attempt's own admission keeps retry false, and the retry's exact
+// replay records nothing.
+func TestAuditResumeRetryRecordsRetry(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	first, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "first-attempt")
+	disposalRetireAttempt(t, s, db, ctx, cert, first, "retire-first")
+	retry, replay, e := s.Resume(ctx, "operator", execProject, start.MachineID, "retry-attempt")
+	if e != nil || replay || retry.ResumeCommand == nil || retry.ResumeCommand.CheckpointResume == nil || retry.ResumeCommand.CheckpointResume.RetryOwnership == nil {
+		t.Fatal("retry admission", replay, e)
+	}
+	events := []registrationEvent{
+		userAdmission("operator", execProject, start.MachineID, first.OperationID, map[string]string{"checkpoint_id": retry.ID, "retry": "false"}),
+		userAdmission("operator", execProject, start.MachineID, retry.ResumeCommand.OperationID, map[string]string{"checkpoint_id": retry.ID, "retry": "true"}),
+	}
+	wantEvents(t, ctx, db, "machine.resume", events...)
+	if _, replay, e = s.Resume(ctx, "operator", execProject, start.MachineID, "retry-attempt"); e != nil || !replay {
+		t.Fatal("retry replay", replay, e)
+	}
+	wantEvents(t, ctx, db, "machine.resume", events...)
+}
+
+// A maximum-runtime suspension records the idle controller with reason
+// max_runtime and the policy issuer in details.
+func TestAuditMaxRuntimeSuspend(t *testing.T) {
+	s, db, ctx, _, c, _ := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	if _, e := s.SetIdlePolicy(ctx, p, execProject, c.MachineID, IdlePolicy{1, 0, 60}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ReconcileIdle(ctx); e != nil {
+		t.Fatal(e)
+	}
+	wantEvents(t, ctx, db, "machine.suspend")
+	if _, e := db.ExecContext(ctx, `UPDATE machine_running_intervals SET accepted_at=clock_timestamp()-interval '90 seconds' WHERE machine_id=$1`, c.MachineID); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ReconcileIdle(ctx); e != nil {
+		t.Fatal(e)
+	}
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1`, c.MachineID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	wantEvents(t, ctx, db, "machine.suspend", registrationEvent{ActorKind: "system", ActorID: IdleController, Authn: "none", Outcome: "accepted", Reason: "max_runtime", Project: execProject, TargetID: c.MachineID, Operation: r.Discovery.Source.SuspendOperationID, Details: map[string]string{"checkpoint_id": r.ID, "issuer_id": p.User.ID}})
+}
