@@ -6,7 +6,7 @@ depends on one is marked **HUMAN**.
 
 Base: `codex/network-retention-integration` at `b70c904d` (#831 merged), re-checked at `4e7d8ff5`
 and again at `7d61354a` for the second revision. Every `path:line` citation is against
-`7d61354a`.
+`7d61354a`, and every citation added by the rv842b review against `4f24e6c7`.
 
 Gap: the M5 exit gate asks for "fenced same-class host recovery. Ambiguous runtime ownership
 blocks recovery; database epochs alone are not fencing" (`docs/implementation-tracker.md:496`).
@@ -185,15 +185,20 @@ This design keeps that order:
   `local_only` (the default for every existing row), `uploading`, `durable` and `upload_failed`.
   It is not a new value of `state`. Durability leaves the 17 states
   (`internal/machines/observability.go:279`) and every transition rule as they are. The only new
-  state is the cross-host restore's terminal `transferred` (§5.1).
+  checkpoint states are the cross-host restore's `transfer_fenced` and terminal `transferred`
+  (§5.1). S7a adds them to `CheckpointStates` and to the node maintenance plan's terminal set
+  (`internal/machines/node_maintenance.go:252`), so that a `transferred` K does not count as an
+  active checkpoint on S.
 - Two admission forms are proposed:
   - `vmctl user suspend --durable`, which admits the upload as the suspend's follow-up;
   - `vmctl user checkpoint make-durable`, for an existing suspended checkpoint.
 
   Whether durable is the default is **HUMAN** (Q6).
 - A local resume admitted while an upload runs cancels the upload. The checkpoint is about to be
-  consumed. Uploaded objects become remote debt for collection (§2.6). The upload never blocks a
-  local resume.
+  consumed. Uploaded objects become remote debt for collection (§2.6). The upload itself never
+  blocks a local resume, but the mandatory consumption marker does while the object store is
+  unreachable: once durability has left `local_only`, a local resume waits for the marker
+  (§4.6, Q8).
 
 ### 2.2 What is uploaded
 
@@ -325,7 +330,9 @@ tenant's disks too. The holders are:
   (`internal/enrollment/store.go:442-443`).
 
 Memory holds whatever the guest held: keys, tokens, session secrets, and the plaintext of data
-the guest keeps encrypted on disk. The acknowledgement that durable admission requires quotes
+the guest keeps encrypted on disk. Collection does not shorten this: on the versioned bucket
+that §4.6 requires, a collected chunk stays readable as a noncurrent version until the bucket
+default retention and the lifecycle rule expire it, and the statement names that period. The acknowledgement that durable admission requires quotes
 the bold sentence verbatim, and `vmctl user suspend --durable` and `make-durable` print it.
 This stays the owner's decision (D-05, Q3). Before durable can be a default (Q6), read
 credentials should at least be split by project prefix, so that one node's credential is not a
@@ -340,7 +347,7 @@ read key for every tenant.
 | DCM PUT ambiguous | DCM present or absent | lookup by key: exact canonical bytes mean success; different bytes mean `ErrConflict`, and the CP marks `upload_failed` (never `durable`) |
 | CP completion lost | DCM present, CP `uploading` | the node re-posts the same completion. The CP accepts identical bytes and refuses others |
 | Local resume admitted mid-upload | upload cancelled | the node writes the consumption marker before the claim (§4.6). The CP marks `upload_failed` with reason `consumed`. The objects other than the marker become remote debt |
-| Object store unavailable | `uploading` | bounded retries, then `upload_failed`. The checkpoint stays `local_only`-resumable (plan §13, `firecracker-orchestrator-implementation-plan.md:425`) |
+| Object store unavailable | `uploading` | bounded retries, then `upload_failed`. The checkpoint stays resumable on S only (plan §13, `firecracker-orchestrator-implementation-plan.md:425`), and that local resume still needs the marker (§4.6), so it waits until the store is back (Q8) |
 
 **Collection of remote objects** reuses the M4-04 retention machinery: tombstone, grace, and an
 owned-only sweep with the manifest deleted **last** and absence checked by read-back
@@ -351,7 +358,8 @@ owned-only sweep with the manifest deleted **last** and absence checked by read-
   K is `transfer_fenced` (§5.1);
 - once the checkpoint is consumed by any resume, local or cross-host, its durable copy is
   tombstoned **immediately**, except the consumption marker (§4.6), which is never deleted by
-  collection. Only the grace period delays it. A consumed full checkpoint is a
+  collection. For a cross-host consumption, "consumed" here means the CP holds T's claim result,
+  not only its marker report (§5.1). Only the grace period delays it. A consumed full checkpoint is a
   rollback hazard (plan §10: replay "is rollback",
   `firecracker-orchestrator-implementation-plan.md:312`), not a backup. The CP refuses any restore
   from a consumed checkpoint regardless of whether objects remain;
@@ -407,13 +415,16 @@ A mismatch found only at load time is found **after** the claim, so K is already
 - KVM module parameters and firmware settings change what KVM exposes without changing either;
 - nothing observes the TSC.
 
-The class therefore adds a **KVM platform** component. The helper observes it as root.
+The class therefore adds a **KVM platform** component. The helper observes it as root. No
+collector exists today: the tree reads none of these values, and the node reports only that
+`/dev/kvm` is present (`internal/nodeclient/client.go:786`). S2 writes the collector
+(`KVM_CREATE_VM` and one scratch vCPU for `KVM_GET_TSC_KHZ`, closed again before it returns).
 
 | Sub-component | Observation | Why |
 | --- | --- | --- |
 | `kvm_supported_cpuid_sha256` | `KVM_GET_SUPPORTED_CPUID` on `/dev/kvm`, entries sorted by function and index | the CPUID KVM can expose. Module parameters (for example `kvm_amd.nested`, `kvm_amd.avic`, `kvm.enable_pmu`) and firmware settings change it without changing `/proc/cpuinfo` |
 | `kvm_msrs_sha256` | `KVM_GET_MSR_INDEX_LIST`, `KVM_GET_MSR_FEATURE_INDEX_LIST`, and the feature MSR values read with `KVM_GET_MSRS` on the system descriptor | the restore sets every saved MSR. A target KVM that lacks one refuses the load. One that reports another feature value changes what the guest sees |
-| `kvm_params_sha256` | every file under `/sys/module/kvm/parameters` and under `/sys/module/kvm_amd/parameters` or `/sys/module/kvm_intel/parameters`, as name and value, sorted. A closed list of halt-polling tunables is excluded: `halt_poll_ns`, `halt_poll_ns_grow`, `halt_poll_ns_grow_start`, `halt_poll_ns_shrink` | catches parameters whose effect the two lists above do not show, for example `ignore_msrs` and `tsc_tolerance_ppm` |
+| `kvm_params_sha256` | every file under `/sys/module/kvm/parameters` and under `/sys/module/kvm_amd/parameters` or `/sys/module/kvm_intel/parameters`, as name and value, sorted. A closed list of runtime tunables that change neither CPUID, MSRs nor the TSC is excluded: the halt-polling tunables `halt_poll_ns`, `halt_poll_ns_grow`, `halt_poll_ns_grow_start`, `halt_poll_ns_shrink`, and the NX huge-page recovery tunables `nx_huge_pages_recovery_ratio` and `nx_huge_pages_recovery_period_ms`. Otherwise an administrator's tuning would flap the digest | catches parameters whose effect the two lists above do not show, for example `ignore_msrs` and `tsc_tolerance_ppm` |
 | `tsc_khz`, `tsc_scaling` | `KVM_GET_TSC_KHZ` on a scratch vCPU; `KVM_CAP_TSC_CONTROL` | the saved state carries the source TSC frequency. On another frequency, the restore depends on KVM TSC scaling and on `kvm.tsc_tolerance_ppm`. Two hosts of one SKU can calibrate a few kHz apart. v1 requires an equal `tsc_khz` and refuses `class_tsc_mismatch` otherwise |
 | `clocksource` | `/sys/devices/system/clocksource/clocksource0/current_clocksource` | a nested node runs on `kvm-clock`, bare metal on `tsc` |
 | `address_sizes`, `bugs` | the `address sizes` and `bugs` lines of `/proc/cpuinfo`, per processor | firmware memory encryption (for example AMD SME) lowers the physical address width. `bugs` follows microcode and kernel mitigations |
@@ -692,9 +703,21 @@ an unprotected bucket.
   check reports them (`docs/operator/bucket-protection.md:80`, `:82-85`).
 - The marker PUT also sets its own retention: COMPLIANCE mode, retained at least as long as the
   CP backup retention (D-06) plus the tombstone grace. A marker must outlive every CP backup
-  older than itself.
-- The node credential adds `s3:ListBucketVersions` and `s3:GetObjectVersion` to today's set, and
-  still lacks `s3:DeleteObjectVersion` (`docs/operator/bucket-protection.md:111-116`).
+  older than itself. The check compares the **marker's** retention with D-06, not the bucket
+  default: object lock's default retention applies to every object of the bucket, chunks
+  included (`docs/operator/bucket-protection.md:82-85`), so a long default would keep every
+  tombstoned memory chunk too (below).
+- The node credential adds `s3:ListBucketVersions`, `s3:GetObjectVersion` and
+  `s3:PutObjectRetention` (needed to set a per-object retention on the marker PUT) to today's
+  set, and still lacks `s3:DeleteObjectVersion` (`docs/operator/bucket-protection.md:111-116`).
+
+**Deletion is logical on this bucket.** On a versioned bucket, collection's DELETE without a
+version ID only adds a delete marker (`docs/operator/bucket-protection.md:111-116`). A
+"tombstoned" memory chunk stays readable as a noncurrent version, by any holder of a credential
+with `s3:GetObjectVersion`, until the bucket default retention has passed and the lifecycle rule
+expires it. The §2.5 trust statement therefore names that period, and Q3 and Q7 are decided
+with it. The default retention should stay as short as SEC-04 allows; only the marker needs the
+long one.
 
 **How it is written and checked.** The node agent does both, not the helper: the helper never
 holds bucket credentials (§2.2). The CP signs the claim grant (cross-host) or the resume grant
@@ -723,7 +746,7 @@ the CP records them.
 | The oldest version names another consumer | no claim. The CP marks K consumed and raises the incident `cp_rollback_suspected`. Nothing is launched |
 | Marker written, node crashes before the claim | the retry finds its own marker and claims. Until then K is consumed for every other consumer. A crash here can strand K (§7.1) but never run it twice |
 | Versioning or object lock turned off later | the SEC-04 metrics report it. The CP refuses new durable admissions and every consumption of a durable K (`durable_bucket_unprotected`) until it is back |
-| Bucket default retention shorter than the CP backup retention | refused at durable admission. The CP compares the bucket's default with the configured D-06 retention |
+| Marker retention shorter than the CP backup retention plus the grace | refused at durable admission (`durable_bucket_unprotected`). The CP compares the marker retention it will request with the configured D-06 retention |
 | A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:528`) |
 | A node too old to write markers | a K whose durability left `local_only` is never resumed or claimed on a node without the capability `checkpoint_consumption_marker: 1` (§7.2). Upload admission already requires that capability on the source |
 | A root-compromised consumer node skips the marker | out of scope, like every host-root threat (§6.1) |
@@ -799,8 +822,9 @@ following facts in the schema:
 - the attempt's T is M′'s own node.
 
 The partial unique index allows at most one non-aborted attempt per checkpoint, so K has a single
-consumer in the CP. In the reboot-fence lineage function, an attempt row resolves to both M and
-M′, so a reboot fence of either machine covers it. M′'s reservation is a new `machine_reservations` row keyed by M′, so the
+consumer in the CP. In the 0062 lineage resolution, an attempt row resolves to both M and M′, so
+a reboot fence of either machine covers it (the transfer fence's own rule for these rows is
+below). M′'s reservation is a new `machine_reservations` row keyed by M′, so the
 existing reservation FK holds unchanged. Both tables are append-only, with update guards in the
 style of 0063. Only the listed columns are set once, and `state` moves only forward.
 
@@ -817,13 +841,41 @@ It resolves each row's lineage with the existing `reboot_fence_lineage_machine`
 (`migrations/0062_reboot_fence_completeness.sql:14`). If the machine has a
 `machine_transfer_fences` row, it refuses every write except an explicit allowlist:
 
-- the transfer's own transitions: M from `transfer_fenced` to `transferred`, and K likewise;
+- the transfer's own transitions: M from `transfer_fenced` to `transferred`, and K likewise; the
+  insert of each `machine_transfer_attempts` row and its forward `state` moves; and the set-once
+  columns of `machine_transfer_fences` and `machine_transfer_attempts`;
 - the C1 relinquish, and the typed collection of the relinquished copy (§5.3);
 - M's source cleanup, which is M's ordinary deletion. The delete admission gains `transferred`
   as an accepted source state, and the trigger allows the deletion only after the fence has a
-  `transferred_attempt_id`. Its only target state is `deleted`;
-- the 0047 reboot-retirement transition of M on S, which is destruction only. The fence row stays
-  and keeps refusing every other write.
+  `transferred_attempt_id`. Its only target state is `deleted`.
+
+The fence row stays and keeps refusing every other write.
+
+**Lineage of attempt rows.** The 0062 history resolver already resolves every lineage column of
+a row (`migrations/0062_reboot_fence_completeness.sql:105-133`). `machine_transfer_attempts`
+lists two columns: `source_machine_id` (M) and `successor_machine_id` (M′). The records that hang
+off an attempt **after** its insert (the import, marker, claim, lost-ACK, dead-resume and
+post-resume collection records of §5.3) list only `successor_machine_id`. So the transfer fence
+of M never refuses M′'s own lifecycle on T, and a reboot fence of T (on M′) covers it.
+
+**No reboot retirement of a transfer-fenced M.** The 0047 trigger refuses every later write to
+a machine once it has **any** `machine_reboot_retirements` row, apart from the two reboot
+transitions (`migrations/0047_reboot_retirement.sql:48-68`). The deleted-owner collection also
+requires that no such row exists (`migrations/0086_reboot_deleted_owner_collection.sql:20`). A
+reboot retirement of M after R1 would therefore make M → `transferred` at the claim, K →
+`transferred` and M's source cleanup impossible forever. A claimed M′ on T would then run with
+no CP record of the claim. So:
+
+- reboot retirement admission keeps refusing M while K is `transfer_fenced` or `transferred`.
+  Today's busy check already refuses any checkpoint state outside `running`, `suspended` and
+  `retired` (`internal/machines/reboot_retirement.go:319`), and S7a pins that with a test. M
+  has no runtime on S to retire: the suspend result proved its exit (§4.1);
+- R1 refuses a machine that already has a reboot-retirement row (`machine_reboot_fenced`).
+  For C2 with E2 the operator records R1 **before** admitting S's reboot retirement of M. Once
+  M is reboot-retired, the cross-host restore of K is unavailable, and the old-boot checkpoint
+  follows the reboot contract. Whether the 0047 exception should instead gain a
+  `reboot_fenced` → `transfer_fenced` transition is left to S7a's review. It is a migration
+  change to a fence, not a default.
 
 Like the 0047 function, it first takes `FOR SHARE` on the machine row
 (`migrations/0047_reboot_retirement.sql:55`). So a writer that raced R1 either commits first, in
@@ -944,7 +996,14 @@ node:
    - `generation = K.Source.Generation + 1`, and epoch 1;
    - desired `running`, observed `pending`.
 
-   The insert is as `internal/machines/publication_restore.go:282` does;
+   The insert is as `internal/machines/publication_restore.go:282` does, but **without** an
+   `operation.requested` outbox event: M′ is never a create. T's ordinary create selector picks
+   any machine of T that is desired `running` and observed `pending`, excluding only cold
+   recoveries (`internal/machines/delivery.go:182`). Left alone, it would pick M′, then fail
+   every command poll of T because `loadCommand` finds no event
+   (`internal/machines/delivery.go:65-67`), or, with an event, cold-boot M′ from its template.
+   S7a adds `AND NOT EXISTS` over `machine_transfer_attempts` by `successor_machine_id` to that
+   selector, beside the cold-recovery exclusion. The claim moves M′ to observed `resuming`;
 6. insert M′'s `machine_reservations` row on T. Its FK finds M′ at statement end. Then insert
    M′'s import-staging reservation (`checkpoint_import_reservations`, which joins `usageWhere`,
    `internal/machines/store.go:55`);
@@ -962,12 +1021,17 @@ consumption marker (§4.6) and the claim (R4) all bind its ID.
 - **Claimed.** T's claim result, or its marker report, moves the attempt to `claimed`. In the
   same transaction it sets `transferred_attempt_id`, M to `transferred` and K to `transferred`
   (consumed). From then on, M′ is the machine. A failure on T after the claim follows T's resume
-  recovery for M′ (§5.3). It never returns to K, which is consumed.
+  recovery for M′ (§5.3). It never returns to K, which is consumed. K's durable copy is
+  tombstoned (§2.6) only once the CP holds T's **claim result**. A marker report alone
+  consumes K but keeps the durable copy: if T is then lost before the claim
+  (`transfer_marker_stranded`, §7.1), the copy is the only one left, and Q5 decides it.
 - **Aborted (before the claim).** `vmctl user resume-abort --attempt …` follows the M4
   import-abort pattern (`docs/publication-managed-restore.md:29-31`): the attempt moves to
   `aborting`, and the CP stops issuing its grants. Then one of these:
   - **T reachable**: T's helper returns an import-abort or sealed-import disposal receipt (§5.4).
-  - **T unreachable**: every grant for the attempt has expired, and the bucket shows no marker
+  - **T unreachable**: every grant for the attempt has expired, plus the allowed clock skew
+    (five seconds, as for ordinary resume recovery,
+    `internal/hostruntime/ordinary_resume_recovery.go:9`), and the bucket shows no marker
     version for the attempt (§4.6).
 
   In both cases the bucket must also show no marker version naming M′. If one exists, K
@@ -1022,13 +1086,16 @@ durable disks remains a later extension (§11).
    embedded local manifest pin, then decodes and compares the local manifest with the command's.
 2. `begin`: the helper creates an import staging directory for K's checkpoint ID with a durable
    import intent. The intent binds the command digest, the attempt ID, M′ and T's current
-   generation. If K's ID already exists in T's checkpoint store, it refuses with
-   `checkpoint_id_present`. This also catches a non-return attempt with T = S. There are two
-   exceptions:
-   - a sealed import of K on T that has a **disposal receipt** (§5.4, sealed-import disposal)
-     bound to the same attempt. Then `begin` proceeds under a new import operation;
-   - for a `return` attempt, the only K record left in S's store is the receipt of the
-     collection of the relinquished copy, bound to the same source fence.
+   generation. The import goes into **M′'s** checkpoint store. Stores are per owner
+   (`fleet/<owner>/checkpoint-artifacts`, `internal/hostruntime/checkpoint_owner_store.go:23`,
+   `internal/hostruntime/fleet.go:219`), so M′'s store is new and never holds S's copy, even
+   when T = S. If K's ID already exists in M′'s store, `begin` refuses with
+   `checkpoint_id_present`, except for a sealed import of K that has a **disposal receipt**
+   (§5.4, sealed-import disposal) bound to the same attempt. Then `begin` proceeds under a new
+   import operation. This check does **not** catch a non-return attempt with T = S: rule 5's
+   machine-ID check does (§3.2), at the CP and again by the helper. For a `return`, the helper
+   also requires the receipt of the collection of the relinquished copy in M's store, bound to
+   the same source fence, so that one store on S holds K.
 3. `write`: bounded chunks of at most 8 MiB, each with the exact role, index, offset, length and
    digest. The helper re-hashes each one. Network reads happen before the fleet lock, as in
    managed restore (`docs/publication-managed-restore.md:13`).
@@ -1113,9 +1180,9 @@ The remaining-families design found exactly that gap for the M4 import markers
 - a **settled** `relinquished` checkpoint is a node-held artifact, preserved and never retired.
   Its owner M is `transfer_fenced` or `transferred` in the CP. Until the source cleanup, S's
   registration binds M as a **transfer source**: the held reservation is M's on S, and the
-  closure records M's transfer fence. Such an owner is never retired to a runnable state. The
-  0047 reboot-retirement transition is the only reboot write that the transfer fence allows
-  (§5.1);
+  closure records M's transfer fence. Such an owner is **never reboot-retired**: it has no
+  runtime on S, and a 0047 retirement row would freeze M's transfer for ever (§5.1). The
+  registration preserves it and writes nothing for M;
 - a **settled** imported checkpoint whose resume has exited is an ordinary retired owner;
 - an import staging without a sealed record is refused until the import abort (S6) disposes it;
 - a sealed, never-claimed import from an old boot is refused (`checkpoint_import_unclaimed`) until
@@ -1125,17 +1192,20 @@ The remaining-families design found exactly that gap for the M4 import markers
 **Interaction with CKP-06 D1 and D2.**
 
 - *After the source cleanup*, S holds exactly the records of a deleted owner with checkpoint
-  history, because the cleanup is M's ordinary deletion. So D1 (`persistent-deletions`, built
-  in #821 with migration 0086) and D2 (`checkpoint-deletions`, in design review) register it.
-  No new class is needed. Until D2 lands, a reboot of S after a cleanup that leaves checkpoint
-  history refuses registration, which fails closed, as for any deleted owner with checkpoint
-  history (`docs/design/reboot-inventory-remaining-families.md:242`).
+  history, because the cleanup is M's ordinary deletion and M always has K's row. That is D2's
+  class (`checkpoint-deletions`, in design review,
+  `docs/design/reboot-inventory-remaining-families.md:242`), not D1's: the D1 collection
+  authority of 0086 refuses any machine with a `machine_checkpoints` row
+  (`migrations/0086_reboot_deleted_owner_collection.sql:21`). No new class is needed. Until D2
+  lands, a reboot of S after a source cleanup refuses registration, which fails closed, as for
+  any deleted owner with checkpoint history.
 - *Between relinquish and the source cleanup*, a reboot of S meets the `relinquished` phase. It
   refuses with `checkpoint_export_history` until S8's adapter, and is then preserved as above.
 - *On T*, M′ is an ordinary owner whose lineage starts at the imported K. Before the claim, its
   only records are import records, which the adapters above classify.
-- *During teardown*, the D1 deleted-owner rule (the version 2 `DeletedOwner` collection
-  variant) covers M after its source cleanup.
+- *During teardown*, M after its source cleanup is a deleted owner with checkpoint history, so
+  the D2 rule covers it once D2 lands. The D1 `DeletedOwner` variant does not, for the reason
+  above.
 
 **Cross-node lineage.** The multi-generation reboot contract keeps "cross-node recovery" as a
 non-goal (`docs/design/multi-generation-reboot-contract.md:349`). Nothing here changes that.
@@ -1253,6 +1323,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | Claim done, result lost | `resume_claimed` on T, attempt `admitted` in the CP | the lookup returns the claim. The CP accepts it exactly once by digest. Abort is refused, because the marker names M′ |
 | Source cleanup on S (C1) | relinquished copy collected, M's deletion in flight | the existing delete recovery. The fence allows only `deleted` as M's target |
 | Return attempt (§3.2 rule 5) | as any attempt, with T = S | the same rows, with `kind = return` |
+| S reboots while M is `transfer_fenced` or `transferred` | M has no runtime; its K row blocks reboot retirement (§5.1) | S's registration preserves M as a transfer source and writes nothing for M. The claim, settlement and source cleanup still commit |
 | T reboot after seal, before claim | imported checkpoint bound to T's old boot | claim refuses on the boot change. The CP first admits the sealed-import disposal (§5.4), which needs ownership `imported` with no claim. After its receipt, the CP re-imports on T's new boot (a new import operation under the same attempt), or aborts the attempt if no marker names M′. RAM never crosses a reboot |
 | CP crash anywhere | PostgreSQL rolls back the open transaction | nodes retry. Results are exactly-once by digest |
 
@@ -1299,8 +1370,9 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 
 **Migrations.** Numbering is tentative. The first takes the next free number at merge time,
 which is `0087` or later: at this base the last is
-`migrations/0086_reboot_deleted_owner_collection.sql`, and no open PR adds `0087` or later. Each
-slice that needs schema carries its own:
+`migrations/0086_reboot_deleted_owner_collection.sql`. No open PR adds `0087` or later, but #850
+adds `migrations/0086_checkpoint_suspend_failure.sql`, which collides with the base's 0086 and
+will take 0087 or later when it is renumbered. Each slice that needs schema carries its own:
 
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);
@@ -1334,9 +1406,9 @@ earn no credit. Container runs are source evidence only and close no row
 | **S4** fence evidence model | `node_fence_targets`, the `system_uuid_sha256` capability, `machine_source_fences`; Part A closure; E1/E2/E3 validation; §4.3 tripwires; typed refusals; audit | A PG matrix for every case of §4.4 and every tripwire of §4.3; an E1 timestamp before Part A closure refused; an old-boot heartbeat after the fence turns it `contradicted`; Q2 admission roles | **one host**: a lab02 window with H-PWR: bind the fence target (libvirt domain UUID equals the node's `product_uuid` digest); `virsh destroy`; capture the domain state and libvirt log digests; record E1; power on; E2 is reported; then a deliberately stale old-boot report is shown refused. **No restore is run** | 1 |
 | **S5** relinquish (E3) | the `relinquished` phase in ownership; helper route and lookup; CP R2a; typed collection of a relinquished copy | Crash between the phase write and the receipt; claim after relinquish refused; relinquish refused when a resume claim exists; the collection receipt | **one host**: on lab02, relinquish a durable fixture, then show the local resume refused | 1 |
 | **S6** import mechanism (helper only) | helper import scopes, import intent, seal, `import.json`, ownership version 3, `ClaimImported`, the import abort, the sealed-import disposal; `CrossHostResumeCommand` | The §7.1 crash matrix for R3/R4; class mismatch at seal and at claim; manifest pin mismatch; an existing checkpoint ID refused, and the two exceptions of §5.2; reboot after seal refused at claim, then the disposal, then a re-import admitted; disposal refused for a claimed import; a crash between the disposal's unlinks; ownership v3 validity mutants (accept the source boot ID; accept the source node generation; accept an assignment other than M′'s). Linux-root helper tests with a fixture store | none. The lab evidence for the import is S7a's, through the CP. No lab-only flag exists, so every lab window runs a release-candidate build | none |
-| **S7a** the transfer, on one host | The successor-machine transfer of §5.1: the write-once trigger, the new states, `machine_transfer_fences`, `machine_transfer_attempts`, the transfer-fence trigger on every machine-scoped table; R1, R2, attempt abort, claim, settlement, source cleanup; the cross-host lost-ACK, dead-resume and collection paths on the attempt row; the return (§3.2 rule 5); the marker on the cross-host claim; the `…/transfer` route | The 27-entry-point PG matrix of §5.1: each refuses for a fenced M, changes no row and signs no grant; S's delivery selector returns nothing for K and `AuthorizeResume` refuses after R1; concurrency of R1 and R2 against a local resume, a stop, a delete, a restart, a snapshot and a second R2; an attempt to update `machines.node_id` refused by the trigger; the transfer-fence completeness test; quota (M′ replaces M; disk charged twice until source cleanup); abort refused once a marker names M′; a return refused before the relinquished copy is collected and before requalify; every crash row of §7.1 | **one host**: on lab02, the **return**: suspend `--durable`; C1 fence and relinquish; collect the relinquished copy; requalify lab02; admit a return. M′ is created on lab02, imported from MinIO, the marker is written, then the claim and launch; the continuity check (guest boot ID, nonce, counter, disk marker); settlement and source cleanup of M; zero owned debt. This proves every CP and helper step of the transfer except the change of host, so it gives **no** cross-host credit (same `HostID`) | 1 |
+| **S7a** the transfer, on one host | The successor-machine transfer of §5.1: the write-once trigger, the new states, `machine_transfer_fences`, `machine_transfer_attempts`, the transfer-fence trigger on every machine-scoped table; R1, R2, attempt abort, claim, settlement, source cleanup; the cross-host lost-ACK, dead-resume and collection paths on the attempt row; the return (§3.2 rule 5); the marker on the cross-host claim; the `…/transfer` route | The 27-entry-point PG matrix of §5.1: each refuses for a fenced M, changes no row and signs no grant; S's delivery selector returns nothing for K and `AuthorizeResume` refuses after R1; concurrency of R1 and R2 against a local resume, a stop, a delete, a restart, a snapshot and a second R2; an attempt to update `machines.node_id` refused by the trigger; the transfer-fence completeness test; reboot retirement refused for a transfer-fenced M, and R1 refused (`machine_reboot_fenced`) for a reboot-retired one; every read-only grant authorizer that can answer S for M (for example `internal/machines/checkpoint_resume_disposal_delivery.go:25`) refuses or is destruction-only; T's ordinary create selector skips M′; quota (M′ replaces M; disk charged twice until source cleanup); abort refused once a marker names M′; a return refused before the relinquished copy is collected and before requalify; every crash row of §7.1 | **one host**: on lab02, the **return**: suspend `--durable`; C1 fence and relinquish; collect the relinquished copy; requalify lab02; admit a return. M′ is created on lab02, imported from MinIO, the marker is written, then the claim and launch; the continuity check (guest boot ID, nonce, counter, disk marker); settlement and source cleanup of M; zero owned debt. This proves every CP and helper step of the transfer except the change of host, so it gives **no** cross-host credit (same `HostID`) | 1 |
 | **S7b** cross-host canary and failover | the `--class-canary` bootstrap; the class qualification from the canary receipts | `--class-canary` refused for a tenant machine, for C2 and for a non-administrator; the class stays ineligible until `qualify` cites receipts in both directions; the authorization matrix for every new route through real records | **two nodes**: LW18, or lab02 + lab03 under Q1: C1 planned move both ways (the canary), C2 failover with E1 (§9) | 2 |
-| **S8** reboot inventory and teardown | typed refusals first, then the adapters of §5.4 (relinquished copy, transfer source owner, imported checkpoint, import staging, sealed unclaimed import); the next teardown revision binds the new families | Inventory golden tests per settled and unsettled shape; downgrade refusals; D1 registers M after source cleanup | **one host**, on the S7a return window: reboot lab02 between relinquish and source cleanup (the relinquished copy is preserved, and M binds as a transfer source); reboot after a settled return (the imported checkpoint is an ordinary retired owner). Nothing here needs a second node | 1 |
+| **S8** reboot inventory and teardown | typed refusals first, then the adapters of §5.4 (relinquished copy, transfer source owner, imported checkpoint, import staging, sealed unclaimed import); the next teardown revision binds the new families | Inventory golden tests per settled and unsettled shape; downgrade refusals; a transfer-source M is never reboot-retired and its later claim and source cleanup still commit; D2 registers M after source cleanup (D1 refuses it: checkpoint history) | **one host**, on the S7a return window: reboot lab02 between relinquish and source cleanup (the relinquished copy is preserved, and M binds as a transfer source); reboot after a settled return (the imported checkpoint is an ordinary retired owner). Nothing here needs a second node | 1 |
 | **S9** restricted networking; **HUMAN** items | `restricted_ipv4_egress` through the typed rebind on T; E1-auto (Q2), encryption (`aead-v1`, Q3/Q4), the cross-host relaxation of class strictness (Q9) | per decision | per decision | 2 |
 
 **Which slice carries the transfer:** S7a. It is provable on one host: the return path (§3.2
