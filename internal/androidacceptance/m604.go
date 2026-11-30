@@ -145,9 +145,10 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want func(DurableScr
 // stepAppSet installs every app of the selected set on the source. Each
 // durable app must launch to a fresh empty record, then one tap must write
 // generation 1 durably; each ABI-refused app must be definitely refused with
-// the typed code and stay absent from the package list.
+// the typed code and stay absent from the package list. A durable app failure
+// stops the run (later steps depend on its data); ABI refusal findings are
+// recorded without stopping it, so the step returns nil after the loop.
 func (d *Driver) stepAppSet(ctx context.Context) error {
-	mark := len(d.r.Failures)
 	for _, a := range d.Config.M604.Apps {
 		prefix := "M6-04.app." + a.Name
 		if a.Kind == AppABIRefused {
@@ -173,7 +174,7 @@ func (d *Driver) stepAppSet(ctx context.Context) error {
 			return errStop
 		}
 	}
-	return d.since(mark)
+	return nil
 }
 
 func (d *Driver) writeDurable(ctx context.Context, v Viewer, a App, prefix string) bool {

@@ -62,6 +62,25 @@ func TestDurableCheckGoldenVectors(t *testing.T) {
 	}
 }
 
+// Same compares every record field the screen shows and ignores tap geometry.
+func TestDurableScreenSameComparesRecordNotGeometry(t *testing.T) {
+	want := DurableExpect("com.agentscloud.kotlindurable", 1)
+	if got := (DurableScreen{Package: want.Package, State: want.State, Generation: 1, Check: want.Check, WriteX: 1, WriteY: 2}); !got.Same(want) {
+		t.Fatalf("%v differs from %v", got, want)
+	}
+	other := DurableExpect("com.agentscloud.jnidurable", 1)
+	for name, got := range map[string]DurableScreen{
+		"check":      {Package: want.Package, State: want.State, Generation: 1, Check: want.Check ^ 1},
+		"package":    {Package: other.Package, State: want.State, Generation: 1, Check: want.Check},
+		"state":      {Package: want.Package, State: DurableBad, Generation: 1, Check: want.Check},
+		"generation": {Package: want.Package, State: want.State, Generation: 2, Check: want.Check},
+	} {
+		if got.Same(want) {
+			t.Errorf("a screen with another %s matched %v", name, want)
+		}
+	}
+}
+
 func TestLocateDurableReadsStateAndBits(t *testing.T) {
 	for _, c := range []struct {
 		pkg, state  string
@@ -163,10 +182,15 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	}
 	for _, id := range []string{"M6-04.app.kotlin-durable.durable_write", "M6-04.app.jni-durable.fresh_record", "M6-04.app.arm-only.abi_refused", "M6-04.app.arm-only.not_installed",
 		"M6-04.fork.kotlin-durable.durable_retained", "M6-04.fork.jni-durable.durable_retained", "M6-04.cold.kotlin-durable.durable_retained", "M6-04.cold.jni-durable.durable_retained",
-		"M6-04.graphics_script", "M6-04.graphics_cpu", "M6-04.concurrent_limit_refused", "M0-10.cold.swipe_right", "M0-10.app_state"} {
+		"M6-04.graphics_script", "M6-04.graphics_cpu", "M6-04.concurrent_limit_refused", "M0-10.cold.swipe_right"} {
 		if passed[id] != 1 {
 			t.Errorf("assertion %s passed %d times", id, passed[id])
 		}
+	}
+	// Every resume, including the first after the graphics and concurrent
+	// steps changed the probe state, shows the state those steps left.
+	if passed["M0-10.app_state"] != len(r.Cycles) || len(r.Cycles) != 2 {
+		t.Errorf("M0-10.app_state passed %d times over %d cycles", passed["M0-10.app_state"], len(r.Cycles))
 	}
 	for _, id := range []string{"M6-04.concurrent_open", "M6-04.concurrent_same_state", "M6-04.concurrent_input_visible"} {
 		if passed[id] != m604Viewers {
@@ -240,6 +264,8 @@ func m604FailureCases() []struct {
 		{"M6-04.graphics_cpu", map[string]int{"cpu": 1}},
 		{"M6-04.graphics_cpu", map[string]int{"cpu": 2}},
 		{"M6-04.graphics_cpu", map[string]int{"cpu_cgroup": 2}},
+		{"M6-04.graphics_cpu", map[string]int{"cpu_envelope": 1}},
+		{"M6-04.graphics_cpu", map[string]int{"cpu_envelope": 2}},
 		{"M6-04.concurrent_open", map[string]int{"viewer_at:" + ProbePackage + ":restart": 4}},
 		{"M6-04.concurrent_same_state", map[string]int{"concurrent_blank": -1}},
 		{"M6-04.concurrent_same_state", map[string]int{"concurrent_stale": -1}},
@@ -261,7 +287,7 @@ func m604FailureCases() []struct {
 			c{p + ".fresh_record", map[string]int{"durable_bad:" + a.pkg: -1}},
 			c{p + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-fresh.png": -1}},
 			c{p + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-written.png": -1}},
-			c{p + ".durable_write", map[string]int{"durable_write_lost": -1}},
+			c{p + ".durable_write", map[string]int{"durable_write_lost:" + a.pkg: -1}},
 		)
 		for _, phase := range []struct{ name, machine, lost string }{{"fork", "fork", "fork_data_lost"}, {"cold", "restart", "cold_data_lost"}} {
 			q := "M6-04." + phase.name + "." + a.name
@@ -348,7 +374,12 @@ func TestM604ConfigRefusedBeforeAnyMutation(t *testing.T) {
 		"bad set name": func(m *M604) { m.AppSet = "Proposed set" },
 		"empty set":    func(m *M604) { m.Apps = nil },
 		"too many apps": func(m *M604) {
-			m.Apps = append(m.Apps, m.Apps[0], m.Apps[0], m.Apps[0], m.Apps[0], m.Apps[0], m.Apps[0])
+			// Distinct, pinned and otherwise valid, so only the count refuses it.
+			for i := len(m.Apps); i <= MaxApps; i++ {
+				apk := []byte(fmt.Sprint("extra apk ", i))
+				sum := sha256.Sum256(apk)
+				m.Apps = append(m.Apps, App{Name: fmt.Sprint("extra-", i), Package: fmt.Sprint("com.example.extra", i), Kind: AppABIRefused, APK: apk, APKSHA256: hex.EncodeToString(sum[:])})
+			}
 		},
 		"repeated name":      func(m *M604) { m.Apps[1].Name = m.Apps[0].Name },
 		"repeated package":   func(m *M604) { m.Apps[2].Package = m.Apps[0].Package },

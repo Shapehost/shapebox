@@ -628,7 +628,7 @@ func (v *fakeViewer) Tap(ctx context.Context, x, y int) error {
 	}
 	if _, durable := DurableFixtures[v.f.foreground]; durable {
 		band := (1280 - statusBar - navBar) / 4
-		if y >= statusBar && y < statusBar+band && !v.w.on("durable_write_lost") {
+		if y >= statusBar && y < statusBar+band && !v.w.on("durable_write_lost") && !v.w.on("durable_write_lost:"+v.f.foreground) {
 			v.f.data[v.f.foreground]++
 		}
 		return nil
@@ -744,7 +744,12 @@ func (o fakeObserver) CPU(ctx context.Context, m MachineRef) (CPUSample, error) 
 		cgroup += "-other"
 	}
 	// A quarter of a core while the fake clock runs.
-	return CPUSample{Version: 1, Verb: "cpu", MachineID: m.ID, Cgroup: cgroup, UsageUSec: o.w.now.UnixMicro() / 4, HostMonotonicNS: o.w.now.UnixNano()}, nil
+	s := CPUSample{Version: 1, Verb: "cpu", MachineID: m.ID, Cgroup: cgroup, UsageUSec: o.w.now.UnixMicro() / 4, HostMonotonicNS: o.w.now.UnixNano()}
+	if o.w.hit("cpu_envelope") {
+		// ExternalObserver.CPU returns the decoded sample with its envelope error.
+		return s, errors.New("observer cpu envelope differs")
+	}
+	return s, nil
 }
 
 func (o fakeObserver) Leaks(ctx context.Context, ops []string) (Leaks, error) {
