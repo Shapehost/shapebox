@@ -86,7 +86,11 @@ func TestPlanRefusesVersion3InventoryRequestTyped(t *testing.T) {
 		"version 3 request without a set":   {func() hostruntime.RecoveryInventoryRequest { q := v3; q.OldGenerations = nil; return q }(), hostruntime.RebootRefusalV3Unsupported},
 		"version 2 request":                 {v2, ReasonInventoryRefused},
 		"version 2 request with a v3 field": {v2Smuggled, ReasonInventoryRefused},
-		"version 1 request with a v3 field": {func() hostruntime.RecoveryInventoryRequest { q := v2Smuggled; q.Version, q.GenerationWorkspaceRole = 1, ""; return q }(), ReasonInventoryRefused},
+		"version 1 request with a v3 field": {func() hostruntime.RecoveryInventoryRequest {
+			q := v2Smuggled
+			q.Version, q.GenerationWorkspaceRole = 1, ""
+			return q
+		}(), ReasonInventoryRefused},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
