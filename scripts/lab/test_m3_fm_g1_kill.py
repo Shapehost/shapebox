@@ -91,6 +91,8 @@ for line in sys.stdin:
     json.dump(words, open(WORDLOG, 'w'))
     if word == 'quiet' and not CFG.get('no_quiet'):
         say({'stage': 'quiet', 'quiet_ms': 50000})
+        if CFG.get('quit_after_quiet'):
+            say({'stage': 'observed', 'passed': False, 'error': 'hold: quiet_window_exceeded'}); sys.exit(1)
     elif word == 'killed':
         say({'stage': 'observed', 'passed': CFG['passed'], 'still_attached': [{'op': 'input', 'stale_epoch': CFG['passed']}], 'reattach_close': {'code': 4422, 'reason': 'session_unavailable', 'class': 'typed'}, 'cookie': 'must-not-be-recorded'}); sys.exit(0 if CFG['passed'] else 1)
     elif word == 'abort':
@@ -269,6 +271,21 @@ class G1Kill(unittest.TestCase):
         t = Tree(self, reader={'no_quiet': True})
         self.assertEqual(run(t), 4)
         self.assertEqual(t.guest()['calls'], [])
+
+    def test_no_kill_without_a_live_quiet_reader_or_past_the_kill_deadline(self):
+        t = Tree(self, reader={'quit_after_quiet': True})
+        self.assertEqual(run(t), 4)
+        self.assertEqual(t.guest()['kills'], 0)
+        self.assertIn('kill not sent', t.receipt()['stop'])
+        self.assertFalse(t.receipt()['kill']['sent'])
+        old = G1.KILL_BY_S
+        G1.KILL_BY_S = -1
+        self.addCleanup(setattr, G1, 'KILL_BY_S', old)
+        t = Tree(self)
+        self.assertEqual(run(t), 4)
+        self.assertEqual(t.guest()['kills'], 0)
+        self.assertIn('quiet window spent', t.receipt()['stop'])
+        self.assertEqual(t.words(), ['quiet', 'abort'])
 
     def test_agent_still_activating_is_polled_read_only(self):
         t = Tree(self, guest={'down_after_kill': 3})

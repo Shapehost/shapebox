@@ -26,7 +26,9 @@ binaries match their digests and no receipt exists for RUN. Then:
    /data/guest-crash-<32 hex>.pid probe and keeps the socket attached.
 2. It asks the reader for a quiet window (no frame in flight), snapshots the
    guest agent with the fixture's SNAPSHOT script through `vmctl user exec`
-   (request `<RUN>-g1-before`) and requires BOOT_ID and a live probed shell.
+   (request `<RUN>-g1-before`) and requires BOOT_ID, a live probed shell, a
+   reader still running and silent, and at most KILL_BY_S (20 s) spent of
+   the quiet window; otherwise it stops without the kill.
 3. It sends the fixture's KILL script exactly once (request `<RUN>-g1-kill`),
    as the runbook's payload {"argv":["/bin/sh","-c",KILL,"sh",PID,STARTTIME],
    "env":[],"cwd":"/","timeout_ms":30000,"max_output_bytes":16384}, with PID
@@ -71,7 +73,9 @@ UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 RUN_FORM = re.compile(r'lw2-20[0-9]{6}-[a-z0-9]{1,12}\Z')
 ORIGIN_FORM = re.compile(r'https://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})\Z')
 # Timing. The reader's quiet window is 50 s; the agent restarts after 1 s.
-ARMED_S, QUIET_ACK_S, OBSERVED_S, EXIT_S = 180, 15, 240, 30
+# The kill is sent only within KILL_BY_S of the quiet acknowledgement, which
+# leaves the rest of the window for its answer, the pause and the snapshots.
+ARMED_S, QUIET_ACK_S, OBSERVED_S, EXIT_S, KILL_BY_S = 180, 15, 240, 30, 20
 RESTART_PAUSE_S, AFTER_TRIES, AFTER_GAP_S = 2, 20, 1.5
 
 
@@ -200,6 +204,12 @@ class Reader:
         except queue.Empty:
             return None
 
+    def alive(self):
+        """Still running and silent since the quiet acknowledgement: any later
+        line (a failure or an observation) means the reader is no longer holding
+        the old socket quietly."""
+        return self.child.poll() is None and self.lines.empty()
+
     def send(self, word):
         try:
             self.child.stdin.write(word.encode() + b'\n')
@@ -278,6 +288,7 @@ class G1:
         ack = reader.next(QUIET_ACK_S)
         if not (isinstance(ack, dict) and ack.get('stage') == 'quiet'):
             raise Stop('reader quiet window not acknowledged')
+        kill_by = time.monotonic() + KILL_BY_S
         before = self.snapshot(probe, run + '-g1-before', 'snapshot_before')
         if before is None:
             raise Stop('snapshot before the kill failed')
@@ -286,6 +297,11 @@ class G1:
             raise Stop('guest boot differs from BOOT_ID')
         if before['shell_identity'] is None:
             raise Stop('probed shell already absent')
+        # The reader's socket is the case's observer: never kill without it.
+        if time.monotonic() > kill_by:
+            raise Stop('quiet window spent before the kill; kill not sent')
+        if not reader.alive():
+            raise Stop('reader not holding the old terminal; kill not sent')
         # The one injection. It loses its own transport by design: never retried.
         argv = ['/bin/sh', '-c', fx.KILL, 'sh', str(before['pid']), str(before['identity'][1])]
         self.record(stage='kill_sent', kill={'request': run + '-g1-kill', 'sent': True, 'retried': False})
