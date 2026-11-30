@@ -40,6 +40,7 @@ OTHER_BOOT = '76543210-89ab-cdef-0123-456789abcdef'
 CONTAINER = 'ac-m3-executor-' + 'c' * 32
 RUN = 'lw2-test-run-0001'
 TRANSFER = '2' * 32
+RECOVERY = '4' * 32
 NONCE = '3' * 32
 
 FAKE_CLIENT = r'''
@@ -84,10 +85,22 @@ elif mode == 'u1':
         out(stage='retry_answered', status='unknown', error_code='outcome_unknown', same_session=True, same_epoch=True, close=close(4422, 'session_unavailable'))
     out(stage='u1_closed', same_session=True, same_epoch=True, terminal_status='closed', busy_retries=0, close=close(4001 if s == 'u1_idle' else 4000, 'idle_timeout' if s == 'u1_idle' else 'session_ended'))
 elif mode == 'j2-stage':
-    if s == 'j2_stage_fails':
+    second = sum(1 for l in open(log) if '"j2-stage"' in l) > 1
+    if s == 'j2_stage_fails' or second and s == 'j2_recovery_stage_fails':
         out(stage='failed', last_stage='admitted', error='api_refused'); sys.exit(1)
-    out(stage='admitted', transfer_id='%(transfer)s', phase='ready')
-    out(stage='prepared', transfer_id='%(transfer)s', size=65536, content_sha256='f' * 64, guest_state='prepared')
+    t = '%(recovery)s' if second else '%(transfer)s'
+    out(stage='admitted', transfer_id=t, phase='ready')
+    out(stage='prepared', transfer_id=t, size=4096 if second else 65536, content_sha256='f' * 64, guest_state='prepared')
+elif mode == 'j2-release':
+    if s == 'j2_release_refused':
+        out(stage='j2-release', refused=True, http_status=409, code='conflict')
+    else:
+        out(stage='j2-release', refused=False, transfer_id='%(transfer)s', phase='released', receipt_state='released')
+elif mode == 'j2-commit' and a[a.index('--transfer') + 1] == '%(recovery)s':
+    if s == 'j2_not_recovered':
+        out(stage='j2-commit', refused=True, http_status=409, code='conflict')
+    else:
+        out(stage='j2-commit', refused=False, transfer_id='%(recovery)s', phase='committed', receipt_state='committed')
 elif mode == 'j2-commit':
     if s == 'j2_committed':
         out(stage='j2-commit', refused=False, transfer_id='%(transfer)s', phase='committed', receipt_state='committed')
@@ -122,11 +135,16 @@ elif 'written=commit.json' in job['argv'][2]:
         text = 'refused: journal state\n'
     else:
         text = 'written=commit.json\n'
+elif request.endswith('j2-released'):
+    text = 'target=absent\nnames=allocated.json intent.json prepared.json release.json released.json \nquarantine=\n'
+elif request.endswith('j2-recovered'):
+    text = 'target=present\nnames=allocated.json commit.json committed.json intent.json prepared.json \nquarantine=\n'
 else:
-    names = 'allocated.json commit.json intent.json payload prepared.json '
-    if s == 'j2_journal_changed':
-        names = 'allocated.json commit.json committed.json.pending intent.json payload prepared.json '
-    text = 'target=%%s\nnames=%%s\nentry=commit.json:11:600:0:1\n' %% ('present' if s == 'j2_published' else 'absent', names)
+    names = 'allocated.json intent.json payload prepared.json '
+    quarantine = 'torn_record.commit.json.0123456789abcdef torn_record.commit.json.0123456789abcdef.json '
+    if s == 'j2_not_quarantined':
+        names, quarantine = 'allocated.json commit.json intent.json payload prepared.json ', ''
+    text = 'target=%%s\nnames=%%s\nquarantine=%%s\nentry=intent.json:900:600:0:1\n' %% ('present' if s == 'j2_published' else 'absent', names, quarantine)
 code = 2 if text.startswith('refused') else 0
 print(json.dumps({'status': 'completed', 'result': {'exit_code': code, 'timed_out': False, 'truncated': False, 'stdout': base64.b64encode(text.encode()).decode()}}))
 '''
@@ -178,7 +196,7 @@ class Tree:
         self.ca = self.root / 'ca.pem'
         self.ca.write_text('ca')
         self.ca.chmod(0o600)
-        subs = {'terminal': TERMINAL, 'epoch': EPOCH, 'transfer': TRANSFER, 'container': CONTAINER}
+        subs = {'terminal': TERMINAL, 'epoch': EPOCH, 'transfer': TRANSFER, 'recovery': RECOVERY, 'container': CONTAINER}
         self.client_sha = write_exec(self.root / 'bin' / 'client', FAKE_CLIENT % subs)
         self.vmctl_sha = write_exec(self.root / 'bin' / 'vmctl', FAKE_VMCTL % subs)
         write_exec(self.root / 'bin' / 'docker', FAKE_DOCKER % subs)
@@ -392,20 +410,32 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.run_case('J2'), 0)
         r = self.t.receipt('J2')
         self.assertEqual((r['verdict'], r['transfer_id'], r['write']['written']), ('pass', TRANSFER, True))
-        self.assertEqual(r['observe']['names'], lw2.J2_NAMES_AFTER.split())
-        self.assertEqual([c['request'].rsplit('-', 1)[-1] for c in self.t.calls('vmctl')], ['before', 'write', 'observe', 'after'])
-        modes = [c['argv'][c['argv'].index('--mode') + 1] for c in self.t.calls('client')]
-        self.assertEqual(modes, ['j2-stage', 'j2-commit', 'j2-status'])
-        stage = self.t.calls('client')[0]['argv']
-        self.assertRegex(stage[stage.index('--name') + 1], r'^lw2-j2-[0-9a-f]{16}$')
-        self.assertRegex(stage[stage.index('--request') + 1], r'^[0-9a-f]{32}$')
+        self.assertEqual(r['observe']['names'], lw2.J2_NAMES_BEFORE.split())
+        self.assertEqual(len(r['observe']['quarantine']), 2)
+        self.assertEqual(r['recovery']['transfer_id'], RECOVERY)
+        self.assertEqual([c['request'].rsplit('-', 1)[-1] for c in self.t.calls('vmctl')], ['before', 'write', 'observe', 'released', 'recovered', 'after'])
+        calls = self.t.calls('client')
+        modes = [c['argv'][c['argv'].index('--mode') + 1] for c in calls]
+        self.assertEqual(modes, ['j2-stage', 'j2-commit', 'j2-status', 'j2-release', 'j2-stage', 'j2-commit'])
+        transfers = [c['argv'][c['argv'].index('--transfer') + 1] for c in calls if '--transfer' in c['argv']]
+        self.assertEqual(transfers, [TRANSFER, TRANSFER, TRANSFER, RECOVERY])
+        first, second = calls[0]['argv'], calls[4]['argv']
+        for stage in (first, second):
+            self.assertRegex(stage[stage.index('--name') + 1], r'^lw2-j2-[0-9a-f]{16}$')
+            self.assertRegex(stage[stage.index('--request') + 1], r'^[0-9a-f]{32}$')
+        self.assertNotEqual(first[first.index('--name') + 1], second[second.index('--name') + 1])
+        self.assertNotEqual(first[first.index('--request') + 1], second[second.index('--request') + 1])
         self.t.assert_private(self.t.root / 'evidence' / ('J2-%s.input' % RUN))
+        self.t.assert_private(self.t.root / 'evidence' / ('J2-%s.recovery.input' % RUN))
         self.no_secret('J2')
 
     def test_j2_failures(self):
         for scenario, reason in (('j2_committed', 'commit was not a typed refusal'), ('j2_untyped', 'commit was not a typed refusal'),
                                  ('j2_published', 'a file was published or the guest read failed'),
-                                 ('j2_journal_changed', 'the journal changed beyond the malformed record')):
+                                 ('j2_not_quarantined', 'the malformed record was not quarantined with evidence'),
+                                 ('j2_release_refused', 'release did not free the damaged transfer'),
+                                 ('j2_recovery_stage_fails', 'the machine did not take a new transfer'),
+                                 ('j2_not_recovered', 'the machine did not take a new transfer')):
             with self.subTest(scenario):
                 self.setUp()
                 self.scenario(scenario)
@@ -417,6 +447,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.run_case('J2'), 1)
         self.assertEqual(self.t.receipt('J2')['reasons'], ['the malformed record was not written'])
         self.assertNotIn('j2-commit', json.dumps(self.t.calls('client')))
+        self.assertNotIn('j2-release', json.dumps(self.t.calls('client')))
 
     def test_j2_unprepared_transfer_is_not_run(self):
         self.scenario('j2_stage_fails')
@@ -508,13 +539,47 @@ class DriverTest(unittest.TestCase):
 
 
 class Verdicts(unittest.TestCase):
-    def test_j2_commit_must_say_refused(self):
-        observe = {'completed': True, 'target': 'absent', 'names': lw2.J2_NAMES_AFTER.split()}
+    J2_Q = ['torn_record.commit.json.0123456789abcdef', 'torn_record.commit.json.0123456789abcdef.json']
+
+    def j2_args(self):
+        observe = {'completed': True, 'target': 'absent', 'names': lw2.J2_NAMES_BEFORE.split(), 'quarantine': list(self.J2_Q)}
         status = [{'stage': 'j2-status', 'phase': 'prepared'}]
         ok = [{'stage': 'j2-commit', 'refused': True, 'http_status': 409, 'code': 'conflict'}]
-        self.assertEqual(lw2.j2_verdict(True, 0, ok, status, observe), [])
+        release = {'exit': 0, 'answer': [{'stage': 'j2-release', 'refused': False, 'phase': 'released'}]}
+        recovery = {'observe_released': {'completed': True, 'target': 'absent', 'names': lw2.J2_NAMES_RELEASED.split()},
+                    'stage_exit': 0, 'commit_exit': 0,
+                    'commit': [{'stage': 'j2-commit', 'refused': False, 'phase': 'committed', 'receipt_state': 'committed'}],
+                    'observe': {'completed': True, 'target': 'present', 'names': lw2.J2_NAMES_RECOVERED.split()}}
+        return observe, status, ok, release, recovery
+
+    def test_j2_commit_must_say_refused(self):
+        observe, status, ok, release, recovery = self.j2_args()
+        self.assertEqual(lw2.j2_verdict(True, 0, ok, status, observe, release, recovery), [])
         for bad in (dict(ok[0], refused=False), dict(ok[0], http_status=200), dict(ok[0], code='request_failed'), dict(ok[0], code='<unsafe>')):
-            self.assertEqual(lw2.j2_verdict(True, 0, [bad], status, observe), ['commit was not a typed refusal'], bad)
+            self.assertEqual(lw2.j2_verdict(True, 0, [bad], status, observe, release, recovery), ['commit was not a typed refusal'], bad)
+
+    def test_j2_quarantine_names_must_pair(self):
+        observe, status, ok, release, recovery = self.j2_args()
+        for q in ([], self.J2_Q[:1], self.J2_Q[::-1], [self.J2_Q[0], 'torn_record.commit.json.fedcba9876543210.json'],
+                  ['torn_record.intent.json.0123456789abcdef', 'torn_record.intent.json.0123456789abcdef.json'], self.J2_Q + ['x']):
+            self.assertEqual(lw2.j2_verdict(True, 0, ok, status, dict(observe, quarantine=q), release, recovery),
+                             ['the malformed record was not quarantined with evidence'], q)
+        self.assertEqual(lw2.j2_verdict(True, 0, ok, status, dict(observe, names=lw2.J2_NAMES_AFTER.split()), release, recovery),
+                         ['the malformed record was not quarantined with evidence'])
+
+    def test_j2_release_and_recovery_are_required(self):
+        observe, status, ok, release, recovery = self.j2_args()
+        freed = 'release did not free the damaged transfer'
+        taken = 'the machine did not take a new transfer'
+        for r, rec, why in ((dict(release, exit=1), recovery, freed), ({'exit': 0, 'answer': []}, recovery, freed),
+                            (dict(release, answer=[{'stage': 'j2-release', 'refused': False, 'phase': 'prepared'}]), recovery, freed),
+                            (release, dict(recovery, observe_released=dict(recovery['observe_released'], names=lw2.J2_NAMES_BEFORE.split())), freed),
+                            (release, dict(recovery, stage_exit=1), taken), (release, dict(recovery, commit_exit=None), taken),
+                            (release, dict(recovery, commit=[dict(recovery['commit'][0], receipt_state='')]), taken),
+                            (release, dict(recovery, observe=dict(recovery['observe'], target='absent')), taken),
+                            (release, dict(recovery, observe=dict(recovery['observe'], names=lw2.J2_NAMES_BEFORE.split())), taken)):
+            self.assertEqual(lw2.j2_verdict(True, 0, ok, status, observe, r, rec), [why], (r, rec))
+        self.assertEqual(lw2.j2_verdict(True, 0, ok, status, observe, None, {}), [freed, taken])
 
 
 class Sanitizing(unittest.TestCase):
@@ -584,7 +649,13 @@ class GuestScripts(unittest.TestCase):
         self.sh(lw2.J2_WRITE, TRANSFER, 'lw2-j2-a')
         r = self.sh(lw2.J2_OBSERVE, TRANSFER, 'lw2-j2-a')
         lines = r.stdout.splitlines()
-        self.assertEqual(lines[:2], ['target=absent', 'names=' + lw2.J2_NAMES_AFTER])
+        self.assertEqual(lines[:3], ['target=absent', 'names=' + lw2.J2_NAMES_AFTER, 'quarantine='])
+        q = self.root / 'data' / '.agents-cloud-file-stream-quarantine' / TRANSFER
+        q.mkdir(parents=True, mode=0o700)
+        for n in ('torn_record.commit.json.0123456789abcdef.json', 'torn_record.commit.json.0123456789abcdef'):
+            (q / n).write_text('{}')
+        self.assertEqual(self.sh(lw2.J2_OBSERVE, TRANSFER, 'lw2-j2-a').stdout.splitlines()[2],
+                         'quarantine=torn_record.commit.json.0123456789abcdef torn_record.commit.json.0123456789abcdef.json ')
         self.assertIn('entry=commit.json:11:600:0:1', lines)
         (self.root / 'data' / 'workspace' / 'lw2-j2-a').write_text('x')
         self.assertEqual(self.sh(lw2.J2_OBSERVE, TRANSFER, 'lw2-j2-a').stdout.splitlines()[0], 'target=present')

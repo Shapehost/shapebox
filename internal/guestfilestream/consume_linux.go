@@ -26,9 +26,12 @@ func (e *Engine) ConsumeCommitted(ctx context.Context, c Command, d Descriptor, 
 		return err
 	}
 	defer s.finish()
-	st, err := s.status()
+	st, hurt, err := s.inspect(never)
 	if err != nil {
 		return err
+	}
+	if hurt {
+		return s.refuseDamaged()
 	}
 	if st.State != "committed" || st.Descriptor == nil || *st.Descriptor != d || st.Receipt == nil || *st.Receipt != r {
 		return ErrUncertain
