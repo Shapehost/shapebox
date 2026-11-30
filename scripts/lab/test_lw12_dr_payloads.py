@@ -99,7 +99,7 @@ def save():
 if st.get('psql_fail') and st['psql_fail'] in sql:
     sys.stderr.write('ERROR: injected\n'); sys.exit(3)
 if 'CREATE ROLE' in sql:
-    st['role'] = True; save(); sys.exit(0)
+    st['role'] = True; st['role_sql'] = sql; save(); sys.exit(0)
 if "json_build_object('super'" in sql:
     print(json.dumps(st.get('role_attrs', {'super': False, 'createdb': True, 'createrole': False, 'replication': False,
                                            'bypassrls': False, 'login': True}))); sys.exit(0)
@@ -151,7 +151,7 @@ elif name == 'pg_createcluster':
         os.makedirs(d)
 elif name == 'pg_dropcluster':
     st['cluster'] = None
-    for d in dirs:
+    for d in dirs[1:] if st.get('dropcluster_leaves_data') else dirs:
         shutil.rmtree(d, True)
 json.dump(st, open(st_path, 'w'))
 '''
@@ -460,6 +460,19 @@ class Text(unittest.TestCase):
             for bad in ('INSERT', 'UPDATE', 'DELETE', 'DROP', 'CREATE', 'ALTER', 'TRUNCATE'):
                 self.assertNotIn(bad, seg.split('COMMIT;')[0], bad)
 
+    def test_original_projects_are_those_at_the_snapshot(self):
+        body = python_body('lw12-dr-restore.sh')
+        q = body[body.index('-- q:original'):body.index('COMMIT;', body.index('-- q:original'))]
+        self.assertIn("'marker_after_snapshot', (SELECT count(*) FROM projects WHERE name = :'marker' AND created_at > :'snap'::timestamptz)", q)
+        self.assertIn("'ids', (SELECT coalesce(json_agg(id ORDER BY id), '[]'::json) FROM projects WHERE created_at <= :'snap'::timestamptz)", q)
+
+    def test_the_url_file_belongs_to_the_cp_account(self):
+        # The tests run as one user, so ownership is checked in the text.
+        body = python_body('lw12-dr-scratch-pg.sh')
+        self.assertIn('    os.chown(URL_FILE, cp.pw_uid, cp.pw_gid)\n', body)
+        self.assertLess(body.index("f.write('postgres://"), body.index('os.chown(URL_FILE'))
+        self.assertIn("os.fchown(f.fileno(), cp.pw_uid, cp.pw_gid)", python_body('lw12-dr-restore.sh'))
+
     def test_cleanup_drops_only_the_scratch_cluster_databases(self):
         body = python_body('lw12-dr-cleanup.sh')
         self.assertIn("'-p', str(SCRATCH_PORT)", body)
@@ -500,22 +513,27 @@ class Refusals(unittest.TestCase):
         f = Fixture(self)
         f.install()
         f.custody()
+        f.provision()
         v = f.restore_values()
-        for path, content in (('etc/hostname', 'agents-cloud-m0-01\n'), ('sys/class/dmi/id/product_uuid', '7d884427-4524-4109-a73b-fc847229a72d\n'),
-                              ('proc/sys/kernel/random/boot_id', 'e' * 8 + BOOT[8:] + '\n')):
+        for path, content, why in (('etc/hostname', 'agents-cloud-m0-01\n', 'not lab02 (hostname)'),
+                                   ('sys/class/dmi/id/product_uuid', '7d884427-4524-4109-a73b-fc847229a72d\n', 'not lab02 (SMBIOS UUID)'),
+                                   ('proc/sys/kernel/random/boot_id', 'e' * 8 + BOOT[8:] + '\n', 'not the boot BOOT_ID names')):
             old = (f.root / path).read_text()
             write(f.root / path, content)
             r = f.run('lw12-dr-restore.sh', v)
             self.assertEqual(r.returncode, 2, path)
+            self.assertIn(why, r.stdout)
             write(f.root / path, old)
         f.env['FAKE_UID'] = '1000'
         self.assertEqual(f.run('lw12-dr-restore.sh', v).returncode, 2)
+        f.calls_before = len(f.calls())
         for name, values in (('lw12-dr-observe.sh', {'RUN': RUN}),
                              ('lw12-dr-scratch-pg.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'MODE': 'provision',
                                                         'LAB_CONFIRM': '--lab-confirm=scratch-pg:provision:' + RUN}),
                              ('lw12-dr-cleanup.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'N': '1', 'LAB_CONFIRM': '--lab-confirm=cleanup:%s:1' % RUN})):
             self.assertEqual(f.run(name, values).returncode, 2, name)
-        self.assertEqual(f.calls(), [])
+        self.assertEqual(len(f.calls()), f.calls_before)
+        self.assertFalse(any(c.startswith('recovery') for c in f.calls()))
 
     def test_unpinned_or_other_binaries_are_refused(self):
         f = Fixture(self)
@@ -591,6 +609,8 @@ class ScratchPG(unittest.TestCase):
         self.assertNotIn(url.split(':')[2].split('@')[0], json.dumps(d))
         self.assertNotIn('postgres://', json.dumps(d))
         self.assertIn('pg_createcluster 16 lw12dr -p 5433 --start -o listen_addresses=127.0.0.1', f.calls())
+        role_sql = json.loads((f.fake / 'pg.json').read_text())['role_sql']
+        self.assertRegex(role_sql, r'^CREATE ROLE ac_dr_restore LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD ')
         journal = (run_dir / 'journal.jsonl').read_text()
         self.assertLess(journal.index('createcluster'), journal.index('create_role'))
         r = f.run('lw12-dr-scratch-pg.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'MODE': 'provision',
@@ -637,6 +657,26 @@ class ScratchPG(unittest.TestCase):
                                              'LAB_CONFIRM': '--lab-confirm=scratch-pg:provision:%s' % RUN})
         self.assertEqual(r.returncode, 4)
         self.assertIn('managed-service shape', doc_of(r.stdout)['failed'])
+
+    def test_destroy_checks_everything_is_gone(self):
+        f = Fixture(self)
+        f.provision()
+        f.pg(dropcluster_leaves_data=True)
+        r = f.run('lw12-dr-scratch-pg.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'MODE': 'destroy',
+                                             'LAB_CONFIRM': '--lab-confirm=scratch-pg:destroy:%s' % RUN})
+        self.assertEqual(r.returncode, 4, r.stdout)
+        d = doc_of(r.stdout)
+        self.assertEqual(d['after']['data_dir'], True)
+        self.assertIn('not fully removed', d['failed'])
+
+    def test_wrong_confirmation_is_refused(self):
+        f = Fixture(self)
+        for mode, confirm in (('provision', 'scratch-pg:destroy:' + RUN), ('provision', 'scratch-pg:provision:lw12-20261214-b'),
+                              ('destroy', 'scratch-pg:provision:' + RUN)):
+            r = f.run('lw12-dr-scratch-pg.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'MODE': mode, 'LAB_CONFIRM': '--lab-confirm=' + confirm})
+            self.assertEqual(r.returncode, 2, confirm)
+            self.assertIn('LAB_CONFIRM', r.stdout)
+        self.assertEqual(f.calls(), [])
 
     def test_destroy_needs_this_runs_record(self):
         f = Fixture(self)
@@ -921,6 +961,19 @@ class Cleanup(unittest.TestCase):
         # the fake /proc still lists the dead PID; the real check uses /proc too
         self.assertIn(c['verdict'], ('clean', 'failed'))
 
+    def test_wrong_confirmation_is_refused(self):
+        f = Fixture(self)
+        f.install()
+        f.custody()
+        f.provision()
+        r, d = f.restore()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        for confirm in ('cleanup:%s:2' % RUN, 'cleanup:lw12-20261214-b:1', 'restore:%s:1' % RUN):
+            r = f.run('lw12-dr-cleanup.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'N': '1', 'LAB_CONFIRM': '--lab-confirm=' + confirm})
+            self.assertEqual(r.returncode, 2, confirm)
+            self.assertIn('LAB_CONFIRM', r.stdout)
+        self.assertTrue((f.root / 'var/lib/agents-cloud-lab-dr' / RUN / 'r1').is_dir())
+
     def test_refuses_a_foreign_directory(self):
         f = Fixture(self)
         run_dir = f.root / 'var/lib/agents-cloud-lab-dr' / RUN
@@ -1146,6 +1199,11 @@ class Record(unittest.TestCase):
                 s = self.evaluate(d)
                 self.assertEqual(s['drill'], 'fail', name)
                 self.assertTrue(any(expect in f for f in s['failures']), (name, s['failures']))
+        d = self.evidence(n_runs=4, entries=(('e1', 'c' * 64), ('e1', 'c' * 64), ('e1', 'c' * 64), ('e2', 'd' * 64)))
+        set_('r4.json', ['verdict'], 'fail')(d)
+        s = self.evaluate(d)
+        self.assertEqual(s['distinct_entries'], 1)
+        self.assertTrue(any('distinct entries' in f for f in s['failures']), s['failures'])
         d = self.evidence(key_custody='offhost')
         (d / 'key-bundle-r2.json').unlink()
         s = self.evaluate(d, key_custody='offhost')
