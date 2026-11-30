@@ -317,7 +317,7 @@ These tests verify source behavior and container-kernel rule enforcement. They a
 ## 9. Refresh of 30 November 2026 (source sync, not a review)
 
 This section brings the draft up to date with
-`origin/codex/network-retention-integration` at `d7fe4686` (PR #835 merged,
+`origin/codex/network-retention-integration` at `4e7d8ff5` (PR #828 merged,
 30 Nov). The previous sync was PR [#732](https://github.com/ccycv/agents-cloud/pull/732)
 (`2470503b`, 28 Nov), the last base commit that changed this file. No human
 security review has taken place ([SEC-01](findings-register.md#sec-01)). §1–§8
@@ -328,15 +328,15 @@ the reviewer's entry point.
 
 ### 9.1 Merged changes since the 28 Nov sync
 
-33 PRs were merged into the base between `2470503b` and `d7fe4686`. The
-security-relevant ones are below. The other 19 change no product code. They
+35 PRs were merged into the base between `2470503b` and `4e7d8ff5`. The
+security-relevant ones are below. The other 20 change no product code. They
 are lab reports and audits (#794, #798, #826, #827, #830, #831, #832, #833,
-#834, #835), a tracker sync (#805), lab pins under `scripts/lab` (#799, #812,
+#834, #835), a tracker sync (#805), a decisions-brief refresh (#828), lab pins under `scripts/lab` (#799, #812,
 #815, #818, #822, #824, #825) and the lab purge tool's M-C binding (#823:
 `cmd/lab-m5-purge`, `internal/m5purge`).
 In that window no SEC or BRW row of the [register](findings-register.md) changed
-status. The rows whose text changed are SEC-07, OPS-05, CKP-06, CKP-07 and
-CKP-99, among others.
+status. CKP-99 was fixed and CKP-106 was added (#821). The rows whose text changed
+include SEC-07, OPS-05, CKP-06, CKP-07 and CKP-38.
 
 | PR | Merged | Surface | Effect on this model |
 | --- | --- | --- | --- |
@@ -348,6 +348,7 @@ CKP-99, among others.
 | [#806](https://github.com/ccycv/agents-cloud/pull/806) | 28 Nov | CKP-06 S1: reboot registration accepts paired snapshots, export references and import aborts as a node-held artifact class; migration 0085 fences the bound rows | §9.2 |
 | [#813](https://github.com/ccycv/agents-cloud/pull/813) | 30 Nov | CKP-06 R1: reboot registration accepts the owner-bound restore and import records of a restored or imported machine, each in its writer's closed form | §9.2 |
 | [#817](https://github.com/ccycv/agents-cloud/pull/817) | 30 Nov | CKP-06 N2: reboot registration accepts the `checkpoint-network` journal of a completed restricted warm resume, bound to the resume command, its manifest and the staged claim digest | §9.2 |
+| [#821](https://github.com/ccycv/agents-cloud/pull/821) | 30 Nov | CKP-06 D1 (migration 0086): reboot registration accepts `persistent-deletions` as the exact closure of one completed delete, bound by the control plane's deleted-owner class to the `machine_deletions` row by receipt digest; a version 2 `DeletedOwner` collection removes the owner directory without releasing anything ([CKP-99](findings-register.md#ckp-99) fixed; follow-up [CKP-106](findings-register.md#ckp-106) open) | §9.2 |
 | [#819](https://github.com/ccycv/agents-cloud/pull/819) | 30 Nov | Test deflake for CKP-06 R1 | none |
 | [#802](https://github.com/ccycv/agents-cloud/pull/802), [#810](https://github.com/ccycv/agents-cloud/pull/810), [#814](https://github.com/ccycv/agents-cloud/pull/814), [#816](https://github.com/ccycv/agents-cloud/pull/816), [#820](https://github.com/ccycv/agents-cloud/pull/820) | 28–30 Nov | M5 lab teardown routes for lab02 (`cmd/lab-m5-teardown`, `internal/m3teardown`, `scripts/lab`). #802 adds read-only checks to `internal/hostruntime` (`InspectHeldPersistentNetwork`) and `internal/serviceinstall` (`VerifyIPv4ForwardingPreparedExceptHeld`); their only non-test caller is `internal/m3teardown/m5_host_linux.go:409` | none: lab tooling. A reviewer may confirm that no product path calls them |
 
@@ -364,7 +365,7 @@ rows, the B6 console row, §5 item 9, and F1 and F4 in §6. The statuses use the
 | T/E | Replay of long-lived checkpoint preparation and execution grants | P | Grants bind scope, command hash, node, generation and operation (B4). Replay across a modelled helper restart is tested for every family except suspend, resume, discovery and the probes, and a real reboot ([SEC-15](findings-register.md#sec-15), §5 item 9). A stale but still valid resume grant after the abort fence is untested on an installed node ([CKP-35](findings-register.md#ckp-35)) |
 | E | A compromised node completes another node's checkpoint, cleanup or reboot work | M (source + local tests) | The cross-node matrix reaches the node-bound lookup of every node route that names a victim record (B3 T row; [SEC-63](findings-register.md#sec-63), [SEC-66](findings-register.md#sec-66), [SEC-67](findings-register.md#sec-67)) |
 | T | A path that mutates a fenced machine during reboot retirement | M (source + local tests) | The reboot fence covers the post-15-Nov owner-lock and grant paths and the tables after migration 0048 ([CKP-45](findings-register.md#ckp-45), [CKP-58](findings-register.md#ckp-58)). A guard proves that `checkpoint.Store` callers hold the owner lock ([CKP-16](findings-register.md#ckp-16)). Re-signing a transition grant for a fenced machine is refused: `LookupCheckpointTransitionAuthorization` goes through `checkpointNode` (`internal/machines/checkpoint_transition_selection.go:59`), which checks the fence (`internal/machines/checkpoint_delivery.go:45`) |
-| T/S | Forged, replayed or partial host records presented to reboot registration | P (source + local tests) | The reboot inventory accepts only each writer's closed form, bound to its control-plane row, and refuses anything else with a typed refusal. Since the 28 Nov sync this covers paired snapshots, export references and import aborts (#806), restore and import records (#813), and the `checkpoint-network` journal (#817) ([CKP-06](findings-register.md#ckp-06), partial). Retirement of roots after a reboot has no installed acceptance ([CKP-07](findings-register.md#ckp-07)). Deleted owners stay held ([CKP-99](findings-register.md#ckp-99)). The multi-generation reboot contract lists its own threats (`docs/design/multi-generation-reboot-contract.md:868`). Its steps 3 and later wait for the reviewer's answers to Q1–Q11 (`:1097`) |
+| T/S | Forged, replayed or partial host records presented to reboot registration | P (source + local tests) | The reboot inventory accepts only each writer's closed form, bound to its control-plane row, and refuses anything else with a typed refusal. Since the 28 Nov sync this covers paired snapshots, export references and import aborts (#806), restore and import records (#813), the `checkpoint-network` journal (#817) and completed deletes (#821, [CKP-99](findings-register.md#ckp-99) fixed) ([CKP-06](findings-register.md#ckp-06), partial). A partial `checkpoint-network` journal of a closed restricted resume is not yet bound to its closing receipt and stays refused ([CKP-106](findings-register.md#ckp-106)). Retirement of roots after a reboot has no installed acceptance ([CKP-07](findings-register.md#ckp-07)). The multi-generation reboot contract lists its own threats (`docs/design/multi-generation-reboot-contract.md:868`). Its steps 3 and later wait for the reviewer's answers to Q1–Q11 (`:1097`) |
 | T/I | Network isolation of a resumed checkpoint | P | Proven only with faked kernel observations ([CKP-34](findings-register.md#ckp-34), needs lab evidence). A failed checkpoint run once left IPv4 forwarding on until maintenance ([CKP-11](findings-register.md#ckp-11), open; the refusal is fail-closed) |
 | T/R | Damaged or substituted checkpoint bytes and who may destroy the evidence | U (decision) | Same-inode damage is held fail-closed. Beyond that there is no recovery path ([CKP-10](findings-register.md#ckp-10)). The design is Proposed. Its security questions Q3 (two-person disposal), Q5 (incident and maintenance mode on a tamper signal), Q6 (old-boot cold recovery) and Q8 (content match as authentication) are open (`docs/design/checkpoint-damaged-recovery.md:514-555`; decisions brief S5) |
 | E | Recovery and transition routes need platform admin **and** write membership (F4) | P (design) | Accepted-risk proposal [SEC-37](findings-register.md#sec-37). The audit chain records an admission event for every checkpoint operator route family (§5 item 11) |

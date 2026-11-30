@@ -8,7 +8,7 @@ outcomes in the [findings register](findings-register.md), the
 [threat model](threat-model.md) and the
 [tracker](../implementation-tracker.md), not here.
 
-- Base: `origin/codex/network-retention-integration` at `d7fe4686` (PR #835
+- Base: `origin/codex/network-retention-integration` at `4e7d8ff5` (PR #828
   merged, 30 Nov 2026). This is not `main`.
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
@@ -18,8 +18,8 @@ outcomes in the [findings register](findings-register.md), the
   (`docs/security/threat-model.md:3-7`).
 - Who: not named yet. Decisions brief item 8 recommends "Name a reviewer and a
   date; give them the threat model §8 checklist and the two designs"
-  (`docs/decisions-brief.md:74`). G3 recommends "one external or second
-  reviewer" (`docs/decisions-brief.md:343-344`).
+  (`docs/decisions-brief.md:107`). G3 recommends "one external or second
+  reviewer" (`docs/decisions-brief.md:391-392`).
 
 ## 1. What the review is asked to produce
 
@@ -32,7 +32,7 @@ outcomes in the [findings register](findings-register.md), the
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
      (`docs/design/checkpoint-damaged-recovery.md:514-555`; brief S5);
-   - the audit log's security questions (brief K8, `docs/decisions-brief.md:146`;
+   - the audit log's security questions (brief K8, `docs/decisions-brief.md:179`;
      [design](../design/audit-log.md)).
 3. A view on each of the 49 accepted-risk proposals (§6 below), so that the
    owner can accept them or reopen them (M7-06).
@@ -106,11 +106,13 @@ The closest baseline is the threat model's last source sync, PR
   custody identity for exported key bundles, checked by the scheduled backup
   ([#804](https://github.com/ccycv/agents-cloud/pull/804)). §5 item 4 is
   rewritten.
-- **Reboot inventory** ([CKP-06](findings-register.md#ckp-06), partial): three more
+- **Reboot inventory** ([CKP-06](findings-register.md#ckp-06), partial): four more
   record families are accepted in their writers' closed forms
   ([#806](https://github.com/ccycv/agents-cloud/pull/806),
   [#813](https://github.com/ccycv/agents-cloud/pull/813),
-  [#817](https://github.com/ccycv/agents-cloud/pull/817)). These are in the new §9.2.
+  [#817](https://github.com/ccycv/agents-cloud/pull/817),
+  [#821](https://github.com/ccycv/agents-cloud/pull/821), which fixes CKP-99 and
+  records the follow-up CKP-106). These are in the new §9.2.
 - **Test strength**: SEC-15 part 4 mutants R06, R08 and R10 are killed
   ([#809](https://github.com/ccycv/agents-cloud/pull/809)), and the host-path
   inventory classifies the `cprecovery` `.git` probe joins
@@ -119,7 +121,8 @@ The closest baseline is the threat model's last source sync, PR
   #820) and purge binding (#823). #802 adds two read-only helpers to product
   packages whose only caller is the lab teardown
   (`internal/m3teardown/m5_host_linux.go:409`).
-- **Register**: no SEC or BRW row changed status in this window.
+- **Register**: no SEC or BRW row changed status in this window. CKP-99 was
+  fixed and CKP-106 added.
 
 Two changes are pending in other PRs:
 
@@ -159,25 +162,25 @@ input is requested where a design asks for it.
 
 | Brief entry | IDs | Line |
 | --- | --- | --- |
-| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:89` |
-| K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `:101` |
-| K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `:112` |
-| K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `:122` |
-| K5 Fenced restore key disposition | OPS-05 Q5, Q5a, Q5b | `:127` |
-| K6 K7 successor key in beta | OPS-05 Q8 | `:132` |
-| K7 Anti-rollback policy | REL-05 Q1–Q6 | `:138` |
-| K8 Audit log security design | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `:146` |
-| S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `:161` |
-| S5 Damaged checkpoint security questions | CKP-10 Q3, Q5, Q6, Q8 | `:177` |
-| N1 Guest egress model | SEC-06, SEC-25 | `:191` |
-| N3 Interrupted-create safety rules | LNX-18, LNX-19, CKP-02 Q2 | `:200` |
-| N4 Preview domain checklist | SEC-08, D-04, BRW-01 | `:207` |
-| U1 Node upgrade policy core | INS-01 Q1, Q2, Q3, Q5 | `:225` |
-| U2 Upgrade scope extras | INS-01 Q3b, Q4, Q6, Q8, Q9 | `:232` |
-| U3 Failed installation teardown | CKP-02 Q1, Q3, Q4, Q5, Q7 | `:235` |
-| A1 IdP, MFA strength and password sessions | INS-02, INS-05, INS-13, D-04 | `:254` |
+| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:122` |
+| K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `:134` |
+| K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `:145` |
+| K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `:155` |
+| K5 Fenced restore key disposition | OPS-05 Q5, Q5a, Q5b | `:160` |
+| K6 K7 successor key in beta | OPS-05 Q8 | `:165` |
+| K7 Anti-rollback policy | REL-05 Q1–Q6 | `:171` |
+| K8 Audit log security design | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `:179` |
+| S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `:194` |
+| S5 Damaged checkpoint security questions | CKP-10 Q3, Q5, Q6, Q8 | `:210` |
+| N1 Guest egress model | SEC-06, SEC-25 | `:224` |
+| N3 Interrupted-create safety rules | LNX-18, LNX-19, CKP-02 Q2 | `:233` |
+| N4 Preview domain checklist | SEC-08, D-04, BRW-01 | `:240` |
+| U1 Node upgrade policy core | INS-01 Q1, Q2, Q3, Q5 | `:258` |
+| U2 Upgrade scope extras | INS-01 Q3b, Q4, Q6, Q8, Q9 | `:265` |
+| U3 Failed installation teardown | CKP-02 Q1, Q3, Q4, Q5, Q7 | `:268` |
+| A1 IdP, MFA strength and password sessions | INS-02, INS-05, INS-13, D-04 | `:287` |
 
-The brief's N2 (SEC-59, SEC-75; `:196-198`) is not marked [SEC], but it
+The brief's N2 (SEC-59, SEC-75; `:229-231`) is not marked [SEC], but it
 changes deny-probe evidence and guest flow limits. The threat model lists
 SEC-59 as §5 item 19.
 
@@ -186,10 +189,10 @@ SEC-59 as §5 item 19.
 49 register rows have the status `accepted-risk-proposed`. The register summary
 also counts 49 (`docs/security/findings-register.md:92`); 27 of them are in the
 security category. None is accepted. The decisions brief table (51 rows,
-`docs/decisions-brief.md:352`) still includes BRW-34 and BRW-40, which have
+`docs/decisions-brief.md:400`) still includes BRW-34 and BRW-40, which have
 since been fixed. The register's human-decision table still says 50
 (`docs/security/findings-register.md:206`). The groups and recommendations
-below are the brief's (`docs/decisions-brief.md:350-364`), regrouped on the
+below are the brief's (`docs/decisions-brief.md:398-412`), regrouped on the
 49 current rows.
 
 | Group (brief) | Rows | Brief recommendation |
