@@ -397,7 +397,7 @@ All of this can be reversed in minutes.
 
 ### Accepted-risk proposals awaiting acceptance
 
-51 rows are `accepted-risk-proposed`. All are cheap to accept, and each can be reopened.
+49 rows are `accepted-risk-proposed`. All are cheap to accept, and each can be reopened.
 The threat model §8 asks the reviewer to confirm them (G3).
 
 | Group | Rows | Recommendation |
@@ -407,7 +407,7 @@ The threat model §8 asks the reviewer to confirm them (G3).
 | Revocation latency | SEC-34 | Accept the bounded intervals, and do not shorten them until soak data exists |
 | Design confirmations | SEC-35, SEC-36, SEC-37, BRW-41, REL-13, LNX-06, LNX-07, SNP-36, SNP-37, AND-05, OPS-23, OPS-24, INS-21 (dev only), INS-22 | Confirm as designed |
 | Tenant-visible residuals | BRW-30, SNP-34, BRW-32, BRW-33, BRW-35, BRW-36, BRW-37, BRW-38, BRW-39 | Accept and add one tenant-facing limitations page |
-| Needs a small action, not acceptance | BRW-31 (escaped PTY descendants), BRW-34 (epoch rotation on recreation), BRW-40 (archive packages) | Fix BRW-31 with cgroup cleanup, and add the other two actions instead of accepting |
+| Needs a small action, not acceptance | BRW-31 (escaped PTY descendants) | Fix BRW-31 with cgroup cleanup. BRW-34 (epoch rotation on recreation, [#761](https://github.com/ccycv/agents-cloud/pull/761)) and BRW-40 (archive packages, [#762](https://github.com/ccycv/agents-cloud/pull/762)) were fixed instead of accepted and left this table |
 | Other | SNP-33, SNP-35, CKP-29, CKP-38, BRW-28, OPS-22, LAB-26, LAB-28, LAB-29 | See S6, S7, A2 and O4. SNP-35 needs a product node-lost state later. The LAB rows are lab-only: accept |
 | Not an acceptance item | CKP-37 | Needs a fresh installed transition acceptance, not a decision |
 
