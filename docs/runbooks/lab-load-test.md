@@ -206,7 +206,7 @@ memory, filesystem, nested VM) and the proposal below.
 ## Capacity proposal ("you generate, I confirm")
 
 The decisions brief sets the method for D-06: the coordinator measures on
-lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:35`). The
+lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:73`). The
 brief gives no format, so the report ends with this table. The owner answers
 each row `confirm` or a changed value; until then nothing is a supported
 limit.
@@ -225,3 +225,26 @@ limit.
 Every value carries its source (step and report file) and the statement that
 it is a single nested-VM host with a test signing key, not reference hardware
 (OPS-02's LW18 part).
+
+Generate the table from the receipts instead of by hand. Copy the run root to
+the Mac evidence directory (Teardown), then run:
+
+```bash
+python3 scripts/lab/capacity_proposal.py --run-root "$TOOLS/lw7-load-$DAY" \
+  --output "$TOOLS/lw7-load-$DAY/proposal.md"
+```
+
+It reads only each `L<s>/t<k>/out/run.json` and `report.json`, never
+`events.jsonl`. It picks the capacity point by the rule in
+[stop conditions](#stop-conditions), where a capacity refusal is an
+`api_no_capacity` event error. It fills one row per route class, per RSS
+target and per GC target, and adds the statement above. Exit 0 means a
+proposal was produced. Exit 1 means no step passed, so there is no proposal.
+Exit 2 means the receipts are missing or inconsistent (mismatched or duplicate
+run IDs, or a missing start time). An OOM kill or an incomplete drain already
+fails the report. The other stop conditions are not in the reports: node
+`Validating`, a boot ID change, an unequal parent comparison, and free bytes
+below 10 GiB. Check those from the window log before you use the table.
+Its tests use synthetic fixture receipts (`scripts/lab/capacity_proposal_test.py`).
+The [supported-capacity page](../operator/supported-capacity.md) takes the
+confirmed values.
