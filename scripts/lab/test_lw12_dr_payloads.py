@@ -586,6 +586,7 @@ class Refusals(unittest.TestCase):
         r, d = f.restore()
         self.assertIn('run number already used', d['refused'])
         s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # the earlier run's connection may sit in TIME_WAIT
         s.bind(('127.0.0.1', f.port))
         s.listen(1)
         try:
@@ -736,6 +737,14 @@ class Restore(unittest.TestCase):
         self.assertRegex(dburl, r'^postgres://ac_dr_restore:[0-9a-f]{48}@127\.0\.0\.1:5433/ac_dr_20261214_a_r1\?sslmode=disable&search_path=public\n$')
         for secret in (dburl.split(':')[2].split('@')[0], 'postgres://', 'fake tls key', 'custody material'):
             self.assertNotIn(secret, r.stdout)
+        probe = json.loads((run_dir / 'r1/target/probe-source_keys.json').read_text())
+        self.assertEqual((probe['node_ca_cert_file'], probe['node_ca_key_file'], probe['execution_signing_key_file']),
+                         ('/etc/agents-cloud/private/node-ca.crt', '/etc/agents-cloud/private/node-ca.key',
+                          '/etc/agents-cloud/private/execution.key'))
+        for name, field, value in (('impersonating_origin', 'external_origin', 'https://127.0.0.1:18443'),
+                                   ('missing_receipt', 'recovery_receipt_file', str(run_dir / 'r1/target/absent-receipt.json'))):
+            self.assertEqual(json.loads((run_dir / ('r1/target/probe-%s.json' % name)).read_text())[field], value)
+        self.assertIs(json.loads((run_dir / 'r1/target/tampered-receipt.json').read_text())['completed'], False)
         server = json.loads((run_dir / 'r1/target/server.json').read_text())
         self.assertEqual(server['listen'], '127.0.0.1:%d' % f.port)
         self.assertNotEqual(server['external_origin'], 'https://127.0.0.1:18443')

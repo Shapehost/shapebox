@@ -278,4 +278,4 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `dc5308a196ad0518556825069c695dbd74bb78d42c4d726e7f0193f917cb5180` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
 | `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `2e2a503e0255ec5fdc8f804d0cdab8bc7e299ad876a0a3e89f8243151debf6cb` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `dea23a1eb4d6c35335b1b7eeacffc7ca651214da698dc8cd90cd6f65629cdddd` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `83f43682fe872d4078cf834a90f82ecc72ea88fffaa2e3e6a17ecdd7241a6ad6` |
