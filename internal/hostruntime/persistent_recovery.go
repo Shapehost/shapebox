@@ -367,18 +367,18 @@ func discardUncommittedRecovery(journal *os.File, id string) error {
 func discardUnpublishedRecoveredStop(workspace string, r RecoveryRequest) error {
 	dir := filepath.Join(workspace, "persistent")
 	name := r.OperationID + ".stopped.json"
-	st, e := os.Lstat(filepath.Join(dir, name))
-	if os.IsNotExist(e) {
+	var st unix.Stat_t
+	e := unix.Lstat(filepath.Join(dir, name), &st)
+	if e == unix.ENOENT {
 		return nil
 	}
 	if e != nil {
 		return e
 	}
-	if st.Size() != 0 {
+	if st.Size != 0 {
 		return nil
 	}
-	sys, ok := st.Sys().(*unix.Stat_t)
-	if !ok || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || sys.Uid != uint32(os.Geteuid()) || sys.Nlink != 1 {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 {
 		return ErrRecoveryRequired
 	}
 	if _, e = os.Lstat(filepath.Join(workspace, "persistent-recovery")); e != nil {
