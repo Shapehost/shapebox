@@ -409,7 +409,7 @@ than the latest first final sample** of any run (every run takes its final
 samples only after its own drain, so by then every run has drained). The
 `combined_window` check fails when a run has no steady start or no final
 sample, and every target's `leak_checks` then fails too. Action, drain,
-interruption, preservation and state-loss checks cover all runs together;
+interruption, preservation, state-loss and stream checks cover all runs together;
 kept machines are named `RUN_ID/label`. The runs must have distinct run IDs
 and equal tolerances. With `--out`, `report.json` and `report.md` are written
 there (never into one of the run directories). Start every harness before any
