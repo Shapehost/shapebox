@@ -1520,7 +1520,7 @@ call must end well inside that: the node delivers checkpoints one at a time
 (`checkpointMu`, `internal/nodeclient/checkpoint.go:1038`), a pass is bounded
 by 100 s (`:1030`) and passes are 2 s apart (`:1167`), and the helper's resume
 handler runs under the resume grant's deadline (at most 30 s,
-`executiongrant.CheckpointMaxLifetime`, `internal/localhelper/runtime_checkpoint.go:229`).
+`executiongrant.CheckpointMaxLifetime`, `internal/localhelper/runtime_checkpoint.go:233`).
 W3b's whole successful launch took 28.2 s. **On timeout, keep the fault.**
 Clearing without the claim's refusal is exactly W3b's failure: a later claim
 would pass `checkpointSpace` and launch. Keeping it is harmless: the quota is on
@@ -1557,7 +1557,7 @@ gate was misread: stop.
   verification and the copy (`checkpoint_backend_linux.go:380`). Under the quota
   it returns `ErrRecoveryRequired` with stage `backend_start` and no session
   (G4b host test). The helper's resume handler logs `checkpoint_resume_failure`
-  **after** `manager.Resume` has returned (`internal/localhelper/runtime_checkpoint.go:231-233`,
+  **after** `manager.Resume` has returned (`internal/localhelper/runtime_checkpoint.go:235-233`,
   `checkpoint_resume_diagnostic.go`), and the fleet releases the owner's
   activity before that return (`fleet_checkpoint.go:249-250`). So the event
   proves that the claiming call has ended, refused, before any copy.
@@ -8325,7 +8325,7 @@ other assignment, is a deviation at every step.
     report's attribution is right.
   - `probe=none` means the event carries no `probe` field. Only stage
     `network_probe` sets one
-    (`internal/localhelper/checkpoint_resume_diagnostic.go:11-28`).
+    (`internal/localhelper/checkpoint_resume_diagnostic.go:12-28`).
 - **Who holds that gate.**
   - Checkpoint operations take it (`beginCheckpointLocked`): discovery,
     suspend, resume itself, collect, cleanup and shutdown.
