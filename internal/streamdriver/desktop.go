@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	mathrand "math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/userclient"
@@ -186,7 +187,10 @@ func (d *desktopSession) step(spec Spec, r *Result) error {
 		r.IntegrityFailures++
 		return errIntegrity
 	}
-	var covered, bytesRead uint64
+	// seen marks the requested region's pixels that some rectangle covered;
+	// overlapping rectangles must not count twice.
+	seen := make([]bool, int(w)*int(h))
+	var bytesRead uint64
 	var rect [12]byte
 	for i := uint16(0); i < count; i++ {
 		if _, err := io.ReadFull(d.conn, rect[:]); err != nil {
@@ -206,9 +210,13 @@ func (d *desktopSession) step(spec Spec, r *Result) error {
 			return err
 		}
 		bytesRead += n
-		covered += overlap(rx, rw, uint32(x), uint32(w)) * overlap(ry, rh, uint32(y), uint32(h))
+		for py := max(ry, uint32(y)); py < min(ry+rh, uint32(y)+uint32(h)); py++ {
+			for px := max(rx, uint32(x)); px < min(rx+rw, uint32(x)+uint32(w)); px++ {
+				seen[(py-uint32(y))*uint32(w)+px-uint32(x)] = true
+			}
+		}
 	}
-	if covered < uint64(w)*uint64(h) {
+	if slices.Contains(seen, false) {
 		r.IntegrityFailures++
 		return errIntegrity
 	}
@@ -216,13 +224,4 @@ func (d *desktopSession) step(spec Spec, r *Result) error {
 	r.Steps++
 	r.Bytes += int64(bytesRead)
 	return nil
-}
-
-// overlap is the length of [a, a+al) ∩ [b, b+bl).
-func overlap(a, al, b, bl uint32) uint64 {
-	lo, hi := max(a, b), min(a+al, b+bl)
-	if hi <= lo {
-		return 0
-	}
-	return uint64(hi - lo)
 }

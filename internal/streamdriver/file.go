@@ -12,7 +12,9 @@ import (
 )
 
 // runFile uploads one random payload under a fresh name, then downloads it
-// every step and compares it byte for byte. The guest refuses to replace an
+// every step and compares it byte for byte. A session makes at most
+// MaxTransfers transfers: each one leaves a retained row (1,024 per project),
+// so the downloads are paced to spread them over Duration. The guest refuses to replace an
 // existing name, so one session leaves exactly one file of PayloadBytes in
 // the guest workspace; deleting the machine releases it.
 func runFile(ctx context.Context, c Client, spec Spec, r *Result) error {
@@ -29,7 +31,8 @@ func runFile(ctx context.Context, c Client, spec Spec, r *Result) error {
 	r.Steps++
 	r.Bytes += int64(len(data))
 	deadline := time.Now().Add(spec.Duration)
-	for {
+	pace := max(spec.Interval, spec.Duration/time.Duration(spec.MaxTransfers-1))
+	for transfers := 1; transfers < spec.MaxTransfers; transfers++ {
 		start = time.Now()
 		if err := f.transfer(ctx, true); err != nil {
 			return err
@@ -40,10 +43,11 @@ func runFile(ctx context.Context, c Client, spec Spec, r *Result) error {
 		if !time.Now().Before(deadline) {
 			return nil
 		}
-		if err := sleep(ctx, spec.Interval); err != nil {
+		if err := sleep(ctx, pace); err != nil {
 			return err
 		}
 	}
+	return nil
 }
 
 type fileSession struct {

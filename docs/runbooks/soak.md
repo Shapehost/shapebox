@@ -146,24 +146,42 @@ one step every `interval`:
 | --- | --- | --- | --- |
 | `terminal` | type `: <random token>` and a carriage return; read output until the PTY echoes the token | the input acknowledgement's sequence, contiguous output offsets, no output gap, an unchanged agent epoch, the echoed token | an explicit `close`, confirmed, then close `4000 session_ended` |
 | `desktop` | the RFB 3.8 handshake once, then a non-incremental update request for a random region (`region` pixels square, clipped to the framebuffer); in `control` mode also a pointer event | the exact handshake bytes and pixel format, Raw rectangles inside the framebuffer that cover the requested region, full pixel bytes | the driver closes (1000), then closes the session's access |
-| `file` | first a random `payload_bytes` upload under a fresh name (create, prepare, stream, commit), then one download of it per step (create, prepare, stream, release) | the stream status's command and descriptor binding, the receipt, and the downloaded bytes against the uploaded ones | every stream closes `4000 session_ended` |
+| `file` | first a random `payload_bytes` upload under a fresh name (create, prepare, stream, commit), then downloads of it (create, prepare, stream, release), at most `max_transfers` transfers per session, paced to spread over `session_duration` | the stream status's command and descriptor binding, the receipt, and the downloaded bytes against the uploaded ones | every stream closes `4000 session_ended` |
 
 Configuration (strict JSON; all fields optional; a `stream` block without
 `mix.stream` is validated but drives nothing):
 
 ```json
 "mix": {"create": 3, "stop_start": 2, "delete": 1, "checkpoint_cycle": 1, "stream": 4},
-"stream": {"kinds": ["terminal", "desktop", "file"], "session_duration": "10m", "interval": "1s", "step_timeout": "15s", "payload_bytes": 65536, "region": 64, "desktop_mode": "view"}
+"stream": {"kinds": ["terminal", "desktop", "file"], "session_duration": "10m", "interval": "1s", "step_timeout": "15s", "payload_bytes": 65536, "region": 64, "desktop_mode": "view", "max_transfers": 32, "row_budget": 900}
 ```
 
 - `session_duration` defaults to `5m`. A terminal session is at most `55m`
-  (the PTY's one-hour lifetime). Desktop and file sessions may be longer.
+  (the PTY's one-hour lifetime) and a desktop session at most `25m` (the
+  control plane's 30-minute desktop session lifetime). File sessions may be
+  longer.
+- `max_transfers` (default `32`, `2` to `512`) caps one file session's
+  transfers, the upload included. Downloads are spaced
+  `max(interval, session_duration / (max_transfers - 1))` apart.
+- `row_budget` (default `900`, at most `1024`) caps the control-plane rows
+  the run creates per kind: one per terminal or desktop session, and
+  `max_transfers` reserved per file session. A project retains at most
+  1,024 terminal sessions, 1,024 desktop sessions and 1,024 file transfers,
+  closed ones included, and no source path deletes them. Once a kind's next
+  session would pass its budget, the harness stops picking that kind; when
+  no kind fits, a `stream` pick falls back to `create`. Use a fresh soak
+  project per run.
 - `interval` (default `1s`) is at most `30s`, well under the gateways' 60 s
   idle close. `step_timeout` (default `15s`, the dashboard terminal's
   response bound) is `1s` to `5m`.
 - `action_timeout` must exceed `session_duration` plus three step timeouts.
 - A stream session holds its machine (and its lifecycle worker) for its whole
   duration, so stream concurrency is at most `workers`.
+- A session keeps the login it started with for its whole life, cleanup
+  included: terminals, desktops and file transfers are bound to the login
+  that created them. When the shared client rotates to a new login, the old
+  one stays open until its last session ends. A login that expires during a
+  session fails that session.
 
 Records. Each session is one event, `stream_terminal`, `stream_desktop` or
 `stream_file`, whose seconds are the whole session, and one line in
@@ -182,7 +200,7 @@ its category:
   `refused_http_<status>` when the gateway answered the upgrade over HTTP
   (pool capacity is `refused_http_429`); `dial_failed` with no answer;
 - `integrity`, `timeout`, `protocol`, `session_ended_early`, `resuming`,
-  `revoke_failed`, `release_failed`, `canceled` or `api_<code>`.
+  `revoke_failed`, `release_failed`, `canceled`, `login_failed` or `api_<code>`.
 
 Tickets, cookies and CSRF tokens stay inside `internal/userclient` and are
 never written to any file or log; every recorded category is a fixed token.
@@ -199,12 +217,12 @@ Limits of the stream action:
 - Each `file` session leaves one file of `payload_bytes` in the guest
   workspace: the guest refuses to replace a name and has no delete. Deleting
   the machine releases it.
-- A desktop create is refused once the project holds 1,024 desktop session
-  rows, closed ones included (no source path deletes them), or 4 live
-  desktop sessions per login session or per machine
-  (`internal/machines/desktop.go:204`). Each run therefore has a budget of
-  well under 1,024 desktop sessions per soak project: weight `desktop` low
-  and use a fresh soak project per run.
+- At most 4 terminal and 4 desktop sessions are live per login and per
+  machine (`internal/machines/terminal_session.go:196`,
+  `internal/machines/desktop.go:204`), and a node takes at most 2 active
+  file transfers (`internal/machines/file_stream.go:185`). All workers share
+  one login, so more concurrent sessions of a kind than that fail with an
+  `api_<code>` refusal (for example `api_quota_exceeded`).
 - Every file transfer admission writes one request file in the client state
   directory, so file sessions count toward the client's rotation (a new login
   every 400 requests).

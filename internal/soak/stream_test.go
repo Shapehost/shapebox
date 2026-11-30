@@ -3,6 +3,7 @@ package soak
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/streamdriver"
 	"github.com/ccycv/agents-cloud/internal/userclient"
 )
@@ -71,7 +73,8 @@ func runStreams(t *testing.T, api API, f *fakeCluster, mutate func(*Config)) (Re
 func TestStreamActionRecordsSessions(t *testing.T) {
 	f := newFakeCluster()
 	api := &streamCluster{fakeCluster: f}
-	rep, c := runStreams(t, api, f, nil)
+	// Paced so that no kind reaches its row budget.
+	rep, c := runStreams(t, api, f, func(c *Config) { c.ThinkTime = Duration{10 * time.Millisecond} })
 	if !rep.Pass {
 		t.Fatalf("run failed:\n%s", Markdown(rep))
 	}
@@ -208,7 +211,7 @@ func TestStreamConfigValidation(t *testing.T) {
 	base.PollInterval, base.SampleInterval = Duration{time.Second}, Duration{time.Second}
 	cfg := base
 	cfg.Mix.Stream = 2
-	if err := cfg.Validate(); err != nil || cfg.Stream == nil || len(cfg.Stream.Kinds) != 3 || cfg.Stream.SessionDuration.Duration != 5*time.Minute || cfg.Stream.StepTimeout.Duration != 15*time.Second || cfg.Stream.Interval.Duration != time.Second {
+	if err := cfg.Validate(); err != nil || cfg.Stream == nil || cfg.Stream.MaxTransfers != 32 || cfg.Stream.RowBudget != 900 || len(cfg.Stream.Kinds) != 3 || cfg.Stream.SessionDuration.Duration != 5*time.Minute || cfg.Stream.StepTimeout.Duration != 15*time.Second || cfg.Stream.Interval.Duration != time.Second {
 		t.Fatalf("defaults %+v %v", cfg.Stream, err)
 	}
 	cfg = base
@@ -224,6 +227,11 @@ func TestStreamConfigValidation(t *testing.T) {
 		{PayloadBytes: streamdriver.MaxPayloadBytes + 1},
 		{DesktopMode: "android"},
 		{Kinds: []string{"file"}, SessionDuration: Duration{15 * time.Minute}},
+		{Kinds: []string{"desktop"}, SessionDuration: Duration{26 * time.Minute}},
+		{MaxTransfers: 513},
+		{RowBudget: 1025},
+		{RowBudget: -1},
+		{MaxTransfers: 64, RowBudget: 63},
 	}
 	for i, s := range bad {
 		cfg = base
@@ -235,7 +243,7 @@ func TestStreamConfigValidation(t *testing.T) {
 	}
 	// A stream block without mix.stream is checked but drives nothing.
 	cfg = base
-	cfg.Stream = &StreamConfig{Kinds: []string{"desktop"}, SessionDuration: Duration{time.Hour}, StepTimeout: Duration{10 * time.Second}}
+	cfg.Stream = &StreamConfig{Kinds: []string{"file"}, SessionDuration: Duration{time.Hour}, StepTimeout: Duration{10 * time.Second}}
 	cfg.ActionTimeout = Duration{2 * time.Hour}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
@@ -372,3 +380,102 @@ func TestUserAPIStreamKeepsSecretsOutOfRecords(t *testing.T) {
 		t.Fatalf("second %+v requests %d rotation %d logins %d", second, requests, rotation, logins)
 	}
 }
+
+func TestStreamRowBudget(t *testing.T) {
+	f := newFakeCluster()
+	api := &streamCluster{fakeCluster: f}
+	_, c := runStreams(t, api, f, func(c *Config) {
+		c.Stream = &StreamConfig{Kinds: []string{"terminal", "file"}, MaxTransfers: 4, RowBudget: 9}
+	})
+	kinds := map[streamdriver.Kind]int{}
+	for _, s := range api.specs {
+		kinds[s.Kind]++
+		if s.MaxTransfers != 4 {
+			t.Fatalf("spec %+v", s)
+		}
+	}
+	// Nine terminal sessions, and two file sessions of four transfers each.
+	if kinds[streamdriver.Terminal] != 9 || kinds[streamdriver.File] != 2 {
+		t.Fatalf("kinds %v", kinds)
+	}
+	records, _ := ReadStreams(c.OutputDirectory)
+	if len(records) != 11 {
+		t.Fatalf("records %d", len(records))
+	}
+}
+
+// cookieControlPlane gives each login its own cookie and records the cookie
+// of every terminal create.
+func cookieControlPlane(t *testing.T, seen *[]string) *httptest.Server {
+	var mu sync.Mutex
+	logins := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/v1/login" {
+			logins++
+			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: fmt.Sprintf("login-%d", logins), Path: "/", HttpOnly: true})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "u1"}, "csrf": "c", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		c, _ := r.Cookie("agents-cloud-dev")
+		*seen = append(*seen, c.Value)
+		w.WriteHeader(409)
+		json.NewEncoder(w).Encode(map[string]string{"error": "conflict"})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestStreamSessionKeepsItsLoginAcrossRotation(t *testing.T) {
+	var seen []string
+	srv := cookieControlPlane(t, &seen)
+	cfg := testConfig(t, Target{Name: "cp", URL: "http://127.0.0.1:9464/metrics"})
+	cfg.Origin, cfg.DevLoopback = srv.URL, true
+	state, _ := filepath.EvalSymlinks(t.TempDir())
+	os.Chmod(state, 0o700)
+	cfg.StateDirectory = state
+	api, err := NewUserAPI(context.Background(), cfg, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	pinned, err := api.pin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := lockedClient{api, pinned}
+	// Another worker rotates the shared client while the session runs.
+	api.mu.Lock()
+	if err = api.rotateLocked(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	current := api.client
+	retired := api.retired[pinned]
+	api.mu.Unlock()
+	if current == pinned || !retired {
+		t.Fatal("rotation did not retire the pinned client")
+	}
+	key, _ := userclient.NewStreamKey()
+	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	if _, err = l.CreateTerminal(context.Background(), p, m, key, terminalOpenSpec); err == nil {
+		t.Fatal("conflict accepted")
+	}
+	// The pinned session still speaks as the first login; new work uses the second.
+	if _, err = (lockedClient{api, current}).CreateTerminal(context.Background(), p, m, key, terminalOpenSpec); err == nil {
+		t.Fatal("conflict accepted")
+	}
+	if len(seen) != 2 || seen[0] != "login-1" || seen[1] != "login-2" {
+		t.Fatalf("cookies %v", seen)
+	}
+	api.unpin(pinned)
+	api.mu.Lock()
+	left := len(api.retired) + len(api.pins)
+	api.mu.Unlock()
+	if left != 0 {
+		t.Fatal("retired client kept after its last session")
+	}
+}
+
+var terminalOpenSpec = guestpty.OpenSpec{Rows: 24, Cols: 80, IdleTimeoutMS: 60000, MaxLifetimeMS: 600000}

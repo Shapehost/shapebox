@@ -37,11 +37,27 @@ type StreamConfig struct {
 	Region int `json:"region,omitempty"`
 	// DesktopMode is view (default) or control.
 	DesktopMode string `json:"desktop_mode,omitempty"`
+	// MaxTransfers caps one file session's transfers (default 32, 2..512).
+	MaxTransfers int `json:"max_transfers,omitempty"`
+	// RowBudget caps, per kind, the control-plane rows the run may create:
+	// terminal and desktop sessions count one, a file session reserves
+	// max_transfers. A project retains at most 1,024 rows of each kind,
+	// closed ones included, so the default is 900 and the maximum 1,024.
+	// A kind whose next session would exceed it is no longer picked.
+	RowBudget int `json:"row_budget,omitempty"`
+}
+
+// rows is the number of retained rows one session of kind may create.
+func (s StreamConfig) rows(kind streamdriver.Kind) int64 {
+	if kind == streamdriver.File {
+		return int64(s.MaxTransfers)
+	}
+	return 1
 }
 
 // spec returns the driver spec for kind against machine.
 func (s StreamConfig) spec(project, machine string, kind streamdriver.Kind) streamdriver.Spec {
-	return streamdriver.Spec{Kind: kind, Project: project, Machine: machine, Duration: s.SessionDuration.Duration, Interval: s.Interval.Duration, StepTimeout: s.StepTimeout.Duration, PayloadBytes: s.PayloadBytes, Region: s.Region, DesktopMode: s.DesktopMode}
+	return streamdriver.Spec{Kind: kind, Project: project, Machine: machine, Duration: s.SessionDuration.Duration, Interval: s.Interval.Duration, StepTimeout: s.StepTimeout.Duration, PayloadBytes: s.PayloadBytes, Region: s.Region, DesktopMode: s.DesktopMode, MaxTransfers: s.MaxTransfers}
 }
 
 // validate fills defaults and checks every configured kind's spec, and that
@@ -55,6 +71,15 @@ func (s *StreamConfig) validate(project string, actionTimeout time.Duration) err
 	defaultDuration(&s.SessionDuration, 5*time.Minute)
 	defaultDuration(&s.Interval, time.Second)
 	defaultDuration(&s.StepTimeout, 15*time.Second)
+	if s.MaxTransfers == 0 {
+		s.MaxTransfers = 32
+	}
+	if s.RowBudget == 0 {
+		s.RowBudget = 900
+	}
+	if s.RowBudget < 1 || s.RowBudget > 1024 || int(s.rows(streamdriver.File)) > s.RowBudget {
+		return errors.New("stream.row_budget must be 1..1024 and hold one file session")
+	}
 	seen := map[string]bool{}
 	for _, k := range s.Kinds {
 		if seen[k] {
@@ -129,16 +154,29 @@ func ReadStreams(dir string) ([]StreamRecord, error) {
 	return out, err
 }
 
-// streamKind returns the kind for the n-th stream pick.
-func (r *Runner) streamKind() streamdriver.Kind {
+// streamKind takes the next kind in turn whose row budget still holds one
+// session, and reserves that session's rows. ok is false when no kind does.
+func (r *Runner) streamKind() (kind streamdriver.Kind, ok bool) {
 	kinds := r.Cfg.Stream.Kinds
 	n := r.streamSeq.Add(1) - 1
-	return streamdriver.Kind(kinds[int(n%int64(len(kinds)))])
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if r.streamRows == nil {
+		r.streamRows = map[streamdriver.Kind]int64{}
+	}
+	for i := range kinds {
+		k := streamdriver.Kind(kinds[(int(n)+i)%len(kinds)])
+		need := r.Cfg.Stream.rows(k)
+		if r.streamRows[k]+need <= int64(r.Cfg.Stream.RowBudget) {
+			r.streamRows[k] += need
+			return k, true
+		}
+	}
+	return "", false
 }
 
 // stream runs one stream session against a claimed running machine.
-func (r *Runner) stream(ctx context.Context, w int, m *fleetMachine) {
-	kind := r.streamKind()
+func (r *Runner) stream(ctx context.Context, w int, m *fleetMachine, kind streamdriver.Kind) {
 	start := time.Now()
 	api, ok := r.API.(StreamAPI)
 	res := streamdriver.Result{Kind: kind, Started: start.UTC(), Error: "stream_unsupported"}
@@ -154,38 +192,68 @@ func (r *Runner) stream(ctx context.Context, w int, m *fleetMachine) {
 	r.record(w, "stream_"+string(kind), m, "", start, err)
 }
 
-// Stream drives one session with the soak user's client. Control-plane
-// calls take the client lock one at a time; the WebSocket itself runs
-// outside it, so a long session never blocks other workers.
+// Stream drives one session with the soak user's client. The session keeps
+// the client (and so the login) it started with for its whole lifecycle,
+// cleanup included, even if other workers rotate the shared client
+// meanwhile. Control-plane calls take the client lock one at a time; the
+// WebSocket itself runs outside it, so a long session never blocks others.
 func (a *UserAPI) Stream(ctx context.Context, spec streamdriver.Spec) streamdriver.Result {
-	return streamdriver.Run(ctx, lockedClient{a}, spec)
+	c, err := a.pin(ctx)
+	if err != nil {
+		return streamdriver.Result{Kind: spec.Kind, Started: time.Now().UTC(), Error: "login_failed"}
+	}
+	defer a.unpin(c)
+	return streamdriver.Run(ctx, lockedClient{a, c}, spec)
 }
 
-// lockedClient serializes the driver's control-plane calls on the shared
-// userclient, re-logging in on "login required" like the other calls.
-type lockedClient struct{ a *UserAPI }
+// pin returns the current client for one stream session, rotating first
+// when its request budget is spent.
+func (a *UserAPI) pin(ctx context.Context) (*userclient.Client, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client == nil || a.requests >= requestsPerState {
+		if err := a.rotateLocked(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if a.pins == nil {
+		a.pins = map[*userclient.Client]int{}
+	}
+	a.pins[a.client]++
+	return a.client, nil
+}
+
+// unpin ends a session's use of c, closing c if a rotation retired it.
+func (a *UserAPI) unpin(c *userclient.Client) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pins[c]--; a.pins[c] > 0 {
+		return
+	}
+	delete(a.pins, c)
+	if a.retired[c] {
+		delete(a.retired, c)
+		c.Close()
+	}
+}
+
+// lockedClient serializes one session's control-plane calls on its pinned
+// client. It never logs in again: a new login could not act on the
+// session's resources, so an expired login fails the session.
+type lockedClient struct {
+	a *UserAPI
+	c *userclient.Client
+}
 
 func (l lockedClient) call(ctx context.Context, persists bool, fn func(c *userclient.Client) error) error {
 	a := l.a
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if persists {
+	if persists && l.c == a.client {
 		// A file transfer admission writes one request file, like a mutation.
-		if a.requests >= requestsPerState {
-			if err := a.rotateLocked(ctx); err != nil {
-				return err
-			}
-		}
 		a.requests++
 	}
-	err := fn(a.client)
-	if err != nil && strings.Contains(err.Error(), "login required") {
-		if rerr := a.rotateLocked(ctx); rerr != nil {
-			return rerr
-		}
-		err = fn(a.client)
-	}
-	return err
+	return fn(l.c)
 }
 
 func (l lockedClient) CreateTerminal(ctx context.Context, project, machine, key string, spec guestpty.OpenSpec) (id string, err error) {

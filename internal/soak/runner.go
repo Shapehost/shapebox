@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/streamdriver"
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
@@ -177,8 +178,11 @@ type Runner struct {
 	cacheData map[string]MachineState
 
 	actions, failures atomic.Int64
-	// streamSeq picks stream kinds round robin.
-	streamSeq atomic.Int64
+	// streamSeq picks stream kinds round robin; streamRows holds each
+	// kind's reserved rows against stream.row_budget.
+	streamSeq  atomic.Int64
+	streamMu   sync.Mutex
+	streamRows map[streamdriver.Kind]int64
 
 	// signal is Run's caller context (cancelled by SIGINT/SIGTERM).
 	signal context.Context
@@ -552,7 +556,13 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		if m == nil {
 			return false
 		}
-		r.stream(ctx, w, m)
+		kind, ok := r.streamKind()
+		if !ok {
+			// Every kind's row budget is spent.
+			r.fleet.release(m, "", false)
+			return false
+		}
+		r.stream(ctx, w, m, kind)
 		r.fleet.release(m, "", false)
 	}
 	return true

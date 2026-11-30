@@ -87,6 +87,11 @@ type UserAPI struct {
 	requests int
 	rotation int
 	seq      int
+	// pins counts the stream sessions using each client. A rotation keeps a
+	// pinned client open (retired) until its last session ends: desktops,
+	// terminals and file transfers are bound to the login that created them.
+	pins    map[*userclient.Client]int
+	retired map[*userclient.Client]bool
 }
 
 // requestsPerState stays below userclient's per-directory request history
@@ -111,7 +116,14 @@ func NewUserAPI(ctx context.Context, cfg Config, runID string) (*UserAPI, error)
 
 func (a *UserAPI) rotateLocked(ctx context.Context) error {
 	if a.client != nil {
-		a.client.Close()
+		if a.pins[a.client] > 0 {
+			if a.retired == nil {
+				a.retired = map[*userclient.Client]bool{}
+			}
+			a.retired[a.client] = true
+		} else {
+			a.client.Close()
+		}
 		a.client = nil
 	}
 	a.rotation++
@@ -139,6 +151,10 @@ func (a *UserAPI) Close() {
 		a.client.Close()
 		a.client = nil
 	}
+	for c := range a.retired {
+		c.Close()
+	}
+	a.retired = nil
 }
 
 // mutate runs one named request, rotating state when the budget is used.

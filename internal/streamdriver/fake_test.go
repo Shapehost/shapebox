@@ -97,6 +97,7 @@ type fakeGateway struct {
 	slowCreate  time.Duration   // delay before answering a create
 	firstSkew   bool            // terminal read answers a first offset past the cursor
 	skewDesc    bool            // file stream status carries another descriptor
+	overlap     bool            // desktop answers two copies of the left half of a request
 	released    map[string]bool // transfer IDs released or canceled
 	keys        []string        // terminal create keys, in order
 	region      [2]uint16       // desktop framebuffer size
@@ -638,6 +639,20 @@ func (g *fakeGateway) serveDesktop(ctx context.Context, c *websocket.Conn) {
 					return
 				}
 				msg = msg[1:]
+			}
+			if g.overlap {
+				// Two copies of the left half: as many pixels as the request,
+				// but the right half is never covered.
+				binary.BigEndian.PutUint16(rect[4:], w/2)
+				msg[len(msg)-1] = 2
+				for range 2 {
+					msg = append(msg, rect...)
+					msg = append(msg, make([]byte, int(w/2)*int(h)*4)...)
+				}
+				if _, err := conn.Write(msg); err != nil {
+					return
+				}
+				continue
 			}
 			msg = append(msg, rect...)
 			msg = append(msg, make([]byte, int(w)*int(h)*4)...)

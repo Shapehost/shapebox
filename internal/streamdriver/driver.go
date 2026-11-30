@@ -45,6 +45,12 @@ const (
 	// MaxTerminalSession keeps a terminal session inside the PTY's one-hour
 	// maximum lifetime (guestpty.MaxLifetimeMS) with margin for close.
 	MaxTerminalSession = 55 * time.Minute
+	// MaxDesktopSession keeps a desktop session inside the control plane's
+	// 30-minute absolute desktop session lifetime with setup margin.
+	MaxDesktopSession = 25 * time.Minute
+	// MaxTransfers bounds the file kind's transfers per session. A project
+	// retains at most 1,024 file transfer rows, released ones included.
+	MaxTransfers = 512
 	// MaxInterval stays well below the gateways' 60 s idle close.
 	MaxInterval = 30 * time.Second
 	// MaxPayloadBytes bounds the file kind's payload (one file per session
@@ -83,6 +89,10 @@ type Spec struct {
 	StepTimeout time.Duration
 	// PayloadBytes is the file kind's payload size (default 64 KiB).
 	PayloadBytes int
+	// MaxTransfers is the file kind's transfer count per session, the
+	// upload included (default 32, 2..512). Downloads are paced so that a
+	// session spreads them over Duration.
+	MaxTransfers int
 	// Region is the desktop kind's requested square side in pixels
 	// (default 64, clipped to the framebuffer).
 	Region int
@@ -110,14 +120,20 @@ func (s *Spec) Validate() error {
 	if s.PayloadBytes == 0 {
 		s.PayloadBytes = 64 << 10
 	}
+	if s.MaxTransfers == 0 {
+		s.MaxTransfers = 32
+	}
 	if s.Region == 0 {
 		s.Region = 64
 	}
 	if s.DesktopMode == "" {
 		s.DesktopMode = "view"
 	}
-	if s.Duration <= 0 || (s.Kind == Terminal && s.Duration > MaxTerminalSession) {
-		return errors.New("stream duration must be positive (terminal at most 55m)")
+	if s.Duration <= 0 || (s.Kind == Terminal && s.Duration > MaxTerminalSession) || (s.Kind == Desktop && s.Duration > MaxDesktopSession) {
+		return errors.New("stream duration must be positive (terminal at most 55m, desktop at most 25m)")
+	}
+	if s.MaxTransfers < 2 || s.MaxTransfers > MaxTransfers {
+		return errors.New("stream max transfers 2..512 required")
 	}
 	if s.Interval < 0 || s.Interval > MaxInterval || s.StepTimeout < time.Second || s.StepTimeout > 5*time.Minute {
 		return errors.New("stream interval 0..30s and step timeout 1s..5m required")

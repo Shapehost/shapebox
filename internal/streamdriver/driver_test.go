@@ -387,7 +387,7 @@ func TestSpecValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := Spec{Kind: File, Project: "p", Machine: "m", Duration: time.Second}
-	if err := d.Validate(); err != nil || d.Interval != time.Second || d.StepTimeout != 15*time.Second || d.PayloadBytes != 64<<10 || d.Region != 64 || d.DesktopMode != "view" {
+	if err := d.Validate(); err != nil || d.Interval != time.Second || d.StepTimeout != 15*time.Second || d.PayloadBytes != 64<<10 || d.Region != 64 || d.DesktopMode != "view" || d.MaxTransfers != 32 {
 		t.Fatalf("defaults %+v %v", d, err)
 	}
 	bad := []func(s *Spec){
@@ -405,6 +405,9 @@ func TestSpecValidation(t *testing.T) {
 		func(s *Spec) { s.Region = MaxRegion + 1 },
 		func(s *Spec) { s.Region = -1 },
 		func(s *Spec) { s.DesktopMode = "android" },
+		func(s *Spec) { s.Kind, s.Duration = Desktop, MaxDesktopSession+time.Second },
+		func(s *Spec) { s.MaxTransfers = 1 },
+		func(s *Spec) { s.MaxTransfers = MaxTransfers + 1 },
 	}
 	for i, mutate := range bad {
 		s := spec(Terminal)
@@ -425,6 +428,9 @@ func TestSpecValidation(t *testing.T) {
 		func(s *Spec) { s.PayloadBytes = MaxPayloadBytes },
 		func(s *Spec) { s.Region = MaxRegion },
 		func(s *Spec) { s.Kind, s.Duration = File, 3*time.Hour },
+		func(s *Spec) { s.Kind, s.Duration = Desktop, MaxDesktopSession },
+		func(s *Spec) { s.MaxTransfers = 2 },
+		func(s *Spec) { s.MaxTransfers = MaxTransfers },
 	} {
 		s := spec(Terminal)
 		mutate(&s)
@@ -561,6 +567,7 @@ func TestServerContractViolations(t *testing.T) {
 		{"commit_phase", File, func(g *fakeGateway) { g.commitLate = true }, "integrity", 0},
 		{"first_offset_skew", Terminal, func(g *fakeGateway) { g.firstSkew = true }, "integrity", 0},
 		{"status_descriptor", File, func(g *fakeGateway) { g.skewDesc = true }, "integrity", 0},
+		{"overlapping_rects", Desktop, func(g *fakeGateway) { g.overlap = true }, "integrity", 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -571,6 +578,24 @@ func TestServerContractViolations(t *testing.T) {
 				t.Fatalf("result %+v", r)
 			}
 		})
+	}
+}
+
+func TestFileTransfersCappedAndPaced(t *testing.T) {
+	g := newFakeGateway(t)
+	s := spec(File)
+	s.Duration, s.Interval, s.MaxTransfers = 400*time.Millisecond, time.Millisecond, 3
+	start := time.Now()
+	r := Run(context.Background(), g.client(t), s)
+	// One upload and two downloads, the downloads paced Duration/2 apart.
+	if r.Error != "" || r.Steps != 3 || r.Streams != 3 || len(g.xfers) != 3 || time.Since(start) < 190*time.Millisecond || time.Since(start) > 2*time.Second {
+		t.Fatalf("result %+v transfers %d after %s", r, len(g.xfers), time.Since(start))
+	}
+	// A short session ends at its duration before the cap.
+	g = newFakeGateway(t)
+	s.Duration, s.Interval, s.MaxTransfers = 50*time.Millisecond, 20*time.Millisecond, 512
+	if r = Run(context.Background(), g.client(t), s); r.Error != "" || r.Steps < 2 || r.Steps > 5 {
+		t.Fatalf("result %+v", r)
 	}
 }
 
