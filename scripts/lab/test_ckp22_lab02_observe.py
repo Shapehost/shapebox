@@ -366,7 +366,9 @@ class Pure(unittest.TestCase):
                status('changed', a, b, ['kernel', 'cpu']), status('changed', a, b, ['cpu', 'cpu']), status('changed', a, b, ['boot']),
                status('unbaselined', a), status('unverified', changed=['cpu']), status('other'), dict(status('unbaselined'), version=2),
                dict(status('unbaselined'), version=True), dict(status('unbaselined'), extra=1), status('sanctioned', 'A' * 64, 'A' * 64),
-               'unbaselined', None, dict(status('changed', a, b), changed_fields='cpu'))
+               'unbaselined', None, dict(status('changed', a, b), changed_fields='cpu'),
+               dict(status('unbaselined'), baseline_sha256=0), dict(status('unverified'), current_sha256=False),
+               dict(status('unverified'), baseline_sha256=[]))
         for s in good:
             self.assertTrue(v(s), s)
         for s in bad:

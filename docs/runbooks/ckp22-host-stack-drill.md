@@ -30,7 +30,7 @@ CKP-22 drill)".
 | A held resume: the CP refuses a RAM-checkpoint resume with `409` `host_stack_changed` or `host_stack_unverified`, and the machine stays `suspended`, not `resume_refused` | The register's other "Remaining" items: an already admitted transition resume, a suspension or resume inside one heartbeat of a change, idle and max-runtime suspension while the guard holds |
 | The suspension refusal while the guard holds | A microcode change (see [Variants](#variants)) |
 | Variant F: restore of the sanctioned stack, then the held resume completes with its RAM state | Any cross-host case (I6, M5-06) |
-| Variant K: a real kernel change (`changed_fields` `["kernel"]`), `--disarm` (`unbaselined`), then the explicit cold restart of the held machine | Old-boot checkpoint recovery after a reboot (the [multi-generation reboot contract](../design/multi-generation-reboot-contract.md), steps 3+) |
+| Variant K: a real kernel change (`changed_fields` `["kernel"]`), `--disarm` (`unbaselined`), then the CP's generation refusal of the stranded resume (`409` `no_capacity`, `VA` stays `suspended`) | The explicit cold restart of the held machine: after a stack change the resume is refused before admission, so `resume_refused` is never recorded and cold recovery cannot start (see [K.5](#k-variant-k-kernel-two-reboots)). Old-boot checkpoint recovery after a reboot (the [multi-generation reboot contract](../design/multi-generation-reboot-contract.md), steps 3+) |
 
 ## Variants
 
@@ -53,8 +53,10 @@ binding (`host_boot_id` in `checkpoint.Compatibility`,
 "a reboot strands RAM checkpoints anyway"). It shows the typed reason the CP
 gives first (the guard runs before the generation check:
 `internal/machines/checkpoint_resume.go:17-23`), then `--disarm` and the cold
-restart. Run F, then K. Together they cover the audit's list: sanction,
-change, refusal, `--disarm`, cold restart.
+restart attempt. Run F, then K. Together they cover sanction, change,
+refusal and `--disarm` from the audit's list. The cold restart is not
+reachable on the product path after a stack change (K.5); the drill records
+the CP's refusal instead.
 
 ## Prerequisites
 
@@ -139,7 +141,7 @@ The choices are listed at `internal/machines/node_maintenance.go:476-482`.
 | F.2 (bind mount) | `unverified` / `unverified`, `current` null with `firecracker file does not verify against its pin` | restore, drain, disarm, cold restart, requalify | `409` `host_stack_unverified`; `VA` stays `suspended` | `409` `host_stack_unverified` |
 | F.4 (unmounted) | `sanctioned` / `sanctioned` | none | admitted; completes with RAM state | admitted |
 | K.2 (second kernel) | `changed`, `["kernel"]` / the same | restore, drain, disarm, cold restart, requalify | `409` `host_stack_changed` | `409` `host_stack_changed` |
-| K.4 (disarmed) | `unbaselined` / `unbaselined` | none | decided by the generation binding alone; expected to end `resume_refused` (see K.5) | admitted |
+| K.4 (disarmed) | `unbaselined` / `unbaselined` | none | `409` `{"error":"no_capacity"}` from the generation binding; `VA` stays `suspended`, never `resuming` or `resume_refused` (see K.5) | admitted |
 
 ## A. Pre-checks
 
@@ -230,18 +232,32 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    Expect `"status":"disarmed"` and `previous_stack_sha256` equal to B's
    `stack_sha256`. Wait one heartbeat. Observer: `baseline.present: false`,
    `unbaselined` on both sides; the plan shows no `resume_refusal`.
-5. Cold restart of `VA`, in the order the
+5. Resume `VA` once. Expect the CP to refuse it with `409`
+   `{"error":"no_capacity"}` and `VA` to stay `suspended` (never `resuming`
+   or `resume_refused`), and record the request and body. From source: with
+   the guard disarmed, `checkpointResumeEligible` passes the host-stack check
+   (`internal/machines/checkpoint_resume.go:21`,
+   `internal/machines/host_stack.go:62-66`) and then compares the node's
+   reported generation with the generation the resume command carries, which
+   is copied from `VA`'s last command (`c := old`,
+   `internal/machines/checkpoint_resume.go:216`). The new kernel and the new
+   boot ID are both part of the host generation
+   (`internal/hostruntime/generation_linux.go:139`), so the check fails with
+   `ErrNoCapacity` (`internal/machines/checkpoint_resume.go:37-39`), which the
+   API returns as `409` `no_capacity` (`internal/httpapi/machines.go:216-217`).
+   That happens before any operation row is written
+   (`internal/machines/checkpoint_resume.go:244-247`), so the helper is never
+   asked and no refusal probe or `resume_refused` is recorded. Cold recovery
+   starts only from `resume_refused` (`internal/machines/checkpoint_cold.go:155`),
+   so `checkpoint-abort` and `checkpoint-cold-recover` cannot run, and this
+   drill does not attempt them. This contradicts the order in the
    [upgrade runbook](host-stack-upgrades.md#recovering-after-an-unsanctioned-upgrade)
-   gives: resume `VA` (expected: the helper refuses and the machine is
-   recorded `resume_refused`); then `vmctl user checkpoint-abort`, then
-   `vmctl user checkpoint-cold-recover --acknowledge-process-loss`. Expect
-   `VA` `running` from its checkpoint's disks: the disk marker from C.2 is
-   present, and the RAM markers (boot ID, PID, nonce) are new.
-   **If the resume is refused at the CP instead** (no admission, so no
-   `resume_refused`), stop K here: the cold recovery cannot start (it starts
-   from `resume_refused`), and that outcome contradicts the upgrade runbook's
-   order for a reboot-stranded checkpoint. Record it, delete `VA` at teardown,
-   and report it as a finding against [host-stack upgrades](host-stack-upgrades.md).
+   ("resume the machine, which the helper refuses and records
+   `resume_refused`"). The report records it as a finding against that page.
+   `VA` is deleted at teardown (plan choice `delete`).
+   **If the resume is admitted instead** (`VA` `resuming`, or `resume_refused`
+   after a probe), stop K here, keep every file, and report it: the source
+   above says it cannot happen.
 6. Suspend `VC` once: admitted (the guard is disarmed).
 7. Return: stop or delete every fixture, reboot into the sanctioned kernel
    (G3, K mode, back), wait for two heartbeats, then re-arm with B.1 (a first
@@ -259,6 +275,9 @@ apply. In addition, stop, keep every file and report when:
 - `decision.agree` stays `false` for more than two heartbeats;
 - a refused resume leaves `VA` `resuming` or `resume_refused` while the guard
   holds, or any checkpoint is deleted, moved or altered by the guard;
+- after `--disarm` (K.5), the CP admits `VA`'s resume (`VA` `resuming` or
+  `resume_refused`). A refusal with another code is not a stop: record it and
+  report it as a difference from K.5;
 - the CP admits a resume or a suspension while the plan shows a
   `resume_refusal`;
 - the node is revoked, or the helper restarts, during F;
@@ -271,7 +290,8 @@ Per step: the UTC time, the observer JSON, the plan JSON, the `vmctl user
 machines` JSON, and each refused request's status code and body. Once: the
 two sanction receipts and the disarm receipt, the H-C22 text, the staged
 file's SHA-256 (F), the two kernels' package versions and `/boot` names (K),
-both boot IDs, the continuity markers before and after F.5 and K.5, and the
+both boot IDs, the continuity markers before and after F.5, the K.5
+refusal's status code and body, and the
 parent comparison before and after.
 
 ## Teardown
@@ -317,7 +337,8 @@ checkout. A changed file needs review and a new row before it is sent.
 ## Validation of this page
 
 The `path:line` citations were checked against `codex/network-retention-integration`
-at `b70c904d`. Nothing was run on any host. The observer and its tests ran
+at `b70c904d`; the K.5 citations at `3cfda9f0` (that base merged into this
+page's branch). Nothing was run on any host. The observer and its tests ran
 only on a Mac and in a container, against a fake tree
 (`scripts/lab/test_ckp22_lab02_observe.py`); its `Stack.SHA256` and
 `cpuIdentity` recomputations are checked against Go vectors in

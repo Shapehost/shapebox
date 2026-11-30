@@ -453,8 +453,9 @@ def status_valid(s):
     # internal/hoststack Status.Valid.
     if not isinstance(s, dict) or not set(s) <= set(STATUS_KEYS) or s.get('version') != 1 or type(s.get('version')) is not int:
         return False
-    # JSON null decodes as the zero value in Go.
-    bs, cs, cf = (s.get('baseline_sha256') or '', s.get('current_sha256') or '',
+    # JSON null decodes as the zero value in Go; any other non-string (0, false) is a decode error.
+    bs, cs, cf = ('' if s.get('baseline_sha256') is None else s['baseline_sha256'],
+                  '' if s.get('current_sha256') is None else s['current_sha256'],
                   [] if s.get('changed_fields') is None else s.get('changed_fields'))
     if not isinstance(bs, str) or not isinstance(cs, str) or not isinstance(cf, list):
         return False
