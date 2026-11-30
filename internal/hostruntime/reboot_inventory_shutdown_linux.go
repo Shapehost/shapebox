@@ -34,9 +34,6 @@ import (
 // nor infers guest or filesystem state beyond what S already records.
 const persistentShutdownFamily = "persistent-shutdown"
 
-// persistentDeletionFamily stays refused by name (RecoveryRefusalDeletedOwnerHistory).
-const persistentDeletionFamily = "persistent-deletions"
-
 // shutdownRecordBound bounds one record; ShutdownEvidence with both
 // filesystem proofs encodes to well under 4 KiB.
 const shutdownRecordBound = 65536
