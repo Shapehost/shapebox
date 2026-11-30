@@ -80,7 +80,7 @@ func (s *Reader) PublicationTrace(ctx context.Context, id string) (PublicationTr
 		if e != nil {
 			return false, e
 		}
-		if st.Mode&unix.S_IFMT != kind {
+		if uint32(st.Mode)&unix.S_IFMT != kind {
 			return false, ErrStore
 		}
 		return true, nil
