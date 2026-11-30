@@ -101,6 +101,7 @@ type fakeShell struct {
 	delay    int
 	pending  int
 	noEcho   bool
+	badClose bool
 	badAck   bool
 	stopAt   int
 	reads    int
@@ -160,6 +161,9 @@ func (f *fakeShell) exchange(_ context.Context, fr map[string]any) (map[string]a
 		return map[string]any{"status": "running", "next_offset": float64(next), "data": enc}, nil
 	case "close":
 		f.closed = true
+		if f.badClose {
+			return map[string]any{"status": "running"}, nil
+		}
 		return map[string]any{"status": "closed"}, nil
 	}
 	return nil, errors.New("unknown op")
@@ -309,7 +313,7 @@ func (s *rfbServer) serve(c net.Conn) {
 	}
 	binary.BigEndian.PutUint32(si[20:], name)
 	c.Write(si)
-	if name <= 256 {
+	if name <= 4096 {
 		c.Write(bytes.Repeat([]byte{'n'}, int(name)))
 	}
 	outstanding := 0
@@ -407,6 +411,23 @@ func TestRFBHandshakeRefusals(t *testing.T) {
 	d, e := pipeDisplay(t, s)
 	if e != nil || d.width != maxDesktopWidth || d.height != maxDesktopHeight || d.bpp != 16 {
 		t.Fatal(d, e)
+	}
+}
+
+func TestHitsIgnoresUpdatesStartedBeforeTheEvent(t *testing.T) {
+	t0 := time.Unix(100, 0)
+	at := update{header: t0, rects: []rect{{0, 0, 2, 2}, {90, 90, 4, 4}}}
+	if !hits(at, t0, 100, 100) {
+		t.Fatal("update at t0 with a near rectangle missed")
+	}
+	early := at
+	early.header = t0.Add(-time.Nanosecond)
+	if hits(early, t0, 100, 100) {
+		t.Fatal("update that began before the event counted")
+	}
+	far := update{header: t0.Add(time.Millisecond), rects: []rect{{0, 0, 2, 2}}}
+	if hits(far, t0, 100, 100) || hits(update{header: t0}, t0, 100, 100) {
+		t.Fatal("far or empty update counted")
 	}
 }
 
@@ -520,6 +541,8 @@ type gateway struct {
 	tickets  []map[string]any
 	mu       sync.Mutex
 	loginErr bool
+	noProto  bool // attach negotiates no subprotocol
+	badClose bool // the terminal does not confirm close
 }
 
 func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
@@ -557,7 +580,11 @@ func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
 		g.mu.Unlock()
 		reply(201, map[string]any{"ticket": "tk-" + r.URL.Path})
 	case r.URL.Path == base+"terminals/t1/attach":
-		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{TerminalProtocol}})
+		protos := []string{TerminalProtocol}
+		if g.noProto {
+			protos = nil
+		}
+		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: protos})
 		if e != nil {
 			return
 		}
@@ -569,7 +596,7 @@ func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
 			c.Close(websocket.StatusPolicyViolation, "ticket")
 			return
 		}
-		sh := &fakeShell{seq: 1}
+		sh := &fakeShell{seq: 1, badClose: g.badClose}
 		ob, _ := json.Marshal(map[string]any{"status": "running", "next_sequence": 1})
 		c.Write(ctx, websocket.MessageText, ob)
 		for {
@@ -699,6 +726,17 @@ func TestEndToEndFailuresEmitIncompleteReceipts(t *testing.T) {
 	if code != 2 || r.Stage != "configuration" || r.Completed {
 		t.Fatal(r)
 	}
+	g.noProto = true
+	code, r, _ = runWith(t, g, ca, nil)
+	if code != 1 || r.Stage != "attach" || !strings.Contains(r.Error, "subprotocol") {
+		t.Fatal(r)
+	}
+	g.noProto, g.badClose = false, true
+	code, r, _ = runWith(t, g, ca, nil)
+	if code != 1 || r.Stage != "close" || r.Error != "terminal close unconfirmed" || len(r.Samples) != 6 {
+		t.Fatal(r)
+	}
+	g.badClose = false
 	var out bytes.Buffer
 	if run(strings.NewReader(""), &out) != 2 || !strings.Contains(out.String(), "missing configuration") {
 		t.Fatal(out.String())

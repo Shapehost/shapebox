@@ -754,6 +754,21 @@ func near(r rect, x, y int) bool {
 	return r.x <= x+pointerBox && x-pointerBox < r.x+r.w && r.y <= y+pointerBox && y-pointerBox < r.y+r.h
 }
 
+// hits reports whether an update that started arriving at or after t0 has a
+// rectangle near (x, y). An update already arriving before the event cannot
+// show it, whatever it covers.
+func hits(u update, t0 time.Time, x, y int) bool {
+	if u.header.Before(t0) {
+		return false
+	}
+	for _, r := range u.rects {
+		if near(r, x, y) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *display) next(ctx context.Context, wait time.Duration) (update, bool, error) {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -834,13 +849,7 @@ func (d *display) measure(ctx context.Context, warmup, samples int, interval tim
 				continue
 			}
 			s.Updates++
-			hit := false
-			for _, r := range u.rects {
-				if near(r, x, y) {
-					hit = true
-				}
-			}
-			if hit && !u.header.Before(t0) {
+			if hits(u, t0, x, y) {
 				s.LatencyNS = u.header.Sub(t0).Nanoseconds()
 				s.CompleteNS = u.done.Sub(t0).Nanoseconds()
 				break
