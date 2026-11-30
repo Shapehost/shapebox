@@ -466,7 +466,31 @@ be retried after it. It changes no row, column or existing trigger, and nothing
 outside a live registration is refused. An older control plane cannot start
 against the upgraded database.
 
-Migration `0086` (typed checkpoint suspend failure, register CKP-105 follow-up
+Migration `0086` (reboot collection of a deleted owner, register CKP-99 and
+CKP-06 slice D1) adds the column `machine_reboot_collections.deletion_operation_id`
+and widens the one-authority check to three columns. It also adds the insert
+trigger `reboot_deleted_collection_authority`: a row naming a deletion is
+admitted only for a completed deletion of a deleted, released, never fenced
+machine without checkpoint history. A completed `machine_deletions` row
+becomes immutable: an `UPDATE` or `DELETE` of it fails with SQLSTATE `23514`
+and constraint `machine_deletion_history`, and a `TRUNCATE` (also through
+`CASCADE` from `machines`) with constraint `retained_history_truncate`, as for
+the 0082 guards. `CompleteDelete` writes a
+row only once, while it is incomplete, so no product path is refused. The
+migration rewrites no row. An older control plane cannot start against the
+upgraded database.
+
+Reboot registration of a root holding a deleted machine (CKP-06 D1) needs both
+halves: the control plane with migration 0086 and the helper of the same
+release. Upgrade the control plane first; an older helper still refuses the
+`persistent-deletions` family by name. Before registering a root, complete
+every pending machine delete. A delete whose helper receipt is durable but
+whose completion the control plane never recorded refuses registration with
+`deletion_pending`, and the ordinary delete path can finish it only while the
+root is not yet fenced. Collect deleted owners in the first registration after
+a reboot.
+
+Migration `0087` (typed checkpoint suspend failure, register CKP-105 follow-up
 slice S1) adds two nullable columns to `machine_checkpoints`,
 `suspend_failure` (a `jsonb` object of at most 65,536 bytes) and
 `suspend_failure_recorded_at`, two CHECKs (the pair is set together, and only
@@ -475,8 +499,8 @@ on a checkpoint with a suspend command) and a `BEFORE UPDATE` row trigger,
 failure with SQLSTATE `23514`. A node's `suspend-failure` report fills them
 once; nothing changes state, holds or reservations. It changes no existing
 row, column, constraint or trigger. An older control plane cannot start
-against the upgraded database. The number is provisional: #821 also proposes
-`0086`, and whichever merges second renumbers.
+against the upgraded database. It was proposed as `0086` and renumbered
+after #821 took that number.
 
 ## Rollback limits
 
@@ -528,6 +552,14 @@ against the upgraded database. The number is provisional: #821 also proposes
   release. A `qualification_retention_pool_occupancy` event in the helper's
   journal means the pool held at least 768 of its 1,024 allocations after a
   renewal: launches are outpacing the 24-hour keep floor.
+- **Deleted-owner collection (CKP-06 D1).** An older helper refuses a version
+  2 collection command without `cleaned_owner`. So a deleted-owner collection
+  whose intent or quarantine the newer helper already published cannot be
+  resumed by the older one, and the root stays fenced until the newer helper
+  returns. An older control plane decodes a stored deleted-owner command
+  without `deleted_owner`, so the command hash no longer matches and its
+  grants and completion are refused. Such a collection stalls, closed, until
+  the control plane is upgraded again.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))

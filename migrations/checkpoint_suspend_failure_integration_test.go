@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-// checkpointSuspendFailureVersion is this migration's number. If another
-// migration takes it first (#821 also proposes 0086), renumber the file, this
-// constant and the plan entry together.
-const checkpointSuspendFailureVersion = 86
+// checkpointSuspendFailureVersion is this migration's number. #821 took 0086
+// first, so this is 0087. If another migration takes it first, renumber the
+// file, this constant and the plan entry together.
+const checkpointSuspendFailureVersion = 87
 
 // TestCheckpointSuspendFailureMigration (CKP-105 follow-up S1, migration part
-// 1) checks the plan identity, then upgrades a version-85 schema: the two new
+// 1) checks the plan identity, then upgrades a version-86 schema: the two new
 // columns are nullable, their CHECKs and the once-only trigger exist, and no
 // other machine_checkpoints column changed. Behavior is pinned on PostgreSQL by
 // machines.TestCheckpointSuspendFailureRecordedOnce.
@@ -27,8 +27,8 @@ func TestCheckpointSuspendFailureMigration(t *testing.T) {
 	if int64(len(plan)) != Version || int64(v) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_suspend_failure" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendFailureSQL))) || SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
-	if plan[v-2].checksum != Version85SHA256 || Version85SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootNodeHeldSnapshotFenceSQL))) {
-		t.Fatal("migration 85 identity changed")
+	if plan[v-2].checksum != Version86SHA256 || Version86SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootDeletedOwnerCollectionSQL))) {
+		t.Fatal("migration 86 identity changed")
 	}
 	if e := apply(ctx, db, plan[:v-1]); e != nil {
 		t.Fatal(e)
@@ -47,7 +47,7 @@ func TestCheckpointSuspendFailureMigration(t *testing.T) {
 	after := sortedList(columns())
 	want := sortedList(before + ",suspend_failure:jsonb:YES,suspend_failure_recorded_at:timestamp with time zone:YES")
 	if after != want {
-		t.Fatalf("columns after 0086:\n%s\nwant\n%s", after, want)
+		t.Fatalf("columns after 0087:\n%s\nwant\n%s", after, want)
 	}
 	var constraints, triggers int
 	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint WHERE conrelid='machine_checkpoints'::regclass AND conname IN ('machine_checkpoint_suspend_failure_pair','machine_checkpoint_suspend_failure_command')`).Scan(&constraints); e != nil || constraints != 2 {

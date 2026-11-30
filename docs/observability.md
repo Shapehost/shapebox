@@ -122,7 +122,7 @@ read-only.
 | `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
 | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
 | `agents_cloud_checkpoint_suspending_oldest_age_seconds` | gauge | —: age of the oldest checkpoint still `suspending`, from its admission; 0 when none. A suspend grant lasts at most 30 s (CKP-105) |
-| `agents_cloud_checkpoint_suspend_failures_recorded` | gauge | —: `suspending` checkpoints with a recorded typed suspend failure (`suspend-failure`, migration 0086): the suspend can no longer succeed and stays held (CKP-105) |
+| `agents_cloud_checkpoint_suspend_failures_recorded` | gauge | —: `suspending` checkpoints with a recorded typed suspend failure (`suspend-failure`, migration 0087): the suspend can no longer succeed and stays held (CKP-105) |
 | `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 

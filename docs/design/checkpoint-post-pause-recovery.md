@@ -750,8 +750,8 @@ runbook. Those windows use a frozen release that contains the slice.
 - The cause header on the suspend 409.
 - The typed lookup answer `persistent_runtime_suspend_unsettled`.
 - The node stops after a retained cause and reports `suspend-failure` once.
-- Migration 0086, the `suspend_failure` column. The number is provisional, because #821 also
-  proposes 0086.
+- Migration 0087, the `suspend_failure` column. It was proposed as 0086 and renumbered after
+  #821 (CKP-06 D1) took 0086.
 - The `vmctl user checkpoint` field. It shows only the stage and class.
 - The alert `AgentsCloudCheckpointSuspendUnsettled`.
 
