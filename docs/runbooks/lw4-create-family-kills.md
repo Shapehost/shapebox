@@ -326,8 +326,11 @@ from the host: the helper's open fds and soft `RLIMIT_NOFILE`
 (`/proc/<MainPID>/fd`, `/proc/<MainPID>/limits`); the helper cgroup's
 `pids.current`, `memory.current` and `memory.events`; `/proc/vmstat`
 `oom_kill`; and `statvfs` of each monitored filesystem. It compares each
-pair within a fixed tolerance, because the node refreshes at most every 30 s
-([observability, node agent](../observability.md#node-agent)). It also prints
+pair within a fixed tolerance. The node caches these values and refreshes
+them at most every 30 s ([observability, node agent](../observability.md#node-agent)).
+So the payload reads the host, waits 35 s, scrapes, and reads the host again.
+A node value matches if it is within tolerance of either host read. The first
+scrape is printed only as evidence. Each observe therefore takes about 40 s. It also prints
 every launch-stage, launch-outcome and relay series for the deltas below.
 
 ```bash
@@ -418,5 +421,5 @@ reviewed [`lab-create-kill`](lw4-create-kill-tool.md) tool.
 | File | SHA-256 |
 | --- | --- |
 | `scripts/lab/lw_lab02/lw4-mem-balloon.sh` (mutating, lab fault injection) | `395d2925093d76fd0680950233f7fb74152067994f53fba679ba81127deb792f` |
-| `scripts/lab/lw_lab02/lw4-ops10-observe.sh` (read-only) | `7532102765739d4e4c67977959ac54698637d0e82b7f5db669edea4484c49c2d` |
-| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `668eda4068a25a18422527553e4dd52106ec74dd489e57d8034e07331f7b799d` |
+| `scripts/lab/lw_lab02/lw4-ops10-observe.sh` (read-only) | `ca6a9a1286b63b3543ddc0be9a4bb07656c0af09702f5feb56483eab4965f1eb` |
+| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `ef06c534b3150a74a54ab5904cb295c50c5f3dc8ebe1ebcbf659e8d42830ef21` |

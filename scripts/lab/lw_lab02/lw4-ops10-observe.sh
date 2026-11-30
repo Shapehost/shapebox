@@ -9,13 +9,16 @@
 #                                    state, runtime, checkpoint, snapshot,
 #                                    publication, scratch
 #
-# Reads: GET http://<METRICS>/metrics (bounded, twice); systemctl show of the
+# Reads: GET http://<METRICS>/metrics (bounded, twice, 35 s apart); systemctl show of the
 # helper's MainPID; /proc/<MainPID>/fd (a listing) and /proc/<MainPID>/limits;
 # the helper cgroup's pids.current, memory.current and memory.events;
 # /proc/vmstat; statvfs of each FILESYSTEMS path. It writes nothing.
-# A node value matches when it equals the host value read between the two
-# scrapes (either scrape), within the tolerance of the row: the node refreshes
-# these values at most every 30 s. Comparisons:
+# The node caches these values and refreshes them at most every 30 s (helper
+# poll and cgroup reads), so a scrape can lag the host. The payload reads the
+# host (H1), waits 35 s, scrapes (B: refreshed at least once after H1) and
+# reads the host again (H2). A node value of B matches when it is within the
+# row's tolerance of H1 or H2. The first scrape (A) is printed for evidence
+# only. Comparisons:
 #   helper_process_metrics_up                  == 1
 #   helper_max_fds    == soft "Max open files"           (exact)
 #   helper_open_fds   ~ entries of /proc/<pid>/fd        (8 or 10 %)
@@ -45,6 +48,7 @@ metrics_addr, fs_arg = sys.argv[1], sys.argv[2]
 H = '/sys/fs/cgroup/system.slice/agents-cloud-helper.service'
 MIB = 1 << 20
 SCRAPE_MAX = 4 << 20
+REFRESH_S = 35
 LINE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})? ([^ ]+)(?: [0-9]+)?$')
 KEEP = re.compile(r'^agents_cloud_node_(helper_|filesystem_|host_oom_kills_total|relay_)')
 filesystems = []
@@ -126,48 +130,51 @@ def tol(absolute, fraction):
     return lambda h: max(absolute, abs(h) * fraction)
 
 
-def compare(a, b, h):
+def compare(b, h1, h2):
     rows = []
 
-    def row(label, series, hv, tolerance=None, check=None):
-        nv = [s.get(series) for s in (a, b)]
-        if all(x is None for x in nv):
+    def row(label, series, key, tolerance=None, check=None):
+        x = b.get(series)
+        hv = [h1.get(key), h2.get(key)] if key else None
+        if x is None:
             result = 'missing'
-        elif any(x is not None and math.isnan(x) for x in nv):
+        elif math.isnan(x):
             result = 'nan'
         elif check is not None:
-            result = 'match' if any(x is not None and check(x) for x in nv) else 'differs'
+            result = 'match' if check(x) else 'differs'
         else:
-            t = tolerance(hv) if tolerance else 0
-            result = 'match' if any(x is not None and abs(x - hv) <= t for x in nv) else 'differs'
-        rows.append({'check': label, 'series': series, 'node': nv, 'host': hv, 'result': result})
+            result = 'match' if any(abs(x - v) <= (tolerance(v) if tolerance else 0) for v in hv) else 'differs'
+        rows.append({'check': label, 'series': series, 'node': x, 'host': hv, 'result': result})
 
-    row('helper poll up', 'agents_cloud_node_helper_process_metrics_up', 1, check=lambda x: x == 1)
-    row('helper max fds', 'agents_cloud_node_helper_max_fds', h['max_fds'])
-    row('helper open fds', 'agents_cloud_node_helper_open_fds', h['open_fds'], tol(8, 0.10))
+    row('helper poll up', 'agents_cloud_node_helper_process_metrics_up', None, check=lambda x: x == 1)
+    row('helper max fds', 'agents_cloud_node_helper_max_fds', 'max_fds')
+    row('helper open fds', 'agents_cloud_node_helper_open_fds', 'open_fds', tol(8, 0.10))
     row('helper goroutines', 'agents_cloud_node_helper_goroutines', None, check=lambda x: x > 0)
-    row('helper cgroup pids', 'agents_cloud_node_helper_cgroup_pids', h['cgroup_pids'], tol(4, 0.10))
-    row('helper cgroup memory', 'agents_cloud_node_helper_cgroup_memory_bytes', h['cgroup_memory'], tol(64 * MIB, 0.10))
-    row('helper cgroup oom events', 'agents_cloud_node_helper_cgroup_oom_events_total', h['cgroup_oom'])
-    row('helper cgroup oom kills', 'agents_cloud_node_helper_cgroup_oom_kills_total', h['cgroup_oom_kill'])
-    row('host oom kills', 'agents_cloud_node_host_oom_kills_total', h['host_oom_kill'])
+    row('helper cgroup pids', 'agents_cloud_node_helper_cgroup_pids', 'cgroup_pids', tol(4, 0.10))
+    row('helper cgroup memory', 'agents_cloud_node_helper_cgroup_memory_bytes', 'cgroup_memory', tol(64 * MIB, 0.10))
+    row('helper cgroup oom events', 'agents_cloud_node_helper_cgroup_oom_events_total', 'cgroup_oom')
+    row('helper cgroup oom kills', 'agents_cloud_node_helper_cgroup_oom_kills_total', 'cgroup_oom_kill')
+    row('host oom kills', 'agents_cloud_node_host_oom_kills_total', 'host_oom_kill')
     for name, _ in filesystems:
         label = '{volume="%s"}' % name
-        row('fs size ' + name, 'agents_cloud_node_filesystem_size_bytes' + label, h['fs_size_' + name])
-        row('fs free ' + name, 'agents_cloud_node_filesystem_free_bytes' + label, h['fs_free_' + name], tol(256 * MIB, 0.01))
-        row('fs inodes ' + name, 'agents_cloud_node_filesystem_free_inodes' + label, h['fs_inodes_' + name], tol(1000, 0.01))
+        row('fs size ' + name, 'agents_cloud_node_filesystem_size_bytes' + label, 'fs_size_' + name)
+        row('fs free ' + name, 'agents_cloud_node_filesystem_free_bytes' + label, 'fs_free_' + name, tol(256 * MIB, 0.01))
+        row('fs inodes ' + name, 'agents_cloud_node_filesystem_free_inodes' + label, 'fs_inodes_' + name, tol(1000, 0.01))
     return rows
 
 
 try:
     first = scrape()
-    h = host()
+    h1 = host()
+    time.sleep(REFRESH_S)
     second = scrape()
+    h2 = host()
 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
     doc['failure'] = '%s: %s' % (type(e).__name__, str(e)[:200])
     finish(3, 'refused')
-doc['host'] = h
-doc['comparisons'] = rows = compare(first, second, h)
+doc['host'], doc['host_after'] = h1, h2
+doc['first_scrape'] = {k: v for k, v in sorted(first.items()) if not k.startswith('agents_cloud_node_relay_')}
+doc['comparisons'] = rows = compare(second, h1, h2)
 doc['mismatches'] = sum(1 for r in rows if r['result'] != 'match')
 doc['all_match'] = doc['mismatches'] == 0
 doc['launch'] = {k: v for k, v in sorted(second.items())

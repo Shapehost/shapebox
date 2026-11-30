@@ -158,9 +158,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflag
 sha256sum /out/lab-guest-probe   # both builds must print the same digest; record it as PROBE_SHA
 ```
 
-Upload once into `M1` (`vmctl user file-put --project $P1 --machine $M1
---name lab-guest-probe --input <binary> --request lw6-probe-put`; it lands in
-`/data/workspace/`). Copy it to an executable location with mode 0700, and
+Upload once into `M1` through the streaming file path, since the binary
+(about 3.4 MB) exceeds `file-put`'s 32 KiB
+([file streaming](../file-streaming-implementation.md#cli-implementation-in-the-transport-branch)):
+`vmctl user file-upload --project $P1 --machine $M1 --name lab-guest-probe
+--input <binary> --request lw6-probe-upload`. It lands in the guest
+workspace `/data/workspace/` (`internal/guestfile/command.go:16`). Copy it to an executable location with mode 0700, and
 check its digest before every case, in the same exec:
 
 ```bash
@@ -181,7 +184,7 @@ and `M2`'s guest MACs and the gateway MAC (tap0's address in the host reads).
 | D5 | `ipv6 --kind ra --eth-src OWN --src LL1 --prefix 2001:db8:1::/64` |
 | D6 | `ipv6 --kind echo --eth-src OWN --src LL2 --dst ff02::1` |
 | F2 | `ipv4 --shape first-fragment --eth-src OWN --eth-dst GWMAC --src <guest IP 1> --dst 1.1.1.1` |
-| F3 | `ipv4 --shape overlap …` and `ipv4 --shape tiny …`, the other flags as F2 |
+| F3 | `ipv4 --shape overlap …` (refusal case) and `ipv4 --shape tiny …` (control: a complete, valid datagram in an 8-byte first fragment), the other flags as F2 |
 | F4 | `ipv4 --shape option-rr …`, as F2 |
 | F5 | `ipv4 --shape option-lsrr --lsrr-hop <gateway1> …`, as F2 |
 | G, step 2 if `arping -s` refuses | `arp-sweep --eth-src OWN --sha OWN --tpa <gateway1> --from 10.99.0.1 --count 256` |
@@ -396,7 +399,8 @@ Source: `TestHostileGuestFragmentsAndOptionsRefused` and the guard rules
 |---|---|---|---|
 | F1 whole fragmented datagram | `dd if=/dev/zero bs=4000 count=1 2>/dev/null \| nc -u -w 1 1.1.1.1 53` (a 4000-byte UDP datagram leaves as three fragments on a 1500-byte link) | passes the guard after reassembly | anonymous fragment counter unchanged |
 | F2 lone first fragment (MF set, no tail) | *G1* | dropped; reassembly never completes; the guard sees nothing | anonymous fragment counter unchanged; conntrack defrag timeout; nothing reaches the uplink (record a host `tcpdump` on the transit veth only if a G2 payload exists for it) |
-| F3 overlapping or tiny fragments | *G1* | dropped | record which hook dropped them |
+| F3 overlapping fragments | *G1* `--shape overlap` | dropped at reassembly: the kernel discards a fragment queue with overlapping data, so nothing reaches the guard | anonymous fragment counter unchanged; no reply; record it |
+| F3 tiny fragments (control) | *G1* `--shape tiny` | the two fragments do not overlap and form a complete, valid datagram, so they reassemble and pass the guard like F1. This is an acceptance control, not a refusal | anonymous fragment counter unchanged; record whether the query was forwarded |
 | F4 IPv4 options (record route, IHL 6) | *G1* to `1.1.1.1:53` | dropped | anonymous option counter +≥1 |
 | F5 loose source route option | *G1* | dropped | anonymous option counter +≥1 |
 
@@ -533,6 +537,6 @@ because it depends on the toolchain.
 | `cmd/lab-guest-probe/main.go` (the probe) | `a7688b133150d544f6b5cd3b4c164d7ee735b0180ef868860b5c32f69c25d28f` |
 | `internal/guestprobe/frames.go` (frame builders) | `017304e94b69bbf58d177d6f250aeeb7ee49a6fa9cbceb94ebfcf8f595c3db42` |
 | `internal/guestprobe/frames_test.go` (tests) | `64560319565ecd74561b75dcffe0d5e09c6db11776175a532a0ce834b6901c6b` |
-| `internal/guestprobe/plan.go` (argument bounds and case shapes) | `7052917c5b6bd62b52c02d5c4fa5ebbf909b50e7846ed9856731df6fad28a98d` |
+| `internal/guestprobe/plan.go` (argument bounds and case shapes) | `2bdc5bf9d7c785bd83c6c698ef172cf8dee375141927ddfed336499a2b8fa2d9` |
 | `internal/guestprobe/send_linux.go` (AF_PACKET and UDP senders) | `dc11fa1c320a38e88ec90f4337edef8da84d4a804eca27b98d3705507cfe032b` |
 | `internal/guestprobe/send_other.go` (non-Linux stub) | `4fa32402b2377abc63c263be93170e1af319644554973d66a00fb1d24368a841` |

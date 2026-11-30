@@ -261,6 +261,11 @@ class Ops10Fixture(Fixture):
     def fs(self):
         return 'state=%s,runtime=%s' % (self.state, self.rt)
 
+    def compose(self, name, values):
+        t = Fixture.compose(self, name, values)
+        assert t.count('REFRESH_S = 35\n') == 1
+        return t.replace('REFRESH_S = 35\n', 'REFRESH_S = %s\n' % getattr(self, 'refresh', 0.05))
+
     def metrics(self):
         v = {'agents_cloud_node_helper_process_metrics_up': 1, 'agents_cloud_node_helper_max_fds': 65536, 'agents_cloud_node_helper_open_fds': 35,
              'agents_cloud_node_helper_goroutines': 41, 'agents_cloud_node_helper_cgroup_pids': 12,
@@ -345,6 +350,39 @@ class Ops10(unittest.TestCase):
             self.assertEqual([k for k, v in rows.items() if v != 'match'], [check])
             self.assertFalse(d['all_match'])
             self.assertEqual(d['mismatches'], 1)
+
+    def test_a_refresh_between_host_reads_is_matched(self):
+        f = Ops10Fixture(self)
+        calls = {'n': 0}
+
+        def stale_then_fresh(x):
+            calls['n'] += 1
+            return x if calls['n'] > 1 else 999  # the first scrape still holds an old value
+        f.dev = {'agents_cloud_node_helper_open_fds': lambda x: stale_then_fresh(37)}
+        d = f.observe()
+        self.assertTrue(d['all_match'], d['comparisons'])
+        self.assertEqual(d['first_scrape']['agents_cloud_node_helper_open_fds'], 999)
+        f2 = Ops10Fixture(self)
+        calls['n'] = 0
+        f2.dev = {'agents_cloud_node_helper_open_fds': lambda x: 37 if calls.__setitem__('n', calls['n'] + 1) or calls['n'] == 1 else 999}
+        self.assertEqual(self.rows(f2.observe())['helper open fds'], 'differs')
+
+    def test_a_host_change_during_the_wait_matches_the_second_host_read(self):
+        f = Ops10Fixture(self)
+        f.refresh = 0.6
+        pids = f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/pids.current'
+        calls = {'n': 0}
+
+        def after_change(x):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                threading.Timer(0.3, lambda: pids.write_text('30\n')).start()
+                return 12
+            return 30
+        f.dev = {'agents_cloud_node_helper_cgroup_pids': after_change}
+        d = f.observe()
+        self.assertEqual((d['host']['cgroup_pids'], d['host_after']['cgroup_pids']), (12, 30))
+        self.assertEqual(self.rows(d)['helper cgroup pids'], 'match', d['comparisons'])
 
     def test_within_tolerance_and_nan_and_missing(self):
         f = Ops10Fixture(self)

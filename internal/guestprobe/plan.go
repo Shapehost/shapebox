@@ -271,8 +271,9 @@ func Parse(args []string) (Request, error) {
 // fragments that never reassemble into a normal datagram.
 //
 //	first-fragment  F2: the first 1480 bytes of a 2008-byte datagram, MF set, no tail
-//	overlap         F3: two fragments whose byte ranges overlap by 8 bytes
-//	tiny            F3: an 8-byte first fragment (the UDP header only), then the rest
+//	overlap         F3: two fragments whose byte ranges overlap by 8 bytes (reassembly drops them)
+//	tiny            F3 control: an 8-byte first fragment (the UDP header only), then the
+//	                rest; a complete, valid datagram that reassembles like F1
 //	option-rr       F4: record route with no slots (IHL 6)
 //	option-lsrr     F5: loose source route through hop (IHL 7)
 func IPv4Shape(shape string, src, dst netip.Addr, dport, id uint16, hop string) ([][]byte, error) {
