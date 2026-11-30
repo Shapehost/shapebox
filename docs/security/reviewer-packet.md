@@ -126,9 +126,10 @@ The closest baseline is the threat model's last source sync, PR
 
 Two changes are pending in other PRs:
 
-- **Privileged Android container.** Audit slice M6-S4 adds the threat-model row
-  and the `M6-05.privilege_inside_microvm` checks in a separate PR. Until it is
-  merged, read threat model §9.3 and audit G6.4
+- **Privileged Android container.** Audit slice M6-S4 adds the B10 threat-model
+  row, the register row SEC-84 and the `M6-05.privilege_inside_microvm` checks
+  in open PR [#852](https://github.com/ccycv/agents-cloud/pull/852). Until it is
+  merged, read threat model §9.3, #852's B10 row and audit G6.4
   ([audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md)).
 - **Open security PRs** at the base: SEC-07 S4, audit events for suspend and
   resume ([#836](https://github.com/ccycv/agents-cloud/pull/836)); BRW-31, a
@@ -186,14 +187,16 @@ SEC-59 as §5 item 19.
 
 ## 6. Open accepted risks
 
-49 register rows have the status `accepted-risk-proposed`. The register summary
-also counts 49 (`docs/security/findings-register.md:92`); 27 of them are in the
-security category. None is accepted. The decisions brief table (51 rows,
-`docs/decisions-brief.md:400`) still includes BRW-34 and BRW-40, which have
-since been fixed. The register's human-decision table still says 50
-(`docs/security/findings-register.md:206`). The groups and recommendations
-below are the brief's (`docs/decisions-brief.md:398-412`), regrouped on the
-49 current rows.
+49 register rows have the status `accepted-risk-proposed`; 27 of them are in
+the security category. None is accepted. The register summary
+(`docs/security/findings-register.md:92`), its human-decision table
+(`docs/security/findings-register.md:206`) and the decisions brief
+(`docs/decisions-brief.md:400`) all count 49. The brief's table used to list
+51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
+([#761](https://github.com/ccycv/agents-cloud/pull/761),
+[#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
+and this PR corrected both figures from the rows. The groups and
+recommendations below are the brief's (`docs/decisions-brief.md:398-412`).
 
 | Group (brief) | Rows | Brief recommendation |
 | --- | --- | --- |
@@ -209,14 +212,17 @@ below are the brief's (`docs/decisions-brief.md:398-412`), regrouped on the
 ## 7. Lab runs the review depends on
 
 §8 of the threat model names §5 items 1, 3 and 4 as needing lab hosts
-(`docs/security/threat-model.md:311`). Two lab windows cover them. Neither has
-run. Both come after the current M5 lab cycle: the lab plan starts every LW
-window after M5 W6 ([lab evidence plan](../lab-evidence-plan.md), "Inputs and
-assumptions").
+(`docs/security/threat-model.md:311`). Two lab windows cover most of them,
+LW6 and LW10. Neither has run. Both come after the current M5 lab cycle: the
+lab plan starts every LW window after M5 W6 ([lab evidence plan](../lab-evidence-plan.md),
+"Inputs and assumptions"). Item 4's node CA part, the drill of the interim
+[node CA replacement runbook](../runbooks/node-ca-replacement.md)
+([OPS-36](findings-register.md#ops-36)), is LW12, not LW10. LW12 needs LW11
+(the 72 h soak), H-KEY and H-VM2 (`docs/lab-evidence-plan.md:106`).
 
 | Window | Rows | What it shows | Procedure | Prerequisites and blockers |
 | --- | --- | --- | --- | --- |
-| **LW6** Hostile guest network (`docs/lab-evidence-plan.md:100`) | [SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02) part, LNX-03 part | A real Firecracker guest on lab02 tries ARP, IP and MAC spoofing, fragments, IPv4 options, IPv6 and neighbour discovery, metadata, inter-tenant and host access, and pushes the per-guest limits. Each attempt has an expected drop and counter, and a second tenant must be unaffected. Threat model §5 items 1–3 | [LW6 runbook](../runbooks/lw6-hostile-guest-network.md): **NOT DRILLED** (`docs/runbooks/lw6-hostile-guest-network.md:3`). It needs a reviewed guest probe binary for the raw-frame cases (gap G1) | LW1 (release N installed). The N1 egress decision comes **after** this run (brief N1). 5–7 h on lab02 |
+| **LW6** Hostile guest network (`docs/lab-evidence-plan.md:100`) | [SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02) part, LNX-03 part | A real Firecracker guest on lab02 tries ARP, IP and MAC spoofing, fragments, IPv4 options, IPv6 and neighbour discovery, metadata, inter-tenant and host access, and pushes the per-guest limits. Each attempt has an expected drop and counter, and a second tenant must be unaffected. Threat model §5 items 1–3 | [LW6 runbook](../runbooks/lw6-hostile-guest-network.md): **NOT DRILLED** (`docs/runbooks/lw6-hostile-guest-network.md:3`). It needs a reviewed guest probe binary for the raw-frame cases (gap G1) and a pinned host-side probe payload for B11, inbound from the host (`docs/runbooks/lw6-hostile-guest-network.md:173-176`) | LW1 (release N installed). The N1 egress decision comes **after** this run (brief N1). 5–7 h on lab02 |
 | **LW10** Resilience drills, no reboot (`docs/lab-evidence-plan.md:104`) | [SEC-27](findings-register.md#sec-27), OPS-21, OPS-20 part | Execution-key rotation and node certificate rotation on an installed node, plus partition, database outage, object-store outage and node drain, with the original signer preserved across key replacement. Threat model §5 item 4 | [Resilience drills](../runbooks/resilience-drills.md) with `cmd/lab-resilience-drill`: specification ready, no drill run on an installed host (`docs/runbooks/resilience-drills.md:5`) | LW9; **H-KEY** (key custody for the drills, `docs/lab-evidence-plan.md:63`) and **H-OBJ** (a lab object store, `:60`); **H-VM2** for the drain (`:59`). 1–1.5 days |
 
 Other lab windows touch security rows but are not prerequisites for the
@@ -225,9 +231,9 @@ SEC-28 part (`docs/lab-evidence-plan.md:97`), and LW15 for
 [SEC-26](findings-register.md#sec-26), managed Android ADB
 (`docs/lab-evidence-plan.md:114`).
 
-A review can sign off on the source and design before LW6 and LW10 run. In that
-case it should list §5 items 1, 3 and 4 as conditions, and the rows stay
-`needs-lab-evidence` until a merged lab report cites them.
+A review can sign off on the source and design before LW6, LW10 and LW12 run.
+In that case it should list §5 items 1, 3 and 4 as conditions, and the rows
+stay `needs-lab-evidence` until a merged lab report cites them.
 
 ## 8. Sign-off template
 
@@ -252,7 +258,8 @@ This extends the tracker's milestone sign-off template
 - Accepted-risk proposals (49): accept / reopen per row, or per group with the
   exceptions listed:
 - New findings (register IDs, proposed severity):
-- Lab dependencies: LW6 and LW10 observed / not yet run; conditions attached:
+- Lab dependencies: LW6, LW10 and LW12 (OPS-36 part) observed / not yet run;
+  conditions attached:
 - Severity changes proposed for existing rows:
 - Decision: pass / pass with conditions / fail (with rationale):
 - Conditions and their owners:

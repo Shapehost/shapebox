@@ -177,7 +177,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 
 ### B10 Android ADB surface (source and local-test evidence only)
 
-Source and local-test evidence from PR #324 (M6-05/M6-03). Nothing here has run on a managed Android node; see `docs/android-limitations-and-fork.md`. The privileged Android container (`--privileged`, created by the guest's Docker at `internal/androidruntime/startup.go:180`) and the microVM boundary it relies on get their own row from audit slice M6-S4, in a separate PR. This refresh does not duplicate that row (§9.3).
+Source and local-test evidence from PR #324 (M6-05/M6-03). Nothing here has run on a managed Android node; see `docs/android-limitations-and-fork.md`. The privileged Android container (`--privileged`, created by the guest's Docker at `internal/androidruntime/startup.go:180`) and the microVM boundary it relies on get their own B10 row from audit slice M6-S4 in open PR [#852](https://github.com/ccycv/agents-cloud/pull/852), with the new row SEC-84. This refresh does not duplicate that row (§9.3).
 
 | STRIDE | Threat | Status | Mitigation / evidence |
 |---|---|---|---|
@@ -381,10 +381,13 @@ tenant microVM (B5), not the container. The
 [M6/M7 exit-gate audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md) (G6.4)
 found no explicit assertion of that boundary and no threat-model row for it.
 Its slice M6-S4 adds both: observer and driver checks
-`M6-05.privilege_inside_microvm`, and the threat-model row, marked P (lab
-pending). That work is in a separate PR. This refresh links to it instead of
-writing a second row. Until the row is merged, a reviewer should read B5 and
-B10 together with audit G6.4.
+`M6-05.privilege_inside_microvm`, and the B10 row "Privileged in-guest Android
+container reaches the host", marked P (lab pending), with the register row
+SEC-84 (needs-lab-evidence, high). That work is in PR
+[#852](https://github.com/ccycv/agents-cloud/pull/852), open at the time of
+this refresh. This refresh links to it instead of writing a second row. Until
+#852 is merged, a reviewer should read B5 and B10 together with audit G6.4 and
+#852's B10 row.
 
 ### 9.4 Fixed SEC and BRW rows that §1–§8 do not name
 
@@ -422,7 +425,7 @@ surfaces. They do not change a threat row.
 |---|---|---|
 | Actor list and trust assumptions | §2; the matrix shows that a platform admin without membership is refused on every project route (B1 T row) | The reviewer's confirmation |
 | F1 convention (403, 404, `*_denied`) | §6 F1, asserted per route by the matrix ([SEC-18](findings-register.md#sec-18) fixed) | Confirmation |
-| §5 items 1–6 as M7-03 exit criteria | Items 1 and 2: rule-level and container-kernel tests (B7). Item 3: source and local load tests. Item 4: §5 item 4. Item 5: source rules only. Item 6: none | Items 1, 3 (guest limits) and 4 need lab runs: LW6 ([SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02)) and LW10 ([SEC-27](findings-register.md#sec-27)). Item 2 needs the N1 decision. Items 5 and 6 need D-04 and D-05 (decisions brief N4, S1) |
+| §5 items 1–6 as M7-03 exit criteria | Items 1 and 2: rule-level and container-kernel tests (B7). Item 3: source and local load tests. Item 4: §5 item 4. Item 5: source rules only. Item 6: none | Items 1, 3 (guest limits) and 4 need lab runs: LW6 ([SEC-25](findings-register.md#sec-25), [SEC-02](findings-register.md#sec-02)), LW10 ([SEC-27](findings-register.md#sec-27)) and, for item 4's node CA replacement drill, LW12 ([OPS-36](findings-register.md#ops-36)). Item 2 needs the N1 decision. Items 5 and 6 need D-04 and D-05 (decisions brief N4, S1) |
 | Matrix guard in local validation for every dispatcher change | `TestAuthzMatrixCoversEveryDispatcherRoute`, `TestAuthzNodeMatrixCoversEveryNodeRoute`, `methods-match-dispatcher` (B1 E row, §5 items 7 and 13) | No hosted CI or branch protection ([GOV-01](findings-register.md#gov-01), PR #697) |
 | Default stream shares and login bucket sizes | B1 D and B2 D rows; [local measurements](../reports/m7-03-request-limits-2026-11-18.md) | No installed-host load data ([SEC-28](findings-register.md#sec-28); LW3 and LW7) |
 | Request-limit defaults, the 50 % node relay share, refusing untrusted forwarding headers | [Request limits](../operator/request-limits.md); B1 request-flood row | Confirmation; untuned defaults |
