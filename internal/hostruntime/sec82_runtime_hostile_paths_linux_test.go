@@ -144,3 +144,68 @@ var sec82AncestorRaceDefects = map[string]string{
 func TestSEC82AncestorAndRootRacesAgainstHelperReaders(t *testing.T) {
 	hostpathtest.RunAncestorRaces(t, append(sec65Readers(), sec82Readers()...), sec82AncestorRaceDefects)
 }
+
+// SEC-85: entries() refuses a fleet directory or workspace that is no longer
+// the directory NewPersistentFleet checked: a symlink, another owner's
+// directory, or one that is group- or other-writable. The restored tree reads
+// again.
+func TestSEC85FleetEntriesRefuseReplacedDirectories(t *testing.T) {
+	fx := sec82FleetRoutesReader(t)
+	fleet := filepath.Join(fx.Root, "fleet")
+	if err := fx.Read(); err != nil {
+		t.Fatal("control", err)
+	}
+	moved := filepath.Join(filepath.Dir(fx.Root), "moved")
+	cases := []struct {
+		name          string
+		root          bool
+		plant, revert func() error
+	}{
+		{name: "fleet-symlink", plant: func() error {
+			if err := os.Rename(fleet, moved); err != nil {
+				return err
+			}
+			return os.Symlink(moved, fleet)
+		}, revert: func() error {
+			if err := os.Remove(fleet); err != nil {
+				return err
+			}
+			return os.Rename(moved, fleet)
+		}},
+		{name: "workspace-symlink", plant: func() error {
+			if err := os.Rename(fx.Root, moved); err != nil {
+				return err
+			}
+			return os.Symlink(moved, fx.Root)
+		}, revert: func() error {
+			if err := os.Remove(fx.Root); err != nil {
+				return err
+			}
+			return os.Rename(moved, fx.Root)
+		}},
+		{name: "fleet-group-writable", plant: func() error { return os.Chmod(fleet, 0o770) }, revert: func() error { return os.Chmod(fleet, 0o700) }},
+		{name: "workspace-other-writable", plant: func() error { return os.Chmod(fx.Root, 0o702) }, revert: func() error { return os.Chmod(fx.Root, 0o700) }},
+		{name: "fleet-foreign-owner", root: true, plant: func() error { return os.Lchown(fleet, 65534, 65534) }, revert: func() error { return os.Lchown(fleet, os.Getuid(), os.Getgid()) }},
+		{name: "workspace-foreign-owner", root: true, plant: func() error { return os.Lchown(fx.Root, 65534, 65534) }, revert: func() error { return os.Lchown(fx.Root, os.Getuid(), os.Getgid()) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.root && os.Geteuid() != 0 {
+				t.Skip("needs root")
+			}
+			if err := c.plant(); err != nil {
+				t.Fatal(err)
+			}
+			err := fx.Read()
+			if rerr := c.revert(); rerr != nil {
+				t.Fatal(rerr)
+			}
+			if !errors.Is(err, ErrRecoveryRequired) {
+				t.Errorf("entries over a %s: %v, want ErrRecoveryRequired", c.name, err)
+			}
+			if err = fx.Read(); err != nil {
+				t.Errorf("restored tree: %v", err)
+			}
+		})
+	}
+}
