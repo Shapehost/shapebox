@@ -37,6 +37,16 @@ LATENCY_MARGIN = 2.0
 RSS_ALERT_MARGIN = 1.5
 SOAK_WORKERS = 2
 START_SKEW_SECONDS = 5.0
+# Report checks on shared targets (internal/soak/report.go Evaluate). With
+# several harness processes they are valid only for the harness that finished
+# last; for the others they are informational (docs/runbooks/lab-load-test.md,
+# "Several tenants in one process"). Every other check counts for every tenant.
+SHARED_CHECKS = frozenset({
+    "leak_checks", "active_operations", "active_sessions",
+    "open_streams", "open_fds", "goroutines", "series_refused",
+    "resident_growth_ratio", "gc_pause_p99", "helper_processes",
+})
+SHARED_PREFIXES = ("reserved_", "holds_", "disk_free_")
 HARDWARE_NOTE = (
     "Every value comes from a single nested-VM host (lab02) with a test signing key. "
     "It is not reference hardware (OPS-02, LW18)."
@@ -60,10 +70,10 @@ def _load(path):
     return value
 
 
-def _ts(value, where):
+def _ts(value, where, what="start"):
     """Parse an RFC 3339 time (Go's encoding) to seconds since the epoch."""
     if not isinstance(value, str) or not value:
-        raise ReceiptError(f"{where}: missing start time")
+        raise ReceiptError(f"{where}: missing {what} time")
     text = value.replace("Z", "+00:00")
     m = re.match(r"^(.*T\d\d:\d\d:\d\d)(\.\d+)?(.*)$", text)
     if m:
@@ -72,7 +82,7 @@ def _ts(value, where):
     try:
         return datetime.fromisoformat(text).timestamp()
     except ValueError:
-        raise ReceiptError(f"{where}: bad start time {value!r}") from None
+        raise ReceiptError(f"{where}: bad {what} time {value!r}") from None
 
 
 class Tenant:
@@ -99,6 +109,13 @@ class Tenant:
             n += int((a.get("errors") or {}).get(CAPACITY_REFUSAL, 0))
         return n
 
+    def failed_checks(self):
+        return [c.get("name", "") for c in self.report.get("checks") or [] if c.get("status") == "fail"]
+
+
+def shared_check(name):
+    return name in SHARED_CHECKS or name.startswith(SHARED_PREFIXES)
+
 
 class Step:
     def __init__(self, number, tenants):
@@ -109,8 +126,29 @@ class Step:
     def name(self):
         return f"L{self.number}"
 
+    def last(self):
+        """Tenants whose run finished last; their shared-target checks count."""
+        ends = {t.number: _ts(t.run.get("finished"), t.rel + "/run.json", "finish") for t in self.tenants}
+        latest = max(ends.values())
+        return {n for n, e in ends.items() if e == latest}
+
+    def failures(self):
+        """(authoritative, informational) lists of (tenant, check) failures."""
+        last = self.last()
+        auth, info = [], []
+        for t in self.tenants:
+            names = t.failed_checks()
+            if not names and t.report.get("pass") is not True:
+                names = ["pass"]  # a failed report without a failed check is not explained
+            for name in names:
+                if shared_check(name) and t.number not in last:
+                    info.append((t, name))
+                else:
+                    auth.append((t, name))
+        return auth, info
+
     def passed(self):
-        return all(t.report.get("pass") is True for t in self.tenants)
+        return not self.failures()[0]
 
     def refusals(self):
         return sum(t.refusals() for t in self.tenants)
@@ -262,16 +300,21 @@ def build(steps, cp_target="control-plane"):
         "Nothing here is a supported limit until the owner answers each row (D-06)."
     )
     lines += ["", "## Ladder", ""]
-    lines.append("| Step | Tenants | Reports pass | `api_no_capacity` | Peak running machines | Start skew s |")
-    lines.append("| --- | --- | --- | --- | --- | --- |")
+    lines.append("| Step | Tenants | Failed checks | Informational failures | `api_no_capacity` | Peak running machines | Start skew s |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- |")
     notes = []
     for s in steps:
         peak = _max_by(s.tenants, lambda t: (t.report.get("capacity") or {}).get("peak_running_machines"))
         skew = s.start_skew()
+        auth, info = s.failures()
         lines.append(
-            f"| {s.name} | {len(s.tenants)} | {'yes' if s.passed() else 'no'} | {s.refusals()} | "
+            f"| {s.name} | {len(s.tenants)} | {len(auth)} | {len(info)} | {s.refusals()} | "
             f"{_fmt(peak[0]) if peak else '—'} | {_fmt(skew)} |"
         )
+        for kind, items in (("failed", auth), ("informational (shared-target check of a harness that did not finish last)", info)):
+            if items:
+                names = ", ".join(f"t{t.number} `{n}`" for t, n in items)
+                notes.append(f"{s.name} {kind}: {names}.")
         if skew > START_SKEW_SECONDS:
             notes.append(f"{s.name}: tenants started {_fmt(skew)} s apart (runbook: within {START_SKEW_SECONDS:g} s).")
     lines.append("")
@@ -355,18 +398,19 @@ def build(steps, cp_target="control-plane"):
                 row(f"`gc_pause_p99`, `{target}`", measured, f"{float(tol):g} s (soak tolerance)", "the soak tolerance if below it")
             else:
                 row(f"`gc_pause_p99`, `{target}`", measured, f"— (above the {float(tol):g} s tolerance: owner decides)", "the soak tolerance if below it")
+        rule = "the 72 h run must stay under capacity: `max_machines` sums to the machine proposal"
         if machines is None or machines < 1:
-            row("Soak concurrency for LW11", "—", "— (no machine proposal)", "the 72 h run must stay under capacity")
+            row("Soak concurrency for LW11", "—", "— (no machine proposal)", rule)
+        elif machines < tenants:
+            row("Soak concurrency for LW11", "—", f"— ({machines} proposed machines for {tenants} tenants: owner decides)", rule)
         else:
-            each = math.ceil(machines / tenants)
-            row(
-                "Soak concurrency for LW11",
-                "—",
-                f"{tenants} tenants, `max_machines` {each} each, `workers` {SOAK_WORKERS} each",
-                "the 72 h run must stay under capacity",
-            )
+            q, r = divmod(machines, tenants)
+            split = f"`max_machines` {q} each" if r == 0 else f"`max_machines` {q + 1} for {r} and {q} for {tenants - r} (total {machines})"
+            row("Soak concurrency for LW11", "—", f"{tenants} tenants, {split}, `workers` {SOAK_WORKERS} each", rule)
     lines += ["", HARDWARE_NOTE]
     lines.append(
+        "A step passes when no report has a failed check that counts for it: shared-target checks "
+        "count only for the harness that finished last. "
         "Latency rows take the worst tenant's p99, because per-tenant quantiles cannot be merged. "
         "`gc_pause_p99` is the final sample's value; the report keeps no worst sample."
     )

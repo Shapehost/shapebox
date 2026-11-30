@@ -36,12 +36,13 @@ def report(run_id, *, passed=True, peak=4, create=30.0, suspend=6.0, resume=8.0,
         ],
         "capacity": {"peak_running_machines": peak},
         "trends": [{"target": t, "metric": cp.RSS_METRIC, "max": v} for t, v in rss.items()],
-        "checks": [{"name": "gc_pause_p99", "target": t, "final": v} for t, v in gc.items()],
+        "checks": [{"name": "action_failure_ratio", "status": "pass" if passed is True else "fail"}]
+        + [{"name": "gc_pause_p99", "target": t, "final": v} for t, v in gc.items()],
     }
 
 
-def run_json(run_id, started="2026-12-10T10:00:00Z", gc_tol=0.1):
-    r = {"run_id": run_id, "started": started}
+def run_json(run_id, started="2026-12-10T10:00:00Z", gc_tol=0.1, finished="2026-12-10T10:30:00Z"):
+    r = {"run_id": run_id, "started": started, "finished": finished}
     if gc_tol is not None:
         r["tolerances"] = {"gc_pause_p99_seconds": gc_tol}
     return r
@@ -113,7 +114,7 @@ class CapacityPointTests(unittest.TestCase):
         lad.put(1, 1, report("b", peak=8, errors={"api_no_capacity": 1}))
         text, _ = lad.build()
         self.assertIn("**Capacity point: L0**", text)
-        self.assertIn("| L1 | 1 | yes | 1 |", text)
+        self.assertIn("| L1 | 1 | 0 | 0 | 1 |", text)
 
     def test_refusals_counted_across_actions_and_tenants(self):
         lad = Ladder(self)
@@ -122,14 +123,14 @@ class CapacityPointTests(unittest.TestCase):
                              extra_actions=[{"action": "start", "count": 1, "failures": 1, "errors": {"api_no_capacity": 3}}]))
         lad.put(1, 2, report("c", errors={"api_no_capacity": 1}))
         text, _ = lad.build()
-        self.assertIn("| L1 | 2 | yes | 6 |", text)
+        self.assertIn("| L1 | 2 | 0 | 0 | 6 |", text)
 
     def test_other_error_categories_are_not_capacity_refusals(self):
         lad = Ladder(self)
         lad.put(0, 1, report("a", errors={"api_quota_exceeded": 4, "timeout": 1}))
         text, have = lad.build()
         self.assertTrue(have)
-        self.assertIn("| L0 | 1 | yes | 0 |", text)
+        self.assertIn("| L0 | 1 | 0 | 0 | 0 |", text)
 
     def test_one_failing_tenant_fails_the_step(self):
         lad = Ladder(self)
@@ -137,7 +138,7 @@ class CapacityPointTests(unittest.TestCase):
         lad.put(1, 1, report("b"))
         lad.put(1, 2, report("c", passed=False))
         text, _ = lad.build()
-        self.assertIn("| L1 | 2 | no | 0 |", text)
+        self.assertIn("| L1 | 2 | 1 | 0 | 0 |", text)
         self.assertIn("**Capacity point: L0**", text)
 
     def test_pass_must_be_literal_true(self):
@@ -200,7 +201,7 @@ class RowTests(unittest.TestCase):
         lad.put(0, 3, report("c", peak=8))
         r = rows(lad.build()[0])
         self.assertIn("12.000 peak running (`L0/t2/out/report.json`) | 9 |", r["Machines per node, fixture shape"])
-        self.assertIn("| L0 | 3 | yes | 0 | 12.000 |", lad.build()[0])
+        self.assertIn("| L0 | 3 | 0 | 0 | 0 | 12.000 |", lad.build()[0])
 
     def test_missing_peak(self):
         rep = report("a")
@@ -209,7 +210,7 @@ class RowTests(unittest.TestCase):
         self.assertEqual(r["Machines per node, fixture shape"],
                          "| Machines per node, fixture shape | L0: no `peak_running_machines` | — | 75 % of the measured capacity point | |")
         self.assertIn("| — (no machine proposal) |", r["Soak concurrency for LW11"])
-        self.assertIn("| L0 | 1 | yes | 0 | — |", text)
+        self.assertIn("| L0 | 1 | 0 | 0 | 0 | — |", text)
 
     def test_soak_concurrency_splits_machines_over_tenants(self):
         lad = Ladder(self)
@@ -218,7 +219,7 @@ class RowTests(unittest.TestCase):
         lad.put(0, 3, report("c", peak=10))
         r = rows(lad.build()[0])
         self.assertEqual(r["Soak concurrency for LW11"],
-                         "| Soak concurrency for LW11 | — | 3 tenants, `max_machines` 3 each, `workers` 2 each | the 72 h run must stay under capacity | |")
+                         "| Soak concurrency for LW11 | — | 3 tenants, `max_machines` 3 for 1 and 2 for 2 (total 7), `workers` 2 each | the 72 h run must stay under capacity: `max_machines` sums to the machine proposal | |")
 
     def test_soak_concurrency_needs_at_least_one_machine(self):
         _, r = self.one(report("a", peak=1))
@@ -407,8 +408,9 @@ class SkewTests(unittest.TestCase):
             run = run_json("r-0-1")
             run["started"] = bad
             lad.put(0, 1, run=run)
-            with self.assertRaises(cp.ReceiptError):
+            with self.assertRaises(cp.ReceiptError) as ctx:
                 lad.build()
+            self.assertIn(" start time", str(ctx.exception))
 
 
 class ReceiptErrorTests(unittest.TestCase):
@@ -489,6 +491,92 @@ class ReceiptErrorTests(unittest.TestCase):
         clone = copy.deepcopy(steps)
         clone[0].tenants[0].report["pass"] = False
         self.assertIsNone(cp.capacity_step(clone))
+
+
+class SharedCheckTests(unittest.TestCase):
+    """Shared-target checks count only for the harness that finished last."""
+
+    def ladder(self, finishes, failing):
+        lad = Ladder(self)
+        for k, fin in finishes.items():
+            rep = report(f"x{k}")
+            for name in failing.get(k, ()):
+                rep["checks"].append({"name": name, "status": "fail"})
+                rep["pass"] = False
+            lad.put(0, k, rep, run_json(f"x{k}", finished=fin))
+        return lad.build()
+
+    def test_shared_failure_of_earlier_harness_is_informational(self):
+        text, have = self.ladder({1: "2026-12-10T10:30:00Z", 2: "2026-12-10T10:31:00Z"},
+                                 {1: ["reserved_machines", "holds_checkpoint", "disk_free_runtime", "goroutines"]})
+        self.assertTrue(have)
+        self.assertIn("| L0 | 2 | 0 | 4 | 0 |", text)
+        self.assertIn("- L0 informational (shared-target check of a harness that did not finish last): "
+                      "t1 `reserved_machines`, t1 `holds_checkpoint`, t1 `disk_free_runtime`, t1 `goroutines`.", text)
+
+    def test_shared_failure_of_last_harness_fails_the_step(self):
+        text, have = self.ladder({1: "2026-12-10T10:30:00Z", 2: "2026-12-10T10:31:00Z"}, {2: ["reserved_vcpu"]})
+        self.assertFalse(have)
+        self.assertIn("| L0 | 2 | 1 | 0 | 0 |", text)
+        self.assertIn("- L0 failed: t2 `reserved_vcpu`.", text)
+
+    def test_tied_last_harnesses_are_both_authoritative(self):
+        text, have = self.ladder({1: "2026-12-10T10:31:00Z", 2: "2026-12-10T10:31:00Z"}, {1: ["open_fds"]})
+        self.assertFalse(have)
+
+    def test_per_harness_checks_count_for_every_tenant(self):
+        for name in ("action_failure_ratio", "drain_complete", "run_complete", "phases_recorded",
+                     "scrape_failure_ratio", "control_plane_accounting", "helper_oom_kills", "host_oom_kills"):
+            text, have = self.ladder({1: "2026-12-10T10:30:00Z", 2: "2026-12-10T10:31:00Z"}, {1: [name]})
+            self.assertFalse(have, name)
+
+    def test_every_shared_name_is_recognised(self):
+        # Every leak check of internal/soak/report.go Evaluate on a shared target.
+        for name in ("leak_checks", "reserved_machines", "reserved_vcpu", "reserved_memory_mib", "reserved_disk_mib",
+                     "holds_checkpoint", "holds_resume_copy", "active_operations", "active_sessions", "open_streams",
+                     "open_fds", "goroutines", "series_refused", "resident_growth_ratio", "gc_pause_p99",
+                     "helper_processes", "disk_free_runtime", "disk_free_snapshot"):
+            self.assertTrue(cp.shared_check(name), name)
+        for name in ("action_failure_ratio", "drain_complete", "helper_oom_kills", "host_oom_kills", "x_reserved_"):
+            self.assertFalse(cp.shared_check(name), name)
+
+    def test_failed_report_without_a_failed_check_fails(self):
+        lad = Ladder(self)
+        rep = report("a")
+        rep["pass"] = False
+        lad.put(0, 1, rep)
+        text, have = lad.build()
+        self.assertFalse(have)
+        self.assertIn("- L0 failed: t1 `pass`.", text)
+
+    def test_missing_finish_time(self):
+        lad = Ladder(self)
+        run = run_json("r-0-1")
+        del run["finished"]
+        lad.put(0, 1, run=run)
+        with self.assertRaises(cp.ReceiptError) as ctx:
+            lad.build()
+        self.assertIn("missing finish time", str(ctx.exception))
+
+
+class SoakSplitTests(unittest.TestCase):
+    def soak(self, tenants, peak):
+        lad = Ladder(self)
+        for k in range(1, tenants + 1):
+            lad.put(0, k, report(f"s{k}", peak=peak))
+        return rows(lad.build()[0])["Soak concurrency for LW11"]
+
+    def test_even_split(self):
+        self.assertIn("2 tenants, `max_machines` 3 each, `workers` 2 each", self.soak(2, 8))
+
+    def test_remainder_never_exceeds_proposal(self):
+        self.assertIn("4 tenants, `max_machines` 3 for 2 and 2 for 2 (total 10), `workers` 2 each", self.soak(4, 14))
+
+    def test_fewer_machines_than_tenants(self):
+        self.assertIn("— (2 proposed machines for 3 tenants: owner decides)", self.soak(3, 3))
+
+    def test_machines_equal_tenants(self):
+        self.assertIn("3 tenants, `max_machines` 1 each", self.soak(3, 4))
 
 
 if __name__ == "__main__":

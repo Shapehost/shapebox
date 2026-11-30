@@ -1,8 +1,8 @@
 {
-  "pass": true,
+  "pass": false,
   "run_id": "fixture-L2-t1",
   "started": "2026-12-10T10:10:00.5Z",
-  "finished": "2026-12-10T10:10:00.5Z",
+  "finished": "2026-12-10T10:42:10Z",
   "steady_seconds": 1800,
   "actions": [
     {
@@ -170,6 +170,14 @@
       "status": "pass",
       "final": 0.004,
       "limit": "<= 0.1s"
+    },
+    {
+      "name": "reserved_machines",
+      "target": "control-plane",
+      "status": "fail",
+      "baseline": 0.0,
+      "final": 2.0,
+      "limit": "<= baseline + 0"
     }
   ],
   "samples_by_phase": {

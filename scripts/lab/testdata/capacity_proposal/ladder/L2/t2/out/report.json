@@ -2,7 +2,7 @@
   "pass": true,
   "run_id": "fixture-L2-t2",
   "started": "2026-12-10T10:10:02Z",
-  "finished": "2026-12-10T10:10:02Z",
+  "finished": "2026-12-10T10:42:22Z",
   "steady_seconds": 1800,
   "actions": [
     {

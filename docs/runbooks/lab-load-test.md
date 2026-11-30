@@ -237,8 +237,13 @@ python3 scripts/lab/capacity_proposal.py --run-root "$TOOLS/lw7-load-$DAY" \
 It reads only each `L<s>/t<k>/out/run.json` and `report.json`, never
 `events.jsonl`. It picks the capacity point by the rule in
 [stop conditions](#stop-conditions), where a capacity refusal is an
-`api_no_capacity` event error. It fills one row per route class, per RSS
-target and per GC target, and adds the statement above. Exit 0 means a
+`api_no_capacity` event error. A failed check counts against a step, except
+a shared-target check (leaks, reservations, holds, process counts, disk free,
+GC pause) of a harness that did not finish last: that one is informational, as
+"What is missing" says, and is listed in the notes. It fills one row per route
+class, per RSS target and per GC target, and splits the LW11 `max_machines` so
+that the tenants' sum never exceeds the machine proposal. It adds the
+statement above. Exit 0 means a
 proposal was produced. Exit 1 means no step passed, so there is no proposal.
 Exit 2 means the receipts are missing or inconsistent (mismatched or duplicate
 run IDs, or a missing start time). An OOM kill or an incomplete drain already

@@ -3,7 +3,7 @@
   "started": "2026-12-10T09:00:00.123456789Z",
   "steady_start": "2026-12-10T09:00:00.123456789Z",
   "drain_start": "2026-12-10T09:00:00.123456789Z",
-  "finished": "2026-12-10T09:00:00.123456789Z",
+  "finished": "2026-12-10T09:32:10Z",
   "drain_remaining": 0,
   "duration": "30m0s",
   "workers": 1,
