@@ -130,7 +130,9 @@ func TestSuspendFailureAfterIntentIsTypedAndRetained(t *testing.T) {
 		t.Fatalf("restarted lookup %+v, %v", got, err)
 	}
 	// A retained session for another operation, or not suspending, refuses.
-	other := &PersistentManager{ctx: ctx, p: x.m.p, session: b, active: PersistentStatus{State: "running", OperationID: x.suspend.Source.StartOperationID}}
+	// The running session names the exact source and its command, so only
+	// its state refuses it.
+	other := &PersistentManager{ctx: ctx, p: x.m.p, session: b, active: PersistentStatus{State: "running", OperationID: x.suspend.Source.StartOperationID, CommandSHA256: x.suspend.Source.StartCommandSHA256}}
 	if _, err = other.LookupSuspendUnsettled(ctx, x.suspend.Source.StartOperationID); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatal("running session answered unsettled", err)
 	}
