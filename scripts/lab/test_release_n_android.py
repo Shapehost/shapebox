@@ -243,6 +243,16 @@ class Specs(unittest.TestCase):
         self.assertNotIn('node-lab02', ' '.join(cmds))
         self.assertNotIn('proj-lw', ' '.join(cmds))
         self.assertIn('release_n_android.py template', cmds[3])
+        d = str(self.out)
+        self.assertEqual(cmds, [
+            '"$V" user artifact-policy-register "${C[@]}" "${A[@]}" --request rn-android-20261201-policy --spec-stdin < '
+            '%s/artifact-policy.json > "$E/android-policy-register.json"' % d,
+            '"$V" user node-capacity-set "${C[@]}" "${A[@]}" --node node-android --request rn-android-20261201-capacity '
+            '--spec-stdin < %s/node-capacity.json > "$E/android-capacity-set.json"' % d,
+            '"$V" user project-quota-set "${C[@]}" "${A[@]}" --project proj-android --request rn-android-20261201-quota '
+            '--spec-stdin < %s/project-quota.json > "$E/android-quota-set.json"' % d,
+            'python3 -I scripts/lab/release_n_android.py template --policy-receipt "$E/android-policy-register.json" '
+            '--out %s/template' % d])
 
     def test_specs_refuse_unpinned_before_creating_anything(self):
         with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
@@ -334,7 +344,8 @@ class Template(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), json.loads(json.dumps(ra.template_spec('pol_0123'))))
         self.assertEqual(out['template_sha256'], hashlib.sha256(path.read_bytes()).hexdigest())
         self.assertEqual(out['artifact_policy_id'], 'pol_0123')
-        self.assertIn('template-register', out['next'])
+        self.assertEqual(out['next'], '"$V" user template-register "${C[@]}" "${A[@]}" --request rn-android-<DAY>-template '
+                                      '--spec-stdin < %s' % path)
 
     def test_template_refuses_a_receipt_that_differs(self):
         with pinned():
@@ -353,6 +364,24 @@ class Template(unittest.TestCase):
                 ra.write_template(str(arr), str(self.dir / 'never'))
         with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
             ra.write_template(self.receipt(), str(self.dir / 'never'))
+
+
+class ReadJson(unittest.TestCase):
+    def test_size_bound_and_regular_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, 'x.json')
+            p.write_text('{"a": 1}')
+            self.assertEqual(ra.read_json(str(p), limit=8), {'a': 1})
+            with self.assertRaisesRegex(ra.Refused, 'file too large'):
+                ra.read_json(str(p), limit=7)
+            big = Path(d, 'big.json')
+            big.write_text('"' + 'x' * (1 << 20) + '"')
+            with self.assertRaisesRegex(ra.Refused, 'file too large'):
+                ra.read_json(str(big))
+            link = Path(d, 'link.json')
+            link.symlink_to(p)
+            with self.assertRaisesRegex(ra.Refused, 'not a regular file'):
+                ra.read_json(str(link))
 
 
 class CheckTemplates(unittest.TestCase):
@@ -545,6 +574,12 @@ class Cli(unittest.TestCase):
             code, out, err = self.run_main(['template', '--policy-receipt', d + '/r.json', '--out', d + '/t'])
             self.assertEqual(code, 2)
             self.assertFalse(Path(d, 't').exists())
+
+    def test_a_subcommand_is_required(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                ra.main([])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_check_templates_cli(self):
         with tempfile.TemporaryDirectory() as d:

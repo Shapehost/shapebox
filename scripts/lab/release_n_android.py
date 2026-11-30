@@ -318,8 +318,7 @@ def check_policy_receipt(receipt):
     require(receipt.get('artifacts') == dict(artifacts), 'policy receipt artifacts differ from the pinned Android artifacts')
     require(receipt.get('manifest_sha256') == manifest_sha256(artifacts), 'policy receipt manifest hash differs')
     require(receipt.get('revoked_at') is None, 'policy receipt is revoked')
-    require(isinstance(receipt.get('id'), str) and POLICY_ID.match(receipt['id']), 'policy receipt ID malformed')
-    return receipt['id']
+    return receipt.get('id')   # template_spec() refuses a malformed ID
 
 
 def write_template(policy_receipt, out):

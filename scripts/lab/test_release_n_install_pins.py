@@ -291,6 +291,17 @@ class ReleaseNInstallPins(unittest.TestCase):
         # The Android rows never name a G-N1 or M5 file.
         self.assertFalse(set(ANDROID_FILES) & set(FILES))
 
+    def test_android_rows_are_exact_and_unfilled_pins_fail_when_not_awaiting(self):
+        row = '| `%s` (M6-S5) | `%s` |' % (ANDROID_FILES[1], PLACEHOLDER)
+        self.assertEqual(self.text.count(row), 1)
+        with self.assertRaisesRegex(AssertionError, 'rows .* != files'):
+            android_rows(self.text.replace(row + '\n', ''))
+        with self.assertRaisesRegex(AssertionError, 'duplicate row'):
+            android_rows(self.text.replace(row, row + '\n' + row))
+        if ANDROID_AWAITING:
+            with self.assertRaisesRegex(AssertionError, 'Android pins still unfilled'):
+                check_android(self.text.replace(PLACEHOLDER, 'b' * 64), ROOT, awaiting=False)
+
     def test_forbidden_lists_cover_g3(self):
         version = constant(self.g3, 'RELEASE_VERSION').strip("'")
         candidate = constant(self.g3, 'CANDIDATE_NAME').strip("'")
