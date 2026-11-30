@@ -206,7 +206,7 @@ def procs(group):
 
 def vmms():
     out = []
-    for n in sorted(os.listdir('/proc')):
+    for n in sorted(os.listdir('/proc/')):
         if not n.isdigit():
             continue
         try:
@@ -330,6 +330,8 @@ if mode == 'continue':
     finish(4 if doc['gdb'] == 'still_running_STOP' else 0, 'nothing_to_continue')
 
 # ---------- kill: checks, nothing done ----------
+if os.path.lexists(os.path.join(d, name + '.arm.json')):
+    refuse('this GATE and BOUNDARY are already recorded for this RUN (never retry a mutating payload; MODE=continue)')
 try:
     unit = show()
     doc['unit_before'] = unit

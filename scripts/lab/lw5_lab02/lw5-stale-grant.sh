@@ -148,7 +148,7 @@ def file_sha(path):
 
 def vmms():
     out = []
-    for n in sorted(os.listdir('/proc')):
+    for n in sorted(os.listdir('/proc/')):
         if n.isdigit():
             try:
                 if read('/proc/%s/comm' % n).decode().strip() in ('firecracker', 'jailer'):

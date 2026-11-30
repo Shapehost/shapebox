@@ -73,7 +73,7 @@ UNIT = 'agents-cloud-checkpoint-io'
 STOP_ARGV = ['/bin/systemctl', 'stop', UNIT]
 BOOT_ARGV = ['/bin/cat', '/proc/sys/kernel/random/boot_id']
 STAT_ARGV = ['/usr/bin/stat', '-c', '%d', '/var/lib', '/data']
-ABSENT_ARGV = ['/bin/sh', '-c', 'test ! -e /run/agents-cloud-io.pid && test ! -e /run/agents-cloud-io.sh && echo absent']
+ABSENT_ARGV = ['/bin/sh', '-c', 'if test -e /run/agents-cloud-io.pid || test -e /run/agents-cloud-io.sh; then echo present; else echo absent; fi']
 EXEC_TIMEOUT_MS, MAX_OUTPUT = 30000, 16384
 CALL_TIMEOUT_S = 150
 
