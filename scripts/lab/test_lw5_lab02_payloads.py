@@ -393,6 +393,12 @@ class Kernel(threading.Thread):
         self.states = []
 
     def real_state(self):
+        real = Path('/proc/%d/stat' % self.proc.pid)
+        if sys.platform.startswith('linux'):
+            try:
+                return real.read_text().rsplit(')', 1)[1].split()[0]
+            except (OSError, IndexError):
+                return None
         r = subprocess.run(['ps', '-o', 'stat=', '-p', str(self.proc.pid)], capture_output=True, text=True)
         s = r.stdout.strip()
         return s[:1] if s else None
@@ -696,6 +702,11 @@ class FakeHelper(threading.Thread):
         self.s.settimeout(0.2)
         self.stop = threading.Event()
 
+    def close(self):
+        self.stop.set()
+        self.join(5)
+        self.s.close()
+
     def run(self):
         while not self.stop.is_set():
             try:
@@ -746,7 +757,9 @@ class GrantFixture(Fixture):
         self.request(issued=now + issued, expires=now + expires)
         self.helper = FakeHelper(str(self.root / 'run/agents-cloud-helper/helper.sock'), status, on_request=on_request)
         self.helper.start()
-        test.addCleanup(self.helper.stop.set)
+        test.addCleanup(self.helper.close)
+        if os.getuid() == 0:  # the payload's client runs as the helper's client UID: let it reach the socket
+            os.chmod(str(self.dir), 0o755)
         self.replace = [('st.st_uid != 0', 'st.st_uid != %d' % os.getuid())]
 
     def request(self, issued, expires, op=OPA, scope='linux_checkpoint_resume', version=5, extra=None):
