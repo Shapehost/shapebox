@@ -179,6 +179,14 @@ func TestDatabaseWaitBoundsFitTheShippedUnit(t *testing.T) {
 	if w.budget != 30*time.Second || w.interval != 500*time.Millisecond || w.now == nil || w.sleep == nil {
 		t.Fatalf("waiter %+v", w)
 	}
+	// The production clock and sleep are real: a no-op sleep would spin.
+	start := time.Now()
+	if err := w.sleep(context.Background(), 50*time.Millisecond); err != nil || time.Since(start) < 50*time.Millisecond {
+		t.Fatalf("sleep err=%v after %v", err, time.Since(start))
+	}
+	if d := time.Since(w.now()); d < 0 || d > time.Minute {
+		t.Fatalf("now() is %v from the wall clock", d)
+	}
 	unit, err := os.ReadFile(filepath.Join("..", "..", "packaging", "systemd", "agents-cloud-control-plane.service"))
 	if err != nil {
 		t.Fatal(err)
