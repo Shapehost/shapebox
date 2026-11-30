@@ -600,11 +600,23 @@ func TestFileTransfersCappedAndPaced(t *testing.T) {
 }
 
 func TestTerminalTokenSplitAcrossReads(t *testing.T) {
-	g := newFakeGateway(t)
-	g.chunk = 5
-	r := Run(context.Background(), g.client(t), spec(Terminal))
-	if r.Error != "" || r.Steps < 2 {
-		t.Fatalf("result %+v", r)
+	for _, noise := range []int{0, 180} {
+		// With 180 bytes of noise, the window is trimmed while the first
+		// step's token is part read: a shorter window loses it.
+		g := newFakeGateway(t)
+		g.chunk, g.noise = 5, noise
+		r := Run(context.Background(), g.client(t), spec(Terminal))
+		if r.Error != "" || r.Steps < 2 {
+			t.Fatalf("noise %d: result %+v", noise, r)
+		}
+	}
+}
+
+func TestDesktopCapLeavesMarginUnderServerLifetime(t *testing.T) {
+	// internal/machines/desktop.go: a desktop session lives at most 30
+	// minutes from its creation; keep 5 minutes for setup and the last step.
+	if MaxDesktopSession+5*time.Minute > 30*time.Minute {
+		t.Fatalf("desktop cap %v", MaxDesktopSession)
 	}
 }
 
@@ -652,5 +664,30 @@ func TestCancelDuringStalledStepIsCanceled(t *testing.T) {
 				t.Fatalf("result %+v", r)
 			}
 		})
+	}
+}
+
+func TestTerminalLostEchoIsIntegrity(t *testing.T) {
+	g := newFakeGateway(t)
+	g.noEcho = true
+	s := spec(Terminal)
+	s.StepTimeout = time.Second
+	if r := Run(context.Background(), g.client(t), s); r.Error != "integrity" || r.IntegrityFailures != 1 || r.Steps != 0 {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+func TestTerminalCancelWhileAwaitingEchoIsCanceled(t *testing.T) {
+	// The acknowledged input never echoes, so the step polls; a long pause
+	// makes the cancel land inside it. Ending the run is not a lost echo.
+	defer func(p time.Duration) { emptyReadPause = p }(emptyReadPause)
+	emptyReadPause = 3 * time.Second
+	g := newFakeGateway(t)
+	g.noEcho = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(400*time.Millisecond, cancel)
+	if r := Run(ctx, g.client(t), spec(Terminal)); r.Error != "canceled" || r.IntegrityFailures != 0 || r.Steps != 0 {
+		t.Fatalf("result %+v", r)
 	}
 }

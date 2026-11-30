@@ -208,6 +208,11 @@ func terminalStep(ctx context.Context, t *terminalSession, r *Result) error {
 				return errEnded
 			}
 			if err = sleep(stepCtx, emptyReadPause); err != nil {
+				if ctx.Err() != nil {
+					// The caller ended the run; the echo was not lost.
+					return ctx.Err()
+				}
+				// The input was acknowledged but its echo never came.
 				r.IntegrityFailures++
 				return errIntegrity
 			}

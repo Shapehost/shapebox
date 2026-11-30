@@ -65,6 +65,8 @@ type fakeGateway struct {
 	stall       bool            // stop answering mid-stream
 	corrupt     bool            // corrupt echo, framebuffer coverage or file bytes
 	gap         bool            // terminal read answers gap
+	noEcho      bool            // terminal acknowledges input but never echoes it
+	noise       int             // terminal output bytes written before each echo
 	endClose    *closeSpec      // terminal/file: close used after a normal end
 	resuming    bool            // terminal create answers a wake in progress
 	failRelease bool            // file release refused
@@ -476,7 +478,10 @@ func (g *fakeGateway) serveTerminal(ctx context.Context, c *websocket.Conn, id s
 			if g.corrupt {
 				echo[len(echo)/2] ^= 1
 			}
-			output = append(append(output, echo...), "\r\n$ "...)
+			output = append(output, bytes.Repeat([]byte("x"), g.noise)...)
+			if !g.noEcho {
+				output = append(append(output, echo...), "\r\n$ "...)
+			}
 			seq++
 			r := guestpty.Result{Status: "running", NextSequence: seq + g.ackSkew}
 			if g.wrongEpoch {
