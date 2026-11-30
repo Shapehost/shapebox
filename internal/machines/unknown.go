@@ -45,9 +45,10 @@ const (
 	// fresh closure to match it, so a legitimate request always names a
 	// machine listed there.
 	ownedRebootRegistration = `SELECT EXISTS(SELECT 1 FROM node_recovery_registrations WHERE id=$1 AND ownership_closure->'reservations' @> jsonb_build_array(jsonb_build_object('machine_id',$2::text,'project_id',$3::text)))`
-	// Collection may also name a cleaned owner, which the closure lists
-	// apart from reservations: the cleanup released them.
-	ownedRebootCollectionRegistration = `SELECT EXISTS(SELECT 1 FROM node_recovery_registrations WHERE id=$1 AND (ownership_closure->'reservations' @> jsonb_build_array(jsonb_build_object('machine_id',$2::text,'project_id',$3::text)) OR ownership_closure->'cleaned' @> jsonb_build_array(jsonb_build_object('machine_id',$2::text,'project_id',$3::text))))`
+	// Collection may also name a cleaned or deleted owner (CKP-06 D1),
+	// which the closure lists apart from reservations: the cleanup or the
+	// completed delete released them.
+	ownedRebootCollectionRegistration = `SELECT EXISTS(SELECT 1 FROM node_recovery_registrations WHERE id=$1 AND (ownership_closure->'reservations' @> jsonb_build_array(jsonb_build_object('machine_id',$2::text,'project_id',$3::text)) OR ownership_closure->'cleaned' @> jsonb_build_array(jsonb_build_object('machine_id',$2::text,'project_id',$3::text)) OR ownership_closure->'deleted' @> jsonb_build_array(jsonb_build_object('machine_id',$2::text,'project_id',$3::text))))`
 )
 
 // bodyRecordOwned runs one of the owned* queries (package constants only).

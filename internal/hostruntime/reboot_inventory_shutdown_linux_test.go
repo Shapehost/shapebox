@@ -581,9 +581,6 @@ func TestRebootInventoryAuthorizedStopCrashRows(t *testing.T) {
 // gap fixed here (persistent-shutdown refused as unsupported_family since the
 // first reader) was invisible because no guard covered these names.
 var rebootInventoryRefusedPersistentFamilies = map[string]string{
-	// Only a completed delete writes it; the owner is then a released,
-	// deleted machine with no control-plane registration class.
-	persistentDeletionFamily: RecoveryRefusalDeletedOwnerHistory,
 	// Only probed for absence by cold and transition paths; no writer.
 	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
 }

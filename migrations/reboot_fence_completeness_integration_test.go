@@ -39,7 +39,9 @@ var rebootFenceExemptTables = map[string]string{
 	// 0067 adds no table: a row may instead name the accepted ordinary
 	// cleanup of a deleted, fully released machine that was never fenced
 	// (a cleaned owner), which owns no reservation and no runtime to fence.
-	"machine_reboot_collections":              "typed collection of a reboot-retired machine (requires the fence) or of a cleaned ordinary owner (0067: accepted cleanup, machine deleted and released, never fenced)",
+	// 0086 adds no table either: a row may name the completed deletion of
+	// a deleted, released machine that was never fenced (a deleted owner).
+	"machine_reboot_collections":              "typed collection of a reboot-retired machine (requires the fence), of a cleaned ordinary owner (0067: accepted cleanup, machine deleted and released, never fenced) or of a deleted owner (0086: completed deletion, machine deleted and released, never fenced)",
 	"machine_reboot_collection_repairs":       "administrator repair of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_grants":        "helper grants of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_copy_releases": "resume copies released by a typed reboot collection; requires the fence",
