@@ -105,6 +105,7 @@ class FakeHost(bt.Host):
         self.cgroup_root = root / 'cgroup' / 'agents-cloud-m0'
         self.drop_caches_path = root / 'drop_caches'
         self.trusted_uid = os.getuid()
+        self.min_free = 0  # test temporary directories may be small tmpfs mounts
         self.cache = cache
         self.drops = 0
         self.chowned = []
@@ -542,6 +543,10 @@ class RunTests(Fixture):
         self.host.fs = 'ext4'
         self.assert_refused('XFS')
         self.host.fs = 'xfs'
+        self.host.min_free = shutil.disk_usage(self.host.base).free + 1
+        self.assert_refused('less than 4 GiB free')
+        self.host.min_free = 0
+        self.assertEqual(bt.Host.min_free, 4 * 1024**3)
         (self.host.base / 'runs').rmdir()
         self.assert_refused('prepared directory')
         (self.host.base / 'runs').mkdir()

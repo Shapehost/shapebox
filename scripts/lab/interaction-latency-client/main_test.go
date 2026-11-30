@@ -221,13 +221,19 @@ func TestTerminalMeasureFailures(t *testing.T) {
 		"exited":     {seq: 1, stopAt: 3},
 		"never idle": {seq: 1},
 	}
+	want := map[string]string{
+		"no echo":    "echo absent",
+		"bad ack":    "input not acknowledged",
+		"exited":     "terminal stopped during measurement",
+		"never idle": "never went quiet",
+	}
 	for name, sh := range cases {
 		ts := &termSession{x: sh, seq: 1, now: clk(), sleep: nosleep}
 		if name == "never idle" {
 			ts.x = &noisy{sh}
 		}
-		if _, e := ts.measure(context.Background(), 0, 3, 0); e == nil {
-			t.Error(name, "measured")
+		if _, e := ts.measure(context.Background(), 0, 3, 0); e == nil || !strings.Contains(e.Error(), want[name]) {
+			t.Error(name, e)
 		}
 	}
 	// Unrelated output does not end a sample; only the sent byte does.

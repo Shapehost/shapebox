@@ -134,6 +134,11 @@ been drilled, so none credits a row:
 Each names the cases whose installed-host driver does not exist yet. Those
 cases stay open until a reviewed tool exists.
 
+The [M0 baseline measurement tools](runbooks/m0-baseline-measurement-tools.md)
+(30 Nov, NOT DRILLED) add the cold versus cached boot timing and the terminal
+and desktop latency client that the LW7 baselines and the LW18 dedicated-host
+baselines (M0-11, INS-18) need. They credit no row.
+
 ### Coverage check
 
 All 47 `needs-lab-evidence` rows are placed: SEC-02 (LW6), SEC-25 (LW6),

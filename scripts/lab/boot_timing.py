@@ -75,6 +75,7 @@ class Host:
     cgroup_root = Path('/sys/fs/cgroup/agents-cloud-m0')
     drop_caches_path = Path('/proc/sys/vm/drop_caches')
     trusted_uid = 0  # owner required of every pinned input
+    min_free = MIN_FREE
 
     def identity(self):
         from lab_identity import require_lab
@@ -412,7 +413,7 @@ def main(argv=None, host=None):
     host.identity()
     if host.fs_type(host.base) != 'xfs':
         raise Refusal('expected the project XFS mount (reflink clones)')
-    if shutil.disk_usage(host.base).free < MIN_FREE:
+    if shutil.disk_usage(host.base).free < host.min_free:
         raise Refusal('less than 4 GiB free; refusing run')
     for d in ('reports', 'runs'):
         if not (host.base / d).is_dir() or (host.base / d).is_symlink():
