@@ -519,7 +519,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### SEC — M7-03 security: threat model, authorization, limits, guest isolation
 
-83 findings.
+85 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
