@@ -328,19 +328,11 @@ func (k unpinnedKernel) observe(ctx context.Context, p Profile, id string, a unp
 		}
 	}
 	if a.Kind == AttributionOperatorEvidence {
+		// The reviewer approved exactly these objects. One approved and
+		// since removed (a replay after a partial drain) is absent; one
+		// present that was not approved, or with another identity, refuses.
 		v := a.Evidence
-		if (v.Namespace == nil) != (o.ns == nil) || (v.Namespace != nil && *v.Namespace != o.nsID) || (v.Cgroup == nil) != (o.cgroup == nil) || (v.Cgroup != nil && *v.Cgroup != o.cgID) {
-			return o, ErrRecoveryRequired
-		}
-		index := 0
-		if o.outer != nil {
-			index = o.outer.Index
-		}
-		handle := 0
-		if o.table {
-			handle = o.tableHandle
-		}
-		if v.HostLinkIndex != index || v.HostTableHandle != handle || (o.inner != nil && o.outer == nil) {
+		if (o.ns != nil && (v.Namespace == nil || *v.Namespace != o.nsID)) || (o.cgroup != nil && (v.Cgroup == nil || *v.Cgroup != o.cgID)) || (o.outer != nil && v.HostLinkIndex != o.outer.Index) || (o.table && v.HostTableHandle != o.tableHandle) || (o.inner != nil && o.outer == nil) {
 			return o, ErrRecoveryRequired
 		}
 	}

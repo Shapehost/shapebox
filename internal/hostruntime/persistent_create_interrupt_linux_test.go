@@ -538,9 +538,7 @@ func (k createKernel) unpinned(ctx context.Context, p Profile, id string, a unpi
 		}{{k.netns(id), v.Namespace}, {k.cgroup(id), v.Cgroup}} {
 			got, e := createObject(item.path)
 			if os.IsNotExist(e) {
-				if item.expect != nil {
-					return ErrRecoveryRequired
-				}
+				// Approved and since removed (a replay after a partial drain).
 				continue
 			}
 			if e != nil || item.expect == nil || *item.expect != got {
@@ -679,9 +677,11 @@ func (x *createInterrupt) writeEvidence() error {
 	if e != nil {
 		return e
 	}
+	// One reviewed record per window: a replay after a partial removal uses
+	// the record the recovery intent bound.
 	path := filepath.Join(unpinnedEvidenceDir, id+".json")
-	if e = os.Remove(path); e != nil && !os.IsNotExist(e) {
-		return e
+	if _, e = os.Lstat(path); e == nil {
+		return nil
 	}
 	return os.WriteFile(path, raw, 0600)
 }

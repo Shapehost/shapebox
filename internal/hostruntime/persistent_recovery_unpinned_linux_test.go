@@ -1,0 +1,542 @@
+//go:build linux
+
+package hostruntime
+
+// The production kernel side of N3's LNX-18 recovery (unpinnedKernel), driven
+// with a scripted `ip`/`nft` executor, a regular file for the namespace and a
+// plain directory for the cgroup. What the scripted host cannot model (nsfs,
+// a live namespace user, cgroupfs rmdir) is behind unpinnedKernel's seams and
+// is covered by the installed-host run (LW4), not here.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type unpinnedHost struct {
+	t                  *testing.T
+	id, nsPath         string
+	outer, inner       *poolLink
+	table              int
+	nsLinks            []string
+	nsTable            bool
+	linkReads, swapAt  int
+	calls, mutations   []string
+	namespaceRefusesAt int
+	namespaceCalls     int
+}
+
+func (h *unpinnedHost) exec(_ context.Context, _ string, binary string, args ...string) ([]byte, error) {
+	cmd := filepath.Base(binary) + " " + strings.Join(args, " ")
+	h.calls = append(h.calls, cmd)
+	ns := "ip netns exec ac-persistent-" + h.id + " "
+	outer, inner, table := "acpo"+h.id[:10], "acpi"+h.id[:10], "acpn_"+h.id[:12]
+	tables := func(present bool, handle int) []byte {
+		objects := []map[string]any{{"metainfo": map[string]any{"version": "1.0.6"}}}
+		if present {
+			objects = append(objects, map[string]any{"table": map[string]any{"family": "inet", "name": table, "handle": handle}})
+		}
+		raw, _ := json.Marshal(map[string]any{"nftables": objects})
+		return raw
+	}
+	switch cmd {
+	case "ip -j link show":
+		h.linkReads++
+		if h.swapAt != 0 && h.linkReads > h.swapAt && h.outer != nil {
+			h.outer.Index++
+		}
+		var links []poolLink
+		for _, l := range []*poolLink{h.outer, h.inner} {
+			if l != nil {
+				links = append(links, *l)
+			}
+		}
+		return json.Marshal(links)
+	case "nft -j list tables":
+		return tables(h.table != 0, h.table), nil
+	case ns + "/usr/sbin/ip -j link show":
+		var links []poolLink
+		for i, name := range h.nsLinks {
+			links = append(links, poolLink{Name: name, Index: i + 1})
+		}
+		return json.Marshal(links)
+	case ns + "/usr/sbin/nft -j list tables":
+		return tables(h.nsTable, 3), nil
+	case "ip link del " + outer:
+		h.mutations = append(h.mutations, cmd)
+		h.outer, h.inner = nil, nil
+		return nil, nil
+	case "ip link del " + inner:
+		h.mutations = append(h.mutations, cmd)
+		h.inner = nil
+		return nil, nil
+	case "nft delete table inet " + table:
+		h.mutations = append(h.mutations, cmd)
+		h.table = 0
+		return nil, nil
+	case "ip netns delete ac-persistent-" + h.id:
+		h.mutations = append(h.mutations, cmd)
+		h.nsLinks, h.nsTable = nil, false
+		return nil, os.Remove(h.nsPath)
+	case "ip -j -4 route show table all":
+		return []byte("[]"), nil
+	case "ip -j netns list":
+		if _, e := os.Lstat(h.nsPath); e == nil {
+			return []byte(`[{"name":"ac-persistent-` + h.id + `"}]`), nil
+		}
+		return []byte("[]"), nil
+	case "nft -j list table inet " + table:
+		// An active claim's policy digest: this scripted table is not it.
+		return tables(true, h.table), nil
+	}
+	h.t.Errorf("unexpected command %q", cmd)
+	return nil, errors.New("unexpected command")
+}
+
+type unpinnedFixture struct {
+	t        *testing.T
+	id, boot string
+	p        Profile
+	k        unpinnedKernel
+	h        *unpinnedHost
+	a        unpinnedAttribution
+	claim    poolClaim
+	nsID     ObjectIdentity
+	cgID     ObjectIdentity
+	cgPath   string
+	helper   string
+}
+
+// newUnpinnedFixture is the fullest W1 state of a restricted create: the
+// namespace with the veth peer, the TAP and its table, the claim intent, the
+// host veth and table, and an empty cgroup, all made by a dead helper.
+func newUnpinnedFixture(t *testing.T) *unpinnedFixture {
+	t.Helper()
+	requirePoolTransactionLock(t)
+	b := make([]byte, 16)
+	if _, e := rand.Read(b); e != nil {
+		t.Fatal(e)
+	}
+	id := hex.EncodeToString(b)
+	base := t.TempDir()
+	if e := os.Chmod(base, 0755); e != nil {
+		t.Fatal(e)
+	}
+	for _, d := range []string{"cg", "legacy", "netns", "helper"} {
+		if e := os.Mkdir(filepath.Join(base, d), 0755); e != nil {
+			t.Fatal(e)
+		}
+	}
+	ws := t.TempDir()
+	if e := os.Chmod(ws, 0700); e != nil {
+		t.Fatal(e)
+	}
+	dead := createInterruptSleeper(t)
+	helper, e := ownershipProcess(dead.Process.Pid)
+	if e != nil {
+		t.Fatal(e)
+	}
+	createInterruptStop(dead)
+	boot, e := n3BootID()
+	if e != nil {
+		t.Fatal(e)
+	}
+	f := &unpinnedFixture{t: t, id: id, boot: boot}
+	f.p = Profile{Workspace: ws, PersistentNetworkMode: "restricted_ipv4_egress", networkWorkspace: privatePoolWorkspace(t)}
+	f.claim = poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: 1, Owner: helperPoolOwner(boot, helper), Uplink: "eth0", CreatedAt: time.Now().UTC()}
+	if e = writePool(f.p.networkWorkspace, ".intent.json", f.claim); e != nil {
+		t.Fatal(e)
+	}
+	nsPath := filepath.Join(base, "netns", "ac-persistent-"+id)
+	if e = os.WriteFile(nsPath, []byte("ns"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if f.nsID, e = createObject(nsPath); e != nil {
+		t.Fatal(e)
+	}
+	f.cgPath = filepath.Join(base, "cg", id)
+	if e = os.Mkdir(f.cgPath, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(f.cgPath, "cgroup.procs"), nil, 0644); e != nil {
+		t.Fatal(e)
+	}
+	if f.cgID, e = createObject(f.cgPath); e != nil {
+		t.Fatal(e)
+	}
+	f.helper = filepath.Join(base, "helper")
+	if e = os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644); e != nil {
+		t.Fatal(e)
+	}
+	f.h = &unpinnedHost{t: t, id: id, nsPath: nsPath, outer: &poolLink{Name: "acpo" + id[:10], Index: 7, Alias: "agents-cloud:" + id}, table: 5, nsLinks: []string{"lo", "acpi" + id[:10], "tap0"}, nsTable: true}
+	f.k = unpinnedKernel{exec: f.h.exec, cgroupRoot: filepath.Join(base, "cg"), legacyCgroupRoot: filepath.Join(base, "legacy"), netnsDir: filepath.Join(base, "netns"),
+		namespace: func(_ context.Context, file *os.File, identity ObjectIdentity, name string) error {
+			f.h.namespaceCalls++
+			if f.h.namespaceRefusesAt != 0 && f.h.namespaceCalls >= f.h.namespaceRefusesAt {
+				return ErrRecoveryRequired
+			}
+			if got, e := createObject(file.Name()); e != nil || got != identity || name != "ac-persistent-"+id {
+				t.Errorf("namespace seam called with %v %s", identity, name)
+			}
+			return nil
+		},
+		cgroupRemove: func(path string) error {
+			if e := os.Remove(filepath.Join(path, "cgroup.procs")); e != nil {
+				return e
+			}
+			return os.Remove(path)
+		},
+		helperCgroup: func() (string, error) { return f.helper, nil },
+	}
+	f.a = unpinnedAttribution{Kind: AttributionKernelIntent, SHA256: strings.Repeat("1", 64), BootID: boot, Helper: helper}
+	return f
+}
+
+func (f *unpinnedFixture) run(drain bool) error {
+	return f.k.run(context.Background(), f.p, f.id, f.a, drain)
+}
+
+func (f *unpinnedFixture) evidence() {
+	ns, cg := f.nsID, f.cgID
+	f.a = unpinnedAttribution{Kind: AttributionOperatorEvidence, SHA256: strings.Repeat("2", 64), BootID: f.boot, Evidence: &UnpinnedCreateEvidence{Namespace: &ns, Cgroup: &cg, HostLinkIndex: 7, HostTableHandle: 5}}
+}
+
+func (f *unpinnedFixture) entry() poolEntry {
+	f.t.Helper()
+	entries, e := readPool(f.p.networkWorkspace)
+	if e != nil {
+		f.t.Fatal(e)
+	}
+	return entries[f.id]
+}
+
+func TestN3UnpinnedKernelDrainsTheWindow(t *testing.T) {
+	for _, kind := range []string{AttributionKernelIntent, AttributionOperatorEvidence} {
+		t.Run(kind, func(t *testing.T) {
+			f := newUnpinnedFixture(t)
+			if kind == AttributionOperatorEvidence {
+				f.evidence()
+			}
+			if e := f.run(false); e != nil || len(f.h.mutations) != 0 {
+				t.Fatal("validation", e, f.h.mutations)
+			}
+			if _, e := os.Lstat(f.cgPath); e != nil {
+				t.Fatal("validation removed the cgroup", e)
+			}
+			if e := f.run(true); e != nil {
+				t.Fatal("drain", e)
+			}
+			want := []string{"ip link del acpo" + f.id[:10], "nft delete table inet acpn_" + f.id[:12], "ip netns delete ac-persistent-" + f.id}
+			if fmt.Sprint(f.h.mutations) != fmt.Sprint(want) {
+				t.Fatalf("mutations %v, want %v", f.h.mutations, want)
+			}
+			for _, path := range []string{f.cgPath, f.h.nsPath} {
+				if _, e := os.Lstat(path); !os.IsNotExist(e) {
+					t.Fatal("left", path, e)
+				}
+			}
+			if entry := f.entry(); !entry.Released || entry.Claim != f.claim {
+				t.Fatal("claim not released", entry)
+			}
+			// A replay finds everything gone and the claim released.
+			f.h.mutations = nil
+			if e := f.run(true); e != nil || len(f.h.mutations) != 0 {
+				t.Fatal("replay", e, f.h.mutations)
+			}
+		})
+	}
+}
+
+func TestN3UnpinnedKernelRefusals(t *testing.T) {
+	other := strings.Repeat("9", 64)
+	for _, c := range []struct {
+		name  string
+		setup func(*testing.T, *unpinnedFixture)
+	}{
+		{"other-boot", func(_ *testing.T, f *unpinnedFixture) { f.a.BootID = "00000000-0000-4000-8000-000000000000" }},
+		{"live-helper", func(t *testing.T, f *unpinnedFixture) {
+			self, e := ownershipProcess(os.Getpid())
+			if e != nil {
+				t.Fatal(e)
+			}
+			f.a.Helper = self
+		}},
+		{"unknown-kind", func(_ *testing.T, f *unpinnedFixture) { f.a.Kind = "other" }},
+		{"kernel-with-evidence", func(_ *testing.T, f *unpinnedFixture) { f.a.Evidence = &UnpinnedCreateEvidence{} }},
+		{"legacy-cgroup", func(t *testing.T, f *unpinnedFixture) {
+			if e := os.Mkdir(filepath.Join(f.k.legacyCgroupRoot, f.id), 0755); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"cgroup-task", func(t *testing.T, f *unpinnedFixture) {
+			if e := os.WriteFile(filepath.Join(f.cgPath, "cgroup.procs"), []byte("1\n"), 0644); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"cgroup-child", func(t *testing.T, f *unpinnedFixture) {
+			if e := os.Mkdir(filepath.Join(f.cgPath, "child"), 0755); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"cgroup-writable", func(t *testing.T, f *unpinnedFixture) {
+			if e := os.Chmod(f.cgPath, 0777); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"claim-of-another-helper", func(t *testing.T, f *unpinnedFixture) {
+			f.p.networkWorkspace = privatePoolWorkspace(t)
+			c := f.claim
+			c.Owner = other
+			if e := writePool(f.p.networkWorkspace, ".intent.json", c); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"objects-without-claim", func(t *testing.T, f *unpinnedFixture) { f.p.networkWorkspace = privatePoolWorkspace(t) }},
+		{"table-without-claim", func(t *testing.T, f *unpinnedFixture) {
+			f.p.networkWorkspace = privatePoolWorkspace(t)
+			f.h.outer, f.h.nsLinks, f.h.nsTable = nil, []string{"lo"}, false
+		}},
+		{"released-claim-with-objects", func(t *testing.T, f *unpinnedFixture) {
+			if e := writePool(f.p.networkWorkspace, ".released.json", f.claim); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"foreign-alias", func(_ *testing.T, f *unpinnedFixture) { f.h.outer.Alias = "other" }},
+		{"aliased-peer", func(_ *testing.T, f *unpinnedFixture) {
+			f.h.inner = &poolLink{Name: "acpi" + f.id[:10], Index: 8, Alias: "x"}
+		}},
+		{"foreign-namespace-link", func(_ *testing.T, f *unpinnedFixture) { f.h.nsLinks = append(f.h.nsLinks, "eth9") }},
+		{"duplicate-namespace-link", func(_ *testing.T, f *unpinnedFixture) { f.h.nsLinks = append(f.h.nsLinks, "lo") }},
+		{"isolated-with-claim", func(_ *testing.T, f *unpinnedFixture) { f.p.PersistentNetworkMode = "isolated_no_nic" }},
+		{"isolated-namespace-table", func(t *testing.T, f *unpinnedFixture) {
+			f.p.PersistentNetworkMode = "isolated_no_nic"
+			f.p.networkWorkspace = privatePoolWorkspace(t)
+			f.h.outer, f.h.table, f.h.nsLinks = nil, 0, []string{"lo"}
+		}},
+		{"restricted-without-pool", func(_ *testing.T, f *unpinnedFixture) { f.p.networkWorkspace = "" }},
+		{"tombstoned", func(t *testing.T, f *unpinnedFixture) {
+			dir := filepath.Join(f.p.Workspace, tenantNetworkReleasedFamily)
+			if e := os.Mkdir(dir, 0700); e != nil {
+				t.Fatal(e)
+			}
+			raw, _ := json.Marshal(f.claim)
+			if e := os.WriteFile(filepath.Join(dir, f.id+".json"), raw, 0600); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"active-index", func(t *testing.T, f *unpinnedFixture) {
+			c := f.claim
+			c.HostIfIndex, c.HostPolicySHA256, c.NamespacePolicySHA256 = 8, strings.Repeat("3", 64), strings.Repeat("4", 64)
+			if e := writePool(f.p.networkWorkspace, ".active.json", c); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"active-host-policy", func(t *testing.T, f *unpinnedFixture) {
+			c := f.claim
+			c.HostIfIndex, c.HostPolicySHA256, c.NamespacePolicySHA256 = 7, strings.Repeat("3", 64), strings.Repeat("4", 64)
+			if e := writePool(f.p.networkWorkspace, ".active.json", c); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"evidence-namespace", func(_ *testing.T, f *unpinnedFixture) { f.evidence(); f.a.Evidence.Namespace.Inode++ }},
+		{"evidence-unapproved-namespace", func(_ *testing.T, f *unpinnedFixture) { f.evidence(); f.a.Evidence.Namespace = nil }},
+		{"evidence-cgroup", func(_ *testing.T, f *unpinnedFixture) { f.evidence(); f.a.Evidence.Cgroup.Inode++ }},
+		{"evidence-unapproved-cgroup", func(_ *testing.T, f *unpinnedFixture) { f.evidence(); f.a.Evidence.Cgroup = nil }},
+		{"evidence-link", func(_ *testing.T, f *unpinnedFixture) { f.evidence(); f.a.Evidence.HostLinkIndex = 8 }},
+		{"evidence-table", func(_ *testing.T, f *unpinnedFixture) { f.evidence(); f.a.Evidence.HostTableHandle = 6 }},
+		{"evidence-peer-only", func(_ *testing.T, f *unpinnedFixture) {
+			f.evidence()
+			f.h.outer = nil
+			f.a.Evidence.HostLinkIndex = 0
+			f.h.inner = &poolLink{Name: "acpi" + f.id[:10], Index: 8}
+		}},
+		{"evidence-with-helper", func(_ *testing.T, f *unpinnedFixture) {
+			helper := f.a.Helper
+			f.evidence()
+			f.a.Helper = helper
+		}},
+		{"evidence-live-claim-writer", func(t *testing.T, f *unpinnedFixture) {
+			f.evidence()
+			self, e := ownershipProcess(os.Getpid())
+			if e != nil {
+				t.Fatal(e)
+			}
+			f.p.networkWorkspace = privatePoolWorkspace(t)
+			c := f.claim
+			c.Owner = helperPoolOwner(f.boot, self)
+			if e := writePool(f.p.networkWorkspace, ".intent.json", c); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"evidence-orphan-in-helper-unit", func(t *testing.T, f *unpinnedFixture) {
+			f.evidence()
+			if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n1\n", os.Getpid())), 0644); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"evidence-helper-not-in-unit", func(t *testing.T, f *unpinnedFixture) {
+			f.evidence()
+			if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), nil, 0644); e != nil {
+				t.Fatal(e)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newUnpinnedFixture(t)
+			c.setup(t, f)
+			for _, drain := range []bool{false, true} {
+				if e := f.run(drain); e == nil {
+					t.Fatalf("drain=%v accepted", drain)
+				}
+			}
+			if len(f.h.mutations) != 0 {
+				t.Fatal("a refused recovery mutated the host", f.h.mutations)
+			}
+			if _, e := os.Lstat(f.cgPath); e != nil {
+				t.Fatal("a refused recovery removed the cgroup", e)
+			}
+		})
+	}
+}
+
+// TestN3UnpinnedKernelRechecksBeforeEachRemoval: an identity that changes
+// between the proof and a removal stops the drain at that removal.
+func TestN3UnpinnedKernelRechecksBeforeEachRemoval(t *testing.T) {
+	t.Run("veth", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		f.h.swapAt = 2 // observe reads the links twice
+		if e := f.run(true); e == nil || len(f.h.mutations) != 0 {
+			t.Fatal("veth removed after its index changed", e, f.h.mutations)
+		}
+	})
+	t.Run("namespace", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		f.h.namespaceRefusesAt = 2 // observe verifies once
+		if e := f.run(true); e == nil {
+			t.Fatal("namespace removed after its verification failed")
+		}
+		for _, m := range f.h.mutations {
+			if strings.HasPrefix(m, "ip netns delete") {
+				t.Fatal("namespace deleted", f.h.mutations)
+			}
+		}
+		if entry := f.entry(); entry.Released {
+			t.Fatal("claim released before the window was empty")
+		}
+	})
+	t.Run("namespace-substituted", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		calls := 0
+		verify := f.k.namespace
+		f.k.namespace = func(ctx context.Context, file *os.File, identity ObjectIdentity, name string) error {
+			calls++
+			if calls == 2 {
+				// Replace the bound name with another inode before removal.
+				if e := os.Remove(f.h.nsPath); e != nil {
+					return e
+				}
+				if e := os.WriteFile(f.h.nsPath, []byte("other"), 0600); e != nil {
+					return e
+				}
+				return nil
+			}
+			return verify(ctx, file, identity, name)
+		}
+		if e := f.run(true); e == nil {
+			t.Fatal("substituted namespace accepted")
+		}
+		for _, m := range f.h.mutations {
+			if strings.HasPrefix(m, "ip netns delete") {
+				t.Fatal("substituted namespace deleted", f.h.mutations)
+			}
+		}
+	})
+	t.Run("cgroup-task-after-proof", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		remove := f.k.cgroupRemove
+		f.k.cgroupRemove = func(string) error { return errors.New("must not be reached") }
+		verify := f.k.namespace
+		f.k.namespace = func(ctx context.Context, file *os.File, identity ObjectIdentity, name string) error {
+			// After the proof, a task joins the cgroup.
+			_ = os.WriteFile(filepath.Join(f.cgPath, "cgroup.procs"), []byte("1\n"), 0644)
+			return verify(ctx, file, identity, name)
+		}
+		if e := f.run(true); e == nil {
+			t.Fatal("populated cgroup removed")
+		}
+		f.k.cgroupRemove = remove
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if e := f.k.run(ctx, f.p, f.id, f.a, true); !errors.Is(e, context.Canceled) || len(f.h.mutations) != 0 {
+			t.Fatal("cancelled drain ran", e, f.h.mutations)
+		}
+	})
+	t.Run("invalid-id", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		if e := f.k.run(context.Background(), f.p, "../"+f.id[3:], f.a, true); !errors.Is(e, ErrInvalid) {
+			t.Fatal("invalid id", e)
+		}
+	})
+}
+
+// TestN3UnpinnedKernelIntentOnlyWindows: the partial windows a kill leaves
+// along Setup drain to the same end.
+func TestN3UnpinnedKernelIntentOnlyWindows(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(*testing.T, *unpinnedFixture)
+		want  []string
+	}{
+		{"namespace-only", func(t *testing.T, f *unpinnedFixture) {
+			f.p.networkWorkspace = privatePoolWorkspace(t)
+			f.h.outer, f.h.table, f.h.nsLinks, f.h.nsTable = nil, 0, []string{"lo"}, false
+		}, []string{"ip netns delete"}},
+		{"claim-only", func(_ *testing.T, f *unpinnedFixture) {
+			f.h.outer, f.h.table, f.h.nsLinks, f.h.nsTable = nil, 0, []string{"lo"}, false
+		}, []string{"ip netns delete"}},
+		{"peer-on-host", func(_ *testing.T, f *unpinnedFixture) {
+			f.h.outer = nil
+			f.h.inner = &poolLink{Name: "acpi" + f.id[:10], Index: 8}
+			f.h.nsLinks, f.h.nsTable = []string{"lo"}, true
+		}, []string{"ip link del acpi", "nft delete table", "ip netns delete"}},
+		{"unaliased-veth", func(_ *testing.T, f *unpinnedFixture) {
+			f.h.outer.Alias = ""
+		}, []string{"ip link del acpo", "nft delete table", "ip netns delete"}},
+		{"isolated", func(t *testing.T, f *unpinnedFixture) {
+			f.p.PersistentNetworkMode = "isolated_no_nic"
+			f.p.networkWorkspace = ""
+			f.h.outer, f.h.table, f.h.nsLinks, f.h.nsTable = nil, 0, []string{"lo"}, false
+		}, []string{"ip netns delete"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newUnpinnedFixture(t)
+			c.setup(t, f)
+			if e := f.run(true); e != nil {
+				t.Fatal(e)
+			}
+			if len(f.h.mutations) != len(c.want) {
+				t.Fatalf("mutations %v, want %v", f.h.mutations, c.want)
+			}
+			for i, w := range c.want {
+				if !strings.HasPrefix(f.h.mutations[i], w) {
+					t.Fatalf("mutations %v, want %v", f.h.mutations, c.want)
+				}
+			}
+			if _, e := os.Lstat(f.cgPath); !os.IsNotExist(e) {
+				t.Fatal("cgroup left", e)
+			}
+		})
+	}
+}

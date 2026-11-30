@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -67,6 +68,13 @@ func runtimeRecovery(args []string, out io.Writer) error {
 		return errors.New("recovery response unavailable; inspect or retry the same recovery identity")
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusConflict {
+		// N3, LNX-19 (draft): name a discard, which needs no retry here.
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		if strings.TrimSpace(string(body)) == localhelper.OperatorRecoveryStartIntentDiscarded {
+			return errors.New(localhelper.OperatorRecoveryStartIntentDiscarded)
+		}
+	}
 	if response.StatusCode != 200 {
 		return errors.New("recovery did not return a receipt; inspect journals or retry the same recovery identity")
 	}
