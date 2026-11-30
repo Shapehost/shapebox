@@ -55,6 +55,9 @@ type StateLossError struct{ Kind StateLossKind }
 
 func (e *StateLossError) Error() string { return "state loss: " + string(e.Kind) }
 
+// errCanaryKept: the machine is kept for recovery; no canary command ran.
+var errCanaryKept = errors.New("machine kept for recovery")
+
 // errCanaryUnsupported: the RAM canary directory is not on tmpfs.
 var errCanaryUnsupported = errors.New("RAM canary directory is not tmpfs")
 
@@ -157,8 +160,12 @@ func (r *Runner) canaryOn() bool { return r.Cfg.StateCanary != nil }
 func (r *Runner) ramCanaryOn() bool { return r.canaryOn() && !r.Cfg.StateCanary.DisableRAM }
 
 // canaryExec runs one canary command and records it as action with the
-// lifecycle step it follows.
+// lifecycle step it follows. A machine kept under preserve_on_failure gets
+// no further guest command, so nothing runs (or is recorded) for it.
 func (r *Runner) canaryExec(ctx context.Context, w int, action, step string, m *fleetMachine, ops []string) error {
+	if r.fleet.isKept(m) {
+		return errCanaryKept
+	}
 	start := time.Now()
 	code, err := r.API.Exec(ctx, m.id, canaryArgv(ops...), r.Cfg.ExecTimeout.Duration)
 	if err == nil {
@@ -227,7 +234,7 @@ func (r *Runner) setCanary(m *fleetMachine, fn func(*machineCanary)) {
 
 // afterCreate plants both canaries in a machine that reached running.
 func (r *Runner) afterCreate(ctx context.Context, w int, m *fleetMachine) {
-	if !r.canaryOn() || r.fleet.isKept(m) {
+	if !r.canaryOn() {
 		return
 	}
 	r.plantDisk(ctx, w, "create", m)
@@ -241,7 +248,7 @@ func (r *Runner) afterStopStart(ctx context.Context, w int, m *fleetMachine) {
 		return
 	}
 	// The stop already dropped the RAM canary record (actAs).
-	if r.verify(ctx, w, "stop_start", m) != nil || r.fleet.isKept(m) {
+	if r.verify(ctx, w, "stop_start", m) != nil {
 		return
 	}
 	r.plantRAM(ctx, w, "stop_start", m)
@@ -262,7 +269,7 @@ func (r *Runner) afterRestore(ctx context.Context, w int, source, restored *flee
 	}
 	disk := r.canaryOf(source).disk
 	r.setCanary(restored, func(c *machineCanary) { c.disk = disk })
-	if r.verify(ctx, w, "snapshot_restore", restored) != nil || r.fleet.isKept(restored) {
+	if r.verify(ctx, w, "snapshot_restore", restored) != nil {
 		return
 	}
 	r.plantRAM(ctx, w, "snapshot_restore", restored)

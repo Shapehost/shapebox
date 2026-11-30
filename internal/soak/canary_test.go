@@ -389,6 +389,47 @@ func TestNoVerificationAfterAFailedLifecycleStep(t *testing.T) {
 	}
 }
 
+func TestCanaryKeptMachineGetsNoFurtherCommand(t *testing.T) {
+	// A failed disk plant under preserve_on_failure keeps the machine: the
+	// RAM plant that would follow must not run, and the record's last
+	// success stays the create.
+	f := newFakeCluster()
+	f.failDiskPlant = true
+	ctx := context.Background()
+	r, c := drainRunner(t, f, true, nil, nil)
+	r.Cfg.StateCanary = &StateCanary{}
+	r.Cfg.StateCanary.validate()
+	r.runAction(ctx, 1, "create")
+	if strings.Join(f.canaryLog, ",") != "disk-plant:m0001" {
+		t.Fatalf("guest commands after the kept failure: %v", f.canaryLog)
+	}
+	var plants []Event
+	for _, e := range eventsOf(t, c.OutputDirectory) {
+		if e.Action == ActionCanaryPlant {
+			plants = append(plants, e)
+		}
+	}
+	if len(plants) != 1 || plants[0].Outcome != "failure" || plants[0].Error != "exec_nonzero" {
+		t.Fatalf("plant events %+v", plants)
+	}
+	if err := r.finishPreserved(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ReadPreserved(c.OutputDirectory)
+	if err != nil || p.Failure.Action != ActionCanaryPlant || p.Failure.Step != "create" || len(p.Kept) != 1 || p.Kept[0].LastSuccess == nil || p.Kept[0].LastSuccess.Action != "create" {
+		t.Fatalf("record %+v: %v", p, err)
+	}
+	// Every later canary step is refused on the kept machine, unrecorded.
+	m := r.fleet.all()[0]
+	r.setCanary(m, func(c *machineCanary) { c.disk = []diskMarker{{path: "/a/b", sha: "x"}} })
+	if err := r.verify(ctx, 1, "stop_start", m); err != errCanaryKept {
+		t.Fatalf("verify on a kept machine: %v", err)
+	}
+	if len(f.canaryLog) != 1 || len(eventsOf(t, c.OutputDirectory)) != 2 {
+		t.Fatalf("a refused canary command ran or was recorded: %v", f.canaryLog)
+	}
+}
+
 func TestCanaryExitCodesAndCategories(t *testing.T) {
 	for code, want := range map[int]string{
 		0: "", 80: "state_disk_missing", 81: "state_disk_changed", 82: "state_ram_missing", 83: "state_ram_changed",

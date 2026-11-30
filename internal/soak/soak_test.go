@@ -62,8 +62,9 @@ type fakeCluster struct {
 	// onTransition runs (with mu held) after Act or a restore changed a
 	// machine, to inject state loss.
 	onTransition func(action string, g *fakeGuest)
-	// notTmpfs makes ram-plant report a non-tmpfs directory.
-	notTmpfs bool
+	// notTmpfs makes ram-plant report a non-tmpfs directory; failDiskPlant
+	// makes disk-plant fail (an unwritable path or a full disk).
+	notTmpfs, failDiskPlant bool
 	// failRestore refuses restores; restores counts admitted ones.
 	failRestore bool
 	restores    int
@@ -257,6 +258,9 @@ func (f *fakeCluster) Exec(ctx context.Context, machine string, argv []string, t
 		f.canaryLog = append(f.canaryLog, op+":"+machine)
 		switch op {
 		case "disk-plant":
+			if f.failDiskPlant {
+				return 1, nil
+			}
 			g.disk[a] = b
 		case "disk-verify":
 			c, ok := g.disk[a]
