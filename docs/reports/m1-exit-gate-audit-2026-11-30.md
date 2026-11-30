@@ -23,8 +23,8 @@ Every `path:line` citation is against that commit.
 - **The tracker's "#472 is source only" item is stale.** On M-A (22 Nov,
   `REV_S`) and M-C r2 (28 Nov, `REV_S3`), the installed agent logged the exact
   #472 line `node revoked by control plane; stopping`. systemd recorded
-  `Deactivated successfully`, `Result=success` and `NRestarts=0`, with no
-  restart loop. The code prints that line only on the exit-77 path
+  `Deactivated successfully` and `NRestarts=0` on both, with no restart loop;
+  M-C r2 also recorded `Result=success` (M-A did not print `Result`). The code prints that line only on the exit-77 path
   (`cmd/node-agent/main.go:51-62`, `internal/nodeclient/revocation.go:31-35`).
   No run has directly read `ExecMainStatus=77` or the `revoked.json` marker.
 - **By the plan text, INS-01 (upgrade, rollback and uninstall) is not part of
@@ -93,9 +93,9 @@ Status key:
 | # | Clause | Best evidence | Release (commit) | Status | Caveats |
 |---|---|---|---|---|---|
 | G1 | Enroll a clean supported host… | **W2″ r3**: fresh install from A3, node `0eabb6ed…` Ready at D.7 `2026-11-27T16:14:37Z`, first challenge accepted 16:14:29Z (`m5-lab02-w2pp-2026-11-27.md:1-10`). Also W2 (21 Nov, `m5-lab02-w2-2026-11-21.md:420`), W2′ (22 Nov, `-w2p-…:485`) and the 19 Nov fresh cycle (`m3-lab02-fresh-install-2026-11-19.md:9-11`) | `REV_S3` `3cadf7d1` (also `REV_S`, `REV_S2`, `85718976`) | Shown | lab02 is a nested Ubuntu 24.04 amd64 VM, made "clean" by typed teardown, not by an OS reinstall. The supported matrix is that nested lab (`docs/supported-versions.md:9-17`) |
-| G1′ | …without manual follow-up (configuration) | The node side is product-driven (`service-plan`/`service-apply`). The lab tool (`scripts/lab/m5_lab02_install.py`) still does by hand what the product lacks: the node account (`:1185-1186`), the lab data XFS (`data-fs`), and the CP unit, configuration and start (`cp-prepare`/`cp-start`, `:812-854`). After enrollment, D.7 registers four admin specifications: artifact policy, capacity, target and template (`docs/runbooks/m3-lab02-fresh-cycle.md:981-993`) | — | **Interpretation gap** | INS-07 (CP unit installed by hand, never started by the product) and `known-gaps.md` Install rows. Whether the admin approvals count as "follow-up configuration" is decision D2 |
+| G1′ | …without manual follow-up (configuration) | The node side is product-driven (`service-plan`/`service-apply`). The lab tool (`scripts/lab/m5_lab02_install.py`) still does by hand what the product lacks: the node account (`:1185-1186`), the lab data XFS (`data-fs`), and the CP unit, configuration and start (`cp-prepare`/`cp-start`, `:812-854`). After enrollment, D.7 registers four admin specifications: artifact policy, node capacity, project quota and template (`docs/runbooks/m3-lab02-fresh-cycle.md:981-1003`) | — | **Interpretation gap** | INS-07 (CP unit installed by hand, never started by the product) and `known-gaps.md` Install rows. Whether the admin approvals count as "follow-up configuration" is decision D2 |
 | G2 | Rerun the installer without damage | Completed-plan replay `replayed: true`, same MainPIDs, `NRestarts=0`: W2″ D.8 (`-w2pp-…:911-914`), W2′ (`:500`), W2 (`:432`), 19 Nov (`m3-lab02-fresh-install-2026-11-19.md:77-78`), 18 Nov (`m3-lab02-persistent-m1-2026-11-18.md:28-34`) | `REV_S3` and earlier | Shown | Replay is the *same completed plan*. A changed plan or digest is refused by design (`known-gaps.md` "No node-service upgrade"). That refusal is the intended non-damage behaviour, but no lab run has tested it. Adding one cheap negative is suggested (§7 a, R3) |
-| G3 | Revoke a node | CP side: 19 Nov `fb235e48…` (`m3-lab02-step3-rerun9-2026-11-19.md:227-229`; `Revoked`, heartbeat frozen for 120 s, no relay); M-A `d4d897ac…`; M-B (dead-node form); M-C r2 `0eabb6ed…` (`m5-lab02-mc-2026-11-28.md:555-559`). Node side, the clean stop (#472): M-A (`m5-lab02-ma-2026-11-22.md:113-121`) and M-C r2 (`m5-lab02-mc-2026-11-28.md:562-568`): the exact `RevokedMessage` line, `Deactivated successfully`, `Result=success`, `NRestarts=0` | CP: all four. Clean stop: `REV_S` `188b31a0` and `REV_S3` `3cadf7d1` (both contain #472 `92e441b4`) | **Shown; one residual** | Not directly read: `ExecMainStatus=77` and the `revoked.json` marker. M-A says the evidence is "consistent with exit 77, but [does] not prove it"; M-C's unit was in the collected form. Since `RevokedMessage` is printed only on the 77 path, the remaining doubt is small. A one-line read at the next revocation closes it. A restart of a revoked agent (does the marker make it exit 77 at once?) is not shown |
+| G3 | Revoke a node | CP side: 19 Nov `fb235e48…` (`m3-lab02-step3-rerun9-2026-11-19.md:227-229`; `Revoked`, heartbeat frozen for 120 s, no relay); M-A `d4d897ac…`; M-B (dead-node form); M-C r2 `0eabb6ed…` (`m5-lab02-mc-2026-11-28.md:555-559`). Node side, the clean stop (#472): M-A (`m5-lab02-ma-2026-11-22.md:113-121`) and M-C r2 (`m5-lab02-mc-2026-11-28.md:562-568`): the exact `RevokedMessage` line, `Deactivated successfully`, `NRestarts=0` (both), and `Result=success` (M-C r2 only; M-A did not print `Result`) | CP: all four. Clean stop: `REV_S` `188b31a0` and `REV_S3` `3cadf7d1` (both contain #472 `92e441b4`) | **Shown; one residual** | Not directly read: `ExecMainStatus=77` and the `revoked.json` marker. M-A says the evidence is "consistent with exit 77, but [does] not prove it"; M-C's unit was in the collected form. Since `RevokedMessage` is printed only on the 77 path, the remaining doubt is small. A one-line read at the next revocation closes it. A restart of a revoked agent (does the marker make it exit 77 at once?) is not shown |
 | G4 | Restart both sides and recover accurate inventory | 19 Nov follow-on B: CP restart, then node-agent restart, with one **live** machine; `rediscovered cp` and `rediscovered node` both pass with `mismatch: []` (`m3-lab02-step3-rerun9-2026-11-19.md:186-198`). 18 Nov: CP plus helper plus agent restart with an **empty** inventory (`m3-lab02-persistent-m1-2026-11-18.md:43-76`). Supporting: W4 (22–23 Nov, `REV_S2`) restarted helper and agent on the same boot (handoff A2→B2), returned Ready, and kept checkpoint `c7fdb796…` `resume_retryable` (`m5-lab02-w4-2026-11-22.md:9`, `:28-33`) | **`85718976` only** for live-machine rediscovery | **Shown (older)** | The helper was not restarted with a live VMM (`skipped_live_vmm`, `rerun9…:196`, `:321-323`). A helper restart ends running microVMs by design (`docs/design/node-service-upgrade.md` §1.4.2), so this sub-case is not expected to pass. Large changes to the agent start and heartbeat path since then (§4) |
 | G5 | Never format implicitly | Product source: no formatting or partitioning call in `cmd/` or `internal/`. The only `mkfs` is the lab tool's own explicit `data-fs` step, and the M5 teardown journal reader that mirrors it (`internal/m3teardown/m5_journal.go:47`). Preflight observes storage read-only and needs an existing data mount (`docs/node-installer-preflight.md:3`, `:30`; `docs/node-installer-apply.md:5`) | all | Shown by source audit | No installed negative exists, such as preflight against an unmounted, unformatted or foreign-layout device. The plan's separate "prepare a dedicated data device" operation (`plan:128`) does not exist: the operator prepares storage before install. That is consistent with "never implicit" |
 | G6 | Readiness requires all mandatory smoke tests | Positive: W2″ D.7 shows Ready only after the challenged qualification was accepted (`-w2pp-…:7-10`). Negative on an installed host: on `REV_S2`, a failed smoke (`failed_stage=dns-allow`, `success=no error_code=smoke_failed`) left the node `Validating` (`m5-lab02-node-journal-2026-11-23.md:14-15`, `:99`; `m5-lab02-mb-2026-11-23.md:167`). Contract: `m1-node-readiness-policy-2026-11-07.md` (approval, fresh heartbeat, current qualification, generation and storage binding) | `REV_S3` (positive), `REV_S2` (negative) | Shown | The plan's smoke list (`plan:117`) matches the helper smoke (boot, handshake, block I/O, DNS/egress, isolation, cgroup limits, stop and cleanup) per the M1 helper, network and generation reports. A reviewer should confirm the list one item at a time against the `REV_S3` or release-N helper |
@@ -106,7 +106,7 @@ All six tasks are `IN_PROGRESS` (`docs/implementation-tracker.md:426-431`).
 
 | Task | Criterion | Evidence | Open items (finding) |
 |---|---|---|---|
-| M1-01 | Modules, configuration validation, migrations, durable operations and outbox, desired/observed state | `m1-operations-2026-11-06.md`, `m1-operation-transitions-2026-11-06.md`; migrations through 0084 run on every installed CP | No M1-specific gap found. The tracker's 7 Nov paragraph (`:849`) is stale. OPS-12 (outbox retention) is M7 |
+| M1-01 | Modules, configuration validation, migrations, durable operations and outbox, desired/observed state | `m1-operations-2026-11-06.md`, `m1-operation-transitions-2026-11-06.md`; migrations applied by `vmctl bootstrap` on every installed CP (through 0068 on `REV_S3`/`REV_S4`; the base tip has 0085) | No M1-specific gap found. The tracker's 7 Nov paragraph (`:849`) is stale. OPS-12 (outbox retention) is M7 |
 | M1-02 | Bootstrap, authentication and recovery, OIDC, project authorization, role model, secrets | `m1-browser-bootstrap-auth-2026-11-06.md`, `m1-local-account-recovery-2026-11-14.md`, `m1-oidc-2026-11-14.md`; bootstrap and login on every lab install | Organizational IdP deployment and account management (INS-02 high, INS-05 high, D-04; INS-13 medium). Not in the exit-gate text |
 | M1-03 | Signed packaging, checksums, systemd/container install, Compose, embedded dashboard, upgrade and uninstall boundaries **documented** | `m1-signed-release-archives-2026-11-14.md`; signed lab releases A–A4/B–B4 verified on lab02 (W1–W1‴); `m1-control-plane-compose-2026-11-14.md` (ARM64); boundaries documented (#354, `docs/operator/upgrade.md`, `uninstall.md`) | INS-07 (CP unit and accounts installed by hand); INS-12 (native amd64 container runtime unqualified); no production key (REL-02). The *documentation* half of upgrade and uninstall is done; the *implementation* is INS-01 (§5) |
 | M1-04 | Preflight, plan and apply, journaled and idempotent; preserve unrelated configuration; explicit device preparation only; NeedsReboot | `m1-installer-preflight-2026-11-06.md`, `m1-installer-apply-2026-11-06.md`, `m1-service-split-2026-11-07.md`; replay on every lab install; preflight refused on `reboot-required` (`network-4b53-preflight-2026-11-17.md`, `lab02-reboot-149-2026-11-17.md`); parent comparisons equal across the M5 windows | INS-09 (cross-boot forwarding residue; medium). No installed refusal of an unknown storage layout (G5). The parent-delta attribution caveat (`m3-lab02-fresh-install-2026-11-19.md:22-31`) still needs a reviewer verdict |
@@ -122,14 +122,14 @@ Changes since each evidence release, in the M1 code paths (`cmd/node-agent`,
 | Range | Diff | Notable M1-path changes |
 |---|---|---|
 | `85718976`..`3cadf7d1` (19 → 23 Nov) | 57 files, +5371/−52; 1 migration | #472 revoked exit; #596 recovery-required qualification refusals made non-fatal (the agent keeps running while deferred) |
-| `3cadf7d1`..`58c56a62` (`REV_S3` → base tip) | 233 files, +29862/−591; 17 migrations | #620/#625/#645 qualification fixes; #646 expired-certificate ticket cancel (0073); #657 renewal allow-probe retry; #700/#725 CA trust set and rotation state; #701 helper memory bound; #751 REL-05 security floor raised **at agent start and every heartbeat**, and at CP start (0083); SEC-07 audit; CKP-02 T0–T3 teardown; CKP-06 reboot fences (0084) |
+| `3cadf7d1`..`58c56a62` (`REV_S3` → base tip) | 233 files, +29862/−591; 17 migrations | #620/#625/#645 qualification fixes; #646 expired-certificate ticket cancel (0073); #657 renewal allow-probe retry; #700/#725 CA trust set and rotation state; #701 helper memory bound; #751 REL-05 security floor raised **at agent start and every heartbeat**, and at CP start (0083); SEC-07 audit; CKP-02 T0–T3 teardown; CKP-06 reboot fences (0084, 0085) |
 | `3cadf7d1`..`1931f0d5` (`REV_S4`) | 0 files in these paths | `REV_S4` changes only `internal/vmm/firecracker/` |
 
 Consequences:
 
 1. **G4 (restart and rediscover) on `85718976` is the most exposed clause.**
    Agent start, heartbeat and CP start have all changed since then (#596,
-   #751, migrations 0073–0084). It should be re-shown on the release being
+   #751, migrations 0068–0085). It should be re-shown on the release being
    signed off.
 2. **G1, G2, G3 and G6 on `REV_S3` stay valid for `REV_S3` and `REV_S4`.**
    They are byte-identical in the M1 paths. They do not carry over to release
@@ -236,7 +236,7 @@ and the INS-01 scope per D1.
 uninstall, two-host work (D-01), power loss (LW13), the CA replacement drill
 (LW12, unless D3 says otherwise).
 
-### (b) Draft M1 sign-off (template at `docs/implementation-tracker.md:739-746`)
+### (b) Draft M1 sign-off (template at `docs/implementation-tracker.md:739-747`)
 
 ```text
 Milestone: M1 — Installable control plane and host enrollment
@@ -289,7 +289,10 @@ Next authorized scope and re-estimate: <M1 → 100% (gate) or the residual list>
 - **Queue:** LW1 can start only after the M5 sequence ends (W2‴–W5‴, W6, then
   the M5-H9 purge) and release N is reviewed and pinned. W1‴ passed on 30 Nov,
   and the `REV_S4` time bound is `d7_plus_9d` once W2‴ runs. Judging by the
-  stop rate of past windows, that is about 1–2 weeks.
+  stop rate of past windows, that is about 1–2 weeks. (Since this audit's
+  base, W2‴ passed on 30 Nov, node `e3165992…` Ready at 15:39:45Z, so
+  `d7_plus_9d` is `2026-12-09T15:39:45Z`: `m5-lab02-w2ppp-2026-11-30.md`,
+  #827.)
 - **Revocation timing:** if R4 waits for LW14 (after LW2–LW13), M1 closes only
   at the end of install A, weeks later. To close sooner, either accept M-C
   (`REV_S3`) as the G3 evidence with the residual noted, or spend a separate
