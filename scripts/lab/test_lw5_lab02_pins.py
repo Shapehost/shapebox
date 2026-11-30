@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The LW5 tool pin rows equal the committed bytes.
 
-scripts/lab/lw5_lab02/README.md "Pins of the LW5 tools": each row equals the
-SHA-256 of the file in this checkout, each listed file has exactly one row, and
-scripts/lab/lw5_lab02 holds exactly the pinned tools (plus README.md).
+docs/runbooks/checkpoint-fault-gates.md "Pins of the LW5 tools" (a runbook
+section, as for LW6 and LW7): each row equals the SHA-256 of the file in this
+checkout, each listed file has exactly one row, and scripts/lab/lw5_lab02
+holds exactly the pinned tools (plus README.md).
 
 The test is its own file so that pinning changes no pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
@@ -17,7 +18,7 @@ from pathlib import Path
 
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
-DOC = 'scripts/lab/lw5_lab02/README.md'
+DOC = 'docs/runbooks/checkpoint-fault-gates.md'
 HEADING = '## Pins of the LW5 tools'
 FILES = ('scripts/lab/lw5_lab02/lw5_io_writer.py', 'scripts/lab/lw5_lab02/lw5-helper-kill.sh',
          'scripts/lab/lw5_lab02/lw5-stale-grant.sh', 'scripts/lab/lw5_lab02/lw5_helper_busy.py',

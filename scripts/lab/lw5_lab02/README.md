@@ -10,7 +10,8 @@ in the [M3 fresh cycle conventions](../../../docs/runbooks/m3-lab02-fresh-cycle.
 (`compose <out.sh> <payload> KEY=VALUE…`, then `send <evidence-dir> <out.sh>`).
 The Mac tools (`.py`) run with `/usr/bin/python3 -I` and take their values
 from the environment. Every tool is used only while its bytes equal its row in
-[Pins of the LW5 tools](#pins-of-the-lw5-tools) (`scripts/lab/test_lw5_lab02_pins.py`).
+the runbook's [Pins of the LW5 tools](../../../docs/runbooks/checkpoint-fault-gates.md#pins-of-the-lw5-tools)
+(`scripts/lab/test_lw5_lab02_pins.py`).
 Each tool:
 
 1. validates every value with a fixed pattern (an unknown `LW5_` name is
@@ -71,6 +72,12 @@ and resumes a still-stopped helper.
 | `claim` | `checkpoint.(*Store).ClaimResume` |
 | `snapshot-load` | `hostruntime.loadCheckpointPausedNetwork` |
 | `guest-ready` | `hostruntime.checkpointClockReady` (arm after the suspend completed: its clock probe calls it too) |
+
+Five of the six are the entry of the step itself: the helper dies as that step
+begins. `guest-ready` is not: `persistentSession` polls the restored guest
+first and calls `checkpointClockReady` only once the guest has answered
+`ready` with `exec-v1`, so the helper dies when the guest has become ready and
+before the helper accepts its clock capability (`internal/hostruntime/persistent_linux.go:375-386`).
 
 ## `lw5-stale-grant.sh` (K2)
 
@@ -145,24 +152,8 @@ exact symbol.
    built and tested on a real kernel; which product path (a helper checkpoint
    store, a guest disk) is placed on it on lab02, and whether loading
    `dm-flakey` there is allowed, is not decided.
-4. **K5 boundary edge.** Each boundary is the function's entry (the helper
-   dies as that step begins). If "after the step" is also wanted, a second
-   symbol per boundary is needed.
-5. **Pins location.** The pin rows are in this README, because the runbook
-   change was limited to its MISSING markers; #774 put its pins in the runbook.
-
-## Pins of the LW5 tools
-
-Checked by `scripts/lab/test_lw5_lab02_pins.py`: each row equals the SHA-256 of
-the file in this checkout. A changed file needs review and a new row before it
-is sent or run.
-
-| File | SHA-256 |
-| --- | --- |
-| `scripts/lab/lw5_lab02/lw5_io_writer.py` (Mac; G1 exec adapter) | `d9f888539308302dea6ab3ee4aa26f1a5900c4f75fd951109cdb6c7a6228109e` |
-| `scripts/lab/lw5_lab02/lw5-helper-kill.sh` (mutating; lab fault injection; CF-H1) | `3b86f6c99b3ec85ca3132200474c75ff91f64512ccb9174d43a3666bbbe6e875` |
-| `scripts/lab/lw5_lab02/lw5-stale-grant.sh` (mutating; lab fault injection) | `301fa67114bb2c1cf59f50d0002c4552909847a850af5b777a25e98b8b6df18c` |
-| `scripts/lab/lw5_lab02/lw5_helper_busy.py` (Mac; lab fault injection) | `b84b06302fef413ab56d039923ad700494560339b88344c3b1a7ec3a9b42afdd` |
-| `scripts/lab/lw5_lab02/lw5-dm-fsync.sh` (mutating; lab fault injection) | `9a0be92b684d166b50fccd5162854972f4dce4e7f238aa91592a946e3382d44c` |
-| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `8c23eecf1a8b8fa9877b0b88d660b62593a1c8561d8a868a87e14ca11c455e50` |
-| `scripts/lab/test_lw5_dm_fsync_kernel.py` (privileged real-kernel test) | `8712369195bad33a0cfc73c05f3b0a715936fce5cc82ce709e965c1c1d9ccb14` |
+4. **K5 boundary edge.** Each boundary is the function's entry: the helper
+   dies as that step begins, except `guest-ready`, which is the point where
+   the restored guest has first answered `ready` (above). Whether that is the
+   guest-readiness boundary K5 means, and whether "after the step" is also
+   wanted (a second symbol per boundary), is not decided here.
