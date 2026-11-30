@@ -30,8 +30,8 @@
 #
 # Both refuse (exit 2, nothing sent) unless: the values match their forms and
 # LAB_CONFIRM; root on lab02 in BOOT_ID; the installed vmctl and plan have the
-# prepended hashes; no VMM process, persistent leaf or smoke process exists (R3 runs
-# after R2's delete and settle); and no run of CASE is recorded for RUN
+# prepended hashes; no VMM process, persistent leaf, smoke leaf or smoke process
+# exists (R3 runs after R2's delete and settle); and no run of CASE is recorded for RUN
 # (/run/agents-cloud-lab/m1f/<RUN>/<CASE>.json, O_EXCL, before anything is sent).
 # Each takes a before and an after snapshot of what an apply could change: the
 # CP, node, helper and network units (state, main PID, invocation, NRestarts);
@@ -260,7 +260,7 @@ def compare(a, b):
 
 
 def quiet():
-    """No VMM process, no persistent leaf, no smoke process."""
+    """No VMM process, no persistent leaf, no smoke leaf or process."""
     vmm = []
     for name in os.listdir(PROC):
         if name.isdigit():
@@ -273,10 +273,15 @@ def quiet():
         leaves = [n for n in os.listdir(HELPER_CG + '/persistent') if os.path.isdir(os.path.join(HELPER_CG, 'persistent', n))]
     except FileNotFoundError:
         leaves = []
+    # A smoke run lives in a leaf smoke/<operation>: any leaf counts, with or without a process.
     try:
-        smoke = [p for p in read(HELPER_CG + '/smoke/cgroup.procs').decode().split() if p.isdigit()]
-    except (FileNotFoundError, OSError):
+        smoke = ['leaf:' + n for n in sorted(os.listdir(HELPER_CG + '/smoke')) if os.path.isdir(os.path.join(HELPER_CG, 'smoke', n))]
+    except FileNotFoundError:
         smoke = []
+    try:
+        smoke += [p for p in read(HELPER_CG + '/smoke/cgroup.procs').decode().split() if p.isdigit()]
+    except FileNotFoundError:
+        pass
     return sorted(vmm)[:16], sorted(leaves)[:16], smoke[:16]
 
 
@@ -456,7 +461,7 @@ def main():
     vmm, leaves, smoke = quiet()
     doc['quiet'] = {'vmm': vmm, 'persistent_leaves': leaves, 'smoke_procs': smoke}
     if vmm or leaves or smoke:
-        refuse('a VMM, a persistent leaf or a smoke process exists: run R3 after R2 delete and settle')
+        refuse('a VMM, a persistent leaf, a smoke leaf or a smoke process exists: run R3 after R2 delete and settle')
     rdir = private_dirs()
     try:
         exclusive(rdir + '/%s.json' % case, (json.dumps({'run': run_id, 'case': case, 'boot_id': boot,

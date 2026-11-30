@@ -18,6 +18,8 @@
 #           any process under its smoke cgroup exists: the helper unit keeps
 #           KillMode=control-group and every microVM runs in its delegated cgroup,
 #           so a helper restart ends every running machine (D6 of the M1 audit).
+#           A smoke run lives in a leaf smoke/<operation>, and the helper refuses
+#           to start while any smoke leaf is left, so any smoke leaf refuses too.
 #
 # It refuses (exit 2, nothing changed) unless: the values match their forms and
 # LAB_CONFIRM; root on lab02 in BOOT_ID; the installed service plan names a clean
@@ -205,6 +207,8 @@ def leaves(group):
 
 
 def smoke_procs():
+    """PIDs directly in the helper's smoke cgroup. A smoke run lives in a leaf
+    smoke/<operation>; the caller refuses on any such leaf (with or without a process)."""
     try:
         return [p for p in read(HELPER_CG + '/smoke/cgroup.procs', 1 << 20).decode().split() if p.isdigit()][:64]
     except FileNotFoundError:
@@ -290,11 +294,13 @@ def main():
     vmm_before = vmms()
     persistent = leaves(HELPER_CG + '/persistent')
     smoke = smoke_procs()
-    doc.update(vmm_before=vmm_before, persistent_leaves_before=persistent, smoke_procs_before=smoke)
+    smoke_leaves = leaves(HELPER_CG + '/smoke')
+    doc.update(vmm_before=vmm_before, persistent_leaves_before=persistent, smoke_procs_before=smoke, smoke_leaves_before=smoke_leaves)
     if side in ('cp', 'node') and not (machines(vmm_before) and persistent):
         refuse('no live machine: R2 restarts cp and node with a VMM running (none found)')
-    if side == 'helper' and (vmm_before or persistent or smoke):
-        refuse('a VMM, a persistent leaf or a smoke process exists: a helper restart would end it (D6); delete and settle first')
+    if side == 'helper' and (vmm_before or persistent or smoke or smoke_leaves):
+        refuse('a VMM, a persistent leaf, a smoke leaf or a smoke process exists: a helper restart would end it (D6), and the '
+               'helper does not start with a smoke leaf left; delete and settle first')
     rdir = '%s/%s' % (STATE, run_id)
     if side == 'node':
         try:

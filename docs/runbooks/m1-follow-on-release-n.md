@@ -125,8 +125,8 @@ sent once.
 7. `L delete`, `L settled --wait 600`. Cleanup is never skipped: run `delete`
    after any failure of 2–6 once the machine exists.
 8. *Optional, drained node (D6 (a)).* Helper restart: the same as 3 with
-   `SIDE=helper` (it refuses while any VMM, persistent leaf or smoke process
-   exists). systemd also restarts the agent (`Requires=`). Pass: `verdict`
+   `SIDE=helper` (it refuses while any VMM, persistent leaf, smoke leaf or
+   smoke process exists; the helper does not start with a smoke leaf left). systemd also restarts the agent (`Requires=`). Pass: `verdict`
    `pass`, with new helper and agent main PIDs, no machine VMM and no persistent leaf
    (a qualification smoke microVM may run), and a heartbeat of the
    new agent. Then `L rediscovered helper --restarted-at <restart_at> --wait

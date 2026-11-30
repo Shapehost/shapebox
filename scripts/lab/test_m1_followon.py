@@ -549,6 +549,25 @@ class Restart(unittest.TestCase):
         self.assertEqual(d['verdict'], 'fail')
         self.assertFalse(d['checks']['no_machine_after'])
 
+    def test_a_lost_machine_vmm_fails_while_another_remains(self):
+        f = self.live()
+        f.vmm(pid=4343, leaf='8' * 32)
+        f.behave({'kill_vmm': True})  # 4242 ends; 4343 still runs
+        r = f.run('m1f-restart.sh', self.values('cp'), timeout=180)
+        d = doc(r)
+        self.assertEqual((r.returncode, d['verdict']), (1, 'fail'), d)
+        self.assertFalse(d['checks']['vmm_kept'], d['checks'])
+
+    def test_node_needs_a_cp_record_that_passed(self):
+        for verdict in ('observer-error', 'refused', 'fail'):
+            f = self.live()
+            f.state(RUN).mkdir(parents=True, mode=0o700)
+            write(f.state(RUN, 'restart-cp.result.json'), json.dumps({'verdict': verdict, 'node': NODE}), 0o600)
+            r = f.run('m1f-restart.sh', self.values('node'))
+            self.assertEqual(r.returncode, 2, verdict)
+            self.assertIn('cp comes first', doc(r)['refused'])
+            self.assertFalse(any(c.startswith('systemctl restart') for c in f.calls()), verdict)
+
     def test_node_needs_a_passing_cp_record(self):
         f = self.live()
         r = f.run('m1f-restart.sh', self.values('node'))
@@ -574,15 +593,19 @@ class Restart(unittest.TestCase):
 
     def test_helper_refused_with_any_vmm_leaf_or_smoke(self):
         cg = 'sys/fs/cgroup/system.slice/agents-cloud-helper.service'
-        for setup in ('vmm', 'leaf', 'smoke'):
+        for setup in ('vmm', 'leaf', 'smoke', 'smoke-leaf', 'smoke-leaf-proc'):
             f = Fixture(self)
             if setup == 'vmm':
                 write(f.root / 'proc/77/comm', 'jailer\n')
                 write(f.root / 'proc/77/stat', '77 (jailer) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0\n')
             elif setup == 'leaf':
                 (f.root / cg / 'persistent' / ('1' * 32)).mkdir()
-            else:
+            elif setup == 'smoke':
                 write(f.root / cg / 'smoke/cgroup.procs', '555\n')
+            elif setup == 'smoke-leaf':
+                (f.root / cg / 'smoke' / ('2' * 32)).mkdir()  # a leaf left without a process
+            else:
+                write(f.root / cg / 'smoke' / ('2' * 32) / 'cgroup.procs', '556\n')
             r = f.run('m1f-restart.sh', self.values('helper'))
             self.assertEqual(r.returncode, 2, setup)
             self.assertIn('D6', doc(r)['refused'])
@@ -1031,6 +1054,14 @@ class InstallerNegative(unittest.TestCase):
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
         f = self.fixture()
         write(f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/smoke/cgroup.procs', '12\n')
+        self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
+        self.assertFalse(any(c.startswith('vmctl') for c in f.calls()))
+        f = self.fixture()
+        (f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/smoke' / ('2' * 32)).mkdir()
+        self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
+        self.assertFalse(any(c.startswith('vmctl') for c in f.calls()))
+        f = self.fixture()
+        write(f.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/smoke' / ('2' * 32) / 'cgroup.procs', '13\n')
         self.assertIn('after R2', doc(f.run('m1f-installer-negative.sh', self.values(f)))['refused'])
         self.assertFalse(any(c.startswith('vmctl') for c in f.calls()))
 
