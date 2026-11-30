@@ -802,18 +802,24 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 	}
 	// CKP-105 follow-up S1: the helper said this suspend can never succeed
 	// (a failure after its intent, or intent_retained). No authorize request
-	// and no helper call follow; only an unsettled CP report is retried.
+	// and no suspend call follow; only an unsettled CP report is retried. The
+	// read-only receipt lookup below still runs first: a receipt write whose
+	// directory sync failed (stage "receipt") can leave a complete receipt
+	// that the lookup adopts.
+	var retained *suspendFailureRecord
 	if s.Phase == "suspend" && s.result() == nil {
-		if retained, e := c.readSuspendFailure(s); e != nil {
+		var e error
+		if retained, e = c.readSuspendFailure(s); e != nil {
 			return e
-		} else if retained != nil {
-			return c.settleRetainedSuspend(ctx, s, *retained)
 		}
 	}
 	c.mu.Lock()
 	r, socket := c.checkpointRuntime, c.cfg.HelperSocket
 	c.mu.Unlock()
 	if socket == "" {
+		if retained != nil {
+			return c.settleRetainedSuspend(ctx, s, *retained)
+		}
 		return errors.New("checkpoint helper unavailable")
 	}
 	if s.result() == nil {
@@ -872,10 +878,16 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 
 		case "suspend":
 			if r.SuspendLookup == nil {
+				if retained != nil {
+					return c.settleRetainedSuspend(ctx, s, *retained)
+				}
 				return errors.New("checkpoint lookup unavailable")
 			}
 			v, found, e := r.SuspendLookup(ctx, socket, *s.Suspend)
 			if e != nil {
+				if retained != nil {
+					return c.settleRetainedSuspend(ctx, s, *retained)
+				}
 				return e
 			}
 			if found {
@@ -900,6 +912,9 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 				return e
 			}
 		}
+	}
+	if s.result() == nil && retained != nil {
+		return c.settleRetainedSuspend(ctx, s, *retained)
 	}
 	if s.result() == nil {
 		// CKP-22: no new RAM-checkpoint resume on an unsanctioned host stack.

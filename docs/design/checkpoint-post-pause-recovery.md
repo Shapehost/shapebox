@@ -765,6 +765,9 @@ runbook. Those windows use a frozen release that contains the slice.
   any of the eleven stages, or `intent_retained`. §6 says "after `intent_retained`". The
   stricter reading keeps the node from looping on `suspend-authorize`, which fails once
   `runtime_current` expires (W3″ from 16:34Z).
+  The node still makes the read-only receipt lookup on each pass, but no authorize request
+  and no suspend call. A receipt write whose directory sync failed (stage `receipt`) can
+  leave a complete receipt that the lookup adopts (#850 review).
 - **Where the node keeps its record.** The node keeps its retained-suspend record in a separate
   directory, `checkpoint-suspend-failures/`. The strictly decoded checkpoint journal is not
   changed.

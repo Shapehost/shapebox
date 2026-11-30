@@ -29,10 +29,15 @@ type suspendFailureHarness struct {
 	t                                  *testing.T
 	command                            hostruntime.SuspendCommand
 	grants, suspends, lookups, reports int
+	completions                        int
 	reportStatus                       []int // status per report call; 0 = 200 recorded
 	lastReport                         machines.SuspendFailureReport
 	open                               func() *Client
 	suspendErr                         func(int) error
+	// lookup, when set, answers SuspendLookup; by default no receipt.
+	lookup func(int) (hostruntime.SuspendResult, bool, error)
+	// receipt is the receipt the CP acknowledges on suspend-complete.
+	receipt *hostruntime.SuspendResult
 }
 
 func newSuspendFailureHarness(t *testing.T, suspendErr func(int) error, reportStatus ...int) *suspendFailureHarness {
@@ -75,6 +80,14 @@ func newSuspendFailureHarness(t *testing.T, suspendErr func(int) error, reportSt
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"recorded": true, "replay": false})
+		case "/v1/nodes/checkpoints/suspend-complete":
+			x.completions++
+			if x.receipt == nil {
+				t.Error("unexpected suspend completion")
+				http.Error(w, "unexpected", 500)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"checkpoint": machines.CheckpointOperation{ID: command.CheckpointID, NodeID: command.Source.NodeID, State: "suspended", SuspendReceipt: x.receipt}})
 		default:
 			t.Error("unexpected request", r.URL.Path)
 			http.Error(w, "unexpected", 500)
@@ -89,6 +102,9 @@ func (x *suspendFailureHarness) reconcile() error {
 	c.cfg.HelperSocket = "/fixture"
 	c.SetCheckpointRuntime(CheckpointRuntime{SuspendLookup: func(context.Context, string, hostruntime.SuspendCommand) (hostruntime.SuspendResult, bool, error) {
 		x.lookups++
+		if x.lookup != nil {
+			return x.lookup(x.lookups)
+		}
 		return hostruntime.SuspendResult{}, false, nil
 	}, Suspend: func(context.Context, string, hostruntime.SuspendCommand, executiongrant.Grant) (hostruntime.SuspendResult, error) {
 		x.suspends++
@@ -103,8 +119,9 @@ func retainedCause(stage, class string) error {
 
 // CKP-105 follow-up S1: a cause that leaves the intent retained (a stage
 // after the intent, or intent_retained) is reported once and ends the
-// suspend's retries: no further authorize request, lookup or helper call,
-// and no error from later passes (no 2 s loop, W3″).
+// suspend's retries: no further authorize request or suspend call, and no
+// error from later passes (no 2 s loop, W3″). Only the read-only receipt
+// lookup still runs (TestCheckpointSuspendRetainedReceiptStillAdopted).
 func TestCheckpointSuspendRetainedCauseStopsRetries(t *testing.T) {
 	for _, tc := range []struct{ name, stage, class string }{
 		{"snapshot create", "snapshot_create", "deadline_exceeded"},
@@ -122,16 +139,66 @@ func TestCheckpointSuspendRetainedCauseStopsRetries(t *testing.T) {
 			if x.lastReport != want {
 				t.Fatalf("report %+v, want %+v", x.lastReport, want)
 			}
-			lookups := x.lookups
 			for i := 0; i < 3; i++ {
 				if e := x.reconcile(); e != nil {
 					t.Fatal("retained suspend still fails the delivery", e)
 				}
 			}
-			if x.grants != 1 || x.suspends != 1 || x.reports != 1 || x.lookups != lookups {
-				t.Fatalf("after retained: grants %d suspends %d reports %d lookups %d (was %d)", x.grants, x.suspends, x.reports, x.lookups, lookups)
+			if x.grants != 1 || x.suspends != 1 || x.reports != 1 {
+				t.Fatalf("after retained: grants %d suspends %d reports %d", x.grants, x.suspends, x.reports)
 			}
 		})
+	}
+}
+
+// A receipt write whose directory sync failed (stage "receipt") can leave a
+// complete receipt on disk: the helper reports a retained cause, but the
+// read-only receipt lookup still runs on later passes and adopts the receipt,
+// so the suspend completes instead of staying held (PR #850 review). A lookup
+// error or a missing receipt keeps the retained behavior: no authorize
+// request and no suspend call.
+func TestCheckpointSuspendRetainedReceiptStillAdopted(t *testing.T) {
+	_, result := nodeCheckpointFixture()
+	x := newSuspendFailureHarness(t, func(int) error { return retainedCause("receipt", "unknown") })
+	x.receipt = &result
+	x.lookup = func(n int) (hostruntime.SuspendResult, bool, error) {
+		switch n {
+		case 1:
+			return hostruntime.SuspendResult{}, false, nil
+		case 2:
+			return hostruntime.SuspendResult{}, false, errors.New("helper unavailable")
+		case 3:
+			return hostruntime.SuspendResult{}, false, nil
+		}
+		return result, true, nil
+	}
+	if e := x.reconcile(); e == nil {
+		t.Fatal("first failure hidden")
+	}
+	for i := 0; i < 2; i++ {
+		if e := x.reconcile(); e != nil {
+			t.Fatal("retained suspend still fails the delivery", e)
+		}
+	}
+	if x.grants != 1 || x.suspends != 1 || x.reports != 1 || x.completions != 0 {
+		t.Fatalf("before the receipt: grants %d suspends %d reports %d completions %d", x.grants, x.suspends, x.reports, x.completions)
+	}
+	if e := x.reconcile(); e != nil {
+		t.Fatal(e)
+	}
+	if x.grants != 1 || x.suspends != 1 || x.completions != 1 || x.lookups != 4 {
+		t.Fatalf("receipt not adopted: grants %d suspends %d completions %d lookups %d", x.grants, x.suspends, x.completions, x.lookups)
+	}
+	c := x.open()
+	defer c.Close()
+	records, e := c.readCheckpoints()
+	if e != nil || len(records) != 1 {
+		t.Fatal(records, e)
+	}
+	for _, r := range records {
+		if !r.Completed || r.SuspendResult == nil {
+			t.Fatal("adopted receipt not durable")
+		}
 	}
 }
 
