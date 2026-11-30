@@ -169,6 +169,13 @@ type Installation struct {
 	// SSHActive: ssh.service was active at route-account, so the tool
 	// reloaded it (journal "reload") instead of creating /run/sshd.
 	SSHActive bool
+	// RunSSHDFound: ssh.service was inactive at route-account, but /run/sshd
+	// was already there, so the tool neither created it (receipt
+	// run_sshd_created false, no "directory /run/sshd" journal line) nor
+	// reloaded ssh.service. It is only meaningful with SSHActive false (W2‴:
+	// MC-R r4's plan had made /run/sshd on that boot and left it in place).
+	// /run/sshd is left in place in both inactive shapes.
+	RunSSHDFound bool
 	// RelayProjectPercent is the node relay share the tool wrote into
 	// node.json and recorded in node-prepare (0: the tool wrote none).
 	RelayProjectPercent int
@@ -433,10 +440,16 @@ func Use(in *Installation) {
 		DataRoot + "/.recovery-" + in.Name,
 	}
 	LeftInPlace = map[string]string{}
-	if !in.SSHActive {
+	if in.RunSSHDFound {
+		LeftInPlace[RunSSHD] = "tmpfs privilege-separation directory route-account found already present, adopted by ssh.service (RuntimeDirectory)"
+	} else if !in.SSHActive {
 		LeftInPlace[RunSSHD] = "tmpfs privilege-separation directory adopted by ssh.service (RuntimeDirectory)"
 	}
 }
+
+// runSSHDCreated is the route-account receipt's run_sshd_created for in:
+// true only when ssh.service was inactive and /run/sshd was absent.
+func (in *Installation) runSSHDCreated() bool { return !in.SSHActive && !in.RunSSHDFound }
 
 // Selected is the bound installation.
 func Selected() *Installation { return selected }
@@ -709,6 +722,9 @@ func PrintAllowlist(w io.Writer) {
 func routeShape(in *Installation) string {
 	if in.SSHActive {
 		return "ssh.service was active and reloaded (journal reload ssh.service; no /run/sshd created)"
+	}
+	if in.RunSSHDFound {
+		return "ssh.service was inactive and /run/sshd already present (no journal directory /run/sshd; no reload)"
 	}
 	return "ssh.service was inactive (journal directory /run/sshd; no reload)"
 }

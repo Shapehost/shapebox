@@ -44,7 +44,8 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	ordinaryDisposalFamily:        "",
 	ordinaryQuarantineFamily:      "",
 	ordinaryCleanupFamily:         "",
-	persistentDeletionFamily:      RecoveryRefusalDeletedOwnerHistory,
+	// A completed machine delete (CKP-99, CKP-06 D1).
+	persistentDeletionFamily: "",
 	// The restricted warm resume's rebind journal (CKP-06 N2).
 	"checkpoint-network":  "",
 	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
@@ -73,8 +74,6 @@ func rebootInventoryOwnerFamilyRefusal(family string) string {
 	switch {
 	case inventoryTransitionFamily(family):
 		return RecoveryRefusalTransitionHistory
-	case family == persistentDeletionFamily:
-		return RecoveryRefusalDeletedOwnerHistory
 	case family == checkpointCleanupFamily:
 		return RecoveryRefusalCheckpointCleanupHistory
 	case inventoryColdRecoveryFamily(family):
