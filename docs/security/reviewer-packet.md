@@ -28,7 +28,7 @@ outcomes in the [findings register](findings-register.md), the
    its evidence and to what is still open.
 2. Answers to the security-design questions that wait on a reviewer:
    - the multi-generation reboot contract, Q1–Q11
-     (`docs/design/multi-generation-reboot-contract.md:1097-1115`). Its steps 3
+     (`docs/design/multi-generation-reboot-contract.md:1099-1117`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
      (`docs/design/checkpoint-damaged-recovery.md:514-555`; brief S5);

@@ -196,7 +196,8 @@ held machines. Running machines are not affected. Choose one of these:
     only on the checkpoint's boot. The routes are deletion
     (`vmctl user checkpoint-delete`) or the reboot retirement and typed
     collection ([CKP-06](../checkpoint-reboot-retirement.md)), and both
-    discard the disks.
+    discard the disks. Once the node has requalified on the new boot, the
+    maintenance plan offers such a machine `delete` alone.
 
   Deleting a `suspended` machine needs no disarm. Admission rechecks every
   precondition. A machine whose resume was already admitted (`resuming`,

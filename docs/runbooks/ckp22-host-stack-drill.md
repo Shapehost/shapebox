@@ -52,7 +52,7 @@ binding (`host_boot_id` in `checkpoint.Compatibility`,
 ([host-stack upgrades](host-stack-upgrades.md#recovering-after-an-unsanctioned-upgrade):
 "a reboot strands RAM checkpoints anyway"). It shows the typed reason the CP
 gives first (the guard runs before the generation check:
-`internal/machines/checkpoint_resume.go:17-23`), then `--disarm` and the cold
+`internal/machines/checkpoint_resume.go:17-27`), then `--disarm` and the cold
 restart attempt. Run F, then K. Together they cover sanction, change,
 refusal and `--disarm` from the audit's list. The cold restart is reachable
 only on the checkpoint's boot. After K's reboot it is not (K.5), so the drill
@@ -131,7 +131,7 @@ vmctl user node-maintenance-plan --node "$NODE"   # host_stack: state, changed_f
 vmctl user machines --project "$P"               # observed_state of VA, VB, VC
 ```
 
-The choices are listed at `internal/machines/node_maintenance.go:476-482`.
+The choices are listed at `internal/machines/node_maintenance.go:516-522`.
 
 ## Expected results
 
@@ -237,22 +237,22 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    `{"error":"no_capacity"}` and `VA` to stay `suspended` (never `resuming`
    or `resume_refused`), and record the request and body. From source: with
    the guard disarmed, `checkpointResumeEligible` passes the host-stack check
-   (`internal/machines/checkpoint_resume.go:21`,
+   (`internal/machines/checkpoint_resume.go:23`,
    `internal/machines/host_stack.go:62-66`) and then compares the node's
    reported generation with the generation the resume command carries, which
    is copied from `VA`'s last command (`c := old`,
-   `internal/machines/checkpoint_resume.go:216`). The new kernel and the new
+   `internal/machines/checkpoint_resume.go:230`). The new kernel and the new
    boot ID are both part of the host generation
    (`internal/hostruntime/generation_linux.go:139`), so the check fails with
-   `ErrNoCapacity` (`internal/machines/checkpoint_resume.go:39-40`). An
+   `ErrNoCapacity` (`internal/machines/checkpoint_resume.go:41-42`). An
    explicit resume refused that way is admitted for its refusal probe alone
    only when the node's current qualification keeps the checkpoint's host
    boot, host identity and architecture and changes its CPU identity
-   (`internal/machines/checkpoint_resume.go:244-257`,
+   (`internal/machines/checkpoint_resume.go:258-271`,
    `internal/machines/checkpoint_resume_generation.go:45`). Here the boot
    changed, so the refusal stands: the API returns `409` `no_capacity`
    (`internal/httpapi/machines.go:216-217`) before any operation row is
-   written (`internal/machines/checkpoint_resume.go:258`). The helper is never
+   written (`internal/machines/checkpoint_resume.go:272`). The helper is never
    asked and no refusal probe or `resume_refused` is recorded. That is
    deliberate: the helper's refusal probe and abort prove the source exit
    only on the checkpoint's boot
@@ -273,8 +273,12 @@ Stop F (and skip K until reviewed) if a step's result differs from the
    **K.5b. Delete the stranded checkpoint** (plan choice `delete`), the
    recovery route that exists after a reboot. Read the plan first: `VA` keeps
    the refusal `checkpoint_incompatible_with_current_node_generation` and
-   offers `delete` (it also lists `explicit_checkpoint_recovery`, which after
-   a reboot is not reachable, as K.5 shows; record it). Then `vmctl user
+   offers `delete` alone: once the node has requalified on the new boot, the
+   plan no longer lists `explicit_checkpoint_recovery`, which after a reboot
+   is not reachable, as K.5 shows
+   (`internal/machines/node_maintenance.go:374`, `:427-431`). If it still
+   lists it, the drilled release predates that plan fix (#873): record it,
+   it is not a stop. Then `vmctl user
    checkpoint-delete` of `VA` once, and record the request and body. Expect
    it accepted, then `VA` `deleted` within two heartbeats, its checkpoint
    `retired` and its reservations released (observer and `vmctl user
