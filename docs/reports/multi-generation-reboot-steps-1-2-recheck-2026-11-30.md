@@ -102,6 +102,14 @@ test fails. **8 of 8 killed.** No mutant failed to compile.
 | `c8-reboot` | hostruntime chunk group `reboot` (`^Test(Reboot\|Transition)`), the group that holds `TestRebootV3*`, `TestRebootInventoryRefusesCollectedMultiGenerationLineage` and `TestRebootInventoryFamilyAuditCoversWriters`; `gofmt -l internal cmd` first | **281 passed, 0 failed, 6 skipped** (1362 s). The 6 skips are the `*CrashChild` helpers, which only run as children of their crash matrices. gofmt is clean. Every test named here passed, as did `TestRebootLegacyRoleBytesRemainUnchanged` |
 | `c8-pg` | `go test -tags integration -p 1 ./internal/machines` on PostgreSQL 16.16 (tmpfs), the full package | **454 passed, 0 failed, 2 skipped** (800 s). The run kept only a summary, so the names of the 2 skipped tests were not recorded. #459 also reported 2 skips on this suite. Passed: `TestRebootV3RefusedAtEveryCPCallSite`, `TestMultiGenerationLineageFixtureIsRealCollectedTransition`, `TestRebootRegistrationRefusesMultiGenerationLineage`, `TestIncarnationQualificationCheckRefusesSeededRow`, `TestRebootFenceSerializesWithCheckpointGrantPrologue`, and both step 2 guards |
 
+**After merging the base** (`395f18de`, which brings in #821 and migration 0086), all three runs were repeated:
+
+| Run | Result |
+|---|---|
+| `c8m-unit`: gofmt (clean), vet, the same packages, then the 8 mutants | all pass; 8/8 killed |
+| `c8m-reboot`: the hostruntime `reboot` group | 288 passed, 0 failed, 6 skipped (`*CrashChild`) |
+| `c8m-pg`: the full `internal/machines` suite on PostgreSQL 16.16 | 458 passed, 0 failed, 2 skipped |
+
 ## 5. Status
 
 - Design §7 step 2's TODO is closed, and the status line names this re-check.
