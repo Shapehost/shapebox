@@ -43,9 +43,11 @@ var m5FrozenFiles = map[string]string{
 // TestM5InstallInputsAreFrozen binds each M5 installation's frozen G3 tool
 // (the bytes its D ran), handoff tool and delivery wrapper to its r4
 // Installation. It requires the live files to equal the bound installation's
-// (CurrentM5's, the W2″ install's) copies byte for byte, with no exception
-// (REV_S3 step 9 ends step 6b's allowances). It checks that the details r4
-// requires in the journal and receipts are what the frozen tool writes.
+// (CurrentM5's, the W2″ install's) copies byte for byte, except inside the
+// release-pin regions while the REV_S4 re-pin (runbook step 6b, release A4)
+// runs ahead of the REV_S4 step 9 that moves CurrentM5. It checks that the
+// details r4 requires in the journal and receipts are what the frozen tool
+// writes.
 //
 // The earlier copies are history, each bound to its own installation
 // (m5FrozenHistory). The first install's may differ from the W2′ copies only
@@ -82,9 +84,13 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 	if len(m5FrozenHistory) != len(m5FrozenInputs) || m5FrozenHistory[len(m5FrozenHistory)-1] != CurrentM5 {
 		t.Fatal("the frozen history must list every frozen copy and end with CurrentM5's")
 	}
-	// The bound installation's copies are the live files, byte for byte (a
-	// changed tool needs its own re-pin and a new frozen copy, and r4 is
-	// bound to what ran).
+	// The bound installation's copies are the live files, byte for byte,
+	// except where the REV_S4 re-pin (runbook step 6b) has re-pinned the live
+	// G3 tool for release A4 before step 9 moves CurrentM5: inside the
+	// release-pin regions (values and comments only in the tool; the test's
+	// pins section), with no rewrite outside them. Step 9 makes this strict
+	// again against the W2‴ copies. A changed tool needs its own re-pin and a
+	// new frozen copy, and r4 is bound to what ran.
 	current, ok := m5FrozenInputs[CurrentM5]
 	if !ok || current != "testdata/install-m5-20261127" {
 		t.Fatalf("CurrentM5 %s has no frozen inputs of its own", CurrentM5.Name)
@@ -94,8 +100,8 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(b) != read(current, name) {
-			t.Fatalf("%s: the frozen copy in %s differs from %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, current, repo)
+		if p := frozenCopyDiffers(string(b), read(current, name), name, nil); p != "" {
+			t.Fatalf("%s: the frozen copy in %s and %s %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, current, repo, p)
 		}
 	}
 	// Each earlier copy (history) differs from the next only inside the
