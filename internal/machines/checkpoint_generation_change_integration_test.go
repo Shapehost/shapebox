@@ -398,7 +398,7 @@ func TestCheckpointProbeOnlyAdmissionRacesRequalification(t *testing.T) {
 	}
 	var ops, attempts int
 	var state, observed string
-	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE action='machine.resume' AND idempotency_key='race-reboot'),(SELECT count(*) FROM checkpoint_resume_attempts WHERE checkpoint_id=$2),k.state,m.observed_state FROM machine_checkpoints k JOIN machines m ON m.id=k.machine_id WHERE k.id=$2`, start.MachineID, r.ID).Scan(&ops, &attempts, &state, &observed); e != nil || ops != 0 || attempts != 0 || state != "suspended" || observed != "suspended" {
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE action='machine.resume' AND idempotency_key='race-reboot'),(SELECT count(*) FROM checkpoint_resume_attempts WHERE checkpoint_id=$1),k.state,m.observed_state FROM machine_checkpoints k JOIN machines m ON m.id=k.machine_id WHERE k.id=$1`, r.ID).Scan(&ops, &attempts, &state, &observed); e != nil || ops != 0 || attempts != 0 || state != "suspended" || observed != "suspended" {
 		t.Fatal("refused race recorded", ops, attempts, state, observed, e)
 	}
 
