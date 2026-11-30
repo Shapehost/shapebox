@@ -102,6 +102,7 @@ func TestM5NodeUnitAcceptedDeadFormOnlyInW5(t *testing.T) {
 		{"w3c-f4", InstallM5W3cAbandon, false},
 		{"success path", InstallM520261122, false},
 		{"success path W2″", InstallM520261127, false},
+		{"success path W2‴", InstallM520261130, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			useInstall(t, c.in)
@@ -183,7 +184,7 @@ func TestCheckDeadNodeEvidence(t *testing.T) {
 			t.Fatalf("%s: %v (want %q)", c.name, err, c.want)
 		}
 	}
-	for name, in := range map[string]*Installation{"w3c-f4": InstallM5W3cAbandon, "success path": InstallM520261122, "success path W2″": InstallM520261127} {
+	for name, in := range map[string]*Installation{"w3c-f4": InstallM5W3cAbandon, "success path": InstallM520261122, "success path W2″": InstallM520261127, "success path W2‴": InstallM520261130} {
 		useInstall(t, in)
 		if err := checkDeadNodeEvidence(deadEvidence(), m5Abandon()); err == nil || !strings.Contains(err.Error(), "no dead node form") {
 			t.Fatalf("%s accepted the evidence: %v", name, err)
