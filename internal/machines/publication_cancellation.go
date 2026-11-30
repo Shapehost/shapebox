@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -309,5 +310,7 @@ func (s *Store) CompletePublicationCancellationRelease(ctx context.Context, leaf
 	if e = snapshotCompleteOperation(ctx, tx, in.CancelOperationID, completion, sum[:]); e != nil {
 		return z, false, e
 	}
-	return v, false, tx.Commit()
+	// SEC-07 completion (design §4.1): the release receipt settles the
+	// dispatched cancel admitted by publication.cancel.
+	return v, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, p.NodeID, "publication.cancel", p.ProjectID, p.ID, v.Cancellation.CancelOperationID, hash[:]))
 }
