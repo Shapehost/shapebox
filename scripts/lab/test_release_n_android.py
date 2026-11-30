@@ -186,8 +186,8 @@ class Specs(unittest.TestCase):
 
     def write(self, cycles=2, **over):
         args = dict(ARGS, **over)
-        return ra.write_specs(str(self.out), cycles, '20261201', args['android_node'], args['linux_node'],
-                              args['android_project'], args['linux_project'])
+        return ra.write_specs(str(self.out), cycles, '20261201', args['android_node'], args['android_project'],
+                              args['linux_node'], args['linux_project'], args.get('standalone', False))
 
     def test_artifacts_follow_go_field_order_and_pins(self):
         tags = go_struct_tags('internal/hostruntime/artifacts.go', 'RuntimeArtifacts')
@@ -233,6 +233,7 @@ class Specs(unittest.TestCase):
             self.assertEqual(out['spec_sha256'][name], hashlib.sha256(path.read_bytes()).hexdigest())
         self.assertEqual(out['cycles'], 100)
         self.assertEqual(out['pool'], ra.ANDROID_POOL)
+        self.assertFalse(out['standalone_install'])
         cmds = out['commands']
         self.assertEqual(len(cmds), 4)
         self.assertIn('artifact-policy-register', cmds[0])
@@ -259,7 +260,12 @@ class Specs(unittest.TestCase):
                      ({'android_node': 'a/b'}, '--android-node must be'),
                      ({'linux_node': ''}, '--linux-node must be'),
                      ({'android_project': 'x' * 129}, '--android-project must be'),
-                     ({'linux_project': None}, '--linux-project must be')]
+                     ({'linux_project': None}, '--linux-project must be .*standalone-install'),
+                     ({'linux_node': None, 'linux_project': None}, '--linux-node must be'),
+                     ({'standalone': True}, 'names no Linux node'),
+                     ({'standalone': True, 'linux_node': None}, 'names no Linux node'),
+                     ({'standalone': True, 'linux_project': None}, 'names no Linux node'),
+                     ({'standalone': 1}, 'boolean')]
             for over, message in cases:
                 with self.assertRaisesRegex(ra.Refused, message):
                     self.write(**over)
@@ -268,7 +274,7 @@ class Specs(unittest.TestCase):
                 with self.assertRaisesRegex(ra.Refused, 'cycles'):
                     self.write(cycles=cycles)
             with self.assertRaisesRegex(ra.Refused, 'DAY'):
-                ra.write_specs(str(self.out), 2, '2026-12-01', *ARGS.values())
+                ra.write_specs(str(self.out), 2, '2026-12-01', 'node-android', 'proj-android', 'node-lab02', 'proj-lw')
             self.assertFalse(self.out.exists())
 
     def test_output_directory_is_new_and_absolute(self):
@@ -277,7 +283,14 @@ class Specs(unittest.TestCase):
             with self.assertRaisesRegex(ra.Refused, 'already exists'):
                 self.write()
             with self.assertRaisesRegex(ra.Refused, 'absolute'):
-                ra.write_specs('relative/specs', 2, '20261201', *ARGS.values())
+                ra.write_specs('relative/specs', 2, '20261201', 'node-android', 'proj-android', 'node-lab02', 'proj-lw')
+
+    def test_standalone_install_needs_no_linux_targets(self):
+        with pinned():
+            out = self.write(linux_node=None, linux_project=None, standalone=True)
+        self.assertTrue(out['standalone_install'])
+        self.assertEqual(sorted(os.listdir(str(self.out))), sorted(ra.SPEC_FILES))
+        self.assertIn('--node node-android ', out['commands'][1])
 
 
 class Template(unittest.TestCase):
@@ -521,6 +534,11 @@ class Cli(unittest.TestCase):
                                             '--linux-project', 'p2'])
             self.assertEqual((code, out), (2, ''))
             self.assertEqual(json.loads(err)['command'], 'specs')
+            for extra in ([], ['--standalone-install']):
+                code, out, err = self.run_main(['specs', '--out', d + '/s', '--cycles', '2', '--day', '20261201',
+                                                '--android-node', 'n1', '--android-project', 'p1'] + extra)
+                self.assertEqual(code, 2)
+                self.assertIn('standalone-install' if not extra else 'pins not filled', json.loads(err)['refused'])
             self.assertIn('pins not filled', json.loads(err)['refused'])
             self.assertFalse(Path(d, 's').exists())
             Path(d, 'r.json').write_text('{}')

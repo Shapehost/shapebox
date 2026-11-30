@@ -35,8 +35,10 @@ Subcommands, in order:
 
 The Android node and project are never lab02's Linux node or the LW project: node
 capacity is one row per node and project quota one row per project (one pool), so
-writing Android values to either would replace the Linux ones. `specs` requires both
-pairs to differ. The Android node enrolls in its own pool, ANDROID_POOL.
+writing Android values to either would replace the Linux ones. `specs` takes either
+--standalone-install (a separate release-N install whose CP serves only the Android
+node) or both Linux targets, which must differ from the Android ones. The Android
+node enrolls in its own pool, ANDROID_POOL.
 
 Python 3.9, standard library only; run with `python3 -I`. Exit 0 pass, 2 refused.
 """
@@ -263,18 +265,26 @@ def candidate_verify(image_dir, agent_sha, validator=default_validator):
 
 # ---- specs and template (E.3a, Mac) -----------------------------------------------
 
-def distinct_targets(android_node, linux_node, android_project, linux_project):
-    for name, value in (('--android-node', android_node), ('--linux-node', linux_node),
-                        ('--android-project', android_project), ('--linux-project', linux_project)):
+def distinct_targets(android_node, android_project, linux_node, linux_project, standalone):
+    """Either a standalone Android install, or both Linux targets named and different."""
+    for name, value in (('--android-node', android_node), ('--android-project', android_project)):
         require(isinstance(value, str) and IDENTIFIER.match(value), '%s must be a CP identifier' % name)
+    if standalone is True:
+        require(linux_node is None and linux_project is None,
+                '--standalone-install names no Linux node or project (the CP serves only the Android node)')
+        return
+    require(standalone is False, 'standalone must be a boolean')
+    for name, value in (('--linux-node', linux_node), ('--linux-project', linux_project)):
+        require(isinstance(value, str) and IDENTIFIER.match(value),
+                '%s must be a CP identifier (or give --standalone-install)' % name)
     require(android_node != linux_node, 'the Android node must not be the Linux node (one capacity row per node)')
     require(android_project != linux_project, 'the Android project must not be the LW project (one quota row per project)')
 
 
-def write_specs(out, cycles, day, android_node, linux_node, android_project, linux_project):
+def write_specs(out, cycles, day, android_node, android_project, linux_node=None, linux_project=None, standalone=False):
     require(type(cycles) is int and cycles in CYCLES, 'cycles must be 2 or 100 (the managed contract)')
     require(isinstance(day, str) and DAY_RE.match(day), 'DAY must be YYYYMMDD')
-    distinct_targets(android_node, linux_node, android_project, linux_project)
+    distinct_targets(android_node, android_project, linux_node, linux_project, standalone)
     require_pins()
     specs = cp_specs(cycles)
     directory = new_directory(out)
@@ -297,7 +307,8 @@ def write_specs(out, cycles, day, android_node, linux_node, android_project, lin
     ]
     return {'step': 'E.3a', 'cycles': cycles, 'pool': ANDROID_POOL, 'directory': str(directory), 'spec_sha256': digests,
             'manifest_sha256': manifest_sha256(specs['artifact-policy.json']['artifacts']),
-            'android_node': android_node, 'android_project': android_project, 'commands': commands}
+            'android_node': android_node, 'android_project': android_project, 'standalone_install': standalone,
+            'commands': commands}
 
 
 def check_policy_receipt(receipt):
@@ -364,8 +375,12 @@ def main(argv=None, validator=default_validator):
     p.add_argument('--out', required=True, help='new absolute directory')
     p.add_argument('--cycles', required=True, type=int, choices=CYCLES)
     p.add_argument('--day', required=True)
-    for name in ('android-node', 'linux-node', 'android-project', 'linux-project'):
+    for name in ('android-node', 'android-project'):
         p.add_argument('--' + name, required=True)
+    for name in ('linux-node', 'linux-project'):
+        p.add_argument('--' + name, help='the Linux node/project the same CP serves (install A); must differ')
+    p.add_argument('--standalone-install', action='store_true',
+                   help='the CP serves only the Android node (a separate release-N install): no Linux targets')
     p = sub.add_parser('template')
     p.add_argument('--policy-receipt', required=True)
     p.add_argument('--out', required=True, help='new absolute directory')
@@ -379,8 +394,8 @@ def main(argv=None, validator=default_validator):
         elif args.command == 'candidate-verify':
             out = candidate_verify(args.image_dir, args.guest_agent_sha256, validator)
         elif args.command == 'specs':
-            out = write_specs(args.out, args.cycles, args.day, args.android_node, args.linux_node,
-                              args.android_project, args.linux_project)
+            out = write_specs(args.out, args.cycles, args.day, args.android_node, args.android_project,
+                              args.linux_node, args.linux_project, args.standalone_install)
         elif args.command == 'template':
             out = write_template(args.policy_receipt, args.out)
         else:
