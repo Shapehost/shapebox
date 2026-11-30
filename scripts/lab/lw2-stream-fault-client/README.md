@@ -47,7 +47,7 @@ Every value is required and matched against a fixed pattern; anything else is
 | `DOCKER` | refused | the executor's Docker CLI |
 | `CONTAINER` | refused | the running executor container, `ac-m3-executor-<32 hex>` |
 | `WORK_DIR` | refused | the workflow runner's `--work-dir` (`0700`) |
-| `PHASE` | refused | `initial` or `cold` |
+| `PHASE` | refused | `initial` or `cold_restart` (the adapter's phase names, `scripts/lab/persistent_workflow_browser.mjs:22`) |
 
 `<EVIDENCE>/<CASE>-<RUN>.started` is created with `O_EXCL` before the first
 network call; a second run with the same `RUN` is refused. The receipt

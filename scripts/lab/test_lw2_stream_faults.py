@@ -261,6 +261,7 @@ class DriverTest(unittest.TestCase):
             self.assert_refused('L3', **{key: bad})
         self.assert_refused('B1', CONTAINER='ac-m3-executor-x')
         self.assert_refused('B1', PHASE='deleted')
+        self.assert_refused('B1', PHASE='cold')
 
     def test_lab_confirm_must_name_the_case_target_and_run(self):
         for bad in ('--lab-confirm=L3:%s:%s' % (MACHINE, RUN + 'x'), '--lab-confirm=U1:%s:%s' % (MACHINE, RUN),
@@ -444,16 +445,21 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.t.receipt('B1')['progress_stage'], 'desktop_control')
         self.assertFalse((self.t.root / 'killed').exists())
         self.setUp()
-        self.progress('desktop_renewal', phase='cold')
+        self.progress('desktop_renewal', phase='cold_restart')
         self.assertEqual(self.run_case('B1'), 3)
 
     def test_b1_waits_through_another_phases_stage(self):
-        self.progress('desktop_renewal', recorded='cold')
+        self.progress('desktop_renewal', recorded='cold_restart')
         import threading
         t = threading.Timer(0.8, self.progress, ('desktop_renewal',))
         t.start()
         self.addCleanup(t.cancel)
         self.assertEqual(self.run_case('B1'), 0)
+        self.assertEqual(self.t.receipt('B1')['progress_stage'], 'desktop_renewal')
+
+    def test_b1_cold_restart_phase_reads_the_adapters_file(self):
+        self.progress('desktop_renewal', phase='cold_restart')
+        self.assertEqual(self.run_case('B1', PHASE='cold_restart'), 0)
         self.assertEqual(self.t.receipt('B1')['progress_stage'], 'desktop_renewal')
 
     def test_b1_failures(self):

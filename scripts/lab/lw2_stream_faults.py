@@ -69,7 +69,7 @@ COMMON = {
 }
 GUEST = {'GUEST_BOOT_ID': UUID, 'VMCTL': r'/[A-Za-z0-9._/-]{1,240}', 'VMCTL_SHA256': r'[0-9a-f]{64}'}
 BROWSER = {'DOCKER': r'/[A-Za-z0-9._/-]{1,240}', 'CONTAINER': r'ac-m3-executor-[0-9a-f]{32}',
-           'WORK_DIR': r'/[A-Za-z0-9._/-]{1,240}', 'PHASE': r'initial|cold'}
+           'WORK_DIR': r'/[A-Za-z0-9._/-]{1,240}', 'PHASE': r'initial|cold_restart'}  # persistent_workflow_browser.mjs:22
 SPECIFIC = {'B1': BROWSER, 'L3': GUEST, 'U1': GUEST, 'J2': GUEST}
 
 # B1 timing. The probe window covers the gateway's 60 s idle bound plus the
