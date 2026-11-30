@@ -800,7 +800,7 @@ func newFixtureCP(t *testing.T, cpID uint32) *fixture {
 		node["relay_project_percent"] = in.RelayProjectPercent
 	}
 	f.receipts = map[string]map[string]any{
-		"route-account": {"account": map[string]any{"name": ForwardUser, "uid": ForwardUID, "gid": ForwardGID, "home": ForwardHome, "shell": NoLogin}, "authorized_key_sha256": authSHA, "fragment": SSHDFragment, "fragment_sha256": FragmentSHA256, "run_sshd_created": !in.SSHActive, "ssh_service_was": sshWas, "reloaded": in.SSHActive},
+		"route-account": {"account": map[string]any{"name": ForwardUser, "uid": ForwardUID, "gid": ForwardGID, "home": ForwardHome, "shell": NoLogin}, "authorized_key_sha256": authSHA, "fragment": SSHDFragment, "fragment_sha256": FragmentSHA256, "run_sshd_created": in.runSSHDCreated(), "ssh_service_was": sshWas, "reloaded": in.SSHActive},
 		"cp-prepare":    {"account": map[string]any{"name": CPUser, "uid": cp.UID, "gid": cp.GID}, "binaries": map[string]string{ControlPlaneExe: ControlPlaneSHA256, VMCTL: VMCTLSHA256}, "config_sha256": configSHA, "unit_sha256": CPUnitSHA256, "database": map[string]any{"role": DatabaseRole, "name": DatabaseName}, "server_ca_sha256": caSHA, "server_cert_sha256": certSHA, "node_ca_sha256": nodeCASHA, "started": false},
 		"cp-start":      {"listener": "127.0.0.1:18443", "health": true},
 		"node-prepare":  node,

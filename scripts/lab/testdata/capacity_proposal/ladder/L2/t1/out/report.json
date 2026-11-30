@@ -1,0 +1,189 @@
+{
+  "pass": false,
+  "run_id": "fixture-L2-t1",
+  "started": "2026-12-10T10:10:00.5Z",
+  "finished": "2026-12-10T10:42:10Z",
+  "steady_seconds": 1800,
+  "actions": [
+    {
+      "action": "create",
+      "count": 40,
+      "failures": 0,
+      "p50_seconds": 12.0,
+      "p90_seconds": 24.0,
+      "p99_seconds": 36.0,
+      "max_seconds": 36.5
+    },
+    {
+      "action": "delete",
+      "count": 20,
+      "failures": 0,
+      "p50_seconds": 0.4,
+      "p90_seconds": 0.8,
+      "p99_seconds": 1.2,
+      "max_seconds": 1.7
+    },
+    {
+      "action": "resume",
+      "count": 18,
+      "failures": 0,
+      "p50_seconds": 3.35,
+      "p90_seconds": 6.7,
+      "p99_seconds": 10.05,
+      "max_seconds": 10.55
+    },
+    {
+      "action": "start",
+      "count": 15,
+      "failures": 0,
+      "p50_seconds": 3.0,
+      "p90_seconds": 6.0,
+      "p99_seconds": 9.0,
+      "max_seconds": 9.5
+    },
+    {
+      "action": "stop",
+      "count": 15,
+      "failures": 0,
+      "p50_seconds": 0.667,
+      "p90_seconds": 1.333,
+      "p99_seconds": 2.0,
+      "max_seconds": 2.5
+    },
+    {
+      "action": "suspend",
+      "count": 18,
+      "failures": 0,
+      "p50_seconds": 2.467,
+      "p90_seconds": 4.933,
+      "p99_seconds": 7.4,
+      "max_seconds": 7.9
+    }
+  ],
+  "latencies": [
+    {
+      "target": "control-plane",
+      "family": "agents_cloud_http_request_duration_seconds",
+      "labels": {
+        "route_class": "auth"
+      },
+      "count": 500,
+      "mean_seconds": 0.025,
+      "p50_seconds": 0.025,
+      "p90_seconds": 0.05,
+      "p99_seconds": 0.1
+    },
+    {
+      "target": "control-plane",
+      "family": "agents_cloud_http_request_duration_seconds",
+      "labels": {
+        "route_class": "project"
+      },
+      "count": 500,
+      "mean_seconds": 0.125,
+      "p50_seconds": 0.125,
+      "p90_seconds": 0.25,
+      "p99_seconds": 0.5
+    },
+    {
+      "target": "control-plane",
+      "family": "agents_cloud_operation_step_duration_seconds",
+      "labels": {
+        "op_class": "create",
+        "step": "total"
+      },
+      "count": 40,
+      "mean_seconds": 5,
+      "p50_seconds": 5,
+      "p90_seconds": 10,
+      "p99_seconds": 25
+    }
+  ],
+  "capacity": {
+    "peak_reserved_machines": 6,
+    "peak_reserved": {
+      "vcpu": 12
+    },
+    "allocatable_at_peak": {
+      "vcpu": 24
+    },
+    "peak_running_machines": 6,
+    "peak_holds": {},
+    "min_filesystem_free_bytes": {
+      "node-1/runtime": 50000000000.0
+    },
+    "peak_helper_pids": {
+      "node-1": 72
+    },
+    "peak_helper_memory_bytes": {
+      "node-1": 3240000000.0
+    },
+    "peak_active_sessions": {},
+    "artifact_bytes": {}
+  },
+  "trends": [
+    {
+      "target": "control-plane",
+      "metric": "agents_cloud_process_resident_memory_bytes",
+      "baseline": 100000000.0,
+      "max": 125000000.0,
+      "final": 112500000.0,
+      "slope_per_hour": 1000,
+      "steady_samples": 30
+    },
+    {
+      "target": "node-1",
+      "metric": "agents_cloud_process_resident_memory_bytes",
+      "baseline": 56800000.0,
+      "max": 71000000.0,
+      "final": 63900000.0,
+      "slope_per_hour": 1000,
+      "steady_samples": 30
+    },
+    {
+      "target": "control-plane",
+      "metric": "agents_cloud_go_goroutines",
+      "baseline": 120,
+      "max": 300,
+      "final": 125,
+      "slope_per_hour": 0,
+      "steady_samples": 30
+    }
+  ],
+  "checks": [
+    {
+      "name": "action_failure_ratio",
+      "status": "pass",
+      "final": 0.0,
+      "limit": "<= 0.02"
+    },
+    {
+      "name": "gc_pause_p99",
+      "target": "control-plane",
+      "status": "pass",
+      "final": 0.006,
+      "limit": "<= 0.1s"
+    },
+    {
+      "name": "gc_pause_p99",
+      "target": "node-1",
+      "status": "pass",
+      "final": 0.004,
+      "limit": "<= 0.1s"
+    },
+    {
+      "name": "reserved_machines",
+      "target": "control-plane",
+      "status": "fail",
+      "baseline": 0.0,
+      "final": 2.0,
+      "limit": "<= baseline + 0"
+    }
+  ],
+  "samples_by_phase": {
+    "baseline": 3,
+    "steady": 30,
+    "drain": 4,
+    "final": 3
+  }
+}
