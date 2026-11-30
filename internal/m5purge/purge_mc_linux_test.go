@@ -89,6 +89,8 @@ var coldReceiptEdits = []receiptEdit{
 		m5Of(rc)["run_sshd_recreated"] = []any{"plan", "10-archive-00-sshd:before"}
 	}, nil},
 	{"run sshd never re-created", func(rc map[string]any) { delete(m5Of(rc), "run_sshd_recreated") }, nil},
+	{"run sshd re-created elsewhere", func(rc map[string]any) { m5Of(rc)["run_sshd_recreated"] = []any{"10-archive-00-sshd:before"} }, nil},
+	{"another single unrelated service", func(rc map[string]any) { rc["unrelated_running_services_added"] = []any{"snapd.service"} }, nil},
 	{"no unrelated service recorded", func(rc map[string]any) { rc["unrelated_running_services_added"] = []any{} }, nil},
 	{"another unrelated service recorded", func(rc map[string]any) {
 		rc["unrelated_running_services_added"] = []any{"fwupd.service", "snapd.service"}
@@ -233,14 +235,16 @@ func cloneLoss(l *Loss) *Loss {
 }
 
 var lossEdits = map[string]func(l *Loss){
-	"image":                  func(l *Loss) { l.Image = "/var/lib/agents-cloud/lab-m5-workspace-fs/other.xfs" },
-	"decision":               func(l *Loss) { l.DecisionSHA256 = hexA },
-	"boot":                   func(l *Loss) { l.BootID = "a185ab02-0000-4000-8000-000000000000" },
-	"helper close":           func(l *Loss) { l.HelperClose = "clean" },
-	"run sshd at apply":      func(l *Loss) { l.RunSSHDRecreated = append(l.RunSSHDRecreated, "10-archive-00-sshd:after") },
-	"run sshd none":          func(l *Loss) { l.RunSSHDRecreated = []string{} },
-	"unrelated services":     func(l *Loss) { l.RunningServicesAdded = []string{} },
-	"unrelated services two": func(l *Loss) { l.RunningServicesAdded = append(l.RunningServicesAdded, "snapd.service") },
+	"image":                   func(l *Loss) { l.Image = "/var/lib/agents-cloud/lab-m5-workspace-fs/other.xfs" },
+	"decision":                func(l *Loss) { l.DecisionSHA256 = hexA },
+	"boot":                    func(l *Loss) { l.BootID = "a185ab02-0000-4000-8000-000000000000" },
+	"helper close":            func(l *Loss) { l.HelperClose = "clean" },
+	"run sshd at apply":       func(l *Loss) { l.RunSSHDRecreated = append(l.RunSSHDRecreated, "10-archive-00-sshd:after") },
+	"run sshd none":           func(l *Loss) { l.RunSSHDRecreated = []string{} },
+	"unrelated services":      func(l *Loss) { l.RunningServicesAdded = []string{} },
+	"run sshd elsewhere":      func(l *Loss) { l.RunSSHDRecreated = []string{"10-archive-00-sshd:after"} },
+	"unrelated service other": func(l *Loss) { l.RunningServicesAdded = []string{"snapd.service"} },
+	"unrelated services two":  func(l *Loss) { l.RunningServicesAdded = append(l.RunningServicesAdded, "snapd.service") },
 }
 
 var coldExactEdits = map[string]func(f *fixture, x *Exact){
@@ -346,5 +350,86 @@ func TestCopiedBindingRefusesTheLossReceipt(t *testing.T) {
 	g.env.Teardown = &tg
 	if _, _, err := g.plan(); err == nil || !strings.Contains(err.Error(), "accept-loss") {
 		t.Fatalf("W5 archive with a loss binding: %v", err)
+	}
+}
+
+// rebindManifest rewrites the teardown manifest with edit, then rebinds
+// every record that names its digest (the receipt, the step records, the
+// anchors' owner records) and the binding, so the purge reads a consistent
+// teardown whose manifest differs only by the edit.
+func (f *fixture) rebindManifest(edit func(m map[string]any)) {
+	f.t.Helper()
+	sha := f.rewrite(teardownManifest, edit)
+	f.td().ManifestSHA256 = sha
+	for _, step := range []string{teardownSettledStep, teardownLabStep, "steps/09d-image-remove.done.json"} {
+		f.rewrite(step, func(v map[string]any) { v["manifest_sha256"] = sha })
+	}
+	f.td().ReceiptSHA256 = f.rewrite(teardownReceipt, func(v map[string]any) { v["manifest_sha256"] = sha })
+	for _, a := range AnchorsOf(f.in.Name) {
+		f.writeRecord(a+"/"+teardownAnchorOwner, map[string]string{"archive_id": f.in.Name, "manifest_sha256": sha})
+	}
+}
+
+// TestColdLossEmptyStatementRefuses: a teardown whose manifest, receipt and
+// 09a record all carry an empty not-archived statement is not the
+// accept-loss record, even when every record agrees. The control rebinds
+// the unchanged manifest and plans.
+func TestColdLossEmptyStatementRefuses(t *testing.T) {
+	c := newFixtureMode(t, modeColdLoss)
+	c.rebindManifest(func(map[string]any) {})
+	c.mustPlan()
+	f := newFixtureMode(t, modeColdLoss)
+	f.rebindManifest(func(m map[string]any) {
+		m["m5"].(map[string]any)["cold"].(map[string]any)["accept_loss"].(map[string]any)["not_archived"] = ""
+	})
+	f.td().ReceiptSHA256 = f.rewrite(teardownReceipt, func(v map[string]any) {
+		coldOf(v)["accept_loss"].(map[string]any)["not_archived"] = ""
+		delete(labArchiveOf(v), "not_archived_statement")
+	})
+	f.rewrite(teardownLabStep, func(v map[string]any) { delete(v["detail"].(map[string]any), "not_archived_statement") })
+	if _, _, err := f.plan(); err == nil {
+		t.Fatal("plan accepted an empty not-archived statement")
+	}
+}
+
+// TestCopiedBindingRefusesAnAcceptLossRecord: a binding without Loss (the
+// M-B shape) refuses a receipt that also records a not-archived image, a
+// loss decision or an accept-loss cold binding, each bound by its digest
+// (with the 09a record edited alike); the control rebinds it unchanged.
+func TestCopiedBindingRefusesAnAcceptLossRecord(t *testing.T) {
+	c := newFixtureMode(t, modeW5)
+	c.td().ReceiptSHA256 = c.rewrite(teardownReceipt, func(map[string]any) {})
+	c.mustPlan()
+	for name, tc := range map[string]receiptEdit{
+		"not archived": {edit: func(v map[string]any) {
+			labArchiveOf(v)["not_archived"] = "/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs"
+		},
+			lab: func(la map[string]any) {
+				la["not_archived"] = "/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs"
+			}},
+		"loss decision": {edit: func(v map[string]any) { labArchiveOf(v)["loss_decision_sha256"] = lossDecision },
+			lab: func(la map[string]any) { la["loss_decision_sha256"] = lossDecision }},
+		"accept-loss cold binding": {edit: func(v map[string]any) {
+			m5Of(v)["cold"] = map[string]any{"boot_id": lossBoot, "accept_loss": map[string]any{"image": "/x", "loss_decision_sha256": lossDecision}}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixtureMode(t, modeW5)
+			f.td().ReceiptSHA256 = f.rewrite(teardownReceipt, tc.edit)
+			if tc.lab != nil {
+				f.rewrite(teardownLabStep, func(v map[string]any) { tc.lab(v["detail"].(map[string]any)) })
+			}
+			if _, _, err := f.plan(); err == nil || !strings.Contains(err.Error(), "unmounted, detached and archived") {
+				t.Fatalf("plan: %v", err)
+			}
+		})
+	}
+	// The manifest's accept-loss binding alone refuses as well.
+	f := newFixtureMode(t, modeW5)
+	f.rebindManifest(func(m map[string]any) {
+		m["m5"].(map[string]any)["cold"] = map[string]any{"boot_id": lossBoot, "accept_loss": map[string]any{"image": "/x", "loss_decision_sha256": lossDecision}}
+	})
+	if _, _, err := f.plan(); err == nil || !strings.Contains(err.Error(), "unmounted, detached and archived") {
+		t.Fatalf("manifest accept-loss: %v", err)
 	}
 }

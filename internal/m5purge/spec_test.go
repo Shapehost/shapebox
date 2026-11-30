@@ -2,7 +2,10 @@ package m5purge
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -411,6 +414,16 @@ func TestMCBindingIsTheReport(t *testing.T) {
 		if _, ok := targets[target]; !ok {
 			t.Fatalf("bound target %s is not in r4's allowlist", target)
 		}
+	}
+	// The 17 rows as the receipt lists them: sha256 of "<target> <inventory_sha256>\n"
+	// sorted by target, computed by script from m5-lab02-mc-20261130-cold-r4/receipt.json.
+	var rows []string
+	for tg, sha := range MC.Archived {
+		rows = append(rows, tg+" "+sha+"\n")
+	}
+	sort.Strings(rows)
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(rows, "")))); got != "bb664abf4d5ea869bc95cac505baa05012c8f176a3ba04144db949998101f889" {
+		t.Fatalf("archived rows digest %s", got)
 	}
 	// M-B's three stages did not exist for the W2″ install.
 	for _, n := range []string{"handoff-stage", "delivery-stage", "g4-fault"} {
