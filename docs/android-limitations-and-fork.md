@@ -79,7 +79,7 @@ Container layers (`/data/runtime/docker`), containerd state and the import direc
 
 ### Fork disclosure
 
-A fork (snapshot or publication restore) copies the root and data disks byte for byte. For Android templates, the restore response (`POST .../snapshots/{id}/restore`, `POST .../publications/{id}/restore`) includes `fork_disclosure`. The same disclosure appears in template discovery, on Android snapshot rows in the recovery UI, in the post-restore message and in the Android panel:
+A fork (snapshot or publication restore) copies the root and data disks byte for byte. The restore response (`POST .../snapshots/{id}/restore`, `POST .../publications/{id}/restore`) includes `fork_disclosure`; for Android templates it is the Android disclosure below. Linux templates carry their own disclosure, described in [What a fork copies and what it resets](fork-semantics.md). The same disclosure appears in template discovery (in the `android` block and, on newer servers, as the template's top-level `fork_disclosure`), as **Fork disclosure** on snapshot and publication rows in the recovery UI, in the post-restore message, on the `vmctl` restore commands and in the Android panel:
 
 - **Copied:** Android user data, installed apps and app data, Android device identifiers (for example ANDROID_ID/SSAID and app-generated install IDs), signed-in accounts and app credentials/tokens, Android keystore keys, ADB keys, and container/Docker identity.
 - **Reset:** only the Linux guest's platform identity: machine-id, hostname, D-Bus machine-id, systemd random seed and SSH host keys (`guestbootstrap.ResetIdentity`).

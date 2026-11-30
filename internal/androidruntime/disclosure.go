@@ -73,8 +73,9 @@ func TemplateLimitations() Limitations {
 	}
 }
 
-// ForkDisclosure states what a snapshot restore (fork) of an Android machine
-// copies and what it resets. Only platform (Linux guest) identity is reset.
+// ForkDisclosure states what a snapshot restore (fork) copies and what it
+// resets. Android and Linux templates share this shape; for both, only the
+// platform (Linux guest) identity is reset.
 type ForkDisclosure struct {
 	Version int      `json:"version"`
 	Copied  []string `json:"copied"`

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -87,7 +88,17 @@ func (s *Store) Suspend(ctx context.Context, actor, project, machine, key string
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies p SET suspension_reason='user' FROM machines m WHERE p.machine_id=m.id AND m.id=$1 AND m.current_operation_id=$2 AND m.desired_state='suspended'`, machine, r.Discovery.Source.StartOperationID); e != nil {
 		return r, replayed, e
 	}
-	return r, replayed, tx.Commit()
+	// SEC-07: an exact replay records nothing; the admission's event stands.
+	if replayed {
+		return r, true, tx.Commit()
+	}
+	return r, false, audit.RecordAndCommit(ctx, tx, suspendEvent(audit.User(actor, "machine.suspend", audit.OutcomeAccepted), project, machine, r))
+}
+
+// suspendEvent completes the admission event e of a suspend of machine:
+// the target, the suspend operation and the checkpoint it created.
+func suspendEvent(e audit.Event, project, machine string, r CheckpointOperation) audit.Event {
+	return e.Target(project, machine).Operation(r.Discovery.Source.SuspendOperationID).With("checkpoint_id", r.ID)
 }
 func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation

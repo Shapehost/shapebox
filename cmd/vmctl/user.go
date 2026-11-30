@@ -340,7 +340,11 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		if e != nil {
 			return e
 		}
-		return print(data)
+		if e = print(data); e != nil {
+			return e
+		}
+		printForkDisclosure(action, data)
+		return nil
 	}
 }
 
