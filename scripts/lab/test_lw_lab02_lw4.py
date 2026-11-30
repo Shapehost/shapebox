@@ -89,6 +89,14 @@ class BalloonFixture(Fixture):
         return int((self.fake / 'avail').read_text())
 
 
+def children(pid):
+    """The child PIDs of pid: /proc on Linux, pgrep elsewhere."""
+    p = '/proc/%d/task/%d/children' % (pid, pid)
+    if os.path.exists(p):
+        return [int(x) for x in open(p).read().split()]
+    return [int(x) for x in subprocess.run(['pgrep', '-P', str(pid)], capture_output=True, text=True).stdout.split()]
+
+
 def values(leave='4096', hold='30', **kw):
     v = {'BOOT_ID': BOOT, 'RUN': RUN, 'LEAVE_MIB': leave, 'HOLD_S': hold, 'LAB_CONFIRM': '--lab-confirm=balloon:%s:%s' % (leave, RUN)}
     v.update(kw)
@@ -187,10 +195,8 @@ class Balloon(unittest.TestCase):
         while sum(f.log()) < 4096 and time.monotonic() - t < 20:
             time.sleep(0.02)
         time.sleep(0.2)
-        bash = p.pid
-        kids = subprocess.run(['pgrep', '-P', str(bash)], capture_output=True, text=True).stdout.split()
-        for k in kids:
-            os.kill(int(k), signal.SIGTERM)
+        for k in children(p.pid):
+            os.kill(k, signal.SIGTERM)
         d = self.done(p, 4, timeout=20)
         self.assertEqual((d['verdict'], d['signal']), ('interrupted', 'SIGTERM'))
         self.assertEqual(sum(f.log()), 0)
