@@ -32,9 +32,9 @@
 #           PID, and the node journal has a heartbeat line after the restart;
 #   node    the node unit is active/running with a new main PID and its journal
 #           has a heartbeat line of that PID after the restart;
-#   helper  the helper unit is active/running with a new main PID, the node unit is
-#           active/running and its journal has a heartbeat line of the current
-#           node main PID after the restart.
+#   helper  the helper and node units are both active/running with new main PIDs
+#           (systemd restarts the agent through Requires=), and the node journal
+#           has a heartbeat line of the new node main PID after the restart.
 # Pass also needs: the identity still names NODE; NRestarts=0 on the restarted
 # unit(s); the units it did not restart kept their main PID and invocation; for
 # cp and node the same machine VMM processes (PID and start time, in the helper's
@@ -334,7 +334,7 @@ def main():
         elif side == 'node':
             ok = new[NODE_UNIT] and heartbeat_after(hits, after_s, now[NODE_UNIT].get('MainPID'))
         else:
-            ok = new[HELPER] and running(now[NODE_UNIT]) and heartbeat_after(hits, after_s, now[NODE_UNIT].get('MainPID'))
+            ok = new[HELPER] and new[NODE_UNIT] and heartbeat_after(hits, after_s, now[NODE_UNIT].get('MainPID'))
         if ok:
             ended = 'observed'
             break
@@ -360,7 +360,7 @@ def main():
         'restart_rc_0': doc.get('restart_rc') == 0,
         'observed': ended == 'observed',
         'identity_unchanged': after_id == node,
-        'restarted_running_new_pid': all(running(after[u]) and after[u].get('MainPID') != before[u].get('MainPID') for u in (TARGET,)),
+        'restarted_running_new_pid': all(running(after[u]) and after[u].get('MainPID') != before[u].get('MainPID') for u in RESTARTED),
         'nrestarts_0': all(after[u].get('NRestarts') == '0' for u in RESTARTED),
         'others_kept': all(running(after[u]) and all(after[u].get(k) == before[u].get(k) for k in ('MainPID', 'InvocationID')) for u in KEPT),
         'journal_readable': counts is not None,

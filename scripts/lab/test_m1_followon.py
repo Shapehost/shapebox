@@ -115,7 +115,7 @@ if a[0] == 'restart':
         sys.exit(beh['restart_rc'])
     pid = bump(u)
     if u == 'agents-cloud-helper.service':
-        node_pid = bump('agents-cloud-node.service')
+        node_pid = units['agents-cloud-node.service']['MainPID'] if beh.get('helper_only') else bump('agents-cloud-node.service')
         if beh.get('heartbeat', True):
             journal('node-agent[%s]' % node_pid, 'Heartbeat accepted', time.time() + 1.5)
     elif u == 'agents-cloud-node.service':
@@ -529,6 +529,15 @@ class Restart(unittest.TestCase):
         f.behave({'smoke_vmm': True})
         d = doc(f.run('m1f-restart.sh', self.values('helper')))
         self.assertEqual(d['verdict'], 'pass', d)
+
+    def test_helper_needs_the_agent_restarted_too(self):
+        f = Fixture(self)
+        f.behave({'helper_only': True})
+        d = doc(f.run('m1f-restart.sh', self.values('helper')))
+        self.assertEqual(d['verdict'], 'fail', d)
+        self.assertFalse(d['checks']['restarted_running_new_pid'])
+        self.assertFalse(d['checks']['observed'])
+        self.assertEqual(d['restarted_main_pid_new'], {'agents-cloud-helper.service': True, 'agents-cloud-node.service': False})
 
     def test_helper_fails_with_a_machine_after(self):
         f = Fixture(self)
