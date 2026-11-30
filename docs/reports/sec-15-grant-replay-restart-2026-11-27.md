@@ -459,7 +459,15 @@ wire or migration change.
 ### 8.2 Lab results and mutants
 
 Lab host container as root (not privileged), `TMPDIR=/root/tmp` and a container machine-id: all four tests pass.
-MUTS15
+Mutants (each applied alone, the four tests above): 5 of 5 killed.
+
+| Mutant | Killed by |
+|---|---|
+| `suspend` skips the prior-intent check (`if len(entries) != 0`) | `TestSEC15SuspendReplayAfterCrashNeverCapturesAgain` (a second capture) |
+| `resume` ignores a claim that is not fresh | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (not refused at `manager_claim`) |
+| a replayed suspend with a receipt answers recovery required instead of the receipt | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` |
+| `DiscoverCheckpoint` drops its running-state check | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (the exited source is inspected) |
+| `checkpointAuthorityAt` drops the generation comparison | `TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry` |
 
 ## 9. Still not covered (why SEC-15 stays partial)
 
