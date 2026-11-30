@@ -96,6 +96,9 @@ var metricInfo = map[string][2]string{
 	"checkpoint_resume_to_frame": {"s", "resume admission to first complete viewer frame showing the restored probe state"},
 	"checkpoint_collect":         {"s", "collect admission to previous checkpoint 'retired'"},
 	"fork_restore_running":       {"s", "snapshot restore admission to fork machine 'running'"},
+	"graphics_swipe_to_frame":    {"s", "M6-04 software graphics: swipe sent to first settled frame showing the new probe colour"},
+	"graphics_frame_interval":    {"s", "M6-04 software graphics: interval between consecutive complete RFB frames read during the swipe script"},
+	"graphics_node_cpu_cores":    {"cores", "M6-04 software graphics: runtime helper cgroup CPU over the swipe script (usage_usec delta / node monotonic delta)"},
 }
 
 func (r *Report) finish(now time.Time) {
