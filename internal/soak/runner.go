@@ -46,6 +46,8 @@ type RunInfo struct {
 	PreserveOnFailure bool     `json:"preserve_on_failure,omitempty"`
 	PreservedFailure  bool     `json:"preserved_failure,omitempty"`
 	Preserved         []string `json:"preserved,omitempty"`
+	// StateCanary is set when state-loss canaries ran (state_canary).
+	StateCanary bool `json:"state_canary,omitempty"`
 }
 
 // badStates cannot be driven further by the workload; drain still tries.
@@ -59,6 +61,8 @@ type fleetMachine struct {
 	// preserve_on_failure: it is never claimed or drained again.
 	kept   bool
 	lastOK *Event
+	// canary is this machine's state-loss canary record (canary.go).
+	canary machineCanary
 }
 
 type fleet struct {
@@ -258,7 +262,7 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	}
 	r.signal = ctx
 	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
-	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Stream: r.Cfg.Stream, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure}
+	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Stream: r.Cfg.Stream, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure, StateCanary: r.Cfg.StateCanary != nil}
 	for _, t := range r.Cfg.Targets {
 		r.info.Targets = append(r.info.Targets, t.Name)
 	}
@@ -343,7 +347,13 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 }
 
 func (r *Runner) record(worker int, action string, m *fleetMachine, op string, start time.Time, err error) {
-	ev := Event{Time: time.Now().UTC(), Phase: r.currentPhase(), Worker: worker, Action: action, Seconds: time.Since(start).Seconds(), Operation: op, Outcome: "success"}
+	r.recordStep(worker, action, "", m, op, start, err)
+}
+
+// recordStep records an event; step names the lifecycle step a canary event
+// follows.
+func (r *Runner) recordStep(worker int, action, step string, m *fleetMachine, op string, start time.Time, err error) {
+	ev := Event{Time: time.Now().UTC(), Phase: r.currentPhase(), Worker: worker, Action: action, Step: step, Seconds: time.Since(start).Seconds(), Operation: op, Outcome: "success"}
 	if m != nil {
 		ev.Machine = m.label
 	}
@@ -441,6 +451,10 @@ func (r *Runner) actAs(ctx context.Context, worker int, label, apiAction string,
 	op, err := r.API.Act(ctx, apiAction, m.id)
 	state := ""
 	if err == nil {
+		if apiAction == "stop" {
+			// A stop loses RAM whatever follows; no RAM canary survives it.
+			r.setCanary(m, func(c *machineCanary) { c.ram = "" })
+		}
 		state, err = r.wait(ctx, m.id, start, target...)
 	}
 	r.fleet.observe(m, state)
@@ -453,7 +467,7 @@ func (r *Runner) pick() string {
 	weights := []struct {
 		name string
 		w    int
-	}{{"create", mix.Create}, {"stop_start", mix.StopStart}, {"delete", mix.Delete}, {"snapshot", mix.Snapshot}, {"checkpoint_cycle", mix.CheckpointCycle}, {"storage_pressure", mix.StoragePressure}, {"stream", mix.Stream}}
+	}{{"create", mix.Create}, {"stop_start", mix.StopStart}, {"delete", mix.Delete}, {"snapshot", mix.Snapshot}, {"checkpoint_cycle", mix.CheckpointCycle}, {"storage_pressure", mix.StoragePressure}, {"snapshot_restore", mix.SnapshotRestore}, {"stream", mix.Stream}}
 	total := 0
 	for _, w := range weights {
 		total += w.w
@@ -501,6 +515,9 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		state, err := r.wait(ctx, id, start, "running")
 		r.fleet.observe(m, state)
 		r.record(w, "create", m, op, start, err)
+		if err == nil {
+			r.afterCreate(ctx, w, m)
+		}
 		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
 	case "stop_start":
 		m := r.fleet.claim(r.Rand, "running")
@@ -509,7 +526,9 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		}
 		state, err := r.act(ctx, w, "stop", m, "stopped")
 		if err == nil {
-			state, _ = r.act(ctx, w, "start", m, "running")
+			if state, err = r.act(ctx, w, "start", m, "running"); err == nil {
+				r.afterStopStart(ctx, w, m)
+			}
 		}
 		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
 	case "delete":
@@ -541,7 +560,9 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		}
 		state, err := r.act(ctx, w, "suspend", m, "suspended")
 		if err == nil {
-			state, _ = r.act(ctx, w, "resume", m, "running")
+			if state, err = r.act(ctx, w, "resume", m, "running"); err == nil {
+				r.afterCheckpointCycle(ctx, w, m)
+			}
 		}
 		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
 	case "storage_pressure":
@@ -564,7 +585,56 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 		}
 		r.stream(ctx, w, m, kind)
 		r.fleet.release(m, "", false)
+	case "snapshot_restore":
+		return r.snapshotRestore(ctx, w)
 	}
+	return true
+}
+
+// snapshotRestore stops a machine if needed, snapshots it, restores the
+// snapshot into a new machine (which counts against max_machines), verifies
+// the source's disk markers there and deletes the snapshot. The source stays
+// stopped; the restored machine joins the fleet.
+func (r *Runner) snapshotRestore(ctx context.Context, w int) bool {
+	if !r.fleet.reserveCreate(r.Cfg.MaxMachines) {
+		return false
+	}
+	m := r.fleet.claim(r.Rand, "stopped", "running")
+	if m == nil {
+		r.fleet.cancelCreate()
+		return false
+	}
+	if m.state == "running" {
+		if state, err := r.act(ctx, w, "stop", m, "stopped"); err != nil {
+			r.fleet.cancelCreate()
+			r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
+			return true
+		}
+	}
+	id, err := r.createSnapshot(ctx, w, m)
+	if err == nil && !r.fleet.isKept(m) {
+		start := time.Now()
+		var nid, op string
+		if nid, op, err = r.API.RestoreSnapshot(ctx, id); err != nil {
+			r.fleet.cancelCreate()
+			r.record(w, "snapshot_restore", m, op, start, err)
+		} else {
+			n := r.fleet.addCreated(nid)
+			state, err := r.wait(ctx, nid, start, "running")
+			r.fleet.observe(n, state)
+			r.record(w, "snapshot_restore", n, op, start, err)
+			if err == nil {
+				r.afterRestore(ctx, w, m, n)
+			}
+			r.fleet.release(n, firstNonEmpty(state, "unknown"), false)
+		}
+	} else {
+		r.fleet.cancelCreate()
+	}
+	if id != "" {
+		r.deleteSnapshot(ctx, w, m, id)
+	}
+	r.fleet.release(m, "stopped", false)
 	return true
 }
 
@@ -594,6 +664,14 @@ func (r *Runner) waitSnapshot(ctx context.Context, id string, states ...string) 
 }
 
 func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
+	if id, _ := r.createSnapshot(ctx, w, m); id != "" {
+		r.deleteSnapshot(ctx, w, m, id)
+	}
+}
+
+// createSnapshot snapshots a stopped machine and waits for ready. The ID is
+// returned (and tracked for the drain) whenever the API admitted one.
+func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (string, error) {
 	start := time.Now()
 	id, op, err := r.API.CreateSnapshot(ctx, m.id)
 	if err == nil {
@@ -603,11 +681,16 @@ func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
 		err = r.waitSnapshot(ctx, id, "ready")
 	}
 	r.record(w, "snapshot_create", m, op, start, err)
-	if id == "" || r.fleet.isKept(m) {
+	return id, err
+}
+
+// deleteSnapshot deletes a harness snapshot unless its machine is kept.
+func (r *Runner) deleteSnapshot(ctx context.Context, w int, m *fleetMachine, id string) {
+	if r.fleet.isKept(m) {
 		return
 	}
-	start = time.Now()
-	op, err = r.API.DeleteSnapshot(ctx, id)
+	start := time.Now()
+	op, err := r.API.DeleteSnapshot(ctx, id)
 	if err == nil {
 		err = r.waitSnapshot(ctx, id, "deleted")
 	}

@@ -393,12 +393,7 @@ func addStreams(rep *Report, info RunInfo, records []StreamRecord) {
 	rep.Checks = append(rep.Checks,
 		Check{Name: "stream_sessions", Status: statusOf(len(records) > 0), Final: float64(len(records)), Limit: "> 0 when mix.stream > 0"},
 		Check{Name: "stream_integrity", Status: statusOf(integrity == 0), Final: float64(integrity), Limit: "0 echo, framebuffer or content mismatches"})
-	rep.Pass = true
-	for _, c := range rep.Checks {
-		if c.Status == "fail" {
-			rep.Pass = false
-		}
-	}
+	rep.Pass = passOf(rep.Checks)
 }
 
 func streamMarkdown(b *strings.Builder, r Report) {
