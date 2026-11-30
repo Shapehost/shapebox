@@ -178,6 +178,10 @@ func TestSuspendFailureStagesAfterCapture(t *testing.T) {
 		if err != nil || !result.ValidFor(x.suspend) {
 			t.Fatal(err)
 		}
+		// A settled suspend is never "unsettled", with or without a session.
+		if got, err := (&PersistentManager{ctx: ctx, p: x.m.p}).LookupSuspendUnsettled(ctx, x.suspend.Source.StartOperationID); err == nil {
+			t.Fatal("settled suspend answered unsettled", got)
+		}
 		// Remove the receipt: what a failed receipt write leaves (the source
 		// exit is recorded, the receipt is not).
 		if err = os.Remove(filepath.Join(x.m.p.Workspace, "persistent-checkpoints", x.suspend.Source.SuspendOperationID+".suspended.json")); err != nil {
