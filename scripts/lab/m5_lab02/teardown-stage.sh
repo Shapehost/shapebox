@@ -27,14 +27,16 @@ case "${WHAT-}" in dirs|replace|binary|decision) ;; *) refuse 'WHAT must be prep
 S=/opt/agents-cloud-lab/m5-teardown-20261127
 B=$S/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f'
+TEARDOWN_SHA='49f6cfa3c10ed8567a72a31fd3f147822fa1869b8c83ae1e72b04874b79f8761'
 # The r4 binaries an earlier reviewed pin staged, or pinned for staging, that
 # an unused stage may hold: 3b1c5a40… (#788's merge 522e1e30, left by the
 # refused 28 November M-C r2 attempt), 853f12d1… (#810's merge 6af00a44,
 # the first post-reset route, pinned by #812; its window never sent) and
 # bc5c119c… (#814's merge c2bafee3, the accepted-boot route, pinned by #815;
-# MC-R.3 staged it on 29 November and its plan refused at MC-R.4).
-SUPERSEDED_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d 853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40 bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114'
+# MC-R.3 staged it on 29 November and its plan refused at MC-R.4), and
+# 2d7f3050… (#816's merge 5f53623f, the accept-loss route, pinned by #818;
+# MC-R r3's MC-R.3 staged it on 30 November and its plan refused at sshd -t).
+SUPERSEDED_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d 853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40 bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114 2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f'
 set -e
 umask 077
 case "$WHAT" in

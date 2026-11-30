@@ -682,7 +682,12 @@ func PrintAllowlist(w io.Writer) {
 		}
 		fmt.Fprintf(w, "step %s: %s -> %s [%s]\n", archiveStep(i), e.Source, e.Target, strings.Join(flags, ","))
 	}
-	fmt.Fprintf(w, "  %s: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload %s only if active\n", archiveStep(0), SSHUnit)
+	if coldForm() != nil {
+		fmt.Fprintf(w, "  %s: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload %s only if active/running, none if inactive/dead (it never ran on this boot), any other state refuses\n", archiveStep(0), SSHUnit)
+		fmt.Fprintf(w, "  post-reset: before every sshd -t/-T (plan's check, %s before and after the move) %s is the root:root %04o directory, or, absent with %s loaded and inactive/dead, made so (mkdir as route-account and %s's RuntimeDirectory make it; journaled, recorded in m5.cold.run_sshd and the receipt's m5.run_sshd_recreated, left in place); any other form or unit state refuses\n", archiveStep(0), RunSSHD, runSSHDMode, SSHUnit, SSHUnit)
+	} else {
+		fmt.Fprintf(w, "  %s: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload %s only if active\n", archiveStep(0), SSHUnit)
+	}
 	fmt.Fprintf(w, "step 11-units-unloaded: systemctl daemon-reload; %s must be not-found\n", strings.Join(installUnits, " "))
 	for _, a := range Accounts(cpAccount(0, 0)) {
 		ids := fmt.Sprintf("uid %d gid %d", a.UID, a.GID)

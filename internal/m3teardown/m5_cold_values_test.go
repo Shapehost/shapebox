@@ -265,7 +265,7 @@ func coldTestManifest() *M5Manifest {
 	}
 	c := &ColdManifest{BootID: coldTestBoot, BootAcceptanceSHA256: coldTestAcceptance, InstallBootID: BootID, LoopDevice: "/dev/loop5", MountOptions: coldMountOptions, Mount: coldTestMount(), DataMount: data,
 		MountPoint: Record{Kind: "dir", Mode: 0o700, Device: 64768}, Forwarding: json.RawMessage(`{"boot_id":"` + coldTestBoot + `","values":{"ip_forward":0}}`),
-		Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim, Log: LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}}
+		Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim, Log: LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}, RunSSHD: runSSHDRecreated}
 	return &M5Manifest{Cold: c, LabMount: coldTestMount(), DataMount: data, ImageDir: Record{Kind: "dir", Device: 64768}}
 }
 
@@ -276,8 +276,10 @@ func TestColdConsistent(t *testing.T) {
 		t.Fatal("the planned cold binding refused")
 	}
 	for name, edit := range map[string]func(x *M5Manifest){
-		"no cold binding": func(x *M5Manifest) { x.Cold = nil },
-		"another boot":    func(x *M5Manifest) { x.Cold.BootID = BootID },
+		"no cold binding":  func(x *M5Manifest) { x.Cold = nil },
+		"another boot":     func(x *M5Manifest) { x.Cold.BootID = BootID },
+		"no run_sshd":      func(x *M5Manifest) { x.Cold.RunSSHD = "" },
+		"another run_sshd": func(x *M5Manifest) { x.Cold.RunSSHD = "created" },
 		"a boot not accepted": func(x *M5Manifest) {
 			x.Cold.BootID, x.Cold.Forwarding = coldOtherBoot, json.RawMessage(`{"boot_id":"`+coldOtherBoot+`"}`)
 		},

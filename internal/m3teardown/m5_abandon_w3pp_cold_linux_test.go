@@ -169,6 +169,11 @@ func newColdFixture(t *testing.T, loss bool) *coldFixture {
 	os.RemoveAll(f.env.path(NodeCredentials))
 	h.netns = []string{"lab-unrelated"}
 	h.fw = FirewallState{}
+	// /run is tmpfs: the reboot removed route-account's /run/sshd, and
+	// ssh.service never started on the run boot (MC-R r3), so sshd -t and -T
+	// refuse until something makes it (m5_cold_sshd.go).
+	os.RemoveAll(f.env.path(RunSSHD))
+	h.privsep = true
 	h.fwd = "cold"
 	h.lab.coldFwd = coldForwardingJSON(coldTestBoot)
 	if err = os.Rename(f.env.path(labMount()), f.env.path(coldImageTree)); err != nil {

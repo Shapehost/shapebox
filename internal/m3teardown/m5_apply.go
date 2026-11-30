@@ -119,6 +119,9 @@ type M5Receipt struct {
 	LiveVMM *LiveVMMManifest `json:"live_vmm,omitempty"`
 	// Cold is the plan's post-reset binding (w3pp-e4-cold only).
 	Cold *ColdManifest `json:"cold,omitempty"`
+	// RunSSHDRecreated lists where this run made /run/sshd (w3pp-e4-cold
+	// only): "plan", "10-archive-00-sshd:before", "10-archive-00-sshd:after".
+	RunSSHDRecreated []string `json:"run_sshd_recreated,omitempty"`
 }
 
 // labNormal is an inventory record without its inode identity, so a copy
@@ -906,6 +909,9 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 		return nil, errors.New("helper stop record missing")
 	}
 	r.HelperClose = stop["helper_close"]
+	if r.RunSSHDRecreated, err = e.runSSHDRecreatedBy(m, sha); err != nil {
+		return nil, err
+	}
 	if m.M5.Abandon != nil {
 		if r.Abandon, err = e.abandonReceipt(m, sha); err != nil {
 			return nil, err
