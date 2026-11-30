@@ -251,6 +251,17 @@ func TestInstallRefusalResultShape(t *testing.T) {
 		t.Fatal("ordinary install rejected")
 	}
 	for name, change := range map[string]func(*Result){
+		"ABIs without a refusal": func(r *Result) { r.APKNativeABIs = []string{"arm64-v8a"} },
+		"empty ABIs":             func(r *Result) { r.APKNativeABIs = []string{} },
+		"refusal and install":    func(r *Result) { r.Refusal = RefusalNativeABI },
+	} {
+		r := installed
+		change(&r)
+		if r.ValidFor(q, op) {
+			t.Errorf("install with %s accepted", name)
+		}
+	}
+	for name, change := range map[string]func(*Result){
 		"installed hash":   func(r *Result) { r.InstalledSHA256 = q.Upload.Descriptor.ContentSHA256 },
 		"x86_64 listed":    func(r *Result) { r.APKNativeABIs = []string{"arm64-v8a", "x86_64"} },
 		"no ABIs":          func(r *Result) { r.APKNativeABIs = nil },

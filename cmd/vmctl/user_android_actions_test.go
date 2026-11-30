@@ -26,6 +26,7 @@ type androidServer struct {
 	posts    []map[string]any
 	install  machines.ExecRecord
 	describe machines.ExecRecord
+	pending  int
 }
 
 const (
@@ -68,6 +69,11 @@ func (s *androidServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == base+"/"+describeOp:
 		json.NewEncoder(w).Encode(s.describe)
 	case r.Method == http.MethodGet && r.URL.Path == base+"/"+installOp:
+		if s.pending > 0 {
+			s.pending--
+			json.NewEncoder(w).Encode(machines.ExecRecord{ID: installOp, Status: "pending"})
+			return
+		}
 		json.NewEncoder(w).Encode(s.install)
 	default:
 		http.NotFound(w, r)
@@ -107,6 +113,7 @@ func newAndroidServer() *androidServer {
 
 func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
 	s := newAndroidServer()
+	s.pending = 1
 	dir, server := androidCLI(t, s)
 	var out bytes.Buffer
 	e := userCommandInput([]string{"android-install", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--transfer-id", cliTransfer, "--interval", "1s"}, strings.NewReader(""), &out)
@@ -116,6 +123,9 @@ func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"android_refusal"`) || !strings.Contains(out.String(), `"apk_native_abis": [`) {
 		t.Fatal("record not printed", out.String())
+	}
+	if s.pending != 0 {
+		t.Fatal("pending operation not polled to completion")
 	}
 	if len(s.posts) != 2 || s.posts[0]["action"] != "describe" || s.posts[1]["action"] != "install" || s.posts[1]["transfer_id"] != cliTransfer {
 		t.Fatalf("posts %v", s.posts)
@@ -144,6 +154,13 @@ func TestAndroidInstallCLIOrdinaryOutcomes(t *testing.T) {
 	out.Reset()
 	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e != nil || !strings.Contains(out.String(), installOp) {
 		t.Fatal("operation read", e, out.String())
+	}
+	rejected := completed(installOp, map[string]string{"opaque": "guest result"})
+	rejected.Status = "rejected"
+	s.install = rejected
+	out.Reset()
+	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e == nil || !strings.Contains(e.Error(), "not confirmed (rejected)") {
+		t.Fatal("rejected record reported as success", e)
 	}
 	s.install = machines.ExecRecord{ID: installOp, Status: "unknown"}
 	out.Reset()

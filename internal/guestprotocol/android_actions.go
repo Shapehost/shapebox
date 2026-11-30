@@ -80,3 +80,15 @@ func installSealedAPK(apk sealedAPK, size int64, install func(packageName string
 	}
 	return info, nil
 }
+
+// installOutcome records what installSealedAPK did: a typed refusal for an APK
+// the template cannot run (nothing installed), or the verified installed APK.
+func installOutcome(r *androidops.Result, info androidops.APK, contentSHA256 string) {
+	r.Package = info.Package
+	if !info.Installable() {
+		r.Refusal = androidops.RefusalNativeABI
+		r.APKNativeABIs = info.NativeABIs
+		return
+	}
+	r.InstalledSHA256 = contentSHA256
+}

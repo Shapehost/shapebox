@@ -163,7 +163,6 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 			return result, e
 		}
 		defer engine.Close(context.Background())
-		installedPackage := ""
 		var inspected androidops.APK
 		err = engine.ConsumeCommitted(ctx, q.Upload.Command, q.Upload.Descriptor, q.Upload.Receipt, func(apk *os.File) error {
 			info, e := installSealedAPK(apk, q.Upload.Descriptor.Size, func(packageName string) error {
@@ -173,22 +172,12 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 				return e
 			}
 			inspected = info
-			if info.Installable() {
-				installedPackage = info.Package
-			}
 			return nil
 		})
 		if err != nil {
 			return result, err
 		}
-		if !inspected.Installable() {
-			result.Refusal = androidops.RefusalNativeABI
-			result.Package = inspected.Package
-			result.APKNativeABIs = inspected.NativeABIs
-			break
-		}
-		result.InstalledSHA256 = q.Upload.Descriptor.ContentSHA256
-		result.Package = installedPackage
+		installOutcome(&result, inspected, q.Upload.Descriptor.ContentSHA256)
 	default:
 		return result, errAndroid
 	}

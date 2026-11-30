@@ -2,12 +2,17 @@ package guestprotocol
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
 )
@@ -93,5 +98,62 @@ func TestInstallSealedAPKErrorsInstallNothing(t *testing.T) {
 	})
 	if e == nil || info.Package != "" || info.NativeABIs != nil {
 		t.Fatalf("reserved package: %+v %v", info, e)
+	}
+}
+
+func installRequestFixture(t *testing.T) (androidops.Request, androidops.Binding) {
+	t.Helper()
+	b := androidops.Binding{Version: 2, GuestBootID: "11111111-2222-3333-4444-555555555555", AgentEpoch: strings.Repeat("b", 32), ProfileSHA256: strings.Repeat("c", 64), ContainerID: strings.Repeat("d", 64), ContainerEpoch: strings.Repeat("e", 64)}
+	now := time.Now().UTC()
+	c := fs.Command{Version: fs.Version, Runtime: fs.Runtime{GuestBootID: b.GuestBootID, AgentEpoch: strings.Repeat("f", 32), ProjectID: strings.Repeat("a", 32), MachineID: strings.Repeat("b", 32), AssignmentID: strings.Repeat("c", 32), StartOperationID: strings.Repeat("d", 32), StartCommandSHA256: strings.Repeat("e", 64), NodeID: "node-1", NodeGenerationSHA256: strings.Repeat("f", 64), MachineGeneration: 1, AssignmentEpoch: 1}, TransferID: strings.Repeat("1", 32), Action: fs.ActionPut, Name: "app.apk", Size: 3, ContentSHA256: strings.Repeat("2", 64), IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	h, e := c.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	d := fs.Descriptor{Version: fs.Version, TransferID: c.TransferID, CommandSHA256: h, Size: c.Size, ContentSHA256: c.ContentSHA256}
+	dh, e := d.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := androidops.Request{Version: 1, DeviceID: c.MachineID, Action: "install", Binding: &b, Upload: &androidops.Upload{Command: c, Descriptor: d, Receipt: fs.Receipt{Version: fs.Version, TransferID: c.TransferID, CommandSHA256: h, DescriptorSHA256: dh, State: "committed", CompletedAt: now}}}
+	if !q.Valid() {
+		t.Fatal("install request fixture invalid")
+	}
+	return q, b
+}
+
+// The guest's install result for each fixture is the typed result the node,
+// the result recorder and the control plane accept: a refusal with the APK's
+// ABIs and no installed hash, or the verified install.
+func TestInstallOutcomeIsAValidTypedResult(t *testing.T) {
+	q, b := installRequestFixture(t)
+	op := strings.Repeat("9", 32)
+	for _, c := range []struct {
+		file    string
+		refused bool
+	}{{"arm-only.apk", true}, {"unknown-abi.apk", true}, {"x86_64.apk", false}, {"neutral.apk", false}} {
+		raw := apkFixture(t, c.file)
+		info, e := installSealedAPK(bytes.NewReader(raw), int64(len(raw)), func(string) error { return nil })
+		if e != nil {
+			t.Fatal(e)
+		}
+		info.Package = "org.example.app"
+		result := androidops.Result{Version: 1, OperationID: op, DeviceID: q.DeviceID, Action: "install", Binding: b}
+		installOutcome(&result, info, q.Upload.Descriptor.ContentSHA256)
+		encoded, _ := json.Marshal(result)
+		decoded, e := androidops.DecodeResult(encoded, q, op)
+		if e != nil {
+			t.Fatalf("%s: result %s rejected", c.file, encoded)
+		}
+		refusal := androidops.RefusalOf(decoded)
+		if (refusal != nil) != c.refused || decoded.Package != "org.example.app" {
+			t.Fatalf("%s: %+v", c.file, decoded)
+		}
+		if c.refused && (decoded.InstalledSHA256 != "" || !slices.Equal(decoded.APKNativeABIs, info.NativeABIs)) {
+			t.Fatalf("%s: refusal %+v", c.file, decoded)
+		}
+		if !c.refused && (decoded.InstalledSHA256 != q.Upload.Descriptor.ContentSHA256 || decoded.Refusal != "" || decoded.APKNativeABIs != nil) {
+			t.Fatalf("%s: install %+v", c.file, decoded)
+		}
 	}
 }

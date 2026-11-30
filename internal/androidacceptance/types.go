@@ -117,6 +117,7 @@ type Observer interface {
 	Exposure(ctx context.Context, m MachineRef) (Exposure, error)
 	Clock(ctx context.Context, m MachineRef) (ClockSample, error)
 	Identity(ctx context.Context, m MachineRef) (Identity, error)
+	Privilege(ctx context.Context, m MachineRef) (Privilege, error)
 	Leaks(ctx context.Context, operations []string) (Leaks, error)
 }
 
