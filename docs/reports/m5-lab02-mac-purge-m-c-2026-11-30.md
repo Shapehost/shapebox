@@ -39,7 +39,7 @@ read-only precondition checks ran before 15:49:34Z.
 
 ## Decisions (verbatim)
 
-From the runbook's [Human inputs](../runbooks/m5-lab02-installed-transition.md#human-inputs)
+From the runbook's [Human inputs](../runbooks/m5-lab02-installed-transition.md#human-inputs-1)
 table (at `58c56a62`), verbatim:
 
 > | **M5-H9** | archive, then purge | given (22 November); quote it |
@@ -369,7 +369,12 @@ other line differs. The nine names outside `private/` are unchanged.
   contents. The same digests are in `mac-observe-before.txt` in `E`. M-B
   records the same. This report and the PR do not reproduce the removed
   files' digests, only that of the kept `.pub`.
-- **The W2‴ report is a draft.** #827 was read at head `38701b25`, not yet
-  merged. The quoted lines and the manifest digest are from that head.
+- **The W2‴ report was a draft when read.** #827 was read at head
+  `38701b25`, before it merged. The quoted lines and the manifest digest are
+  from that head. It merged at 15:54:29Z as `f3cdc110`, after this run. The
+  merged report still contains every quoted line and `daa43fd9…`. Its review
+  added one mention of `install-20261127`, in the next-steps note naming
+  step 8b's own target (`m5-lab02-install-20261127/private`), not as an
+  input that W2‴ or later reads.
 - **No caffeinate, gate or lab step.** Part M is Mac-only. It took 111 s from
   M.1 to the last observation, including the coordinator's review.
