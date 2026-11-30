@@ -5259,6 +5259,21 @@ after a verified dump, M5-H9 archive then purge** (`--revocation revoked
 --database drop`). **Frozen-runbook edits:** this section and the G10 gap
 row only.
 
+**Coordinator decisions on #875 (30 November, under the user's delegation):**
+1. **Target disk copy: destroyed.** The target jail's `root.ext4`, `data.ext4`
+   and `checkpoint-memory.bin` are verified in place at the manifest's digests,
+   only the digests are kept, and they are destroyed with the image (as M-C's
+   accept-loss). The diagnosis (#870) and the CKP-107 root cause (#872) hold the
+   diagnostic value; the workload is synthetic.
+2. **Step 02n: accepted in principle**, strictly scoped: exactly this one
+   allocation, proved by the product's closed-stage check at plan, 00 and 02n,
+   refusing anything else, idempotent across a crash. The independent review
+   scrutinises it.
+3. **Delivery stage: the exact per-run binding**, as M-B (below).
+4. **A reviewed, read-only, pinned observer at M-D.1**, before the revoke:
+   `observe-transition.sh` (below).
+5. **The node's command receipt row: bound** in the open rows and the counts.
+
 **Deadline.** The M-D window must run before the REV_S4 time bound,
 `d7_plus_9d = 2026-12-09T15:39:45Z` (recorded at W4‴). The node's archive
 cap and the CP's row cap follow about a day later (diagnosis §4.5); a crash
@@ -5363,7 +5378,14 @@ store, and the W3‴ and W4‴ reports:
 | staged allocation | `8f6031a3…`: intent and staged records only, its closed stage as the product proves it (above); managed namespaces exactly `ac-persistent-8f6031a36244d5309715b25455eb6fdf`; host firewall nftables lines only (count bound at plan); the forwarding record without exactly its host end `acpo8f6031a362` |
 | process guard | no VMM, no KVM holder, no runtime-UID process; the stopped source jail's special files idle |
 | handoff | the success path's binding with the W4‴ values above, and the receipt's backups `ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95` (node unit), `b2001d749e300b69ab9bbbb7ac329a68d41ef8bf75fac763cdfe98110a1dab51` (helper unit), `10d4109e85c14ce9b25e81df658aee28caf16c2cdf2d1d3f520ed01a53d0f0f9` (`preflight.json`) |
-| delivery stage | the success path's rule (root protection and location; open question 2) |
+| delivery stage | **exactly** (coordinator decision 3, as M-B): the sealed wrapper, the one input and the five runs below, each with its receipt, delivery config, original unit, output and error pinned to the bytes `deliver.sh` printed (the receipt cut between `== receipt.json` and `receipt_stage=`); each receipt decoded: a restored run of its command on its node unit, the CLI's exit as below; no other path |
+| delivery input `selectors-r1.json` | `b20ca5a758510adc4241f5a43dc783c033cf60109381c1e542acb2efc0dafe03` |
+| delivery run `retire` | `checkpoint-recovery-deliver`, CLI exit 0, receipt `d5ddd53187bb5cf8ee3e2b931a5019d67e883e01c0fb43baa20e3e7da5040925`, config `7e092eb0eae7616dde61f1b0a0aec004a134a5729553b7c308b027ca6343e7f5`, node unit `ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95`, output `d80ef1cc9fd7c70f959003c19d7004e2bbd077c145452c1b1134e60ab475dd6e` (202 B), error empty |
+| delivery run `dispose` | `checkpoint-recovery-deliver`, CLI exit 0, receipt `142e7634ac3cb434206df25e83f92210f67aa71bc87779068cbcfccf16851726`, config `c1a5932fc6bb02b555c7b0ec89a9a772aea18abdb8bf527c07bc9c2f7175aeaf`, node unit `ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95`, output `ccb8182e0e54c92c11fddceff6341528ce2b484f680d9871295b5f7c6b4a7381` (200 B), error empty |
+| delivery run `evidence-r1` | `checkpoint-transition-evidence`, CLI exit 0, receipt `9279f4f8387c62e06468818e7b5d26e523842f4cc3515da21b60d00f7cf507e6`, config `84435d12c528daac4426fd7609a6682f52f1014f819a976bb031391de36d84b2`, node unit `2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446`, output `ca5aeeacc936426db3a1575937bd7e00589d3d202be15f65ce230b074baf850c` (13,085 B), error empty, input `selectors-r1.json` |
+| delivery run `accept-r1` | `checkpoint-transition-accept`, CLI exit 0, receipt `cc0233a985654e27fdb4e43344b4a6f746f8525dc251d3d8916ff60769989af2`, config `71515ab026a304f2bcaf081405eb6731581af0d06fb4feea565fddd789459a30`, node unit `2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446`, output `5409f86f58d8d15f6b37e7856f00b1f2e25713091b93381909164928bbab8c75` (13,306 B), error empty |
+| delivery run `launch-r1` | `checkpoint-transition-resume`, CLI exit 1, receipt `178254f52a943b6e48822de314ec728af04d88373fdbfe59ccb5776319aa40c7`, config `6b4fd20434a7cba7a0ede19eb5f277bd00082052458462019489579faf9b57c3`, node unit `2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446`, output empty, error `76fad21058497afec360c99574167b98aaf4a62acf397328c8d6785b1cd7c559` |
+| command receipt | the transition `8f6031a3…`'s, assignment `fdb0cbae6ab1f2d6dbc02327f990ef2e`, command `e776c0d94a797674959c3d9df94d0d4d6e808c9255a32ab5d2959dba2763823a` |
 | routes moved | the four fleet entries, by rename, at 02q |
 | quarantine | `abandoned-w5ppp-i5` |
 | decisions | plan accepts only `--revocation revoked --database drop` (binary and payload) |
@@ -5418,7 +5440,8 @@ plan's manifest is the first record:
    journal, the decoded ownership, the transition's records,
    `checkpoint-state.bin`, kernels and binaries byte for byte. The store's,
    the capture's (if present), the source jail's and the target jail's guest
-   images are verified in place, not copied (`verified_not_copied`); the
+   images are verified in place, not copied (`verified_not_copied`), and are
+   destroyed with the image (decision 1); the
    source jail's special files are listed in `special_files_not_copied`;
 6. only then **08 drops the database** and 09b–09e unmount, detach and
    remove the lab filesystem image.
@@ -5438,13 +5461,15 @@ W2‴–W5‴'s alone (`w5pppAbandonTransition`; the rows of `holds-i5stop`):
 | `preparations` / `_unexpired` | **1 / 0** | I.3 `5bd009e8…` (expired 17:32:06Z) |
 | `execution_grants_unexpired` | **0** | I.5's one grant `d9388bde…` expired at 17:23:47Z |
 | `lifecycle_*`, `owner_observations_incomplete`, `transition_cancellations`, `incarnations_transition_canceled`, `ordinary_resume_disposals` | **0** | no settlement was admitted (rv870) and no G18 cancel |
+| the transition's command receipt (`machine_command_receipts`, in the snapshot's transition section) | **1** | the node's acknowledgement of `8f6031a3…` (assignment `fdb0cbae…`, command `e776c0d9…`; diagnosis §3); the create's and W3‴'s F.3 resume's receipts are not transition attempts and are not in the snapshot |
 
 The abandon snapshot (`abandonQuery`) adds a transition section to the open
 rows: every preparation (what it names, expired, accepted) and every
 transition attempt (preparation, policy, transition ID, result, launch
 preparation issued and expired, admission recorded, its grants by
-execution digest, unexpired grants, and its lifecycle, owner observation
-and cancellation counts). It is empty for every earlier shape.
+execution digest, unexpired grants, its lifecycle, owner observation
+and cancellation counts, and the node's command receipt: assignment and
+command digest). It is empty for every earlier shape.
 
 **Decisions it needs** (coordinator, under the user's delegation; as M-C):
 - **M5-H5**: window approval for M-D, including A.P.
@@ -5478,7 +5503,10 @@ and cancellation counts). It is empty for every earlier shape.
    stages r4 before that pins PR merges.
 
    **G10 pin rows: `<pinned at merge>` (AWAITING).** The binary contains
-   both REV_S4 step 9 and M-D.
+   both REV_S4 step 9 and M-D. The same pins PR fills the three G5 rows M-D
+   sets to `<pinned at merge>` (`observe-transition.sh`, its tests, and
+   `test_m5_lab02_observe.py`, which lists the new payload), names M-D's merge
+   in the G5 gap row and in `test_m5_g11b_pins.py`, and empties `AWAITING_PINS`.
 2. The lab02 boot is still `c1613882-bc6d-4db9-8b52-352ee9565fe3` (the lab
    filesystem does not survive a reboot; r4 refuses another boot), the
    helper is still PID 54105 (a helper restart trims the runtime cgroup,
@@ -5488,12 +5516,34 @@ and cancellation counts). It is empty for every earlier shape.
    (release A4's `vmctl` for `network-recover`) and the REV_S4 payloads.
 4. The deadline: M-D.1 starts early enough that M-D.6 completes before
    2026-12-09T15:39:45Z.
+5. **The M-D.1 observer `observe-transition.sh`** (G5, read-only, new in #875;
+   rows `<pinned at merge>` until the combined pins PR). From files, sysfs and
+   `nft -j list tables` only, it prints names, sizes, modes, owners, SHA-256
+   digests and named identity fields, never other contents, and nothing under a
+   private path; it enters no namespace and writes nothing. Expected lines
+   (each value from the W5‴ evidence, or recorded at M-D.1 where marked):
+   - `fleet entries=4e17ad4d…,4e17ad4d….json,620316c8….json,8f6031a3….json`;
+   - `route present=yes size=575 mode=600 uid=0 sha256=<recorded>`;
+   - `ownership_records entries=4e17ad4d….launched.json:317,4e17ad4d….prepared.json:955,8f6031a3….prepared.json:975`;
+   - `prepared present=yes size=975 mode=600 uid=0 … operation_matches=yes boot_id=c1613882-bc6d-4db9-8b52-352ee9565fe3 …`, its `cgroup_inode=24035`, and `prepared_at_utc`, helper PID 54105 with its start ticks, the namespace identity and `network_claim_sha256` recorded;
+   - `launched present=no`;
+   - `transition_records entries=` exactly `8f6031a3….transition-execution.json` and `….transition-resume-intent.json` (no `.transition-resumed.json` or terminal record);
+   - `network_records entries=8f6031a3….request.json` and `request present=yes … stage_operation_matches=yes … claim_matches_prepared=yes`;
+   - `target_work present=yes entries=firecracker:…,jailer:…,jails:dir jail_entries=` exactly `checkpoint-memory.bin:536870912,checkpoint-state.bin:14749,data.ext4:1073741824,root.ext4:2147483648,vmlinux:…` (no pid file, socket or device);
+   - `pool records=intent:…,staged:…` only, with `other_unreleased=0` and the slot and ifindexes recorded;
+   - `netns name=ac-persistent-8f6031a3… present=yes … matches_prepared=yes matches_staged=yes other_managed=0`;
+   - `host_link name=acpo8f6031a362 present=yes … operstate=down up=no alias_matches=yes matches_staged=yes`;
+   - `nft_table name=acpn_8f6031a36244 present=yes other_pool_tables=0`;
+   - `runtime_cgroup present=yes inode=24035 procs=0 children=0 matches_prepared=yes`.
+
+   Any other line, or exit 3, is a stop before the revoke. The recorded values
+   are compared again with r4's plan at M-D.4.
 
 #### M-D.1–M-D.7 Run (one window, same boot `c1613882…`)
 
 | Step | Action | Pass |
 | --- | --- | --- |
-| M-D.1 | A (every pre-check, A.P under M-D's M5-H5), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=32e8d6cd…`, `observe-runtime.sh OPERATION=8f6031a3…`, `observe-ownership.sh CHECKPOINT=85953374… OWNER=4e17ad4d…`, `observe-state.sh`, `observe-qualification.sh`, `node-journal.sh` | boot `c1613882…`; holds and rows exactly the table (`OPEN-HOLDS` `1 3584 7296 0 3648 1`; the grant expired; no lifecycle, cancellation or owner observation row); `runtime-*`: `vmm_processes=0`, `kvm_holders=0`, `runtime_uid_processes=0`, the runtime cgroup `inode=24035 procs=0`, `fleet entries=4`, `prepared=1 launched=0` for `8f6031a3…`; the node and helper `active/running`, `NRestarts=0`, helper PID 54105. Anything else: stop, **no revoke** |
+| M-D.1 | A (every pre-check, A.P under M-D's M5-H5), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=32e8d6cd…`, `observe-runtime.sh OPERATION=8f6031a3…`, `observe-ownership.sh CHECKPOINT=85953374… OWNER=4e17ad4d…`, **`observe-transition.sh OWNER=4e17ad4dd623897b8245f42335ccc7c9 CHECKPOINT=85953374cbc838f3298516bfaba61ff1 OPERATION=8f6031a36244d5309715b25455eb6fdf`** (M-D.0 item 5), `observe-state.sh`, `observe-qualification.sh`, `node-journal.sh` | boot `c1613882…`; `observe-transition.sh` exit 0 with every M-D.0 item 5 line; holds and rows exactly the table (`OPEN-HOLDS` `1 3584 7296 0 3648 1`; the grant expired; no lifecycle, cancellation or owner observation row); `runtime-*`: `vmm_processes=0`, `kvm_holders=0`, `runtime_uid_processes=0`, the runtime cgroup `inode=24035 procs=0`, `fleet entries=4`, `prepared=1 launched=0` for `8f6031a3…`; the node and helper `active/running`, `NRestarts=0`, helper PID 54105. Anything else: stop, **no revoke** |
 | M-D.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): `vmctl user node-revoke --node e316599210fc843bb25cb386148ce1d0 --confirm e316599210fc843bb25cb386148ce1d0` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form) and `revoked.json` (#472); `observe-runtime.sh` again: the cgroup and the helper unchanged. **Never revoke twice**: a resumed M-D starts at M-D.2b |
 | M-D.2b | **Close the CP tunnel**, as M-A.2b | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent |
 | M-D.3 | [M.2](#m2m6-run) staging: `teardown-stage.sh WHAT=dirs` (the new stage `m5-teardown-20261130`), `upload.py` of the pinned binary, `WHAT=binary` | `teardown_r4_stage_dirs_done`; binary pin `OK`, root 0500 single-link |
@@ -5552,6 +5602,14 @@ privileged; the SQL on a migrated PostgreSQL 16; `scripts/lab` on Python
   deletion, a partial state and a replaced namespace;
 - `serviceinstall`: the drain and `network-recover`'s residue check on a
   staged allocation, before and after the released record;
+- the exact delivery stage: every run's files and decoded receipt, passed and
+  failed forms, an extra or missing run or input, a changed receipt or
+  output, a passed run that exited 1 or carries an error, a failed run that
+  passed;
+- the observer (`test_m5_lab02_observe_transition.py`, Python 3.9 and 3.11,
+  on the G5 relocated root): the W5‴ lines exactly, each drift in its line,
+  each unsafe path a fail-closed exit 3, every value refused before anything
+  runs, no secret in the output, no write in the text;
 - the SQL: the W5‴ rows on the migrated schema equal the shape and
   `w5pppAbandonTransition`, and every settlement, cancel, grant, result or
   release row makes them differ (`TestAbandonQueryW5pppShape`).

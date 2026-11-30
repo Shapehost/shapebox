@@ -34,6 +34,13 @@ func useM5W5pppAbandon(t *testing.T) *M5Spec {
 	a.Artifacts, a.HandoffBackups = map[string]AbandonArtifact{}, map[string]string{}
 	l := *w5pppAbandon.Launch
 	a.Launch = &l
+	d := *w5pppAbandon.Delivery
+	d.Inputs = map[string]string{}
+	for k, v := range w5pppAbandon.Delivery.Inputs {
+		d.Inputs[k] = v
+	}
+	d.Runs = append([]AbandonDeliveryRun(nil), w5pppAbandon.Delivery.Runs...)
+	a.Delivery = &d
 	in := abandonInstallation(InstallM520261130, &a)
 	useInstall(t, in)
 	return in.M5
@@ -213,6 +220,13 @@ func TestM5W5pppAbandonEndToEnd(t *testing.T) {
 	if r.Database != DatabaseDrop || r.DatabasePresent {
 		t.Fatalf("database %s present %v", r.Database, r.DatabasePresent)
 	}
+	// The delivery stage, the handoff stage and the G4 record are archived.
+	for _, p := range []string{"/delivery-stage/runs/launch-r1/receipt.json", "/delivery-stage/runs/retire/output.json", "/delivery-stage/inputs/selectors-r1.json",
+		"/handoff-stage/runs/" + wf.spec.HandoffWork + "/handoff.json", "/g4-fault/" + a.Checkpoint + "/cleared"} {
+		if ok, _ := exists(wf.env.path(Anchors[1] + p)); !ok {
+			t.Fatalf("archive lacks %s", p)
+		}
+	}
 	q := labArchiveTarget() + "/" + a.Quarantine + "/fleet"
 	keep := []string{a.Owner + ".json", a.ResumeOp + ".json", wf.op + ".json", a.Owner + "/checkpoint-artifacts/" + a.Checkpoint + ".ownership.json"}
 	for _, rel := range append(append(keep, prefixed(a.Owner+"/", a.ResumeRecords)...), prefixed(a.Owner+"/", transitionRecords(a))...) {
@@ -270,21 +284,26 @@ func TestM5W5pppAbandonPlanRefusesMutations(t *testing.T) {
 		"a second grant": {cp(func(c *AbandonCP) {
 			c.TransitionAttempts[0].Grants = append(c.TransitionAttempts[0].Grants, strings.Repeat("e", 64))
 		}), "open control-plane rows differ"},
-		"an unexpired grant":           {cp(func(c *AbandonCP) { c.TransitionAttempts[0].GrantsUnexpired = 1 }), "open control-plane rows differ"},
-		"a terminal (lifecycle) row":   {cp(func(c *AbandonCP) { c.TransitionAttempts[0].Lifecycle = 1 }), "open control-plane rows differ"},
-		"an owner observation":         {cp(func(c *AbandonCP) { c.TransitionAttempts[0].OwnerObservations = 1 }), "open control-plane rows differ"},
-		"a G18 cancellation row":       {cp(func(c *AbandonCP) { c.TransitionAttempts[0].Cancellations = 1 }), "open control-plane rows differ"},
-		"launch preparation unexpired": {cp(func(c *AbandonCP) { c.TransitionAttempts[0].LaunchPreparationExpired = false }), "open control-plane rows differ"},
-		"preparation unexpired":        {cp(func(c *AbandonCP) { c.Preparations[0].Expired = false }), "open control-plane rows differ"},
-		"policy unexpired":             {cp(func(c *AbandonCP) { c.Policies[0].Expired = false }), "open control-plane rows differ"},
-		"a second preparation":         {cp(func(c *AbandonCP) { c.Preparations = append(c.Preparations, c.Preparations[0]) }), "open control-plane rows differ"},
-		"the retirement incomplete":    {cp(func(c *AbandonCP) { c.OpenRetirements[0].Result = false }), "open control-plane rows differ"},
-		"the checkpoint hold released": {cp(func(c *AbandonCP) { c.CheckpointReservations = nil }), "open control-plane rows differ"},
-		"counts: a lifecycle row":      {tr(func(t *TransitionState) { t.LifecycleOther = 1; t.LifecycleOpen = 1 }), ""},
-		"counts: the attempt complete": {tr(func(t *TransitionState) { t.TransitionAttemptsOpen = 0 }), ""},
-		"counts: a cancellation":       {tr(func(t *TransitionState) { t.TransitionCancellations = 1 }), "outside r4"},
-		"counts: a second preparation": {tr(func(t *TransitionState) { t.Preparations = 2 }), ""},
-		"counts: an unexpired grant":   {tr(func(t *TransitionState) { t.GrantsUnexpired = 1 }), ""},
+		"an unexpired grant":         {cp(func(c *AbandonCP) { c.TransitionAttempts[0].GrantsUnexpired = 1 }), "open control-plane rows differ"},
+		"a terminal (lifecycle) row": {cp(func(c *AbandonCP) { c.TransitionAttempts[0].Lifecycle = 1 }), "open control-plane rows differ"},
+		"an owner observation":       {cp(func(c *AbandonCP) { c.TransitionAttempts[0].OwnerObservations = 1 }), "open control-plane rows differ"},
+		"a G18 cancellation row":     {cp(func(c *AbandonCP) { c.TransitionAttempts[0].Cancellations = 1 }), "open control-plane rows differ"},
+		"no command receipt": {cp(func(c *AbandonCP) {
+			c.TransitionAttempts[0].ReceiptCommandSHA256, c.TransitionAttempts[0].ReceiptAssignment = "", ""
+		}), "open control-plane rows differ"},
+		"another command receipt":         {cp(func(c *AbandonCP) { c.TransitionAttempts[0].ReceiptCommandSHA256 = strings.Repeat("e", 64) }), "open control-plane rows differ"},
+		"a receipt on another assignment": {cp(func(c *AbandonCP) { c.TransitionAttempts[0].ReceiptAssignment = strings.Repeat("e", 32) }), "open control-plane rows differ"},
+		"launch preparation unexpired":    {cp(func(c *AbandonCP) { c.TransitionAttempts[0].LaunchPreparationExpired = false }), "open control-plane rows differ"},
+		"preparation unexpired":           {cp(func(c *AbandonCP) { c.Preparations[0].Expired = false }), "open control-plane rows differ"},
+		"policy unexpired":                {cp(func(c *AbandonCP) { c.Policies[0].Expired = false }), "open control-plane rows differ"},
+		"a second preparation":            {cp(func(c *AbandonCP) { c.Preparations = append(c.Preparations, c.Preparations[0]) }), "open control-plane rows differ"},
+		"the retirement incomplete":       {cp(func(c *AbandonCP) { c.OpenRetirements[0].Result = false }), "open control-plane rows differ"},
+		"the checkpoint hold released":    {cp(func(c *AbandonCP) { c.CheckpointReservations = nil }), "open control-plane rows differ"},
+		"counts: a lifecycle row":         {tr(func(t *TransitionState) { t.LifecycleOther = 1; t.LifecycleOpen = 1 }), ""},
+		"counts: the attempt complete":    {tr(func(t *TransitionState) { t.TransitionAttemptsOpen = 0 }), ""},
+		"counts: a cancellation":          {tr(func(t *TransitionState) { t.TransitionCancellations = 1 }), "outside r4"},
+		"counts: a second preparation":    {tr(func(t *TransitionState) { t.Preparations = 2 }), ""},
+		"counts: an unexpired grant":      {tr(func(t *TransitionState) { t.GrantsUnexpired = 1 }), ""},
 		// The helper's records: the quarantine allowlist.
 		"the transition launched":         {owner("persistent-ownership/"+op+".launched.json", "{}"), "persistent-ownership holds"},
 		"the transition resumed":          {owner("persistent-checkpoints/"+op+".transition-resumed.json", "{}"), "beyond the quarantine allowlist"},
@@ -323,6 +342,33 @@ func TestM5W5pppAbandonPlanRefusesMutations(t *testing.T) {
 		}, "not exactly the staged allocation's"},
 		"an iptables rule":     {func(wf *w5pppFixture) { wf.host.fw.IPv4Rules = 1 }, "not the staged allocation's nftables table alone"},
 		"staged drain refuses": {func(wf *w5pppFixture) { wf.host.lab.stagedDrainErr = errors.New("checkpoint history unresolved") }, "with exactly the staged allocation"},
+		// The delivery stage, exactly (coordinator decision 3).
+		"an extra delivery run": {func(wf *w5pppFixture) { wf.file(wf.spec.DeliveryStage+"/runs/extra.delivery.json", "{}", 0o600) }, "unexpected delivery stage path"},
+		"an extra input":        {func(wf *w5pppFixture) { wf.file(wf.spec.DeliveryStage+"/inputs/selectors-r2.json", "{}", 0o600) }, "unexpected delivery stage path"},
+		"a run missing": {func(wf *w5pppFixture) {
+			os.RemoveAll(wf.env.path(wf.spec.DeliveryStage + "/runs/accept-r1"))
+		}, "delivery stage path missing"},
+		"a receipt changed": {func(wf *w5pppFixture) {
+			wf.file(wf.spec.DeliveryStage+"/runs/retire/receipt.json", "{}", 0o600)
+		}, "delivery stage path differs"},
+		"a passed run's output changed": {func(wf *w5pppFixture) {
+			wf.file(wf.spec.DeliveryStage+"/runs/evidence-r1/output.json", `{"run":"evidence-r2"}`, 0o600)
+		}, "delivery stage path differs"},
+		"the launch run passed": {func(wf *w5pppFixture) {
+			r := &wf.a.Delivery.Runs[4]
+			rc := deliveryReceipt(r.Command, r.NodeUnitSHA256, "restored", "0", r.ErrorSHA256, int64(len("node agent failed: "+r.Name+"\n")))
+			r.ReceiptSHA256 = wf.writeJSON(wf.spec.DeliveryStage+"/runs/launch-r1/receipt.json", rc, 0o600)
+		}, "whose CLI exited 1"},
+		"a passed run that exited 1": {func(wf *w5pppFixture) {
+			r := &wf.a.Delivery.Runs[0]
+			rc := deliveryReceipt(r.Command, r.NodeUnitSHA256, "restored", "1", r.ErrorSHA256, 0)
+			rc["output"].(map[string]any)["output.json"] = map[string]any{"bytes": r.OutputBytes, "sha256": r.OutputSHA256}
+			r.ReceiptSHA256 = wf.writeJSON(wf.spec.DeliveryStage+"/runs/retire/receipt.json", rc, 0o600)
+		}, "exited 0 with its output"},
+		"a passed run with an error": {func(wf *w5pppFixture) {
+			r := &wf.a.Delivery.Runs[1]
+			r.ErrorSHA256 = wf.file(wf.spec.DeliveryStage+"/runs/dispose/error.txt", "x", 0o600)
+		}, "binds no output or an error"},
 		// The runtime cgroup.
 		"no runtime cgroup": {func(wf *w5pppFixture) { wf.host.lab.cgroups = nil }, "runtime cgroup is not the empty cgroup"},
 		"runtime cgroup inode": {func(wf *w5pppFixture) {

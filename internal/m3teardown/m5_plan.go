@@ -947,7 +947,8 @@ func m5ManifestConsistent(m *Manifest) bool {
 // input by name and digest, and every run by name with each of its files;
 // the receipt, the delivery config, the input copy, the original unit and
 // the CLI output pinned to the bytes deliver.sh printed, and each receipt a
-// restored run of its command whose CLI exited 1. Any other path refuses.
+// restored run of its command whose CLI exited 1, or, for a Passed run,
+// exited 0 with exactly its output. Any other path refuses.
 func (e *Env) abandonDeliveryStage(source string, inv Inventory, a *AbandonSpec) error {
 	s, d := m5(), a.Delivery
 	file := func(sha string) stageRule { return stageRule{"file", 0, sha} }
@@ -965,7 +966,14 @@ func (e *Env) abandonDeliveryStage(source string, inv Inventory, a *AbandonSpec)
 		want[w] = stageRule{"dir", 0, ""}
 		want[w+"/receipt.json"] = file(r.ReceiptSHA256)
 		want[w+"/original-unit"] = file(r.NodeUnitSHA256)
-		want[w+"/output.json"] = file(emptySHA256)
+		if r.Passed {
+			if r.ErrorSHA256 != emptySHA256 || !sha256Hex.MatchString(r.OutputSHA256) || r.OutputBytes <= 0 {
+				return fmt.Errorf("refusing: the passed delivery run %s binds no output or an error (abandon %s)", r.Name, a.Name)
+			}
+			want[w+"/output.json"] = file(r.OutputSHA256)
+		} else {
+			want[w+"/output.json"] = file(emptySHA256)
+		}
 		want[w+"/error.txt"] = file(r.ErrorSHA256)
 		if r.Input != "" {
 			sha, ok := d.Inputs[r.Input]
@@ -1022,10 +1030,14 @@ func (e *Env) abandonDeliveryStage(source string, inv Inventory, a *AbandonSpec)
 			return fmt.Errorf("delivery receipt %s: %w", p, err)
 		}
 		out, errf := rc.Output["output.json"], rc.Output["error.txt"]
+		status, result, outSHA, outBytes, form := "1", "exit-code", emptySHA256, int64(0), "exited 1"
+		if r.Passed {
+			status, result, outSHA, outBytes, form = "0", "success", r.OutputSHA256, r.OutputBytes, "exited 0 with its output"
+		}
 		if rc.Version != 1 || rc.Command != r.Command || rc.Stage != "restored" || !rc.DaemonRestored || rc.NodeUnitSHA256 != r.NodeUnitSHA256 ||
-			rc.CLIExit.Code != "1" || rc.CLIExit.Status != "1" || rc.CLIExit.Result != "exit-code" || len(rc.Output) != 2 ||
-			out.SHA256 != emptySHA256 || out.Bytes != 0 || errf.SHA256 != r.ErrorSHA256 || errf.Bytes != inv["runs/"+r.Name+"/error.txt"].Size {
-			return fmt.Errorf("refusing: delivery receipt %s is not a restored %s run whose CLI exited 1 (abandon %s)", p, r.Command, a.Name)
+			rc.CLIExit.Code != "1" || rc.CLIExit.Status != status || rc.CLIExit.Result != result || len(rc.Output) != 2 ||
+			out.SHA256 != outSHA || out.Bytes != outBytes || out.Bytes != inv["runs/"+r.Name+"/output.json"].Size || errf.SHA256 != r.ErrorSHA256 || errf.Bytes != inv["runs/"+r.Name+"/error.txt"].Size {
+			return fmt.Errorf("refusing: delivery receipt %s is not a restored %s run whose CLI %s (abandon %s)", p, r.Command, form, a.Name)
 		}
 	}
 	return nil

@@ -59,7 +59,7 @@ func m5W5pppAbandonProblems(in *Installation, md, reports string) []string {
 		}
 		return h[:8] + "…"
 	}
-	if a.Name != "w5ppp-i5" || a.Kind != AbandonTransitioning || a.Quarantine != "abandoned-"+a.Name || !a.handoffRan() || !a.stagesRan() || a.LiveVMM != nil || a.Cold != nil || a.DeadNode != nil || a.Delivery != nil {
+	if a.Name != "w5ppp-i5" || a.Kind != AbandonTransitioning || a.Quarantine != "abandoned-"+a.Name || !a.handoffRan() || !a.stagesRan() || a.LiveVMM != nil || a.Cold != nil || a.DeadNode != nil || a.Delivery == nil {
 		out = append(out, fmt.Sprintf("name/kind/quarantine/forms %s %s %s", a.Name, a.Kind, a.Quarantine))
 	}
 	if a.Node != in.ReservedNodeID || in.Name != "m5-20261130" || in.BootID != "c1613882-bc6d-4db9-8b52-352ee9565fe3" {
@@ -136,7 +136,34 @@ func m5W5pppAbandonProblems(in *Installation, md, reports string) []string {
 		out = append(out, fmt.Sprintf("skip %v", abandonSkip(a)))
 	}
 	row("quarantine", "`abandoned-w5ppp-i5`", md)
+	// The node's command receipt and the delivery stage, exactly.
+	row("command receipt", fmt.Sprintf("| command receipt | the transition `%s`'s, assignment `%s`, command `%s` |", short(l.Op), l.Assignment, l.CommandSHA256), md)
+	row("command (evidence)", l.CommandSHA256[:8], reports)
+	if d := a.Delivery; d == nil || len(d.Runs) != 5 || len(d.Inputs) != 1 {
+		out = append(out, "delivery stage")
+	} else {
+		for _, r := range d.Runs {
+			row("delivery run "+r.Name, deliveryRunRow(r), md)
+		}
+		for n, sha := range d.Inputs {
+			row("delivery input "+n, fmt.Sprintf("| delivery input `%s` | `%s` |", n, sha), md)
+		}
+	}
 	return out
+}
+
+// deliveryRunRow is a run's row in the runbook M-D table.
+func deliveryRunRow(r AbandonDeliveryRun) string {
+	in := ""
+	if r.Input != "" {
+		in = fmt.Sprintf(", input `%s`", r.Input)
+	}
+	if r.Passed {
+		return fmt.Sprintf("| delivery run `%s` | `%s`, CLI exit 0, receipt `%s`, config `%s`, node unit `%s`, output `%s` (%s B), error empty%s |",
+			r.Name, r.Command, r.ReceiptSHA256, r.ConfigSHA256, r.NodeUnitSHA256, r.OutputSHA256, thousands(r.OutputBytes), in)
+	}
+	return fmt.Sprintf("| delivery run `%s` | `%s`, CLI exit 1, receipt `%s`, config `%s`, node unit `%s`, output empty, error `%s`%s |",
+		r.Name, r.Command, r.ReceiptSHA256, r.ConfigSHA256, r.NodeUnitSHA256, r.ErrorSHA256, in)
 }
 
 func TestM5W5pppAbandonRecordedValues(t *testing.T) {
@@ -209,10 +236,34 @@ func TestM5W5pppAbandonRecordedValuesCatchMutations(t *testing.T) {
 		"backup": func(a *AbandonSpec, l *TransitionLaunchForm) {
 			a.HandoffBackups[ConfigRoot+"/preflight.json"] = flip(a.HandoffBackups[ConfigRoot+"/preflight.json"])
 		},
-		"owner record":  func(a *AbandonSpec, l *TransitionLaunchForm) { a.OwnerRecords = a.OwnerRecords[:2] },
-		"resume record": func(a *AbandonSpec, l *TransitionLaunchForm) { a.ResumeRecords = a.ResumeRecords[1:] },
-		"quarantine":    func(a *AbandonSpec, l *TransitionLaunchForm) { a.Quarantine = "abandoned-w5ppp" },
-		"counts":        func(a *AbandonSpec, l *TransitionLaunchForm) { a.Transition.Preparations = 2 },
+		"owner record":    func(a *AbandonSpec, l *TransitionLaunchForm) { a.OwnerRecords = a.OwnerRecords[:2] },
+		"resume record":   func(a *AbandonSpec, l *TransitionLaunchForm) { a.ResumeRecords = a.ResumeRecords[1:] },
+		"quarantine":      func(a *AbandonSpec, l *TransitionLaunchForm) { a.Quarantine = "abandoned-w5ppp" },
+		"counts":          func(a *AbandonSpec, l *TransitionLaunchForm) { a.Transition.Preparations = 2 },
+		"receipt command": func(a *AbandonSpec, l *TransitionLaunchForm) { l.CommandSHA256 = flip(l.CommandSHA256) },
+		"receipt assign":  func(a *AbandonSpec, l *TransitionLaunchForm) { l.Assignment = flip(l.Assignment) },
+		"run receipt": func(a *AbandonSpec, l *TransitionLaunchForm) {
+			a.Delivery.Runs[0].ReceiptSHA256 = flip(a.Delivery.Runs[0].ReceiptSHA256)
+		},
+		"run config": func(a *AbandonSpec, l *TransitionLaunchForm) {
+			a.Delivery.Runs[2].ConfigSHA256 = flip(a.Delivery.Runs[2].ConfigSHA256)
+		},
+		"run unit": func(a *AbandonSpec, l *TransitionLaunchForm) {
+			a.Delivery.Runs[1].NodeUnitSHA256 = a.Delivery.Runs[3].NodeUnitSHA256
+		},
+		"run output": func(a *AbandonSpec, l *TransitionLaunchForm) {
+			a.Delivery.Runs[3].OutputSHA256 = flip(a.Delivery.Runs[3].OutputSHA256)
+		},
+		"run bytes": func(a *AbandonSpec, l *TransitionLaunchForm) { a.Delivery.Runs[2].OutputBytes++ },
+		"run error": func(a *AbandonSpec, l *TransitionLaunchForm) {
+			a.Delivery.Runs[4].ErrorSHA256 = flip(a.Delivery.Runs[4].ErrorSHA256)
+		},
+		"run passed":  func(a *AbandonSpec, l *TransitionLaunchForm) { a.Delivery.Runs[4].Passed = true },
+		"run input":   func(a *AbandonSpec, l *TransitionLaunchForm) { a.Delivery.Runs[2].Input = "" },
+		"run dropped": func(a *AbandonSpec, l *TransitionLaunchForm) { a.Delivery.Runs = a.Delivery.Runs[:4] },
+		"input sha": func(a *AbandonSpec, l *TransitionLaunchForm) {
+			a.Delivery.Inputs["selectors-r1.json"] = flip(a.Delivery.Inputs["selectors-r1.json"])
+		},
 	}
 	names := make([]string, 0, len(muts))
 	for n := range muts {
@@ -234,6 +285,13 @@ func TestM5W5pppAbandonRecordedValuesCatchMutations(t *testing.T) {
 		}
 		l := *w5pppAbandon.Launch
 		a.Launch = &l
+		d := *w5pppAbandon.Delivery
+		d.Inputs = map[string]string{}
+		for k, v := range w5pppAbandon.Delivery.Inputs {
+			d.Inputs[k] = v
+		}
+		d.Runs = append([]AbandonDeliveryRun(nil), w5pppAbandon.Delivery.Runs...)
+		a.Delivery = &d
 		muts[n](&a, &l)
 		in := abandonInstallation(InstallM520261130, &a)
 		if len(m5W5pppAbandonProblems(in, md, reports)) == 0 {
@@ -267,7 +325,8 @@ func TestM5W5pppAbandonExpectedRows(t *testing.T) {
 		Preparations: []AbandonPreparation{{ID: "5bd009e80a39410af73e9e83e9a009b1", Checkpoint: c, Machine: m, Node: node, Policy: "dede2aeaa6ab407ab39518e38b64d284",
 			ArtifactPolicy: "2ab8c744de7ffbf3d7269a8d7f7cd9b2", EvidenceSHA256: "32d199d8a25a5438af94f338f8c44246a90a6b0f7561d5f348e1d5bf0fac755c", Expired: true, Accepted: true}},
 		TransitionAttempts: []AbandonTransitionAttempt{{Op: op, Preparation: "5bd009e80a39410af73e9e83e9a009b1", Policy: "dede2aeaa6ab407ab39518e38b64d284", TransitionID: "4644adcbc930e860dc6cc5cacd5801e7",
-			LaunchPreparationIssued: true, LaunchPreparationExpired: true, Admitted: true, Grants: []string{"d9388bde974c059e78b6cc898eb0d52561a17e4a6c8916919d29dfe7c9528644"}}},
+			LaunchPreparationIssued: true, LaunchPreparationExpired: true, Admitted: true, Grants: []string{"d9388bde974c059e78b6cc898eb0d52561a17e4a6c8916919d29dfe7c9528644"},
+			ReceiptAssignment: "fdb0cbae6ab1f2d6dbc02327f990ef2e", ReceiptCommandSHA256: "e776c0d94a797674959c3d9df94d0d4d6e808c9255a32ab5d2959dba2763823a"}},
 	}
 	if got := expectedAbandonCP(a); !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected rows\n got %+v\nwant %+v", got, want)

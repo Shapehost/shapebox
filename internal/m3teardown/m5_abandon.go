@@ -289,6 +289,13 @@ type AbandonDeliveryRun struct {
 	// Input is the inputs/ file the run copied to input.json ("" when the
 	// command takes none).
 	Input string
+	// Passed is a run whose CLI exited 0 with its typed output (W3‴'s F.4 and
+	// F.5, W5‴'s I.2 and I.3): its output.json is OutputSHA256 (OutputBytes)
+	// and its error.txt empty. A run that is not Passed is M-B's form: the
+	// CLI exited 1, output.json empty, error.txt ErrorSHA256.
+	Passed       bool
+	OutputSHA256 string
+	OutputBytes  int64
 }
 
 // AbandonCP is one read-only REPEATABLE READ snapshot of every row the
@@ -439,6 +446,11 @@ type AbandonTransitionAttempt struct {
 	Lifecycle                int      `json:"lifecycle"`
 	OwnerObservations        int      `json:"owner_observations"`
 	Cancellations            int      `json:"cancellations"`
+	// The node's command receipt (machine_command_receipts, its primary key
+	// the operation): the assignment and command digest the node
+	// acknowledged ("" when none).
+	ReceiptAssignment    string `json:"command_receipt_assignment_id"`
+	ReceiptCommandSHA256 string `json:"command_receipt_sha256"`
 }
 
 // abandonQuery reads AbandonCP. It issues no write.
@@ -475,7 +487,9 @@ const abandonQuery = `SELECT json_build_object(
    'grants_unexpired',(SELECT count(*) FROM checkpoint_transition_execution_grants g WHERE g.operation_id=t.operation_id AND g.expires_at>clock_timestamp()),
    'lifecycle',(SELECT count(*) FROM checkpoint_transition_lifecycle l WHERE l.resume_operation_id=t.operation_id),
    'owner_observations',(SELECT count(*) FROM checkpoint_transition_owner_observations w WHERE w.resume_operation_id=t.operation_id),
-   'cancellations',(SELECT count(*) FROM checkpoint_transition_cancellations c WHERE c.resume_operation_id=t.operation_id)) ORDER BY t.operation_id)
+   'cancellations',(SELECT count(*) FROM checkpoint_transition_cancellations c WHERE c.resume_operation_id=t.operation_id),
+   'command_receipt_assignment_id',COALESCE((SELECT r.assignment_id FROM machine_command_receipts r WHERE r.operation_id=t.operation_id),''),
+   'command_receipt_sha256',COALESCE((SELECT r.command_sha256 FROM machine_command_receipts r WHERE r.operation_id=t.operation_id),'')) ORDER BY t.operation_id)
    FROM checkpoint_transition_attempts t),'[]'::json)
 )`
 
@@ -1013,6 +1027,35 @@ var w5pppAbandon = AbandonSpec{
 		UnitDir + "/" + HelperUnit:     "b2001d749e300b69ab9bbbb7ac329a68d41ef8bf75fac763cdfe98110a1dab51",
 		ConfigRoot + "/preflight.json": "10d4109e85c14ce9b25e81df658aee28caf16c2cdf2d1d3f520ed01a53d0f0f9",
 	},
+	// The delivery stage exactly (coordinator decision 3, as M-B): W3‴'s F.4
+	// and F.5 and W5‴'s I.2, I.3 and I.5 runs, each restored. Every value is
+	// what deliver.sh printed (W3‴ deliver-{retire,dispose}/output.txt, W5‴
+	// chain/r1/qga/deliver-{evidence,accept,launch}-r1/output.txt): the
+	// receipt's bytes between "== receipt.json" and "receipt_stage=" (cat
+	// of the file, its own final newline), delivery_config_sha256, the
+	// output.json and error.txt digests; NODE_UNIT_SHA of each payload.
+	Delivery: &AbandonDelivery{
+		// W5‴'s one upload (04-upload-selectors, 5,216 B).
+		Inputs: map[string]string{"selectors-r1.json": "b20ca5a758510adc4241f5a43dc783c033cf60109381c1e542acb2efc0dafe03"},
+		Runs: []AbandonDeliveryRun{
+			{Name: "retire", Command: "checkpoint-recovery-deliver", ReceiptSHA256: "d5ddd53187bb5cf8ee3e2b931a5019d67e883e01c0fb43baa20e3e7da5040925",
+				ConfigSHA256: "7e092eb0eae7616dde61f1b0a0aec004a134a5729553b7c308b027ca6343e7f5", NodeUnitSHA256: "ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95",
+				ErrorSHA256: emptySHA256, Passed: true, OutputSHA256: "d80ef1cc9fd7c70f959003c19d7004e2bbd077c145452c1b1134e60ab475dd6e", OutputBytes: 202},
+			{Name: "dispose", Command: "checkpoint-recovery-deliver", ReceiptSHA256: "142e7634ac3cb434206df25e83f92210f67aa71bc87779068cbcfccf16851726",
+				ConfigSHA256: "c1a5932fc6bb02b555c7b0ec89a9a772aea18abdb8bf527c07bc9c2f7175aeaf", NodeUnitSHA256: "ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95",
+				ErrorSHA256: emptySHA256, Passed: true, OutputSHA256: "ccb8182e0e54c92c11fddceff6341528ce2b484f680d9871295b5f7c6b4a7381", OutputBytes: 200},
+			{Name: "evidence-r1", Command: "checkpoint-transition-evidence", ReceiptSHA256: "9279f4f8387c62e06468818e7b5d26e523842f4cc3515da21b60d00f7cf507e6",
+				ConfigSHA256: "84435d12c528daac4426fd7609a6682f52f1014f819a976bb031391de36d84b2", NodeUnitSHA256: "2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446",
+				ErrorSHA256: emptySHA256, Input: "selectors-r1.json", Passed: true, OutputSHA256: "ca5aeeacc936426db3a1575937bd7e00589d3d202be15f65ce230b074baf850c", OutputBytes: 13085},
+			{Name: "accept-r1", Command: "checkpoint-transition-accept", ReceiptSHA256: "cc0233a985654e27fdb4e43344b4a6f746f8525dc251d3d8916ff60769989af2",
+				ConfigSHA256: "71515ab026a304f2bcaf081405eb6731581af0d06fb4feea565fddd789459a30", NodeUnitSHA256: "2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446",
+				ErrorSHA256: emptySHA256, Passed: true, OutputSHA256: "5409f86f58d8d15f6b37e7856f00b1f2e25713091b93381909164928bbab8c75", OutputBytes: 13306},
+			// I.5: "node agent failed: helper probe rejected", the CLI's exit 1.
+			{Name: "launch-r1", Command: "checkpoint-transition-resume", ReceiptSHA256: "178254f52a943b6e48822de314ec728af04d88373fdbfe59ccb5776319aa40c7",
+				ConfigSHA256: "6b4fd20434a7cba7a0ede19eb5f277bd00082052458462019489579faf9b57c3", NodeUnitSHA256: "2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446",
+				ErrorSHA256: "76fad21058497afec360c99574167b98aaf4a62acf397328c8d6785b1cd7c559"},
+		},
+	},
 	Quarantine: "abandoned-w5ppp-i5",
 	Launch: &TransitionLaunchForm{
 		Op:           "8f6031a36244d5309715b25455eb6fdf",
@@ -1023,7 +1066,11 @@ var w5pppAbandon = AbandonSpec{
 		PreparationEvidence: "32d199d8a25a5438af94f338f8c44246a90a6b0f7561d5f348e1d5bf0fac755c",
 		ArtifactPolicy:      "2ab8c744de7ffbf3d7269a8d7f7cd9b2",
 		Grant:               "d9388bde974c059e78b6cc898eb0d52561a17e4a6c8916919d29dfe7c9528644",
-		ManifestSHA256:      "614ff7074d0e493df894eb9cfa942bd0e0f3bdacedd0996cbc86e9a763976704",
+		// The node's acknowledgement of the transition command (I.5's
+		// prepareCheckpointResume, before the intent; diagnosis §3).
+		CommandSHA256:  "e776c0d94a797674959c3d9df94d0d4d6e808c9255a32ab5d2959dba2763823a",
+		Assignment:     "fdb0cbae6ab1f2d6dbc02327f990ef2e",
+		ManifestSHA256: "614ff7074d0e493df894eb9cfa942bd0e0f3bdacedd0996cbc86e9a763976704",
 		// ownership-i2a: v2 revision 3; ClaimTransitionResume writes
 		// revision prior+1 (checkpoint/ownership_transition.go at REV_S4).
 		OwnershipRevision:  4,

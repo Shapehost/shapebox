@@ -66,6 +66,11 @@ type TransitionLaunchForm struct {
 	ArtifactPolicy      string
 	// Grant is the one execution grant's execution_sha256 (I.5).
 	Grant string
+	// CommandSHA256 and Assignment are the transition command the node
+	// acknowledged (machine_command_receipts; command-hash.json and the
+	// machine's assignment in holds-i5stop).
+	CommandSHA256 string
+	Assignment    string
 	// ManifestSHA256 is the checkpoint manifest's digest (the store's
 	// manifest.json file bytes); OwnershipRevision the v3 claim's revision.
 	ManifestSHA256    string
@@ -315,7 +320,8 @@ func transitioningCP(a *AbandonSpec, policies []AbandonPolicy) AbandonCP {
 		Preparations: []AbandonPreparation{{ID: l.Preparation, Checkpoint: a.Checkpoint, Machine: a.Machine, Node: a.Node, Policy: policies[0].ID,
 			ArtifactPolicy: l.ArtifactPolicy, EvidenceSHA256: l.PreparationEvidence, Expired: true, Accepted: true}},
 		TransitionAttempts: []AbandonTransitionAttempt{{Op: l.Op, Preparation: l.Preparation, Policy: policies[0].ID, TransitionID: l.TransitionID,
-			LaunchPreparationIssued: true, LaunchPreparationExpired: true, Admitted: true, Grants: []string{l.Grant}}},
+			LaunchPreparationIssued: true, LaunchPreparationExpired: true, Admitted: true, Grants: []string{l.Grant},
+			ReceiptAssignment: l.Assignment, ReceiptCommandSHA256: l.CommandSHA256}},
 	}
 }
 
@@ -416,14 +422,36 @@ func transitioningDescription(s *M5Spec) string {
 	}
 	sort.Strings(allow)
 	return fmt.Sprintf("binding: ABANDON %s: helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes (node unit %s, helper unit %s, preflight.json %s) over backups %v; release %s (0555) beside %s; "+
-		"open rows exactly machine %s running/resuming gen %d on the transition %s (reservation %d vCPU/%d MiB/%d MiB, nothing released), checkpoint %s transitioning (suspend %s, reservation %d MiB), resume %s retired (%s) and disposed (%s, %d MiB), the transition's resume attempt %s (copy %d MiB), policies %v expired, preparation %s expired and accepted, transition %s (id %s) admitted, launch preparation issued and expired, one expired grant %s, no result, lifecycle, owner observation or cancellation; "+
+		"open rows exactly machine %s running/resuming gen %d on the transition %s (reservation %d vCPU/%d MiB/%d MiB, nothing released), checkpoint %s transitioning (suspend %s, reservation %d MiB), resume %s retired (%s) and disposed (%s, %d MiB), the transition's resume attempt %s (copy %d MiB), policies %v expired, preparation %s expired and accepted, transition %s (id %s) admitted, launch preparation issued and expired, one expired grant %s, the node's receipt of its command (assignment %s, command %s), no result, lifecycle, owner observation or cancellation; delivery stage exactly runs %v and inputs %v; "+
 		"helper owner %s with exactly %v, manifest %s, ownership v3 transition_claimed revision %d; the retired resume's records exactly %v; quarantine allowlist (every path naming the transition) %v; "+
 		"the empty runtime cgroup %s inode %d until 02, gone after; the staged pool allocation %s (closed: host link acpo%s down, table acpn_%s, namespace ac-persistent-%s) accepted by the drain and forwarding checks until 02n, which releases it with the product's Close after the helper stop (expected close: recovery-required-abandon, status 1, only); "+
 		"drain without %v, moved by rename to %s/%s before 03; special files only the idle stopped source jail set below %s; the checkpoint's and the target jail's guest images verified in place, not copied",
 		a.Name, s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, s.TargetNodeUnitSHA256, s.TargetHelperUnitSHA256, s.TargetPreflightSHA256, a.HandoffBackups, filepath.Dir(helperBExe()), filepath.Dir(helperAExe()),
 		a.Machine, a.MachineGeneration, l.Op, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.ResumeOp, a.Retirement, a.Disposal, a.DisposalCopyMiB, l.Op, l.CopyMiB,
-		policies, l.Preparation, l.Op, l.TransitionID, l.Grant,
+		policies, l.Preparation, l.Op, l.TransitionID, l.Grant, l.Assignment, l.CommandSHA256, deliveryRunNames(a), deliveryInputNames(a),
 		a.Owner, a.OwnerRecords, l.ManifestSHA256, l.OwnershipRevision, a.ResumeRecords, allow,
 		l.RuntimeCgroup, l.RuntimeCgroupInode, l.Op, l.Op[:10], l.Op[:12], l.Op,
 		abandonSkip(a), labMount(), a.Quarantine, abandonJail(workspaceRel+"/fleet", a))
+}
+
+// deliveryRunNames and deliveryInputNames list the bound delivery stage.
+func deliveryRunNames(a *AbandonSpec) []string {
+	out := []string{}
+	if a.Delivery != nil {
+		for _, r := range a.Delivery.Runs {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
+
+func deliveryInputNames(a *AbandonSpec) []string {
+	out := []string{}
+	if a.Delivery != nil {
+		for n := range a.Delivery.Inputs {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

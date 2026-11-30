@@ -100,6 +100,11 @@ func TestAbandonQueryW5pppShape(t *testing.T) {
 		{`INSERT INTO checkpoint_transition_attempts(operation_id,preparation_id,policy_id,transition_id,preparation_request,admitted_from) VALUES($1,$2,$3,$4,$5::jsonb,'{"state":"resume_retryable"}')`,
 			l.Op, l.Preparation, p.ID, l.TransitionID, `{"expires_at":"` + past + `"}`},
 		{`INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256,execution,authorized_at,expires_at) VALUES($1,$2,'{}',$3::timestamptz - interval '30 seconds',$3::timestamptz)`, l.Op, l.Grant, past},
+		// The node's command receipts: the create's and W3‴'s F.3 resume's
+		// (not transition attempts: not in the snapshot) and the transition's.
+		{`INSERT INTO machine_command_receipts(operation_id,machine_id,assignment_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5)`, a.Owner, a.Machine, "a467fbf5afa44d40c8d74a95d6f58d87", a.Node, "3c6da3bf0a4625cb22de85f72655466a8c547d2ec7f57322cb1d7c126fed7ed2"},
+		{`INSERT INTO machine_command_receipts(operation_id,machine_id,assignment_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5)`, a.ResumeOp, a.Machine, "ff369ed40b423bf7fb8f417a1319b2bf", a.Node, "45328a8566e3977f06a61a543c43cf05a3c46d6718d9f9f6c2ace4c505fd03dd"},
+		{`INSERT INTO machine_command_receipts(operation_id,machine_id,assignment_id,node_id,command_sha256) VALUES($1,$2,$3,$4,$5)`, l.Op, a.Machine, l.Assignment, a.Node, l.CommandSHA256},
 	}
 	commit := func(stmts ...[]any) {
 		t.Helper()
@@ -152,6 +157,8 @@ func TestAbandonQueryW5pppShape(t *testing.T) {
 		"a transition result":                     {`UPDATE checkpoint_transition_attempts SET result='{}', completed_at=clock_timestamp() WHERE operation_id=$1`, l.Op},
 		"an unexpired launch prep":                {`UPDATE checkpoint_transition_attempts SET preparation_request=jsonb_build_object('expires_at',(clock_timestamp() + interval '1 hour')::text) WHERE operation_id=$1`, l.Op},
 		"the copy released":                       {`INSERT INTO checkpoint_resume_copy_releases(resume_operation_id,checkpoint_id,release_operation_id,copy_disk_mib,receipt) VALUES($1,$2,repeat('3',32),3648,'{}')`, l.Op, a.Checkpoint},
+		"no command receipt":                      {`DELETE FROM machine_command_receipts WHERE operation_id=$1`, l.Op},
+		"another command digest":                  {`UPDATE machine_command_receipts SET command_sha256=repeat('e',64) WHERE operation_id=$1`, l.Op},
 		"a resume receipt":                        {`UPDATE checkpoint_resume_attempts SET resume_receipt='{}' WHERE operation_id=$1`, l.Op},
 		"the checkpoint back to resume_retryable": {`UPDATE machine_checkpoints SET state='resume_retryable' WHERE id=$1`, a.Checkpoint},
 	} {
