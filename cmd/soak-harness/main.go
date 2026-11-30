@@ -80,6 +80,12 @@ func run(args []string, out io.Writer) (int, error) {
 		}
 		return verdict(r), nil
 	case "inventory":
+		// Without root, other users' /proc/PID/ns/net links are unreadable
+		// and silently skipped: a node inventory would miss the network
+		// namespaces the platform's (root) processes hold.
+		if filepath.Clean(*root) == "/" && geteuid() != 0 {
+			return 2, errors.New("inventory of a node (--root /) must run as root")
+		}
 		inv, err := soak.CollectInventory(*root, *node)
 		if err != nil {
 			return 2, err
@@ -170,6 +176,9 @@ func run(args []string, out io.Writer) (int, error) {
 }
 
 const usage = "use: run --config FILE | report --run DIR [--format md|json] | combine --run DIR --run DIR... [--out DIR] [--format md|json] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE"
+
+// geteuid is os.Geteuid; tests replace it.
+var geteuid = os.Geteuid
 
 // multi is a repeatable string flag.
 type multi []string

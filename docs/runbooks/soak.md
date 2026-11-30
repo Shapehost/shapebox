@@ -358,6 +358,21 @@ VM's own namespaces show up through that namespace's `netns` entry, not one
 by one, and files under the runtime roots that no CP record owns are not
 covered.
 
+The comparison is **whole-node and not scoped to the platform**. Every
+object that appears between the two inventories counts, whoever created it:
+a Docker container started during the soak (its network namespace, cgroup
+and overlay mounts), a transient systemd unit that happens to run at the
+final inventory, or another project's workload on a shared host. Such an
+object fails `kernel_objects` (a false failure, never a false pass: an
+object of ours cannot hide behind another tenant's unless both have the same
+identity). Take the inventories on a node that runs only the platform, with
+timers and other workloads quiet at both points, and review the names in
+`report.json` before treating `leaked` as a platform leak. A process-held
+namespace is identified by its nsfs inode, which the kernel can reuse after
+a namespace is freed. `inventory` with the default `--root /` refuses to run
+without root, because other users' `/proc/PID/ns/net` links would be
+silently unreadable.
+
 ## Report and leak checks
 
 Leak checks compare each target's **last baseline** sample with its **final**

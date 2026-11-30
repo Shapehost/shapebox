@@ -179,3 +179,27 @@ func TestInventoryCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestInventoryOfNodeRequiresRoot(t *testing.T) {
+	defer func(f func() int) { geteuid = f }(geteuid)
+	var out bytes.Buffer
+	for _, root := range []string{"/", "//", "/."} {
+		geteuid = func() int { return 1000 }
+		if code, err := run([]string{"inventory", "--root", root, "--node", "lab02"}, &out); code != 2 || err == nil || !strings.Contains(err.Error(), "must run as root") {
+			t.Fatalf("non-root inventory of %q: %d %v", root, code, err)
+		}
+	}
+	if out.Len() != 0 {
+		t.Fatalf("refused inventory wrote output: %s", out.String())
+	}
+	// A fixture root needs no privilege; root may inventory the node.
+	geteuid = func() int { return 1000 }
+	if code, err := run([]string{"inventory", "--root", t.TempDir(), "--node", "lab02"}, &out); code != 0 || err != nil {
+		t.Fatalf("fixture inventory as non-root: %d %v", code, err)
+	}
+	geteuid = func() int { return 0 }
+	out.Reset()
+	if code, err := run([]string{"inventory", "--node", "lab02"}, &out); code != 0 || err != nil || !strings.Contains(out.String(), `"node": "lab02"`) {
+		t.Fatalf("root inventory of /: %d %v", code, err)
+	}
+}
