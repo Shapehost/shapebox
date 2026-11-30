@@ -63,9 +63,9 @@ type Template struct {
 	// hashed): what a restore (fork) of this template's machines copies and
 	// resets. Optional and additive; older servers omit it.
 	ForkDisclosure *androidruntime.ForkDisclosure `json:"fork_disclosure,omitempty"`
-	ID             string           `json:"id"`
-	Spec           TemplateSpec     `json:"spec"`
-	CreatedAt      time.Time        `json:"created_at"`
+	ID             string                         `json:"id"`
+	Spec           TemplateSpec                   `json:"spec"`
+	CreatedAt      time.Time                      `json:"created_at"`
 	// EffectiveNetworkLimits is derived (never stored or hashed): the per-guest
 	// limits a restricted-network machine of this template receives, with
 	// defaults filled in. Absent for templates without a guest NIC.
