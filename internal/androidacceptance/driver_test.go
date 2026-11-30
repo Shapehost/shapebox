@@ -564,6 +564,8 @@ type fakeViewer struct {
 
 const swipeTop, swipeBottom = 700, 1240
 
+const frameRead = 40 * time.Millisecond
+
 // frameCache shares immutable rendered frames; tests run sequentially.
 var frameCache = map[string][]byte{}
 
@@ -574,6 +576,8 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 	if v.w.hit("frame") {
 		return nil, errFake
 	}
+	// A complete frame read takes time, as a full-framebuffer RFB round trip does.
+	v.w.now = v.w.now.Add(frameRead)
 	if _, durable := DurableFixtures[v.f.foreground]; durable && v.width == 720 && !v.blank {
 		state, generation := DurableOK, v.f.data[v.f.foreground]
 		if generation == 0 {

@@ -45,8 +45,6 @@ type Driver struct {
 	snapshotID string
 	// written holds the durable generation each M6-04 app wrote.
 	written map[string]int
-	// frames, when set, sees every frame waitScreen reads (graphics profile).
-	frames func(*Frame)
 }
 
 var errStop = errors.New("dependent step failed")
@@ -303,9 +301,6 @@ func (d *Driver) waitScreen(ctx context.Context, v Viewer, want func(ProbeScreen
 		var e error
 		if f, e = v.Frame(ctx); e != nil {
 			return false, "", e
-		}
-		if d.frames != nil {
-			d.frames(f)
 		}
 		located, le := LocateProbe(f)
 		if le != nil {

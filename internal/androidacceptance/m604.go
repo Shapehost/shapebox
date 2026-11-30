@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/userclient"
 )
@@ -259,10 +260,48 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 	return ok
 }
 
+// graphicsSwipe reads complete frames back to back, with no poll sleep, until
+// the probe shows next on two consecutive frames. It returns the settled
+// screen and the receive time of the first frame of the matching run, and it
+// samples the interval between consecutive frame reads.
+func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next string, last *time.Time) (ProbeScreen, time.Time, error) {
+	end := d.Now().Add(d.Config.UITimeout)
+	var first time.Time
+	var got ProbeScreen
+	matched := 0
+	for {
+		f, e := v.Frame(ctx)
+		if e != nil {
+			return got, first, e
+		}
+		if !last.IsZero() && f.ReceivedAt.After(*last) {
+			d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(*last).Seconds())
+		}
+		*last = f.ReceivedAt
+		s, le := LocateProbe(f)
+		switch {
+		case le == nil && s.Swipe == next && matched > 0 && s.ButtonSHA256 == got.ButtonSHA256:
+			return s, first, nil
+		case le == nil && s.Swipe == next:
+			got, first, matched = s, f.ReceivedAt, 1
+		default:
+			matched = 0
+		}
+		if !d.Now().Before(end) {
+			return got, first, fmt.Errorf("deadline %s exceeded waiting for swipe %s", d.Config.UITimeout, next)
+		}
+		if e = ctx.Err(); e != nil {
+			return got, first, e
+		}
+	}
+}
+
 // stepGraphicsProfile runs the fixed swipe script on the probe (software
 // rendering) and records swipe-to-frame latency, frame intervals and the
-// node cgroup CPU of the runtime. No pass line is invented: the step fails
-// only when the script cannot complete or the CPU evidence is missing.
+// node cgroup CPU of the runtime. Frames are read back to back during the
+// script, so the timings are not quantized by the poll interval. No pass line
+// is invented: the step fails only when the script cannot complete or the CPU
+// evidence is missing.
 func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 	mark := len(d.r.Failures)
 	before, cpuErr := d.Observer.CPU(ctx, refOf(d.source))
@@ -277,13 +316,6 @@ func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 		return errStop
 	}
 	last := f.ReceivedAt
-	d.frames = func(f *Frame) {
-		if f.ReceivedAt.After(last) {
-			d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(last).Seconds())
-		}
-		last = f.ReceivedAt
-	}
-	defer func() { d.frames = nil }()
 	n := d.Config.M604.GraphicsSwipes
 	for i := 1; i <= n; i++ {
 		next, x1, x2 := SwipeLeft, 540, 180
@@ -292,14 +324,15 @@ func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 		}
 		mid := (got.SwipeTop + got.SwipeBottom) / 2
 		t := d.Now()
+		var seen time.Time
 		if e = v.Swipe(ctx, x1, mid, x2, mid); e == nil {
-			got, f, e = d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == next })
+			got, seen, e = d.graphicsSwipe(ctx, v, next, &last)
 		}
 		if e != nil {
 			d.check("M6-04.graphics_script", "M6-04 graphics profile", fmt.Sprintf("%d alternating swipes each visible within %s", n, d.Config.UITimeout), false, fmt.Sprintf("swipe %d: %v", i, e))
 			return errStop
 		}
-		d.r.sample("graphics_swipe_to_frame", f.ReceivedAt.Sub(t).Seconds())
+		d.r.sample("graphics_swipe_to_frame", seen.Sub(t).Seconds())
 	}
 	d.check("M6-04.graphics_script", "M6-04 graphics profile", fmt.Sprintf("%d alternating swipes each visible within %s", n, d.Config.UITimeout), true, fmt.Sprintf("%d swipes, final %s", n, got.Swipe))
 	d.expected = got

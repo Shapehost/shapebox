@@ -177,7 +177,11 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	for _, m := range r.Measurements {
 		metrics[m.Metric] = m
 	}
-	if metrics["graphics_swipe_to_frame"].Samples != m604Swipes || metrics["graphics_frame_interval"].Samples == 0 || metrics["graphics_node_cpu_cores"].Samples != 1 || metrics["graphics_node_cpu_cores"].Max != 0.25 {
+	// The fake applies a swipe at once and each frame read takes frameRead:
+	// latency is the first matching frame (one read), never the confirming
+	// second read or a poll sleep; every interval is one read.
+	swipe, interval := metrics["graphics_swipe_to_frame"], metrics["graphics_frame_interval"]
+	if swipe.Samples != m604Swipes || swipe.Max != frameRead.Seconds() || interval.Samples != 2*m604Swipes || interval.Max != frameRead.Seconds() || metrics["graphics_node_cpu_cores"].Samples != 1 || metrics["graphics_node_cpu_cores"].Max != 0.25 {
 		t.Fatalf("graphics metrics %+v", metrics)
 	}
 	for _, shot := range []string{"app-kotlin-durable-fresh", "app-kotlin-durable-written", "app-jni-durable-fork", "app-jni-durable-cold"} {
