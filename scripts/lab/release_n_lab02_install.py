@@ -175,8 +175,9 @@ CANDIDATE_PINS = {
 # Every M3 and M5 candidate (G3's own and the ones it refused): never release N's.
 FORBIDDEN_CANDIDATES = ('candidate-aXSTmFd4', 'candidate-tdhzf2wX', 'candidate-bXdzgpYY', 'candidate-YtRcg9uJ',
                         'candidate-G8jvIrWf', 'candidate-qlJGLlkO', 'candidate-10iAnDk6', 'candidate-I8YA49M5')
-# G3's releases (A of REV_S, A2 of REV_S2): never release N.
-FORBIDDEN_RELEASE_VERSIONS = ('v0.0.0-lab+m5.188b31a0', 'v0.0.0-lab+m5.49a1a075')
+# G3's releases (A of REV_S, A2 of REV_S2, A3 of REV_S3 (#623), A4 of REV_S4 (#799)): never release N.
+FORBIDDEN_RELEASE_VERSIONS = ('v0.0.0-lab+m5.188b31a0', 'v0.0.0-lab+m5.49a1a075', 'v0.0.0-lab+m5.3cadf7d1',
+                              'v0.0.0-lab+m5.1931f0d5')
 # build-linux-rootfs.sh --network-rebind manifest, every key but 'inputs' (whose hashes the
 # pinned SHA256SUMS and manifest digest cover). An online build has no snapshot_acquisition;
 # a preview build would add preview_ports. Checkpoints of a restricted_ipv4_egress machine
