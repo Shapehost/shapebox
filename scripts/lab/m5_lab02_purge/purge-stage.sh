@@ -28,7 +28,7 @@ case "${WHAT-}" in dirs|binary) ;; *) refuse 'WHAT must be prepended as dirs or 
 S=/opt/agents-cloud-lab/m5-purge-$ARCHIVE
 B=$S/purge-r1/lab-m5-purge
 # The SHA-256 of lab-m5-purge built twice from this tool's merge commit.
-PURGE_SHA='<pinned at merge>'
+PURGE_SHA='300992d56b6f5430b6f178d91bc7c5ab9f7c92134426edb233b059e126f80f49'
 set -e
 umask 077
 case "$WHAT" in
