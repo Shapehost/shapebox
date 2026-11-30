@@ -1398,7 +1398,7 @@ func (e *Env) stepArchive(ctx context.Context, m *Manifest, sha string, fwd forw
 		}
 		var sshdBefore map[string]any
 		if en.Mutation == sshdFragment {
-			if sshdBefore, err = e.sshdBefore(ctx, sha, srcOK); err != nil {
+			if sshdBefore, err = e.sshdBefore(ctx, m, sha, srcOK); err != nil {
 				return nil, false, err
 			}
 		}
@@ -1456,7 +1456,7 @@ func (e *Env) stepArchive(ctx context.Context, m *Manifest, sha string, fwd forw
 
 // sshdBefore records the other accounts' effective settings while the
 // fragment is still in place, or recovers the recorded value on resume.
-func (e *Env) sshdBefore(ctx context.Context, sha string, fragmentPresent bool) (map[string]any, error) {
+func (e *Env) sshdBefore(ctx context.Context, m *Manifest, sha string, fragmentPresent bool) (map[string]any, error) {
 	ok, detail, err := e.readStep(sshdStep(), "intent", sha)
 	if err != nil {
 		return nil, err
@@ -1470,6 +1470,9 @@ func (e *Env) sshdBefore(ctx context.Context, sha string, fragmentPresent bool) 
 	}
 	if !fragmentPresent {
 		return nil, errors.New("sshd fragment archived without a recorded comparison")
+	}
+	if err = e.runSSHDAtApply(ctx, m, sha, runSSHDBefore); err != nil {
+		return nil, err
 	}
 	if err = e.Host.SSHDTest(ctx); err != nil {
 		return nil, err
@@ -1500,6 +1503,9 @@ func (e *Env) sshdAfter(ctx context.Context, m *Manifest, sha string, before map
 		reloaded, _ := r["reloaded"].(bool)
 		return reloaded, err
 	}
+	if err := e.runSSHDAtApply(ctx, m, sha, runSSHDAfter); err != nil {
+		return false, err
+	}
 	if err := e.Host.SSHDTest(ctx); err != nil {
 		return false, fmt.Errorf("sshd -t after fragment removal: %w", err)
 	}
@@ -1518,8 +1524,18 @@ func (e *Env) sshdAfter(ctx context.Context, m *Manifest, sha string, before map
 	if err != nil {
 		return false, err
 	}
+	reload := u.ActiveState == "active"
+	if m.M5 != nil && m.M5.Cold != nil {
+		// The post-reset shape: an inactive ssh.service never ran on this
+		// boot and is left stopped (its next start reads the configuration
+		// without the fragment); only active/running reloads, and any other
+		// state refuses (m5_cold_sshd.go).
+		if reload, err = sshReloadCold(u); err != nil {
+			return false, err
+		}
+	}
 	reloaded := false
-	if u.ActiveState == "active" {
+	if reload {
 		if err = e.Host.Systemctl(ctx, "reload", SSHUnit); err != nil {
 			return false, err
 		}

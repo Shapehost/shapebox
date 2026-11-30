@@ -186,7 +186,7 @@ func lossConsistent(x *M5Manifest) bool {
 	if acceptedBoot == "" || b.BootID != acceptedBoot || !hexPin.MatchString(b.BootAcceptanceSHA256) || b.BootAcceptanceSHA256 != acceptedBootSHA256 || b.InstallBootID != BootID ||
 		b.LoopDevice != "" || b.MountOptions != "" || !reflect.DeepEqual(b.Mount, LabMount{}) || !reflect.DeepEqual(x.LabMount, LabMount{}) || b.Log != (LabLog{}) ||
 		!reflect.DeepEqual(x.DataMount, b.DataMount) || b.DataMount.Source != m5().SharedSource || b.HeldClaim != c.HeldClaim ||
-		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) {
+		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) || !runSSHDBound(b.RunSSHD) {
 		return false
 	}
 	if l.Image != m5().Image || l.Stat != x.Image || l.Stat.Kind != "file" || l.Stat.Size != m5().ImageBytes || l.Stat.Inode == 0 || l.CtimeNs <= 0 || l.MtimeNs <= 0 || l.Stat.Device != x.ImageDir.Device ||

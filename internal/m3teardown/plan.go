@@ -338,7 +338,11 @@ func (e *Env) checkRelayInput() error {
 // attaches the lab image read-only and mounts it before it reads the lab
 // filesystem, keeps that attach when it writes the manifest (bound there),
 // and releases it again on every refusal after it. Its accept-loss route
-// (m5_cold_loss.go, the shape w3pp-e4-cold binds) attaches nothing.
+// (m5_cold_loss.go, the shape w3pp-e4-cold binds) attaches nothing. Both
+// may create sshd's privilege-separation directory /run/sshd, root:root 0755,
+// when a reboot removed it and ssh.service is stopped, exactly as
+// route-account and ssh.service's RuntimeDirectory make it, and leave it
+// (m5_cold_sshd.go).
 func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, retErr error) {
 	if selected == nil {
 		return "", nil, errors.New("no installation selected")
@@ -636,7 +640,15 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 		return "", nil, err
 	}
 
-	// sshd: the fragment is loaded and configuration is valid.
+	// sshd: the fragment is loaded and configuration is valid. After a
+	// reboot sshd -t and -T need /run/sshd, which only ssh.service's start
+	// (or route-account) makes: the post-reset shape re-creates it as they
+	// do (m5_cold_sshd.go).
+	if m.M5 != nil && m.M5.Cold != nil {
+		if m.M5.Cold.RunSSHD, err = e.ensureRunSSHD(ctx, nil); err != nil {
+			return "", nil, err
+		}
+	}
 	if err = e.Host.SSHDTest(ctx); err != nil {
 		return "", nil, fmt.Errorf("sshd -t: %w", err)
 	}

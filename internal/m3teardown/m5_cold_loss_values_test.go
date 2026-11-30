@@ -95,7 +95,7 @@ func lossTestManifest() *M5Manifest {
 	img := Record{Kind: "file", Device: 64768, Inode: 131, Mode: 0o600, Size: m5().ImageBytes}
 	mp := Record{Kind: "dir", Mode: 0o700, Device: 64768, Inode: 132}
 	c := &ColdManifest{BootID: coldTestBoot, BootAcceptanceSHA256: coldTestAcceptance, InstallBootID: BootID, DataMount: data, MountPoint: mp,
-		Forwarding: json.RawMessage(`{"boot_id":"` + coldTestBoot + `"}`), Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim,
+		Forwarding: json.RawMessage(`{"boot_id":"` + coldTestBoot + `"}`), Units: units, HeldClaim: w3ppColdAbandon.Cold.HeldClaim, RunSSHD: runSSHDPresent,
 		Loss: &LossManifest{Image: m5().Image, Stat: img, CtimeNs: 1764400000000000000, MtimeNs: 1764300000000000000, NotArchived: lossStatement(), DecisionSHA256: coldTestLoss}}
 	return &M5Manifest{Cold: c, DataMount: data, Image: img, ImageDir: Record{Kind: "dir", Device: 64768}, LabFS: Inventory{".": mp}}
 }
@@ -109,6 +109,8 @@ func TestLossConsistent(t *testing.T) {
 	}
 	for name, edit := range map[string]func(x *M5Manifest){
 		"no loss binding":       func(x *M5Manifest) { x.Cold.Loss = nil },
+		"no run_sshd":           func(x *M5Manifest) { x.Cold.RunSSHD = "" },
+		"another run_sshd":      func(x *M5Manifest) { x.Cold.RunSSHD = "made" },
 		"another decision":      func(x *M5Manifest) { x.Cold.Loss.DecisionSHA256 = strings.Repeat("e", 64) },
 		"no decision":           func(x *M5Manifest) { x.Cold.Loss.DecisionSHA256 = "" },
 		"another statement":     func(x *M5Manifest) { x.Cold.Loss.NotArchived = "archived" },

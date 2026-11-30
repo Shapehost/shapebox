@@ -303,6 +303,10 @@ type ColdManifest struct {
 	// the decision digest. LoopDevice, MountOptions, Mount and Log are then
 	// empty: nothing is attached or mounted.
 	Loss *LossManifest `json:"accept_loss,omitempty"`
+	// RunSSHD is what plan's sshd check found of /run/sshd
+	// (m5_cold_sshd.go): "present" (the root:root 0755 directory) or
+	// "recreated" (absent with ssh.service inactive/dead: plan made it).
+	RunSSHD string `json:"run_sshd"`
 }
 
 var labLogBlock = regexp.MustCompile(`^[0-9]{1,12}$`)
@@ -705,7 +709,7 @@ func coldConsistent(x *M5Manifest) bool {
 	}
 	if acceptedBoot == "" || b.BootID != acceptedBoot || !hexPin.MatchString(b.BootAcceptanceSHA256) || b.BootAcceptanceSHA256 != acceptedBootSHA256 || b.InstallBootID != BootID || !coldLoopDevice.MatchString(b.LoopDevice) || b.MountOptions != coldMountOptions || !coldMountOK(b.Mount, b.LoopDevice) ||
 		!reflect.DeepEqual(x.LabMount, b.Mount) || !reflect.DeepEqual(x.DataMount, b.DataMount) || b.DataMount.Source != m5().SharedSource || b.HeldClaim != c.HeldClaim ||
-		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) || !labLogCovered(b.Log) {
+		b.MountPoint.Kind != "dir" || b.MountPoint.Mode != 0o700 || b.MountPoint.Device != x.ImageDir.Device || x.LiveVMM != nil || len(b.Units) != len(coldUnits) || !labLogCovered(b.Log) || !runSSHDBound(b.RunSSHD) {
 		return false
 	}
 	for _, u := range coldUnits {
