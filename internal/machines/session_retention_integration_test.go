@@ -528,6 +528,12 @@ func TestDeletedMachineRecordsAreRetired(t *testing.T) {
 	if after := f.count(t, `SELECT count(*) FROM file_transfers WHERE node_id=$1 AND `+transferLive, f.second.NodeID); after != before-1 {
 		t.Fatal("deleted machine transfer still holds its node share", before, after)
 	}
+	// node-a held two open transfers; the ended one no longer takes a share,
+	// so a third machine on node-a is admitted.
+	third := execStoreMachine(t, f.s, f.ctx, f.cert, f.template, "retention-third")
+	if _, e = retentionSurfaces[2].create(f, f.p, third.MachineID, "after-delete"); e != nil {
+		t.Fatal("ended transfer still counted in the node share", e)
+	}
 	if got, e = f.s.RetainSessionRecords(f.ctx, 256); e != nil || got.RetiredMachines != 0 {
 		t.Fatal("second pass", got, e)
 	}
@@ -598,7 +604,7 @@ func TestSessionAdmissionRacesPrune(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				for {
-					got, e := f.s.RetainSessionRecords(f.ctx, 16)
+					got, e := f.s.RetainSessionRecords(f.ctx, 4)
 					if e != nil {
 						fail("prune: %v", e)
 						return
@@ -847,4 +853,129 @@ func TestDeletedMachineUnderRebootRetirementIsSkipped(t *testing.T) {
 	if f.count(t, `SELECT count(*) FROM terminal_sessions WHERE id=$1 AND `+terminalLive, id) != 1 {
 		t.Fatal("fenced record changed")
 	}
+}
+
+// TestRetireMachineSessionsRechecksDeletion: the per-machine transaction
+// re-reads the machine under its row lock and ends nothing on a machine that
+// is not deleted, whatever the candidate scan saw.
+func TestRetireMachineSessionsRechecksDeletion(t *testing.T) {
+	f := newRetentionFixture(t)
+	id, e := retentionSurfaces[0].create(f, f.p, f.first.MachineID, "running")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = f.s.retireMachineSessions(f.ctx, f.first.MachineID); e != nil {
+		t.Fatal(e)
+	}
+	if f.count(t, `SELECT count(*) FROM terminal_sessions WHERE id=$1 AND `+terminalLive, id) != 1 {
+		t.Fatal("running machine record ended")
+	}
+}
+
+// TestSessionPruneWaitsForProjectAdmissionLock: the prune takes the
+// project's admission lock before it touches a row, so an admission holding
+// it finishes its lookup, tombstone check and insert first.
+func TestSessionPruneWaitsForProjectAdmissionLock(t *testing.T) {
+	f := newRetentionFixture(t)
+	if e := f.s.SetSessionRecordRetention(MinSessionRecordRetention); e != nil {
+		t.Fatal(e)
+	}
+	v := retentionSurfaces[0]
+	id, e := v.create(f, f.p, f.first.MachineID, "locked")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = v.end(f, f.p, f.first.MachineID, id); e != nil {
+		t.Fatal(e)
+	}
+	f.exec(t, v.age, id, "72 hours")
+	holder, e := f.db.BeginTx(f.ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer holder.Rollback()
+	if e = execLock(f.ctx, holder, "terminal-project:"+execProject); e != nil {
+		t.Fatal(e)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 750*time.Millisecond)
+	defer cancel()
+	if got, e := f.s.RetainSessionRecords(ctx, 256); e == nil || got.Pruned["terminal"] != 0 {
+		t.Fatal("prune ran inside a held admission lock", got, e)
+	}
+	if f.count(t, `SELECT count(*) FROM terminal_sessions WHERE id=$1`, id) != 1 {
+		t.Fatal("record pruned under the admission lock")
+	}
+	if e = holder.Rollback(); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := f.s.RetainSessionRecords(f.ctx, 256); e != nil || got.Pruned["terminal"] != 1 {
+		t.Fatal(got, e)
+	}
+}
+
+// TestFileTransferEndedAtKeptOnLaterSave: a later save of an ended transfer
+// (a released receipt after committed, a repeated cleanup) keeps the first
+// end time, so retention is not restarted.
+func TestFileTransferEndedAtKeptOnLaterSave(t *testing.T) {
+	f := newRetentionFixture(t)
+	v := retentionSurfaces[2]
+	id, e := v.create(f, f.p, f.first.MachineID, "saved")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = v.end(f, f.p, f.first.MachineID, id); e != nil {
+		t.Fatal(e)
+	}
+	f.exec(t, `UPDATE file_transfers SET ended_at=ended_at-interval '72 hours' WHERE id=$1`, id)
+	tx, e := f.db.BeginTx(f.ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	r, e := scanTransfer(tx.QueryRowContext(f.ctx, `SELECT body,user_id,auth_session_id FROM file_transfers WHERE id=$1 FOR UPDATE`, id))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = saveTransfer(f.ctx, tx, r); e != nil {
+		t.Fatal(e)
+	}
+	if e = tx.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	if f.count(t, `SELECT count(*) FROM file_transfers WHERE id=$1 AND ended_at<clock_timestamp()-interval '71 hours'`, id) != 1 {
+		t.Fatal("end time restamped")
+	}
+}
+
+// TestFileTransferOpenRowNeverDeleted: an open transfer, however old and even
+// with a forged tombstone, cannot be removed (the 0087 delete guard).
+func TestFileTransferOpenRowNeverDeleted(t *testing.T) {
+	f := newRetentionFixture(t)
+	v := retentionSurfaces[2]
+	id, e := v.create(f, f.p, f.first.MachineID, "open")
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.exec(t, v.age, id, "72 hours")
+	tx, e := f.db.BeginTx(f.ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`INSERT INTO session_record_tombstones(surface,id,project_id,machine_id,user_id,request_key_sha256,request_sha256,created_at,expires_at) SELECT 'file_transfer',` + v.tombstoneColumnsAfterSurface() + ` FROM file_transfers WHERE id=$1`,
+		`DELETE FROM file_transfers WHERE id=$1`,
+	} {
+		if _, e = tx.ExecContext(f.ctx, q, id); e != nil {
+			t.Fatal(q, e)
+		}
+	}
+	var pe *pgconn.PgError
+	if e = tx.Commit(); !errors.As(e, &pe) || pe.ConstraintName != "session_record_tombstone_required" {
+		t.Fatal("open transfer removed", e)
+	}
+}
+
+func (v retentionSurface) tombstoneColumnsAfterSurface() string {
+	return `id,project_id,machine_id,user_id,sha256(convert_to(request_key,'UTF8')),request_sha256,(body->>'created_at')::timestamptz,(body->>'expires_at')::timestamptz`
 }

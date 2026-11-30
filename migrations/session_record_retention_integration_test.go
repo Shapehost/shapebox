@@ -44,7 +44,7 @@ func TestSessionRecordRetentionMigration(t *testing.T) {
 		t.Fatal(tables, columns, indexes, triggers)
 	}
 	var deferred int
-	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\_tombstone\_required' AND tgdeferrable AND tginitdeferred`).Scan(&deferred); e != nil || deferred != 4 {
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger WHERE tgname IN('terminal_session_tombstone_required','desktop_session_tombstone_required','file_transfer_tombstone_required','preview_route_tombstone_required') AND tgdeferrable AND tginitdeferred`).Scan(&deferred); e != nil || deferred != 4 {
 		t.Fatal("tombstone checks must run at commit", deferred, e)
 	}
 }

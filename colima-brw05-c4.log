@@ -1,0 +1,26 @@
+go: downloading github.com/coder/websocket v1.8.15
+go: downloading github.com/coreos/go-oidc/v3 v3.21.0
+go: downloading golang.org/x/oauth2 v0.38.0
+go: downloading github.com/go-jose/go-jose/v4 v4.1.4
+--- FAIL: TestRegisterCitations (0.02s)
+    register_citations_test.go:117: findings-register.md:1029 cites docs/runbooks/alerts.md:402: line 402 is blank — re-map the citation to the line holding the text the row names
+--- FAIL: TestRegisterCitationsFailOnInjectedStaleCitation (0.02s)
+    register_citations_test.go:178: problems ["findings-register.md:1029 cites docs/runbooks/alerts.md:402: line 402 is blank" "findings-register.md:1248 cites docs/implementation-tracker.md:1201: past the end of the file (1196 lines)" "findings-register.md:1248 cites internal/docscheck/register_citations_test.go:2: line 2 is blank"], want ["findings-register.md:1248 cites docs/implementation-tracker.md:1201: past the end of the file" "findings-register.md:1248 cites internal/docscheck/register_citations_test.go:2: line 2 is blank"]
+FAIL
+FAIL	github.com/ccycv/agents-cloud/internal/docscheck	0.074s
+ok  	github.com/ccycv/agents-cloud/internal/config	0.003s
+--- FAIL: TestDatabaseWaitRealConfigurationFaults (0.00s)
+    dbwait_test.go:270: password: pings=1 notReady=false
+database not reachable yet; retrying for up to 1.5s
+Metrics snapshot deferred
+Metrics snapshot deferred
+FAIL
+FAIL	github.com/ccycv/agents-cloud/cmd/control-plane	3.347s
+FAIL
+--- FAIL: TestRebootFenceCompletenessUpgradeFencesHistoryTables (0.27s)
+    reboot_fence_completeness_integration_test.go:250: table session_record_tombstones from migrations 48 onward is neither reboot fenced nor exempt
+--- FAIL: TestSessionRecordRetentionMigration (0.19s)
+    session_record_retention_integration_test.go:48: tombstone checks must run at commit 5 <nil>
+FAIL
+FAIL	github.com/ccycv/agents-cloud/migrations	21.707s
+FAIL

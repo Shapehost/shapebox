@@ -1,0 +1,31 @@
+--- PASS: TestAndroidGateRefusesPreexistingRawSessionsAtIssuanceAndAttach (0.30s)
+--- PASS: TestAndroidQueueSessionBindingAndLateRevocation (0.65s)
+--- PASS: TestIdleLeaseDoesNotBlockAuthSessionCollection (0.21s)
+--- PASS: TestObservabilityHoldsStatesAndSessions (0.23s)
+--- PASS: TestRebootPreparedAuthorizationPreservesHoldsAndBindsReadySession (0.23s)
+--- PASS: TestSessionLifetimeBeyondProjectBound (9.53s)
+--- PASS: TestSessionProjectBoundCountsLiveRecordsOnly (1.09s)
+--- PASS: TestSessionPruneTombstonesRecordsPastRetention (0.99s)
+--- PASS: TestSessionRecordRetentionBounds (0.00s)
+--- PASS: TestFileTransferPruneAgesUnstampedEndedRows (0.24s)
+--- PASS: TestSessionRecordDatabaseGuards (0.25s)
+--- PASS: TestDeletedMachineRecordsAreRetired (0.30s)
+--- PASS: TestDeletedMachineCancelsUndispatchedTransfer (0.24s)
+--- PASS: TestSessionAdmissionRacesPrune (2.29s)
+--- PASS: TestSessionPruneInterruptedLeavesNoPartialBatch (1.31s)
+--- PASS: TestDeletedMachineRetirementInterrupted (1.02s)
+--- PASS: TestDeletedMachineUnderRebootRetirementIsSkipped (0.25s)
+--- PASS: TestRetireMachineSessionsRechecksDeletion (0.24s)
+--- PASS: TestSessionPruneWaitsForProjectAdmissionLock (1.01s)
+--- PASS: TestFileTransferEndedAtKeptOnLaterSave (0.23s)
+--- PASS: TestFileTransferOpenRowNeverDeleted (0.22s)
+--- PASS: TestTerminalSessionImmutableReplayAndPrivateMetadata (0.22s)
+--- PASS: TestTerminalEveryOperationRechecksLiveSessionAndMembership (1.10s)
+--- PASS: TestTerminalConcurrentGuestSessionLimit (0.29s)
+ok  	github.com/ccycv/agents-cloud/internal/machines	22.446s
+KILLED | file node share counts ended transfers | --- FAIL: TestDeletedMachineRecordsAreRetired (0.28s) / session_retention_integration_test.go:535: ended transfer still counted in the node share project quota exceeded or unconfigured
+KILLED | file: ended_at restamped on every save | --- FAIL: TestFileTransferEndedAtKeptOnLaterSave (0.23s) / session_retention_integration_test.go:946: end time restamped
+KILLED | prune: no project admission lock | --- FAIL: TestSessionAdmissionRacesPrune (1.74s) / --- FAIL: TestSessionAdmissionRacesPrune/preview (0.76s)
+KILLED | retire: no re-check in the machine transaction | --- FAIL: TestRetireMachineSessionsRechecksDeletion (0.23s) / session_retention_integration_test.go:871: running machine record ended
+KILLED | migration: open unstamped transfer deletable | --- FAIL: TestFileTransferOpenRowNeverDeleted (0.24s) / session_retention_integration_test.go:975: open transfer removed <nil>
+total 5 killed 5

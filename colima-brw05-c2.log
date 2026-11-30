@@ -1,0 +1,83 @@
+=== RUN   TestAndroidGateRefusesPreexistingRawSessionsAtIssuanceAndAttach
+--- PASS: TestAndroidGateRefusesPreexistingRawSessionsAtIssuanceAndAttach (0.28s)
+=== RUN   TestAndroidQueueSessionBindingAndLateRevocation
+--- PASS: TestAndroidQueueSessionBindingAndLateRevocation (0.62s)
+=== RUN   TestIdleLeaseDoesNotBlockAuthSessionCollection
+--- PASS: TestIdleLeaseDoesNotBlockAuthSessionCollection (0.21s)
+=== RUN   TestObservabilityHoldsStatesAndSessions
+--- PASS: TestObservabilityHoldsStatesAndSessions (0.21s)
+=== RUN   TestRebootPreparedAuthorizationPreservesHoldsAndBindsReadySession
+--- PASS: TestRebootPreparedAuthorizationPreservesHoldsAndBindsReadySession (0.22s)
+=== RUN   TestSessionLifetimeBeyondProjectBound
+=== RUN   TestSessionLifetimeBeyondProjectBound/terminal
+=== RUN   TestSessionLifetimeBeyondProjectBound/desktop
+=== RUN   TestSessionLifetimeBeyondProjectBound/file_transfer
+=== RUN   TestSessionLifetimeBeyondProjectBound/preview
+--- PASS: TestSessionLifetimeBeyondProjectBound (8.89s)
+    --- PASS: TestSessionLifetimeBeyondProjectBound/terminal (2.96s)
+    --- PASS: TestSessionLifetimeBeyondProjectBound/desktop (1.90s)
+    --- PASS: TestSessionLifetimeBeyondProjectBound/file_transfer (2.06s)
+    --- PASS: TestSessionLifetimeBeyondProjectBound/preview (1.97s)
+=== RUN   TestSessionProjectBoundCountsLiveRecordsOnly
+=== RUN   TestSessionProjectBoundCountsLiveRecordsOnly/terminal
+=== RUN   TestSessionProjectBoundCountsLiveRecordsOnly/desktop
+=== RUN   TestSessionProjectBoundCountsLiveRecordsOnly/file_transfer
+=== RUN   TestSessionProjectBoundCountsLiveRecordsOnly/preview
+--- PASS: TestSessionProjectBoundCountsLiveRecordsOnly (1.12s)
+    --- PASS: TestSessionProjectBoundCountsLiveRecordsOnly/terminal (0.29s)
+    --- PASS: TestSessionProjectBoundCountsLiveRecordsOnly/desktop (0.27s)
+    --- PASS: TestSessionProjectBoundCountsLiveRecordsOnly/file_transfer (0.27s)
+    --- PASS: TestSessionProjectBoundCountsLiveRecordsOnly/preview (0.28s)
+=== RUN   TestSessionPruneTombstonesRecordsPastRetention
+=== RUN   TestSessionPruneTombstonesRecordsPastRetention/terminal
+=== RUN   TestSessionPruneTombstonesRecordsPastRetention/desktop
+=== RUN   TestSessionPruneTombstonesRecordsPastRetention/file_transfer
+=== RUN   TestSessionPruneTombstonesRecordsPastRetention/preview
+--- PASS: TestSessionPruneTombstonesRecordsPastRetention (0.99s)
+    --- PASS: TestSessionPruneTombstonesRecordsPastRetention/terminal (0.25s)
+    --- PASS: TestSessionPruneTombstonesRecordsPastRetention/desktop (0.24s)
+    --- PASS: TestSessionPruneTombstonesRecordsPastRetention/file_transfer (0.24s)
+    --- PASS: TestSessionPruneTombstonesRecordsPastRetention/preview (0.25s)
+=== RUN   TestSessionRecordRetentionBounds
+--- PASS: TestSessionRecordRetentionBounds (0.00s)
+=== RUN   TestFileTransferPruneAgesUnstampedEndedRows
+--- PASS: TestFileTransferPruneAgesUnstampedEndedRows (0.24s)
+=== RUN   TestSessionRecordDatabaseGuards
+--- PASS: TestSessionRecordDatabaseGuards (0.24s)
+=== RUN   TestDeletedMachineRecordsAreRetired
+--- PASS: TestDeletedMachineRecordsAreRetired (0.27s)
+=== RUN   TestDeletedMachineCancelsUndispatchedTransfer
+--- PASS: TestDeletedMachineCancelsUndispatchedTransfer (0.24s)
+=== RUN   TestSessionAdmissionRacesPrune
+=== RUN   TestSessionAdmissionRacesPrune/terminal
+=== RUN   TestSessionAdmissionRacesPrune/preview
+--- PASS: TestSessionAdmissionRacesPrune (1.87s)
+    --- PASS: TestSessionAdmissionRacesPrune/terminal (1.06s)
+    --- PASS: TestSessionAdmissionRacesPrune/preview (0.81s)
+=== RUN   TestSessionPruneInterruptedLeavesNoPartialBatch
+=== RUN   TestSessionPruneInterruptedLeavesNoPartialBatch/deadline
+=== RUN   TestSessionPruneInterruptedLeavesNoPartialBatch/backend-killed
+--- PASS: TestSessionPruneInterruptedLeavesNoPartialBatch (1.29s)
+    --- PASS: TestSessionPruneInterruptedLeavesNoPartialBatch/deadline (1.01s)
+    --- PASS: TestSessionPruneInterruptedLeavesNoPartialBatch/backend-killed (0.28s)
+=== RUN   TestDeletedMachineRetirementInterrupted
+--- PASS: TestDeletedMachineRetirementInterrupted (1.00s)
+=== RUN   TestDeletedMachineUnderRebootRetirementIsSkipped
+--- PASS: TestDeletedMachineUnderRebootRetirementIsSkipped (0.23s)
+=== RUN   TestTerminalSessionImmutableReplayAndPrivateMetadata
+--- PASS: TestTerminalSessionImmutableReplayAndPrivateMetadata (0.23s)
+=== RUN   TestTerminalEveryOperationRechecksLiveSessionAndMembership
+=== RUN   TestTerminalEveryOperationRechecksLiveSessionAndMembership/expired
+=== RUN   TestTerminalEveryOperationRechecksLiveSessionAndMembership/revoked
+=== RUN   TestTerminalEveryOperationRechecksLiveSessionAndMembership/wrong-user
+=== RUN   TestTerminalEveryOperationRechecksLiveSessionAndMembership/demoted
+=== RUN   TestTerminalEveryOperationRechecksLiveSessionAndMembership/pruned
+--- PASS: TestTerminalEveryOperationRechecksLiveSessionAndMembership (1.12s)
+    --- PASS: TestTerminalEveryOperationRechecksLiveSessionAndMembership/expired (0.21s)
+    --- PASS: TestTerminalEveryOperationRechecksLiveSessionAndMembership/revoked (0.22s)
+    --- PASS: TestTerminalEveryOperationRechecksLiveSessionAndMembership/wrong-user (0.23s)
+    --- PASS: TestTerminalEveryOperationRechecksLiveSessionAndMembership/demoted (0.23s)
+    --- PASS: TestTerminalEveryOperationRechecksLiveSessionAndMembership/pruned (0.24s)
+=== RUN   TestTerminalConcurrentGuestSessionLimit
+--- PASS: TestTerminalConcurrentGuestSessionLimit (0.29s)
+ok  	github.com/ccycv/agents-cloud/internal/machines	19.559s

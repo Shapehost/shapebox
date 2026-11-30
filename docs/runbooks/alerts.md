@@ -221,9 +221,9 @@ snapshot keep working; every API mutation and node receipt fails, and
 
 A control-plane background loop (`exec_private_purge`,
 `exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
-`session_record_retention`, `metrics_snapshot`) keeps failing. Errors are never logged verbatim; the
-journal shows the fixed line for the loop (for example `Metrics snapshot
-deferred`).
+`session_record_retention`, `metrics_snapshot`) keeps failing. Errors are
+never logged verbatim; the journal shows the fixed line for the loop (for
+example `Metrics snapshot deferred`).
 
 1. If `loop="metrics_snapshot"`, treat it as
    [AgentsCloudDatabaseSnapshotStale](#agentsclouddatabasesnapshotstale).
