@@ -75,17 +75,17 @@ type suspendTimerKey struct{}
 // suspendTimer records stage entries of one suspend. Every method is safe on a
 // nil timer, so the capture path needs no branch when no observer is set.
 type suspendTimer struct {
-	mu        sync.Mutex
-	now       func() time.Time
-	observe   func(SuspendTiming)
-	start     time.Time
-	deadline  time.Time
-	has       bool
-	stage     string
-	entered   time.Time
-	stages    []SuspendTimingStage
-	replayed  bool
-	finished  bool
+	mu       sync.Mutex
+	now      func() time.Time
+	observe  func(SuspendTiming)
+	start    time.Time
+	deadline time.Time
+	has      bool
+	stage    string
+	entered  time.Time
+	stages   []SuspendTimingStage
+	replayed bool
+	finished bool
 }
 
 // WithSuspendTimingObserver returns a context under which one Suspend reports

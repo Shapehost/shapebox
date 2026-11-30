@@ -219,8 +219,16 @@ func TestCheckpointSuspendTimingEventProjection(t *testing.T) {
 	}{
 		{"completed", timing, true, `{"version":1,"event":"checkpoint_suspend_timing","checkpoint_id":"` + c.CheckpointID + `","operation_id":"` + c.Source.SuspendOperationID + `","command_sha256":"` + c.SHA256() + `","outcome":"completed","stage":"receipt","grant_budget_ms":29999,"total_ms":12345,"stages_ms":{"capture_copy":3600000,"pause":1,"receipt":0,"snapshot_create":9876}}`},
 		{"refused result", timing, false, `"outcome":"failed"`},
-		{"replayed", func() hostruntime.SuspendTiming { x := timing; x.Outcome = hostruntime.SuspendOutcomeReplayed; return x }(), true, `"outcome":"replayed"`},
-		{"no deadline", func() hostruntime.SuspendTiming { x := timing; x.HasDeadline, x.GrantBudget = false, time.Second; return x }(), true, `"stage":"receipt","total_ms":12345`},
+		{"replayed", func() hostruntime.SuspendTiming {
+			x := timing
+			x.Outcome = hostruntime.SuspendOutcomeReplayed
+			return x
+		}(), true, `"outcome":"replayed"`},
+		{"no deadline", func() hostruntime.SuspendTiming {
+			x := timing
+			x.HasDeadline, x.GrantBudget = false, time.Second
+			return x
+		}(), true, `"stage":"receipt","total_ms":12345`},
 		{"not reached", hostruntime.SuspendTiming{}, true, ""},
 		{"other version", func() hostruntime.SuspendTiming { x := timing; x.Version = 2; return x }(), true, ""},
 	} {
