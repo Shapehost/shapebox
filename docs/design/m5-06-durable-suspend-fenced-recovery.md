@@ -186,7 +186,7 @@ All four committed artifacts, bit-exact, plus the local manifest:
 
 | Role | Source | Bound by | Bounds |
 | --- | --- | --- | --- |
-| `root`, `data` | the checkpoint's own disk clones (`RootFileName`, `DataFileName`) | `Artifacts.Root/Data` length and SHA-256 | each ≤ `Resources.DiskMiB` (`internal/checkpoint/manifest.go:138-139`) |
+| `root`, `data` | the checkpoint's own disk clones (`RootFileName`, `DataFileName`) | `Artifacts.Root/Data` length and SHA-256 | together ≤ `Resources.DiskMiB` (`internal/checkpoint/manifest.go:138-139`) |
 | `memory` | `memory.bin` | `Artifacts.Memory` | exactly `MemoryMiB << 20` (`internal/checkpoint/manifest.go:139`) |
 | `state` | `state.bin` (Firecracker device state) | `Artifacts.State` | ≤ `MaxStateBytes` = 64 MiB (`internal/checkpoint/manifest.go:27`) |
 | local manifest | the canonical bytes whose SHA-256 is the CP's pin | the pin itself | ≤ 64 KiB (`internal/checkpoint/manifest.go:26`) |
@@ -222,10 +222,17 @@ Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go
 choice of prefix is deliberate:
 
 - **No cross-checkpoint deduplication.** Memory chunks do not join the shared
-  `chunks/raw/<digest>` namespace (`internal/snapshotpublication/engine.go:62`). A shared
-  plaintext-addressed namespace is an equality oracle on RAM contents for any bucket reader. It
-  also makes per-checkpoint encryption keys impossible later (§2.5). Disks follow the same rule in
-  v1 for one collection rule. Deduplication of disk chunks against disk publications is a later
+  `chunks/raw/<digest>` namespace (`internal/snapshotpublication/engine.go:62`). The deciding
+  reasons:
+  - a consumed checkpoint must be deletable at once (§2.6), without reference counting against
+    other owners;
+  - per-checkpoint encryption keys (§2.5) make ciphertext digests differ anyway, so
+    deduplication would hold only until encryption ships.
+
+  In v1 a bucket reader can read the plaintext chunks directly, so the equality oracle that a
+  plaintext-addressed namespace gives (to a holder of list-only access, and to anyone once
+  encryption ships) is a secondary reason. Disks follow the same rule in v1 for one collection
+  rule. Deduplication of disk chunks against disk publications is a later
   measurement question (plan §9, `firecracker-orchestrator-implementation-plan.md:268`).
 - **Index in the key.** The key binds the chunk's position. A substituted chunk with a valid
   digest for another index cannot be served at this key.
@@ -372,13 +379,17 @@ admission transaction **and again by T's helper** against its own observation:
    and only when all of the following hold:
    - the admitter is an administrator;
    - the machine belongs to a platform-owned canary project, which an administrator marks as such
-     and which never holds tenant workloads;
+     and which never holds tenant workloads. The mark is append-only and audited. It is refused
+     for a project that has any machine or any non-administrator member when it is marked, and
+     the project then refuses non-administrator members. An administrator therefore cannot
+     relabel a tenant project to reach the waiver;
    - the case is C1 (planned move with an E3 relinquish receipt), so no failover is ever a
      canary;
    - every other rule of §3.2 and every fence rule of §4 still applies.
 
    A canary restore never makes the class eligible by itself. Only `checkpoint-class qualify`,
-   citing the canary's receipts, does. A tenant machine can never be admitted with
+   citing the canary's receipts, does. `qualify` checks that the cited receipts are settled
+   canary restores of exactly this class digest, in both directions between two distinct nodes. A tenant machine can never be admitted with
    `--class-canary`; it refuses with `class_canary_not_permitted`.
 3. **Host stack clean.** T's CKP-22 guard reports `sanctioned`, not `changed` or `unverified`
    (`internal/machines/host_stack.go:58-69`).
@@ -417,7 +428,10 @@ independent parts.
 
 - every execution grant it ever issued for the machine to S is settled by an accepted receipt or
   expired. Grants are retained in their tables, as reboot collection grants are
-  (`docs/checkpoint-reboot-retirement.md:91`);
+  (`docs/checkpoint-reboot-retirement.md:91`). Expiry closes only a grant that cannot launch or
+  change execution. A helper may use a grant before it expires, so an expired **launch-capable**
+  grant (resume, transition, cold or recovery) without an accepted result is never closed. It
+  is case C3 (§4.4);
 - no lifecycle row for the machine on S has a NULL result;
 - S is revoked, or, in the planned-move case only, S's helper has relinquished K (E3 below).
 
@@ -429,9 +443,9 @@ admits a restore by itself.
 
 | Kind | What it proves | Who produces it | Valid when |
 | --- | --- | --- | --- |
-| **E1 out-of-band power-off** | S's machine is off, so no VMM of any boot runs | an administrator attests evidence from the hypervisor, BMC or provider console: target identity, state `shut off`/`powered off`, timestamps. Later, an automated integration (E1-auto, §4.5) | the **fence target binding** (§4.2) exists and matches. The power-off time is after Part A closed and after the fence intent. No heartbeat from S's old boot is accepted after it (§4.3). S stays off until the restore is admitted, or returns only with a new boot (then E2 also holds) |
-| **E2 authenticated boot change** | every process of S's old boot is dead | S's node agent, authenticated by its node certificate, reports a boot ID different from K's `HostBootID` and from the last accepted generation. This is the existing reboot basis (`internal/hostruntime/reboot_retirement.go:649`) | S is **not** revoked at report time (its certificate must still authenticate), or the report is a re-enrolment that binds the same machine-ID digest. After a reboot, S cannot resume K: the old boot ID refuses every claim (`internal/checkpoint/ownership.go:267`), and old-boot RAM restore is a non-goal of the reboot contract (`docs/design/multi-generation-reboot-contract.md:349`) |
-| **E3 relinquish receipt** (planned move) | S's helper has made K's local copy unclaimable and found no runtime of K | S's helper, under the checkpoint owner lock: it writes a durable ownership phase `relinquished` (a new phase that `ClaimResume` refuses), lists the absence of any resume claim, and returns a receipt bound to K's manifest pin, the DCM pin, the transfer operation and S's current generation | the receipt validates against K. The ownership record before relinquish was `source_exited` with no `Resume`. S is reachable, so this is the cooperative path. Part A's revocation is replaced by this receipt |
+| **E1 out-of-band power-off** | S's machine is off, so no VMM of any boot runs | an administrator attests evidence from the hypervisor, BMC or provider console: target identity, the hypervisor-side UUID, state `shut off`/`powered off`, timestamps. Later, an automated integration (E1-auto, §4.5) | the **fence target binding** (§4.2) exists, is confirmed and matches. Ordering uses **CP time only**: the evidence carries the fence intent's nonce, so it was captured after the intent, which the CP recorded after Part A closed. Attested hypervisor or BMC timestamps are information, never ordering, so clock skew cannot reorder them. The power-off must not preserve memory. For libvirt: the state reason is `destroyed` or `shutdown`, never `saved`; `virsh dominfo` shows no managed save; and the domain has no snapshot with memory state. A saved or memory-snapshotted domain can come back on its old boot with its VMMs, so it is refused (`fence_power_state_preserved`). No heartbeat from S's old boot is accepted after the intent (§4.3). S stays off until the restore is admitted, or returns only with a new boot (then E2 also holds) |
+| **E2 authenticated boot change** | every process of S's old boot is dead | S's node agent, authenticated by its node certificate, reports a boot ID different from K's `HostBootID` and from the last accepted generation. This is the existing reboot basis (`internal/hostruntime/reboot_retirement.go:649`) | the report is accepted **after the fence intent**, and its boot ID has never been reported by S before, so an older report cannot be replayed. S is **not** revoked at report time (its certificate must still authenticate), or the report is a re-enrolment that binds the same machine-ID digest. For C2 with E2, R1 therefore records the revocation **after** it accepts E2. After a reboot, S cannot resume K: the old boot ID refuses every claim (`internal/checkpoint/ownership.go:267`), and old-boot RAM restore is a non-goal of the reboot contract (`docs/design/multi-generation-reboot-contract.md:349`) |
+| **E3 relinquish receipt** (planned move) | S's helper has made K's local copy unclaimable and found no runtime of K | S's helper, under the checkpoint owner lock: it writes a durable ownership phase `relinquished` (a new phase that `ClaimResume` refuses), lists the absence of any resume claim, and returns a receipt bound to K's manifest pin, the DCM pin, the **relinquish operation** that R1 created, and S's current generation. The transfer row does not exist yet, so the receipt cannot bind it. The transfer row binds the fence row, and the fence row binds the receipt | the receipt validates against K and against the fence row's relinquish operation. The ownership record before relinquish was `source_exited` with no `Resume`. S is reachable, so this is the cooperative path. Part A's revocation is replaced by this receipt. Relinquish is one-way and per checkpoint: a later transfer to another target T′ cites the same receipt |
 
 E3 is the "host-level kill receipt" of the brief, made precise. There is nothing left to kill,
 because the source runtime exit is already proven. What the receipt removes is the **ability to
@@ -451,7 +465,19 @@ operator who powers off the wrong machine and attests must be caught. So:
   host it is the BMC-visible system UUID. The administrator's binding includes the UUID observed
   from the hypervisor or BMC side, and the CP checks its digest against the node's report. A
   mismatch refuses with `fence_target_unbound`.
-- E1 evidence must name the bound target. Evidence for any other target refuses.
+- A binding backs E1 only once it is **confirmed**: S has sent an accepted heartbeat carrying the
+  same `system_uuid_sha256` **after** the binding was recorded and before the fence intent. A
+  binding recorded or changed after S's last accepted heartbeat, for example one re-bound while S
+  is unreachable, can name the right UUID with the wrong opaque target. It refuses with
+  `fence_target_unconfirmed`.
+- Two enrolled nodes that report the same `system_uuid_sha256`, for example cloned domains, make
+  both bindings unusable (`fence_target_ambiguous`).
+- E1 evidence must name the bound target **and** carry the UUID observed for it on the
+  hypervisor or BMC side at power-off. Evidence for any other target, or with another UUID,
+  refuses.
+- **Nested nodes.** For a libvirt node the evidence is taken on the parent that runs the domain
+  (lab02 and lab03 share one parent). If S were itself nested inside another node, the evidence
+  must come from the outermost hypervisor that S's own administrators cannot control.
 
 The UUID is not a secret and not an authenticator. It binds two views of one machine. A root
 attacker on S can lie about it, but that attacker can also run a cloned guest whatever the
@@ -470,11 +496,18 @@ The fence record moves to `contradicted`, and any pending restore admission refu
 - E2 is reported with the old boot ID, or with a machine-ID digest that differs from K's `HostID`;
 - two fence records for the same machine disagree;
 - the target is not bound (§4.2), or the evidence names another target;
-- an E3 receipt arrives for a checkpoint whose CP state is already `transferring`, with a
-  different transfer operation.
+- an E3 receipt names a relinquish operation other than the fence row's, or arrives for a
+  checkpoint that already has a transfer row.
 
 A contradicted fence is never repaired in place. The operator records a new fence intent with new
 evidence after investigating. The old record stays as history.
+
+**After admission.** A tripwire cannot stop T once the restore is admitted. An old-boot
+observation from S after admission, for example a node VM reverted to a hypervisor snapshot,
+marks the transfer row `contradicted_after_admission` and raises an operator incident. It never
+moves the machine back. Reverting a node VM is a hypervisor-administrator act, out of scope as
+host root is (§6.1). The E1 rules above refuse the evidence forms that leave such a revert
+possible.
 
 ### 4.4 Which evidence is required, per case
 
@@ -534,7 +567,8 @@ it:
 - emits `checkpoint.source_fence` to the audit chain (SEC-07).
 
 From then on the CP issues **no** authority for M to S. For C1 the row is pending until the E3
-receipt arrives (R2a).
+receipt arrives (R2a). The fence intent carries a CP-generated nonce, which E1 evidence must
+quote (§4.1).
 
 **R2 Restore admission.** `POST /v1/projects/{p}/machines/{m}/cross-host-resume` (`vmctl user
 resume --target-node T`). The idempotency key is scoped as for resume
@@ -557,9 +591,37 @@ The transfer row is the CP's single-owner fact. A later failure before launch le
 retry on T reuses the row. Moving on to T′ needs a new transfer row, and the fence on S still
 holds.
 
-**R2a Planned move.** The CP first sends S the relinquish command (scope
-`linux_checkpoint_relinquish`). It waits for the E3 receipt, validates it, and completes the fence
-row. Only then does R2 step 5 run. If S answers that a resume claim exists, the row closes as
+**Open: steps 4 and 5 against today's schema (review of #842).** As written, steps 4 and 5
+cannot commit, and the design must settle the following before S7:
+
+- `machine_reservations` has primary key `machine_id`. It also has a **non-deferrable** foreign
+  key `(machine_id,node_id,project_id) → machines(id,node_id,project_id)`
+  (`migrations/0009_machine_admission.sql:14`); 0014 re-pointed the other machine FKs to
+  incarnations but not this one. A suspended machine keeps its row, with
+  `compute_released_at` set and `released_at` NULL (`internal/machines/checkpoint_resume.go:172`).
+  `UPDATE machines SET node_id=T` therefore fails the FK at statement end, and step 4 cannot
+  insert T's reservation for the same machine. S's disk holds stay on S until the superseded
+  copy is collected, so the reservation must become per (machine, node). That is a key change,
+  and every `machine_reservations WHERE machine_id=…` reader changes with it.
+- `machines.node_id` has never changed after creation. 27 call sites read it **unlocked**,
+  then lock the node, capacity and machine (`internal/machines/checkpoint_resume.go:132-143`,
+  `internal/machines/restart.go:56-63`) and never re-read it. A path that read S before the
+  transfer committed would act on S after it. Every such path must re-read `node_id` under the
+  machine lock and retry or refuse on a change. Cross-host admission must lock S's and T's node
+  rows in one global order (for example by node ID) before the machine.
+- K's checkpoint row keeps `node_id = S`. Setting it to `resuming` (step 7) makes the existing
+  same-host selector serve it to S (`internal/machines/checkpoint_delivery.go:405`), and
+  `AuthorizeResume` would sign a resume grant for S
+  (`internal/machines/checkpoint_delivery.go:252`, `:284`). In C1, S is not revoked, so only the
+  `relinquished` phase on S stops that grant. That breaks "no authority for M to S". Every
+  same-host selector and authorizer must exclude `resume_kind = cross_host`. A PG test must
+  show that S receives nothing after the fence row exists.
+
+**R2a Planned move.** For C1, R1 creates a relinquish operation together with the pending fence
+row. The CP delivers the relinquish command to S (scope `linux_checkpoint_relinquish`),
+validates the E3 receipt in its own completion transaction, and completes the fence row. R2 is a
+later, separate transaction. Its step 2 refuses while the fence row is pending, so no transaction
+waits on S. If S answers that a resume claim exists, the row closes as
 `refused: source_claim_present` and the operator investigates.
 
 ### 5.2 Target pull and verification
@@ -762,8 +824,18 @@ re-import on T's new boot. The durable copy and the fence on S are untouched.
 - **New routes and DTOs only.** The bytes of `SuspendCommand`, `SuspendResult` and `ResumeCommand`
   do not change. `internal/revs3frozen` tests pin them, as #791 does
   (`docs/design/checkpoint-post-pause-recovery.md:579-581`).
-- **New CP API response fields** (`durability`, `durable_manifest_sha256`, fence and transfer
-  status) are `omitempty`. Old CLIs ignore them, and old UIs show unknown strings with no action.
+- **No new field on an existing strictly decoded response.** The node agent decodes every
+  `/v1/nodes/checkpoints/*` response with unknown fields refused
+  (`internal/nodeclient/checkpoint_io.go:123`, `internal/nodeclient/commands.go:113-115`), and
+  those responses embed `machines.CheckpointOperation` (for example
+  `internal/nodeclient/checkpoint.go:999`). `vmctl user checkpoint-command-hash` decodes the same
+  type strictly too (`internal/userclient/checkpoint_command_hash.go:176-177`). A `durability`
+  field on `CheckpointOperation` would make every old node refuse every ordinary checkpoint
+  completion during a rolling upgrade, and `omitempty` does not help, because the default
+  `local_only` is not empty. So `durability`, `durable_manifest_sha256`, and fence and transfer
+  status are served only by new routes and in a new DTO (`CheckpointDurability`), never added to
+  `CheckpointOperation` or another type an old node or CLI decodes strictly. S2 adds a skew test:
+  a response from the new CP decodes under the previous release's node and CLI types.
 - **Capabilities.** `checkpoint_export: 1` (upload source), `checkpoint_import: 1` (target),
   `checkpoint_relinquish: 1` (C1 source) and `system_uuid_sha256` (§4.2) are optional heartbeat
   keys. The CP never sends a new command to a node without the key. The C1 path is then
@@ -809,7 +881,7 @@ earn no credit. Container runs are source evidence only and close no row
 | **S2** source export and upload | helper export scopes and reference; the `checkpoint_export` hold (collection, integrity recovery and disposal refuse while it exists); the node upload worker; CP `durability` column, admission (`--durable`, `make-durable`), completion, `upload_failed`, cancel on local resume; trust-statement acknowledgement gate | The §2.6 crash matrix at each boundary; a collection race with an export reference; a local resume during upload; quota and staging accounting exactly once; authorization matrix (node B cannot export node A's checkpoint) | **one host**: a lab02 window with H-OBJ (MinIO VM): suspend, then `make-durable`; DCM present; every object verified by an independent `verify`; the local resume still works afterwards and tombstones the remote copy | 1 |
 | **S3** class and qualification records | class digest (§3.1) in the helper and the CP; `checkpoint_class_qualifications`; eligibility (§3.2) shown in `vmctl` and the maintenance plan | One test per tuple field: changing it changes the digest, and changing `HostID`/`HostBootID` does not; CKP-22 `changed` refuses; a revoked qualification refuses | none | none |
 | **S4** fence evidence model | `node_fence_targets`, the `system_uuid_sha256` capability, `machine_source_fences`; Part A closure; E1/E2/E3 validation; §4.3 tripwires; typed refusals; audit | A PG matrix for every case of §4.4 and every tripwire of §4.3; an E1 timestamp before Part A closure refused; an old-boot heartbeat after the fence turns it `contradicted`; grant issuance to S refused after the fence row; Q2 admission roles | **one host**: a lab02 window with H-PWR: bind the fence target (libvirt domain UUID equals the node's `product_uuid` digest); `virsh destroy`; capture the domain state and libvirt log digests; record E1; power on; E2 is reported; then a deliberately stale old-boot report is shown refused. **No restore is run** | 1 |
-| **S5** relinquish (E3) | the `relinquished` phase in ownership; helper route and lookup; CP R2a | Crash between the phase write and the receipt; claim after relinquish refused; relinquish refused when a resume claim exists; collection of a relinquished copy only after T's result | covered by S7 | 1–2 |
+| **S5** relinquish (E3) | the `relinquished` phase in ownership; helper route and lookup; CP R2a | Crash between the phase write and the receipt; claim after relinquish refused; relinquish refused when a resume claim exists; collection of a relinquished copy only after T's result | **one host**: on lab02, relinquish a durable fixture, then show the local resume refused. The receipt's use in a transfer is S7 | 1 |
 | **S6** import on one host (loopback) | helper import scopes, import intent, seal, `import.json`, ownership version 3, `ClaimImported`, the import abort, the sealed-import disposal; `CrossHostResumeCommand` | The §7.1 crash matrix for R3/R4; class mismatch at seal and at claim; manifest pin mismatch; an existing checkpoint ID refused; reboot after seal refused at claim, then the disposal, then a re-import admitted; disposal refused for a claimed import; a crash between the disposal's unlinks; ownership v3 validity mutants (accept the source boot ID; accept the source node generation) | **one host, mechanism only**: on lab02, a **test-only** path imports a durable checkpoint whose **local copy was collected**, as a *different* checkpoint ID under a lab-only flag, refused in release builds, then claims and launches it. Guest continuity (nonce, counter, disk marker) shows the import path is bit-exact. This is **not** cross-host credit (same `HostID`) | 1 |
 | **S7** cross-host restore end to end | R1–R5 in the CP; the transfer row; settlement and S `source_debt`; class-qualification canary | `--class-canary` bootstrap: refused for a tenant machine, for C2 and for a non-administrator; the class stays ineligible until `qualify` cites the receipts. PG state machine, idempotency and concurrency (cross-host admission against local resume, delete and a second cross-host admission); exactly-once reservation moves; the authorization matrix for every new route through real records | **two nodes**: LW18, or lab02 + lab03 under Q1: C1 planned move and C2 failover with E1 (§9) | 2 |
 | **S8** reboot inventory and teardown | typed refusals first, then the adapters of §5.4; the next teardown revision binds the new families | Inventory golden tests per settled and unsettled shape; downgrade refusals | on the S7 window: reboot T after a settled import; registration accepts it. Reboot S after C1; the `relinquished` copy is preserved | 2 |
