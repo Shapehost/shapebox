@@ -30,6 +30,7 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | [Browser stream close reasons](stream-close-reasons.md) | Typed WebSocket close codes and reasons of the desktop, terminal and file stream gateways, the HTTP refusals before the upgrade, dashboard reconnect rules, troubleshooting `attachment_busy` |
 | [Audit log](audit.md) | What the SEC-07 audit chain records, `vmctl audit verify` and its receipt, `audit_head_lock_timeout_ms`, and what the chain cannot detect yet |
 | [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
+| [Supported capacity (skeleton)](supported-capacity.md) | The layout of the supported-capacity statement, what each limit means and how LW7 measures it. **Every value is pending LW7 measurement and the owner's D-06 answer** |
 | [Known gaps](known-gaps.md) | Operator capabilities that are missing in source |
 
 ## Shipped binaries
