@@ -334,3 +334,66 @@ func TestRefusalOfPresentsOnlyTypedRefusals(t *testing.T) {
 		}
 	}
 }
+
+// Hostile archives (independent review of #852): path tricks, duplicate
+// entries, a compressed-size bomb in a library and an oversized central
+// directory either fail closed (ErrInvalid) or are read without ever
+// claiming an x86_64 build they do not have. No library is decompressed.
+func TestInspectAPKHostileArchives(t *testing.T) {
+	refused := func(name string, raw []byte, want []string) {
+		t.Helper()
+		a, e := InspectAPK(bytes.NewReader(raw), int64(len(raw)))
+		if e == ErrInvalid {
+			return // archive/zip refused an insecure name: fails closed
+		}
+		if e != nil || a.Installable() || !slices.Equal(a.NativeABIs, want) || !ValidRefusedABIs(a.NativeABIs) {
+			t.Fatalf("%s: %+v %v", name, a, e)
+		}
+	}
+	refused("traversal out of x86_64", zipEntries(t, "lib/x86_64/../arm64-v8a/libfoo.so"), []string{OtherABI})
+	refused("traversal into x86_64", zipEntries(t, "lib/arm64-v8a/libfoo.so", "lib/../lib/x86_64/libfoo.so"), []string{"arm64-v8a", OtherABI})
+	refused("dot segment", zipEntries(t, "lib/./x86_64/libfoo.so"), []string{OtherABI})
+	refused("duplicate entries", zipEntries(t, "lib/arm64-v8a/liba.so", "lib/arm64-v8a/liba.so"), []string{"arm64-v8a"})
+	refused("x86_64 directory without a library", zipEntries(t, "lib/x86_64/README", "lib/x86_64/notalib.so", "lib/x86_64/libfoo.so.1", "lib/arm64-v8a/liba.so"), []string{"arm64-v8a"})
+	dup := zipEntries(t, "lib/x86_64/liba.so", "lib/x86_64/liba.so")
+	if a, e := InspectAPK(bytes.NewReader(dup), int64(len(dup))); e != nil || !a.Installable() {
+		t.Fatal("duplicate x86_64 entry", a, e)
+	}
+
+	// A library entry that claims 8 GiB uncompressed behind 1 KiB of bytes:
+	// the ABI comes from its name alone and the data is never inflated.
+	var out bytes.Buffer
+	z := zip.NewWriter(&out)
+	m, e := z.Create("AndroidManifest.xml")
+	if e == nil {
+		_, e = m.Write(manifestFixture("org.example.application", true))
+	}
+	if e == nil {
+		var w interface{ Write([]byte) (int, error) }
+		if w, e = z.CreateRaw(&zip.FileHeader{Name: "lib/arm64-v8a/libbomb.so", Method: zip.Deflate, CompressedSize64: 1024, UncompressedSize64: 8 << 30, Modified: time.Unix(0, 0)}); e == nil {
+			_, e = w.Write(make([]byte, 1024))
+		}
+	}
+	if e == nil {
+		e = z.Close()
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	start := time.Now()
+	refused("library size bomb", out.Bytes(), []string{"arm64-v8a"})
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("library entry was inflated")
+	}
+
+	// The central directory is bounded at 4,096 entries, the manifest included.
+	names := make([]string, 4095)
+	for i := range names {
+		names[i] = "lib/arm64-v8a/lib" + strings.Repeat("a", 1+i%8) + hex.EncodeToString([]byte{byte(i >> 8), byte(i)}) + ".so"
+	}
+	refused("4096 entries", zipEntries(t, names...), []string{"arm64-v8a"})
+	raw := zipEntries(t, append(names, "lib/x86_64/libextra.so")...)
+	if a, e := InspectAPK(bytes.NewReader(raw), int64(len(raw))); e != ErrInvalid || a.Package != "" || a.NativeABIs != nil {
+		t.Fatal("4097-entry central directory accepted", a, e)
+	}
+}

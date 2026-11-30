@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/execidentity"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/userclient"
@@ -124,6 +125,14 @@ func newAndroidServer() *androidServer {
 	return s
 }
 
+// The describe step is never replayed, so it uses a fresh expiring identity
+// that the server admits now and exec retirement can later collect, not a
+// permanent legacy key.
+func expiringKey(k string) bool {
+	w, e := execidentity.Parse(k)
+	return e == nil && w != 0 && execidentity.ValidAt(w, 0, time.Now(), true)
+}
+
 func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
 	s := newAndroidServer()
 	s.pending = 1
@@ -148,7 +157,7 @@ func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
 	if json.Unmarshal(sent, &got) != nil || got != cliBinding {
 		t.Fatalf("install binding %s, want the described %+v", sent, cliBinding)
 	}
-	if k0, k1 := s.posts[0]["key"].(string), s.posts[1]["key"].(string); k0 == k1 || !strings.HasPrefix(k0, "vmctl-android-") || k1 != androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1") {
+	if k0, k1 := s.posts[0]["key"].(string), s.posts[1]["key"].(string); k0 == k1 || !expiringKey(k0) || k1 != androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1") {
 		t.Fatalf("keys %q %q", k0, k1)
 	}
 }

@@ -266,6 +266,21 @@ class ObserverTests(unittest.TestCase):
         self.assertIs(body['ownership_verified'], False)
         self.assertEqual(body['runtime_network_mode'], '')
 
+    def test_privilege_edge_cases_from_review(self):
+        # Any containerd shim counts as a host runtime, not only the listed
+        # runc one; a non-boolean Privileged value is not "privileged"; the
+        # VMM thread list is bounded.
+        extra = [(97, 1, ['/usr/local/bin/containerd-shim-kata-v2', '-id', 'x'], 'containerd-shim-kata-v2')]
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root), extra=extra)
+            outputs = {INSPECT: CONTAINER + '\n',
+                       ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): '"true"\n'}
+            with patch.object(observer, 'MAX_THREADS', 1):
+                body = self.privilege_body(proc, cg, outputs)
+        self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['97'])
+        self.assertIs(body['guest_container_privileged'], False)
+        self.assertEqual(len(body['vmm_threads']), 1)
+
     def test_privilege_without_guest_container_reports_absence(self):
         with tempfile.TemporaryDirectory() as root:
             proc, cg = self.privilege_world(Path(root))

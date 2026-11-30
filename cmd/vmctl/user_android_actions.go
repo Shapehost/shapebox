@@ -99,12 +99,16 @@ func androidInstallKey(project, machine, transfer, request string) string {
 	return "vmctl-android-install-" + hex.EncodeToString(sum[:16])
 }
 
+// androidKey is a fresh expiring identity for the describe step, which is
+// never replayed: exec-v2 identities become retirement-eligible once
+// completed, so repeated installs do not permanently consume the project's
+// bounded execution history (docs/exec-request-retention.md).
 func androidKey() string {
 	b := make([]byte, 16)
 	if _, e := rand.Read(b); e != nil {
 		panic(e)
 	}
-	return "vmctl-android-" + hex.EncodeToString(b)
+	return fmt.Sprintf("exec-v2-%010d-%s", time.Now().Unix(), hex.EncodeToString(b))
 }
 
 func androidAdmit(ctx context.Context, c *userclient.Client, project, machine string, in userclient.AndroidActionInput) (string, error) {
