@@ -195,7 +195,10 @@ always outstanding. Fields:
 This relies on the VNC server drawing the cursor into the framebuffer, which
 it does because the gateway allows no Cursor pseudo-encoding. If the image
 does not do that, every sample fails with "no update touched the pointer",
-and the run records that. The receipt's `display` block holds the geometry,
+and the run records that. On every exit path the client revokes the desktop session
+(`DELETE` on the session), because a session outlives its socket and counts
+against the machine's limit of four live sessions until it expires. The result is
+`session_revoked`, and a failed revocation fails the run. The receipt's `display` block holds the geometry,
 bits per pixel, bytes read and update count.
 
 **Receipt (`m0-interaction-latency/v1`).** Printed on stdout. It holds:

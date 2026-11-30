@@ -542,6 +542,8 @@ type gateway struct {
 	mu       sync.Mutex
 	loginErr bool
 	noProto  bool // attach negotiates no subprotocol
+	revoked  []string
+	noRevoke bool // DELETE of a desktop fails
 	badClose bool // the terminal does not confirm close
 }
 
@@ -574,6 +576,15 @@ func (g *gateway) handler(w http.ResponseWriter, r *http.Request) {
 		g.creates = append(g.creates, body)
 		g.mu.Unlock()
 		reply(202, map[string]any{"desktop": map[string]any{"id": "d1"}})
+	case r.Method == http.MethodDelete && r.URL.Path == base+"desktops/d1" && auth():
+		g.mu.Lock()
+		g.revoked = append(g.revoked, r.URL.Path)
+		g.mu.Unlock()
+		if g.noRevoke {
+			reply(409, map[string]any{"error": "conflict"})
+			return
+		}
+		reply(200, map[string]any{"id": "d1", "revoked": true})
 	case strings.HasSuffix(r.URL.Path, "/tickets") && auth():
 		g.mu.Lock()
 		g.tickets = append(g.tickets, body)
@@ -694,7 +705,7 @@ func TestEndToEndTerminalAndDesktopReceipts(t *testing.T) {
 	if code != 0 || !r.Completed || r.Mode != "desktop" || r.Session != "d1" || r.Summary.Count != 4 || r.Display["width"] != float64(320) {
 		t.Fatal(raw)
 	}
-	if r.Display["bytes_read"].(float64) < 320*200*4 || r.Method != desktopMethod {
+	if r.Display["bytes_read"].(float64) < 320*200*4 || r.Method != desktopMethod || r.Revoked == nil || !*r.Revoked {
 		t.Fatal(raw)
 	}
 	g.mu.Lock()
@@ -746,7 +757,17 @@ func TestEndToEndFailuresEmitIncompleteReceipts(t *testing.T) {
 	sampleDeadline = 200 * time.Millisecond
 	defer func() { sampleDeadline = old }()
 	code, r, _ = runWith(t, g, ca, map[string]any{"mode": "desktop", "samples": 2})
-	if code != 1 || r.Completed || r.Stage != "measure" || !strings.Contains(r.Error, "no update touched the pointer") {
+	if code != 1 || r.Completed || r.Stage != "measure" || !strings.Contains(r.Error, "no update touched the pointer") || r.Revoked == nil || !*r.Revoked {
 		t.Fatal(r)
 	}
+	g.rfb.never, g.noRevoke = false, true
+	code, r, _ = runWith(t, g, ca, map[string]any{"mode": "desktop", "samples": 2})
+	if code != 1 || r.Completed || r.Stage != "revoke" || r.Revoked == nil || *r.Revoked || r.Summary.Count != 2 {
+		t.Fatal(r)
+	}
+	g.mu.Lock()
+	if len(g.revoked) != 2 {
+		t.Fatal("desktop revocations", g.revoked)
+	}
+	g.mu.Unlock()
 }

@@ -157,6 +157,7 @@ type Receipt struct {
 	Project     string         `json:"project"`
 	Machine     string         `json:"machine"`
 	Session     string         `json:"session,omitempty"`
+	Revoked     *bool          `json:"session_revoked,omitempty"`
 	Client      map[string]any `json:"client"`
 	Requested   int            `json:"samples_requested"`
 	Warmup      int            `json:"warmup"`
@@ -233,6 +234,9 @@ func run(stdin io.Reader, stdout io.Writer) int {
 		r.Samples = samples
 	}
 	r.Summary = summarize(r.Samples)
+	if e == nil && r.Revoked != nil && !*r.Revoked {
+		r.Stage, e = "revoke", errors.New("desktop session revocation failed")
+	}
 	if e != nil {
 		r.Error = e.Error()
 		return emit(1)
@@ -277,11 +281,19 @@ func login(ctx context.Context, cfg config) (*client, error) {
 }
 
 func (c *client) request(ctx context.Context, path string, body any, want int, out any) error {
-	b, e := json.Marshal(body)
-	if e != nil {
-		return e
+	return c.call(ctx, http.MethodPost, path, body, want, out)
+}
+
+func (c *client) call(ctx context.Context, method, path string, body any, want int, out any) error {
+	var payload io.Reader
+	if body != nil {
+		b, e := json.Marshal(body)
+		if e != nil {
+			return e
+		}
+		payload = bytes.NewReader(b)
 	}
-	q, e := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.Origin+path, bytes.NewReader(b))
+	q, e := http.NewRequestWithContext(ctx, method, c.cfg.Origin+path, payload)
 	if e != nil {
 		return e
 	}
@@ -292,14 +304,14 @@ func (c *client) request(ctx context.Context, path string, body any, want int, o
 	}
 	resp, e := c.http.Do(q)
 	if e != nil {
-		return fmt.Errorf("POST %s: transport failure", path)
+		return fmt.Errorf("%s %s: transport failure", method, path)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != want {
-		return fmt.Errorf("POST %s: status %d, want %d", path, resp.StatusCode, want)
+		return fmt.Errorf("%s %s: status %d, want %d", method, path, resp.StatusCode, want)
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(out) != nil {
-		return fmt.Errorf("POST %s: undecodable response", path)
+		return fmt.Errorf("%s %s: undecodable response", method, path)
 	}
 	return nil
 }
@@ -549,6 +561,15 @@ func (c *client) desktop(ctx context.Context, r *Receipt) ([]Sample, error) {
 	}
 	r.Session = created.Desktop.ID
 	path := base + "/" + created.Desktop.ID
+	// A desktop session outlives its socket and counts against the machine's
+	// live-session limit until it expires, so revoke it on every exit path.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		var out map[string]any
+		ok := c.call(cleanup, http.MethodDelete, path, nil, 200, &out) == nil
+		r.Revoked = &ok
+	}()
 	var ticket struct {
 		Ticket string `json:"ticket"`
 	}
