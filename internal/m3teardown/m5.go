@@ -26,16 +26,19 @@ package m3teardown
 //     handoff work directories (archived), and the revoked node (#472: exit
 //     77 leaves the unit inactive, revoked.json in the node state).
 //
-// Three M5 installations are known, and an abandon binding of each of the
-// first two. InstallM520261120 is the first install
+// Four M5 installations are known, and abandon bindings of the first
+// three. InstallM520261120 is the first install
 // (W2, 21 November). W3c stuck it at F.4, and the abandon mode tore it down
 // (M-A, 22 November, InstallM5W3cAbandon). It is kept unchanged as a record
-// and is never pinned. InstallM520261127 is the W2″ reinstall from release
-// A3 (REV_S3 step 8, 27 November) that the command binds (CurrentM5) since
-// REV_S3 step 9; its D values are the observed ones, and its W3″-W5″
-// values are pending. InstallM520261122 is the W2′ reinstall from release
-// A2 (REV_S2 re-freeze step 8, 22 November), which the command bound until
-// then and which is now a record. Its values below are the observed ones: D from the W2′ report
+// and is never pinned. InstallM520261130 is the W2‴ reinstall from release
+// A4 (REV_S4 step 8, 30 November) that the command binds (CurrentM5) since
+// REV_S4 step 9; its D values are the observed ones, and its W3‴-W5‴
+// values are pending. InstallM520261127 is the W2″ reinstall from release
+// A3 (REV_S3 step 8, 27 November), which the command bound from REV_S3 step
+// 9 until then; W3″ stuck it at E.4, M-C tore it down (the w3pp-e4 abandon
+// shapes), and it is now a record. InstallM520261122 is the W2′ reinstall
+// from release A2 (REV_S2 re-freeze step 8, 22 November), which the command
+// bound before that and which is a record too. Its values below are the observed ones: D from the W2′ report
 // (docs/reports/m5-lab02-w2p-2026-11-22.md), the releases from the W1′
 // report, and, since the first part of the W6 r4 pin PR, the proof's G4
 // record and the re-sealed delivery stage from W3′
@@ -717,10 +720,172 @@ var InstallM520261127 = &Installation{
 	},
 }
 
+// InstallM520261130 is the W2‴ reinstall (REV_S4 step 8: part D on 30
+// November, from release A4 = REV_S4 1931f0d5), bound by REV_S4 step 9 as
+// the success-path binding. Every value from D, and release A4/B4 from W1‴,
+// is the observed one (TestM5W2pppRecordedValues: the W2‴ report's step-9
+// table, and its receipts and outputs). The W3‴, W4‴ and W5‴ values are
+// pending (M5Spec.Pending).
+//
+// Its Name, and so its anchors and its Stage, are new ("20261130"): M-A used
+// the "20261120" ones, M-B the "20261122" ones and M-C the "20261127" ones,
+// and all three sets are still on lab02 (an anchor or a used stage is never
+// reused). The G10 payloads still name M-C's stage, anchors and boot. The r4
+// pin PR after W5‴ moves them to this installation's (runbook M.0, r4 pin PR
+// checklist; TestM5PayloadsNameTheStageOnlyOncePinned).
+var InstallM520261130 = &Installation{
+	Name: "m5-20261130",
+	// W2‴: every journalled command ran on 30 November, 15:37:04-15:39:02Z
+	// (line 2 of each <install dir>/<command>/output.txt: the guest clock
+	// install-tool.sh printed just before it ran the tool; node-prepare's
+	// output ends 15:39:02). The preflight (15:36:14), plan-review and
+	// apply-verify are read-only. As in W2-W2″, no pinned payload printed the
+	// journal hash. The line sequence, this window (the W2‴ report's), the
+	// command starts and the five full receipt hashes bind it, with
+	// JournalPrefix empty (M.0).
+	Day:         "2026-11-30",
+	JournalFrom: "15:36:00",
+	JournalTo:   "15:40:00",
+	CommandStarts: map[string]string{
+		"data-fs":       "15:37:04",
+		"route-account": "15:37:20",
+		"cp-prepare":    "15:37:54",
+		"cp-start":      "15:38:07",
+		"node-prepare":  "15:39:00",
+	},
+	// The boot lab02 has run since the second power loss, accepted for MC-R
+	// and named by the W1‴ report (C.2) and the data-fs receipt. W2″ and M-C's
+	// first attempts ran on 462f4777… and a185ab02….
+	BootID:         "c1613882-bc6d-4db9-8b52-352ee9565fe3",
+	ReservedNodeID: "e316599210fc843bb25cb386148ce1d0",
+	DatabaseName:   "ac_m5_fb8193ae1888",
+	DatabaseRole:   "ac_m5_0ddf865f654b",
+	Stage:          LabRoot + "/m5-teardown-20261130",
+	// The G3 tool at its REV_S4 step-6b pin (TOOL_SHA, pins PR at #799's
+	// merge 254175f3), sealed by W2‴'s install-seal. W2‴ uploaded only the
+	// tool and the key, so the test file is absent from ToolDir (its rule is
+	// Optional) and stays at its pin.
+	ToolDir:        LabRoot + "/m5-install-784d3044-20261130",
+	ToolSHA256:     "784d3044b9a551eece1a834a743ce9205ec27f962e274712be11d08b5b5669ca",
+	ToolTestSHA256: "dfa26a4298da6c75727bbea649f331475abb7d37c7be0870ed8d9853a6cfd010",
+	// install-seal.sh makes every uploaded file root 0400. The key is W2‴'s
+	// new one.
+	ToolKeyMode:   0o400,
+	ToolKeySHA256: "aa259aac0fb09ff68ce4e48bafdc961c881933fc2706c7cd40140e16654c4d8b",
+	TicketSource:  LabRoot + "/m5-install-784d3044-20261130/node.ticket",
+	// Release A4 (REV_S4 1931f0d5): cp-prepare and node-prepare. The CP unit
+	// is unchanged from release A.
+	CPUnitSHA256:       "6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696",
+	ControlPlaneSHA256: "12c01bac218033515f555b5d279c54b62c41b8672bba163bbc67f68b67219256",
+	VMCTLSHA256:        "c511f9dc33d1da006ee65bef181e883821d18bb82c97608c749a5df9c7a17551",
+	NodeAgentSHA256:    "e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11",
+	FirecrackerSHA256:  "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+	JailerSHA256:       "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+	// = route-account's fragment_sha256 5be9bc98… (the same text as W2-W2″).
+	FragmentSHA256: digest([]byte(fragmentText("M5", "ac-m5-forward"))),
+	// The service-plan.json file hash (PLAN_SHA), not the inner plan_sha256
+	// b4c14a20….
+	ServicePlanPrefix:   "79d89cff1e01a2b7668f076515bbd98c8f1b0ff7b07883f6c3519822b401cd42",
+	AuthorizedKeyPrefix: "5a72346291280f4d9362675364ceadcea999707770c6fb33e3ede10d6c8ca7e5",
+	ReceiptPrefixes: map[string]string{
+		"data-fs":       "2a1f06245fd60a43ea2fc9f91c2c77508982c1838b591b89ccb451551e4d2ff0",
+		"route-account": "4782974f59fc697a56872f78c85b9b205d5c11e448693c68ed8f387b98a05702",
+		"cp-prepare":    "969a709ae46ef44a00a3611e96b164d4d29c51cd598675801d69faef7cb00e6c",
+		"cp-start":      "f5682b260170264062be4adce986fc085fe410ad4a665658a80cc7fb43e31a81",
+		"node-prepare":  "d5a90374630f46a2b39a9543af65b04b963c2207f8036b1c441efa961a10f531",
+	},
+	// route-account 4782974f…: ssh_service_was inactive, reloaded
+	// false, run_sshd_created false. ssh.service was inactive as at W2″, but
+	// /run/sshd was already there: MC-R r4's plan had made it on this boot and
+	// left it in place. So the journal has neither route-account's
+	// "directory /run/sshd" line nor a reload (RunSSHDFound), and /run/sshd
+	// is left in place.
+	SSHActive:           false,
+	RunSSHDFound:        true,
+	RelayProjectPercent: 50,
+	// The older releases of 21, 22 and 24 November are also still on lab02
+	// as evidence. This installation never used them, so it does not bind
+	// them.
+	Inputs: []string{
+		LabRoot + "/release-m3-1931f0d5-20261127",     // release A4 (REV_S4 1931f0d5, W1‴ C.2)
+		LabRoot + "/release-m3-98d28e2b-20261127",     // release B4 (REV_T4 98d28e2b, W1‴ C.2)
+		DataRoot + "/linux-images/candidate-aXSTmFd4", // minimal candidate (W1, reused; data-fs source_candidate)
+		LabRoot + "/release-v1.16.0-x86_64",           // Firecracker and jailer
+	},
+	// useradd --system gave 999/988 again (route-account 4782974f…);
+	// the CP account 987/987 is read from the cp-prepare receipt at plan.
+	Layout: m5Layout,
+	M5: &M5Spec{
+		Pending: []PendingValue{
+			{"M5.DeliveryStage", "W3‴ F.0", "delivery-stage.sh WHAT=dir: /opt/agents-cloud-lab/m5-delivery-ec0c3532-<DAY_D‴> (F.0 re-seals the stage with NODE_UNIT_A4)"},
+			{"M5.FaultCheckpoint", "W3‴ F.2", "fault-quota-set.sh MODE=apply line 3 checkpoint= of the F.3 proof's record"},
+			{"M5.FaultOwner", "W3‴ F.2", "fault-quota-set.sh MODE=apply line 3 owner= of the same record"},
+			{"M5.HandoffStage", "W4‴ H.1", "handoff-stage.sh WHAT=dir: /opt/agents-cloud-lab/m5-handoff-407fc408-<DAY_T of W4‴>"},
+			{"M5.HandoffWork", "W4‴ H.2", "handoff-run.sh WORK= (the runbook's H.2 uses WORK=handoff)"},
+			{"M5.HandoffConfigSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal handoff_config_sha256 (CONFIG_SHA)"},
+			{"M5.HandoffReceiptSHA256", "W4‴ H.2", "sha256 of runs/<WORK>/handoff.json (the handoff receipt, receipt_stage=completed)"},
+			{"M5.TargetNodeUnitSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal target_node_unit_sha256 (NODE_UNIT_B)"},
+			{"M5.TargetHelperUnitSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal target helper unit sha256"},
+			{"M5.TargetPreflightSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal target_preflight sha256"},
+			{"M5.Transition", "W5‴ I-K", "observe-holds.sh / the CP rows after K.3: the expected success path is m5RerunSuccessTransition"},
+		},
+		ImageDir:     DataRoot + "/lab-m5-workspace-fs",
+		Image:        DataRoot + "/lab-m5-workspace-fs/workspace.xfs",
+		ImageBytes:   65536 << 20,
+		LoopDevice:   "/dev/loop0",
+		FSLabel:      "ac-m5-ws",
+		SharedSource: "/dev/vdb",
+		// data-fs 2a1f0624…: loop_device /dev/loop0, mount_id 52;
+		// image_filesystem /dev/vdb at DataRoot, device 253:16, mount ID
+		// 48. The image is new (W2‴'s mkfs; MC-R r4 removed W2″'s).
+		LabMountID:    "52",
+		DataMountID:   "48",
+		DataDevice:    "253:16",
+		CandidateName: "candidate-aXSTmFd4",
+		RootSHA256:    "5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521",
+		DataSHA256:    "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+		KernelSHA256:  "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+
+		// HELPER_A4 (node-prepare node_agent_sha256) and HELPER_B4 (release
+		// B4's node-agent, W1‴; the REV_S4 audit A4.2). H.2 installs B4, and
+		// its receipt must name these two.
+		HelperA:                "e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11",
+		HelperB:                "189d711039c541ff638be63161423bca9db87fbfbd2a5a637a9762842b49058f",
+		HandoffStage:           standInPath("W2‴ handoff stage (W4‴ day)", LabRoot+"/m5-handoff-407fc408-pending-w4ppp"),
+		HandoffWork:            standInPath("W2‴ handoff work", "pending-handoff-work-w4ppp"),
+		HandoffToolSHA256:      "407fc408beb5d655189a838c15af6aeaac7dfe65ca8b656f5ca92828f72b85ff",
+		HandoffConfigSHA256:    standIn("W2‴ handoff config", 0),
+		HandoffReceiptSHA256:   standIn("W2‴ handoff receipt", 0),
+		TargetNodeUnitSHA256:   standIn("W2‴ target node unit", 0),
+		TargetHelperUnitSHA256: standIn("W2‴ target helper unit", 0),
+		TargetPreflightSHA256:  standIn("W2‴ target preflight", 0),
+
+		// W3‴ F.0 seals a new delivery stage (DT unchanged).
+		DeliveryStage:      standInPath("W2‴ delivery stage (W3‴ F.0 day)", LabRoot+"/m5-delivery-ec0c3532-pending-w3ppp"),
+		DeliveryToolSHA256: "ec0c353235ebdd73622ef86751b37d267cc01f45b504bf30b7af290e8a66b814",
+		FaultState:         LabRoot + "/m5-g4-fault",
+		FaultCheckpoint:    standIn("W2‴ checkpoint", 32),
+		FaultOwner:         standIn("W2‴ owner", 32),
+		// W3″ stopped at E.4, before F.2, so it made no G4 record, and W3‴
+		// starts m5-g4-fault empty. So no record is settled unless W3‴
+		// settles a missed fault. Then the pin PR appends it here (runbook
+		// M.0, checklist). A record r4 is not told about refuses at plan.
+		FaultSettled: nil,
+
+		// Pending W5‴: the runbook's success path over this fresh database
+		// (m5RerunSuccessTransition, the same rows as W2′'s and W2″'s). The r4
+		// pin PR copies the observed counts. If they differ, the difference is
+		// a finding to explain before the pin, not a value to copy silently.
+		Transition: m5RerunSuccessTransition,
+	},
+}
+
 // CurrentM5 is the installation the r4 command (cmd/lab-m5-teardown) binds:
-// the W2″ reinstall (REV_S3 step 9). The W2′ reinstall InstallM520261122 is a
-// record, torn down by M-B through InstallM5W5Abandon (CurrentM5Abandon).
-var CurrentM5 = InstallM520261127
+// the W2‴ reinstall (REV_S4 step 9), its success-path binding. The W2″
+// reinstall InstallM520261127 is a record, torn down by M-C through
+// InstallM5W3ppColdAbandon (CurrentM5Abandon); the W2′ reinstall
+// InstallM520261122 is one too, torn down by M-B through InstallM5W5Abandon.
+var CurrentM5 = InstallM520261130
 
 // m5 returns the selected M5 spec, or nil for an M3 installation.
 func m5() *M5Spec {
