@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
@@ -155,6 +156,12 @@ type NodeMaintenanceCheckpoint struct {
 	// Stranded means the node no longer reports the checkpoint's source
 	// generation, so same-host resume is already impossible.
 	Stranded bool `json:"stranded"`
+	// sourceBootEnded (CKP-109) means the node's current accepted
+	// qualification proves another boot or host than the checkpoint's. The
+	// refusal probe, abort and every transition are bound to the checkpoint's
+	// boot, so no recovery that keeps the disks exists; only deletion (or the
+	// CKP-06 reboot retirement) remains. Not part of the plan's wire form.
+	sourceBootEnded bool
 }
 
 // NodeMaintenanceTransitionCheckpoint describes the transition_running
@@ -303,6 +310,10 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return plan, e
 	}
+	currentHost, e := maintenanceCurrentHost(ctx, tx, node)
+	if e != nil {
+		return plan, e
+	}
 	rows, e := tx.QueryContext(ctx, `SELECT v.id,v.project_id,v.desired_state,v.observed_state,v.runtime_current,v.node_generation_sha256,c.id,c.state,c.suspend_receipt FROM machine_runtime_inventory v LEFT JOIN LATERAL (SELECT id,state,suspend_receipt FROM machine_checkpoints k WHERE k.machine_id=v.id AND k.node_id=v.node_id AND k.state NOT IN ('retired','aborted') ORDER BY k.created_at DESC,k.id LIMIT 1) c ON true WHERE v.node_id=$1 AND v.observed_state<>'deleted' ORDER BY v.created_at,v.id LIMIT $2`, node, MaxMaintenancePlanMachines+1)
 	if e != nil {
 		return plan, e
@@ -316,7 +327,7 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 			return plan, e
 		}
 		if id.Valid {
-			m.Checkpoint = maintenanceCheckpoint(id.String, state.String, receipt, plan.ReportedGenerationSHA256)
+			m.Checkpoint = maintenanceCheckpoint(id.String, state.String, receipt, plan.ReportedGenerationSHA256, currentHost)
 		}
 		plan.Machines = append(plan.Machines, m)
 	}
@@ -341,7 +352,11 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	return plan, nil
 }
 
-func maintenanceCheckpoint(id, state string, receipt []byte, reported string) *NodeMaintenanceCheckpoint {
+// maintenanceCheckpoint describes one checkpoint for the plan. reported is the
+// node's reported generation; current is the host of its current accepted
+// qualification for that generation, or nil when it has none (then nothing
+// is proved about the boot).
+func maintenanceCheckpoint(id, state string, receipt []byte, reported string, current *hostruntime.HostGeneration) *NodeMaintenanceCheckpoint {
 	c := &NodeMaintenanceCheckpoint{ID: id, State: state}
 	if len(receipt) > 0 {
 		var r struct {
@@ -356,7 +371,27 @@ func maintenanceCheckpoint(id, state string, receipt []byte, reported string) *N
 	// Unknown provenance is treated as stranded: the plan never asserts that a
 	// checkpoint it cannot attribute is still resumable.
 	c.Stranded = c.SourceNodeGenerationSHA256 == "" || c.SourceNodeGenerationSHA256 != reported
+	c.sourceBootEnded = c.Stranded && c.Compatibility != nil && current != nil && (current.BootID != c.Compatibility.HostBootID || current.MachineIDHash != c.Compatibility.HostID)
 	return c
+}
+
+// maintenanceCurrentHost is the host generation of the node's current
+// accepted qualification, only when it is for the generation the node
+// reports (the same proof checkpointGenerationChangeProbeAdmissible uses).
+func maintenanceCurrentHost(ctx context.Context, tx *sql.Tx, node string) (*hostruntime.HostGeneration, error) {
+	var raw []byte
+	e := tx.QueryRowContext(ctx, `SELECT q.receipt->'host_generation' FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1 AND q.node_id=n.id AND q.generation_sha256=n.reported_generation AND q.accepted_at IS NOT NULL`, node).Scan(&raw)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	var g hostruntime.HostGeneration
+	if json.Unmarshal(raw, &g) != nil || g.BootID == "" || g.MachineIDHash == "" {
+		return nil, nil
+	}
+	return &g, nil
 }
 
 // assessNodeMaintenance derives choices and blockers. It is pure so the
@@ -389,7 +424,12 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 				m.Refusals = append(m.Refusals, stackRefusal)
 				plan.HostStack.AffectedMachines = append(plan.HostStack.AffectedMachines, m.MachineID)
 			}
-			if m.Checkpoint.Stranded {
+			if m.Checkpoint.sourceBootEnded {
+				// CKP-109: after a reboot neither explicit recovery nor
+				// restoring the stack can make the checkpoint usable.
+				m.Refusals = append(m.Refusals, RefuseCheckpointIncompatible)
+				m.Choices = append(m.Choices, ChoiceDelete)
+			} else if m.Checkpoint.Stranded {
 				m.Refusals = append(m.Refusals, RefuseCheckpointIncompatible)
 				m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceDelete)
 				if stackRefusal != "" {

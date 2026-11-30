@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,16 +97,31 @@ func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T)
 		unchanged(step, "resume-"+step)
 	}
 
+	planChoices := func(step string, want ...string) {
+		t.Helper()
+		p, e := s.NodeMaintenancePlan(ctx, "admin", start.NodeID)
+		if e != nil {
+			t.Fatal(step, "plan", e)
+		}
+		if m := planMachine(t, p, start.MachineID); m.Checkpoint == nil || !m.Checkpoint.Stranded || !slices.Contains(m.Refusals, RefuseCheckpointIncompatible) || !slices.Equal(m.Choices, want) {
+			t.Fatal(step, "plan choices", m.Choices, m.Refusals)
+		}
+	}
+
 	// A reboot (any kernel change) strands the checkpoint through the boot
 	// binding: the helper's probe and abort are same-boot only (CKP-06).
 	refused("reboot", func(h *hostruntime.HostGeneration) {
 		sameBootCPUChange(source, newCPU)(h)
 		h.BootID = "01234567-89ab-cdef-0123-456789abcdef"
 	})
+	// The maintenance plan offers deletion alone (CKP-109): no explicit
+	// recovery exists after a reboot.
+	planChoices("reboot", ChoiceDelete)
 	refused("host", func(h *hostruntime.HostGeneration) {
 		sameBootCPUChange(source, newCPU)(h)
 		h.MachineIDHash = strings.Repeat("a", 64)
 	})
+	planChoices("host", ChoiceDelete)
 	refused("architecture", func(h *hostruntime.HostGeneration) {
 		sameBootCPUChange(source, newCPU)(h)
 		h.Architecture = "arm64"
@@ -119,6 +135,7 @@ func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T)
 
 	// Every other launch condition is checked on the new generation.
 	newGeneration := changeHostGeneration(t, ctx, db, start.NodeID, sameBootCPUChange(source, newCPU))
+	planChoices("same boot", ChoiceExplicitRecovery, ChoiceDelete)
 	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp() WHERE id=$1`, start.Template.ArtifactPolicyID); e != nil {
 		t.Fatal(e)
 	}
@@ -281,5 +298,156 @@ func TestCheckpointRetryResumeAfterGenerationChangeStaysRefused(t *testing.T) {
 	var state string
 	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE action='machine.resume' AND idempotency_key='retry-changed'),k.state FROM machine_checkpoints k WHERE k.id=$1`, r.ID).Scan(&ops, &state); e != nil || ops != 0 || state != "resume_retryable" {
 		t.Fatal("refused retry changed state", ops, state, e)
+	}
+}
+
+// pointNodeAt makes the node's current qualification q, for generation, in x.
+func pointNodeAt(t *testing.T, ctx context.Context, x interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, node, q, generation string) {
+	t.Helper()
+	if _, e := x.ExecContext(ctx, `UPDATE nodes SET qualification_id=$2,qualification_valid_until=(SELECT valid_until FROM node_qualifications WHERE id=$2),reported_generation=$3 WHERE id=$1`, node, q, generation); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// CKP-109 race: the probe-only admission is decided on the node row that the
+// resume locks (FOR UPDATE) before it reads the qualification, so a
+// requalification committed while the resume waits for that lock is what
+// the resume sees. A reboot committed first is refused and records nothing;
+// a same-boot CPU change committed first is admitted, still bound to the
+// source generation, and never authorized warm. Two concurrent explicit
+// resumes admit one attempt.
+func TestCheckpointProbeOnlyAdmissionRacesRequalification(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	collectionResumeAttempt(t, s, ctx, cert, start, "race-suspend", nil, true)
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 AND state='suspended'`, start.MachineID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	source := r.SuspendReceipt.Manifest.Compatibility
+	newCPU := strings.Repeat("c", 64)
+	current := func() (q, generation string) {
+		t.Helper()
+		if e := db.QueryRowContext(ctx, `SELECT qualification_id,reported_generation FROM nodes WHERE id=$1`, start.NodeID).Scan(&q, &generation); e != nil {
+			t.Fatal(e)
+		}
+		return q, generation
+	}
+	changeHostGeneration(t, ctx, db, start.NodeID, sameBootCPUChange(source, newCPU))
+	sameQ, sameGen := current()
+	changeHostGeneration(t, ctx, db, start.NodeID, func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, newCPU)(h)
+		h.BootID = "01234567-89ab-cdef-0123-456789abcdef"
+	})
+	rebootQ, rebootGen := current()
+
+	// race starts a resume while another transaction holds the node row and
+	// has switched it from (fromQ, fromGen) to (toQ, toGen), and commits that
+	// switch only once the resume is waiting for the row lock.
+	race := func(key, fromQ, fromGen, toQ, toGen string) (CheckpointOperation, error) {
+		t.Helper()
+		pointNodeAt(t, ctx, db, start.NodeID, fromQ, fromGen)
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		if _, e = tx.ExecContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, start.NodeID); e != nil {
+			t.Fatal(e)
+		}
+		pointNodeAt(t, ctx, tx, start.NodeID, toQ, toGen)
+		type result struct {
+			r CheckpointOperation
+			e error
+		}
+		done := make(chan result, 1)
+		go func() {
+			r, _, e := s.Resume(ctx, "operator", execProject, start.MachineID, key)
+			done <- result{r, e}
+		}()
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			var waiting int
+			if e = db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT id FROM nodes WHERE id=$1 FOR UPDATE%'`).Scan(&waiting); e != nil {
+				t.Fatal(e)
+			}
+			if waiting > 0 {
+				break
+			}
+			select {
+			case got := <-done:
+				t.Fatal(key, "resume did not wait for the node row", got.e)
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(key, "resume never waited for the node row")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if e = tx.Commit(); e != nil {
+			t.Fatal(e)
+		}
+		got := <-done
+		return got.r, got.e
+	}
+
+	// Admissible when the resume started, a reboot by the time it decided.
+	if _, e = race("race-reboot", sameQ, sameGen, rebootQ, rebootGen); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("reboot committed during admission", e)
+	}
+	var ops, attempts int
+	var state, observed string
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE action='machine.resume' AND idempotency_key='race-reboot'),(SELECT count(*) FROM checkpoint_resume_attempts WHERE checkpoint_id=$2),k.state,m.observed_state FROM machine_checkpoints k JOIN machines m ON m.id=k.machine_id WHERE k.id=$2`, start.MachineID, r.ID).Scan(&ops, &attempts, &state, &observed); e != nil || ops != 0 || attempts != 0 || state != "suspended" || observed != "suspended" {
+		t.Fatal("refused race recorded", ops, attempts, state, observed, e)
+	}
+
+	// Refused when the resume started, a same-boot CPU change by the time it
+	// decided: admitted for the probe alone, on the source generation.
+	admitted, e := race("race-same-boot", rebootQ, rebootGen, sameQ, sameGen)
+	if e != nil || admitted.ResumeCommand == nil || admitted.ResumeCommand.NodeGeneration != start.NodeGeneration || admitted.ResumeCommand.CheckpointResume.Identity.NodeGenerationSHA256 != start.NodeGeneration {
+		t.Fatal("same-boot change committed during admission", e)
+	}
+	if _, e = s.AuthorizeResume(ctx, cert, admitted.ID, admitted.ResumeCommand.SHA256()); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("warm resume authorized across generations", e)
+	}
+	// A requalification that flips back to the reboot does not help either.
+	pointNodeAt(t, ctx, db, start.NodeID, rebootQ, rebootGen)
+	if _, e = s.AuthorizeResume(ctx, cert, admitted.ID, admitted.ResumeCommand.SHA256()); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("warm resume authorized after a reboot", e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_command_receipts WHERE operation_id=$1`, admitted.ResumeCommand.OperationID).Scan(&ops); e != nil || ops != 0 {
+		t.Fatal("warm resume receipt", ops, e)
+	}
+}
+
+// CKP-109: two explicit resumes that race for the same probe-admissible
+// checkpoint admit exactly one attempt.
+func TestCheckpointProbeOnlyAdmissionConcurrentResumes(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	collectionResumeAttempt(t, s, ctx, cert, start, "pair-suspend", nil, true)
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 AND state='suspended'`, start.MachineID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	changeHostGeneration(t, ctx, db, start.NodeID, sameBootCPUChange(r.SuspendReceipt.Manifest.Compatibility, strings.Repeat("c", 64)))
+	const n = 4
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			_, _, e := s.Resume(ctx, "operator", execProject, start.MachineID, "pair-"+string(rune('a'+i)))
+			errs <- e
+		}(i)
+	}
+	admitted := 0
+	for i := 0; i < n; i++ {
+		if e := <-errs; e == nil {
+			admitted++
+		}
+	}
+	var attempts int
+	var state string
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM checkpoint_resume_attempts WHERE checkpoint_id=$1),state FROM machine_checkpoints WHERE id=$1`, r.ID).Scan(&attempts, &state); e != nil || admitted != 1 || attempts != 1 || state != "resuming" {
+		t.Fatal("concurrent probe-only resumes", admitted, attempts, state, e)
 	}
 }
