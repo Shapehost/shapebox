@@ -1,0 +1,240 @@
+# M0 baseline measurement tools: boot timing and interaction latency
+
+Status: **NOT DRILLED.** Both tools have unit tests on fakes only. Neither
+has run on any host, so this page credits no register row and changes no
+task status. It supplies the "baseline tooling" that the
+[M0/M2/M4 exit-gate audit](../reports/m0-m2-m4-exit-gate-audit-2026-11-30.md),
+M0 section (b), lists as missing for M0-11 and INS-18. The
+[baseline report](../reports/m0-baseline-and-compatibility-2026-11-17.md#gaps-m0-11-still-needs)
+records both measurements as "not measured".
+
+| Tool | Measures | Runs on | Receipt |
+|---|---|---|---|
+| [`scripts/lab/boot_timing.py`](../../scripts/lab/boot_timing.py) | Jailed boot from VMM launch to each serial mark, in (cold, cached) pairs. Image preparation is timed separately | A pinned lab node, as root | `m0-boot-timing/v1` |
+| [`scripts/lab/interaction-latency-client`](../../scripts/lab/interaction-latency-client/main.go) | Terminal keystroke-to-echo latency and desktop pointer-to-frame latency through the product's browser routes | Any operator machine that reaches the CP origin | `m0-interaction-latency/v1` |
+
+Where they are used:
+
+- **LW7** (nested baselines on lab02, after LW1): both tools, as nested
+  regression reference points ([lab plan, LW7](../lab-evidence-plan.md#group-a-release-n-on-lab02)).
+- **LW18** (dedicated hosts): the same tools again. Only those numbers can
+  support M0-11 and INS-18 ("Measure on dedicated host").
+
+Neither tool produces a capacity figure or an SLO (D-06 stays open).
+
+## Boot timing (`boot_timing.py`)
+
+### What one run does
+
+1. **Refusals, before any effect.** The tool refuses unless all of these
+   hold: Python is not optimized; `--pairs` is 1–100; `lab_identity.require_lab()`
+   passes (root plus the exact pinned hostname and SMBIOS UUID); the data root
+   `/var/lib/agents-cloud` is XFS with at least 4 GiB free; its `reports/` and
+   `runs/` directories exist; the cgroup parent `/sys/fs/cgroup/agents-cloud-m0`
+   exists; no other run holds `boot-timing.lock`; Firecracker and the jailer
+   match the v1.16.0 pins of `boot_smoke.py`; the profile is valid; and every
+   profile input sits on the data mount and matches its SHA-256.
+2. **Pairs.** For each pair, one cold sample, then one cached sample.
+3. **Each sample:**
+   - *Prepare* (timed as `prepare_seconds`, never part of boot): create the
+     jail; hard-link the kernel (and initrd); for each drive, either take a fresh
+     `cp --reflink=always` clone (`clone`, chowned to 61000, mode 0600) or
+     hard-link the pinned file (`shared-ro`, attached read-only); write
+     `config.json`; create a network namespace with no devices.
+   - *Cold only:* `sync`, then write `3` to `/proc/sys/vm/drop_caches`
+     (`drop_seconds`).
+   - *Residency:* `fincore` for the kernel, initrd, `shared-ro` drives, clones
+     and the Firecracker binary, just before launch. A cold sample needs every
+     kernel, initrd and `shared-ro` input at 0 resident bytes. A cached sample
+     needs each of them at least as resident as right after the previous
+     (cold) boot reached ready (`resident_after_ready`), and the kernel and
+     initrd resident at all. It does not need them fully resident: Firecracker
+     loads only an ELF kernel's loadable segments, so the symbol tables of an
+     unstripped `vmlinux` are never read. Otherwise `cache_state_verified` is
+     false and the sample is **invalid**. It stays in the receipt but is left
+     out of the summary.
+   - *Launch:* the jailer with the `boot_smoke.py` shape (UID/GID 61000, its
+     own network namespace, cgroup v2 child with `memory.max` = guest RAM +
+     512 MiB, `cpu.max` = vCPUs × 100 ms per 100 ms, `pids.max=64`). The serial
+     console is read through a pipe. Each line is timestamped when read, and
+     the first line that holds each mark's literal sets
+     `marks_seconds[name]`, measured from just before launch. Once the ready
+     mark is seen, `fincore` runs again on the kernel, initrd and `shared-ro`
+     drives (`resident_after_ready`) before teardown starts.
+   - *Ready* is the last mark. A missing earlier mark, a VMM exit, more than
+     2 MiB of serial output or the profile deadline fails the sample. Marks
+     seen out of order complete the sample but make it invalid.
+   - *Teardown* (`teardown_seconds`): SIGTERM, then a 10 s wait, then SIGKILL.
+     Remove the namespace, the cgroup leaf and the run files. If the cgroup
+     still lists a process, everything is kept and `cleanup_verified` is
+     false.
+4. A failed sample ends the run. The receipt is still written, with that
+   sample's error. Exit status: 0 when every sample is valid, 1 when the run
+   finished but a sample is invalid or failed, 2 on a refusal.
+
+### Profile (version 1)
+
+```json
+{"version": 1, "name": "linux-minimal",
+ "kernel": {"path": "/var/lib/agents-cloud/artifacts/<kernel>", "sha256": "<64 hex>"},
+ "drives": [
+   {"id": "root", "path": "/var/lib/agents-cloud/artifacts/<root>.ext4", "sha256": "<64 hex>", "mode": "clone", "root": true},
+   {"id": "data", "path": "/var/lib/agents-cloud/artifacts/<data>.ext4", "sha256": "<64 hex>", "mode": "clone"}],
+ "boot_args": "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/init",
+ "vcpu_count": 1, "mem_size_mib": 256,
+ "marks": [["kernel", "Linux version"], ["init", "Run /init"], ["ready", "M0_GUEST_READY"]],
+ "deadline_seconds": 60}
+```
+
+Rules, all checked: only these keys (plus optional `initrd`); every input is
+a root-owned regular file (not a symlink), not group- or world-writable, and
+on the data mount. Linked inputs (the kernel, the initrd and `shared-ro`
+drives) must be world-readable, because the VMM user reads them in place.
+There are 1–4 drives and exactly one root drive, listed first. `boot_args`
+is printable ASCII, at most 1,024 characters, and includes `console=ttyS0`.
+vCPUs are 1–8, RAM is 128–16,384 MiB, marks are 1–8 unique
+`[name, literal]` pairs, and the deadline is 5–600 s (default 60).
+
+The audit asks for three images. Use one profile per image:
+
+| Image | Root drive | Ready mark |
+|---|---|---|
+| Linux minimal | The `boot_smoke.py` BusyBox root, built once and pinned. This removes the per-run `mkfs` that the existing 100-cycle figure includes | `M0_GUEST_READY` |
+| Ubuntu product image | The pinned release N `linux-minimal` image, as `clone` | A literal that the image prints on the serial console once userspace is up (for example a systemd target line). Record the literal and its source in the report |
+| Desktop | The pinned `linux-desktop` image, as `clone` | As above. This is boot to a guest-ready line, not to a usable display. Display readiness comes from the latency client below |
+
+Use `shared-ro` only to isolate the page-cache effect of the root image. The
+product boots each machine from a fresh reflink clone (`clone`). A clone is a
+new inode, so it has no page cache of its own, and a cached product boot only
+gains from the kernel, initrd and binaries.
+
+### Receipt (`m0-boot-timing/v1`)
+
+The receipt is written to `/var/lib/agents-cloud/reports/bt-<12 hex>/receipt.json`
+and printed on stdout. Each sample's console log sits beside it as
+`<sample-id>.serial.log`. Fields:
+
+- **Run:** `run_id`, `passed`, `tool_sha256`, `started_at`, `finished_at`.
+- **Host:** hostname, SMBIOS UUID, kernel, the first CPU's vendor, family,
+  model, stepping and microcode, `hypervisor_flag`, `MemTotal`, `nested`.
+  `parent_cache_controlled` is `false` on a nested lab.
+- **Inputs:** the runtime pins, and the profile (path, SHA-256 and every
+  input digest).
+- **`samples[]`:** `kind`, `prepare_seconds`, `drop_seconds`, `residency[]`,
+  `cache_state_verified`, `resident_after_ready`, `marks_seconds`, `marks_in_order`,
+  `teardown_seconds`, `completed`, `valid`, `cleanup_verified`, and `error`
+  if any.
+- **`summary`:** per kind, the count of valid and invalid samples, and
+  count/min/p50/p95/max (nearest rank) of preparation, teardown and each
+  mark.
+- **`limitations`:** the limits below.
+
+### Limits
+
+- On a nested lab, `drop_caches` empties the node's cache, not the parent's.
+  The parent still caches the guest disk, so a nested "cold" sample is cold
+  only for the node. The receipt says so (`parent_cache_controlled=false`).
+  Real cold figures need dedicated hardware (LW18).
+- The cache drop is node-wide: it evicts every process's clean page cache,
+  and it is the tool's one effect outside its own jails, namespaces and
+  cgroups. Run it on an otherwise idle node.
+- Marks are first-seen times of serial lines. Console buffering in the guest
+  adds an unmeasured delay. The guest kernel's own timestamps can be added as a
+  mark literal if the image prints them.
+- The tool admits only the two pinned labs. A dedicated host needs a reviewed
+  `lab_identity.py` pin first. This change adds no pin: the owner has not
+  approved lab03 or a second host.
+
+### Suggested LW7 invocation (nested, after LW1)
+
+```sh
+sudo python3 /opt/agents-cloud-lab/harness/boot_timing.py \
+  --profile /opt/agents-cloud-lab/harness/profiles/linux-minimal.json --pairs 20
+```
+
+Deliver `boot_timing.py` together with `lab_identity.py`. Pin the profile
+files in the run's source inventory like every other harness input. Twenty
+pairs per image keep the run under about 15 minutes for the minimal image.
+
+## Interaction latency (`interaction-latency-client`)
+
+Build it statically on the builder (`CGO_ENABLED=0 go build -trimpath -o
+interaction-latency-client ./scripts/lab/interaction-latency-client`) and run
+it on the operator machine that runs the browser fixtures. It reads one JSON
+line on stdin, so the password never appears in argv:
+
+```json
+{"origin": "https://<cp>", "ca": "/path/ca.pem", "email": "<operator>", "password": "<from the run's secret store>",
+ "project": "<id>", "machine": "<id>", "mode": "terminal", "samples": 200, "warmup": 3, "interval_ms": 200}
+```
+
+`mode` is `terminal` or `desktop`. Bounds: 1–2,000 samples, 0–100 warmup
+samples (default 3), and an interval of 20–10,000 ms (default 200). Only
+these keys are accepted. The origin must be `https://host[:port]`, and TLS
+1.3 is verified against the given CA.
+
+**Terminal.** The client creates a terminal session (24×80) and takes a
+control ticket. It attaches with `agents-cloud-terminal-v1`, clears the line
+(Ctrl-U), and then for each sample sends one printable byte (`a`–`z`, in
+turn) as an `input` frame. It then polls `read` frames back to back until
+that byte comes back. Fields:
+
+- `latency_ns`: from just before the input frame to the read response that
+  holds the echo;
+- `ack_ns`: the input frame's round trip;
+- `polls`, `last_poll_ns`: how many reads it took, and how long the last one
+  took. The last read's round trip bounds the resolution, because the
+  protocol has no push.
+
+The client clears the line every 40 samples and closes the session at the
+end. The shell must echo input.
+
+**Desktop.** The client creates a `control` desktop session, takes a ticket
+and attaches with `agents-cloud-desktop-v1`. It completes RFB 3.8 (None
+security inside the authenticated stream, shared ClientInit, Raw encoding
+only) without client-side pacing. Each sample moves the pointer between two
+points 240 px apart on the centre line. One incremental update request is
+always outstanding. Fields:
+
+- `latency_ns`: from just before the PointerEvent to the header of the first
+  FramebufferUpdate that has a rectangle within 32 px of the new position;
+- `complete_ns`: when that update's pixels were fully read;
+- `updates`: the updates read in the sample, including unrelated ones.
+
+This relies on the VNC server drawing the cursor into the framebuffer, which
+it does because the gateway allows no Cursor pseudo-encoding. If the image
+does not do that, every sample fails with "no update touched the pointer",
+and the run records that. On every exit path the client revokes the desktop session
+(`DELETE` on the session), because a session outlives its socket and counts
+against the machine's limit of four live sessions until it expires. The result is
+`session_revoked`, and a failed revocation fails the run. The receipt's `display` block holds the geometry,
+bits per pixel, bytes read and update count.
+
+**Receipt (`m0-interaction-latency/v1`).** Printed on stdout. It holds:
+`completed` and `stage`; the origin, project, machine and session id; the Go
+version and platform; the request; `samples[]`; and `summary` (count,
+min/p50/p90/p99/max in ns, nearest rank, warmup samples excluded). It also
+holds `method` and `limitations` text. It never contains the password,
+cookies, the CSRF token, tickets, terminal bytes or pixels. Exit status: 0
+when complete, 1 on a failure after configuration, 2 on a configuration
+refusal.
+
+**Limits.** Each sample is client-observed over the whole product route:
+client network, gateway, node, guest-agent relay and guest. Browser rendering
+and display refresh are not included. The network from client to gateway is
+not separated, so record where the client ran. The gateway paces the desktop
+stream at 2 MiB/s, so large concurrent updates delay the measured frame. Run
+desktop samples on an otherwise idle desktop.
+
+## Validation
+
+```sh
+python3 -B -m unittest discover -s scripts/lab -p test_boot_timing.py
+go test -race -count=1 ./scripts/lab/interaction-latency-client
+```
+
+The Python tests use a fake jailer, a fake `fincore` (residency comes from a
+fake page cache that the fake jailer fills and the cold drop empties), and
+fake `cp` and `ip`. The Go tests use a fake echoing shell, a fake RFB server
+over `net.Pipe`, and an `httptest` TLS gateway that implements login, session
+creation, tickets and both attach protocols.

@@ -111,6 +111,54 @@ func VerifyForwardingWorkspaceDrainedExceptHeld(ctx context.Context, skip []stri
 	return forwardingWorkspaceDrainedExceptHeld(ctx, skip, held)
 }
 
+// VerifyForwardingWorkspaceDrainedExceptStaged is
+// VerifyForwardingWorkspaceDrainedExcept where, in addition, the persistent
+// network pool may hold exactly one unreleased allocation, staged, as the
+// product's restore setup staged it and never activated (intent and staged
+// records only; hostruntime.VerifyReleasedPersistentNetworkHistoryExceptStaged).
+// It exists for the M5 r4 abandon mode w5ppp-i5 only, whose W5‴ transition
+// launch staged that allocation and refused before the jailer started: the
+// unmodified verifier (and network-recover, which runs it) refuses a staged
+// allocation, and nothing in the product releases one. That teardown
+// releases it (ReleaseAbandonedStagedNetwork) after its helper stop and then
+// runs the unmodified verifier. Read-only.
+func VerifyForwardingWorkspaceDrainedExceptStaged(ctx context.Context, skip []string, staged string) error {
+	if !heldClaimID.MatchString(staged) {
+		return errAbandonedFleetPaths
+	}
+	return forwardingWorkspaceDrainedExceptStaged(ctx, skip, staged)
+}
+
+// VerifyIPv4ForwardingPreparedExceptStaged is VerifyIPv4ForwardingPrepared
+// while exactly one staged, closed pool allocation, staged, is on the host
+// (the M5 r4 abandon mode w5ppp-i5, at plan and 00, until its 02n release).
+// It first proves read-only that the host's pool objects are exactly that
+// allocation's closed stage (hostruntime.InspectStagedPersistentNetwork),
+// then compares the live forwarding state with the boot's completion record
+// without exactly its host end link and that link's IPv4 settings, which
+// must be the kernel's default/ copy (withoutHeldLink, as for a held claim).
+// Read-only.
+func VerifyIPv4ForwardingPreparedExceptStaged(ctx context.Context, path, staged string) (hostruntime.StagedPersistentNetwork, error) {
+	if !heldClaimID.MatchString(staged) {
+		return hostruntime.StagedPersistentNetwork{}, errors.New("staged network claim must be 32 lowercase hex digits")
+	}
+	return forwardingPreparedExceptStaged(ctx, path, staged)
+}
+
+// ReleaseAbandonedStagedNetwork releases the one staged allocation staged of
+// the installed workspace's pool, which must still be exactly want, with the
+// product's own Close and the namespace deletion
+// (hostruntime.ReleaseStagedPersistentNetwork). It is the only mutating
+// function here: the M5 r4 abandon mode w5ppp-i5 runs it once, after its
+// helper stop and before the unmodified drain and network-recover; a rerun
+// only verifies.
+func ReleaseAbandonedStagedNetwork(ctx context.Context, staged string, want hostruntime.StagedPersistentNetwork) error {
+	if !heldClaimID.MatchString(staged) || want.ID != staged {
+		return errors.New("staged network claim must be 32 lowercase hex digits and the planned allocation's")
+	}
+	return releaseStagedNetwork(ctx, staged, want)
+}
+
 var errAbandonedFleetPaths = errors.New("exempted workspace paths must be 1 to 8 distinct fleet/<id> or fleet/<id>.json entries")
 
 var abandonedFleetPath = regexp.MustCompile(`^fleet/[0-9a-f]{32}(\.json)?$`)

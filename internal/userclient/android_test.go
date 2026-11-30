@@ -3,6 +3,7 @@ package userclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,19 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		seen = append(seen, r.Method+" "+r.URL.Path+" "+string(body))
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/full/attach"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(429)
+			w.Write([]byte(`{"error":"desktop_capacity","scope":"user"}`))
+		case strings.HasSuffix(r.URL.Path, "/codeless/attach"):
+			w.WriteHeader(429)
+			w.Write([]byte(`{"scope":"user"}`))
+		case strings.HasSuffix(r.URL.Path, "/garbled/attach"):
+			w.WriteHeader(429)
+			w.Write([]byte(`<html>busy</html>`))
+		case strings.HasSuffix(r.URL.Path, "/broken/attach"):
+			w.WriteHeader(502)
+			w.Write([]byte(`{"error":"bad_gateway"}`))
 		case strings.HasSuffix(r.URL.Path, "/attach"):
 			c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{desktoprelay.BrowserProtocol}})
 			if e != nil {
@@ -86,6 +100,18 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 		t.Fatal(e, string(b))
 	}
 	conn.Close()
+	// A typed gateway refusal of the attach is an APIError; a garbled or
+	// server-side failure stays an untyped transport failure.
+	_, e = c.AttachDesktop(ctx, "p", "m", "full")
+	var refused *APIError
+	if !errors.As(e, &refused) || refused.Status != 429 || refused.Code != "desktop_capacity" {
+		t.Fatalf("full attach: %v", e)
+	}
+	for _, id := range []string{"garbled", "codeless", "broken"} {
+		if _, e = c.AttachDesktop(ctx, "p", "m", id); e == nil || errors.As(e, &refused) {
+			t.Fatalf("%s attach typed as refusal: %v", id, e)
+		}
+	}
 	rejected, e := c.ProbeAdmission(ctx, "/v1/projects/p/machines/m/exec", []byte(`{"key":"k"}`))
 	if e != nil || rejected.Status != 403 || rejected.Code != "raw_android_access_not_offered" {
 		t.Fatal(rejected, e)

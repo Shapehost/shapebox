@@ -25,6 +25,7 @@ type recordedRun struct {
 	info    RunInfo
 	samples []Sample
 	events  []Event
+	streams []StreamRecord
 	inv     []nodeInventories
 }
 
@@ -42,6 +43,9 @@ func loadRun(dir string) (recordedRun, error) {
 	}
 	if r.events, err = ReadEvents(dir); err != nil {
 		return r, fmt.Errorf("%s: events: %w", dir, err)
+	}
+	if r.streams, err = ReadStreams(dir); err != nil {
+		return r, fmt.Errorf("%s: streams: %w", dir, err)
 	}
 	if r.inv, err = readInventories(dir); err != nil {
 		return r, fmt.Errorf("%s: inventory: %w", dir, err)
@@ -109,6 +113,7 @@ func Combine(dirs []string) (Report, error) {
 	info := RunInfo{RunID: "combined", Tolerances: runs[0].info.Tolerances, SteadyStart: w.base}
 	var samples []Sample
 	var events []Event
+	var streams []StreamRecord
 	for _, r := range runs {
 		ri := r.info
 		if info.Started.IsZero() || ri.Started.Before(info.Started) {
@@ -128,8 +133,11 @@ func Combine(dirs []string) (Report, error) {
 			info.Preserved = append(info.Preserved, ri.RunID+"/"+p)
 		}
 		info.StateCanary = info.StateCanary || ri.StateCanary
+		// The stream checks apply when any run asked for streams.
+		info.Mix.Stream += ri.Mix.Stream
 		samples = append(samples, r.samples...)
 		events = append(events, r.events...)
+		streams = append(streams, r.streams...)
 	}
 	sort.SliceStable(samples, func(i, j int) bool { return samples[i].Time.Before(samples[j].Time) })
 	sort.SliceStable(events, func(i, j int) bool { return events[i].Time.Before(events[j].Time) })
@@ -166,6 +174,7 @@ func Combine(dirs []string) (Report, error) {
 		rep.Runs = append(rep.Runs, r.info.RunID)
 	}
 	addKernel(&rep, mergeInventories(runs))
+	addStreams(&rep, info, streams)
 	rep.Pass = passOf(rep.Checks)
 	return rep, nil
 }

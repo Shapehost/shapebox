@@ -382,3 +382,48 @@ func TestOperatorCLIEvents(t *testing.T) {
 		}
 	}
 }
+
+// SEC-07 S4: suspend and resume are completion-audited, and the idle
+// controller suspends as a system actor (design §2.1) with a closed reason
+// and the issuer in details. A system actor never takes a request's session,
+// and is refused for an action that does not name it.
+func TestSuspendResumeEvents(t *testing.T) {
+	ctx := WithRequest(context.Background(), Request{UserID: "idle_controller", AuthSessionID: "sess-1", AuthnMethod: AuthnSession})
+	idle := System("idle_controller", "machine.suspend", OutcomeAccepted).Reason("idle").Target("p", "m").Operation("op").With("checkpoint_id", "c", "issuer_id", "u")
+	got := idle.fill(ctx)
+	if got.ActorKind != ActorSystem || got.ActorID != "idle_controller" || got.AuthnMethod != AuthnNone || got.AuthSessionID != "" {
+		t.Fatal("system actor", got)
+	}
+	fp := make([]byte, 32)
+	for name, e := range map[string]Event{
+		"idle suspend":        idle,
+		"max runtime suspend": idle.Reason("max_runtime"),
+		"user suspend":        User("u", "machine.suspend", OutcomeAccepted).Target("p", "m").Operation("op").With("checkpoint_id", "c"),
+		"user resume":         User("u", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op").With("checkpoint_id", "c", "retry", false),
+		"wake":                User("u", "machine.resume", OutcomeAccepted).Reason("wake").Target("p", "m").Operation("op").With("checkpoint_id", "c", "retry", true),
+		"suspend completion":  Node("n", fp, "machine.suspend", OutcomeSucceeded).Target("p", "m").Operation("op").With("receipt_sha256", "ab"),
+		"resume completion":   Node("n", fp, "machine.resume", OutcomeSucceeded).Target("p", "m").Operation("op").With("receipt_sha256", "ab"),
+		"cancel completion":   Node("n", fp, "publication.cancel", OutcomeSucceeded).Target("p", "x").Operation("op").With("receipt_sha256", "ab"),
+	} {
+		if _, err := validate(e.fill(ctx)); err != nil {
+			t.Error(name, err)
+		}
+	}
+	for name, e := range map[string]Event{
+		"system stop":            System("idle_controller", "machine.stop", OutcomeAccepted).Target("p", "m").Operation("op"),
+		"system resume":          System("idle_controller", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op"),
+		"unknown reason":         idle.Reason("bored"),
+		"wake reason on suspend": idle.Reason("wake"),
+		"suspend succeeded":      User("u", "machine.suspend", OutcomeSucceeded).Target("p", "m").Operation("op"),
+		"retry as text":          User("u", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op").With("retry", "false"),
+		"free text detail":       User("u", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op").With("checkpoint_id", "a b"),
+		"suspend node detail":    Node("n", fp, "machine.suspend", OutcomeSucceeded).Target("p", "m").Operation("op").With("checkpoint_id", "c"),
+		"resume no operation":    Node("n", fp, "machine.resume", OutcomeSucceeded).Target("p", "m").With("receipt_sha256", "ab"),
+		"cancel no operation":    Node("n", fp, "publication.cancel", OutcomeSucceeded).Target("p", "x").With("receipt_sha256", "ab"),
+		"system no actor":        System("", "machine.suspend", OutcomeAccepted).Target("p", "m").Operation("op"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Error(name, err)
+		}
+	}
+}
