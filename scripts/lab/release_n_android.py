@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Release-N Android candidate and template steps (M6-S5; opt-in, never part of LW1's Linux path).
+
+The audit's M6-S5 slice (docs/reports/m6-m7-exit-gate-audit-2026-11-30.md): an
+Android candidate built with release N's guest agent and the pinned Android kernel,
+and an Android artifact policy and template registered in the release-N
+installation. Runbook: docs/runbooks/release-n-lab02-install-tooling.md, "Opt-in
+Android steps (M6-S5)".
+
+This is a sibling of the G-N1 tool, not a change to it. It imports that tool's
+release pins (read-only) and its own Android pins below. release_n_build.py, the
+install tool, its payloads, the Linux candidate and every M5 pin are unchanged.
+Nothing here runs unless an operator calls it.
+
+Subcommands, in order:
+  plan             Mac, read-only: from B.1's R/release-n-build.json, print the B.3a
+                   host commands (input pins, build-android-rootfs.sh
+                   --persistent-android with release N's guest agent, then
+                   candidate-verify). Creates nothing.
+  candidate-verify build host, read-only, root: the ten- or eleven-file candidate
+                   contract of android_persistent_acceptance.validate_candidate,
+                   the managed BusyBox row, release N's guest agent, and a candidate
+                   other than every earlier one. Prints the pins block for the
+                   Android pin PR.
+  specs            Mac, writes: a new 0700 directory with artifact-policy.json,
+                   node-capacity.json and project-quota.json for the Android node and
+                   project, and the vmctl commands of E.3a. Refuses while any
+                   release-N or Android pin is unfilled, and unless the CP's own
+                   `vmctl user nodes` listing agrees with the targets.
+  template         Mac, writes: android-template.json from the artifact-policy-register
+                   receipt, after checking that the receipt is exactly the expected
+                   policy (pool, artifacts, manifest hash). Refuses while unpinned.
+  check-templates  Mac, read-only: the operator's `vmctl user templates` output lists
+                   the Android template with the pinned shape, no guest network and
+                   the fixed limitations block (runtime_acceptance still "pending").
+
+The Android node and project are never lab02's Linux node or the LW project: node
+capacity is one row per node and project quota one row per project (one pool), so
+writing Android values to either would replace the Linux ones. `specs` takes either
+--standalone-install (a separate release-N install whose CP serves only the Android
+node) or both Linux targets, which must differ from the Android ones. Either form is
+checked against the CP's `vmctl user nodes` listing (check_nodes). The Android node
+enrolls in its own pool, ANDROID_POOL.
+
+Python 3.9, standard library only; run with `python3 -I`. Exit 0 pass, 2 refused.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import sys
+from collections import OrderedDict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # python3 -I leaves the script directory off sys.path
+import android_managed_contract as contract  # noqa: E402
+import release_n_lab02_install as install  # noqa: E402
+
+PLACEHOLDER = install.PLACEHOLDER
+Refused = install.Refused
+SHA = re.compile(r'^[0-9a-f]{64}$')
+IDENTIFIER = re.compile(r'^[A-Za-z0-9_-]{1,128}$')        # internal/userclient identifier
+CANDIDATE_RE = re.compile(r'^candidate-[A-Za-z0-9]{6,16}$')
+DAY_RE = re.compile(r'^20[0-9]{6}$')
+
+# ---- fixed reviewed inputs (not release-specific) ------------------------------
+# The builder, pinned at this file's merge: a changed builder is a new review.
+BUILDER = 'scripts/lab/build-android-rootfs.sh'
+BUILDER_SHA = '9373ab7baf5342fd1505f5617e29cc10973bf756f524b598b35bdc9e60beb32e'
+# Its --persistent-android inputs (docs/architecture/android-persistent-startup.md and
+# android-managed-checkpoints.md); the builder itself refuses any other archive.
+ARCHIVE_SHA = 'caf4bce414d1cc0f9228a4fbfc29c0ddef6df483d5a2d5d0909b01d1cc1f78c8'
+TEXT_IME_SHA = '4fea37d592247f66c6c34127846cb097677d2bd6344cbb1bf554040abdf107de'
+BUSYBOX_SHA = 'dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14'
+KERNEL_PATH = '/var/lib/agents-cloud/artifacts/vmlinux-6.1.167-android-nft-candidate'
+KERNEL_SHA = '19d685f5d909939b8ece6716b460847dff755c10bd1d70068169d4a54df56f5f'  # hostruntime.AndroidKernelSHA256
+IMAGE_BASE = '/var/lib/agents-cloud/android-images'
+# The builder admits only these two lab VMs (lab_identity); any other Android host
+# needs a reviewed builder change first (docs/design/android-host-capacity-plan.md).
+BUILD_HOSTS = ('agents-cloud-m0-01', 'agents-cloud-m0-02')
+# Every Android candidate built before release N (other guest agents): never release N's.
+FORBIDDEN_CANDIDATES = ('candidate-328cMHLe',)
+# The managed contract's runtime shape, which the CP recognises as Android.
+SHAPE = dict(contract.SHAPE)
+SHAPE_SHA = contract.SHAPE_SHA
+
+# ---- CP registration ------------------------------------------------------------
+ANDROID_POOL = 'lab-android'
+TEMPLATE_NAME = 'release-n-android'
+CYCLES = (2, 100)
+POLICY_ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
+SPEC_FILES = ('artifact-policy.json', 'node-capacity.json', 'project-quota.json')
+
+# ---- Android pins: filled by the Android pin PR from B.3a ----------------------
+ANDROID_CANDIDATE_NAME = PLACEHOLDER
+ANDROID_CANDIDATE_PINS = {
+    'root.ext4': PLACEHOLDER,
+    'data.ext4': PLACEHOLDER,
+    'SHA256SUMS': PLACEHOLDER,
+    'android-profile.json': PLACEHOLDER,
+}
+# The snapshot bootstrap initrd the node qualifies with: a SHA-256, or '' for none
+# (RuntimeArtifacts.initrd is omitted). The placeholder refuses.
+ANDROID_INITRD_SHA = PLACEHOLDER
+ANDROID_PIN_NAMES = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.json')
+
+
+def require(condition, message):
+    if not condition:
+        raise Refused(message)
+
+
+def sha_text(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def missing_android_pins():
+    missing = []
+    if not (isinstance(ANDROID_CANDIDATE_NAME, str) and CANDIDATE_RE.match(ANDROID_CANDIDATE_NAME)) \
+            or ANDROID_CANDIDATE_NAME in FORBIDDEN_CANDIDATES:
+        missing.append('ANDROID_CANDIDATE_NAME')
+    if set(ANDROID_CANDIDATE_PINS) != set(ANDROID_PIN_NAMES):
+        missing.append('ANDROID_CANDIDATE_PINS')
+    missing.extend('ANDROID_CANDIDATE_PINS[%s]' % k for k in ANDROID_PIN_NAMES
+                   if not (isinstance(ANDROID_CANDIDATE_PINS.get(k), str) and SHA.match(ANDROID_CANDIDATE_PINS.get(k))))
+    if not (ANDROID_INITRD_SHA == '' or (isinstance(ANDROID_INITRD_SHA, str) and SHA.match(ANDROID_INITRD_SHA))):
+        missing.append('ANDROID_INITRD_SHA')
+    return missing
+
+
+def require_pins():
+    """As G-N1: every mutating step refuses until the release-N and Android pin PRs merge."""
+    missing = install.missing_pins() + missing_android_pins()
+    require(not missing, 'pins not filled (%s): %s' % (PLACEHOLDER, ','.join(missing)))
+
+
+def expected_artifacts():
+    """RuntimeArtifacts in Go field order (json.Marshal), so the manifest hash is reproducible."""
+    a = OrderedDict()
+    if ANDROID_INITRD_SHA:
+        a['initrd'] = ANDROID_INITRD_SHA
+    a['architecture'] = 'amd64'
+    a['helper'] = install.RELEASE_PINS['bin/node-agent']
+    a['firecracker'] = install.FIRECRACKER_PINS['firecracker-v1.16.0-x86_64']
+    a['jailer'] = install.FIRECRACKER_PINS['jailer-v1.16.0-x86_64']
+    a['kernel'] = KERNEL_SHA
+    a['rootfs'] = ANDROID_CANDIDATE_PINS['root.ext4']
+    a['data_disk'] = ANDROID_CANDIDATE_PINS['data.ext4']
+    return a
+
+
+def manifest_sha256(artifacts):
+    return sha_text(json.dumps(artifacts, separators=(',', ':')).encode())
+
+
+def cp_specs(cycles):
+    """The three specifications registered before the template (M3 D.7 form)."""
+    r = contract.resources(cycles)
+    policy = OrderedDict([('pool', ANDROID_POOL), ('artifacts', expected_artifacts())])
+    capacity = OrderedDict(list(r['runtime_capacity'].items()) + [('maintenance', False)])
+    quota = OrderedDict([('pool', ANDROID_POOL)] + list(r['project_quota'].items()))
+    return {'artifact-policy.json': policy, 'node-capacity.json': capacity, 'project-quota.json': quota}
+
+
+def template_spec(policy_id):
+    require(isinstance(policy_id, str) and POLICY_ID.match(policy_id), 'artifact policy ID malformed')
+    spec = OrderedDict([('name', TEMPLATE_NAME), ('pool', ANDROID_POOL), ('artifact_policy_id', policy_id),
+                        ('runtime_profile', dict(SHAPE)), ('runtime_profile_sha256', SHAPE_SHA)])
+    for key in ('vcpus', 'memory_mib', 'overhead_mib', 'disk_mib', 'snapshot_mib'):
+        spec[key] = SHAPE[key]
+    # No network_mode: the template stays isolated_no_nic (the CP's empty default);
+    # bind_profile and the observer refuse anything else for managed Android.
+    return spec
+
+
+def read_json(path, limit=1 << 20):
+    p = Path(path)
+    require(p.is_file() and not p.is_symlink(), 'not a regular file: %s' % path)
+    require(p.stat().st_size <= limit, 'file too large: %s' % path)
+    try:
+        return json.loads(p.read_text())
+    except ValueError:
+        raise Refused('not JSON: %s' % path)
+
+
+def write_new(path, text):
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as out:
+        out.write(text)
+
+
+def new_directory(path):
+    p = Path(path)
+    require(p.is_absolute(), 'output directory must be absolute')
+    require(not os.path.lexists(str(p)), 'output directory already exists: %s (never reuse a run)' % p)
+    os.mkdir(str(p), 0o700)
+    return p
+
+
+def dumps(value):
+    return json.dumps(value, indent=2) + '\n'
+
+
+# ---- plan (B.3a, Mac) ------------------------------------------------------------
+
+def release_guest_agent(release_dir):
+    """Release N's bin/guest-agent and bin/node-agent from B.1's record."""
+    record = read_json(Path(release_dir) / 'release-n-build.json')
+    files = record.get('manifest_files') if isinstance(record, dict) else None
+    require(isinstance(files, dict), 'release-n-build.json has no manifest_files')
+    agent, helper = files.get('bin/guest-agent'), files.get('bin/node-agent')
+    require(isinstance(agent, str) and SHA.match(agent), 'release N has no bin/guest-agent pin')
+    require(isinstance(helper, str) and SHA.match(helper), 'release N has no bin/node-agent pin')
+    require(isinstance(record.get('version'), str) and record['version'] not in install.FORBIDDEN_RELEASE_VERSIONS,
+            'release-n-build.json names a forbidden or missing version')
+    return record['version'], agent, helper
+
+
+def plan(release_dir, host, guest_agent, archive, text_ime):
+    require(host in BUILD_HOSTS, 'build host must be one of %s (the builder refuses any other)' % ' '.join(BUILD_HOSTS))
+    for name, path in (('--guest-agent', guest_agent), ('--archive', archive), ('--text-ime', text_ime)):
+        p = Path(path)
+        require(p.is_absolute() and str(p) == path and '..' not in p.parts, '%s must be a canonical absolute path' % name)
+    version, agent, helper = release_guest_agent(release_dir)
+    q = shlex.quote
+    checks = [(BUILDER, BUILDER_SHA), (KERNEL_PATH, KERNEL_SHA), (guest_agent, agent), (archive, ARCHIVE_SHA),
+              (text_ime, TEXT_IME_SHA), ('/usr/bin/busybox', BUSYBOX_SHA)]
+    commands = ['test "$(hostname)" = %s' % q(host)]
+    commands += ['test "$(sha256sum %s | cut -d" " -f1)" = %s' % (q(p), s) for p, s in checks]
+    commands.append('%s --persistent-android %s %s %s %s %s' % (q(BUILDER), q(guest_agent), q(archive), ARCHIVE_SHA,
+                                                                 q(text_ime), TEXT_IME_SHA))
+    commands.append('python3 -I scripts/lab/release_n_android.py candidate-verify --image-dir %s/<candidate> '
+                    '--guest-agent-sha256 %s' % (IMAGE_BASE, agent))
+    return {'step': 'B.3a', 'release_version': version, 'guest_agent_sha256': agent, 'node_agent_sha256': helper,
+            'build_host': host, 'kernel': {'path': KERNEL_PATH, 'sha256': KERNEL_SHA},
+            'inputs': {p: s for p, s in checks}, 'commands': commands,
+            'admission': 'the builder itself requires 24 GiB free on /var/lib/agents-cloud and 6 GiB available RAM; '
+                         'the candidate keeps 12 GiB (4 GiB root + 8 GiB data) plus its inputs',
+            'creates_nothing': True}
+
+
+# ---- candidate-verify (B.3a, build host) ------------------------------------------
+
+def default_validator(path, agent_sha):
+    import android_persistent_acceptance   # host-side import (lab_identity, boot_smoke, ...)
+    return android_persistent_acceptance.validate_candidate(path, agent_sha)
+
+
+def candidate_verify(image_dir, agent_sha, validator=default_validator):
+    require(isinstance(agent_sha, str) and SHA.match(agent_sha), 'guest agent SHA-256 malformed')
+    path = Path(image_dir)
+    require(str(path.parent) == IMAGE_BASE and CANDIDATE_RE.match(path.name), 'candidate must be %s/candidate-*' % IMAGE_BASE)
+    require(path.name not in FORBIDDEN_CANDIDATES, 'candidate %s predates release N' % path.name)
+    rows = validator(path, agent_sha)
+    require(isinstance(rows, dict) and rows.get('guest-agent') == agent_sha, 'candidate guest agent is not release N\'s')
+    require(rows.get('busybox') == BUSYBOX_SHA, 'managed Android needs the pinned BusyBox row (build with --persistent-android)')
+    require(rows.get('android-text-ime.apk') == TEXT_IME_SHA, 'managed text IME row differs from its pin')
+    sums = sha_text((path / 'SHA256SUMS').read_bytes())
+    pins = OrderedDict([('root.ext4', rows['root.ext4']), ('data.ext4', rows['data.ext4']), ('SHA256SUMS', sums),
+                        ('android-profile.json', rows['android-profile.json'])])
+    require(all(isinstance(v, str) and SHA.match(v) for v in pins.values()), 'candidate pins malformed')
+    return {'step': 'B.3a', 'candidate': path.name, 'guest_agent_sha256': agent_sha, 'kernel_sha256': KERNEL_SHA,
+            'pins': pins, 'rows': len(rows), 'qualified': False}
+
+
+# ---- specs and template (E.3a, Mac) -----------------------------------------------
+
+def distinct_targets(android_node, android_project, linux_node, linux_project, standalone):
+    """Either a standalone Android install, or both Linux targets named and different."""
+    for name, value in (('--android-node', android_node), ('--android-project', android_project)):
+        require(isinstance(value, str) and IDENTIFIER.match(value), '%s must be a CP identifier' % name)
+    if standalone is True:
+        require(linux_node is None and linux_project is None,
+                '--standalone-install names no Linux node or project (the CP serves only the Android node)')
+        return
+    require(standalone is False, 'standalone must be a boolean')
+    for name, value in (('--linux-node', linux_node), ('--linux-project', linux_project)):
+        require(isinstance(value, str) and IDENTIFIER.match(value),
+                '%s must be a CP identifier (or give --standalone-install)' % name)
+    require(android_node != linux_node, 'the Android node must not be the Linux node (one capacity row per node)')
+    require(android_project != linux_project, 'the Android project must not be the LW project (one quota row per project)')
+
+
+def check_nodes(listing, android_node, linux_node, standalone):
+    """The target CP's own `vmctl user nodes`, so the node rules never rest on typed IDs alone.
+
+    node-capacity-set and project-quota-set upsert one row per node and per project
+    (internal/machines/store.go). The Android node must be enrolled in ANDROID_POOL.
+    A standalone install's CP serves no node outside it, so it is not install A's CP
+    and holds neither lab02's capacity row nor the LW project's quota. Otherwise the
+    named Linux node is on this CP and outside ANDROID_POOL.
+    """
+    require(isinstance(listing, dict) and isinstance(listing.get('nodes'), list), 'nodes output malformed')
+    require('next_after' not in listing, 'nodes output is one page: give the complete `vmctl user nodes` listing')
+    pools = {}
+    for node in listing['nodes']:
+        require(isinstance(node, dict) and isinstance(node.get('id'), str) and isinstance(node.get('pool'), str),
+                'nodes output malformed')
+        require(node['id'] not in pools, 'nodes output lists node %s twice' % node['id'])
+        pools[node['id']] = node['pool']
+    require(pools.get(android_node) == ANDROID_POOL,
+            'the Android node is not enrolled in pool %s on this CP' % ANDROID_POOL)
+    if standalone:
+        others = sorted(n for n, pool in pools.items() if pool != ANDROID_POOL)
+        require(not others, '--standalone-install, but this CP serves nodes outside %s: %s'
+                % (ANDROID_POOL, ','.join(others)))
+    else:
+        require(linux_node in pools, 'the Linux node is not on this CP')
+        require(pools[linux_node] != ANDROID_POOL, 'the Linux node is in pool %s' % ANDROID_POOL)
+
+
+def write_specs(out, cycles, day, android_node, android_project, linux_node=None, linux_project=None, standalone=False,
+                nodes=None):
+    require(type(cycles) is int and cycles in CYCLES, 'cycles must be 2 or 100 (the managed contract)')
+    require(isinstance(day, str) and DAY_RE.match(day), 'DAY must be YYYYMMDD')
+    distinct_targets(android_node, android_project, linux_node, linux_project, standalone)
+    check_nodes(nodes, android_node, linux_node, standalone)
+    require_pins()
+    specs = cp_specs(cycles)
+    directory = new_directory(out)
+    digests = {}
+    for name in SPEC_FILES:
+        text = dumps(specs[name])
+        write_new(directory / name, text)
+        digests[name] = sha_text(text.encode())
+    q = shlex.quote
+    pre = 'rn-android-%s' % day
+    commands = [
+        '"$V" user artifact-policy-register "${C[@]}" "${A[@]}" --request %s-policy --spec-stdin < %s > "$E/android-policy-register.json"'
+        % (pre, q(str(directory / 'artifact-policy.json'))),
+        '"$V" user node-capacity-set "${C[@]}" "${A[@]}" --node %s --request %s-capacity --spec-stdin < %s > "$E/android-capacity-set.json"'
+        % (q(android_node), pre, q(str(directory / 'node-capacity.json'))),
+        '"$V" user project-quota-set "${C[@]}" "${A[@]}" --project %s --request %s-quota --spec-stdin < %s > "$E/android-quota-set.json"'
+        % (q(android_project), pre, q(str(directory / 'project-quota.json'))),
+        'python3 -I scripts/lab/release_n_android.py template --policy-receipt "$E/android-policy-register.json" --out %s'
+        % q(str(directory / 'template')),
+    ]
+    return {'step': 'E.3a', 'cycles': cycles, 'pool': ANDROID_POOL, 'directory': str(directory), 'spec_sha256': digests,
+            'manifest_sha256': manifest_sha256(specs['artifact-policy.json']['artifacts']),
+            'android_node': android_node, 'android_project': android_project, 'standalone_install': standalone,
+            'commands': commands}
+
+
+def check_policy_receipt(receipt):
+    require(isinstance(receipt, dict), 'policy receipt is not an object')
+    artifacts = expected_artifacts()
+    require(receipt.get('pool') == ANDROID_POOL, 'policy receipt pool is not %s' % ANDROID_POOL)
+    require(receipt.get('artifacts') == dict(artifacts), 'policy receipt artifacts differ from the pinned Android artifacts')
+    require(receipt.get('manifest_sha256') == manifest_sha256(artifacts), 'policy receipt manifest hash differs')
+    require(receipt.get('revoked_at') is None, 'policy receipt is revoked')
+    return receipt.get('id')   # template_spec() refuses a malformed ID
+
+
+def write_template(policy_receipt, out):
+    require_pins()
+    policy_id = check_policy_receipt(read_json(policy_receipt))
+    spec = template_spec(policy_id)
+    directory = new_directory(out)
+    text = dumps(spec)
+    write_new(directory / 'android-template.json', text)
+    return {'step': 'E.3a', 'artifact_policy_id': policy_id, 'template_sha256': sha_text(text.encode()),
+            'file': str(directory / 'android-template.json'),
+            'next': '"$V" user template-register "${C[@]}" "${A[@]}" --request rn-android-<DAY>-template --spec-stdin < %s'
+                    % shlex.quote(str(directory / 'android-template.json'))}
+
+
+def check_templates(templates, policy_id):
+    """Operator discovery of the Android project: exactly the Android template, as pinned."""
+    require(isinstance(policy_id, str) and POLICY_ID.match(policy_id), 'artifact policy ID malformed')
+    require(isinstance(templates, dict) and isinstance(templates.get('templates'), list), 'templates output malformed')
+    require(templates.get('can_manage') is True, 'operator discovery must report can_manage: true')
+    found = [t for t in templates['templates'] if isinstance(t, dict) and isinstance(t.get('spec'), dict)
+             and t['spec'].get('name') == TEMPLATE_NAME]
+    require(len(found) == 1, 'expected exactly one %s template, found %d' % (TEMPLATE_NAME, len(found)))
+    t = found[0]
+    spec = t['spec']
+    require(spec.get('artifact_policy_id') == policy_id, 'template is bound to another artifact policy')
+    require(spec.get('pool') == ANDROID_POOL, 'template pool is not %s' % ANDROID_POOL)
+    require(spec.get('runtime_profile') == SHAPE and spec.get('runtime_profile_sha256') == SHAPE_SHA, 'template shape differs')
+    require(spec.get('network_mode', '') == '', 'managed Android must have no guest network (isolated_no_nic)')
+    android = t.get('android')
+    require(t.get('android_actions') is True and isinstance(android, dict), 'template lacks the Android block')
+    limits = android.get('limitations')
+    require(isinstance(limits, dict) and limits.get('raw_adb') is False and limits.get('adb_exposure') == 'guest_loopback_only',
+            'Android limitations block differs')
+    require(limits.get('runtime_acceptance') == 'pending', 'runtime_acceptance changed without the reviewed promotion path')
+    return {'step': 'E.3a', 'template_id': t.get('id'), 'artifact_policy_id': policy_id,
+            'runtime_acceptance': limits['runtime_acceptance']}
+
+
+def main(argv=None, validator=default_validator):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command', required=True)
+    p = sub.add_parser('plan')
+    p.add_argument('--release-dir', required=True, help="B.1's R (holds release-n-build.json)")
+    p.add_argument('--host', required=True, help='build VM hostname: ' + ' '.join(BUILD_HOSTS))
+    p.add_argument('--guest-agent', required=True, help="release N's bin/guest-agent on the build host")
+    p.add_argument('--archive', required=True, help='the pinned ReDroid Docker archive on the build host')
+    p.add_argument('--text-ime', required=True, help='the pinned managed text IME APK on the build host')
+    p = sub.add_parser('candidate-verify')
+    p.add_argument('--image-dir', required=True)
+    p.add_argument('--guest-agent-sha256', required=True)
+    p = sub.add_parser('specs')
+    p.add_argument('--out', required=True, help='new absolute directory')
+    p.add_argument('--cycles', required=True, type=int, choices=CYCLES)
+    p.add_argument('--day', required=True)
+    for name in ('android-node', 'android-project'):
+        p.add_argument('--' + name, required=True)
+    for name in ('linux-node', 'linux-project'):
+        p.add_argument('--' + name, help='the Linux node/project the same CP serves (install A); must differ')
+    p.add_argument('--standalone-install', action='store_true',
+                   help='the CP serves only the Android node (a separate release-N install): no Linux targets')
+    p.add_argument('--nodes', required=True, help="the operator's complete `vmctl user nodes` output from the same CP")
+    p = sub.add_parser('template')
+    p.add_argument('--policy-receipt', required=True)
+    p.add_argument('--out', required=True, help='new absolute directory')
+    p = sub.add_parser('check-templates')
+    p.add_argument('--templates', required=True, help="operator's `vmctl user templates` output for the Android project")
+    p.add_argument('--policy-id', required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'plan':
+            out = plan(args.release_dir, args.host, args.guest_agent, args.archive, args.text_ime)
+        elif args.command == 'candidate-verify':
+            out = candidate_verify(args.image_dir, args.guest_agent_sha256, validator)
+        elif args.command == 'specs':
+            out = write_specs(args.out, args.cycles, args.day, args.android_node, args.android_project,
+                              args.linux_node, args.linux_project, args.standalone_install, read_json(args.nodes))
+        elif args.command == 'template':
+            out = write_template(args.policy_receipt, args.out)
+        else:
+            out = check_templates(read_json(args.templates), args.policy_id)
+    except Refused as error:
+        print(json.dumps({'refused': str(error), 'command': args.command}), file=sys.stderr)
+        return 2
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
