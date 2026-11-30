@@ -108,6 +108,7 @@ type fakeLab struct {
 	stagedReleases  int
 	stagedReleaseOK bool
 	releaseErr      error
+	onRelease       func()
 	cgroups         map[string]CgroupState
 }
 
@@ -728,6 +729,9 @@ func (h *fakeHost) ReleaseStagedNetwork(_ context.Context, staged string, want S
 	h.fwdExtra = remove(h.fwdExtra, want.HostLink)
 	h.lab.staged = nil
 	h.lab.stagedReleaseOK = true
+	if h.lab.onRelease != nil {
+		h.lab.onRelease()
+	}
 	return nil
 }
 

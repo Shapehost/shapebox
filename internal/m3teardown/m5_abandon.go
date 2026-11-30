@@ -609,11 +609,16 @@ var w5pppAbandonTransition = TransitionState{Checkpoints: 1, CheckpointsNotRetir
 // transition attempts as the shape binds (only w5ppp-i5 binds one attempt).
 func abandonTransitionSettled(t TransitionState) error {
 	want := m5Abandon().Transition
-	if t.CheckpointsNotRetired != 1 || t.ResumeRetirementsOpen != want.ResumeRetirementsOpen || t.TransitionAttemptsOpen != want.TransitionAttemptsOpen {
+	if t.CheckpointsNotRetired != 1 || t.ResumeRetirementsOpen != want.ResumeRetirementsOpen || (want.TransitionAttemptsOpen != 0 && t.TransitionAttemptsOpen != want.TransitionAttemptsOpen) {
 		return fmt.Errorf("refusing: the abandon mode tears down exactly one unretired checkpoint with %d incomplete retirement(s) and %d incomplete transition attempt(s) (found checkpoints_not_retired=%d resume_retirements_incomplete=%d transition_attempts_incomplete=%d)",
 			want.ResumeRetirementsOpen, want.TransitionAttemptsOpen, t.CheckpointsNotRetired, t.ResumeRetirementsOpen, t.TransitionAttemptsOpen)
 	}
-	t.CheckpointsNotRetired, t.ResumeRetirementsOpen, t.TransitionAttemptsOpen = 0, 0, 0
+	t.CheckpointsNotRetired, t.ResumeRetirementsOpen = 0, 0
+	if want.TransitionAttemptsOpen != 0 {
+		// Only the transitioning shape binds an incomplete attempt; every
+		// other shape refuses one through transitionSettled.
+		t.TransitionAttemptsOpen = 0
+	}
 	return transitionSettled(t)
 }
 

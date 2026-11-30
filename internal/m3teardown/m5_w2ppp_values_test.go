@@ -340,14 +340,24 @@ func TestM5CurrentIsTheW2pppInstallation(t *testing.T) {
 	for _, a := range []*Installation{InstallM5W3ppAbandon, InstallM5W3ppColdAbandon, InstallM5W3ppColdAttachAbandon} {
 		if a.Name != w2pp.Name || a.Stage != w2pp.Stage || a.DatabaseName != w2pp.DatabaseName || a.ReservedNodeID != w2pp.ReservedNodeID ||
 			a.M5.Abandon == nil || a.RunSSHDFound || len(a.M5.Pending) != 0 {
-			t.Fatalf("the M-C abandon binding %s is not the W2″ installation", a.M5.Abandon.Name)
+			t.Fatalf("an M-C abandon binding of %s is not the W2″ installation", a.Name)
 		}
+	}
+	// M-D's abandon binding is the W2‴ installation with nothing pending.
+	if md := InstallM5W5pppAbandon; md.Name != in.Name || md.Stage != in.Stage || md.DatabaseName != in.DatabaseName || md.ReservedNodeID != in.ReservedNodeID ||
+		md.BootID != in.BootID || !md.RunSSHDFound || md.M5.Abandon == nil || md.M5.Abandon.Name != "w5ppp-i5" || len(md.M5.Pending) != 0 || md.M5.Transition != w5pppAbandonTransition {
+		t.Fatalf("the M-D abandon binding is not the W2‴ installation: %+v", md)
 	}
 	// The W2′ record M-B ran with is unchanged too.
 	w2p := InstallM520261122
 	if w2p.Name != "m5-20261122" || w2p.ReservedNodeID != "4f11d9de8b85b2f0cf620a6014facd66" || w2p.DatabaseName != "ac_m5_77b353e6872a" ||
 		w2p.BootID != "d7a1d856-0f6c-4926-9782-064907e41b68" || !w2p.SSHActive || w2p.RunSSHDFound || len(w2p.M5.Pending) != 1 {
 		t.Fatalf("the W2′ install's record changed: %+v", w2p)
+	}
+	// And so is the W5 abandon binding M-B ran with (rv840's nit: re-checked).
+	if w5 := InstallM5W5Abandon; w5.Name != w2p.Name || w5.Stage != w2p.Stage || w5.DatabaseName != w2p.DatabaseName || w5.ReservedNodeID != w2p.ReservedNodeID ||
+		w5.BootID != w2p.BootID || w5.M5.Abandon == nil || w5.M5.Abandon.Name != "w5-i2" || w5.M5.Abandon.Kind != AbandonRetryable || len(w5.M5.Pending) != 0 || w5.M5.Transition != w5AbandonTransition {
+		t.Fatalf("the M-B abandon binding changed: %+v", w5)
 	}
 	for _, other := range []*Installation{InstallM520261120, InstallM5W3cAbandon, w2p, InstallM5W5Abandon, w2pp, InstallM5W3ppAbandon, InstallM5W3ppColdAbandon, InstallM5W3ppColdAttachAbandon} {
 		if in.Name == other.Name || in.Stage == other.Stage || in.DatabaseName == other.DatabaseName || in.DatabaseRole == other.DatabaseRole ||
