@@ -83,7 +83,7 @@ type sessionSurface struct {
 	prunable, order string
 	// children deletes a pruned record's dependent rows; $1 is the JSON ID list.
 	children []string
-	// tombstone selects the tombstone columns after (surface,id,...).
+	// ended is the tombstone's ended_at: the recorded end, if the table has one.
 	ended string
 }
 

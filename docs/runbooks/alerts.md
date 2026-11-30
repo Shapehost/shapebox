@@ -221,7 +221,7 @@ snapshot keep working; every API mutation and node receipt fails, and
 
 A control-plane background loop (`exec_private_purge`,
 `exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
-`metrics_snapshot`) keeps failing. Errors are never logged verbatim; the
+`session_record_retention`, `metrics_snapshot`) keeps failing. Errors are never logged verbatim; the
 journal shows the fixed line for the loop (for example `Metrics snapshot
 deferred`).
 
@@ -229,6 +229,10 @@ deferred`).
    [AgentsCloudDatabaseSnapshotStale](#agentsclouddatabasesnapshotstale).
 2. Otherwise check the database the same way. A purge loop that keeps
    failing leaves expired private exec or file payloads in place longer.
+3. If `loop="session_record_retention"` (journal line `Session record
+   retention deferred`), deleted machines' open file transfers keep counting
+   against their project and node, and ended records are not pruned. See
+   [session record retention](../session-record-retention.md#troubleshooting).
 
 ### AgentsCloudAPIErrorRateHigh
 
