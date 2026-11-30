@@ -1,0 +1,280 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+)
+
+// changeHostGeneration gives the node a new accepted qualification whose host
+// generation is its current one with change applied, and makes the node report
+// it, as an automatic requalification after a host change does. It returns the
+// new generation.
+func changeHostGeneration(t *testing.T, ctx context.Context, db *sql.DB, node string, change func(*hostruntime.HostGeneration)) string {
+	t.Helper()
+	var raw []byte
+	if e := db.QueryRowContext(ctx, `SELECT q.receipt->'host_generation' FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1`, node).Scan(&raw); e != nil {
+		t.Fatal(e)
+	}
+	var host hostruntime.HostGeneration
+	if e := json.Unmarshal(raw, &host); e != nil {
+		t.Fatal(e)
+	}
+	change(&host)
+	raw, _ = json.Marshal(host)
+	digest := sha256.Sum256(raw)
+	generation := hex.EncodeToString(digest[:])
+	requalify(t, ctx, db, node, qualificationtest.Requalification{Generation: `$2`, Receipt: `jsonb_set(q.receipt,'{host_generation}',$3::jsonb)`, Args: []any{generation, string(raw)}})
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, node, generation); e != nil {
+		t.Fatal(e)
+	}
+	return generation
+}
+
+// sameBootCPUChange makes the current host generation the checkpoint's host
+// boot, identity and architecture, with the given CPU identity: a late
+// microcode load (or another CPU identity change) without a reboot.
+func sameBootCPUChange(source checkpoint.Compatibility, cpu string) func(*hostruntime.HostGeneration) {
+	return func(h *hostruntime.HostGeneration) {
+		h.BootID, h.MachineIDHash, h.Architecture, h.CPUIdentitySHA256 = source.HostBootID, source.HostID, source.Architecture, cpu
+	}
+}
+
+// CKP-22 follow-up (rv847): a suspended RAM checkpoint whose node changed its
+// host generation within the same boot (a CPU identity change such as a late
+// microcode load, after host-stack-sanction --disarm) has a typed way back.
+// The resume is admitted only for its refusal probe, never authorized to
+// restore RAM state; the helper's refusal records resume_refused; abort and
+// cold recovery then boot the retained disks on the new generation. Every
+// other generation change keeps the plain refusal and records nothing.
+func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	collectionResumeAttempt(t, s, ctx, cert, start, "generation-suspend", nil, true)
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE machine_id=$1 AND state='suspended'`, start.MachineID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	source := r.SuspendReceipt.Manifest.Compatibility
+	oldGeneration := start.NodeGeneration
+	newCPU := strings.Repeat("c", 64)
+	if newCPU == source.CPUFingerprintSHA256 {
+		t.Fatal("fixture CPU identity")
+	}
+	var incarnations int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_incarnations WHERE machine_id=$1`, start.MachineID).Scan(&incarnations); e != nil {
+		t.Fatal(e)
+	}
+	unchanged := func(step, key string) {
+		t.Helper()
+		var ops, inc int
+		var desired, observed, state string
+		var probe sql.NullString
+		if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE action='machine.resume' AND idempotency_key=$2),(SELECT count(*) FROM machine_incarnations WHERE machine_id=$1),m.desired_state,m.observed_state,k.state,k.refusal_probe::text FROM machines m JOIN machine_checkpoints k ON k.machine_id=m.id WHERE m.id=$1`, start.MachineID, key).Scan(&ops, &inc, &desired, &observed, &state, &probe); e != nil || ops != 0 || inc != incarnations || desired != "suspended" || observed != "suspended" || state != "suspended" || probe.Valid {
+			t.Fatal(step, "refused resume changed state", ops, inc, desired, observed, state, probe, e)
+		}
+	}
+	refused := func(step string, change func(*hostruntime.HostGeneration)) {
+		t.Helper()
+		changeHostGeneration(t, ctx, db, start.NodeID, change)
+		_, _, e := s.Resume(ctx, "operator", execProject, start.MachineID, "resume-"+step)
+		if !errors.Is(e, ErrNoCapacity) {
+			t.Fatal(step, "want no_capacity", e)
+		}
+		unchanged(step, "resume-"+step)
+	}
+
+	// A reboot (any kernel change) strands the checkpoint through the boot
+	// binding: the helper's probe and abort are same-boot only (CKP-06).
+	refused("reboot", func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, newCPU)(h)
+		h.BootID = "01234567-89ab-cdef-0123-456789abcdef"
+	})
+	refused("host", func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, newCPU)(h)
+		h.MachineIDHash = strings.Repeat("a", 64)
+	})
+	refused("architecture", func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, newCPU)(h)
+		h.Architecture = "arm64"
+	})
+	// A generation change the checkpoint compatibility does not see (here the
+	// workspace identity) would never yield the helper's refusal.
+	refused("cpu-unchanged", func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, source.CPUFingerprintSHA256)(h)
+		h.WorkspaceInode++
+	})
+
+	// Every other launch condition is checked on the new generation.
+	newGeneration := changeHostGeneration(t, ctx, db, start.NodeID, sameBootCPUChange(source, newCPU))
+	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp() WHERE id=$1`, start.Template.ArtifactPolicyID); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.Resume(ctx, "operator", execProject, start.MachineID, "resume-revoked"); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("revoked policy", e)
+	}
+	unchanged("revoked", "resume-revoked")
+	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=NULL WHERE id=$1`, start.Template.ArtifactPolicyID); e != nil {
+		t.Fatal(e)
+	}
+	// The node reports a generation its current qualification is not for.
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, start.NodeID, strings.Repeat("b", 64)); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.Resume(ctx, "operator", execProject, start.MachineID, "resume-unqualified"); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("unqualified generation", e)
+	}
+	unchanged("unqualified", "resume-unqualified")
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, start.NodeID, newGeneration); e != nil {
+		t.Fatal(e)
+	}
+	// The armed CKP-22 guard still holds first: nothing is recorded.
+	h1, h2 := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	if e = hostStackHeartbeat(t, db, ctx, cert, `{"version":1,"state":"changed","baseline_sha256":"`+h1+`","current_sha256":"`+h2+`","changed_fields":["cpu"]}`); e != nil {
+		t.Fatal(e)
+	}
+	_, _, e = s.Resume(ctx, "operator", execProject, start.MachineID, "resume-held")
+	expectHostStackRefusal(t, e, hoststack.ReasonChanged)
+	unchanged("held", "resume-held")
+	// Disarmed: the node reports unbaselined.
+	if e = hostStackHeartbeat(t, db, ctx, cert, `{"version":1,"state":"unbaselined","current_sha256":"`+h2+`"}`); e != nil {
+		t.Fatal(e)
+	}
+	// An idle wake is not an explicit resume and keeps the plain refusal.
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, e = s.resumeTx(ctx, tx, "operator", execProject, start.MachineID, "idle-wake:"+r.ID, false)
+	tx.Rollback()
+	if !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("idle wake", e)
+	}
+	unchanged("idle", "idle-wake:"+r.ID)
+
+	// The explicit resume is admitted, still bound to the source generation.
+	admitted, replayed, e := s.Resume(ctx, "operator", execProject, start.MachineID, "resume-changed")
+	if e != nil || replayed {
+		t.Fatal("probe-only admission", e)
+	}
+	current := *admitted.ResumeCommand
+	if current.NodeGeneration != oldGeneration || current.CheckpointResume.Identity.NodeGenerationSHA256 != oldGeneration || current.Generation != start.Generation+1 || admitted.State != "resuming" {
+		t.Fatal("admitted attempt rebound", current.NodeGeneration, admitted.State)
+	}
+	if again, replayed, e := s.Resume(ctx, "operator", execProject, start.MachineID, "resume-changed"); e != nil || !replayed || again.ResumeCommand.SHA256() != current.SHA256() {
+		t.Fatal("admission replay", e)
+	}
+	// Fail closed: no warm launch authority on the changed generation.
+	if _, e = s.AuthorizeResume(ctx, cert, admitted.ID, current.SHA256()); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("warm resume authorized across generations", e)
+	}
+	var receipts int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_command_receipts WHERE operation_id=$1`, current.OperationID).Scan(&receipts); e != nil || receipts != 0 {
+		t.Fatal("warm resume receipt", receipts, e)
+	}
+
+	// The helper's refusal probe records resume_refused.
+	q, _, e := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
+	if e != nil {
+		t.Fatal("refusal probe", e)
+	}
+	observedCompat := q.Resume.CurrentCompatibility
+	observedCompat.CPUFingerprintSHA256 = newCPU
+	refusal := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: observedCompat, SourceExit: r.SuspendReceipt.SourceExit, OwnershipRevision: 1, ObservedAt: q.IssuedAt, Classification: hostruntime.CheckpointResumeRefusalClassification}
+	if _, _, e = s.ObserveCheckpointRefusal(ctx, cert, refusal); e != nil {
+		t.Fatal("refusal", e)
+	}
+	var observed string
+	if e = db.QueryRowContext(ctx, `SELECT observed_state FROM machines WHERE id=$1`, start.MachineID).Scan(&observed); e != nil || observed != "resume_refused" {
+		t.Fatal("resume_refused not recorded", observed, e)
+	}
+
+	// Abort, then cold recovery on the new generation.
+	aborting, _, e := s.AbortCheckpointResume(ctx, "operator", execProject, start.MachineID, "abort-changed")
+	if e != nil {
+		t.Fatal("abort", e)
+	}
+	if _, e = s.AuthorizeCheckpointAbort(ctx, cert, aborting.ID, aborting.AbortCommand.SHA256()); e != nil {
+		t.Fatal("abort authority", e)
+	}
+	fence := hostruntime.CheckpointAbortResult{Version: 1, Command: *aborting.AbortCommand, FenceSHA256: aborting.AbortCommand.FenceSHA256(), SourceExit: refusal.SourceExit, OwnershipRevision: 1, CompletedAt: aborting.AbortCommand.IssuedAt}
+	if _, _, e = s.CompleteCheckpointAbort(ctx, cert, fence); e != nil {
+		t.Fatal("abort completion", e)
+	}
+	cold, replayed, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, start.MachineID, "cold-changed", true)
+	if e != nil || replayed {
+		t.Fatal("cold recovery", e)
+	}
+	if cold.Command.NodeGeneration != newGeneration || cold.Command.CheckpointColdRecovery.Abort.Command.Resume.Identity.NodeGenerationSHA256 != oldGeneration || cold.CheckpointID != r.ID {
+		t.Fatal("cold generations")
+	}
+	// The disks are intact: the cold command boots exactly the suspended
+	// manifest's disks, and the source checkpoint and its disk charge stay held.
+	if cold.Command.CheckpointColdRecovery.Abort.Command.Resume.Manifest.SHA256() != r.SuspendReceipt.Manifest.SHA256() || cold.Command.CheckpointColdRecovery.Abort.Command.Resume.Manifest.Artifacts != r.SuspendReceipt.Manifest.Artifacts {
+		t.Fatal("cold source manifest")
+	}
+	var debt, disk int64
+	var state string
+	var cleanup sql.NullString
+	if e = db.QueryRowContext(ctx, `SELECT c.source_disk_mib,h.disk_mib,k.state,k.cleanup_command::text FROM machine_checkpoint_cold_recoveries c JOIN machine_reservations h ON h.machine_id=c.machine_id JOIN machine_checkpoints k ON k.id=c.checkpoint_id WHERE c.operation_id=$1 AND c.source_disk_released_at IS NULL AND h.released_at IS NULL AND h.disk_released_at IS NULL`, cold.OperationID).Scan(&debt, &disk, &state, &cleanup); e != nil || debt != start.ReservedDiskMiB || disk != start.ReservedDiskMiB || state != "aborted" || cleanup.Valid {
+		t.Fatal("source disks not held", debt, disk, state, cleanup, e)
+	}
+	if _, e = s.AuthorizeCheckpointCold(ctx, cert, cold.OperationID, cold.Command.SHA256()); e != nil {
+		t.Fatal("cold authority", e)
+	}
+}
+
+// A resume_retryable checkpoint (a retired claimed attempt) is not admitted
+// for a probe after a generation change: its retry ownership has no refusal
+// and abort path. It keeps the plain refusal and records nothing.
+func TestCheckpointRetryResumeAfterGenerationChangeStaysRefused(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "retry-attempt")
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE resume_operation_id=$1`, current.OperationID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	identity := current.CheckpointResume.ResumeIdentity()
+	expected := checkpoint.Ownership{Version: 1, CheckpointID: r.ID, ManifestSHA256: r.SuspendReceipt.Manifest.SHA256(), Revision: 2, Phase: "resume_claimed", SourceExit: &r.SuspendReceipt.SourceExit, Resume: &identity}
+	pin := strings.Repeat("e", 64)
+	if _, e = db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	if r, _, e = s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire", expected, pin, pin); e != nil {
+		t.Fatal(e)
+	}
+	rq, _, e := s.PrepareCheckpointResumeRetirement(ctx, cert, r.ID, r.ResumeRetirementCommand.SHA256())
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := hostruntime.CheckpointResumeRetirementPreparation{Version: 1, CommandSHA256: rq.Command.SHA256(), RequestSHA256: rq.SHA256(), SessionID: strings.Repeat("e", 32), InventorySHA256: pin, PreparedAt: rq.IssuedAt, ExpiresAt: rq.ExpiresAt}
+	if _, e = s.AuthorizeCheckpointResumeRetirement(ctx, cert, hostruntime.CheckpointResumeRetirementExecution{Command: rq.Command, Preparation: p}); e != nil {
+		t.Fatal(e)
+	}
+	result := hostruntime.CheckpointResumeRetirementResult{Version: 1, Command: rq.Command, FenceSHA256: rq.Command.FenceSHA256(), Preparation: p, QuarantineSHA256: pin, RetainedDiskMiB: 128, CompletedAt: p.PreparedAt.Add(time.Microsecond)}
+	if r, _, e = s.CompleteCheckpointResumeRetirement(ctx, cert, result); e != nil || r.State != "resume_retryable" {
+		t.Fatal("retirement", e)
+	}
+	source := r.SuspendReceipt.Manifest.Compatibility
+	changeHostGeneration(t, ctx, db, start.NodeID, sameBootCPUChange(source, strings.Repeat("c", 64)))
+	if _, _, e = s.Resume(ctx, "operator", execProject, current.MachineID, "retry-changed"); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("retry admitted after a generation change", e)
+	}
+	var ops int
+	var state string
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE action='machine.resume' AND idempotency_key='retry-changed'),k.state FROM machine_checkpoints k WHERE k.id=$1`, r.ID).Scan(&ops, &state); e != nil || ops != 0 || state != "resume_retryable" {
+		t.Fatal("refused retry changed state", ops, state, e)
+	}
+}

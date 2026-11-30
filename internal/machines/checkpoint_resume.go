@@ -48,6 +48,47 @@ func checkpointLaunchEligible(ctx context.Context, tx *sql.Tx, c Command, drainP
 	return checkpointNetworkQualified(ctx, tx, c)
 }
 
+// checkpointGenerationChangeProbeAdmissible decides whether a resume refused
+// only because the node now reports another host generation may still be
+// admitted, for its refusal probe alone. It requires, from the node's current
+// accepted qualification:
+//   - every other launch condition, checked against the current generation;
+//   - the checkpoint's host boot, host identity and architecture, which the
+//     helper's refusal probe and abort require (a reboot strands the checkpoint
+//     through the boot binding instead, CKP-06);
+//   - a CPU identity (CPU model, flags and every microcode revision) other than
+//     the checkpoint's, so the helper necessarily observes an incompatibility.
+//
+// Such an attempt can never restore RAM state on the new generation: its
+// command names the source generation, which AuthorizeResume compares with
+// the node's reported one, and the helper checks exact compatibility. It
+// returns ErrNoCapacity, the refusal the resume already had, otherwise.
+func checkpointGenerationChangeProbeAdmissible(ctx context.Context, tx *sql.Tx, c Command) error {
+	if c.CheckpointResume == nil {
+		return ErrNoCapacity
+	}
+	var reported string
+	var raw []byte
+	e := tx.QueryRowContext(ctx, `SELECT n.reported_generation,q.receipt->'host_generation' FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1 AND q.node_id=n.id AND q.generation_sha256=n.reported_generation AND q.accepted_at IS NOT NULL`, c.NodeID).Scan(&reported, &raw)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrNoCapacity
+	}
+	if e != nil {
+		return e
+	}
+	var host hostruntime.HostGeneration
+	if reported == c.NodeGeneration || json.Unmarshal(raw, &host) != nil {
+		return ErrNoCapacity
+	}
+	source := c.CheckpointResume.Manifest.Compatibility
+	if host.BootID != source.HostBootID || host.MachineIDHash != source.HostID || host.Architecture != source.Architecture || host.CPUIdentitySHA256 == source.CPUFingerprintSHA256 {
+		return ErrNoCapacity
+	}
+	current := c
+	current.NodeGeneration = reported
+	return checkpointLaunchEligible(ctx, tx, current, true)
+}
+
 // Resume creates a new assignment and generation from an exact local checkpoint.
 // It never converts an incompatible or unavailable checkpoint into a cold start.
 func (s *Store) Resume(ctx context.Context, actor, project, machine, key string) (_ CheckpointOperation, _ bool, err error) {
@@ -57,13 +98,16 @@ func (s *Store) Resume(ctx context.Context, actor, project, machine, key string)
 		return CheckpointOperation{}, false, e
 	}
 	defer tx.Rollback()
-	r, replayed, e := s.resumeTx(ctx, tx, actor, project, machine, key)
+	r, replayed, e := s.resumeTx(ctx, tx, actor, project, machine, key, true)
 	if e != nil {
 		return r, replayed, e
 	}
 	return r, replayed, tx.Commit()
 }
-func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+// probeChangedGeneration admits a probe-only attempt after a same-boot host
+// generation change (checkpointGenerationChangeProbeAdmissible). Only an
+// explicit resume passes true; an idle wake keeps the plain refusal.
+func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string, probeChangedGeneration bool) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
@@ -242,7 +286,17 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 		return empty, false, ErrConflict
 	}
 	if e = checkpointResumeEligible(ctx, tx, c); e != nil {
-		return empty, false, e
+		// CKP-22 follow-up (rv847): after a same-boot host generation change
+		// the attempt is admitted unchanged (it still names the source
+		// generation) so that the helper's refusal probe can record
+		// resume_refused, where abort and cold recovery start. Its warm
+		// authorization keeps failing the generation check above.
+		if !probeChangedGeneration || retry || !errors.Is(e, ErrNoCapacity) {
+			return empty, false, e
+		}
+		if e = checkpointGenerationChangeProbeAdmissible(ctx, tx, c); e != nil {
+			return empty, false, e
+		}
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.resume',$3,$4,$5)`, operation, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e
