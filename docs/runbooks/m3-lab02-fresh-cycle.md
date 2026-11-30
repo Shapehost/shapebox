@@ -187,6 +187,32 @@ when any of these happens:
 Never retry a mutating payload, never delete a path to make a step pass and
 never send a payload that is not committed and pinned.
 
+**Allowance: another project's parent change (from the [#469](https://github.com/ccycv/agents-cloud/pull/469)
+review).** Other projects run Docker work on the parent. In phase D's
+comparison, another project's `askio-close06-f3-{h,i}-pg` containers appeared
+and the firewall hash changed with them; the operator continued, and the
+coordinator accepted that as a deviation and asked for this allowance
+([rerun 9, finding 1](../reports/m3-lab02-step3-rerun9-2026-11-19.md#findings-for-review)).
+A parent comparison that is not equal does not stop a phase of an installed
+run (D, E or F) only when every one of these holds:
+
+- each added or removed container or systemd service carries a name of
+  another project. None is an agents-cloud, lab01 or lab02 unit, and none is a
+  lab-host test run's `<run>-pg` or `<run>-go` container;
+- apart from those names, the only difference is the firewall hash, and it
+  changed in the same interval as those containers appeared or went (Docker
+  publishes their ports);
+- lab01's `vm_uuid` is equal, and lab02 passed this phase's own checks;
+- this task sent the parent nothing but the read-only collector and SSH jumps.
+
+Record the names, the interval and both firewall hashes in the report, and list
+the delta under findings for the reviewer, who confirms or rejects the
+attribution. Attribution here rests on names only: `parent-observe.py` does not
+print a rule-level firewall diff. Any other difference stops the phase as
+above. This allowance covers this runbook only; it does not change the parent
+rule of any other runbook, and it does not apply to the teardowns (B and
+fresh-cycle 2), whose own comparison text applies.
+
 ## A. Pre-checks (before each lab window)
 
 ### A.1 Mac power state
