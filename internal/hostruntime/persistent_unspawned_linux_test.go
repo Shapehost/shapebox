@@ -754,11 +754,17 @@ func TestTransitionUnspawnedRecordChecks(t *testing.T) {
 		}
 	})
 	t.Run("live-other-process", func(t *testing.T) {
-		one, err := ownershipProcess(1)
-		if err != nil || os.Getpid() == 1 {
-			t.Skip("PID 1 identity unreadable or is this process", err)
+		// A live process that is not this one: a child we start and reap.
+		child := exec.Command("sleep", "30")
+		if err := child.Start(); err != nil {
+			t.Skip("cannot start a child process", err)
 		}
-		// The self key names PID 1, which is alive and is not this process.
+		t.Cleanup(func() { child.Process.Kill(); child.Wait() })
+		one, err := ownershipProcess(child.Process.Pid)
+		if err != nil {
+			t.Fatal("child identity", err)
+		}
+		// The self key names the child, which is alive and is not this process.
 		ctx := context.WithValue(context.Background(), spawnRefusalSelfKey{}, one)
 		if err = recoveryHelperGone(ctx, one); err == nil {
 			t.Fatal("a live helper other than this process was treated as this one")
@@ -774,4 +780,33 @@ func TestTransitionUnspawnedRecordChecks(t *testing.T) {
 			t.Fatal("a live helper accepted without the self key")
 		}
 	})
+}
+
+// Without an unspawned record, never_launched still requires the runtime
+// objects absent: CKP-108 relaxes that only for a launch with its record.
+func TestTransitionNeverWithoutRecordRequiresRuntimeObjectsAbsent(t *testing.T) {
+	if _, err := os.Stat("/.dockerenv"); err != nil {
+		t.Skip("creates /run/netns/ac-persistent-<id>: disposable container only")
+	}
+	f, c, _, _ := unspawnedNeverFixture(t, false)
+	m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+	id := c.Resume.Identity.OperationID
+	if err := removeUnspawnedRecord(m.p.Workspace, id, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll("/run/netns", 0755); err != nil {
+		t.Skip("cannot create /run/netns", err)
+	}
+	ns := filepath.Join("/run/netns", "ac-persistent-"+id)
+	if err := os.WriteFile(ns, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(ns) })
+	if _, err := unspawnedPreparation(f, c); err == nil {
+		t.Fatal("never_launched accepted a launch whose namespace remains, without an unspawned record")
+	}
+	if err := os.Remove(ns); err != nil {
+		t.Fatal(err)
+	}
+	settleUnspawnedThroughNeverLaunched(t, f, c)
 }
