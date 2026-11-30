@@ -419,4 +419,4 @@ reviewed [`lab-create-kill`](lw4-create-kill-tool.md) tool.
 | --- | --- |
 | `scripts/lab/lw_lab02/lw4-mem-balloon.sh` (mutating, lab fault injection) | `395d2925093d76fd0680950233f7fb74152067994f53fba679ba81127deb792f` |
 | `scripts/lab/lw_lab02/lw4-ops10-observe.sh` (read-only) | `7532102765739d4e4c67977959ac54698637d0e82b7f5db669edea4484c49c2d` |
-| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `64cebe512400a2f4235df9f98faf5f1881c4932d5c009fcfe2b866e91d961bf7` |
+| `scripts/lab/test_lw_lab02_lw4.py` (tests) | `668eda4068a25a18422527553e4dd52106ec74dd489e57d8034e07331f7b799d` |

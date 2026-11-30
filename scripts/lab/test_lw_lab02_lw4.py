@@ -127,9 +127,12 @@ class Balloon(unittest.TestCase):
         for k, x in (('LEAVE_MIB', '1023'), ('LEAVE_MIB', '262145'), ('LEAVE_MIB', '04096'), ('LEAVE_MIB', '4096 '), ('HOLD_S', '29'),
                      ('HOLD_S', '601'), ('RUN', 'lw7-20261201-x'), ('BOOT_ID', 'x'), ('LAB_CONFIRM', '--lab-confirm=balloon:4095:%s' % RUN),
                      ('LAB_CONFIRM', None)):
-            r = plain('lw4-mem-balloon.sh', values(**{k: x}))
+            v = values(**{k: x})
+            if k == 'LEAVE_MIB':
+                v['LAB_CONFIRM'] = '--lab-confirm=balloon:%s:%s' % (x, RUN)
+            r = plain('lw4-mem-balloon.sh', v)
             self.assertEqual((r.returncode, r.stdout.split(':')[0]), (2, 'refused'), (k, x, r.stdout))
-            self.assertIn(k, r.stdout, (k, x))
+            self.assertTrue(r.stdout.startswith('refused: ' + k), (k, x, r.stdout))
         r = plain('lw4-mem-balloon.sh', values())  # this Mac is not lab02
         self.assertEqual(r.returncode, 2)
 
@@ -148,6 +151,16 @@ class Balloon(unittest.TestCase):
         self.assertEqual(rec['verdict'], 'held')
         self.assertIn('already recorded', self.done(f.balloon(values(leave='4096')), 2))
         self.assertEqual(self.done(f.balloon(values(leave='5000', LAB_CONFIRM='--lab-confirm=balloon:5000:%s' % RUN)), 0)['filled_mib'], 3192)
+
+    def test_refuses_another_boot_or_host_before_anything_runs(self):
+        f = BalloonFixture(self, avail=8192)
+        write(f.root / 'proc/sys/kernel/random/boot_id', BOOT.replace('d', 'e', 1) + '\n')
+        self.assertIn('not the boot BOOT_ID names', self.done(f.balloon(values()), 2))
+        write(f.root / 'proc/sys/kernel/random/boot_id', BOOT + '\n')
+        write(f.root / 'etc/hostname', 'agents-cloud-m0-01\n')
+        self.assertIn('not lab02 (hostname)', self.done(f.balloon(values()), 2))
+        self.assertEqual(f.log(), [])
+        self.assertFalse((f.root / 'run').exists())
 
     def test_refuses_when_memavailable_is_already_low(self):
         f = BalloonFixture(self, avail=4300)
