@@ -89,6 +89,9 @@ func (m *PersistentManager) recoverInterruptedStart(ctx context.Context, r Recov
 	}
 	defer work.Close()
 	defer journal.Close()
+	if e = discardUncommittedRecovery(journal, r.OperationID); e != nil {
+		return zero, e
+	}
 	expected := persistentRecoveryIntent{Version: 1, Scope: "persistent_linux_recovery_intent", RecoveryRequest: r, ProfileSHA256: intent.ProfileSHA256, PreparedSHA256: hash}
 	if attribution != nil {
 		expected.Attribution, expected.AttributionSHA256 = attribution.Kind, attribution.SHA256

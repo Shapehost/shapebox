@@ -118,7 +118,9 @@ func TestN3OptionsEachStepConverge(t *testing.T) {
 					}
 					return
 				}
-				if s.converged != s.ops || len(s.windows) != 0 {
+				// A zero-length route or started record stays refused (N3
+				// keeps them); nothing else may refuse.
+				if s.converged+s.windows["poisoned-lifecycle-record"] != s.ops || len(s.windows) > 1 || (len(s.windows) == 1 && s.windows["poisoned-lifecycle-record"] == 0) {
 					t.Fatalf("%d of %d kill points converged; refusals %v", s.converged, s.ops, s.windows)
 				}
 				if s.discarded == 0 {

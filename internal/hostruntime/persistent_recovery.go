@@ -203,6 +203,9 @@ func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRe
 	}
 	defer work.Close()
 	defer journal.Close()
+	if e = discardUncommittedRecovery(journal, r.OperationID); e != nil {
+		return zero, e
+	}
 	expected := persistentRecoveryIntent{Version: 1, Scope: "persistent_linux_recovery_intent", RecoveryRequest: r, ProfileSHA256: started.ProfileSHA256, PreparedSHA256: hash}
 	name := r.OperationID + ".intent.json"
 	var existing persistentRecoveryIntent
@@ -304,6 +307,52 @@ func publishRecoveredStopped(dir, id string, status PersistentStatus) error {
 	return writeExclusive(dir, id+".stopped.json", status)
 }
 
+// recoveryUncommitted reports a zero-length record in its only safe form.
+// Any other unsafe inode is refused; a missing one is not zero-length.
+func recoveryUncommitted(dir *os.File, name string) (bool, error) {
+	var st unix.Stat_t
+	e := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if e == unix.ENOENT {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	if st.Size != 0 {
+		return false, nil
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != 0 || st.Nlink != 1 {
+		return false, ErrRecoveryRequired
+	}
+	return true, nil
+}
+
+// discardUncommittedRecovery unlinks the operation's zero-length recovery
+// intent or receipt before a replay reads them. Neither committed: the
+// intent precedes every mutation of its recovery, and the receipt precedes
+// the stopped publication, so a replay that writes them again repeats only
+// idempotent proofs and drains. Found by the N3 crash-at-each-step tests:
+// before this, a kill inside either write fenced the owner for good. Called
+// with the manager mutex and the owner lock held.
+func discardUncommittedRecovery(journal *os.File, id string) error {
+	for _, name := range []string{id + ".intent.json", id + ".receipt.json"} {
+		zero, e := recoveryUncommitted(journal, name)
+		if e != nil {
+			return e
+		}
+		if !zero {
+			continue
+		}
+		if e = durableNamespace("unlink", "recovery-uncommitted:"+name, func() error { return unix.Unlinkat(int(journal.Fd()), name, 0) }); e != nil {
+			return e
+		}
+		if e = durableSyncDirFile(journal, "recovery-uncommitted:"+name); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 // Separate namespace keeps existing lifecycle/history grammars unchanged.
 func recoveryDir(workspace string) (*os.File, *os.File, error) {
 	fd, e := unix.Open(workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -348,6 +397,14 @@ func recoveryDir(workspace string) (*os.File, *os.File, error) {
 			return bad(ErrRecoveryRequired)
 		}
 		// Validate every sibling's safe inode and canonical JSON, even on replay.
+		// A zero-length record never committed (ownershipWrite's poisoned
+		// form, or a kill inside it): recoveryUncommitted discards it on its
+		// own operation's replay.
+		if zero, e := recoveryUncommitted(dir, n); e != nil {
+			return bad(e)
+		} else if zero {
+			continue
+		}
 		var raw json.RawMessage
 		if e = ownershipRead(dir, n, &raw); e != nil {
 			return bad(e)

@@ -918,6 +918,11 @@ func (x *createInterrupt) restart() (string, error) {
 			if active, retained, e := f.usage(entries); e != nil || active != 1 || retained != 1 {
 				x.violation("discarded start intent: active=%d retained=%d err=%v, want 1 reserved", active, retained, e)
 			}
+			if x.helper != nil {
+				// The retry runs in the restarted helper.
+				x.helper = createInterruptSleeper(x.t)
+				x.in.Helper = x.helper.Process.Pid
+			}
 			status, lock, e := createInterruptRun(x.in)
 			if e != nil {
 				x.violation("retry after a discarded start intent failed: %v", e)
@@ -1178,9 +1183,10 @@ func TestCreateInterruptEveryStepConverges(t *testing.T) {
 				}
 			}
 			t.Logf("%d kill points: %d converged, refused by window %v, N3 attributions %v", len(ops), converged, windows, attributed)
-			// N3 (draft): the LNX-18 window is reached and every kill in it
-			// converges under the kernel intent (option (a)).
-			if converged != len(ops) || len(windows) != 0 {
+			// N3 (draft): the LNX-18 window and the zero-length start intent
+			// converge; only a zero-length route or started record, which N3
+			// keeps refused, may still refuse.
+			if converged+windows["poisoned-lifecycle-record"] != len(ops) || len(windows) > 1 || (len(windows) == 1 && windows["poisoned-lifecycle-record"] == 0) {
 				t.Fatalf("N3: %d of %d kill points converged, refusals %v", converged, len(ops), windows)
 			}
 			if attributed[AttributionKernelIntent] == 0 {
@@ -1667,6 +1673,13 @@ func TestCreateInterruptRestartLaunchIsNotACreate(t *testing.T) {
 	calls := 0
 	absent := interrupted.absent
 	interrupted.absent = func(ctx context.Context, p Profile, op string) error { calls++; return absent(ctx, p, op) }
+	// With N3 (a) the create left a kernel intent, so its proof is the
+	// attributed one; it counts the same.
+	unpinned := interrupted.unpinned
+	interrupted.unpinned = func(ctx context.Context, p Profile, op string, a unpinnedAttribution, drain bool) error {
+		calls++
+		return unpinned(ctx, p, op, a, drain)
+	}
 	req := RecoveryRequest{OperationID: id, CommandSHA256: hash, RecoveryID: strings.Repeat("e", 32)}
 	if _, err = m.recoverStoppedWith(context.Background(), req, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) || calls != 0 {
 		t.Fatal("an interrupted restart launch was retired as a create", err, calls)
