@@ -486,6 +486,25 @@ func TestRebootInventoryRestoreRefusesForeignImportRecords(t *testing.T) {
 			t.Fatal(name, e)
 		}
 	}
+	// foreignPair rewrites the complete attempt and its seals with one
+	// change to the pair. foreign is an inode that names neither disk.
+	foreignPair := func(t *testing.T, r *inventoryRestore, change func(*publicationPairOwnership, uint64)) {
+		t.Helper()
+		var pair publicationPairOwnership
+		read(t, r, base+importDisksMarkerName, &pair)
+		foreign := max(pair.Root.Inode, pair.Data.Inode) + 1
+		for _, n := range []string{alloc + "01.intent.json", alloc + "01.complete.json"} {
+			var a publicationAllocation
+			read(t, r, n, &a)
+			if a.Pair != pair {
+				t.Fatal(n, "names another pair than the seals")
+			}
+			change(&a.Pair, foreign)
+			restoreRewrite(t, r.root, n, a)
+		}
+		change(&pair, foreign)
+		restoreRewrite(t, r.root, base+importDisksMarkerName, pair)
+	}
 	for name, c := range map[string]struct {
 		change func(*testing.T, *inventoryRestore)
 		reason string
@@ -580,30 +599,22 @@ func TestRebootInventoryRestoreRefusesForeignImportRecords(t *testing.T) {
 		// The prepared record's own disks are bound to the files by the
 		// prepared-provenance reader, so the foreign pair is the journal's:
 		// a complete attempt and its seals naming another root disk.
+		//
+		// The foreign inode names neither disk. An increment alone is not
+		// enough: the allocator links the root disk and then the data disk,
+		// and tmpfs often gives them consecutive inodes, so root+1 can be the
+		// data disk's own inode. The journal then names one inode for both
+		// disks, and the allocation record check refuses it first, at
+		// 01.complete.json ("a pair on one inode" below pins that case).
 		"prepared disks of another pair": {func(t *testing.T, r *inventoryRestore) {
-			for _, n := range []string{alloc + "01.intent.json", alloc + "01.complete.json"} {
-				var a publicationAllocation
-				read(t, r, n, &a)
-				a.Pair.Root.Inode++
-				restoreRewrite(t, r.root, n, a)
-			}
-			var pair publicationPairOwnership
-			read(t, r, base+importDisksMarkerName, &pair)
-			pair.Root.Inode++
-			restoreRewrite(t, r.root, base+importDisksMarkerName, pair)
+			foreignPair(t, r, func(p *publicationPairOwnership, foreign uint64) { p.Root.Inode = foreign })
 		}, RecoveryRefusalRestoreRecord, base + importDisksMarkerName},
 		"prepared data disk of another pair": {func(t *testing.T, r *inventoryRestore) {
-			for _, n := range []string{alloc + "01.intent.json", alloc + "01.complete.json"} {
-				var a publicationAllocation
-				read(t, r, n, &a)
-				a.Pair.Data.Inode++
-				restoreRewrite(t, r.root, n, a)
-			}
-			var pair publicationPairOwnership
-			read(t, r, base+importDisksMarkerName, &pair)
-			pair.Data.Inode++
-			restoreRewrite(t, r.root, base+importDisksMarkerName, pair)
+			foreignPair(t, r, func(p *publicationPairOwnership, foreign uint64) { p.Data.Inode = foreign })
 		}, RecoveryRefusalRestoreRecord, base + importDisksMarkerName},
+		"a pair on one inode": {func(t *testing.T, r *inventoryRestore) {
+			foreignPair(t, r, func(p *publicationPairOwnership, _ uint64) { p.Root.Inode = p.Data.Inode })
+		}, RecoveryRefusalRestoreRecord, alloc + "01.complete.json"},
 		"prepared in another jail": {func(t *testing.T, r *inventoryRestore) {
 			var p PersistentOwnership
 			read(t, r, base+"persistent-ownership/"+owner+".prepared.json", &p)
