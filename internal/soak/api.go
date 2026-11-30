@@ -50,6 +50,10 @@ func errorCategory(err error) string {
 	if errors.As(err, &api) {
 		return "api_" + api.Code
 	}
+	var stream streamFailure
+	if errors.As(err, &stream) {
+		return "stream_" + string(stream)
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
