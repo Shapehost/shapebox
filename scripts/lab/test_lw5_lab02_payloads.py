@@ -185,6 +185,7 @@ elif argv[:2] == ['/bin/sh', '-c'] and 'echo absent' in argv[2]:
     out = 'present\n' if g['started'] else 'absent\n'
 elif argv[:2] == ['/bin/sh', '-c'] and 'systemd-run' in argv[2]:
     g['started'] = True; g['start_argv'] = argv; g['ack'] = 10
+    code = int(os.environ.get('FAKE_START_EXIT', '0'))
 elif argv[:2] == ['/bin/sh', '-c'] and argv[2] == fx.PROBE_SCRIPT:
     if not g['started']:
         code = 1
@@ -338,6 +339,14 @@ class IOWriter(unittest.TestCase):
         self.assertIn('cold boot', d['stop'])
         self.assertIn('not LW5_GUEST_BOOT_ID', self.go('stop', 2)['refused'])
 
+    def test_a_nonzero_guest_exit_or_a_writer_that_does_not_advance_is_a_stop(self):
+        d = self.go('start', 4, FAKE_START_EXIT='3')
+        self.assertIn('did not complete with exit 0 (start)', d['stop'])
+        shutil.rmtree(str(self.ev / 'io-writer'))
+        (self.fake / 'guest.json').unlink()
+        d = self.go('start', 4, FAKE_STEP='0')
+        self.assertIn('not advancing', d['stop'])
+
     def test_a_failed_call_after_the_intent_is_a_stop(self):
         self.go('start')
         (self.fake / 'vmctl_fail').write_text('1')
@@ -370,7 +379,8 @@ while True:
         open(files['disarmed'], 'x').write('disarmed'); sys.exit(0)
     if os.path.exists(os.path.join(fake, 'hit-now')):
         open(files['hit'], 'x').write('hit')
-        os.kill(pid, signal.SIGSTOP)
+        if mode != 'nostop':
+            os.kill(pid, signal.SIGSTOP)
         sys.exit(0)
     time.sleep(0.01)
 ''')
@@ -641,6 +651,20 @@ class HelperKill(unittest.TestCase):
         d = one_json(self, f.run('lw5-helper-kill.sh', kill_values('k1', 'contained-launch', vms='none')), 3)
         self.assertIn('found 0', d['boundary_unverified'])
 
+    def test_two_unlaunched_operations_or_a_helper_that_did_not_stop_are_not_killed(self):
+        f = KillFixture(self, leaves=())
+        po = f.ws / 'fleet' / OPB / 'persistent-ownership'
+        f.hit_later(before=lambda: [write(po / (op + s), '{}') for op in (OPA, OPC) for s in ('.prepared.json', '.containment.json')])
+        d = one_json(self, f.run('lw5-helper-kill.sh', kill_values('k1', 'contained-launch', vms='none')), 3)
+        self.assertIn('found 2', d['boundary_unverified'])
+        self.assertIsNone(f.proc.poll())
+        f = KillFixture(self)
+        f.hit_later()
+        d = one_json(self, f.run('lw5-helper-kill.sh', kill_values(), extra_env={'FAKE_GDB': 'nostop'}), 3)
+        self.assertIn('not stopped', d['boundary_unverified'])
+        time.sleep(0.1)
+        self.assertIsNone(f.proc.poll())
+
     def test_a_replaced_main_pid_at_the_boundary_is_not_killed(self):
         f = KillFixture(self)
         f.hit_later(before=lambda: f.unit(dict(f.running, MainPID='4242')))
@@ -680,6 +704,15 @@ class HelperKill(unittest.TestCase):
         self.assertEqual(f.kernel.real_state(), 'S')
         d = one_json(self, f.run('lw5-helper-kill.sh', kill_values(mode='continue')), 2)
         self.assertIn('already ran', d['refused'])
+        # another process (another start time) under the recorded PID is never continued
+        h = KillFixture(self)
+        h.state_dir().mkdir(parents=True)
+        write(h.state_dir() / 'k5-claim.arm.json', json.dumps(dict(arm, helper={'pid': h.proc.pid, 'start_ticks': 778})))
+        os.kill(h.proc.pid, signal.SIGSTOP)
+        time.sleep(0.2)
+        d = one_json(self, h.run('lw5-helper-kill.sh', kill_values(mode='continue')), 0)
+        self.assertEqual(d['verdict'], 'nothing_to_continue')
+        self.assertEqual(h.kernel.real_state(), 'T')
         # a finished run has nothing to continue
         g = KillFixture(self)
         g.hit_later()
@@ -877,7 +910,7 @@ line = sys.stdin.readline().strip()
 with open(os.path.join(fake, 'client.log'), 'a') as f:
     f.write(json.dumps({'stdin': line}) + '\n')
 if line == 'cancel' and behave != 'norelease':
-    emit({'event': 'released', 'transfer': {'id': t['id'], 'phase': 'released', 'receipt': {'state': 'released'}}}); sys.exit(0)
+    emit({'event': 'released', 'transfer': {'id': ('e' * 32) if behave == 'otherid' else t['id'], 'phase': 'released', 'receipt': {'state': 'released'}}}); sys.exit(0)
 sys.exit(1)
 ''')
 
@@ -960,6 +993,9 @@ class HelperBusy(unittest.TestCase):
     def test_a_failed_release_is_a_stop(self):
         d = self.go(4, FAKE_CLIENT='norelease')[-1]
         self.assertIn('not released', d['stop'])
+        shutil.rmtree(str(self.ev / 'k4'))
+        d = self.go(4, FAKE_CLIENT='otherid')[-1]
+        self.assertIn('not released', d['stop'])
 
     def test_a_signal_while_holding_cancels_and_stops(self):
         src = text('lw5_helper_busy.py')
@@ -1032,7 +1068,8 @@ elif tool == 'dmsetup':
     elif a[0] == 'load':
         if os.environ.get('FAKE_LOAD_FAIL'):
             fail('ioctl failed')
-        s['maps'][a[1]]['inactive'] = a[a.index('--table') + 1]
+        if not os.environ.get('FAKE_LOAD_NOOP'):
+            s['maps'][a[1]]['inactive'] = a[a.index('--table') + 1]
     elif a[0] == 'resume':
         m = s['maps'][a[1]]
         if m['inactive']:
@@ -1193,6 +1230,9 @@ class DmFsync(unittest.TestCase):
         d = f.go('arm', 4)
         self.assertEqual(d['verdict'], 'STOP')
         self.assertFalse(f.block()['maps'][NAME]['suspended'])
+        f.extra_env = {'FAKE_LOAD_NOOP': '1'}
+        d = f.go('arm', 4)
+        self.assertIn('not the failing table', d['stop'])
         f.extra_env = {'FAKE_BUSY': '1'}
         self.assertIn('busy', f.go('remove', 2)['refused'])
         self.assertIn(NAME, f.block()['maps'])
@@ -1210,6 +1250,19 @@ class DmFsync(unittest.TestCase):
         self.assertEqual(f.go('remove')['verdict'], 'removed')
         s = f.block()
         self.assertEqual((s['maps'], s['loops']), ({}, {}))
+
+    def test_a_partial_remove_leaves_a_foreign_mapping_and_loop_alone(self):
+        f = dm(self)
+        write(f.bin / 'mkfs.ext4', '#!/bin/sh\nexit 1\n', 0o755)
+        f.go('create', 4)
+        s = f.block()
+        s['maps'][NAME]['uuid'] = 'SOMEONE-ELSE'
+        s['loops']['/dev/loop7']['file'] = '/srv/other.img'
+        f.put(s)
+        self.assertEqual(f.go('remove')['verdict'], 'removed')
+        s = f.block()
+        self.assertEqual(s['maps'][NAME]['uuid'], 'SOMEONE-ELSE')
+        self.assertEqual(s['loops']['/dev/loop7']['file'], '/srv/other.img')
 
 
 if __name__ == '__main__':
