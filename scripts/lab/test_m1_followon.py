@@ -41,7 +41,7 @@ PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run)(?=/)')
 SECRET = 'SECRET-CERT-HASH-DO-NOT-PRINT'
 FAST = (("WAIT_S = {'cp': 60, 'node': 120, 'helper': 180}[side]", "WAIT_S = {'cp': 8, 'node': 8, 'helper': 8}[side]"),
         ('SETTLE_S = 30\n', 'SETTLE_S = 4\n'), ('START_WAIT_S = 30\n', 'START_WAIT_S = 8\n'),
-        ('int(sys.argv[4]), sys.argv[5]', 'int(sys.argv[4]) // 20, sys.argv[5]'))
+        ('int(sys.argv[4]), sys.argv[5]', 'int(sys.argv[4]) // 6, sys.argv[5]'))
 
 
 def text(name):
@@ -126,6 +126,12 @@ if a[0] == 'restart':
     else:
         if beh.get('heartbeat', True):
             journal('node-agent[%s]' % units['agents-cloud-node.service']['MainPID'], 'Heartbeat accepted', time.time() + 1.5)
+    if beh.get('smoke_vmm'):
+        r = os.environ['FAKE_ROOT']
+        os.makedirs(os.path.join(r, 'proc/5555'), exist_ok=True)
+        open(os.path.join(r, 'proc/5555/comm'), 'w').write('firecracker\n')
+        open(os.path.join(r, 'proc/5555/stat'), 'w').write('5555 (firecracker) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 999 0 0\n')
+        open(os.path.join(r, 'proc/5555/cgroup'), 'w').write('0::/system.slice/agents-cloud-helper.service/smoke\n')
     if beh.get('bump_other'):
         bump(beh['bump_other'])
     if beh.get('agent_failed'):
@@ -143,6 +149,8 @@ if a[0] == 'start':
     st = units[u]
     now = time.time()
     pid = str(int(st.get('ExecMainPID', '100') or 100) + 1000)
+    if beh.get('marker_mode'):
+        os.chmod(os.path.join(os.environ['FAKE_ROOT'], beh['marker_mode']), 0o644)
     mode = beh.get('start', 'exit77')
     st.update(ExecMainPID=pid, MainPID='0', InvocationID=os.urandom(16).hex(), ExecMainStartTimestampMonotonic=str(int(now * 1e6)))
     if mode == 'exit77':
@@ -218,7 +226,8 @@ if a[:2] == ['node', 'service-apply']:
         if beh.get('control_fails') and plan['plan_sha256'] == done['plan_sha256']:
             sys.stderr.write('host observation changed\n'); sys.exit(1)
         print(json.dumps({'status': 'SplitServicesRunning', 'plan_sha256': plan['plan_sha256'], 'journal_path': '/x',
-                          'node': {}, 'helper': {}, 'replayed': not beh.get('control_not_replayed')}, indent=2))
+                          'node': {}, 'helper': {}, 'replayed': not beh.get('control_not_replayed')}, indent=2).replace(
+                          plan['plan_sha256'], '0' * 64 if beh.get('control_other_digest') else plan['plan_sha256']))
         sys.exit(0)
     sys.stderr.write(beh.get('apply_error', 'split service installation requires explicit recovery') + '\n')
     sys.exit(1)
@@ -299,9 +308,12 @@ class Fixture:
     def behave(self, b):
         write(self.fake / 'behaviour.json', json.dumps(b))
 
-    def vmm(self, pid=4242, leaf='9' * 32):
+    def vmm(self, pid=4242, leaf='9' * 32, cls='persistent'):
         write(self.root / ('proc/%d/comm' % pid), 'firecracker\n')
         write(self.root / ('proc/%d/stat' % pid), '%d (firecracker) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777 0 0\n' % pid)
+        write(self.root / ('proc/%d/cgroup' % pid), '0::/system.slice/agents-cloud-helper.service/%s\n' % (cls + '/' + leaf if cls == 'persistent' else cls))
+        if cls != 'persistent':
+            return
         (self.root / 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent' / leaf).mkdir(parents=True, exist_ok=True)
 
     def journal(self, ident, message, at=None):
@@ -396,7 +408,7 @@ class Refusals(unittest.TestCase):
             v = dict(good, **{key: bad})
             r = plain('m1f-restart.sh', v)
             self.assertEqual(r.returncode, 2, (key, bad, r.stdout))
-            self.assertTrue(r.stdout.startswith('refused: '), r.stdout)
+            self.assertTrue(r.stdout.startswith('refused: %s' % key), (key, r.stdout))
         v = dict(good)
         del v['LAB_CONFIRM']
         self.assertEqual(plain('m1f-restart.sh', v).returncode, 2)
@@ -426,6 +438,21 @@ class Refusals(unittest.TestCase):
             r = plain('m1f-installer-negative.sh', dict(good, **{key: bad}))
             self.assertEqual(r.returncode, 2, (key, r.stdout))
             self.assertNotIn('run as root', r.stdout)
+
+    def test_wrong_confirmation_on_lab02_changes_nothing(self):
+        f = Fixture(self)
+        f.vmm()
+        for name, v in (('m1f-restart.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'SIDE': 'cp', 'NODE': NODE,
+                                            'LAB_CONFIRM': '--lab-confirm=restart:node:%s:%s' % (NODE, RUN)}),
+                        ('m1f-revoked.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'NODE': NODE, 'MODE': 'start',
+                                            'LAB_CONFIRM': '--lab-confirm=start-revoked:%s:%s' % (NODE, RUN + 'x')}),
+                        ('m1f-installer-negative.sh', {'BOOT_ID': BOOT, 'RUN': RUN, 'CASE': 'apply-digest', 'VMCTL_SHA': 'a' * 64,
+                                                       'PLAN_SHA': 'b' * 64, 'LAB_CONFIRM': '--lab-confirm=apply-digest:x'})):
+            r = f.run(name, v)
+            self.assertEqual(r.returncode, 2, name)
+            self.assertTrue(r.stdout.startswith('refused: LAB_CONFIRM must be exactly'), (name, r.stdout))
+        self.assertEqual(f.calls(), [])
+        self.assertFalse(f.state().exists())
 
     def test_wrong_host_uuid_boot_and_user(self):
         f = Fixture(self)
@@ -477,6 +504,31 @@ class Restart(unittest.TestCase):
         self.assertEqual(f.load_units()['agents-cloud-helper.service'], before['agents-cloud-helper.service'])
         self.assertNotIn(SECRET, r.stdout)
 
+    def test_a_smoke_vmm_is_not_a_machine(self):
+        f = Fixture(self)
+        f.vmm(pid=77, cls='smoke')
+        r = f.run('m1f-restart.sh', self.values('cp'))
+        self.assertIn('no live machine', doc(r)['refused'])
+        f = self.live()
+        f.behave({'smoke_vmm': True})
+        d = doc(f.run('m1f-restart.sh', self.values('cp')))
+        self.assertEqual(d['verdict'], 'pass', d)
+        self.assertEqual(len(d['vmm_after']), 2)
+        f = Fixture(self)
+        f.behave({'smoke_vmm': True})
+        d = doc(f.run('m1f-restart.sh', self.values('helper')))
+        self.assertEqual(d['verdict'], 'pass', d)
+
+    def test_helper_fails_with_a_machine_after(self):
+        f = Fixture(self)
+        orig = (f.bin / 'systemctl').read_text()
+        write(f.bin / 'systemctl', orig.replace("    if beh.get('smoke_vmm'):", "    if a[1] == 'agents-cloud-helper.service':\n"
+              "        os.makedirs(os.path.join(os.environ['FAKE_ROOT'], 'sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent/' + '1' * 32))\n"
+              "    if beh.get('smoke_vmm'):"), 0o755)
+        d = doc(f.run('m1f-restart.sh', self.values('helper')))
+        self.assertEqual(d['verdict'], 'fail')
+        self.assertFalse(d['checks']['no_machine_after'])
+
     def test_node_needs_a_passing_cp_record(self):
         f = self.live()
         r = f.run('m1f-restart.sh', self.values('node'))
@@ -526,7 +578,7 @@ class Restart(unittest.TestCase):
         for u in ('agents-cloud-helper.service', 'agents-cloud-node.service'):
             self.assertNotEqual(after[u]['MainPID'], before[u]['MainPID'])
         self.assertEqual(after['agents-cloud-control-plane.service'], before['agents-cloud-control-plane.service'])
-        self.assertIn('no_vmm_after', d['checks'])
+        self.assertTrue(d['checks']['no_machine_after'])
 
     def test_failures(self):
         cases = (({'heartbeat': False}, 'cp', 'observed'), ({'agent_failed': True}, 'cp', 'no_failure_lines'),
@@ -560,6 +612,7 @@ class Restart(unittest.TestCase):
         d = doc(r)
         self.assertEqual(d['verdict'], 'fail')
         self.assertFalse(d['checks']['health_200'])
+        self.assertFalse(d['checks']['observed'])
 
     def test_refusals_on_host_state(self):
         f = self.live()
@@ -680,19 +733,29 @@ class Revoked(unittest.TestCase):
         self.stop_later(f, 0.5, loop, (('node-agent[200]', 'node agent failed: control-plane request failed'),
                                         ('systemd[1]', 'agents-cloud-node.service: Scheduled restart job, restart counter is at 1.')))
         d = doc(self.watch(f))
-        self.assertEqual(d['verdict'], 'fail')
+        self.assertEqual(d['verdict'], 'fail', d)
         self.assertFalse(d['checks']['exit_sample'])
         self.assertFalse(d['checks']['no_failure_lines'])
         self.assertTrue(d['settle']['restarted'])
 
     def test_watch_exit_sample_fields(self):
         for bad in ({'ExecMainStatus': '1', 'Result': 'exit-code'}, {'Result': 'exit-code'}, {'NRestarts': '1'},
-                    {'ExecMainCode': '2', 'ExecMainStatus': '9'}, {'ActiveState': 'failed', 'SubState': 'failed'}):
+                    {'ExecMainCode': '2', 'ExecMainStatus': '9'}, {'ActiveState': 'failed', 'SubState': 'failed'},
+                    {'ExecMainStatus': '0'}, {'ExecMainCode': '2'}):
             f = self.fixture()
             self.stop_later(f, 0.5, dict(self.CLEAN, **bad), self.LINES)
             d = doc(self.watch(f))
             self.assertFalse(d['checks']['exit_sample'], bad)
             self.assertEqual(d['verdict'], 'fail', bad)
+
+    def test_watch_restart_counter_or_start_limit_line_fails(self):
+        for line in ('agents-cloud-node.service: Scheduled restart job, restart counter is at 1.',
+                     'agents-cloud-node.service: Start request repeated too quickly.'):
+            f = self.fixture()
+            self.stop_later(f, 0.5, self.CLEAN, self.LINES + (('systemd[1]', line),))
+            d = doc(self.watch(f))
+            self.assertTrue(d['checks']['exit_sample'])
+            self.assertFalse(d['checks']['no_failure_lines'], line)
 
     def test_watch_needs_the_revocation_line(self):
         f = self.fixture()
@@ -780,6 +843,13 @@ class Revoked(unittest.TestCase):
             d = doc(self.start(f))
             self.assertEqual(d['verdict'], 'fail', beh)
             self.assertFalse(d['checks'][check], (beh, d['checks']))
+        f = self.fixture()
+        self.stopped(f)
+        f.behave({'start': 'exit77', 'marker_mode': str((f.data / 'service-agent/revoked.json').relative_to(f.root))})
+        d = doc(self.start(f))
+        self.assertEqual(d['marker_before']['mode'], '0600')
+        self.assertEqual(d['marker']['mode'], '0644')
+        self.assertFalse(d['checks']['marker'])
         f = self.fixture()
         self.stopped(f)
         f.behave({'start': 'noisy'})
@@ -893,7 +963,8 @@ class InstallerNegative(unittest.TestCase):
                                     ({'apply_damage': True}, 'fail', 'unchanged'),
                                     ({'apply_error': 'host observation changed'}, 'inconclusive', 'refused_recovery_required'),
                                     ({'control_fails': True}, 'inconclusive', 'control_replayed'),
-                                    ({'control_not_replayed': True}, 'inconclusive', 'control_replayed')):
+                                    ({'control_not_replayed': True}, 'inconclusive', 'control_replayed'),
+                                    ({'control_other_digest': True}, 'inconclusive', 'control_replayed')):
             f = self.fixture()
             f.behave(beh)
             r = f.run('m1f-installer-negative.sh', self.values(f))
@@ -1007,7 +1078,7 @@ elif action == 'delete':
 elif action == 'node-revoke':
     s['revoked'] = s.get('revoked', 0) + 1
     save()
-    print(json.dumps({'node_id': flags['--node'], 'state': 'Revoked'}))
+    print(json.dumps(s.get('revoke_answer', {'node_id': flags['--node'], 'revoked': True, 'reason': flags.get('--reason')})))
 else:
     sys.exit(9)
 '''
@@ -1172,11 +1243,17 @@ class MacTool(unittest.TestCase):
 
     def test_config_validation(self):
         good = self.conf()
-        for over in ({'ORIGIN': 'https://lab02:18443'}, {'NODE': NODE[:-1]}, {'RUN': 'm1-20261202-a'}, {'VMCTL_SHA': '0' * 64},
-                     {'LOG_DIR': 'log'}, {'USER_STATE': str(self.dir / 'admin')}, {'CA_FILE': str(self.dir / '../x/ca.pem')}):
+        self.assertEqual(self.tool('precheck').returncode, 0)
+        for over, word in (({'ORIGIN': 'https://lab02:18443'}, 'ORIGIN'), ({'ORIGIN': 'http://127.0.0.1:18443'}, 'ORIGIN'),
+                           ({'NODE': NODE[:-1]}, 'NODE'), ({'RUN': 'm1-20261202-a'}, 'RUN'), ({'VMCTL_SHA': '0' * 64}, 'VMCTL_SHA'),
+                           ({'LOG_DIR': 'log'}, 'LOG_DIR'), ({'USER_STATE': str(self.dir / 'admin')}, 'USER_STATE'),
+                           ({'CA_FILE': str(self.dir / '../x/ca.pem')}, 'CA_FILE')):
             self.config(dict(good, **over))
             r = self.tool('status')
             self.assertEqual(r.returncode, 2, over)
+            self.assertIn(word, r.stderr, over)
+        self.config(good)
+        self.assertEqual(self.tool('status').returncode, 0)
         self.config(good, extra='EXTRA=1\n')
         self.assertIn('unknown config key', self.tool('status').stderr)
         self.config(good, extra='NODE=%s\n' % NODE)
@@ -1233,6 +1310,32 @@ class MacTool(unittest.TestCase):
         self.assertEqual(self.record('revoke')['outcome'], 'uncertain')
         self.vm(fail={})
         self.assertEqual(self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible').returncode, 2)
+
+    def test_revoke_needs_the_revoked_answer(self):
+        self.vm(revoke_answer={'node_id': NODE, 'revoked': False})
+        r = self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible')
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.record('revoke')['outcome'], 'uncertain')
+        self.setUp()
+        self.vm(revoke_answer={'node_id': OTHER, 'revoked': True})
+        self.tool('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible')
+        self.assertEqual(self.record('revoke')['outcome'], 'uncertain')
+
+    def test_helper_rediscovery_needs_ready_and_smoke(self):
+        for node, word in (({'state': 'Validating'}, 'node not ready'), ({'linux_smoke_current': False}, 'linux smoke not current')):
+            self.setUp()
+            self.to_running()
+            self.assertEqual(self.tool('delete').returncode, 0)
+            self.vm(machines=[self.machine(desired_state='deleted', observed_state='deleted', runtime_current=False)],
+                    operations={'8' * 32: 'succeeded', '6' * 32: 'succeeded'})
+            self.assertEqual(self.tool('settled', '--wait', '5').returncode, 0)
+            s = self.vm()
+            s['node'].update(node)
+            self.vm(s)
+            time.sleep(2.1)
+            r = self.tool('rediscovered', 'helper', '--restarted-at', self.restart_at(2), '--wait', '1')
+            self.assertEqual(r.returncode, 1, node)
+            self.assertEqual(self.record('rediscovered-helper')['after']['mismatch'], [word])
 
     def test_revoked_verify(self):
         self.assertEqual(self.tool('revoked', '--wait', '1').returncode, 2)

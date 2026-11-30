@@ -9,7 +9,7 @@
 #
 # SIDE and the one unit it restarts:
 #   cp      agents-cloud-control-plane.service. Needs a live machine (a firecracker
-#           or jailer process and a leaf under the helper's persistent cgroup).
+#           or jailer process in a leaf of the helper's persistent cgroup).
 #   node    agents-cloud-node.service only (never the helper). Needs a live machine
 #           and this RUN's passing cp record.
 #   helper  agents-cloud-helper.service. The node unit has Requires= on it, so
@@ -37,8 +37,9 @@
 #           node main PID after the restart.
 # Pass also needs: the identity still names NODE; NRestarts=0 on the restarted
 # unit(s); the units it did not restart kept their main PID and invocation; for
-# cp and node the same VMM processes (PID and start time) before and after; for
-# helper no VMM process after; no `node agent failed`, revocation, restart-counter
+# cp and node the same machine VMM processes (PID and start time, in the helper's
+# persistent cgroup) before and after; for helper no machine VMM and no persistent
+# leaf after (a qualification smoke microVM may run after a helper restart); no `node agent failed`, revocation, restart-counter
 # or start-limit line since the restart.
 # Output: one JSON document (bounded), also kept as restart-<SIDE>.result.json.
 # Exit 0 pass, 1 fail, 2 refused, 4 observer error. It never prints a journal
@@ -165,7 +166,12 @@ def units():
 
 
 def vmms():
-    """[[pid, comm, start time in ticks]] of every firecracker or jailer process."""
+    """[[pid, comm, start time in ticks, cgroup class]] of every firecracker or jailer process.
+
+    The class is `persistent` for a process in a leaf of the helper's persistent
+    cgroup (a machine), `smoke` in its smoke cgroup (a qualification microVM,
+    which may start or end at any time), `unknown` if the cgroup is unreadable,
+    else `other`. Every class blocks a helper restart."""
     out = []
     for name in sorted(os.listdir(PROC), key=lambda n: (len(n), n)):
         if not name.isdigit():
@@ -178,8 +184,17 @@ def vmms():
             start = stat.rsplit(')', 1)[1].split()[19]
         except (OSError, IndexError):
             continue
-        out.append([int(name), comm, start])
+        try:
+            cg = read('%s/%s/cgroup' % (PROC, name), 4096).decode('utf-8', 'replace')
+        except OSError:
+            cg = ''
+        cls = 'unknown' if not cg else 'persistent' if '/agents-cloud-helper.service/persistent/' in cg else 'smoke' if '/agents-cloud-helper.service/smoke' in cg else 'other'
+        out.append([int(name), comm, start, cls])
     return out[:64]
+
+
+def machines(vmm):
+    return [v for v in vmm if v[3] == 'persistent']
 
 
 def leaves(group):
@@ -276,7 +291,7 @@ def main():
     persistent = leaves(HELPER_CG + '/persistent')
     smoke = smoke_procs()
     doc.update(vmm_before=vmm_before, persistent_leaves_before=persistent, smoke_procs_before=smoke)
-    if side in ('cp', 'node') and not (vmm_before and persistent):
+    if side in ('cp', 'node') and not (machines(vmm_before) and persistent):
         refuse('no live machine: R2 restarts cp and node with a VMM running (none found)')
     if side == 'helper' and (vmm_before or persistent or smoke):
         refuse('a VMM, a persistent leaf or a smoke process exists: a helper restart would end it (D6); delete and settle first')
@@ -352,9 +367,9 @@ def main():
         'no_failure_lines': counts is not None and not any(n(counts, k) for k in ('agent_failed', 'revoked', 'restart_counter', 'start_limit')),
     }
     if side in ('cp', 'node'):
-        checks['vmm_kept'] = bool(vmm_before) and vmm_after == vmm_before
+        checks['vmm_kept'] = bool(machines(vmm_before)) and machines(vmm_after) == machines(vmm_before)
     else:
-        checks['no_vmm_after'] = not vmm_after
+        checks['no_machine_after'] = not machines(vmm_after) and not doc['persistent_leaves_after']
         checks['node_running'] = running(after[NODE_UNIT])
     if side == 'cp':
         checks['health_200'] = health() == '200'

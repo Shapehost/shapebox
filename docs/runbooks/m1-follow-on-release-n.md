@@ -112,21 +112,23 @@ sent once.
    Pass: `"verdict":"pass"`. That means: one `systemctl restart` of
    `agents-cloud-control-plane.service`; `/healthz` 200; a new CP main PID;
    `NRestarts=0`; node and helper kept their main PID and invocation; the same
-   VMM processes (PID and start time); a node heartbeat line after the restart;
+   machine VMM processes (PID and start time, in the helper's `persistent`
+   cgroup; a qualification smoke microVM may come and go); a node heartbeat line after the restart;
    no failure, revocation or restart-counter line. Copy `restart_at`.
 4. `L rediscovered cp --restarted-at <restart_at> --wait 300`. Pass: exit 0, no
    `mismatch`.
 5. Node-agent restart: the same as 3 with `SIDE=node` (it refuses without step
    3's passing record). Pass: `verdict` `pass`, with a new agent main PID and a
    heartbeat line **of that PID** after the restart, the helper unchanged, the
-   same VMM processes.
+   same machine VMM processes.
 6. `L rediscovered node --restarted-at <restart_at> --wait 300`. Pass: exit 0.
 7. `L delete`, `L settled --wait 600`. Cleanup is never skipped: run `delete`
    after any failure of 2–6 once the machine exists.
 8. *Optional, drained node (D6 (a)).* Helper restart: the same as 3 with
    `SIDE=helper` (it refuses while any VMM, persistent leaf or smoke process
    exists). systemd also restarts the agent (`Requires=`). Pass: `verdict`
-   `pass`, with new helper and agent main PIDs, no VMM, and a heartbeat of the
+   `pass`, with new helper and agent main PIDs, no machine VMM and no persistent leaf
+   (a qualification smoke microVM may run), and a heartbeat of the
    new agent. Then `L rediscovered helper --restarted-at <restart_at> --wait
    900`. Pass: NODE Ready, `linux_smoke_current: true`, a heartbeat after the
    restart, the plan still settled. The record keeps the reported generation
@@ -200,8 +202,9 @@ Never re-enroll the same identity.
 
    Wait until `systemctl show` polling has begun (10 s), then:
 3. `L revoke --node $NODE --confirm $NODE --acknowledge-irreversible`. This
-   runs `vmctl user node-revoke --reason decommission` once. An error is
-   recorded as `uncertain` and is **never** retried. Go to 4 either way.
+   runs `vmctl user node-revoke --reason decommission` once. Pass needs the
+   answer `{"node_id": NODE, "revoked": true}`. An error or any other answer
+   is recorded as `uncertain` and is **never** retried. Go to 4 either way.
 4. Wait for the watch to finish. Pass: `"verdict":"pass"`:
    - `exit_sample`, taken within 0.25 s of the exit, before systemd can
      collect the unit: `ExecMainCode=1`, `ExecMainStatus=77`,

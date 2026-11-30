@@ -39,8 +39,10 @@ its own `outcome` (pass or fail), so every outcome is kept. Steps:
   revoke --node N --confirm N --acknowledge-irreversible
                             R4, IRREVERSIBLE, once: NODE ready, its plan settled,
                             PROJECT without a live machine; then `vmctl user
-                            node-revoke --reason decommission`. A vmctl error is
-                            recorded as `uncertain`; it is never retried.
+                            node-revoke --reason decommission`; pass needs the
+                            answer {"node_id": NODE, "revoked": true}. A vmctl
+                            error or another answer is recorded as `uncertain`;
+                            it is never retried.
   revoked [--wait S]        NODE is Revoked in the inventory, and its
                             last_heartbeat does not advance across two reads at
                             least S seconds apart (default 120).
@@ -609,7 +611,10 @@ def step_revoke(s, node_arg, confirm, acknowledged):
                       reason='vmctl did not confirm; never retried: run `revoked` to learn the state')
         s.write('revoke', record)
         return 1
-    record.update(outcome='pass', response_keys=sorted(out)[:20])
+    ok = out.get('node_id') == c['NODE'] and out.get('revoked') is True
+    record.update(outcome='pass' if ok else 'uncertain', response={k: out.get(k) for k in ('node_id', 'revoked', 'reason')})
+    if not ok:
+        record['reason'] = 'vmctl answered without revoked: true for NODE; never retried: run `revoked` to learn the state'
     return s.write('revoke', record)
 
 
