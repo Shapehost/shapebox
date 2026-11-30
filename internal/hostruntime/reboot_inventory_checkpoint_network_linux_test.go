@@ -432,6 +432,10 @@ func TestRebootInventoryCheckpointNetworkRecordRules(t *testing.T) {
 		{"unknown_id", func(k *checkpointNetworkCase) {
 			k.files[checkpointNetworkPath(k.owner, "NOT-AN-ID", "ack")] = file(k.journal["ack"], 0600, 0)
 		}, func(k *checkpointNetworkCase) string { return checkpointNetworkPath(k.owner, "NOT-AN-ID", "ack") }},
+		{"extra_suffix", func(k *checkpointNetworkCase) {
+			name := k.path("ack") + ".tmp"
+			k.files[name] = file(k.journal["ack"], 0600, 0)
+		}, func(k *checkpointNetworkCase) string { return k.path("ack") + ".tmp" }},
 		{"short_name", func(k *checkpointNetworkCase) {
 			name := "fleet/" + k.owner + "/" + checkpointNetworkFamily + "/" + k.id + ".json"
 			k.files[name] = file(k.journal["ack"], 0600, 0)
@@ -496,6 +500,17 @@ func TestRebootInventoryCheckpointNetworkRecordRules(t *testing.T) {
 		}, func(k *checkpointNetworkCase) string { return k.path("active") }},
 		{"active_stage", func(k *checkpointNetworkCase) {
 			// A proof for another staged claim than the request names.
+			p := k.proof
+			p.Stage.ClaimSHA256 = strings.Repeat("8", 64)
+			p.Request.ClaimSHA256 = p.Stage.ClaimSHA256
+			p.Acknowledgement.RequestSHA256 = p.Request.SHA256()
+			p.Activation.Stage = p.Stage
+			k.journal["active"], _ = json.Marshal(p)
+		}, func(k *checkpointNetworkCase) string { return k.path("active") }},
+		{"active_stage_unfinished", func(k *checkpointNetworkCase) {
+			// The same proof for another staged claim, before the result
+			// exists: not a writer state either.
+			delete(k.resumed, k.id)
 			p := k.proof
 			p.Stage.ClaimSHA256 = strings.Repeat("8", 64)
 			p.Request.ClaimSHA256 = p.Stage.ClaimSHA256
