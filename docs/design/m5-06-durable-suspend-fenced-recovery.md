@@ -4,8 +4,8 @@ Status: **Proposed.** This is a design only. This PR changes no code, migration,
 on-disk format. Decisions that belong to the human owner are in §10, and every section that
 depends on one is marked **HUMAN**.
 
-Base: `codex/network-retention-integration` at `b70c904d` (#831 merged). Every `path:line`
-citation is against that commit.
+Base: `codex/network-retention-integration` at `b70c904d` (#831 merged), re-checked at `4e7d8ff5`.
+Every `path:line` citation is against `4e7d8ff5`.
 
 Gap: the M5 exit gate asks for "fenced same-class host recovery. Ambiguous runtime ownership
 blocks recovery; database epochs alone are not fencing" (`docs/implementation-tracker.md:496`).
@@ -152,7 +152,7 @@ the independent-host proof.
   owner gates (`docs/lab-evidence-plan.md:59`, `:69`). LW18 needs H-HOST and has no runbook
   (`docs/lab-evidence-plan.md:117`).
 - The 23 Nov owner answer to D-01 is "VMs only". The brief recommends renting a host only when
-  the two-host gates are the last beta blockers (`docs/decisions-brief.md:324-325`).
+  the two-host gates are the last beta blockers (`docs/decisions-brief.md:373`).
 
 ## 2. Durable checkpoint upload
 
@@ -271,7 +271,7 @@ Plan §14 asks for snapshot authentication and encryption, or an explicit trust 
 notes that "memory snapshots can contain application secrets"
 (`firecracker-orchestrator-implementation-plan.md:446`). SEC-03 is a proposed beta blocker
 (`docs/security/findings-register.md:131`). The brief recommends a trust statement for beta and
-encryption before GA (`docs/decisions-brief.md:161-166`). This design therefore:
+encryption before GA (`docs/decisions-brief.md:194-199`). This design therefore:
 
 - **ships v1 with `protection.mode = "none"` only**. Durable admission refuses with
   `durable_protection_unconfigured` unless the operator has recorded an acknowledgement of the
@@ -283,7 +283,7 @@ encryption before GA (`docs/decisions-brief.md:161-166`). This design therefore:
     cannot be swapped, reordered or truncated;
   - object digests over ciphertext, so integrity still holds before decryption;
   - the data key wrapped by a CP-held key-encryption key (D-04 wrapping keys,
-    `docs/decisions-brief.md:68`) and handed to the target inside its import command, wrapped to
+    `docs/decisions-brief.md:101`) and handed to the target inside its import command, wrapped to
     the target node. Custody, rotation and backup of that key (plan §13: back up "the key
     material needed to decrypt snapshots", `firecracker-orchestrator-implementation-plan.md:435`)
     are Q4;
@@ -741,8 +741,8 @@ The machine stays on T with K still durable, and the restore can be re-admitted.
 | Old helper on new on-disk records (downgrade) | unknown families and ownership version 3 make the projection and the reboot inventory refuse. This fails closed |
 | Mixed DCM versions | a reader refuses an unknown DCM version or `protection.mode` (§2.5) |
 
-**Migration** (one, at the next free number at merge time; `0086` at this base, after
-`migrations/0085_reboot_node_held_snapshot_fence.sql`):
+**Migration** (one, at the next free number at merge time; `0087` at this base, after
+`migrations/0086_reboot_deleted_owner_collection.sql`):
 
 - `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` (immutable once set);
