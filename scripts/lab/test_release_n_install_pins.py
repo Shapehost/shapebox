@@ -292,7 +292,8 @@ class ReleaseNInstallPins(unittest.TestCase):
         self.assertFalse(set(ANDROID_FILES) & set(FILES))
 
     def test_android_rows_are_exact_and_unfilled_pins_fail_when_not_awaiting(self):
-        row = '| `%s` (M6-S5) | `%s` |' % (ANDROID_FILES[1], PLACEHOLDER)
+        # The row as it stands (the placeholder now, the file's SHA-256 after the Android pin PR).
+        row = '| `%s` (M6-S5) | `%s` |' % (ANDROID_FILES[1], android_rows(self.text)[ANDROID_FILES[1]])
         self.assertEqual(self.text.count(row), 1)
         with self.assertRaisesRegex(AssertionError, 'rows .* != files'):
             android_rows(self.text.replace(row + '\n', ''))
