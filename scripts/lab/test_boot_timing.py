@@ -308,6 +308,23 @@ class ProfileTests(Fixture):
             bt.load_profile(self.profile, os.getuid())
 
 
+class DeviceTests(Fixture):
+    @unittest.skipUnless(os.path.isdir('/dev/shm') and os.access('/dev/shm', os.W_OK), 'needs /dev/shm')
+    def test_artifact_on_another_mount_refused(self):
+        if os.stat('/dev/shm').st_dev == os.stat(self.host.base).st_dev:
+            self.skipTest('/dev/shm shares the test mount')
+        other = Path(tempfile.mkdtemp(dir='/dev/shm'))
+        self.addCleanup(shutil.rmtree, other, True)
+        k = other / 'vmlinux'
+        k.write_bytes(self.kernel.read_bytes())
+        k.chmod(0o644)
+        self.profile = self.write_profile(kernel={'path': str(k), 'sha256': sha(k)})
+        code, exc, rec = self.main(pairs='1')
+        self.assertIsInstance(exc, bt.Refusal)
+        self.assertIn('kernel must be on the project mount', str(exc))
+        self.assertEqual(self.jailer_calls(), [])
+
+
 class PureTests(unittest.TestCase):
     def test_classify(self):
         full, none, part = (10, 10), (0, 10), (4, 10)
@@ -420,10 +437,14 @@ class RunTests(Fixture):
         initrd = self.host.base / 'artifacts' / 'initrd'
         initrd.write_bytes(b'i' * 100)
         initrd.chmod(0o644)
-        self.profile = self.write_profile(initrd={'path': str(initrd), 'sha256': sha(initrd)})
+        self.profile = self.write_profile(initrd={'path': str(initrd), 'sha256': sha(initrd)}, vcpu_count=2, mem_size_mib=1024)
         code, exc, rec = self.main(pairs='1')
         self.assertEqual(code, 0, rec)
+        a = self.jailer_calls()[0]['argv']
+        self.assertEqual([a[i + 1] for i, x in enumerate(a) if x == '--cgroup'],
+                         [f'memory.max={(1024 + 512) * 1024**2}', 'cpu.max=200000 100000', 'pids.max=64'])
         cfg = self.jailer_calls()[0]['config']
+        self.assertEqual(cfg['machine-config'], {'vcpu_count': 2, 'mem_size_mib': 1024})
         self.assertEqual(cfg['boot-source']['initrd_path'], '/initrd')
         self.assertIn('initrd', self.jailer_calls()[0]['files'])
         self.assertEqual({r['input'] for r in rec['samples'][1]['residency']}, {'kernel', 'initrd', 'drive:data', 'clone:root', 'firecracker'})
