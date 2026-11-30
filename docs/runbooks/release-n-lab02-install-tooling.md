@@ -92,8 +92,9 @@ The install tool pins the same value as `MIGRATION_LIST_SHA256`.
 The tool is derived from G3 and changes only what LW1 C.2 lists:
 
 - the release, candidate and migration pins of release N (all `<pinned at merge>`
-  until the C pin PR). G3's releases A, A2, A3 and A4, and every M3 and M5
-  candidate, are refused;
+  until the C pin PR). Every M5 release (G3's A, A2, A3, A4 and the H.1 targets
+  B, B2, B3, B4; all are still on lab02), and every M3 and M5 candidate, are
+  refused;
 - `cp-prepare` also installs `bin/control-plane-recovery` (pinned, 0755);
 - a new read-only `upgrade-check` step. It runs
   `/opt/agents-cloud/bin/control-plane-recovery upgrade-check --config /etc/agents-cloud/control-plane.json --timeout 30s`
@@ -162,7 +163,8 @@ The pin test also checks consistency with the existing pins, without changing th
 - the unit and sysusers pins of the new tool, G3 and `release_n_build.py` are
   equal;
 - G3 and its five payloads still equal their M5 pin rows;
-- the forbidden lists cover G3's release and candidates;
+- the forbidden lists cover G3's release and candidates, and every M5 release
+  dir (`release-m3-<rev8>-<day>`) that the M5 runbook names;
 - the payload directory holds exactly the listed payloads;
 - G3's own test stays at its M5 pin, and fails only on the allow-listed source
   drift, which is empty today (next section).
@@ -174,8 +176,10 @@ runbook's pins table. REV_S4 step 6b (#799, merged `254175f3`) re-pinned it for
 release A4, together with the tool (`784d3044…`). The test reads Go source text
 from the tree it runs in. On the base it runs 74 tests and none fail.
 `test_release_n_install_pins.py` pins both values, so each M5 re-pin of G3 shows
-up here and needs a release-N follow-up. That follow-up adds G3's new release to
-`FORBIDDEN_RELEASE_VERSIONS`, takes the new pins, and re-checks the allow-list.
+up here and needs a release-N follow-up. That follow-up adds the new M5 pair (for
+REV_S5: A5 and B5) to `FORBIDDEN_RELEASE_VERSIONS`, takes the new pins, and
+re-checks the allow-list. The pin test fails until it does: on G3's new
+`RELEASE_VERSION`, and on any new release dir in the M5 runbook.
 
 The allow-list `G3_SOURCE_DRIFT` covers a source spelling that a later merge
 changed without changing behaviour, while the test file stays at its pin.
@@ -190,8 +194,9 @@ this check) failed two tests. #587 renamed the observer argument in
 `internal/localhelper/server.go` (R6, [REV_S review](m5-rev-s-review.md) E8).
 #657 (`67abea4d`) moved `!evidence.NetworkRebind` in
 `internal/machines/checkpoint_network.go` into
-`qualificationRebindProof`/`sessionRebindProof`. Since REV_S3 step 6b
-(`9869f64f`, #623), G3's test binds both spellings.
+`qualificationRebindProof`/`sessionRebindProof`. Since REV_S3 step 6b (#623:
+`22e108b2` for the observer, `9869f64f` for the rebind guard), G3's test binds
+both spellings.
 
 ## Opt-in Android steps (M6-S5)
 

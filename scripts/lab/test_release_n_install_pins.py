@@ -10,7 +10,8 @@
 - The payload directory holds exactly the listed payloads.
 - Existing pins are not changed: G3 and its payloads equal their M5 rows; the unit
   and sysusers pins agree across G3, the new tool and the B.1 helper; the new
-  tool's forbidden lists cover G3's releases and candidates.
+  tool's forbidden lists cover every M5 release the M5 runbook names (A and B of
+  each pair) and G3's candidates.
 
 The test is its own file so that pinning does not change a pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
@@ -301,6 +302,14 @@ class ReleaseNInstallPins(unittest.TestCase):
         forbidden = re.search(r'^FORBIDDEN_CANDIDATES = \(([^)]*)\)', self.tool, re.M | re.S).group(1)
         g3_forbidden = re.search(r'^FORBIDDEN_CANDIDATES = \(([^)]*)\)', self.g3, re.M | re.S).group(1)
         self.assertIn("'%s'" % version, forbidden_versions)
+        # Every M5 release (A and B of each REV_S/REV_T pair) is named in the M5 runbook
+        # by its lab02 dir release-m3-<rev8>-<day>. A new pair (REV_S5: A5, B5) fails here
+        # until it is forbidden too. The lower bound keeps a silent regex miss visible.
+        m5_versions = {'v0.0.0-lab+m5.' + rev for rev in
+                       re.findall(r'\brelease-m3-([0-9a-f]{8})-20[0-9]{6}\b', M5_RUNBOOK.read_text(encoding='utf-8'))}
+        self.assertGreaterEqual(len(m5_versions), 8, sorted(m5_versions))
+        listed = set(re.findall(r"'([^']+)'", forbidden_versions))
+        self.assertEqual(m5_versions - listed, set())
         for name in re.findall(r"'(candidate-[A-Za-z0-9]+)'", g3_forbidden) + [candidate]:
             self.assertIn("'%s'" % name, forbidden, name)
 
