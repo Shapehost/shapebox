@@ -7,7 +7,9 @@ jailer/Firecracker and times each serial mark from VMM launch. Image preparation
 boot. A cold sample drops the node's page cache after preparation; a cached
 sample follows its cold sample with no drop. fincore residency of every boot
 input is recorded just before launch, and a sample whose residency contradicts
-its label is kept but marked invalid. Prints one m0-boot-timing/v1 receipt and
+its label is kept but marked invalid. A cached sample must find every input at
+least as resident as right after the previous boot reached ready, so a kernel
+the VMM reads only in part (ELF loadable segments) still counts as cached. Prints one m0-boot-timing/v1 receipt and
 keeps it, with each sample's serial log, under the report directory.
 
 Run as root on a pinned lab (lab_identity.py). See
@@ -201,24 +203,32 @@ def load_profile(path, trusted_uid=0):
 
 
 def boot_inputs(prof):
-    """(label, source path, residency expectation for a cached sample)."""
-    items = [('kernel', prof['kernel'][0], 'full')]
+    """(label, source path) of every input that can stay cached between samples."""
+    items = [('kernel', prof['kernel'][0])]
     if prof['initrd']:
-        items.append(('initrd', prof['initrd'][0], 'full'))
+        items.append(('initrd', prof['initrd'][0]))
     for d in prof['drives']:
         if d['mode'] == 'shared-ro':
-            items.append(('drive:' + d['id'], d['path'], 'some'))
+            items.append(('drive:' + d['id'], d['path']))
     return items
 
 
-def classify(kind, observations):
-    """True when the residency observed before launch matches the label."""
-    for label, (res, size), want in observations:
+def classify(kind, observations, floor=None):
+    """True when the residency observed before launch matches the label.
+
+    Cold: every input has no resident bytes. Cached: every input has at least
+    the bytes it had right after the previous boot reached ready (`floor`,
+    label to bytes), and the kernel and initrd, which the VMM reads before the
+    guest runs, are resident. The VMM loads only an ELF kernel's loadable
+    segments, so "fully resident" would wrongly reject an unstripped kernel;
+    the floor checks what a boot actually reads. A cached sample with no floor
+    is never verified."""
+    if kind == 'cached' and floor is None:
+        return False
+    for label, (res, size) in observations:
         if kind == 'cold' and res != 0:
             return False
-        if kind == 'cached' and want == 'full' and res < size:
-            return False
-        if kind == 'cached' and want == 'some' and res == 0:
+        if kind == 'cached' and (res < floor.get(label, size) or (res == 0 and label in ('kernel', 'initrd'))):
             return False
     return True
 
@@ -283,8 +293,10 @@ class Serial(threading.Thread):
             self.ready.set()
 
 
-def sample(host, prof, run_id, kind, report_dir, fc, jailer, into):
-    """Runs one sample and appends its record to `into` before any effect."""
+def sample(host, prof, run_id, kind, report_dir, fc, jailer, into, floor=None):
+    """Runs one sample and appends its record to `into` before any effect.
+
+    `floor` is the previous sample's resident_after_ready (cached samples)."""
     index = len(into)
     sid = f'{run_id}-{index:03d}-{kind}'
     work = host.base / 'runs' / run_id / sid
@@ -327,11 +339,11 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into):
             host.drop_caches()
             rec['drop_seconds'] = round(time.monotonic() - t, 6)
         expectations = boot_inputs(prof)
-        watched = [p for _, p, _ in expectations] + clones + [fc]
+        watched = [p for _, p in expectations] + clones + [fc]
         res = host.residency(watched)
-        labelled = [(label, p) for label, p, _ in expectations] + [('clone:' + c.stem, c) for c in clones] + [('firecracker', fc)]
+        labelled = expectations + [('clone:' + c.stem, c) for c in clones] + [('firecracker', fc)]
         rec['residency'] = [{'input': label, 'resident_bytes': res[str(p)][0], 'size_bytes': res[str(p)][1]} for label, p in labelled]
-        rec['cache_state_verified'] = classify(kind, [(label, res[str(p)], want) for label, p, want in expectations])
+        rec['cache_state_verified'] = classify(kind, [(label, res[str(p)]) for label, p in expectations], floor)
         mem_max = (prof['mem_size_mib'] + 512) * 1024**2
         cmd = [str(jailer), '--id', sid, '--exec-file', str(fc), '--uid', str(UID), '--gid', str(UID),
                '--chroot-base-dir', str(work), '--netns', '/run/netns/' + sid,
@@ -353,6 +365,8 @@ def sample(host, prof, run_id, kind, report_dir, fc, jailer, into):
             missing = [n for n, _ in prof['marks'] if n not in reader.seen]
             if missing:
                 raise RuntimeError('marks missing before ready: ' + ','.join(missing))
+            after = host.residency([p for _, p in expectations])
+            rec['resident_after_ready'] = {label: after[str(p)][0] for label, p in expectations}
             t = time.monotonic()
             proc.terminate()
             proc.wait(timeout=10)
@@ -460,7 +474,8 @@ def locked(opts, host):
     try:
         for pair in range(opts.pairs):
             for kind in ('cold', 'cached'):
-                sample(host, prof, run_id, kind, report_dir, fc, jailer, receipt['samples'])
+                floor = receipt['samples'][-1].get('resident_after_ready') if kind == 'cached' else None
+                sample(host, prof, run_id, kind, report_dir, fc, jailer, receipt['samples'], floor)
         receipt['passed'] = len(receipt['samples']) == 2 * opts.pairs and all(s['valid'] for s in receipt['samples'])
     except BaseException as exc:
         receipt['error'] = repr(exc)

@@ -7,7 +7,8 @@ Nothing here boots a VM. The jailer is a fake Python script that reads the jail
 the tool prepared, records which boot inputs it "read" into a fake page cache
 (a JSON set of inode keys), creates a fake cgroup and prints serial lines.
 `fincore`, `cp` and `ip` are fakes first on PATH; fincore reports an input as
-fully resident exactly when its inode is in the fake cache. The Host subclass
+resident exactly when its inode is in the fake cache: fully, or up to
+FAKE_RES_CAP bytes (a VMM that reads only an ELF kernel's loadable segments). The Host subclass
 replaces identity, filesystem type, owner, chown and the cache drop only.
 """
 import fcntl
@@ -79,10 +80,12 @@ import json, os, sys
 a = sys.argv[1:]
 assert a[:4] == ['--json', '--bytes', '--output', 'RES,SIZE,FILE'], a
 keys = set(map(tuple, json.load(open(os.environ['FAKE_CACHE']))))
+cap = int(os.environ.get('FAKE_RES_CAP', '0')) or None
 rows = []
 for p in a[4:]:
     st = os.stat(p)
-    rows.append({'res': str(st.st_size if (st.st_dev, st.st_ino) in keys else 0), 'size': st.st_size, 'file': p})
+    res = min(st.st_size, cap or st.st_size) if (st.st_dev, st.st_ino) in keys else 0
+    rows.append({'res': str(res), 'size': st.st_size, 'file': p})
 print(json.dumps({'fincore': rows}))
 '''
 
@@ -329,13 +332,22 @@ class DeviceTests(Fixture):
 class PureTests(unittest.TestCase):
     def test_classify(self):
         full, none, part = (10, 10), (0, 10), (4, 10)
-        self.assertTrue(bt.classify('cold', [('kernel', none, 'full'), ('drive:d', none, 'some')]))
-        self.assertFalse(bt.classify('cold', [('kernel', none, 'full'), ('drive:d', (1, 10), 'some')]))
-        self.assertTrue(bt.classify('cached', [('kernel', full, 'full'), ('drive:d', part, 'some')]))
-        self.assertTrue(bt.classify('cached', [('kernel', (12, 10), 'full')]))
-        self.assertFalse(bt.classify('cached', [('kernel', (9, 10), 'full')]))
-        self.assertFalse(bt.classify('cached', [('kernel', full, 'full'), ('drive:d', none, 'some')]))
+        self.assertTrue(bt.classify('cold', [('kernel', none), ('drive:d', none)]))
+        self.assertFalse(bt.classify('cold', [('kernel', none), ('drive:d', (1, 10))]))
         self.assertTrue(bt.classify('cold', []))
+        floor = {'kernel': 4, 'drive:d': 4}
+        self.assertTrue(bt.classify('cached', [('kernel', part), ('drive:d', part)], floor))
+        self.assertTrue(bt.classify('cached', [('kernel', full), ('drive:d', full)], floor))
+        self.assertFalse(bt.classify('cached', [('kernel', (3, 10)), ('drive:d', part)], floor))
+        self.assertFalse(bt.classify('cached', [('kernel', part), ('drive:d', (3, 10))], floor))
+        self.assertFalse(bt.classify('cached', [('kernel', part)], None))
+        self.assertFalse(bt.classify('cached', [('kernel', full)], None))  # no previous boot: never verified
+        self.assertFalse(bt.classify('cached', [('kernel', part)], {}))  # no floor for an input: it must be full
+        self.assertTrue(bt.classify('cached', [('kernel', full)], {}))
+        # a drive the cold boot never read before ready may stay unread; the kernel and initrd may not
+        self.assertTrue(bt.classify('cached', [('kernel', part), ('drive:d', none)], {'kernel': 4, 'drive:d': 0}))
+        self.assertFalse(bt.classify('cached', [('kernel', none)], {'kernel': 0}))
+        self.assertFalse(bt.classify('cached', [('initrd', none)], {'initrd': 0}))
 
     def test_nearest_rank_stats(self):
         v = list(range(100, 0, -1))
@@ -401,6 +413,7 @@ class RunTests(Fixture):
             else:
                 self.assertEqual(res['kernel'], (5000, 5000))
                 self.assertEqual(res['drive:data'], (3000, 3000))
+            self.assertEqual(s['resident_after_ready'], {'kernel': 5000, 'drive:data': 3000})
             self.assertTrue((self.host.base / 'reports' / rec['run_id'] / (s['id'] + '.serial.log')).read_bytes().startswith(b'Linux version'))
         self.assertEqual(rec['summary']['cold']['valid_samples'], 2)
         self.assertEqual(rec['summary']['cached']['marks_seconds']['ready']['count'], 2)
@@ -458,6 +471,19 @@ class RunTests(Fixture):
         self.assertFalse(rec['samples'][2]['cache_state_verified'])
         self.assertFalse(rec['passed'])
         self.assertEqual(rec['summary']['cold']['invalid_samples'], 1)
+
+    def test_partly_read_kernel_counts_as_cached(self):
+        # Firecracker reads only an ELF kernel's loadable segments, so a cached
+        # kernel need not be fully resident; it must keep what the boot read.
+        os.environ['FAKE_RES_CAP'] = '1000'
+        self.addCleanup(os.environ.pop, 'FAKE_RES_CAP', None)
+        code, exc, rec = self.main(pairs='1')
+        self.assertEqual(code, 0, json.dumps(rec, indent=1))
+        cold, cached = rec['samples']
+        self.assertEqual(cold['resident_after_ready'], {'kernel': 1000, 'drive:data': 1000})
+        res = {r['input']: r['resident_bytes'] for r in cached['residency']}
+        self.assertEqual((res['kernel'], res['drive:data']), (1000, 1000))
+        self.assertTrue(cached['cache_state_verified'] and cached['valid'])
 
     def test_cached_sample_without_cached_kernel_is_invalid(self):
         os.environ['FAKE_MODE'] = 'nocache'

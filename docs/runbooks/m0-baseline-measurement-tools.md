@@ -46,15 +46,21 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
    - *Residency:* `fincore` for the kernel, initrd, `shared-ro` drives, clones
      and the Firecracker binary, just before launch. A cold sample needs every
      kernel, initrd and `shared-ro` input at 0 resident bytes. A cached sample
-     needs the kernel and initrd fully resident and each `shared-ro` drive
-     partly resident. Otherwise `cache_state_verified` is false and the sample
-     is **invalid**. It stays in the receipt but is left out of the summary.
+     needs each of them at least as resident as right after the previous
+     (cold) boot reached ready (`resident_after_ready`), and the kernel and
+     initrd resident at all. It does not need them fully resident: Firecracker
+     loads only an ELF kernel's loadable segments, so the symbol tables of an
+     unstripped `vmlinux` are never read. Otherwise `cache_state_verified` is
+     false and the sample is **invalid**. It stays in the receipt but is left
+     out of the summary.
    - *Launch:* the jailer with the `boot_smoke.py` shape (UID/GID 61000, its
      own network namespace, cgroup v2 child with `memory.max` = guest RAM +
      512 MiB, `cpu.max` = vCPUs × 100 ms per 100 ms, `pids.max=64`). The serial
      console is read through a pipe. Each line is timestamped when read, and
      the first line that holds each mark's literal sets
-     `marks_seconds[name]`, measured from just before launch.
+     `marks_seconds[name]`, measured from just before launch. Once the ready
+     mark is seen, `fincore` runs again on the kernel, initrd and `shared-ro`
+     drives (`resident_after_ready`) before teardown starts.
    - *Ready* is the last mark. A missing earlier mark, a VMM exit, more than
      2 MiB of serial output or the profile deadline fails the sample. Marks
      seen out of order complete the sample but make it invalid.
@@ -115,7 +121,7 @@ and printed on stdout. Each sample's console log sits beside it as
 - **Inputs:** the runtime pins, and the profile (path, SHA-256 and every
   input digest).
 - **`samples[]`:** `kind`, `prepare_seconds`, `drop_seconds`, `residency[]`,
-  `cache_state_verified`, `marks_seconds`, `marks_in_order`,
+  `cache_state_verified`, `resident_after_ready`, `marks_seconds`, `marks_in_order`,
   `teardown_seconds`, `completed`, `valid`, `cleanup_verified`, and `error`
   if any.
 - **`summary`:** per kind, the count of valid and invalid samples, and
@@ -129,6 +135,9 @@ and printed on stdout. Each sample's console log sits beside it as
   The parent still caches the guest disk, so a nested "cold" sample is cold
   only for the node. The receipt says so (`parent_cache_controlled=false`).
   Real cold figures need dedicated hardware (LW18).
+- The cache drop is node-wide: it evicts every process's clean page cache,
+  and it is the tool's one effect outside its own jails, namespaces and
+  cgroups. Run it on an otherwise idle node.
 - Marks are first-seen times of serial lines. Console buffering in the guest
   adds an unmeasured delay. The guest kernel's own timestamps can be added as a
   mark literal if the image prints them.
