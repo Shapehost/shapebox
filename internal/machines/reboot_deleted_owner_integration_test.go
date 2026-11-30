@@ -295,12 +295,24 @@ func testDeletedOwnerRegistration(t *testing.T, f *rebootDeletedCP) {
 			g.Nodes = append(g.Nodes, hostruntime.RecoveryGraphNode{Kind: kind, OwnerOperationID: owner, Path: path, Identity: hostruntime.ObjectIdentity{Device: 1, Inode: 140}, Mode: 0600, Links: 1, Size: 512, ContentSHA256: f.digest()})
 		})
 	}
-	for _, tc := range []struct {
+	type tamperCase struct {
 		name            string
 		graph           hostruntime.RecoveryGraph
 		tamper, restore []string
 		reason          string
-	}{
+	}
+	payload := func(set string) string {
+		return `UPDATE outbox_events SET payload=jsonb_set(payload,` + set + `) WHERE operation_id='` + f.head.OperationID + `' AND event_type='operation.requested' AND operation_revision=0`
+	}
+	consistent := func(name string, change func(*hostruntime.DeleteReceipt)) tamperCase {
+		r := f.receipt
+		change(&r)
+		raw, _ := json.Marshal(r)
+		sum := sha256.Sum256(raw)
+		digest := hex.EncodeToString(sum[:])
+		return tamperCase{name: name, graph: digestGraph(digest), tamper: []string{`UPDATE machine_deletions SET runtime_receipt=` + sqlJSON(t, r) + `,receipt_sha256=decode('` + digest + `','hex') WHERE machine_id='` + machine + `'`}, restore: []string{restoreReceipt}, reason: RebootRefusalDeletionReceiptMismatch}
+	}
+	cases := []tamperCase{
 		{name: "deletion-not-completed", graph: f.graph, tamper: []string{`UPDATE machine_deletions SET completed_at=NULL,receipt_sha256=NULL,runtime_receipt=NULL,completion=NULL WHERE machine_id='` + machine + `'`}, restore: []string{`UPDATE machine_deletions SET completed_at=clock_timestamp(),completion='{}',runtime_receipt='` + strings.ReplaceAll(runtimeReceipt, "'", "''") + `'::jsonb,receipt_sha256=decode('` + f.digest() + `','hex') WHERE machine_id='` + machine + `'`}, reason: RebootRefusalDeletionPending},
 		{name: "machine-not-deleted", graph: f.graph, tamper: []string{`UPDATE machines SET observed_state='stopped' WHERE id='` + machine + `'`}, restore: []string{`UPDATE machines SET observed_state='deleted' WHERE id='` + machine + `'`}, reason: RebootRefusalDeletionPending},
 		{name: "compute-not-released", graph: f.graph, tamper: []string{`UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id='` + machine + `'`}, restore: []string{`UPDATE machine_reservations SET compute_released_at=released_at WHERE machine_id='` + machine + `'`}, reason: RebootRefusalDeletionPending},
@@ -320,7 +332,16 @@ func testDeletedOwnerRegistration(t *testing.T, f *rebootDeletedCP) {
 		{name: "deletion-other-node", graph: f.graph, tamper: []string{`UPDATE machine_deletions SET node_id='node-b' WHERE machine_id='` + machine + `'`}, restore: []string{`UPDATE machine_deletions SET node_id='node-a' WHERE machine_id='` + machine + `'`}, reason: RebootRefusalDeletedOwnerGeneration},
 		{name: "reservation-other-node", graph: f.graph, tamper: []string{`UPDATE machine_reservations SET node_id='node-b' WHERE machine_id='` + machine + `'`}, restore: []string{`UPDATE machine_reservations SET node_id='node-a' WHERE machine_id='` + machine + `'`}, reason: RebootRefusalDeletedOwnerGeneration},
 		{name: "machine-other-node", graph: f.graph, tamper: []string{`UPDATE machines SET node_id='node-b' WHERE id='` + machine + `'`}, restore: []string{`UPDATE machines SET node_id='node-a' WHERE id='` + machine + `'`}, reason: RebootRefusalDeletedOwnerGeneration},
-		{name: "head-command-other-generation", graph: f.graph, tamper: []string{`UPDATE outbox_events SET payload=jsonb_set(payload,'{node_generation_sha256}','"` + strings.Repeat("0", 64) + `"') WHERE operation_id='` + f.head.OperationID + `' AND event_type='operation.requested' AND operation_revision=0`}, restore: []string{`UPDATE outbox_events SET payload=jsonb_set(payload,'{node_generation_sha256}','"` + f.head.NodeGeneration + `"') WHERE operation_id='` + f.head.OperationID + `' AND event_type='operation.requested' AND operation_revision=0`}},
+		{name: "head-command-other-generation", graph: f.graph, tamper: []string{`UPDATE outbox_events SET payload=jsonb_set(payload,'{node_generation_sha256}','"` + strings.Repeat("0", 64) + `"') WHERE operation_id='` + f.head.OperationID + `' AND event_type='operation.requested' AND operation_revision=0`}, restore: []string{`UPDATE outbox_events SET payload=jsonb_set(payload,'{node_generation_sha256}','"` + f.head.NodeGeneration + `"') WHERE operation_id='` + f.head.OperationID + `' AND event_type='operation.requested' AND operation_revision=0`}, reason: RebootRefusalDeletedOwnerGeneration},
+		{name: "head-command-other-machine", graph: f.graph, tamper: []string{payload(`'{machine_id}','"` + strings.Repeat("9", 32) + `"'`)}, restore: []string{payload(`'{machine_id}','"` + machine + `"'`)}, reason: RebootRefusalDeletedOwnerGeneration},
+		{name: "head-command-differs", graph: f.graph, tamper: []string{payload(`'{template,name}','"tampered"'`)}, restore: []string{payload(`'{template,name}','"` + f.head.Template.Name + `"'`)}, reason: RebootRefusalDeletionReceiptMismatch},
+		{name: "machine-owner-operation-differs", graph: f.graph, tamper: []string{`UPDATE machines SET operation_id=repeat('9',32) WHERE id='` + machine + `'`}, restore: []string{`UPDATE machines SET operation_id='` + f.owner.OwnerOperationID + `' WHERE id='` + machine + `'`}},
+		// Self-consistent stored receipts: the digest and the graph follow
+		// each one, so only the field comparison refuses.
+		consistent("receipt-other-head", func(r *hostruntime.DeleteReceipt) { r.OriginalOperationID = strings.Repeat("9", 32) }),
+		consistent("receipt-other-delete", func(r *hostruntime.DeleteReceipt) { r.DeleteOperationID = strings.Repeat("9", 32) }),
+		consistent("receipt-other-command", func(r *hostruntime.DeleteReceipt) { r.CommandSHA256 = strings.Repeat("9", 64) }),
+		consistent("receipt-invalid", func(r *hostruntime.DeleteReceipt) { r.DisksRemoved = false }),
 		{name: "never-on-old-generation", graph: f.graph, tamper: []string{`UPDATE machine_incarnations SET node_generation_sha256=repeat('0',64) WHERE machine_id='` + machine + `'`}, restore: []string{`UPDATE machine_incarnations SET node_generation_sha256='` + f.input.Registration.OldGenerationSHA256 + `' WHERE machine_id='` + machine + `'`}, reason: RebootRefusalDeletedOwnerGeneration},
 		{name: "storage-receipt-recorded", graph: f.graph, tamper: []string{`UPDATE machine_reservations SET disk_released_at=released_at,reboot_storage_release_receipt='{}'::jsonb WHERE machine_id='` + machine + `'`}, restore: []string{`UPDATE machine_reservations SET disk_released_at=NULL,reboot_storage_release_receipt=NULL WHERE machine_id='` + machine + `'`}, reason: RebootRefusalDeletedOwnerCollected},
 		{name: "machine-reboot-fenced", graph: f.graph, tamper: []string{rebootCleanedFenceTamper(machine)}, restore: []string{`DELETE FROM machine_reboot_retirements WHERE operation_id=repeat('f',32)`}, reason: RebootRefusalDeletedOwnerCollected},
@@ -347,7 +368,11 @@ func testDeletedOwnerRegistration(t *testing.T, f *rebootDeletedCP) {
 		{name: "second-pair", graph: extra(f.owner.OwnerOperationID, hostruntime.RebootDeletedOwnerRecordPath(f.owner.OwnerOperationID, strings.Repeat("9", 32), "receipt"), "result"), reason: RebootRefusalDeletionReceiptMismatch},
 		{name: "cleanup-record-beside", graph: extra(f.owner.OwnerOperationID, hostruntime.RebootCleanedOwnerRecordPath(f.owner.OwnerOperationID, strings.Repeat("3c", 16)), "result"), reason: RebootRefusalDeletedOwnerScope},
 		{name: "live-owner-holds-delete-record", graph: extra(f.peer.OwnerOperationID, hostruntime.RebootDeletedOwnerRecordPath(f.peer.OwnerOperationID, f.peer.OwnerOperationID, "receipt"), "result"), reason: RebootRefusalDeletionPending},
-	} {
+	}
+	if f.head.OperationID != f.owner.OwnerOperationID {
+		cases = append(cases, tamperCase{name: "head-command-other-disk-owner", graph: f.graph, tamper: []string{payload(`'{disk_owner_operation_id}','"` + strings.Repeat("9", 32) + `"'`)}, restore: []string{payload(`'{disk_owner_operation_id}','"` + f.owner.OwnerOperationID + `"'`)}, reason: RebootRefusalDeletedOwnerGeneration})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if len(tc.tamper) > 0 {
 				f.tamper(t, tc.tamper...)
