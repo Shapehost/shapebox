@@ -26,9 +26,9 @@ review. It changes no task status in the
   the 19 Nov release, not the current integration head. Any release built from
   the current head needs its own W1 run.
 - **The register is out of date for M3.** BRW-17, BRW-16, INS-17 and LAB-21, and
-  beta-blocker row 2, still say "both installed M3 workflow runs on lab02
-  failed" (`docs/security/findings-register.md:128`). None of them cites rerun 9
-  or #469.
+  beta-blocker row 2, cite only the earlier lab02 runs; none of them cites
+  rerun 9 or #469. Row 2 still says "Both installed M3 workflow runs on lab02
+  failed" (`docs/security/findings-register.md:128`).
 
 ## Sources read
 
@@ -65,7 +65,7 @@ line needs:
 | Desktop candidate | `candidate-tdhzf2wX`, guest agent `656c6a33…`, `CANDIDATE_OK` | same report, C.4 |
 | Installation | policy `efe4472c09d115782541baedc70976e4` (helper `5081e3da`, Firecracker `9b15fcdc`, jailer `86314fcb`, kernel `e20e46d0`, root `8ea4af04`, data `543a7a2d`); template `c636c426…`; node `fb235e48…` | [fresh install, rows 15–16](m3-lab02-fresh-install-2026-11-19.md) |
 | Harness checkout | integration `e38e5bd0`; runner `cdfef15d…`, vmctl `63b8f17b…`, executor `88d9aa3e…`; 50 pins matched | [rerun 9, Source](m3-lab02-step3-rerun9-2026-11-19.md#source-checkout-and-pins) |
-| Compatibility fingerprint | **None.** `compat.json` (REL-05 A1, #684) postdates `85718976`. The policy digest above is the nearest runtime fingerprint | — |
+| Compatibility fingerprint | **None.** `compat.json` (INS-01 U1, #684; REL-05 A1 in #751 added record version 2) postdates `85718976`. The policy digest above is the nearest runtime fingerprint | — |
 | Review | PR #469 merged after a coordinator (agent) comment that accepted finding 1. Codex review found nothing. **No named human review** | PR #469 conversation |
 
 ## Exit-gate clause map
@@ -154,7 +154,7 @@ proposals.
   BRW-34 and BRW-40.
 - **`accepted-risk-proposed`.** BRW-28 to BRW-33, BRW-35 to BRW-39, BRW-41,
   SEC-36 and SEC-55. The [decisions brief](../decisions-brief.md) (G3 and the
-  table at `:358-363`) recommends accepting them, except BRW-31, which it
+  table at `:357-363`) recommends accepting them, except BRW-31, which it
   recommends fixing with cgroup cleanup (#772 is a draft). They do not block M3,
   but the sign-off should either record the human acceptance or list them as
   carried.
