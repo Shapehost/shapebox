@@ -190,6 +190,8 @@ def read_frame(s):
         return v
     except socket.timeout:
         return None
+    except (ConnectionResetError, BrokenPipeError):
+        return None  # the guest closed while our bytes were unread: a close, not a reply
     except (OSError, ValueError):
         raise Transport('guest frame')
 
@@ -374,15 +376,20 @@ except Transport as e:
 
 # ---------- 5. malformed payload streams ----------
 def stream_case(name, payload, claimed=None, tweak=None):
-    """One transfer: a valid prepare, then a write whose bytes (or descriptor) are malformed."""
+    """One transfer: a valid prepare, then a write whose bytes (or descriptor) are malformed.
+
+    The transfer is always released: the guest engine admits no new transfer while
+    one is neither released nor committed (internal/guestfilestream engine capacity)."""
     data = content(name)
     c = command(name, data, claimed)
+    prepared, rel = False, None
     try:
         p = control_op('prepare', c)
         desc = (p or {}).get('status', {}).get('descriptor') if p else None
         if state_of(p) != 'reserved' or not isinstance(desc, dict):
             record(name, False, error='prepare %s' % state_of(p))
             return
+        prepared = True
         head, final = write(c, tweak(desc) if tweak else desc, payload(data))
         got = final.get('state') if isinstance(final, dict) else None
         look = control_op('lookup', c)
@@ -394,7 +401,12 @@ def stream_case(name, payload, claimed=None, tweak=None):
                lookup=state_of(look) or 'none', commit_reply='none' if commit is None else (state_of(commit) or 'reply'),
                release=state_of(rel) or 'none', accepted_malformed=accepted_bytes)
     except Transport as e:
-        record(name, False, error=str(e))
+        if prepared and rel is None:
+            try:
+                rel = control_op('release', c)
+            except Transport:
+                rel = None
+        record(name, False, error=str(e), release=state_of(rel) or 'none')
 
 
 other = hashlib.sha256(b'lw2-p1-other-digest').hexdigest()

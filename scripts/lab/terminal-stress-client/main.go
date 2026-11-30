@@ -163,12 +163,12 @@ func drive(ctx context.Context, s *stream, start time.Time, pause time.Duration)
 	cursor := float64(0)
 	for ctx.Err() == nil {
 		if e := send(ctx, s.conn, map[string]any{"op": "read", "cursor": uint64(cursor), "max_bytes": 4096}); e != nil {
-			s.end(e, start)
+			s.end(ctx, e, start)
 			return
 		}
 		r, e := recv(ctx, s.conn)
 		if e != nil {
-			s.end(e, start)
+			s.end(ctx, e, start)
 			return
 		}
 		if v, ok := r["next_offset"].(float64); ok && v >= cursor {
@@ -184,14 +184,17 @@ func drive(ctx context.Context, s *stream, start time.Time, pause time.Duration)
 	}
 }
 
-func (s *stream) end(e error, start time.Time) {
+// end records how a stream ended: a typed close from the gateway, the end of
+// the stress window (ctx done; the library may report it as a closed
+// connection rather than the context's error), or a transport failure.
+func (s *stream) end(ctx context.Context, e error, start time.Time) {
 	s.EndedAtMS = time.Since(start).Milliseconds()
 	var ce websocket.CloseError
 	if errors.As(e, &ce) {
 		s.CloseCode, s.CloseReason = int(ce.Code), ce.Reason
 		return
 	}
-	if errors.Is(e, context.DeadlineExceeded) || errors.Is(e, context.Canceled) {
+	if ctx.Err() != nil || errors.Is(e, context.DeadlineExceeded) || errors.Is(e, context.Canceled) {
 		s.EndedAtMS = 0
 		return
 	}

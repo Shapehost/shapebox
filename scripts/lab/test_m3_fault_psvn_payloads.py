@@ -208,6 +208,9 @@ class FakeBridge:
         desc = {'version': 2, 'transfer_id': tid, 'command_sha256': hashlib.sha256(json.dumps(cmd, sort_keys=True).encode()).hexdigest(),
                 'size': cmd['size'], 'content_sha256': cmd['content_sha256']}
         if op == 'prepare':
+            # The real engine admits no new transfer while another is neither released nor committed.
+            if any(v['state'] not in ('released', 'committed') for v in self.transfers.values()) and 'capacity' not in self.flaws:
+                return
             self.transfers[tid] = {'state': 'intent', 'cmd': cmd}
             self.reply(c, q, status={'command': cmd, 'state': 'reserved', 'descriptor': desc})
         elif op == 'lookup':
@@ -232,6 +235,9 @@ class FakeBridge:
             if self.receive(c, q['descriptor']):
                 t['state'] = 'prepared'
                 self.send(c, {'command': cmd, 'state': 'prepared', 'descriptor': q['descriptor']})
+            elif 'rst' in self.flaws:
+                # Refuse with a reset (unread bytes pending), as a Linux guest's close does.
+                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
 
     def receive(self, c, d):
         h, off = hashlib.sha256(), 0
@@ -309,6 +315,29 @@ class P1Run(unittest.TestCase):
         # Never twice for one RUN.
         code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
         self.assertEqual((code, doc_of(out)['verdict']), (2, 'refused'))
+
+    def test_a_reset_is_a_refusal_and_every_transfer_is_released(self):
+        b = self.bridge({'rst'})
+        code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict'], d['cases_ok']), (0, 'guest_refused', 16), (out, err))
+        self.assertTrue(all(v['state'] in ('released', 'committed') for v in b.transfers.values()))
+
+    def test_a_transport_error_mid_case_still_releases(self):
+        b = self.bridge()
+
+        def lookup_breaks(c, q, orig=b.handle):
+            if q['operation'] == 'lookup' and q['command']['name'].endswith('offset-gap'):
+                c.sendall(struct.pack('>I', META_MAX + 1))
+                return
+            orig(c, q)
+        b.handle = lookup_breaks
+        code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict']), (3, 'check_FAILED'))
+        bad = [c for c in d['cases'] if not c['ok']]
+        self.assertEqual([(c['case'], c['release']) for c in bad], [('stream_offset_gap', 'released')])
+        self.assertEqual(d['cases_ok'], 15)
 
     def test_a_guest_that_accepts_malformed_bytes_is_reported(self):
         for flaws, case in (({'digest'}, 'stream_wrong_digest'), ({'short', 'digest'}, 'stream_truncated'),

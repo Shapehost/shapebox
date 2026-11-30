@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -219,6 +221,26 @@ func TestDeviationsAreReported(t *testing.T) {
 				t.Fatal(v)
 			}
 		})
+	}
+}
+
+func TestEndOfWindowIsNotATransportError(t *testing.T) {
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := &stream{}
+	s.end(done, errors.New("failed to read frame: use of closed network connection"), time.Now())
+	if s.Error != "" || s.CloseCode != 0 {
+		t.Fatal("window end recorded as a failure", s)
+	}
+	s = &stream{}
+	s.end(context.Background(), errors.New("connection reset"), time.Now())
+	if s.Error != "transport" {
+		t.Fatal("a transport failure inside the window was not recorded")
+	}
+	s = &stream{}
+	s.end(done, websocket.CloseError{Code: 4429, Reason: "capacity"}, time.Now())
+	if s.CloseCode != 4429 || s.CloseReason != "capacity" {
+		t.Fatal("a typed close at the window end was lost")
 	}
 }
 
