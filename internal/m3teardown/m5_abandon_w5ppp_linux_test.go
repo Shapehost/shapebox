@@ -365,6 +365,11 @@ func TestM5W5pppAbandonPlanRefusesMutations(t *testing.T) {
 			rc["output"].(map[string]any)["output.json"] = map[string]any{"bytes": r.OutputBytes, "sha256": r.OutputSHA256}
 			r.ReceiptSHA256 = wf.writeJSON(wf.spec.DeliveryStage+"/runs/retire/receipt.json", rc, 0o600)
 		}, "exited 0 with its output"},
+		"a receipt naming another error": {func(wf *w5pppFixture) {
+			r := &wf.a.Delivery.Runs[4]
+			rc := deliveryReceipt(r.Command, r.NodeUnitSHA256, "restored", "1", strings.Repeat("e", 64), int64(len("node agent failed: "+r.Name+"\n")))
+			r.ReceiptSHA256 = wf.writeJSON(wf.spec.DeliveryStage+"/runs/launch-r1/receipt.json", rc, 0o600)
+		}, "whose CLI exited 1"},
 		"a passed run with an error": {func(wf *w5pppFixture) {
 			r := &wf.a.Delivery.Runs[1]
 			r.ErrorSHA256 = wf.file(wf.spec.DeliveryStage+"/runs/dispose/error.txt", "x", 0o600)
@@ -593,5 +598,20 @@ func TestM5W5pppAbandonTransitionSettled(t *testing.T) {
 	ts.TransitionAttemptsOpen = 1
 	if err := abandonTransitionSettled(ts); err == nil {
 		t.Fatal("the suspending shape admitted an incomplete transition attempt")
+	}
+}
+
+// TestM5W5pppAbandonDescription: the allowlist line names the bound delivery
+// runs and input, the node's command receipt, the staged allocation and the
+// close form.
+func TestM5W5pppAbandonDescription(t *testing.T) {
+	useInstall(t, InstallM5W5pppAbandon)
+	text := strings.Join(m5Describe(), "\n")
+	for _, want := range []string{"delivery stage exactly runs [retire dispose evidence-r1 accept-r1 launch-r1] and inputs [selectors-r1.json]",
+		"the node's receipt of its command (assignment fdb0cbae6ab1f2d6dbc02327f990ef2e, command e776c0d94a797674959c3d9df94d0d4d6e808c9255a32ab5d2959dba2763823a)",
+		"staged pool allocation 8f6031a36244d5309715b25455eb6fdf until 02n", "recovery-required-abandon, status 1, only"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("description lacks %q:\n%s", want, text)
+		}
 	}
 }
