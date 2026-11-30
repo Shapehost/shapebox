@@ -39,6 +39,7 @@ type rebootRestoreCP struct {
 const (
 	rrSnapshot, rrPublication = "70000000000000000000000000000001", "70000000000000000000000000000002"
 	rrOtherPublication        = "70000000000000000000000000000003"
+	rrOtherOperation          = "70000000000000000000000000000004"
 )
 
 func newRebootRestoreCP(t *testing.T, version int) *rebootRestoreCP {
@@ -216,8 +217,15 @@ func TestRebootRegistrationBindsSnapshotRestore(t *testing.T) {
 		"graph without restore records": {f.plain, nil},
 		"spec of another restore":       {bad(func(b *hostruntime.RecoveryRestoreBinding) { b.SpecSHA256 = nhDigest('c') }), nil},
 		"another snapshot":              {bad(func(b *hostruntime.RecoveryRestoreBinding) { b.SnapshotID = rrPublication }), nil},
+		// An import-shaped binding (and the import records) on a snapshot
+		// restore command, with the command's own restore spec.
+		"bound as an import": {bad(func(b *hostruntime.RecoveryRestoreBinding) {
+			b.PublicationID, b.ImportSpecSHA256 = rrPublication, nhDigest('c')
+		}), nil},
 		"reference row missing":         {f.g, []string{ref(`DELETE FROM snapshot_restore_references`)}},
 		"reference of another snapshot": {f.g, []string{op4(rrPublication), snapshotRow(f, rrPublication), ref(`UPDATE snapshot_restore_references SET snapshot_id='` + rrPublication + `'`)}},
+		// The machine's reference row names another restore operation.
+		"reference of another operation": {f.g, []string{op4(rrOtherOperation), ref(`UPDATE snapshot_restore_references SET operation_id='` + rrOtherOperation + `'`)}},
 		"publication reference beside it": {f.g, []string{
 			op4("5" + rrPublication[1:]),
 			fmt.Sprintf(`INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,dispatch_started_at,issuer_user_id) VALUES('%s','%s','%s','%s','%s','backend',repeat('a',64),'local',repeat('a',64),'{}',1,40,'released',clock_timestamp(),'admin')`, rrPublication, "5"+rrPublication[1:], execProject, rrSnapshot, f.node),
@@ -277,7 +285,15 @@ func TestRebootRegistrationBindsPublicationImport(t *testing.T) {
 			`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('node-z','lab','serial-z',decode(repeat('cd',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour')`,
 			ref(`UPDATE publication_restore_references SET node_id='node-z'`)}},
 		"reference of another publication": {f.g, []string{ref(`UPDATE publication_restore_references SET publication_id='` + rrOtherPublication + `'`)}},
-		"snapshot reference beside it":     {f.g, []string{fmt.Sprintf(`INSERT INTO snapshot_restore_references(operation_id,snapshot_id,machine_id) VALUES('%s','%s','%s')`, f.start.OperationID, rrSnapshot, f.start.MachineID)}},
+		// The machine's reference row names another restore operation: an
+		// incarnation of the same machine on another node, so this node's
+		// incarnation and route walk is unchanged.
+		"reference of another operation": {f.g, []string{
+			`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('node-z','lab','serial-z',decode(repeat('cd',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour')`,
+			op4(rrOtherOperation),
+			fmt.Sprintf(`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES('%s','%s','node-z','%s',2,1,repeat('e',64))`, rrOtherOperation, f.start.MachineID, rrOtherOperation),
+			ref(`UPDATE publication_restore_references SET operation_id='` + rrOtherOperation + `'`)}},
+		"snapshot reference beside it": {f.g, []string{fmt.Sprintf(`INSERT INTO snapshot_restore_references(operation_id,snapshot_id,machine_id) VALUES('%s','%s','%s')`, f.start.OperationID, rrSnapshot, f.start.MachineID)}},
 	} {
 		if e := f.validate(t, c.g, c.statements...); !errors.Is(e, ErrConflict) {
 			t.Errorf("%s: accepted, err=%v", name, e)
@@ -312,6 +328,48 @@ func TestRebootRegistrationRefusesStrayRestoreReference(t *testing.T) {
 	}
 	if _, e = validateRebootOwnership(ctx, tx, input.Registration, input.Graph); !errors.Is(e, ErrConflict) {
 		t.Fatal("stray restore reference accepted", e)
+	}
+}
+
+// An ordinary (version 1) owner never carries a restore binding: a graph
+// whose restore.json binds a restore for it is refused, with or without the
+// restore records the binding implies, and with no reference row.
+func TestRebootRegistrationRefusesRestoreBindingOnOrdinaryOwner(t *testing.T) {
+	_, db, ctx, _, start, input := rebootCPFixture(t)
+	if start.Version != 1 {
+		t.Fatal("fixture owner is not ordinary", start.Version)
+	}
+	// The binding names the owner's own operation and command, as the host
+	// graph rule requires of any binding (restoreNodeValid, restoreSetsValid).
+	f := &rebootRestoreCP{db: db, ctx: ctx, start: start, input: input, node: start.NodeID, plain: input.Graph}
+	for name, b := range map[string]hostruntime.RecoveryRestoreBinding{
+		"snapshot restore": {OperationID: start.OperationID, CommandSHA256: start.SHA256(), SnapshotID: rrSnapshot, ManifestSHA256: nhDigest('7'), SpecSHA256: nhDigest('8')},
+		"import":           {OperationID: start.OperationID, CommandSHA256: start.SHA256(), SnapshotID: rrSnapshot, ManifestSHA256: nhDigest('7'), SpecSHA256: nhDigest('8'), PublicationID: rrPublication, ImportSpecSHA256: nhDigest('9')},
+	} {
+		g := f.graph(b)
+		// The route must name the binding's manifest for the graph to be
+		// well formed; the command digest is the ordinary command's.
+		for i, n := range g.Nodes {
+			if n.Route != nil && n.Route.Owner == start.OperationID {
+				route := *n.Route
+				route.RestoreManifestSHA256 = b.ManifestSHA256
+				g.Nodes[i].Route = &route
+			}
+		}
+		r := input.Registration
+		r.GraphSHA256 = g.SHA256()
+		if r.GraphSHA256 == "" || !r.ValidFor(g) {
+			t.Fatal(name, "invalid graph fixture")
+		}
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = validateRebootOwnership(ctx, tx, r, g)
+		tx.Rollback()
+		if !errors.Is(e, ErrConflict) {
+			t.Errorf("%s: restore binding on an ordinary owner accepted, err=%v", name, e)
+		}
 	}
 }
 
