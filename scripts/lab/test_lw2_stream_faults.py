@@ -124,6 +124,8 @@ elif 'written=commit.json' in job['argv'][2]:
         text = 'written=commit.json\n'
 else:
     names = 'allocated.json commit.json intent.json payload prepared.json '
+    if s == 'j2_journal_changed':
+        names = 'allocated.json commit.json committed.json.pending intent.json payload prepared.json '
     text = 'target=%%s\nnames=%%s\nentry=commit.json:11:600:0:1\n' %% ('present' if s == 'j2_published' else 'absent', names)
 code = 2 if text.startswith('refused') else 0
 print(json.dumps({'status': 'completed', 'result': {'exit_code': code, 'timed_out': False, 'truncated': False, 'stdout': base64.b64encode(text.encode()).decode()}}))
@@ -402,7 +404,8 @@ class DriverTest(unittest.TestCase):
 
     def test_j2_failures(self):
         for scenario, reason in (('j2_committed', 'commit was not a typed refusal'), ('j2_untyped', 'commit was not a typed refusal'),
-                                 ('j2_published', 'a file was published or the guest read failed')):
+                                 ('j2_published', 'a file was published or the guest read failed'),
+                                 ('j2_journal_changed', 'the journal changed beyond the malformed record')):
             with self.subTest(scenario):
                 self.setUp()
                 self.scenario(scenario)
