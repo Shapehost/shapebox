@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -143,8 +145,13 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	for _, d := range discovery.Templates {
 		if d.ID == template.ID {
 			foundAndroid = d.Android != nil && !d.Android.Limitations.ARMTranslation && !d.Android.Limitations.GooglePlayServices && d.Android.Limitations.Rendering == "software" && len(d.Android.ForkDisclosure.Copied) > 0
+			if d.ForkDisclosure == nil || !reflect.DeepEqual(*d.ForkDisclosure, androidruntime.AndroidForkDisclosure()) {
+				t.Fatal("Android template discovery lacks the top-level Android fork disclosure", d.ForkDisclosure)
+			}
 		} else if d.Android != nil {
 			t.Fatal("non-Android template carries Android block", d.ID)
+		} else if d.ForkDisclosure == nil || !reflect.DeepEqual(*d.ForkDisclosure, LinuxForkDisclosure()) {
+			t.Fatal("Linux template discovery lacks the Linux fork disclosure", d.ID, d.ForkDisclosure)
 		}
 	}
 	if !foundAndroid {
@@ -153,7 +160,7 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	if d, e := s.ForkDisclosure(ctx, template.ID); e != nil || d == nil || d.Summary == "" {
 		t.Fatal("Android fork disclosure", d, e)
 	}
-	if d, e := s.ForkDisclosure(ctx, legacy.ID); e != nil || d != nil {
+	if d, e := s.ForkDisclosure(ctx, legacy.ID); e != nil || d == nil || !reflect.DeepEqual(*d, LinuxForkDisclosure()) {
 		t.Fatal("Linux template fork disclosure", d, e)
 	}
 	key := "exec-v2-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + strings.Repeat("6", 32)
