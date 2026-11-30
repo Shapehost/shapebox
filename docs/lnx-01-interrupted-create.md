@@ -85,9 +85,45 @@ never committed, so recovery treats it as absent
 
 ## Windows that need a human decision
 
+> **Draft, awaiting owner decision N3** ([PR #865](https://github.com/ccycv/agents-cloud/pull/865), not merged).
+> The draft implements the [decisions brief](decisions-brief.md)'s
+> recommendation behind one seam, `interruptedCreateRules` in
+> `internal/hostruntime/interrupted_create_n3.go`. Until N3 is decided and
+> that PR merges, the text below this note describes the code on this branch.
+>
+> - **LNX-18 (a), new creates.** After its retained work directory and
+>   before `ip netns add`, a fresh create writes
+>   `persistent-ownership/<id>.kernel-intent.json`. The record pins the
+>   helper process, the boot and the work directory. The children of the
+>   window (`ip netns add` and the network setup) inherit the owner lock, so
+>   recovery, which takes that lock without blocking, cannot run while an
+>   orphan of the window lives. That closes the race described below.
+>   Recovery then removes the window's objects by their derived names. It
+>   first requires a dead creating helper, the same boot, a pool claim
+>   written by that helper, an empty cgroup and a namespace with only the
+>   create's links and table. It re-checks each identity before each removal
+>   and releases the claim last.
+> - **LNX-18 (b), hosts that already have the window.** These creates have
+>   no kernel intent. The same removal runs only on a reviewed evidence
+>   record (CKP-02 §5) at `/run/agents-cloud-lnx18-evidence/<id>.json`. The
+>   record states the host, the boot, the attestation that no foreign tool
+>   made `ac` objects since boot, the reviewer, the ticket and the identity
+>   of each object approved for removal. Recovery also requires that the
+>   claim's writer is no live process and that no orphan is left in the
+>   helper's unit.
+> - **LNX-19.** Explicit recovery unlinks a zero-length start intent under
+>   the owner lock only when nothing else of the operation exists, and
+>   answers 409 "start intent discarded", not a receipt. The control plane's
+>   retry then completes the create. A zero-length route or started record
+>   stays refused.
+>
+> The receipt and recovery intent of an LNX-18 recovery name the
+> attribution (`attribution`, `attribution_sha256`, both omitted otherwise).
+> No control-plane change, no migration.
+
 Recovery refuses both windows, so the host stays fail-closed. Each fix would be
 a new destructive cleanup with no defined safety rule, so neither is
-implemented here.
+implemented on the base branch.
 
 The interrupted create's start intent has no terminal, so `history` refuses
 the owner. Through fleet resource usage, that refuses helper admission for

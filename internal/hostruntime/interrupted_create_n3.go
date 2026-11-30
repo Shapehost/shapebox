@@ -128,8 +128,11 @@ func writeCreateKernelIntent(workspace string, k CreateKernelIntent) error {
 // statement for one interrupted create on one host and boot. The reviewer
 // observes the window's live objects, records their identities, and attests
 // condition 5 (no qualification, lab-network fixture or other tool created
-// `ac`-prefixed objects on this host since boot). Recovery removes exactly
-// the recorded objects, and refuses if any differs (condition 6).
+// `ac`-prefixed objects on this host since boot). Recovery removes only the
+// recorded objects: a present object that is not recorded, or whose identity
+// differs, refuses (condition 6). A recorded object already gone is accepted,
+// so a replay after a partial removal uses the same record (and the recovery
+// intent that binds its hash).
 //
 // The record is read from unpinnedEvidenceDir, a root-only directory under
 // /run: it never survives a reboot, and it is never part of a workspace.
