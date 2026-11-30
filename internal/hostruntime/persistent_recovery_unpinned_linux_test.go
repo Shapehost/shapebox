@@ -264,11 +264,19 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 	}{
 		{"other-boot", func(_ *testing.T, f *unpinnedFixture) { f.a.BootID = "00000000-0000-4000-8000-000000000000" }},
 		{"live-helper", func(t *testing.T, f *unpinnedFixture) {
+			// Everything else names the live helper, so only the liveness
+			// proof can refuse.
 			self, e := ownershipProcess(os.Getpid())
 			if e != nil {
 				t.Fatal(e)
 			}
 			f.a.Helper = self
+			f.p.networkWorkspace = privatePoolWorkspace(t)
+			c := f.claim
+			c.Owner = helperPoolOwner(f.boot, self)
+			if e := writePool(f.p.networkWorkspace, ".intent.json", c); e != nil {
+				t.Fatal(e)
+			}
 		}},
 		{"unknown-kind", func(_ *testing.T, f *unpinnedFixture) { f.a.Kind = "other" }},
 		{"kernel-with-evidence", func(_ *testing.T, f *unpinnedFixture) { f.a.Evidence = &UnpinnedCreateEvidence{} }},
@@ -316,7 +324,12 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 		}},
 		{"foreign-namespace-link", func(_ *testing.T, f *unpinnedFixture) { f.h.nsLinks = append(f.h.nsLinks, "eth9") }},
 		{"duplicate-namespace-link", func(_ *testing.T, f *unpinnedFixture) { f.h.nsLinks = append(f.h.nsLinks, "lo") }},
-		{"isolated-with-claim", func(_ *testing.T, f *unpinnedFixture) { f.p.PersistentNetworkMode = "isolated_no_nic" }},
+		{"isolated-with-claim", func(_ *testing.T, f *unpinnedFixture) {
+			// A namespace an isolated create could leave, so only the claim
+			// itself refuses.
+			f.p.PersistentNetworkMode = "isolated_no_nic"
+			f.h.nsLinks, f.h.nsTable = []string{"lo"}, false
+		}},
 		{"isolated-namespace-table", func(t *testing.T, f *unpinnedFixture) {
 			f.p.PersistentNetworkMode = "isolated_no_nic"
 			f.p.networkWorkspace = privatePoolWorkspace(t)
@@ -334,6 +347,8 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 			}
 		}},
 		{"active-index", func(t *testing.T, f *unpinnedFixture) {
+			// No table, so only the host link index can refuse.
+			f.h.table, f.h.nsTable = 0, false
 			c := f.claim
 			c.HostIfIndex, c.HostPolicySHA256, c.NamespacePolicySHA256 = 8, strings.Repeat("3", 64), strings.Repeat("4", 64)
 			if e := writePool(f.p.networkWorkspace, ".active.json", c); e != nil {
@@ -462,18 +477,17 @@ func TestN3UnpinnedKernelRechecksBeforeEachRemoval(t *testing.T) {
 	})
 	t.Run("cgroup-task-after-proof", func(t *testing.T) {
 		f := newUnpinnedFixture(t)
-		remove := f.k.cgroupRemove
-		f.k.cgroupRemove = func(string) error { return errors.New("must not be reached") }
+		removed := false
+		f.k.cgroupRemove = func(string) error { removed = true; return nil }
 		verify := f.k.namespace
 		f.k.namespace = func(ctx context.Context, file *os.File, identity ObjectIdentity, name string) error {
 			// After the proof, a task joins the cgroup.
 			_ = os.WriteFile(filepath.Join(f.cgPath, "cgroup.procs"), []byte("1\n"), 0644)
 			return verify(ctx, file, identity, name)
 		}
-		if e := f.run(true); e == nil {
-			t.Fatal("populated cgroup removed")
+		if e := f.run(true); e == nil || removed {
+			t.Fatal("populated cgroup removed", e, removed)
 		}
-		f.k.cgroupRemove = remove
 	})
 	t.Run("cancelled", func(t *testing.T) {
 		f := newUnpinnedFixture(t)

@@ -725,6 +725,46 @@ func TestN3DiscardEmptyStartIntent(t *testing.T) {
 			}
 		})
 	}
+	t.Run("refuse-restart-lineage", func(t *testing.T) {
+		x, m := n3EmptyIntent(t)
+		previous := strings.Repeat("a", 32)
+		seal := retainedDiskSeal{SHA256: strings.Repeat("1", 64), Bytes: 1}
+		r := restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: RestartSpec{OperationID: id, CommandSHA256: x.in.Entry.CommandSHA256, PreviousOperationID: previous, PreviousCommandSHA256: strings.Repeat("2", 64), DiskOwnerOperationID: previous, Generation: 2}, ProfileSHA256: profileHash(m.p), Root: seal, Data: seal, PreparedAt: time.Now().UTC()}
+		if e := writeRestartPhase(m.p.Workspace, id+".intent.json", r); e != nil {
+			t.Fatal(e)
+		}
+		if lineage, e := readRestartLineage(m.p.Workspace); e != nil {
+			t.Fatal("fixture lineage", e)
+		} else if _, ok := lineage.Records[id]; !ok {
+			t.Fatal("fixture lineage missing")
+		}
+		if _, err := x.recoverN3(m); err == nil || errors.Is(err, ErrStartIntentDiscarded) {
+			t.Fatal("a restart's zero-length intent discarded as a create's", err)
+		}
+	})
+	t.Run("refuse-substituted-intent", func(t *testing.T) {
+		// The intent is replaced by another zero-length inode after the
+		// proofs: the re-check before the unlink refuses.
+		x, m := n3EmptyIntent(t)
+		validate, cleanup, interrupted := createKernel(x.in.Kernel).proofs()
+		absent := interrupted.absent
+		path := filepath.Join(m.p.Workspace, "persistent", id+".intent.json")
+		interrupted.absent = func(ctx context.Context, p Profile, op string) error {
+			if e := os.Rename(path, path+".old"); e != nil {
+				return e
+			}
+			if e := os.WriteFile(path, nil, 0600); e != nil {
+				return e
+			}
+			return absent(ctx, p, op)
+		}
+		if _, err := m.recoverStoppedWith(context.Background(), x.request(), validate, cleanup, interrupted); err == nil || errors.Is(err, ErrStartIntentDiscarded) {
+			t.Fatal("substituted intent discarded", err)
+		}
+		if _, e := os.Lstat(path); e != nil {
+			t.Fatal("substituted intent unlinked", e)
+		}
+	})
 	t.Run("started-record-stays-refused", func(t *testing.T) {
 		x := newCreateInterrupt(t, false, true)
 		var extra []string
