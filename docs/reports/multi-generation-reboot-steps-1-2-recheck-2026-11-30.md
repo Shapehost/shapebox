@@ -73,7 +73,11 @@ The new test, `TestPlanRefusesVersion3InventoryRequestTyped`
 | version 2 carrying `OldGenerations` | `inventory_refused`, never the v3 reason |
 | version 1 carrying `OldGenerations` | `inventory_refused`, never the v3 reason |
 
-In every case the plan is not applicable, and the workspace is not attributed.
+In every case the plan is not applicable, and the workspace is not attributed. The version 1
+and 2 rows are "never the version 3 reason" controls: on this fixture the reader refuses them
+for other reasons (the workspace is not the golden root), so they do not show that a version 1
+or 2 request reaches the inventory walk. Version 1 and 2 acceptance is covered by the reader's
+own tests and the planner's existing inventory tests.
 
 ## 3. Mutation testing
 
@@ -114,9 +118,11 @@ test fails. **8 of 8 killed.** No mutant failed to compile.
 
 - Design §7 step 2's TODO is closed, and the status line names this re-check.
 - Register: CKP-05 notes the contract's state. No status changes. The recount from the rows
-  gives 639 rows after the base merge, which brought in #821's CKP-99: open 164, needs-lab-evidence 47,
-  accepted-risk-proposed 49, fixed 379. That
-  matches the register's totals line.
+  gave 639 rows after the `395f18de` base merge, which brought in #821's CKP-99: open 164,
+  needs-lab-evidence 47, accepted-risk-proposed 49, fixed 379. At review, after the next base
+  merge (`2bb27e42`), the recount gives 640 rows: open 164, needs-lab-evidence 46,
+  accepted-risk-proposed 49, fixed 381. Both match the register's totals line at their commit;
+  the changes come from the base, not from this change.
 - Not done here: steps 3 to 7, which need the §9 security review. Reboot item 6 of the audit
   still needs either those steps plus CKP-05, or an owner decision that a typed refusal across
   a reboot is enough for M5 exit.
