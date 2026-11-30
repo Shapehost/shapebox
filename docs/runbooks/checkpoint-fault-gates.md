@@ -288,10 +288,10 @@ it is sent or run. The tools and their owner questions are described in the
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/lw5_lab02/lw5_io_writer.py` (Mac; G1 exec adapter) | `d9f888539308302dea6ab3ee4aa26f1a5900c4f75fd951109cdb6c7a6228109e` |
+| `scripts/lab/lw5_lab02/lw5_io_writer.py` (Mac; G1 exec adapter) | `d644de3d59a74c41dae73ceb99f4082cff6172a03bb96ae913b1678e09027702` |
 | `scripts/lab/lw5_lab02/lw5-helper-kill.sh` (mutating; lab fault injection; CF-H1) | `3b86f6c99b3ec85ca3132200474c75ff91f64512ccb9174d43a3666bbbe6e875` |
-| `scripts/lab/lw5_lab02/lw5-stale-grant.sh` (mutating; lab fault injection) | `301fa67114bb2c1cf59f50d0002c4552909847a850af5b777a25e98b8b6df18c` |
+| `scripts/lab/lw5_lab02/lw5-stale-grant.sh` (mutating; lab fault injection) | `9a9c88a6dabec87f423c0f82371306a9924a25d582143d3887c0946cf8d3d7e2` |
 | `scripts/lab/lw5_lab02/lw5_helper_busy.py` (Mac; lab fault injection) | `b84b06302fef413ab56d039923ad700494560339b88344c3b1a7ec3a9b42afdd` |
 | `scripts/lab/lw5_lab02/lw5-dm-fsync.sh` (mutating; lab fault injection) | `4d8e7476ee300a95ddcd3f5dfbe7f8a046c6118630d90425ac94c58b7439c7c4` |
-| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `a35b225a3e31d69978214acb8dc5be91fd582c0c5859320fe5f6f8dafa3780e9` |
+| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `c00111f156e1bb0443a4882e6665b06adce9a125c308db747c008d6e45fb3c67` |
 | `scripts/lab/test_lw5_dm_fsync_kernel.py` (privileged real-kernel test) | `8712369195bad33a0cfc73c05f3b0a715936fce5cc82ce709e965c1c1d9ccb14` |

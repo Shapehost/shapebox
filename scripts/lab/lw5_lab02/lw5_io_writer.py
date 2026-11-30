@@ -211,7 +211,11 @@ class Adapter:
         v = self.v
         self.calls += 1
         body = json.dumps(exec_input(argv), sort_keys=True, separators=(',', ':'))
-        request = '%s-%s-%s-%d' % (v['LW5_RUN'], v['action'], purpose, self.calls)
+        # vmctl binds a request name to its machine and input and replays the
+        # first result for the same name, so every step's name is unique: the
+        # machine, and the probe's label (a probe record is O_EXCL per label).
+        step = 'probe-' + v['LW5_LABEL'] if v['action'] == 'probe' else v['action']
+        request = '%s-%s-%s-%s-%d' % (v['LW5_RUN'], v['LW5_MACHINE'], step, purpose, self.calls)
         cmd = [v['LW5_VMCTL'], 'user', 'exec', '--command-stdin', '--origin', v['LW5_ORIGIN'], '--state-dir', v['LW5_STATE_DIR'],
                '--project', v['LW5_PROJECT'], '--machine', v['LW5_MACHINE'], '--request', request, '--timeout', '2m']
         if v['LW5_CA_FILE']:

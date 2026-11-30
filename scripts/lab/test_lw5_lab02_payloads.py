@@ -173,6 +173,14 @@ with open(os.path.join(fake, 'vmctl.log'), 'a') as f:
     f.write(json.dumps({'argv': a, 'input': q}) + '\n')
 if os.path.exists(os.path.join(fake, 'vmctl_fail')):
     sys.stderr.write('request failed\n'); sys.exit(1)
+# vmctl binds --request to its machine and input and replays the first result (internal/userclient/guest_exec.go)
+req, mach = a[a.index('--request') + 1], a[a.index('--machine') + 1]
+bind_p = os.path.join(fake, 'bindings.json')
+binds = json.load(open(bind_p)) if os.path.exists(bind_p) else {}
+if req in binds:
+    if binds[req]['machine'] != mach or binds[req]['body'] != body:
+        sys.stderr.write('request name is already bound to different exec inputs or identity\n'); sys.exit(1)
+    print(binds[req]['printed']); sys.exit(0)
 state_p = os.path.join(fake, 'guest.json')
 g = json.load(open(state_p)) if os.path.exists(state_p) else {'boot': os.environ['FAKE_GUEST_BOOT'], 'started': False, 'ack': 0}
 argv = q['argv']
@@ -201,7 +209,10 @@ else:
 json.dump(g, open(state_p, 'w'))
 res = {'version': 1, 'status': 'completed', 'exit_code': code, 'timed_out': False, 'canceled': False, 'truncated': False,
        'stdout': base64.b64encode(out.encode()).decode()}
-print(json.dumps({'id': 'e' * 32, 'status': 'completed', 'result': res}, indent=2))
+printed = json.dumps({'id': 'e' * 32, 'status': 'completed', 'result': res}, indent=2)
+binds[req] = {'machine': mach, 'body': body, 'printed': printed}
+json.dump(binds, open(bind_p, 'w'))
+print(printed)
 ''')
 
 
@@ -236,6 +247,12 @@ class IOWriter(unittest.TestCase):
         lines = r.stdout.strip().splitlines()
         self.assertEqual(len(lines), 1, r.stdout + r.stderr)
         return json.loads(lines[0])
+
+    def fresh_requests(self):
+        """A new window: the fake vmctl forgets its request-name bindings (as a new state dir would)."""
+        p = self.fake / 'bindings.json'
+        if p.exists():
+            p.unlink()
 
     def log(self):
         p = self.fake / 'vmctl.log'
@@ -298,9 +315,11 @@ class IOWriter(unittest.TestCase):
         d = self.go('start', 2, FAKE_GUEST_BOOT='0' * 8 + GUEST_BOOT[8:])
         self.assertIn('not LW5_GUEST_BOOT_ID', d['refused'])
         (self.fake / 'guest.json').unlink()
+        self.fresh_requests()
         d = self.go('start', 2, FAKE_DEVICES='2049\n2049\n')
         self.assertIn('distinct', d['refused'])
         (self.fake / 'guest.json').write_text(json.dumps({'boot': GUEST_BOOT, 'started': True, 'ack': 4}))
+        self.fresh_requests()
         d = self.go('start', 2)
         self.assertIn('already started', d['refused'])
         self.assertFalse(any('systemd-run' in ' '.join(c['input']['argv']) for c in self.log()))
@@ -327,6 +346,10 @@ class IOWriter(unittest.TestCase):
         self.assertEqual(s['verdict'], 'stopped')
         self.assertEqual(self.log()[-1]['input']['argv'], ['/bin/systemctl', 'stop', 'agents-cloud-checkpoint-io'])
         self.assertIn('already recorded', self.go('stop', 2)['refused'])
+        names = [c['argv'][c['argv'].index('--request') + 1] for c in self.log()]
+        self.assertEqual(len(names), len(set(names)), names)
+        self.assertTrue(all(MACHINE in n and len(n) <= 128 for n in names), names)
+        self.assertIn('%s-%s-probe-after-k5-probe-1' % (RUN, MACHINE), names)
 
     def test_a_digest_mismatch_or_a_changed_boot_is_a_recorded_stop(self):
         self.go('start')
@@ -348,6 +371,7 @@ class IOWriter(unittest.TestCase):
         self.assertIn('did not complete with exit 0 (start)', d['stop'])
         shutil.rmtree(str(self.ev / 'io-writer'))
         (self.fake / 'guest.json').unlink()
+        self.fresh_requests()
         d = self.go('start', 4, FAKE_STEP='0')
         self.assertIn('not advancing', d['stop'])
 
@@ -772,7 +796,8 @@ def iso(t):
 
 
 class GrantFixture(Fixture):
-    def __init__(self, test, status=409, on_request=None, issued=-5.0, expires=25.0):
+    def __init__(self, test, status=409, on_request=None, issued=-5.0, expires=25.0,
+                 cause='{"stage":"manager_projection","class":"recovery_required"}'):
         super().__init__(test)
         self.ws = self.root / 'var/lib/agents-cloud/ws'
         self.fleet = self.ws / 'fleet' / OPB
@@ -792,7 +817,7 @@ class GrantFixture(Fixture):
         self.unit({'ActiveState': 'active', 'SubState': 'running'})
         now = time.time()
         self.request(issued=now + issued, expires=now + expires)
-        self.helper = FakeHelper(str(self.root / 'run/agents-cloud-helper/helper.sock'), status, on_request=on_request)
+        self.helper = FakeHelper(str(self.root / 'run/agents-cloud-helper/helper.sock'), status, cause=cause, on_request=on_request)
         self.helper.start()
         test.addCleanup(self.helper.close)
         if os.getuid() == 0:  # the payload's client runs as the helper's client UID: let it reach the socket
@@ -852,6 +877,12 @@ class StaleGrant(unittest.TestCase):
         self.assertEqual(one_json(self, f.run('lw5-stale-grant.sh', f.values()), 4)['verdict'], 'resume_accepted_after_fence_STOP')
         f = GrantFixture(self, status=403)
         self.assertEqual(one_json(self, f.run('lw5-stale-grant.sh', f.values()), 3)['verdict'], 'grant_refused_fence_not_tested')
+        f = GrantFixture(self, cause='{"stage":"manager_fence","class":"recovery_required"}')
+        self.assertEqual(one_json(self, f.run('lw5-stale-grant.sh', f.values()), 0)['verdict'], 'refused_before_claim')
+        for other in ('{"stage":"manager_source","class":"busy"}', '{"stage":"manager_profile","class":"recovery_required"}',
+                      '{"stage":"manager_projection","class":"busy"}', 'not json', ''):
+            f = GrantFixture(self, cause=other)
+            self.assertEqual(one_json(self, f.run('lw5-stale-grant.sh', f.values()), 3)['verdict'], 'refused_not_by_the_fence_not_tested', other)
         g = {}
         f = GrantFixture(self, on_request=lambda: write(g['f'].pc / (OPA + '.resume-intent.json'), '{}'))
         g['f'] = f

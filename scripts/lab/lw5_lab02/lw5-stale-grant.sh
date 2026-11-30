@@ -34,9 +34,13 @@
 # OPERATION entries in persistent-checkpoints and persistent-ownership, the
 # SHA-256 of <CHECKPOINT>.ownership.json and of the listing of the checkpoint's
 # artifact directory, the leaf and the firecracker processes.
-# Exit 0: refused (409) and nothing changed; 3: the grant was refused (403), so
-# the fence was not tested; 4: anything else (a 2xx is a launch: STOP; a change
-# in the state after a refusal: STOP). It never retries.
+# Exit 0: refused (409) by the fence and nothing changed. The helper answers 409
+# for every manager failure, so the typed cause must name the abort fence:
+# class recovery_required at stage manager_projection (the abort intent in the
+# successor projection) or manager_fence (internal/hostruntime/persistent_checkpoint_manager.go
+# resume). Exit 3: not tested (a 403: the grant was refused; or a 409 with any
+# other cause, e.g. manager_source busy); 4: anything else (a 2xx is a launch:
+# STOP; a change in the state after a refusal: STOP). It never retries.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 [[ ${BOOT_ID-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || refuse 'BOOT_ID must be prepended as the lowercase boot UUID'
@@ -62,6 +66,7 @@ PATH = '/v1/linux-runtime/checkpoint/resume'
 SCOPE = 'linux_checkpoint_resume'
 CAUSE = 'x-agents-cloud-failure-cause'
 MAX_BODY, MARGIN_S, REPLY_TIMEOUT_S = 65536, 3, 100
+FENCE_STAGES = ('manager_projection', 'manager_fence')
 d = os.path.join(STATE, run_id)
 doc = {'payload': 'lw5-stale-grant', 'version': 1, 'run': run_id, 'operation': operation, 'owner': owner,
        'injected_fault': 'LW5 lab fault injection: one presentation of a captured pre-fence Resume grant for %s' % operation,
@@ -297,9 +302,16 @@ if 200 <= status < 300:
     finish(4, 'resume_accepted_after_fence_STOP')
 if status == 403:
     finish(3, 'grant_refused_fence_not_tested')
-if status == 409 and not doc['changed']:
-    finish(0, 'refused_before_claim')
-if status == 409:
+if status == 409 and doc['changed']:
     finish(4, 'refused_but_state_changed_STOP')
+if status == 409:
+    try:
+        typed = json.loads(cause)
+        by_fence = isinstance(typed, dict) and typed.get('class') == 'recovery_required' and typed.get('stage') in FENCE_STAGES
+    except ValueError:
+        by_fence = False
+    if by_fence:
+        finish(0, 'refused_before_claim')
+    finish(3, 'refused_not_by_the_fence_not_tested')
 finish(4, 'unexpected_reply_STOP')
 PY

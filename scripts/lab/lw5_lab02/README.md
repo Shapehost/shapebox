@@ -88,9 +88,12 @@ unless the request is a version-5 resume of `OPERATION` with a
 `linux_checkpoint_resume` grant that still has at least 3 s and was issued
 before the fence, the fence (`<OPERATION>.abort-intent.json`) exists, no
 resume intent or leaf exists, and the helper is running. It never prints the
-command or grant. Exit 0 only for a 409 with nothing changed in the
-operation's journal entries, the checkpoint's ownership record and artifact
-listing, and the leaf.
+command or grant. Exit 0 only for a 409 whose typed failure cause names the
+abort fence (`recovery_required` at `manager_projection` or `manager_fence`)
+with nothing changed in the operation's journal entries, the checkpoint's
+ownership record and artifact listing, and the leaf. A 409 with any other
+cause (the helper answers 409 for every manager failure, e.g.
+`manager_source` busy) did not test the fence: exit 3.
 
 **Not built (owner decision, see below):** how the still-valid pre-fence grant
 is captured. A Resume grant lives 30 s (`internal/machines/checkpoint_delivery.go`
