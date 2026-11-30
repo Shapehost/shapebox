@@ -164,44 +164,28 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		}
 		defer engine.Close(context.Background())
 		installedPackage := ""
+		var inspected androidops.APK
 		err = engine.ConsumeCommitted(ctx, q.Upload.Command, q.Upload.Descriptor, q.Upload.Receipt, func(apk *os.File) error {
-			packageName, e := androidops.APKPackage(apk, q.Upload.Descriptor.Size)
-			if !androidops.TenantPackage(packageName) {
-				return errAndroid
-			}
+			info, e := installSealedAPK(apk, q.Upload.Descriptor.Size, func(packageName string) error {
+				return b.packageInstall(ctx, binding.ContainerID, apk, q.Upload.Descriptor, packageName, checkIncarnation)
+			})
 			if e != nil {
 				return e
 			}
-			if _, e = apk.Seek(0, 0); e != nil {
-				return e
+			inspected = info
+			if info.Installable() {
+				installedPackage = info.Package
 			}
-			// Recheck the fixed container immediately before consuming the sealed file.
-			if e := checkIncarnation(); e != nil {
-				return e
-			}
-			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "-i", binding.ContainerID, "/system/bin/cmd", "package", "install", "-S", strconv.FormatInt(q.Upload.Descriptor.Size, 10))
-			cmd.WaitDelay = time.Second
-			cmd.Stdin = apk
-			out := &androidActionOutput{}
-			cmd.Stdout = out
-			cmd.Stderr = out
-			if e := cmd.Run(); e != nil {
-				return e
-			}
-			if strings.TrimSpace(out.String()) != "Success" {
-				return errAndroid
-			}
-			if e := verifyInstalledAndroidAPK(ctx, b.run, binding.ContainerID, packageName, q.Upload.Descriptor.ContentSHA256); e != nil {
-				return e
-			}
-			if e := ctx.Err(); e != nil {
-				return e
-			}
-			installedPackage = packageName
 			return nil
 		})
 		if err != nil {
 			return result, err
+		}
+		if !inspected.Installable() {
+			result.Refusal = androidops.RefusalNativeABI
+			result.Package = inspected.Package
+			result.APKNativeABIs = inspected.NativeABIs
+			break
 		}
 		result.InstalledSHA256 = q.Upload.Descriptor.ContentSHA256
 		result.Package = installedPackage
@@ -215,6 +199,31 @@ func (b *linuxAndroidBackend) Action(ctx context.Context, p AndroidProfile, q an
 		return result, errAndroid
 	}
 	return result, nil
+}
+
+// packageInstall streams the sealed APK to the package manager and proves the
+// installed base APK. It is reached only for an APK installSealedAPK accepted.
+func (b *linuxAndroidBackend) packageInstall(ctx context.Context, container string, apk *os.File, descriptor fs.Descriptor, packageName string, checkIncarnation func() error) error {
+	// Recheck the fixed container immediately before consuming the sealed file.
+	if e := checkIncarnation(); e != nil {
+		return e
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "-i", container, "/system/bin/cmd", "package", "install", "-S", strconv.FormatInt(descriptor.Size, 10))
+	cmd.WaitDelay = time.Second
+	cmd.Stdin = apk
+	out := &androidActionOutput{}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if e := cmd.Run(); e != nil {
+		return e
+	}
+	if strings.TrimSpace(out.String()) != "Success" {
+		return errAndroid
+	}
+	if e := verifyInstalledAndroidAPK(ctx, b.run, container, packageName, descriptor.ContentSHA256); e != nil {
+		return e
+	}
+	return ctx.Err()
 }
 func parseAndroidPackages(raw []byte) ([]string, error) {
 	if len(raw) > MaxOutput {

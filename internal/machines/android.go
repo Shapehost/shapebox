@@ -92,7 +92,23 @@ func (s *Store) GetAndroid(ctx context.Context, p auth.Principal, project, machi
 	if err != nil {
 		return empty, err
 	}
+	r.AndroidRefusal = androidRefusal(c, r)
 	return r, tx.Commit()
+}
+
+// androidRefusal presents a completed install that the guest refused before
+// the package manager ran. The result must validate against the exact typed
+// request, as the node and the result recorder already required.
+func androidRefusal(c guestexec.Command, r ExecRecord) *androidops.InstallRefusal {
+	x := r.Result
+	if c.Android == nil || c.Android.Action != "install" || r.Status != "completed" || x == nil || x.Status != "completed" || x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
+		return nil
+	}
+	decoded, e := androidops.DecodeResult(x.Stdout, *c.Android, c.ExecID)
+	if e != nil {
+		return nil
+	}
+	return androidops.RefusalOf(decoded)
 }
 
 // Recheck the upload record as well as session authority at private delivery and
