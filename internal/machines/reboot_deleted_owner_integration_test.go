@@ -481,8 +481,13 @@ func TestRebootDeletedOwnerCollectionReleasesNothing(t *testing.T) {
 	substitute := f.receipt
 	substitute.DeletedAt = substitute.DeletedAt.Add(time.Microsecond)
 	stray = strings.Repeat("7e", 16)
+	substituteRaw, _ := json.Marshal(substitute)
+	substituteSum := sha256.Sum256(substituteRaw)
 	// Every grant rechecks the deleted-owner preconditions on its own.
 	for _, tc := range []struct{ name, tamper, restore string }{
+		// A self-consistent stored receipt: the deletion still validates, but
+		// its binding is no longer the admitted one.
+		{"receipt-consistently-substituted", `UPDATE machine_deletions SET runtime_receipt=` + sqlJSON(t, substitute) + `,receipt_sha256=decode('` + hex.EncodeToString(substituteSum[:]) + `','hex') WHERE machine_id='` + machine + `'`, `UPDATE machine_deletions SET runtime_receipt='` + strings.ReplaceAll(runtimeReceipt, "'", "''") + `'::jsonb,receipt_sha256=decode('` + f.digest() + `','hex') WHERE machine_id='` + machine + `'`},
 		{"receipt-substituted", `UPDATE machine_deletions SET runtime_receipt=` + sqlJSON(t, substitute) + ` WHERE machine_id='` + machine + `'`, `UPDATE machine_deletions SET runtime_receipt='` + strings.ReplaceAll(runtimeReceipt, "'", "''") + `'::jsonb WHERE machine_id='` + machine + `'`},
 		{"storage-receipt-recorded", `UPDATE machine_reservations SET disk_released_at=released_at,reboot_storage_release_receipt='{}'::jsonb WHERE machine_id='` + machine + `'`, `UPDATE machine_reservations SET disk_released_at=NULL,reboot_storage_release_receipt=NULL WHERE machine_id='` + machine + `'`},
 		{"machine-reboot-fenced", rebootCleanedFenceTamper(machine), `DELETE FROM machine_reboot_retirements WHERE operation_id=repeat('f',32)`},
