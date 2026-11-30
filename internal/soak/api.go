@@ -33,6 +33,8 @@ type API interface {
 	CreateSnapshot(ctx context.Context, machine string) (snapshot, operation string, err error)
 	// DeleteSnapshot deletes a snapshot.
 	DeleteSnapshot(ctx context.Context, snapshot string) (operation string, err error)
+	// RestoreSnapshot admits a new machine from a ready snapshot.
+	RestoreSnapshot(ctx context.Context, snapshot string) (machine, operation string, err error)
 	// SnapshotState returns the snapshot's state.
 	SnapshotState(ctx context.Context, snapshot string) (string, error)
 	// Machines lists the project's machines.
@@ -50,6 +52,10 @@ func errorCategory(err error) string {
 	if errors.As(err, &api) {
 		return "api_" + api.Code
 	}
+	var lost *StateLossError
+	if errors.As(err, &lost) {
+		return "state_" + string(lost.Kind)
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
@@ -59,6 +65,8 @@ func errorCategory(err error) string {
 		return "bad_state"
 	case errors.Is(err, errExecFailed):
 		return "exec_nonzero"
+	case errors.Is(err, errCanaryUnsupported):
+		return "canary_unsupported"
 	}
 	return "transport"
 }
@@ -239,6 +247,27 @@ func (a *UserAPI) DeleteSnapshot(ctx context.Context, snapshot string) (string, 
 		return c.Mutate(ctx, name, a.cfg.Project, "snapshot-delete", snapshot)
 	})
 	return "", err
+}
+
+func (a *UserAPI) RestoreSnapshot(ctx context.Context, snapshot string) (string, string, error) {
+	data, err := a.mutate(ctx, func(c *userclient.Client, name string) (json.RawMessage, error) {
+		return c.Mutate(ctx, name, a.cfg.Project, "snapshot-restore", snapshot)
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return decodeRestore(data)
+}
+
+// decodeRestore reads the restore admission {"machine": Machine, ...}.
+func decodeRestore(data json.RawMessage) (string, string, error) {
+	var r struct {
+		Machine *machines.Machine `json:"machine"`
+	}
+	if json.Unmarshal(data, &r) != nil || r.Machine == nil || r.Machine.ID == "" {
+		return "", "", errors.New("invalid restore response")
+	}
+	return r.Machine.ID, firstNonEmpty(r.Machine.CurrentOperationID, r.Machine.OperationID), nil
 }
 
 func (a *UserAPI) SnapshotState(ctx context.Context, snapshot string) (string, error) {
