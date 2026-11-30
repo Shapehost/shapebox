@@ -40,6 +40,9 @@ type world struct {
 	// viewerLimit, when positive, refuses a viewer beyond that many open
 	// at once with a typed 429, as the per-user desktop stream pool does.
 	viewerLimit, openViewers int
+	// uploads holds each machine's guest file names; the guest never
+	// overwrites a file, so a repeated name is refused.
+	uploads map[string]bool
 }
 
 type fakeAPK struct {
@@ -74,7 +77,7 @@ type appState struct {
 }
 
 func newWorld() *world {
-	return &world{now: time.Unix(1_800_000_000, 0), faults: map[string]int{}, hits: map[string]int{}, machines: map[string]*fakeMachine{}, cps: map[string]*machines.CheckpointOperation{}, snaps: map[string]*machines.Snapshot{}, evidence: map[string][]byte{}, apks: map[string]fakeAPK{}}
+	return &world{now: time.Unix(1_800_000_000, 0), faults: map[string]int{}, hits: map[string]int{}, machines: map[string]*fakeMachine{}, cps: map[string]*machines.CheckpointOperation{}, snaps: map[string]*machines.Snapshot{}, evidence: map[string][]byte{}, apks: map[string]fakeAPK{}, uploads: map[string]bool{}}
 }
 
 // hit counts one occurrence of point and reports whether it is faulted.
@@ -473,17 +476,22 @@ func (a fakeAPI) installApp(f *fakeMachine, b androidops.Binding, app fakeAPK, s
 	if a.w.on("install_hash:" + app.pkg) {
 		sum = hexN(9, 64)
 	}
+	pkg := app.pkg
+	if a.w.on("install_pkg:" + app.pkg) {
+		pkg = "com.example.other"
+	}
 	f.packages[app.pkg] = true
-	return done(androidops.Result{Action: "install", Binding: b, Package: app.pkg, InstalledSHA256: sum})
+	return done(androidops.Result{Action: "install", Binding: b, Package: pkg, InstalledSHA256: sum})
 }
 
 func (a fakeAPI) UploadAPK(ctx context.Context, name, machine, file string, apk []byte, sum string) (Upload, error) {
 	if e := ctx.Err(); e != nil {
 		return Upload{}, e
 	}
-	if a.w.hit("upload") || a.w.on("upload:"+file) {
+	if a.w.hit("upload") || a.w.on("upload:"+file) || a.w.uploads[machine+"/"+file] {
 		return Upload{}, errFake
 	}
+	a.w.uploads[machine+"/"+file] = true
 	var u Upload
 	u.TransferID = hexN(11, 32)
 	u.Upload.Descriptor.ContentSHA256 = sum
@@ -499,6 +507,12 @@ func (a fakeAPI) OpenViewer(ctx context.Context, id, orientation string) (Viewer
 		return nil, errFake
 	}
 	if a.w.viewerLimit > 0 && a.w.openViewers >= a.w.viewerLimit && !a.w.on("viewer_limit_absent") {
+		switch {
+		case a.w.on("limit_untyped"):
+			return nil, errFake
+		case a.w.on("limit_wrong_status"):
+			return nil, &userclient.APIError{Status: 403, Code: "desktop_denied"}
+		}
 		return nil, &userclient.APIError{Status: 429, Code: "desktop_capacity"}
 	}
 	w, h := 720, 1280
@@ -515,6 +529,11 @@ func (a fakeAPI) OpenViewer(ctx context.Context, id, orientation string) (Viewer
 	if a.w.openViewers > 0 && a.w.on("concurrent_frozen") {
 		frozen := *f.app
 		v.frozen = &frozen
+	}
+	// A stale viewer shows a launched probe in a state other than the
+	// current one.
+	if a.w.hit("stale_viewer_at:"+f.foreground+":"+f.phase) || (a.w.openViewers > 0 && a.w.on("concurrent_stale")) {
+		v.frozen = &appState{launched: true, taps: f.app.taps + 1, swipe: SwipeNone}
 	}
 	a.w.openViewers++
 	return v, nil

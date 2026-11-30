@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,7 +149,10 @@ func TestLoadConfigSelectsOneNamedAppSet(t *testing.T) {
 	if e != nil || c.m604 == nil || c.m604.AppSet != "proposed" || len(c.m604.Apps) != 3 || string(c.m604.Apps[2].APK) != "arm-only bytes" || c.m604.Apps[2].Kind != "abi_refused" || c.m604.ConcurrentViewers != 2 {
 		t.Fatal(c.m604, e)
 	}
-	if c, _, e := loadConfig(fixture(t, nil)); e != nil || c.m604 != nil {
+	if d := driverConfig(c, []byte("apk"), true); d.M604 != c.m604 || !d.KeepOnFailure || d.Cycles != 2 || string(d.APK) != "apk" {
+		t.Fatalf("driver config %+v", d)
+	}
+	if c, _, e := loadConfig(fixture(t, nil)); e != nil || c.m604 != nil || driverConfig(c, nil, false).M604 != nil {
 		t.Fatal("config without m6_04 gained an app set", e)
 	}
 }
@@ -166,15 +170,20 @@ func TestLoadConfigRefusesUnsafeAppSets(t *testing.T) {
 		"short pin elsewhere": func(m map[string]any, _ string) {
 			m["app_sets"].(map[string]any)["kotlin-only"].([]any)[0].(map[string]any)["apk_sha256"] = "abc"
 		},
-		"relative apk":          func(m map[string]any, _ string) { app(m, 1)["apk"] = "jni-durable.apk" },
-		"missing apk":           func(m map[string]any, dir string) { app(m, 1)["apk"] = filepath.Join(dir, "absent.apk") },
-		"unknown kind":          func(m map[string]any, _ string) { app(m, 0)["kind"] = "launch_only" },
-		"unknown durable":       func(m map[string]any, _ string) { app(m, 0)["package"] = "com.example.app" },
-		"probe package":         func(m map[string]any, _ string) { app(m, 2)["package"] = "com.agentscloud.apiprobe" },
-		"repeated name":         func(m map[string]any, _ string) { app(m, 1)["name"] = "kotlin-durable" },
-		"no viewers":            func(m map[string]any, _ string) { m["concurrent_viewers"] = 0 },
-		"over viewer limit":     func(m map[string]any, _ string) { m["concurrent_viewers"] = 5 },
-		"no swipes":             func(m map[string]any, _ string) { delete(m, "graphics_swipes") },
+		"relative apk":      func(m map[string]any, _ string) { app(m, 1)["apk"] = "jni-durable.apk" },
+		"missing apk":       func(m map[string]any, dir string) { app(m, 1)["apk"] = filepath.Join(dir, "absent.apk") },
+		"unknown kind":      func(m map[string]any, _ string) { app(m, 0)["kind"] = "launch_only" },
+		"unknown durable":   func(m map[string]any, _ string) { app(m, 0)["package"] = "com.example.app" },
+		"probe package":     func(m map[string]any, _ string) { app(m, 2)["package"] = "com.agentscloud.apiprobe" },
+		"repeated name":     func(m map[string]any, _ string) { app(m, 1)["name"] = "kotlin-durable" },
+		"no viewers":        func(m map[string]any, _ string) { m["concurrent_viewers"] = 0 },
+		"over viewer limit": func(m map[string]any, _ string) { m["concurrent_viewers"] = 5 },
+		"no swipes":         func(m map[string]any, _ string) { delete(m, "graphics_swipes") },
+		"too many sets": func(m map[string]any, _ string) {
+			for i := 0; i < 16; i++ {
+				m["app_sets"].(map[string]any)[fmt.Sprintf("extra-%d", i)] = []any{}
+			}
+		},
 		"only a refused app":    func(m map[string]any, _ string) { m["app_sets"].(map[string]any)["proposed"] = set(m)[2:] },
 		"writable app by other": func(m map[string]any, _ string) { os.Chmod(app(m, 0)["apk"].(string), 0666) },
 	} {

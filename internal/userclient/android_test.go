@@ -35,6 +35,9 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(429)
 			w.Write([]byte(`{"error":"desktop_capacity","scope":"user"}`))
+		case strings.HasSuffix(r.URL.Path, "/codeless/attach"):
+			w.WriteHeader(429)
+			w.Write([]byte(`{"scope":"user"}`))
 		case strings.HasSuffix(r.URL.Path, "/garbled/attach"):
 			w.WriteHeader(429)
 			w.Write([]byte(`<html>busy</html>`))
@@ -104,7 +107,7 @@ func TestAndroidActionAndDesktopRoutesCarrySessionAndTypedBody(t *testing.T) {
 	if !errors.As(e, &refused) || refused.Status != 429 || refused.Code != "desktop_capacity" {
 		t.Fatalf("full attach: %v", e)
 	}
-	for _, id := range []string{"garbled", "broken"} {
+	for _, id := range []string{"garbled", "codeless", "broken"} {
 		if _, e = c.AttachDesktop(ctx, "p", "m", id); e == nil || errors.As(e, &refused) {
 			t.Fatalf("%s attach typed as refusal: %v", id, e)
 		}

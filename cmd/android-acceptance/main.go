@@ -104,9 +104,7 @@ func loadM604(m *M604Config) (*androidacceptance.M604, error) {
 		if e != nil {
 			return nil, e
 		}
-		if sum := sha256.Sum256(apk); hex.EncodeToString(sum[:]) != a.APKSHA256 {
-			return nil, fmt.Errorf("config: app %s APK differs from apk_sha256", a.Name)
-		}
+		// Validate below compares these bytes with apk_sha256.
 		out.Apps = append(out.Apps, androidacceptance.App{Name: a.Name, Package: a.Package, Kind: a.Kind, APK: apk, APKSHA256: a.APKSHA256})
 	}
 	if e := out.Validate(); e != nil {
@@ -236,6 +234,14 @@ func pinObserver(stateDir string, observer []byte) (string, error) {
 	return path, nil
 }
 
+// driverConfig maps the verified run configuration onto the driver's.
+func driverConfig(cfg Config, apk []byte, keep bool) androidacceptance.Config {
+	return androidacceptance.Config{Project: cfg.Project, TemplateID: cfg.TemplateID, APK: apk, APKSHA256: cfg.APKSHA256, Cycles: cfg.Cycles,
+		ReadinessTimeout: time.Duration(cfg.ReadinessTimeoutS) * time.Second, SuspendDwell: time.Duration(cfg.SuspendDwellS) * time.Second,
+		ClockTolerance: time.Duration(cfg.ClockToleranceMS) * time.Millisecond, ExternalADBTargets: cfg.ExternalADBTargets,
+		PreviewDisabled: cfg.PreviewDisabled, KeepOnFailure: keep, M604: cfg.m604}
+}
+
 func revision() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		rev, dirty := "", ""
@@ -329,10 +335,7 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 		Ports:    androidacceptance.NetProber{},
 		RunID:    runID,
 		Identity: identity,
-		Config: androidacceptance.Config{Project: cfg.Project, TemplateID: cfg.TemplateID, APK: apk, APKSHA256: cfg.APKSHA256, Cycles: cfg.Cycles,
-			ReadinessTimeout: time.Duration(cfg.ReadinessTimeoutS) * time.Second, SuspendDwell: time.Duration(cfg.SuspendDwellS) * time.Second,
-			ClockTolerance: time.Duration(cfg.ClockToleranceMS) * time.Millisecond, ExternalADBTargets: cfg.ExternalADBTargets,
-			PreviewDisabled: cfg.PreviewDisabled, KeepOnFailure: *keep, M604: cfg.m604},
+		Config:   driverConfig(cfg, apk, *keep),
 		Evidence: func(name string, data []byte) error {
 			p := filepath.Join(*outDir, filepath.FromSlash(name))
 			if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
