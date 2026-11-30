@@ -88,19 +88,24 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 		if err != nil {
 			return zero, err
 		}
+		// A retained intent for this source refuses first, typed, so the
+		// helper's cause names it (intent_retained); it still matches
+		// ErrRecoveryRequired. Checked before the predecessor checks: for a
+		// source started by its create operation the retained intent is the
+		// only record here, and transitionSuspendParent below would refuse
+		// it untyped (W3″). Only the error's type changes; every case that
+		// refused still refuses.
+		for _, old := range graph.suspends {
+			if old.Source.StartOperationID == c.Source.StartOperationID {
+				return zero, ErrSuspendIntentRetained
+			}
+		}
 		if prior, ok := graph.resumed[c.Source.StartOperationID]; ok {
 			if prior.Command.SHA256() != c.Source.StartCommandSHA256 || prior.Command.Identity.MachineGeneration != c.Source.Generation || prior.Command.Identity.AssignmentID != c.Source.AssignmentID || prior.Command.Identity.AssignmentEpoch != c.Source.AssignmentEpoch {
 				return zero, ErrRecoveryRequired
 			}
 		} else if _, err := transitionSuspendParent(graph, c); err != nil {
 			return zero, err
-		}
-		for _, old := range graph.suspends {
-			if old.Source.StartOperationID == c.Source.StartOperationID {
-				// Typed so the helper's cause names it (intent_retained);
-				// it still matches ErrRecoveryRequired.
-				return zero, ErrSuspendIntentRetained
-			}
 		}
 	}
 	b, ok := m.session.(persistentCheckpointBackend)
