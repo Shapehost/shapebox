@@ -532,3 +532,8 @@ func retirementNonAdmission(data []byte) bool {
 	var retry bool
 	return json.Unmarshal(fields["error"], &code) == nil && code == "exec_retirement_pending" && json.Unmarshal(fields["admission_status"], &status) == nil && status == "not_admitted" && json.Unmarshal(fields["retryable"], &retry) == nil && retry
 }
+
+// LoginExpiresAt is when the current login expires (zero without one). It is
+// not a secret; a caller uses it to start long work only on a login that
+// outlives it.
+func (c *Client) LoginExpiresAt() time.Time { return c.session.ExpiresAt }
