@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
@@ -412,4 +414,69 @@ func (linuxHost) ForwardingPreparedExceptHeld(ctx context.Context, held string) 
 	}
 	return HeldNetwork{ID: h.ID, Namespace: h.Namespace, Slot: h.Slot, HostLink: h.HostLink, HostIfIndex: h.HostIfIndex, HostAddress: h.HostAddress,
 		HostTable: h.HostTable, HostPolicySHA256: h.HostPolicySHA256, NamespacePolicySHA256: h.NamespacePolicySHA256, GuestRoute: h.GuestRoute}, nil
+}
+
+func (linuxHost) WorkspaceDrainedExceptStaged(ctx context.Context, skip []string, staged string) error {
+	return serviceinstall.VerifyForwardingWorkspaceDrainedExceptStaged(ctx, skip, staged)
+}
+
+func stagedFromProduct(h hostruntime.StagedPersistentNetwork) StagedNetwork {
+	return StagedNetwork{ID: h.ID, Namespace: h.Namespace, Slot: h.Slot, Owner: h.Owner, HostLink: h.HostLink, HostIfIndex: h.HostIfIndex, HostAddress: h.HostAddress,
+		HostTable: h.HostTable, InnerIfIndex: h.InnerIfIndex, TapIfIndex: h.TapIfIndex, TapMAC: h.TapMAC, NamespaceDevice: h.NamespaceDevice, NamespaceInode: h.NamespaceInode,
+		HostPolicySHA256: h.HostPolicySHA256, NamespacePolicySHA256: h.NamespacePolicySHA256, ClaimSHA256: h.ClaimSHA256}
+}
+
+func (linuxHost) ForwardingPreparedExceptStaged(ctx context.Context, staged string) (StagedNetwork, error) {
+	h, err := serviceinstall.VerifyIPv4ForwardingPreparedExceptStaged(ctx, NetworkConfig, staged)
+	if err != nil {
+		return StagedNetwork{}, err
+	}
+	return stagedFromProduct(h), nil
+}
+
+func (linuxHost) ReleaseStagedNetwork(ctx context.Context, staged string, s StagedNetwork) error {
+	want := hostruntime.StagedPersistentNetwork{ID: s.ID, Namespace: s.Namespace, Slot: s.Slot, Owner: s.Owner, HostLink: s.HostLink, HostIfIndex: s.HostIfIndex, HostAddress: s.HostAddress,
+		HostTable: s.HostTable, InnerIfIndex: s.InnerIfIndex, TapIfIndex: s.TapIfIndex, TapMAC: s.TapMAC, NamespaceDevice: s.NamespaceDevice, NamespaceInode: s.NamespaceInode,
+		HostPolicySHA256: s.HostPolicySHA256, NamespacePolicySHA256: s.NamespacePolicySHA256, ClaimSHA256: s.ClaimSHA256}
+	return serviceinstall.ReleaseAbandonedStagedNetwork(ctx, staged, want)
+}
+
+// RuntimeCgroup observes one cgroup below the helper's unit cgroup: the
+// directory's inode, the number of cgroup.procs lines and its child
+// directories. Read-only.
+func (linuxHost) RuntimeCgroup(_ context.Context, cgroup string) (CgroupState, error) {
+	out := CgroupState{Path: cgroup, Children: []string{}}
+	if !strings.HasPrefix(cgroup, "/system.slice/"+HelperUnit+"/") || filepath.Clean(cgroup) != cgroup {
+		return out, errors.New("invalid runtime cgroup")
+	}
+	dir := "/sys/fs/cgroup" + cgroup
+	var st unix.Stat_t
+	if err := unix.Lstat(dir, &st); err == unix.ENOENT {
+		return out, nil
+	} else if err != nil {
+		return out, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return out, errors.New("runtime cgroup is not a directory")
+	}
+	out.Exists, out.Inode = true, st.Ino
+	procs, err := os.ReadFile(dir + "/cgroup.procs")
+	if err != nil {
+		return out, err
+	}
+	for _, l := range strings.Split(strings.TrimSpace(string(procs)), "\n") {
+		if l != "" {
+			out.Procs++
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return out, err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			out.Children = append(out.Children, e.Name())
+		}
+	}
+	return out, nil
 }
