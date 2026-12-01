@@ -60,6 +60,24 @@ func waitEnded(t *testing.T, ctx context.Context, p *peer, why string) {
 	}
 }
 
+// waitQueued waits until n calls wait for a slot on p.
+func waitQueued(t *testing.T, ctx context.Context, b *Broker, p *peer, n int) {
+	t.Helper()
+	for {
+		b.mu.Lock()
+		got := len(p.queue)
+		b.mu.Unlock()
+		if got == n {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("waiting calls", got, n)
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 // remembered waits until the broker has read every answer sent so far, so
 // exactly n abandoned calls are still unanswered.
 func remembered(t *testing.T, ctx context.Context, b *Broker, p *peer, n int) {
@@ -128,8 +146,8 @@ func TestDuplicateAnswerEndsConnection(t *testing.T) {
 	waitEnded(t, ctx, p, "duplicate answer accepted")
 }
 
-// The connection never forgets an abandoned call: at maxRetired unanswered
-// calls it refuses new ones instead. Answers already received do not count:
+// The connection never forgets an abandoned call: at window unanswered calls
+// new ones wait instead. Answers already received do not count:
 // a slow call abandoned before many quick ones keeps its late answer valid.
 func TestSlowAbandonedCallOutlivesAnsweredOnes(t *testing.T) {
 	b, dial := fixtureBroker(t)
@@ -165,31 +183,31 @@ func TestSlowAbandonedCallOutlivesAnsweredOnes(t *testing.T) {
 		t.Fatal("late answer to the slow call ended the connection", e)
 	}
 
-	// While maxRetired abandoned calls are unanswered, a new call is refused
-	// unsent (ErrBusy) instead of the oldest abandoned call being forgotten:
-	// every late answer stays valid and the connection stays up. Once an
-	// answer arrives, a new call is admitted with the next sequence.
+	// While window abandoned calls are unanswered, a new call waits unsent
+	// (no abandoned call is ever forgotten, and nothing is written that the
+	// node could not start) and fails ErrWaitTimeout at its bound. Once an
+	// answer arrives, a waiting call is admitted with the next sequence.
 	oldest, _ := abandonWritten(t, ctx, b, c)
-	for i := 1; i < maxRetired; i++ {
+	for i := 1; i < window; i++ {
 		abandonWritten(t, ctx, b, c)
 	}
-	remembered(t, ctx, b, p, maxRetired)
+	remembered(t, ctx, b, p, window)
 	refusedCtx, refusedStop := context.WithTimeout(ctx, time.Second)
 	_, e = b.Call(refusedCtx, "node-a", fixtureRequest(t))
 	refusedStop()
-	if !errors.Is(e, ErrBusy) {
-		t.Fatal("call admitted beyond the unanswered backlog", e)
+	if !errors.Is(e, ErrWaitTimeout) {
+		t.Fatal("call admitted beyond the window", e)
 	}
+	go func() { _, e := b.Call(ctx, "node-a", fixtureRequest(t)); done <- e }()
+	waitQueued(t, ctx, b, p, 1)
 	if e = WriteResponse(ctx, c, response(oldest)); e != nil {
 		t.Fatal(e)
 	}
-	remembered(t, ctx, b, p, maxRetired-1)
-	go func() { _, e := b.Call(ctx, "node-a", fixtureRequest(t)); done <- e }()
 	if next, e = ReadRequest(ctx, c); e != nil {
 		t.Fatal("answer to the oldest abandoned call ended the connection", e)
 	}
-	if next.Sequence != 3*maxRetired+3 {
-		t.Fatal("sequence after a refused call", next.Sequence)
+	if next.Sequence != 2*maxRetired+2+window+1 {
+		t.Fatal("sequence after a call that waited", next.Sequence)
 	}
 	if e = WriteResponse(ctx, c, response(next)); e != nil {
 		t.Fatal(e)
@@ -197,6 +215,7 @@ func TestSlowAbandonedCallOutlivesAnsweredOnes(t *testing.T) {
 	if e = <-done; e != nil {
 		t.Fatal("admitted call", e)
 	}
+	remembered(t, ctx, b, p, window-1)
 	if ended(p) {
 		t.Fatal("connection ended")
 	}
@@ -294,7 +313,7 @@ func TestAnsweredAbandonedCallKeepsConnectionPastBound(t *testing.T) {
 }
 
 // A call given up before its request was written is not remembered: the node
-// never saw it, so it neither owes an answer nor counts toward maxRetired.
+// never saw it, so it neither owes an answer nor counts toward the window.
 func TestUnwrittenAbandonedCallNotRemembered(t *testing.T) {
 	old := answerBound
 	answerBound = 50 * time.Millisecond

@@ -3,10 +3,11 @@
 // terminal stream in another project, then 2..4 terminal streams on the one
 // stress fixture machine that issue back-to-back `read` calls for a bounded
 // time, and records how each stream ends. The bound it drives is the node
-// terminal relay's in-flight limit: two pending calls per node connection
-// (internal/terminalrelay/broker.go, Call), refused with ErrBusy and closed
-// 4429 `capacity` (internal/httpapi/terminal.go). Every stream closes on its
-// own typed close; nothing is retried. Credentials and tickets stay in memory.
+// terminal relay's call window: two calls per node connection, shared per
+// project (internal/terminalrelay/broker.go, Call; BRW-81). The stress
+// project holds one of the two slots, so its calls wait for each other and
+// the observer's project keeps the other. Every stream closes on its own
+// typed close; nothing is retried. Credentials and tickets stay in memory.
 package main
 
 import (
@@ -80,6 +81,7 @@ type stream struct {
 	Role        string `json:"role"`
 	Index       int    `json:"index"`
 	CallsOK     int    `json:"calls_ok"`
+	SlowestMS   int64  `json:"slowest_call_ms"`
 	CloseCode   int    `json:"close_code"`
 	CloseReason string `json:"close_reason"`
 	EndedAtMS   int64  `json:"ended_at_ms"`
@@ -162,6 +164,7 @@ func recv(ctx context.Context, ws *websocket.Conn) (map[string]any, error) {
 func drive(ctx context.Context, s *stream, start time.Time, pause time.Duration) {
 	cursor := float64(0)
 	for ctx.Err() == nil {
+		called := time.Now()
 		if e := send(ctx, s.conn, map[string]any{"op": "read", "cursor": uint64(cursor), "max_bytes": 4096}); e != nil {
 			s.end(ctx, e, start)
 			return
@@ -175,6 +178,7 @@ func drive(ctx context.Context, s *stream, start time.Time, pause time.Duration)
 			cursor = v
 		}
 		s.CallsOK++
+		s.SlowestMS = max(s.SlowestMS, time.Since(called).Milliseconds())
 		if pause > 0 {
 			select {
 			case <-ctx.Done():
@@ -206,8 +210,11 @@ func (s *stream) end(ctx context.Context, e error, start time.Time) {
 	}
 }
 
-// verdict applies the S1 row: a stress stream closed 4429 capacity at the
-// bound, while the observer (another project) kept working and stayed open.
+// verdict applies the S1 row: the stress project is held to its share of the
+// node's call window, so its streams wait for each other and none closes, and
+// every one still makes calls; the observer (another project) keeps working
+// and stays open. A 4429 capacity close is the per-node bound of releases
+// before BRW-81.
 func verdict(stress []*stream, observer *stream) (string, int) {
 	if observer.CloseCode != 0 || observer.Error != "" || observer.CallsOK == 0 {
 		return "OBSERVER_AFFECTED", 3
@@ -219,12 +226,14 @@ func verdict(stress []*stream, observer *stream) (string, int) {
 			capacity++
 		case s.CloseCode != 0 || s.Error != "":
 			return "UNEXPECTED_CLOSE", 3
+		case s.CallsOK == 0:
+			return "STRESS_STARVED", 3
 		}
 	}
-	if capacity == 0 {
-		return "bound_not_reached", 3
+	if capacity > 0 {
+		return "CAPACITY_CLOSE", 3
 	}
-	return "bound_reached", 0
+	return "share_held", 0
 }
 
 func run(args []string, stdout io.Writer) int {
