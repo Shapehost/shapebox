@@ -33,9 +33,12 @@ type checkpointTransitionNeverSession struct {
 	sourceName                           string
 	plan                                 transitionNeverPlan
 	existing                             *TransitionTerminalResult
-	cancel                               context.CancelFunc
-	context                              context.Context
-	done                                 func()
+	// unspawned is the hash of an unspawned launch (CKP-108) this preparation
+	// inspected; execution settles it before its fence.
+	unspawned string
+	cancel    context.CancelFunc
+	context   context.Context
+	done      func()
 }
 
 func (s *checkpointTransitionNeverSession) closeLocked() {
@@ -66,6 +69,14 @@ func (s *checkpointTransitionNeverSession) closeLocked() {
 	}
 }
 func transitionNeverAbsent(workspace, id string) error {
+	return transitionNeverAbsentAllowing(workspace, id, false)
+}
+
+// transitionNeverAbsentAllowing is transitionNeverAbsent; with unspawned it
+// also accepts the records of an unspawned launch (CKP-108), the unspawned and
+// prepared records, whose remaining runtime resources the caller inspected
+// instead of requiring them absent.
+func transitionNeverAbsentAllowing(workspace, id string, unspawned bool) error {
 	for _, family := range []struct {
 		dir    string
 		suffix []string
@@ -95,13 +106,16 @@ func transitionNeverAbsent(workspace, id string) error {
 		}
 		for _, name := range names {
 			if strings.HasPrefix(name, id+".") {
-				allowed := family.dir == "persistent-checkpoints" && (name == id+".transition-resume-intent.json" || name == id+".transition-execution.json" || name == id+".transition-terminal-intent.json" || name == id+".transition-terminal.json")
+				allowed := family.dir == "persistent-checkpoints" && (name == id+".transition-resume-intent.json" || name == id+".transition-execution.json" || name == id+".transition-terminal-intent.json" || name == id+".transition-terminal.json") || unspawned && family.dir == "persistent-ownership" && (name == id+unspawnedSuffix || name == id+".prepared.json")
 				if !allowed {
 					return ErrRecoveryRequired
 				}
 			}
 		}
 		for _, suffix := range family.suffix {
+			if unspawned && family.dir == "persistent-ownership" && suffix == ".prepared.json" {
+				continue
+			}
 			if _, e := os.Lstat(filepath.Join(parent, id+suffix)); !os.IsNotExist(e) {
 				return ErrRecoveryRequired
 			}
@@ -109,6 +123,9 @@ func transitionNeverAbsent(workspace, id string) error {
 	}
 	if _, e := os.Lstat(filepath.Join(workspace, "checkpoint-deletions")); !os.IsNotExist(e) {
 		return ErrRecoveryRequired
+	}
+	if unspawned {
+		return nil
 	}
 	return persistentDeleteResourcesAbsent(id)
 }
@@ -178,11 +195,7 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 		return z, ErrRecoveryRequired
 	}
 	stage = "absence"
-	if e = transitionNeverAbsent(m.p.Workspace, q.Command.Resume.Identity.OperationID); e != nil {
-		return z, e
-	}
-	stage = "network_absence"
-	if e = transitionNeverNetworkAbsent(call, m.p, q.Command.Resume); e != nil {
+	if e = transitionNeverLeftovers(call, m.p, q.Command.Resume, &s.unspawned); e != nil {
 		return z, e
 	}
 	stage = "compatibility"
@@ -401,6 +414,17 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 	if retirementStat(".", st) != binary {
 		return z, ErrRecoveryRequired
 	}
+	if s.unspawned != "" {
+		// CKP-108: drain the unspawned launch this preparation inspected.
+		if _, err := settleUnspawned(ctx, s.manager.p, e.Command.Resume.Identity.OperationID, s.unspawned); err != nil {
+			return z, err
+		}
+		if hook != nil {
+			if err := hook("unspawned_settled"); err != nil {
+				return z, err
+			}
+		}
+	}
 	if err := transitionNeverNetworkAbsent(ctx, s.manager.p, e.Command.Resume); err != nil {
 		return z, err
 	}
@@ -563,6 +587,27 @@ func (s *checkpointTransitionNeverSession) revalidateNames() error {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// transitionNeverLeftovers is the never-launched absence proof. A launch whose
+// unspawned record exists (CKP-108) may still hold its preparation: it is
+// inspected read-only, and its hash is returned through unspawned for the
+// execution that settles it. Otherwise every runtime object must be absent.
+func transitionNeverLeftovers(ctx context.Context, p Profile, c TransitionResumeCommand, unspawned *string) error {
+	hash, e := inspectUnspawned(ctx, p, c.Identity.OperationID)
+	if e != nil {
+		return e
+	}
+	if unspawned != nil {
+		*unspawned = hash
+	}
+	if e = transitionNeverAbsentAllowing(p.Workspace, c.Identity.OperationID, hash != ""); e != nil {
+		return e
+	}
+	if hash != "" {
+		return nil
+	}
+	return transitionNeverNetworkAbsent(ctx, p, c)
 }
 
 // Unpublished staging contains only command/proof metadata and is not authority.

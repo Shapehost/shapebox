@@ -57,10 +57,9 @@ func verifyTransitionRepairAuthority(ctx context.Context, p Profile, c Transitio
 	} else if err = transitionLaunchSourceFence(ctx, p, c.Resume, claimed); err != nil {
 		return err
 	}
-	if err = transitionNeverAbsent(p.Workspace, c.Resume.Identity.OperationID); err != nil {
-		return err
-	}
-	return transitionNeverNetworkAbsent(ctx, p, c.Resume)
+	// CKP-108: an unspawned launch's preparation is accepted here; the
+	// never-launched execution settles it before it publishes the claim.
+	return transitionNeverLeftovers(ctx, p, c.Resume, nil)
 }
 
 // A fresh terminal grant already verified by the helper is required before this
