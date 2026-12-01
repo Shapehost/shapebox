@@ -255,6 +255,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// Set replaces every guest value of these names.
 		securityHeader(response.Header)
+		// A trailer the guest announces is announced to the browser, and
+		// net/http then sends the header map's value of that name, the
+		// gateway's own, a second time as a trailer.
+		dropSecurityHeaders(response.Trailer)
 		if response.StatusCode != http.StatusSwitchingProtocols {
 			// An upgrade's body is the connection itself and has no trailers.
 			response.Body = scrubTrailers{response.Body, response}
@@ -272,10 +276,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(noInformational{w}, r)
 }
 
-// scrubTrailers drops guest trailer fields named like a security header.
-// The transport fills Response.Trailer only once the body has been read to
-// its end, and ReverseProxy forwards the trailers after closing the body, so
-// Close is the last point before they reach the writer.
+// scrubTrailers drops guest trailer fields named like a security header that
+// the guest did not announce. The transport fills Response.Trailer only once
+// the body has been read to its end, and ReverseProxy forwards the trailers
+// after closing the body, so Close is the last point before they reach the
+// writer.
 type scrubTrailers struct {
 	io.ReadCloser
 	response *http.Response
