@@ -326,6 +326,32 @@ class ObserverTests(unittest.TestCase):
                 observer.main(['--workspace', ws, 'leaks', '--operation', OP])
         self.assertEqual(json.loads(stdout.getvalue()), {'version': 1, 'verb': 'leaks', 'operations': [OP], 'live_processes': [], 'work_paths': [], 'cgroups': [], 'namespaces': [], 'host_adb_listeners': []})
 
+    def test_cpu_reads_only_the_runtime_cgroup_usage(self):
+        with tempfile.TemporaryDirectory() as root:
+            groups = Path(root)
+            (groups / OP).mkdir()
+            (groups / OP / 'cpu.stat').write_text('usage_usec 123456\nuser_usec 100000\nsystem_usec 23456\n')
+            got = observer.cpu(OP, cgroups=groups, monotonic_ns=lambda: 77)
+            self.assertEqual(got, {'cgroup': observer.HELPER_CGROUP_REL + '/' + OP, 'usage_usec': 123456, 'host_monotonic_ns': 77})
+            for bad in ('user_usec 1\n', 'usage_usec x\n', 'usage_usec -1\n', 'usage_usec 1\nusage_usec 2\n', 'usage_usec 1\n' + 'x' * 5000):
+                with self.subTest(bad=bad[:30]):
+                    (groups / OP / 'cpu.stat').write_text(bad)
+                    with self.assertRaises(RuntimeError):
+                        observer.cpu(OP, cgroups=groups)
+            with self.assertRaises(FileNotFoundError):
+                observer.cpu('f' * 32, cgroups=groups)
+
+    def test_main_envelope_for_cpu_binds_the_runtime_first(self):
+        with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \
+                patch.object(observer, 'runtime', return_value=(object(), {})) as bound, \
+                patch.object(observer, 'cpu', return_value={'cgroup': 'g/' + OP, 'usage_usec': 5, 'host_monotonic_ns': 9}) as sampled:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                observer.main(['--workspace', ws, 'cpu', '--machine', 'm1', '--owner-operation', OP, '--current-operation', OP])
+        bound.assert_called_once_with(ws, OP, OP)
+        sampled.assert_called_once_with(OP)
+        self.assertEqual(json.loads(stdout.getvalue()), {'version': 1, 'verb': 'cpu', 'machine_id': 'm1', 'cgroup': 'g/' + OP, 'usage_usec': 5, 'host_monotonic_ns': 9})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -37,10 +37,10 @@ func TestM5PendingValuesAreTheOnlyStandIns(t *testing.T) {
 		// M-C tore it down): every W3″, W4″ and W5″ value stays pending.
 		{InstallM520261127, m5RerunSuccessTransition, []string{"M5.DeliveryStage", "M5.FaultCheckpoint", "M5.FaultOwner", "M5.HandoffConfigSHA256", "M5.HandoffReceiptSHA256",
 			"M5.HandoffStage", "M5.HandoffWork", "M5.TargetHelperUnitSHA256", "M5.TargetNodeUnitSHA256", "M5.TargetPreflightSHA256", "M5.Transition"}},
-		// The W2‴ reinstall (CurrentM5 since REV_S4 step 9): every W3‴, W4‴
-		// and W5‴ value is pending.
-		{InstallM520261130, m5RerunSuccessTransition, []string{"M5.DeliveryStage", "M5.FaultCheckpoint", "M5.FaultOwner", "M5.HandoffConfigSHA256", "M5.HandoffReceiptSHA256",
-			"M5.HandoffStage", "M5.HandoffWork", "M5.TargetHelperUnitSHA256", "M5.TargetNodeUnitSHA256", "M5.TargetPreflightSHA256", "M5.Transition"}},
+		// The W2‴ reinstall (CurrentM5 since REV_S4 step 9): the M-D PR filled
+		// the W3‴ and W4‴ values (TestM5W3pppW4pppRecordedValues), so only
+		// W5‴'s counts are pending (for good: W5‴ stopped at I.5).
+		{InstallM520261130, m5RerunSuccessTransition, []string{"M5.Transition"}},
 	} {
 		t.Run(c.in.Name, func(t *testing.T) {
 			byInstall[c.in] = checkPendingStandIns(t, c.in, c.transition, c.allowed)
@@ -262,7 +262,8 @@ func TestM5PinChecklistNamesEveryPendingValue(t *testing.T) {
 // Both refuse before touching the host or the state directory: the Env has
 // no Host, and its empty Root stays empty (a guard that let them on would
 // fail on the nil Host or write only under that directory). It holds for the
-// bound W2‴ installation, whose W3‴-W5‴ values are all pending, for the W2″
+// bound W2‴ installation, whose W3‴ and W4‴ values are filled and only W5‴'s
+// counts are pending, for the W2″
 // record, whose W3″-W5″ values stay pending, for the W2′ record, whose W3′
 // and W4 values are filled and only W5's counts are pending, and for the
 // first install's record.
@@ -273,8 +274,7 @@ func TestM5UnpinnedRefusesAtPlanAndApply(t *testing.T) {
 		// stand-in fields once Pending is emptied ("" when none is left)
 		pending, standIns string
 	}{
-		{InstallM520261130, "11 M5 installation values are still pending (M5.DeliveryStage, M5.FaultCheckpoint, ",
-			"M5.DeliveryStage, M5.FaultCheckpoint, M5.FaultOwner, M5.HandoffConfigSHA256, M5.HandoffReceiptSHA256, M5.HandoffStage, M5.HandoffWork, M5.TargetHelperUnitSHA256, M5.TargetNodeUnitSHA256, M5.TargetPreflightSHA256 still hold stand-ins"},
+		{InstallM520261130, "1 M5 installation values are still pending (M5.Transition)", ""},
 		{InstallM520261127, "11 M5 installation values are still pending (M5.DeliveryStage, M5.FaultCheckpoint, ",
 			"M5.DeliveryStage, M5.FaultCheckpoint, M5.FaultOwner, M5.HandoffConfigSHA256, M5.HandoffReceiptSHA256, M5.HandoffStage, M5.HandoffWork, M5.TargetHelperUnitSHA256, M5.TargetNodeUnitSHA256, M5.TargetPreflightSHA256 still hold stand-ins"},
 		{InstallM520261122, "1 M5 installation values are still pending (M5.Transition)", ""},

@@ -843,7 +843,14 @@ func (e *Env) helperCloseForm(ctx context.Context) (string, error) {
 		b, _ := json.Marshal(d)
 		return "", fmt.Errorf("refusing: the helper is %s/%s %s, not never started on boot %s; stop and escalate", u.ActiveState, u.SubState, b, runBootID())
 	}
+	transitioning := m5Abandon() != nil && m5Abandon().Kind == AbandonTransitioning
 	if u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success" && d.ExecMainStatus == 0 && (d.ExecMainCode == 1 || d.ExecMainCode == 0) {
+		if transitioning {
+			// The w5ppp-i5 helper keeps the transition's manager registered
+			// with the attempt resuming, so its shutdown sees an unsettled
+			// projection: a clean close means another state.
+			return "", errors.New("refusing: the transitioning shape's helper closed cleanly, but its unsettled transition must close it with status 1 (recovery-required-abandon); a clean close means the helper's state differs from the bound shape: stop and escalate")
+		}
 		return "clean", nil
 	}
 	// Abandon: a status-1 exit (code 1 = exited, never a signal) is the
@@ -936,6 +943,9 @@ const helperCloseRecovery = "recovery-required-abandon"
 func helperCloseAccepted(form string) bool {
 	if coldForm() != nil {
 		return form == helperCloseCold
+	}
+	if a := m5Abandon(); a != nil && a.Kind == AbandonTransitioning {
+		return form == helperCloseRecovery
 	}
 	return form == "clean" || (m5Abandon() != nil && form == helperCloseRecovery)
 }

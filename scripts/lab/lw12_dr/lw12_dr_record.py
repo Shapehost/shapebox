@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Mac-side LW12a tool: release-N pins for the payloads, and the drill record.
+
+docs/runbooks/control-plane-dr-drill.md, "LW12a on release N". It never
+connects to any host. Python 3.9+, standard library only; run with `python3 -I`.
+
+  lw12_dr_record.py pins [--install-tool PATH]
+      Prints RECOVERY_SHA256=... and CONTROL_PLANE_SHA256=... (release N's
+      bin/control-plane-recovery and bin/control-plane, read from the release-N
+      install tool's RELEASE_PINS without executing it) for `compose`. Refuses
+      (exit 2) while either is `<pinned at merge>` or not a SHA-256: the
+      mutating payloads cannot be composed until release N is pinned.
+
+  lw12_dr_record.py evaluate EVIDENCE_DIR --key-custody onhost|offhost
+                    (--objectives FILE | --objectives-undecided)
+                    [--install-tool PATH] [--markdown OUT]
+      Reads the payload outputs saved under EVIDENCE_DIR (names below), checks
+      the drill's pass criteria and prints one JSON summary with the RPO and RTO
+      measurements. --key-custody (H-KEY) and the objectives (D-05/D-06) are
+      owner decisions with no default: one of --objectives FILE (JSON
+      {"rpo_s": >0, "rto_s": >0, "decided_by": "<record>"}) or
+      --objectives-undecided must be given. Undecided objectives are reported as
+      "not judged"; nothing is assumed.
+
+Evidence names (each holds the payload's JSON document; the last line that
+starts with "{" is used). Every file under EVIDENCE_DIR, named here or not and
+in any subdirectory (the QGA runner's per-call directories), is scanned for
+credential-like text:
+  observe-before.json        lw12-dr-observe.sh before the window (O.1)
+  scratch-provision.json     lw12-dr-scratch-pg.sh MODE=provision (P.1)
+  r<N>.json                  lw12-dr-restore.sh, one per run (R.2)
+  observe-after-r<N>.json    lw12-dr-observe.sh after each run (R.3): the original's
+                             control plane and backup timer active, its last
+                             scheduled run successful
+  key-bundle-r<N>.json       offhost only: custody-side verify-key-bundle output
+  cleanup-r<N>.json          lw12-dr-cleanup.sh, one per run (C.1)
+  scratch-destroy.json       lw12-dr-scratch-pg.sh MODE=destroy (C.3)
+  observe-final.json         lw12-dr-observe.sh after cleanup (O.3)
+
+Exit 0: the drill passes its criteria; 1: it does not (the summary says why);
+2: refused (unpinned release, a missing or malformed input).
+"""
+import argparse
+import ast
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+INSTALL_TOOL = HERE.parent / 'release_n_lab02_install.py'
+PLACEHOLDER = '<pinned at merge>'
+HEX64 = re.compile(r'^[0-9a-f]{64}$')
+RUN_FILE = re.compile(r'^r([1-9])\.json$')
+PROBES = ('impersonating_origin', 'wrong_execution_key', 'source_keys', 'tampered_receipt', 'missing_receipt')
+RTO_PARTS = ('copy', 'unseal', 'key_bundle_check', 'verify_restore', 'provision_target', 'restore', 'startup')
+MIN_RUNS, MIN_ENTRIES = 3, 2
+# Anything that looks like a credential, URL with credentials or key material.
+SECRET = [re.compile(p) for p in (r'postgres(ql)?://', r'PRIVATE KEY', r'(?i)password', r'(?<![0-9a-f])[0-9a-f]{48}(?![0-9a-f])',
+                                  r'(?i)secret_access_key|access_key_id', r'(?i)BEGIN [A-Z ]*KEY')]
+
+
+class Refused(Exception):
+    pass
+
+
+def release_pins(tool):
+    """RELEASE_PINS of the install tool, by parsing (never executing) it."""
+    try:
+        tree = ast.parse(Path(tool).read_text(encoding='utf-8'))
+    except (OSError, SyntaxError) as e:
+        raise Refused('install tool unreadable: %s' % e)
+    names = {'PLACEHOLDER': PLACEHOLDER}
+    pins = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name == 'PLACEHOLDER' and isinstance(node.value, ast.Constant):
+                names['PLACEHOLDER'] = node.value.value
+            if name == 'RELEASE_PINS' and isinstance(node.value, ast.Dict):
+                pins = {}
+                for k, v in zip(node.value.keys, node.value.values):
+                    if not isinstance(k, ast.Constant):
+                        raise Refused('RELEASE_PINS has a computed key')
+                    if isinstance(v, ast.Constant):
+                        pins[k.value] = v.value
+                    elif isinstance(v, ast.Name) and v.id in names:
+                        pins[k.value] = names[v.id]
+                    else:
+                        raise Refused('RELEASE_PINS[%r] is not a literal' % k.value)
+    if pins is None:
+        raise Refused('RELEASE_PINS not found in %s' % tool)
+    out = {}
+    for key in ('bin/control-plane', 'bin/control-plane-recovery'):
+        v = pins.get(key)
+        if not isinstance(v, str) or not HEX64.match(v):
+            raise Refused('release N %s is not pinned (%r): the mutating payloads refuse until it is' % (key, v))
+        out[key] = v
+    return out
+
+
+def load(path):
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except OSError:
+        raise Refused('missing evidence file %s' % path)
+    lines = [l for l in text.splitlines() if l.startswith('{')]
+    if not lines:
+        raise Refused('%s holds no JSON document' % path)
+    try:
+        doc = json.loads(lines[-1])
+    except ValueError:
+        raise Refused('%s: last JSON line does not parse' % path)
+    if not isinstance(doc, dict):
+        raise Refused('%s: not a JSON object' % path)
+    return doc, text
+
+
+def duration_s(value):
+    """systemd time span ('30min', '1h 30min', '0', '5s 200ms') in seconds."""
+    if value in (None, ''):
+        return None
+    units = {'us': 1e-6, 'ms': 1e-3, 's': 1, 'sec': 1, 'min': 60, 'm': 60, 'h': 3600, 'hr': 3600, 'd': 86400}
+    total = 0.0
+    parts = str(value).split()
+    if not parts:
+        return None
+    for part in parts:
+        m = re.fullmatch(r'([0-9]+(?:\.[0-9]+)?)([a-z]*)', part)
+        if not m or (m.group(2) and m.group(2) not in units):
+            return None
+        total += float(m.group(1)) * units.get(m.group(2) or 's')
+    return total
+
+
+def schedule_interval_s(calendar):
+    """24 h for a daily `*-*-* HH:MM:SS` calendar; None for any other form (state it by hand)."""
+    m = re.search(r'OnCalendar=\*-\*-\* [0-9]{2}:[0-9]{2}:[0-9]{2}( UTC)?(\s|;|$)', str(calendar or ''))
+    return 86400.0 if m else None
+
+
+def objectives_from(args):
+    if args.objectives_undecided:
+        return None
+    try:
+        o = json.loads(Path(args.objectives).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise Refused('objectives file unreadable')
+    if not isinstance(o, dict) or set(o) != {'rpo_s', 'rto_s', 'decided_by'}:
+        raise Refused('objectives must be exactly {"rpo_s", "rto_s", "decided_by"}')
+    for k in ('rpo_s', 'rto_s'):
+        if isinstance(o[k], bool) or not isinstance(o[k], (int, float)) or o[k] <= 0:
+            raise Refused('objective %s must be a positive number of seconds' % k)
+    if not isinstance(o['decided_by'], str) or not o['decided_by'].strip():
+        raise Refused('objectives need decided_by (the owner decision record)')
+    return o
+
+
+def evaluate(evidence, key_custody, objectives, tool):
+    pins = release_pins(tool)
+    ev = Path(evidence)
+    if not ev.is_dir():
+        raise Refused('evidence directory missing')
+    failures, texts = [], {}
+
+    def need(cond, why):
+        if not cond:
+            failures.append(why)
+        return bool(cond)
+
+    def get(name):
+        doc, text = load(ev / name)
+        texts[name] = text
+        return doc
+
+    before, final = get('observe-before.json'), get('observe-final.json')
+    provision, destroy = get('scratch-provision.json'), get('scratch-destroy.json')
+    run_files = sorted((int(RUN_FILE.match(p.name).group(1)), p.name) for p in ev.iterdir() if RUN_FILE.match(p.name))
+    runs = [(n, get(name)) for n, name in run_files]
+    window = before.get('run')
+
+    need(before.get('observation') == 'complete', 'observe-before is not complete')
+    need(before.get('release_sha256', {}).get('control-plane') == pins['bin/control-plane']
+         and before.get('release_sha256', {}).get('control-plane-recovery') == pins['bin/control-plane-recovery'],
+         'installed release is not release N (observe-before)')
+    need(provision.get('verdict') == 'provisioned' and provision.get('run') == window, 'scratch cluster not provisioned for this RUN')
+    need((provision.get('role_attributes') or {}).get('super') is False, 'restore role is a superuser (OPS-09 needs a non-superuser)')
+
+    per_run, entries = [], set()
+    for n, r in runs:
+        tag = 'r%d' % n
+        rec = {'n': n, 'entry': r.get('entry'), 'verdict': r.get('verdict')}
+        ok = need(r.get('run') == window and r.get('n') == n, '%s: RUN or N differs from the file name' % tag)
+        ok &= need(r.get('verdict') == 'pass', '%s: verdict %r' % (tag, r.get('verdict')))
+        ok &= need(r.get('key_custody') == key_custody, '%s: key custody %r, expected %r (H-KEY)' % (tag, r.get('key_custody'), key_custody))
+        ok &= need(r.get('release_sha256') == {'control-plane': pins['bin/control-plane'],
+                                               'control-plane-recovery': pins['bin/control-plane-recovery']},
+                   '%s: binaries are not release N' % tag)
+        checks = r.get('checks') or {}
+        ok &= need(checks and all(v is True for v in checks.values()), '%s: a check failed: %s' % (
+            tag, ','.join(sorted(k for k, v in checks.items() if v is not True)) or 'none recorded'))
+        refusals = r.get('startup_refusals') or {}
+        ok &= need(sorted(refusals) == sorted(PROBES) and all((v or {}).get('result') == 'refused' for v in refusals.values()),
+                   '%s: not all five startup refusals held' % tag)
+        rs = r.get('restored_state') or {}
+        ok &= need(rs.get('marker_rows_target') == 0 and rs.get('marker_after_snapshot_original') == 1,
+                   '%s: marker not absent in the target or not on the original after the snapshot' % tag)
+        ok &= need(rs.get('projects_missing_in_target') == 0 and (rs.get('projects_at_snapshot_original') or 0) >= 1,
+                   '%s: older data missing' % tag)
+        ok &= need(rs.get('nodes_not_revoked') == 0 and rs.get('unrevoked_sessions') == 0, '%s: fencing incomplete' % tag)
+        receipt = r.get('receipt') or {}
+        ok &= need(receipt.get('mode') == 'fenced' and receipt.get('completed') is True and receipt.get('keys_differ_from_source') is True
+                   and HEX64.match(str(receipt.get('sha256', ''))), '%s: receipt not a complete fenced restore with fresh keys' % tag)
+        manifest = (r.get('entry_record') or {}).get('manifest_sha256')
+        ok &= need(receipt.get('backup_manifest_sha256') == manifest, '%s: receipt names another backup' % tag)
+        if key_custody == 'offhost':
+            try:
+                kb = get('key-bundle-r%d.json' % n)
+                ok &= need(kb.get('key_bundle') == 'verified', '%s: custody-side key bundle not verified' % tag)
+            except Refused as e:
+                ok &= need(False, '%s: %s' % (tag, e))
+        else:
+            ok &= need((r.get('key_bundle') or {}).get('result') == 'verified', '%s: key bundle not verified on host' % tag)
+        try:
+            c = get('cleanup-r%d.json' % n)
+            ok &= need(c.get('verdict') == 'clean' and c.get('n') == n and c.get('run') == window, '%s: cleanup not clean' % tag)
+        except Refused as e:
+            ok &= need(False, '%s: %s' % (tag, e))
+        try:
+            oa = get('observe-after-r%d.json' % n)
+            u = oa.get('units') or {}
+            ok &= need(oa.get('observation') == 'complete' and oa.get('run') == window
+                       and (u.get('agents-cloud-control-plane.service') or {}).get('ActiveState') == 'active'
+                       and (u.get('agents-cloud-control-plane-backup.timer') or {}).get('ActiveState') == 'active'
+                       and (oa.get('status') or {}).get('success') is True,
+                       '%s: the original or its backup schedule was not healthy after the run' % tag)
+        except Refused as e:
+            ok &= need(False, '%s: %s' % (tag, e))
+        d = r.get('durations_s') or {}
+        rec.update({'pass': bool(ok), 'manifest_sha256': manifest, 'snapshot_at': (r.get('entry_record') or {}).get('snapshot_at'),
+                    't0': (r.get('times_utc') or {}).get('t0'), 't_serving': (r.get('times_utc') or {}).get('t_serving'),
+                    'rpo_s': r.get('rpo_s'), 'rto_s': d.get('rto_total'), 'rto_split_s': {k: d.get(k) for k in RTO_PARTS},
+                    'receipt_total_ms': receipt.get('total_ms'), 'receipt_stages': receipt.get('stages'),
+                    'receipt_sha256': receipt.get('sha256'), 'volume': r.get('volume'),
+                    'logical_mib': (receipt.get('artifacts') or {}).get('logical_mib')})
+        if ok and manifest:
+            entries.add(manifest)
+        per_run.append(rec)
+
+    passed = [r for r in per_run if r['pass']]
+    need(len(passed) >= MIN_RUNS, 'only %d passing runs; at least %d are required' % (len(passed), MIN_RUNS))
+    need(len(entries) >= MIN_ENTRIES, 'passing runs used %d distinct entries; at least %d are required' % (len(entries), MIN_ENTRIES))
+    need(destroy.get('verdict') == 'destroyed' and destroy.get('run') == window, 'scratch cluster not destroyed')
+    need(final.get('observation') == 'complete', 'observe-final is not complete')
+    need(final.get('scratch_cluster') is None, 'scratch cluster still listed after the window')
+    units = final.get('units') or {}
+    need((units.get('agents-cloud-control-plane.service') or {}).get('ActiveState') == 'active', 'original control plane not active after the window')
+    need((units.get('agents-cloud-control-plane-backup.timer') or {}).get('ActiveState') == 'active', 'backup timer not active after the window')
+    st_before, st_final = before.get('status') or {}, final.get('status') or {}
+    need(st_final.get('success') is True, 'the schedule\'s last run did not succeed (status.json)')
+    need(str(st_final.get('finished_at') or '') >= str(st_before.get('finished_at') or ''), 'status.json went backwards')
+
+    for p in sorted(ev.rglob('*')):
+        rel = p.relative_to(ev).as_posix()
+        if p.is_file() and rel not in texts:
+            try:
+                texts[rel] = p.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                failures.append('%s: unreadable' % rel)
+    for name, text in sorted(texts.items()):
+        for rx in SECRET:
+            if rx.search(text):
+                failures.append('%s: matches the no-secrets pattern %s' % (name, rx.pattern))
+
+    timer = (before.get('units') or {}).get('agents-cloud-control-plane-backup.timer') or {}
+    interval = schedule_interval_s(timer.get('TimersCalendar'))
+    delay = duration_s(timer.get('RandomizedDelayUSec'))
+    backup_s = sum(int(s.get('duration_ms') or 0) for s in (st_before.get('stages') or [])) / 1000.0 if st_before.get('stages') else None
+    worst = None
+    if interval is not None and delay is not None and backup_s is not None:
+        worst = round(interval + delay + backup_s, 3)
+    rpos = [r['rpo_s'] for r in passed if isinstance(r['rpo_s'], (int, float))]
+    rtos = [r['rto_s'] for r in passed if isinstance(r['rto_s'], (int, float))]
+    measured = {'drill_rpo_s': {'min': min(rpos), 'max': max(rpos)} if rpos else None,
+                'schedule_worst_case_rpo_s': worst,
+                'schedule_worst_case_rpo_basis': {'interval_s': interval, 'randomized_delay_s': delay, 'backup_duration_s': backup_s,
+                                                  'calendar': timer.get('TimersCalendar')},
+                'rto_s': {'min': min(rtos), 'max': max(rtos)} if rtos else None}
+    if objectives is None:
+        judged = {'status': 'not judged: RPO and RTO objectives are owner decisions (D-05/D-06, brief #3 and #7)'}
+    else:
+        judged = {'status': 'judged', 'decided_by': objectives['decided_by'], 'rpo_s': objectives['rpo_s'], 'rto_s': objectives['rto_s'],
+                  'rpo_met': worst is not None and worst <= objectives['rpo_s'],
+                  'rto_met': bool(rtos) and max(rtos) <= objectives['rto_s']}
+    return {'tool': 'lw12_dr_record', 'version': 1, 'run': window, 'key_custody': key_custody,
+            'release': pins, 'runs': per_run, 'distinct_entries': len(entries), 'measured': measured, 'objectives': judged,
+            'failures': failures, 'drill': 'pass' if not failures else 'fail'}
+
+
+def markdown(s):
+    out = ['| Run | Entry | snapshot_at | t0 | t_serving | RPO (s) | RTO (s) | ' + ' | '.join(RTO_PARTS) + ' | Receipt total (ms) | Pass |',
+           '|' + '---|' * (9 + len(RTO_PARTS))]
+    for r in s['runs']:
+        split = r.get('rto_split_s') or {}
+        out.append('| r%d | `%s` | %s | %s | %s | %s | %s | %s | %s | %s |' % (
+            r['n'], r.get('entry'), r.get('snapshot_at'), r.get('t0'), r.get('t_serving'), r.get('rpo_s'), r.get('rto_s'),
+            ' | '.join(str(split.get(k)) for k in RTO_PARTS), r.get('receipt_total_ms'), 'yes' if r['pass'] else 'no'))
+    m = s['measured']
+    out += ['', 'Worst-case schedule RPO (s): %s (basis: %s)' % (m['schedule_worst_case_rpo_s'],
+                                                                 json.dumps(m['schedule_worst_case_rpo_basis'], sort_keys=True)),
+            'Objectives: %s' % s['objectives']['status'], 'Drill: %s' % s['drill']]
+    out += ['- ' + f for f in s['failures']]
+    return '\n'.join(out) + '\n'
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    p = sub.add_parser('pins')
+    p.add_argument('--install-tool', default=str(INSTALL_TOOL))
+    e = sub.add_parser('evaluate')
+    e.add_argument('evidence')
+    e.add_argument('--key-custody', choices=('onhost', 'offhost'), required=True)
+    g = e.add_mutually_exclusive_group(required=True)
+    g.add_argument('--objectives')
+    g.add_argument('--objectives-undecided', action='store_true')
+    e.add_argument('--install-tool', default=str(INSTALL_TOOL))
+    e.add_argument('--markdown')
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == 'pins':
+            pins = release_pins(args.install_tool)
+            print('RECOVERY_SHA256=%s' % pins['bin/control-plane-recovery'])
+            print('CONTROL_PLANE_SHA256=%s' % pins['bin/control-plane'])
+            return 0
+        summary = evaluate(args.evidence, args.key_custody, objectives_from(args), args.install_tool)
+    except Refused as e:
+        print('refused: %s' % e, file=sys.stderr)
+        return 2
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    if args.markdown:
+        Path(args.markdown).write_text(markdown(summary), encoding='utf-8')
+    return 0 if summary['drill'] == 'pass' else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
