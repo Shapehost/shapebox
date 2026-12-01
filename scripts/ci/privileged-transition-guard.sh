@@ -6,7 +6,8 @@
 # DISPOSABLE PRIVILEGED CONTAINER ONLY. As root, from the repository root, in
 # golang:1.27.3 started with --privileged (cgroup v2, private cgroup
 # namespace), this script changes the container itself:
-#   - installs iproute2 and xfsprogs when missing (apt);
+#   - installs iproute2, nftables and xfsprogs when missing (apt); the
+#     settlement inspects the namespace with ip and nft, as on a node;
 #   - mounts a 3 GiB loop XFS (reflink) at /tmp/xfs as the fixture parent;
 #   - moves the container's processes to /sys/fs/cgroup/init, enables the
 #     cpu, memory and pids controllers and creates
@@ -24,9 +25,9 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "privileged-transition-guard: root required" >&2; exit 2; }
 grep -qs ' /sys/fs/cgroup cgroup2 rw' /proc/self/mounts || { echo "privileged-transition-guard: a writable cgroup v2 /sys/fs/cgroup is required (--privileged)" >&2; exit 2; }
 
-if ! [ -x /usr/sbin/ip ] || ! command -v mkfs.xfs >/dev/null; then
+if ! [ -x /usr/sbin/ip ] || ! [ -x /usr/sbin/nft ] || ! command -v mkfs.xfs >/dev/null; then
 	apt-get update -qq >/dev/null
-	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends iproute2 xfsprogs >/dev/null
+	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends iproute2 nftables xfsprogs >/dev/null
 fi
 
 head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/machine-id

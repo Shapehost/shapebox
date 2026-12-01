@@ -612,3 +612,166 @@ func TestTransitionFailedStartStaysUnspawned(t *testing.T) {
 		})
 	}
 }
+
+// unspawnedRecordWorkspace is a root-owned workspace holding the unspawned
+// record of id, written by this process as a guarded boot writes it.
+func unspawnedRecordWorkspace(t *testing.T, id string) (Profile, *persistentSession) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("root required: ownership records are root-owned")
+	}
+	workspace := t.TempDir()
+	if err := os.Chmod(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := Profile{Workspace: workspace}
+	s := &persistentSession{id: id, p: p}
+	if err := s.recordUnspawned(strings.Repeat("d", 64)); err != nil {
+		t.Fatal(err)
+	}
+	return p, s
+}
+
+// Mutation survivors of the #872 review: each check of the unspawned record
+// and its settlement, exercised directly.
+func TestTransitionUnspawnedRecordChecks(t *testing.T) {
+	id := strings.Repeat("c", 32)
+	ownership := func(p Profile, name string) string { return filepath.Join(p.Workspace, "persistent-ownership", name) }
+	t.Run("record-after-prepared", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("root required")
+		}
+		workspace := t.TempDir()
+		os.Chmod(workspace, 0700)
+		writeUnspawnedFixtureRecord(t, workspace, id+".prepared.json", map[string]int{"version": 1})
+		s := &persistentSession{id: id, p: Profile{Workspace: workspace}}
+		if err := s.recordUnspawned(strings.Repeat("d", 64)); err == nil || s.unspawned {
+			t.Fatal("unspawned record written after a prepared record", err)
+		}
+	})
+	for _, name := range []string{".launched.json", ".containment.json"} {
+		t.Run("coexists"+name, func(t *testing.T) {
+			p, _ := unspawnedRecordWorkspace(t, id)
+			writeUnspawnedFixtureRecord(t, p.Workspace, id+name, map[string]int{"version": 1})
+			if u, err := readUnspawned(p.Workspace, id); err == nil || u != nil {
+				t.Fatal("unspawned record accepted beside", name, err)
+			}
+		})
+	}
+	t.Run("record-names-another-operation", func(t *testing.T) {
+		p, s := unspawnedRecordWorkspace(t, id)
+		other := *s.unspawnedRecord
+		other.OperationID = strings.Repeat("b", 32)
+		if err := removeUnspawnedRecord(p.Workspace, id, "test"); err != nil {
+			t.Fatal(err)
+		}
+		writeUnspawnedFixtureRecord(t, p.Workspace, id+unspawnedSuffix, other)
+		if u, err := readUnspawned(p.Workspace, id); err == nil || u != nil {
+			t.Fatal("a record of another operation accepted under this name", err)
+		}
+	})
+	t.Run("other-boot", func(t *testing.T) {
+		p, s := unspawnedRecordWorkspace(t, id)
+		other := *s.unspawnedRecord
+		other.BootID = "01234567-89ab-cdef-0123-456789abcdef"
+		if err := removeUnspawnedRecord(p.Workspace, id, "test"); err != nil {
+			t.Fatal(err)
+		}
+		writeUnspawnedFixtureRecord(t, p.Workspace, id+unspawnedSuffix, other)
+		if u, err := readUnspawned(p.Workspace, id); err == nil || u != nil {
+			t.Fatal("a record of another boot accepted", err)
+		}
+	})
+	t.Run("other-expected-hash", func(t *testing.T) {
+		p, _ := unspawnedRecordWorkspace(t, id)
+		if found, err := settleUnspawned(context.Background(), p, id, strings.Repeat("9", 64)); !found || err == nil {
+			t.Fatal("settled a launch other than the inspected one", found, err)
+		}
+		if _, err := os.Lstat(ownership(p, id+unspawnedSuffix)); err != nil {
+			t.Fatal("record removed by a refused settlement", err)
+		}
+	})
+	t.Run("network-request-removed", func(t *testing.T) {
+		p, _ := unspawnedRecordWorkspace(t, id)
+		dir, err := checkpointDirectory(p.Workspace, "checkpoint-network")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = writeExclusive(dir, id+".request.json", map[string]int{"version": 1}); err != nil {
+			t.Fatal(err)
+		}
+		u, err := readUnspawned(p.Workspace, id)
+		if err != nil || u == nil {
+			t.Fatal(err)
+		}
+		if found, err := settleUnspawned(context.Background(), p, id, u.sha256()); !found || err != nil {
+			t.Fatal("record-only settlement", found, err)
+		}
+		for _, path := range []string{filepath.Join(p.Workspace, "checkpoint-network"), ownership(p, id+unspawnedSuffix)} {
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("left after the settlement:", path, err)
+			}
+		}
+	})
+	for _, phase := range []string{".ack.json", ".active.json"} {
+		t.Run("network"+phase, func(t *testing.T) {
+			p, _ := unspawnedRecordWorkspace(t, id)
+			dir, err := checkpointDirectory(p.Workspace, "checkpoint-network")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{".request.json", phase} {
+				if err = writeExclusive(dir, id+name, map[string]int{"version": 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if found, err := settleUnspawned(context.Background(), p, id, ""); !found || err == nil {
+				t.Fatal("an unspawned launch with a guest network phase settled", found, err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, id+".request.json")); err != nil {
+				t.Fatal("request removed by a refused settlement", err)
+			}
+		})
+	}
+	t.Run("record-only-resource-present", func(t *testing.T) {
+		if _, err := os.Stat("/.dockerenv"); err != nil {
+			t.Skip("creates /run/netns/ac-persistent-<id>: disposable container only")
+		}
+		p, _ := unspawnedRecordWorkspace(t, id)
+		if err := os.MkdirAll("/run/netns", 0755); err != nil {
+			t.Skip("cannot create /run/netns", err)
+		}
+		ns := filepath.Join("/run/netns", "ac-persistent-"+id)
+		if err := os.WriteFile(ns, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Remove(ns) })
+		if found, err := settleUnspawned(context.Background(), p, id, ""); !found || err == nil {
+			t.Fatal("a record without a prepared pin settled beside an unpinned namespace", found, err)
+		}
+		if _, err := os.Lstat(ownership(p, id+unspawnedSuffix)); err != nil {
+			t.Fatal("record removed by a refused settlement", err)
+		}
+	})
+	t.Run("live-other-process", func(t *testing.T) {
+		one, err := ownershipProcess(1)
+		if err != nil || os.Getpid() == 1 {
+			t.Skip("PID 1 identity unreadable or is this process", err)
+		}
+		// The self key names PID 1, which is alive and is not this process.
+		ctx := context.WithValue(context.Background(), spawnRefusalSelfKey{}, one)
+		if err = recoveryHelperGone(ctx, one); err == nil {
+			t.Fatal("a live helper other than this process was treated as this one")
+		}
+		self, err := ownershipProcess(os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = recoveryHelperGone(context.WithValue(context.Background(), spawnRefusalSelfKey{}, self), self); err != nil {
+			t.Fatal("this process refused as its own unspawned launch's helper", err)
+		}
+		if err = recoveryHelperGone(context.Background(), self); err == nil {
+			t.Fatal("a live helper accepted without the self key")
+		}
+	})
+}

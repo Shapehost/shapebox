@@ -45,9 +45,9 @@ func spawnGuardKernelPreconditions(t *testing.T) {
 	if unix.Access(DelegatedCgroupRoot, unix.W_OK) != nil {
 		t.Skip("the delegated cgroup is not writable (needs --privileged)")
 	}
-	for _, tool := range []string{"/usr/sbin/ip", "/usr/bin/systemctl"} {
+	for _, tool := range []string{"/usr/sbin/ip", "/usr/sbin/nft", "/usr/bin/systemctl"} {
 		if _, err := os.Stat(tool); err != nil {
-			t.Skip(tool + " missing (the setup script installs iproute2 and the delegation stub)")
+			t.Skip(tool + " missing (the setup script installs iproute2, nftables and the delegation stub)")
 		}
 	}
 	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
@@ -113,6 +113,9 @@ func spawnGuardArtifacts(t *testing.T) func(*Profile, *SuspendCommand) {
 	data := write("data.ext4", []byte("data"), manifest.Artifacts.Data.Bytes)
 	return func(p *Profile, c *SuspendCommand) {
 		p.CgroupRoot = DelegatedCgroupRoot
+		// The real launch reserves through FleetLimits, whose Valid needs a
+		// runtime UID/GID base of at least 65536 (the product range).
+		p.UID, p.GID = 70011, 70011
 		p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk = firecracker, jailer, kernel, root, data
 		c.Source.FirecrackerSHA256, c.Source.JailerSHA256, c.Source.KernelSHA256 = firecracker.SHA256, jailer.SHA256, kernel.SHA256
 		c.Source.RootFSSHA256, c.Source.DataDiskSHA256 = root.SHA256, data.SHA256
@@ -131,7 +134,12 @@ func spawnGuardArtifacts(t *testing.T) func(*Profile, *SuspendCommand) {
 // never_launched to finish. "start" injects no guard fault: the guard passes,
 // the spawn commit removes the record and command.Start fails on the fixture
 // jailer (not executable code), so no child exists and the boot must re-record
-// the launch as unspawned and settle it the same way.
+// the launch as unspawned and settle it the same way. "prepare" fails the
+// prepared record's creation: the boot stops in process and removes its
+// unspawned record and network request (clearUnspawnedAfterStop).
+//
+// A boot that settled itself returns no backend: the manager is not left
+// "resuming" for the target and the borrowed profile lock is released.
 //
 // The host observer is the fixture's capture-consistent observer with the
 // fault injected: the production observer needs a systemd helper unit, an
@@ -140,7 +148,7 @@ func spawnGuardArtifacts(t *testing.T) func(*Profile, *SuspendCommand) {
 // cannot run --version). Everything else on the path is the product code.
 func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 	spawnGuardKernelPreconditions(t)
-	for _, interrupt := range []string{"", "drain", "prepared", "start"} {
+	for _, interrupt := range []string{"", "drain", "prepared", "start", "prepare"} {
 		t.Run("interrupt="+interrupt, func(t *testing.T) {
 			executor := []byte("transition spawn guard terminal executor")
 			executorSum := sha256.Sum256(executor)
@@ -154,6 +162,16 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 					}
 				}
 			})
+			// The fixture fleet has no capacity limits; the real launch
+			// reserves the target budget first (fleet_capacity). The host
+			// capacity and lane residue checks are the fixture's, as in
+			// the other fleet launch tests.
+			f.limits = FleetLimits{UIDBase: f.limits.UIDBase, GIDBase: f.limits.GIDBase, VCPUs: 16, MemoryMiB: 1 << 20, DiskMiB: 1 << 30}
+			if !f.limits.Valid() {
+				t.Fatal("invalid fixture fleet limits", f.limits)
+			}
+			f.qualification.capacity = func(string, int64, int64) error { return nil }
+			f.qualification.residue = func(context.Context, Profile) error { return nil }
 			owner := c.Manifest.Source.DiskOwnerOperationID
 			m := f.managers[owner]
 			id := c.Identity.OperationID
@@ -166,7 +184,7 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 			// The fault: only the before-spawn guard runs after the prepared
 			// record exists, so this fails exactly its lane observation.
 			faulty := func(ctx context.Context, p Profile) (HostGeneration, checkpoint.Compatibility, error) {
-				if _, err := os.Lstat(preparedPath); err == nil && p.Workspace == lane && interrupt != "start" {
+				if _, err := os.Lstat(preparedPath); err == nil && p.Workspace == lane && interrupt != "start" && interrupt != "prepare" {
 					guardFaults++
 					return HostGeneration{}, checkpoint.Compatibility{}, errors.New("injected lane host observation failure")
 				}
@@ -183,11 +201,19 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 			}
 			e := TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}
 			signed := time.Now().UTC()
-			grant, err := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, e.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, id, signed, signed.Add(time.Minute))
+			grant, err := signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, e.SHA256(), c.Evidence.NodeID, c.Identity.NodeGenerationSHA256, id, signed, signed.Add(executiongrant.CheckpointMaxLifetime))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if interrupt != "" && interrupt != "start" {
+			if interrupt == "prepare" {
+				durableHook = func(op durableOp) error {
+					if op.Kind == "create" && op.Label == "ownership:"+id+".prepared.json" && !op.Done {
+						return unix.EIO
+					}
+					return nil
+				}
+				t.Cleanup(func() { durableHook = nil })
+			} else if interrupt != "" && interrupt != "start" {
 				spawnRefusalHook = func(step string) error {
 					if step == interrupt {
 						return errors.New("interrupted spawn refusal settlement")
@@ -197,9 +223,13 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 				t.Cleanup(func() { spawnRefusalHook = nil })
 			}
 			_, err = f.ExecuteTransitionResume(context.Background(), TransitionExecutionAuthorization{Version: 1, Execution: e, Grant: grant})
-			spawnRefusalHook = nil
+			spawnRefusalHook, durableHook = nil, nil
 			cause := TransitionResumeFailureCause(err)
-			if interrupt == "start" {
+			if interrupt == "prepare" {
+				if err == nil || cause.Stage == "transition_provenance" || guardFaults != 0 {
+					t.Fatalf("launch did not fail at its prepared record: %v %+v faults=%d", err, cause, guardFaults)
+				}
+			} else if interrupt == "start" {
 				if err == nil || cause.Stage == "transition_provenance" || guardFaults != 0 {
 					t.Fatalf("launch did not fail in command.Start: %v %+v faults=%d", err, cause, guardFaults)
 				}
@@ -215,9 +245,15 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 			names := unspawnedOwnershipNames(t, m.p.Workspace, id)
 			present := func(path string) bool { _, err := os.Lstat(path); return err == nil }
 			switch interrupt {
-			case "", "start":
-				if len(names) != 0 || present(cgroup) || present(namespace) {
+			case "", "start", "prepare":
+				if len(names) != 0 || present(cgroup) || present(namespace) || present(filepath.Join(m.p.Workspace, "checkpoint-network", id+".request.json")) {
 					t.Fatal("the boot did not settle its own refusal", names, present(cgroup), present(namespace))
+				}
+				m.mu.Lock()
+				resuming, locked := m.active.OperationID == id, m.lock != nil
+				m.mu.Unlock()
+				if resuming || locked || f.managers[owner] != m {
+					t.Fatal("a self-settled boot left the manager resuming or its lock held", resuming, locked)
 				}
 			case "drain":
 				if strings.Join(names, ",") != unspawnedSuffix+",.prepared.json" || !present(cgroup) || !present(namespace) {
