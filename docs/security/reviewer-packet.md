@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:526`). The threat model
+  model not done" (`docs/security/findings-register.md:530`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: not named yet. Decisions brief item 8 recommends "Name a reviewer and a
@@ -28,7 +28,7 @@ outcomes in the [findings register](findings-register.md), the
    its evidence and to what is still open.
 2. Answers to the security-design questions that wait on a reviewer:
    - the multi-generation reboot contract, Q1–Q11
-     (`docs/design/multi-generation-reboot-contract.md:1097-1115`). Its steps 3
+     (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
      (`docs/design/checkpoint-damaged-recovery.md:514-555`; brief S5);

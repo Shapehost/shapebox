@@ -3,6 +3,8 @@ package machines
 import (
 	"slices"
 	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 func maintenanceMachine(id, observed string, current bool, cp *NodeMaintenanceCheckpoint) NodeMaintenanceMachine {
@@ -15,6 +17,7 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 		maintenanceMachine("ambiguous", "running", false, nil),
 		maintenanceMachine("suspended", "suspended", false, &NodeMaintenanceCheckpoint{ID: "a", State: "suspended"}),
 		maintenanceMachine("stranded", "suspended", false, &NodeMaintenanceCheckpoint{ID: "b", State: "suspended", Stranded: true}),
+		maintenanceMachine("rebooted", "suspended", false, &NodeMaintenanceCheckpoint{ID: "g", State: "suspended", Stranded: true, sourceBootEnded: true}),
 		maintenanceMachine("resuming", "resuming", false, &NodeMaintenanceCheckpoint{ID: "c", State: "resuming"}),
 		maintenanceMachine("restored", "running", true, &NodeMaintenanceCheckpoint{ID: "d", State: "running"}),
 		maintenanceMachine("stopped", "stopped", true, nil),
@@ -38,6 +41,8 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 	expect("ambiguous", []string{ChoiceWait, ChoiceVerifiedFencing}, []string{RefuseAmbiguousRuntime}, true)
 	expect("suspended", []string{ChoiceResumeSameHostThenStop, ChoiceWait}, []string{RefuseRAMCheckpointRelocation}, true)
 	expect("stranded", []string{ChoiceExplicitRecovery, ChoiceDelete}, []string{RefuseRAMCheckpointRelocation, RefuseCheckpointIncompatible}, true)
+	// CKP-109: after a reboot only deletion remains.
+	expect("rebooted", []string{ChoiceDelete}, []string{RefuseRAMCheckpointRelocation, RefuseCheckpointIncompatible}, true)
 	expect("resuming", []string{ChoiceWait}, []string{RefuseCheckpointInProgress}, true)
 	expect("restored", []string{ChoiceStop, ChoiceSuspendSameHost, ChoiceWait}, []string{}, true)
 	expect("stopped", []string{ChoiceSnapshotPublishRestore, ChoiceDelete, ChoiceWait}, []string{}, false)
@@ -52,7 +57,7 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 			t.Fatal("missing upgrade reason", reason, plan.Upgrade.Reasons)
 		}
 	}
-	if !slices.IsSorted(plan.Upgrade.Reasons) || len(plan.Upgrade.Blockers) != 9 {
+	if !slices.IsSorted(plan.Upgrade.Reasons) || len(plan.Upgrade.Blockers) != 10 {
 		t.Fatal("blockers", plan.Upgrade)
 	}
 
@@ -105,17 +110,39 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 
 func TestMaintenanceCheckpointProvenance(t *testing.T) {
 	gen := "d"
-	if c := maintenanceCheckpoint("x", "suspended", nil, gen); !c.Stranded || c.Compatibility != nil {
+	if c := maintenanceCheckpoint("x", "suspended", nil, gen, nil); !c.Stranded || c.Compatibility != nil {
 		t.Fatal("unattributed checkpoint treated as resumable")
 	}
-	if c := maintenanceCheckpoint("x", "suspended", []byte(`{"manifest":{"checkpoint_id":"y","source":{"node_generation_sha256":"d"}}}`), gen); !c.Stranded {
+	if c := maintenanceCheckpoint("x", "suspended", []byte(`{"manifest":{"checkpoint_id":"y","source":{"node_generation_sha256":"d"}}}`), gen, nil); !c.Stranded {
 		t.Fatal("receipt for another checkpoint accepted")
 	}
-	if c := maintenanceCheckpoint("x", "suspended", []byte(`{"manifest":{"checkpoint_id":"x","source":{"node_generation_sha256":"d"},"compatibility":{"host_boot_id":"b"}}}`), gen); c.Stranded || c.Compatibility == nil || c.Compatibility.HostBootID != "b" {
+	if c := maintenanceCheckpoint("x", "suspended", []byte(`{"manifest":{"checkpoint_id":"x","source":{"node_generation_sha256":"d"},"compatibility":{"host_boot_id":"b"}}}`), gen, nil); c.Stranded || c.Compatibility == nil || c.Compatibility.HostBootID != "b" {
 		t.Fatal("matching provenance", c)
 	}
-	if c := maintenanceCheckpoint("x", "suspended", []byte(`{"manifest":{"checkpoint_id":"x","source":{"node_generation_sha256":"d"}}}`), "e"); !c.Stranded {
+	if c := maintenanceCheckpoint("x", "suspended", []byte(`{"manifest":{"checkpoint_id":"x","source":{"node_generation_sha256":"d"}}}`), "e", nil); !c.Stranded {
 		t.Fatal("generation drift not stranded")
+	}
+	// CKP-109: only the node's current accepted qualification proves that
+	// the checkpoint's boot (or host) ended; without it nothing is proved.
+	receipt := []byte(`{"manifest":{"checkpoint_id":"x","source":{"node_generation_sha256":"d"},"compatibility":{"host_boot_id":"b","host_id":"h"}}}`)
+	for _, tc := range []struct {
+		name     string
+		reported string
+		current  *hostruntime.HostGeneration
+		ended    bool
+	}{
+		{"unknown qualification", "e", nil, false},
+		{"same boot", "e", &hostruntime.HostGeneration{BootID: "b", MachineIDHash: "h"}, false},
+		{"reboot", "e", &hostruntime.HostGeneration{BootID: "c", MachineIDHash: "h"}, true},
+		{"other host", "e", &hostruntime.HostGeneration{BootID: "b", MachineIDHash: "i"}, true},
+		{"not stranded", "d", &hostruntime.HostGeneration{BootID: "c", MachineIDHash: "h"}, false},
+	} {
+		if c := maintenanceCheckpoint("x", "suspended", receipt, tc.reported, tc.current); c.sourceBootEnded != tc.ended {
+			t.Fatal(tc.name, c.sourceBootEnded)
+		}
+	}
+	if c := maintenanceCheckpoint("x", "suspended", nil, "e", &hostruntime.HostGeneration{BootID: "c", MachineIDHash: "h"}); c.sourceBootEnded {
+		t.Fatal("unattributed checkpoint proved rebooted")
 	}
 }
 

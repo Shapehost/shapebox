@@ -122,8 +122,8 @@ non-terminal checkpoint, the explicit choices that exist (for example
   (`ram_checkpoint_relocation_unsupported`). If the node is cordoned, the plan adds
   `resume_refused_while_cordoned`.
 - A checkpoint whose source generation differs from the node's reported
-  generation, or cannot be attributed, is marked `stranded`. Its only choices are
-  explicit recovery or delete.
+  generation, or cannot be attributed, is marked `stranded`: explicit recovery or
+  delete, or delete alone once the node's qualification shows another boot (CKP-109).
 - A machine believed running without a current observation is
   `runtime_ambiguous_requires_verified_fencing`.
 - Stopped machines do not block an upgrade, but their disks stay on the host
