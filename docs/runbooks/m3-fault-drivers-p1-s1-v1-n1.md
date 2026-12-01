@@ -320,25 +320,46 @@ runs.
 ## Source observations made while building the drivers
 
 These come from the source and from the unit and harness runs. None of them
-is lab evidence, and they need an owner's triage before any register row
-changes.
+is lab evidence. The review of
+[#868](https://github.com/ccycv/agents-cloud/pull/868) triaged them as
+follows.
 
-- **S1 bound is per node.** The node terminal relay's two-call in-flight limit
-  (`internal/terminalrelay/broker.go:421`) is shared by every project on the
-  node. A `4429 capacity` can therefore reach another project's stream. See
+- **S1 bound is per node: register row [BRW-81](../security/findings-register.md#brw-81)
+  (open, medium, proposed).** The node terminal relay's two-call in-flight
+  limit (`internal/terminalrelay/broker.go:421`) is shared by every project on
+  the node, and any failed call ends the stream
+  (`internal/httpapi/terminal.go:510-513`). A project that keeps that window
+  full therefore closes other projects' terminals with `4429 capacity`, where
+  desktop and file streams answer `node_unavailable` for the node's global
+  bound. [SEC-55](../security/findings-register.md#sec-55) records the missing
+  project share as a low accepted risk on the grounds that the window holds
+  short requests; it does not cover a sustained loop. See
   [S1](#s1-terminal-relay-stress-capacity-at-the-bound-brw-24).
-- **HSTS twice.** On a proxied answer, the real preview gateway sends its own
-  `Strict-Transport-Security` value twice. It sets the value on the writer
-  first, then on the proxied answer, and the proxy adds the answer's headers.
-  Both values are the gateway's, so a guest cannot widen HSTS. V1 accepts
-  repeated identical values.
-- **One open file transfer per guest.** The guest engine refuses every new
-  `prepare` while any transfer is neither released nor committed
-  (`internal/guestfilestream/engine_linux.go:427`). A transfer that a client
-  abandons therefore blocks all file streams on that machine until the
-  transfer is released or its command expires. P1 releases every transfer it
-  opens, including on its error paths. The control file lands in
-  `/data/workspace`.
+- **Security headers twice: register row [BRW-82](../security/findings-register.md#brw-82)
+  (open, low, proposed).** On a proxied answer, the real preview gateway sends
+  each of its five security headers twice. It sets them on the writer first
+  (`internal/previewgateway/gateway.go:128`), then on the proxied answer
+  (`:249`), and the proxy adds the answer's headers. The doubled HSTS is
+  harmless: both values are the gateway's, so a guest cannot widen HSTS, and V1
+  accepts repeated identical values. The doubled
+  `Cross-Origin-Opener-Policy` does not parse as a structured-field item, so a
+  browser can ignore it. The fix is small (clear the five headers from the
+  writer before proxying); this PR does not change product code.
+- **One open file transfer per guest: not a product defect.** The guest engine
+  refuses every new `prepare` while any transfer is neither released nor
+  committed (`internal/guestfilestream/engine_linux.go:427`). That matches the
+  control plane's own admission bound of one active transfer per machine
+  (`internal/machines/file_stream.go:185`), and the control plane's cleanup
+  loop releases a transfer its client abandons
+  (`internal/httpapi/file_stream.go:509-528`). Only a transfer opened directly
+  on the bridge, as P1 does, bypasses that cleanup; the guest's own sweep
+  releases it once its command is 15 minutes past `expires_at`
+  (`internal/guestfilestream/engine_linux.go:890`). So P1 releases every
+  transfer it opens, including the control upload on its error paths, and a
+  P1 run killed mid-case blocks file streams on its fixture for at most about
+  20 minutes (its commands expire after 300 s). An unreadable journal entry is
+  a different case, already [BRW-80](../security/findings-register.md#brw-80).
+  The control file lands in `/data/workspace`.
 
 ## Pins
 
