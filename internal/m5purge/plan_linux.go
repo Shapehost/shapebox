@@ -337,6 +337,10 @@ func (e *Env) Plan(_ context.Context, o PlanOptions) (string, *Plan, error) {
 	if p.TeardownState, err = e.teardownState(d); err != nil {
 		return "", nil, err
 	}
+	// The required lab files first: an absent one is named as such.
+	if p.RequiredLabFiles, err = requiredLab(d, invs); err != nil {
+		return "", nil, err
+	}
 	for _, st := range states {
 		if err = compareAnchor(st.Path, invs[st.Path], expectedAnchor(d, st)); err != nil {
 			return "", nil, err
@@ -384,4 +388,34 @@ func (e *Env) checkHeld(r Removal) error {
 		return fmt.Errorf("refusing %s: held open by process(es) %v", r.Path, pids)
 	}
 	return nil
+}
+
+// requiredLab requires each of the binding's required lab files (m-d) in
+// the live lab copy, a regular file on the data anchor's device equal to
+// the teardown's record (kind, owner, mode, size, sha256), and returns them
+// as observed. Plan lists them; apply requires them unchanged before its
+// first removal and after its last. None for the other bindings.
+func requiredLab(d *derived, invs map[string]Inventory) ([]RequiredLabFile, error) {
+	if len(d.Teardown.LabRequired) == 0 {
+		return nil, nil
+	}
+	data := d.Teardown.Anchors[3]
+	inv := invs[data]
+	var out []RequiredLabFile
+	for _, rel := range d.Teardown.LabRequired {
+		key := labFS + "/" + rel
+		want, ok := d.Expected[data][key]
+		if !ok {
+			return nil, fmt.Errorf("required lab file %s/%s is not in the teardown's records", data, key)
+		}
+		got, ok := inv[key]
+		if !ok {
+			return nil, fmt.Errorf("required lab file %s/%s is absent: stop before any removal", data, key)
+		}
+		if got.Kind != "file" || normal(got) != normal(want) || got.Device != inv["."].Device || got.Target != "" {
+			return nil, fmt.Errorf("required lab file %s/%s differs from the teardown's record", data, key)
+		}
+		out = append(out, RequiredLabFile{Path: data + "/" + key, Record: got})
+	}
+	return out, nil
 }
