@@ -512,8 +512,11 @@ or request key (SQLSTATE `23505`, constraint `session_record_tombstoned`), and
 a deferred delete trigger, `<surface>_tombstone_required`, that refuses at
 commit the removal of a row that is live, ended less than 24 hours ago, or has
 no matching tombstone (SQLSTATE `23514`, constraint
-`session_record_tombstone_required`). Tombstones refuse `UPDATE`, `DELETE` and
-`TRUNCATE` (constraint `session_record_tombstone_immutable`). The migration
+`session_record_tombstone_required`). On `preview_routes` the insert trigger
+and a `BEFORE DELETE` trigger, `preview_route_host_release`, take a per-host
+advisory lock, so a create racing a prune of its host waits and is refused.
+Tombstones refuse `UPDATE`, `DELETE` and `TRUNCATE` (constraint
+`session_record_tombstone_immutable`). The migration
 rewrites no row; rows that ended before it keep a NULL `ended_at` and age from
 their expiry. The upgraded control plane starts pruning on its first
 maintenance pass, 30 days after each record ended unless

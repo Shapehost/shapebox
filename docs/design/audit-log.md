@@ -108,7 +108,7 @@ stop application bugs, not the role that owns the table.
 | Desktop attach | `internal/machines/desktop_ticket.go:143` | `desktop_attachments` insert | user | state |
 | Guest file read and write (bounded API) | `internal/machines/guest_file.go:163` | `machine_files.requester_user_id` (`migrations/0018_guest_files.sql:5`) | user | state |
 | File stream transfer | `internal/machines/file_stream.go:211` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
-| Preview route create and revoke | `internal/machines/preview.go:207`, `:292` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
+| Preview route create and revoke | `internal/machines/preview.go:213`, `:298` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
 | Preview browser session and attach | `internal/machines/preview_session.go:175`, `:309` | `preview_browser_sessions`, `preview_attachments` | user | **pruned**: attachments are deleted at detach (`:385`) |
 | Operation events read (SSE) | `internal/auth/operation_events.go:33` | none | — | not an access to guest data; not audited (§2.5) |
 

@@ -80,7 +80,10 @@ The database enforces both rules, independently of the store code: an insert
 or key change to a tombstoned ID or request key fails with constraint
 `session_record_tombstoned`, and a delete of a live, recently ended or
 untombstoned row fails at commit with constraint
-`session_record_tombstone_required`.
+`session_record_tombstone_required`. Binding a preview host and deleting a
+preview route both take that host's advisory lock (`preview-host:<host>`), so a
+create in another project that races the prune of the same host waits for it
+and then meets the tombstone; it never takes the host as the route goes.
 
 ### Audit, billing and support evidence
 

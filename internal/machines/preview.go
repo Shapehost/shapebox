@@ -168,7 +168,13 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if e = sessionKeyPruned(ctx, tx, "preview", project, key); e != nil {
 		return empty, false, e
 	}
-	// SEC-08: a pruned route's host stays bound to it (its tombstone).
+	// SEC-08: a pruned route's host stays bound to it (its tombstone). The
+	// host lock is the one migration 0088 takes on every bind and route
+	// delete, so a prune of this host in another project has either
+	// committed its tombstone before this check or not yet deleted the route.
+	if e = execLock(ctx, tx, "preview-host:"+expectedHost); e != nil {
+		return empty, false, e
+	}
 	var hostPruned bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_record_tombstones WHERE preview_host=$1)`, expectedHost).Scan(&hostPruned); e != nil {
 		return empty, false, e

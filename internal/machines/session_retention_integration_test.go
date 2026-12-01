@@ -1039,3 +1039,69 @@ func TestPrunedPreviewHostIsNeverReissued(t *testing.T) {
 		}
 	}
 }
+
+// TestPrunedPreviewHostRacesCreate keeps SEC-08 while a prune is in flight. A
+// prune of another project holds no admission lock the create takes, so the
+// prune here is a raw transaction: it writes the route's tombstone and deletes
+// the route, then stays open while a create names the same host. The create
+// must wait for the prune and then answer 409. Without the host lock it
+// passed the tombstone check before the prune committed and took the host as
+// soon as the route's unique index entry died with the prune's delete.
+func TestPrunedPreviewHostRacesCreate(t *testing.T) {
+	f := newRetentionFixture(t)
+	v := retentionSurfaces[3]
+	host := previewHostFor("raced-host")
+	r, _, e := f.s.CreatePreview(f.ctx, f.p, execProject, f.first.MachineID, "raced-host", 8080, host)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = v.end(f, f.p, f.first.MachineID, r.ID); e != nil {
+		t.Fatal(e)
+	}
+	f.exec(t, v.age, r.ID, "72 hours")
+	tx, e := f.db.BeginTx(f.ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`INSERT INTO session_record_tombstones(surface,id,project_id,machine_id,user_id,request_key_sha256,request_sha256,created_at,expires_at,ended_at,preview_host) SELECT 'preview',id,project_id,machine_id,user_id,sha256(convert_to(request_key,'UTF8')),request_sha256,created_at,expires_at,revoked_at,expected_host FROM preview_routes WHERE id=$1`,
+		`DELETE FROM preview_routes WHERE id=$1`,
+	} {
+		if _, e = tx.ExecContext(f.ctx, q, r.ID); e != nil {
+			t.Fatal(q, e)
+		}
+	}
+	type created struct {
+		id string
+		e  error
+	}
+	done := make(chan created, 1)
+	go func() {
+		r, _, e := f.s.CreatePreview(f.ctx, f.other, execProject, f.second.MachineID, "race-taker", 8080, host)
+		done <- created{r.ID, e}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		select {
+		case got := <-done:
+			t.Fatal("create finished while the prune was open", got.id, got.e)
+		default:
+		}
+		if f.count(t, `SELECT count(*) FROM pg_locks WHERE NOT granted`) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("create never waited for the prune")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e = tx.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	if got := <-done; !errors.Is(got.e, ErrConflict) {
+		t.Fatal("host reissued while its route was pruned", got.id, got.e)
+	}
+	if n := f.count(t, `SELECT count(*) FROM preview_routes WHERE expected_host=$1`, host); n != 0 {
+		t.Fatal("routes holding the pruned host", n)
+	}
+}

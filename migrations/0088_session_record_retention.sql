@@ -56,10 +56,16 @@ $$;
 
 -- One request key, one record, forever: a tombstoned ID or request key (or
 -- preview host) is never inserted again, and no live row is renamed to one.
+-- A preview host is locked (preview-host:<host>, the key CreatePreview uses)
+-- by whoever binds it and by whoever deletes its route (below). The tombstone
+-- check therefore runs after any prune of that host has committed: without
+-- the lock, a create in another project could pass the check before the
+-- prune's tombstone commits and then take the host once the route's unique
+-- index entry dies with the prune's delete.
 CREATE FUNCTION reject_tombstoned_session_record() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE host text;
 BEGIN
- IF TG_TABLE_NAME='preview_routes' THEN host:=NEW.expected_host; END IF;
+ IF TG_TABLE_NAME='preview_routes' THEN host:=NEW.expected_host; PERFORM pg_advisory_xact_lock(hashtextextended('preview-host:'||host,0)); END IF;
  IF EXISTS(SELECT 1 FROM session_record_tombstones WHERE surface=session_record_surface(TG_TABLE_NAME) AND (id=NEW.id OR (project_id=NEW.project_id AND request_key_sha256=sha256(convert_to(NEW.request_key,'UTF8'))) OR preview_host=host)) THEN
   RAISE EXCEPTION '% request key, ID or host was pruned', TG_TABLE_NAME USING ERRCODE='23505',CONSTRAINT='session_record_tombstoned';
  END IF;
@@ -69,6 +75,16 @@ CREATE TRIGGER terminal_session_tombstoned BEFORE INSERT OR UPDATE OF id,project
 CREATE TRIGGER desktop_session_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key ON desktop_sessions FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
 CREATE TRIGGER file_transfer_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key ON file_transfers FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
 CREATE TRIGGER preview_route_tombstoned BEFORE INSERT OR UPDATE OF id,project_id,request_key,expected_host ON preview_routes FOR EACH ROW EXECUTE FUNCTION reject_tombstoned_session_record();
+
+-- SEC-08: a route row leaves only while its host is locked, so a concurrent
+-- bind of that host either finishes first (and meets the route's UNIQUE
+-- host) or waits and then sees the tombstone.
+CREATE FUNCTION lock_released_preview_host() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('preview-host:'||OLD.expected_host,0));
+ RETURN OLD;
+END $$;
+CREATE TRIGGER preview_route_host_release BEFORE DELETE ON preview_routes FOR EACH ROW EXECUTE FUNCTION lock_released_preview_host();
 
 -- A row leaves its table only with its exact tombstone, checked at commit,
 -- and only once it has been ended for at least 24 hours (the smallest

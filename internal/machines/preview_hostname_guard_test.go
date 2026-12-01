@@ -15,7 +15,8 @@ import (
 // statement. The only removal is session record retention (BRW-05, migration
 // 0088), and the database lets a route row go only with a tombstone that
 // holds its host in session_record_tombstones.preview_host, which is UNIQUE
-// and refuses every later insert of that host: once issued, a hostname can
+// and refuses every later insert of that host (a host lock orders that check
+// after any concurrent prune of the host): once issued, a hostname can
 // only ever name the route (and so the project and machine) it was first
 // bound to. A restore from an older backup is outside this guard
 // (docs/runbooks/preview-domain.md).
@@ -38,7 +39,9 @@ func TestSEC08PreviewHostnamesAreNeverReleased(t *testing.T) {
 	for _, want := range []string{
 		"preview_host text UNIQUE",
 		"CHECK((surface='preview')=(preview_host IS NOT NULL))",
-		"IF TG_TABLE_NAME='preview_routes' THEN host:=NEW.expected_host; END IF;",
+		"IF TG_TABLE_NAME='preview_routes' THEN host:=NEW.expected_host; PERFORM pg_advisory_xact_lock(hashtextextended('preview-host:'||host,0)); END IF;",
+		"PERFORM pg_advisory_xact_lock(hashtextextended('preview-host:'||OLD.expected_host,0));",
+		"CREATE TRIGGER preview_route_host_release BEFORE DELETE ON preview_routes",
 		"OR preview_host=host)) THEN",
 		"BEFORE INSERT OR UPDATE OF id,project_id,request_key,expected_host ON preview_routes",
 		"IF TG_TABLE_NAME='preview_routes' THEN host:=OLD.expected_host; END IF;",
