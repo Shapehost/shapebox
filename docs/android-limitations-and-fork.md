@@ -24,13 +24,39 @@ Before this change, the generic guest routes (exec, guest files, PTY terminals a
 
 Template discovery (`GET /v1/projects/{project}/machine-templates`) adds an `android` object to every template with the Android runtime shape. It has four parts:
 
-- `limitations`: `version`, `native_abis: ["x86_64"]`, `arm_translation: false`, `google_play_services: false`, `play_store: false`, `play_integrity: false`, `rendering: "software"`, `gpu_acceleration: false`, a fixed 720×1280 display (`display_resizable: false`, portrait/landscape rotation only), `raw_adb: false`, `adb_exposure`, `runtime_acceptance: "pending"`, plus human-readable `statements`.
+- `limitations`: `version`, `native_abis: ["x86_64"]`, `arm_translation: false`, `google_play_services: false`, `play_store: false`, `play_integrity: false`, `rendering: "software"`, `gpu_acceleration: false`, a fixed 720×1280 display (`display_resizable: false`, portrait/landscape rotation only), `raw_adb: false`, `adb_exposure`, `guest_network: "isolated_no_nic"`, `audio: false`, `camera: false`, `sensors: false`, `preinstall_abi_refusal: "apk_native_abi_unsupported"`, `runtime_acceptance: "pending"`, plus human-readable `statements`.
 - `snapshot_disks` and `writable_mounts` (see below).
 - `fork_disclosure` (see below).
+
+Each statement is checked against the code it describes (`TestAndroidLimitationsMatchPreinstallCheck`, `internal/machines`):
+
+| Statement | What the code does |
+| --- | --- |
+| x86_64 only, ARM-only APKs refused before install | `native_abis` equals `androidops.SupportedNativeABI`; the guest refuses with `apk_native_abi_unsupported` (see below) |
+| No network | A tenant Android machine is admitted only with `isolated_no_nic` (`hostruntime.validAndroidBootProfile`). That function's one other mode, `restricted_ipv4_egress`, is reserved for the administrator's node qualification lane (`internal/hostruntime/qualification_lane.go`), which runs outside tenant limits and never hosts a tenant machine. The persistent launcher configures a Firecracker network interface only for a restricted-network runtime (`internal/hostruntime/persistent_linux.go`), so the microVM has none. Inside the guest the container's `docker0` bridge and loopback ADB exist, but nothing leaves the VM. The managed driver's `M6-05.adb_loopback_only` check fails on any guest interface other than `lo`, `docker0`, `veth*` or `br-*` |
+| No audio, camera, microphone or sensors | The microVM is configured with exactly the root and data drives and the vsock control channel. Firecracker has no sound, camera, USB or sensor device model. Startup refuses a container with any `Devices` or `DeviceRequests` (`internal/androidruntime/startup.go`), so nothing is passed through. This states the device set; it is not a test of how individual apps behave without the hardware |
+| No Google services, software rendering, fixed display, no raw ADB | Unchanged (see above) |
+| Runtime acceptance pending | `runtime_acceptance: "pending"` means the template has not passed a reviewed acceptance run on a managed Android node. It is a fixed source value, not a measurement, and the managed driver records it as `runtime_acceptance_label`. Only a reviewed code change after such a run may change it; there is no promotion path that reads evidence |
 
 Non-Android templates do not carry this object. `runtime_acceptance: "pending"` is a fixed source value, not a value computed from evidence. Changing it requires a reviewed code change after managed-device acceptance. The block describes the pinned profile; it is not a qualification receipt and does not promote a template version. Template promotion still depends on the existing qualified runtime profile, artifact policy and node qualification gates. This change does not add any promotion path.
 
 The project UI shows the statements under the template details and at the top of the Android applications panel. The statements are rendered as text only. If the block is missing, malformed or claims `raw_adb`, the panel shows "treat this template as unqualified".
+
+## Pre-install ABI refusal (M6-05)
+
+Before the guest sends a sealed APK to the package manager, `installSealedAPK` (`internal/guestprotocol/android_actions.go`) reads the package name and the native-library ABIs with `androidops.InspectAPK`. The ABI set comes from the archive's central directory only, by the package manager's own rule: an entry under `lib/`, at least 14 bytes long, whose last path element is a safe file name of the form `lib*.so`. The ABI is the text between `lib/` and the last slash. A known Android ABI name is reported by name. Anything else (`lib/arm64/…`, a nested `lib/x86_64/sub/…`, an empty directory) is reported as `other`, because the package manager never selects it. Directory entries, other files and `assets/` are not native libraries.
+
+- No native libraries (ABI-neutral, for example a pure Java or Kotlin app): installed as before.
+- An `x86_64` library is present: installed as before; the package manager chooses that ABI.
+- Native libraries without `x86_64` (for example only `armeabi-v7a` and `arm64-v8a`, only `x86`, or only `other`): **refused**. Nothing is sent to the package manager and nothing is installed. The typed result carries `refusal: "apk_native_abi_unsupported"`, the APK's package and `apk_native_abis`, and no `installed_sha256`. An `x86`-only APK is refused because the template declares `x86_64` only; widening that needs evidence that the pinned image runs 32-bit x86 code, and a reviewed change to both the limitations and `androidops.SupportedNativeABI`.
+
+The refusal is a completed operation, not an error, so it is never confused with a lost outcome. It is presented in three places:
+
+- **API**: `GET .../android/actions/{id}` adds `android_refusal` (`code`, `package`, `apk_native_abis`, `supported_abis`, `installed: false`, `message`). The control plane sets it only when the recorded guest result validates against the exact typed request.
+- **CLI**: `vmctl user android-install --project P --machine M --transfer-id T --request NAME` (after `vmctl user file-upload`) describes the machine, installs bound to that incarnation, prints the operation record and fails with `apk_native_abi_unsupported: <message>`. The install's admission key is derived from the request name, project, machine and upload, so after a lost reply the same command line replays the one admitted install; if the incarnation changed meanwhile the server refuses the replay as a conflict rather than installing again. That install key is a durable request identity, like a legacy `vmctl` request name: it is never collected and counts toward the project's bounded execution history ([exec request retention](exec-request-retention.md)). The describe step before it uses a fresh expiring `exec-v2-` identity, which exec retirement can collect. `vmctl user android-operation --operation ID` reads an operation the same way.
+- **UI**: the Android panel shows "Install refused (apk_native_abi_unsupported): …" and never reports an install. It refuses the result if the API field and the guest result disagree.
+
+Tests: committed APK fixtures (`internal/androidops/testdata/apk`, regenerated by `generate.py` and pinned by `SHA256SUMS`), the entry-name rule, the result shape and both fuzz targets (`internal/androidops`); `TestInstallSealedAPKRefusesBeforePackageManager` (`internal/guestprotocol`) shows the package manager is never reached for a refused APK; the operation read (`internal/machines`), the CLI (`cmd/vmctl`) and the panel (`android_ui_test.mjs`).
 
 ## Snapshot and fork coverage (M6-03)
 
@@ -53,7 +79,7 @@ Container layers (`/data/runtime/docker`), containerd state and the import direc
 
 ### Fork disclosure
 
-A fork (snapshot or publication restore) copies the root and data disks byte for byte. For Android templates, the restore response (`POST .../snapshots/{id}/restore`, `POST .../publications/{id}/restore`) includes `fork_disclosure`. The same disclosure appears in template discovery, on Android snapshot rows in the recovery UI, in the post-restore message and in the Android panel:
+A fork (snapshot or publication restore) copies the root and data disks byte for byte. The restore response (`POST .../snapshots/{id}/restore`, `POST .../publications/{id}/restore`) includes `fork_disclosure`; for Android templates it is the Android disclosure below. Linux templates carry their own disclosure, described in [What a fork copies and what it resets](fork-semantics.md). The same disclosure appears in template discovery (in the `android` block and, on newer servers, as the template's top-level `fork_disclosure`), as **Fork disclosure** on snapshot and publication rows in the recovery UI, in the post-restore message, on the `vmctl` restore commands and in the Android panel:
 
 - **Copied:** Android user data, installed apps and app data, Android device identifiers (for example ANDROID_ID/SSAID and app-generated install IDs), signed-in accounts and app credentials/tokens, Android keystore keys, ADB keys, and container/Docker identity.
 - **Reset:** only the Linux guest's platform identity: machine-id, hostname, D-Bus machine-id, systemd random seed and SSH host keys (`guestbootstrap.ResetIdentity`).

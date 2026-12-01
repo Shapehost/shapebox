@@ -9,7 +9,7 @@ citation is against that commit.
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
 (high). Sources: `docs/security/threat-model.md:120` (B3 node row: "Repudiation of node
-actions … no tamper-evident audit log") and `docs/security/threat-model.md:210` (§5 item 11:
+actions … no tamper-evident audit log") and `docs/security/threat-model.md:211` (§5 item 11:
 "no tamper-evident audit log for permission changes, exec/session creation or snapshot
 access (plan §14)"). The requirement itself is
 `firecracker-orchestrator-implementation-plan.md:449`: "Audit enrollment, permission
@@ -91,7 +91,7 @@ stop application bugs, not the role that owns the table.
 | Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable, not chained |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
-| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:262` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
+| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
 
 ### 1.3 Machine lifecycle and guest access: exec, terminal, files, desktop, preview
 
@@ -100,7 +100,7 @@ stop application bugs, not the role that owns the table.
 | Machine create | `internal/machines/admission.go:263`, `:267` | `operations` row `machine.create` (desired state is only the template ID, `:80-82`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
 | Machine stop, start, delete | stop `internal/machines/stop.go:43` (operation `machine.stop`, `:108`); start `restart.go:13` (`Start`, operation `machine.start`, `:167`; there is no separate restart action); delete `deletion.go:48` (operation `machine.delete`, `:120`; a running machine also gets a `machine.stop` at `:135`; `machine_deletions` at `:150`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
 | User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:16` (operation `machine.checkpoint.cancel`, `:113`); resume abort `checkpoint_prelaunch.go:147` (`machine.checkpoint.abort`, `:224`); checkpoint machine delete `checkpoint_cleanup.go:17` (`machine.checkpoint.delete`, `:228`); publication-restore abort `publication_restore_abort.go:133` (`machine.restore.abort`, `:213`); exec job cancel `guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
-| Exec (one-shot) | `internal/machines/guest_exec.go:283` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
+| Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
 | Terminal session open | `internal/machines/terminal_session.go:217` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
 | Terminal attach and detach | `internal/machines/terminal_ticket.go:208`, `:267` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
@@ -133,7 +133,7 @@ stop application bugs, not the role that owns the table.
 | Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:71` (admin check `:85`, insert `:192`), `checkpoint_cold_disposal.go:16`, `checkpoint_resume_retirement.go:20` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline. Transition cancel (`checkpoint_transition_cancel.go:152`, admin) is in this group |
 | Resume retirement refusal settle (CKP-103, node receipt) | `POST /v1/nodes/checkpoints/resume-retirement-refuse` (`internal/httpapi/checkpoint_resume_retirement.go:77`); `internal/machines/checkpoint_resume_retirement_refusal.go:33` | `checkpoint_resume_retirements.refusal`, immutable once set (`migrations/0075_checkpoint_resume_retirement_refusal.sql:12`, preserve function `:31`); the checkpoint returns to `resuming` | node | durable, not chained. A node-actor completion event (§4.1) |
 | Host-stack sanction | root `vmctl node host-stack-sanction` on the host; `internal/hoststack/hoststack.go:214` | host-local baseline file with `source` and `sanctioned_at` (`hoststack.go:143`, `:147`) | **none** | CP-invisible; the baseline is overwritten on the next sanction |
-| Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:95-101`) |
+| Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:96-102`) |
 | r4 / M-x teardown abandon | lab tool `internal/m3teardown/m5_abandon.go` | plan, receipt and journal files written by the tool | operator, out of band | lab tooling, not a product path; out of scope except as an import (§2.5) |
 | Helper and node journals | `internal/hostruntime` journals | host-local journals | node | node evidence, not an audit trail; out of scope (§2.5) |
 
@@ -765,7 +765,7 @@ in a later release.
 | **S6** retention and subjects | Partition management, `audit.prune`, side-table expiry, capacity line | PG: prune keeps the chain verifiable from the checkpoint at `B-1` when `B` is the first row of a partition; prune refuses with a failed last export; side-table expiry keeps `pass`; a tampered side-table value gives `fail` `commitment_mismatch` |
 | **S7** (optional) external sink | Outbox-style shipper from `audit_events` in `seq` order to the chosen sink, at-least-once, dedupe by `seq` | Shipper crash and restart produces no gap and no reorder in the sink; verifier `--anchor-url` against the sink copy |
 
-The threat model (`docs/security/threat-model.md:120`, `:210`) and the register row are
+The threat model (`docs/security/threat-model.md:120`, `:211`) and the register row are
 updated by the slice that closes each part, not by this design.
 
 ## 7. Open HUMAN questions
@@ -996,6 +996,40 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   nothing, so the browser's "try the new password, then the previous one" message still
   holds, and the change can be repeated.
 
+- **S4 suspend, resume and completions**, built by
+  [#836](https://github.com/ccycv/agents-cloud/pull/836). Each event is written by
+  `RecordAndCommit` as the last step of its action's transaction, after the action's
+  own locks: idle lock, membership, request lock, quota, node capacity, then the
+  head. Replays, refusals and conflicts record nothing.
+  - `machine.suspend`: the admission, `accepted`, targeting the machine, with the
+    suspend operation and `details.checkpoint_id`. On the browser route the actor is
+    the user under their session. The idle controller suspends on the policy
+    issuer's behalf, so its actor is the `system` component `idle_controller` (method
+    `none`), the reason is `idle` or `max_runtime`, and `details.issuer_id` names the
+    issuer. A later pass over the suspended machine records nothing.
+  - `machine.resume`: the admission, `accepted`, with the resume operation,
+    `details.checkpoint_id` and `details.retry` (whether it retries a retired
+    attempt). A wake from the idle, terminal or preview route is a resume by the user
+    whose access triggered it, under that session, with reason `wake`. A wake refused
+    for capacity records nothing, and concurrent wakes admit one resume with one
+    event.
+  - **Completion events** (§4.1). The node's suspend receipt and resume receipt
+    each record the node-actor `succeeded` event, with the certificate fingerprint
+    and the receipt's SHA-256, linked by operation ID. So does the release receipt
+    of a dispatched `publication.cancel`, which settles the cancel operation after
+    the drain. The drain itself records nothing.
+
+  No wire, route or migration change. A held head fails each path with
+  `ErrHeadBusy`, and nothing commits. Every client retries safely. The browser
+  answers `503 temporarily_unavailable` and the idle UI keeps its suspend or resume
+  key until a success, so the retry commits once and a further retry is a replay.
+  A wake carries no key: its retry re-reads the state. The node client
+  (`checkpointPost`, `execPost`; the same at `REV_S3` `3cadf7d1` and `REV_S4`
+  `1931f0d5`) marks a 5xx retryable. It keeps the journaled receipt and posts the
+  same bytes again, without running the helper again. The idle controller's
+  pass returns the error, logs "Idle reconciliation deferred" and retries on its
+  next tick. The candidate has already been rotated to the back of the page.
+
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
@@ -1008,12 +1042,12 @@ blocker:
   every API producer, without a MAC; once S2 adds the MAC it must refuse without the
   secret, like the others.
 - **S3/S4 remainder, no human answer needed:**
-  - completion events for the remaining completion-audited admissions: create, start and
-    restore settle through runtime observations; the checkpoint operator families settle
-    through their own receipts; a dispatched `publication.cancel` settles on the node's
-    drain receipt;
-  - `machine.suspend` and `machine.resume`. The idle controller suspends on the issuer's
-    behalf, so it needs a `system` actor;
+  - completion events still unbuilt. Machine create, start and snapshot restore settle
+    through runtime observations, which also settle other command versions. They need
+    a rule for which report counts, and for whether a `failed` boot records a
+    completion. Each checkpoint operator family settles through its own receipt, about
+    20 handlers. `failed` outcomes are not recorded yet: a resume failure, a refused
+    retirement and a discovery cancel that ends a suspend;
   - publication tombstone, collection reassign and publication restore;
   - the rotation acknowledgement: `certificate.rotate.acknowledge` is proposed in §2.2 and
     needs design review before it is built;

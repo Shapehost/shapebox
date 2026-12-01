@@ -51,11 +51,11 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 		"installation: m5-20261130\n",
 		"persistent M5 installation",
 		"boot c1613882-bc6d-4db9-8b52-352ee9565fe3\n",
-		// Every W3‴-W5‴ value is pending (REV_S4 step 9).
-		"PENDING W3‴ F.0: M5.DeliveryStage",
-		"PENDING W3‴ F.2: M5.FaultCheckpoint",
-		"PENDING W4‴ H.1: M5.HandoffStage",
+		// The W3‴ and W4‴ values are filled (M-D); W5‴'s counts stay pending.
 		"PENDING W5‴ I-K: M5.Transition",
+		"/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261130",
+		"/opt/agents-cloud-lab/m5-handoff-407fc408-20261130",
+		"85953374cbc838f3298516bfaba61ff1",
 		"ac_m5_fb8193ae1888",
 		"e316599210fc843bb25cb386148ce1d0",
 		"/opt/agents-cloud-lab/m5-install-784d3044-20261130",
@@ -81,8 +81,8 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 			t.Fatalf("allowlist output omits %q:\n%s", want, text)
 		}
 	}
-	if n := strings.Count(text, "PENDING "); n != 11 {
-		t.Fatalf("allowlist output lists %d pending values, want the 11 W3‴-W5‴ values:\n%s", n, text)
+	if n := strings.Count(text, "PENDING "); n != 1 {
+		t.Fatalf("allowlist output lists %d pending values, want W5‴'s one:\n%s", n, text)
 	}
 	for _, old := range []string{"m3-20261119", "fb235e48", "ac_m3_", "m3-desktop-runtime", "ac-m3-forward"} {
 		if strings.Contains(text, old) {
@@ -132,39 +132,39 @@ func TestPlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 	}
 }
 
-// TestAbandonBindsTheAbandonInstallation: --abandon w3pp-e4-cold binds the
-// W3″ shape of the W2″ install after the lab host's reset (no handoff, no
-// stage, no G4 record, the W3″ rows, no live VMM, the read-only attach, the
-// new boot, nothing pending); without it the command binds the success-path
-// installation, which W3″-W5″ left pending. M-B's w5-i2 and M-C's own
-// pre-reset w3pp-e4 refuse.
+// TestAbandonBindsTheAbandonInstallation: --abandon w5ppp-i5 binds the W5‴
+// shape of the W2‴ install (the W4‴ handoff, the W3‴ stages and G4 record,
+// the W5‴ rows with the transition, the staged allocation released at 02n,
+// the installation boot, nothing pending); without it the command binds the
+// success-path installation, whose W5‴ counts stay pending. M-A's, M-B's and
+// M-C's shapes refuse.
 func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
 	var out bytes.Buffer
-	for _, old := range []string{"w5-i2", "w3pp-e4"} {
-		if err := run([]string{"allowlist", "--abandon", old}, &out); err == nil || !strings.Contains(err.Error(), `"w3pp-e4-cold"`) {
+	for _, old := range []string{"w3c-f4", "w5-i2", "w3pp-e4", "w3pp-e4-cold"} {
+		if err := run([]string{"allowlist", "--abandon", old}, &out); err == nil || !strings.Contains(err.Error(), `"w5ppp-i5"`) {
 			t.Fatalf("--abandon %s (a record) must refuse: %v", old, err)
 		}
 	}
 	out.Reset()
-	if err := run([]string{"allowlist", "--abandon", "w3pp-e4-cold"}, &out); err != nil {
+	if err := run([]string{"allowlist", "--abandon", "w5ppp-i5"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if m3teardown.Selected() != m3teardown.CurrentM5Abandon || m3teardown.CurrentM5Abandon != m3teardown.InstallM5W3ppColdAbandon {
-		t.Fatal("--abandon did not bind the post-reset W3″ abandon installation")
+	if m3teardown.Selected() != m3teardown.CurrentM5Abandon || m3teardown.CurrentM5Abandon != m3teardown.InstallM5W5pppAbandon {
+		t.Fatal("--abandon did not bind the W5‴ abandon installation")
 	}
 	text := out.String()
-	for _, want := range []string{"installation: m5-20261127\n", "ABANDON w3pp-e4-cold", "18e165293dc108eebe67b43ae7f0e966", "1189de3d0c794ec624593da772dc2cd2 suspending",
-		"7faf37bd7b187cfb0e5e26c2032c681f", "833f57058976630f998b5fa73aa01e71", "ac_m5_4a3825f4b439", "no G4 fault record, delivery or handoff stage", "removed unread (accept-loss route)",
-		"boot <the coordinator-accepted boot> (installed on boot 462f4777-1321-45d4-9d3e-eb7388c580bf; post-reset form)", "none given yet", "ACCEPT-LOSS route",
-		"--loss-decision-sha256; none given yet", "NO losetup, mount or log check", "no network-recover", "no 02q", "09a-lab-fs-archive: NOT ARCHIVED", "09b-lab-fs-unmount and 09c-loop-detach: none",
-		"runtime residue check", "the accept-loss route removes the image unattached"} {
+	for _, want := range []string{"installation: m5-20261130\n", "ABANDON w5ppp-i5", "32e8d6cd553ac6d373f776401257c321", "85953374cbc838f3298516bfaba61ff1 transitioning",
+		"8f6031a36244d5309715b25455eb6fdf", "4e17ad4dd623897b8245f42335ccc7c9", "620316c82f3392c70a8b6dadf280feee", "d9388bde974c059e78b6cc898eb0d52561a17e4a6c8916919d29dfe7c9528644",
+		"ac_m5_fb8193ae1888", "boot c1613882-bc6d-4db9-8b52-352ee9565fe3", "staged pool allocation 8f6031a36244d5309715b25455eb6fdf until 02n",
+		"recovery-required-abandon, status 1, only", "quarantine allowlist", "persistent-disks/8f6031a36244d5309715b25455eb6fdf/jails/firecracker/8f6031a36244d5309715b25455eb6fdf/root/checkpoint-memory.bin",
+		"checkpoint-network/8f6031a36244d5309715b25455eb6fdf.request.json", "/system.slice/agents-cloud-helper.service/persistent/8f6031a36244d5309715b25455eb6fdf inode 24035",
+		"/opt/agents-cloud-lab/m5-handoff-407fc408-20261130", "/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261130", "moved by rename to /var/lib/agents-cloud/m5-desktop-runtime/abandoned-w5ppp-i5"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist lacks %q:\n%s", want, text)
 		}
 	}
-	for _, not := range []string{"PENDING", "m5-20261120", "m5-20261122", "w3c-f4", "w5-i2", "handoff-stage", "delivery-stage", "g4-fault\n", "-pending", "pid 5890",
-		"live paused source VMM", "moved by rename", "node network-recover --config", "ro,norecovery", "losetup --find", "losetup -d", "copy the settled lab filesystem", "umount "} {
+	for _, not := range []string{"PENDING", "m5-20261120", "m5-20261122", "m5-20261127", "w3c-f4", "w5-i2", "w3pp-e4", "-pending", "live paused source VMM", "ACCEPT-LOSS", "accepted boot"} {
 		if strings.Contains(text, not) {
 			t.Fatalf("abandon allowlist names %q", not)
 		}
@@ -173,59 +173,38 @@ func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	if err := run([]string{"allowlist"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if m3teardown.Selected() != m3teardown.CurrentM5 || strings.Contains(out.String(), "ABANDON") || strings.Contains(out.String(), "a185ab02") {
+	if m3teardown.Selected() != m3teardown.CurrentM5 || strings.Contains(out.String(), "ABANDON") {
 		t.Fatal("without --abandon the command must bind the success-path installation")
 	}
 }
 
-// TestAcceptedBootArguments: the accepted boot and its acceptance digest are
-// inputs of plan and apply of the post-reset shape only, both together, and
-// AcceptBoot's refusals reach the command before any host access.
+// TestAcceptedBootArguments: the accepted boot, its acceptance digest and
+// the loss decision were the M-C post-reset route's inputs. The bound shape
+// (M-D's w5ppp-i5) and the success path run on their pinned boot, so plan and
+// apply refuse each of them, through AcceptBoot and AcceptLoss, before any
+// host access; the pairing rule still holds.
 func TestAcceptedBootArguments(t *testing.T) {
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
-	const boot, other = "5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b", "c1613882-bc6d-4db9-8b52-352ee9565fe3"
-	acc := strings.Repeat("4c", 32)
-	man := strings.Repeat("a", 64)
+	const boot = "5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b"
+	acc, loss, man := strings.Repeat("4c", 32), strings.Repeat("5d", 32), strings.Repeat("a", 64)
 	plan := func(extra ...string) []string {
 		return append([]string{"plan", "--boot-id", boot, "--revocation", "revoked", "--database", "drop"}, extra...)
 	}
 	apply := func(extra ...string) []string { return append([]string{"apply", "--manifest-sha256", man}, extra...) }
-	loss := strings.Repeat("5d", 32)
-	cold := []string{"--abandon", "w3pp-e4-cold"}
+	md := []string{"--abandon", "w5ppp-i5"}
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
-		{plan(cold...), "plan requires --accepted-boot-id"},
-		{apply(cold...), "apply requires --accepted-boot-id"},
-		{plan(append(cold, "--accepted-boot-id", boot)...), "go together"},
-		{plan(append(cold, "--boot-acceptance-sha256", acc)...), "go together"},
-		{apply(append(cold, "--accepted-boot-id", boot)...), "go together"},
-		// The success path and the records run on their pinned boots.
+		{plan(append(md, "--accepted-boot-id", boot)...), "go together"},
+		{apply(append(md, "--boot-acceptance-sha256", acc)...), "go together"},
+		{plan(append(md, "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc)...), "post-reset shape only"},
+		{apply(append(md, "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc)...), "post-reset shape only"},
 		{plan("--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), "post-reset shape only; the success path runs on its pinned boot c1613882"},
-		{apply("--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), "post-reset shape only"},
-		{plan("--abandon", "w3pp-e4", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
-		{plan("--abandon", "w5-i2", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
-		{plan("--abandon", "w3c-f4", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
-		{[]string{"allowlist", "--abandon", "w3pp-e4-cold", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc}, "allowlist does not accept --accepted-boot-id"},
-		{[]string{"parent-compare", "--before", "x", "--after", "y", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc}, "parent-compare does not accept --accepted-boot-id"},
-		{plan(append(cold, "--accepted-boot-id", "a185ab02-cb3d-4dd0-a176-66f6d902332f", "--boot-acceptance-sha256", acc)...), "retired lab02 boot"},
-		{apply(append(cold, "--accepted-boot-id", "462f4777-1321-45d4-9d3e-eb7388c580bf", "--boot-acceptance-sha256", acc)...), "retired lab02 boot"},
-		{plan(append(cold, "--accepted-boot-id", "d7a1d856-0f6c-4926-9782-064907e41b68", "--boot-acceptance-sha256", acc)...), "retired lab02 boot"},
-		{plan(append(cold, "--accepted-boot-id", strings.ToUpper(other), "--boot-acceptance-sha256", acc)...), "not a canonical boot UUID"},
-		{plan(append(cold, "--accepted-boot-id", "", "--boot-acceptance-sha256", acc)...), "not a canonical boot UUID"},
-		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", "")...), "64 lowercase hex digits"},
-		{apply(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc[:62])...), "64 lowercase hex digits"},
-		// The accept-loss route's decision digest: required for plan and
-		// apply of the bound shape, refused everywhere else.
-		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc)...), "plan requires --loss-decision-sha256"},
-		{apply(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc)...), "apply requires --loss-decision-sha256"},
-		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc, "--loss-decision-sha256", loss[:63])...), "64 lowercase hex digits"},
-		{plan(append(cold, "--accepted-boot-id", other, "--boot-acceptance-sha256", acc, "--loss-decision-sha256", strings.ToUpper(loss))...), "64 lowercase hex digits"},
-		{plan("--loss-decision-sha256", loss), "accept-loss route of the post-reset shape only; the success path"},
+		{plan(append(md, "--loss-decision-sha256", loss)...), "accept-loss route of the post-reset shape only"},
 		{apply("--loss-decision-sha256", loss), "accept-loss route of the post-reset shape only"},
-		{plan("--abandon", "w3pp-e4", "--loss-decision-sha256", loss), `--abandon must name the bound abandon shape "w3pp-e4-cold"`},
-		{[]string{"allowlist", "--abandon", "w3pp-e4-cold", "--loss-decision-sha256", loss}, "allowlist does not accept --loss-decision-sha256"},
+		{plan("--abandon", "w3pp-e4-cold", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc, "--loss-decision-sha256", loss), `--abandon must name the bound abandon shape "w5ppp-i5"`},
+		{[]string{"allowlist", "--abandon", "w5ppp-i5", "--accepted-boot-id", boot, "--boot-acceptance-sha256", acc}, "allowlist does not accept --accepted-boot-id"},
 		{[]string{"parent-compare", "--before", "x", "--after", "y", "--loss-decision-sha256", loss}, "parent-compare does not accept --loss-decision-sha256"},
 	} {
 		err := run(c.args, &bytes.Buffer{})

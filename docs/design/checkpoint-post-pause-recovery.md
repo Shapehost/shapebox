@@ -132,8 +132,8 @@ disk, and it is already treated as a fence.
 
 | Path | Why it refuses | Where |
 | --- | --- | --- |
-| Retry `Suspend` | the prior intent for the same source | `internal/hostruntime/persistent_checkpoint_manager.go:98-101` |
-| CP suspend authority | `AuthorizeSuspend` needs state `suspending` and `checkpointFreshSuspend`. That calls `execRuntimeDesired`, which needs `observed_state='running'` and `runtime_current` | `internal/machines/checkpoint_delivery.go:156-186`, `:50-62`; `internal/machines/guest_exec.go:115`, `:134` |
+| Retry `Suspend` | the prior intent for the same source | `internal/hostruntime/persistent_checkpoint_manager.go:108-111` |
+| CP suspend authority | `AuthorizeSuspend` needs state `suspending` and `checkpointFreshSuspend`. That calls `execRuntimeDesired`, which needs `observed_state='running'` and `runtime_current` | `internal/machines/checkpoint_delivery.go:156-186`, `:50-62`; `internal/machines/guest_exec.go:119`, `:138` |
 | CP abort or cancel | `AbortCheckpointResume` admits only `resuming` with a refusal observation, and `CancelCheckpointDiscovery` only `discovering` with no suspend command. Nothing admits `suspending` | `internal/machines/checkpoint_prelaunch.go:199-211`; `internal/machines/checkpoint_cancel.go:69-71` |
 | Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:460-463`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:12-27`; `internal/hostruntime/persistent.go:94`, `:272` |
@@ -158,10 +158,10 @@ disk, and it is already treated as a fence.
   Up to `CheckpointExit` the source VMM is the one live execution.
 - **The capture is never adopted silently** (`internal/hostruntime/checkpoint_backend.go:16-18`).
 - **Suspend failures are already logged**, as one bounded `checkpoint_suspend_failure` event
-  (`internal/localhelper/runtime_checkpoint.go:219-224`). The class comes from the resume
+  (`internal/localhelper/runtime_checkpoint.go:221-224`). The class comes from the resume
   diagnostic, and the stage is always `unknown` (`internal/hostruntime/failure_cause.go:104-110`).
   The 409 response carries no cause header. Resume does carry one
-  (`internal/localhelper/runtime_checkpoint.go:241-244`).
+  (`internal/localhelper/runtime_checkpoint.go:245-244`).
 - **Grants** bind scope, command digest, node, node generation and operation
   (`internal/machines/checkpoint_delivery.go:181`; SEC-15). The suspend grant lasts at most 30 s.
 - **Historical authority already exists.** `checkpointRecoveryCurrent` reports a loss without
