@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The LW6 and LW7 payload pin rows equal the committed bytes.
+"""The LW4, LW6 and LW7 payload pin rows equal the committed bytes.
 
+docs/runbooks/lw4-create-family-kills.md "Pins of the LW4 payloads",
 docs/runbooks/lw6-hostile-guest-network.md "Pins of the LW6 payloads" and
 docs/runbooks/lw7-oom-drill.md "Pins of the LW7 payloads": each row equals
 the SHA-256 of the file in this checkout, each listed file has exactly one row,
@@ -25,6 +26,9 @@ SECTIONS = {
     'docs/runbooks/lw7-oom-drill.md': ('## Pins of the LW7 payloads',
                                        ('scripts/lab/lw_lab02/lw7-observe.sh', 'scripts/lab/lw_lab02/lw7-memory-max.sh',
                                         'scripts/lab/lw_lab02/lw7-cp-vmm-exit.sh', 'scripts/lab/lw_lab02/lw7_guest_fill.py', TESTS)),
+    'docs/runbooks/lw4-create-family-kills.md': ('## Pins of the LW4 payloads',
+                                                 ('scripts/lab/lw_lab02/lw4-mem-balloon.sh', 'scripts/lab/lw_lab02/lw4-ops10-observe.sh',
+                                                  'scripts/lab/test_lw_lab02_lw4.py')),
 }
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`[^|]*\| `([^`]+)` \|$')
 

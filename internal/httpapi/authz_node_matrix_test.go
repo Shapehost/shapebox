@@ -314,6 +314,12 @@ var authzNodeRoutes = []authzNodeRoute{
 	// report takes the same checkpointNode binding first
 	// (TestCheckpointResumeFailureCauseRecord covers it on PostgreSQL).
 	{Path: "/v1/nodes/checkpoints/resume-failure", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "transition-resume-failure"},
+	// CKP-105 follow-up S1: a valid suspend failure report naming the
+	// victim's suspending checkpoint. The other node is refused at
+	// checkpointNode before any lock (403, the unknown answer); the victim's
+	// own node reaches the record and is refused there, because the report
+	// does not carry the stored suspend command (409).
+	{Path: "/v1/nodes/checkpoints/suspend-failure", Body: `{"version":1,"checkpoint_id":"{id}","operation_id":"{id}","command_sha256":"{sha}","cause":{"version":1,"stage":"snapshot_create","class":"deadline_exceeded"}}`, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "recovery-observation"},
 	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "transition-preparation"},
