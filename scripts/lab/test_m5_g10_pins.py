@@ -73,8 +73,15 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # true again until its own pins PR builds the binary twice from its merge. M-D
 # (#875, the w5ppp-i5 abandon shape) kept it true; their one combined pins PR
 # built the binary twice from #875's merge (which carries #840) and filled the
-# five rows. A later r4 change sets this true again until its own pins PR.
-AWAITING = False
+# five rows. M-D (1 December) revoked the node and then stopped at M-D.4:
+# that binary (dd5c5150…) refused its own w5ppp-i5 plan at argument parsing
+# ('plan requires --accepted-boot-id'). The r4 argument fix (the accepted-boot
+# pair required only for a post-reset abandon shape) sets this true again
+# until its own pins PR builds the binary twice from its merge, adds
+# dd5c5150… to SUPERSEDED (the M-D stage holds it; WHAT=replace removes it)
+# and fills the five rows. A later r4 change sets this true again until its
+# own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '81e50b69'  # #875's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = 'dd5c5150bdc27c2e4c75a1fd621037d8a83f5389288b91ac7a02f5c2539bd3bd'
