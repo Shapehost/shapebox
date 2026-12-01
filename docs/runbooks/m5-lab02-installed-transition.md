@@ -5673,7 +5673,7 @@ apply parse. The unit tests checked only refusals. The plan refused inside
 `run()` before `NewHost`, so it read and wrote nothing: there is no `state/`,
 lock or manifest.
 
-**The r4 argument fix (this revision).**
+**The r4 argument fix (#885, this revision).**
 - `m3teardown.TakesAcceptedBoot` (the selected shape has a post-reset form)
   and `TakesLossDecision` (its accept-loss route) are the one rule.
   `AcceptBoot` and `AcceptLoss` refuse by them, and the command requires
