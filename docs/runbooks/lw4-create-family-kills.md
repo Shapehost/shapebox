@@ -51,7 +51,7 @@ A refusal ends install A early and moves LW14 forward:
 The second matters for timing. `writeExclusive` creates the record's final
 name with `O_EXCL` first, then writes, fsyncs and closes it
 (`internal/hostruntime/journal.go:190-225`). Ownership records do the same
-(`internal/hostruntime/persistent_ownership.go:209-233`). So a record exists
+(`internal/hostruntime/persistent_ownership.go:212-236`). So a record exists
 **empty** for a moment. A kill timed to the record's appearance would often
 open W2. The trigger below therefore waits for the record to be closed after
 its write, and checks that it is non-empty, before it kills.
