@@ -128,7 +128,10 @@ func spawnGuardArtifacts(t *testing.T) func(*Profile, *SuspendCommand) {
 // at M5 W5‴ I.5 if the cause was there. The boot must then leave a state that
 // never_launched and its disposal settle. "drain" and "prepared" interrupt
 // the boot's own settlement, which leaves real kernel objects or records for
-// never_launched to finish.
+// never_launched to finish. "start" injects no guard fault: the guard passes,
+// the spawn commit removes the record and command.Start fails on the fixture
+// jailer (not executable code), so no child exists and the boot must re-record
+// the launch as unspawned and settle it the same way.
 //
 // The host observer is the fixture's capture-consistent observer with the
 // fault injected: the production observer needs a systemd helper unit, an
@@ -137,7 +140,7 @@ func spawnGuardArtifacts(t *testing.T) func(*Profile, *SuspendCommand) {
 // cannot run --version). Everything else on the path is the product code.
 func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 	spawnGuardKernelPreconditions(t)
-	for _, interrupt := range []string{"", "drain", "prepared"} {
+	for _, interrupt := range []string{"", "drain", "prepared", "start"} {
 		t.Run("interrupt="+interrupt, func(t *testing.T) {
 			executor := []byte("transition spawn guard terminal executor")
 			executorSum := sha256.Sum256(executor)
@@ -163,7 +166,7 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 			// The fault: only the before-spawn guard runs after the prepared
 			// record exists, so this fails exactly its lane observation.
 			faulty := func(ctx context.Context, p Profile) (HostGeneration, checkpoint.Compatibility, error) {
-				if _, err := os.Lstat(preparedPath); err == nil && p.Workspace == lane {
+				if _, err := os.Lstat(preparedPath); err == nil && p.Workspace == lane && interrupt != "start" {
 					guardFaults++
 					return HostGeneration{}, checkpoint.Compatibility{}, errors.New("injected lane host observation failure")
 				}
@@ -184,7 +187,7 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if interrupt != "" {
+			if interrupt != "" && interrupt != "start" {
 				spawnRefusalHook = func(step string) error {
 					if step == interrupt {
 						return errors.New("interrupted spawn refusal settlement")
@@ -196,7 +199,12 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 			_, err = f.ExecuteTransitionResume(context.Background(), TransitionExecutionAuthorization{Version: 1, Execution: e, Grant: grant})
 			spawnRefusalHook = nil
 			cause := TransitionResumeFailureCause(err)
-			if err == nil || cause.Stage != "transition_provenance" || !strings.Contains(cause.Message, "lane host observation") || guardFaults != 1 {
+			if interrupt == "start" {
+				if err == nil || cause.Stage == "transition_provenance" || guardFaults != 0 {
+					t.Fatalf("launch did not fail in command.Start: %v %+v faults=%d", err, cause, guardFaults)
+				}
+				t.Logf("command.Start failure: %v (%+v)", err, cause)
+			} else if err == nil || cause.Stage != "transition_provenance" || !strings.Contains(cause.Message, "lane host observation") || guardFaults != 1 {
 				t.Fatalf("launch did not refuse in the guard's lane observation: %v %+v faults=%d", err, cause, guardFaults)
 			}
 			cgroup, namespace := filepath.Join(persistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)
@@ -207,7 +215,7 @@ func TestTransitionSpawnGuardRefusalSettlesOnRealBoot(t *testing.T) {
 			names := unspawnedOwnershipNames(t, m.p.Workspace, id)
 			present := func(path string) bool { _, err := os.Lstat(path); return err == nil }
 			switch interrupt {
-			case "":
+			case "", "start":
 				if len(names) != 0 || present(cgroup) || present(namespace) {
 					t.Fatal("the boot did not settle its own refusal", names, present(cgroup), present(namespace))
 				}
