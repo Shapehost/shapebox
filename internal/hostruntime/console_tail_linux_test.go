@@ -268,3 +268,38 @@ func TestConsoleTailRefusesUnsafeLocations(t *testing.T) {
 		t.Fatal("followed a planted symlink", string(got), tail.disabled)
 	}
 }
+
+// #663 review: (re)creating a tail file never follows a symlink planted at its
+// name, so the O_TRUNC of a rotation can never truncate another file.
+func TestConsoleTailCreateRefusesPlantedSymlink(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, tailRuntime+".log")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	if (&consoleTail{path: link}).create() == nil {
+		t.Fatal("created a tail through a symlink")
+	}
+	if got, _ := os.ReadFile(victim); string(got) != "keep" {
+		t.Fatalf("symlink target changed: %q", got)
+	}
+}
+
+// #663 review: every byte outside printable ASCII, newline and tab (and the
+// backslash itself) is written as \xNN, including DEL (0x7f).
+func TestConsoleEscapeEveryByte(t *testing.T) {
+	for b := 0; b < 256; b++ {
+		got := string(escapeConsole([]byte{byte(b)}))
+		want := fmt.Sprintf(`\x%02x`, b)
+		if b == '\n' || b == '\t' || (b >= 0x20 && b < 0x7f && b != '\\') {
+			want = string(rune(b))
+		}
+		if got != want {
+			t.Fatalf("byte %#02x escaped as %q, want %q", b, got, want)
+		}
+	}
+}

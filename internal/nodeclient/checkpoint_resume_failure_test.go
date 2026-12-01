@@ -36,15 +36,19 @@ func TestCheckpointResumeFailureCauseJournaledAndReported(t *testing.T) {
 		name       string
 		helper     error
 		cpStatus   int
+		cpBody     string
 		reports    int
 		journal    string
 		reportLine string
 	}{
-		{"typed", &causedRejection{cause: cause, ok: true}, 200, 1, `"stage":"network_rebind"`, `"outcome":"recorded"`},
-		{"rev_s3 helper", errors.New("helper probe rejected"), 200, 0, `"cause":"unavailable"`, ""},
-		{"invalid cause", &causedRejection{cause: hostruntime.FailureCause{Version: 1, Stage: "GUEST", Class: "unknown"}, ok: true}, 200, 0, `"cause":"unavailable"`, ""},
-		{"rev_s3 cp", &causedRejection{cause: cause, ok: true}, 404, 1, `"message":"restore gate guest route: ip exit 2"`, `"outcome":"unsupported"`},
-		{"cp refuses", &causedRejection{cause: cause, ok: true}, 409, 1, `"errno_name":"EINVAL"`, `"outcome":"not_recorded"`},
+		{"typed", &causedRejection{cause: cause, ok: true}, 200, "", 1, `"stage":"network_rebind"`, `"outcome":"recorded"}`},
+		{"rev_s3 helper", errors.New("helper probe rejected"), 200, "", 0, `"cause":"unavailable"`, ""},
+		{"invalid cause", &causedRejection{cause: hostruntime.FailureCause{Version: 1, Stage: "GUEST", Class: "unknown"}, ok: true}, 200, "", 0, `"cause":"unavailable"`, ""},
+		// A REV_S3 CP does not route the path; its browser router refuses
+		// the Origin-less POST (#663 review).
+		{"rev_s3 cp", &causedRejection{cause: cause, ok: true}, 403, `{"error":"invalid_origin"}`, 1, `"message":"restore gate guest route: ip exit 2"`, `"outcome":"not_recorded","status":403`},
+		{"cp without store", &causedRejection{cause: cause, ok: true}, 404, `{"error":"not_found"}`, 1, `"errno":22`, `"outcome":"unsupported","status":404`},
+		{"cp refuses", &causedRejection{cause: cause, ok: true}, 409, `{"error":"conflict"}`, 1, `"errno_name":"EINVAL"`, `"outcome":"not_recorded","status":409`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			command, _ := checkpointLifecycleFixture(t)
@@ -69,7 +73,7 @@ func TestCheckpointResumeFailureCauseJournaledAndReported(t *testing.T) {
 					}
 					reports = append(reports, in)
 					if tc.cpStatus != 200 {
-						http.Error(w, `{"error":"not_found"}`, tc.cpStatus)
+						http.Error(w, tc.cpBody, tc.cpStatus)
 						return
 					}
 					json.NewEncoder(w).Encode(map[string]any{"recorded": true, "replay": false})
