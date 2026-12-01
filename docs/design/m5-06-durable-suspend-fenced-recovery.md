@@ -400,7 +400,7 @@ The load request carries only:
 - the vsock and network overrides.
 
 (`internal/vmm/firecracker/client.go:257-282`, called at
-`internal/hostruntime/checkpoint_backend_linux.go:600`.) The machine configuration has only the
+`internal/hostruntime/checkpoint_backend_linux.go:604`.) The machine configuration has only the
 vCPU count, the memory size and SMT (`internal/vmm/firecracker/client.go:140-144`). So the
 saved state carries the CPUID leaves, MSR values and TSC frequency that KVM exposed on S, and
 KVM on T must accept them as they are.
@@ -566,7 +566,7 @@ admits a restore by itself.
 | Kind | What it proves | Who produces it | Valid when |
 | --- | --- | --- | --- |
 | **E1 out-of-band power-off** | S's machine is off, so no VMM of any boot runs | an administrator attests evidence from the hypervisor, BMC or provider console: target identity, the hypervisor-side UUID, state `shut off`/`powered off`, timestamps. Later, an automated integration (E1-auto, §4.5) | the **fence target binding** (§4.2) exists, is confirmed and matches. Ordering uses **CP time only**: the evidence carries the fence intent's nonce, so it was captured after the intent, which the CP recorded after Part A closed. Attested hypervisor or BMC timestamps are information, never ordering, so clock skew cannot reorder them. The power-off must not preserve memory. For libvirt: the state reason is `destroyed` or `shutdown`, never `saved`; `virsh dominfo` shows no managed save; and the domain has no snapshot with memory state. A saved or memory-snapshotted domain can come back on its old boot with its VMMs, so it is refused (`fence_power_state_preserved`). No heartbeat from S's old boot is accepted after the intent (§4.3). S stays off until the restore is admitted, or returns only with a new boot (then E2 also holds) |
-| **E2 authenticated boot change** | every process of S's old boot is dead | S's node agent, authenticated by its node certificate, reports a boot ID different from K's `HostBootID` and from the last accepted generation. This is the existing reboot basis (`internal/hostruntime/reboot_retirement.go:649`) | the report is accepted **after the fence intent**, and its boot ID has never been reported by S before, so an older report cannot be replayed. S is **not** revoked at report time (its certificate must still authenticate), or the report is a re-enrolment that binds the same machine-ID digest. For C2 with E2, R1 therefore records the revocation **after** it accepts E2. After a reboot, S cannot resume K: the old boot ID refuses every claim (`internal/checkpoint/ownership.go:267`), and old-boot RAM restore is a non-goal of the reboot contract (`docs/design/multi-generation-reboot-contract.md:349`) |
+| **E2 authenticated boot change** | every process of S's old boot is dead | S's node agent, authenticated by its node certificate, reports a boot ID different from K's `HostBootID` and from the last accepted generation. This is the existing reboot basis (`internal/hostruntime/reboot_retirement.go:649`) | the report is accepted **after the fence intent**, and its boot ID has never been reported by S before, so an older report cannot be replayed. S is **not** revoked at report time (its certificate must still authenticate), or the report is a re-enrolment that binds the same machine-ID digest. For C2 with E2, R1 therefore records the revocation **after** it accepts E2. After a reboot, S cannot resume K: the old boot ID refuses every claim (`internal/checkpoint/ownership.go:267`), and old-boot RAM restore is a non-goal of the reboot contract (`docs/design/multi-generation-reboot-contract.md:353`) |
 | **E3 relinquish receipt** (planned move) | S's helper has made K's local copy unclaimable and found no runtime of K | S's helper, under the checkpoint owner lock: it writes a durable ownership phase `relinquished` (a new phase that `ClaimResume` refuses), lists the absence of any resume claim, and returns a receipt bound to K's manifest pin, the DCM pin, the **relinquish operation** that R1 created, and S's current generation. No transfer attempt exists yet, so the receipt cannot bind one. Each attempt binds the source fence, and the source fence binds the receipt | the receipt validates against K and against the fence row's relinquish operation. The ownership record before relinquish was `source_exited` with no `Resume`. S is reachable, so this is the cooperative path. Part A's revocation is replaced by this receipt. Relinquish is one-way and per checkpoint: a later transfer to another target T′ cites the same receipt, and so does a return to S (§3.2 rule 5) |
 
 E3 is the "host-level kill receipt" of the brief, made precise. There is nothing left to kill,
@@ -1208,7 +1208,7 @@ The remaining-families design found exactly that gap for the M4 import markers
   above.
 
 **Cross-node lineage.** The multi-generation reboot contract keeps "cross-node recovery" as a
-non-goal (`docs/design/multi-generation-reboot-contract.md:349`). Nothing here changes that.
+non-goal (`docs/design/multi-generation-reboot-contract.md:353`). Nothing here changes that.
 Successor machines keep it true by construction: no machine has records on two nodes. M's
 lineage stays on S and ends there; M′'s lineage **starts** on T at the imported checkpoint.
 T's inventory binds T's boot only.
