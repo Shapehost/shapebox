@@ -48,10 +48,69 @@ type Config struct {
 	ReadinessTimeoutS  int      `json:"readiness_timeout_seconds"`
 	SuspendDwellS      int      `json:"suspend_dwell_seconds"`
 	ClockToleranceMS   int      `json:"clock_tolerance_ms"`
+	// M604 is optional; when present the run adds the M6-04 steps for the
+	// selected named app set.
+	M604 *M604Config `json:"m6_04"`
 
 	// observer holds the verified wrapper bytes; the run executes a private
 	// copy of exactly these bytes, never the configured path.
 	observer []byte
+	// m604 holds the selected app set with its verified APK bytes.
+	m604 *androidacceptance.M604
+}
+
+// M604Config names the app sets a reviewer approved and selects one per run.
+// Only the selected set's APKs are read; every set is still shape-checked.
+type M604Config struct {
+	AppSet            string                 `json:"app_set"`
+	AppSets           map[string][]AppConfig `json:"app_sets"`
+	GraphicsSwipes    int                    `json:"graphics_swipes"`
+	ConcurrentViewers int                    `json:"concurrent_viewers"`
+}
+
+// AppConfig is one pinned APK of a named app set.
+type AppConfig struct {
+	Name      string `json:"name"`
+	Package   string `json:"package"`
+	Kind      string `json:"kind"`
+	APK       string `json:"apk"`
+	APKSHA256 string `json:"apk_sha256"`
+}
+
+// maxAppAPK bounds one app set APK read.
+const maxAppAPK = 16 << 20
+
+func loadM604(m *M604Config) (*androidacceptance.M604, error) {
+	if len(m.AppSets) == 0 || len(m.AppSets) > 16 {
+		return nil, errors.New("config: m6_04.app_sets must name 1..16 sets")
+	}
+	for name, set := range m.AppSets {
+		if !ident.MatchString(name) {
+			return nil, errors.New("config: m6_04 app set names must be identifiers")
+		}
+		for _, a := range set {
+			if !cleanAbs(a.APK) || !hex64.MatchString(a.APKSHA256) {
+				return nil, fmt.Errorf("config: m6_04 app set %s needs absolute apk paths and apk_sha256 pins", name)
+			}
+		}
+	}
+	set, ok := m.AppSets[m.AppSet]
+	if !ok {
+		return nil, fmt.Errorf("config: m6_04.app_set %q is not one of app_sets", m.AppSet)
+	}
+	out := &androidacceptance.M604{AppSet: m.AppSet, GraphicsSwipes: m.GraphicsSwipes, ConcurrentViewers: m.ConcurrentViewers}
+	for _, a := range set {
+		apk, e := privateRead(a.APK, maxAppAPK)
+		if e != nil {
+			return nil, e
+		}
+		// Validate below compares these bytes with apk_sha256.
+		out.Apps = append(out.Apps, androidacceptance.App{Name: a.Name, Package: a.Package, Kind: a.Kind, APK: apk, APKSHA256: a.APKSHA256})
+	}
+	if e := out.Validate(); e != nil {
+		return nil, errors.New("config: " + e.Error())
+	}
+	return out, nil
 }
 
 // maxCycles keeps one run inside the client's durable request budget
@@ -132,6 +191,11 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, errors.New("config: observer differs from observer_sha256")
 	}
 	c.observer = observer
+	if c.M604 != nil {
+		if c.m604, e = loadM604(c.M604); e != nil {
+			return c, nil, e
+		}
+	}
 	return c, apk, nil
 }
 
@@ -168,6 +232,14 @@ func pinObserver(stateDir string, observer []byte) (string, error) {
 		return "", e
 	}
 	return path, nil
+}
+
+// driverConfig maps the verified run configuration onto the driver's.
+func driverConfig(cfg Config, apk []byte, keep bool) androidacceptance.Config {
+	return androidacceptance.Config{Project: cfg.Project, TemplateID: cfg.TemplateID, APK: apk, APKSHA256: cfg.APKSHA256, Cycles: cfg.Cycles,
+		ReadinessTimeout: time.Duration(cfg.ReadinessTimeoutS) * time.Second, SuspendDwell: time.Duration(cfg.SuspendDwellS) * time.Second,
+		ClockTolerance: time.Duration(cfg.ClockToleranceMS) * time.Millisecond, ExternalADBTargets: cfg.ExternalADBTargets,
+		PreviewDisabled: cfg.PreviewDisabled, KeepOnFailure: keep, M604: cfg.m604}
 }
 
 func revision() string {
@@ -255,17 +327,15 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	var id [16]byte
 	rand.Read(id[:])
 	runID := "android-accept-" + hex.EncodeToString(id[:6])
+	identity := map[string]string{"origin": cfg.Origin, "project": cfg.Project, "template_id": cfg.TemplateID, "apk_sha256": cfg.APKSHA256, "observer_sha256": cfg.ObserverSHA256, "driver_revision": revision()}
 	d := androidacceptance.Driver{
 		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project},
 		Foreign:  androidacceptance.ClientForeign{C: foreign},
 		Observer: androidacceptance.ExternalObserver{Path: observerPath},
 		Ports:    androidacceptance.NetProber{},
 		RunID:    runID,
-		Identity: map[string]string{"origin": cfg.Origin, "project": cfg.Project, "template_id": cfg.TemplateID, "apk_sha256": cfg.APKSHA256, "observer_sha256": cfg.ObserverSHA256, "driver_revision": revision()},
-		Config: androidacceptance.Config{Project: cfg.Project, TemplateID: cfg.TemplateID, APK: apk, APKSHA256: cfg.APKSHA256, Cycles: cfg.Cycles,
-			ReadinessTimeout: time.Duration(cfg.ReadinessTimeoutS) * time.Second, SuspendDwell: time.Duration(cfg.SuspendDwellS) * time.Second,
-			ClockTolerance: time.Duration(cfg.ClockToleranceMS) * time.Millisecond, ExternalADBTargets: cfg.ExternalADBTargets,
-			PreviewDisabled: cfg.PreviewDisabled, KeepOnFailure: *keep},
+		Identity: identity,
+		Config:   driverConfig(cfg, apk, *keep),
 		Evidence: func(name string, data []byte) error {
 			p := filepath.Join(*outDir, filepath.FromSlash(name))
 			if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
