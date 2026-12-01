@@ -100,18 +100,18 @@ func classify(dir int, id, name string) (journalEntry, error) {
 }
 
 type recovery struct {
-	root, transfer, quarantine int
-	id                         string
+	root, transfer, qfd int
+	id                  string
 }
 
 func (r *recovery) close() {
-	if r.quarantine >= 0 {
-		unix.Close(r.quarantine)
+	if r.qfd >= 0 {
+		unix.Close(r.qfd)
 	}
 }
 func (r *recovery) dir() (int, error) {
-	if r.quarantine >= 0 {
-		return r.quarantine, nil
+	if r.qfd >= 0 {
+		return r.qfd, nil
 	}
 	top, e := makeDir(r.root, QuarantineDirectory, 0700)
 	if e != nil {
@@ -124,7 +124,7 @@ func (r *recovery) dir() (int, error) {
 			unix.Close(fd)
 			return -1, &JournalError{r.id, QuarantineDirectory, JournalUnsafeEntry}
 		}
-		r.quarantine = fd
+		r.qfd = fd
 		return fd, nil
 	}
 	if e != unix.ENOENT {
@@ -137,11 +137,11 @@ func (r *recovery) dir() (int, error) {
 	if e != nil {
 		return -1, e
 	}
-	if r.quarantine, e = makeDir(top, r.id, 0700); e != nil {
-		r.quarantine = -1
+	if r.qfd, e = makeDir(top, r.id, 0700); e != nil {
+		r.qfd = -1
 		return -1, e
 	}
-	return r.quarantine, nil
+	return r.qfd, nil
 }
 
 // evidence durably records what is about to leave the journal and returns the
@@ -210,8 +210,8 @@ func readEvidence(dir int, name string) (RecoveryEvidence, error) {
 	return out, nil
 }
 
-// quarantine moves one record entry aside after its evidence is durable.
-func (r *recovery) quarantine(kind string, x journalEntry) error {
+// move quarantines one record entry after its evidence is durable.
+func (r *recovery) move(kind string, x journalEntry) error {
 	sum := sha256.Sum256(x.raw)
 	base, e := r.evidence(kind, x.name, int64(len(x.raw)), hex.EncodeToString(sum[:]))
 	if e != nil {
@@ -220,7 +220,7 @@ func (r *recovery) quarantine(kind string, x journalEntry) error {
 	if _, e = step("quarantine:move"); e != nil {
 		return e
 	}
-	e = unix.Renameat2(r.transfer, x.name, r.quarantine, base, unix.RENAME_NOREPLACE)
+	e = unix.Renameat2(r.transfer, x.name, r.qfd, base, unix.RENAME_NOREPLACE)
 	if e == unix.EEXIST {
 		// The same bytes were quarantined before; the evidence names them.
 		e = unix.Unlinkat(r.transfer, x.name, 0)
@@ -228,7 +228,7 @@ func (r *recovery) quarantine(kind string, x journalEntry) error {
 	if e != nil {
 		return e
 	}
-	if e = unix.Fsync(r.quarantine); e != nil {
+	if e = unix.Fsync(r.qfd); e != nil {
 		return e
 	}
 	return unix.Fsync(r.transfer)
@@ -339,14 +339,14 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 	if orphan && len(finals) > 1 {
 		return false, &JournalError{id, "payload", JournalInconsistent}
 	}
-	r := &recovery{root: root, transfer: *transfer, quarantine: -1, id: id}
+	r := &recovery{root: root, transfer: *transfer, qfd: -1, id: id}
 	defer r.close()
 	for _, x := range torn {
 		kind := RecoveryTornRecord
 		if x.pending {
 			kind = RecoveryTornPending
 		}
-		if e = r.quarantine(kind, x); e != nil {
+		if e = r.move(kind, x); e != nil {
 			return false, e
 		}
 	}
@@ -358,7 +358,7 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 			return false, &JournalError{id, "payload", JournalHeldPayload}
 		}
 		for _, x := range pending {
-			if e = r.quarantine(RecoveryAbandonedPending, x); e != nil {
+			if e = r.move(RecoveryAbandonedPending, x); e != nil {
 				return false, e
 			}
 		}

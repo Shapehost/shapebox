@@ -322,6 +322,7 @@ func entries(fd int, max int) ([]os.DirEntry, error) {
 	}
 	return v, nil
 }
+
 // inspect repairs this transfer's directory (see repair), then reads its
 // status and whether a final record of it was quarantined.
 func (s *session) inspect(abandon func(*Command) bool) (Status, bool, error) {
@@ -337,6 +338,7 @@ func (s *session) inspect(abandon func(*Command) bool) (Status, bool, error) {
 	hurt, e := damaged(s.root, s.command.TransferID)
 	return out, hurt, e
 }
+
 // journalOr keeps a JournalError and replaces any other error with fallback.
 func journalOr(err, fallback error) error {
 	var j *JournalError

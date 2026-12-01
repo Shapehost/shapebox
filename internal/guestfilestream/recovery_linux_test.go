@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -306,7 +307,8 @@ func TestRecoveryAfterCrashAtEveryJournalStep(t *testing.T) {
 							}
 							return -1, x.err
 						})
-						if err := l.run(e, root, c, data); !errors.Is(err, errStop) {
+						// Commit reports a failed committed.json as ErrUncertain.
+						if err := l.run(e, root, c, data); !hit || err == nil {
 							t.Fatal("crash not reached", err)
 						}
 						fault = nil
@@ -370,8 +372,8 @@ func TestRecoveryFullDiskOnEveryRecordWrite(t *testing.T) {
 					if !cleanup && !contains(kinds, RecoveryTornPending+":"+record+".pending") {
 						t.Fatal("no typed evidence for the quarantined record", kinds)
 					}
-					if cleanup && contains(kinds, RecoveryTornPending+":"+record+".pending") {
-						t.Fatal("self-cleaned write left evidence", kinds)
+					if cleanup && len(kinds) != 0 {
+						t.Fatal("self-cleaned write left residue for repair", kinds)
 					}
 				})
 			}
@@ -430,6 +432,155 @@ func TestRecoveryEvidenceNeedsSpaceAndChangesNothingWithout(t *testing.T) {
 		t.Fatal("commit after recovery", err)
 	}
 	if got := evidenceKinds(t, root, c.TransferID); len(got) != 1 || got[0] != RecoveryTornPending+":commit.json.pending" {
+		t.Fatal(got)
+	}
+}
+
+func TestRecoveryRepeatedIdenticalTornRecord(t *testing.T) {
+	e, root := engineFixture(t)
+	data := []byte("abc")
+	c := engineCommand("1", data)
+	d := preparedPut(t, e, c, data)
+	dir := journalDir(root, c.TransferID)
+	for i := 0; i < 2; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "commit.json.pending"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := e.Lookup(context.Background(), c); err != nil || st.State != "prepared" {
+			t.Fatal("repeat", i, st.State, err)
+		}
+		if exists(filepath.Join(dir, "commit.json.pending")) {
+			t.Fatal("identical torn record kept", i)
+		}
+	}
+	if got := evidenceKinds(t, root, c.TransferID); len(got) != 1 {
+		t.Fatal(got)
+	}
+	if _, err := e.Commit(context.Background(), c, d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoveryQuarantineBoundsFailClosed(t *testing.T) {
+	for _, full := range []string{"transfers", "entries"} {
+		t.Run(full, func(t *testing.T) {
+			e, root := engineFixture(t)
+			data := []byte("abc")
+			c := engineCommand("1", data)
+			preparedPut(t, e, c, data)
+			top := filepath.Join(root, QuarantineDirectory)
+			if err := os.Mkdir(top, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if full == "transfers" {
+				for i := 0; i < MaxTransfers; i++ {
+					if err := os.Mkdir(filepath.Join(top, strings.Repeat("0", 28)+strings.Repeat("0", 4-len(itoa(i)))+itoa(i)), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				q := filepath.Join(top, c.TransferID)
+				if err := os.Mkdir(q, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for i := 0; i < maxQuarantineEntries; i++ {
+					if err := os.WriteFile(filepath.Join(q, "x"+itoa(i)), nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			pending := filepath.Join(journalDir(root, c.TransferID), "release.json.pending")
+			if err := os.WriteFile(pending, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var j *JournalError
+			if _, err := e.Lookup(context.Background(), c); !errors.As(err, &j) || j.Kind != JournalQuarantine || !IsJournalRepair(err) {
+				t.Fatal("full quarantine not a typed repair error", err)
+			}
+			if !exists(pending) {
+				t.Fatal("record removed without evidence")
+			}
+		})
+	}
+}
+func itoa(i int) string { return strconv.Itoa(i) }
+
+func TestRecoveryDamagedTransferNeverAdvances(t *testing.T) {
+	ctx := context.Background()
+	t.Run("put-intent", func(t *testing.T) {
+		e, root := engineFixture(t)
+		data := []byte("abc")
+		c := engineCommand("1", data)
+		if _, err := e.Prepare(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(journalDir(root, c.TransferID), "release.json"), []byte(`{"comm`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var j *JournalError
+		if _, err := e.Write(ctx, c, io.NopCloser(bytes.NewReader(data))); !errors.As(err, &j) || j.Kind != JournalDamaged {
+			t.Fatal("damaged transfer took bytes", err)
+		}
+		if exists(filepath.Join(journalDir(root, c.TransferID), "payload")) {
+			t.Fatal("damaged transfer allocated")
+		}
+		if _, err := e.Release(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("get-prepared", func(t *testing.T) {
+		e, root := engineFixture(t)
+		seedSource(t, root, []byte("secret"))
+		c := getCommand("1", "source.bin")
+		d, err := e.Prepare(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(journalDir(root, c.TransferID), "release.json"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		out := &bufferCloser{}
+		var j *JournalError
+		if _, err = e.Read(ctx, c, d, out); !errors.As(err, &j) || j.Kind != JournalDamaged || out.Len() != 0 {
+			t.Fatal("damaged spool streamed", err)
+		}
+		if _, err = e.Prepare(ctx, c); !errors.As(err, &j) || j.Kind != JournalDamaged {
+			t.Fatal("damaged spool replayed", err)
+		}
+		if _, err = e.Release(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSweepKeepsUnexpiredIntentPending(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	c := engineCommand("1", []byte("abc"))
+	setFault(t, func(s string, n int) (int, error) {
+		if s == "intent.json:rename" {
+			return -1, errStop
+		}
+		return -1, nil
+	})
+	if _, err := e.Prepare(ctx, c); !errors.Is(err, errStop) {
+		t.Fatal(err)
+	}
+	fault = nil
+	dir := journalDir(root, c.TransferID)
+	if err := e.Sweep(ctx, c.ExpiresAt.Add(Retention-time.Nanosecond)); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "intent.json.pending")) {
+		t.Fatal("unexpired intent removed by the sweep")
+	}
+	if err := e.Sweep(ctx, c.ExpiresAt.Add(Retention)); err != nil {
+		t.Fatal(err)
+	}
+	if exists(dir) {
+		t.Fatal("expired intent kept")
+	}
+	if got := evidenceKinds(t, root, c.TransferID); strings.Join(got, " ") != RecoveryAbandonedPending+":intent.json.pending "+RecoveryEmptyTransfer+":" {
 		t.Fatal(got)
 	}
 }
