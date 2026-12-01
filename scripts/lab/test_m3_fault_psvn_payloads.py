@@ -178,6 +178,8 @@ class FakeBridge:
                 line += self.exact(c, 1)
             if line != b'CONNECT 1026\n':
                 return
+            if self.connections in getattr(self, 'refuse_connections', ()):
+                return  # the handshake fails: no OK line
             c.sendall(b'OK 1073741824\n')
             raw = self.meta(c)
             if not self.valid(raw):
@@ -552,13 +554,26 @@ class P1Run(unittest.TestCase):
                 code, out, err = self.r.run('p1-guest-parser.sh', self.values)
                 d = doc_of(out)
                 if target == 'control':
-                    self.assertEqual((code, d['verdict'], d['control']['release']), (4, 'control_FAILED', 'released'), (out, err))
+                    self.assertEqual((code, d['verdict'], d['control']), (4, 'control_FAILED', {'failed': 'control prepare: reserved', 'release': 'released'}),
+                                     (out, err))
                 else:
                     self.assertEqual((code, d['verdict']), (3, 'check_FAILED'), (out, err))
                     case = [c for c in d['cases'] if c['case'] == 'stream_truncated'][0]
                     self.assertEqual((case['ok'], case['error'], case['release']), (False, 'prepare reserved', 'released'))
                     self.assertEqual(d['cases_ok'], 15)
                 self.assertTrue(all(v['state'] in ('released', 'committed') for v in b.transfers.values()), b.transfers)
+                b.close()
+
+    def test_a_case_whose_connection_fails_is_not_ok(self):
+        # Connections: discover 1, control 2-5, metadata cases 6-13, lookup control 14.
+        for n, case in ((6, 'meta_zero_length'), (14, 'lookup_without_fault')):
+            with self.subTest(case=case):
+                b = self.fresh()
+                b.refuse_connections = (n,)
+                code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+                d = doc_of(out)
+                self.assertEqual((code, d['verdict']), (3, 'check_FAILED'), (out, err))
+                self.assertEqual([c['case'] for c in d['cases'] if not c['ok']], [case])
                 b.close()
 
     def test_the_lookup_control_must_answer_absent(self):
@@ -608,6 +623,8 @@ if a == ['-f', '-']:
         json.dump({'packets': 0}, open(st, 'w')); sys.exit(1)
     json.dump({'packets': 0}, open(st, 'w')); sys.exit(0)
 if a[:3] == ['-j', 'list', 'table'] and a[3:] == ['inet', 'agents_cloud_drill']:
+    if os.path.exists(os.path.join(fake, 'garbled')):
+        print('{not json'); sys.exit(0)
     if not os.path.exists(st):
         sys.stderr.write('Error: No such file or directory\n'); sys.exit(1)
     s = json.load(open(st)); s['packets'] += 3; json.dump(s, open(st, 'w'))
@@ -619,6 +636,8 @@ if a[:3] == ['-j', 'list', 'table'] and a[3:] == ['inet', 'agents_cloud_drill']:
 if a == ['delete', 'table', 'inet', 'agents_cloud_drill']:
     if os.environ.get('NFT_FAIL_DELETE'):
         sys.exit(1)
+    if os.environ.get('NFT_GARBLE_AFTER_DELETE'):  # the listing that should verify the removal is unreadable
+        open(os.path.join(fake, 'garbled'), 'w').close()
     os.unlink(st); sys.exit(0)
 sys.stderr.write('unexpected nft call\n'); sys.exit(9)
 '''
@@ -646,6 +665,9 @@ exit 0
 FAKE_SS = r'''#!/bin/sh
 echo "ss $*" >> "$FAKE/calls.log"
 printf '0 0 127.0.0.1:41000 %s:%s users:(("node-agent",pid=%s,fd=9))\n' "${SS_PEER:-127.0.0.1}" "${SS_PORT:-18443}" "${NODE_PID:-700}"
+# Another process's connection to the CP address and an unparsable peer of the node agent never count.
+printf '0 0 127.0.0.1:41002 127.0.0.1:%s users:(("curl",pid=4321,fd=3))\n' "${SS_PORT:-18443}"
+printf '0 0 127.0.0.1:41003 *:%s users:(("node-agent",pid=%s,fd=11))\n' "${SS_PORT:-18443}" "${NODE_PID:-700}"
 # The node agent also talks to another service on the same port: never in the rule.
 printf '0 0 10.0.0.5:41001 198.51.100.7:%s users:(("node-agent",pid=%s,fd=10))\n' "${SS_PORT:-18443}" "${NODE_PID:-700}"
 printf '0 0 127.0.0.1:22 192.0.2.9:50000 users:(("sshd",pid=88,fd=3))\n'
@@ -739,8 +761,8 @@ class N1(unittest.TestCase):
         self.assertIn('hook output', rules)
         self.assertFalse((self.r.fake / 'table.json').exists())
         self.assertGreater(d['dropped_packets'], 0)
-        self.assertEqual((d['node_connections_before'], d['node_connections_elsewhere_before']), (1, 1))
-        self.assertEqual((d['samples'][0]['node_connections'], d['samples'][0]['node_connections_elsewhere']), (1, 1))
+        self.assertEqual((d['node_connections_before'], d['node_connections_elsewhere_before']), (1, 2))
+        self.assertEqual((d['samples'][0]['node_connections'], d['samples'][0]['node_connections_elsewhere']), (1, 2))
         self.assertEqual(sum(1 for c in self.calls() if c.startswith('nft -f')), 1)
         # The dead-man timer is armed before the table exists and disarmed only after it is verified gone.
         calls = self.calls()
@@ -914,6 +936,14 @@ class N1(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('another UID, address or port', doc_of(out)['refused'])
         self.assertTrue((self.r.fake / 'table.json').exists())
+
+    def test_an_unreadable_listing_after_delete_is_a_failed_removal(self):
+        self.recorded()
+        (self.r.fake / 'table.json').write_text('{"packets": 7}')
+        code, out, _ = self.r.run('n1-node-partition.sh', self.removing(), extra={'NFT_GARBLE_AFTER_DELETE': '1'})
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict'], d['removed']), (4, 'remove_FAILED', 'remove_failed JSONDecodeError'))
+        self.assertNotIn('deadman_disarm_exit', d)
 
     def test_failed_delete_is_a_stop_and_keeps_the_deadman(self):
         self.recorded()
