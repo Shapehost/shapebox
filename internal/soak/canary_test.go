@@ -677,6 +677,11 @@ func TestCanaryScriptDiskMarkers(t *testing.T) {
 		{"empty generation", set("g-1"), "2", cur, "-", exitDiskChanged},
 		{"non-numeric generation", set("g1x-1"), "2", cur, "-", exitDiskChanged},
 		{"oversized generation", set("g1234567890123456789-1"), "2", cur, "-", exitDiskChanged},
+		// Both shells' [ accepts surrounding blanks and leading zeros in a
+		// number, so these pin the digit check and the length guard: content
+		// the harness never writes is changed, not rolled back.
+		{"blank in generation", set("g1 -1"), "2", cur, "-", exitDiskChanged},
+		{"zero-padded oversized generation", set("g0000000000000000001-1"), "2", cur, "-", exitDiskChanged},
 		{"no separator", set("g1"), "2", cur, "-", exitDiskChanged},
 		{"truncated", set(""), "2", cur, "-", exitDiskChanged},
 		{"missing", func() { os.Remove(p) }, "2", cur, "-", exitDiskMissing},
