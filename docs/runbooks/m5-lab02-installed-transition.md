@@ -5655,6 +5655,123 @@ privileged; the SQL on a migrated PostgreSQL 16; `scripts/lab` on Python
   `w5pppAbandonTransition`, and every settlement, cancel, grant, result or
   release row makes them differ (`TestAbandonQueryW5pppShape`).
 
+#### M-D resume after the r4 argument fix (1 December)
+
+**Why.** M-D ran on 1 December ([report](../reports/m5-lab02-md-2026-12-01.md),
+draft PR #883) and stopped at M-D.4. M-D.1 passed, M-D.2 revoked the node
+`e3165992…` once (07:25:13Z; **M5-H7 is spent**), and M-D.2b and M-D.3 passed
+(the stage `m5-teardown-20261130` holds r4 `dd5c5150…`, root 0500). Then
+`teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w5ppp-i5`
+passed its pin check, and r4 refused before any host access:
+`lab-m5-teardown: plan requires --accepted-boot-id`. The cause was in
+`cmd/lab-m5-teardown/main.go` at `81e50b69`: it required the M-C post-reset
+pair (`--accepted-boot-id`, `--boot-acceptance-sha256`) for **every**
+`--abandon`, while `AcceptBoot` refuses that pair for every shape without a
+post-reset form, `w5ppp-i5` included, and `teardown-run.sh` refuses
+`ACCEPTED_BOOT`/`ACCEPTANCE_SHA`. So no input let the `w5ppp-i5` plan or
+apply parse. The unit tests checked only refusals. The plan refused inside
+`run()` before `NewHost`, so it read and wrote nothing: there is no `state/`,
+lock or manifest.
+
+**The r4 argument fix (this revision).**
+- `m3teardown.TakesAcceptedBoot` (the selected shape has a post-reset form)
+  and `TakesLossDecision` (its accept-loss route) are the one rule.
+  `AcceptBoot` and `AcceptLoss` refuse by them, and the command requires
+  `--accepted-boot-id` with `--boot-acceptance-sha256`, and
+  `--loss-decision-sha256`, exactly where they are true. So argument parsing
+  and `AcceptBoot` cannot disagree again.
+- Every earlier shape keeps its behaviour:
+  - the success path, `w3c-f4`, `w5-i2`, `w3pp-e4` and `w5ppp-i5` take
+    neither input, and each refuses through its `Accept` function, before any
+    host access;
+  - `w3pp-e4-cold` requires the pair (the attach route of r4 `bc5c119c…`), and
+    with the accept-loss route (MC-R r4) also the loss decision.
+- `teardown-run.sh` and `teardown-stage.sh` change only their
+  `TEARDOWN_SHA`. Nothing else in r4 changes: the `w5ppp-i5` binding, the
+  values and the M-D table stand.
+
+Tests (`cmd/lab-m5-teardown/argv_test.go`, root and non-root in `golang:1.27.3`
+on the lab-host runner; `scripts/lab` on Python 3.9 and 3.11):
+- `TestEveryShapeParsesItsPayloadArgv`: for each of the seven bindings,
+  `run()` gets the exact plan and apply argv its `teardown-run.sh` composed,
+  into a fake tree. Plan must print the bound allowlist (`ABANDON <shape>`)
+  and stop only at the fake host's identity check, or, for the success path,
+  at its pending W5‴ values. Apply must reach the reviewed-manifest read.
+  Each shape refuses the inputs it does not take, before any host access, and
+  `TakesAcceptedBoot`/`TakesLossDecision` give the expected values;
+- `TestPayloadArgvReachesThePlanStage` composes the plan and apply argv from
+  `teardown-run.sh`'s own text: its `BOOT=` line, its `ABANDON` name and
+  decisions, its `ABANDON_ARGS` and its two `exec` lines. An unknown token
+  fails the test, so the payload and the command cannot drift apart unseen;
+- `TestBuiltCommandParsesEveryPayloadArgv` runs the real `main()` in a child
+  process with every one of those argv. It must refuse only after parsing:
+  `root required` when not root; as root, where no `/opt/agents-cloud-lab`
+  exists, at the pending values or the absent stage, with the allowlist
+  printed;
+- `test_m5_lab02_teardown.py`'s `test_run_argv_parses_in_the_built_tool`
+  sends the real `teardown-run.sh` in the relocated root. Its staged tool
+  records the argv and execs the built binary (`LAB_M5_TEARDOWN_BIN`), so the
+  test covers the payload into the binary; the Mac skips it.
+
+**Pins.** This revision changes the r4 binary:
+- In this PR, the five G10 rows and both payloads' `TEARDOWN_SHA` are
+  `<pinned at merge>`, with `AWAITING = True` in `test_m5_g10_pins.py`.
+  `SUPERSEDED_SHA` is unchanged here.
+- After the merge, the follow-up pins PR builds `lab-m5-teardown` **twice
+  from this revision's merge commit**, as [M.1](#m1-build-the-r4-binary) and
+  the M-D.0 fill describe:
+  - `git archive <merge>` piped into its own fresh `golang:1.27.3` container
+    on the lab host, once per build;
+  - amd64, `CGO_ENABLED=0`, `-trimpath -buildvcs=false -ldflags=-buildid=`;
+  - empty `GOCACHE` and `GOMODCACHE`, no volumes, no `--privileged`, each
+    container removed;
+  - both builds must give the same bytes; a difference is a stop.
+- That pins PR:
+  - fills `TEARDOWN_SHA` in both payloads (one value, the new hash) and the
+    five G10 rows;
+  - adds `dd5c5150…` (the binary M-D's M-D.3 staged) to `SUPERSEDED_SHA` in
+    `teardown-stage.sh` and to `SUPERSEDED` in `test_m5_g10_pins.py`, with
+    their comments. Without it, M-D.3′'s `WHAT=replace` refuses `not a
+    superseded r4 pin`;
+  - sets `AWAITING = False` with `G10_MERGE` and `TEARDOWN_SHA`;
+  - records the fill in the G10 gap row ("filled at `<merge>`", with the
+    binary's `<8 hex>…`) and in M-D.0 item 1, as a "**Filled from #… merge
+    `<merge>`:** `TEARDOWN_SHA`" line in the form of the `81e50b69` one.
+- No resumed M-D step stages r4 before that pins PR merges.
+
+**Qualification lapse: an accepted deviation.** Coordinator decision,
+2026-12-01, verbatim: "The node's qualification acceptance expired after W5‴
+(17:37:31Z), challenge 534580db… is pending, and identity.json shrank from
+6,796 to 2,021 B. r4 reads no qualification state and the node is now
+revoked, so this is recorded and accepted, as in M-C r2." The resumed
+M-D.1′ expects these lapse lines from `observe-qualification.sh` unchanged.
+They are recorded, not a stop.
+
+**Steps of the resumed M-D** (one window, same boot `c1613882…`, before the
+deadline: M-D.6 completes before `2026-12-09T15:39:45Z`). **Never run M-D.2
+again.** No CP API call, login or tunnel is needed or allowed:
+
+| Step | Action | Pass |
+| --- | --- | --- |
+| M-D.0′ | this revision merged after its independent review, then its pins PR (above) | `TEARDOWN_SHA` the new pin in both payloads and the G10 row; `SUPERSEDED_SHA` names `dd5c5150…` and not the new pin; `test_m5_g10_pins.py` passes with `AWAITING = False` |
+| M-D.1′ | **The read-only observers again, with no revoke**: A (every pre-check, A.P under M-D's M5-H5, which the user's extension covers), A.G drain, `parent-before.json`; `observe-holds.sh MACHINE=32e8d6cd…`, `observe-runtime.sh OPERATION=8f6031a3…`, `observe-ownership.sh CHECKPOINT=85953374… OWNER=4e17ad4d…`, `observe-transition.sh` with M-D.1's values, `observe-state.sh`, `observe-qualification.sh`, `node-journal.sh` | boot `c1613882…`. Every M-D.1 pass value still holds, except the node, which shows **the revoked forms**: the node unit `inactive/dead` in the collected form (`Result=success`, `NRestarts=0`, no exec status or start time, as M-D's `state-close`); `node-journal.sh` with no node-agent line after its 07:25:26Z `node revoked by control plane; stopping`; the CP node row revoked (`observe-qualification.sh`'s node row with `revoked_at` set, the 07:25:13Z revoke), as M-D's `nodes-revoked.json` `Revoked`. `revoked.json` naming `e3165992…` has no pinned observer; r4's plan checks it at M-D.4 (`m5.revoked_node_exit`). Unchanged since M-D's close: helper 54105 `active/running` with `NRestarts=0`; holds and rows exactly M-D's `holds-a` (`OPEN-HOLDS` `1 3584 7296 0 3648 1`); `observe-transition.sh` equal to M-D's `tr-close` except its timestamps (the command receipt, `received_at=2026-11-30T17:23:17.694561Z`, the staged namespace, link, table and pool records, `runtime_cgroup … inode=24035 procs=0`); the ownership v3 revision 4 `transition_claimed` lines; `vmm_processes=0`; the qualification lapse lines (the accepted deviation above). Anything else: stop |
+| M-D.2b′ | **The tunnel stays closed**: start no supervisor; `lsof -nP -iTCP:18443 -sTCP:LISTEN` on the Mac, then `observe-tunnel-closed.sh` | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent |
+| M-D.2c′ | **Off-lab dry run of the plan and apply argv**, before M-D.3′ (Mac and Colima only, nothing sent to lab02). Take the r4 binary from the pins PR's build and check `shasum -a 256` equals `TEARDOWN_SHA`. Run it in a fresh `golang:1.27.3` container on Colima as a non-root user (`--user 65534:65534 --network none`, the binary mounted read-only), with the argv of `teardown-run.sh`'s two `exec` lines: `plan --boot-id c1613882-bc6d-4db9-8b52-352ee9565fe3 --revocation revoked --database drop --abandon w5ppp-i5` and `apply --manifest-sha256 <any 64 lowercase hex> --abandon w5ppp-i5` | each exits 1 with exactly `lab-m5-teardown: root required` (the host adapter: parsing passed). Any other output, and in particular `… requires --…`, `… does not accept --…`, `go together`, `an accepted boot is an input` or `--abandon must name`: stop before M-D.3′, nothing changed on lab02 |
+| M-D.3′ | `teardown-stage.sh WHAT=replace`, `upload.py` of the new pinned binary, `WHAT=binary` (`WHAT=dirs` would refuse: the stage exists) | `removed superseded dd5c5150…`, then `teardown_r4_stage_replace_done` (the stage holds only `teardown-r4/` with that binary, and no `state/`); binary pin `OK`, root 0500 single-link |
+| M-D.4–M-D.7 | as in the [M-D table](#m-dm-d7-run-one-window-same-boot-c1613882), unchanged | as there |
+
+**Stops (resumed M-D):** as M-D's, with these:
+
+| Where | State left | What to do |
+| --- | --- | --- |
+| M-D.1′ differs: the boot, a helper restart or another PID, the runtime cgroup's inode or a process in it, the staged namespace, link, table or pool records, a new or changed CP row or command receipt, another ownership revision or phase, the node unit active or not in the collected form (an exec record, `NRestarts` > 0), the CP node row not revoked | nothing changed by the resume | stop before M-D.2b′. Never revoke, restart, signal, `reset-failed`, reboot or edit anything to fit; report and escalate |
+| lab02 is not on boot `c1613882…` | the lab filesystem is gone with the boot | stop: r4 refuses any other boot, and no resume route covers it; escalate |
+| any step would need a CP call, a login or a tunnel | — | stop: M5-H7 is spent and the resume makes no CP call |
+| M-D.2c′ refuses at argument parsing, or the binary is not the pin | nothing changed on lab02 | stop before M-D.3′; the fix is another reviewed r4 revision and pins PR |
+| M-D.3′ `WHAT=replace` refuses (`not a superseded r4 pin`, `not an unused stage`, a `state/` entry other than the empty lock, an extra file) | nothing changed (it removes only the superseded binary, last) | stop and report the printed value. Never remove or edit stage files by hand |
+| `WHAT=binary` pin `FAILED` | the stage holds the uploaded bytes, root 0500 (the mode is set before the check) | stop and escalate; nothing runs from the stage |
+| M-D.4–M-D.7 | as M-D | as [M-D's stops](#m-dm-d7-run-one-window-same-boot-c1613882) |
+
 #### M5-H9 for M-D: the m-d purge binding (outline)
 
 r4 purges nothing. After M-D.7, a new binding **`m-d`** in `internal/m5purge`
