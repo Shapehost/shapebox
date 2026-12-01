@@ -5789,29 +5789,129 @@ again.** No CP API call, login or tunnel is needed or allowed:
 | `WHAT=binary` pin `FAILED` | the stage holds the uploaded bytes, root 0500 (the mode is set before the check) | stop and escalate; nothing runs from the stage |
 | M-D.4–M-D.7 | as M-D | as [M-D's stops](#m-dm-d7-run-one-window-same-boot-c1613882) |
 
-#### M5-H9 for M-D: the m-d purge binding (outline)
+#### M5-H9 for M-D: the m-d purge binding
 
-r4 purges nothing. After M-D.7, a new binding **`m-d`** in `internal/m5purge`
-(`--teardown m-d`, `ARCHIVE=m5-20261130`) binds M-D's receipt and the
-`m5-20261130` anchors, as `m-b` bound M-B's (an archive-then-purge route:
-M-D's lab filesystem is archived in `lab-fs`, unlike `m-c`'s accept-loss
-route). Outline, for its own PR:
-1. `MD = &Teardown{Name: "m-d", Report: <the M-D report>, Install:
-   m3teardown.InstallM5W5pppAbandon, Abandon: "w5ppp-i5", …}`, every value
-   copied by script from the M-D evidence (never `private/`): the receipt's
-   `ReceiptSHA256`, `ManifestSHA256`, `JournalSHA256`, `DumpSHA256`, the
-   archived targets' `inventory_sha256` (r4's allowlist for
-   `InstallM5W5pppAbandon`, with the handoff, delivery and G4 stages), and
-   the `LabArchive` digest with its `verified_not_copied` and
-   `special_files_not_copied` lists;
-2. the secret paths to purge: the node identity key and certificate in the
-   archived node state, the server CA key, the execution key, the database
-   URL, the bootstrap token and the session profiles (as `m-b`); the purge
-   tool's own pins and lab send;
-3. part L (the archived secrets on lab02) after M-D.7; part M
-   (`m5-lab02-install-20261130/private` on the Mac) only once the `REV_S5`
-   reinstall has started from fresh keys and sessions;
-4. its pins PR and G-row pins at that merge, `AWAITING` until then.
+r4 purges nothing. M-D (resumed, applied 1 December 09:52:26–09:53:23Z,
+[report](../reports/m5-lab02-md-2026-12-01.md)) archived the W2‴ install
+into the `m5-20261130` anchors with its lab filesystem in `lab-fs` (an
+archive-then-purge route as `m-b`'s, unlike `m-c`'s accept-loss route). The
+archived secrets are purged as a **new** binding **`m-d`** in
+`internal/m5purge` (`--teardown m-d`, `ARCHIVE=m5-20261130`).
+**Frozen-runbook edits** in the m-d binding PR: this section (from outline
+to binding), the M5-H9 section's M-D status, teardown row, input-table
+column, removal paragraph, part L `T9` line and L.1/L.4 expectations, part
+M's M-D notes, the W6 binding checklist (re-pointed to REV_S5), the pins
+section (reset), and the REV_S5 step 0b link.
+
+**Status: the `m-d` binding is written** (`internal/m5purge` `MD`, the m-d
+binding PR; not merged). Its `PURGE_SHA` and the M5-H9 pin rows are
+`<pinned at merge>` and `AWAITING` is true until its pins PR rebuilds
+`lab-m5-purge` from that merge ([pins](#pins-of-the-m5-h9-purge-files)).
+Part L for `m-d` has not run.
+
+1. `MD = &Teardown{Name: "m-d", Report: "docs/reports/m5-lab02-md-2026-12-01.md",
+   Install: m3teardown.InstallM5W5pppAbandon, Abandon: "w5ppp-i5", …}`.
+   Every value was copied by script from the M-D resume evidence
+   (`m5-lab02-md-resume-20261201`, manifest `66b30ea3…`, never `private/`),
+   never typed:
+   - from the receipt line M-D.6 printed (`apply/output.txt` line 3, equal
+     to `receipt.json`; its sha256 with its newline is `ReceiptSHA256`
+     `3170736d…`): `ManifestSHA256` `b8249582…` (= M-D.4′'s plan),
+     `JournalSHA256` `73d30ef6…`, `DumpSHA256` `a4746acc…`, `LabArchive`
+     (`a79f3f95…`, 144 files, 47 dirs, 109,688,122 B), and `Archived`: the
+     **20** targets' `inventory_sha256`, equal to r4's allowlist for
+     `InstallM5W5pppAbandon` (M-B's 20: the delivery, handoff and G4 stages
+     exist; the delivery stage holds the five runs and `selectors-r1.json`,
+     46 paths). **The receipt form is M-B's**: `m-b` (and `m-c`) pin the
+     printed receipt line plus its newline, which is r4's `complete.json`
+     byte for byte (r4 prints the canonical JSON it wrote); plan reads
+     `state/complete.json` and requires that sha256;
+   - **`Exact`**, as `m-b`'s rows:
+     - `VerifiedInPlace`: the receipt's `verified_not_copied`, the **13**
+       images: the store's and the capture's `root.ext4`, `data.ext4`,
+       `memory.bin` (below `abandoned-w5ppp-i5/fleet/4e17ad4d…/checkpoint-{artifacts,captures}/85953374…/`),
+       the source jail's two disks, the target jail's
+       (`persistent-disks/8f6031a3…/jails/firecracker/8f6031a3…/root/`)
+       `root.ext4`, `data.ext4` and **`checkpoint-memory.bin`** (the
+       launch's payload copies, at the manifest's digests), and the
+       candidate's two;
+     - `SpecialFiles`: the receipt's `special_files_not_copied`, the
+       stopped source jail's six entries, in order;
+     - `Removals`: the **nine** required secrets: the five CP files in
+       `control-plane-configuration/private/`, `server-ca/ca-key.pem`, the
+       two tickets and `lab-fs/service-agent/identity.json` (the revoked
+       node `e3165992…`'s key and certificate);
+     - `KeptSecretLike`: **none**;
+     - **`RequiredLabFiles`, new for `m-d`** (coordinator decision, 1
+       December): the two lab files M-D.7 did not observe directly (report
+       deviation R3; the pinned observer lists only `lab-fs`'s top level):
+       `abandoned-w5ppp-i5/fleet/4e17ad4d…/persistent-ownership/8f6031a3….prepared.json`
+       and `workspace/persistent-network/8f6031a3….released.json`. No new
+       observer: the plan's own listing is the observation.
+2. **The target jail's `checkpoint-memory.bin`.** The purge accepted only
+   `root.ext4`, `data.ext4` and `memory.bin` below the abandoned owner as
+   verified-in-place images. r4's `w5ppp-i5` shape also verifies the
+   transition launch's memory copy in place, so the purge now accepts
+   exactly that one path (`launchMemory`: the quarantined owner's
+   `persistent-disks/<launch op>/jails/firecracker/<launch op>/root/checkpoint-memory.bin`)
+   and no other `checkpoint-memory.bin`. Without it M-D's receipt would
+   refuse at plan.
+3. **The required lines.** Each `RequiredLabFiles` path must be a regular
+   file of the copy in r4's records (the settled lab filesystem less the
+   images verified in place), so `derive` refuses a binding naming a
+   directory or a path r4 did not record. Plan then requires each one in
+   the live `lab-fs`, as recorded (kind, owner, mode, size, sha256, on the
+   data anchor's device), **before** the whole-anchor comparison: an absent
+   one refuses with `required lab file … is absent: stop before any
+   removal`, a changed one with `… differs …`. Plan prints them as
+   `required:` allowlist lines and as `required_lab_files` in its JSON
+   (path and the record plan observed, inode included). Apply requires
+   them unchanged, inode included, before its first removal and again after
+   its last, before the receipt. They are kept: never a removal and never a
+   verified image (`check()`).
+4. **The nine and nothing else**, decided from the evidence: the plan's lab
+   inventory (`plan.json` `m5.lab_fs`, 200 paths before 02n, 02q and 03)
+   names one class file, `service-agent/identity.json`. There is no
+   `certificate-recovery*`, `.identity-*` or publication credentials, and
+   every guest image is verified in place. Its 154 files less the 13 images
+   are 141 files, plus the three written after plan (02n's
+   `8f6031a3….released.json` and 03's two forwarding rollback records) = 144,
+   and 45 directories plus the quarantine's two = 47: the receipt's counts.
+   No lab name is secret-like. The evidence has no per-file inventory of the
+   renamed trees (the plan prints `inventory_paths` only), so, as for
+   `m-c`, L.1 is their first per-file listing, and anything else on lab02
+   (an optional class, a secret-like name in a stage) refuses plan naming
+   `exact`: a reviewed binding change and a new `PURGE_SHA`, never an edit
+   on lab02.
+5. `Teardowns = []*Teardown{MA, MB, MC, MD, W6}`; the three payloads take
+   `TEARDOWN=m-d` (`ARCHIVE=m5-20261130`,
+   `TSTATE=/opt/agents-cloud-lab/m5-teardown-20261130/state`). `w6` moves to
+   the REV_S5 reinstall ([W6 binding checklist](#w6-binding-checklist)),
+   still pending.
+6. Tests: `spec_test.go` `TestMDBindingIsTheReport` (every value; the 20
+   targets, the 13 verified images and the six special files each pinned by
+   a digest computed by script from `receipt.json`; the exact rows and the
+   two required lines) and `TestRequiredLabBindingChecks`; the fixture's
+   `abandon-w5ppp` mode (r4's `w5ppp-i5` layout: the transition's prepared
+   record and route in the quarantine, the target jail with its three
+   images verified in place, the release record) through plan, apply, every
+   shared tamper case and crash-resume; `purge_md_linux_test.go` (the exact
+   set: unreviewed recorded secrets refuse only with the exact rows, and
+   every edited row refuses at plan and apply; each required line absent
+   from r4's records, absent or changed at plan, removed or replaced
+   between plan and apply, or removed before the receipt refuses before any
+   removal or receipt; a tampered plan line refuses); and the end-to-end on
+   archives r4's own `w5ppp-i5` code wrote (`abandon-w5ppp`), bound with
+   `MD`'s removal set, kept names and required lines verbatim.
+7. **Pins PR after merge:** rebuild `lab-m5-purge` twice from the merge
+   (L.2), fill `PURGE_SHA` and the six rows, set `AWAITING` false, as #825
+   did for `m-c`.
+8. **Part L** (lab02, `T9=m-d`) after that pins PR merges, **one run**:
+   L.1–L.6 below with the M-D values, M5-H9(b) as for `m-b`.
+9. **Part M** (Mac, `m5-lab02-install-20261130/private`, W2‴'s `$P`) is
+   REV_S5 step 8b: only after the **REV_S5 reinstall has started from fresh
+   keys and sessions** ([part M](#part-m-mac-separate-after-part-l-passed),
+   "For M-D"). Until then the directory stays as it is.
 
 ### r4 and the lab filesystem
 
@@ -5930,6 +6030,16 @@ is one run from here. **Part M for the W2″ install**
 reinstall has started from fresh keys and sessions. W6's binding moves to
 the REV_S4 reinstall (W2‴).
 
+Status (M-D): **the `m-d` binding is written** (M-D resumed and applied on
+2026-12-01, [report](../reports/m5-lab02-md-2026-12-01.md); values in
+[the binding](#m5-h9-for-m-d-the-m-d-purge-binding)), with its exact rows
+and two required lab files. **Part L for `m-d` has not run**: it waits for
+the binding's merge and its pins PR (`PURGE_SHA` and the six rows are
+`<pinned at merge>`). **Part M for the W2‴ install**
+(`m5-lab02-install-20261130/private`) is REV_S5 step 8b, after the REV_S5
+reinstall has started from fresh keys and sessions. W6's binding moves to
+the REV_S5 reinstall.
+
 - **part L** on lab02: `cmd/lab-m5-purge` (`internal/m5purge`) and the payloads
   in `scripts/lab/m5_lab02_purge/`;
 - **part M** on the Mac: `scripts/lab/m5_lab02_purge/mac-secret-purge.py`.
@@ -5942,7 +6052,8 @@ The same code serves every bound teardown. One binary binds them all
 | `m-a` | the [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november) abandon teardown of the W3c-stuck install (r4 `ac5440b3`, applied 22 November, [report](../reports/m5-lab02-ma2-2026-11-22.md)) | `m5-20261120` | **bound**: every value below is from the M-A report and receipt. Part L **done** 2026-11-22 (receipt `b4c1de6f…`); part M **done** 2026-11-22 (Mac receipt `10ec8c5c…`) |
 | `m-b` | the [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) abandon teardown of the W5-stuck W2′ install (r4 `7b36a639`, dead node form, applied 23 November, [report](../reports/m5-lab02-mb3-2026-11-23.md)) | `m5-20261122` | **bound** with exact rows ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)); merged `64ebdc32` (#618), `PURGE_SHA` `711ed625…` pinned at that merge. Part L **done** 2026-11-24 (receipt `30047db5…`, [report](../reports/m5-lab02-purge-l-mb-2026-11-24.md)); part M of `install-20261122/private` after W2″ has fresh secrets |
 | `m-c` | the [M-C](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november) abandon teardown of the W3″-stuck W2″ install on r4's accept-loss route (r4 `49f6cfa3`, `w3pp-e4-cold`, applied 30 November, [report](../reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november)) | `m5-20261127` | **bound** with exact rows and `Loss` ([plan](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss)); merged `bf29e5dc` (#823), `PURGE_SHA` `300992d5…` pinned at that merge. Part L **not run**; part M (`install-20261127/private`) is REV_S4 step 8b |
-| `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)); the W2′ and W2″ installs never reach it (M-B and M-C replace it), so it moves to the REV_S4 reinstall (W2‴) | that reinstall's name | **pending**: plan, apply and all three payloads refuse until the [W6 binding](#w6-binding-checklist) is filled |
+| `m-d` | the [M-D](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) abandon teardown of the W5‴-stuck W2‴ install (r4 `58a3b7f3`, `w5ppp-i5`, applied 1 December after the resume, [report](../reports/m5-lab02-md-2026-12-01.md)) | `m5-20261130` | **bound** with exact rows and two required lab files ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)); the binding PR is not merged, `PURGE_SHA` `<pinned at merge>`. Part L **not run**; part M (`install-20261130/private`) is REV_S5 step 8b |
+| `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)); the W2′, W2″ and W2‴ installs never reach it (M-B, M-C and M-D replace it), so it moves to the REV_S5 reinstall | that reinstall's name | **pending**: plan, apply and all three payloads refuse until the [W6 binding](#w6-binding-checklist) is filled |
 
 ### M5-H9 for M-C: the m-c purge binding (accept-loss)
 
@@ -6056,17 +6167,17 @@ Only the teardown's own records, never the live archive alone. They are read
 from r4's state directory (`<r4 Stage>/state`, root `0700`) and bound to the
 report:
 
-| Record | M-A value | M-B value | M-C value | Bound how |
-| --- | --- | --- | --- | --- |
-| `manifest.json` | `5f12c26f93f05c932301bbd7f96e4459fee637c4df14c338ac2ae592fef4e6ec` | `1c0565c64fce208c82e91f62d5e694fc80f370e4accff72c40083bd604302509` | `6eb82ab6d99d91d82632176b05bdfc157e59f17ede0fbaf621ca5a3c0ca3e169` | file sha256; the operator also passes it (`MANIFEST_SHA`) and it must be equal |
-| `complete.json` (the receipt) | `daf16f1fc797364b90bb222ecab7c455bfc94f0cb133d3cf598b7152fa8ae066` | `c510f2919b9093b99abb82f1719450fb0c24ce346cb86281d222f7bf91103ba8` | `54dece84e0d54df5622f309f59bb135faf4ed589ca22fb8469aa752157a4b821` | file sha256 = the receipt line the apply printed plus its newline (M-A: `m5-lab02-ma2-20261122/apply/output.txt` line 3; M-B: `m5-lab02-mb3-20261123/apply/output.txt` line 3; r4 prints the canonical JSON it wrote) |
-| install journal | `bc7cae92c06460fd13f0dddedc7227f972794414c1a0e8b3a07c2a140a2c7a1e` | `13529c17ff155da75e9899393c57c611ab845cfa912f009efde604b11312bff8` | `690b69ea714da16000f0c701103e0b81d29aa2d2dd20d257defac3e92e2a4134` | receipt = manifest = binding |
-| `database.dump` | `e2b3a39de255f359da8a130cb7779ffa29f3bbf95f5c96bd1bb83b31ea4279ff` | `dbadec56ed4be0eebdebc427405ae811eaf778bbe4e0e5fe8a1ef95c0c5941db` | `ba92ed3ca1e70346b456f1a68e4f2fb80183acac23e0980ae0597f4c458a356b` | receipt = binding = the file |
-| lab archive (`m5.lab_fs_archive`) | `61136b71e6543f23e729b85c31a98bc3b4d9a5c21cd0b3b6c3dd1321cc44017a`, 844 files, 51 dirs, 61,589,896 B | `97a415ff685ac74c70973e1321173744d7e4f1b24287274db9c7a22dff9b58db`, 561 files, 41 dirs, 60,389,553 B | **none** (accept-loss): `not_archived` the image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, with the statement and the decision `689a63cc…`; 0 files, no target, no `verified_not_copied` | receipt = `steps/09a-lab-fs-archive.done.json` (byte-equal as JSON) = binding; and re-derived (below) |
-| `steps/06-paths-settled.done.json` | the settled lab filesystem (exactly one tree, `m5-desktop-runtime`) | the same | **empty** (no tree settled: the lab filesystem was never mounted) | its normalized digest, less the paths verified in place, must equal the lab archive's |
-| the archived trees | 19, each `inventory_sha256` in full (`internal/m5purge/spec.go` `MA.Archived`; the report's table shows the prefixes) | 20 (`MB.Archived`: M-A's 19 plus `handoff-stage`) | 17 (`MC.Archived`: r4's `w3pp-e4-cold` allowlist; no handoff, delivery or G4 stage), none in the data anchor | receipt = manifest inventory = binding, per target; targets and sources = r4's allowlist for `InstallM5W3cAbandon` / `InstallM5W5Abandon` |
-| exact rows (`Exact`) | none (bound before they existed) | `MB.Exact`: the ten `verified_not_copied` images, the six special files, the nine removals, no kept secret-like name | `MC.Exact`: no image, no special file, the **eight** removals, no kept secret-like name | derived at plan and at apply; anything else refuses |
-| accept-loss record (`Loss`) | none | none | `MC.Loss`: receipt `lab_fs_unmounted` and `loop_detached` false, `image_removed` true; `m5.cold` equal to the manifest's, with `accept_loss`; boot `c1613882…`; helper close `never-started-after-reboot`; `run_sshd_recreated` `["plan"]`; `unrelated_running_services_added` `["fwupd.service"]` | receipt = manifest = binding at plan and at apply; any other shape refuses, and a binding without `Loss` refuses this one |
+| Record | M-A value | M-B value | M-C value | M-D value | Bound how |
+| --- | --- | --- | --- | --- | --- |
+| `manifest.json` | `5f12c26f93f05c932301bbd7f96e4459fee637c4df14c338ac2ae592fef4e6ec` | `1c0565c64fce208c82e91f62d5e694fc80f370e4accff72c40083bd604302509` | `6eb82ab6d99d91d82632176b05bdfc157e59f17ede0fbaf621ca5a3c0ca3e169` | `b82495821af3a8c45ede5445c7121a2cd87119f1dbe8b1580ab386bd0bf7c8cc` | file sha256; the operator also passes it (`MANIFEST_SHA`) and it must be equal |
+| `complete.json` (the receipt) | `daf16f1fc797364b90bb222ecab7c455bfc94f0cb133d3cf598b7152fa8ae066` | `c510f2919b9093b99abb82f1719450fb0c24ce346cb86281d222f7bf91103ba8` | `54dece84e0d54df5622f309f59bb135faf4ed589ca22fb8469aa752157a4b821` | `3170736df207a148869e1cd6dd817c55beda264b8bb0e6976b3114846c13954f` (`m5-lab02-md-resume-20261201/apply/output.txt` line 3 = `receipt.json`) | file sha256 = the receipt line the apply printed plus its newline (M-A: `m5-lab02-ma2-20261122/apply/output.txt` line 3; M-B: `m5-lab02-mb3-20261123/apply/output.txt` line 3; r4 prints the canonical JSON it wrote) |
+| install journal | `bc7cae92c06460fd13f0dddedc7227f972794414c1a0e8b3a07c2a140a2c7a1e` | `13529c17ff155da75e9899393c57c611ab845cfa912f009efde604b11312bff8` | `690b69ea714da16000f0c701103e0b81d29aa2d2dd20d257defac3e92e2a4134` | `73d30ef68df2093ffa83f3f8ddafa39f0b8e32d5c8dc0f620ad537746e6ad49e` | receipt = manifest = binding |
+| `database.dump` | `e2b3a39de255f359da8a130cb7779ffa29f3bbf95f5c96bd1bb83b31ea4279ff` | `dbadec56ed4be0eebdebc427405ae811eaf778bbe4e0e5fe8a1ef95c0c5941db` | `ba92ed3ca1e70346b456f1a68e4f2fb80183acac23e0980ae0597f4c458a356b` | `a4746acc8854331f8854f4ec55b4a7d7ea3468ca635e012d793dc0f05bd10583` | receipt = binding = the file |
+| lab archive (`m5.lab_fs_archive`) | `61136b71e6543f23e729b85c31a98bc3b4d9a5c21cd0b3b6c3dd1321cc44017a`, 844 files, 51 dirs, 61,589,896 B | `97a415ff685ac74c70973e1321173744d7e4f1b24287274db9c7a22dff9b58db`, 561 files, 41 dirs, 60,389,553 B | **none** (accept-loss): `not_archived` the image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, with the statement and the decision `689a63cc…`; 0 files, no target, no `verified_not_copied` | `a79f3f95076f8f24774510c2f60feadc56dfff0be370e70acb8cd737bff68ca5`, 144 files, 47 dirs, 109,688,122 B | receipt = `steps/09a-lab-fs-archive.done.json` (byte-equal as JSON) = binding; and re-derived (below) |
+| `steps/06-paths-settled.done.json` | the settled lab filesystem (exactly one tree, `m5-desktop-runtime`) | the same | **empty** (no tree settled: the lab filesystem was never mounted) | the same as M-B | its normalized digest, less the paths verified in place, must equal the lab archive's |
+| the archived trees | 19, each `inventory_sha256` in full (`internal/m5purge/spec.go` `MA.Archived`; the report's table shows the prefixes) | 20 (`MB.Archived`: M-A's 19 plus `handoff-stage`) | 17 (`MC.Archived`: r4's `w3pp-e4-cold` allowlist; no handoff, delivery or G4 stage), none in the data anchor | 20 (`MD.Archived`: r4's `w5ppp-i5` allowlist, M-B's targets at `m5-20261130`) | receipt = manifest inventory = binding, per target; targets and sources = r4's allowlist for `InstallM5W3cAbandon` / `InstallM5W5Abandon` |
+| exact rows (`Exact`) | none (bound before they existed) | `MB.Exact`: the ten `verified_not_copied` images, the six special files, the nine removals, no kept secret-like name | `MC.Exact`: no image, no special file, the **eight** removals, no kept secret-like name | `MD.Exact`: the 13 `verified_not_copied` images (with the target jail's `checkpoint-memory.bin`), the six special files, the nine removals, no kept secret-like name, and the two **required lab files** (`RequiredLabFiles`) | derived at plan and at apply; anything else refuses |
+| accept-loss record (`Loss`) | none | none | `MC.Loss`: receipt `lab_fs_unmounted` and `loop_detached` false, `image_removed` true; `m5.cold` equal to the manifest's, with `accept_loss`; boot `c1613882…`; helper close `never-started-after-reboot`; `run_sshd_recreated` `["plan"]`; `unrelated_running_services_added` `["fwupd.service"]` | none | receipt = manifest = binding at plan and at apply; any other shape refuses, and a binding without `Loss` refuses this one |
 
 What r4's code defines, and so what the purge expects (decided from
 `internal/m3teardown` m5.go, m5_apply.go, m5_abandon.go, not guessed):
@@ -6131,6 +6242,12 @@ with the lab image (the accept-loss route archived no `lab-fs`). The lab
 classes are not required on that route, and none can match: the data
 anchor holds only `owner.json`
 ([plan](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss)).
+
+For M-D the removals are **exactly** M-B's nine at the `m5-20261130`
+anchors (`MD.Exact.Removals`), and plan also lists two **required** lab
+files it keeps (`MD.Exact.RequiredLabFiles`): it refuses if either is
+absent or changed, and apply re-checks them before the first removal and
+after the last ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)).
 
 **Kept, and listed for review** (plan's `kept_secret_like_names` and
 `kept_guest_data`):
@@ -6216,13 +6333,14 @@ an interrupted apply is re-sent (L.5).
 
 ```bash
 X9=$K/scripts/lab/m5_lab02_purge   # the purge payloads and the Mac helper (pinned below)
-T9=m-c; A9=m5-20261127             # M-A (done): T9=m-a A9=m5-20261120; M-B (done): T9=m-b A9=m5-20261122; w6 once bound
+T9=m-d; A9=m5-20261130             # M-A, M-B, M-C (done): T9=m-a A9=m5-20261120, T9=m-b A9=m5-20261122, T9=m-c A9=m5-20261127; w6 once bound
 E=$TOOLS/m5-lab02-secret-purge-$T9-$DAY; mkdir -m 0700 "$E"
 ```
 
 The steps below give M-A's expectations (its part L ran on 22 November),
 then **for M-B** the values of `MB` (its part L ran on 24 November), then
-**for M-C** the values of `MC` (only these hold for `T9=m-c`).
+**for M-C** the values of `MC` (its part L ran on 30 November), then **for
+M-D** the values of `MD` (only these hold for `T9=m-d`).
 
 1. **L.1 Pre-checks and the independent observation (read-only).**
    [A](#a-pre-checks-every-window) items for the Mac and the gate, A.G, then:
@@ -6296,6 +6414,41 @@ then **for M-B** the values of `MB` (its part L ran on 24 November), then
      `m5-20261120` and the four M-B anchors `m5-20261122` (both purged;
      stat-only); `absent plan.json`.
 
+   **For M-D** (`T9=m-d`):
+
+   - the same four filesystems; the data anchor holds `owner.json` and
+     `lab-fs` only;
+   - `lab-fs` holds 192 paths (its root, 144 files, 47 directories), top
+     level `abandoned-w5ppp-i5`, `firecracker-v1.16.0-x86_64`,
+     `jailer-v1.16.0-x86_64`, `linux-images`, `service-agent`,
+     `service-install`, `service-network`, `workspace` (M-D.7's listing);
+     `linux-images/candidate-aXSTmFd4/` is empty, and no `root.ext4`,
+     `data.ext4`, `memory.bin`, `checkpoint-memory.bin`, socket or device
+     node is listed in `lab-fs`; no `certificate-recovery*` or `.identity-*`
+     file;
+   - **the two required lab files are listed** (plain lines, no tag):
+     `lab-fs/abandoned-w5ppp-i5/fleet/4e17ad4dd623897b8245f42335ccc7c9/persistent-ownership/8f6031a36244d5309715b25455eb6fdf.prepared.json`
+     (`0:61002 600`, 975 B) and
+     `lab-fs/workspace/persistent-network/8f6031a36244d5309715b25455eb6fdf.released.json`
+     (written by 02n after plan, so no evidence gives its record; its
+     siblings are `0:61002 600`). Record both lines; plan must show the same records.
+     If either is absent, part L stops here (plan would refuse it);
+   - per renamed tree, the M-D plan's `inventory_paths` (the `/etc` anchor
+     41 paths with its root and `owner.json`, `/opt` 89 with the 46-path
+     delivery stage, `/var/lib` 19, the data anchor 194); this is the first
+     per-file listing of the renamed trees;
+   - `class=` on exactly the nine files of `MD.Exact.Removals`
+     (`secret_matches=9`); `keep=guest-data` on exactly six: the two
+     `state.bin` below `abandoned-w5ppp-i5/fleet/4e17ad4d…/checkpoint-{artifacts,captures}/85953374…/`
+     and the four `service-agent/guest-execs/*.json` (the target jail's
+     `checkpoint-state.bin` is kept untagged); any other `class=` line stops
+     part L before L.4;
+   - the teardown state: `manifest.json` `b8249582…`, `complete.json`
+     `3170736d…`, `database.dump` `a4746acc…`;
+   - `retained=` lines for the M3 anchors and the four anchors each of M-A
+     `m5-20261120`, M-B `m5-20261122` and M-C `m5-20261127` (all purged;
+     stat-only); `absent plan.json`.
+
    Record `secret_matches=<n>`. A count or hash that differs stops part L.
 2. **L.2 Build** twice from this tool's pins merge commit (full 40-hex SHA),
    in the release container, byte-identical:
@@ -6324,19 +6477,22 @@ then **for M-B** the values of `MB` (its part L ran on 24 November), then
 
    ```bash
    compose "$E/plan.sh" "$X9/purge-run.sh" TEARDOWN=$T9 ACTION=plan \
-     MANIFEST_SHA=6eb82ab6d99d91d82632176b05bdfc157e59f17ede0fbaf621ca5a3c0ca3e169 \
-     ANCHORS=/etc/.agents-cloud-recovery-m5-20261127,/opt/.agents-cloud-recovery-m5-20261127,/var/lib/.agents-cloud-recovery-m5-20261127,/var/lib/agents-cloud/.recovery-m5-20261127
+     MANIFEST_SHA=b82495821af3a8c45ede5445c7121a2cd87119f1dbe8b1580ab386bd0bf7c8cc \
+     ANCHORS=/etc/.agents-cloud-recovery-m5-20261130,/opt/.agents-cloud-recovery-m5-20261130,/var/lib/.agents-cloud-recovery-m5-20261130,/var/lib/agents-cloud/.recovery-m5-20261130
    send "$E/plan" "$E/plan.sh"
    ```
 
    (M-A's plan used `MANIFEST_SHA=5f12c26f…` and the four `m5-20261120`
-   anchors; M-B's `1c0565c6…` and the four `m5-20261122` anchors.) A
+   anchors; M-B's `1c0565c6…` and the four `m5-20261122` anchors; M-C's
+   `6eb82ab6…` and the four `m5-20261127` anchors.) A
    `refused:` here wrote nothing but the purge's state directory: stop,
    report it and do not resend; with the exact rows (`m-b`, `m-c`) a refusal
    that names `exact` means lab02 holds what the review did not see, and with
    `m-c` a refusal that names the accept-loss record or the data anchor means
    the receipt or the archive is not MC-R r4's; the fix is a reviewed binding
-   change.
+   change. With `m-d`, a refusal that names a **required lab file** means
+   one of the two is absent or not as r4 recorded it: stop, report it, do
+   not resend.
 
    The allowlist lines, then one JSON. Review, every item must hold:
 
@@ -6388,7 +6544,31 @@ then **for M-B** the values of `MB` (its part L ran on 24 November), then
      data anchor 2 paths (its root and `owner.json`); **`retained_anchors`**
      as L.1 (the M-A and M-B anchors are retained).
 
-   Record `plan_sha256`; M5-H9(b) names it. **M5-H9(b) for `m-b` and `m-c`** is either
+   **For M-D**, every item must hold:
+
+   - **`teardown`**: `teardown` `m-d`, `abandon` `w5ppp-i5`; manifest
+     `b8249582…`, receipt `3170736d…`, journal `73d30ef6…`, dump `a4746acc…`;
+     `database: drop`; `control_plane_uid`/`gid` 987; the four `m5-20261130`
+     anchors; 21 `archived` rows (the 20 renamed trees with `MD.Archived`,
+     then `lab_fs_copied` with `a79f3f95…`); `lab_verified_not_copied`
+     exactly `MD.Exact.VerifiedInPlace` (13, with the target jail's
+     `checkpoint-memory.bin`); `lab_special_files_not_copied` the six source
+     jail entries; **`lab_required_files`** the two paths of
+     `MD.Exact.RequiredLabFiles`.
+   - **`required_lab_files`** (the required lines): exactly two rows, the
+     `prepared.json` and `released.json` paths below
+     `/var/lib/agents-cloud/.recovery-m5-20261130/lab-fs/`, each `file`,
+     with the owner, mode, size, inode and sha256 of L.1's lines. Two rows or
+     stop.
+   - **`removals`**: exactly the nine of `MD.Exact.Removals` and L.1's
+     `class=` lines (same paths, owner, mode, size, inode, sha256;
+     `withheld` for the tickets), links 1; neither required file among them.
+   - **`kept_secret_like_names`**: empty; **`kept_guest_data`**: L.1's six
+     `keep=guest-data` lines.
+   - **`anchors`** with L.1's path counts; **`retained_anchors`** as L.1
+     (the M-A, M-B and M-C anchors are retained).
+
+   Record `plan_sha256`; M5-H9(b) names it. **M5-H9(b) for `m-b`, `m-c` and `m-d`** is either
    "apply purge plan `<plan_sha256>`" or the coordinator's advance GO under
    the delegation in the M-A form (#561): quote it verbatim, and record that
    every L.4 item above held, item by item, the pre-apply re-check time, and
@@ -6461,8 +6641,11 @@ reviewed before M5-H9(c)). **For M-C:** `$P` =
 `$TOOLS/m5-lab02-install-20261127/private` (W2″'s `$I`, read by W2″ through
 W3″ and M-C; MC-R used no CP call), as REV_S4 step 8b, **only after the W2‴
 reinstall has started from fresh keys and sessions** (after W2‴'s D.8).
-Its contents are not listed before then. **For W6:** the REV_S4
-reinstall's own `$P`, after its M.6 and part L.
+Its contents are not listed before then. **For M-D:** `$P` =
+`$TOOLS/m5-lab02-install-20261130/private` (W2‴'s `$I`, read by W2‴ through
+W5‴ and M-D), as REV_S5 step 8b, **only after the REV_S5 reinstall has
+started from fresh keys and sessions**. Its contents are not listed before
+then. **For W6:** the REV_S5 reinstall's own `$P`, after its M.6 and part L.
 
 **Precondition (M5-H9(c); coordinator, 22 November, under the user's
 delegation).** Part M runs only on the `private/` directory of evidence
@@ -6506,6 +6689,20 @@ confirms, and the report records, that:
 
 Until then `install-20261127/private` is kept as M-C left it.
 
+**For M-D (the same rule; REV_S5 step 8b):** part M on
+`m5-lab02-install-20261130/private` is allowed **only after the REV_S5
+reinstall starts with fresh keys**. Before M5-H9(c) for it the coordinator
+confirms, and the report records, that:
+
+- the REV_S5 reinstall's `$I` is a new directory under `$TOOLS` (none of
+  `install-20261121`, `-20261122`, `-20261127`, `-20261130`), and no later
+  window reads `install-20261130`;
+- its D steps generated its own `m5-forward-key` and its own
+  `state-*/session.json` there (fresh, not copied from W2‴);
+- part L for `m-d` passed (`secret_matches=0`).
+
+Until then `install-20261130/private` is kept as M-D left it.
+
 For W6: after M.6 and part L.
 
 **Eligible old directories (M-A).** A names-only listing of every
@@ -6525,7 +6722,7 @@ the CLI's login output: expiry and user only, with no cookie and no CSRF token.
 `observe` lists them by name, and they are kept.
 
 ```bash
-P=$TOOLS/m5-lab02-install-20261127/private        # M-C, after W2‴ has fresh secrets (M-A was install-20261121, M-B install-20261122); for W6 the REV_S4 reinstall's
+P=$TOOLS/m5-lab02-install-20261130/private        # M-D, after the REV_S5 reinstall has fresh secrets (M-A was install-20261121, M-B install-20261122, M-C install-20261127); for W6 the REV_S5 reinstall's
 MS=$TOOLS/m5-lab02-mac-purge-$T9-$DAY             # new; the helper creates it 0700
 /usr/bin/python3 -I "$X9/mac-secret-purge.py" observe --dir "$P" | tee "$E/mac-observe-before.txt"   # M.1
 /usr/bin/python3 -I "$X9/mac-secret-purge.py" plan --dir "$P" --state "$MS" | tee "$E/mac-plan.txt"   # M.2
@@ -6556,15 +6753,15 @@ evidence, the media-level limits).
 ### W6 binding checklist
 
 The W6 purge needs a pin PR after M.6 (it cannot be filled earlier: every
-value is the W6 teardown's). W6 is now the **REV_S4 reinstall's** (W2‴)
-success-path teardown: the W2′ install was torn down by M-B instead (`m-b`)
-and the W2″ install by M-C (`m-c`).
+value is the W6 teardown's). W6 is now the **REV_S5 reinstall's**
+success-path teardown: the W2′ install was torn down by M-B instead (`m-b`),
+the W2″ install by M-C (`m-c`) and the W2‴ install by M-D (`m-d`).
 The pin PR changes `internal/m5purge/spec.go` `W6` and nothing else in the
 purge's code:
 
 1. `Install`: the r4 `Installation` the W6 teardown ran with (the
    reinstall's success-path binding, at its r4 pin). Its `Name` must differ
-   from `m5-20261120`, `m5-20261122` and `m5-20261127`; its `Abandon` is nil,
+   from `m5-20261120`, `m5-20261122`, `m5-20261127` and `m5-20261130`; its `Abandon` is nil,
    so `W6.Abandon` stays "" and `W6.Loss` stays nil (the success path
    archives its lab filesystem).
 2. `ManifestSHA256` (M.3), `ReceiptSHA256` (the sha256 of the receipt line M.5
@@ -6589,13 +6786,17 @@ Filled by this tool's pins PR from its merge commit, like the G10 rows
 and both payloads' `PURGE_SHA` are `<pinned at merge>` and the payloads
 refuse):
 
-Filled at `bf29e5dc` (#823's merge, the m-c purge binding, which had reset
-every row): `lab-m5-purge` built twice from `git archive bf29e5dc` piped into
-fresh `golang:1.27.3` containers with empty caches and no volumes (release
-flags as in L.2), both `300992d56b6f5430b6f178d91bc7c5ab9f7c92134426edb233b059e126f80f49`, 9,234,237 B; the payload rows include the
-filled `PURGE_SHA`, and `AWAITING` is false. Part L for `m-c` uses this pin.
+**Reset by the m-d binding PR** (1 December): `MD` changes the binary and
+the three payloads, so every row and both payloads' `PURGE_SHA` are
+`<pinned at merge>` and `AWAITING` is true until its pins PR rebuilds
+`lab-m5-purge` twice from that merge. Part L for `m-d` uses that pin.
 
-Earlier: filled at `64ebdc32` (#618's merge, the M-B purge binding, which
+Earlier: filled at `bf29e5dc` (#823's merge, the m-c purge binding, which
+had reset every row): `lab-m5-purge` built twice from `git archive bf29e5dc`
+piped into fresh `golang:1.27.3` containers with empty caches and no volumes
+(release flags as in L.2), both `300992d56b6f5430b6f178d91bc7c5ab9f7c92134426edb233b059e126f80f49`,
+9,234,237 B. Part L for `m-c` used that pin.
+Before it: filled at `64ebdc32` (#618's merge, the M-B purge binding, which
 had reset every row): `lab-m5-purge` built twice from `git archive 64ebdc32`
 piped into fresh `golang:1.27.3` containers with empty caches and no volumes
 (release flags as in L.2), both `711ed625cdcf0cdcb8fcf8d8e7b81286f3d0f26373836bd428b862fde480e9a1`,
@@ -6606,12 +6807,12 @@ M-A's part L ran with the earlier pin, filled at `7dfe1681` (#556's merge) by #5
 
 | File | SHA-256 |
 | --- | --- |
-| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `300992d56b6f5430b6f178d91bc7c5ab9f7c92134426edb233b059e126f80f49` |
-| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `8b40c0dda15e5066ce1a72820a59b58c3b6c2c46a29e7018394bc2626e5d8449` |
-| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `15102ddb094f97744a0f5707eabb1bc14897f1f57f60eebe95ed81a8d7efcef1` |
-| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `abab7bfa9a7bcbf9e481086556b5e23225e1428835d9b6b283795cdf1d0dc076` |
-| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `95ed3d546d4250b65ce335ee1c5e47120081b45706b24d6eb58feb9886bb1903` |
-| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `96628c36a82141f5ac758a61338502aa474efa0ced0164e9ca04239661574665` |
+| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `<pinned at merge>` |
 
 ## Settlement and stop table
 
@@ -11569,7 +11770,7 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
 | 0 | **M-D**: the abandon teardown of the W2‴ install that W5‴ left stuck, exactly as its [section](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) says ([M-D.0](#m-d0-before-the-window-no-lab-access), [M-D.1–M-D.7](#m-d1m-d7-run-one-window-same-boot-c1613882)). It runs on A4 with the REV_S4 payloads, and `REV_S5` does not gate it (M-D.0 item 3). **Deadline: M-D.6 completes before `d7_plus_9d` = 2026-12-09T15:39:45Z** (M-D.0 item 4). A.P runs under the user's item 5 ([lab01 rule](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5)). **Stopped at M-D.4 on 1 December** ([status](#m-d-status-1-december)) | first run, then [resumed](#m-d-resume-after-the-r4-argument-fix-1-december) without a second revoke | #875 merged (**done**); its combined pins PR #878 merged `1bb2ed7c` (**done**); for the resume, the r4 argument fix #885 (merged `48b5191f`) and its pins PR #886 (merged `38e129e6`); boot `c1613882…`, helper PID 54105 and cgroup inode 24035 unchanged (M-D.0 item 2) | resumed window about 1 h |
-| 0b | **m-d purge, part L**, after M-D.7: the `m-d` binding PR ([outline](#m5-h9-for-m-d-the-m-d-purge-binding-outline)), its pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-d`, one run). **Part M** (`m5-lab02-install-20261130/private` on the Mac) is step 8b: M5-H9(c) allows it only once the REV_S5 reinstall has started from fresh keys and sessions, as with m-c | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
+| 0b | **m-d purge, part L**, after M-D.7: the `m-d` binding PR ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)), its pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-d`, one run). **Part M** (`m5-lab02-install-20261130/private` on the Mac) is step 8b: M5-H9(c) allows it only once the REV_S5 reinstall has started from fresh keys and sessions, as with m-c | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
 | 1 | **The fix PR** (`codex/rev-s5-transition-launch` into `release/m5-rev-s5-base`) merges after its independent review, with its runs recorded: gofmt, vet, build, the targeted tests, D3, mutants on the adapted hunks | new | the coordinator's composition decision (**given**) | review 0.5–1 d |
 | 2 | **Freeze `REV_S5`**: the merge commit of step 1, with the [four freeze checks](#rev_s5-and-rev_t5) | new | 1 | 15 min |
 | 3 | **G12 delta review `REV_S4..REV_S5`** ([what it reviews](#what-the-g12-rev_s5-delta-reviews)), including the CKP-12 CP-gap behaviour and the console tail | new, delta only | 2 | 0.5–1 d (the 19 hostruntime groups, two cold reproductions, D3, the re-reads, the review) |

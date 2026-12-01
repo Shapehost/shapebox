@@ -34,14 +34,20 @@ import (
 // M-C shape is bound likewise with MC's exact rows (r4's cold fixture is the
 // m5-20261127 installation) and a Loss built from the export's receipt: no
 // lab archive exists, the data anchor holds only its owner record, and the
-// removals are exactly MC's eight, none in the lab filesystem.
+// removals are exactly MC's eight, none in the lab filesystem. The M-D
+// shape (r4's w5ppp-i5 fixture is the m5-20261130 installation, with the
+// real owner and transition operation) is bound with MD's removal set,
+// kept names and required lab files verbatim, and the lab exceptions from
+// the export's receipt: the transition's prepared record and the release
+// record 02n wrote are in r4's lab copy, and the target jail's
+// checkpoint-memory.bin is verified in place.
 func TestEndToEndOnRealR4Archives(t *testing.T) {
 	dir := os.Getenv("M5PURGE_EXPORT")
 	if dir == "" {
 		t.Skip("M5PURGE_EXPORT not set")
 	}
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
-	for _, mode := range []string{"success", "abandon", "abandon-w5-dead", "cold-loss"} {
+	for _, mode := range []string{"success", "abandon", "abandon-w5-dead", "cold-loss", "abandon-w5ppp"} {
 		t.Run(mode, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, mode+".json"))
 			if err != nil {
@@ -95,6 +101,26 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 				}
 				td.Exact = &Exact{VerifiedInPlace: b.LabArchive.VerifiedInPlace, SpecialFiles: b.LabArchive.SpecialNotCopied,
 					Removals: MB.Exact.Removals, KeptSecretLike: MB.Exact.KeptSecretLike}
+			}
+			if mode == "abandon-w5ppp" {
+				if in.Name != MD.Archive() || b.Abandon != MD.Abandon || len(b.Archived) != len(MD.Archived) {
+					t.Fatalf("the W5‴ export is not the M-D installation: %s %s %d", in.Name, b.Abandon, len(b.Archived))
+				}
+				for target := range MD.Archived {
+					if _, ok := b.Archived[target]; !ok {
+						t.Fatalf("r4's W5‴ archive lacks the bound target %s", target)
+					}
+				}
+				if len(b.LabArchive.VerifiedInPlace) != len(MD.Exact.VerifiedInPlace) || len(b.LabArchive.SpecialNotCopied) == 0 {
+					t.Fatalf("r4's W5‴ lab exceptions: %d verified, %d specials", len(b.LabArchive.VerifiedInPlace), len(b.LabArchive.SpecialNotCopied))
+				}
+				for k := range MD.Exact.VerifiedInPlace {
+					if _, ok := b.LabArchive.VerifiedInPlace[k]; !ok && !strings.HasPrefix(k, "linux-images/") {
+						t.Fatalf("r4's W5‴ archive did not verify %s in place", k)
+					}
+				}
+				td.Exact = &Exact{VerifiedInPlace: b.LabArchive.VerifiedInPlace, SpecialFiles: b.LabArchive.SpecialNotCopied,
+					Removals: MD.Exact.Removals, KeptSecretLike: MD.Exact.KeptSecretLike, RequiredLabFiles: MD.Exact.RequiredLabFiles}
 			}
 			loss := mode == "cold-loss"
 			if loss {
@@ -159,6 +185,14 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, want) || !identity {
 				t.Fatalf("removal classes %v (identity %v), want %v: %v", got, identity, want, removalPaths(p.Removals))
+			}
+			if mode == "abandon-w5ppp" {
+				if len(p.Removals) != len(MD.Exact.Removals) || len(p.RequiredLabFiles) != 2 {
+					t.Fatalf("W5‴ plan: %v, required %+v", removalPaths(p.Removals), p.RequiredLabFiles)
+				}
+				if _, ok := p.Teardown.LabSkipped[launchMemory(td)]; !ok {
+					t.Fatalf("r4 did not verify the target jail's checkpoint-memory.bin in place: %v", p.Teardown.LabSkipped)
+				}
 			}
 			t.Logf("%s: %d removals, kept secret-like %v, kept guest data %d", mode, len(p.Removals), p.KeptSecretLike, len(p.KeptGuestData))
 			rc, err := f.apply(sha)
