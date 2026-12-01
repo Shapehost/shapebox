@@ -209,6 +209,25 @@ type M5Host interface {
 	// exact fleet entries named and with the one recorded pool claim held
 	// (serviceinstall.VerifyForwardingRuntimeDrainedExceptHeld, read-only).
 	RuntimeDrainedExcept(ctx context.Context, skip []string, held string) error
+	// The transitioning shape (w5ppp-i5, m5_abandon_staged.go).
+	// WorkspaceDrainedExceptStaged is WorkspaceDrainedExcept whose pool may
+	// hold exactly the one staged, never-activated allocation staged
+	// (serviceinstall.VerifyForwardingWorkspaceDrainedExceptStaged,
+	// read-only).
+	WorkspaceDrainedExceptStaged(ctx context.Context, skip []string, staged string) error
+	// ForwardingPreparedExceptStaged proves the staged allocation is exactly
+	// the product's closed stage and compares the forwarding state with the
+	// boot's record without its host end
+	// (serviceinstall.VerifyIPv4ForwardingPreparedExceptStaged, read-only).
+	ForwardingPreparedExceptStaged(ctx context.Context, staged string) (StagedNetwork, error)
+	// ReleaseStagedNetwork releases exactly that planned allocation with the
+	// product's Close and deletes its namespace
+	// (serviceinstall.ReleaseAbandonedStagedNetwork). 02n only.
+	ReleaseStagedNetwork(ctx context.Context, staged string, want StagedNetwork) error
+	// RuntimeCgroup observes one cgroup v2 directory below the helper's unit
+	// cgroup (exists, inode, process count, child directories; read-only).
+	RuntimeCgroup(ctx context.Context, path string) (CgroupState, error)
+
 	// RuntimeResidueAbsent is the runtime half of the drain verifier alone:
 	// no process in the runtime cgroups and no owned network namespace
 	// (serviceinstall.VerifyForwardingRuntimeResidueAbsent, read-only). The

@@ -54,6 +54,8 @@ type Mix struct {
 	Snapshot        int `json:"snapshot"`
 	CheckpointCycle int `json:"checkpoint_cycle"`
 	StoragePressure int `json:"storage_pressure"`
+	// Stream drives one browser stream session (see Config.Stream).
+	Stream int `json:"stream,omitempty"`
 	// SnapshotRestore stops a machine if needed, snapshots it, restores the
 	// snapshot into a new machine and deletes the snapshot. Omitted (0) by
 	// default, so earlier configurations run unchanged.
@@ -145,6 +147,9 @@ type Config struct {
 	// lifecycle workload against running machines.
 	SessionWorkers int      `json:"session_workers"`
 	SessionArgv    []string `json:"session_argv,omitempty"`
+	// Stream configures the optional stream action (mix.stream). Omitted
+	// with mix.stream > 0, it takes the defaults in StreamConfig.
+	Stream *StreamConfig `json:"stream,omitempty"`
 	// StoragePressureArgv writes guest data; the default overwrites one fixed
 	// file so repeated pressure is bounded per machine.
 	StoragePressureArgv []string `json:"storage_pressure_argv,omitempty"`
@@ -236,7 +241,7 @@ func (c *Config) Validate() error {
 		return errors.New("workers 1..64, max_machines 1..1024 and session_workers 0..256 required")
 	}
 	m := c.Mix
-	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure, m.SnapshotRestore} {
+	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure, m.SnapshotRestore, m.Stream} {
 		if w < 0 {
 			return errors.New("mix weights must be non-negative")
 		}
@@ -274,6 +279,14 @@ func (c *Config) Validate() error {
 	}
 	if c.PollInterval.Duration < time.Second || c.SampleInterval.Duration < time.Second {
 		return errors.New("poll_interval and sample_interval must be at least 1s")
+	}
+	if m.Stream > 0 && c.Stream == nil {
+		c.Stream = &StreamConfig{}
+	}
+	if c.Stream != nil {
+		if err := c.Stream.validate(c.Project, c.ActionTimeout.Duration); err != nil {
+			return err
+		}
 	}
 	if len(c.SessionArgv) == 0 {
 		c.SessionArgv = []string{"/bin/sh", "-c", "true"}

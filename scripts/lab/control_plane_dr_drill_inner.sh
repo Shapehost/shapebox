@@ -4,8 +4,18 @@
 # plane and checks refusal behavior of the restored installation's startup gate.
 set -euo pipefail
 umask 077
-d=/drill; bin=/opt/acdr/bin; pg=/usr/lib/postgresql/16/bin
+# The paths are fixed in the runner; the overrides exist for the unit test only.
+d=${AGENTS_DR_DRILL_DIR:-/drill}; bin=${AGENTS_DR_BIN:-/opt/acdr/bin}; pg=${AGENTS_DR_PG_BIN:-/usr/lib/postgresql/16/bin}
 ts() { date +%s.%N; }
+# One field of the backup's top-level "database" object in inventory.json
+# (written by MarshalIndent, so the object's keys sit at four spaces), refused
+# unless it is a single plain locale or encoding name.
+dbfield() { # name
+  local v
+  v=$(sed -n '/^  "database": {$/,/^  }/p' "$d/backups/backup-1/inventory.json" | sed -n "s/^    \"$1\": \"\\(.*\\)\",\\{0,1\\}\$/\\1/p")
+  [[ $v =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || { echo "inventory.json: database $1 missing or not a plain name" >&2; return 1; }
+  printf '%s' "$v"
+}
 since() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.3f", b - a }'; }
 
 # Target server credentials reach psql only through its environment.
@@ -15,7 +25,10 @@ schema=$(sed -n 's/^ *"schema": "\([a-z0-9_]*\)".*/\1/p' $d/seed.json)
 q() { $pg/psql -X -qAt -v ON_ERROR_STOP=1 -d agents_cloud_restored -c "SET search_path=$schema" -c "$1"; }
 
 t0=$(ts) # disaster declared: source server and schema are gone
-$pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8'"
+# The target database takes the backup's encoding and collation (the restore
+# refuses any other), not those of the image the drill happens to use.
+encoding=$(dbfield encoding); collation=$(dbfield collation); ctype=$(dbfield ctype)
+$pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING '$encoding' LC_COLLATE '$collation' LC_CTYPE '$ctype'"
 # OPS-05 K1: the key bundle is checked in custody and never reaches the
 # fenced target, which gets fresh authority keys of its own.
 $bin/control-plane-recovery verify-key-bundle --backup $d/backups/backup-1 --keys $d/key-custody/keys.bundle \

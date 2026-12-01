@@ -190,7 +190,7 @@ runbook, [F.3 clear gate](m5-lab02-installed-transition.md#f3-clear-gate)):
 
 1. **The helper's refusal of the claiming call: authoritative.** The helper's
    resume handler logs one `checkpoint_resume_failure` event after
-   `manager.Resume` returned (`internal/localhelper/runtime_checkpoint.go:231-233`),
+   `manager.Resume` returned (`internal/localhelper/runtime_checkpoint.go:235-233`),
    after the fleet released the owner's activity (`fleet_checkpoint.go:249-250`).
    Stage `backend_start` with class `recovery_required` is the refusal inside
    `startCheckpointPersistentSession`, whose `checkpointSpace` runs before the

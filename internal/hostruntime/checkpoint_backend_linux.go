@@ -585,6 +585,8 @@ type checkpointPauser interface {
 // Each step also names itself (CheckpointSuspendFailure): pause, paused_check,
 // outputs_absent or snapshot_create.
 func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(context.Context) error, outputsAbsent func() error, paths firecracker.SnapshotPaths) error {
+	timer := suspendTimerFrom(ctx)
+	timer.enter(SuspendStagePause)
 	if e := client.Pause(ctx); e != nil {
 		return checkpointSuspendFailure("pause", withHostDetail("checkpoint pause", e))
 	}
@@ -594,9 +596,11 @@ func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(
 	if e := outputsAbsent(); e != nil {
 		return checkpointSuspendFailure("outputs_absent", e)
 	}
+	timer.enter(SuspendStageSnapshotCreate)
 	if e := client.CreateFullSnapshot(ctx, paths); e != nil {
 		return checkpointSuspendFailure("snapshot_create", withHostDetail("checkpoint snapshot create", e))
 	}
+	timer.enter(SuspendStageCaptureCopy)
 	return nil
 }
 
