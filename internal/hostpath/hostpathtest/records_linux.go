@@ -69,9 +69,27 @@ type Reader struct {
 }
 
 // NewRoot makes an empty private state root in a fresh private directory.
+//
+// Readers that require root-owned ancestors (NeedsRoot) refuse a root below
+// a group- or other-writable or non-root directory, such as a container's
+// mode-01777 /tmp. A root run whose t.TempDir() has such an ancestor
+// therefore builds the root in a private directory under the home directory
+// instead (/root, the parent the protected checkpoint fixtures use), so the
+// control read and every hostile case test the reader, not the runner's
+// TMPDIR.
 func NewRoot(t *testing.T) string {
 	t.Helper()
 	base := t.TempDir()
+	if os.Geteuid() == 0 && !rootProtected(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if base, err = os.MkdirTemp(home, ".hostpathtest-"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(base) })
+	}
 	root := filepath.Join(base, "state")
 	if err := os.Chmod(base, 0o700); err != nil {
 		t.Fatal(err)
@@ -80,6 +98,24 @@ func NewRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// rootProtected reports whether dir and every ancestor is a root-owned
+// directory that is neither a symlink nor group- or other-writable.
+func rootProtected(dir string) bool {
+	for p := dir; ; p = filepath.Dir(p) {
+		s, err := os.Lstat(p)
+		if err != nil {
+			return false
+		}
+		st, ok := s.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 || !s.IsDir() || s.Mode().Perm()&0o022 != 0 {
+			return false
+		}
+		if p == "/" {
+			return true
+		}
+	}
 }
 
 // KernelRefusal reports the kernel's refusals a reader returns unchanged: a

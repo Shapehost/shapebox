@@ -32,7 +32,7 @@ Consumption atomically checks every binding and establishes one active attachmen
 
 | Resource | Bound |
 |---|---|
-| Permanent terminal identities | 1,024 per project, including closed identities |
+| Live terminal identities | 1,024 per project; closed and expired terminals stop counting and are pruned into tombstones ([session record retention](../session-record-retention.md)) |
 | Unexpired nonclosed terminals | Four per machine and four per authenticated session |
 | Terminal lifetime |Immutable guest PTY lifetime, at most 60 minutes |
 | Ticket/attachment lifetime |At most 60 seconds, further limited by authentication and terminal expiry |

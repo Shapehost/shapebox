@@ -165,6 +165,23 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
+	if e = sessionKeyPruned(ctx, tx, "preview", project, key); e != nil {
+		return empty, false, e
+	}
+	// SEC-08: a pruned route's host stays bound to it (its tombstone). The
+	// host lock is the one migration 0088 takes on every bind and route
+	// delete, so a prune of this host in another project has either
+	// committed its tombstone before this check or not yet deleted the route.
+	if e = execLock(ctx, tx, "preview-host:"+expectedHost); e != nil {
+		return empty, false, e
+	}
+	var hostPruned bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_record_tombstones WHERE preview_host=$1)`, expectedHost).Scan(&hostPruned); e != nil {
+		return empty, false, e
+	}
+	if hostPruned {
+		return empty, false, ErrConflict
+	}
 	c, e := execRuntime(ctx, tx, project, machine, "")
 	if e != nil {
 		return empty, false, e
@@ -172,11 +189,12 @@ func (s *Store) CreatePreview(ctx context.Context, p auth.Principal, project, ma
 	if e = rawAndroidGate(c); e != nil {
 		return empty, false, e
 	}
-	var retained, live, machineLive int
-	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM preview_routes WHERE project_id=$1),(SELECT count(*) FROM preview_routes WHERE auth_session_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()),(SELECT count(*) FROM preview_routes WHERE machine_id=$3 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, project, p.SessionID, machine).Scan(&retained, &live, &machineLive); e != nil {
+	// BRW-05: the project bound counts live routes only.
+	var projectLive, live, machineLive int
+	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM preview_routes WHERE project_id=$1 AND `+previewLive+`),(SELECT count(*) FROM preview_routes WHERE auth_session_id=$2 AND `+previewLive+`),(SELECT count(*) FROM preview_routes WHERE machine_id=$3 AND `+previewLive+`)`, project, p.SessionID, machine).Scan(&projectLive, &live, &machineLive); e != nil {
 		return empty, false, e
 	}
-	if retained >= 1024 || live >= 4 || machineLive >= 4 {
+	if projectLive >= MaxSessionProjectRecords || live >= 4 || machineLive >= 4 {
 		return empty, false, ErrQuotaExceeded
 	}
 	id, e := id()

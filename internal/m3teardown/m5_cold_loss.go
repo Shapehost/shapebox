@@ -68,16 +68,23 @@ func coldLoss() bool {
 	return c != nil && c.AcceptLoss
 }
 
+// TakesLossDecision reports whether plan and apply of the selected
+// installation take the loss decision digest: exactly the accept-loss route
+// of a post-reset shape. As TakesAcceptedBoot, it is the one rule for
+// AcceptLoss (which refuses the digest whenever it is false) and for
+// lab-m5-teardown's required flags.
+func TakesLossDecision() bool { return coldLoss() }
+
 // AcceptLoss records the SHA-256 of the recorded loss decision for the
 // selected installation's accept-loss route. It refuses for every shape
-// without that route (the success path, w3c-f4, w5-i2, w3pp-e4 and the
-// attach route of the post-reset shape), a digest that is not 64 lowercase
-// hex digits, and a second, different digest.
+// without that route (the success path, w3c-f4, w5-i2, w3pp-e4, w5ppp-i5 and
+// the attach route of the post-reset shape; TakesLossDecision), a digest
+// that is not 64 lowercase hex digits, and a second, different digest.
 func AcceptLoss(decisionSHA256 string) error {
 	if selected == nil {
 		return errors.New("no installation selected")
 	}
-	if !coldLoss() {
+	if !TakesLossDecision() {
 		name := "the success path"
 		if a := m5Abandon(); a != nil {
 			name = "abandon shape " + a.Name
