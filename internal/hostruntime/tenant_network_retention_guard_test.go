@@ -33,6 +33,7 @@ var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/network_pool_restore_linux.go:inspectHeldPersistentNetwork":                                       "R18 held-network forwarding exemption (M5 r4 abandon w3pp-e4 plan and 00): through readPool after R17, so R1's midpoint rule applies; reads exactly the one live active claim's record (owner, slot, ifindex, digests) for the read-only owned-inventory proof; unlocked and read-only by design",
 	"internal/hostruntime/persistent_recovery_linux.go:interruptedStartAbsent":                                              "LNX-01 interrupted-create absence proof: its own id only, under the pool lock; recoverInterruptedStart runs it only while persistent/X.stopped.json is absent (no D3 evidence)",
 	"internal/hostruntime/persistent_recovery_linux.go:recoveryNetworkClaim":                                                "R11 recovery: pool record or the owner's tombstone (pool lock)",
+	"internal/hostruntime/persistent_unspawned_linux.go:unspawnedResourcesAbsent":                                           "R8 absent or released (pool lock): an unspawned transition launch without a prepared record (CKP-108), as transitionNeverNetworkAbsent",
 	"internal/hostruntime/persistent_ownership_linux.go:persistentSession.ownershipNetworkClaim":                            "R6 its own live active record",
 	"internal/hostruntime/checkpoint_network_linux.go:persistentSession.stagedOwnershipNetworkClaim":                        "R5 its own live staged record (pool lock)",
 	"internal/hostruntime/checkpoint_resume_retirement_linux.go:retirementNetworkAbsent":                                    "R9 absent or released (pool lock)",
@@ -77,6 +78,8 @@ var tenantRecoveryCallers = map[string]string{
 	"internal/hostruntime/ordinary_resume_recovery_linux.go:PersistentFleet.lookupOrdinaryResumeRecoveryBound":  "explicit: metadata refuses any persistent/X.* record",
 	"internal/hostruntime/checkpoint_transition_ambiguous_linux.go:observeTransitionAmbiguousLocation":          "kind-pinned: transition resume with an execution record and no launch",
 	"internal/hostruntime/checkpoint_transition_ambiguous_drain_linux.go:transitionAmbiguousDisposeResources":   "kind-pinned: transition ambiguous quarantined or retired owner phase",
+	"internal/hostruntime/persistent_unspawned_linux.go:inspectUnspawned":                                       "kind-pinned: a transition resume launch with its unspawned record (CKP-108), which only the guarded transition boot writes; never_launched preparation and the repair authority",
+	"internal/hostruntime/persistent_unspawned_linux.go:settleUnspawned":                                        "kind-pinned: as inspectUnspawned; the boot's own refusal and the never_launched execution drain it",
 }
 
 type tenantScanSite struct{ key, pos string }
