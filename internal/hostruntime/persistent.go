@@ -48,6 +48,11 @@ type PersistentManager struct {
 	closed         bool
 	closeErr       error
 	done           chan struct{}
+	// suspendFailure is the typed cause of this process's last suspend that
+	// failed after its intent (CKP-105 follow-up S1). It is diagnostic only:
+	// LookupSuspendUnsettled reports its stage and class, and nothing reads
+	// it as authority. A restarted helper has none.
+	suspendFailure *suspendFailureRecord
 }
 
 func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {

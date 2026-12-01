@@ -1,8 +1,10 @@
-# lab02 LW6 and LW7 payloads
+# lab02 LW4, LW6 and LW7 payloads
 
-Used only by [LW6 hostile guest network](../../../docs/runbooks/lw6-hostile-guest-network.md)
+Used only by [LW4 create-family kills](../../../docs/runbooks/lw4-create-family-kills.md)
+(§L LNX-04, §O OPS-10), [LW6 hostile guest network](../../../docs/runbooks/lw6-hostile-guest-network.md)
 (gap G2, host reads) and [LW7 OOM drill](../../../docs/runbooks/lw7-oom-drill.md)
-(gap G1). Both runbooks are **NOT DRILLED**. No payload here has run on any host.
+(gap G1). All three runbooks are **NOT DRILLED**. No payload here has run on any host.
+The LW6 guest-side probe (gap G1) is the Go program `cmd/lab-guest-probe`, not a payload here.
 
 Each host payload is sent once through the UUID-pinned QGA runner, as in the
 [M3 fresh cycle conventions](../../../docs/runbooks/m3-lab02-fresh-cycle.md#conventions-for-every-phase)
@@ -24,6 +26,8 @@ payloads" section (`scripts/lab/test_lw_lab02_pins.py`). Each payload:
 | `lw7-memory-max.sh` | **mutating**, labelled lab fault injection | LW7 B.2, C.2/C.4, D.1/D.3, F.1 |
 | `lw7-cp-vmm-exit.sh` | read-only (SQL `READ ONLY`) | LW7 B.4, C.3, E.2, F.5: `machine_vmm_exits` (#713), machine state and reservations |
 | `lw7_guest_fill.py` | Mac-side generator; prints exec-job JSON for the guest | LW7 B.1, C.1 (tmpfs fill) and its release |
+| `lw4-mem-balloon.sh` | **mutating**, labelled lab fault injection: locked anonymous memory held so `MemAvailable` sits at `LEAVE_MIB` for `HOLD_S`, then freed; `LAB_CONFIRM=--lab-confirm=balloon:<LEAVE_MIB>:<RUN>` | LW4 L.2, L.3 |
+| `lw4-ops10-observe.sh` | read-only: node metrics against `/proc`, the helper cgroup and `statvfs` | LW4 §O |
 
 ## `lw7-memory-max.sh`
 
@@ -59,6 +63,10 @@ check failed (a stop condition).
 ```bash
 /usr/bin/python3 -B -m unittest discover -s scripts/lab -p 'test_lw_lab02_*.py'
 ```
+
+The LW4 payloads' tests are `test_lw_lab02_lw4.py`: the balloon's allocation
+is replaced by a recorder that moves a fake `MemAvailable`, and the OPS-10
+observe reads a fake loopback metrics endpoint.
 
 They run each payload past the host check on a relocated temporary root with
 fake `id`, `uname`, `ip`, `nft`, `systemctl`, `journalctl`, `runuser` and a

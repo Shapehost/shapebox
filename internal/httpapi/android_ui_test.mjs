@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const source=(await readFile(new URL("./android_ui.js",import.meta.url),"utf8")).replace('import { FileStreamController } from "/file-stream-controller.js";','');
-const {AndroidUI,androidLimitationLines,androidForkDisclosureText}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const {AndroidUI,androidLimitationLines,androidForkDisclosureText,androidInstallRefusalText}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 function fixture(result){const ui=Object.create(AndroidUI.prototype);Object.assign(ui,{dead:false,machine:'a'.repeat(32),pending:{key:'same-key',action:'install'},base:'/actions',status:{},api:async(path,method,body)=>{ui.calls.push({path,method,body});return path==='/actions'?{operation:{id:'b'.repeat(32)}}:result},calls:[]});return ui;}
 test('unknown result retains operation identity and never readmits',async()=>{const ui=fixture({status:'unknown'});await ui.recover();await ui.recover();assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);assert.equal(ui.pending.key,'same-key');assert.match(ui.status.textContent,/unresolved/)});
 test('successful install binds exact result and reports digest',async()=>{const r={operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'install',package:'com.example.app',installed_sha256:'c'.repeat(64)};const ui=fixture({status:'completed',result:{exit_code:0,stdout:Buffer.from(JSON.stringify(r)).toString('base64')}});await ui.recover();assert.equal(ui.pending,null);assert.match(ui.status.textContent,/Installed APK SHA-256/)});
@@ -75,4 +75,33 @@ test('panel shows limitations and fork disclosure before any action',async()=>{
   assert.ok(root.children.some(n=>n.tag==='p'&&n.textContent==='Snapshot and fork: '+forkDisclosure.summary));
   assert.ok(nodes.every(n=>n.innerHTML===undefined));
  }finally{globalThis.document=saved;}
+});
+
+const refusalDecoded={operation_id:'b'.repeat(32),device_id:'a'.repeat(32),action:'install',package:'org.example.arm',refusal:'apk_native_abi_unsupported',apk_native_abis:['arm64-v8a','armeabi-v7a']};
+const refusalRecord=()=>({status:'completed',android_refusal:{code:'apk_native_abi_unsupported',package:'org.example.arm',apk_native_abis:['arm64-v8a','armeabi-v7a'],supported_abis:['x86_64'],installed:false,message:'APK refused before install: its native libraries are built only for arm64-v8a, armeabi-v7a. Nothing was installed.'},result:{exit_code:0,stdout:Buffer.from(JSON.stringify(refusalDecoded)).toString('base64')}});
+test('ARM-only install shows the typed refusal and never claims an install',async()=>{
+ const ui=fixture(refusalRecord());await ui.recover();
+ assert.equal(ui.pending,null);assert.equal(ui.operationID,null);
+ assert.match(ui.status.textContent,/^Install refused \(apk_native_abi_unsupported\): APK refused before install/);
+ assert.doesNotMatch(ui.status.textContent,/completed|Installed APK SHA-256|Verified installed/);
+ assert.equal(ui.calls.filter(c=>c.method==='POST').length,1);
+});
+test('install refusal must agree with the typed guest result',async()=>{
+ const cases=[
+  r=>{delete r.android_refusal},
+  r=>{r.android_refusal.code='apk_refused'},
+  r=>{r.android_refusal.installed=true},
+  r=>{r.android_refusal.package='org.other.app'},
+  r=>{r.android_refusal.apk_native_abis=['arm64-v8a']},
+  r=>{r.android_refusal.apk_native_abis=[]},
+  r=>{r.android_refusal.message=''},
+  r=>{r.android_refusal.message='x'.repeat(1025)},
+  r=>{r.result.stdout=Buffer.from(JSON.stringify({...refusalDecoded,installed_sha256:'c'.repeat(64)})).toString('base64')},
+  r=>{r.result.stdout=Buffer.from(JSON.stringify({...refusalDecoded,refusal:undefined})).toString('base64')},
+ ];
+ for(const change of cases){const r=refusalRecord();change(r);const ui=fixture(r);await assert.rejects(ui.recover(),/refusal mismatch/);assert.equal(ui.pending.key,'same-key')}
+});
+test('refusal text helper ignores ordinary results only',()=>{
+ assert.equal(androidInstallRefusalText({status:'completed'},{action:'install',installed_sha256:'c'.repeat(64)}),null);
+ assert.throws(()=>androidInstallRefusalText({android_refusal:{code:'apk_native_abi_unsupported'}},{action:'install'}),/refusal mismatch/);
 });

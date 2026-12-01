@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,49 @@ func FuzzAPKPackage(f *testing.F) {
 		}
 		if manifests != 1 {
 			t.Fatalf("accepted an archive with %d manifests", manifests)
+		}
+		// The ABI set is exactly what nativeABI reads from the central
+		// directory names, sorted and unique, and a refusal list is valid.
+		a, e := InspectAPK(bytes.NewReader(raw), int64(len(raw)))
+		if e != nil || a.Package != p {
+			t.Fatalf("InspectAPK %q %v, APKPackage %q", a.Package, e, p)
+		}
+		want := []string{}
+		for _, file := range z.File {
+			if abi, ok := nativeABI(file.Name); ok && !slices.Contains(want, abi) {
+				want = append(want, abi)
+			}
+		}
+		slices.Sort(want)
+		if !slices.Equal(a.NativeABIs, want) {
+			t.Fatalf("ABIs %v, central directory %v", a.NativeABIs, want)
+		}
+		if !a.Installable() && !ValidRefusedABIs(a.NativeABIs) {
+			t.Fatalf("refusal list %v invalid", a.NativeABIs)
+		}
+	})
+}
+
+// FuzzNativeABI checks the entry-name rule: a claimed ABI is a known name or
+// OtherABI, and only lib/ entries whose last element is lib*.so claim one.
+func FuzzNativeABI(f *testing.F) {
+	for _, name := range []string{"lib/x86_64/libfoo.so", "lib/arm64-v8a/libfoo.so", "lib/x86_64/a/libfoo.so", "lib/libfoolong.so", "assets/lib/x86/libfoo.so", "lib/x86_64/"} {
+		f.Add(name)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		abi, ok := nativeABI(name)
+		if !ok {
+			if abi != "" {
+				t.Fatalf("no claim but ABI %q", abi)
+			}
+			return
+		}
+		base := name[strings.LastIndexByte(name, '/')+1:]
+		if !strings.HasPrefix(name, "lib/") || len(name) < 14 || !strings.HasPrefix(base, "lib") || !strings.HasSuffix(base, ".so") || !safeLibraryName(base) {
+			t.Fatalf("%q claims %q", name, abi)
+		}
+		if abi != OtherABI && (!slices.Contains(knownABIs, abi) || name != "lib/"+abi+"/"+base) {
+			t.Fatalf("%q claims %q", name, abi)
 		}
 	})
 }
