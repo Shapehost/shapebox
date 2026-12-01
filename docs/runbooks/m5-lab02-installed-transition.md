@@ -11551,7 +11551,7 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
-| 0 | **M-D**: the abandon teardown of the W2‴ install that W5‴ left stuck, exactly as its [section](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) says ([M-D.0](#m-d0-before-the-window-no-lab-access), [M-D.1–M-D.7](#m-d1m-d7-run-one-window-same-boot-c1613882)). It runs on A4 with the REV_S4 payloads, and `REV_S5` does not gate it (M-D.0 item 3). **Deadline: M-D.6 completes before `d7_plus_9d` = 2026-12-09T15:39:45Z** (M-D.0 item 4). A.P runs under the user's item 5 ([lab01 rule](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5)). **Stopped at M-D.4 on 1 December** ([status](#m-d-status-1-december)) | first run, then resumed from M-D.2b | #875 merged (**done**); its combined pins PR #878 merged `1bb2ed7c` (**done**); for the resume, the reviewed r4 argument fix and its pins PR; boot `c1613882…`, helper PID 54105 and cgroup inode 24035 unchanged (M-D.0 item 2) | fix review 0.5 d; pins PR 0.25 d; resumed window about 1 h |
+| 0 | **M-D**: the abandon teardown of the W2‴ install that W5‴ left stuck, exactly as its [section](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) says ([M-D.0](#m-d0-before-the-window-no-lab-access), [M-D.1–M-D.7](#m-d1m-d7-run-one-window-same-boot-c1613882)). It runs on A4 with the REV_S4 payloads, and `REV_S5` does not gate it (M-D.0 item 3). **Deadline: M-D.6 completes before `d7_plus_9d` = 2026-12-09T15:39:45Z** (M-D.0 item 4). A.P runs under the user's item 5 ([lab01 rule](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5)). **Stopped at M-D.4 on 1 December** ([status](#m-d-status-1-december)) | first run, then [resumed](#m-d-resume-after-the-r4-argument-fix-1-december) without a second revoke | #875 merged (**done**); its combined pins PR #878 merged `1bb2ed7c` (**done**); for the resume, the r4 argument fix #885 (merged `48b5191f`) and its pins PR; boot `c1613882…`, helper PID 54105 and cgroup inode 24035 unchanged (M-D.0 item 2) | pins PR 0.25 d; resumed window about 1 h |
 | 0b | **m-d purge, part L**, after M-D.7: the `m-d` binding PR ([outline](#m5-h9-for-m-d-the-m-d-purge-binding-outline)), its pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-d`, one run). **Part M** (`m5-lab02-install-20261130/private` on the Mac) is step 8b: M5-H9(c) allows it only once the REV_S5 reinstall has started from fresh keys and sessions, as with m-c | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
 | 1 | **The fix PR** (`codex/rev-s5-transition-launch` into `release/m5-rev-s5-base`) merges after its independent review, with its runs recorded: gofmt, vet, build, the targeted tests, D3, mutants on the adapted hunks | new | the coordinator's composition decision (**given**) | review 0.5–1 d |
 | 2 | **Freeze `REV_S5`**: the merge commit of step 1, with the [four freeze checks](#rev_s5-and-rev_t5) | new | 1 | 15 min |
@@ -11582,17 +11582,19 @@ Step 0 stopped at M-D.4. The draft report #883
   `AcceptBoot` refuses that pair for `w5ppp-i5`.
 - Node `e3165992…` was revoked once at M-D.2, so M5-H7 is spent. The stage
   holds r4 `dd5c5150…` only. Nothing else on lab02 changed.
-- Needed before M-D can go on:
-  1. a reviewed r4 argument fix (MD-FIX);
-  2. its pins PR, with `SUPERSEDED_SHA` gaining `dd5c5150…`;
-  3. M-D resumed from M-D.2b with `WHAT=replace`, never revoking again,
-     with M-D.6 still before 2026-12-09T15:39:45Z.
+- Needed before M-D can go on, as the
+  [M-D resume](#m-d-resume-after-the-r4-argument-fix-1-december) says:
+  1. the reviewed r4 argument fix (MD-FIX): **merged** as #885
+     (`48b5191f`);
+  2. its pins PR, with `SUPERSEDED_SHA` gaining `dd5c5150…` (pending);
+  3. M-D resumed from M-D.1′ with no revoke, M-D.3′ `WHAT=replace`, and
+     M-D.6 still before 2026-12-09T15:39:45Z.
 
 Steps 0b and 7 wait for the resumed M-D.7.
 
 **Critical path: the release chain**, no longer the teardown. The teardown
-chain now takes about 1.5–2 d: the MD-FIX review, its pins PR, the resumed
-M-D window, then m-d part L. Steps 1–4b take about 1.5–2 d, mostly the fix
+chain now takes about 1–1.5 d: the MD-FIX pins PR, the resumed M-D window,
+then m-d part L. Steps 1–4b take about 1.5–2 d, mostly the fix
 review and the 19 hostruntime groups on the shared lab host. Counted from
 1 December, with M5-H2 within about half a day of the delta:
 - step 7 after about 2.5–3 days;
