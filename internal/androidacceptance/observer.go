@@ -100,6 +100,17 @@ type Leaks struct {
 	HostADBListens []string `json:"host_adb_listeners"`
 }
 
+// CPUSample is the cumulative CPU usage of the runtime's node helper cgroup
+// (cpu.stat usage_usec) with the node's monotonic clock at the read.
+type CPUSample struct {
+	Version         int    `json:"version"`
+	Verb            string `json:"verb"`
+	MachineID       string `json:"machine_id"`
+	Cgroup          string `json:"cgroup"`
+	UsageUSec       int64  `json:"usage_usec"`
+	HostMonotonicNS int64  `json:"host_monotonic_ns"`
+}
+
 func (l Leaks) Empty() bool {
 	return len(l.LiveProcesses)+len(l.WorkPaths)+len(l.Cgroups)+len(l.Namespaces)+len(l.HostADBListens) == 0
 }
@@ -266,6 +277,15 @@ func (o ExternalObserver) Identity(ctx context.Context, m MachineRef) (Identity,
 	e := o.run(ctx, &r, "identity", machineArgs(m)...)
 	if e == nil && (r.Version != 1 || r.Verb != "identity" || r.MachineID != m.ID) {
 		e = errors.New("observer identity envelope differs")
+	}
+	return r, e
+}
+
+func (o ExternalObserver) CPU(ctx context.Context, m MachineRef) (CPUSample, error) {
+	var r CPUSample
+	e := o.run(ctx, &r, "cpu", machineArgs(m)...)
+	if e == nil && (r.Version != 1 || r.Verb != "cpu" || r.MachineID != m.ID || !strings.HasSuffix(r.Cgroup, "/"+m.CurrentOperationID) || r.UsageUSec < 0 || r.HostMonotonicNS <= 0) {
+		e = errors.New("observer cpu envelope differs")
 	}
 	return r, e
 }

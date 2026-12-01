@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/streamdriver"
 	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
@@ -28,14 +29,16 @@ type RunInfo struct {
 	DrainRemaining int `json:"drain_remaining"`
 	// Interrupted is set when a signal (or caller cancellation) ended the
 	// steady phase early. The drain still runs; the report fails.
-	Interrupted    bool       `json:"interrupted,omitempty"`
-	Duration       Duration   `json:"duration"`
-	Workers        int        `json:"workers"`
-	SessionWorkers int        `json:"session_workers"`
-	MaxMachines    int        `json:"max_machines"`
-	Mix            Mix        `json:"mix"`
-	Targets        []string   `json:"targets"`
-	Tolerances     Tolerances `json:"tolerances"`
+	Interrupted    bool     `json:"interrupted,omitempty"`
+	Duration       Duration `json:"duration"`
+	Workers        int      `json:"workers"`
+	SessionWorkers int      `json:"session_workers"`
+	MaxMachines    int      `json:"max_machines"`
+	Mix            Mix      `json:"mix"`
+	// Stream echoes the stream action's configuration when one is set.
+	Stream     *StreamConfig `json:"stream,omitempty"`
+	Targets    []string      `json:"targets"`
+	Tolerances Tolerances    `json:"tolerances"`
 	// PreserveOnFailure echoes the configuration option. PreservedFailure is
 	// set when an action failed under it; Preserved lists the labels of the
 	// machines left untouched (see preserved.json). DrainRemaining does not
@@ -182,6 +185,11 @@ type Runner struct {
 	cacheData map[string]MachineState
 
 	actions, failures atomic.Int64
+	// streamSeq picks stream kinds round robin; streamRows holds each
+	// kind's reserved rows against stream.row_budget.
+	streamSeq  atomic.Int64
+	streamMu   sync.Mutex
+	streamRows map[streamdriver.Kind]int64
 
 	// signal is Run's caller context (cancelled by SIGINT/SIGTERM).
 	signal context.Context
@@ -257,7 +265,7 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	}
 	r.signal = ctx
 	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]string{}}
-	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure, StateCanary: r.Cfg.StateCanary != nil}
+	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Stream: r.Cfg.Stream, Tolerances: r.Cfg.Tolerances, PreserveOnFailure: r.Cfg.PreserveOnFailure, StateCanary: r.Cfg.StateCanary != nil}
 	for _, t := range r.Cfg.Targets {
 		r.info.Targets = append(r.info.Targets, t.Name)
 	}
@@ -462,7 +470,7 @@ func (r *Runner) pick() string {
 	weights := []struct {
 		name string
 		w    int
-	}{{"create", mix.Create}, {"stop_start", mix.StopStart}, {"delete", mix.Delete}, {"snapshot", mix.Snapshot}, {"checkpoint_cycle", mix.CheckpointCycle}, {"storage_pressure", mix.StoragePressure}, {"snapshot_restore", mix.SnapshotRestore}}
+	}{{"create", mix.Create}, {"stop_start", mix.StopStart}, {"delete", mix.Delete}, {"snapshot", mix.Snapshot}, {"checkpoint_cycle", mix.CheckpointCycle}, {"storage_pressure", mix.StoragePressure}, {"snapshot_restore", mix.SnapshotRestore}, {"stream", mix.Stream}}
 	total := 0
 	for _, w := range weights {
 		total += w.w
@@ -566,6 +574,19 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 			return false
 		}
 		r.exec(ctx, w, "storage_pressure", m, r.Cfg.StoragePressureArgv)
+		r.fleet.release(m, "", false)
+	case "stream":
+		m := r.fleet.claim(r.Rand, "running")
+		if m == nil {
+			return false
+		}
+		kind, ok := r.streamKind()
+		if !ok {
+			// Every kind's row budget is spent.
+			r.fleet.release(m, "", false)
+			return false
+		}
+		r.stream(ctx, w, m, kind)
 		r.fleet.release(m, "", false)
 	case "snapshot_restore":
 		return r.snapshotRestore(ctx, w)

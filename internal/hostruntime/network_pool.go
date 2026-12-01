@@ -111,6 +111,32 @@ type HeldPersistentNetwork struct {
 	GuestRoute            string `json:"guest_route"`
 }
 
+// StagedPersistentNetwork is one staged, never-activated pool allocation as
+// the product's restore setup left it (the M5 r4 abandon mode w5ppp-i5: the
+// transition launch staged it and its spawn guard refused). It is returned
+// by InspectStagedPersistentNetwork only, and ReleaseStagedPersistentNetwork
+// releases exactly that value.
+type StagedPersistentNetwork struct {
+	ID                    string `json:"id"`
+	Namespace             string `json:"namespace"`
+	Slot                  int    `json:"slot"`
+	Owner                 string `json:"owner"`
+	HostLink              string `json:"host_link"`
+	HostIfIndex           int    `json:"host_ifindex"`
+	HostAddress           string `json:"host_address"`
+	HostTable             string `json:"host_table"`
+	InnerIfIndex          int    `json:"inner_ifindex"`
+	TapIfIndex            int    `json:"tap_ifindex"`
+	TapMAC                string `json:"tap_mac"`
+	NamespaceDevice       uint64 `json:"namespace_device"`
+	NamespaceInode        uint64 `json:"namespace_inode"`
+	HostPolicySHA256      string `json:"host_policy_sha256"`
+	NamespacePolicySHA256 string `json:"namespace_policy_sha256"`
+	// ClaimSHA256 is the SHA-256 of the staged record's claim, the stage's
+	// ClaimSHA256 (PersistentNetworkStage).
+	ClaimSHA256 string `json:"claim_sha256"`
+}
+
 // HeldHostLink is the host end name of claim id's veth (PersistentNetwork).
 func HeldHostLink(id string) string {
 	if len(id) < 10 {

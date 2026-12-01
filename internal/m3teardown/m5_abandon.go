@@ -76,6 +76,34 @@ package m3teardown
 //     ran): release A3 alone, every installed file at the installer's bytes,
 //     no lab stage at all.
 //
+// W5PPP-I5 (runbook "M-D: abandon teardown of the W5‴-stuck installation",
+// 30 November, kind AbandonTransitioning). W5‴ stopped at I.5 on the W2‴
+// install (docs/reports/m5-lab02-w5ppp-2026-11-30.md, PR #869; diagnosis
+// docs/reports/m5-w5ppp-i5-diagnosis-2026-11-30.md, PR #870): the admitted
+// transition 8f6031a3… was granted, the node journaled its intent, and the
+// helper's guarded transition boot prepared everything (the payload copy,
+// the staged network allocation, the runtime cgroup, prepared.json) and
+// then refused in its spawn guard, before the jailer started. No typed
+// settlement accepts that state at REV_S4 (D2), so the checkpoint stays
+// transitioning for good. Bound:
+//
+//   - the CP: machine running/resuming on the transition's resume, its
+//     reservation with nothing released, the checkpoint transitioning with
+//     its reservation, W3‴'s retired and disposed resume 620316c8…, the
+//     transition's own resume attempt (3,648 MiB copy hold), W5‴'s policy and
+//     preparation (both expired) and its admitted attempt with its launch
+//     preparation issued (expired), one expired grant, no result,
+//     lifecycle, owner observation or cancellation (m5_abandon_transition.go);
+//   - the helper: the owner's records exactly (the quarantine allowlist of
+//     everything that names the transition), its v3 transition_claimed
+//     ownership decoded, the stopped source jail, the empty runtime cgroup
+//     until r4's helper stop, and the one staged pool allocation, which r4
+//     releases with the product's own Close after that stop (02n) because
+//     neither the drain verifier nor network-recover accepts or releases one
+//     (m5_abandon_staged.go);
+//   - the handoff (W4‴) and the delivery stage (W3‴, W5‴) as the success
+//     path binds them.
+//
 // What the abandon mode does differently from the success path, in order:
 //
 //  1. plan runs the drain verifier over the workspace without exactly the
@@ -137,6 +165,12 @@ const (
 	// with no suspend receipt, the source VMM still running paused, no
 	// predecessor (F), no handoff (H) and no lab stage.
 	AbandonSuspending AbandonKind = "suspending"
+	// AbandonTransitioning is W5‴'s I.5 shape: machine running/resuming on
+	// the admitted transition, the checkpoint transitioning, the transition
+	// granted (expired) and prepared on the helper but never spawned, its
+	// staged network allocation and empty runtime cgroup left behind, after
+	// a retired and disposed F.3 resume and the W4‴ handoff.
+	AbandonTransitioning AbandonKind = "transitioning"
 )
 
 // AbandonSpec is the one unsettled shape the abandon mode tears down.
@@ -215,6 +249,11 @@ type AbandonSpec struct {
 	// shape after a host reboot, the lab filesystem attached read-only by
 	// plan; nil for the shapes torn down on their installation boot.
 	Cold *ColdForm
+	// Launch is the transitioning shape's transition (w5ppp-i5 only,
+	// m5_abandon_transition.go): its CP rows, what the helper prepared, and
+	// the staged pool allocation r4 releases at 02n; nil for every other
+	// shape.
+	Launch *TransitionLaunchForm
 }
 
 // stagesRan is whether the shape's windows made the lab stages (the F.0
@@ -223,7 +262,9 @@ func (a *AbandonSpec) stagesRan() bool { return a.Kind != AbandonSuspending }
 
 // handoffRan is whether the shape's installation went through the W4
 // handoff (the success path's handoff binding then holds unchanged).
-func (a *AbandonSpec) handoffRan() bool { return a.Kind == AbandonRetryable }
+func (a *AbandonSpec) handoffRan() bool {
+	return a.Kind == AbandonRetryable || a.Kind == AbandonTransitioning
+}
 
 // AbandonDelivery is the delivery stage as the abandoned windows left it:
 // the inputs uploaded into inputs/ (name -> sha256) and every run.
@@ -248,6 +289,13 @@ type AbandonDeliveryRun struct {
 	// Input is the inputs/ file the run copied to input.json ("" when the
 	// command takes none).
 	Input string
+	// Passed is a run whose CLI exited 0 with its typed output (W3‴'s F.4 and
+	// F.5, W5‴'s I.2 and I.3): its output.json is OutputSHA256 (OutputBytes)
+	// and its error.txt empty. A run that is not Passed is M-B's form: the
+	// CLI exited 1, output.json empty, error.txt ErrorSHA256.
+	Passed       bool
+	OutputSHA256 string
+	OutputBytes  int64
 }
 
 // AbandonCP is one read-only REPEATABLE READ snapshot of every row the
@@ -266,6 +314,11 @@ type AbandonCP struct {
 	OpenRetirements        []AbandonRetirement     `json:"retirements_of_open_checkpoints"`
 	OpenDisposals          []AbandonDisposal       `json:"disposals_of_open_checkpoints"`
 	Policies               []AbandonPolicy         `json:"transition_policies"`
+	// The transition section (M-D): every preparation and every transition
+	// attempt, whatever its state, with each attempt's grants, lifecycle,
+	// owner observations and cancellations. Empty for every earlier shape.
+	Preparations       []AbandonPreparation       `json:"transition_preparations"`
+	TransitionAttempts []AbandonTransitionAttempt `json:"transition_attempts"`
 }
 
 type AbandonMachine struct {
@@ -358,6 +411,48 @@ type AbandonPolicy struct {
 	Preparations int    `json:"preparations"`
 }
 
+// AbandonPreparation is one checkpoint_transition_preparations row: what it
+// names, whether it has expired at the read, and whether the node accepted it.
+type AbandonPreparation struct {
+	ID             string `json:"id"`
+	Checkpoint     string `json:"checkpoint_id"`
+	Machine        string `json:"machine_id"`
+	Node           string `json:"node_id"`
+	Policy         string `json:"policy_id"`
+	ArtifactPolicy string `json:"artifact_policy_id"`
+	EvidenceSHA256 string `json:"evidence_sha256"`
+	Expired        bool   `json:"expired"`
+	Accepted       bool   `json:"node_accepted"`
+}
+
+// AbandonTransitionAttempt is one checkpoint_transition_attempts row: its
+// preparation, policy and transition, whether it holds a result, whether its
+// launch preparation was issued and has expired at the read, whether its
+// admission was recorded, its grants (execution digests, and how many are
+// unexpired), and how many lifecycle, owner observation and cancellation rows
+// name it.
+type AbandonTransitionAttempt struct {
+	Op                       string   `json:"operation_id"`
+	Preparation              string   `json:"preparation_id"`
+	Policy                   string   `json:"policy_id"`
+	TransitionID             string   `json:"transition_id"`
+	Result                   bool     `json:"result_recorded"`
+	Completed                bool     `json:"completed"`
+	LaunchPreparationIssued  bool     `json:"launch_preparation_issued"`
+	LaunchPreparationExpired bool     `json:"launch_preparation_expired"`
+	Admitted                 bool     `json:"admission_recorded"`
+	Grants                   []string `json:"grants"`
+	GrantsUnexpired          int      `json:"grants_unexpired"`
+	Lifecycle                int      `json:"lifecycle"`
+	OwnerObservations        int      `json:"owner_observations"`
+	Cancellations            int      `json:"cancellations"`
+	// The node's command receipt (machine_command_receipts, its primary key
+	// the operation): the assignment and command digest the node
+	// acknowledged ("" when none).
+	ReceiptAssignment    string `json:"command_receipt_assignment_id"`
+	ReceiptCommandSHA256 string `json:"command_receipt_sha256"`
+}
+
 // abandonQuery reads AbandonCP. It issues no write.
 const abandonQuery = `SELECT json_build_object(
  'machines_not_deleted', COALESCE((SELECT json_agg(json_build_object('id',id,'desired_state',desired_state,'observed_state',observed_state,'current_operation_id',COALESCE(current_operation_id,''),'generation',generation,'node_id',COALESCE(node_id,'')) ORDER BY id) FROM machines WHERE desired_state<>'deleted' OR observed_state<>'deleted'),'[]'::json),
@@ -382,7 +477,20 @@ const abandonQuery = `SELECT json_build_object(
  'transition_policies', COALESCE((SELECT json_agg(json_build_object('id',o.id,'pool',o.pool,'policy_sha256',o.policy_sha256,'source_helper_sha256',COALESCE(o.policy->>'source_helper_sha256',''),'target_helper_sha256',COALESCE(o.policy->>'target_helper_sha256',''),
    'not_before',COALESCE(o.policy->>'not_before',''),'expires_at',COALESCE(o.policy->>'expires_at',''),'revoked',EXISTS(SELECT 1 FROM checkpoint_transition_policy_revocations r WHERE r.policy_id=o.id),
    'expired',COALESCE((o.policy->>'expires_at')::timestamptz<=clock_timestamp(),false),'preparations',(SELECT count(*) FROM checkpoint_transition_preparations p WHERE p.policy_id=o.id)) ORDER BY o.id)
-   FROM checkpoint_transition_policies o),'[]'::json)
+   FROM checkpoint_transition_policies o),'[]'::json),
+ 'transition_preparations', COALESCE((SELECT json_agg(json_build_object('id',p.id,'checkpoint_id',p.checkpoint_id,'machine_id',p.machine_id,'node_id',p.node_id,'policy_id',p.policy_id,'artifact_policy_id',p.artifact_policy_id,'evidence_sha256',p.evidence_sha256,
+   'expired',p.expires_at<=clock_timestamp(),'node_accepted',EXISTS(SELECT 1 FROM checkpoint_transition_preparation_acceptances x WHERE x.preparation_id=p.id)) ORDER BY p.id)
+   FROM checkpoint_transition_preparations p),'[]'::json),
+ 'transition_attempts', COALESCE((SELECT json_agg(json_build_object('operation_id',t.operation_id,'preparation_id',t.preparation_id,'policy_id',t.policy_id,'transition_id',t.transition_id,'result_recorded',t.result IS NOT NULL,'completed',t.completed_at IS NOT NULL,
+   'launch_preparation_issued',t.preparation_request IS NOT NULL,'launch_preparation_expired',COALESCE((t.preparation_request->>'expires_at')::timestamptz<=clock_timestamp(),false),'admission_recorded',t.admitted_from IS NOT NULL,
+   'grants',COALESCE((SELECT json_agg(g.execution_sha256 ORDER BY g.execution_sha256) FROM checkpoint_transition_execution_grants g WHERE g.operation_id=t.operation_id),'[]'::json),
+   'grants_unexpired',(SELECT count(*) FROM checkpoint_transition_execution_grants g WHERE g.operation_id=t.operation_id AND g.expires_at>clock_timestamp()),
+   'lifecycle',(SELECT count(*) FROM checkpoint_transition_lifecycle l WHERE l.resume_operation_id=t.operation_id),
+   'owner_observations',(SELECT count(*) FROM checkpoint_transition_owner_observations w WHERE w.resume_operation_id=t.operation_id),
+   'cancellations',(SELECT count(*) FROM checkpoint_transition_cancellations c WHERE c.resume_operation_id=t.operation_id),
+   'command_receipt_assignment_id',COALESCE((SELECT r.assignment_id FROM machine_command_receipts r WHERE r.operation_id=t.operation_id),''),
+   'command_receipt_sha256',COALESCE((SELECT r.command_sha256 FROM machine_command_receipts r WHERE r.operation_id=t.operation_id),'')) ORDER BY t.operation_id)
+   FROM checkpoint_transition_attempts t),'[]'::json)
 )`
 
 const abandonSQL = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + abandonQuery + ";\nCOMMIT;\n"
@@ -403,6 +511,8 @@ func expectedAbandonCP(a *AbandonSpec) AbandonCP {
 			OpenRetirements:        []AbandonRetirement{{Op: a.Retirement, ResumeOp: a.ResumeOp, Checkpoint: a.Checkpoint}},
 			OpenDisposals:          []AbandonDisposal{},
 			Policies:               policies,
+			Preparations:           []AbandonPreparation{},
+			TransitionAttempts:     []AbandonTransitionAttempt{},
 		}
 	case AbandonRetryable:
 		return AbandonCP{
@@ -419,7 +529,14 @@ func expectedAbandonCP(a *AbandonSpec) AbandonCP {
 			OpenRetirements:        []AbandonRetirement{{Op: a.Retirement, ResumeOp: a.ResumeOp, Checkpoint: a.Checkpoint, Result: true, Retry: true, Executions: 1}},
 			OpenDisposals:          []AbandonDisposal{{Op: a.Disposal, Retirement: a.Retirement, ResumeOp: a.ResumeOp, Checkpoint: a.Checkpoint, Kind: "checkpoint_initial", CopyMiB: a.DisposalCopyMiB, Result: true, Executions: 1}},
 			Policies:               policies,
+			Preparations:           []AbandonPreparation{},
+			TransitionAttempts:     []AbandonTransitionAttempt{},
 		}
+	case AbandonTransitioning:
+		if a.Launch == nil {
+			break
+		}
+		return transitioningCP(a, policies)
 	case AbandonSuspending:
 		// The suspend was admitted and its command issued, never received:
 		// the machine stays observed running on its create operation, its
@@ -435,6 +552,8 @@ func expectedAbandonCP(a *AbandonSpec) AbandonCP {
 			OpenRetirements:        []AbandonRetirement{},
 			OpenDisposals:          []AbandonDisposal{},
 			Policies:               policies,
+			Preparations:           []AbandonPreparation{},
+			TransitionAttempts:     []AbandonTransitionAttempt{},
 		}
 	}
 	// An unknown kind binds nothing a live database can equal.
@@ -481,14 +600,39 @@ var w5AbandonTransition = TransitionState{Checkpoints: 1, CheckpointsNotRetired:
 // row, preparation or cancellation; holds-g 16:41:25Z).
 var w3ppAbandonTransition = TransitionState{Checkpoints: 1, CheckpointsNotRetired: 1}
 
+// w5pppAbandonTransition is the W2‴ install's whole run for the W5‴ shape
+// (its own database ac_m5_fb8193ae1888, fresh at W2‴; holds-i5stop
+// 17:23:59Z and holds-close 17:34:16Z, equal). Rows by step:
+//
+//	checkpoints           1: W3‴'s E.4 source 85953374… (transitioning)
+//	resume_attempts       2: W3‴'s F.3 resume 620316c8… (retired, disposed)
+//	                         and I.4's admission 8f6031a3… (the transition's
+//	                         resume, 3,648 MiB copy hold)
+//	resume_retirements    1: F.4 ec1e0391… (completed, one execution)
+//	resume_disposals      1: F.5 e0dc89b1… (completed, one execution)
+//	transition_attempts   1: I.4 8f6031a3…, incomplete (no result: the
+//	                         launch refused before spawn and nothing settled it)
+//	preparations          1: I.3 5bd009e8… (expired 17:32:06Z)
+//	grants                1: I.5 d9388bde… (expired 17:23:47Z; not counted)
+//	lifecycle 0, owner observations 0, cancellations 0
+var w5pppAbandonTransition = TransitionState{Checkpoints: 1, CheckpointsNotRetired: 1, ResumeAttempts: 2, ResumeRetirements: 1, ResumeDisposals: 1,
+	TransitionAttempts: 1, TransitionAttemptsOpen: 1, Preparations: 1}
+
 // abandonTransitionSettled is transitionSettled with exactly the abandoned
-// checkpoint open, and as many incomplete retirements as the shape binds.
+// checkpoint open, and as many incomplete retirements and incomplete
+// transition attempts as the shape binds (only w5ppp-i5 binds one attempt).
 func abandonTransitionSettled(t TransitionState) error {
-	want := m5Abandon().Transition.ResumeRetirementsOpen
-	if t.CheckpointsNotRetired != 1 || t.ResumeRetirementsOpen != want {
-		return fmt.Errorf("refusing: the abandon mode tears down exactly one unretired checkpoint with %d incomplete retirement(s) (found checkpoints_not_retired=%d resume_retirements_incomplete=%d)", want, t.CheckpointsNotRetired, t.ResumeRetirementsOpen)
+	want := m5Abandon().Transition
+	if t.CheckpointsNotRetired != 1 || t.ResumeRetirementsOpen != want.ResumeRetirementsOpen || (want.TransitionAttemptsOpen != 0 && t.TransitionAttemptsOpen != want.TransitionAttemptsOpen) {
+		return fmt.Errorf("refusing: the abandon mode tears down exactly one unretired checkpoint with %d incomplete retirement(s) and %d incomplete transition attempt(s) (found checkpoints_not_retired=%d resume_retirements_incomplete=%d transition_attempts_incomplete=%d)",
+			want.ResumeRetirementsOpen, want.TransitionAttemptsOpen, t.CheckpointsNotRetired, t.ResumeRetirementsOpen, t.TransitionAttemptsOpen)
 	}
 	t.CheckpointsNotRetired, t.ResumeRetirementsOpen = 0, 0
+	if want.TransitionAttemptsOpen != 0 {
+		// Only the transitioning shape binds an incomplete attempt; every
+		// other shape refuses one through transitionSettled.
+		t.TransitionAttemptsOpen = 0
+	}
 	return transitionSettled(t)
 }
 
@@ -808,6 +952,135 @@ var w3ppColdAttachAbandon = func() AbandonSpec {
 	return a
 }()
 
+// w5pppAbandon is the W5‴-stuck shape of the W2‴ install (runbook M-D),
+// every value from the W3‴, W4‴ and W5‴ evidence (m5-lab02-w5ppp-20261130:
+// holds-i5stop 17:23:59Z and holds-close 17:34:16Z for the CP rows,
+// checkpoint-i5stop.json for the transition command's manifest,
+// runtime-i5stop 17:24:00Z for the fleet, the ownership records and the
+// runtime cgroup, chain/r1/files/command-hash.json and admit.json; the W3‴
+// report's F.4/F.5 values and ownership-i2a for the retired resume and the
+// store; the W4‴ report for the handoff backups; reports PR #869 and the
+// diagnosis PR #870).
+var w5pppAbandon = AbandonSpec{
+	Name:              "w5ppp-i5",
+	Kind:              AbandonTransitioning,
+	Machine:           "32e8d6cd553ac6d373f776401257c321",
+	Node:              "e316599210fc843bb25cb386148ce1d0",
+	MachineGeneration: 3,
+	VCPUs:             1,
+	MemoryMiB:         1024,
+	MachineDiskMiB:    3584,
+	Checkpoint:        "85953374cbc838f3298516bfaba61ff1",
+	SuspendOp:         "b263bfd883c46d8509cfbda7e7d1edf3",
+	CheckpointMiB:     7296,
+	// W3‴'s F.3 resume, retired at F.4 and disposed at F.5 (the W3‴
+	// report's RETIRE_OP and DISPOSE_OP with their command hashes).
+	ResumeOp:             "620316c82f3392c70a8b6dadf280feee",
+	Retirement:           "ec1e0391882a227da43b5b37fa615bfa",
+	RetirementCommandSHA: "aaca4e98ca018555ce593679a1c51866a034cae06baafcecee2207d62fb0644a",
+	Disposal:             "e0dc89b1c16050def38f876e5f88efb7",
+	DisposalCommandSHA:   "cd3377f1ffea4ba62498ae144419abac937503314b93e41bf489596c911517f8",
+	DisposalCopyMiB:      3648,
+	// The machine's create operation, which owns the disks (the source).
+	Owner: "4e17ad4dd623897b8245f42335ccc7c9",
+	// The claim rewrote the ownership record (v3 transition_claimed): no
+	// printed hash exists, so plan decodes it (checkTransitionOwnership).
+	// The manifest is unchanged since E.4 (ownership-i2a: file sha256 =
+	// manifest_sha256 614ff707…).
+	ManifestSHA256: "614ff7074d0e493df894eb9cfa942bd0e0f3bdacedd0996cbc86e9a763976704",
+	// ownership-i2a: the retired resume's six records.
+	ResumeRecords: []string{
+		"checkpoint-resume-disposals/620316c82f3392c70a8b6dadf280feee.json",
+		"checkpoint-resume-retirements/620316c82f3392c70a8b6dadf280feee.json",
+		"persistent-checkpoints/620316c82f3392c70a8b6dadf280feee.resume-disposed.json",
+		"persistent-checkpoints/620316c82f3392c70a8b6dadf280feee.resume-intent.json",
+		"persistent-checkpoints/620316c82f3392c70a8b6dadf280feee.resume-retired.json",
+		"persistent-checkpoints/620316c82f3392c70a8b6dadf280feee.resume-retirement-intent.json",
+	},
+	// runtime-i5stop: persistent-ownership holds the source's launch records
+	// and the transition's prepared record (launched=0 for 8f6031a3…).
+	OwnerRecords: []string{
+		"persistent-ownership/4e17ad4dd623897b8245f42335ccc7c9.launched.json",
+		"persistent-ownership/4e17ad4dd623897b8245f42335ccc7c9.prepared.json",
+		"persistent-ownership/8f6031a36244d5309715b25455eb6fdf.prepared.json",
+	},
+	// checkpoint-i5stop.json resume_command.checkpoint_transition.manifest
+	// artifacts (state.bin, 14,749 B, is archived).
+	Artifacts: map[string]AbandonArtifact{
+		"root.ext4":  {Bytes: 2147483648, SHA256: "026e9a53fc02291b2be28381133ad04ff47ed2e3226eaa1399a29ee468b629f2"},
+		"data.ext4":  {Bytes: 1073741824, SHA256: "29f7581b8c5e0985822e30566bc14979b21736142d8a3e12643f6111da2329bb"},
+		"memory.bin": {Bytes: 536870912, SHA256: "baea4885c17b55bf9ed2e9b1d211ab2c6be25cd2eff842bd5980f7e6c2163255"},
+	},
+	// W5‴ I.1 (holds-i5stop TRANSITION-POLICIES): approved 17:18:19Z, never
+	// revoked, expires 21:17:13Z; M-D plans after it expired. I.3's one
+	// preparation names it.
+	Policies: []AbandonPolicy{{
+		ID: "dede2aeaa6ab407ab39518e38b64d284", Pool: "lab", SHA256: "8de12d2245519c2d3f60b5762ed77164c708f3c603c96809e3f607752cc51dc7",
+		Source: "e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11", Target: "189d711039c541ff638be63161423bca9db87fbfbd2a5a637a9762842b49058f",
+		NotBefore: "2026-11-30T17:17:13Z", ExpiresAt: "2026-11-30T21:17:13Z", Expired: true, Preparations: 1,
+	}},
+	Transition: w5pppAbandonTransition,
+	// W4‴'s receipt backups (runs/handoff/source-0..2): NODE_UNIT_A4, the
+	// A4 helper unit and the A4 preflight.json.
+	HandoffBackups: map[string]string{
+		UnitDir + "/" + NodeUnit:       "ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95",
+		UnitDir + "/" + HelperUnit:     "b2001d749e300b69ab9bbbb7ac329a68d41ef8bf75fac763cdfe98110a1dab51",
+		ConfigRoot + "/preflight.json": "10d4109e85c14ce9b25e81df658aee28caf16c2cdf2d1d3f520ed01a53d0f0f9",
+	},
+	// The delivery stage exactly (coordinator decision 3, as M-B): W3‴'s F.4
+	// and F.5 and W5‴'s I.2, I.3 and I.5 runs, each restored. Every value is
+	// what deliver.sh printed (W3‴ deliver-{retire,dispose}/output.txt, W5‴
+	// chain/r1/qga/deliver-{evidence,accept,launch}-r1/output.txt): the
+	// receipt's bytes between "== receipt.json" and "receipt_stage=" (cat
+	// of the file, its own final newline), delivery_config_sha256, the
+	// output.json and error.txt digests; NODE_UNIT_SHA of each payload.
+	Delivery: &AbandonDelivery{
+		// W5‴'s one upload (04-upload-selectors, 5,216 B).
+		Inputs: map[string]string{"selectors-r1.json": "b20ca5a758510adc4241f5a43dc783c033cf60109381c1e542acb2efc0dafe03"},
+		Runs: []AbandonDeliveryRun{
+			{Name: "retire", Command: "checkpoint-recovery-deliver", ReceiptSHA256: "d5ddd53187bb5cf8ee3e2b931a5019d67e883e01c0fb43baa20e3e7da5040925",
+				ConfigSHA256: "7e092eb0eae7616dde61f1b0a0aec004a134a5729553b7c308b027ca6343e7f5", NodeUnitSHA256: "ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95",
+				ErrorSHA256: emptySHA256, Passed: true, OutputSHA256: "d80ef1cc9fd7c70f959003c19d7004e2bbd077c145452c1b1134e60ab475dd6e", OutputBytes: 202},
+			{Name: "dispose", Command: "checkpoint-recovery-deliver", ReceiptSHA256: "142e7634ac3cb434206df25e83f92210f67aa71bc87779068cbcfccf16851726",
+				ConfigSHA256: "c1a5932fc6bb02b555c7b0ec89a9a772aea18abdb8bf527c07bc9c2f7175aeaf", NodeUnitSHA256: "ff72668b57a83d530d46d9ad31571e8c710aa519d7b34cd0882ecb9bac8fad95",
+				ErrorSHA256: emptySHA256, Passed: true, OutputSHA256: "ccb8182e0e54c92c11fddceff6341528ce2b484f680d9871295b5f7c6b4a7381", OutputBytes: 200},
+			{Name: "evidence-r1", Command: "checkpoint-transition-evidence", ReceiptSHA256: "9279f4f8387c62e06468818e7b5d26e523842f4cc3515da21b60d00f7cf507e6",
+				ConfigSHA256: "84435d12c528daac4426fd7609a6682f52f1014f819a976bb031391de36d84b2", NodeUnitSHA256: "2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446",
+				ErrorSHA256: emptySHA256, Input: "selectors-r1.json", Passed: true, OutputSHA256: "ca5aeeacc936426db3a1575937bd7e00589d3d202be15f65ce230b074baf850c", OutputBytes: 13085},
+			{Name: "accept-r1", Command: "checkpoint-transition-accept", ReceiptSHA256: "cc0233a985654e27fdb4e43344b4a6f746f8525dc251d3d8916ff60769989af2",
+				ConfigSHA256: "71515ab026a304f2bcaf081405eb6731581af0d06fb4feea565fddd789459a30", NodeUnitSHA256: "2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446",
+				ErrorSHA256: emptySHA256, Passed: true, OutputSHA256: "5409f86f58d8d15f6b37e7856f00b1f2e25713091b93381909164928bbab8c75", OutputBytes: 13306},
+			// I.5: "node agent failed: helper probe rejected", the CLI's exit 1.
+			{Name: "launch-r1", Command: "checkpoint-transition-resume", ReceiptSHA256: "178254f52a943b6e48822de314ec728af04d88373fdbfe59ccb5776319aa40c7",
+				ConfigSHA256: "6b4fd20434a7cba7a0ede19eb5f277bd00082052458462019489579faf9b57c3", NodeUnitSHA256: "2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446",
+				ErrorSHA256: "76fad21058497afec360c99574167b98aaf4a62acf397328c8d6785b1cd7c559"},
+		},
+	},
+	Quarantine: "abandoned-w5ppp-i5",
+	Launch: &TransitionLaunchForm{
+		Op:           "8f6031a36244d5309715b25455eb6fdf",
+		TransitionID: "4644adcbc930e860dc6cc5cacd5801e7",
+		// holds-i5stop ATTEMPTS additional_disk_mib (OPEN-HOLDS resume_copy_mib).
+		CopyMiB:             3648,
+		Preparation:         "5bd009e80a39410af73e9e83e9a009b1",
+		PreparationEvidence: "32d199d8a25a5438af94f338f8c44246a90a6b0f7561d5f348e1d5bf0fac755c",
+		ArtifactPolicy:      "2ab8c744de7ffbf3d7269a8d7f7cd9b2",
+		Grant:               "d9388bde974c059e78b6cc898eb0d52561a17e4a6c8916919d29dfe7c9528644",
+		// The node's acknowledgement of the transition command (I.5's
+		// prepareCheckpointResume, before the intent; diagnosis §3).
+		CommandSHA256:  "e776c0d94a797674959c3d9df94d0d4d6e808c9255a32ab5d2959dba2763823a",
+		Assignment:     "fdb0cbae6ab1f2d6dbc02327f990ef2e",
+		ManifestSHA256: "614ff7074d0e493df894eb9cfa942bd0e0f3bdacedd0996cbc86e9a763976704",
+		// ownership-i2a: v2 revision 3; ClaimTransitionResume writes
+		// revision prior+1 (checkpoint/ownership_transition.go at REV_S4).
+		OwnershipRevision:  4,
+		PreparedBytes:      975,
+		RouteBytes:         575,
+		RuntimeCgroup:      "/system.slice/agents-cloud-helper.service/persistent/8f6031a36244d5309715b25455eb6fdf",
+		RuntimeCgroupInode: 24035,
+	},
+}
+
 // InstallM5W3ppColdAbandon is the W2″ install in the W3″-stuck shape after
 // the reset, for the M-C post-reset route (its accept-loss route).
 var InstallM5W3ppColdAbandon = abandonInstallation(InstallM520261127, &w3ppColdAbandon)
@@ -815,11 +1088,16 @@ var InstallM5W3ppColdAbandon = abandonInstallation(InstallM520261127, &w3ppColdA
 // InstallM5W3ppColdAttachAbandon is the attach route's record (MC-R r2).
 var InstallM5W3ppColdAttachAbandon = abandonInstallation(InstallM520261127, &w3ppColdAttachAbandon)
 
-// CurrentM5Abandon is what lab-m5-teardown --abandon binds (the M-C
-// post-reset route). M-B's InstallM5W5Abandon is a record since M-B applied
-// (23 November); InstallM5W3ppAbandon is a record since the lab host's reset
-// (28 November) ended boot 462f4777… with its live VMM.
-var CurrentM5Abandon = InstallM5W3ppColdAbandon
+// InstallM5W5pppAbandon is the W2‴ install as W5‴ left it (stopped at I.5:
+// the transition admitted and granted, prepared on the helper, never
+// spawned), for the M-D teardown.
+var InstallM5W5pppAbandon = abandonInstallation(InstallM520261130, &w5pppAbandon)
+
+// CurrentM5Abandon is what lab-m5-teardown --abandon binds (M-D, w5ppp-i5).
+// M-C's InstallM5W3ppColdAbandon is a record since MC-R r4 applied (30
+// November); M-B's InstallM5W5Abandon since M-B applied (23 November);
+// InstallM5W3ppAbandon since the lab host's reset (28 November).
+var CurrentM5Abandon = InstallM5W5pppAbandon
 
 // AbandonManifest is what plan binds for the abandon mode.
 type AbandonManifest struct {
@@ -850,6 +1128,11 @@ const stepQuarantine = "02q-abandon-quarantine"
 // abandonSkip are the workspace-relative entries plan exempts from the drain
 // and 02q moves: the owner directory and its two routing records.
 func abandonSkip(a *AbandonSpec) []string {
+	if a.Kind == AbandonTransitioning && a.Launch != nil {
+		// The owner, its route, W3‴'s retired resume's route and the
+		// transition's route (the helper's fleet/<op>.json, written at I.5).
+		return []string{"fleet/" + a.Owner, "fleet/" + a.Owner + ".json", "fleet/" + a.ResumeOp + ".json", "fleet/" + a.Launch.Op + ".json"}
+	}
 	if a.Kind == AbandonSuspending {
 		// No resume ran: the owner directory and its own route.
 		return []string{"fleet/" + a.Owner, "fleet/" + a.Owner + ".json"}
@@ -873,6 +1156,8 @@ func abandonShape(inv Inventory, fleet string, a *AbandonSpec) error {
 	switch a.Kind {
 	case AbandonSuspending:
 		return suspendingShape(inv, fleet, a)
+	case AbandonTransitioning:
+		return transitioningShape(inv, fleet, a)
 	case AbandonRetiring, AbandonRetryable:
 	default:
 		return fmt.Errorf("refusing: unknown abandon kind %q", a.Kind)
@@ -964,6 +1249,11 @@ func (e *Env) abandonPlan(ctx context.Context, m *Manifest, specials []SpecialFi
 	}
 	if !specialsConsistent(specials, a) {
 		return errors.New("refusing: an admitted special file is not in the abandoned owner's workspace jail")
+	}
+	if a.Kind == AbandonTransitioning {
+		if err = e.transitioningPlan(ctx, m); err != nil {
+			return err
+		}
 	}
 	if a.Kind == AbandonSuspending {
 		if err = e.checkSuspendIntent(m.M5.LabFS, a); err != nil {

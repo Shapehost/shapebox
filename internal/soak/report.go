@@ -87,6 +87,8 @@ type Report struct {
 	Trends        []Trend        `json:"trends"`
 	Checks        []Check        `json:"checks"`
 	Samples       map[string]int `json:"samples_by_phase"`
+	// Streams summarises stream sessions by kind (mix.stream).
+	Streams []StreamStats `json:"streams,omitempty"`
 	// StateLoss is the typed canary result; nil when canaries were off.
 	StateLoss *StateLossSummary `json:"state_loss,omitempty"`
 	// Kernel holds one typed inventory comparison per node whose baseline or
@@ -114,12 +116,17 @@ func BuildReport(dir string) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("events: %w", err)
 	}
+	streams, err := ReadStreams(dir)
+	if err != nil {
+		return Report{}, fmt.Errorf("streams: %w", err)
+	}
 	inv, err := readInventories(dir)
 	if err != nil {
 		return Report{}, fmt.Errorf("inventory: %w", err)
 	}
 	rep := Evaluate(info, samples, events)
 	addKernel(&rep, inv)
+	addStreams(&rep, info, streams)
 	return rep, nil
 }
 
@@ -712,6 +719,7 @@ func Markdown(r Report) string {
 	for _, l := range r.Latencies {
 		fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %s | %s |\n", l.Target, l.Family, labelsKey(l.Labels, ""), l.Count, f3(l.Mean), f3(l.P50), f3(l.P90), f3(l.P99))
 	}
+	streamMarkdown(&b, r)
 	c := r.Capacity
 	fmt.Fprintf(&b, "\n## Capacity\n\n- Peak reserved machines: %.0f\n- Peak reserved: %v (allocatable at peak: %v)\n- Peak running machines: %.0f\n- Peak holds: %v\n- Peak active sessions: %v\n- Minimum filesystem free bytes: %v\n- Peak helper cgroup pids: %v\n- Peak helper cgroup memory bytes: %v\n- Artifact bytes produced: %v\n", c.PeakReservedMachines, c.PeakReserved, c.AllocatableAtPeak, c.PeakRunningMachines, c.PeakHolds, c.PeakActiveSessions, c.MinFilesystemFree, c.PeakHelperPids, c.PeakHelperMemory, c.ArtifactBytes)
 	b.WriteString("\n## Process trends (steady phase)\n\n| Target | Metric | Baseline | Max | Final | Slope/hour | Samples |\n| --- | --- | --- | --- | --- | --- | --- |\n")

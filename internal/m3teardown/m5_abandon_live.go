@@ -264,6 +264,9 @@ func (e *Env) forwardingPreparedFor(ctx context.Context, live *LiveVMMManifest) 
 // forwardingPreparedAtPlan runs plan's forwarding check and binds the
 // exempted held network in the live VMM's manifest.
 func (e *Env) forwardingPreparedAtPlan(ctx context.Context, m *Manifest) error {
+	if m.M5 != nil && stagedClaim() != "" {
+		return e.stagedForwardingAtPlan(ctx, m)
+	}
 	var live *LiveVMMManifest
 	if m.M5 != nil {
 		live = m.M5.LiveVMM
@@ -300,7 +303,7 @@ func (e *Env) recheckHeldForwarding(ctx context.Context, m *Manifest) error {
 // the unmodified forwarding check (no exemption) must hold before 02q moves
 // anything; 03 runs it again after 02q.
 func (e *Env) forwardingUnmodifiedAfterHelperStop(ctx context.Context, m *Manifest) error {
-	if m.M5 == nil || m.M5.LiveVMM == nil {
+	if m.M5 == nil || (m.M5.LiveVMM == nil && m.M5.Transitioning == nil) {
 		return nil
 	}
 	if err := e.Host.ForwardingPrepared(ctx); err != nil {
@@ -345,6 +348,10 @@ func (e *Env) liveVMMGuard(m *Manifest, mustBeStopped, stopping map[string]bool,
 // planned VMM's namespace and firewall still accepted (each as planned or
 // already gone: r4's helper stop removes them).
 func (e *Env) checkNetworkAbsenceFor(ctx context.Context, live *LiveVMMManifest) error {
+	if live == nil && e.stagedHeld != nil {
+		// The w5ppp-i5 staged allocation until 02n (m5_abandon_staged.go).
+		return e.checkStagedNetwork(ctx, e.stagedHeld)
+	}
 	if live == nil {
 		return e.checkNetworkAbsence(ctx)
 	}

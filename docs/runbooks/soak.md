@@ -140,6 +140,10 @@ The run has four phases, and every sample and event records its phase:
      machine counts against `max_machines`; with no room, the action is
      skipped for that pick.
 
+   - `stream` (optional, weight `0` by default): one browser stream session
+     on a running machine. See
+     [browser stream sessions](#browser-stream-sessions-optional).
+
    `session_workers` concurrently run short guest exec sessions against
    running machines.
 3. **drain**: deletes every harness snapshot and machine, resuming suspended
@@ -228,16 +232,115 @@ and the counts by kind and by step. Events and reports carry no marker
 content, token or hash. The canary process and files stay in the guest
 until the machine is deleted.
 
+## Browser stream sessions (optional)
+
+A positive `mix.stream` weight adds the `stream` action (BRW-24, M7-S3). It
+claims a running harness machine and runs one session through
+`internal/streamdriver`, taking the next kind from `stream.kinds` in turn.
+The driver opens the stream the way the dashboard does: it creates the
+terminal, desktop or file transfer, issues a ticket, opens the WebSocket with
+the session cookie, `Origin` and the gateway's single subprotocol, and sends
+the ticket as the first message. Then, until `session_duration` has passed,
+one step every `interval`:
+
+| Kind | Step | Verified | Healthy end |
+| --- | --- | --- | --- |
+| `terminal` | type `: <random token>` and a carriage return; read output until the PTY echoes the token | the input acknowledgement's sequence, contiguous output offsets, no output gap, an unchanged agent epoch, the echoed token | an explicit `close`, confirmed, then close `4000 session_ended` |
+| `desktop` | the RFB 3.8 handshake once, then a non-incremental update request for a random region (`region` pixels square, clipped to the framebuffer); in `control` mode also a pointer event | the exact handshake bytes and pixel format, Raw rectangles inside the framebuffer that cover the requested region, full pixel bytes | the driver closes (1000), then closes the session's access |
+| `file` | first a random `payload_bytes` upload under a fresh name (create, prepare, stream, commit), then downloads of it (create, prepare, stream, release), at most `max_transfers` transfers per session, paced to spread over `session_duration` | the stream status's command and descriptor binding, the receipt, and the downloaded bytes against the uploaded ones | every stream closes `4000 session_ended` |
+
+Configuration (strict JSON; all fields optional; a `stream` block without
+`mix.stream` is validated but drives nothing):
+
+```json
+"mix": {"create": 3, "stop_start": 2, "delete": 1, "checkpoint_cycle": 1, "stream": 4},
+"stream": {"kinds": ["terminal", "desktop", "file"], "session_duration": "10m", "interval": "1s", "step_timeout": "15s", "payload_bytes": 65536, "region": 64, "desktop_mode": "view", "max_transfers": 32, "row_budget": 900}
+```
+
+- `session_duration` defaults to `5m`. A terminal session is at most `55m`
+  (the PTY's one-hour lifetime) and a desktop session at most `25m` (the
+  control plane's 30-minute desktop session lifetime). File sessions may be
+  longer.
+- `max_transfers` (default `32`, `2` to `512`) caps one file session's
+  transfers, the upload included. Downloads are spaced
+  `max(interval, session_duration / (max_transfers - 1))` apart.
+- `row_budget` (default `900`, at most `1024`) caps the control-plane rows
+  the run creates per kind: one per terminal or desktop session, and
+  `max_transfers` reserved per file session. A project retains at most
+  1,024 terminal sessions, 1,024 desktop sessions and 1,024 file transfers,
+  closed ones included, and no source path deletes them. Once a kind's next
+  session would pass its budget, the harness stops picking that kind; when
+  no kind fits, a `stream` pick falls back to `create`. Use a fresh soak
+  project per run.
+- `interval` (default `1s`) is at most `30s`, well under the gateways' 60 s
+  idle close. `step_timeout` (default `15s`, the dashboard terminal's
+  response bound) is `1s` to `5m`.
+- `action_timeout` must exceed `session_duration` plus three step timeouts.
+- A stream session holds its machine (and its lifecycle worker) for its whole
+  duration, so stream concurrency is at most `workers`.
+- A session keeps the login it started with for its whole life, cleanup
+  included: terminals, desktops and file transfers are bound to the login
+  that created them. When the shared client rotates to a new login, the old
+  one stays open until its last session ends. A session starts only on a
+  login valid for its duration plus 10 minutes; the harness rotates first.
+
+Records. Each session is one event, `stream_terminal`, `stream_desktop` or
+`stream_file`, whose seconds are the whole session, and one line in
+`streams.jsonl` (created by the first session): kind, harness machine label,
+streams opened, verified steps and bytes, integrity failures, a fixed-bucket
+step latency histogram, how the last stream ended and a count of every
+stream's end by category. A failed session's event error is `stream_` plus
+its category:
+
+- a documented close reason (`capacity`, `revoked`, `node_timeout`,
+  `server_shutdown`, …) when the gateway sent a documented code and reason
+  pair ([stream close reasons](../operator/stream-close-reasons.md)). A pair
+  that does not match the documentation is `close_<code>`, and its reason
+  text is not recorded;
+- `abnormal_1006` when the transport dropped without a close frame;
+  `refused_http_<status>` when the gateway answered the upgrade over HTTP
+  (pool capacity is `refused_http_429`); `dial_failed` with no answer;
+- `integrity`, `timeout`, `protocol`, `session_ended_early`, `resuming`,
+  `revoke_failed`, `release_failed`, `canceled`, `login_failed` or `api_<code>`.
+
+Tickets, cookies and CSRF tokens stay inside `internal/userclient` and are
+never written to any file or log; every recorded category is a fixed token.
+
+The report adds a **Browser streams** table per kind (sessions, failures,
+streams, steps, bytes, integrity failures, step latency p50/p90/p99 as bucket
+upper bounds and max, ends by category, errors) and two checks:
+`stream_integrity` fails on any echo, framebuffer or content mismatch, and
+`stream_sessions` fails when `mix.stream` is positive but no session ran.
+Failed sessions also count in `action_failure_ratio`.
+
+Limits of the stream action:
+
+- Each `file` session leaves one file of `payload_bytes` in the guest
+  workspace: the guest refuses to replace a name and has no delete. Deleting
+  the machine releases it.
+- At most 4 terminal and 4 desktop sessions are live per login and per
+  machine (`internal/machines/terminal_session.go:196`,
+  `internal/machines/desktop.go:204`), and a node takes at most 2 active
+  file transfers (`internal/machines/file_stream.go:185`). All workers share
+  one login, so more concurrent sessions of a kind than that fail with an
+  `api_<code>` refusal (for example `api_quota_exceeded`).
+- Every file transfer admission writes one request file in the client state
+  directory, so file sessions count toward the client's rotation (a new login
+  every 400 requests).
+- Preview is not driven: its WebSocket belongs to the guest application.
+- It has run only against an in-process fake gateway
+  (`internal/streamdriver/fake_test.go`), not on an installed host.
+
 ## Preserving a failed machine
 
 With `"preserve_on_failure": true`, the run's **first** failed action
 (any action, including a session exec, a drain resume or delete, or a drain
 snapshot delete, which counts as the failure of the snapshot's machine) changes
-the run (`internal/soak/runner.go:364-369`, `internal/soak/preserve.go:93-111`):
+the run (`internal/soak/runner.go:375-380`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:702-769`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:734-802`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -263,7 +366,7 @@ earlier failure drains everything, as without the option. Before a wait cut
 short by the signal (or by `action_timeout`) counts as cancelled, the harness
 lists the machines once more without the cut; a machine already in a bad
 state such as `recovery_required` is then a failure and is kept
-(`internal/soak/runner.go:418-434`). A failure after the
+(`internal/soak/runner.go:429-445`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
@@ -302,6 +405,7 @@ Output files (all 0600):
 | `preserved.json` | only with `preserve_on_failure` after a failure: the recovery record (see [preserving a failed machine](#preserving-a-failed-machine)) |
 | `samples.jsonl` | one line per target scrape: phase, success, an error category (`unreachable`, `status`, `parse`), and values keyed by series |
 | `events.jsonl` | one line per action: phase, worker, action, harness machine ordinal (`m00001`), outcome, error category, seconds, the opaque operation ID when the API returned one, and for canary events the lifecycle `step` |
+| `streams.jsonl` | only after a `stream` session: one line per session (see [browser stream sessions](#browser-stream-sessions-optional)) |
 | `inventory/` | optional, written by the operator: `<node>.baseline.json` and `<node>.final.json` (see [kernel-object inventory](#kernel-object-inventory)) |
 | `report.json`, `report.md` | the evaluated report |
 
@@ -336,7 +440,7 @@ than the latest first final sample** of any run (every run takes its final
 samples only after its own drain, so by then every run has drained). The
 `combined_window` check fails when a run has no steady start or no final
 sample, and every target's `leak_checks` then fails too. Action, drain,
-interruption, preservation and state-loss checks cover all runs together;
+interruption, preservation, state-loss and stream checks cover all runs together;
 kept machines are named `RUN_ID/label`. The runs must have distinct run IDs
 and equal tolerances. With `--out`, `report.json` and `report.md` are written
 there (never into one of the run directories). Start every harness before any
@@ -439,6 +543,8 @@ control-plane reservation aggregates at both points.
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
 | `run_complete` | run.json | the steady phase was interrupted by a signal |
 | `preserved_on_failure` | run.json (only with `preserve_on_failure`) | a failure kept a machine for recovery |
+| `stream_integrity` | streams.jsonl (only with `mix.stream` or recorded sessions) | any echo, framebuffer or content mismatch |
+| `stream_sessions` | streams.jsonl (same) | `mix.stream` > 0 and no session ran |
 | `leak_checks` | samples per target | no successful baseline or final sample for that target |
 | `state_loss` | canary events (only with `state_canary`; otherwise `skipped`) | any typed marker mismatch, or no verification completed ([canaries](#state-loss-canaries)) |
 | `kernel_objects` | `inventory/` per node (otherwise `skipped`) | an object only in the final inventory, or an incomplete pair ([inventory](#kernel-object-inventory)) |
@@ -508,11 +614,9 @@ The report also contains:
 
 ## Limits
 
-- Desktop, terminal and preview sessions use browser/WebSocket protocols that
-  the harness does not drive. Concurrent sessions are modelled as guest exec
-  sessions. Desktop and preview session counts still appear in
-  `agents_cloud_sessions_active` when real users or acceptance fixtures open
-  them.
+- Without `mix.stream`, concurrent sessions are modelled as guest exec
+  sessions. The optional `stream` action drives terminal, desktop and file
+  WebSockets (see its own limits above). Preview is never driven.
 - Publication and cold-recovery flows are not part of the mix. Snapshot
   restore is, but only with a `snapshot_restore` weight.
 - The metric leak checks show only what the exported metrics can show. The

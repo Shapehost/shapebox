@@ -73,6 +73,10 @@ platform instance metadata, OS machine ID, hostname, and the documented SSH host
 keys before tenant init; it does not sanitize application accounts or credentials.
 Restores remain within the same project. Existing machine and snapshot disks are
 preserved. A later cold start of the restored machine retains its new identity.
+`snapshot-restore` and `publication-restore` print the server's JSON answer on
+standard output and one `Fork disclosure: …` line on standard error, taken from
+the answer's `fork_disclosure` (or a fixed fallback when an older server sends
+none). See [What a fork copies and what it resets](../../docs/fork-semantics.md).
 
 Use `vmctl user snapshot-delete --project PROJECT --snapshot SNAPSHOT --request NAME`
 to delete a snapshot after outstanding restore references have cleared. Snapshot
