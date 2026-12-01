@@ -16,6 +16,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -87,13 +88,19 @@ func (e busyError) Error() string { return "preview capacity: " + string(e.scope
 // docs/runbooks/preview-domain.md).
 const hsts = "max-age=31536000"
 
-func security(w http.ResponseWriter) {
-	w.Header().Set("Strict-Transport-Security", hsts)
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+// securityHeaders are the gateway's own answer headers. Every answer carries
+// exactly one value of each, and it is the gateway's: no guest value
+// survives, so a guest can neither widen nor remove them, and a doubled
+// Cross-Origin-Opener-Policy (which does not parse) cannot occur (BRW-82).
+var securityHeaders = [...][2]string{
+	{"Strict-Transport-Security", hsts},
+	{"Cache-Control", "no-store"},
+	{"Referrer-Policy", "no-referrer"},
+	{"X-Content-Type-Options", "nosniff"},
+	{"Cross-Origin-Opener-Policy", "same-origin"},
 }
+
+func security(w http.ResponseWriter) { securityHeader(w.Header()) }
 
 // ErrServerName refuses a TLS handshake whose server name is not a route host.
 var ErrServerName = errors.New("preview TLS server name is not a route host")
@@ -246,13 +253,38 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := sanitizeResponse(response); err != nil {
 			return err
 		}
+		// Set replaces every guest value of these names.
 		securityHeader(response.Header)
+		if response.StatusCode != http.StatusSwitchingProtocols {
+			// An upgrade's body is the connection itself and has no trailers.
+			response.Body = scrubTrailers{response.Body, response}
+		}
 		return nil
 	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 		security(w)
 		http.Error(w, "preview upstream unavailable", 502)
 	}}
+	// ReverseProxy adds the answer's headers to the writer's, so the copy set
+	// above would go out beside the one ModifyResponse sets on the answer
+	// (BRW-82). From here on, ModifyResponse (every proxied answer, 101
+	// included) and ErrorHandler (every proxy failure) set the only copy.
+	dropSecurityHeaders(w.Header())
 	proxy.ServeHTTP(noInformational{w}, r)
+}
+
+// scrubTrailers drops guest trailer fields named like a security header.
+// The transport fills Response.Trailer only once the body has been read to
+// its end, and ReverseProxy forwards the trailers after closing the body, so
+// Close is the last point before they reach the writer.
+type scrubTrailers struct {
+	io.ReadCloser
+	response *http.Response
+}
+
+func (s scrubTrailers) Close() error {
+	err := s.ReadCloser.Close()
+	dropSecurityHeaders(s.response.Trailer)
+	return err
 }
 
 // noInformational drops the guest's informational (1xx) answers, such as 103
@@ -275,11 +307,14 @@ func (w noInformational) WriteHeader(code int) {
 // Unwrap lets http.ResponseController reach Flush and Hijack.
 func (w noInformational) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func securityHeader(h http.Header) {
-	h.Set("Strict-Transport-Security", hsts)
-	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	for _, kv := range securityHeaders {
+		h.Set(kv[0], kv[1])
+	}
+}
+func dropSecurityHeaders(h http.Header) {
+	for _, kv := range securityHeaders {
+		h.Del(kv[0])
+	}
 }
 func stripRequest(h http.Header) {
 	for k := range h {
