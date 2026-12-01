@@ -67,7 +67,7 @@ payload, connects to one fixture machine's guest bridge on vsock port 1026.
 It uses the Firecracker vsock socket in the VM's jail and the same `CONNECT`
 handshake the helper uses (`internal/hostruntime/file_stream_linux.go:30`).
 The guest bridge checks no signature itself: it binds only the guest boot ID
-and agent epoch (`internal/guestfilestreambridge/bridge.go:287`), and the
+and agent epoch (`internal/guestfilestreambridge/bridge.go:284`), and the
 host is the authority. So the payload needs no signing key, and no upstream
 check can stop a malformed byte. That is stronger than a "signed" client, and
 it is the point of the case. It finds the VM as the single `firecracker`
@@ -78,8 +78,10 @@ process in the leaf `$H/persistent/<VM>`, the same leaf naming as
 
 1. `discover` reads the guest boot ID and agent epoch.
 2. A control upload of 131,172 bytes runs through `prepare`, `write`,
-   `commit` and `release`. It must commit. If it does not, nothing else is
-   sent (exit 4), because the refusals below would prove nothing.
+   `commit` and `release`. It must commit. If it does not, the payload
+   releases the control transfer (when `prepare` reserved it), records the
+   answer as `control.release`, and sends nothing else (exit 4), because the
+   refusals below would prove nothing.
 3. Eight malformed metadata frames are sent: zero length, length over
    16 KiB, not an object, an unknown field, a trailing value, an unknown
    operation, the wrong version, and an expired request. Each must get no

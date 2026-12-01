@@ -313,13 +313,15 @@ except Transport as e:
     finish(4, 'setup_FAILED')
 
 # ---------- 2. control upload ----------
+data = content('control')
+c = command('control', data)
+reserved = False
 try:
-    data = content('control')
-    c = command('control', data)
     p = control_op('prepare', c)
     desc = (p or {}).get('status', {}).get('descriptor') if p else None
     if state_of(p) != 'reserved' or not isinstance(desc, dict):
         raise Transport('control prepare: %s' % state_of(p))
+    reserved = True
     head, final = write(c, desc, frames(data) + chunk(len(data), b''), half_close=False)
     if not isinstance(final, dict) or final.get('state') != 'prepared':
         raise Transport('control write did not reach prepared')
@@ -331,6 +333,13 @@ try:
                       'committed': True, 'release': state_of(rel)}
 except Transport as e:
     doc['control'] = {'failed': str(e)}
+    if reserved:
+        # A reserved or prepared transfer that is never released blocks every
+        # later file stream on this guest until its command expires.
+        try:
+            doc['control']['release'] = state_of(control_op('release', c)) or 'none'
+        except Transport as r:
+            doc['control']['release'] = 'failed %s' % r
     finish(4, 'control_FAILED')
 
 results = doc['cases']

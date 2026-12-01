@@ -441,6 +441,51 @@ class P1Run(unittest.TestCase):
         d = doc_of(out)
         self.assertEqual((code, d['verdict']), (4, 'control_FAILED'))
         self.assertEqual(d['cases'], [])
+        # The reserved control transfer is released, or it would block every
+        # later file stream on the guest (one open transfer per guest).
+        self.assertEqual(d['control']['release'], 'released')
+        self.assertEqual([v['state'] for v in b.transfers.values()], ['released'])
+
+    def test_control_write_failure_releases_the_control_transfer(self):
+        for broken in ('write', 'prepared'):
+            with self.subTest(broken=broken):
+                shutil.rmtree(str(self.r.root / 'run'), True)
+                if self.sock.exists():
+                    self.sock.unlink()
+                b = self.bridge()
+
+                def bad_write(c, q, orig=b.handle, broken=broken):
+                    if q['operation'] == 'write' and broken == 'write':
+                        return  # no header reply: the write is refused
+                    if q['operation'] == 'write':
+                        b.reply(c, q)  # header accepted, then no final status
+                        return
+                    orig(c, q)
+                b.handle = bad_write
+                code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+                d = doc_of(out)
+                self.assertEqual((code, d['verdict']), (4, 'control_FAILED'), out)
+                self.assertEqual(d['control']['failed'], 'control write did not reach prepared')
+                self.assertEqual(d['control']['release'], 'released')
+                self.assertEqual([v['state'] for v in b.transfers.values()], ['released'])
+                self.assertEqual(b.published, {})
+                b.close()
+
+    def test_control_prepare_refused_sends_no_release(self):
+        b = self.bridge()
+
+        def no_prepare(c, q, orig=b.handle):
+            if q['operation'] in ('prepare', 'release'):
+                b.calls = getattr(b, 'calls', []) + [q['operation']]
+            if q['operation'] == 'prepare':
+                return
+            orig(c, q)
+        b.handle = no_prepare
+        code, out, _ = self.r.run('p1-guest-parser.sh', self.values)
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict']), (4, 'control_FAILED'))
+        self.assertEqual(d['control'], {'failed': 'control prepare: None'})
+        self.assertEqual(b.calls, ['prepare'])
 
 
 # ------------------------------------------------------------------ N1
