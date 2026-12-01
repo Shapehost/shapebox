@@ -55,13 +55,27 @@ func (f *PersistentFleet) PrepareTransitionResume(ctx context.Context, q Transit
 	if policy == nil {
 		return out, ErrInvalid
 	}
+	// CKP-108: each observation step names itself, so a refused guard says
+	// which one failed (host generation, delegation, envelope, preflight
+	// policy or compatibility probe).
+	host := func(ctx context.Context, p Profile) (HostGeneration, error) {
+		g, err := observeHostGenerationWithCgroups(ctx, p, func(ctx context.Context, p Profile) (uint64, uint64, error) {
+			device, inode, err := verifyDelegatedCgroups(ctx, p)
+			return device, inode, withHostDetail("helper cgroup delegation", err)
+		})
+		return g, withHostDetail("host generation", err)
+	}
+	preflight := func(ctx context.Context, helper string) (string, error) {
+		digest, err := policy(ctx, helper)
+		return digest, withHostDetail("preflight policy", err)
+	}
 	observe := func(ctx context.Context, p Profile) (HostGeneration, checkpoint.Compatibility, error) {
-		g, err := policyGeneration(policy)(ctx, p)
+		g, err := policyGenerationFrom(host, preflight)(ctx, p)
 		if err != nil {
 			return g, checkpoint.Compatibility{}, err
 		}
 		c, err := CurrentCheckpointCompatibility(ctx, p)
-		return g, c, err
+		return g, c, withHostDetail("checkpoint compatibility", err)
 	}
 	return f.prepareTransitionResumeObserved(ctx, q, publicKey, observe)
 }

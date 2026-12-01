@@ -33,6 +33,8 @@ type API interface {
 	CreateSnapshot(ctx context.Context, machine string) (snapshot, operation string, err error)
 	// DeleteSnapshot deletes a snapshot.
 	DeleteSnapshot(ctx context.Context, snapshot string) (operation string, err error)
+	// RestoreSnapshot admits a new machine from a ready snapshot.
+	RestoreSnapshot(ctx context.Context, snapshot string) (machine, operation string, err error)
 	// SnapshotState returns the snapshot's state.
 	SnapshotState(ctx context.Context, snapshot string) (string, error)
 	// Machines lists the project's machines.
@@ -50,6 +52,14 @@ func errorCategory(err error) string {
 	if errors.As(err, &api) {
 		return "api_" + api.Code
 	}
+	var stream streamFailure
+	if errors.As(err, &stream) {
+		return "stream_" + string(stream)
+	}
+	var lost *StateLossError
+	if errors.As(err, &lost) {
+		return "state_" + string(lost.Kind)
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
@@ -59,6 +69,8 @@ func errorCategory(err error) string {
 		return "bad_state"
 	case errors.Is(err, errExecFailed):
 		return "exec_nonzero"
+	case errors.Is(err, errCanaryUnsupported):
+		return "canary_unsupported"
 	}
 	return "transport"
 }
@@ -83,6 +95,11 @@ type UserAPI struct {
 	requests int
 	rotation int
 	seq      int
+	// pins counts the stream sessions using each client. A rotation keeps a
+	// pinned client open (retired) until its last session ends: desktops,
+	// terminals and file transfers are bound to the login that created them.
+	pins    map[*userclient.Client]int
+	retired map[*userclient.Client]bool
 }
 
 // requestsPerState stays below userclient's per-directory request history
@@ -107,7 +124,14 @@ func NewUserAPI(ctx context.Context, cfg Config, runID string) (*UserAPI, error)
 
 func (a *UserAPI) rotateLocked(ctx context.Context) error {
 	if a.client != nil {
-		a.client.Close()
+		if a.pins[a.client] > 0 {
+			if a.retired == nil {
+				a.retired = map[*userclient.Client]bool{}
+			}
+			a.retired[a.client] = true
+		} else {
+			a.client.Close()
+		}
 		a.client = nil
 	}
 	a.rotation++
@@ -135,6 +159,10 @@ func (a *UserAPI) Close() {
 		a.client.Close()
 		a.client = nil
 	}
+	for c := range a.retired {
+		c.Close()
+	}
+	a.retired = nil
 }
 
 // mutate runs one named request, rotating state when the budget is used.
@@ -239,6 +267,27 @@ func (a *UserAPI) DeleteSnapshot(ctx context.Context, snapshot string) (string, 
 		return c.Mutate(ctx, name, a.cfg.Project, "snapshot-delete", snapshot)
 	})
 	return "", err
+}
+
+func (a *UserAPI) RestoreSnapshot(ctx context.Context, snapshot string) (string, string, error) {
+	data, err := a.mutate(ctx, func(c *userclient.Client, name string) (json.RawMessage, error) {
+		return c.Mutate(ctx, name, a.cfg.Project, "snapshot-restore", snapshot)
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return decodeRestore(data)
+}
+
+// decodeRestore reads the restore admission {"machine": Machine, ...}.
+func decodeRestore(data json.RawMessage) (string, string, error) {
+	var r struct {
+		Machine *machines.Machine `json:"machine"`
+	}
+	if json.Unmarshal(data, &r) != nil || r.Machine == nil || r.Machine.ID == "" {
+		return "", "", errors.New("invalid restore response")
+	}
+	return r.Machine.ID, firstNonEmpty(r.Machine.CurrentOperationID, r.Machine.OperationID), nil
 }
 
 func (a *UserAPI) SnapshotState(ctx context.Context, snapshot string) (string, error) {

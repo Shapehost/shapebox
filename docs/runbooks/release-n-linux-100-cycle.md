@@ -237,6 +237,12 @@ index:
 - the H-SLOT answer (S0, the coordinator's, 27 November, under the user's 22 November delegation);
 - the result's id, its SHA-256, `passed`, `cleanup_verified`, the 100 cycle
   records' durations (suspend, resume, collection) and resource measurements;
+- each cycle's `suspend_timing` (the helper's `snapshot_create_ms`, `total_ms`
+  and `grant_headroom_ms`, or `available: false` with its reason) and the run's
+  `suspend_timing_summary`, read against the 30 s grant rule in
+  [checkpoint-suspend-grant-timing.md](../design/checkpoint-suspend-grant-timing.md) §4
+  (CKP-105, C5); a release whose helper predates the event records
+  `reason: no_event` on every cycle, and the report says so;
 - `helper_exec_budget` at start and end, every E.2 reading of the CLI request
   count (CKP-30);
 - the `reservations_released` assertion and `cleanup_receipt` (CKP-31);

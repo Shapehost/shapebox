@@ -89,7 +89,8 @@ type API interface {
 	RestoreSnapshot(ctx context.Context, name, snapshot string) (ForkResult, error)
 	DeleteSnapshot(ctx context.Context, name, snapshot string) error
 	Android(ctx context.Context, machine string, q AndroidRequest) (AndroidOutcome, error)
-	UploadAPK(ctx context.Context, name, machine string, apk []byte, sha256 string) (Upload, error)
+	// UploadAPK streams apk to the new guest workspace file named file.
+	UploadAPK(ctx context.Context, name, machine, file string, apk []byte, sha256 string) (Upload, error)
 	OpenViewer(ctx context.Context, machine, orientation string) (Viewer, error)
 	// RawAccess attempts to create a generic guest exec, file, terminal or
 	// preview session and returns the server's typed rejection.
@@ -117,7 +118,10 @@ type Observer interface {
 	Exposure(ctx context.Context, m MachineRef) (Exposure, error)
 	Clock(ctx context.Context, m MachineRef) (ClockSample, error)
 	Identity(ctx context.Context, m MachineRef) (Identity, error)
+	Privilege(ctx context.Context, m MachineRef) (Privilege, error)
 	Leaks(ctx context.Context, operations []string) (Leaks, error)
+	// CPU samples the runtime's node helper cgroup CPU usage (M6-04 profile).
+	CPU(ctx context.Context, m MachineRef) (CPUSample, error)
 }
 
 // PortProber attempts a TCP connection from the driver's vantage point.
@@ -143,6 +147,9 @@ type Config struct {
 	PreviewDisabled    bool
 	EvidenceDirectory  string
 	KeepOnFailure      bool
+	// M604, when set, adds the M6-04 app set, graphics profile and
+	// concurrent viewer steps.
+	M604 *M604
 }
 
 func (c *Config) defaults() {

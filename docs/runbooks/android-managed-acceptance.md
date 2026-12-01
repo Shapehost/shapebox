@@ -1,4 +1,4 @@
-# Managed Android acceptance (M6-01, M6-02/03/05, M0-10, M0-11)
+# Managed Android acceptance (M6-01, M6-02/03/04/05, M0-10, M0-11)
 
 `cmd/android-acceptance` runs the managed Android acceptance sequence against an
 installed control plane (CP) and one enrolled Android-capable node, through the
@@ -12,6 +12,10 @@ Run it in this order, each as a separate authorized run:
 
 1. `cycles: 2` — M6-01 cold readiness plus the two-cycle managed gate.
 2. `cycles: 100` — M0-10 (the report claims M0-10 only when `cycles >= 100`).
+3. `cycles: 2` with an `m6_04` block — M6-04 representative apps, graphics
+   profile and concurrent viewers (see [M6-04 steps](#m6-04-steps-optional-m6_04-block)).
+   It can be combined with run 1. Run it separately if run 1 has not passed
+   yet, so an app-set finding does not hide an M6-01 result.
 
 `cycles` is limited to 300 so one run stays inside the client's durable request
 budget (1024 request records per state directory; each cycle records three).
@@ -37,10 +41,12 @@ always runs, unless `--keep-on-failure` is given.
 | APK | `M6-02.apk_upload` (file stream), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
 | Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
-| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
+| Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
 | Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must come back in its initial state, which proves RAM state did not survive the cold boundary. The probe state is then set up again. |
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same boot, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed), `M0-10.display`, `M0-10.app_state` (tap count and swipe colour preserved, compared by exact pixel-region digest), `M0-10.input_after_resume` (swipe flips colour for the next cycle), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
+
+With an `m6_04` block, the M6-04 steps below are added to this sequence.
 
 The fork happens while the source is stopped, so only one Android runtime needs
 compute at a time. This keeps the run inside the reviewed managed resource
@@ -58,9 +64,76 @@ Known limits of the evidence. Record these in the report; do not paper over them
 - Public ADB reachability is tested only from the driver's vantage point and only
   for the configured targets.
 - scrcpy is not exercised. The viewer is the signed native RFB policy.
+- `M6-05.privilege_inside_microvm` is a node-side observation at one moment of the
+  negative step. It shows where the privileged container runs; it is not a VMM
+  escape test, and a host container runtime used for an unrelated purpose fails it
+  by design: the managed node runs Docker only inside guests.
 - The probe's state is activity-local: it proves RAM continuity across warm
   resume, not durable app data. Durable state is proved by the installed package
   surviving cold restart and fork.
+
+## M6-04 steps (optional `m6_04` block)
+
+These steps run only when the config has an `m6_04` block. They are added to
+the sequence above, and the tracker tasks then include M6-04. The block names
+one or more **app sets** and selects one per run. The driver reads and
+hash-checks only the APKs of the selected set, but it checks the shape of every
+set (absolute paths, SHA-256 pins). The supported set is an owner decision; see
+[sample apps](../android-sample-apps.md) for the proposal. App kinds:
+
+- `durable`: one of the known AC durable screen v1 fixtures
+  (`com.agentscloud.kotlindurable`, `com.agentscloud.jnidurable`). Any other
+  package is refused at config load.
+- `abi_refused`: an APK with no x86_64 native code. It must be refused before
+  installation.
+
+| Step | Assertions (report `id`) |
+|---|---|
+| App set (after the negative checks; source) | For each `durable` app: `M6-04.app.NAME.apk_upload`/`.apk_install` (installed hash and package equal the pin), `.list`, `.launch`, `.viewer`, `.fresh_record` (a fresh install shows state `none`), `.durable_write` (one tap on the identity band writes generation 1; the screen reads back state `ok`, generation 1 and the expected check byte), `.screenshot`. A failure stops the run before stop/fork/start. For each `abi_refused` app: `M6-04.app.NAME.apk_upload`, `.abi_refused` (a definite refusal whose detail carries `apk_native_abi_unsupported`; a transport failure, an unknown outcome or a refusal without the code fails it), `.not_installed` (package absent from the list). These two are recorded without stopping the run. |
+| Fork (inside the stop/fork/start step, on the fork) | For each durable app: `M6-04.fork.NAME.launch`, `.viewer`, `.durable_retained` (the fork shows exactly the written record: app data copied, as disclosed), `.screenshot` |
+| Cold restart (after `M0-10.cold_package_retained`) | For each durable app: `M6-04.cold.NAME.launch`, `.viewer`, `.durable_retained` (the record survives the clean stop and cold boot), `.screenshot`. Then the probe is relaunched as before. |
+| Graphics profile (after stop/fork/start) | `M6-04.graphics_viewer`, `M6-04.graphics_probe_visible`, `M6-04.graphics_script` (`graphics_swipes` alternating swipes on the probe, each visible within the UI timeout), `M6-04.graphics_cpu` (runtime helper cgroup `cpu.stat` read before and after, on the same cgroup). Measurements: `graphics_swipe_to_frame`, `graphics_frame_interval`, `graphics_node_cpu_cores`. **There is no pass line.** These values describe software rendering on this host; the reviewer reads them, and the driver judges nothing from them. |
+| Concurrent viewers (before the cycles) | `M6-04.concurrent_open` and `M6-04.concurrent_same_state`, once per viewer (`concurrent_viewers` control viewers open at once, all showing the same probe state). `M6-04.concurrent_input_visible`, once per viewer (a swipe through viewer 1 shows on every viewer). `M6-04.concurrent_limit_refused`: one more viewer is refused with a typed 429. This is recorded without stopping the run. |
+
+Choose `concurrent_viewers` as the installed **per-user** desktop stream limit:
+the desktop pool of 8 times `stream_shares.user_percent` (default 25 %, so 2).
+The control plane also allows at most 4 live desktop sessions per sign-in and
+per machine, so values above 4 are refused at config load. If the configured
+value is below the real limit, the extra viewer is admitted and
+`M6-04.concurrent_limit_refused` fails. That is the intended signal that the
+configured value is not the limit.
+
+Config block (add it to the config below; the APK paths are private files):
+
+```json
+"m6_04": {
+  "app_set": "proposed-2026-11-30",
+  "app_sets": {
+    "proposed-2026-11-30": [
+      {"name": "kotlin-durable", "package": "com.agentscloud.kotlindurable", "kind": "durable",
+       "apk": "/ABS/PRIVATE/kotlin-durable.apk", "apk_sha256": "3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d"},
+      {"name": "jni-durable", "package": "com.agentscloud.jnidurable", "kind": "durable",
+       "apk": "/ABS/PRIVATE/jni-durable.apk", "apk_sha256": "0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e"},
+      {"name": "arm-only", "package": "com.agentscloud.armonly", "kind": "abi_refused",
+       "apk": "/ABS/PRIVATE/arm-only.apk", "apk_sha256": "b8d5b2c5b4b23ea301ad25ce5297cef757dc5ceff76583e91ebde1b332e17056"}
+    ]
+  },
+  "graphics_swipes": 20,
+  "concurrent_viewers": 2
+}
+```
+
+Known limits of the M6-04 evidence:
+
+- The durable checks cover a clean stop/start and a fork from a stopped
+  source. They do not cover crash or power loss.
+- `M6-04.app.*.abi_refused` needs the typed pre-install ABI refusal (audit
+  slice M6-S1). Without it the assertion fails, and that failure is correct.
+- The graphics profile is one script on one host. Repeat it before comparing
+  hosts.
+- Each app upload uses its own guest file name
+  (`agents-cloud-acceptance-NAME.apk`), because guest files are never
+  overwritten.
 
 ## Preconditions (all required; stop if any is missing)
 
@@ -100,13 +173,20 @@ Known limits of the evidence. Record these in the report; do not paper over them
    driver. It runs as root (it reads the 0600 helper ownership records and the
    jailer vsock). `--workspace` is the installed helper's runtime-profile
    `workspace`: the directory that holds `fleet/<operation>/persistent-ownership`.
-   Record `sha256sum` of the staged observer script.
+   Record `sha256sum` of the staged observer script. Its `cpu` verb (used only
+   by the M6-04 graphics profile) reads `cpu.stat` of the runtime's helper
+   cgroup after binding to the owned runtime.
 8. **Vantage point.** The driver runs on a lab host that is *not* the node and can
    reach the CP origin and the node's addresses. Configure `external_adb_targets`
    with the node's IPv4 and IPv6 addresses on both ADB ports, for example
    `["192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"]`.
 9. **Toolchain.** Pinned Go 1.27.3 (`GOTOOLCHAIN=local`), per `docs/development.md`.
    The driver host needs no Docker.
+10. **M6-04 only.** The three sample APKs of the pinned `build-a` set in
+    [sample apps](../android-sample-apps.md) (or the set the owner approved),
+    as private files, with the hashes in the `m6_04` block. Do not rebuild
+    them: each build has its own signing identity. Also record the installed
+    `stream_shares` and the `concurrent_viewers` value derived from it.
 
 ## Commands
 
@@ -201,14 +281,17 @@ and the same files. The output directory contains:
   `docs/lab-qualification-report-template.md`, already filled. The gate decision
   is left as **not assessed** for the reviewer.
 - `screenshots/*.png`: native frames of the probe (cold first frame, before and
-  after input). Their SHA-256s are in the report.
+  after input). With `m6_04`, also each durable app when fresh, after the
+  write, on the fork and after cold restart. Their SHA-256s are in the report.
 
 Measurements, which fill the M0-11 Android baseline gaps when reviewed:
 `android_boot_completed` (admission → first node observation past the `android`
 stage, i.e. `sys.boot_completed`), `android_ready`, `android_api_describe`,
 `android_first_frame` (time to first frame), `android_cold_restart_ready`,
 `checkpoint_suspend`, `checkpoint_resume`, `checkpoint_resume_to_frame`,
-`checkpoint_collect`, `fork_restore_running`. Each has min/median/max. p95 is
+`checkpoint_collect`, `fork_restore_running`, and with `m6_04` also
+`graphics_swipe_to_frame`, `graphics_frame_interval` and
+`graphics_node_cpu_cores`. Each has min/median/max. p95 is
 given only with at least 20 samples. All values come from a single run on a
 single host, and the report must say so.
 
@@ -258,14 +341,16 @@ single host, and the report must say so.
 export GOTOOLCHAIN=local
 go test -race ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
 go test ./internal/androidruntime -run TestADBReferencesAreGuestSideOnly
-(cd scripts/lab && python3 -m unittest -v test_android_acceptance_observer.py)
+(cd scripts/lab && python3 -m unittest -v test_android_acceptance_observer.py test_build_android_sample_apks.py)
 ```
 
 The driver tests run the full sequence against fakes. `TestEveryAssertionFailsClosed`
 breaks each assertion on its own and requires that exact assertion to be recorded
 as failed, the run to fail, and teardown to run. `TestEveryAssertionHasAFailureCase`
 fails if a new assertion has no failure case. `TestHundredCyclesClaimsM010AndReportsP95`
-covers the 100-cycle report. Component tests cover the RFB client (handshake,
+covers the 100-cycle report. `TestM604EveryAssertionFailsClosed` and
+`TestM604EveryAssertionHasAFailureCase` do the same for every M6-04 assertion,
+and the durable-screen locator has its own tests. Component tests cover the RFB client (handshake,
 geometry and pixel-format refusal, input bounds), the exposure verdict (each
 violation), the strict observer envelope, and typed-result validation. None of
 these are runtime evidence.
