@@ -158,7 +158,8 @@ func (s *Store) CreateTerminal(ctx context.Context, p auth.Principal, project, m
 	if e = machineInProject(ctx, tx, project, machine); e != nil {
 		return empty, false, e
 	}
-	// Serialize both permanent project quota and per-auth-session capacity.
+	// Serialize the project's live-record bound, its pruned request keys
+	// (BRW-05: the prune takes this lock too) and per-auth-session capacity.
 	if e = execLock(ctx, tx, "terminal-project:"+project); e != nil {
 		return empty, false, e
 	}
@@ -181,6 +182,9 @@ func (s *Store) CreateTerminal(ctx context.Context, p auth.Principal, project, m
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
+	if e = sessionKeyPruned(ctx, tx, "terminal", project, key); e != nil {
+		return empty, false, e
+	}
 	current, e := execRuntime(ctx, tx, project, machine, "")
 	if e != nil {
 		return empty, false, e
@@ -189,11 +193,11 @@ func (s *Store) CreateTerminal(ctx context.Context, p auth.Principal, project, m
 		return empty, false, e
 	}
 	var total, live, authLive int
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM terminal_sessions WHERE project_id=$1),(SELECT count(*) FROM terminal_sessions WHERE machine_id=$2 AND phase<>'closed' AND expires_at>clock_timestamp()),(SELECT count(*) FROM terminal_sessions WHERE auth_session_id=$3 AND phase<>'closed' AND expires_at>clock_timestamp())`, project, machine, p.SessionID).Scan(&total, &live, &authLive)
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM terminal_sessions WHERE project_id=$1 AND `+terminalLive+`),(SELECT count(*) FROM terminal_sessions WHERE machine_id=$2 AND `+terminalLive+`),(SELECT count(*) FROM terminal_sessions WHERE auth_session_id=$3 AND `+terminalLive+`)`, project, machine, p.SessionID).Scan(&total, &live, &authLive)
 	if e != nil {
 		return empty, false, e
 	}
-	if total >= 1024 || live >= 4 || authLive >= 4 {
+	if total >= MaxSessionProjectRecords || live >= 4 || authLive >= 4 {
 		return empty, false, ErrQuotaExceeded
 	}
 	if e = terminalPrincipal(ctx, tx, p, project); e != nil {

@@ -502,6 +502,28 @@ row, column, constraint or trigger. An older control plane cannot start
 against the upgraded database. It was proposed as `0086` and renumbered
 after #821 took that number.
 
+Migration `0088` (session record retention, register BRW-05,
+[session record retention](../session-record-retention.md)) adds the table
+`session_record_tombstones`, the nullable column `file_transfers.ended_at` and
+nine indexes for live counts and the prune walk. On `terminal_sessions`,
+`desktop_sessions`, `file_transfers` and `preview_routes` it adds an insert and
+key-update trigger, `<surface>_tombstoned`, that refuses a pruned record's ID
+or request key (SQLSTATE `23505`, constraint `session_record_tombstoned`), and
+a deferred delete trigger, `<surface>_tombstone_required`, that refuses at
+commit the removal of a row that is live, ended less than 24 hours ago, or has
+no matching tombstone (SQLSTATE `23514`, constraint
+`session_record_tombstone_required`). On `preview_routes` the insert trigger
+and a `BEFORE DELETE` trigger, `preview_route_host_release`, take a per-host
+advisory lock, so a create racing a prune of its host waits and is refused.
+Tombstones refuse `UPDATE`, `DELETE` and `TRUNCATE` (constraint
+`session_record_tombstone_immutable`). The migration
+rewrites no row; rows that ended before it keep a NULL `ended_at` and age from
+their expiry. The upgraded control plane starts pruning on its first
+maintenance pass, 30 days after each record ended unless
+`session_record_retention_seconds` is set. An older control plane cannot start
+against the upgraded database. It was proposed as `0087` and renumbered after
+#850 took that number.
+
 ## Rollback limits
 
 - Scheduled control-plane backup with `custody_identity_file`

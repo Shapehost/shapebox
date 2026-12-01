@@ -5,6 +5,7 @@ package m3purge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -785,6 +786,12 @@ func TestInventoryRefuses(t *testing.T) {
 			e := testEnv(root)
 			os.MkdirAll(root+"/x/tree", 0o700)
 			if err := mk(root + "/x/tree"); err != nil {
+				if name == "nested mount" && errors.Is(err, syscall.EPERM) {
+					// A root without CAP_SYS_ADMIN (an unprivileged container,
+					// such as the lab-host runner) cannot mount; the M5 purge
+					// tool's copy of this fixture skips the same way.
+					t.Skipf("nested mount not testable here: %v", err)
+				}
 				t.Fatal(err)
 			}
 			defer syscall.Unmount(root+"/x/tree/m", 0)
