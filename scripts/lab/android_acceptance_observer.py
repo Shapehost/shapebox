@@ -10,7 +10,7 @@ and never contacts the control plane. Raw identifier values stay on the node;
 only SHA-256 digests are printed.
 
 Usage (all identities are the control plane's machine row fields):
-  android_acceptance_observer.py --workspace DIR readiness|exposure|clock|identity|cpu \
+  android_acceptance_observer.py --workspace DIR readiness|exposure|clock|identity|privilege|cpu \
       --machine ID --owner-operation OP --current-operation OP
   android_acceptance_observer.py --workspace DIR leaks --operation OP [--operation OP ...]
 """
@@ -35,6 +35,14 @@ HELPER_CGROUP_REL = '/system.slice/agents-cloud-helper.service/persistent'
 HELPER_CGROUP = Path('/sys/fs/cgroup' + HELPER_CGROUP_REL)
 RUNTIME_BINARIES = ('jailer', 'firecracker')
 ADB_PORTS = (5555, 5037)
+# Host container-runtime binaries. The Android container runs under the
+# guest's Docker inside the microVM; none of these may run for it on the node.
+CONTAINER_RUNTIMES = ('dockerd', 'docker', 'containerd', 'containerd-shim', 'containerd-shim-runc-v2',
+                      'runc', 'docker-proxy', 'docker-init', 'ctr', 'nerdctl', 'podman', 'conmon', 'crun')
+IMAGE_HEX = '639792975c26fa2920562c5b8dfbb808405f4a6ecce8fb65005e07b484d4d392'
+STATUS_FIELDS = ('Uid', 'Gid', 'Seccomp', 'NoNewPrivs', 'CapEff', 'CapPrm', 'CapBnd')
+MAX_THREADS = 512
+MAX_LISTED = 64
 
 
 def digest(value):
@@ -244,10 +252,95 @@ def leaks(workspace, operations, *, proc=Path('/proc'), cgroups=HELPER_CGROUP, n
             'namespaces': sorted(spaces), 'host_adb_listeners': adb_listeners(host_listeners() if listeners is None else listeners)}
 
 
+def status_fields(raw):
+    """The privilege fields of one /proc/<pid>/task/<tid>/status."""
+    fields = {}
+    for line in raw.splitlines():
+        key, sep, value = line.partition(':')
+        if sep and key in STATUS_FIELDS:
+            fields[key] = value.split()
+    return {'uid': fields.get('Uid', []), 'gid': fields.get('Gid', []),
+            'seccomp': fields.get('Seccomp', [''])[0], 'no_new_privs': fields.get('NoNewPrivs', [''])[0],
+            'cap_eff': fields.get('CapEff', [''])[0], 'cap_prm': fields.get('CapPrm', [''])[0]}
+
+
+def executable(entry):
+    try:
+        return os.path.basename(os.readlink(entry / 'exe'))
+    except OSError:
+        return ''
+
+
+def unified_cgroup(entry):
+    try:
+        for line in (entry / 'cgroup').read_text().splitlines():
+            if line.startswith('0::'):
+                return line[3:]
+    except OSError:
+        pass
+    return ''
+
+
+def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER_CGROUP):
+    """Raw evidence that the Android container's privilege stays inside the
+    jailed microVM: the VMM's per-thread identity, seccomp and capabilities,
+    the helper cgroup's members, host container-runtime processes, host
+    processes naming the Android container, and the guest's own view of the
+    privileged container. The verdict is computed by the driver."""
+    pid = proof['launched']['process']['pid']
+    vmm = proc / str(pid)
+    threads = []
+    for task in sorted((vmm / 'task').iterdir(), key=lambda p: int(p.name))[:MAX_THREADS]:
+        threads.append(status_fields((task / 'status').read_text()))
+    members = []
+    try:
+        listed = (cgroups / operation / 'cgroup.procs').read_text().split()
+    except OSError:
+        listed = []
+    for member in listed[:MAX_LISTED]:
+        members.append({'pid': int(member), 'exe': executable(proc / member)})
+    container = container_id(rt)
+    privileged = inspect_json(rt, '{{json .HostConfig.Privileged}}') if container else None
+    needles = [n for n in (container, CONTAINER, IMAGE_HEX) if n]
+    exclude = lineage(proc, os.getpid())
+    runtimes, android = [], []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or entry.name in exclude or entry.name == str(pid):
+            continue
+        try:
+            argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
+        except OSError:
+            continue
+        name = executable(entry) or (os.path.basename(argv[0]) if argv else '')
+        line = entry.name + ' ' + ' '.join(argv)[:200]
+        if name in CONTAINER_RUNTIMES or name.startswith('containerd-shim'):
+            runtimes.append(line)
+        cgroup = unified_cgroup(entry)
+        if any(n in a for n in needles for a in argv) or (container and container in cgroup):
+            android.append(line)
+    return {
+        'owner_operation': owner,
+        'current_operation': operation,
+        'runtime_uid': proof['prepared']['runtime_uid'],
+        'runtime_gid': proof['prepared']['runtime_gid'],
+        'runtime_network_mode': proof['prepared'].get('network_mode', ''),
+        'ownership_verified': bool(proof.get('launched_process_verified') and proof.get('prepared_resources_verified')),
+        'vmm_pid': pid,
+        'vmm_exe': executable(vmm),
+        'vmm_cgroup': unified_cgroup(vmm),
+        'vmm_threads': threads,
+        'helper_cgroup_members': members,
+        'host_container_runtimes': sorted(runtimes)[:MAX_LISTED],
+        'host_android_processes': sorted(android)[:MAX_LISTED],
+        'guest_container_id': container,
+        'guest_container_privileged': privileged is True,
+    }
+
+
 def parse(argv):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('--workspace', required=True)
-    p.add_argument('verb', choices=('readiness', 'exposure', 'clock', 'identity', 'cpu', 'leaks'))
+    p.add_argument('verb', choices=('readiness', 'exposure', 'clock', 'identity', 'privilege', 'cpu', 'leaks'))
     p.add_argument('--machine')
     p.add_argument('--owner-operation')
     p.add_argument('--current-operation')
@@ -278,6 +371,7 @@ def main(argv=None):
         rt, proof = runtime(a.workspace, a.owner_operation, a.current_operation)
         values = {'readiness': lambda: readiness(rt), 'exposure': lambda: exposure(rt, proof),
                   'clock': lambda: clock(rt), 'identity': lambda: identity(rt),
+                  'privilege': lambda: privilege(rt, proof, a.owner_operation, a.current_operation),
                   'cpu': lambda: cpu(a.current_operation)}[a.verb]()
         body = {'version': 1, 'verb': a.verb, 'machine_id': a.machine, **values}
     sys.stdout.write(json.dumps(body, separators=(',', ':')) + '\n')

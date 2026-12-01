@@ -918,7 +918,7 @@ row change and no grant. The 27 sites:
 - `internal/machines/checkpoint_transition_disposal.go:109`
 - `internal/machines/checkpoint_transition_predecessor_disposal.go:136`
 - `internal/machines/checkpoint_transition_terminal.go:179`
-- `internal/machines/guest_exec.go:88`
+- `internal/machines/guest_exec.go:92`
 - `internal/machines/publication_restore_abort.go:178`
 - `internal/machines/restart.go:63`
 - `internal/machines/snapshot.go:185`

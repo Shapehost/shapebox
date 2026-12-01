@@ -132,8 +132,8 @@ disk, and it is already treated as a fence.
 
 | Path | Why it refuses | Where |
 | --- | --- | --- |
-| Retry `Suspend` | the prior intent for the same source | `internal/hostruntime/persistent_checkpoint_manager.go:108-101` |
-| CP suspend authority | `AuthorizeSuspend` needs state `suspending` and `checkpointFreshSuspend`. That calls `execRuntimeDesired`, which needs `observed_state='running'` and `runtime_current` | `internal/machines/checkpoint_delivery.go:156-186`, `:50-62`; `internal/machines/guest_exec.go:115`, `:134` |
+| Retry `Suspend` | the prior intent for the same source | `internal/hostruntime/persistent_checkpoint_manager.go:108-111` |
+| CP suspend authority | `AuthorizeSuspend` needs state `suspending` and `checkpointFreshSuspend`. That calls `execRuntimeDesired`, which needs `observed_state='running'` and `runtime_current` | `internal/machines/checkpoint_delivery.go:156-186`, `:50-62`; `internal/machines/guest_exec.go:119`, `:138` |
 | CP abort or cancel | `AbortCheckpointResume` admits only `resuming` with a refusal observation, and `CancelCheckpointDiscovery` only `discovering` with no suspend command. Nothing admits `suspending` | `internal/machines/checkpoint_prelaunch.go:199-211`; `internal/machines/checkpoint_cancel.go:69-71` |
 | Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:460-463`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:12-27`; `internal/hostruntime/persistent.go:94`, `:272` |

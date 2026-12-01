@@ -129,7 +129,7 @@ vmctl user exec --project "$P1" --machine "$M1" --request "lw6-<case>" --command
 ```
 
 The argv form, `--command-stdin` and the 30 s default come from
-`cmd/vmctl/user.go:182-200` and `internal/machines/guest_exec.go:21-27`.
+`cmd/vmctl/user.go:185-203` and `internal/machines/guest_exec.go:22-28`.
 Use exec jobs (`vmctl user exec-job-start … --wait`) for any probe longer
 than 25 s. Use a fresh `--request` name per case. Reuse a name only to replay
 exactly the same start.
