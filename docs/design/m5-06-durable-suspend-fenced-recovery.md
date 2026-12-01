@@ -400,7 +400,7 @@ The load request carries only:
 - the vsock and network overrides.
 
 (`internal/vmm/firecracker/client.go:257-282`, called at
-`internal/hostruntime/checkpoint_backend_linux.go:600`.) The machine configuration has only the
+`internal/hostruntime/checkpoint_backend_linux.go:604`.) The machine configuration has only the
 vCPU count, the memory size and SMT (`internal/vmm/firecracker/client.go:140-144`). So the
 saved state carries the CPUID leaves, MSR values and TSC frequency that KVM exposed on S, and
 KVM on T must accept them as they are.

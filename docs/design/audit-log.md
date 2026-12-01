@@ -765,7 +765,7 @@ in a later release.
 | **S6** retention and subjects | Partition management, `audit.prune`, side-table expiry, capacity line | PG: prune keeps the chain verifiable from the checkpoint at `B-1` when `B` is the first row of a partition; prune refuses with a failed last export; side-table expiry keeps `pass`; a tampered side-table value gives `fail` `commitment_mismatch` |
 | **S7** (optional) external sink | Outbox-style shipper from `audit_events` in `seq` order to the chosen sink, at-least-once, dedupe by `seq` | Shipper crash and restart produces no gap and no reorder in the sink; verifier `--anchor-url` against the sink copy |
 
-The threat model (`docs/security/threat-model.md:120`, `:210`) and the register row are
+The threat model (`docs/security/threat-model.md:120`, `:211`) and the register row are
 updated by the slice that closes each part, not by this design.
 
 ## 7. Open HUMAN questions
