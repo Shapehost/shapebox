@@ -176,18 +176,29 @@ var canonicalBoot = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[8
 // clears both.
 var acceptedBoot, acceptedBootSHA256 string
 
+// TakesAcceptedBoot reports whether plan and apply of the selected
+// installation take the coordinator-accepted boot and its acceptance digest:
+// exactly when the selected abandon shape has a post-reset (cold) form. It is
+// the one rule for both sides: AcceptBoot refuses the pair whenever it is
+// false, and lab-m5-teardown requires the pair for plan and apply whenever it
+// is true (and only then), so argument parsing and AcceptBoot cannot
+// disagree (M-D's r4 dd5c5150… required the pair for every --abandon while
+// AcceptBoot refused it for w5ppp-i5).
+func TakesAcceptedBoot() bool { return coldForm() != nil }
+
 // AcceptBoot records the coordinator-accepted boot of the selected
 // installation's post-reset shape and the SHA-256 of the written acceptance
 // (the text file in the window's evidence). It refuses for every shape
-// without a cold form (the success path, w3c-f4, w5-i2, w3pp-e4: each runs
-// on its pinned boot), a value that is not a canonical boot UUID, a retired
-// boot, the installation boot, an acceptance digest that is not 64 lowercase
-// hex digits, and a second, different acceptance.
+// without a cold form (the success path, w3c-f4, w5-i2, w3pp-e4, w5ppp-i5:
+// each runs on its pinned boot; TakesAcceptedBoot), a value that is not a
+// canonical boot UUID, a retired boot, the installation boot, an acceptance
+// digest that is not 64 lowercase hex digits, and a second, different
+// acceptance.
 func AcceptBoot(boot, acceptanceSHA256 string) error {
 	if selected == nil {
 		return errors.New("no installation selected")
 	}
-	if coldForm() == nil {
+	if !TakesAcceptedBoot() {
 		name := "the success path"
 		if a := m5Abandon(); a != nil {
 			name = "abandon shape " + a.Name
