@@ -25,6 +25,9 @@ type Store struct {
 	retiredExecutionKeys []string
 	// execJobMaxRuntime is the configured job runtime maximum (0: default).
 	execJobMaxRuntime time.Duration
+	// sessionRetention keeps ended session records (0: default); see
+	// session_retention.go.
+	sessionRetention time.Duration
 }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }

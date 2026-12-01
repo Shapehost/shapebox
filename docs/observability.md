@@ -86,7 +86,7 @@ read-only.
 | `agents_cloud_database_table_rows_estimated` | gauge | `table`: planner row estimate `pg_class.reltuples`; absent before the table's first `ANALYZE` |
 | `agents_cloud_database_table_stats_age_seconds` | gauge | `table`: seconds since the last `ANALYZE` or autoanalyze, so the age of the estimate; absent when never analyzed |
 | `agents_cloud_outbox_alert_table_bytes` | gauge | —: the configured `outbox_alert_table_bytes`; NaN while unset, so `AgentsCloudOutboxTableLarge` is off |
-| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, metrics_snapshot) |
+| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, session_record_retention, metrics_snapshot) |
 | `agents_cloud_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
 | `agents_cloud_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
 | `agents_cloud_build_info` | gauge | `component`, `version`, `revision`, `go_version` |

@@ -291,6 +291,59 @@ class RelocatedTeardownR4(Relocated):
             self.assertIn('tool_ran', r.stdout)
             self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
 
+    def test_run_argv_parses_in_the_built_tool(self):
+        """The payload's exact argv, exec'd into the real r4 binary.
+
+        M-D's r4 dd5c5150… refused this payload's w5ppp-i5 plan at argument
+        parsing ('plan requires --accepted-boot-id'); test_run_execs_the_pinned_tool
+        only saw the argv. Here the staged tool is a wrapper that records the
+        argv and execs LAB_M5_TEARDOWN_BIN (lab-m5-teardown built from this
+        checkout: `go build -o "$LAB_M5_TEARDOWN_BIN" ./cmd/lab-m5-teardown`).
+        The tool must refuse only after parsing: at the host adapter when not
+        root, or, as root, at the pending values or the absent stage
+        /opt/agents-cloud-lab (so as root this refuses to run where that exists).
+        Skipped without LAB_M5_TEARDOWN_BIN (the Mac has no Go toolchain).
+        """
+        tool_bin = os.environ.get('LAB_M5_TEARDOWN_BIN', '')
+        if not tool_bin:
+            self.skipTest('LAB_M5_TEARDOWN_BIN not set (lab-host runner only)')
+        root = os.geteuid() == 0
+        if root and os.path.lexists('/opt/agents-cloud-lab'):
+            self.skipTest('root on a host with /opt/agents-cloud-lab: the real tool would plan against it')
+        s = self.at(STAGE)
+        (s / 'teardown-r4').mkdir(parents=True, mode=0o700, exist_ok=True)
+        os.chmod(s, 0o700)
+        tool = s / 'teardown-r4' / 'lab-m5-teardown'
+        self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\nexec "$LAB_M5_TEARDOWN_BIN" "$@"\n' % self.log, 0o500)
+        digest = sha(tool)
+        parse_refusals = ('usage:', 'invalid arguments', 'unknown mode', ' requires --', ' does not accept --', 'go together',
+                          '--abandon must name', 'an accepted boot is an input', 'a loss decision is an input',
+                          '--database must be keep or drop')
+        for values in ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5'},
+                       {'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5ppp-i5'},
+                       {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'},
+                       {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
+                       {'ACTION': 'apply', 'MANIFEST_SHA': H64}):
+            with self.subTest(values=values):
+                r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)], LAB_M5_TEARDOWN_BIN=tool_bin)
+                argv = Path(str(self.log) + '.argv').read_text().splitlines()
+                self.assertEqual(argv[0], values['ACTION'])
+                self.assertEqual('ABANDON' in values, '--abandon' in argv)
+                self.assertNotIn('--accepted-boot-id', argv)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                err = r.stderr.strip()
+                self.assertTrue(err.startswith('lab-m5-teardown: ') and '\n' not in err, err)
+                for p in parse_refusals:
+                    self.assertNotIn(p, err, 'refused at argument parsing')
+                if not root:
+                    self.assertIn(err, ('lab-m5-teardown: root required', 'lab-m5-teardown: Linux lab host required'))
+                elif 'ABANDON' not in values:
+                    self.assertIn('still pending', err)  # the success path's W5‴ counts stay pending
+                else:
+                    self.assertIn('/opt/agents-cloud-lab', err)
+                    if values['ACTION'] == 'plan':
+                        self.assertIn('ABANDON w5ppp-i5', r.stdout)
+
     def test_observe_requires_its_values(self):
         for values, text in (({}, 'DB must be prepended'), ({'DB': 'keep'}, 'CP_ID must be prepended'),
                              ({'DB': 'keep', 'CP_ID': '987'}, 'FREE_BEFORE must be prepended'),
