@@ -469,9 +469,6 @@ func inventoryPathRefusal(name string) error {
 		if inventoryTransitionFamily(parts[2]) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
 		}
-		if parts[2] == persistentDeletionFamily {
-			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: name}
-		}
 		if parts[2] == checkpointCleanupFamily {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointCleanupHistory, Path: name}
 		}
@@ -507,7 +504,10 @@ func inventorySupportedFamily(name string) bool {
 		restoreMarkerName, restorePreparedMarkerName, importMarkerName, importPreparedMarkerName, importDisksMarkerName, importAllocationFamily,
 		// The restricted warm resume's rebind journal (CKP-06 N2,
 		// reboot_inventory_checkpoint_network_linux.go).
-		checkpointNetworkFamily:
+		checkpointNetworkFamily,
+		// A completed machine delete (CKP-99, CKP-06 D1,
+		// reboot_inventory_deletions_linux.go).
+		persistentDeletionFamily:
 		return true
 	}
 	return false
@@ -700,6 +700,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
+	// A completed delete (CKP-99, CKP-06 D1), first: a deleted owner may
+	// hold only the version 1 families, so any other history refuses
+	// deleted_owner_history before its own adapter runs.
+	deleted, e := s.inspectDeletion(owner, routes, stops, restarts)
+	if e != nil {
+		return e
+	}
 	// Restore and import records (CKP-06 R1), before the route closure, so
 	// an unfinished restore refuses with its typed reason.
 	if e := s.inspectRestore(q, owner, routes, prepared); e != nil {
@@ -782,7 +789,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 		// A collected runtime, a disposed ordinary failed copy or a runtime
 		// removed by a completed ordinary cleanup is absent.
-		retired := retiredResumes[id] || ordinary.runtimeRemoved(id) || cleaned.removed(id)
+		retired := retiredResumes[id] || ordinary.runtimeRemoved(id) || cleaned.removed(id) || deleted.removed(id)
 		for _, phases := range restarts {
 			record := phases[".intent.json"]
 			if record.Spec.PreviousOperationID == id && len(phases) == 5 {

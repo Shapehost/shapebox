@@ -436,13 +436,18 @@ func startCheckpointPersistentSession(ctx context.Context, p Profile, id, comman
 	return copyCheckpointPayloadAndBoot(ctx, p, id, commandSHA, m, files, nil)
 }
 
+// transitionLaunchCompatibility is CurrentCheckpointCompatibility in the
+// product. Only package tests replace it, to drive the real guarded boot on a
+// host whose Firecracker binaries are fixtures (CKP-108 D3).
+var transitionLaunchCompatibility = CurrentCheckpointCompatibility
+
 // The retained descriptors are supplied by the verified preparation session.
 // There is no path reopen or caller-controlled artifact root on this entry.
 func startTransitionCheckpointPinned(ctx context.Context, p Profile, c TransitionResumeCommand, pins *transitionPayloadPins, beforeSpawn func(context.Context) error) (persistentBackend, error) {
 	if !c.Valid() || pins == nil || beforeSpawn == nil || c.ProfileSHA256 != profileHash(p) || c.Manifest.Resources != p.RuntimeShape() || !checkpointProfileMatches(p, c.Manifest) {
 		return nil, ErrInvalid
 	}
-	current, err := CurrentCheckpointCompatibility(ctx, p)
+	current, err := transitionLaunchCompatibility(ctx, p)
 	if err != nil || current != c.CurrentCompatibility {
 		return nil, ErrRecoveryRequired
 	}
@@ -570,6 +575,8 @@ type checkpointPauser interface {
 // snapshot create carry host-authored details for the helper's suspend
 // failure event (W3″: a cut snapshot create left no helper reason).
 func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(context.Context) error, outputsAbsent func() error, paths firecracker.SnapshotPaths) error {
+	timer := suspendTimerFrom(ctx)
+	timer.enter(SuspendStagePause)
 	if e := client.Pause(ctx); e != nil {
 		return withHostDetail("checkpoint pause", e)
 	}
@@ -579,9 +586,11 @@ func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(
 	if e := outputsAbsent(); e != nil {
 		return e
 	}
+	timer.enter(SuspendStageSnapshotCreate)
 	if e := client.CreateFullSnapshot(ctx, paths); e != nil {
 		return withHostDetail("checkpoint snapshot create", e)
 	}
+	timer.enter(SuspendStageCaptureCopy)
 	return nil
 }
 

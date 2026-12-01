@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "kind": "android-sample-apk-reproducibility",
+  "builder_sha256": "006f293c0d98195a8a7f2e65b19ee78a9764576417b58f9d112ff4073e07d037",
+  "pinned_build": "build-a",
+  "builds": {
+    "build-a": {
+      "kotlin-durable": {
+        "payload_sha256": "65d0ee232d26b6126ece7715da52e52791a1696e2895d19f5cd251632b34c9aa",
+        "apk_sha256": "3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d",
+        "apk_bytes": 671948
+      },
+      "jni-durable": {
+        "payload_sha256": "b66e66425ef31d982eac08212320159d391332c5e6871b7e69442ab92e8d09e1",
+        "apk_sha256": "0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e",
+        "apk_bytes": 12565
+      },
+      "arm-only": {
+        "payload_sha256": "3b5f3197565111b355ab4d30831e9930fb64ccf9606b52edf1c7233364b8a0fd",
+        "apk_sha256": "b8d5b2c5b4b23ea301ad25ce5297cef757dc5ceff76583e91ebde1b332e17056",
+        "apk_bytes": 8544
+      }
+    },
+    "build-b": {
+      "kotlin-durable": {
+        "payload_sha256": "65d0ee232d26b6126ece7715da52e52791a1696e2895d19f5cd251632b34c9aa",
+        "apk_sha256": "56c0813adf6a0552cd1d875864c2b797594af0b25ef7de81264684742575437b",
+        "apk_bytes": 671948
+      },
+      "jni-durable": {
+        "payload_sha256": "b66e66425ef31d982eac08212320159d391332c5e6871b7e69442ab92e8d09e1",
+        "apk_sha256": "6df9b336f05a0c8575c72230a7e212781546d0b8978ddf6f3b323d05d6e18368",
+        "apk_bytes": 12565
+      },
+      "arm-only": {
+        "payload_sha256": "3b5f3197565111b355ab4d30831e9930fb64ccf9606b52edf1c7233364b8a0fd",
+        "apk_sha256": "bb110965f1378077feb22d539cfc44f4f40756a97dd54908a4f8996579fdd9af",
+        "apk_bytes": 8544
+      }
+    }
+  },
+  "payload_identical": true,
+  "signed_identical": false,
+  "note": "Each build signs with a new disposable key, so signed APK hashes differ by design; the unsigned aligned payload is identical. Pin the build-a signed APKs."
+}

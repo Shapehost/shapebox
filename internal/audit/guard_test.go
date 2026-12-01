@@ -42,8 +42,8 @@ var operationSites = map[string]string{
 	"internal/machines/publication_restore.go machine.restore.publication":                                               "pending: publication restore (issuer recorded), slice S4",
 	"internal/machines/publication_cancel.go snapshot.publish.cancel":                                                    "publication.cancel",
 	"internal/machines/publication_cancellation.go snapshot.publish.cancel":                                              "publication.cancel via internal/machines/publication_cancel.go requestPublicationCancellation",
-	"internal/machines/checkpoint.go machine.suspend":                                                                    "pending: suspend (issuer recorded), slice S4",
-	"internal/machines/checkpoint_resume.go machine.resume":                                                              "pending: resume (issuer recorded), slice S4",
+	"internal/machines/checkpoint.go machine.suspend":                                                                    "machine.suspend",
+	"internal/machines/checkpoint_resume.go machine.resume":                                                              "machine.resume",
 	"internal/machines/checkpoint_collect.go machine.checkpoint.collect":                                                 "checkpoint.dispose",
 	"internal/machines/checkpoint_cold.go machine.checkpoint.cold-recover":                                               "checkpoint.cold_recover",
 	"internal/machines/checkpoint_cold_disposal.go machine.checkpoint.cold-dispose":                                      "checkpoint.dispose",
@@ -68,6 +68,7 @@ var operationSites = map[string]string{
 	"internal/machines/checkpoint_transition_disposal.go machine.checkpoint-transition-disposal":                         "checkpoint.transition",
 	"internal/machines/reboot_collection.go machine.reboot.collect":                                                      "reboot.collect",
 	"internal/machines/reboot_cleaned_owner.go machine.reboot.collect":                                                   "reboot.collect",
+	"internal/machines/reboot_deleted_owner.go machine.reboot.collect":                                                   "reboot.collect",
 }
 
 // operationInsert matches an operations insert in any letter case and

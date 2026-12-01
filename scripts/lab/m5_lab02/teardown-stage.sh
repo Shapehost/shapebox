@@ -1,7 +1,7 @@
 # lab02 QGA payload (one send per WHAT; runbook M-C, or M in W6): stage the pinned
 # teardown tool revision r4 (lab-m5-teardown, gap G10) for the M5
 # installed-transition installation. Prepend:
-#   WHAT=dirs     create root 0700 .../m5-teardown-20261127 and its teardown-r4/;
+#   WHAT=dirs     create root 0700 .../m5-teardown-20261130 and its teardown-r4/;
 #                 refuses an existing stage
 #   WHAT=replace  restage an unused stage (a plan that refused wrote no
 #                 manifest): the stage holds only teardown-r4/ with at most a
@@ -24,10 +24,10 @@ case "${WHAT-}" in dirs|replace|binary|decision) ;; *) refuse 'WHAT must be prep
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
-S=/opt/agents-cloud-lab/m5-teardown-20261127
+S=/opt/agents-cloud-lab/m5-teardown-20261130
 B=$S/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='49f6cfa3c10ed8567a72a31fd3f147822fa1869b8c83ae1e72b04874b79f8761'
+TEARDOWN_SHA='<pinned at merge>'
 # The r4 binaries an earlier reviewed pin staged, or pinned for staging, that
 # an unused stage may hold: 3b1c5a40… (#788's merge 522e1e30, left by the
 # refused 28 November M-C r2 attempt), 853f12d1… (#810's merge 6af00a44,
