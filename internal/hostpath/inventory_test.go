@@ -40,7 +40,7 @@ var tables = inventoryTables{
 		"d03teardown":           "one-run lab teardown tool: compiled-in specs and its own root-owned manifest (LAB register)",
 		"m3purge":               "one-run lab purge tool: compiled-in purge spec and its own root-owned plan (LAB register)",
 		"m5purge":               "one-run lab purge tool: compiled-in purge spec and its own root-owned plan; fd-relative O_NOFOLLOW removal (LAB register)",
-		"hostpath/hostpathtest": "SEC-16/SEC-65 test harness, imported only by _test.go files: every root is a t.TempDir() layout the test builds",
+		"hostpath/hostpathtest": "SEC-16/SEC-65 test harness, imported only by _test.go files: every root is a layout the test builds in a fresh t.TempDir(), or, for a root run whose TMPDIR has an unprotected ancestor, in a fresh private directory under the home directory",
 	},
 	reviewedValidators: map[string]string{
 		"release.validPath":      "relative release path: 1-100 bytes of [A-Za-z0-9._+-/], no leading '/', every component non-empty and not '.' or '..'",

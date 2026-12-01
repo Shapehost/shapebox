@@ -235,9 +235,9 @@ Configuration (strict JSON; all fields optional; a `stream` block without
   `max(interval, session_duration / (max_transfers - 1))` apart.
 - `row_budget` (default `900`, at most `1024`) caps the control-plane rows
   the run creates per kind: one per terminal or desktop session, and
-  `max_transfers` reserved per file session. A project retains at most
-  1,024 terminal sessions, 1,024 desktop sessions and 1,024 file transfers,
-  closed ones included, and no source path deletes them. Once a kind's next
+  `max_transfers` reserved per file session. A project holds at most 1,024
+  live records of each kind; ended ones stop counting and are pruned later
+  ([session record retention](../session-record-retention.md)). Once a kind's next
   session would pass its budget, the harness stops picking that kind; when
   no kind fits, a `stream` pick falls back to `create`. Use a fresh soak
   project per run.
@@ -288,9 +288,9 @@ Limits of the stream action:
   workspace: the guest refuses to replace a name and has no delete. Deleting
   the machine releases it.
 - At most 4 terminal and 4 desktop sessions are live per login and per
-  machine (`internal/machines/terminal_session.go:196`,
-  `internal/machines/desktop.go:204`), and a node takes at most 2 active
-  file transfers (`internal/machines/file_stream.go:185`). All workers share
+  machine (`internal/machines/terminal_session.go:200`,
+  `internal/machines/desktop.go:208`), and a node takes at most 2 active
+  file transfers (`internal/machines/file_stream.go:193`). All workers share
   one login, so more concurrent sessions of a kind than that fail with an
   `api_<code>` refusal (for example `api_quota_exceeded`).
 - Every file transfer admission writes one request file in the client state

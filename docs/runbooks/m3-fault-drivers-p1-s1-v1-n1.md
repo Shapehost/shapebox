@@ -349,7 +349,7 @@ follows.
   refuses every new `prepare` while any transfer is neither released nor
   committed (`internal/guestfilestream/engine_linux.go:427`). That matches the
   control plane's own admission bound of one active transfer per machine
-  (`internal/machines/file_stream.go:185`), and the control plane's cleanup
+  (`internal/machines/file_stream.go:193`), and the control plane's cleanup
   loop releases a transfer its client abandons
   (`internal/httpapi/file_stream.go:509-528`). Only a transfer opened directly
   on the bridge, as P1 does, bypasses that cleanup; the guest's own sweep

@@ -1074,7 +1074,7 @@ durable disks remains a later extension (§11).
 - an old S in C2 is revoked and receives nothing;
 - the new states appear only in `machines` and `machine_checkpoints` rows that the strictly
   decoded node responses never carry for M′ or K. A response for M (on S) that carries a state
-  is a CLI read, where the state field is a plain string (`internal/machines/types.go:91`).
+  is a CLI read, where the state field is a plain string (`internal/machines/types.go:94`).
 
 ### 5.2 Target pull and verification
 
@@ -1369,8 +1369,8 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | Mixed DCM versions | a reader refuses an unknown DCM version or `protection.mode` (§2.5) |
 
 **Migrations.** Numbering is tentative. The first takes the next free number at merge time,
-which is `0088` or later: #850 took `migrations/0087_checkpoint_suspend_failure.sql` after the
-base's `0086_reboot_deleted_owner_collection.sql`. Each slice that needs schema carries its own:
+which is `0089` or later: #850 took `migrations/0087_checkpoint_suspend_failure.sql` and #877
+took `migrations/0088_session_record_retention.sql`. Each slice that needs schema carries its own:
 
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);
