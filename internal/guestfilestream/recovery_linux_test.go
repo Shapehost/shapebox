@@ -915,6 +915,9 @@ func TestRecoveryFailsClosedOnAmbiguousEntries(t *testing.T) {
 		{"foreign-pending", "commit.json.pending", JournalForeignRecord, func(t *testing.T, dir string, c Command) {
 			os.WriteFile(filepath.Join(dir, "commit.json.pending"), foreign(t, c), 0600)
 		}},
+		{"foreign-final", "commit.json", JournalForeignRecord, func(t *testing.T, dir string, c Command) {
+			os.WriteFile(filepath.Join(dir, "commit.json"), foreign(t, c), 0600)
+		}},
 		{"oversized", "commit.json.pending", JournalUnreadable, func(t *testing.T, dir string, c Command) {
 			os.WriteFile(filepath.Join(dir, "commit.json.pending"), append([]byte("{"), bytes.Repeat([]byte(" "), MaxMetadataBytes)...), 0600)
 		}},
