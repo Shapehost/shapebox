@@ -181,6 +181,10 @@ class FakeBridge:
             c.sendall(b'OK 1073741824\n')
             raw = self.meta(c)
             if not self.valid(raw):
+                if 'hang_meta' in self.flaws:
+                    time.sleep(2)  # stays open and silent past the payload's wait
+                elif 'rst_meta' in self.flaws:
+                    c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
                 return
             self.handle(c, raw)
         except (EOFError, ValueError, OSError, KeyError):
@@ -471,6 +475,105 @@ class P1Run(unittest.TestCase):
                 self.assertEqual(b.published, {})
                 b.close()
 
+    def run_quick(self):
+        # The payload waits WAIT_S (8 s) for a close; shorten it for the silent-guest cases.
+        p = subprocess.Popen([BASH, '-c', self.r.compose('p1-guest-parser.sh', self.values).replace('WAIT_S = 8.0', 'WAIT_S = 0.5')],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.r.env)
+        out, err = p.communicate(timeout=120)
+        return p.returncode, out, err
+
+    def fresh(self, flaws=()):
+        shutil.rmtree(str(self.r.root / 'run'), True)
+        if self.sock.exists():
+            self.sock.unlink()
+        b = self.bridge(flaws)
+        return b
+
+    def test_a_silent_open_guest_is_not_a_refusal(self):
+        b = self.fresh({'hang_meta'})
+        code, out, err = self.run_quick()
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict']), (3, 'check_FAILED'), (out, err))
+        meta = [c for c in d['cases'] if c['case'].startswith('meta_')]
+        self.assertEqual(len(meta), 8)
+        # The fake hangs only on frames that parse but fail the request check.
+        hung = {'meta_unknown_field', 'meta_unknown_operation', 'meta_wrong_version', 'meta_expired_request'}
+        self.assertEqual({c['case'] for c in meta if not c['ok'] and c['reply'] == 'bytes_or_open'}, hung, meta)
+        b.close()
+
+    def test_a_reset_after_malformed_metadata_is_a_refusal(self):
+        b = self.fresh({'rst_meta'})
+        code, out, err = self.run_quick()
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict'], d['cases_ok']), (0, 'guest_refused', 16), (out, err))
+        b.close()
+
+    def test_acceptance_seen_only_by_lookup_or_only_by_the_final_frame(self):
+        for only in ('lookup', 'final'):
+            with self.subTest(only=only):
+                b = self.fresh({'digest'})
+
+                def one_signal(c, q, orig=b.handle, only=only):
+                    name = (q.get('command') or {}).get('name', '')
+                    if not name.endswith('wrong-digest'):
+                        return orig(c, q)
+                    if q['operation'] == 'commit':
+                        return  # never a commit reply: the commit alone must not carry the verdict
+                    if q['operation'] == 'lookup' and only == 'final':
+                        return b.reply(c, q, status={'command': q['command'], 'state': 'absent'})
+                    if q['operation'] == 'write' and only == 'lookup':
+                        t = b.transfers[q['command']['transfer_id']]
+                        b.reply(c, q)
+                        if b.receive(c, q['descriptor']):
+                            t['state'] = 'prepared'  # accepted, but no final frame is sent
+                        return
+                    return orig(c, q)
+                b.handle = one_signal
+                code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+                d = doc_of(out)
+                self.assertEqual((code, d['verdict']), (3, 'UNEXPECTED_ACCEPT'), (only, out, err))
+                case = [c for c in d['cases'] if c['case'] == 'stream_wrong_digest'][0]
+                self.assertEqual((case['accepted_malformed'], case['commit_reply'], case['release']), (True, 'none', 'released'))
+                self.assertEqual(case['final'] if only == 'final' else case['lookup'], 'prepared')
+                self.assertEqual(case['lookup'] if only == 'final' else case['final'], 'absent' if only == 'final' else 'none')
+                b.close()
+
+    def test_a_reserved_prepare_without_a_descriptor_is_released(self):
+        for target in ('control', 'stream-truncated'):
+            with self.subTest(target=target):
+                b = self.fresh()
+
+                def bare(c, q, orig=b.handle, target=target):
+                    if q['operation'] == 'prepare' and q['command']['name'].endswith(target):
+                        b.transfers[q['command']['transfer_id']] = {'state': 'intent', 'cmd': q['command']}
+                        return b.reply(c, q, status={'command': q['command'], 'state': 'reserved'})
+                    return orig(c, q)
+                b.handle = bare
+                code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+                d = doc_of(out)
+                if target == 'control':
+                    self.assertEqual((code, d['verdict'], d['control']['release']), (4, 'control_FAILED', 'released'), (out, err))
+                else:
+                    self.assertEqual((code, d['verdict']), (3, 'check_FAILED'), (out, err))
+                    case = [c for c in d['cases'] if c['case'] == 'stream_truncated'][0]
+                    self.assertEqual((case['ok'], case['error'], case['release']), (False, 'prepare reserved', 'released'))
+                    self.assertEqual(d['cases_ok'], 15)
+                self.assertTrue(all(v['state'] in ('released', 'committed') for v in b.transfers.values()), b.transfers)
+                b.close()
+
+    def test_the_lookup_control_must_answer_absent(self):
+        b = self.fresh()
+
+        def present(c, q, orig=b.handle):
+            if q['operation'] == 'lookup' and q['command']['name'].endswith('-lookup'):
+                return b.reply(c, q, status={'command': q['command'], 'state': 'prepared'})
+            return orig(c, q)
+        b.handle = present
+        code, out, err = self.r.run('p1-guest-parser.sh', self.values)
+        d = doc_of(out)
+        self.assertEqual((code, d['verdict']), (3, 'check_FAILED'), (out, err))
+        self.assertEqual([(c['case'], c['state']) for c in d['cases'] if not c['ok']], [('lookup_without_fault', 'prepared')])
+
     def test_control_prepare_refused_sends_no_release(self):
         b = self.bridge()
 
@@ -501,6 +604,8 @@ if a == ['-f', '-']:
     open(os.path.join(fake, 'ruleset.txt'), 'w').write(text)
     if os.environ.get('NFT_FAIL_ADD'):
         sys.exit(1)
+    if os.environ.get('NFT_FAIL_ADD_KEEP'):  # a non-zero exit although the table was created
+        json.dump({'packets': 0}, open(st, 'w')); sys.exit(1)
     json.dump({'packets': 0}, open(st, 'w')); sys.exit(0)
 if a[:3] == ['-j', 'list', 'table'] and a[3:] == ['inet', 'agents_cloud_drill']:
     if not os.path.exists(st):
@@ -529,7 +634,7 @@ fi
 if [ -n "${SIGNAL_AFTER_STOP-}" ] && [ -e "$FAKE/stopped" ] && [ ! -e "$FAKE/signalled" ]; then
   touch "$FAKE/signalled"; kill -TERM "$PPID"
 fi
-printf 'MainPID=%s\nActiveState=%s\nSubState=running\nNRestarts=0\n' "${NODE_PID:-700}" "${NODE_STATE:-active}"
+printf 'MainPID=%s\nActiveState=%s\nSubState=%s\nNRestarts=0\n' "${NODE_PID:-700}" "${NODE_STATE:-active}" "${NODE_SUB:-running}"
 '''
 
 FAKE_SYSTEMD_RUN = r'''#!/bin/sh
@@ -658,11 +763,12 @@ class N1(unittest.TestCase):
 
     def test_refusals_write_nothing(self):
         cases = [({'NODE_PID': '0'}, 'not active/running'), ({'NODE_STATE': 'inactive'}, 'not active/running'),
+                 ({'NODE_SUB': 'reloading'}, 'not active/running'), ({'NODE_PID': '7x'}, 'not active/running'),
                  ({'SS_PORT': '9999'}, 'no established connection'), ({'SS_PEER': '127.0.0.2'}, 'no established connection'),
                  ({}, 'outside the node unit')]
         for i, (extra, why) in enumerate(cases):
             with self.subTest(why=why):
-                if i == 4:
+                if i == 6:
                     self.proc(900, 61002, 'user@1000.service')
                 p = self.fast(extra=extra)
                 out, _ = p.communicate(timeout=60)
@@ -754,10 +860,14 @@ class N1(unittest.TestCase):
         self.assertTrue((self.r.fake / 'table.json').exists())
 
     def test_failed_add_still_removes(self):
-        p = self.fast(extra={'NFT_FAIL_ADD': '1'})
-        out, _ = p.communicate(timeout=60)
-        d = doc_of(out)
-        self.assertEqual((p.returncode, d['verdict']), (4, 'add_FAILED'))
+        for flag in ('NFT_FAIL_ADD', 'NFT_FAIL_ADD_KEEP'):
+            with self.subTest(flag=flag):
+                shutil.rmtree(str(self.r.root / 'run'), True)
+                p = self.fast(extra={flag: '1'})
+                out, _ = p.communicate(timeout=60)
+                d = doc_of(out)
+                self.assertEqual((p.returncode, d['verdict'], d['removed'], d['add']), (4, 'add_FAILED', 'verified', 'add_failed'), out)
+                self.assertFalse((self.r.fake / 'table.json').exists())
 
     def test_signal_during_hold_removes_and_exits_4(self):
         p = self.r.popen('n1-node-partition.sh', self.values)

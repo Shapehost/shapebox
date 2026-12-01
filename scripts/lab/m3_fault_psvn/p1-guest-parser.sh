@@ -263,6 +263,12 @@ def state_of(r):
     return st.get('state') if isinstance(st, dict) else None
 
 
+def descriptor_of(r):
+    st = r.get('status') if isinstance(r, dict) else None
+    d = st.get('descriptor') if isinstance(st, dict) else None
+    return d if isinstance(d, dict) else None
+
+
 def control_op(op, c, descriptor=None):
     r = exchange(frame(request(op, command=c, descriptor=descriptor)))
     return r if accepted(r, op) else None
@@ -318,10 +324,10 @@ c = command('control', data)
 reserved = False
 try:
     p = control_op('prepare', c)
-    desc = (p or {}).get('status', {}).get('descriptor') if p else None
-    if state_of(p) != 'reserved' or not isinstance(desc, dict):
+    reserved = state_of(p) == 'reserved'  # the guest holds a transfer from here on
+    desc = descriptor_of(p)
+    if not reserved or not isinstance(desc, dict):
         raise Transport('control prepare: %s' % state_of(p))
-    reserved = True
     head, final = write(c, desc, frames(data) + chunk(len(data), b''), half_close=False)
     if not isinstance(final, dict) or final.get('state') != 'prepared':
         raise Transport('control write did not reach prepared')
@@ -395,11 +401,10 @@ def stream_case(name, payload, claimed=None, tweak=None):
     prepared, rel = False, None
     try:
         p = control_op('prepare', c)
-        desc = (p or {}).get('status', {}).get('descriptor') if p else None
-        if state_of(p) != 'reserved' or not isinstance(desc, dict):
-            record(name, False, error='prepare %s' % state_of(p))
-            return
-        prepared = True
+        prepared = state_of(p) == 'reserved'  # the guest holds a transfer from here on
+        desc = descriptor_of(p)
+        if not prepared or not isinstance(desc, dict):
+            raise Transport('prepare %s' % state_of(p))
         head, final = write(c, tweak(desc) if tweak else desc, payload(data))
         got = final.get('state') if isinstance(final, dict) else None
         look = control_op('lookup', c)
