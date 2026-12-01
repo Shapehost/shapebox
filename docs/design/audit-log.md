@@ -102,13 +102,13 @@ stop application bugs, not the role that owns the table.
 | User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:16` (operation `machine.checkpoint.cancel`, `:113`); resume abort `checkpoint_prelaunch.go:147` (`machine.checkpoint.abort`, `:224`); checkpoint machine delete `checkpoint_cleanup.go:17` (`machine.checkpoint.delete`, `:228`); publication-restore abort `publication_restore_abort.go:133` (`machine.restore.abort`, `:213`); exec job cancel `guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
 | Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
-| Terminal session open | `internal/machines/terminal_session.go:217` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
+| Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
 | Terminal attach and detach | `internal/machines/terminal_ticket.go:208`, `:267` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
-| Desktop session create and revoke | `internal/machines/desktop.go:228`, `:313` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
+| Desktop session create and revoke | `internal/machines/desktop.go:232`, `:317` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
 | Desktop attach | `internal/machines/desktop_ticket.go:143` | `desktop_attachments` insert | user | state |
 | Guest file read and write (bounded API) | `internal/machines/guest_file.go:163` | `machine_files.requester_user_id` (`migrations/0018_guest_files.sql:5`) | user | state |
-| File stream transfer | `internal/machines/file_stream.go:203` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
-| Preview route create and revoke | `internal/machines/preview.go:195`, `:280` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
+| File stream transfer | `internal/machines/file_stream.go:211` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
+| Preview route create and revoke | `internal/machines/preview.go:213`, `:298` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
 | Preview browser session and attach | `internal/machines/preview_session.go:175`, `:309` | `preview_browser_sessions`, `preview_attachments` | user | **pruned**: attachments are deleted at detach (`:385`) |
 | Operation events read (SSE) | `internal/auth/operation_events.go:33` | none | — | not an access to guest data; not audited (§2.5) |
 

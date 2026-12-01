@@ -34,8 +34,13 @@ type Config struct {
 	// ExecJobMaxRuntimeSeconds caps the max_runtime_ms a long-running guest
 	// exec job may request. Zero selects one hour; explicit values must lie in
 	// 60..21600 (the guest protocol ceiling is six hours).
-	ExecJobMaxRuntimeSeconds int64  `json:"exec_job_max_runtime_seconds,omitempty"`
-	ExecutionSigningKeyFile  string `json:"execution_signing_key_file,omitempty"`
+	ExecJobMaxRuntimeSeconds int64 `json:"exec_job_max_runtime_seconds,omitempty"`
+	// SessionRecordRetentionSeconds is how long an ended terminal, desktop,
+	// file-transfer or preview record is kept before it is pruned into a
+	// tombstone (BRW-05, docs/session-record-retention.md). Zero selects 30
+	// days; explicit values must lie in 86400..31536000 (one day to one year).
+	SessionRecordRetentionSeconds int64  `json:"session_record_retention_seconds,omitempty"`
+	ExecutionSigningKeyFile       string `json:"execution_signing_key_file,omitempty"`
 	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
 	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
 	// the action fails with a retryable 503 and rolls back. Zero (the
@@ -154,6 +159,9 @@ func (c Config) Validate() error {
 	}
 	if c.ExecJobMaxRuntimeSeconds != 0 && (c.ExecJobMaxRuntimeSeconds < 60 || c.ExecJobMaxRuntimeSeconds > 21600) {
 		return errors.New("exec job maximum runtime must be between 60 and 21600 seconds")
+	}
+	if c.SessionRecordRetentionSeconds != 0 && (c.SessionRecordRetentionSeconds < 86400 || c.SessionRecordRetentionSeconds > 365*86400) {
+		return errors.New("session record retention must be between 86400 and 31536000 seconds")
 	}
 
 	if len(c.ExecutionRetiredPublicKeys) > 0 {

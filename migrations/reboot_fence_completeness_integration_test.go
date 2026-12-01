@@ -96,6 +96,11 @@ var rebootFenceExemptTables = map[string]string{
 	"snapshot_publication_credential_holders": "administrator record of a node's bucket credential role; node scoped, no machine lineage",
 	// The release security floor (0083, REL-05 A3) is installation scoped.
 	"release_security_floor": "installation-scoped release security floor; no machine lineage",
+	// Session record tombstones (0088, BRW-05) are body-less, immutable
+	// records of pruned terminal, desktop, file-transfer and preview rows.
+	// The prune only removes rows that ended at least a day ago and never
+	// writes a fenced record; machine_id is kept as text, not as lineage.
+	"session_record_tombstones": "pruned session records; immutable, no machine lineage foreign key",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

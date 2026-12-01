@@ -197,6 +197,9 @@ func run() error {
 	if err != nil {
 		return errors.New("invalid retired execution verification keys")
 	}
+	if err = machineStore.SetSessionRecordRetention(time.Duration(cfg.SessionRecordRetentionSeconds) * time.Second); err != nil {
+		return errors.New("session record retention is invalid")
+	}
 	if err = machineStore.SetExecJobMaxRuntime(time.Duration(cfg.ExecJobMaxRuntimeSeconds) * time.Second); err != nil {
 		return errors.New("invalid exec job maximum runtime")
 	}
@@ -438,6 +441,16 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 		observe("idle_reconcile", start, idleErr != nil && ctx.Err() == nil)
 		if idleErr != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Idle reconciliation deferred")
+		}
+		// BRW-05: end deleted machines' records and prune ended ones past
+		// the retention window into tombstones.
+		start = time.Now()
+		retainBatch, retainCancel := context.WithTimeout(ctx, 5*time.Second)
+		_, retainErr := store.RetainSessionRecords(retainBatch, 256)
+		retainCancel()
+		observe("session_record_retention", start, retainErr != nil && ctx.Err() == nil)
+		if retainErr != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Session record retention deferred")
 		}
 		select {
 		case <-ctx.Done():
