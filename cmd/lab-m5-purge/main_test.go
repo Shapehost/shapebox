@@ -138,3 +138,22 @@ func TestPrintedTicketHashIsWithheld(t *testing.T) {
 		t.Fatal("key hash not printed")
 	}
 }
+
+// TestPlanSummaryListsTheRequiredLines: the plan JSON carries the m-d
+// required lab files as plan observed them, and no such key otherwise.
+func TestPlanSummaryListsTheRequiredLines(t *testing.T) {
+	req := []m5purge.RequiredLabFile{{Path: "/var/lib/agents-cloud/.recovery-m5-20261130/lab-fs/workspace/x.released.json",
+		Record: m5purge.Record{Kind: "file", Inode: 7, Mode: 0o600, Size: 2, SHA256: strings.Repeat("c", 64)}}}
+	p := &m5purge.Plan{Installation: "m5-20261130", RequiredLabFiles: req}
+	out := planSummary(m5purge.MD, strings.Repeat("a", 64), p, nil)
+	if got, ok := out["required_lab_files"].([]m5purge.RequiredLabFile); !ok || len(got) != 1 || got[0] != req[0] {
+		t.Fatalf("required_lab_files %v", out["required_lab_files"])
+	}
+	if out["plan"] != "/opt/agents-cloud-lab/m5-purge-m5-20261130/state/plan.json" || out["plan_sha256"] != strings.Repeat("a", 64) {
+		t.Fatalf("summary %v", out)
+	}
+	p.RequiredLabFiles = nil
+	if _, ok := planSummary(m5purge.MB, strings.Repeat("a", 64), p, nil)["required_lab_files"]; ok {
+		t.Fatal("required_lab_files printed for a binding without them")
+	}
+}

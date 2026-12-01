@@ -299,3 +299,102 @@ func TestW5pppTamperedPlanRequiredLinesRefuse(t *testing.T) {
 		})
 	}
 }
+
+// TestRequiredLabChecksEachRecord drives requiredLab directly: every field
+// the line binds, the data anchor's device and the teardown's record.
+func TestRequiredLabChecksEachRecord(t *testing.T) {
+	const data = "/var/lib/agents-cloud/.recovery-x"
+	want := Record{Kind: "file", UID: 0, GID: nodeID, Mode: 0o600, Size: 2, SHA256: hexA}
+	mk := func() (*derived, map[string]Inventory) {
+		d := &derived{Teardown: TeardownBinding{Anchors: []string{"/etc/a", "/opt/a", "/var/lib/a", data}, LabRequired: []string{"w/x.json"}},
+			Expected: map[string]Inventory{data: {labFS + "/w/x.json": want}}}
+		live := want
+		live.Device, live.Inode = 7, 99
+		return d, map[string]Inventory{data: {".": {Kind: "dir", Device: 7, Inode: 2, Mode: 0o700}, labFS + "/w/x.json": live}}
+	}
+	d, invs := mk()
+	got, err := requiredLab(d, invs)
+	if err != nil || len(got) != 1 || got[0].Path != data+"/"+labFS+"/w/x.json" || got[0].Record != invs[data][labFS+"/w/x.json"] {
+		t.Fatalf("requiredLab %+v %v", got, err)
+	}
+	if got, err := requiredLab(&derived{Teardown: TeardownBinding{Anchors: d.Teardown.Anchors}}, invs); got != nil || err != nil {
+		t.Fatalf("no required lines: %+v %v", got, err)
+	}
+	for name, tc := range map[string]struct {
+		edit func(d *derived, inv Inventory)
+		msg  string
+	}{
+		"absent":             {func(d *derived, inv Inventory) { delete(inv, labFS+"/w/x.json") }, "is absent"},
+		"not in the records": {func(d *derived, inv Inventory) { delete(d.Expected[data], labFS+"/w/x.json") }, "is not in the teardown's records"},
+		"another device":     {func(d *derived, inv Inventory) { r := inv[labFS+"/w/x.json"]; r.Device = 8; inv[labFS+"/w/x.json"] = r }, "differs"},
+		"a symlink target": {func(d *derived, inv Inventory) {
+			r := inv[labFS+"/w/x.json"]
+			r.Target = "/x"
+			inv[labFS+"/w/x.json"] = r
+		}, "differs"},
+		"a directory": {func(d *derived, inv Inventory) {
+			inv[labFS+"/w/x.json"] = Record{Kind: "dir", Device: 7, GID: nodeID, Mode: 0o600}
+		}, "differs"},
+		"other content": {func(d *derived, inv Inventory) {
+			r := inv[labFS+"/w/x.json"]
+			r.SHA256 = digest(nil)
+			inv[labFS+"/w/x.json"] = r
+		}, "differs"},
+		"other size":  {func(d *derived, inv Inventory) { r := inv[labFS+"/w/x.json"]; r.Size++; inv[labFS+"/w/x.json"] = r }, "differs"},
+		"other owner": {func(d *derived, inv Inventory) { r := inv[labFS+"/w/x.json"]; r.GID = 0; inv[labFS+"/w/x.json"] = r }, "differs"},
+		"other mode": {func(d *derived, inv Inventory) {
+			r := inv[labFS+"/w/x.json"]
+			r.Mode = 0o644
+			inv[labFS+"/w/x.json"] = r
+		}, "differs"},
+		"required under the root": {func(d *derived, inv Inventory) { d.Teardown.LabRequired = []string{"w/y.json"} }, "is not in the teardown's records"},
+	} {
+		d, invs := mk()
+		tc.edit(d, invs[data])
+		if _, err := requiredLab(d, invs); err == nil || !strings.Contains(err.Error(), tc.msg) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestOnlyTheLaunchMemoryIsVerifiedInPlace: deriveLabCopy admits the
+// transition launch's target-jail checkpoint-memory.bin as verified in
+// place, and no other checkpoint-memory.bin (another jail, another
+// operation), nor any path of a shape without a launch.
+func TestOnlyTheLaunchMemoryIsVerifiedInPlace(t *testing.T) {
+	defer m3teardown.Use(m3teardown.Current)
+	notImage := "is not a settled guest or candidate image"
+	derive := func(td *Teardown, k string) error {
+		settled := map[string]Inventory{m3teardown.RuntimeRoot: {".": {Kind: "dir", Mode: 0o700}, k: {Kind: "file", GID: nodeID, Mode: 0o600, Size: 1, SHA256: hexA}}}
+		la := m3teardown.LabArchive{Target: AnchorsOf(td.Archive())[3] + "/" + labFS, InventorySHA256: td.LabArchive.SHA256, Files: td.LabArchive.Files,
+			Dirs: td.LabArchive.Dirs, Bytes: td.LabArchive.Bytes, VerifiedInPlace: map[string]string{k: hexA}}
+		_, err := deriveLabCopy(td, settled, la, &TeardownBinding{})
+		return err
+	}
+	a := MD.Install.M5.Abandon
+	o := a.Quarantine + "/fleet/" + a.Owner
+	if err := derive(MD, launchMemory(MD)); err == nil || strings.Contains(err.Error(), notImage) {
+		t.Fatalf("the launch memory copy: %v", err)
+	}
+	for _, k := range []string{
+		o + "/persistent-disks/" + a.Owner + "/jails/firecracker/" + a.Owner + "/root/checkpoint-memory.bin",
+		o + "/persistent-disks/" + a.Launch.Op + "/jails/firecracker/" + a.Owner + "/root/checkpoint-memory.bin",
+		o + "/persistent-disks/" + strings.Repeat("0", 32) + "/jails/firecracker/" + strings.Repeat("0", 32) + "/root/checkpoint-memory.bin",
+		"workspace/fleet/" + a.Owner + "/persistent-disks/" + a.Launch.Op + "/jails/firecracker/" + a.Launch.Op + "/root/checkpoint-memory.bin",
+		"checkpoint-memory.bin",
+	} {
+		if err := derive(MD, k); err == nil || !strings.Contains(err.Error(), notImage) {
+			t.Fatalf("%s: %v", k, err)
+		}
+	}
+	// M-B's shape has no launch: launchMemory is empty, and neither "" nor
+	// any other path becomes an image.
+	if MB.Install.M5.Abandon.Launch != nil || launchMemory(MB) != "" {
+		t.Fatalf("M-B launch memory %q", launchMemory(MB))
+	}
+	for _, k := range []string{"x", "checkpoint-memory.bin"} {
+		if err := derive(MB, k); err == nil || !strings.Contains(err.Error(), notImage) {
+			t.Fatalf("M-B %s: %v", k, err)
+		}
+	}
+}

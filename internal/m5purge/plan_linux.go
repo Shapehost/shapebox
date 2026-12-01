@@ -391,8 +391,9 @@ func (e *Env) checkHeld(r Removal) error {
 }
 
 // requiredLab requires each of the binding's required lab files (m-d) in
-// the live lab copy, a regular file on the data anchor's device equal to
-// the teardown's record (kind, owner, mode, size, sha256), and returns them
+// the live lab copy, on the data anchor's device and equal to the
+// teardown's record (kind, owner, mode, size, sha256: derive admits only
+// regular files there), and returns them
 // as observed. Plan lists them; apply requires them unchanged before its
 // first removal and after its last. None for the other bindings.
 func requiredLab(d *derived, invs map[string]Inventory) ([]RequiredLabFile, error) {
@@ -412,7 +413,7 @@ func requiredLab(d *derived, invs map[string]Inventory) ([]RequiredLabFile, erro
 		if !ok {
 			return nil, fmt.Errorf("required lab file %s/%s is absent: stop before any removal", data, key)
 		}
-		if got.Kind != "file" || normal(got) != normal(want) || got.Device != inv["."].Device || got.Target != "" {
+		if normal(got) != normal(want) || got.Device != inv["."].Device || got.Target != "" {
 			return nil, fmt.Errorf("required lab file %s/%s differs from the teardown's record", data, key)
 		}
 		out = append(out, RequiredLabFile{Path: data + "/" + key, Record: got})
