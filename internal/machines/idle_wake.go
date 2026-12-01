@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
 )
 
@@ -58,7 +60,7 @@ func (s *Store) Wake(ctx context.Context, p auth.Principal, project, machine str
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE machine_id=$1 AND state='suspended'`, machine).Scan(&checkpointID); e != nil {
 		return z, e
 	}
-	r, _, e := s.resumeTx(ctx, tx, p.User.ID, project, machine, "idle-wake:"+checkpointID)
+	r, replayed, e := s.resumeTx(ctx, tx, p.User.ID, project, machine, "idle-wake:"+checkpointID, false)
 	if errors.Is(e, ErrNoCapacity) || errors.Is(e, ErrQuotaExceeded) {
 		z.Status = "capacity_unavailable"
 		return z, nil
@@ -75,5 +77,10 @@ func (s *Store) Wake(ctx context.Context, p auth.Principal, project, machine str
 	}
 	z.Status = "resuming"
 	z.Checkpoint = &r
-	return z, tx.Commit()
+	if replayed {
+		return z, tx.Commit()
+	}
+	// SEC-07: the wake is a resume by the user whose access triggered it,
+	// under the session that authorized the access.
+	return z, audit.RecordAndCommit(ctx, tx, resumeEvent(p.User.ID, project, machine, r).Authn(audit.AuthnSession, p.SessionID).Reason("wake"))
 }

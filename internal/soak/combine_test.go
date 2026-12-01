@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/streamdriver"
 )
 
 var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
@@ -323,5 +325,28 @@ func TestCombineMergesInventories(t *testing.T) {
 	rep, _ = Combine([]string{da, db})
 	if rep.Kernel[0].Status != InventoryIncomplete {
 		t.Fatalf("invalid file: %+v", rep.Kernel)
+	}
+}
+
+func TestCombineJudgesStreams(t *testing.T) {
+	a, b := overlapping()
+	da, db := writeRun(t, a), writeRun(t, b)
+	rep, err := Combine([]string{da, db})
+	if err != nil || len(rep.Streams) != 0 || check(rep, "stream_integrity") != nil {
+		t.Fatalf("no streams: %+v %v", rep.Streams, err)
+	}
+	// Run B asked for streams; its one session saw a framebuffer mismatch.
+	info, _ := os.ReadFile(filepath.Join(db, RunFile))
+	var ri RunInfo
+	json.Unmarshal(info, &ri)
+	ri.Mix.Stream = 1
+	info, _ = json.Marshal(ri)
+	os.WriteFile(filepath.Join(db, RunFile), info, 0o600)
+	rec := &Recorder{dir: db}
+	rec.Stream(StreamRecord{Time: at(6), Phase: PhaseSteady, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Desktop, IntegrityFailures: 1, Error: "integrity"}})
+	rec.streams.Close()
+	rep, err = Combine([]string{da, db})
+	if c := check(rep, "stream_integrity"); err != nil || rep.Pass || c == nil || c.Status != "fail" || c.Final != 1 || len(rep.Streams) != 1 || check(rep, "stream_sessions") == nil || check(rep, "stream_sessions").Status != "pass" {
+		t.Fatalf("combined streams: %+v %v\n%s", c, err, Markdown(rep))
 	}
 }

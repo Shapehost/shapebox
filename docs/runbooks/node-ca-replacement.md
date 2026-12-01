@@ -254,7 +254,7 @@ Choose per machine. Both choices end in the same typed teardown
 | **Evacuate**: stop, snapshot, publish to the remote destination, delete; after [§5](#5-per-host-after-the-switch), restore from the publication | The machine's **disks**, as a verified remote publication | Running processes and RAM. A **new** machine ID, OS identity and SSH identity on restore ([managed restore](../publication-managed-restore.md)). Publication time and remote storage for every disk. Needs a publication destination on the node and on the target, and a Ready node: capture requires the machine `stopped` and the node at its qualified generation (`internal/machines/snapshot.go:206-222`) |
 | **Accept the loss**: stop, delete, delete its checkpoints and snapshots | Nothing | All of the machine's data on that node. Fastest |
 
-Evacuate, per machine (`cmd/vmctl/user.go:81` lists the commands; each
+Evacuate, per machine (`cmd/vmctl/user.go:84` lists the commands; each
 mutation takes a stable `--request`):
 
 ```sh
@@ -302,7 +302,7 @@ vmctl user node-maintenance-plan … --node NODE
 ```
 
 **Check before you revoke:** `machines` is empty, `runtime_drained` is
-`true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:225-246`).
+`true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:232-253`).
 For every project that used the node, `vmctl user snapshots --project P` lists
 no snapshot on it whose `state` is not `deleted`. The list returns every row of
 the project, whatever its state (`internal/machines/snapshot.go:89`), and a
@@ -595,7 +595,7 @@ vmctl user publication-collection-reassign … --project P --publication PUB \
 ```
 
 ([collector lost](../operator/publications.md#collection-when-the-collector-node-is-lost);
-flags at `cmd/vmctl/user.go:102-103`.)
+flags at `cmd/vmctl/user.go:105-106`.)
 
 ## 6. After the last host
 

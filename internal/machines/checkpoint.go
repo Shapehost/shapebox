@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -44,17 +45,24 @@ type CheckpointOperation struct {
 	ResumeCommand           *Command                                       `json:"resume_command,omitempty"`
 	ResumeReceipt           *hostruntime.ResumeResult                      `json:"resume_receipt,omitempty"`
 	CreatedAt               time.Time                                      `json:"created_at"`
+
+	// SuspendFailure is the stage and class of a suspend that failed after
+	// its intent or was refused because the intent is retained (CKP-105
+	// follow-up S1). Optional; omitted when none was reported.
+	SuspendFailure *CheckpointSuspendFailureSummary `json:"suspend_failure,omitempty"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL)`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),suspend_failure,suspend_failure_recorded_at`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation
-	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto []byte
-	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto)
+	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto, sf []byte
+	var sfAt sql.NullTime
+	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto, &sf, &sfAt)
 	if e != nil {
 		return r, e
 	}
+	r.SuspendFailure = suspendFailureSummary(sf, sfAt)
 	if json.Unmarshal(d, &r.Discovery) != nil || !r.Discovery.Valid() {
 		return r, ErrConflict
 	}
@@ -87,7 +95,17 @@ func (s *Store) Suspend(ctx context.Context, actor, project, machine, key string
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies p SET suspension_reason='user' FROM machines m WHERE p.machine_id=m.id AND m.id=$1 AND m.current_operation_id=$2 AND m.desired_state='suspended'`, machine, r.Discovery.Source.StartOperationID); e != nil {
 		return r, replayed, e
 	}
-	return r, replayed, tx.Commit()
+	// SEC-07: an exact replay records nothing; the admission's event stands.
+	if replayed {
+		return r, true, tx.Commit()
+	}
+	return r, false, audit.RecordAndCommit(ctx, tx, suspendEvent(audit.User(actor, "machine.suspend", audit.OutcomeAccepted), project, machine, r))
+}
+
+// suspendEvent completes the admission event e of a suspend of machine:
+// the target, the suspend operation and the checkpoint it created.
+func suspendEvent(e audit.Event, project, machine string, r CheckpointOperation) audit.Event {
+	return e.Target(project, machine).Operation(r.Discovery.Source.SuspendOperationID).With("checkpoint_id", r.ID)
 }
 func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation

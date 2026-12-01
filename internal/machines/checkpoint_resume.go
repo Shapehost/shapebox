@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"time"
 )
 
 // checkpointResumeEligible admits and delivers an ordinary same-host resume.
@@ -57,13 +59,25 @@ func (s *Store) Resume(ctx context.Context, actor, project, machine, key string)
 		return CheckpointOperation{}, false, e
 	}
 	defer tx.Rollback()
-	r, replayed, e := s.resumeTx(ctx, tx, actor, project, machine, key)
+	r, replayed, e := s.resumeTx(ctx, tx, actor, project, machine, key, true)
 	if e != nil {
 		return r, replayed, e
 	}
-	return r, replayed, tx.Commit()
+	// SEC-07: an exact replay records nothing; the admission's event stands.
+	if replayed {
+		return r, true, tx.Commit()
+	}
+	return r, false, audit.RecordAndCommit(ctx, tx, resumeEvent(actor, project, machine, r))
 }
-func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+
+// resumeEvent is the admission event of a resume of machine by actor: the
+// target, the resume operation, the checkpoint and whether the resume
+// retries a retired attempt.
+func resumeEvent(actor, project, machine string, r CheckpointOperation) audit.Event {
+	retry := r.ResumeCommand.CheckpointResume.RetryOwnership != nil
+	return audit.User(actor, "machine.resume", audit.OutcomeAccepted).Target(project, machine).Operation(r.ResumeCommand.OperationID).With("checkpoint_id", r.ID, "retry", retry)
+}
+func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machine, key string, probeChangedGeneration bool) (CheckpointOperation, bool, error) {
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
@@ -242,7 +256,18 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 		return empty, false, ErrConflict
 	}
 	if e = checkpointResumeEligible(ctx, tx, c); e != nil {
-		return empty, false, e
+		// CKP-22 follow-up (rv847): after a same-boot host generation change
+		// the attempt is admitted unchanged (it still names the source
+		// generation) so that the helper's refusal probe can record
+		// resume_refused, where abort and cold recovery start. Its warm
+		// authorization keeps failing the generation check above. Only an
+		// explicit resume passes probeChangedGeneration; an idle wake does not.
+		if !probeChangedGeneration || retry || !errors.Is(e, ErrNoCapacity) {
+			return empty, false, e
+		}
+		if e = checkpointGenerationChangeProbeAdmissible(ctx, tx, c); e != nil {
+			return empty, false, e
+		}
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.resume',$3,$4,$5)`, operation, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e

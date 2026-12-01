@@ -122,8 +122,8 @@ non-terminal checkpoint, the explicit choices that exist (for example
   (`ram_checkpoint_relocation_unsupported`). If the node is cordoned, the plan adds
   `resume_refused_while_cordoned`.
 - A checkpoint whose source generation differs from the node's reported
-  generation, or cannot be attributed, is marked `stranded`. Its only choices are
-  explicit recovery or delete.
+  generation, or cannot be attributed, is marked `stranded`: explicit recovery or
+  delete, or delete alone once the node's qualification shows another boot (CKP-109).
 - A machine believed running without a current observation is
   `runtime_ambiguous_requires_verified_fencing`.
 - Stopped machines do not block an upgrade, but their disks stay on the host
@@ -489,6 +489,18 @@ whose completion the control plane never recorded refuses registration with
 `deletion_pending`, and the ordinary delete path can finish it only while the
 root is not yet fenced. Collect deleted owners in the first registration after
 a reboot.
+
+Migration `0087` (typed checkpoint suspend failure, register CKP-105 follow-up
+slice S1) adds two nullable columns to `machine_checkpoints`,
+`suspend_failure` (a `jsonb` object of at most 65,536 bytes) and
+`suspend_failure_recorded_at`, two CHECKs (the pair is set together, and only
+on a checkpoint with a suspend command) and a `BEFORE UPDATE` row trigger,
+`checkpoint_suspend_failure_once`, that refuses any change of a recorded
+failure with SQLSTATE `23514`. A node's `suspend-failure` report fills them
+once; nothing changes state, holds or reservations. It changes no existing
+row, column, constraint or trigger. An older control plane cannot start
+against the upgraded database. It was proposed as `0086` and renumbered
+after #821 took that number.
 
 ## Rollback limits
 

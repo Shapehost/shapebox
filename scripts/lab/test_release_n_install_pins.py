@@ -10,7 +10,8 @@
 - The payload directory holds exactly the listed payloads.
 - Existing pins are not changed: G3 and its payloads equal their M5 rows; the unit
   and sysusers pins agree across G3, the new tool and the B.1 helper; the new
-  tool's forbidden lists cover G3's releases and candidates.
+  tool's forbidden lists cover every M5 release the M5 runbook names (A and B of
+  each pair) and G3's candidates.
 
 The test is its own file so that pinning does not change a pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
@@ -54,30 +55,21 @@ ANDROID_FILE_PINS = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.js
 
 
 # G3's own test (scripts/lab/test_m5_lab02_install.py, frozen at its M5 pin) reads Go
-# source text from the tree it runs in. Two of its assertions name a spelling that
-# later merges changed without changing behaviour, so on this base it fails exactly
-# these two tests and no other. The test file stays at its pin (changing it would move
-# a frozen M5 row); this list is the allow-list, and each entry is checked both ways:
-# the frozen spelling is gone and every behaviour-preserving spelling is present.
+# source text from the tree it runs in. If a later merge changes a spelling it reads
+# without changing behaviour, the test file stays at its pin (changing it would move
+# a frozen M5 row) and the failing test goes into this allow-list. Each entry is
+# checked both ways: the frozen spelling is gone and every behaviour-preserving
+# spelling is present.
+#
+# The pin is the M5 runbook's row: G3 re-pinned for release A4 by REV_S4 step 6b
+# (#799, merged 254175f3). The A2 pin 43dc5494 failed two source-drift tests (#587's
+# observer argument, R6 in docs/runbooks/m5-rev-s-review.md E8; #657's NetworkRebind
+# guard). Since REV_S3 step 6b (#623, 9869f64f) G3's test binds both spellings, so at
+# this pin it runs 74 tests and fails none, and the allow-list is empty.
 G3_TEST = 'scripts/lab/test_m5_lab02_install.py'
-G3_TEST_PIN = '43dc5494360289b6c09868657efac59128118ab08d7494292d733893a621c239'
-G3_SOURCE_DRIFT = {
-    # R6 (docs/runbooks/m5-rev-s-review.md E8): #587 renamed the observer argument;
-    # already failing at REV_S3 3cadf7d1.
-    'ConfigTests.test_installer_data_dir_is_the_lab_mount_and_runtime_lives_on_it': (
-        'internal/localhelper/server.go',
-        'installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)',
-        ('return installer.ValidateRuntimeWorkspace(s, qualificationProfile.Workspace)',)),
-    # #657 (67abea4d, allow-probe retry): the NetworkRebind guard moved into
-    # qualificationRebindProof/sessionRebindProof, both still requiring it.
-    'CapacityTests.test_image_sizes_and_manifest_are_the_minimal_builders': (
-        'internal/machines/checkpoint_network.go',
-        '!evidence.NetworkRebind',
-        ('return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed()\n}',
-         'return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed() '
-         '&& evidence.Network.AllowRetry == nil\n}',
-         'if !qualificationRebindProof(raw) {', 'if !sessionRebindProof(raw) {')),
-}
+G3_TEST_PIN = 'dfa26a4298da6c75727bbea649f331475abb7d37c7be0870ed8d9853a6cfd010'
+G3_TEST_COUNT = 74
+G3_SOURCE_DRIFT = {}
 
 
 def pin_section(text):
@@ -253,7 +245,7 @@ class ReleaseNInstallPins(unittest.TestCase):
         out = result.stdout.decode(errors='replace')
         failed = set(re.findall(r'^(?:FAIL|ERROR): (\w+) \(__main__\.(\w+)', out, re.M))
         self.assertEqual({'%s.%s' % (cls, test) for test, cls in failed}, set(G3_SOURCE_DRIFT), out[-2000:])
-        self.assertRegex(out, r'\nRan 71 tests in ')
+        self.assertRegex(out, r'\nRan %d tests in ' % G3_TEST_COUNT)
 
     def test_unit_pins_agree_across_g3_the_new_tool_and_the_build_helper(self):
         g3, new = pins_dict(self.g3, 'RELEASE_PINS'), pins_dict(self.tool, 'RELEASE_PINS')
@@ -310,6 +302,14 @@ class ReleaseNInstallPins(unittest.TestCase):
         forbidden = re.search(r'^FORBIDDEN_CANDIDATES = \(([^)]*)\)', self.tool, re.M | re.S).group(1)
         g3_forbidden = re.search(r'^FORBIDDEN_CANDIDATES = \(([^)]*)\)', self.g3, re.M | re.S).group(1)
         self.assertIn("'%s'" % version, forbidden_versions)
+        # Every M5 release (A and B of each REV_S/REV_T pair) is named in the M5 runbook
+        # by its lab02 dir release-m3-<rev8>-<day>. A new pair (REV_S5: A5, B5) fails here
+        # until it is forbidden too. The lower bound keeps a silent regex miss visible.
+        m5_versions = {'v0.0.0-lab+m5.' + rev for rev in
+                       re.findall(r'\brelease-m3-([0-9a-f]{8})-20[0-9]{6}\b', M5_RUNBOOK.read_text(encoding='utf-8'))}
+        self.assertGreaterEqual(len(m5_versions), 8, sorted(m5_versions))
+        listed = set(re.findall(r"'([^']+)'", forbidden_versions))
+        self.assertEqual(m5_versions - listed, set())
         for name in re.findall(r"'(candidate-[A-Za-z0-9]+)'", g3_forbidden) + [candidate]:
             self.assertIn("'%s'" % name, forbidden, name)
 

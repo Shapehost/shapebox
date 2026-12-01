@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "fixture": "jni-durable",
+  "scope": "Offline M6-04 sample APK (proposed set, not owner-approved); no Android execution or installation",
+  "package": "com.agentscloud.jnidurable",
+  "kind": "durable",
+  "language": "java",
+  "debuggable": false,
+  "permissions": [],
+  "native_abis": [
+    "x86_64"
+  ],
+  "native_libs_sha256": {
+    "lib/x86_64/libjnidurable.so": "1ed5638dfb1a37f4093169a4c28968bf1e303b9728025d0ae1ab953c84ae0942"
+  },
+  "apk_sha256": "0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e",
+  "apk_bytes": 12565,
+  "payload_sha256": "b66e66425ef31d982eac08212320159d391332c5e6871b7e69442ab92e8d09e1",
+  "source_sha256": {
+    "AndroidManifest.xml": "2fae42f6e3ed38c082df9e5e916608bada4036aed188e87b4c7cdbf1d1999d79",
+    "src/com/agentscloud/jnidurable/DurableModel.java": "f4c26d5db752c0bbfdfe9c347bd54adb67c31e84c4220d18aaa73f52e8cc781c",
+    "src/com/agentscloud/jnidurable/DurableScreen.java": "a418b7de2c2ac30e3f5f117ffc3360f856bdaa300a1e8f72b8b0d186d5d15b48",
+    "src/com/agentscloud/jnidurable/MainActivity.java": "1d3500dd4e21011a99b4ebf3b4252da70866fd4b5b09093cc99319e2e7bf8a53",
+    "src/com/agentscloud/jnidurable/Native.java": "51d6f72c5bc790fee1f455cd5326023039add51a1c69793fe2d1d716ac13999b",
+    "jni/durable.c": "326a2f66213a1115fcfd9b1e72069258d0c0751cfe79cd9a156d0dbd9b8c0a8f",
+    "tests/DurableModelProbe.java": "d7fa54fd76af99fd465ea0a4628966dae574af0f1a72e01b2ebfcd9071d21baf",
+    "tests/DurableModelTest.java": "f94dd7de2da662126a47b141070a378ba6558be8c4cc88ead38d971c71556884"
+  },
+  "test_output": "DurableModel decode, golden vectors and bounds PASS\n",
+  "certificate_verification": "Verifies\nVerified using v1 scheme (JAR signing): false\nVerified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): true\nVerified using v3.1 scheme (APK Signature Scheme v3.1): false\nVerified using v3.2 scheme (APK Signature Scheme v3.2): false\nVerified using v4 scheme (APK Signature Scheme v4): false\nVerified for SourceStamp: false\nNumber of signers: 1\nV3.0 Signer: certificate DN: CN=Agents Cloud Test Fixture\nV3.0 Signer: certificate SHA-256 digest: c66ddc7919022d4aa4e632851b778a3818fafd440e820fc338e2b1a8160aba74\nV3.0 Signer: certificate SHA-1 digest: 11204cb40f5ea23491e0b83b180b87c2a3885603\nV3.0 Signer: certificate MD5 digest: e331db16b40e4df4f19c967baa570889\nV3.0 Signer: key algorithm: RSA\nV3.0 Signer: key size (bits): 2048\nV3.0 Signer: public key SHA-256 digest: 3578b81f913d761790d236352a0e5cb521616d557ea018062fa4d6870dc3163c\nV3.0 Signer: public key SHA-1 digest: d7f8774b381afedc8fae3b8890337030bd3d2715\nV3.0 Signer: public key MD5 digest: 4e459b16110430f71af7a747474a0deb\n",
+  "builder_sha256": "006f293c0d98195a8a7f2e65b19ee78a9764576417b58f9d112ff4073e07d037",
+  "build_tools": "37.0.0",
+  "platform": "android-34",
+  "ndk_revision": "27.1.12297006",
+  "kotlin_version": "2.4.21",
+  "min_api": 26,
+  "runtime_inputs_sha256": {
+    "/Users/cristian/Library/Android/sdk/platforms/android-34/android.jar": "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad",
+    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/lib/d8.jar": "a26ee56252adcff6752c379ae255a0ad538ebec60189e078ec6855487107637d",
+    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/lib/apksigner.jar": "2defad215d7ff52968a409cde528cdaef7918b115e276b8e3378ca7a178e4180",
+    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/source.properties": "fbd87c8567afbc6dc78e140097fcde234f4a61fa7065e85081d43e442ccd3d24",
+    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/lib/modules": "bf4cd2bc7f1b80595f62ab9b33cfb58242d43cd111a49a16a568ab0d29a7772a",
+    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/release": "d68c3995604bcac4e0386781fdfb8ee268ab7369cd167dca84edad3f88dd8c04",
+    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/source.properties": "e9b907b9c90bc2f0aaa87049580cc0c3ee0bb6aff50b58e4d1a8876ba3aeb026",
+    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/include/jni.h": "5df9074457c041b372f2c68ff646d6e8600cd673a223885e8df21c44c94ec667",
+    "/Users/cristian/.local/share/kotlinc-2.4.21/kotlinc/lib/kotlin-compiler.jar": "dc96436fac5160a39a071f3b82d7683f2912bbbf19fe7e26be66533c045a824e",
+    "/Users/cristian/.local/share/kotlinc-2.4.21/kotlinc/lib/kotlin-stdlib.jar": "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3",
+    "/Users/cristian/.local/share/kotlinc-2.4.21/kotlinc/build.txt": "075a589a01b14d0b837a87bc735a66d6d9d7cd1507743c9b76741b379f4256b2"
+  },
+  "tool_sha256": {
+    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/aapt2": "13a206c0b022ba3b92f21b6f142f3a4b2d0f3bb1ac0bddfa820ee2c6b00c4c99",
+    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/d8": "b773a721be3d4988dea9660815a9e441b76100e5b0f5c72b5893cfadadc76c6f",
+    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/zipalign": "6d99a9d16c7116850414910b04cffd5ba3aaff86db7a6346179d678abe6d25d1",
+    "/Users/cristian/Library/Android/sdk/build-tools/37.0.0/apksigner": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0",
+    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/java": "de7045580bdfc8281d64f5db2b32b8c2eb07c1327803cea08abed826f2661216",
+    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/javac": "9bf49c1393c540a4d8ae868aec5f7a2f4d438b89e78c4403db39af0130fb2c21",
+    "/Users/cristian/.local/share/mise/installs/java/temurin-17.0.19+10/bin/keytool": "95db9d329b3672dc751d91f21d606ba66f34a8fcb6ccce284c62de067ba1936b",
+    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang": "fbe84dfae24c22167b678d074d12b1786b7e6750d5087e417abdb8a73752f00d",
+    "/Users/cristian/Library/Android/sdk/ndk/27.1.12297006/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip": "b84d153da8cff8686f1808e1ceb6a54000c26efe10cfc4a8185cf3a0b5ff0cfb"
+  }
+}

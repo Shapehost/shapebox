@@ -35,6 +35,10 @@ type Env struct {
 	// stop; 0 otherwise. A lab inventory taken then lets that process alone
 	// hold the jail, as plan's does (labInventory).
 	liveHolder int
+	// stagedHeld is the w5ppp-i5 staged allocation's host objects the
+	// network checks accept (plan, and every guard before 02n completes;
+	// m5_abandon_staged.go); nil otherwise.
+	stagedHeld *stagedAllowance
 }
 
 // cpAccount returns the bound control-plane account. Before plan has read

@@ -347,6 +347,23 @@ func abandonInPlace(inv, planInv Inventory, a *AbandonSpec) (map[string]string, 
 				out[rel] = r.SHA256
 			}
 		}
+		if a.Launch != nil {
+			// The transitioning shape: the transition's payload copies in its
+			// jail (copyCheckpointPayloadAndBoot verified each against the
+			// manifest before the spawn guard), at the manifest's digests.
+			for name, artifact := range targetPayload {
+				rel := targetJail(fleet, a) + "/" + name
+				r, ok := inv[rel]
+				if !ok {
+					continue
+				}
+				art := a.Artifacts[artifact]
+				if r.Kind != "file" || art.SHA256 == "" || r.Size != art.Bytes || r.SHA256 != art.SHA256 {
+					return nil, fmt.Errorf("refusing: the transition's payload copy %s differs from the manifest's %s (%s %d bytes %s)", rel, artifact, r.Kind, r.Size, r.SHA256)
+				}
+				out[rel] = art.SHA256
+			}
+		}
 		for _, name := range []string{"root.ext4", "data.ext4"} {
 			rel := abandonJail(fleet, a) + "/" + name
 			r, ok := inv[rel]

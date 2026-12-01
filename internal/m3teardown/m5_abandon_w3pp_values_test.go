@@ -162,10 +162,11 @@ func TestM5W3ppAbandonRecordedValues(t *testing.T) {
 	if p := m5W3ppAbandonProblems(InstallM5W3ppAbandon, mc, w3pp); len(p) != 0 {
 		t.Fatalf("the W3″ abandon installation differs from the M-C table:\n%s", strings.Join(p, "\n"))
 	}
-	// Since the lab host's reset (28 November) --abandon binds the
-	// post-reset form (m5_cold_values_test.go); w3pp-e4 is a record.
-	if CurrentM5Abandon != InstallM5W3ppColdAbandon || InstallM5W3ppAbandon.M5.Abandon != &w3ppAbandon || w3ppAbandon.Cold != nil {
-		t.Fatal("--abandon must bind the post-reset W3″ shape of the W2″ install, and w3pp-e4 stay its record")
+	// From the lab host's reset (28 November) --abandon bound the post-reset
+	// form (m5_cold_values_test.go); since M-D it binds w5ppp-i5, and both
+	// W3″ shapes are records.
+	if CurrentM5Abandon != InstallM5W5pppAbandon || InstallM5W3ppAbandon.M5.Abandon != &w3ppAbandon || w3ppAbandon.Cold != nil {
+		t.Fatal("--abandon must bind M-D's w5ppp-i5, and w3pp-e4 stay a record")
 	}
 	// The records stay what M-A and M-B ran with.
 	if InstallM5W5Abandon.M5.Abandon != &w5Abandon || InstallM5W3cAbandon.M5.Abandon != &w3cAbandon || w5Abandon.LiveVMM != nil || w3cAbandon.LiveVMM != nil {
@@ -264,6 +265,8 @@ func TestM5W3ppAbandonExpectedRows(t *testing.T) {
 		OpenRetirements:        []AbandonRetirement{},
 		OpenDisposals:          []AbandonDisposal{},
 		Policies:               []AbandonPolicy{},
+		Preparations:           []AbandonPreparation{},
+		TransitionAttempts:     []AbandonTransitionAttempt{},
 	}
 	if got := expectedAbandonCP(a); !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected rows %+v", got)
