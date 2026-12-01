@@ -145,9 +145,9 @@ class Fixture:
         t = t.replace("NFT = '/usr/sbin/nft'", "NFT = %r" % str(self.bin / 'nft'))
         return ''.join('%s=%s\n' % (k, shlex.quote(v)) for k, v in values.items()) + t
 
-    def run(self, name, values, extra_env=None, timeout=60):
+    def run(self, name, values, extra_env=None, timeout=60, prefix=()):
         env = dict(self.env, **(extra_env or {}))
-        return subprocess.run([BASH, '-c', self.compose(name, values)], capture_output=True, text=True, timeout=timeout, env=env)
+        return subprocess.run(list(prefix) + [BASH, '-c', self.compose(name, values)], capture_output=True, text=True, timeout=timeout, env=env)
 
     def calls(self):
         p = self.fake / 'calls.log'
@@ -470,12 +470,42 @@ class Watcher(threading.Thread):
             time.sleep(0.005)
 
 
+SETPRIV = '/usr/bin/setpriv'
+
+
+def mode_bits_bind(test):
+    """Returns the argv prefix under which a 0444 file refuses the payload's write.
+
+    The non-root run needs none. Root bypasses file mode bits through
+    CAP_DAC_OVERRIDE, so a chmod 0444 fault would be no fault at all (the
+    labci runner runs these tests as root in a container). There the payload
+    runs under setpriv without CAP_DAC_OVERRIDE, in the bounding and the
+    inheritable sets, so the fixture's root-owned 0444 file refuses its write
+    with EACCES exactly as for a non-root owner. A probe shows that the drop
+    takes effect; if it cannot, the test skips with the reason.
+    """
+    if os.geteuid() != 0:
+        return ()
+    if not os.access(SETPRIV, os.X_OK):
+        test.skipTest('running as root, and %s is missing: a 0444 file cannot refuse a root write' % SETPRIV)
+    prefix = (SETPRIV, '--inh-caps=-dac_override', '--bounding-set=-dac_override', '--')
+    d = tempfile.mkdtemp(prefix='lwp-probe-')
+    test.addCleanup(shutil.rmtree, d, True)
+    probe = os.path.join(d, 'ro')
+    write(Path(probe), 'x\n', 0o444)
+    r = subprocess.run(list(prefix) + [BASH, '-c', 'echo y > "$1"', 'probe', probe], capture_output=True, text=True)
+    if r.returncode == 0 or 'Permission denied' not in r.stderr:
+        test.skipTest('running as root, and dropping CAP_DAC_OVERRIDE did not make a 0444 file refuse a write: rc %d %s'
+                      % (r.returncode, r.stderr.strip()))
+    return prefix
+
+
 class LW7MemoryMax(unittest.TestCase):
-    def go(self, f, vals, watcher=None, code=0):
+    def go(self, f, vals, watcher=None, code=0, prefix=()):
         if watcher:
             watcher.start()
         try:
-            r = f.run('lw7-memory-max.sh', vals)
+            r = f.run('lw7-memory-max.sh', vals, prefix=prefix)
         finally:
             if watcher:
                 watcher.stop.set()
@@ -700,14 +730,15 @@ class LW7MemoryMax(unittest.TestCase):
         self.assertEqual((f.h / 'supervisor' / 'memory.max').read_text().strip(), 'max')
 
     def test_a_failed_lowering_or_restore_exits_4(self):
+        prefix = mode_bits_bind(self)  # as root, a 0444 file refuses only without CAP_DAC_OVERRIDE
         f = LW7Fixture(self)
         os.chmod(str(f.h / 'persistent' / OPA / 'memory.max'), 0o444)
-        d = self.go(f, values('leaf'), code=4)
+        d = self.go(f, values('leaf'), code=4, prefix=prefix)
         self.assertEqual(d['verdict'], 'lower_FAILED')
         self.assertTrue(d['lower'].startswith('write_failed'))
         f = LW7Fixture(self)
         leaf = f.h / 'persistent' / OPA / 'memory.max'
-        d = self.go(f, values('leaf'), Watcher(leaf, lambda: os.chmod(str(leaf), 0o444)), code=4)
+        d = self.go(f, values('leaf'), Watcher(leaf, lambda: os.chmod(str(leaf), 0o444)), code=4, prefix=prefix)
         self.assertEqual((d['verdict'], d['restore']), ('restore_FAILED', 'write_failed PermissionError'))
         self.assertEqual(self.state(f), ['leaf.lower.json', 'leaf.result.json'])
 
