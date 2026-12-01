@@ -921,6 +921,11 @@ func TestRecoveryFailsClosedOnAmbiguousEntries(t *testing.T) {
 		{"payload-without-allocation", "payload", JournalInconsistent, func(t *testing.T, dir string, c Command) {
 			os.Remove(filepath.Join(dir, "allocated.json"))
 		}},
+		{"payload-without-intent", "payload", JournalMissingIntent, func(t *testing.T, dir string, c Command) {
+			for _, n := range []string{"intent.json", "allocated.json", "prepared.json"} {
+				os.Remove(filepath.Join(dir, n))
+			}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
