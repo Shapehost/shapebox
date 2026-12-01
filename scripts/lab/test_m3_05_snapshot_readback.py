@@ -58,7 +58,8 @@ def save():
     json.dump(st, open(state_path, 'w'))
 M = st['machines']
 if action == 'machines':
-    out = {'machines': [{'id': k, 'project_id': st['project'], 'observed_state': v['state'], 'runtime_current': v['state'] == 'running',
+    out = {'machines': [{'id': k, 'project_id': st['project'], 'observed_state': v['state'],
+                         'runtime_current': v['state'] == 'running' and 'stale_runtime' not in flaws,
                          'generation': v['gen']} for k, v in M.items()]}
     for k, v in M.items():   # one poll advances a transition
         if v['state'] == 'stopping':
@@ -66,13 +67,6 @@ if action == 'machines':
         elif v['state'] == 'starting':
             v['state'] = 'running'
 elif action == 'exec':
-    bad = {'exec_fails': {'status': 'completed', 'exit_code': 1}, 'exec_timed_out': {'status': 'completed', 'timed_out': True},
-           'exec_truncated': {'status': 'completed', 'truncated': True}, 'exec_unknown': {'status': 'unknown'}}
-    for k, v in bad.items():
-        if k in flaws:
-            r = {'exit_code': 0, 'timed_out': False, 'truncated': False, 'stdout': ''}
-            r.update({x: y for x, y in v.items() if x != 'status'})
-            print(json.dumps({'status': v['status'], 'result': r})); save(); sys.exit(0)
     q = json.loads(sys.stdin.read())
     assert q['argv'][:2] == ['/bin/sh', '-c'] and q['timeout_ms'] <= 30000 and q['env'][0].startswith('PATH=')
     script, dirs = q['argv'][2], q['argv'][4:]
@@ -97,9 +91,18 @@ elif action == 'exec':
                 lines.append('%s  %s/%s' % (m['files'][d + '/' + f], d, f))
         for d in dirs:
             lines.append(m['markers'][d])
-    lines.append(boot(m['boot']))
+    lines.append('not-a-boot-id' if 'bad_boot' in flaws else boot(m['boot']))
+    if 'readback_short' in flaws and not ('durable.bin' in script and 'urandom' in script):
+        del lines[-2]  # one marker line missing
     out = {'status': 'completed', 'result': {'exit_code': 0, 'timed_out': False, 'truncated': False,
                                              'stdout': base64.b64encode(('\n'.join(lines) + '\n').encode()).decode()}}
+    # A failed outcome still carries ordinary output, so only the outcome fields can refuse it.
+    bad = {'exec_fails': {'exit_code': 1}, 'exec_timed_out': {'timed_out': True}, 'exec_truncated': {'truncated': True},
+           'exec_unknown': {'status': 'unknown'}}
+    for k, v in bad.items():
+        if k in flaws:
+            out['status'] = v.get('status', 'completed')
+            out['result'].update({x: y for x, y in v.items() if x != 'status'})
 elif action == 'stop':
     m = M[flags['machine']]
     m['state'] = 'stopping'
@@ -133,7 +136,7 @@ elif action == 'snapshot-restore':
               'boot': M[s['source']]['boot'] if 'same_boot' in flaws else 99, 'stop_forced': False}
     if 'source_restarted' in flaws:
         M[s['source']]['state'] = 'running'
-    out = {'machine': {'id': fid, 'project_id': st['project']}, 'replayed': False}
+    out = {'machine': {'id': s['source'] if 'fork_is_source' in flaws else fid, 'project_id': st['project']}, 'replayed': False}
 else:
     sys.stderr.write('unexpected action\n'); sys.exit(9)
 save()
@@ -289,6 +292,91 @@ class Driver(unittest.TestCase):
         self.assertEqual(run(fx), 2)
         self.assertEqual(fx.install()['calls'], ['machines'])
         self.assertEqual(fx.receipt()['verdict'], 'refused')
+
+    def test_outcome_fields_alone_refuse_a_guest_command(self):
+        for flaw in ('exec_fails', 'exec_timed_out', 'exec_truncated', 'exec_unknown'):
+            with self.subTest(flaw=flaw):
+                fx = Fixture(self, [flaw])
+                self.assertEqual(run(fx), 4)
+                r = fx.receipt()
+                self.assertEqual((r['verdict'], r['stage'], r['failed']), ('step_FAILED', 'write', 'guest command write incomplete'))
+                self.assertNotIn('stop', fx.install()['calls'])
+
+    def test_a_running_source_without_a_current_runtime_is_refused(self):
+        fx = Fixture(self, ['stale_runtime'])
+        self.assertEqual(run(fx), 2)
+        self.assertEqual(fx.install()['calls'], ['machines'])
+        self.assertEqual(fx.receipt()['refused'], 'the source machine is not running')
+
+    def test_a_fork_that_names_the_source_is_never_read_back(self):
+        fx = Fixture(self, ['fork_is_source'])
+        self.assertEqual(run(fx), 4)
+        r = fx.receipt()
+        self.assertEqual((r['verdict'], r['stage'], r['failed']), ('step_FAILED', 'fork', 'fork admission malformed'))
+        self.assertNotIn('fork_machine', r)
+        self.assertEqual(fx.install()['calls'].count('exec'), 1)
+
+    def test_malformed_boot_or_readback_lines_fail(self):
+        for flaw, stage, why in (('bad_boot', 'write', 'source boot ID missing'),
+                                 ('readback_short', 'readback', 'fork readback output malformed')):
+            with self.subTest(flaw=flaw):
+                fx = Fixture(self, [flaw])
+                self.assertEqual(run(fx), 4)
+                r = fx.receipt()
+                self.assertEqual((r['verdict'], r['stage'], r['failed']), ('step_FAILED', stage, why))
+
+    def test_paths_through_a_symlinked_directory_and_linked_files_are_refused(self):
+        fx = Fixture(self)
+        hop = fx.dir / 'hop'
+        os.symlink(str(fx.dir), str(hop))
+        os.link(str(fx.ca), str(fx.dir / 'ca-link.pem'))
+        for over in ({'state-dir': str(hop / 'state')}, {'ca-file': str(hop / 'ca.pem')}, {'work': str(hop / 'work')},
+                     {'vmctl': str(hop / 'vmctl')}, {'ca-file': str(fx.ca)}):
+            with self.subTest(over=over):
+                self.assertEqual(run(fx, **over), 2)
+        os.unlink(str(fx.dir / 'ca-link.pem'))
+        self.assertIsNone(fx.install().get('calls'))
+        self.assertFalse((fx.work / 'receipt.json').exists())
+
+    def test_project_and_deadline_bounds(self):
+        fx = Fixture(self)
+        for over in ({'project': 'x' * 32}, {'project': PROJECT[:-1]}, {'deadline-seconds': '3601'}, {'deadline-seconds': '299'}):
+            with self.subTest(over=over):
+                self.assertEqual(run(fx, **over), 2)
+        self.assertIsNone(fx.install().get('calls'))
+        self.assertEqual(m305.parse(fx.args(**{'deadline-seconds': '3600'})).deadline_seconds, 3600)
+
+    def test_the_guest_scripts_write_and_read_back(self):
+        # Run the two guest scripts with /bin/sh on local directories (the guest runs them the same way).
+        if subprocess.run(['sh', '-c', 'command -v sha256sum'], capture_output=True).returncode != 0:
+            self.skipTest('no sha256sum')
+        base = Path(tempfile.mkdtemp(prefix='m305g-')).resolve()
+        self.addCleanup(shutil.rmtree, str(base), True)
+        dirs = [str(base / 'data' / 'm305-x'), str(base / 'root' / 'x')]
+        env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'M305_MARKER': 'm305-marker-1'}
+        boot = base / 'boot_id'
+        boot.write_text(BOOT + '\n')
+        write_script, read_script = (s.replace('/proc/sys/kernel/random/boot_id', str(boot)) for s in (m305.WRITE, m305.READ))
+        self.assertNotEqual(write_script, m305.WRITE)
+        w = subprocess.run(['/bin/sh', '-c', write_script, 'm305'] + dirs, capture_output=True, text=True, env=env)
+        self.assertEqual(w.returncode, 0, w.stderr)
+        expected, rest = m305.parse_hashes(w.stdout, dirs)
+        self.assertEqual(rest, [BOOT])
+        for d in dirs:
+            self.assertEqual(os.path.getsize(d + '/durable.bin'), m305.DURABLE_BYTES)
+            self.assertEqual(os.path.getsize(d + '/visible.bin'), m305.VISIBLE_BYTES)
+            self.assertEqual(Path(d + '/marker').read_text(), 'm305-marker-1\n')
+            self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700)
+            for f in m305.FILES:
+                self.assertEqual(expected[d + '/' + f], hashlib.sha256(Path(d + '/' + f).read_bytes()).hexdigest())
+        r = subprocess.run(['/bin/sh', '-c', read_script, 'm305'] + dirs, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got, rest = m305.parse_hashes(r.stdout, dirs)
+        self.assertEqual((got, rest), (expected, ['m305-marker-1'] * 2 + [BOOT]))
+        # A second write into the same directories refuses (never overwrites).
+        again = subprocess.run(['/bin/sh', '-c', write_script, 'm305'] + dirs, capture_output=True, text=True, env=env)
+        self.assertNotEqual(again.returncode, 0)
+        self.assertEqual(Path(dirs[0] + '/marker').read_text(), 'm305-marker-1\n')
 
     def test_hash_lines_must_name_each_path_in_order(self):
         dirs = ['/data/x', '/var/lib/y']
