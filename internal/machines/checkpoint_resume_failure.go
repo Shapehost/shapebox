@@ -20,15 +20,37 @@ var resumeFailureDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // reservation state, authorizes nothing, and is never part of a tenant
 // response. The cause holds host-only enums, an errno and a bounded host
 // message (hostruntime.FailureCause); guest console bytes stay on the node.
+//
+// AttemptKind and Phase are optional additions: empty names an ordinary
+// resume attempt (the #663 report, byte-identical); ResumeAttemptTransition
+// names a transition resume attempt, whose Phase is "prepare" or "launch"
+// and whose CommandSHA256 is the transition command's digest. A transition
+// attempt is also a checkpoint_resume_attempts row, so both kinds share the
+// table.
 type CheckpointResumeFailureReport struct {
 	Version       int                      `json:"version"`
 	CheckpointID  string                   `json:"checkpoint_id"`
 	OperationID   string                   `json:"operation_id"`
 	CommandSHA256 string                   `json:"command_sha256"`
+	AttemptKind   string                   `json:"attempt_kind,omitempty"`
+	Phase         string                   `json:"phase,omitempty"`
 	Cause         hostruntime.FailureCause `json:"cause"`
 }
 
-// Valid checks the report's shape before any identity or database work.
+// ResumeAttemptTransition is the AttemptKind of a transition resume report.
+const ResumeAttemptTransition = "transition"
+
+// Valid checks the report's shape before any identity or database work. An
+// ordinary report has no phase and never names a transition-only stage.
 func (r CheckpointResumeFailureReport) Valid() bool {
-	return r.Version == 1 && commandID.MatchString(r.CheckpointID) && commandID.MatchString(r.OperationID) && resumeFailureDigest.MatchString(r.CommandSHA256) && r.Cause.Valid()
+	if r.Version != 1 || !commandID.MatchString(r.CheckpointID) || !commandID.MatchString(r.OperationID) || !resumeFailureDigest.MatchString(r.CommandSHA256) || !r.Cause.Valid() {
+		return false
+	}
+	switch r.AttemptKind {
+	case "":
+		return r.Phase == "" && !hostruntime.TransitionOnlyStage(r.Cause.Stage)
+	case ResumeAttemptTransition:
+		return r.Phase == "prepare" || r.Phase == "launch"
+	}
+	return false
 }

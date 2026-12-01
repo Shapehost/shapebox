@@ -40,6 +40,34 @@ func logCheckpointResumeFailure(c hostruntime.ResumeCommand, cause hostruntime.F
 	log.Printf("%s", raw)
 }
 
+// logTransitionResumeFailure is the transition counterpart of
+// logCheckpointResumeFailure (CKP-12): a separate event name, so the v1
+// checkpoint_resume_failure event and its lab parser keep their exact stage
+// set. phase is "prepare" or "launch"; every other field comes from the
+// validated command or the host-only cause. Like the ordinary event it is
+// diagnostic only and authorizes nothing.
+func logTransitionResumeFailure(phase string, c hostruntime.TransitionResumeCommand, cause hostruntime.FailureCause) {
+	if !cause.Valid() {
+		cause = hostruntime.FailureCause{Version: hostruntime.FailureCauseVersion, Stage: "unknown", Class: "unknown"}
+	}
+	event := struct {
+		Version       int    `json:"version"`
+		Event         string `json:"event"`
+		Phase         string `json:"phase"`
+		CheckpointID  string `json:"checkpoint_id"`
+		OperationID   string `json:"operation_id"`
+		CommandSHA256 string `json:"command_sha256"`
+		Stage         string `json:"stage"`
+		Class         string `json:"class"`
+		Probe         string `json:"probe,omitempty"`
+		Errno         int    `json:"errno,omitempty"`
+		ErrnoName     string `json:"errno_name,omitempty"`
+		Message       string `json:"message,omitempty"`
+	}{1, "checkpoint_transition_resume_failure", phase, c.Manifest.CheckpointID, c.Identity.OperationID, c.SHA256(), cause.Stage, cause.Class, cause.Probe, cause.Errno, cause.ErrnoName, cause.Message}
+	raw, _ := json.Marshal(event)
+	log.Printf("%s", raw)
+}
+
 // setFailureCause adds the cause header to a refusal that is about to be
 // written. An invalid cause is never sent.
 func setFailureCause(w http.ResponseWriter, cause hostruntime.FailureCause) {

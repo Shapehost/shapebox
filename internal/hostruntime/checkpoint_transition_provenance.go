@@ -47,27 +47,29 @@ func (f *PersistentFleet) resolveTransitionProvenanceLocked(ctx context.Context,
 		}
 	}()
 	var err error
+	// CKP-12: each refusal names its step with a host constant
+	// (withHostDetail); the error text and errors.Is behavior are unchanged.
 	p.root, err = pinQualificationWorkspace(f.p.Workspace)
 	if err != nil {
-		return nil, err
+		return nil, withHostDetail("root qualification pin", err)
 	}
 	p.lane, err = pinQualificationWorkspace(f.qualification.profile.Workspace)
 	if err != nil {
-		return nil, err
+		return nil, withHostDetail("lane qualification pin", err)
 	}
 	p.source, p.sourceAcceptance, err = f.resolveTransitionCaptureLocked(ctx, p.root, c.Evidence.Source, c.Evidence.NodeID, public)
 	if err != nil {
-		return nil, err
+		return nil, withHostDetail("source capture", err)
 	}
 	p.target, p.targetAcceptance, err = f.resolveTransitionCaptureLocked(ctx, p.root, c.Evidence.Target, c.Evidence.NodeID, public)
 	if err != nil {
-		return nil, err
+		return nil, withHostDetail("target capture", err)
 	}
 	if p.source.CompletedAt.After(c.Manifest.CreatedAt) || p.sourceAcceptance.Acceptance.AcceptedAt.After(c.Manifest.CreatedAt.Add(5*time.Second)) || p.targetAcceptance.Acceptance.Epoch <= p.sourceAcceptance.Acceptance.Epoch || !p.root.matches(p.source.Root) || !p.lane.matches(p.source.Lane) {
-		return nil, ErrRecoveryRequired
+		return nil, withHostDetail("capture order", ErrRecoveryRequired)
 	}
 	if err = requireQualificationSourceWindow(ctx, p.root, c.Manifest, p.source); err != nil {
-		return nil, err
+		return nil, withHostDetail("source window", err)
 	}
 	if err = p.revalidate(ctx, f.p, f.qualification.profile, c, observe); err != nil {
 		return nil, err
@@ -81,19 +83,32 @@ func (p *transitionProvenancePins) revalidate(ctx context.Context, root, lane Pr
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if p == nil || p.root == nil || p.lane == nil || !c.Policy.ValidAt(now) || !now.Before(p.targetAcceptance.Acceptance.ValidUntil) || now.Before(p.targetAcceptance.Acceptance.AcceptedAt) || !p.root.matches(p.target.Root) || !p.lane.matches(p.target.Lane) {
-		return ErrRecoveryRequired
+	if p == nil || p.root == nil || p.lane == nil || !c.Policy.ValidAt(now) {
+		return withHostDetail("policy window", ErrRecoveryRequired)
+	}
+	if !now.Before(p.targetAcceptance.Acceptance.ValidUntil) || now.Before(p.targetAcceptance.Acceptance.AcceptedAt) {
+		return withHostDetail("target acceptance window", ErrRecoveryRequired)
+	}
+	if !p.root.matches(p.target.Root) || !p.lane.matches(p.target.Lane) {
+		return withHostDetail("qualification workspace changed", ErrRecoveryRequired)
 	}
 	rg, rc, err := observe(ctx, root)
 	if err != nil {
-		return err
+		return withHostDetail("root host observation", err)
 	}
 	lg, lc, err := observe(ctx, lane)
 	if err != nil {
-		return err
+		return withHostDetail("lane host observation", err)
 	}
-	if rg.hash() != p.target.Root.hash() || lg.hash() != p.target.Lane.hash() || rc != p.target.RootCompatibility || lc != p.target.LaneCompatibility || !p.root.matches(rg) || !p.lane.matches(lg) {
-		return ErrGenerationConflict
+	switch {
+	case rg.hash() != p.target.Root.hash() || !p.root.matches(rg):
+		return withHostDetail("root host generation changed", ErrGenerationConflict)
+	case lg.hash() != p.target.Lane.hash() || !p.lane.matches(lg):
+		return withHostDetail("lane host generation changed", ErrGenerationConflict)
+	case rc != p.target.RootCompatibility:
+		return withHostDetail("root compatibility changed", ErrGenerationConflict)
+	case lc != p.target.LaneCompatibility:
+		return withHostDetail("lane compatibility changed", ErrGenerationConflict)
 	}
 	return ctx.Err()
 }
