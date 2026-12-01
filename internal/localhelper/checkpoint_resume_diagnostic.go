@@ -73,7 +73,10 @@ func logTransitionResumeFailure(phase string, c hostruntime.TransitionResumeComm
 // checkpoint suspend. Before it the helper journal held no line at all for a
 // failed suspend (W3″, 27 November: 33 node-side failures, no helper reason).
 // Like the resume event it is diagnostic only and authorizes nothing; every
-// field comes from the validated command or the host-only cause.
+// field comes from the validated command or the host-only cause. stage is an
+// optional addition (CKP-105 follow-up S1): a suspend step after the intent,
+// or "unknown" before it; the refusal of a retained intent has class
+// "intent_retained".
 func logCheckpointSuspendFailure(c hostruntime.SuspendCommand, cause hostruntime.FailureCause) {
 	if !cause.Valid() {
 		cause = hostruntime.FailureCause{Version: hostruntime.FailureCauseVersion, Stage: "unknown", Class: "unknown"}
@@ -84,11 +87,12 @@ func logCheckpointSuspendFailure(c hostruntime.SuspendCommand, cause hostruntime
 		CheckpointID  string `json:"checkpoint_id"`
 		OperationID   string `json:"operation_id"`
 		CommandSHA256 string `json:"command_sha256"`
+		Stage         string `json:"stage"`
 		Class         string `json:"class"`
 		Errno         int    `json:"errno,omitempty"`
 		ErrnoName     string `json:"errno_name,omitempty"`
 		Message       string `json:"message,omitempty"`
-	}{1, "checkpoint_suspend_failure", c.CheckpointID, c.Source.SuspendOperationID, c.SHA256(), cause.Class, cause.Errno, cause.ErrnoName, cause.Message}
+	}{1, "checkpoint_suspend_failure", c.CheckpointID, c.Source.SuspendOperationID, c.SHA256(), cause.Stage, cause.Class, cause.Errno, cause.ErrnoName, cause.Message}
 	raw, _ := json.Marshal(event)
 	log.Printf("%s", raw)
 }

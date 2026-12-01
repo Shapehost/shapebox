@@ -27,7 +27,7 @@ func TestRebootDeletedOwnerCollectionMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := rebootDeletedOwnerCollectionVersion
-	if int64(len(plan)) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "reboot_deleted_owner_collection" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootDeletedOwnerCollectionSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "reboot_deleted_owner_collection" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootDeletedOwnerCollectionSQL))) || Version86SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version85SHA256 || Version85SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootNodeHeldSnapshotFenceSQL))) {

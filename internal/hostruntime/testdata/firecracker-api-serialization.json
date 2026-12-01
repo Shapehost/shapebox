@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "assumption": "An Inspect (GET /) answered after a client-side cut of PUT /snapshot/create means the snapshot create has finished in the VMM.",
+  "design": "docs/design/checkpoint-post-pause-recovery.md §3.1 and slice S0(a)",
+  "firecracker_version": "1.16.0",
+  "firecracker_binary_sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+  "firecracker_binary_source": "the lab02 release binary firecracker-v1.16.0-x86_64 (internal/hostruntime/testdata/reboot-qualified-lane-442922.json; the W3″ suspend command's firecracker_sha256)",
+  "source_evidence": [
+    {
+      "path": "src/firecracker/src/api_server/mod.rs",
+      "tag": "v1.16.0",
+      "sha256": "ce4f80a3be2663faffc5342645582ed9ea243408f79a4dd9b04cdf7e55e2f953",
+      "lines": "7, 92-118, 147-176",
+      "reads": "One API thread serves every connection (epoll, line 7). Its loop takes the requests of one poll and handles them one at a time (92-118). serve_vmm_action_request sends the action to the VMM thread and blocks on vmm_response_receiver.recv() until the VMM answers (175), before the loop responds and takes the next request."
+    },
+    {
+      "path": "src/firecracker/src/api_server/request/instance_info.rs",
+      "tag": "v1.16.0",
+      "sha256": "c82db86e768715c8afd78499d1555d33a7b80625f220621b8d8be631c740c111",
+      "lines": "9-12",
+      "reads": "GET / is VmmAction::GetVmInstanceInfo, a synchronous VMM action: it goes through the same blocking serve_vmm_action_request."
+    },
+    {
+      "path": "src/vmm/src/rpc_interface.rs",
+      "tag": "v1.16.0",
+      "sha256": "3fd093afe63d81d8cf900392e8c036efa2b450adfc7f1f000ebb62407ab36a03",
+      "lines": "705, 920-957",
+      "reads": "CreateSnapshot runs create_snapshot under the VMM lock and returns only after it, logging \"'create full snapshot' VMM action took N us\" before Ok."
+    }
+  ],
+  "proven": "Nothing on a real Firecracker yet. TestFirecrackerAPISerializationPin proves only that every Firecracker version the helper accepts is this pin's version. TestFirecrackerInspectWaitsForCutSnapshot proves the assumption on the pinned binary when run with KVM and the artifacts it names; the lab container has no KVM, so it skips there.",
+  "inferred": "From the v1.16.0 source above: an Inspect answered after the cut was queued behind the snapshot create's VMM action, so that action had returned. Firecracker does not document request scheduling; a source reading is not a contract."
+}

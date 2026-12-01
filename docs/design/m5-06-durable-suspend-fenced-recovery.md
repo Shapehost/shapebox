@@ -1369,10 +1369,8 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | Mixed DCM versions | a reader refuses an unknown DCM version or `protection.mode` (§2.5) |
 
 **Migrations.** Numbering is tentative. The first takes the next free number at merge time,
-which is `0087` or later: at this base the last is
-`migrations/0086_reboot_deleted_owner_collection.sql`. No open PR adds `0087` or later, but #850
-adds `migrations/0086_checkpoint_suspend_failure.sql`, which collides with the base's 0086 and
-will take 0087 or later when it is renumbered. Each slice that needs schema carries its own:
+which is `0088` or later: #850 took `migrations/0087_checkpoint_suspend_failure.sql` after the
+base's `0086_reboot_deleted_owner_collection.sql`. Each slice that needs schema carries its own:
 
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);
