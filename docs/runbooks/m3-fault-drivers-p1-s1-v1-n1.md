@@ -247,28 +247,49 @@ differs. Stop it with an exec of `systemctl stop lw2-v1-fixture`.
 
 **Mechanism.** `scripts/lab/m3_fault_psvn/n1-node-partition.sh` is a root QGA
 payload. It adds one owned table, `inet agents_cloud_drill`. Its only rule is
-`meta skuid <NODE_UID> tcp dport <CP_PORT> counter drop` on the output hook.
-Only sockets owned by the node unit's UID match, so SSH, the browser tunnel,
-the helper and the control plane keep their traffic. The table name follows
-the [resilience drills scope](resilience-drills.md#scope-and-authority).
+`meta skuid <NODE_UID> ip daddr <CP_ADDR> tcp dport <CP_PORT> counter drop`
+(`ip6 daddr` for an IPv6 `CP_ADDR`) on the output hook. Only sockets owned by
+the node unit's UID and only that one destination match, so SSH, the browser
+tunnel, the helper, the control plane and any other destination of the node
+agent on the same port keep their traffic. The table name follows the
+[resilience drills scope](resilience-drills.md#scope-and-authority).
 
 The payload holds the table for `HOLD_S` (30 to 300 s) and samples the drop
-counter, the node unit and the node agent's connections every 5 s. It then
-deletes the table itself. It refuses unless:
+counter, the node unit and the node agent's connections every 5 s
+(`node_connections` to `CP_ADDR:CP_PORT`, `node_connections_elsewhere` to
+`CP_PORT` at any other address). It then deletes the table itself. It refuses
+unless:
 
 - `NODE_UID` is the real UID of the node unit's active MainPID (61002 on an
   installed host: `internal/serviceinstall/units.go:21`);
 - every process with that UID runs in the node unit;
-- the node agent holds an established connection to `CP_PORT`;
+- `CP_ADDR` is a canonical unicast IPv4 or IPv6 literal (not unspecified,
+  multicast, link-local, reserved or IPv4-mapped);
+- the node agent holds an established connection to `CP_ADDR:CP_PORT`;
 - the table does not exist yet.
 
-A signal during the hold deletes the table and exits 4. Only `SIGKILL` (or a
-lost host) needs `MODE=remove`.
+**Removal is guaranteed three ways.**
+
+1. **Dead-man timer.** Before it adds the table, the payload arms a transient
+   systemd timer, `agents-cloud-drill-n1-<RUN>.timer`, that runs
+   `nft delete table inet agents_cloud_drill` `HOLD_S` + 120 s later. If the
+   timer cannot be armed, nothing is added (exit 4, `deadman_FAILED`). The
+   payload disarms it only after the table is verified absent, so a failed
+   removal leaves it armed.
+2. **Signals.** `SIGHUP`, `SIGINT` or `SIGTERM` during the hold deletes the
+   table and exits 4. A signal during or after the delete is recorded and
+   does not cut it short.
+3. **`MODE=remove`.** If the payload is killed (`SIGKILL`, a guest-agent
+   restart, a crash) or the host is lost, the dead-man timer removes the
+   table. `MODE=remove` removes it sooner and disarms the timer.
+
+Read `CP_ADDR` and `CP_PORT` from the node agent's established connection in
+`ss -tnp state established` on lab02 (the peer column, without brackets).
 
 ```bash
 compose "$E/n1.sh" "$K/scripts/lab/m3_fault_psvn/n1-node-partition.sh" BOOT_ID=$BOOT RUN=$RUN MODE=drop \
-  NODE_UID=61002 CP_PORT=<port of the node agent's CP connection> HOLD_S=180 \
-  LAB_CONFIRM=--lab-confirm=n1:61002:<port>:$RUN
+  NODE_UID=61002 CP_ADDR=<CP address of that connection> CP_PORT=<its port> HOLD_S=180 \
+  LAB_CONFIRM=--lab-confirm=n1:61002:<address>:<port>:$RUN
 send "$E/n1" "$E/n1.sh"      # blocks for HOLD_S
 ```
 
@@ -280,8 +301,9 @@ While it holds, from a second Mac shell:
 
 **Pass.** All of these must hold:
 
-- the payload exits 0 with verdict `removed`, `removed: verified`, and
-  `dropped_packets` above 0;
+- the payload exits 0 with verdict `removed`, `removed: verified`,
+  `deadman.arm_exit` 0, `deadman_disarm_exit` 0, and `dropped_packets`
+  above 0;
 - every open made during the hold closed 4503 or 4504;
 - no machine changed state;
 - after `observe-settled.sh` shows the node Ready again, a fresh terminal
@@ -289,7 +311,11 @@ While it holds, from a second Mac shell:
 - `ps` shows one VMM per machine.
 
 If the payload ended without `removed: verified`, the table may still be in
-place. Then send `MODE=remove` once, without `HOLD_S`, and stop.
+place. Then send `MODE=remove` once, with the same `NODE_UID`, `CP_ADDR` and
+`CP_PORT` and without `HOLD_S`, and stop. If that also fails, the dead-man
+timer still removes the table by `HOLD_S` + 120 s after the start; check with
+`nft list table inet agents_cloud_drill` (it must fail) before anything else
+runs.
 
 ## Source observations made while building the drivers
 

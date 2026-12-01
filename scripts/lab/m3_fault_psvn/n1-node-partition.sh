@@ -1,36 +1,47 @@
 # lab02 QGA payload (MUTATING, lab fault injection): fault matrix N1, the
 # node<->CP partition of docs/runbooks/m3-fault-drivers-p1-s1-v1-n1.md. One run
 # adds ONE owned nftables table, `inet agents_cloud_drill`, whose only rule drops
-# packets that the node agent's own sockets send to the control plane's port
-# (output hook, `meta skuid <NODE_UID> tcp dport <CP_PORT>`), holds it HOLD_S
-# seconds and deletes the table itself before it exits. Only sockets owned by the
-# node unit's UID match: SSH, the browser tunnel, the helper, the control plane
-# and every other process keep their traffic (docs/runbooks/resilience-drills.md,
-# "Scope and authority": an owned packet-filter table named agents_cloud_drill).
+# packets that the node agent's own sockets send to the control plane's address
+# and port (output hook, `meta skuid <NODE_UID> ip|ip6 daddr <CP_ADDR> tcp dport
+# <CP_PORT>`), holds it HOLD_S seconds and deletes the table itself before it
+# exits. Only sockets owned by the node unit's UID and only that one destination
+# match: SSH, the browser tunnel, the helper, the control plane, every other
+# process and every other destination of the node agent keep their traffic
+# (docs/runbooks/resilience-drills.md, "Scope and authority": an owned
+# packet-filter table named agents_cloud_drill).
 # Prepend:
 #   BOOT_ID=<lowercase boot UUID>          the boot the window runs in
 #   RUN=lw2-<YYYYMMDD>-<1..12 [a-z0-9]>    the window's run ID
 #   MODE=drop|remove
 #   NODE_UID=<uid>                          the node unit's UID (installed: 61002)
+#   CP_ADDR=<IPv4 or IPv6 literal>          the CP address the node agent connects to
+#                                           (canonical form, as `ss -tn` prints it)
 #   CP_PORT=<1..65535>                      the port the node agent connects to
-#   LAB_CONFIRM=--lab-confirm=n1:<NODE_UID>:<CP_PORT>:<RUN>
+#   LAB_CONFIRM=--lab-confirm=n1:<NODE_UID>:<CP_ADDR>:<CP_PORT>:<RUN>
 # For MODE=drop only:
 #   HOLD_S=<30..300>                        how long the table stays
 #
 # MODE=drop refuses (exit 2, nothing written) unless: the values match their
 # forms and LAB_CONFIRM; root on lab02 in BOOT_ID; NODE_UID is not 0 and is the
 # real UID of agents-cloud-node.service's active MainPID; every process with
-# that UID runs in the node unit's cgroup; CP_PORT is not 22 and the node agent
-# holds at least one established TCP connection to it; the table does not exist
-# yet; and no N1 drop was recorded for this RUN (/run/agents-cloud-lab/lw2-n1/
-# <RUN>/drop.json, O_EXCL, written before the table). It then adds the table,
-# lists it back, samples the rule counter, the node unit and the node agent's
-# connections every 5 s for HOLD_S, and deletes the table. SIGHUP, SIGINT or
-# SIGTERM during the hold deletes the table and exits 4; a signal during the
-# delete is recorded and does not cut it short. Only SIGKILL (or a lost host)
-# needs MODE=remove: once per RUN, it deletes the table if it exists and checks
-# it is gone. Exit 0: the table was removed and verified absent; 2: refused; 4:
-# adding, listing or removing failed, or a signal came (a stop condition).
+# that UID runs in the node unit's cgroup; CP_ADDR is a canonical unicast
+# address; CP_PORT is not 22 and the node agent holds at least one established
+# TCP connection to CP_ADDR:CP_PORT; the table does not exist yet; and no N1
+# drop was recorded for this RUN (/run/agents-cloud-lab/lw2-n1/<RUN>/drop.json,
+# O_EXCL, written before the table). Before it adds the table it arms a dead-man
+# timer, a transient systemd timer `agents-cloud-drill-n1-<RUN>.timer` that runs
+# `nft delete table inet agents_cloud_drill` HOLD_S + 120 s later; if that
+# cannot be armed, nothing is added (exit 4). It then adds the table, lists it
+# back, samples the rule counter, the node unit and the node agent's
+# connections every 5 s for HOLD_S, deletes the table, and disarms the timer
+# only once the table is verified absent. SIGHUP, SIGINT or SIGTERM during the
+# hold deletes the table and exits 4; a signal during or after the delete is
+# recorded and does not cut it short. If the payload is killed (SIGKILL, a
+# guest-agent restart, a crash), the dead-man timer removes the table;
+# MODE=remove (once per RUN) removes it sooner: it deletes the table if it
+# exists, checks it is gone and disarms the timer. Exit 0: the table was
+# removed and verified absent; 2: refused; 4: arming, adding, listing or
+# removing failed, or a signal came (a stop condition).
 # Output: one JSON document; it prints no secret and reads no configuration.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
@@ -38,8 +49,9 @@ refuse() { echo "refused: $*"; exit 2; }
 [[ ${RUN-} =~ ^lw2-20[0-9]{6}-[a-z0-9]{1,12}$ ]] || refuse 'RUN must be prepended as lw2-<YYYYMMDD>-<1..12 [a-z0-9]>'
 [[ ${MODE-} =~ ^(drop|remove)$ ]] || refuse 'MODE must be drop or remove'
 [[ ${NODE_UID-} =~ ^[1-9][0-9]{0,9}$ ]] || refuse 'NODE_UID must be prepended as the node unit UID (not 0)'
+[[ ${CP_ADDR-} =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7})$ ]] || refuse 'CP_ADDR must be prepended as the CP IPv4 or lowercase IPv6 literal'
 [[ ${CP_PORT-} =~ ^[1-9][0-9]{0,4}$ ]] && [ "$CP_PORT" -le 65535 ] && [ "$CP_PORT" != 22 ] || refuse 'CP_PORT must be 1..65535 and not 22'
-[ "${LAB_CONFIRM-}" = "--lab-confirm=n1:$NODE_UID:$CP_PORT:$RUN" ] || refuse 'LAB_CONFIRM must be exactly --lab-confirm=n1:<NODE_UID>:<CP_PORT>:<RUN>'
+[ "${LAB_CONFIRM-}" = "--lab-confirm=n1:$NODE_UID:$CP_ADDR:$CP_PORT:$RUN" ] || refuse 'LAB_CONFIRM must be exactly --lab-confirm=n1:<NODE_UID>:<CP_ADDR>:<CP_PORT>:<RUN>'
 if [ "$MODE" = drop ]; then
   [[ ${HOLD_S-} =~ ^[1-9][0-9]{1,2}$ ]] && [ "$HOLD_S" -ge 30 ] && [ "$HOLD_S" -le 300 ] || refuse 'HOLD_S must be 30..300 for MODE=drop'
 else
@@ -49,21 +61,21 @@ fi
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 [ "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" = "$BOOT_ID" ] || refuse 'not the boot BOOT_ID names (lab02 rebooted?)'
-python3 -I - "$RUN" "$MODE" "$NODE_UID" "$CP_PORT" "${HOLD_S:-0}" <<'PY'
-import json, os, re, signal, subprocess, sys, time
+python3 -I - "$RUN" "$MODE" "$NODE_UID" "$CP_ADDR" "$CP_PORT" "${HOLD_S:-0}" <<'PY'
+import ipaddress, json, os, re, signal, subprocess, sys, time
 
 run_id, mode = sys.argv[1:3]
-uid, port, hold_s = int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+uid, addr_text, port, hold_s = int(sys.argv[3]), sys.argv[4], int(sys.argv[5]), int(sys.argv[6])
 NFT = '/usr/sbin/nft'
 FAMILY, TABLE = 'inet', 'agents_cloud_drill'
 UNIT = 'agents-cloud-node.service'
 STATE = '/run/agents-cloud-lab/lw2-n1'
 SAMPLE_S = 5
-RULESET = ('table %s %s {\n  chain node_to_cp {\n    type filter hook output priority 0; policy accept;\n'
-           '    meta skuid %d tcp dport %d counter drop\n  }\n}\n') % (FAMILY, TABLE, uid, port)
-doc = {'payload': 'lw2-n1-node-partition', 'version': 1, 'run': run_id, 'mode': mode, 'node_uid': uid, 'cp_port': port,
-       'table': '%s %s' % (FAMILY, TABLE),
-       'injected_fault': 'LW2 N1 lab fault injection: drop node-agent (uid %d) packets to tcp port %d; removed by this payload' % (uid, port),
+DEADMAN_GRACE_S = 120
+DEADMAN = 'agents-cloud-drill-n1-%s' % run_id
+doc = {'payload': 'lw2-n1-node-partition', 'version': 2, 'run': run_id, 'mode': mode, 'node_uid': uid, 'cp_addr': addr_text,
+       'cp_port': port, 'table': '%s %s' % (FAMILY, TABLE),
+       'injected_fault': 'LW2 N1 lab fault injection: drop node-agent (uid %d) packets to %s tcp port %d; removed by this payload' % (uid, addr_text, port),
        'utc_start': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 guard = {'quiet': 0}
@@ -89,6 +101,24 @@ def finish(code, verdict):
 def refuse(why):
     doc['refused'] = why
     finish(2, 'refused')
+
+
+def address(text):
+    """The address an ss peer or CP_ADDR names; an IPv4-mapped IPv6 address is its IPv4 address."""
+    a = ipaddress.ip_address(text.strip('[]').split('%', 1)[0])
+    return a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a
+
+
+try:
+    cp_addr = ipaddress.ip_address(addr_text)
+except ValueError:
+    refuse('CP_ADDR is not an IP address')
+if str(cp_addr) != addr_text or address(addr_text) != cp_addr or cp_addr.is_unspecified or cp_addr.is_multicast \
+        or cp_addr.is_link_local or (cp_addr.is_reserved and not cp_addr.is_loopback):
+    refuse('CP_ADDR must be a canonical unicast address (not unspecified, multicast, link-local, reserved or IPv4-mapped)')
+RULESET = ('table %s %s {\n  chain node_to_cp {\n    type filter hook output priority 0; policy accept;\n'
+           '    meta skuid %d %s daddr %s tcp dport %d counter drop\n  }\n}\n') % (
+    FAMILY, TABLE, uid, 'ip' if cp_addr.version == 4 else 'ip6', cp_addr, port)
 
 
 def run(argv, stdin=None, timeout=10):
@@ -137,16 +167,27 @@ def in_unit(pid):
 
 
 def node_connections(main_pid):
-    """Established TCP connections of the node unit's MainPID to the CP port."""
+    """Established TCP connections of the node unit's MainPID to CP_ADDR:CP_PORT, and to CP_PORT elsewhere."""
     code, out, _ = run(['ss', '-tnpH', 'state', 'established'])
     if code != 0:
         raise ValueError('ss failed')
-    n = 0
+    n, elsewhere = 0, 0
     for line in out.splitlines():
         f = line.split()
-        if len(f) >= 5 and f[3].rsplit(':', 1)[-1] == str(port) and ('pid=%s,' % main_pid) in line:
+        if len(f) < 5 or ('pid=%s,' % main_pid) not in line:
+            continue
+        host, _, peer_port = f[3].rpartition(':')
+        if peer_port != str(port):
+            continue
+        try:
+            same = address(host) == cp_addr
+        except ValueError:
+            same = False
+        if same:
             n += 1
-    return n
+        else:
+            elsewhere += 1
+    return n, elsewhere
 
 
 def record(name, content):
@@ -165,7 +206,10 @@ def record(name, content):
 
 
 def remove():
-    """Delete the table if present; True when it is verified absent. Signals are deferred."""
+    """Delete the table if present; True when it is verified absent. Signals are deferred.
+
+    The dead-man timer is disarmed only once the table is verified absent, so a
+    failed removal leaves it armed as the backstop."""
     guard['quiet'] += 1
     try:
         if table_rules() is not None:
@@ -173,6 +217,11 @@ def remove():
             doc.setdefault('deletes', []).append({'exit': code, 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
         gone = table_rules() is None
         doc['removed'] = 'verified' if gone else 'still_present'
+        if gone:
+            try:
+                doc['deadman_disarm_exit'] = run(['systemctl', 'stop', DEADMAN + '.timer'])[0]
+            except (OSError, subprocess.SubprocessError) as e:
+                doc['deadman_disarm_exit'] = type(e).__name__  # an armed timer later deletes an absent table: harmless
         return gone
     except Exception as e:
         doc['removed'] = 'remove_failed %s' % type(e).__name__
@@ -190,8 +239,8 @@ if mode == 'remove':
             dropped = json.load(f)
     except Exception as e:
         refuse('no N1 drop recorded for this RUN (%s)' % type(e).__name__)
-    if (dropped.get('node_uid'), dropped.get('cp_port')) != (uid, port):
-        refuse('the recorded drop names another UID or port')
+    if (dropped.get('node_uid'), dropped.get('cp_addr'), dropped.get('cp_port')) != (uid, addr_text, port):
+        refuse('the recorded drop names another UID, address or port')
     if not record('remove.json', {'run': run_id, 'utc': doc['utc_start']}):
         refuse('the remove path already ran for this RUN')
     finish(0, 'removed') if remove() else finish(4, 'remove_FAILED')
@@ -212,15 +261,27 @@ try:
                     refuse('a process with NODE_UID runs outside the node unit (pid %s)' % p)
             except (FileNotFoundError, ProcessLookupError):
                 continue
-    doc['node_connections_before'] = node_connections(main)
+    doc['node_connections_before'], doc['node_connections_elsewhere_before'] = node_connections(main)
     if doc['node_connections_before'] < 1:
-        refuse('the node agent holds no established connection to CP_PORT')
+        refuse('the node agent holds no established connection to CP_ADDR:CP_PORT')
     if table_rules() is not None:
         refuse('the table inet agents_cloud_drill already exists')
 except (OSError, ValueError, subprocess.SubprocessError) as e:
     refuse('a pre-check failed: %s %s' % (type(e).__name__, str(e)[:120]))
-if not record('drop.json', {'run': run_id, 'node_uid': uid, 'cp_port': port, 'utc': doc['utc_start']}):
+if not record('drop.json', {'run': run_id, 'node_uid': uid, 'cp_addr': addr_text, 'cp_port': port, 'utc': doc['utc_start']}):
     refuse('an N1 drop is already recorded for this RUN (never retry a mutating payload; MODE=remove removes)')
+
+# ---------- the dead-man timer: removes the table if this process dies ----------
+try:
+    code, _, err = run(['systemd-run', '--unit=' + DEADMAN, '--collect', '--quiet',
+                        '--on-active=%ds' % (hold_s + DEADMAN_GRACE_S), '--timer-property=AccuracySec=1s',
+                        NFT, 'delete', 'table', FAMILY, TABLE])
+except (OSError, subprocess.SubprocessError) as e:
+    code, err = None, type(e).__name__
+doc['deadman'] = {'unit': DEADMAN + '.timer', 'after_s': hold_s + DEADMAN_GRACE_S, 'arm_exit': code}
+if code != 0:
+    doc['deadman']['error'] = err[:200]
+    finish(4, 'deadman_FAILED')
 
 # ---------- the one table, the hold, the removal ----------
 removed = False
@@ -237,15 +298,17 @@ try:
     t0, samples = time.monotonic(), []
     while True:
         u = show()
+        conns, elsewhere = node_connections(u.get('MainPID', '0'))
         samples.append({'t_s': round(time.monotonic() - t0, 1), 'packets': counter(table_rules()),
                         'node_restarts': u.get('NRestarts'), 'node_state': u.get('ActiveState'),
-                        'node_connections': node_connections(u.get('MainPID', '0'))})
+                        'node_connections': conns, 'node_connections_elsewhere': elsewhere})
         if time.monotonic() - t0 >= hold_s:
             break
         time.sleep(min(SAMPLE_S, max(0.0, hold_s - (time.monotonic() - t0))))
     doc['samples'] = samples[:80]
     doc['dropped_packets'] = samples[-1]['packets']
     removed = remove()
+    guard['quiet'] += 1  # from here on a signal is recorded only, so the receipt is always printed
     outcome = 'held'
 except (Exception, KeyboardInterrupt) as e:
     guard['quiet'] += 1

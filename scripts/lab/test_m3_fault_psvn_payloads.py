@@ -520,12 +520,29 @@ sys.stderr.write('unexpected nft call\n'); sys.exit(9)
 
 FAKE_SYSTEMCTL = r'''#!/bin/sh
 echo "$*" >> "$FAKE/calls.log"
+if [ "$1" = stop ]; then
+  touch "$FAKE/stopped"
+  [ -n "${SYSTEMCTL_STOP_FAIL-}" ] && exit 5
+  exit 0
+fi
+# SIGNAL_AFTER_STOP: the first status read after the dead-man timer is stopped signals the payload.
+if [ -n "${SIGNAL_AFTER_STOP-}" ] && [ -e "$FAKE/stopped" ] && [ ! -e "$FAKE/signalled" ]; then
+  touch "$FAKE/signalled"; kill -TERM "$PPID"
+fi
 printf 'MainPID=%s\nActiveState=%s\nSubState=running\nNRestarts=0\n' "${NODE_PID:-700}" "${NODE_STATE:-active}"
+'''
+
+FAKE_SYSTEMD_RUN = r'''#!/bin/sh
+echo "systemd-run $*" >> "$FAKE/calls.log"
+[ -n "${SYSTEMD_RUN_FAIL-}" ] && { echo 'Failed to start transient timer unit' >&2; exit 1; }
+exit 0
 '''
 
 FAKE_SS = r'''#!/bin/sh
 echo "ss $*" >> "$FAKE/calls.log"
-printf '0 0 127.0.0.1:41000 127.0.0.1:%s users:(("node-agent",pid=%s,fd=9))\n' "${SS_PORT:-18443}" "${NODE_PID:-700}"
+printf '0 0 127.0.0.1:41000 %s:%s users:(("node-agent",pid=%s,fd=9))\n' "${SS_PEER:-127.0.0.1}" "${SS_PORT:-18443}" "${NODE_PID:-700}"
+# The node agent also talks to another service on the same port: never in the rule.
+printf '0 0 10.0.0.5:41001 198.51.100.7:%s users:(("node-agent",pid=%s,fd=10))\n' "${SS_PORT:-18443}" "${NODE_PID:-700}"
 printf '0 0 127.0.0.1:22 192.0.2.9:50000 users:(("sshd",pid=88,fd=3))\n'
 '''
 
@@ -536,11 +553,26 @@ class N1(unittest.TestCase):
         write(self.r.bin / 'nft', FAKE_NFT, 0o755)
         write(self.r.bin / 'systemctl', FAKE_SYSTEMCTL, 0o755)
         write(self.r.bin / 'ss', FAKE_SS, 0o755)
+        write(self.r.bin / 'systemd-run', FAKE_SYSTEMD_RUN, 0o755)
         self.proc(700, 61002, 'agents-cloud-node.service')
         self.proc(701, 61002, 'agents-cloud-node.service/child')
         self.proc(88, 0, 'ssh.service')
-        self.values = {'BOOT_ID': BOOT, 'RUN': RUN, 'MODE': 'drop', 'NODE_UID': '61002', 'CP_PORT': '18443', 'HOLD_S': '30',
-                       'LAB_CONFIRM': '--lab-confirm=n1:61002:18443:%s' % RUN}
+        self.values = {'BOOT_ID': BOOT, 'RUN': RUN, 'MODE': 'drop', 'NODE_UID': '61002', 'CP_ADDR': '127.0.0.1', 'CP_PORT': '18443',
+                       'HOLD_S': '30', 'LAB_CONFIRM': '--lab-confirm=n1:61002:127.0.0.1:18443:%s' % RUN}
+
+    def at(self, addr, values=None):
+        v = dict(values or self.values, CP_ADDR=addr)
+        v['LAB_CONFIRM'] = '--lab-confirm=n1:%s:%s:%s:%s' % (v['NODE_UID'], addr, v['CP_PORT'], v['RUN'])
+        return v
+
+    def removing(self, values=None):
+        rm = dict(values or self.values, MODE='remove')
+        del rm['HOLD_S']
+        return rm
+
+    def recorded(self, **kw):
+        drop = dict({'node_uid': 61002, 'cp_addr': '127.0.0.1', 'cp_port': 18443}, **kw)
+        write(self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'drop.json', json.dumps(drop))
 
     def proc(self, pid, uid, unit):
         write(self.r.root / ('proc/%d/status' % pid), 'Name:\tx\nUid:\t%d\t%d\t%d\t%d\n' % (uid, uid, uid, uid))
@@ -559,7 +591,10 @@ class N1(unittest.TestCase):
     def test_parses_and_refuses_bad_values(self):
         self.assertEqual(subprocess.run([BASH, '-n', str(DIR / 'n1-node-partition.sh')]).returncode, 0)
         bad = [('BOOT_ID', BOOT.upper()), ('NODE_UID', '0'), ('NODE_UID', '-1'), ('CP_PORT', '22'), ('CP_PORT', '70000'), ('CP_PORT', '0'), ('HOLD_S', '29'),
-               ('HOLD_S', '301'), ('MODE', 'add'), ('RUN', 'lw2-2026-x'), ('LAB_CONFIRM', '--lab-confirm=n1:61002:18443:lw2-20261201-t2')]
+               ('HOLD_S', '301'), ('MODE', 'add'), ('RUN', 'lw2-2026-x'), ('LAB_CONFIRM', '--lab-confirm=n1:61002:127.0.0.1:18443:lw2-20261201-t2'),
+               ('LAB_CONFIRM', '--lab-confirm=n1:61002:18443:%s' % RUN), ('LAB_CONFIRM', '--lab-confirm=n1:61002:127.0.0.2:18443:%s' % RUN),
+               ('CP_ADDR', ''), ('CP_ADDR', 'cp.example'), ('CP_ADDR', '::FFFF:7f00:1'), ('CP_ADDR', '::ffff:127.0.0.1'),
+               ('CP_ADDR', '127.0.0.1/8'), ('CP_ADDR', '127.0.0.1 ')]
         for key, value in bad:
             r = plain('n1-node-partition.sh', dict(self.values, **{key: value}))
             self.assertEqual(r.returncode, 2, (key, value, r.stdout))
@@ -568,9 +603,22 @@ class N1(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn('HOLD_S is only for MODE=drop', r.stdout)
 
+    def test_cp_addr_must_be_a_canonical_unicast_address(self):
+        for addr, why in (('0.0.0.0', 'canonical unicast'), ('224.0.0.1', 'canonical unicast'), ('fe80::1', 'canonical unicast'),
+                          ('240.0.0.1', 'canonical unicast'), ('::', 'canonical unicast'), ('0:0:0:0:0:0:0:1', 'canonical unicast'),
+                          ('127.0.0.01', 'not an IP address'), ('300.1.1.1', 'not an IP address')):
+            with self.subTest(addr=addr):
+                p = self.fast(self.at(addr))
+                out, _ = p.communicate(timeout=60)
+                self.assertEqual(p.returncode, 2, out)
+                self.assertIn(why, doc_of(out)['refused'])
+                self.assertFalse((self.r.fake / 'calls.log').exists())
+                self.assertFalse((self.r.root / 'run').exists())
+
     def test_the_rule_names_only_the_node_uid_and_port(self):
         body = text('n1-node-partition.sh')
-        self.assertIn("'    meta skuid %d tcp dport %d counter drop\\n  }\\n}\\n') % (FAMILY, TABLE, uid, port)", body)
+        self.assertIn("'    meta skuid %d %s daddr %s tcp dport %d counter drop\\n  }\\n}\\n') % (", body)
+        self.assertIn("FAMILY, TABLE, uid, 'ip' if cp_addr.version == 4 else 'ip6', cp_addr, port)", body)
         self.assertIn("FAMILY, TABLE = 'inet', 'agents_cloud_drill'", body)
         for word in ('flush ruleset', "'flush'", 'iptables', 'sysctl', 'policy drop', 'hook input', 'hook forward'):
             self.assertNotIn(word, body)
@@ -581,12 +629,28 @@ class N1(unittest.TestCase):
         d = doc_of(out)
         self.assertEqual((p.returncode, d['verdict'], d['removed']), (0, 'removed', 'verified'), (out, err))
         rules = (self.r.fake / 'ruleset.txt').read_text()
-        self.assertIn('meta skuid 61002 tcp dport 18443 counter drop', rules)
+        self.assertIn('    meta skuid 61002 ip daddr 127.0.0.1 tcp dport 18443 counter drop\n', rules)
+        self.assertEqual(rules.count('counter drop'), 1)
         self.assertIn('hook output', rules)
         self.assertFalse((self.r.fake / 'table.json').exists())
         self.assertGreater(d['dropped_packets'], 0)
-        self.assertEqual(d['node_connections_before'], 1)
+        self.assertEqual((d['node_connections_before'], d['node_connections_elsewhere_before']), (1, 1))
+        self.assertEqual((d['samples'][0]['node_connections'], d['samples'][0]['node_connections_elsewhere']), (1, 1))
         self.assertEqual(sum(1 for c in self.calls() if c.startswith('nft -f')), 1)
+        # The dead-man timer is armed before the table exists and disarmed only after it is verified gone.
+        calls = self.calls()
+        arm = [i for i, c in enumerate(calls) if c.startswith('systemd-run ')]
+        add = calls.index('nft -f -')
+        delete = calls.index('nft delete table inet agents_cloud_drill')
+        stop = calls.index('stop agents-cloud-drill-n1-%s.timer' % RUN)
+        self.assertEqual(len(arm), 1)
+        self.assertLess(arm[0], add)
+        self.assertLess(delete, stop)
+        self.assertEqual(calls[arm[0]], 'systemd-run --unit=agents-cloud-drill-n1-%s --collect --quiet --on-active=150s '
+                         '--timer-property=AccuracySec=1s %s delete table inet agents_cloud_drill' % (RUN, self.r.bin / 'nft'))
+        self.assertEqual(d['deadman'], {'unit': 'agents-cloud-drill-n1-%s.timer' % RUN, 'after_s': 150, 'arm_exit': 0})
+        self.assertEqual(d['deadman_disarm_exit'], 0)
+        self.assertEqual(json.loads((self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'drop.json').read_text())['cp_addr'], '127.0.0.1')
         p = self.fast()
         out, _ = p.communicate(timeout=60)
         self.assertEqual((p.returncode, doc_of(out)['verdict']), (2, 'refused'))
@@ -594,19 +658,19 @@ class N1(unittest.TestCase):
 
     def test_refusals_write_nothing(self):
         cases = [({'NODE_PID': '0'}, 'not active/running'), ({'NODE_STATE': 'inactive'}, 'not active/running'),
-                 ({'SS_PORT': '9999'}, 'no established connection'),
+                 ({'SS_PORT': '9999'}, 'no established connection'), ({'SS_PEER': '127.0.0.2'}, 'no established connection'),
                  ({}, 'outside the node unit')]
         for i, (extra, why) in enumerate(cases):
             with self.subTest(why=why):
-                if i == 3:
+                if i == 4:
                     self.proc(900, 61002, 'user@1000.service')
                 p = self.fast(extra=extra)
                 out, _ = p.communicate(timeout=60)
                 self.assertEqual(p.returncode, 2, out)
                 self.assertIn(why, doc_of(out)['refused'])
-                self.assertFalse([c for c in self.calls() if c.startswith('nft -f')])
+                self.assertFalse([c for c in self.calls() if c.startswith('nft -f') or c.startswith('systemd-run')])
                 self.assertFalse((self.r.root / 'run').exists())
-        p = self.fast(dict(self.values, NODE_UID='61003', LAB_CONFIRM='--lab-confirm=n1:61003:18443:%s' % RUN))
+        p = self.fast(dict(self.values, NODE_UID='61003', LAB_CONFIRM='--lab-confirm=n1:61003:127.0.0.1:18443:%s' % RUN))
         out, _ = p.communicate(timeout=60)
         self.assertIn('not the real UID', doc_of(out)['refused'])
 
@@ -624,6 +688,55 @@ class N1(unittest.TestCase):
         code, out, _ = self.r.run('n1-node-partition.sh', self.values, extra={'FAKE_UID': '1000'})
         self.assertEqual((code, out.strip()), (2, 'refused: run as root'))
         self.assertFalse((self.r.fake / 'calls.log').exists())
+
+    def test_ipv6_and_ipv4_mapped_peers(self):
+        p = self.fast(self.at('::1'), extra={'SS_PEER': '[::1]'})
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict'], d['node_connections_before']), (0, 'removed', 1), (out, err))
+        self.assertIn('    meta skuid 61002 ip6 daddr ::1 tcp dport 18443 counter drop\n', (self.r.fake / 'ruleset.txt').read_text())
+        r = Root(self)
+        self.r = r
+        self.setUp_fakes()
+        p = self.fast(extra={'SS_PEER': '[::ffff:127.0.0.1]'})
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['node_connections_before']), (0, 1), (out, err))
+        self.assertIn('ip daddr 127.0.0.1 ', (self.r.fake / 'ruleset.txt').read_text())
+
+    def setUp_fakes(self):
+        write(self.r.bin / 'nft', FAKE_NFT, 0o755)
+        write(self.r.bin / 'systemctl', FAKE_SYSTEMCTL, 0o755)
+        write(self.r.bin / 'ss', FAKE_SS, 0o755)
+        write(self.r.bin / 'systemd-run', FAKE_SYSTEMD_RUN, 0o755)
+        self.proc(700, 61002, 'agents-cloud-node.service')
+        self.proc(701, 61002, 'agents-cloud-node.service/child')
+        self.proc(88, 0, 'ssh.service')
+
+    def test_deadman_that_cannot_be_armed_adds_nothing(self):
+        p = self.fast(extra={'SYSTEMD_RUN_FAIL': '1'})
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict'], d['deadman']['arm_exit']), (4, 'deadman_FAILED', 1), (out, err))
+        self.assertIn('transient timer', d['deadman']['error'])
+        self.assertFalse([c for c in self.calls() if c.startswith('nft -f') or c.startswith('nft delete')])
+        self.assertFalse((self.r.fake / 'table.json').exists())
+        self.assertTrue((self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'drop.json').exists())
+
+    def test_a_signal_after_removal_still_prints_the_receipt(self):
+        p = self.fast(extra={'SIGNAL_AFTER_STOP': '1'})
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertTrue((self.r.fake / 'signalled').exists())
+        self.assertEqual((p.returncode, d['verdict'], d['removed'], d['outcome'], d['signal']), (0, 'removed', 'verified', 'held', 'SIGTERM'),
+                         (out, err))
+        self.assertTrue((self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'result.json').exists())
+
+    def test_a_failed_disarm_is_not_a_failed_removal(self):
+        p = self.fast(extra={'SYSTEMCTL_STOP_FAIL': '1'})
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict'], d['removed'], d['deadman_disarm_exit']), (0, 'removed', 'verified', 5), (out, err))
 
     def test_a_second_rule_in_the_table_is_a_failed_add(self):
         p = self.fast(extra={'NFT_EXTRA_RULE': '1'})
@@ -664,30 +777,49 @@ class N1(unittest.TestCase):
         self.assertFalse((self.r.fake / 'table.json').exists())
 
     def test_remove_mode_once_per_run(self):
-        rm = dict(self.values, MODE='remove')
-        del rm['HOLD_S']
+        rm = self.removing()
         code, out, _ = self.r.run('n1-node-partition.sh', rm)
         self.assertEqual(code, 2)
         self.assertIn('no N1 drop recorded', doc_of(out)['refused'])
-        write(self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'drop.json', json.dumps({'node_uid': 61002, 'cp_port': 18443}))
+        self.recorded()
         (self.r.fake / 'table.json').write_text('{"packets": 7}')
         code, out, _ = self.r.run('n1-node-partition.sh', rm)
         self.assertEqual((code, doc_of(out)['verdict']), (0, 'removed'))
         self.assertFalse((self.r.fake / 'table.json').exists())
+        self.assertIn('stop agents-cloud-drill-n1-%s.timer' % RUN, self.calls())
+        self.assertFalse([c for c in self.calls() if c.startswith('systemd-run') or c.startswith('nft -f')])
         code, out, _ = self.r.run('n1-node-partition.sh', rm)
         self.assertEqual(code, 2)
         self.assertIn('already ran', doc_of(out)['refused'])
-        other = dict(rm, CP_PORT='8443', LAB_CONFIRM='--lab-confirm=n1:61002:8443:%s' % RUN)
-        code, out, _ = self.r.run('n1-node-partition.sh', other)
-        self.assertIn('another UID or port', doc_of(out)['refused'])
+        for other in (dict(rm, CP_PORT='8443', LAB_CONFIRM='--lab-confirm=n1:61002:127.0.0.1:8443:%s' % RUN),
+                      self.at('127.0.0.2', rm),
+                      dict(rm, NODE_UID='61003', LAB_CONFIRM='--lab-confirm=n1:61003:127.0.0.1:18443:%s' % RUN)):
+            code, out, _ = self.r.run('n1-node-partition.sh', other)
+            self.assertIn('another UID, address or port', doc_of(out)['refused'])
 
-    def test_failed_delete_is_a_stop(self):
-        write(self.r.root / 'run/agents-cloud-lab/lw2-n1' / RUN / 'drop.json', json.dumps({'node_uid': 61002, 'cp_port': 18443}))
+    def test_remove_mode_refuses_a_drop_recorded_for_another_address(self):
+        self.recorded(cp_addr='127.0.0.2')
         (self.r.fake / 'table.json').write_text('{"packets": 7}')
-        rm = dict(self.values, MODE='remove')
-        del rm['HOLD_S']
-        code, out, _ = self.r.run('n1-node-partition.sh', rm, extra={'NFT_FAIL_DELETE': '1'})
+        code, out, _ = self.r.run('n1-node-partition.sh', self.removing())
+        self.assertEqual(code, 2)
+        self.assertIn('another UID, address or port', doc_of(out)['refused'])
+        self.assertTrue((self.r.fake / 'table.json').exists())
+
+    def test_failed_delete_is_a_stop_and_keeps_the_deadman(self):
+        self.recorded()
+        (self.r.fake / 'table.json').write_text('{"packets": 7}')
+        code, out, _ = self.r.run('n1-node-partition.sh', self.removing(), extra={'NFT_FAIL_DELETE': '1'})
         self.assertEqual((code, doc_of(out)['verdict'], doc_of(out)['removed']), (4, 'remove_FAILED', 'still_present'))
+        self.assertNotIn('deadman_disarm_exit', doc_of(out))
+        self.assertFalse([c for c in self.calls() if c.startswith('stop ')])
+
+    def test_failed_delete_during_drop_keeps_the_deadman(self):
+        p = self.fast(extra={'NFT_FAIL_DELETE': '1'})
+        out, err = p.communicate(timeout=60)
+        d = doc_of(out)
+        self.assertEqual((p.returncode, d['verdict'], d['removed']), (4, 'remove_FAILED', 'still_present'), (out, err))
+        self.assertFalse([c for c in self.calls() if c.startswith('stop ')])
+        self.assertTrue((self.r.fake / 'table.json').exists())
 
 
 if __name__ == '__main__':
