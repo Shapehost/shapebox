@@ -117,6 +117,12 @@ func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T)
 	// The maintenance plan offers deletion alone (CKP-109): no explicit
 	// recovery exists after a reboot.
 	planChoices("reboot", ChoiceDelete)
+	// Only a qualification for the reported generation proves the boot: a
+	// reported generation without one proves nothing, as for the admission.
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, start.NodeID, strings.Repeat("b", 64)); e != nil {
+		t.Fatal(e)
+	}
+	planChoices("reboot, unqualified", ChoiceExplicitRecovery, ChoiceDelete)
 	refused("host", func(h *hostruntime.HostGeneration) {
 		sameBootCPUChange(source, newCPU)(h)
 		h.MachineIDHash = strings.Repeat("a", 64)
