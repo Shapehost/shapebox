@@ -251,6 +251,11 @@ func TestRebootInventoryDeletedOwnerFamilyClosures(t *testing.T) {
 					at(c).Path = deletedFamilyPath(owner, execRetirementFamily, "state.pending.json")
 				}),
 				"dropped": changed(func(c *RecoveryGraph) { n := at(c); n.Path = "fleet/" + owner + "/elsewhere.json" }),
+				"other": changed(func(c *RecoveryGraph) {
+					n := *at(c)
+					n.Path = deletedFamilyPath(owner, execRetirementFamily, "other.json")
+					c.Nodes = append(c.Nodes, n)
+				}),
 			} {
 				if RebootDeletedExecRetirementBound(c, owner, digest) {
 					t.Fatal("exec retirement binding ignores", name)
