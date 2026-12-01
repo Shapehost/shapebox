@@ -77,7 +77,7 @@ func TestM5W3ppColdAbandonValues(t *testing.T) {
 		t.Fatal("the post-reset shape binds other open rows or drain exemptions than w3pp-e4")
 	}
 	in := InstallM5W3ppColdAbandon
-	if CurrentM5Abandon != in || in.M5.Abandon != &w3ppColdAbandon || in.BootID != "462f4777-1321-45d4-9d3e-eb7388c580bf" || in.Name != "m5-20261127" ||
+	if CurrentM5Abandon != InstallM5W5pppAbandon || in.M5.Abandon != &w3ppColdAbandon || in.BootID != "462f4777-1321-45d4-9d3e-eb7388c580bf" || in.Name != "m5-20261127" ||
 		in.Stage != "/opt/agents-cloud-lab/m5-teardown-20261127" || len(in.M5.Pending) != 0 || in.M5.Transition != w3ppAbandonTransition {
 		t.Fatalf("post-reset installation %+v", in)
 	}
@@ -492,14 +492,29 @@ func TestColdDescriptionNamesTheAcceptance(t *testing.T) {
 	}
 }
 
-// TestRetiredBootsEqualThePayload: teardown-run.sh refuses the same retired
-// boots as AcceptBoot, and binds no post-reset boot of its own.
+// TestRetiredBootsEqualThePayload: while the bound abandon shape is the
+// post-reset form, teardown-run.sh refuses the same retired boots as
+// AcceptBoot and binds no post-reset boot of its own. Since M-D the bound
+// shape runs on its pinned boot: the payload takes no accepted boot at all,
+// names no retired boot, and refuses M-C's inputs.
 func TestRetiredBootsEqualThePayload(t *testing.T) {
 	b, err := os.ReadFile("../../scripts/lab/m5_lab02/teardown-run.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := string(b)
+	if CurrentM5Abandon.M5.Abandon.Cold == nil {
+		for _, boot := range retiredBoots {
+			if strings.Contains(run, boot) {
+				t.Fatalf("teardown-run.sh names the retired boot %s", boot)
+			}
+		}
+		if strings.Contains(run, "RETIRED_BOOTS=") || strings.Contains(run, "BOOT=$ACCEPTED_BOOT") || strings.Count(run, "\nBOOT="+CurrentM5Abandon.BootID+"\n") != 1 ||
+			!strings.Contains(run, "${ACCEPTED_BOOT+set}${ACCEPTANCE_SHA+set}${LOSS_DECISION_SHA+set}") {
+			t.Fatal("teardown-run.sh must pin the bound shape's boot and refuse every accepted-boot input")
+		}
+		return
+	}
 	want := "RETIRED_BOOTS='" + strings.Join(retiredBoots, " ") + "'\n"
 	if strings.Count(run, "RETIRED_BOOTS=") != 1 || !strings.Contains(run, want) {
 		t.Fatalf("teardown-run.sh does not carry %q", want)

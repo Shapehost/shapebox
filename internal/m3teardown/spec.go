@@ -656,6 +656,9 @@ func PrintAllowlist(w io.Writer) {
 	fmt.Fprintf(w, "precondition: %s active and running its exact identity, or (revoked only) stopped with no process: inactive/dead, failed/failed or activating/auto-restart; %s active and running, or inactive/dead\n", NodeUnit, HelperUnit)
 	fmt.Fprintf(w, "step 01-node-stop: systemctl stop %s (exe %s/releases/%s/node-agent); reset-failed if it is failed with no process\n", NodeUnit, ReleaseRoot, NodeAgentSHA256)
 	fmt.Fprintf(w, "step 02-helper-stop: systemctl stop %s\n", HelperUnit)
+	if op := stagedClaim(); op != "" {
+		fmt.Fprintf(w, "step %s: after 01 and 02, release exactly the planned staged pool allocation %s with the product's Close (identity checks, the released record) and delete its namespace ac-persistent-%s; then no managed namespace or firewall rule, the runtime cgroup gone and the unmodified forwarding check; a partial state refuses\n", stepStagedRelease, op, op)
+	}
 	if coldLoss() {
 		fmt.Fprintf(w, "step 03-forwarding-rollback: no network-recover (nothing was prepared on boot %s): the post-reboot forwarding check against the service plan equal to the plan's snapshot, the runtime residue check (no runtime cgroup process, no owned namespace), no managed namespace or firewall rule (the workspace and the forwarding journal are in the unread lab image)\n", runBootLabel())
 	} else if coldForm() != nil {

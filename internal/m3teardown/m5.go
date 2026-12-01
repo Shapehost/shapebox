@@ -724,8 +724,10 @@ var InstallM520261127 = &Installation{
 // November, from release A4 = REV_S4 1931f0d5), bound by REV_S4 step 9 as
 // the success-path binding. Every value from D, and release A4/B4 from W1‴,
 // is the observed one (TestM5W2pppRecordedValues: the W2‴ report's step-9
-// table, and its receipts and outputs). The W3‴, W4‴ and W5‴ values are
-// pending (M5Spec.Pending).
+// table, and its receipts and outputs). Its W3‴ and W4‴ values are filled
+// from those windows' reports (the M-D PR, the r4 pin PR's first part); W5‴'s
+// M5.Transition is pending for good: W5‴ stopped at I.5, and the install is
+// torn down by the abandon mode w5ppp-i5 (InstallM5W5pppAbandon, runbook M-D).
 //
 // Its Name, and so its anchors and its Stage, are new ("20261130"): M-A used
 // the "20261120" ones, M-B the "20261122" ones and M-C the "20261127" ones,
@@ -816,17 +818,12 @@ var InstallM520261130 = &Installation{
 	// the CP account 987/987 is read from the cp-prepare receipt at plan.
 	Layout: m5Layout,
 	M5: &M5Spec{
+		// The W3‴ and W4‴ values are filled (the first part of the r4 pin PR,
+		// made by the M-D PR as M-B's PR made it for the W2′ install; runbook
+		// M-D): only W5‴'s M5.Transition is pending, and W5‴ stopped at I.5,
+		// so it stays pending for good. The install is torn down by the abandon
+		// mode w5ppp-i5 (InstallM5W5pppAbandon).
 		Pending: []PendingValue{
-			{"M5.DeliveryStage", "W3‴ F.0", "delivery-stage.sh WHAT=dir: /opt/agents-cloud-lab/m5-delivery-ec0c3532-<DAY_D‴> (F.0 re-seals the stage with NODE_UNIT_A4)"},
-			{"M5.FaultCheckpoint", "W3‴ F.2", "fault-quota-set.sh MODE=apply line 3 checkpoint= of the F.3 proof's record"},
-			{"M5.FaultOwner", "W3‴ F.2", "fault-quota-set.sh MODE=apply line 3 owner= of the same record"},
-			{"M5.HandoffStage", "W4‴ H.1", "handoff-stage.sh WHAT=dir: /opt/agents-cloud-lab/m5-handoff-407fc408-<DAY_T of W4‴>"},
-			{"M5.HandoffWork", "W4‴ H.2", "handoff-run.sh WORK= (the runbook's H.2 uses WORK=handoff)"},
-			{"M5.HandoffConfigSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal handoff_config_sha256 (CONFIG_SHA)"},
-			{"M5.HandoffReceiptSHA256", "W4‴ H.2", "sha256 of runs/<WORK>/handoff.json (the handoff receipt, receipt_stage=completed)"},
-			{"M5.TargetNodeUnitSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal target_node_unit_sha256 (NODE_UNIT_B)"},
-			{"M5.TargetHelperUnitSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal target helper unit sha256"},
-			{"M5.TargetPreflightSHA256", "W4‴ H.1", "handoff-stage.sh WHAT=seal target_preflight sha256"},
 			{"M5.Transition", "W5‴ I-K", "observe-holds.sh / the CP rows after K.3: the expected success path is m5RerunSuccessTransition"},
 		},
 		ImageDir:     DataRoot + "/lab-m5-workspace-fs",
@@ -849,23 +846,30 @@ var InstallM520261130 = &Installation{
 		// HELPER_A4 (node-prepare node_agent_sha256) and HELPER_B4 (release
 		// B4's node-agent, W1‴; the REV_S4 audit A4.2). H.2 installs B4, and
 		// its receipt must name these two.
-		HelperA:                "e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11",
-		HelperB:                "189d711039c541ff638be63161423bca9db87fbfbd2a5a637a9762842b49058f",
-		HandoffStage:           standInPath("W2‴ handoff stage (W4‴ day)", LabRoot+"/m5-handoff-407fc408-pending-w4ppp"),
-		HandoffWork:            standInPath("W2‴ handoff work", "pending-handoff-work-w4ppp"),
+		HelperA: "e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11",
+		HelperB: "189d711039c541ff638be63161423bca9db87fbfbd2a5a637a9762842b49058f",
+		// W4‴ (docs/reports/m5-lab02-w4ppp-2026-11-30.md, "The W4‴ values
+		// for the W6 r4 pin PR"): hstage-dir, hstage-seal, handoff-run
+		// WORK=handoff, and the receipt runs/handoff/handoff.json (6,096 B,
+		// receipt_stage=completed) hashed from the payload's verbatim cat.
+		HandoffStage:           LabRoot + "/m5-handoff-407fc408-20261130",
+		HandoffWork:            "handoff",
 		HandoffToolSHA256:      "407fc408beb5d655189a838c15af6aeaac7dfe65ca8b656f5ca92828f72b85ff",
-		HandoffConfigSHA256:    standIn("W2‴ handoff config", 0),
-		HandoffReceiptSHA256:   standIn("W2‴ handoff receipt", 0),
-		TargetNodeUnitSHA256:   standIn("W2‴ target node unit", 0),
-		TargetHelperUnitSHA256: standIn("W2‴ target helper unit", 0),
-		TargetPreflightSHA256:  standIn("W2‴ target preflight", 0),
+		HandoffConfigSHA256:    "f65bcfb58cdb116e5dfda3ec1547114b55fd408ecb89259079b83436d71126cd",
+		HandoffReceiptSHA256:   "a84ce7c6f99e03e233cc9806940151c59ac1015e8b0fd3a4065361ef62e265fd",
+		TargetNodeUnitSHA256:   "2eb6fa9552eae1c3886247798a10e3497c578cfc036f5b410f2f6001c9640446",
+		TargetHelperUnitSHA256: "352d6081c009c45ff9fa5b49f5497a6229c8716c4d85c2d40ec2fb394ce67101",
+		TargetPreflightSHA256:  "7a7c786f91da1bc84fa7f58baf2afe6f3a80e59f05411071348fd858223b723c",
 
-		// W3‴ F.0 seals a new delivery stage (DT unchanged).
-		DeliveryStage:      standInPath("W2‴ delivery stage (W3‴ F.0 day)", LabRoot+"/m5-delivery-ec0c3532-pending-w3ppp"),
+		// W3‴ (docs/reports/m5-lab02-w3ppp-2026-11-30.md): F.0's dstage-dir
+		// (DAY_D‴ = 20261130), and line 3 of F.2's fault-set (16:09:13Z,
+		// "mode=apply checkpoint=85953374… owner=4e17ad4d…"); fault-cleared
+		// printed record=cleared. F.3 did not miss the fault.
+		DeliveryStage:      LabRoot + "/m5-delivery-ec0c3532-20261130",
 		DeliveryToolSHA256: "ec0c353235ebdd73622ef86751b37d267cc01f45b504bf30b7af290e8a66b814",
 		FaultState:         LabRoot + "/m5-g4-fault",
-		FaultCheckpoint:    standIn("W2‴ checkpoint", 32),
-		FaultOwner:         standIn("W2‴ owner", 32),
+		FaultCheckpoint:    "85953374cbc838f3298516bfaba61ff1",
+		FaultOwner:         "4e17ad4dd623897b8245f42335ccc7c9",
 		// W3″ stopped at E.4, before F.2, so it made no G4 record, and W3‴
 		// starts m5-g4-fault empty. So no record is settled unless W3‴
 		// settles a missed fault. Then the pin PR appends it here (runbook
@@ -966,6 +970,9 @@ func m5Describe() []string {
 	if l := liveVMMDescription(); l != "" {
 		out = append(out, l)
 	}
+	if l := stagedDescription(); l != "" {
+		out = append(out, l)
+	}
 	if l := deadNodeDescription(); l != "" {
 		out = append(out, l)
 	}
@@ -1059,6 +1066,9 @@ func m5StringValues(path string, v reflect.Value, out map[string]string) {
 
 func m5HandoffDescription(s *M5Spec) string {
 	handoff := fmt.Sprintf("helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes over the installer's bytes; release %s (0555) beside %s", s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, filepath.Dir(helperBExe()), filepath.Dir(helperAExe()))
+	if a := s.Abandon; a != nil && a.Kind == AbandonTransitioning && a.Launch != nil {
+		return transitioningDescription(s)
+	}
 	if a := s.Abandon; a != nil && a.handoffRan() {
 		var runs []string
 		for _, r := range a.Delivery.Runs {
