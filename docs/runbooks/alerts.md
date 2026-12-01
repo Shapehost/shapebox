@@ -671,6 +671,34 @@ corrected retirement can be admitted.
    and escalate: the only exit is the installation teardown (CKP-103
    remainder); silence the alert with an expiry once escalated.
 
+### AgentsCloudCheckpointSuspendUnsettled
+
+A checkpoint has stayed `suspending` for over five minutes
+([CKP-105](../security/findings-register.md#ckp-105)). A suspend grant lasts
+at most 30 seconds, so the suspend has failed: every failure after the
+helper's durable suspend intent keeps the intent, the guest may be **paused**,
+and every retry refuses with the cause class `intent_retained`. The product
+has no recovery for this yet
+([post-Pause recovery design](../design/checkpoint-post-pause-recovery.md),
+slices S2–S5). Nothing retries it and every hold stays charged.
+
+1. Read the typed failure: `suspend_failure` (stage and class) in
+   `vmctl user checkpoint --checkpoint <id>`; the full cause (errno and
+   bounded message) in the control plane's `machine_checkpoints.suspend_failure`
+   record; the node journal's `checkpoint_suspend_failure_cause` event; and
+   the helper journal's `checkpoint_suspend_failure` event, whose `stage` is
+   one of `pre_pause`, `pause`, `paused_check`, `outputs_absent`,
+   `snapshot_create`, `copy`, `final_paused`, `network`, `publish`, `exit` or
+   `receipt`. The node's runtime lookup now names the state
+   (`runtime suspend unsettled: checkpoint … stage … class …`) instead of
+   `helper probe rejected`.
+2. Do not restart the helper to "unstick" it: the VMM dies with the helper
+   (the guest's RAM is lost) and the case becomes owner-lost.
+3. Record the evidence and escalate. Until the recovery slices ship, the
+   only exits are the ones the [design](../design/checkpoint-post-pause-recovery.md)
+   lists for W3″ (installation teardown); silence the alert with an expiry
+   once escalated.
+
 ### AgentsCloudRevokedNodeHoldsCharged
 
 Checkpoint reservations or retry resume copies (attempts that charged an

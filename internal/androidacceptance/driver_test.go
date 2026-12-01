@@ -732,6 +732,28 @@ func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, err
 	return id, nil
 }
 
+func goodPrivilege(m MachineRef, container string) Privilege {
+	thread := PrivilegeThread{UID: []string{"70000", "70000", "70000", "70000"}, GID: []string{"80000", "80000", "80000", "80000"}, Seccomp: "2", NoNewPrivs: "1", CapEff: "0000000000000000", CapPrm: "0000000000000000"}
+	return Privilege{Version: 1, Verb: "privilege", MachineID: m.ID, OwnerOperation: m.OperationID, CurrentOperation: m.CurrentOperationID,
+		RuntimeUID: 70000, RuntimeGID: 80000, RuntimeNetworkMode: "isolated_no_nic", OwnershipVerified: true, VMMPID: 4242, VMMExe: "firecracker",
+		VMMCgroup: helperCgroup + m.CurrentOperationID, VMMThreads: []PrivilegeThread{thread, thread}, HelperCgroupMembers: []CgroupMember{{4242, "firecracker"}},
+		GuestContainerID: container, GuestContainerPrivileged: true}
+}
+
+func (o fakeObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, error) {
+	if e := ctx.Err(); e != nil {
+		return Privilege{}, e
+	}
+	x := goodPrivilege(m, o.w.machines[m.ID].container)
+	if o.w.hit("privilege_host_docker") {
+		x.HostContainerRuntimes = []string{"812 /usr/bin/dockerd -H fd://"}
+	}
+	if o.w.hit("privilege_observer") {
+		return Privilege{}, errFake
+	}
+	return x, nil
+}
+
 func (o fakeObserver) CPU(ctx context.Context, m MachineRef) (CPUSample, error) {
 	if e := ctx.Err(); e != nil {
 		return CPUSample{}, e
@@ -918,6 +940,8 @@ var failureCases = []struct {
 	{"M6-05.raw_previews_refused", map[string]int{"raw_previews_accepted": -1}},
 	{"M6-05.other_project_denied", map[string]int{"foreign_allowed": -1}},
 	{"M6-05.adb_loopback_only", map[string]int{"exposure_wildcard": 1}},
+	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_host_docker": -1}},
+	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
 	{"M6-05.no_public_adb", map[string]int{"public_adb": -1}},
 	{"M6-03.source_identity", map[string]int{"identity": 1}},
 	{"M6-01.stop", map[string]int{"stop_hangs": -1}},
@@ -1202,6 +1226,7 @@ func TestFakeWorldHonoursCancellation(t *testing.T) {
 		"Exposure":         func() error { _, e := obs.Exposure(ctx, ref); return e },
 		"Clock":            func() error { _, e := obs.Clock(ctx, ref); return e },
 		"Identity":         func() error { _, e := obs.Identity(ctx, ref); return e },
+		"Privilege":        func() error { _, e := obs.Privilege(ctx, ref); return e },
 		"Leaks":            func() error { _, e := obs.Leaks(ctx, nil); return e },
 		"CPU":              func() error { _, e := obs.CPU(ctx, ref); return e },
 		"Probe":            func() error { _, _, e := fakeForeign{w}.Probe(ctx, "proj", f.m.ID); return e },

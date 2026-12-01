@@ -338,6 +338,17 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
+				// CKP-105 follow-up S1: the source of a suspend whose intent
+				// is retained without a receipt gets a typed answer instead of
+				// the bare 409. It is still not a live or terminal status.
+				if lookup, ok := h.manager.(suspendUnsettledRuntimeLookup); ok {
+					if unsettled, err := lookup.LookupSuspendUnsettled(r.Context(), in.OperationID); err == nil && unsettled.Valid() && unsettled.OperationID == in.OperationID {
+						result.SuspendUnsettled = &unsettled
+						w.Header().Set("Content-Type", "application/json")
+						json.NewEncoder(w).Encode(result)
+						return
+					}
+				}
 			}
 			if e != nil && !errors.Is(e, hostruntime.ErrNotFound) {
 				setVMMExit(w, e)
@@ -409,9 +420,16 @@ type RuntimeLookupResponse struct {
 	// Suspended is set, with Found false, when the operation exited into the
 	// workspace's current suspended checkpoint.
 	Suspended *hostruntime.SuspendedRuntime `json:"suspended,omitempty"`
+	// SuspendUnsettled is set, with Found false, when the operation is the
+	// source of a suspend whose intent is retained without a receipt
+	// (CKP-105 follow-up S1). Optional: an ordinary answer is byte-identical.
+	SuspendUnsettled *hostruntime.SuspendUnsettledRuntime `json:"suspend_unsettled,omitempty"`
 }
 type suspendedRuntimeLookup interface {
 	LookupSuspended(context.Context, string) (hostruntime.SuspendedRuntime, error)
+}
+type suspendUnsettledRuntimeLookup interface {
+	LookupSuspendUnsettled(context.Context, string) (hostruntime.SuspendUnsettledRuntime, error)
 }
 
 // RuntimeLookup returns the live or terminal status, nil when absent, or a
@@ -435,11 +453,20 @@ func runtimeLookupResult(result RuntimeLookupResponse, id string) (*hostruntime.
 	if result.Version != 1 || result.Scope != "persistent_runtime_lookup" || result.OperationID != id || result.Found != (result.Status != nil) {
 		return nil, errors.New("invalid runtime lookup response")
 	}
+	if result.Suspended != nil && result.SuspendUnsettled != nil {
+		return nil, errors.New("invalid runtime lookup response")
+	}
 	if result.Suspended != nil {
 		if result.Found || !result.Suspended.Valid() || result.Suspended.OperationID != id {
 			return nil, errors.New("invalid runtime lookup response")
 		}
 		return nil, &hostruntime.SuspendedRuntimeError{Runtime: *result.Suspended}
+	}
+	if result.SuspendUnsettled != nil {
+		if result.Found || !result.SuspendUnsettled.Valid() || result.SuspendUnsettled.OperationID != id {
+			return nil, errors.New("invalid runtime lookup response")
+		}
+		return nil, &hostruntime.SuspendUnsettledRuntimeError{Runtime: *result.SuspendUnsettled}
 	}
 	if result.Status != nil && (result.Status.OperationID != id || !result.Status.ValidObservation()) {
 		return nil, errors.New("invalid runtime lookup evidence")
