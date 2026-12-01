@@ -67,6 +67,8 @@ var tables = inventoryTables{
 			[]string{"?:unresolved:dynamic call at"}},
 		"soak.loadRun|path/filepath.Join": {"soak harness operator tool: dir is a recorded run directory from the operator's own repeatable --run flag (cmd/soak-harness combine, a flag.Var slice since #860, which the analyzer sees as an address-taken outparam, not a flag string); joined only with the constant RunFile; only read",
 			[]string{"c:outparam:address of runs taken in cmd/soak-harness.run[UNVALIDATED]"}},
+		"soak.ReadStreams|path/filepath.Join": {"soak harness operator tool: dir is a recorded run directory from the operator's own repeatable --run flag (cmd/soak-harness, a flag.Var slice since #860, which the analyzer sees as an address-taken outparam, not a flag string); joined only with the constant StreamsFile (#846); only read",
+			[]string{"c:outparam:address of runs taken in cmd/soak-harness.run[UNVALIDATED]"}},
 		"soak.taps|path/filepath.Join": {"soak harness inventory, read only: dir is CollectInventory's root (the operator's --root, \"/\" on a node) joined with the constant \"sys/class/net\" through the at closure (the dynamic call); d.Name() are that sysfs directory's own entries and the leaf is the constant \"tun_flags\", only Stat'ed",
 			[]string{"?:unresolved:dynamic call at"}},
 		"soak.blockDevices|path/filepath.Join": {"soak harness inventory, read only: dir is CollectInventory's root (the operator's --root, \"/\" on a node) joined with the constant \"sys/block\" through the at closure (the dynamic call); d.Name() are that sysfs directory's own entries and attr is one of the constants \"loop/backing_file\" and \"dm/name\", only read",
