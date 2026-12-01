@@ -182,7 +182,7 @@ one same-boot transition on installed lab02 services:
 | Trust bootstrap | `scripts/release/verify-bootstrap.py`; `docs/signed-release-archives.md:75` | Authenticates the `vmctl` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:49-60` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
-| Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:487` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
+| Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:527` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
 | Drain-only mode | `vmctl user node-maintenance-set` (#368) | `draining` still allows same-host resume, snapshot and publication |
 | Host-stack sanction | `vmctl node host-stack-sanction [--disarm]` (`cmd/vmctl/host_stack.go:18-40`; `internal/serviceinstall/host_stack.go:81-128`, `:139-154`, `:191`, `:220`) | A drained, re-observed baseline write under the installer lock. `--disarm` is the escape hatch. Every heartbeat compares the stack, and the CP holds resumes and suspensions while it is `changed` or `unverified` (`docs/runbooks/host-stack-upgrades.md`) |
 | Health check | `internal/serviceinstall/replay.go:127-218` | Units active under owned fragments, no drop-ins, UID and GID of both main processes, node memory |
@@ -216,14 +216,14 @@ one same-boot transition on installed lab02 services:
    `HelperSHA256`, `BootID`, `Kernel`, `CPUIdentitySHA256`, the cgroup inode, artifacts and
    `PreflightPolicySHA256` (`internal/hostruntime/generation.go:15-34`). A restart with the same binary still
    changes the cgroup inode. A RAM checkpoint binds the exact generation, and the CP refuses
-   an ordinary resume on any other generation (`internal/machines/checkpoint_resume.go:39`).
+   an ordinary resume on any other generation (`internal/machines/checkpoint_resume.go:41`).
 4. **Transition predecessor.** Transition admission selects `state='resume_retryable'` only
    (`internal/machines/checkpoint_transition_admission.go:98`): after a claimed, never-launched ordinary
    resume that was retired (`docs/checkpoint-helper-upgrade-compatibility-design.md:29-31`).
    That design already calls extending it to "an ordinary never-attempted suspended
    checkpoint" "a separate reviewable admission change" (`:32-33`).
    An ordinary resume on the new generation is refused at admission (`ErrNoCapacity`,
-   `internal/machines/checkpoint_resume.go:39-41`). It is never claimed, so it never produces that
+   `internal/machines/checkpoint_resume.go:41-43`). It is never claimed, so it never produces that
    predecessor. Transition preparation also requires `NOT c.maintenance`
    (`internal/machines/checkpoint_transition_preparation.go:149`).
 5. **Stopped machines.** `Start` reuses the previous command's template and artifacts and
@@ -370,7 +370,7 @@ security fixes, and it is the minimum that closes INS-01.
    (`internal/serviceinstall/forwarding_runtime_linux.go:252-284`). It refuses non-empty `runs/` and
    `persistent-restarts/` (`:246-251`, `:305-310`). A checkpoint that a CKP-103 refusal
    settle (#674) returned to `resuming` is not terminal history, so it fails this check.
-   An active checkpoint already blocks `upgrade.allowed` (`internal/machines/node_maintenance.go:412-413`).
+   An active checkpoint already blocks `upgrade.allowed` (`internal/machines/node_maintenance.go:452-453`).
    The refusal settle is at `internal/machines/checkpoint_resume_retirement_refusal.go:106`. Such a
    checkpoint is never a class (iii) predecessor either, because it is not
    `resume_retryable`.
@@ -392,7 +392,7 @@ security fixes, and it is the minimum that closes INS-01.
 1. `node-maintenance-set` `active → draining`;
 2. resume-then-stop or stop every machine, following the plan's choices;
 3. `draining → cordoned`;
-4. `upgrade.allowed` must be true (`internal/machines/node_maintenance.go:487`).
+4. `upgrade.allowed` must be true (`internal/machines/node_maintenance.go:527`).
 
 **Running machines:** none may exist. The authorization requires `upgrade.allowed`, the
 drain verifier requires terminal runtime state, and the KVM inventory proves it locally.

@@ -9,7 +9,7 @@ citation is against that commit.
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
 (high). Sources: `docs/security/threat-model.md:120` (B3 node row: "Repudiation of node
-actions … no tamper-evident audit log") and `docs/security/threat-model.md:210` (§5 item 11:
+actions … no tamper-evident audit log") and `docs/security/threat-model.md:211` (§5 item 11:
 "no tamper-evident audit log for permission changes, exec/session creation or snapshot
 access (plan §14)"). The requirement itself is
 `firecracker-orchestrator-implementation-plan.md:449`: "Audit enrollment, permission
@@ -91,7 +91,7 @@ stop application bugs, not the role that owns the table.
 | Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable, not chained |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
-| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:262` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
+| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
 
 ### 1.3 Machine lifecycle and guest access: exec, terminal, files, desktop, preview
 
@@ -100,15 +100,15 @@ stop application bugs, not the role that owns the table.
 | Machine create | `internal/machines/admission.go:263`, `:267` | `operations` row `machine.create` (desired state is only the template ID, `:80-82`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
 | Machine stop, start, delete | stop `internal/machines/stop.go:43` (operation `machine.stop`, `:108`); start `restart.go:13` (`Start`, operation `machine.start`, `:167`; there is no separate restart action); delete `deletion.go:48` (operation `machine.delete`, `:120`; a running machine also gets a `machine.stop` at `:135`; `machine_deletions` at `:150`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
 | User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:16` (operation `machine.checkpoint.cancel`, `:113`); resume abort `checkpoint_prelaunch.go:147` (`machine.checkpoint.abort`, `:224`); checkpoint machine delete `checkpoint_cleanup.go:17` (`machine.checkpoint.delete`, `:228`); publication-restore abort `publication_restore_abort.go:133` (`machine.restore.abort`, `:213`); exec job cancel `guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
-| Exec (one-shot) | `internal/machines/guest_exec.go:283` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
+| Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
-| Terminal session open | `internal/machines/terminal_session.go:217` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
+| Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
 | Terminal attach and detach | `internal/machines/terminal_ticket.go:208`, `:267` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
-| Desktop session create and revoke | `internal/machines/desktop.go:228`, `:313` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
+| Desktop session create and revoke | `internal/machines/desktop.go:232`, `:317` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
 | Desktop attach | `internal/machines/desktop_ticket.go:143` | `desktop_attachments` insert | user | state |
 | Guest file read and write (bounded API) | `internal/machines/guest_file.go:163` | `machine_files.requester_user_id` (`migrations/0018_guest_files.sql:5`) | user | state |
-| File stream transfer | `internal/machines/file_stream.go:203` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
-| Preview route create and revoke | `internal/machines/preview.go:195`, `:280` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
+| File stream transfer | `internal/machines/file_stream.go:211` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
+| Preview route create and revoke | `internal/machines/preview.go:207`, `:292` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
 | Preview browser session and attach | `internal/machines/preview_session.go:175`, `:309` | `preview_browser_sessions`, `preview_attachments` | user | **pruned**: attachments are deleted at detach (`:385`) |
 | Operation events read (SSE) | `internal/auth/operation_events.go:33` | none | — | not an access to guest data; not audited (§2.5) |
 
@@ -133,7 +133,7 @@ stop application bugs, not the role that owns the table.
 | Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:71` (admin check `:85`, insert `:192`), `checkpoint_cold_disposal.go:16`, `checkpoint_resume_retirement.go:20` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline. Transition cancel (`checkpoint_transition_cancel.go:152`, admin) is in this group |
 | Resume retirement refusal settle (CKP-103, node receipt) | `POST /v1/nodes/checkpoints/resume-retirement-refuse` (`internal/httpapi/checkpoint_resume_retirement.go:77`); `internal/machines/checkpoint_resume_retirement_refusal.go:33` | `checkpoint_resume_retirements.refusal`, immutable once set (`migrations/0075_checkpoint_resume_retirement_refusal.sql:12`, preserve function `:31`); the checkpoint returns to `resuming` | node | durable, not chained. A node-actor completion event (§4.1) |
 | Host-stack sanction | root `vmctl node host-stack-sanction` on the host; `internal/hoststack/hoststack.go:214` | host-local baseline file with `source` and `sanctioned_at` (`hoststack.go:143`, `:147`) | **none** | CP-invisible; the baseline is overwritten on the next sanction |
-| Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:95-101`) |
+| Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:96-102`) |
 | r4 / M-x teardown abandon | lab tool `internal/m3teardown/m5_abandon.go` | plan, receipt and journal files written by the tool | operator, out of band | lab tooling, not a product path; out of scope except as an import (§2.5) |
 | Helper and node journals | `internal/hostruntime` journals | host-local journals | node | node evidence, not an audit trail; out of scope (§2.5) |
 
@@ -765,7 +765,7 @@ in a later release.
 | **S6** retention and subjects | Partition management, `audit.prune`, side-table expiry, capacity line | PG: prune keeps the chain verifiable from the checkpoint at `B-1` when `B` is the first row of a partition; prune refuses with a failed last export; side-table expiry keeps `pass`; a tampered side-table value gives `fail` `commitment_mismatch` |
 | **S7** (optional) external sink | Outbox-style shipper from `audit_events` in `seq` order to the chosen sink, at-least-once, dedupe by `seq` | Shipper crash and restart produces no gap and no reorder in the sink; verifier `--anchor-url` against the sink copy |
 
-The threat model (`docs/security/threat-model.md:120`, `:210`) and the register row are
+The threat model (`docs/security/threat-model.md:120`, `:211`) and the register row are
 updated by the slice that closes each part, not by this design.
 
 ## 7. Open HUMAN questions

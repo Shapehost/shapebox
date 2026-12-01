@@ -1,6 +1,6 @@
 # Session record retention
 
-Register [BRW-05](security/findings-register.md#brw-05). Migration `0087`,
+Register [BRW-05](security/findings-register.md#brw-05). Migration `0088`,
 `internal/machines/session_retention.go`.
 
 Terminal sessions, desktop sessions, file transfers and preview routes each
@@ -52,7 +52,7 @@ reboot flow owns them.
 A record is pruned when it has been ended for the retention window. For
 terminals, desktops and previews the window runs from `expires_at` (a close or
 revocation comes earlier, so a record is kept at least the window). For file
-transfers it runs from `ended_at`; transfers that ended before migration 0087
+transfers it runs from `ended_at`; transfers that ended before migration 0088
 have no `ended_at` and age from their expiry or last cleanup attempt, whichever
 is later.
 

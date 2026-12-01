@@ -21,7 +21,7 @@ import (
 //
 // A record that has been ended for the retention window is pruned with its
 // tickets and attachments, in its project's admission lock, and leaves a
-// body-less tombstone (migration 0087) that refuses its ID and request key
+// body-less tombstone (migration 0088) that refuses its ID and request key
 // forever. Lock order: the project admission lock, then the record rows; the
 // prune never locks a machine row. Retirement of a deleted machine's records
 // takes the machine row FOR SHARE, then the record rows, the order of every
@@ -33,7 +33,7 @@ const (
 	MaxSessionProjectRecords = 1024
 	// DefaultSessionRecordRetention keeps ended records for support for 30 days.
 	DefaultSessionRecordRetention = 30 * 24 * time.Hour
-	// MinSessionRecordRetention matches the database floor of migration 0087.
+	// MinSessionRecordRetention matches the database floor of migration 0088.
 	MinSessionRecordRetention = 24 * time.Hour
 	MaxSessionRecordRetention = 365 * 24 * time.Hour
 
@@ -217,7 +217,7 @@ func (s *Store) retireMachineSessions(ctx context.Context, machine string) error
 }
 
 func (s *Store) pruneSessionSurface(ctx context.Context, v sessionSurface, limit int) (int, error) {
-	// One cutoff per pass, from the database clock the 0087 floor uses.
+	// One cutoff per pass, from the database clock the 0088 floor uses.
 	var cutoff time.Time
 	if e := s.db.QueryRowContext(ctx, `SELECT clock_timestamp()-$1*interval '1 second'`, int64(s.sessionRecordRetention()/time.Second)).Scan(&cutoff); e != nil {
 		return 0, e

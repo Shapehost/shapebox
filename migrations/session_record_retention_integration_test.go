@@ -8,12 +8,14 @@ import (
 	"testing"
 )
 
-// sessionRecordRetentionVersion is this migration's number. If another
-// migration takes it first, renumber the file and this constant together.
-const sessionRecordRetentionVersion = 87
+// sessionRecordRetentionVersion is this migration's number. It was proposed as
+// 0087 and renumbered after #850 (checkpoint_suspend_failure) took that number.
+// If another migration takes it first, renumber the file, this constant and
+// the plan entry together.
+const sessionRecordRetentionVersion = 88
 
-// TestSessionRecordRetentionMigration pins 0087's identity and checks that it
-// upgrades a version-86 schema into the tombstone table, the ended_at column,
+// TestSessionRecordRetentionMigration pins 0088's identity and checks that it
+// upgrades a version-87 schema into the tombstone table, the ended_at column,
 // the live and prune indexes, and the guards internal/machines exercises
 // (session_retention_integration_test.go).
 func TestSessionRecordRetentionMigration(t *testing.T) {
@@ -23,8 +25,8 @@ func TestSessionRecordRetentionMigration(t *testing.T) {
 	if int64(len(plan)) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "session_record_retention" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(sessionRecordRetentionSQL))) || SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
-	if plan[v-2].checksum != Version86SHA256 || Version86SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootDeletedOwnerCollectionSQL))) {
-		t.Fatal("migration 86 identity changed")
+	if plan[v-2].checksum != Version87SHA256 || Version87SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendFailureSQL))) {
+		t.Fatal("migration 87 identity changed")
 	}
 	if e := apply(ctx, db, plan[:v-1]); e != nil {
 		t.Fatal(e)

@@ -13,7 +13,7 @@ import (
 // preview_routes.expected_host is UNIQUE and no source truncates or rewrites
 // a route row's host, project or machine, or deletes a row by a literal
 // statement. The only removal is session record retention (BRW-05, migration
-// 0087), and the database lets a route row go only with a tombstone that
+// 0088), and the database lets a route row go only with a tombstone that
 // holds its host in session_record_tombstones.preview_host, which is UNIQUE
 // and refuses every later insert of that host: once issued, a hostname can
 // only ever name the route (and so the project and machine) it was first
@@ -31,7 +31,7 @@ func TestSEC08PreviewHostnamesAreNeverReleased(t *testing.T) {
 	if !strings.Contains(create, "expected_host text NOT NULL UNIQUE") || strings.Contains(strings.ToUpper(create), "ON DELETE") {
 		t.Fatal("preview_routes no longer keeps expected_host unique and undeletable through its references")
 	}
-	retention, e := os.ReadFile(filepath.Join(root, "migrations", "0087_session_record_retention.sql"))
+	retention, e := os.ReadFile(filepath.Join(root, "migrations", "0088_session_record_retention.sql"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -46,7 +46,7 @@ func TestSEC08PreviewHostnamesAreNeverReleased(t *testing.T) {
 		"CREATE CONSTRAINT TRIGGER preview_route_tombstone_required AFTER DELETE ON preview_routes",
 	} {
 		if !strings.Contains(string(retention), want) {
-			t.Fatal("0087 no longer reserves a pruned preview route's host:", want)
+			t.Fatal("0088 no longer reserves a pruned preview route's host:", want)
 		}
 	}
 	forbidden := []*regexp.Regexp{

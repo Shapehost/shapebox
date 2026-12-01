@@ -353,7 +353,7 @@ func retentionChildren(t *testing.T, f *retentionFixture, surface, id string) in
 }
 
 // TestFileTransferPruneAgesUnstampedEndedRows covers transfers that ended
-// before migration 0087 (no ended_at): they age from their expiry or their
+// before migration 0088 (no ended_at): they age from their expiry or their
 // last cleanup attempt, whichever is later.
 func TestFileTransferPruneAgesUnstampedEndedRows(t *testing.T) {
 	f := newRetentionFixture(t)
@@ -389,7 +389,7 @@ func TestFileTransferPruneAgesUnstampedEndedRows(t *testing.T) {
 	}
 }
 
-// TestSessionRecordDatabaseGuards checks the 0087 backstops that hold even if
+// TestSessionRecordDatabaseGuards checks the 0088 backstops that hold even if
 // a code path skips the store: no insert of a tombstoned key or ID, no removal
 // of a live, recent or untombstoned row, and immutable tombstones.
 func TestSessionRecordDatabaseGuards(t *testing.T) {
@@ -948,7 +948,7 @@ func TestFileTransferEndedAtKeptOnLaterSave(t *testing.T) {
 }
 
 // TestFileTransferOpenRowNeverDeleted: an open transfer, however old and even
-// with a forged tombstone, cannot be removed (the 0087 delete guard).
+// with a forged tombstone, cannot be removed (the 0088 delete guard).
 func TestFileTransferOpenRowNeverDeleted(t *testing.T) {
 	f := newRetentionFixture(t)
 	v := retentionSurfaces[2]

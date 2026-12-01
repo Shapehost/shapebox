@@ -162,7 +162,7 @@ chown -R agents-cloud-cp:agents-cloud-cp NEW_DIR
 It writes `ca.pem` and `ca-key.pem` (mode `0600`) into a new `0700` directory
 (`cmd/vmctl/nodeca.go:16-30`). The control plane reads the key with
 `config.ReadSecret`, which requires the file to be owned by its effective user
-(`internal/config/config.go:222-225`), hence the `chown`. The new CA is valid
+(`internal/config/config.go:230-233`), hence the `chown`. The new CA is valid
 one year **from now** (`internal/nodepki/pki.go:108`), so creating it days
 early costs those days.
 
@@ -198,7 +198,7 @@ Write the post-switch configuration next to the current one, for example
 
 `node_ca_verify_cert_files` (OPS-05 K2a) holds at most one CA certificate,
 as a clean absolute path, separate from every other configured file, and needs
-a configured issuer (`internal/config/config.go:57`, `:154-168`). Startup
+a configured issuer (`internal/config/config.go:62`, `:159-176`). Startup
 refuses a verify-only CA that is the active CA or has its key, or has the
 execution key, and a non-CA certificate (`internal/nodepki/trust.go:57-58`,
 `cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:150-151`).
@@ -254,7 +254,7 @@ Choose per machine. Both choices end in the same typed teardown
 | **Evacuate**: stop, snapshot, publish to the remote destination, delete; after [§5](#5-per-host-after-the-switch), restore from the publication | The machine's **disks**, as a verified remote publication | Running processes and RAM. A **new** machine ID, OS identity and SSH identity on restore ([managed restore](../publication-managed-restore.md)). Publication time and remote storage for every disk. Needs a publication destination on the node and on the target, and a Ready node: capture requires the machine `stopped` and the node at its qualified generation (`internal/machines/snapshot.go:206-222`) |
 | **Accept the loss**: stop, delete, delete its checkpoints and snapshots | Nothing | All of the machine's data on that node. Fastest |
 
-Evacuate, per machine (`cmd/vmctl/user.go:81` lists the commands; each
+Evacuate, per machine (`cmd/vmctl/user.go:84` lists the commands; each
 mutation takes a stable `--request`):
 
 ```sh
@@ -302,7 +302,7 @@ vmctl user node-maintenance-plan … --node NODE
 ```
 
 **Check before you revoke:** `machines` is empty, `runtime_drained` is
-`true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:225-246`).
+`true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:232-253`).
 For every project that used the node, `vmctl user snapshots --project P` lists
 no snapshot on it whose `state` is not `deleted`. The list returns every row of
 the project, whatever its state (`internal/machines/snapshot.go:89`), and a
@@ -347,9 +347,9 @@ recorded, for each one that has not, that you accept what happens to it below.
 
    A refused verify-only CA stops startup with `invalid verify-only node CA
    certificate` or a configuration error (`cmd/control-plane/node_ca_trust.go:19`,
-   `internal/config/config.go:156-165`). A restored installation that fails
+   `internal/config/config.go:161-173`). A restored installation that fails
    its key check stops with `restored installation keys are missing, …`
-   (`cmd/control-plane/main.go:433-434`). In either case, put
+   (`cmd/control-plane/main.go:436-437`). In either case, put
    `CONFIG.pre-ops36` back and restart ([§8](#8-abort-and-rollback-points-what-is-irreversible)).
 
 2. **Check the switch:**
@@ -595,7 +595,7 @@ vmctl user publication-collection-reassign … --project P --publication PUB \
 ```
 
 ([collector lost](../operator/publications.md#collection-when-the-collector-node-is-lost);
-flags at `cmd/vmctl/user.go:102-103`.)
+flags at `cmd/vmctl/user.go:105-106`.)
 
 ## 6. After the last host
 
@@ -645,7 +645,7 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
 - **The receipt's CA must stay loaded.** With a verify-only CA configured, the
   receipt's CA must be exactly one of the two loaded CAs, and startup refuses
   otherwise (`internal/cprecovery/receipt_ca_set.go:25-50`,
-  `cmd/control-plane/main.go:433-434`). After the switch, the receipt's CA is
+  `cmd/control-plane/main.go:436-437`). After the switch, the receipt's CA is
   normally the old one, so `node_ca_verify_cert_files` must name it. A
   configuration that drops the receipt's CA is refused
   (`internal/cprecovery/receipt_ca_set.go:21-24`). K2b does not change that:
@@ -702,7 +702,7 @@ B0 only to roll the database back, and only before any new node has enrolled.
 - **Control plane.** The CA gauges and alerts (K0, #696) and
   `node_ca_verify_cert_files` (K2a, #700) exist only from the release after
   `REV_S3`. A `REV_S3` control plane decodes its configuration strictly
-  (`internal/config/config.go:82`; line 72 at `3cadf7d1`), so it refuses to start with that field.
+  (`internal/config/config.go:87`; line 72 at `3cadf7d1`), so it refuses to start with that field.
   On a `REV_S3` control plane, either upgrade it first
   ([upgrade](../operator/upgrade.md#control-plane); migrations 0069 to 0076 apply at its first start) or
   switch without a verify-only CA. In the second case, every node still

@@ -58,6 +58,93 @@ def exited(runtime):
         return True
 
 
+HELPER_UNIT = 'agents-cloud-helper.service'
+# The helper's checkpoint_suspend_timing event (C5 of the M5 exit-gate audit,
+# CKP-105): one line per suspend that reached the manager. The helper logs it
+# with the Go log prefix; journalctl -o cat keeps that prefix.
+SUSPEND_TIMING_LINE = re.compile(r'(?:[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} )?(\{"version":1,"event":"checkpoint_suspend_timing",.*\})')
+SUSPEND_TIMING_STAGES = ('dispatch', 'lock_wait', 'admission', 'capture_prepare', 'pause', 'snapshot_create', 'capture_copy', 'publish', 'source_exit', 'receipt')
+SUSPEND_TIMING_OUTCOMES = ('completed', 'replayed', 'failed')
+MAX_TIMING_MS = 3600000
+MAX_JOURNAL_BYTES = 4 << 20
+
+
+def timing_ms(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_TIMING_MS
+
+
+def suspend_timing_event(line, checkpoint_id):
+    """One validated helper timing event for checkpoint_id, or None.
+
+    Anything malformed, for another checkpoint or with unknown fields is not
+    this checkpoint's event: the fixture records timing, it never trusts it
+    for a pass/fail decision."""
+    match = SUSPEND_TIMING_LINE.fullmatch(line)
+    if not match:
+        return None
+    try:
+        event = json.loads(match.group(1))
+    except ValueError:
+        return None
+    if not isinstance(event, dict) or event.get('checkpoint_id') != checkpoint_id:
+        return None
+    if set(event) - {'version', 'event', 'checkpoint_id', 'operation_id', 'command_sha256', 'outcome', 'stage', 'grant_budget_ms', 'total_ms', 'stages_ms'}:
+        return None
+    stages = event.get('stages_ms')
+    if not (isinstance(event.get('operation_id'), str) and re.fullmatch('[0-9a-f]{32}', event['operation_id'])
+            and isinstance(event.get('command_sha256'), str) and re.fullmatch('[0-9a-f]{64}', event['command_sha256'])
+            and event.get('outcome') in SUSPEND_TIMING_OUTCOMES and event.get('stage') in SUSPEND_TIMING_STAGES
+            and timing_ms(event.get('total_ms')) and ('grant_budget_ms' not in event or timing_ms(event['grant_budget_ms']))
+            and isinstance(stages, dict) and stages and all(k in SUSPEND_TIMING_STAGES and timing_ms(v) for k, v in stages.items())
+            and event['stage'] in stages and sum(stages.values()) <= event['total_ms'] + len(stages)):
+        return None
+    return event
+
+
+def helper_suspend_timing(checkpoint_id, since):
+    """Read-only: the helper's timing of the suspend that captured checkpoint_id.
+
+    Returns available=False with a reason instead of raising: a release whose
+    helper predates the event, or an unreadable journal, must not fail an
+    otherwise passing cycle. The I5 report then says the timing is missing."""
+    try:
+        result = subprocess.run(['journalctl', '-u', HELPER_UNIT, '-o', 'cat', '--no-pager', '-q', '--since', '@%d' % int(since)],
+                                capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return dict(available=False, reason='journal_unreadable')
+    if result.returncode != 0:
+        return dict(available=False, reason='journal_unreadable')
+    raw = result.stdout
+    truncated = len(raw) > MAX_JOURNAL_BYTES
+    events = [e for e in (suspend_timing_event(line, checkpoint_id) for line in raw[-MAX_JOURNAL_BYTES:].decode('utf-8', 'replace').split('\n')) if e]
+    completed = [e for e in events if e['outcome'] == 'completed']
+    failed = sum(e['outcome'] == 'failed' for e in events)
+    if len(completed) != 1:
+        return dict(available=False, reason='no_event' if not completed else 'ambiguous', failed_events=failed, journal_truncated=truncated)
+    event = completed[0]
+    out = dict(available=True, operation_id=event['operation_id'], command_sha256=event['command_sha256'], total_ms=event['total_ms'],
+               stages_ms=dict(event['stages_ms']), snapshot_create_ms=event['stages_ms'].get('snapshot_create'), failed_events=failed)
+    if 'grant_budget_ms' in event:
+        out['grant_budget_ms'] = event['grant_budget_ms']
+        out['grant_headroom_ms'] = event['grant_budget_ms'] - event['total_ms']
+    return out
+
+
+def summarize_suspend_timing(cycles):
+    """Per-run summary of the recorded suspend timings, for the 30 s grant decision."""
+    timed = [c['suspend_timing'] for c in cycles if c.get('suspend_timing', {}).get('available')]
+    summary = dict(cycles=len(cycles), timed_cycles=len(timed))
+    snapshots = sorted(t['snapshot_create_ms'] for t in timed if t.get('snapshot_create_ms') is not None)
+    if snapshots:
+        summary['snapshot_create_ms'] = dict(min=snapshots[0], median=snapshots[(len(snapshots) - 1) // 2], max=snapshots[-1])
+    if timed:
+        summary['max_total_ms'] = max(t['total_ms'] for t in timed)
+    headroom = [t['grant_headroom_ms'] for t in timed if 'grant_headroom_ms' in t]
+    if headroom:
+        summary['min_grant_headroom_ms'] = min(headroom)
+    return summary
+
+
 def run(*, execute, request, wait, state, roots, endpoint, project, first, peer, vmctl, common, sql, progress, ack_loss=None, cycle_strategy=None, dead_resume=None, admission_retry=None):
     mid, peer_id = owned_id(first['id']), owned_id(peer['id'])
     owner = owned_id(first['operation_id'])
@@ -143,6 +230,7 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
     current = first
     for cycle in range(cycle_strategy.cycles if cycle_strategy else 2):
         cycle_started = time.monotonic()
+        cycle_wall = time.time()
         progress['stage'] = 'suspend_' + str(cycle + 1)
         persist_cycles()
         key = 'managed-suspend-' + secrets.token_hex(8)
@@ -194,6 +282,8 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
         if getattr(cycle_strategy, 'collect_historical', False):
             row = progress['cycles'][-1]
             row['timing_seconds'] = dict(suspend=suspended_at-cycle_started, resume=resumed_at-suspended_at, ready_and_verified=time.monotonic()-cycle_started)
+            # The journal's second resolution: start one second early.
+            row['suspend_timing'] = helper_suspend_timing(cid, cycle_wall - 1)
             row['runtime_memory'] = runtime_memory(resumed['resume_receipt']['runtime'])
             row['current_backing'] = current_backing(resumed)
             row['free_bytes_before_collection'] = shutil.disk_usage(roots).free
@@ -220,6 +310,8 @@ def run(*, execute, request, wait, state, roots, endpoint, project, first, peer,
             check(current_backing(resumed) == row['current_backing'], 'Collection changed current immutable backing')
             progress['stage'] = 'cycle_verified'
             persist_cycles()
+    if getattr(cycle_strategy, 'collect_historical', False):
+        progress['suspend_timing_summary'] = summarize_suspend_timing(progress['cycles'])
     if ack_loss is not None:
         ack_loss.verify_restart_count()
     progress['stage'] = 'stop_and_checkpoint_delete'
