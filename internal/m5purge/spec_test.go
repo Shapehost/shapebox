@@ -565,7 +565,7 @@ func TestMDBindingIsTheReport(t *testing.T) {
 	want := map[string]string{
 		src + "/root.ext4": a.Artifacts["root.ext4"].SHA256, src + "/data.ext4": a.Artifacts["data.ext4"].SHA256,
 		dst + "/root.ext4": a.Artifacts["root.ext4"].SHA256, dst + "/data.ext4": a.Artifacts["data.ext4"].SHA256,
-		dst + "/checkpoint-memory.bin": a.Artifacts["memory.bin"].SHA256,
+		dst + "/checkpoint-memory.bin":              a.Artifacts["memory.bin"].SHA256,
 		"linux-images/candidate-aXSTmFd4/root.ext4": "5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521",
 		"linux-images/candidate-aXSTmFd4/data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
 	}

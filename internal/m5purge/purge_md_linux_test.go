@@ -278,11 +278,13 @@ func TestW5pppRemovedAfterTheLastRemovalRefuses(t *testing.T) {
 // be the binding's, at the records plan observed.
 func TestW5pppTamperedPlanRequiredLinesRefuse(t *testing.T) {
 	for name, edit := range map[string]func(p *Plan){
-		"dropped":   func(p *Plan) { p.RequiredLabFiles = p.RequiredLabFiles[:1] },
-		"omitted":   func(p *Plan) { p.RequiredLabFiles = nil },
-		"reordered": func(p *Plan) { p.RequiredLabFiles[0], p.RequiredLabFiles[1] = p.RequiredLabFiles[1], p.RequiredLabFiles[0] },
-		"inode":     func(p *Plan) { p.RequiredLabFiles[1].Record.Inode++ },
-		"path":      func(p *Plan) { p.RequiredLabFiles[0].Path = "/x" },
+		"dropped": func(p *Plan) { p.RequiredLabFiles = p.RequiredLabFiles[:1] },
+		"omitted": func(p *Plan) { p.RequiredLabFiles = nil },
+		"reordered": func(p *Plan) {
+			p.RequiredLabFiles[0], p.RequiredLabFiles[1] = p.RequiredLabFiles[1], p.RequiredLabFiles[0]
+		},
+		"inode": func(p *Plan) { p.RequiredLabFiles[1].Record.Inode++ },
+		"path":  func(p *Plan) { p.RequiredLabFiles[0].Path = "/x" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixtureMode(t, modeW5ppp)
