@@ -434,7 +434,7 @@ func stateLossCheck(info RunInfo, events []Event, rep *Report) Check {
 			kinds = append(kinds, fmt.Sprintf("%s=%d", k, n))
 		}
 	}
-	c.Detail = fmt.Sprintf("verified=%d lost=%d unverified=%d planted=%d plant_failures=%d", s.Verified, lost, s.Unverified, s.Planted, s.PlantFailures)
+	c.Detail = fmt.Sprintf("verified=%d lost=%d unverified=%d planted=%d plant_failures=%d rotated=%d rotate_failures=%d", s.Verified, lost, s.Unverified, s.Planted, s.PlantFailures, s.Rotated, s.RotateFailures)
 	if len(kinds) > 0 {
 		c.Detail += "; " + strings.Join(kinds, " ")
 	}
@@ -727,7 +727,7 @@ func Markdown(r Report) string {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d |\n", t.Target, t.Metric, f3(t.Baseline), f3(t.Max), f3(t.Final), f3(t.SlopePerHour), t.SteadySamples)
 	}
 	if sl := r.StateLoss; sl != nil {
-		fmt.Fprintf(&b, "\n## State-loss canaries\n\n- Verified: %d\n- Lost: %d\n- Unverified: %d\n- Planted: %d (failed: %d)\n", sl.Verified, len(sl.Losses), sl.Unverified, sl.Planted, sl.PlantFailures)
+		fmt.Fprintf(&b, "\n## State-loss canaries\n\n- Verified: %d\n- Lost: %d\n- Unverified: %d\n- Planted: %d (failed: %d)\n- Rotated: %d (failed: %d)\n", sl.Verified, len(sl.Losses), sl.Unverified, sl.Planted, sl.PlantFailures, sl.Rotated, sl.RotateFailures)
 		if len(sl.Losses) > 0 {
 			b.WriteString("\n| Time | Machine | After | Kind |\n| --- | --- | --- | --- |\n")
 			for _, l := range sl.Losses {
