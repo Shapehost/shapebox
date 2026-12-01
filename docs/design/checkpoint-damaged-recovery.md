@@ -554,6 +554,15 @@ and Q7 are product, retention and accounting decisions.
    [checkpoint-integrity-recovery.md](../checkpoint-integrity-recovery.md) forbids, but it
    does let a pre-`40888a01` checkpoint copy boot a fresh owner.
 
+9. **Strict paths and provenance identity** (S0 finding, security). Should a resume claim, a
+   retirement and the strict verifier refuse a checkpoint whose provenance exists but whose
+   directory or object identity differs from it (a content-identical substitution)? Should they
+   also refuse one whose provenance exists but is invalid? Today they accept both, because the
+   bytes match the CP-pinned manifest. Refusing would move these cases into the diagnosis path. It
+   would not affect legacy checkpoints, which have no provenance.
+10. **Damaged ownership journal** (S0 finding). `.ownership.json` damage has no class in §1.2.
+    Should it be a class of its own (operator only), or part of D7?
+
 ## 7. Rollout
 
 ### 7.1 Migrations
@@ -613,6 +622,27 @@ decisions they depend on.
 | S6a | Reboot inventory: accept integrity-marked or damage-marked receipts and the typed `damaged_checkpoint` node | none beyond S4/S5 |
 | S6b | Old-boot cold recovery | Q6 (security review) |
 | S7 | `checkpoint-reset` | Q2 |
+
+**S0 status (C7 of the [M5 exit-gate audit](../reports/m5-exit-gate-audit-2026-11-30.md)).** S0 is built
+at `65500b6f` + this PR, with no migration and no wire change:
+- `internal/checkpoint/damage.go` holds the `DamageDiagnosis` v1 DTOs. They refuse everything else:
+  strict canonical decoding, no unknown fields, and a class that must equal the derived one.
+  `DeriveDamageClass` is the one class function (D7 > D4 > D6 > D3 > D5 > D2 > D1).
+- `internal/checkpoint/damage_corpus_test.go` is the test-only injector on a real store, with its
+  held corpus:
+  - 25 kinds (24 damaged, plus the intact control): byte flips, unlinks, an extra entry, a substituted inode and directory, chmod,
+    truncate, hard link, chown (root only), and a deleted or corrupt provenance record;
+  - each kind names the observations S1's reader must report and the class they derive.
+
+Not built: the D5 injector. It needs a device-mapper or FUSE error target on a lab root (audit C4).
+The corpus found two gaps in §1.2, now Q9 and Q10:
+- The strict store paths (`Verify`, `ClaimResume`, `Retire`) check content, names, mode, owner and
+  link count, but not publication provenance. A content-identical substituted inode or directory,
+  and a missing or invalid `.provenance.json` over intact bytes, are therefore **accepted**, not
+  held. That covers D4 by substitution, D6 and D7 when the bytes are intact. The corpus pins this
+  as today's behaviour.
+- The class function gives no class to a damaged `.ownership.json`. It returns `unclassified`,
+  which stays held with no path.
 
 ### 7.4 Test plan per slice
 

@@ -171,9 +171,9 @@ persistent cold-reopen and the single-API fixture.
 ## Template promotion design
 
 **Today.** `androidruntime.TemplateLimitations()` returns
-`RuntimeAcceptance: "pending"` and the statement "Managed-device runtime acceptance of
-this template is still pending" as fixed source values
-(`internal/androidruntime/disclosure.go:43-49`). No path changes them. The audit
+`RuntimeAcceptance: "pending"` and the statement "Runtime acceptance is pending: this
+template has not yet passed a reviewed acceptance run on a managed Android node" as
+fixed source values (`internal/androidruntime/disclosure.go:62-72`). No path changes them. The audit
 (G6.2 (d), item 13) asks for a promotion bound to a reviewed run.
 
 **Proposal.** Acceptance is a derived, read-only disclosure. It does not change the

@@ -175,8 +175,12 @@ CANDIDATE_PINS = {
 # Every M3 and M5 candidate (G3's own and the ones it refused): never release N's.
 FORBIDDEN_CANDIDATES = ('candidate-aXSTmFd4', 'candidate-tdhzf2wX', 'candidate-bXdzgpYY', 'candidate-YtRcg9uJ',
                         'candidate-G8jvIrWf', 'candidate-qlJGLlkO', 'candidate-10iAnDk6', 'candidate-I8YA49M5')
-# G3's releases (A of REV_S, A2 of REV_S2): never release N.
-FORBIDDEN_RELEASE_VERSIONS = ('v0.0.0-lab+m5.188b31a0', 'v0.0.0-lab+m5.49a1a075')
+# Every M5 release, all still on lab02: never release N. G3's A (REV_S), A2 (REV_S2),
+# A3 (REV_S3, #623), A4 (REV_S4, #799) and the H.1 targets B, B2, B3, B4 (REV_T..REV_T4).
+# test_release_n_install_pins checks this against every release dir the M5 runbook names.
+FORBIDDEN_RELEASE_VERSIONS = ('v0.0.0-lab+m5.188b31a0', 'v0.0.0-lab+m5.49a1a075', 'v0.0.0-lab+m5.3cadf7d1',
+                              'v0.0.0-lab+m5.1931f0d5', 'v0.0.0-lab+m5.da882443', 'v0.0.0-lab+m5.a10be53c',
+                              'v0.0.0-lab+m5.a21b46a3', 'v0.0.0-lab+m5.98d28e2b')
 # build-linux-rootfs.sh --network-rebind manifest, every key but 'inputs' (whose hashes the
 # pinned SHA256SUMS and manifest digest cover). An online build has no snapshot_acquisition;
 # a preview build would add preview_ports. Checkpoints of a restricted_ipv4_egress machine
