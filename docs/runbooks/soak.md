@@ -23,9 +23,9 @@ count as M7-04 soak evidence once a run on lab hosts has been reviewed.
   snapshot the harness created.
 - A template that starts quickly and has `/bin/sh` and `dd`. Storage pressure
   and session traffic both use guest exec. With `state_canary`, the guest also
-  needs coreutils (`sha256sum`, `stat -f`, `sync`), util-linux `setsid`, `tr`
-  and `grep` (the Linux product image has them), and the RAM canary
-  directory must be on tmpfs (`/run` is, under systemd).
+  needs coreutils (`sha256sum`, `head`, `stat -f`, `sync`), util-linux
+  `setsid`, `tr` and `grep` (the Linux product image has them), and the RAM
+  canary directory must be on tmpfs (`/run` is, under systemd).
 - Metrics listeners enabled (see [observability](../observability.md)):
   - control plane: `"metrics": {"listen": "127.0.0.1:9464"}`;
   - each node: `"metrics_listen": "127.0.0.1:9465"`. Add
@@ -161,45 +161,76 @@ the drain still tries to delete it, unless `preserve_on_failure` kept it.
 With `state_canary`, the harness keeps two canaries per machine, set and
 checked only through guest exec:
 
-- a **disk marker** in each `disk_paths` file: 32 random hex characters
-  written to a temporary file, synced and renamed. The harness keeps the
-  SHA-256 in memory;
-- a **RAM canary** in `ram_directory`: a random token in `canary`, plus a
-  detached process (in its own session, so the exec's process-group kill does
-  not reach it) whose argv holds the token and whose pid is in `pid`.
+- a **disk marker** in each `disk_paths` file, written to a temporary file,
+  synced and renamed;
+- a **RAM canary** in `ram_directory`: a `canary` file, plus a detached
+  process (in its own session, so the exec's process-group kill does not
+  reach it) whose argv holds a random token and whose pid is in `pid`.
+
+Every marker holds `g<generation>-` followed by 32 random hex characters. The
+generation comes from a per-machine counter that only grows. The harness
+keeps each marker's generation and SHA-256 in memory, never the content.
+After every successful check it **rotates** each marker it checked: it writes
+new random content of a new generation (disk markers durably, as above; the
+RAM `canary` file by an atomic rename; the RAM process stays) and from then
+on expects that generation. A check must find exactly the latest generation.
+A marker that holds an older generation (for example after a resume from an
+older checkpoint, or a disk reverted to an older state) is a typed
+`rolled_back` failure, not a pass.
 
 | After | Checked | Then |
 | --- | --- | --- |
 | `create` (reached `running`) | nothing | plant the disk markers and the RAM canary (`canary_plant`, step `create`) |
-| `stop_start` (both succeeded) | every disk marker | plant a new RAM canary: a cold restart loses RAM by design |
-| `checkpoint_cycle` (suspend and resume succeeded) | every disk marker and the RAM canary, process included | nothing |
-| `snapshot_restore` (restored machine `running`) | the **source's** disk markers in the restored machine | plant the restored machine's own RAM canary |
+| `stop_start` (both succeeded) | every disk marker | rotate the disk markers (`canary_rotate`), then plant a new RAM canary: a cold restart loses RAM by design |
+| `checkpoint_cycle` (suspend and resume succeeded) | every disk marker and the RAM canary, process included | rotate the disk markers and the RAM `canary` file |
+| `snapshot_restore` (restored machine `running`) | the disk markers **the snapshot captured**, in the restored machine | rotate the restored machine's disk markers, then plant its own RAM canary |
+
+Each snapshot records the disk markers (generation and SHA-256) its machine
+held when the snapshot was taken, and a restore is checked against that
+record, not against the source machine's latest one. The restored machine
+continues the snapshot's generations; the source keeps its own. The record
+is dropped when the snapshot is deleted.
 
 The `snapshot` action leaves the machine stopped, and a stop drops the RAM
 canary record, so no step ever expects RAM to survive a stop. Each check is
-one `canary_verify` event whose `step` names the lifecycle step. A mismatch is
-a typed failure, recorded with one of these error categories:
+one `canary_verify` event whose `step` names the lifecycle step; each
+rotation is one `canary_rotate` event with the same step. A mismatch is a
+typed failure, recorded with one of these error categories:
 
 | Category | Meaning |
 | --- | --- |
 | `state_disk_missing` | a disk marker file is gone |
-| `state_disk_changed` | a disk marker's SHA-256 differs from the one written |
+| `state_disk_changed` | a disk marker's SHA-256 differs from the one written, and the file does not hold an older generation |
+| `state_disk_rolled_back` | a disk marker holds an older generation than the latest one written |
 | `state_ram_missing` | the tmpfs `canary` file is gone (RAM was not restored) |
-| `state_ram_changed` | `canary` holds another token |
-| `state_ram_process_lost` | `canary` survived but its process did not (or `pid` names another process) |
+| `state_ram_changed` | `canary` holds other content, not an older generation |
+| `state_ram_rolled_back` | `canary` holds an older generation than the latest one written |
+| `state_ram_process_lost` | `canary` is current but its process did not survive (or `pid` names another process) |
 
-A failed check counts as an action failure, and under `preserve_on_failure`
-it keeps the machine as found. A plant that fails (for example
-`canary_unsupported`: the RAM directory is not tmpfs) leaves that canary
-unchecked on that machine and counts as an action failure. A verification
-that could not reach a verdict (transport, timeout, another exit code) is
-`unverified`, not a loss; it counts as an action failure too.
+A failed check counts as an action failure, is not followed by a rotation
+or plant, and under `preserve_on_failure` keeps the machine as found. A
+plant that fails (for example `canary_unsupported`: the RAM directory is not
+tmpfs) leaves that canary unchecked on that machine and counts as an action
+failure. A verification that could not reach a verdict (transport, timeout,
+another exit code) is `unverified`, not a loss; it counts as an action
+failure too.
+
+A rotation whose command fails also counts as an action failure (and keeps
+the machine under `preserve_on_failure`). The guest may then hold either the
+old or the new content, so the next check accepts both, and still reports
+anything older than the old generation as rolled back. The next rotation
+writes that same new content again rather than another, so the guest never
+holds more than those two; once a rotation succeeds, only its content
+passes. In that window a revert from the new content to the old one is not
+caught.
 
 The report's `state_loss` check fails on any mismatch, and also when no
 verification completed. `report.json` carries the typed result in
-`state_loss`: `verified`, `unverified`, `planted`, `plant_failures`, every
-loss (time, machine label, step, kind) and the counts by kind and by step.
-The canary process and files stay in the guest until the machine is deleted.
+`state_loss`: `verified`, `unverified`, `planted`, `plant_failures`,
+`rotated`, `rotate_failures`, every loss (time, machine label, step, kind)
+and the counts by kind and by step. Events and reports carry no marker
+content, token or hash. The canary process and files stay in the guest
+until the machine is deleted.
 
 ## Browser stream sessions (optional)
 
@@ -305,11 +336,11 @@ Limits of the stream action:
 With `"preserve_on_failure": true`, the run's **first** failed action
 (any action, including a session exec, a drain resume or delete, or a drain
 snapshot delete, which counts as the failure of the snapshot's machine) changes
-the run (`internal/soak/runner.go:372-377`, `internal/soak/preserve.go:93-111`):
+the run (`internal/soak/runner.go:375-380`, `internal/soak/preserve.go:93-111`):
 
 - the machine that action ran on is **kept**: the harness sends it no further
   action of any kind. The drain neither resumes, stops nor deletes it, and
-  leaves its harness snapshots in place (`internal/soak/runner.go:723-790`);
+  leaves its harness snapshots in place (`internal/soak/runner.go:734-802`);
 - the steady phase ends at once. Actions already running on other machines
   finish. A later failure on another machine does not keep that machine;
 - every other harness machine and snapshot is drained as usual, and
@@ -335,7 +366,7 @@ earlier failure drains everything, as without the option. Before a wait cut
 short by the signal (or by `action_timeout`) counts as cancelled, the harness
 lists the machines once more without the cut; a machine already in a bad
 state such as `recovery_required` is then a failure and is kept
-(`internal/soak/runner.go:426-442`). A failure after the
+(`internal/soak/runner.go:429-445`). A failure after the
 signal (for example a drain resume that fails) is the first failure and keeps
 its machine. A second signal still aborts at once.
 
@@ -596,11 +627,8 @@ The report also contains:
   need the existing lab cleanup inventories after a soak.
 - The canaries check what the harness wrote, at the points it checks. They
   do not check tenant data in general, and a RAM canary only shows that one
-  process and one tmpfs file survived a suspend/resume. The disk markers are
-  written once, at create, and the RAM canary once per boot, so a rollback
-  to an earlier state that already held them (for example a resume from an
-  older checkpoint generation, or a disk reverted to a snapshot taken after
-  the create) passes; only loss or change of the markers is detected.
+  process and one tmpfs file survived a suspend/resume in their latest
+  generation.
 - Step latency comes from settled `operation_transitions` rows. See
   [observability](../observability.md#operation-step-latency) for its
   approximation limits.

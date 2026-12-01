@@ -189,13 +189,13 @@ catches a wrong build before the run.
 
 With `max_machines` 1, the one machine is long-lived: once it exists, a
 `create` pick does nothing (it has no fallback action,
-`internal/soak/runner.go:489-491`), so about a third of the picks are idle,
+`internal/soak/runner.go:492-494`), so about a third of the picks are idle,
 a third are a checkpoint cycle and a third are `storage_pressure`
 (`dd … conv=fsync`, 256 MiB), each followed by the 5 s think time. One cycle
 therefore costs far more than one suspend plus one resume. A cycle has no
 event of its own: the harness records it as a `suspend` event followed, only
 if that succeeded, by a `resume` event on the same machine
-(`internal/soak/runner.go:556-567`). A **completed cycle** is such a pair with
+(`internal/soak/runner.go:559-570`). A **completed cycle** is such a pair with
 both outcomes `success`. Run a 20-minute
 smoke with the same config first, check that pattern in its `events.jsonl`,
 and set `duration` from its measured cycle rate (formula above). The
