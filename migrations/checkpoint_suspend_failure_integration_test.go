@@ -24,7 +24,7 @@ func TestCheckpointSuspendFailureMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := checkpointSuspendFailureVersion
-	if int64(len(plan)) != Version || int64(v) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_suspend_failure" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendFailureSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "checkpoint_suspend_failure" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendFailureSQL))) || Version87SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version86SHA256 || Version86SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(rebootDeletedOwnerCollectionSQL))) {

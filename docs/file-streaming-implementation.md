@@ -34,7 +34,7 @@ arbitrary guest UID/mode or host mounts of tenant filesystems.
 | Binary chunk | 64 KiB |
 | Control metadata | 16 KiB |
 | Active transfer per guest | 1 |
-| Retained transfer identities | 1024 |
+| Live transfer identities per project | 1024; ended transfers stop counting and are pruned ([session record retention](session-record-retention.md)) |
 
 These are protocol limits, not measured capacity or a process-memory budget.
 The first foundation has no listener and no interrupted-transfer resume.

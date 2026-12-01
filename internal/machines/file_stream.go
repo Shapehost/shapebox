@@ -123,7 +123,10 @@ func saveTransfer(ctx context.Context, tx *sql.Tx, r FileTransfer) error {
 	if e != nil || len(raw) > fs.MaxMetadataBytes {
 		return ErrInvalid
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE file_transfers SET body=$2 WHERE id=$1`, r.ID, string(raw))
+	// ended_at records when the transfer stopped being live (BRW-05); the
+	// terminal phases never return to an open one.
+	ended := r.Phase == "released" || r.Phase == "committed" || r.Phase == "canceled"
+	_, e = tx.ExecContext(ctx, `UPDATE file_transfers SET body=$2,ended_at=CASE WHEN $3 THEN COALESCE(ended_at,clock_timestamp()) ELSE ended_at END WHERE id=$1`, r.ID, string(raw), ended)
 	return e
 }
 func (s *Store) CreateFileTransfer(ctx context.Context, p auth.Principal, project, machine, key string, input FileTransferInput) (FileTransfer, bool, error) {
@@ -170,6 +173,9 @@ func (s *Store) CreateFileTransfer(ctx context.Context, p auth.Principal, projec
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
 	}
+	if e = sessionKeyPruned(ctx, tx, "file_transfer", project, key); e != nil {
+		return empty, false, e
+	}
 	c, e := execRuntime(ctx, tx, project, machine, "")
 	if e != nil {
 		return empty, false, e
@@ -177,12 +183,14 @@ func (s *Store) CreateFileTransfer(ctx context.Context, p auth.Principal, projec
 	if e = execLock(ctx, tx, "file-transfer-node:"+c.NodeID); e != nil {
 		return empty, false, e
 	}
-	var total, active, nodeActive int
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file_transfers WHERE project_id=$1),(SELECT count(*) FROM file_transfers WHERE machine_id=$2 AND body->>'phase' NOT IN('released','committed','canceled')),(SELECT count(*) FROM file_transfers WHERE node_id=$3 AND body->>'phase' NOT IN('released','committed','canceled'))`, project, machine, c.NodeID).Scan(&total, &active, &nodeActive)
+	// BRW-05: every bound counts live transfers only. A transfer of a deleted
+	// machine is ended (ended_at) and no longer holds its node's share.
+	var projectLive, active, nodeActive int
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file_transfers WHERE project_id=$1 AND `+transferLive+`),(SELECT count(*) FROM file_transfers WHERE machine_id=$2 AND `+transferLive+`),(SELECT count(*) FROM file_transfers WHERE node_id=$3 AND `+transferLive+`)`, project, machine, c.NodeID).Scan(&projectLive, &active, &nodeActive)
 	if e != nil {
 		return empty, false, e
 	}
-	if total >= 1024 || active >= 1 || nodeActive >= 2 {
+	if projectLive >= MaxSessionProjectRecords || active >= 1 || nodeActive >= 2 {
 		return empty, false, ErrQuotaExceeded
 	}
 	identifier, e := id()
