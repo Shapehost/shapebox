@@ -231,6 +231,97 @@ func TestExposureVerdictFlagsEachViolation(t *testing.T) {
 	}
 }
 
+func TestPrivilegeVerdictFlagsEachViolation(t *testing.T) {
+	ref := MachineRef{ID: "m", OperationID: strings.Repeat("a", 32), CurrentOperationID: strings.Repeat("b", 32)}
+	good := func() Privilege { return goodPrivilege(ref, strings.Repeat("c", 64)) }
+	if bad := PrivilegeVerdict(good()); len(bad) != 0 {
+		t.Fatalf("good evidence rejected: %v", bad)
+	}
+	thread := func(x *Privilege, i int, f func(*PrivilegeThread)) {
+		threads := append([]PrivilegeThread{}, x.VMMThreads...)
+		f(&threads[i])
+		x.VMMThreads = threads
+	}
+	cases := map[string]func(*Privilege){
+		"not verified against the helper ownership":    func(x *Privilege) { x.OwnershipVerified = false },
+		"is not a per-VM identity":                     func(x *Privilege) { x.RuntimeUID, x.VMMThreads = 0, nil },
+		"runtime UID/GID 70000/65535":                  func(x *Privilege) { x.RuntimeGID = 65535 },
+		"not isolated_no_nic":                          func(x *Privilege) { x.RuntimeNetworkMode = "restricted_ipv4_egress" },
+		`is "jailer", not the jailed firecracker`:      func(x *Privilege) { x.VMMExe = "jailer" },
+		"process 1 is":                                 func(x *Privilege) { x.VMMPID = 1 },
+		"is not the operation's helper cgroup":         func(x *Privilege) { x.VMMCgroup = "/system.slice/docker.service" },
+		"/persistent/" + ref.OperationID + "\" is not": func(x *Privilege) { x.VMMCgroup = helperCgroup + ref.OperationID },
+		"no VMM thread evidence":                       func(x *Privilege) { x.VMMThreads = nil },
+		"thread 1 runs as uid [70000 70000 70000 0]": func(x *Privilege) {
+			thread(x, 1, func(t *PrivilegeThread) { t.UID = []string{"70000", "70000", "70000", "0"} })
+		},
+		"thread 0 runs as uid [70000 70000 70000 70000] gid [80000 0 80000 80000]": func(x *Privilege) {
+			thread(x, 0, func(t *PrivilegeThread) { t.GID = []string{"80000", "0", "80000", "80000"} })
+		},
+		"thread 0 runs as uid [70000 70000 70000]": func(x *Privilege) {
+			thread(x, 0, func(t *PrivilegeThread) { t.UID = []string{"70000", "70000", "70000"} })
+		},
+		`thread 1 seccomp mode "0"`: func(x *Privilege) { thread(x, 1, func(t *PrivilegeThread) { t.Seccomp = "0" }) },
+		`thread 0 seccomp mode "1"`: func(x *Privilege) { thread(x, 0, func(t *PrivilegeThread) { t.Seccomp = "1" }) },
+		"thread 0 holds capabilities (eff \"0000000000200000\"": func(x *Privilege) {
+			thread(x, 0, func(t *PrivilegeThread) { t.CapEff = "0000000000200000" })
+		},
+		"prm \"000001ffffffffff\"": func(x *Privilege) {
+			thread(x, 1, func(t *PrivilegeThread) { t.CapPrm = "000001ffffffffff" })
+		},
+		`eff ""`:  func(x *Privilege) { thread(x, 0, func(t *PrivilegeThread) { t.CapEff = "" }) },
+		`prm "")`: func(x *Privilege) { thread(x, 0, func(t *PrivilegeThread) { t.CapPrm = "" }) },
+		"holds [{4242 firecracker} {77 socat}], not only the VMM": func(x *Privilege) {
+			x.HelperCgroupMembers = append(x.HelperCgroupMembers, CgroupMember{77, "socat"})
+		},
+		"holds [], not only":                               func(x *Privilege) { x.HelperCgroupMembers = nil },
+		"holds [{4243 firecracker}]":                       func(x *Privilege) { x.HelperCgroupMembers = []CgroupMember{{4243, "firecracker"}} },
+		"holds [{4242 jailer}]":                            func(x *Privilege) { x.HelperCgroupMembers = []CgroupMember{{4242, "jailer"}} },
+		"runs a container runtime: 9 /usr/bin/containerd":  func(x *Privilege) { x.HostContainerRuntimes = []string{"9 /usr/bin/containerd"} },
+		"names the Android container: 10 shim":             func(x *Privilege) { x.HostAndroidProcesses = []string{"10 shim"} },
+		"does not report the privileged Android container": func(x *Privilege) { x.GuestContainerPrivileged = false },
+		"no in-guest evidence":                             func(x *Privilege) { x.GuestContainerID = "" },
+		"privileged Android container (no":                 func(x *Privilege) { x.GuestContainerID = strings.Repeat("C", 64) },
+	}
+	for want, mutate := range cases {
+		x := good()
+		mutate(&x)
+		if bad := strings.Join(PrivilegeVerdict(x), ";"); !strings.Contains(bad, want) {
+			t.Errorf("%s not flagged: %q", want, bad)
+		}
+	}
+	x := good()
+	x.CurrentOperation = "short"
+	x.VMMCgroup = helperCgroup + "short"
+	if bad := strings.Join(PrivilegeVerdict(x), ";"); !strings.Contains(bad, "helper cgroup") {
+		t.Errorf("malformed operation not flagged: %q", bad)
+	}
+}
+
+func TestExternalObserverPrivilegeEnvelope(t *testing.T) {
+	ref := MachineRef{ID: "m1", OperationID: strings.Repeat("a", 32), CurrentOperationID: strings.Repeat("b", 32)}
+	body := func(over string) string {
+		return `{"version":1,"verb":"privilege","machine_id":"m1","owner_operation":"` + ref.OperationID + `","current_operation":"` + ref.CurrentOperationID + `","runtime_uid":70000,"runtime_gid":80000,"runtime_network_mode":"isolated_no_nic","ownership_verified":true,"vmm_pid":42,"vmm_exe":"firecracker","vmm_cgroup":"x","vmm_threads":[],"helper_cgroup_members":[],"host_container_runtimes":[],"host_android_processes":[],"guest_container_id":"","guest_container_privileged":false` + over + `}`
+	}
+	ok := observerScript(t, `test "$1 $2 $3 $5 $7" = "privilege --machine m1 `+ref.OperationID+` `+ref.CurrentOperationID+`" || exit 9; echo '`+body("")+`'`)
+	if r, e := ok.Privilege(context.Background(), ref); e != nil || r.VMMPID != 42 || r.RuntimeUID != 70000 {
+		t.Fatal(r, e)
+	}
+	for name, script := range map[string]string{
+		"unknown field":    `echo '` + body(`,"extra":1`) + `'`,
+		"foreign machine":  `echo '` + strings.Replace(body(""), `"m1"`, `"m2"`, 1) + `'`,
+		"foreign owner":    `echo '` + strings.Replace(body(""), ref.OperationID, strings.Repeat("c", 32), 1) + `'`,
+		"foreign current":  `echo '` + strings.Replace(body(""), ref.CurrentOperationID, strings.Repeat("c", 32), 1) + `'`,
+		"wrong verb":       `echo '` + strings.Replace(body(""), `"privilege"`, `"identity"`, 1) + `'`,
+		"wrong version":    `echo '` + strings.Replace(body(""), `"version":1`, `"version":2`, 1) + `'`,
+		"observer refused": `echo refused >&2; exit 3`,
+	} {
+		if _, e := observerScript(t, script).Privilege(context.Background(), ref); e == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
 func observerScript(t *testing.T, body string) ExternalObserver {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "observer")

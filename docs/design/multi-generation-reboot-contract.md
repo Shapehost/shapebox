@@ -61,7 +61,7 @@ Citations use `path:line` against `a0002635`.
   operation (`internal/machines/checkpoint_transition_preparation.go:178`). So the
   predecessor is always the checkpoint's last **retired ordinary resume attempt**. An
   ordinary resume inherits the previous command's `NodeGeneration` (`c := old`,
-  `internal/machines/checkpoint_resume.go:207`), so that attempt is on the source
+  `internal/machines/checkpoint_resume.go:230`), so that attempt is on the source
   generation.
 
 So every transition-admitted machine has incarnations on its node under two generation
@@ -458,7 +458,9 @@ qualification. Today that holds by construction, not by check:
 - cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:140`),
   but its eligibility check requires the node to be Ready on it (`checkpointLaunchEligible`,
   `internal/machines/checkpoint_resume.go:26`);
-- an ordinary resume inherits the old generation;
+- an ordinary resume inherits the old generation (so does the probe-only attempt after a
+  same-boot generation change, `internal/machines/checkpoint_resume_generation.go`, which
+  adds no generation);
 - a transition's target needs the node's current accepted qualification (F1).
 
 The v3 rule therefore makes this a checked invariant. Take every machine with an open
