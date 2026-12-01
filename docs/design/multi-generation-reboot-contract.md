@@ -1,10 +1,14 @@
 # Multi-generation reboot contract (design)
 
 Status: **Proposed — requires human security review before implementation steps 3+.**
-Not implemented. No code, migration, wire or on-disk format changes come with this document.
-Steps 1 and 2 of §7 (a test-only fixture, and DTOs and gates that refuse everything new)
-may land before that review. Steps 3 to 7 widen acceptance and must not land until a human
-security reviewer has signed off on the open questions in §9.
+**Steps 1 and 2 of §7 are done in source; nothing accepts version 3.** #459 added the
+fixture and guards, and #464 added the version 3 DTOs and refusal gates. Both merged on
+19 November. #837 (C8 of the [M5 exit-gate audit](../reports/m5-exit-gate-audit-2026-11-30.md))
+re-checked them at `65500b6f` and typed the gate at the one inventory entry point added
+since, the teardown planner
+([report](../reports/multi-generation-reboot-steps-1-2-recheck-2026-11-30.md)). Steps 3 to 7
+widen acceptance and must not land until a human security reviewer has signed off on the
+open questions in §9.
 Base: `codex/network-retention-integration` at `a0002635`.
 
 Review history: an independent adversarial design review (PR #450) re-verified every
@@ -944,11 +948,20 @@ named test fail. **Steps 3 to 7 require the human security review (§9) first.**
    > land in their own PR, refusing v3 at every entry point. No step 3 work starts before
    > that PR merges.
    >
-   > **Implemented, pending review:** the v3 types, set validity, gates and tests are in
-   > the step 2 gates PR
-   > ([report](../reports/multi-generation-reboot-v3-gates-2026-11-19.md)). It adds no
+   > **Done (TODO closed).** #464 added the v3 types, set validity, gates and tests. It merged
+   > on 19 November
+   > ([report](../reports/multi-generation-reboot-v3-gates-2026-11-19.md)) and adds no
    > migration. Every gate is one removable line or call, and the report names the test
-   > that each gate's removal fails. Step 3 starts only after that PR merges.
+   > that each gate's removal fails.
+   >
+   > **Re-checked at `65500b6f` (#837, C8).** Every entry point that takes a registration,
+   > graph, request or command is listed with its gate and test in the
+   > [re-check report](../reports/multi-generation-reboot-steps-1-2-recheck-2026-11-30.md).
+   > One entry point was added after #464: the teardown planner (CKP-02 T2,
+   > `vmctl node teardown-plan --inventory-request`). It was gated by the reader, but it reported the
+   > refusal as `inventory_refused`. It now keeps `reboot_registration_v3_unsupported`
+   > (`TestPlanRefusesVersion3InventoryRequestTyped`). A new entry point must be added to
+   > that list and to a gate test.
 
    **Refusal causes that steps 3 to 5 must retire in a stated order.** #459 measured that
    a version 2 registration of a transition-crossing machine (its lineage fixture, on

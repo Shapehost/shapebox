@@ -91,6 +91,23 @@ func (mf *m5Fixture) writeAbandonDelivery() {
 		w := st + "/runs/" + r.Name
 		f.dir(w, 0o700)
 		r.NodeUnitSHA256 = f.file(w+"/original-unit", "[Unit]\nnode unit of "+r.Name+"\n", 0o600)
+		if r.Passed {
+			// A run whose CLI exited 0 with its typed output (M-D's W3‴/W5‴ runs).
+			out := `{"run":"` + r.Name + `"}`
+			r.OutputSHA256, r.OutputBytes = f.file(w+"/output.json", out, 0o600), int64(len(out))
+			r.ErrorSHA256 = f.file(w+"/error.txt", "", 0o600)
+			if r.Input != "" {
+				f.file(w+"/input.json", bodies[r.Input], 0o600)
+			}
+			rc := deliveryReceipt(r.Command, r.NodeUnitSHA256, "restored", "0", r.ErrorSHA256, 0)
+			rc["cli_exit"].(map[string]string)["Result"] = "success"
+			rc["output"].(map[string]any)["output.json"] = map[string]any{"bytes": r.OutputBytes, "sha256": r.OutputSHA256}
+			r.ReceiptSHA256 = f.writeJSON(w+"/receipt.json", rc, 0o600)
+			r.ConfigSHA256 = f.file(st+"/runs/"+r.Name+".delivery.json", `{"command":"`+r.Command+`"}`, 0o600)
+			f.file(st+"/runs/"+r.Name+".deliver.stdout", "", 0o600)
+			f.file(st+"/runs/"+r.Name+".deliver.stderr", "", 0o600)
+			continue
+		}
 		f.file(w+"/output.json", "", 0o600)
 		errBody := "node agent failed: " + r.Name + "\n"
 		r.ErrorSHA256 = f.file(w+"/error.txt", errBody, 0o600)
