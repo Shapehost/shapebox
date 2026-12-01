@@ -302,7 +302,7 @@ vmctl user node-maintenance-plan … --node NODE
 ```
 
 **Check before you revoke:** `machines` is empty, `runtime_drained` is
-`true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:225-246`).
+`true`, and `retained_disks` is `0` (`internal/machines/node_maintenance.go:232-253`).
 For every project that used the node, `vmctl user snapshots --project P` lists
 no snapshot on it whose `state` is not `deleted`. The list returns every row of
 the project, whatever its state (`internal/machines/snapshot.go:89`), and a
