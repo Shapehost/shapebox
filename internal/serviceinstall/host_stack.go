@@ -132,10 +132,10 @@ func sanctionHostStack(ctx context.Context, path string, owner int, now time.Tim
 // RAM-checkpoint resume is again decided by the generation binding and the
 // helper's exact compatibility check alone (the REV_S3 behaviour). That is
 // the way out of a hold the operator cannot end by restoring the sanctioned
-// stack: a held resume then ends in the ordinary refusal and probe
-// (resume_refused), from which the explicit checkpoint recovery and abort
-// start, and the node can drain for re-arming. Nothing here deletes or alters
-// a checkpoint.
+// stack: on the checkpoint's boot a held resume then ends in the ordinary
+// refusal and probe (resume_refused), from which the explicit checkpoint
+// recovery and abort start; after a reboot only deletion remains. The node
+// can then drain for re-arming. Nothing here deletes or alters a checkpoint.
 func disarmHostStack(path string, owner int, remove func(string) (bool, error)) (HostStackSanction, error) {
 	r := HostStackSanction{Version: 1, BaselinePath: path, ChangedFields: []string{}}
 	// An unreadable or unsafe baseline is removed too; its digest is unknown.

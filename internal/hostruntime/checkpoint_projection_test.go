@@ -24,6 +24,9 @@ func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, Su
 type checkpointFixtureOptions struct {
 	shape            *runtimeprofile.Shape // nil keeps runtimeprofile.Legacy()
 	profileArtifacts bool                  // the profile pins the source artifact hashes, as an installed helper's does
+	// profile, when set, edits the profile and the suspend command's source
+	// before any hash binds them (real artifacts for a real guarded boot).
+	profile func(*Profile, *SuspendCommand)
 }
 
 func checkpointProjectionFixtureWith(t *testing.T, opts checkpointFixtureOptions, requested ...string) (Profile, SuspendResult, ResumeCommand, func(checkpoint.Ownership)) {
@@ -83,6 +86,9 @@ func checkpointProjectionFixtureWith(t *testing.T, opts checkpointFixtureOptions
 		p.DataDisk = Artifact{SHA256: c.Source.DataDiskSHA256}
 		p.Firecracker = Artifact{SHA256: c.Source.FirecrackerSHA256}
 		p.Jailer = Artifact{SHA256: c.Source.JailerSHA256}
+	}
+	if opts.profile != nil {
+		opts.profile(&p, &c)
 	}
 	c.Source.ProfileSHA256 = profileHash(p)
 	manifest.Source = c.ManifestSource()
