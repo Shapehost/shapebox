@@ -329,11 +329,20 @@ class Driver(unittest.TestCase):
         fx = Fixture(self)
         hop = fx.dir / 'hop'
         os.symlink(str(fx.dir), str(hop))
-        os.link(str(fx.ca), str(fx.dir / 'ca-link.pem'))
-        for over in ({'state-dir': str(hop / 'state')}, {'ca-file': str(hop / 'ca.pem')}, {'work': str(hop / 'work')},
-                     {'vmctl': str(hop / 'vmctl')}, {'ca-file': str(fx.ca)}):
+        # Each path alone goes through the symlinked directory; every other argument is valid.
+        for over, why in (({'state-dir': str(hop / 'state')}, 'path must be absolute without symlink components'),
+                          ({'ca-file': str(hop / 'ca.pem')}, 'path must be absolute without symlink components'),
+                          ({'work': str(hop / 'work')}, 'path must be absolute without symlink components'),
+                          ({'vmctl': str(hop / 'vmctl')}, 'invalid vmctl binding')):
             with self.subTest(over=over):
                 self.assertEqual(run(fx, **over), 2)
+                with self.assertRaises(m305.Refused) as e:
+                    m305.parse(fx.args(**over))
+                self.assertEqual(str(e.exception), why)
+        os.link(str(fx.ca), str(fx.dir / 'ca-link.pem'))
+        with self.assertRaises(m305.Refused) as e:
+            m305.parse(fx.args())
+        self.assertEqual(str(e.exception), 'protected path type differs')
         os.unlink(str(fx.dir / 'ca-link.pem'))
         self.assertIsNone(fx.install().get('calls'))
         self.assertFalse((fx.work / 'receipt.json').exists())
