@@ -110,17 +110,30 @@ func deadlineClosesBlockedEnd(t *testing.T, want error, attempt func(budget time
 			continue
 		}
 		end := newBlockingEnd()
-		t.Cleanup(end.release)
 		type result struct {
 			err    error
 			joined bool
 			at     time.Time
 		}
 		done := make(chan result, 1)
+		finished := make(chan struct{})
 		go func() {
+			defer close(finished)
 			err := op(end)
 			done <- result{err, end.closeReturned.Load(), time.Now()}
 		}()
+		// After a failure, unblock the endpoint and let the stream call return
+		// its operation slot, so the engine fixture's Close does not hang on a
+		// broken engine. Cleanups run last-in first-out: this runs before it.
+		t.Cleanup(func() {
+			end.release()
+			end.Close()
+			select {
+			case <-finished:
+			case <-time.After(deadlineWatchdog):
+				t.Error("stream call still running at cleanup")
+			}
+		})
 		watchdog := time.NewTimer(time.Until(c.ExpiresAt) + deadlineWatchdog)
 		select {
 		case r := <-done:
