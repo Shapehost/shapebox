@@ -173,6 +173,16 @@ func TestPersistentProbeDenyTableLifecycle(t *testing.T) {
 	if result, e := n.Probe(ctx, "/nonexistent/vsock"); e == nil || result.FailedStage != "port-deny" {
 		t.Fatal("renamed probe counter accepted", e)
 	}
+	n, h = probeFixture(t, optedInLane())
+	h.guest["port-deny"] = []func() error{func() error {
+		h.probe["foreign_after"] = 0
+		h.ns["other_drops"]++
+		h.probe["port_deny_before"]++
+		return commandFailure(1, false)
+	}}
+	if result, e := n.Probe(ctx, "/nonexistent/vsock"); e == nil || result.FailedStage != "port-deny" {
+		t.Fatal("extra probe counter accepted", e)
+	}
 
 	// The smoke probe follows the same lifecycle.
 	s, sh := smokeProbeFixture(t)
@@ -182,13 +192,19 @@ func TestPersistentProbeDenyTableLifecycle(t *testing.T) {
 	if order := strings.Join(sh.order, ","); !strings.Contains(order, "tcp443-allow,probe-table-install,private-deny,") || !strings.HasSuffix(order, ",spoof-mac-deny,probe-table-delete") || sh.probe != nil {
 		t.Fatal(order)
 	}
+	s, sh = smokeProbeFixture(t)
+	sh.failProbeDelete = true
+	if result, e := s.probe(context.Background(), "/nonexistent/vsock"); e == nil || result.FailedStage != "deny-probe-cleanup" || sh.probe == nil {
+		t.Fatal("smoke failed removal accepted", e)
+	}
 }
 
 // Each flow is exactly the probe's own: the destination and port of its
 // guest command, the address and MAC the guest holds at that point.
 func TestDenyProbeFlowsMatchProbeCommands(t *testing.T) {
-	check := func(name string, flows []denyProbeFlow, args map[string][]string, want int) {
+	check := func(name string, a denyProbeAddresses, args map[string][]string, want int) {
 		t.Helper()
+		flows := denyProbeFlows(a)
 		if len(flows) != want || len(args) != want {
 			t.Fatal(name, len(flows), len(args))
 		}
@@ -207,6 +223,18 @@ func TestDenyProbeFlowsMatchProbeCommands(t *testing.T) {
 			if len(argv) != 6 || argv[1] != "nc" || values["ip daddr"] != argv[4] || fmt.Sprint(values["tcp dport"]) != argv[5] || values["meta iifname"] != "tap0" {
 				t.Fatal(name, f.ID, argv, values)
 			}
+			// The source is the address (and, for spoof-mac-deny, the MAC)
+			// the guest holds when the probe runs.
+			source, mac := a.GuestIP, any(nil)
+			switch f.ID {
+			case "spoof-ip-deny":
+				source = a.SpoofIP
+			case "spoof-mac-deny":
+				mac = a.SpoofMAC
+			}
+			if values["ip saddr"] != source || values["ether saddr"] != mac {
+				t.Fatal(name, f.ID, "flow source", values)
+			}
 		}
 	}
 	for _, slot := range []int{1, 7, persistentNetworkSlots} {
@@ -216,7 +244,7 @@ func TestDenyProbeFlowsMatchProbeCommands(t *testing.T) {
 		if _, e := n.Probe(ctx, "/nonexistent/vsock"); e != nil {
 			t.Fatal(e)
 		}
-		check(fmt.Sprint("slot ", slot), denyProbeFlows(poolDenyProbeAddresses(slot)), h.probeArgs, 8)
+		check(fmt.Sprint("slot ", slot), poolDenyProbeAddresses(slot), h.probeArgs, 8)
 		a := persistentPoolAddresses(slot)
 		d := poolDenyProbeAddresses(slot)
 		if d.GuestIP != a.GuestIP || d.Gateway != a.Gateway || d.SpoofIP != persistentSpoofIP(slot) || !strings.Contains(poolSpoofMACConfiguration(a, "06:11:22:33:44:55"), "address "+d.SpoofMAC+";") || h.probeArgs["inter-vm-deny"][4] != d.OtherGuestIP {
@@ -227,7 +255,7 @@ func TestDenyProbeFlowsMatchProbeCommands(t *testing.T) {
 	if _, e := s.probe(context.Background(), "/nonexistent/vsock"); e != nil {
 		t.Fatal(e)
 	}
-	check("smoke", denyProbeFlows(smokeDenyProbeAddresses), h.probeArgs, 7)
+	check("smoke", smokeDenyProbeAddresses, h.probeArgs, 7)
 	d := smokeDenyProbeAddresses
 	if !strings.Contains(smokeSpoofIPConfiguration("x"), "ip addr add "+d.SpoofIP+"/24") || !strings.Contains(smokeSpoofMACConfiguration("x"), "address "+d.SpoofMAC+";") || !strings.Contains(smokeSpoofMACConfiguration("x"), "ip addr add "+d.GuestIP+"/30") || !strings.Contains(smokeSpoofIPConfiguration("x"), "via "+d.Gateway+";") {
 		t.Fatal("smoke addresses", d)
