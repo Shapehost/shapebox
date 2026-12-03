@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
 	"sync"
@@ -41,7 +43,13 @@ type peer struct {
 	// enforces answerBound on it.
 	head      uint64
 	headTimer *time.Timer
+	// queue holds the calls waiting for a call slot on this connection,
+	// in admission order (admitLocked, admittedLocked).
+	queue []*waiter
 }
+
+// waiter is one call waiting for a call slot.
+type waiter struct{ project string }
 
 // callBound is how long a caller waits for the node's answer, from the start
 // of the call; a caller that times out abandons only its own call and never
@@ -73,14 +81,55 @@ const answerMargin = 3 * time.Second
 // reconnected. Tests shorten it.
 var answerBound = NodeCallBound + NodeWriteBound + answerMargin
 
-// maxRetired bounds the unanswered requests a connection carries, whether
-// their callers wait or gave up. Call refuses a new request with ErrBusy,
-// without writing it, while the connection carries maxRetired, so an abandoned
-// call is never forgotten and its late answer never ends the connection as
-// unknown. retireLocked still forgets the oldest beyond the bound as a last
-// resort; Call's refusal makes that unreachable.
+// maxRetired bounds the abandoned calls a connection remembers. Call admits a
+// request only while the connection carries fewer than window unanswered
+// requests, whether their callers wait or gave up, so an abandoned call is
+// never forgotten and its late answer never ends the connection as unknown.
+// retireLocked still forgets the oldest beyond maxRetired as a last resort;
+// the window makes that unreachable.
 const maxRetired = 16
 
+// window is the node's call concurrency (nodeclient terminal_relay.go runs two
+// requests at a time and reads the next only when one ends). A connection
+// carries at most window unanswered requests (callers waiting, plus abandoned
+// calls the node still runs), so every request written can start on the node
+// at once and none waits there behind another project's request.
+const window = 2
+
+// maxCalls bounds the admitted calls of the whole process, over all nodes.
+const maxCalls = 64
+
+// maxProjectWaiting bounds one project's calls waiting for a slot on one
+// connection. Only a call beyond it is refused (ErrBusy), and that count
+// depends on the project's own calls alone (BRW-81).
+const maxProjectWaiting = 16
+
+// ErrWaitTimeout is a call that found no free call slot before its bound
+// ended. It was never written, so it never reached the node (ErrUnavailable),
+// and it is answered like a node that did not answer in time
+// (noderelay.ErrAnswerTimeout): the busy node is not attributed to anyone.
+var ErrWaitTimeout = fmt.Errorf("%w: no free call slot: %w", ErrUnavailable, noderelay.ErrAnswerTimeout)
+
+// DefaultProjectPercent is the project share of a connection's window until
+// SetProjectPercent changes it: one of the two call slots.
+const DefaultProjectPercent = 50
+
+// Fair shares (BRW-81): every connection's window is shared per project.
+// A call waits, unsent, until the connection has a free slot and its project
+// holds fewer than its share of the window (requests of the project whose
+// callers wait or that the node has not yet answered, abandoned or not);
+// waiting calls are admitted in queue order, skipping a call whose own project
+// is at its share, and an admitted call's project goes to the back of the
+// queue (admittedLocked, round robin). So one project, however many terminals
+// it drives, never holds another project's slot, and a call of a project below
+// its share waits for at most one admission per project queued ahead of it.
+// The queue is the only per-project state: it holds callers that wait, so it
+// empties when they end and nothing outlives an idle or deleted project. A
+// call that finds no slot within
+// its bound fails ErrWaitTimeout; only a project's own waiting calls beyond
+// maxProjectWaiting are refused with ErrBusy, so no refusal depends on another
+// project's calls.
+//
 // Broker routes requests to the node's current connection. A replacement
 // connection (the node's make-before-break redial after certificate rotation)
 // becomes current at once; the replaced connection keeps answering requests it
@@ -92,8 +141,7 @@ const maxRetired = 16
 // its own call; its late answer is validated and dropped. The connection ends
 // when the oldest written request is still unanswered answerBound after it
 // became the oldest (the node reads requests but does not answer them), when
-// an answer is unknown or invalid. While it carries maxRetired unanswered
-// requests, new calls are refused with ErrBusy instead.
+// an answer is unknown or invalid.
 type Broker struct {
 	mu       sync.Mutex
 	ctx      context.Context
@@ -103,13 +151,136 @@ type Broker struct {
 	draining map[string][]*peer
 	lost     noderelay.Lost
 	count    int
+	// share is the project share of each connection's window, in calls.
+	share int
+	// wake is closed and replaced whenever a waiting call may be admitted.
+	wake chan struct{}
 }
 
 func New(ctx context.Context) *Broker {
 	ctx, cancel := context.WithCancel(ctx)
-	b := &Broker{ctx: ctx, cancel: cancel, peers: map[string]*peer{}, draining: map[string][]*peer{}, lost: noderelay.Lost{}}
+	b := &Broker{ctx: ctx, cancel: cancel, peers: map[string]*peer{}, draining: map[string][]*peer{}, lost: noderelay.Lost{}, share: projectShare(DefaultProjectPercent), wake: make(chan struct{})}
 	go func() { <-ctx.Done(); b.Close() }()
 	return b
+}
+
+// projectShare is percent of the window, never below one call.
+func projectShare(percent int) int {
+	return max(1, window*percent/100)
+}
+
+// SetProjectPercent sets the project share of every connection's window, in
+// percent (the control plane's stream project share): with 50, one project
+// holds one of a node's two call slots; with 100, one project may hold both.
+func (b *Broker) SetProjectPercent(percent int) error {
+	if percent < 1 || percent > 100 {
+		return errors.New("terminal relay project share requires 1 <= percent <= 100")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.share = projectShare(percent)
+	b.notifyLocked()
+	return nil
+}
+
+// ProjectShare is the number of a connection's call slots one project holds.
+func (b *Broker) ProjectShare() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.share
+}
+
+// notifyLocked wakes every waiting call to check its admission again.
+func (b *Broker) notifyLocked() {
+	close(b.wake)
+	b.wake = make(chan struct{})
+}
+
+// requestProject is the project a request is bound to (Validate checked it).
+func requestProject(q Request) string {
+	if q.PTY != nil {
+		return q.PTY.Identity.ProjectID
+	}
+	return q.Discovery.ProjectID
+}
+
+// heldLocked counts the project's requests p carries: callers waiting for an
+// answer and abandoned requests the node has not answered.
+func heldLocked(p *peer, project string) int {
+	n := 0
+	for _, item := range p.pending {
+		if requestProject(item.request) == project {
+			n++
+		}
+	}
+	for _, q := range p.retired {
+		if requestProject(q) == project {
+			n++
+		}
+	}
+	return n
+}
+
+// freeLocked reports whether a call of project would be admitted on p now.
+func (b *Broker) freeLocked(p *peer, project string) bool {
+	return b.count < maxCalls && len(p.pending)+len(p.retired) < window && heldLocked(p, project) < b.share
+}
+
+// admitLocked reports whether w is the oldest waiting call on p that can be
+// admitted now. An older call whose own project is at its share does not hold
+// w back.
+func (b *Broker) admitLocked(p *peer, w *waiter) bool {
+	for _, v := range p.queue {
+		if v == w {
+			return b.freeLocked(p, w.project)
+		}
+		if b.freeLocked(p, v.project) {
+			return false
+		}
+	}
+	return false
+}
+
+func waitingLocked(p *peer, project string) int {
+	n := 0
+	for _, v := range p.queue {
+		if v.project == project {
+			n++
+		}
+	}
+	return n
+}
+
+// admittedLocked removes the admitted call w from p's queue and moves the
+// other waiting calls of its project behind every other project's waiting
+// calls, keeping their order (round robin): a project with many waiting calls
+// takes one slot per turn, and a call of another project waits for at most
+// one admission per project queued ahead of it, however many calls those
+// projects queue.
+func (b *Broker) admittedLocked(p *peer, w *waiter) {
+	others := make([]*waiter, 0, len(p.queue))
+	var same []*waiter
+	for _, v := range p.queue {
+		switch {
+		case v == w:
+		case v.project == w.project:
+			same = append(same, v)
+		default:
+			others = append(others, v)
+		}
+	}
+	p.queue = append(others, same...)
+	b.notifyLocked()
+}
+
+func (b *Broker) dequeueLocked(p *peer, w *waiter) {
+	for i, v := range p.queue {
+		if v == w {
+			p.queue = append(p.queue[:i:i], p.queue[i+1:]...)
+			break
+		}
+	}
+	b.notifyLocked()
 }
 func (b *Broker) Close() {
 	b.mu.Lock()
@@ -154,6 +325,7 @@ func (b *Broker) failLocked(p *peer) {
 		b.count--
 		item.done <- result{err: lost(item.request)}
 	}
+	b.notifyLocked()
 }
 
 // Live reports whether node has a current connection and how many replaced
@@ -299,6 +471,8 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 	}
 	b.peers[node] = p
 	delete(b.lost, node)
+	// Calls waiting on the replaced connection move to this one.
+	b.notifyLocked()
 	var evict *peer
 	if old != nil {
 		queue := append(b.draining[node], old)
@@ -350,6 +524,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 			late, known := p.retired[r.ID]
 			delete(p.retired, r.ID)
 			b.watchHeadLocked(node, p)
+			b.notifyLocked()
 			b.mu.Unlock()
 			if !known || r.ValidateFor(late) != nil {
 				return ErrInvalid
@@ -363,6 +538,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 		delete(p.pending, r.ID)
 		b.count--
 		b.watchHeadLocked(node, p)
+		b.notifyLocked()
 		item.done <- result{response: r}
 		b.mu.Unlock()
 	}
@@ -411,17 +587,54 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 		return empty, ErrUnavailable
 	}
 	item := &pending{request: q, done: make(chan result, 1)}
+	project := requestProject(q)
 	b.mu.Lock()
 	if b.closed || !b.liveLocked(node, p) || p.ctx.Err() != nil {
 		b.mu.Unlock()
 		return empty, notSent
 	}
-	// Every retired call was pending first, so admitting only below
-	// maxRetired keeps retired within it: no abandoned call is forgotten.
-	if b.count >= 64 || len(p.pending) >= 2 || len(p.pending)+len(p.retired) >= maxRetired {
+	if waitingLocked(p, project) >= maxProjectWaiting {
 		b.mu.Unlock()
 		return empty, ErrBusy
 	}
+	// Wait, unsent, for a call slot (fair shares above). Every retired call
+	// was pending first, so the window also keeps retired within maxRetired:
+	// no abandoned call is forgotten.
+	w := &waiter{project: project}
+	p.queue = append(p.queue, w)
+	for !b.admitLocked(p, w) {
+		wake, ended := b.wake, p.ctx.Done()
+		b.mu.Unlock()
+		var e error
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			e = ErrWaitTimeout
+		case <-ended:
+			e = notSent
+		}
+		b.mu.Lock()
+		if current := b.peers[node]; e != ErrWaitTimeout && !b.closed && current != nil && current != p {
+			// A replacement connection became current: wait there, at the
+			// back of its queue.
+			b.dequeueLocked(p, w)
+			p, e = current, nil
+			if waitingLocked(p, project) >= maxProjectWaiting {
+				b.mu.Unlock()
+				return empty, ErrBusy
+			}
+			p.queue = append(p.queue, w)
+		}
+		if e == nil && (b.closed || !b.liveLocked(node, p) || p.ctx.Err() != nil) {
+			e = notSent
+		}
+		if e != nil {
+			b.dequeueLocked(p, w)
+			b.mu.Unlock()
+			return empty, e
+		}
+	}
+	b.admittedLocked(p, w)
 	p.pending[q.ID] = item
 	b.count++
 	b.mu.Unlock()
@@ -434,6 +647,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 			if item.written {
 				b.retireLocked(node, p, item.request)
 			}
+			b.notifyLocked()
 		}
 		b.mu.Unlock()
 	}()
