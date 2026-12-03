@@ -978,27 +978,47 @@ func TestRecoveryFailsClosedOnAmbiguousEntries(t *testing.T) {
 }
 
 func TestSweepContinuesPastOneFailedTransfer(t *testing.T) {
+	// Directory order is not sorted, so two transfers fail: the sweep must
+	// report both, and release the good one, whatever order it lists them in.
 	e, root := engineFixture(t)
 	ctx := context.Background()
 	journal := filepath.Join(root, ".agents-cloud-file-stream")
-	a := engineCommand("1", []byte("a"))
-	a.Name = "a.bin"
-	preparedPut(t, e, a, []byte("a"))
-	if err := os.Rename(filepath.Join(journal, a.TransferID), filepath.Join(root, "aside")); err != nil {
-		t.Fatal(err)
+	var failing []Command
+	for _, id := range []string{"1", "3"} {
+		c := engineCommand(id, []byte(id))
+		c.Name = id + ".bin"
+		preparedPut(t, e, c, []byte(id))
+		if err := os.Rename(filepath.Join(journal, c.TransferID), filepath.Join(root, "aside-"+id)); err != nil {
+			t.Fatal(err)
+		}
+		failing = append(failing, c)
 	}
 	b := engineCommand("2", []byte("b"))
 	b.Name = "b.bin"
 	preparedPut(t, e, b, []byte("b"))
-	if err := os.Rename(filepath.Join(root, "aside"), filepath.Join(journal, a.TransferID)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(journal, a.TransferID, "release.json.pending"), []byte("garbage"), 0600); err != nil {
-		t.Fatal(err)
+	for _, c := range failing {
+		if err := os.Rename(filepath.Join(root, "aside-"+c.Name[:1]), filepath.Join(journal, c.TransferID)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(journal, c.TransferID, "release.json.pending"), []byte("garbage"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	err := e.Sweep(ctx, b.ExpiresAt.Add(Retention))
 	if !IsJournalRepair(err) {
 		t.Fatal("failed transfer hidden", err)
+	}
+	reported := map[string]bool{}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, x := range joined.Unwrap() {
+			var j *JournalError
+			if errors.As(x, &j) && j.Entry == "release.json.pending" {
+				reported[j.TransferID] = true
+			}
+		}
+	}
+	if len(reported) != 2 || !reported[failing[0].TransferID] || !reported[failing[1].TransferID] {
+		t.Fatal("sweep stopped at the first failed transfer", err)
 	}
 	if st, err := e.Lookup(ctx, b); err != nil || st.State != "released" {
 		t.Fatal("sweep stopped at the failed transfer", st.State, err)
