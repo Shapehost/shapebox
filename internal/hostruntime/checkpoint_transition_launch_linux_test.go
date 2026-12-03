@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,6 +126,9 @@ func TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution(t *testing.T) {
 	}
 	if _, err = m.executeTransitionResumeLocked(context.Background(), authorization, pins, func(bool) error { return context.Canceled }, start); err == nil || starts != 0 {
 		t.Fatal("refusal started child", err, starts)
+	} else if c := TransitionResumeFailureCause(err); c.Stage != "manager_receipt" || c.Class != "canceled" || !errors.Is(err, context.Canceled) {
+		// CKP-12: an untagged verify refusal is named by the launch step.
+		t.Fatal("refusal cause", c, err)
 	}
 	result, err := m.executeTransitionResumeLocked(context.Background(), authorization, pins, verify, start)
 	if err != nil || !result.ValidForExecution(e) {
@@ -139,5 +143,71 @@ func TestTransitionLaunchCoreClaimsOnceAndRecordsExactExecution(t *testing.T) {
 	}
 	if _, err = m.executeTransitionResumeLocked(context.Background(), authorization, pins, verify, start); err == nil || starts != 1 {
 		t.Fatal("replay started backend", err, starts)
+	} else if c := TransitionResumeFailureCause(err); c.Stage != "manager_receipt" || c.Class != "recovery_required" {
+		// This test's verify is untagged (the fleet's verify tags its own
+		// stages), so the source fence refusal is named by the launch step.
+		t.Fatal("replay cause", c, err)
+	}
+}
+
+// CKP-12: the fleet entry points tag their own refusals with a fixed stage
+// and keep the error's errors.Is behavior.
+func TestTransitionResumeFleetRefusalStages(t *testing.T) {
+	f := &PersistentFleet{}
+	if _, err := f.ExecuteTransitionResume(context.Background(), TransitionExecutionAuthorization{}); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("unknown session", err)
+	} else if c := TransitionResumeFailureCause(err); c != (FailureCause{Version: 1, Stage: "transition_session", Class: "recovery_required"}) {
+		t.Fatal("unknown session cause", c)
+	}
+	if _, err := f.prepareTransitionResumeObserved(context.Background(), TransitionResumePreparationRequest{}, "", nil); !errors.Is(err, ErrInvalid) {
+		t.Fatal("invalid preparation", err)
+	} else if c := TransitionResumeFailureCause(err); c != (FailureCause{Version: 1, Stage: "transition_validation", Class: "invalid"}) {
+		t.Fatal("invalid preparation cause", c)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.prepareTransitionResumeObserved(ctx, TransitionResumePreparationRequest{}, "", nil); TransitionResumeFailureCause(err).Stage != "transition_validation" {
+		t.Fatal("canceled preparation", err)
+	}
+}
+
+// CKP-12: the launch re-validation names each refusing step, in order, and
+// keeps the refusal's errors.Is behavior.
+func TestTransitionLaunchVerifyStages(t *testing.T) {
+	ok := func() error { return nil }
+	yes := func() bool { return true }
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := 0
+	expiresSecond := func() bool { calls++; return calls == 1 }
+	for _, tc := range []struct {
+		name                       string
+		ctx                        context.Context
+		authorized                 func() bool
+		provenance, payload, fence func() error
+		stage                      string
+		is                         error
+	}{
+		{"session", canceled, yes, ok, ok, ok, "transition_session", context.Canceled},
+		{"authority", context.Background(), func() bool { return false }, ok, ok, ok, "transition_authority", ErrRecoveryRequired},
+		{"provenance", context.Background(), yes, func() error { return withHostDetail("root host generation changed", ErrGenerationConflict) }, ok, ok, "transition_provenance", ErrGenerationConflict},
+		{"payload", context.Background(), yes, ok, func() error { return ErrBusy }, ok, "transition_payload", ErrBusy},
+		{"fence", context.Background(), yes, ok, ok, func() error { return ErrRecoveryRequired }, "transition_source_fence", ErrRecoveryRequired},
+		{"authority expires during checks", context.Background(), expiresSecond, ok, ok, ok, "transition_authority", ErrRecoveryRequired},
+	} {
+		err := transitionLaunchVerify(tc.ctx, tc.authorized, tc.provenance, tc.payload, tc.fence)
+		if c := TransitionResumeFailureCause(err); c.Stage != tc.stage || !errors.Is(err, tc.is) {
+			t.Fatalf("%s: cause %+v err %v", tc.name, c, err)
+		}
+		// Inside the boot the runtime stage does not replace it.
+		if c := TransitionResumeFailureCause(checkpointResumeFailure("runtime_preparation", err)); c.Stage != tc.stage {
+			t.Fatalf("%s: boot stage replaced the transition stage: %+v", tc.name, c)
+		}
+	}
+	if c := TransitionResumeFailureCause(transitionLaunchVerify(context.Background(), yes, func() error { return withHostDetail("root host generation changed", ErrGenerationConflict) }, ok, ok)); c.Message != "root host generation changed" {
+		t.Fatal("provenance detail lost", c)
+	}
+	if err := transitionLaunchVerify(context.Background(), yes, ok, ok, ok); err != nil {
+		t.Fatal("valid launch refused", err)
 	}
 }

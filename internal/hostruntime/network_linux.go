@@ -43,7 +43,7 @@ func networkCommand(ctx context.Context, input string, binary string, args ...st
 		cmd.Stdin = strings.NewReader(input)
 	}
 	if e := cmd.Run(); e != nil {
-		return nil, errors.New("bounded network command failed")
+		return nil, boundedCommandFailure("bounded network command failed", binary, e)
 	}
 	return out.Bytes(), nil
 }

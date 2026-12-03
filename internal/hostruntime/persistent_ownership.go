@@ -166,6 +166,9 @@ func ownershipDir(workspace string, create bool) (*os.File, *os.File, error) {
 			suffix = ".containment.json"
 		} else if strings.HasSuffix(name, ".launched.json") {
 			suffix = ".launched.json"
+		} else if strings.HasSuffix(name, ".unspawned.json") {
+			// CKP-108: an unspawned guarded launch (persistent_unspawned_linux.go).
+			suffix = ".unspawned.json"
 		}
 		if suffix == "" || !operationPattern.MatchString(strings.TrimSuffix(name, suffix)) {
 			dir.Close()

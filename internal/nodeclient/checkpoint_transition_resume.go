@@ -207,6 +207,9 @@ func (c *Client) flushTransitionResume(ctx context.Context, s checkpointState) e
 			}
 			prep, err := runtime.TransitionResumePrepare(ctx, socket, request, response.Grant)
 			if err != nil {
+				// CKP-12: journal and report the typed cause; the delivery
+				// still fails with the original error.
+				c.reportTransitionResumeFailure(ctx, command, "prepare", err)
 				return err
 			}
 			execution := hostruntime.TransitionResumeExecution{Version: 1, Request: request, Preparation: prep}
@@ -261,6 +264,7 @@ func (c *Client) flushTransitionResume(ctx context.Context, s checkpointState) e
 		}
 		result, err := runtime.TransitionResumeExecute(ctx, socket, *v.Authority)
 		if err != nil {
+			c.reportTransitionResumeFailure(ctx, command, "launch", err)
 			return err
 		}
 		if !result.ValidForExecution(*v.Execution) {

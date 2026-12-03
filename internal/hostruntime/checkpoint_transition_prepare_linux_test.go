@@ -33,6 +33,13 @@ func transitionProtectedPreparationDecoratedFixture(t *testing.T, decorate func(
 // issuer, for tests that add further signed captures.
 func transitionProtectedPreparationSignedFixture(t *testing.T, decorate func(*CheckpointTransitionEvidence)) (*PersistentFleet, TransitionResumeCommand, string, qualificationProvenanceObserver, *executiongrant.Signer) {
 	t.Helper()
+	return transitionProtectedPreparationSignedFixtureWith(t, checkpointFixtureOptions{}, decorate)
+}
+
+// transitionProtectedPreparationSignedFixtureWith passes fixture options (for
+// example a real boot profile) to the on-disk transition fixture.
+func transitionProtectedPreparationSignedFixtureWith(t *testing.T, opts checkpointFixtureOptions, decorate func(*CheckpointTransitionEvidence)) (*PersistentFleet, TransitionResumeCommand, string, qualificationProvenanceObserver, *executiongrant.Signer) {
+	t.Helper()
 	var root, lane Profile
 	var target QualificationProvenance
 	key, err := executiongrant.GenerateKey()
@@ -43,7 +50,7 @@ func transitionProtectedPreparationSignedFixture(t *testing.T, decorate func(*Ch
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, result, _ := transitionExecutionOnDiskDecoratedFixture(t, func(p Profile, evidence *CheckpointTransitionEvidence, created time.Time, nodeID string) {
+	m, result, _ := transitionExecutionOnDiskFixtureWith(t, opts, func(p Profile, evidence *CheckpointTransitionEvidence, created time.Time, nodeID string) {
 		if decorate != nil {
 			decorate(evidence)
 		}

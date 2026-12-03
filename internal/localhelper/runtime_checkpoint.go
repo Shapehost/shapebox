@@ -209,11 +209,15 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		}
 		ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
+		var timing hostruntime.SuspendTiming
+		ctx = hostruntime.WithSuspendTimingObserver(ctx, func(t hostruntime.SuspendTiming) { timing = t })
 		result, err := manager.Suspend(ctx, c)
 		if err != nil || !result.ValidFor(c) {
+			logCheckpointSuspendTiming(c, timing, false)
 			unavailable()
 			return
 		}
+		logCheckpointSuspendTiming(c, timing, true)
 		write(result)
 	case "resume":
 		var in RuntimeCheckpointResumeRequest
@@ -230,7 +234,9 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		defer cancel()
 		result, err := manager.Resume(ctx, c)
 		if err != nil || !result.ValidFor(c) {
-			logCheckpointResumeFailure(c, err)
+			cause := hostruntime.CheckpointResumeFailureCause(err)
+			logCheckpointResumeFailure(c, cause)
+			setFailureCause(w, cause)
 			unavailable()
 			return
 		}

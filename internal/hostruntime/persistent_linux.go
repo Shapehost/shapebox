@@ -97,6 +97,12 @@ type persistentSession struct {
 	forceSignalRequested                           bool
 	// checkpointExit is the exact runtime identity CheckpointExit proved gone.
 	checkpointExit *checkpoint.RuntimeIdentity
+	// unspawned: this guarded boot's unspawned record (CKP-108) may exist; the
+	// spawn commit clears it just before command.Start.
+	unspawned bool
+	// unspawnedRecord is the record recordUnspawned wrote, kept to re-record
+	// it, byte for byte, after a spawn that started no child.
+	unspawnedRecord *persistentUnspawned
 }
 
 func startPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
@@ -175,12 +181,28 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			if beforeSpawn != nil {
 				_, preparedErr := os.Lstat(filepath.Join(p.Workspace, "persistent-ownership", id+".prepared.json"))
 				if !os.IsNotExist(preparedErr) {
+					// CKP-108: while the unspawned record exists no child
+					// ever existed (the guard or the call refused), so the
+					// preparation is drained to the state never_launched
+					// accepts. A failed settlement keeps the record and the
+					// pins; never_launched completes it.
+					if s.unspawned && s.command != nil && s.command.Process == nil {
+						settleErr := s.settleUnspawnedBoot(ctx)
+						if settleErr == nil {
+							result = nil
+							return
+						}
+						err = errors.Join(err, settleErr)
+					}
 					err = errors.Join(err, s.stopOwnedProcess())
 					result = s
 					return
 				}
 			}
 			stopErr := s.Stop()
+			if stopErr == nil {
+				stopErr = s.clearUnspawnedAfterStop()
+			}
 			err = errors.Join(err, stopErr)
 			if stopErr != nil {
 				result = s
@@ -271,6 +293,14 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		cgFile.Close()
 		return nil, e
 	}
+	if beforeSpawn != nil {
+		// CKP-108: durable proof, until the spawn commit, that no child of
+		// this launch exists. It precedes the prepared record.
+		if e = s.recordUnspawned(commandSHA); e != nil {
+			cgFile.Close()
+			return nil, e
+		}
+	}
 	if e = s.prepareOwnership(ctx, commandSHA, cgFile); e != nil {
 		cgFile.Close()
 		return nil, e
@@ -283,9 +313,18 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}
 
 	stage = "runtime_spawn"
-	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn)
+	// CKP-12: keep a durable, bounded, escaped console tail of this runtime.
+	// Set before the spawn, so no copy goroutine observes the field change.
+	s.serial.tail = openConsoleTail(p.Workspace, id)
+	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)
 	cgFile.Close()
 	if e != nil {
+		// CKP-108: a failed spawn commit or command.Start left no child, so
+		// the launch is still unspawned; re-record that before the deferred
+		// settlement runs. A failure here leaves the ambiguous state.
+		if beforeSpawn != nil && !s.unspawned && s.unspawnedRecord != nil && s.command.Process == nil {
+			e = errors.Join(e, s.restoreUnspawnedAfterFailedStart())
+		}
 		return nil, e
 	}
 	s.done = make(chan error, 1)
@@ -590,7 +629,9 @@ func syncPersistentDisk(path string, allowMissing bool, sizes ...int64) error {
 	return f.Sync()
 }
 
-func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error) error {
+// commit runs after every check, immediately before command.Start; a
+// failure leaves the child unstarted (CKP-108: the spawn commit).
+func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error, commit ...func() error) error {
 	if beforeSpawn != nil {
 		if err := beforeSpawn(ctx); err != nil {
 			return err
@@ -598,6 +639,11 @@ func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, befor
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	for _, step := range commit {
+		if err := step(); err != nil {
+			return err
+		}
 	}
 	return command.Start()
 }

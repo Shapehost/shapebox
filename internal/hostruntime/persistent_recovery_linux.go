@@ -208,7 +208,7 @@ func inspectRecoveryResourcesLocation(ctx context.Context, p Profile, prepared P
 	if e != nil || strings.TrimSpace(string(boot)) != prepared.BootID {
 		return nil, ErrRecoveryRequired
 	}
-	if e = recoveryDead(prepared.Helper); e != nil {
+	if e = recoveryHelperGone(ctx, prepared.Helper); e != nil {
 		return nil, e
 	}
 	if launched != nil {

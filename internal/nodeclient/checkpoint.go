@@ -953,6 +953,9 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 			}
 			v, e := r.Resume(ctx, socket, *s.Resume, auth.Grant)
 			if e != nil {
+				// CKP-12: journal and report the typed cause; the delivery
+				// still fails with the original error and nothing retries.
+				c.reportCheckpointResumeFailure(ctx, *s.Resume, e)
 				return e
 			}
 			s.ResumeResult = &v

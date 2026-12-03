@@ -529,7 +529,7 @@ func (n *PersistentNetwork) preflightInventory(ctx context.Context, entries map[
 	stage := "forwarding"
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("persistent network preflight %s: %w", stage, err)
+			err = withHostDetail("network preflight "+stage, fmt.Errorf("persistent network preflight %s: %w", stage, err))
 		}
 	}()
 	forward, e := os.ReadFile("/proc/sys/net/ipv4/ip_forward")
@@ -784,7 +784,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	stage := "request"
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("persistent network setup %s: %w", stage, err)
+			err = withHostDetail("network setup "+stage, fmt.Errorf("persistent network setup %s: %w", stage, err))
 		}
 	}()
 	n.mu.Lock()

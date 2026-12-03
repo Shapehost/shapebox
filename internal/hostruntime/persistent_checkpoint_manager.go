@@ -33,9 +33,18 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 
 // suspend takes the host compatibility observer so that root tests without a
 // KVM-capable x86 host can drive the real capture, exit and receipt path.
-func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (SuspendResult, error) {
+func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (out SuspendResult, err error) {
+	timer := suspendTimerFrom(ctx)
+	defer func() { timer.finish(err) }()
+	timer.enter(SuspendStageLockWait)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	timer.enter(SuspendStageAdmission)
+	return m.suspendLocked(ctx, c, observe, timer)
+}
+
+// suspendLocked runs under m.mu. timer is nil without an observer.
+func (m *PersistentManager) suspendLocked(ctx context.Context, c SuspendCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error), timer *suspendTimer) (SuspendResult, error) {
 	var zero SuspendResult
 	if !c.Valid() {
 		return zero, ErrInvalid
@@ -73,6 +82,7 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 		if owner.SourceExit == nil || *owner.SourceExit != old.SourceExit {
 			return zero, ErrRecoveryRequired
 		}
+		timer.replay()
 		return old, nil
 	} else if !os.IsNotExist(err) {
 		return zero, err
@@ -183,6 +193,7 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 	work, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(m.ctx, cancel)
 	defer func() { stop(); cancel() }()
+	timer.enter(SuspendStageCapturePrepare)
 	capture, err := b.CaptureCheckpoint(work, c.CheckpointID, c.Compatibility)
 	if err != nil {
 		return zero, err
@@ -191,12 +202,14 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 	if !capture.Network.Equal(c.Network) {
 		return zero, ErrRecoveryRequired
 	}
+	timer.enter(SuspendStagePublish)
 	manifest := checkpoint.Manifest{Network: c.Network, Version: 1, Kind: "execution", Durability: "local-only", SnapshotType: "full", CheckpointID: c.CheckpointID, Source: c.ManifestSource(), Compatibility: c.Compatibility, Resources: c.Resources, Artifacts: capture.Artifacts, CreatedAt: time.Now().UTC()}
 	manifest, err = store.Publish(work, manifest, capture.Sources())
 	if err != nil {
 		return zero, err
 	}
 	// Publication does not release compute. Only exact owned process exit does.
+	timer.enter(SuspendStageSourceExit)
 	identity, err := b.CheckpointExit(work)
 	if err != nil {
 		return zero, err
@@ -207,6 +220,7 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 		Runtime  checkpoint.RuntimeIdentity
 		ExitedAt time.Time
 	}{manifest.SHA256(), identity, proof.ExitedAt})
+	timer.enter(SuspendStageReceipt)
 	if _, err = store.RecordSourceExit(work, manifest.CheckpointID, manifest.SHA256(), proof); err != nil {
 		return zero, err
 	}
