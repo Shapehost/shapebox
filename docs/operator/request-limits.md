@@ -240,7 +240,7 @@ close does not say who holds the node. Only a project's own calls beyond 16
 waiting on one node connection are refused, `4429 capacity`, a count that
 depends on that project alone. Two projects that each keep their slot busy
 still delay a third on the same node (the window is two); no single project
-can.
+can. A delayed call admitted just before its bound may then miss the node's answer: it closes `4503 node_unavailable` and marks the session `uncertain` (a reattach recovers it), as for a slow node.
 
 ### Node relay call bounds
 
