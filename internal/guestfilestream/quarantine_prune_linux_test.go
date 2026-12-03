@@ -437,6 +437,79 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 		}
 	})
 }
+// Recovery writes new evidence for a transfer only while its quarantine holds
+// fewer than maxQuarantineEntries entries, and moves at most one entry per
+// evidence record, so one transfer's quarantine holds up to
+// 2*maxQuarantineEntries entries. Every reader must accept that many. Here 31
+// entries (15 evidence and moved pairs, and one orphan payload's evidence)
+// become 33 when one more torn entry is recovered: Lookup, Release and the
+// prune still work.
+func TestQuarantineReadersAcceptEveryEntryRecoveryWrites(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	data := []byte("abc")
+	c := engineCommand("1", data)
+	preparedPut(t, e, c, data)
+	for i := 0; i < maxQuarantineEntries/2-1; i++ {
+		plantEvidence(t, root, c.TransferID, RecoveryTornPending, "release.json.pending", []byte(`{"r`+itoa(i)), true, aged())
+	}
+	plantEvidence(t, root, c.TransferID, RecoveryOrphanPayload, "payload", []byte("lost"), false, aged())
+	q := filepath.Join(root, QuarantineDirectory, c.TransferID)
+	if n := len(names(t, q)); n != maxQuarantineEntries-1 {
+		t.Fatal("planted entries", n)
+	}
+	if err := os.WriteFile(filepath.Join(journalDir(root, c.TransferID), "release.json.pending"), []byte(`{"torn`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := e.Lookup(ctx, c); err != nil || st.State != "prepared" {
+		t.Fatal("lookup beside a quarantine of 33 entries", st, err)
+	}
+	if n := len(names(t, q)); n != maxQuarantineEntries+1 {
+		t.Fatal("quarantine entries", n)
+	}
+	if _, err := e.Release(ctx, c); err != nil {
+		t.Fatal("release beside a quarantine of 33 entries", err)
+	}
+	if err := e.Sweep(ctx, time.Now().Add(QuarantineRetention+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := quarantined(t, root); len(got) != 0 {
+		t.Fatal("quarantine of 33 entries kept", got)
+	}
+}
+
+// The prune removes the most one transfer's quarantine can hold
+// (2*maxQuarantineEntries entries) and refuses, typed, anything larger.
+func TestQuarantinePruneEntryBound(t *testing.T) {
+	ctx := context.Background()
+	id := strings.Repeat("1", 32)
+	for _, over := range []bool{false, true} {
+		t.Run(map[bool]string{false: "at-bound", true: "over-bound"}[over], func(t *testing.T) {
+			e, root := engineFixture(t)
+			for i := 0; i < maxQuarantineEntries; i++ {
+				plantEvidence(t, root, id, RecoveryTornPending, "release.json.pending", []byte(`{"r`+itoa(i)), true, aged())
+			}
+			q := filepath.Join(root, QuarantineDirectory, id)
+			if over {
+				if err := os.WriteFile(filepath.Join(q, RecoveryTornPending+".intent.json.pending.0000000000000000.json.pending"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := tree(t, q)
+			err := e.pruneQuarantine(ctx, time.Now())
+			if !over {
+				if err != nil || len(quarantined(t, root)) != 0 {
+					t.Fatal("full quarantine of one transfer kept", err)
+				}
+				return
+			}
+			var j *JournalError
+			if !errors.As(err, &j) || j.TransferID != id || j.Kind != JournalQuarantine || !reflect.DeepEqual(tree(t, q), before) {
+				t.Fatal("quarantine over the bound", err)
+			}
+		})
+	}
+}
 func joined(err error) []error {
 	if err == nil {
 		return nil
