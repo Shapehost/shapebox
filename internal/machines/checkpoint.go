@@ -147,6 +147,15 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	if e = tx.QueryRowContext(ctx, `SELECT machines,vcpus,memory_mib,disk_mib,pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB, &q.Pool); e != nil {
 		return empty, false, e
 	}
+	// CKP-104: refused as a conflict before execRuntime's readiness check
+	// would refuse it as no_capacity. Same lock order: quota, node, machine.
+	var node string
+	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
+		return empty, false, e
+	}
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
+		return empty, false, e
+	}
 	c, e := execRuntime(ctx, tx, project, machine, "")
 	if e != nil {
 		return empty, false, e

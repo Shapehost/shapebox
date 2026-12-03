@@ -98,7 +98,8 @@ def cp(argv):
     log("cp", argv)
     out = arg(argv, "--output-dir")
     os.mkdir(out, 0o700)
-    obs = jb(dict(observed_at=now(), read_only=True))
+    t = now(C.get("cp_offset_s", 0))
+    obs = jb(dict(observed_at=t, read_only=True))
     write_new(out + "/cp-observation.json", obs, 0o400)
     if C.get("cp_reject"):
         say(dict(accepted=False, execution_allowed=False, observation_sha256=sha(obs)))
@@ -106,7 +107,8 @@ def cp(argv):
     acc = jb(dict(observation_sha256=sha(obs), primary_deleted=True, peer_deleted=True,
                   remaining_machine_holds=C.get("holds", 0), remaining_checkpoint_holds=0))
     write_new(out + "/cp-acceptance.json", acc, 0o400)
-    say(dict(accepted=True, execution_allowed=False, observed_at="2026-11-17T19:24:49.503Z", observation_sha256=sha(obs)))
+    # Like the real d03-cp-observe: the summary's observed_at is the snapshot's own.
+    say(dict(accepted=True, execution_allowed=False, observed_at=C.get("cp_summary_observed_at", t), observation_sha256=sha(obs)))
 
 def absence(argv):
     mode = argv[1]
@@ -138,6 +140,8 @@ def absence(argv):
                  namespaces=dict(links=["enp1s0", "lo"], netns_entries=[]),
                  services=dict(unit_paths_count=0, show={"agents-cloud-node": dict(LoadState="not-found", ActiveState="inactive", MainPID="0")}),
                  cgroups=dict(owned_present=[], owned_by_id_count=0, vmm_named_count=0), observed_at=now())
+        if C.get("absence_at_cp"):
+            a["observed_at"] = json.load(open(os.path.dirname(arg(argv, "--output")) + "/cp-window/cp-observation.json"))["observed_at"]
         for k, v in C.get("fs_patch", {}).items():
             a["filesystem_61002"][k] = v
         patch(a, "absence_patch")
@@ -155,8 +159,12 @@ def absence(argv):
         a_raw = open(arg(argv, "--absence-observation"), "rb").read()
         a, op = json.loads(a_raw), json.load(open(arg(argv, "--operator-observation")))
         cpa = json.load(open(arg(argv, "--cp-acceptance")))
-        times = [op["parent_observed_at"], op["observed_at"], a["observed_at"]]
+        cpo = json.load(open(arg(argv, "--cp-observation")))
+        # Like the real assembler: the earliest of all four observations, CP included.
+        times = [op["parent_observed_at"], op["observed_at"], a["observed_at"], cpo["observed_at"]]
         first = min(times, key=lambda s: datetime.fromisoformat(s))
+        if C.get("observation_shift_s"):
+            first = (datetime.fromisoformat(first) + timedelta(seconds=C["observation_shift_s"])).isoformat()
         absn = {k: True for k in ABS + ["parent_baseline_preserved"]}
         absn.update(observation_sha256=sha(a_raw), installation_plan_sha256="b" * 64, controller_qga_pid=4268)
         raw = jb(dict(absence=absn, cp_acceptance=cpa, observed_at=first, vm_boot_id=C["pins"]["lab02_boot_id"],
@@ -781,11 +789,43 @@ class WindowTest(WorldTest):
         now = datetime(2026, 11, 17, 19, 30, tzinfo=timezone.utc)
         iso = lambda s: (now + timedelta(seconds=s)).isoformat()
         op = {'parent_observed_at': iso(-10), 'observed_at': iso(-9)}
+        cp = {'observed_at': iso(-7)}
         with contextlib.redirect_stdout(io.StringIO()):
-            d.gate_times(P, {'observed_at': iso(-10)}, {'observed_at': iso(-5)}, op, {'observed_at': iso(-8)}, now)
+            d.gate_times(P, {'observed_at': iso(-10)}, {'observed_at': iso(-5)}, op, {'observed_at': iso(-8)}, cp, now)
             for t0, e in [(iso(5), iso(6)), (iso(-10), iso(-11)), (iso(-241), iso(-5))]:
                 with self.subTest(t0=t0, e=e), self.assertRaises(d.Stop):
-                    d.gate_times(P, {'observed_at': t0}, {'observed_at': e}, dict(op, parent_observed_at=t0), {'observed_at': iso(-8)}, now)
+                    d.gate_times(P, {'observed_at': t0}, {'observed_at': e}, dict(op, parent_observed_at=t0), {'observed_at': iso(-8)}, cp, now)
+
+    def test_times_gate_includes_cp_observation(self):
+        # LAB-11: the CP observation is one of the four the assembler takes the earliest of.
+        now = datetime(2026, 11, 17, 19, 30, tzinfo=timezone.utc)
+        iso = lambda s: (now + timedelta(seconds=s)).isoformat()
+        op = {'parent_observed_at': iso(-10), 'observed_at': iso(-9)}
+        t, e, a = {'observed_at': iso(-12)}, {'observed_at': iso(-5)}, {'observed_at': iso(-8)}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            d.gate_times(P, t, e, op, a, {'observed_at': iso(-12)}, now)
+        self.assertIn('offset_cp 0.000', out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(d.Stop) as c:
+            d.gate_times(P, t, e, op, a, {'observed_at': iso(-13)}, now)
+        self.assertEqual((c.exception.code, c.exception.detail), ('gate_times', 'earliest'))
+
+    def test_cp_observation_earliest_runs(self):
+        # LAB-11: CP's database clock is behind the operator's, so the CP snapshot is the earliest.
+        self.w.control['cp_offset_s'] = -30
+        rc, out = self.w.run('window')
+        self.assertEqual(rc, 0, out)
+        self.assertIn('GATE_OK lab02', out)
+        self.assertIn('offset_cp 0.000', out)
+        self.assertEqual(len(self.w.archive_calls()), 1)
+
+    def test_cp_observation_earliest_counts_for_budget(self):
+        # The budget runs from the CP observation when it is the earliest.
+        self.w.control['cp_offset_s'] = -(P.local_budget_s + 5)
+        rc, out = self.w.run('window')
+        self.assertStopped(rc, out, 'gate_times')
+        self.assertIn('elapsed_over_local_budget', out)
+        self.assertEqual(sum(c['archive'] for c in self.w.ssh_calls()), 0)
 
     # Changes between the window and the archive: the archive payload re-checks on the endpoint.
     def before_archive(self, code, expect):
@@ -958,6 +998,38 @@ class StopConditionTest(WorldTest):
 
     def test_collector_fails(self):
         self.stop('lab02_window_stop_collector', collector_fail=True)
+
+    def test_cp_summary_earlier_than_terminal(self):
+        # LAB-11: the terminal's observed_at must not be later than the CP observation.
+        out = self.stop('gate_lab02', cp_summary_observed_at='2000-01-01T00:00:00Z')
+        self.assertIn('terminal_observed_at_is_earliest', out)
+
+    def test_terminal_earlier_than_every_observation(self):
+        # The terminal time must be the earliest observation, not merely no later than it.
+        out = self.stop('gate_lab02', observation_shift_s=-1)
+        self.assertIn('terminal_observed_at_is_earliest', out)
+
+    def test_cp_summary_observed_at_malformed(self):
+        for bad in ['not a time', None, 5, '2026-11-17T19:30:00']:
+            with self.subTest(bad=bad):
+                self.setUp()
+                out = self.stop('gate_lab02', cp_summary_observed_at=bad)
+                self.assertIn('[cp_observed_at', out)
+
+    def test_cp_observed_at_equal_to_absence_runs(self):
+        # Both on lab02's clock: a CP snapshot stamped the same microsecond as the absence observation is valid.
+        self.w.control['absence_at_cp'] = True
+        rc, out = self.w.run('window')
+        self.assertEqual(rc, 0, out)
+        self.assertIn('GATE_OK lab02', out)
+
+    def test_cp_observed_at_in_the_future(self):
+        # The CP snapshot runs on lab02 before the absence observer, on the same clock.
+        for control in [dict(cp_summary_observed_at='2099-01-01T00:00:00Z'), dict(cp_offset_s=5)]:
+            with self.subTest(control=control):
+                self.setUp()
+                out = self.stop('gate_lab02', **control)
+                self.assertIn('[cp_observed_at]', out)
 
     def test_terminal_wrong_report(self):
         out = self.stop('gate_lab02', terminal_patch={'report_sha256': '0' * 64})
