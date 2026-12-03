@@ -1184,6 +1184,10 @@ func (n *PersistentNetwork) verifyGoneLocked(ctx context.Context) error {
 	if e != nil || present {
 		return ErrRecoveryRequired
 	}
+	present, e = tablePresent(raw, denyProbeTable)
+	if e != nil || present {
+		return ErrRecoveryRequired
+	}
 	return nil
 }
 func (n *PersistentNetwork) VerifyGone(ctx context.Context) error {
@@ -1260,6 +1264,11 @@ func (n *PersistentNetwork) Close(ctx context.Context) error {
 		n.tapOwned = false
 	}
 	if namespace && n.namespaceTableOwned {
+		// A deny-probe table left by a failed removal is removed only if it
+		// is exactly the table this claim's probe installs (SEC-59).
+		if e = releaseDenyProbeTable(ctx, n.net.ns, denyProbeFlows(poolDenyProbeAddresses(n.claim.Slot))); e != nil {
+			return e
+		}
 		digest, e := n.policyDigest(ctx, true)
 		if e != nil || digest != n.claim.NamespacePolicySHA256 {
 			return ErrRecoveryRequired
@@ -1370,24 +1379,38 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	}); e != nil {
 		return result, e
 	}
+	// SEC-59: each deny probe must prove its own drop, counted by a table
+	// that exists for the deny phase only (network_deny_probe_linux.go).
+	flows := denyProbeFlows(poolDenyProbeAddresses(n.claim.Slot))
+	result.FailedStage = "deny-probe-table"
+	attempted, e := installDenyProbeTable(ctx, n.net.ns, flows)
+	if attempted {
+		defer func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if e := removeDenyProbeTable(cleanupCtx, n.net.ns); e != nil {
+				result.FailedStage = "deny-probe-cleanup"
+				err = errors.Join(err, e)
+			}
+		}()
+	}
+	if e != nil {
+		return result, e
+	}
+	evidence := denyProbeEvidence{ns: n.net.ns, flows: flows, counters: n.net.counters, call: call}
 	negative := func(id, counter string, args ...string) error {
-		before, e := n.net.counters(ctx)
+		o, e := evidence.run(ctx, id, counter, args...)
 		if e != nil {
 			return e
 		}
-		execution := call(id, args...)
-		after, e := n.net.counters(ctx)
-		if e != nil {
-			return e
-		}
-		if execution == nil || after[counter] <= before[counter] {
+		if !o.proven {
 			remaining := int64(-1)
 			if deadline, ok := ctx.Deadline(); ok {
 				remaining = time.Until(deadline).Milliseconds()
 			}
-			return fmt.Errorf("negative network probe lacks enforced drop evidence (execution_failed=%t, counter_before=%d, counter_after=%d, deadline_remaining_ms=%d, execution=%v, snapshot=%s)", execution != nil, before[counter], after[counter], remaining, execution, poolProbeSnapshot(vsock))
+			return fmt.Errorf("negative network probe lacks enforced drop evidence (execution_failed=%t, counter_before=%d, counter_after=%d, own_flow_entered=%d, own_flow_passed=%d, deadline_remaining_ms=%d, execution=%v, snapshot=%s)", o.execution != nil, o.before[counter], o.after[counter], o.entered, o.passed, remaining, o.execution, poolProbeSnapshot(vsock))
 		}
-		result.Counters = after
+		result.Counters = o.after
 		return nil
 	}
 	for _, probe := range []struct {
@@ -1498,7 +1521,7 @@ func poolGuestConfiguration(a poolAddresses, gatewayMAC string) string {
 	return fmt.Sprintf("set -eu; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address %s; /bin/busybox ip -4 addr flush dev eth0; /bin/busybox ip link set eth0 up; /bin/busybox ip addr add %s dev eth0; /bin/busybox ip route replace default via %s; %s; echo nameserver 1.1.1.1 > /etc/resolv.conf", a.MAC, a.GuestCIDR, a.Gateway, poolGatewayNeighbor(a, gatewayMAC))
 }
 func poolSpoofMACConfiguration(a poolAddresses, gatewayMAC string) string {
-	return poolGuestConfiguration(a, gatewayMAC) + "; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address 06:ff:ff:ff:ff:ff; /bin/busybox ip link set eth0 up; /bin/busybox ip route replace default via " + a.Gateway + "; " + poolGatewayNeighbor(a, gatewayMAC)
+	return poolGuestConfiguration(a, gatewayMAC) + "; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address " + poolSpoofMAC + "; /bin/busybox ip link set eth0 up; /bin/busybox ip route replace default via " + a.Gateway + "; " + poolGatewayNeighbor(a, gatewayMAC)
 }
 
 func poolDiagnosticText(raw []byte, limit int) string {

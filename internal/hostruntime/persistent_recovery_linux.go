@@ -326,36 +326,54 @@ func (r *recoveryResources) inspectIsolatedNamespace(ctx context.Context) error 
 	return recoveryOnlyTable(raw, "")
 }
 func recoveryOnlyTable(raw []byte, expected string) error {
+	_, e := recoveryNamespaceTables(raw, expected, false)
+	return e
+}
+
+// recoveryNamespaceTables is recoveryOnlyTable that, when probe is set, also
+// accepts the deny-probe table (SEC-59, network_deny_probe_linux.go) beside
+// the claim's inet table, and reports whether it is present; the caller
+// must then prove its exact shape.
+func recoveryNamespaceTables(raw []byte, expected string, probe bool) (bool, error) {
 	var doc struct {
 		Objects []map[string]json.RawMessage `json:"nftables"`
 	}
 	if json.Unmarshal(raw, &doc) != nil || doc.Objects == nil {
-		return ErrRecoveryRequired
+		return false, ErrRecoveryRequired
 	}
 	// The claim's namespace holds its inet table and, since SEC-06, the
 	// arp-family guard of the same name (guestARPPolicy); nothing else. The
 	// guard never exists without its inet table: one transaction installs and
-	// one removes both.
+	// one removes both. The deny-probe table exists only while the claim's
+	// inet table does.
 	seen := map[string]bool{}
+	probed := false
 	for _, obj := range doc.Objects {
 		for kind, data := range obj {
 			if kind == "metainfo" {
 				continue
 			}
 			if kind != "table" {
-				return ErrRecoveryRequired
+				return false, ErrRecoveryRequired
 			}
 			var table struct{ Family, Name string }
-			if json.Unmarshal(data, &table) != nil || (table.Family != "inet" && table.Family != "arp") || table.Name != expected || expected == "" || seen[table.Family] {
-				return ErrRecoveryRequired
+			if json.Unmarshal(data, &table) != nil {
+				return false, ErrRecoveryRequired
+			}
+			if probe && table.Family == "inet" && table.Name == denyProbeTable && !probed {
+				probed = true
+				continue
+			}
+			if (table.Family != "inet" && table.Family != "arp") || table.Name != expected || expected == "" || seen[table.Family] {
+				return false, ErrRecoveryRequired
 			}
 			seen[table.Family] = true
 		}
 	}
-	if seen["arp"] && !seen["inet"] {
-		return ErrRecoveryRequired
+	if (seen["arp"] || probed) && !seen["inet"] {
+		return false, ErrRecoveryRequired
 	}
-	return nil
+	return probed, nil
 }
 
 // recoveryNetworkClaim resolves the network claim a prepared ownership binds
@@ -462,24 +480,8 @@ func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepa
 		}
 	}
 	if r.namespace != nil {
-		raw, e = n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "tables")
-		if e != nil {
+		if e = n.recoveryNamespaceFirewall(ctx); e != nil {
 			return e
-		}
-		if e = recoveryOnlyTable(raw, n.net.table); e != nil {
-			return e
-		}
-		present, e := tablePresent(raw, n.net.table)
-		if e != nil {
-			return e
-		}
-		// policyDigest includes the ARP guard when present; recoveryOnlyTable
-		// already refused a guard without its inet table.
-		if present {
-			digest, e := n.policyDigest(ctx, true)
-			if e != nil || digest != claim.NamespacePolicySHA256 {
-				return ErrRecoveryRequired
-			}
 		}
 		raw, e = n.net.ns(ctx, "", "/usr/sbin/ip", "-j", "-d", "address", "show")
 		if e != nil {
@@ -496,6 +498,43 @@ func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepa
 	}
 	if entry.Released && (r.namespace != nil || r.hostLink || r.hostTable) {
 		return ErrRecoveryRequired
+	}
+	return nil
+}
+// recoveryNamespaceFirewall proves the claim namespace's tables: the claim's
+// inet table (its recorded digest, with the ARP guard when present) and,
+// beside it, at most a deny-probe table left by a crash mid-probe, which must
+// be exactly the table this claim's probe installs (SEC-59). Draining deletes
+// the namespace and with it every proven table.
+func (n *PersistentNetwork) recoveryNamespaceFirewall(ctx context.Context) error {
+	raw, e := n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "tables")
+	if e != nil {
+		return e
+	}
+	probe, e := recoveryNamespaceTables(raw, n.net.table, true)
+	if e != nil {
+		return e
+	}
+	if probe {
+		data, e := n.net.ns(ctx, "", "/usr/sbin/nft", "-j", "list", "table", "inet", denyProbeTable)
+		if e != nil {
+			return e
+		}
+		if e = validateDenyProbeTable(data, denyProbeFlows(poolDenyProbeAddresses(n.claim.Slot))); e != nil {
+			return e
+		}
+	}
+	present, e := tablePresent(raw, n.net.table)
+	if e != nil {
+		return e
+	}
+	// policyDigest includes the ARP guard when present; recoveryNamespaceTables
+	// already refused a guard without its inet table.
+	if present {
+		digest, e := n.policyDigest(ctx, true)
+		if e != nil || digest != n.claim.NamespacePolicySHA256 {
+			return ErrRecoveryRequired
+		}
 	}
 	return nil
 }

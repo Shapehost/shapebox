@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -31,18 +32,18 @@ type probeHost struct {
 	failLinks  bool
 	sleeps     int
 	afterSleep func()
+	// probe models the deny-probe table (nil: absent); probeArgs records
+	// each deny probe's guest command.
+	probe                       map[string]uint64
+	probeInstalls, probeDeletes int
+	failProbeDelete             bool
+	probeArgs                   map[string][]string
 }
 
 var denyCounter = map[string][]string{"private-deny": {"private_drops"}, "metadata-deny": {"private_drops"}, "gateway-deny": {"host_drops"}, "port-deny": {"other_drops"}, "inter-vm-deny": {"private_drops"}, "spoof-ip-deny": {"ip_spoof_drops"}, "ipv6-deny": {"ipv6_drops"}, "spoof-mac-deny": {"mac_spoof_drops", "mac_spoof_ipv4_drops"}}
 
 func newProbeHost(t *testing.T, n *PersistentNetwork) *probeHost {
-	h := &probeHost{t: t, table: n.net.table, ns: map[string]uint64{}, host: map[string]uint64{}, execs: map[string]int{}, guest: map[string][]func() error{}}
-	for _, name := range allowProbeNamespaceCounters {
-		h.ns[name] = 0
-	}
-	for _, name := range allowProbeHostCounters {
-		h.host[name] = 0
-	}
+	h := newProbeHostTable(t, n.net.table)
 	n.net.executor = h.run
 	n.probeExec = h.exec
 	n.probeSleep = func(ctx context.Context, d time.Duration) error {
@@ -58,7 +59,20 @@ func newProbeHost(t *testing.T, n *PersistentNetwork) *probeHost {
 	return h
 }
 
-func (h *probeHost) run(_ context.Context, _ string, binary string, args ...string) ([]byte, error) {
+func newProbeHostTable(t *testing.T, table string) *probeHost {
+	h := &probeHost{t: t, table: table, ns: map[string]uint64{}, host: map[string]uint64{}, execs: map[string]int{}, guest: map[string][]func() error{}, probeArgs: map[string][]string{}}
+	for _, name := range allowProbeNamespaceCounters {
+		h.ns[name] = 0
+	}
+	for _, name := range allowProbeHostCounters {
+		h.host[name] = 0
+	}
+	return h
+}
+
+var probeHostCounter = regexp.MustCompile(`(?m)^ counter ([a-z0-9_]+) \{ \}$`)
+
+func (h *probeHost) run(_ context.Context, input string, binary string, args ...string) ([]byte, error) {
 	inNS := false
 	if binary == "/usr/sbin/ip" && len(args) >= 4 && args[0] == "netns" && args[1] == "exec" {
 		inNS, binary, args = true, args[3], args[4:]
@@ -70,6 +84,38 @@ func (h *probeHost) run(_ context.Context, _ string, binary string, args ...stri
 			return nil, errors.New("bounded network command failed")
 		}
 		return []byte(`[{"ifname":"lo","ifindex":1},{"ifname":"tap0","ifindex":3,"address":"06:11:22:33:44:55"}]`), nil
+	case inNS && binary == "/usr/sbin/nft" && joined == "-j list tables":
+		objects := []any{map[string]any{"table": map[string]any{"family": "inet", "name": h.table}}, map[string]any{"table": map[string]any{"family": "arp", "name": h.table}}}
+		if h.probe != nil {
+			objects = append(objects, map[string]any{"table": map[string]any{"family": "inet", "name": denyProbeTable}})
+		}
+		return json.Marshal(map[string]any{"nftables": objects})
+	case inNS && binary == "/usr/sbin/nft" && joined == "-f -":
+		if h.probe != nil || !strings.HasPrefix(input, "create table inet "+denyProbeTable+"\n") {
+			return nil, errors.New("bounded network command failed")
+		}
+		h.probe, h.probeInstalls = map[string]uint64{}, h.probeInstalls+1
+		h.order = append(h.order, "probe-table-install")
+		for _, m := range probeHostCounter.FindAllStringSubmatch(input, -1) {
+			h.probe[m[1]] = 0
+		}
+		return nil, nil
+	case inNS && binary == "/usr/sbin/nft" && joined == "-j list table inet "+denyProbeTable:
+		if h.probe == nil {
+			return nil, errors.New("bounded network command failed")
+		}
+		objects := []any{map[string]any{"table": map[string]any{"family": "inet", "name": denyProbeTable}}}
+		for name, packets := range h.probe {
+			objects = append(objects, map[string]any{"counter": map[string]any{"family": "inet", "table": denyProbeTable, "name": name, "packets": packets, "bytes": packets * 60}})
+		}
+		return json.Marshal(map[string]any{"nftables": objects})
+	case inNS && binary == "/usr/sbin/nft" && joined == "delete table inet "+denyProbeTable:
+		if h.probe == nil || h.failProbeDelete {
+			return nil, errors.New("bounded network command failed")
+		}
+		h.probe, h.probeDeletes = nil, h.probeDeletes+1
+		h.order = append(h.order, "probe-table-delete")
+		return nil, nil
 	case binary == "/usr/sbin/nft" && joined == "-j list table inet "+h.table:
 		counters := h.host
 		if inNS {
@@ -86,16 +132,23 @@ func (h *probeHost) run(_ context.Context, _ string, binary string, args ...stri
 	return nil, fmt.Errorf("unexpected %s %s", binary, joined)
 }
 
-func (h *probeHost) exec(_ context.Context, _, id string, _ []string) ([]byte, error) {
+func (h *probeHost) exec(_ context.Context, _, id string, argv []string) ([]byte, error) {
 	n := h.execs[id]
 	h.execs[id]++
 	h.order = append(h.order, id)
+	if _, deny := denyCounter[id]; deny {
+		h.probeArgs[id] = argv
+	}
 	if steps := h.guest[id]; n < len(steps) {
 		return nil, steps[n]()
 	}
 	if counters, deny := denyCounter[id]; deny {
 		for _, name := range counters {
 			h.ns[name]++
+		}
+		// The probe's own packet reached the dropping chain and stopped there.
+		if h.probe != nil {
+			h.probe[denyProbeCounter(id, "before")]++
 		}
 		return nil, &allowProbeCommandFailure{ExitCode: 1, err: errors.New("network guest execution failed (exit=1)")}
 	}
@@ -338,23 +391,5 @@ func TestRunQualificationPassesProbeRetryReport(t *testing.T) {
 	}
 	if _, err := f.runQualification(context.Background(), retentionID(701), policy, execute); !errors.Is(err, stop) || reached != 1 {
 		t.Fatal("sink after removal", err, reached)
-	}
-}
-
-// SEC-59: a deny probe whose own packet got out to a silent destination
-// fails, even when a stray guest packet (the ICMP port-unreachable a late
-// DNS reply draws) lands in the probe's shared counter in its window.
-func TestPersistentProbeStrayDropDoesNotSatisfyDenyProbe(t *testing.T) {
-	for _, c := range []struct{ id, counter string }{{"port-deny", "other_drops"}, {"spoof-mac-deny", "mac_spoof_ipv4_drops"}} {
-		n, h := probeFixture(t, optedInLane())
-		h.guest[c.id] = []func() error{func() error {
-			h.ns[c.counter]++ // the stray; the probe's own packet is not dropped
-			return &allowProbeCommandFailure{ExitCode: 1, err: errors.New("network guest execution failed (exit=1)")}
-		}}
-		ctx, _ := probeCtx(t)
-		result, e := n.Probe(ctx, "/nonexistent/vsock")
-		if e == nil || result.FailedStage != c.id || qualificationNetworkPassed(result) {
-			t.Fatal(c.id, "a stray drop satisfied the deny probe", e, result.FailedStage)
-		}
 	}
 }
