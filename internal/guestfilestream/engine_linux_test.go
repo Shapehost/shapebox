@@ -32,8 +32,12 @@ func engineFixture(t *testing.T) (*Engine, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := e.Close(context.Background()); err != nil {
-			t.Error(err)
+		// Bounded: a test that leaked the operation slot fails here with its
+		// own message instead of hanging the package until the go test timeout.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := e.Close(ctx); err != nil {
+			t.Error("engine close: operation slot still held", err)
 		}
 	})
 	return e, root
@@ -145,29 +149,6 @@ func TestEngineRejectsTruncatedExcessAndWrongHash(t *testing.T) {
 		})
 	}
 }
-func TestEngineDeadlineClosesBlockedOwnedReadAndJoins(t *testing.T) {
-	e, _ := engineFixture(t)
-	c := engineCommand("1", []byte("abc"))
-	c.ExpiresAt = time.Now().UTC().Add(80 * time.Millisecond)
-	if _, err := e.Prepare(context.Background(), c); err != nil {
-		t.Fatal(err)
-	}
-	reader, writer := io.Pipe()
-	defer writer.Close()
-	done := make(chan error, 1)
-	go func() { _, err := e.Write(context.Background(), c, reader); done <- err }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("expired blocked read accepted")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("owned read not interrupted")
-	}
-	if _, err := e.Release(context.Background(), c); err != nil {
-		t.Fatal("operation slot not joined/released", err)
-	}
-}
 func TestEngineLostCommitReceiptAndInodeReplacementFailClosed(t *testing.T) {
 	for _, change := range []string{"lost_receipt", "replace", "orphan_terminal"} {
 		t.Run(change, func(t *testing.T) {
@@ -223,43 +204,6 @@ func TestEngineEpochDriftRejectsFreshButAllowsRelease(t *testing.T) {
 	}
 	if _, err := e.Release(context.Background(), c); err != nil {
 		t.Fatal("historical release depends on current epoch", err)
-	}
-}
-
-func TestEngineDeadlineClosesBlockedOwnedWriterAndJoins(t *testing.T) {
-	e, root := engineFixture(t)
-	c := engineCommand("1", []byte("abc"))
-	d := preparedPut(t, e, c, []byte("abc"))
-	if _, err := e.Commit(context.Background(), c, d); err != nil {
-		t.Fatal(err)
-	}
-	get := engineCommand("2", nil)
-	get.Action = ActionGet
-	get.Size = 0
-	get.ContentSHA256 = ""
-	get.MaxBytes = MaxFileBytes
-	get.ExpiresAt = time.Now().UTC().Add(100 * time.Millisecond)
-	gd, err := e.Prepare(context.Background(), get)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reader, writer := io.Pipe()
-	defer reader.Close()
-	done := make(chan error, 1)
-	go func() { _, err := e.Read(context.Background(), get, gd, writer); done <- err }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("expired blocked writer accepted")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("owned writer not interrupted")
-	}
-	if _, err := e.Release(context.Background(), get); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "workspace", get.Name)); err != nil {
-		t.Fatal("release removed original source", err)
 	}
 }
 

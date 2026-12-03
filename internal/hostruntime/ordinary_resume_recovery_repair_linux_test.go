@@ -15,6 +15,42 @@ func repairDiskCommand(c OrdinaryResumeRecoveryCommand, sequence int, id, priorI
 	issued := c.NotBefore.Add(time.Duration(sequence) * time.Second)
 	return OrdinaryResumeRecoveryRepairCommand{Version: 1, Sequence: sequence, RepairID: id, Command: c, PriorExecutionSHA256: priorHash, PriorRepairID: priorID, IssuedAt: issued, NotBefore: issued.Add(OrdinaryResumeRecoveryGrantDrain)}
 }
+
+// ordinaryLapsedPreparation is the window of a preparation a test lets
+// lapse unused. It only has to outlast the preparation itself on a loaded
+// host; awaitOrdinarySessionReleased then waits for the real release.
+const ordinaryLapsedPreparation = 2 * time.Second
+
+// awaitOrdinarySessionReleased waits until an unused ordinary recovery (or
+// repair) preparation has expired and its session has released what it
+// held: the owner's recovery observation, the manager lock and the source,
+// pool and backing pins. A goroutine closes the session once its deadline
+// passes, so sleeping past ExpiresAt does not order that release before the
+// test's next preparation, which would then be refused with ErrBusy.
+func awaitOrdinarySessionReleased(t *testing.T, f *PersistentFleet, owner, session string) {
+	t.Helper()
+	f.mu.Lock()
+	s, activity := f.ordinaryRecoverySessions[session], f.checkpointActivities[owner]
+	f.mu.Unlock()
+	if s == nil {
+		return // already closed and removed
+	}
+	if activity != nil {
+		select {
+		case <-activity.done: // closed by closeLocked through the session's done
+		case <-time.After(time.Until(s.preparation.ExpiresAt) + time.Minute):
+			t.Fatal("preparation session not released a minute after its expiry")
+		}
+	}
+	// closeLocked runs under s.mu, so this returns once it has finished.
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if !closed {
+		t.Fatal("preparation session still open after its recovery observation ended")
+	}
+}
+
 func prepareRepairDisk(t *testing.T, f *PersistentFleet, c OrdinaryResumeRecoveryRepairCommand, public string, lifetime time.Duration) OrdinaryResumeRecoveryRepairExecution {
 	t.Helper()
 	now := time.Now().UTC()
@@ -64,10 +100,10 @@ func TestOrdinaryRepairUndeliveredGenerationAndLateReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	two := repairDiskCommand(c, 2, strings.Repeat("9", 32), one.RepairID, e1.SHA256())
-	e2 := prepareRepairDisk(t, f, two, public, 500*time.Millisecond)
+	e2 := prepareRepairDisk(t, f, two, public, ordinaryLapsedPreparation)
 	// The helper prepared gen2, but its execution was never delivered. Expiry
 	// releases the real session locks; no generation2 intent is manufactured.
-	time.Sleep(time.Until(e2.Preparation.Preparation.ExpiresAt) + 20*time.Millisecond)
+	awaitOrdinarySessionReleased(t, f, c.Resume.Manifest.Source.DiskOwnerOperationID, e2.Preparation.Preparation.SessionID)
 	twoPath := filepath.Join(dir, two.RepairID+".ordinary-repair-intent.json")
 	if _, err = os.Stat(twoPath); !os.IsNotExist(err) {
 		t.Fatal("undelivered generation written", err)
@@ -114,13 +150,13 @@ func TestOrdinaryRepairUndeliveredGenerationAndLateReplay(t *testing.T) {
 func TestOrdinaryRepairBeforeOriginalExecutionDelivery(t *testing.T) {
 	f, c, public := ordinaryRecoveryDiskFixture(t)
 	now := time.Now().UTC()
-	request := OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(500 * time.Millisecond)}
+	request := OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(ordinaryLapsedPreparation)}
 	prep, err := f.PrepareOrdinaryResumeRecovery(context.Background(), request, public)
 	if err != nil {
 		t.Fatal(err)
 	}
 	original := OrdinaryResumeRecoveryExecution{Command: c, Preparation: prep}
-	time.Sleep(time.Until(prep.ExpiresAt) + 20*time.Millisecond)
+	awaitOrdinarySessionReleased(t, f, c.Resume.Manifest.Source.DiskOwnerOperationID, prep.SessionID)
 	repair := repairDiskCommand(c, 1, strings.Repeat("8", 32), "", original.SHA256())
 	e := prepareRepairDisk(t, f, repair, public, time.Minute)
 	receipt, err := f.ExecuteOrdinaryResumeRecoveryRepair(context.Background(), e)
