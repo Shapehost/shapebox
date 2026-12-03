@@ -18,7 +18,9 @@ func TestArguments(t *testing.T) {
 		nil,
 		{"unknown"},
 		{"allowlist"},
-		{"allowlist", "--teardown", "m-d"},
+		{"allowlist", "--teardown", "m-e"},
+		{"plan", "--teardown", "m-d", "--manifest-sha256", sha},
+		{"apply", "--teardown", "m-d"},
 		{"plan", "--teardown", "m-b", "--manifest-sha256", sha},
 		{"apply", "--teardown", "m-b"},
 		{"plan", "--teardown", "m-c", "--manifest-sha256", sha},
@@ -99,6 +101,25 @@ func TestAllowlistIsStatic(t *testing.T) {
 		t.Fatalf("m-c allowlist:\n%s", out.String())
 	}
 	out.Reset()
+	if err := run([]string{"allowlist", "--teardown", "m-d"}, &out, nowhere); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"teardown: m-d (docs/reports/m5-lab02-md-2026-12-01.md)", "installation: m5-20261130", "/etc/.agents-cloud-recovery-m5-20261130",
+		"/var/lib/agents-cloud/.recovery-m5-20261130/lab-fs", "abandon w5ppp-i5", "b82495821af3a8c45ede5445c7121a2cd87119f1dbe8b1580ab386bd0bf7c8cc",
+		"3170736df207a148869e1cd6dd817c55beda264b8bb0e6976b3114846c13954f", "a79f3f95076f8f24774510c2f60feadc56dfff0be370e70acb8cd737bff68ca5",
+		"(144 files, 47 dirs, 109688122 bytes)", "exact: lab archive verified in place, not copied: 13 images; special files not copied: 6; removals: exactly 9 files; kept secret-like names: exactly 0",
+		"exact removal: node-identity: /var/lib/agents-cloud/.recovery-m5-20261130/lab-fs/service-agent/identity.json",
+		"required: /var/lib/agents-cloud/.recovery-m5-20261130/lab-fs/abandoned-w5ppp-i5/fleet/4e17ad4dd623897b8245f42335ccc7c9/persistent-ownership/8f6031a36244d5309715b25455eb6fdf.prepared.json: ",
+		"required: /var/lib/agents-cloud/.recovery-m5-20261130/lab-fs/workspace/persistent-network/8f6031a36244d5309715b25455eb6fdf.released.json: ",
+		"/opt/agents-cloud-lab/m5-teardown-20261130/state", "state: /opt/agents-cloud-lab/m5-purge-m5-20261130/state"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("m-d allowlist output omits %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "m5-20261127") || strings.Count(out.String(), "exact removal: ") != 9 || strings.Count(out.String(), "required: ") != 2 {
+		t.Fatalf("m-d allowlist:\n%s", out.String())
+	}
+	out.Reset()
 	if err := run([]string{"allowlist", "--teardown", "w6"}, &out, nowhere); err != nil {
 		t.Fatal(err)
 	}
@@ -115,5 +136,24 @@ func TestPrintedTicketHashIsWithheld(t *testing.T) {
 	r.Class = "server-ca-key"
 	if row(r).SHA256 != r.Record.SHA256 {
 		t.Fatal("key hash not printed")
+	}
+}
+
+// TestPlanSummaryListsTheRequiredLines: the plan JSON carries the m-d
+// required lab files as plan observed them, and no such key otherwise.
+func TestPlanSummaryListsTheRequiredLines(t *testing.T) {
+	req := []m5purge.RequiredLabFile{{Path: "/var/lib/agents-cloud/.recovery-m5-20261130/lab-fs/workspace/x.released.json",
+		Record: m5purge.Record{Kind: "file", Inode: 7, Mode: 0o600, Size: 2, SHA256: strings.Repeat("c", 64)}}}
+	p := &m5purge.Plan{Installation: "m5-20261130", RequiredLabFiles: req}
+	out := planSummary(m5purge.MD, strings.Repeat("a", 64), p, nil)
+	if got, ok := out["required_lab_files"].([]m5purge.RequiredLabFile); !ok || len(got) != 1 || got[0] != req[0] {
+		t.Fatalf("required_lab_files %v", out["required_lab_files"])
+	}
+	if out["plan"] != "/opt/agents-cloud-lab/m5-purge-m5-20261130/state/plan.json" || out["plan_sha256"] != strings.Repeat("a", 64) {
+		t.Fatalf("summary %v", out)
+	}
+	p.RequiredLabFiles = nil
+	if _, ok := planSummary(m5purge.MB, strings.Repeat("a", 64), p, nil)["required_lab_files"]; ok {
+		t.Fatal("required_lab_files printed for a binding without them")
 	}
 }

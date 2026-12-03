@@ -747,7 +747,7 @@ the CP records them.
 | Marker written, node crashes before the claim | the retry finds its own marker and claims. Until then K is consumed for every other consumer. A crash here can strand K (§7.1) but never run it twice |
 | Versioning or object lock turned off later | the SEC-04 metrics report it. The CP refuses new durable admissions and every consumption of a durable K (`durable_bucket_unprotected`) until it is back |
 | Marker retention shorter than the CP backup retention plus the grace | refused at durable admission (`durable_bucket_unprotected`). The CP compares the marker retention it will request with the configured D-06 retention |
-| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:528`) |
+| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:534`) |
 | A node too old to write markers | a K whose durability left `local_only` is never resumed or claimed on a node without the capability `checkpoint_consumption_marker: 1` (§7.2). Upload admission already requires that capability on the source |
 | A root-compromised consumer node skips the marker | out of scope, like every host-root threat (§6.1) |
 
@@ -1074,7 +1074,7 @@ durable disks remains a later extension (§11).
 - an old S in C2 is revoked and receives nothing;
 - the new states appear only in `machines` and `machine_checkpoints` rows that the strictly
   decoded node responses never carry for M′ or K. A response for M (on S) that carries a state
-  is a CLI read, where the state field is a plain string (`internal/machines/types.go:91`).
+  is a CLI read, where the state field is a plain string (`internal/machines/types.go:94`).
 
 ### 5.2 Target pull and verification
 
@@ -1369,8 +1369,8 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | Mixed DCM versions | a reader refuses an unknown DCM version or `protection.mode` (§2.5) |
 
 **Migrations.** Numbering is tentative. The first takes the next free number at merge time,
-which is `0088` or later: #850 took `migrations/0087_checkpoint_suspend_failure.sql` after the
-base's `0086_reboot_deleted_owner_collection.sql`. Each slice that needs schema carries its own:
+which is `0089` or later: #850 took `migrations/0087_checkpoint_suspend_failure.sql` and #877
+took `migrations/0088_session_record_retention.sql`. Each slice that needs schema carries its own:
 
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);

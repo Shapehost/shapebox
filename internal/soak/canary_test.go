@@ -65,6 +65,7 @@ func TestStateCanaryCleanRunVerifiesEveryStep(t *testing.T) {
 	}
 	steps := map[string]int{}
 	plants := map[string]int{}
+	rotations := map[string]int{}
 	for _, e := range events {
 		switch e.Action {
 		case ActionCanaryVerify:
@@ -74,6 +75,11 @@ func TestStateCanaryCleanRunVerifiesEveryStep(t *testing.T) {
 			}
 		case ActionCanaryPlant:
 			plants[e.Step]++
+		case ActionCanaryRotate:
+			rotations[e.Step]++
+			if e.Machine == "" || e.Outcome != "success" {
+				t.Fatalf("rotate event %+v", e)
+			}
 		default:
 			if e.Step != "" {
 				t.Fatalf("non-canary event with step: %+v", e)
@@ -90,8 +96,17 @@ func TestStateCanaryCleanRunVerifiesEveryStep(t *testing.T) {
 			t.Fatalf("no plant after %s: %v", s, plants)
 		}
 	}
-	if plants["checkpoint_cycle"] != 0 || steps["create"] != 0 {
-		t.Fatalf("checkpoint_cycle must not re-plant and create must not verify: %v %v", plants, steps)
+	if plants["checkpoint_cycle"] != 0 || steps["create"] != 0 || rotations["create"] != 0 {
+		t.Fatalf("checkpoint_cycle must not re-plant and create must not verify or rotate: %v %v %v", plants, steps, rotations)
+	}
+	// Every successful verification is followed by exactly one rotation.
+	for _, s := range []string{"stop_start", "checkpoint_cycle", "snapshot_restore"} {
+		if rotations[s] != steps[s] {
+			t.Fatalf("after %s: %d verifications, %d rotations", s, steps[s], rotations[s])
+		}
+	}
+	if sl.Rotated != rotations["stop_start"]+rotations["checkpoint_cycle"]+rotations["snapshot_restore"] || sl.RotateFailures != 0 {
+		t.Fatalf("rotation counts %+v %v", sl, rotations)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -104,7 +119,7 @@ func TestStateCanaryCleanRunVerifiesEveryStep(t *testing.T) {
 		}
 	}
 	md := Markdown(rep)
-	if !strings.Contains(md, "## State-loss canaries") || !strings.Contains(md, "| state_loss |  | PASS |") {
+	if !strings.Contains(md, "## State-loss canaries") || !strings.Contains(md, "| state_loss |  | PASS |") || !strings.Contains(md, fmt.Sprintf("- Rotated: %d (failed: 0)", sl.Rotated)) {
 		t.Fatalf("markdown lacks the canary section:\n%s", md)
 	}
 }
@@ -273,9 +288,16 @@ func TestStateCanaryRestoreOfCleanSourceKeepsMarkers(t *testing.T) {
 	if source == nil || restored == nil || source.state != "stopped" || restored.state != "running" {
 		t.Fatalf("fleet after restore: %+v %+v", source, restored)
 	}
+	// The restored machine verified the snapshot's markers, then rotated
+	// them to a generation above the source's; the source keeps its own.
 	sc, rc := r.canaryOf(source), r.canaryOf(restored)
-	if len(rc.disk) != 2 || fmt.Sprint(rc.disk) != fmt.Sprint(sc.disk) || rc.ram == "" || rc.ram == sc.ram {
+	if len(rc.disk) != 2 || len(sc.disk) != 2 || rc.ram == "" || rc.ram == sc.ram || rc.gen <= sc.gen {
 		t.Fatalf("restored canary %+v source %+v", rc, sc)
+	}
+	for i, d := range rc.disk {
+		if d.path != sc.disk[i].path || d.sha == sc.disk[i].sha || d.gen <= sc.disk[i].gen || d.pend != nil {
+			t.Fatalf("restored marker %+v source %+v", d, sc.disk[i])
+		}
 	}
 	f.mu.Lock()
 	g := f.guests[restored.id]
@@ -286,7 +308,7 @@ func TestStateCanaryRestoreOfCleanSourceKeepsMarkers(t *testing.T) {
 			t.Fatalf("restored disk %s does not hold the source marker", d.path)
 		}
 	}
-	if g.ram[DefaultCanaryRAMDirectory] != rc.ram || !g.proc[rc.ram] {
+	if !fakeSame(g.ram[DefaultCanaryRAMDirectory], rc.ramFile.sha, "") || g.pid[DefaultCanaryRAMDirectory] != rc.ram || !g.proc[rc.ram] {
 		t.Fatalf("restored machine lacks its RAM canary: %+v", g)
 	}
 	if f.snapshots["s0002"] != "deleted" {
@@ -400,7 +422,7 @@ func TestCanaryKeptMachineGetsNoFurtherCommand(t *testing.T) {
 	r.Cfg.StateCanary = &StateCanary{}
 	r.Cfg.StateCanary.validate()
 	r.runAction(ctx, 1, "create")
-	if strings.Join(f.canaryLog, ",") != "disk-plant:m0001" {
+	if strings.Join(f.canaryLog, ",") != "disk-write:m0001" {
 		t.Fatalf("guest commands after the kept failure: %v", f.canaryLog)
 	}
 	var plants []Event
@@ -433,7 +455,8 @@ func TestCanaryKeptMachineGetsNoFurtherCommand(t *testing.T) {
 func TestCanaryExitCodesAndCategories(t *testing.T) {
 	for code, want := range map[int]string{
 		0: "", 80: "state_disk_missing", 81: "state_disk_changed", 82: "state_ram_missing", 83: "state_ram_changed",
-		84: "state_ram_process_lost", 85: "canary_unsupported", 1: "exec_nonzero", 2: "exec_nonzero", 79: "exec_nonzero", 86: "exec_nonzero", 127: "exec_nonzero",
+		84: "state_ram_process_lost", 85: "canary_unsupported", 86: "state_disk_rolled_back", 87: "state_ram_rolled_back",
+		1: "exec_nonzero", 2: "exec_nonzero", 79: "exec_nonzero", 88: "exec_nonzero", 127: "exec_nonzero",
 	} {
 		if got := errorCategory(canaryExitError(code)); got != want {
 			t.Fatalf("exit %d: %q, want %q", code, got, want)
@@ -454,6 +477,10 @@ func TestStateLossSummaryCounts(t *testing.T) {
 	ev := []Event{
 		{Action: ActionCanaryPlant, Outcome: "success"},
 		{Action: ActionCanaryPlant, Outcome: "failure", Error: "canary_unsupported"},
+		{Action: ActionCanaryRotate, Outcome: "success", Step: "stop_start"},
+		{Action: ActionCanaryRotate, Outcome: "success", Step: "checkpoint_cycle"},
+		{Action: ActionCanaryRotate, Outcome: "failure", Error: "exec_nonzero", Step: "checkpoint_cycle"},
+		{Action: ActionCanaryVerify, Outcome: "failure", Error: "state_ram_rolled_back", Step: "checkpoint_cycle", Machine: "m00003", Time: now},
 		{Action: ActionCanaryVerify, Outcome: "success", Step: "stop_start"},
 		{Action: ActionCanaryVerify, Outcome: "failure", Error: "timeout", Step: "stop_start"},
 		{Action: ActionCanaryVerify, Outcome: "failure", Error: "state_disk_changed", Step: "checkpoint_cycle", Machine: "m00002", Time: now},
@@ -461,19 +488,22 @@ func TestStateLossSummaryCounts(t *testing.T) {
 		{Action: "create", Outcome: "failure", Error: "state_disk_missing"},
 	}
 	s := stateLossOf(ev)
-	if s.Planted != 1 || s.PlantFailures != 1 || s.Verified != 1 || s.Unverified != 2 || len(s.Losses) != 1 || s.ByKind[StateDiskChanged] != 1 || s.ByStep["checkpoint_cycle"] != 1 || len(s.ByKind) != 1 {
+	if s.Planted != 1 || s.PlantFailures != 1 || s.Rotated != 2 || s.RotateFailures != 1 || s.Verified != 1 || s.Unverified != 2 || len(s.Losses) != 2 || s.ByKind[StateDiskChanged] != 1 || s.ByKind[StateRAMRolledBack] != 1 || s.ByStep["checkpoint_cycle"] != 2 || len(s.ByKind) != 2 || len(s.ByStep) != 1 {
 		t.Fatalf("%+v", s)
 	}
-	if l := s.Losses[0]; l.Machine != "m00002" || !l.Time.Equal(now) || l.Kind != StateDiskChanged {
+	if l := s.Losses[0]; l.Machine != "m00003" || !l.Time.Equal(now) || l.Kind != StateRAMRolledBack {
+		t.Fatalf("%+v", l)
+	}
+	if l := s.Losses[1]; l.Machine != "m00002" || !l.Time.Equal(now) || l.Kind != StateDiskChanged {
 		t.Fatalf("%+v", l)
 	}
 	info := RunInfo{StateCanary: true}
 	var rep Report
 	c := stateLossCheck(info, ev, &rep)
-	if c.Status != "fail" || c.Final != 1 || !strings.Contains(c.Detail, "verified=1 lost=1 unverified=2 planted=1 plant_failures=1; disk_changed=1") || rep.StateLoss == nil {
+	if c.Status != "fail" || c.Final != 2 || c.Detail != "verified=1 lost=2 unverified=2 planted=1 plant_failures=1 rotated=2 rotate_failures=1; disk_changed=1 ram_rolled_back=1" || rep.StateLoss == nil {
 		t.Fatalf("%+v", c)
 	}
-	c = stateLossCheck(info, ev[:3], &rep)
+	c = stateLossCheck(info, append(ev[:2:2], ev[6]), &rep)
 	if c.Status != "pass" || c.Final != 0 || strings.Contains(c.Detail, "no verification") {
 		t.Fatalf("%+v", c)
 	}
@@ -611,52 +641,75 @@ func shaHex(s string) string {
 func TestCanaryScriptDiskMarkers(t *testing.T) {
 	needShell(t)
 	p := filepath.Join(t.TempDir(), "nested", "dir", "marker")
-	if code := shellCanary(t, "disk-plant", p, "first"); code != 0 {
+	if code := shellCanary(t, "disk-write", p, "g1-first"); code != 0 {
 		t.Fatalf("plant: %d", code)
 	}
-	if code := shellCanary(t, "disk-plant", p, "content-1"); code != 0 {
-		t.Fatalf("re-plant: %d", code)
+	if code := shellCanary(t, "disk-write", p, "g2-second"); code != 0 {
+		t.Fatalf("rotate: %d", code)
 	}
-	if b, _ := os.ReadFile(p); string(b) != "content-1" {
+	if b, _ := os.ReadFile(p); string(b) != "g2-second" {
 		t.Fatalf("marker holds %q", b)
 	}
 	if _, err := os.Stat(p + ".tmp"); err == nil {
 		t.Fatal("temporary file left")
 	}
+	set := func(content string) func() { return func() { os.WriteFile(p, []byte(content), 0o600) } }
+	cur := shaHex("g2-second")
 	for _, tc := range []struct {
-		name  string
-		setup func()
-		hash  string
-		want  int
+		name     string
+		setup    func()
+		gen, sha string
+		alt      string
+		want     int
 	}{
-		{"intact", func() {}, shaHex("content-1"), 0},
-		{"wrong hash", func() {}, shaHex("content-2"), exitDiskChanged},
-		{"changed", func() { os.WriteFile(p, []byte("content-2"), 0o600) }, shaHex("content-1"), exitDiskChanged},
-		{"truncated", func() { os.WriteFile(p, nil, 0o600) }, shaHex("content-1"), exitDiskChanged},
-		{"missing", func() { os.Remove(p) }, shaHex("content-1"), exitDiskMissing},
-		{"directory", func() { os.Mkdir(p, 0o700) }, shaHex("content-1"), exitDiskMissing},
+		{"intact", func() {}, "2", cur, "-", 0},
+		{"intact with a pending rotation", func() {}, "2", cur, shaHex("g3-x"), 0},
+		{"pending rotation landed", func() {}, "1", shaHex("g1-first"), shaHex("g2-second"), 0},
+		{"alt is matched whole", func() {}, "1", shaHex("g1-first"), "0" + cur, exitDiskChanged},
+		{"alt prefix", func() {}, "1", shaHex("g1-first"), cur[:63], exitDiskChanged},
+		{"wrong hash, same generation", func() {}, "2", shaHex("g2-other"), "-", exitDiskChanged},
+		{"rolled back", set("g1-first"), "2", cur, "-", exitDiskRolledBack},
+		{"rolled back despite a pending rotation", set("g1-first"), "2", cur, shaHex("g3-x"), exitDiskRolledBack},
+		{"rolled back to generation 0", set("g0-zero"), "1", cur, "-", exitDiskRolledBack},
+		{"newer unknown generation", set("g3-third"), "2", cur, "-", exitDiskChanged},
+		{"same generation, other content", set("g2-forged"), "2", cur, "-", exitDiskChanged},
+		{"not a generation", set("content-2"), "2", cur, "-", exitDiskChanged},
+		{"empty generation", set("g-1"), "2", cur, "-", exitDiskChanged},
+		{"non-numeric generation", set("g1x-1"), "2", cur, "-", exitDiskChanged},
+		{"oversized generation", set("g1234567890123456789-1"), "2", cur, "-", exitDiskChanged},
+		// Both shells' [ accepts surrounding blanks and leading zeros in a
+		// number, so these pin the digit check and the length guard: content
+		// the harness never writes is changed, not rolled back.
+		{"blank in generation", set("g1 -1"), "2", cur, "-", exitDiskChanged},
+		{"zero-padded oversized generation", set("g0000000000000000001-1"), "2", cur, "-", exitDiskChanged},
+		{"no separator", set("g1"), "2", cur, "-", exitDiskChanged},
+		{"truncated", set(""), "2", cur, "-", exitDiskChanged},
+		{"missing", func() { os.Remove(p) }, "2", cur, "-", exitDiskMissing},
+		{"directory", func() { os.Mkdir(p, 0o700) }, "2", cur, "-", exitDiskMissing},
 	} {
 		tc.setup()
-		if code := shellCanary(t, "disk-verify", p, tc.hash); code != tc.want {
+		if code := shellCanary(t, "disk-verify", p, tc.gen, tc.sha, tc.alt); code != tc.want {
 			t.Fatalf("%s: exit %d, want %d", tc.name, code, tc.want)
 		}
 	}
 	// Operations run in order and stop at the first failure.
 	q := filepath.Join(t.TempDir(), "m")
-	if code := shellCanary(t, "disk-verify", q, shaHex("x"), "disk-plant", q, "x"); code != exitDiskMissing {
+	if code := shellCanary(t, "disk-verify", q, "1", shaHex("g1-x"), "-", "disk-write", q, "g1-x"); code != exitDiskMissing {
 		t.Fatalf("exit %d", code)
 	}
 	if _, err := os.Stat(q); err == nil {
 		t.Fatal("an operation after a failure ran")
 	}
-	if code := shellCanary(t, "disk-plant", q, "x", "disk-verify", q, shaHex("x")); code != 0 {
+	if code := shellCanary(t, "disk-write", q, "g1-x", "disk-verify", q, "1", shaHex("g1-x"), "-"); code != 0 {
 		t.Fatalf("plant then verify: %d", code)
 	}
-	if code := shellCanary(t, "bogus", q, "x"); code != 2 {
-		t.Fatalf("unknown op: %d", code)
+	for _, bad := range [][]string{{"bogus", q, "x"}, {"disk-verify", q, "1", shaHex("g1-x")}, {"disk-write", q}, {"ram-verify", q, "1", "s", "-"}, {"ram-plant", q, "t"}, {"ram-write", q}} {
+		if code := shellCanary(t, bad...); code != 2 {
+			t.Fatalf("%q: exit %d", bad, code)
+		}
 	}
-	if code := shellCanary(t, "disk-verify", q); code != 2 {
-		t.Fatalf("incomplete triple: %d", code)
+	if b, _ := os.ReadFile(q); string(b) != "g1-x" {
+		t.Fatalf("an incomplete operation changed the marker: %q", b)
 	}
 }
 
@@ -690,30 +743,64 @@ func TestCanaryScriptRAM(t *testing.T) {
 		}
 		return p
 	}
-	if code := shellCanary(t, "ram-plant", dir, "tok1"); code != 0 {
+	verify := func(gen, content, alt, token string) int {
+		return shellCanary(t, "ram-verify", dir, gen, shaHex(content), alt, token)
+	}
+	if code := shellCanary(t, "ram-plant", dir, "tok1", "g1-c1"); code != 0 {
 		t.Fatalf("plant: %d", code)
 	}
 	p := pidOf()
 	planted = append(planted, p)
+	if b, _ := os.ReadFile(filepath.Join(dir, "canary")); string(b) != "g1-c1" {
+		t.Fatalf("canary holds %q", b)
+	}
 	// The canary process left the exec's process group, which shellCanary
 	// killed, and survives it.
-	if code := shellCanary(t, "ram-verify", dir, "tok1"); code != 0 {
+	if code := verify("1", "g1-c1", "-", "tok1"); code != 0 {
 		t.Fatalf("verify after the exec group was killed: %d", code)
 	}
 	if pg, _ := syscall.Getpgid(p); pg != p {
 		t.Fatalf("canary process group %d, pid %d", pg, p)
 	}
-	if code := shellCanary(t, "ram-verify", dir, "tok2"); code != exitRAMChanged {
-		t.Fatalf("other token: %d", code)
+	if code := verify("1", "g1-other", "-", "tok1"); code != exitRAMChanged {
+		t.Fatalf("other content: %d", code)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "pid.new")); err == nil {
-		t.Fatal("pid.new left")
+	if code := verify("1", "g1-c1", "-", "tok2"); code != exitRAMProcessLost {
+		t.Fatalf("other process token: %d", code)
 	}
+	for _, f := range []string{"pid.new", "canary.tmp"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Fatalf("%s left", f)
+		}
+	}
+	// Rotation replaces the file; the process stays.
+	if code := shellCanary(t, "ram-write", dir, "g2-c2"); code != 0 {
+		t.Fatalf("rotate: %d", code)
+	}
+	if code := verify("2", "g2-c2", "-", "tok1"); code != 0 || pidOf() != p {
+		t.Fatalf("rotated canary: %d", code)
+	}
+	if code := verify("1", "g1-c1", shaHex("g2-c2"), "tok1"); code != 0 {
+		t.Fatalf("pending rotation that landed: %d", code)
+	}
+	// A resume from an older checkpoint brings back the older file.
+	os.WriteFile(filepath.Join(dir, "canary"), []byte("g1-c1"), 0o600)
+	if code := verify("2", "g2-c2", "-", "tok1"); code != exitRAMRolledBack {
+		t.Fatalf("rolled back: %d", code)
+	}
+	if code := verify("2", "g2-c2", shaHex("g3-c3"), "tok1"); code != exitRAMRolledBack {
+		t.Fatalf("rolled back with a pending rotation: %d", code)
+	}
+	os.WriteFile(filepath.Join(dir, "canary"), []byte("g3-c3"), 0o600)
+	if code := verify("2", "g2-c2", "-", "tok1"); code != exitRAMChanged {
+		t.Fatalf("newer unknown generation: %d", code)
+	}
+	os.WriteFile(filepath.Join(dir, "canary"), []byte("g2-c2"), 0o600)
 	syscall.Kill(-p, syscall.SIGKILL)
 	deadline := time.Now().Add(10 * time.Second)
 	code := 0
 	for time.Now().Before(deadline) {
-		if code = shellCanary(t, "ram-verify", dir, "tok1"); code == exitRAMProcessLost {
+		if code = verify("2", "g2-c2", "-", "tok1"); code == exitRAMProcessLost {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -721,34 +808,42 @@ func TestCanaryScriptRAM(t *testing.T) {
 	if code != exitRAMProcessLost {
 		t.Fatalf("killed process: %d", code)
 	}
-	if code := shellCanary(t, "ram-plant", dir, "tok3"); code != 0 {
+	// An older file is reported before the process check.
+	os.WriteFile(filepath.Join(dir, "canary"), []byte("g1-c1"), 0o600)
+	if code := verify("2", "g2-c2", "-", "tok1"); code != exitRAMRolledBack {
+		t.Fatalf("rolled back without process: %d", code)
+	}
+	if code := shellCanary(t, "ram-plant", dir, "tok3", "g5-c5"); code != 0 {
 		t.Fatalf("re-plant: %d", code)
 	}
 	p3 := pidOf()
 	planted = append(planted, p3)
-	if p3 == p || shellCanary(t, "ram-verify", dir, "tok3") != 0 {
+	if p3 == p || verify("5", "g5-c5", "-", "tok3") != 0 {
 		t.Fatalf("re-planted canary not verified (pid %d after %d)", p3, p)
 	}
 	// A pid file naming another process (this test) is not the canary.
 	os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
-	if code := shellCanary(t, "ram-verify", dir, "tok3"); code != exitRAMProcessLost {
+	if code := verify("5", "g5-c5", "-", "tok3"); code != exitRAMProcessLost {
 		t.Fatalf("foreign pid: %d", code)
 	}
 	// A path that resolves to the canary's /proc entry is still refused:
 	// the pid file must hold a plain number.
 	for _, bad := range []string{"", "abc\n", "1 2\n", "-1\n", "1/../" + strconv.Itoa(p3) + "\n", "self\n"} {
 		os.WriteFile(filepath.Join(dir, "pid"), []byte(bad), 0o600)
-		if code := shellCanary(t, "ram-verify", dir, "tok3"); code != exitRAMProcessLost {
+		if code := verify("5", "g5-c5", "-", "tok3"); code != exitRAMProcessLost {
 			t.Fatalf("pid file %q: %d", bad, code)
 		}
 	}
 	os.Remove(filepath.Join(dir, "pid"))
-	if code := shellCanary(t, "ram-verify", dir, "tok3"); code != exitRAMProcessLost {
+	if code := verify("5", "g5-c5", "-", "tok3"); code != exitRAMProcessLost {
 		t.Fatalf("missing pid file: %d", code)
 	}
 	os.Remove(filepath.Join(dir, "canary"))
-	if code := shellCanary(t, "ram-verify", dir, "tok3"); code != exitRAMMissing {
+	if code := verify("5", "g5-c5", "-", "tok3"); code != exitRAMMissing {
 		t.Fatalf("missing canary: %d", code)
+	}
+	if code := shellCanary(t, "ram-write", filepath.Join(dir, "absent"), "g6-c6"); code != 1 {
+		t.Fatalf("rotation into a missing directory: %d", code)
 	}
 	// A directory that is not tmpfs is refused before anything starts.
 	wd, _ := os.Getwd()
@@ -758,7 +853,7 @@ func TestCanaryScriptRAM(t *testing.T) {
 	}
 	defer os.RemoveAll(disk)
 	if fsType(t, disk) != "tmpfs" {
-		if code := shellCanary(t, "ram-plant", disk, "tok4"); code != exitNotTmpfs {
+		if code := shellCanary(t, "ram-plant", disk, "tok4", "g1-c"); code != exitNotTmpfs {
 			t.Fatalf("non-tmpfs: %d", code)
 		}
 		if _, err := os.Stat(filepath.Join(disk, "canary")); err == nil {
