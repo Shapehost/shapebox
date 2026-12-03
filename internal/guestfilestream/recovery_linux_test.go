@@ -688,7 +688,7 @@ func TestRecoveryLiveTransferBesideQuarantinedDeadOnes(t *testing.T) {
 	// A: committed, then the agent died while writing release.json.
 	a := engineCommand("1", []byte("aaa"))
 	a.Name = "a.bin"
-	a.ExpiresAt = time.Now().UTC().Add(5 * time.Second)
+	a.ExpiresAt = time.Now().UTC().Add(30 * time.Second)
 	ad := preparedPut(t, e, a, []byte("aaa"))
 	if _, err := e.Commit(ctx, a, ad); err != nil {
 		t.Fatal(err)
@@ -939,7 +939,7 @@ func TestRecoveryFailsClosedOnAmbiguousEntries(t *testing.T) {
 			ctx := context.Background()
 			data := []byte("abc")
 			c := engineCommand("1", data)
-			c.ExpiresAt = time.Now().UTC().Add(2 * time.Second)
+			c.ExpiresAt = time.Now().UTC().Add(30 * time.Second)
 			d := preparedPut(t, e, c, data)
 			dir := journalDir(root, c.TransferID)
 			tc.plant(t, dir, c)
