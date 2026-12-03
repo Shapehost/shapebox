@@ -884,7 +884,15 @@ def _gate(mode: str, conditions: List[Tuple[str, object]]):
     say('GATE_OK ' + mode)
 
 
-def gate_lab02(pins: Pins, raw: Dict[str, bytes], op: dict):
+def str_ts(value) -> datetime:
+    """ts() for a gate condition: a non-string fails the condition instead of stopping outside the gate."""
+    if type(value) is not str:
+        raise TypeError('time_type')
+    return ts(value)
+
+
+def gate_lab02(pins: Pins, raw: Dict[str, bytes], op: dict, cp_obs: dict):
+    """cp_obs is the d03-cp-observe summary; its observed_at is the CP snapshot's own."""
     a, o, t, cp = (json.loads(raw[n]) for n in ('absence-observation.json', 'observation.json', 'terminal.json', 'cp-acceptance.json'))
     fs = lambda: a['filesystem_61002']
     residue = sorted(pins.residue)
@@ -910,7 +918,9 @@ def gate_lab02(pins: Pins, raw: Dict[str, bytes], op: dict):
         ('cp', lambda: cp['primary_deleted'] is True and cp['peer_deleted'] is True and cp['remaining_machine_holds'] == 0 and cp['remaining_checkpoint_holds'] == 0),
         ('terminal_pins', lambda: t['validator_sha256'] == pins.validator_sha256 and t['receipt_input_sha256'] == pins.receipts_sha256),
         ('terminal_report', lambda: t['report_sha256'] == pins.report_sha256),
-        ('terminal_observed_at_is_earliest', lambda: ts(t['observed_at']) == min(ts(op['parent_observed_at']), ts(op['observed_at']), ts(a['observed_at']))),
+        ('cp_observed_at', lambda: str_ts(cp_obs['observed_at']) is not None),
+        ('terminal_observed_at_is_earliest', lambda: str_ts(t['observed_at']) == min(
+            str_ts(op['parent_observed_at']), str_ts(op['observed_at']), str_ts(a['observed_at']), str_ts(cp_obs['observed_at']))),
     ])
 
 
@@ -934,10 +944,10 @@ def gate_plan(pins: Pins, p: dict, terminal_raw: bytes, endpoint_raw: bytes):
     ])
 
 
-def gate_times(pins: Pins, t: dict, e: dict, op: dict, a: dict, now: datetime) -> float:
+def gate_times(pins: Pins, t: dict, e: dict, op: dict, a: dict, cp_obs: dict, now: datetime) -> float:
     t0 = ts(t['observed_at'])
     obs = {'parent': ts(op['parent_observed_at']), 'operator': ts(op['observed_at']),
-           'absence': ts(a['observed_at']), 'endpoint': ts(e['observed_at'])}
+           'absence': ts(a['observed_at']), 'cp': ts(cp_obs['observed_at']), 'endpoint': ts(e['observed_at'])}
     for k, v in obs.items():
         say('offset_%s %.3f' % (k, (v - t0).total_seconds()))
     elapsed = (now - t0).total_seconds()
@@ -1236,7 +1246,7 @@ def cmd_window(cfg: Config, pins: Pins, layout: Layout, tx: Transport) -> int:
     term = rep['terminal.json'][0]
     require(term['mode'] == 0o400 and term['nlink'] == 1 and (term['uid'], term['gid']) == layout.owner, 'terminal_file')
     say('lab02_stderr_bytes cp %d collector %d' % (rep['cp-window.stderr'][0]['size'], rep['collector.stderr'][0]['size']))
-    gate_lab02(pins, raw, op)
+    gate_lab02(pins, raw, op, cp)
 
     # 4.3 and 4.4 Endpoint: stage terminal.json, then the endpoint observer.
     mark('endpoint')
@@ -1285,7 +1295,7 @@ def cmd_window(cfg: Config, pins: Pins, layout: Layout, tx: Transport) -> int:
     # 5. The archive, exactly once.
     script = archive_payload(pins, layout, manifest_raw, terminal_sha, endpoint_sha)
     rec.write('archive-endpoint.sh', script)
-    gate_times(pins, json.loads(terminal_raw), e, op, json.loads(raw['absence-observation.json']), tx.now())
+    gate_times(pins, json.loads(terminal_raw), e, op, json.loads(raw['absence-observation.json']), cp, tx.now())
     rec.write('archive-dispatched', 'archive dispatched once\n', 0o400)
     mark('archive_dispatch')
     r = tx.endpoint(script, timeout=None, archive=True)
