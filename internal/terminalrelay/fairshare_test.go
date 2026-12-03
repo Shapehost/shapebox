@@ -746,3 +746,60 @@ func TestBRW81AdmittedRotatesProject(t *testing.T) {
 		t.Fatal("sole call of a project")
 	}
 }
+
+// An admitted call that ends before it is written (here its writer wait
+// times out) frees its slot to a waiting call at once, not at the next
+// unrelated answer or at the waiter's own bound.
+func TestBRW81UnwrittenCallFreesItsSlotAtOnce(t *testing.T) {
+	b, dial := fairBroker(t)
+	dial()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p := currentPeer(t, b)
+	// Hold the connection's writer: admitted calls wait for it, unsent.
+	p.writeGate <- struct{}{}
+	pendingCalls := func() int {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return len(p.pending)
+	}
+	short, stopShort := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer stopShort()
+	aDone := make(chan error, 1)
+	go func() { _, e := b.Call(short, "node-a", projectRequest(t, projA)); aDone <- e }()
+	bDone := make(chan error, 1)
+	go func() { _, e := b.Call(ctx, "node-a", projectRequest(t, projB)); bDone <- e }()
+	for pendingCalls() != 2 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("calls not admitted")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	cDone := make(chan error, 1)
+	go func() { _, e := b.Call(ctx, "node-a", projectRequest(t, projC)); cDone <- e }()
+	waitQueued(t, ctx, b, p, 1)
+	if e := <-aDone; !errors.Is(e, ErrUnavailable) {
+		t.Fatal("unwritten call", e)
+	}
+	// C takes A's slot within a short bound, while B still waits to write.
+	soon, stopSoon := context.WithTimeout(ctx, time.Second)
+	defer stopSoon()
+	waitQueued(t, soon, b, p, 0)
+	if n := pendingCalls(); n != 2 {
+		t.Fatal("pending", n)
+	}
+	// B and C end unsent at their bound, never stuck.
+	cancel()
+	for _, done := range []chan error{bDone, cDone} {
+		select {
+		case e := <-done:
+			if !errors.Is(e, ErrUnavailable) {
+				t.Fatal("unsent call", e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("call stuck")
+		}
+	}
+	<-p.writeGate
+}
