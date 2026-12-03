@@ -75,10 +75,19 @@ nothing. With the revoke undone, the same request (same key) is admitted.
 - `checkpoint_ordinary_recovery.go`;
 - `checkpoint_ordinary_recovery_repair.go`;
 - `checkpoint_ordinary_disposal_repair.go`;
-- `checkpoint_ordinary_cleanup_repair.go`.
+- `checkpoint_ordinary_cleanup_repair.go`;
+- `checkpoint_ordinary_resume_cleanup.go` (`CleanupOrdinaryResume`);
+- the transition admissions that lock the node row: `checkpoint_transition_admission.go`,
+  `checkpoint_transition_ambiguous.go`, `checkpoint_transition_ambiguous_disposal.go`,
+  `checkpoint_transition_disposal.go`, `checkpoint_transition_predecessor_disposal.go` and
+  `checkpoint_transition_observation.go` (found by the review of
+  [#898](https://github.com/ccycv/agents-cloud/pull/898), by `grep`, not reviewed per path).
 
 A later slice should check each one and apply the same helper where a node receipt is needed.
-(Reboot retirement and collection already read `revoked_at`.)
+(Reboot retirement and collection, and transition cleanup, collect and terminal, already read
+`revoked_at`.) `checkpoint_transition_cancel.go` (`CancelCheckpointTransition`) is, by its own
+comment, completed by the control plane alone from its own rows, so like the discovery cancel below
+it is a release path and must not get the refusal.
 
 `checkpoint_cancel.go` (`CancelCheckpointDiscovery`) must **not** get this refusal. It completes in
 the CP alone and releases the checkpoint reservation of a discovery that has no suspend command yet.
