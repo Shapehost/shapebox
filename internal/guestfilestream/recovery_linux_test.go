@@ -1018,3 +1018,50 @@ func TestTornPrefix(t *testing.T) {
 		}
 	}
 }
+
+// A commit record torn after its payload was published must not let the
+// transfer read as prepared: without the payload in the transfer, nothing
+// proves the publish did not happen, so the commit stays uncertain (BRW-37)
+// and Release and the sweep keep holding it.
+func TestRecoveryTornCommitAfterPublishStaysUncertain(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	data := bytes.Repeat([]byte("p"), 4096)
+	c := engineCommand("1", data)
+	d := preparedPut(t, e, c, data)
+	setFault(t, func(s string, n int) (int, error) {
+		if s == "committed.json:create" {
+			return -1, errStop
+		}
+		return -1, nil
+	})
+	if _, err := e.Commit(ctx, c, d); !errors.Is(err, ErrUncertain) {
+		t.Fatal("commit after publish", err)
+	}
+	fault = nil
+	target := filepath.Join(root, "workspace", c.Name)
+	if !exists(target) {
+		t.Fatal("publish did not happen")
+	}
+	dir := journalDir(root, c.TransferID)
+	if err := os.WriteFile(filepath.Join(dir, "commit.json"), []byte(`{"command":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := e.Lookup(ctx, c)
+	if err != nil || st.State != "uncertain" {
+		t.Fatal("torn commit after publish reads as", st.State, err)
+	}
+	var j *JournalError
+	if _, err = e.Commit(ctx, c, d); !errors.As(err, &j) || j.Kind != JournalDamaged {
+		t.Fatal("damaged transfer advanced", err)
+	}
+	if _, err = e.Release(ctx, c); err == nil {
+		t.Fatal("released a possibly published commit")
+	}
+	if err = e.Sweep(ctx, c.ExpiresAt.Add(Retention)); err == nil {
+		t.Fatal("sweep released a possibly published commit")
+	}
+	if !exists(dir) || exists(filepath.Join(dir, "release.json")) || !exists(target) {
+		t.Fatal("uncertain commit not held", names(t, dir))
+	}
+}
