@@ -279,8 +279,33 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"pending-evidence": func(t *testing.T, q string) {
-			if err := os.WriteFile(filepath.Join(q, RecoveryTornRecord+".intent.json.0000000000000000.json.pending"), []byte("{"), 0600); err != nil {
+		"odd-scratch": func(t *testing.T, q string) {
+			if err := os.WriteFile(filepath.Join(q, "evidence.json.pending"), []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"unknown-label": func(t *testing.T, q string) {
+			if err := os.WriteFile(filepath.Join(q, RecoveryTornRecord+".stray.0000000000000000.json.pending"), []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"moved-entry-changed": func(t *testing.T, q string) {
+			n, _ := strings.CutSuffix(evidenceFile(t, q), ".json")
+			if err := os.WriteFile(filepath.Join(q, n), []byte(`{"x`), 0600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"moved-entry-linked": func(t *testing.T, q string) {
+			n, _ := strings.CutSuffix(evidenceFile(t, q), ".json")
+			if err := os.Link(filepath.Join(q, n), filepath.Join(q, "..", "..", "link")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"data-for-dataless-kind": func(t *testing.T, q string) {
+			sum := sha256.Sum256(nil)
+			digest := hex.EncodeToString(sum[:])
+			base := plantEvidence(t, filepath.Dir(filepath.Dir(q)), id, RecoveryEmptyTransfer, "", nil, false, aged())
+			if err := os.WriteFile(filepath.Join(q, base), nil, 0600); err != nil || !strings.HasSuffix(base, digest[:16]) {
 				t.Fatal(err)
 			}
 		},
@@ -333,6 +358,19 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 			t.Fatal("junk in the quarantine", err)
 		}
 		if got := quarantined(t, root); !reflect.DeepEqual(got, []string{"junk"}) {
+			t.Fatal("prune", got)
+		}
+	})
+	t.Run("evidence-scratch", func(t *testing.T) {
+		e, root := engineFixture(t)
+		base := plantEvidence(t, root, id, RecoveryTornRecord, "commit.json", []byte(`{"c`), true, aged())
+		if err := os.WriteFile(filepath.Join(root, QuarantineDirectory, id, RecoveryTornPending+".intent.json.pending.0000000000000000.json.pending"), []byte("{"), 0600); err != nil || base == "" {
+			t.Fatal(err)
+		}
+		if err := e.pruneQuarantine(ctx, time.Now()); err != nil {
+			t.Fatal("interrupted evidence write blocks the prune", err)
+		}
+		if got := quarantined(t, root); len(got) != 0 {
 			t.Fatal("prune", got)
 		}
 	})

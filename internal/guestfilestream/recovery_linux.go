@@ -4,7 +4,6 @@ package guestfilestream
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -153,11 +152,7 @@ func (r *recovery) evidence(kind, entry string, size int64, sum string) (string,
 	if e != nil {
 		return "", e
 	}
-	label := entry
-	if label == "" {
-		label = "transfer"
-	}
-	base := kind + "." + label + "." + sum[:16]
+	base := quarantineName(kind, entry, sum)
 	want := RecoveryEvidence{Version: 1, TransferID: r.id, Entry: entry, Kind: kind, Size: size, ContentSHA256: sum}
 	if b, e := readEvidence(q, base+".json"); e == nil {
 		b.RecordedAt = time.Time{}
@@ -187,6 +182,14 @@ func (r *recovery) evidence(kind, entry string, size int64, sum string) (string,
 		return "", e
 	}
 	return base, nil
+}
+// quarantineName is the quarantine name of the evidence (plus ".json") and
+// of the moved entry for kind, entry and the entry's digest.
+func quarantineName(kind, entry, sum string) string {
+	if entry == "" {
+		entry = "transfer"
+	}
+	return kind + "." + entry + "." + sum[:16]
 }
 func readEvidence(dir int, name string) (RecoveryEvidence, error) {
 	var out RecoveryEvidence
@@ -390,35 +393,56 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 // damaged reports a transfer whose journal lost a final record to the
 // quarantine. Such a transfer may be looked up and released, never advanced.
 func damaged(root int, id string) (bool, error) {
+	hurt, _, e := quarantinedFinals(root, id)
+	return hurt, e
+}
+
+// explain types an untyped refusal of a transfer's status when its
+// commit.json was quarantined as torn. With the payload gone from the
+// transfer, the publish may have happened: the journal is inconsistent and
+// stays held, transfer and file, until a reviewed operator repair.
+func explain(root int, id string, err error) error {
+	var j *JournalError
+	if err == nil || errors.As(err, &j) || !errors.Is(err, ErrUncertain) {
+		return err
+	}
+	if _, commit, e := quarantinedFinals(root, id); e == nil && commit {
+		return &JournalError{id, "commit.json", JournalInconsistent}
+	}
+	return err
+}
+
+// quarantinedFinals reports whether any final record of id, and whether its
+// commit.json, was quarantined as torn.
+func quarantinedFinals(root int, id string) (hurt, commit bool, err error) {
 	top, e := openat(root, QuarantineDirectory, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if e == unix.ENOENT {
-		return false, nil
+		return false, false, nil
 	}
 	if e != nil {
-		return false, e
+		return false, false, e
 	}
 	defer unix.Close(top)
 	fd, e := openat(top, id, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if e == unix.ENOENT {
-		return false, nil
+		return false, false, nil
 	}
 	if e != nil {
-		return false, e
+		return false, false, e
 	}
 	defer unix.Close(fd)
-	list, e := entries(fd, maxQuarantineEntries)
+	list, e := entries(fd, 2*maxQuarantineEntries)
 	if e != nil {
-		return true, e
+		return true, false, e
 	}
 	for _, v := range list {
 		if strings.HasPrefix(v.Name(), RecoveryTornRecord+".") {
-			return true, nil
+			hurt = true
+			commit = commit || strings.HasPrefix(v.Name(), RecoveryTornRecord+".commit.json.")
 		}
 	}
-	return false, nil
+	return hurt, commit, nil
 }
-
-func (e *Engine) pruneQuarantine(ctx context.Context, now time.Time) error { return nil }
 
 func never(*Command) bool { return false }
 
