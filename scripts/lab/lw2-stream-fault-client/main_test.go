@@ -42,6 +42,7 @@ func TestParseAcceptsOnlyExactModeShapes(t *testing.T) {
 		args("--mode", "j2-stage", "--request", project, "--input", "/x/in", "--name", "lw2-j2-0123456789abcdef"),
 		args("--mode", "j2-commit", "--transfer", project),
 		args("--mode", "j2-status", "--transfer", project),
+		args("--mode", "j2-release", "--transfer", project),
 	}
 	for _, a := range good {
 		if _, e := parse(a); e != nil {
@@ -60,6 +61,8 @@ func TestParseAcceptsOnlyExactModeShapes(t *testing.T) {
 		args("--mode", "j2-stage", "--request", "short", "--input", "/x/in", "--name", "lw2-j2-0123456789abcdef"),
 		args("--mode", "j2-stage", "--request", project, "--input", "/x/in", "--name", "../etc"),
 		args("--mode", "j2-commit", "--transfer", project, "--name", "lw2-j2-0123456789abcdef"),
+		args("--mode", "j2-release", "--transfer", "short"),
+		args("--mode", "j2-release", "--transfer", project, "--input", "/x/in"),
 		args("--mode", "other"),
 		append(args("--mode", "u1", "--run", "lw2-run-0001"), "stray"),
 		{"--mode", "u1", "--run", "lw2-run-0001", "--origin", "https://example.com:443", "--ca-file", "/x", "--state-dir", "/x", "--project", project, "--machine", machine},
