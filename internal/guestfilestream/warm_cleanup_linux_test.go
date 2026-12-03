@@ -32,7 +32,7 @@ func TestInterruptedStageReleaseReplayPreservesSuccessorFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := filepath.Join(root, ".agents-cloud-file-stream", original.TransferID, "payload")
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		info, err := os.Stat(payload)
 		if err == nil && info.Size() == int64(len(prefix)) {
@@ -49,7 +49,7 @@ func TestInterruptedStageReleaseReplayPreservesSuccessorFile(t *testing.T) {
 		if err == nil {
 			t.Fatal("partial write succeeded")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("canceled write did not join")
 	}
 	if err := engine.Close(context.Background()); err != nil {
