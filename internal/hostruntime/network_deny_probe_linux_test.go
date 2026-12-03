@@ -320,7 +320,7 @@ func claimPolicyDigest() string {
 // so every recorded policy fingerprint, is byte-identical to the base
 // (0ce9c9d1) digest below.
 func TestDenyProbeLeavesClaimPolicyUnchanged(t *testing.T) {
-	const base = "SEC59_BASE_POLICY_DIGEST"
+	const base = "0220c5693b7aa2ed841004c79f7f99e7ae47b120c5cb9daec5db6d45ef930f2b"
 	if got := claimPolicyDigest(); got != base {
 		t.Fatal("claim policy text changed", got)
 	}
