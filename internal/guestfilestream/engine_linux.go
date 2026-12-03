@@ -335,21 +335,8 @@ func (s *session) inspect(abandon func(*Command) bool) (Status, bool, error) {
 	if e != nil || out.State == "absent" {
 		return out, false, e
 	}
-	hurt, commitLost, e := damaged(s.root, s.command.TransferID)
-	if e != nil || !commitLost || out.State != "prepared" {
-		return out, hurt, e
-	}
-	// Without commit.json the journal reads "prepared", but the publish may
-	// have happened. Only the allocated payload, still in the transfer, proves
-	// it did not; otherwise the commit stays uncertain and held (BRW-37).
-	allocated, e := s.read("allocated.json")
-	if e != nil {
-		return out, hurt, e
-	}
-	if allocated.Identity == nil || matchName(s.transfer, "payload", *allocated.Identity) != nil {
-		out.State = "uncertain"
-	}
-	return out, hurt, nil
+	hurt, e := damaged(s.root, s.command.TransferID)
+	return out, hurt, e
 }
 
 // journalOr keeps a JournalError and replaces any other error with fallback.
