@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"net/http"
@@ -54,6 +55,34 @@ func TestTerminalBrowserFrameCannotChooseIdentityOrLease(t *testing.T) {
 	for _, f := range []terminalFrame{{Op: "read", MaxBytes: guestpty.MaxReadBytes + 1}, {Op: "input", Sequence: 1, Data: make([]byte, guestpty.MaxInputBytes+1)}, {Op: "resize", Rows: 513, Cols: 80, Sequence: 1}, {Op: "close", Data: []byte("x")}, {Op: "open", Sequence: 1}, {Op: "unknown"}} {
 		if _, e := f.request(r, lease); e == nil {
 			t.Fatal("invalid browser frame accepted", f.Op)
+		}
+	}
+}
+
+// BRW-81: a PTY call refused for the project's own waiting calls closes
+// 4429 capacity; one that found no free node call slot in time closes
+// node_timeout, like a node that did not answer, so a node busy with other
+// projects' calls is never revealed; every other relay failure stays
+// node_unavailable. None of the reasons names a scope or another tenant.
+func TestTerminalCallFailureRevealsOnlyOwnLoad(t *testing.T) {
+	for _, tc := range []struct {
+		e    error
+		want streamClose
+	}{
+		{terminalrelay.ErrBusy, closeCapacity},
+		{terminalrelay.ErrWaitTimeout, closeNodeTimeout},
+		{terminalrelay.ErrUnavailable, closeNodeUnavailable},
+		{terminalrelay.ErrUnknown, closeNodeUnavailable},
+		{terminalrelay.ErrInvalid, closeNodeUnavailable},
+		{noderelay.ErrReconnecting, closeNodeUnavailable},
+	} {
+		if got := terminalCallFailure(tc.e); got != tc.want {
+			t.Fatal(tc.e, got, tc.want)
+		}
+	}
+	for _, reason := range []streamClose{closeCapacity, closeNodeTimeout} {
+		if strings.Contains(reason.Reason, "project") || strings.Contains(reason.Reason, "global") || strings.Contains(reason.Reason, "node_busy") {
+			t.Fatal("close reason names a scope", reason)
 		}
 	}
 }
