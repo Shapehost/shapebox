@@ -489,3 +489,35 @@ func TestRecoveryTornCommitAfterPublishIsTyped(t *testing.T) {
 		t.Fatal("uncertain commit not held")
 	}
 }
+
+// Only a quarantined commit.json is reported as the inconsistent record: a
+// different torn final record after the publish keeps the untyped refusal
+// rather than naming the wrong entry.
+func TestRecoveryOtherTornFinalAfterPublishIsNotCommit(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	data := bytes.Repeat([]byte("p"), 4096)
+	c := engineCommand("1", data)
+	d := preparedPut(t, e, c, data)
+	setFault(t, func(s string, n int) (int, error) {
+		if s == "committed.json:create" {
+			return -1, errStop
+		}
+		return -1, nil
+	})
+	if _, err := e.Commit(ctx, c, d); !errors.Is(err, ErrUncertain) {
+		t.Fatal("commit after publish", err)
+	}
+	fault = nil
+	if err := os.WriteFile(filepath.Join(journalDir(root, c.TransferID), "prepared.json"), []byte(`{"command":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Lookup(ctx, c)
+	var j *JournalError
+	if !errors.Is(err, ErrUncertain) || errors.As(err, &j) {
+		t.Fatal("torn prepared.json after publish", err)
+	}
+	if got := evidenceKinds(t, root, c.TransferID); !reflect.DeepEqual(got, []string{RecoveryTornRecord + ":prepared.json"}) {
+		t.Fatal("evidence", got)
+	}
+}
