@@ -803,3 +803,85 @@ func TestBRW81UnwrittenCallFreesItsSlotAtOnce(t *testing.T) {
 	}
 	<-p.writeGate
 }
+
+// A waiting call whose connection is cancelled before the broker removes it
+// (a failed periodic identity check, the drain bound) fails unsent like a
+// lost connection, never as the wait timeout (a stream would close
+// node_timeout instead of node_unavailable).
+func TestBRW81WaiterEndsWhenConnectionCancelled(t *testing.T) {
+	b, dial := fairBroker(t)
+	c := dial()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := currentPeer(t, b)
+	go b.Call(ctx, "node-a", projectRequest(t, projA))
+	if _, e := ReadRequest(ctx, c); e != nil {
+		t.Fatal(e)
+	}
+	waiting := make(chan error, 1)
+	go func() { _, e := b.Call(ctx, "node-a", projectRequest(t, projA)); waiting <- e }()
+	waitQueued(t, ctx, b, p, 1)
+	// Cancelled while the broker is locked: the waiter sees its connection
+	// end before remove can wake it.
+	b.mu.Lock()
+	p.cancel()
+	time.Sleep(50 * time.Millisecond)
+	b.mu.Unlock()
+	select {
+	case e := <-waiting:
+		if !errors.Is(e, noderelay.ErrReconnecting) || errors.Is(e, ErrWaitTimeout) {
+			t.Fatal(e)
+		}
+	case <-ctx.Done():
+		t.Fatal("waiter kept after its connection was cancelled")
+	}
+}
+
+// A waiting call that gives up wakes the calls behind it: a slot it was
+// ahead for may now go to them.
+func TestBRW81LeavingWaiterWakesOthers(t *testing.T) {
+	projD := strings.Repeat("d", 32)
+	b, dial := fairBroker(t)
+	c := dial()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := currentPeer(t, b)
+	// A and B fill the window; the node does not answer them.
+	for _, project := range []string{projA, projB} {
+		go b.Call(ctx, "node-a", projectRequest(t, project))
+		if _, e := ReadRequest(ctx, c); e != nil {
+			t.Fatal(e)
+		}
+	}
+	quitCtx, quit := context.WithCancel(ctx)
+	defer quit()
+	go b.Call(quitCtx, "node-a", projectRequest(t, projC))
+	waitQueued(t, ctx, b, p, 1)
+	admitted := make(chan error, 1)
+	go func() { _, e := b.Call(ctx, "node-a", projectRequest(t, projD)); admitted <- e }()
+	waitQueued(t, ctx, b, p, 2)
+	// B's slot frees without a wake-up (as when C's departure races the
+	// wake-up that freed it), so only C's departure can wake D.
+	b.mu.Lock()
+	for id, item := range p.pending {
+		if requestProject(item.request) == projB {
+			delete(p.pending, id)
+			b.count--
+			item.done <- result{err: ErrUnknown}
+		}
+	}
+	b.mu.Unlock()
+	quit()
+	readCtx, readStop := context.WithTimeout(ctx, 2*time.Second)
+	q, e := ReadRequest(readCtx, c)
+	readStop()
+	if e != nil || requestProject(q) != projD {
+		t.Fatal("call behind a departed waiter not admitted", e)
+	}
+	if e = WriteResponse(ctx, c, response(q)); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-admitted; e != nil {
+		t.Fatal(e)
+	}
+}
