@@ -7,11 +7,14 @@ the lab02 tool is `cmd/lab-m5-purge` (`internal/m5purge`). Each lab02 payload
 takes `TEARDOWN=m-a` (the M-A abandon teardown, anchors `m5-20261120`; its
 part L ran on 22 November), `TEARDOWN=m-b` (the M-B abandon teardown of
 the W2′ install, anchors `m5-20261122`, bound with its exact rows; its part
-L ran on 24 November) or `TEARDOWN=m-c` (the M-C abandon teardown of the W2″
+L ran on 24 November), `TEARDOWN=m-c` (the M-C abandon teardown of the W2″
 install on r4's accept-loss route, anchors `m5-20261127`, bound with its
 exact rows: no `lab-fs` in the data anchor, nothing of the lab filesystem
-to purge); `TEARDOWN=w6` refuses until the W6 binding (the REV_S4
-reinstall's) is pinned. While `PURGE_SHA` is `<pinned at merge>` (after a binding change,
+to purge; its part L ran on 30 November) or `TEARDOWN=m-d` (the M-D abandon
+teardown of the W2‴ install, anchors `m5-20261130`, bound with its exact
+rows and two required lab files that plan lists and refuses without);
+`TEARDOWN=w6` refuses until the W6 binding (the REV_S5 reinstall's) is
+pinned. While `PURGE_SHA` is `<pinned at merge>` (after a binding change,
 before its pins PR) `purge-stage.sh WHAT=binary` and `purge-run.sh` refuse.
 
 | Payload | Effect | What it does |

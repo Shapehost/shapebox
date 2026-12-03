@@ -25,7 +25,17 @@ func main() {
 	}
 }
 
-const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA --loss-decision-sha256 SHA] | apply --manifest-sha256 SHA [--abandon NAME --accepted-boot-id ID --boot-acceptance-sha256 SHA --loss-decision-sha256 SHA] | parent-compare --before FILE --after FILE"
+const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME [--accepted-boot-id ID --boot-acceptance-sha256 SHA [--loss-decision-sha256 SHA]]] | apply --manifest-sha256 SHA [--abandon NAME [--accepted-boot-id ID --boot-acceptance-sha256 SHA [--loss-decision-sha256 SHA]]] | parent-compare --before FILE --after FILE (the accepted boot and the loss decision: a post-reset shape only)"
+
+// newEnv binds the teardown to the real lab host; tests replace it with a
+// fake tree. Every argument check runs before it is called.
+var newEnv = func() (*m3teardown.Env, error) {
+	host, err := m3teardown.NewHost()
+	if err != nil {
+		return nil, err
+	}
+	return m3teardown.Production(host), nil
+}
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -40,9 +50,9 @@ func run(args []string, out io.Writer) error {
 	manifest := flags.String("manifest-sha256", "", "reviewed manifest sha256")
 	before := flags.String("before", "", "parent observation before teardown")
 	after := flags.String("after", "", "parent observation after teardown")
-	acceptedBoot := flags.String("accepted-boot-id", "", "the post-reset shape's run boot, accepted in writing by the coordinator (runbook M-C post-reset route, MC-R.1); --abandon only")
-	acceptance := flags.String("boot-acceptance-sha256", "", "the SHA-256 of the coordinator's written acceptance of --accepted-boot-id; --abandon only")
-	lossDecision := flags.String("loss-decision-sha256", "", "the SHA-256 of the recorded user decision accepting the lab image's loss (runbook M-C post-reset route, accept-loss route); --abandon only")
+	acceptedBoot := flags.String("accepted-boot-id", "", "the post-reset shape's run boot, accepted in writing by the coordinator (runbook M-C post-reset route, MC-R.1); a post-reset abandon shape only")
+	acceptance := flags.String("boot-acceptance-sha256", "", "the SHA-256 of the coordinator's written acceptance of --accepted-boot-id; a post-reset abandon shape only")
+	lossDecision := flags.String("loss-decision-sha256", "", "the SHA-256 of the recorded user decision accepting the lab image's loss (runbook M-C post-reset route, accept-loss route); its accept-loss route only")
 	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-D: w5ppp-i5; M-A's w3c-f4, M-B's w5-i2 and M-C's w3pp-e4 and w3pp-e4-cold are records); binds m3teardown.CurrentM5Abandon")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid arguments")
@@ -61,9 +71,9 @@ func run(args []string, out io.Writer) error {
 		m3teardown.Use(m3teardown.CurrentM5)
 	}
 	// The post-reset shape's boot is a recorded runtime decision, not a pin:
-	// plan and apply of the bound abandon shape take the accepted boot and
-	// its acceptance digest (both or neither); AcceptBoot refuses them for
-	// every shape that runs on its pinned boot.
+	// plan and apply of an abandon shape with a post-reset (cold) form take
+	// the accepted boot and its acceptance digest (both or neither);
+	// AcceptBoot refuses them for every shape that runs on its pinned boot.
 	if set["accepted-boot-id"] || set["boot-acceptance-sha256"] {
 		if !set["accepted-boot-id"] || !set["boot-acceptance-sha256"] {
 			return errors.New("--accepted-boot-id and --boot-acceptance-sha256 go together")
@@ -85,12 +95,20 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 	}
+	// The run inputs plan and apply require, from the same rule AcceptBoot
+	// and AcceptLoss refuse by (TakesAcceptedBoot, TakesLossDecision): the
+	// accepted-boot pair only for a shape with a post-reset form (M-C's
+	// w3pp-e4-cold), the loss decision only for its accept-loss route. Every
+	// other abandon shape (w3c-f4, w5-i2, w3pp-e4, M-D's w5ppp-i5) and the
+	// success path run on their pinned boot and take neither: M-D's r4
+	// (dd5c5150…) required the pair for every --abandon, so its w5ppp-i5
+	// plan could never parse.
 	boots := []string(nil)
-	if set["abandon"] {
-		boots = []string{"accepted-boot-id", "boot-acceptance-sha256"}
-		if m3teardown.CurrentM5Abandon.M5.Abandon.Cold != nil && m3teardown.CurrentM5Abandon.M5.Abandon.Cold.AcceptLoss {
-			boots = append(boots, "loss-decision-sha256")
-		}
+	if m3teardown.TakesAcceptedBoot() {
+		boots = append(boots, "accepted-boot-id", "boot-acceptance-sha256")
+	}
+	if m3teardown.TakesLossDecision() {
+		boots = append(boots, "loss-decision-sha256")
 	}
 	only := func(required []string, optional ...string) error {
 		want := map[string]bool{}
@@ -151,11 +169,10 @@ func run(args []string, out io.Writer) error {
 	default:
 		return errors.New("unknown mode")
 	}
-	host, err := m3teardown.NewHost()
+	env, err := newEnv()
 	if err != nil {
 		return err
 	}
-	env := m3teardown.Production(host)
 	if mode == "plan" {
 		m3teardown.PrintAllowlist(out)
 		sha, m, err := env.Plan(ctx, m3teardown.PlanOptions{BootID: *boot, Revocation: *revocation, Database: *database})

@@ -21,7 +21,7 @@ import (
 var (
 	routeClasses     = []string{"health", "static", "auth", "node", "admin", "project", "events", "websocket"}
 	streamingClasses = []string{"events", "websocket"}
-	backgroundLoops  = []string{"exec_private_purge", "exec_job_private_purge", "file_private_purge", "idle_reconcile", "metrics_snapshot"}
+	backgroundLoops  = []string{"exec_private_purge", "exec_job_private_purge", "file_private_purge", "idle_reconcile", "session_record_retention", "metrics_snapshot"}
 	capacityKinds    = []string{"vcpu", "memory_mib", "disk_mib"}
 )
 

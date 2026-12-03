@@ -40,11 +40,11 @@ G11B_FILES = {
     'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '86812892'),
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
     'scripts/lab/m5_lab02/README.md': ('G5', '7ae4f376'),                    # #787 (W3″ E.4 suspend observer)
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', 'e7abe3ec'),              # #783 (REV_S3 step 9)
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', '81e50b69'),              # #875 (M-D; earlier #783, REV_S3 step 9)
     'scripts/lab/m5_lab02/observe-suspend.sh': ('G5', '7ae4f376'),
     'scripts/lab/test_m5_lab02_observe_suspend.py': ('G5', '7ae4f376'),
-    'scripts/lab/m5_lab02/observe-transition.sh': ('G5', 'awaiting'),         # M-D (#875): its pins PR names the merge
-    'scripts/lab/test_m5_lab02_observe_transition.py': ('G5', 'awaiting'),
+    'scripts/lab/m5_lab02/observe-transition.sh': ('G5', '81e50b69'),         # #875 (M-D)
+    'scripts/lab/test_m5_lab02_observe_transition.py': ('G5', '81e50b69'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
@@ -106,10 +106,9 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # and the test's pins section only); its pins PR filled those two rows at #799's merge 254175f3 (the new
 # TOOL_SHA), so the set is empty again.
 # M-D (#875, 30 November) adds the M-D.1 transition-launch observer (observe-transition.sh) and its
-# tests, two new G5 files, and adds it to the common G5 tests (test_m5_lab02_observe.py); the combined pins PR after M-D's merge fills both rows, names the merge here
-# and in the G5 gap row, and empties the set again.
-AWAITING_PINS = frozenset({'scripts/lab/m5_lab02/observe-transition.sh', 'scripts/lab/test_m5_lab02_observe_transition.py',
-                           'scripts/lab/test_m5_lab02_observe.py'})
+# tests, two new G5 files, and adds it to the common G5 tests (test_m5_lab02_observe.py); the combined pins PR after M-D's merge filled the three rows
+# at #875's merge 81e50b69, named that merge here and in the G5 gap row, so the set is empty again.
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 

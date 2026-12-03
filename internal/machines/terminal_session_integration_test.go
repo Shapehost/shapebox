@@ -324,25 +324,5 @@ func TestTerminalEpochAndPhaseProofRemainBoundToOriginalOpen(t *testing.T) {
 	}
 }
 
-func TestTerminalProjectLimitIncludesClosedMetadata(t *testing.T) {
-	s, db, ctx, _, start, _ := execStoreFixture(t)
-	p := terminalTestPrincipal(t, db, ctx, "operator")
-	r, _, e := s.CreateTerminal(ctx, p, execProject, start.MachineID, "quota-original", terminalTestSpec())
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e = s.CloseTerminal(ctx, p, execProject, start.MachineID, r.ID); e != nil {
-		t.Fatal(e)
-	}
-	_, e = db.ExecContext(ctx, `INSERT INTO terminal_sessions(id,open_id,project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,start_command_sha256,assignment_id,node_generation_sha256,machine_generation,assignment_epoch,open_spec,phase,request_key,request_sha256,created_at,expires_at)
- SELECT md5('terminal-id-'||i::text),md5('terminal-open-'||i::text),project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,start_command_sha256,assignment_id,node_generation_sha256,machine_generation,assignment_epoch,open_spec,'closed','quota-fill-'||i::text,request_sha256,created_at,expires_at FROM terminal_sessions CROSS JOIN generate_series(1,1023) i WHERE id=$1`, r.ID)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, _, e = s.CreateTerminal(ctx, p, execProject, start.MachineID, "quota-over", terminalTestSpec()); !errors.Is(e, ErrQuotaExceeded) {
-		t.Fatal("closed metadata bypassed project bound", e)
-	}
-	if _, replayed, e := s.CreateTerminal(ctx, p, execProject, start.MachineID, "quota-original", terminalTestSpec()); e != nil || !replayed {
-		t.Fatal("quota blocked existing replay", e)
-	}
-}
+// The project bound counts live sessions only (BRW-05); see
+// session_retention_integration_test.go.

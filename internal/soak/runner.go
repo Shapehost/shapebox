@@ -69,8 +69,11 @@ type fleet struct {
 	mu        sync.Mutex
 	machines  map[string]*fleetMachine
 	snapshots map[string]string // snapshot ID -> machine ID
-	pending   int
-	ordinal   int
+	// snapCanary holds, per tracked snapshot, the canary record its machine
+	// had when it was taken (only with state_canary).
+	snapCanary map[string]*machineCanary
+	pending    int
+	ordinal    int
 }
 
 func (f *fleet) reserveCreate(max int) bool {
@@ -453,7 +456,7 @@ func (r *Runner) actAs(ctx context.Context, worker int, label, apiAction string,
 	if err == nil {
 		if apiAction == "stop" {
 			// A stop loses RAM whatever follows; no RAM canary survives it.
-			r.setCanary(m, func(c *machineCanary) { c.ram = "" })
+			r.setCanary(m, func(c *machineCanary) { c.ram, c.ramFile = "", marker{} })
 		}
 		state, err = r.wait(ctx, m.id, start, target...)
 	}
@@ -593,7 +596,7 @@ func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
 
 // snapshotRestore stops a machine if needed, snapshots it, restores the
 // snapshot into a new machine (which counts against max_machines), verifies
-// the source's disk markers there and deletes the snapshot. The source stays
+// there the disk markers the snapshot captured and deletes the snapshot. The source stays
 // stopped; the restored machine joins the fleet.
 func (r *Runner) snapshotRestore(ctx context.Context, w int) bool {
 	if !r.fleet.reserveCreate(r.Cfg.MaxMachines) {
@@ -624,7 +627,7 @@ func (r *Runner) snapshotRestore(ctx context.Context, w int) bool {
 			r.fleet.observe(n, state)
 			r.record(w, "snapshot_restore", n, op, start, err)
 			if err == nil {
-				r.afterRestore(ctx, w, m, n)
+				r.afterRestore(ctx, w, id, n)
 			}
 			r.fleet.release(n, firstNonEmpty(state, "unknown"), false)
 		}
@@ -673,10 +676,17 @@ func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
 // returned (and tracked for the drain) whenever the API admitted one.
 func (r *Runner) createSnapshot(ctx context.Context, w int, m *fleetMachine) (string, error) {
 	start := time.Now()
+	captured := r.captureSnapshot(m)
 	id, op, err := r.API.CreateSnapshot(ctx, m.id)
 	if err == nil {
 		r.fleet.mu.Lock()
 		r.fleet.snapshots[id] = m.id
+		if captured != nil {
+			if r.fleet.snapCanary == nil {
+				r.fleet.snapCanary = map[string]*machineCanary{}
+			}
+			r.fleet.snapCanary[id] = captured
+		}
 		r.fleet.mu.Unlock()
 		err = r.waitSnapshot(ctx, id, "ready")
 	}
@@ -698,6 +708,7 @@ func (r *Runner) deleteSnapshot(ctx context.Context, w int, m *fleetMachine, id 
 	if err == nil {
 		r.fleet.mu.Lock()
 		delete(r.fleet.snapshots, id)
+		delete(r.fleet.snapCanary, id)
 		r.fleet.mu.Unlock()
 	}
 }
@@ -758,6 +769,7 @@ func (r *Runner) drain(ctx context.Context) int {
 			// owner be kept later in the drain (preserved.json lists them).
 			r.fleet.mu.Lock()
 			delete(r.fleet.snapshots, s.id)
+			delete(r.fleet.snapCanary, s.id)
 			r.fleet.mu.Unlock()
 		}
 		if err != nil && (s.owner == nil || !r.fleet.isKept(s.owner)) {
