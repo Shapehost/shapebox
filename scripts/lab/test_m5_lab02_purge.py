@@ -49,6 +49,12 @@ MC_STAGE = '/opt/agents-cloud-lab/m5-purge-' + MC_ARCHIVE
 MC_TSTATE = '/opt/agents-cloud-lab/m5-teardown-20261127/state'
 MC_ANCHORS = tuple(a.replace(ARCHIVE, MC_ARCHIVE) for a in ANCHORS)
 MC_MANIFEST = '6eb82ab6d99d91d82632176b05bdfc157e59f17ede0fbaf621ca5a3c0ca3e169'
+# The M-D binding (internal/m5purge MD): the W2‴ install's anchors and teardown state.
+MD_ARCHIVE = 'm5-20261130'
+MD_STAGE = '/opt/agents-cloud-lab/m5-purge-' + MD_ARCHIVE
+MD_TSTATE = '/opt/agents-cloud-lab/m5-teardown-20261130/state'
+MD_ANCHORS = tuple(a.replace(ARCHIVE, MD_ARCHIVE) for a in ANCHORS)
+MD_MANIFEST = 'b82495821af3a8c45ede5445c7121a2cd87119f1dbe8b1580ab386bd0bf7c8cc'
 
 
 def load(name, path):
@@ -129,8 +135,8 @@ class PayloadValidation(unittest.TestCase):
         # M-A's anchors are not M-B's, and the reverse.
         self.assert_refused(send('purge-run.sh', dict(good['purge-run.sh'], ANCHORS=','.join(ANCHORS))), 'ANCHORS must be prepended')
         self.assert_refused(send('purge-run.sh', dict(VALID['purge-run.sh'], ANCHORS=','.join(MB_ANCHORS))), 'ANCHORS must be prepended')
-        for bad in ('M-B', 'm-b;id', 'mb', 'm-b ', 'm-d', 'M-C', 'mc'):
-            self.assert_refused(send('purge-observe.sh', {'TEARDOWN': bad, 'WHEN': 'after'}), 'TEARDOWN must be prepended as m-a, m-b, m-c or w6')
+        for bad in ('M-B', 'm-b;id', 'mb', 'm-b ', 'm-e', 'M-C', 'mc', 'M-D', 'md'):
+            self.assert_refused(send('purge-observe.sh', {'TEARDOWN': bad, 'WHEN': 'after'}), 'TEARDOWN must be prepended as m-a, m-b, m-c, m-d or w6')
 
     def test_m_c_values_reach_only_the_host_check_with_its_own_anchors(self):
         good = {'purge-stage.sh': {'TEARDOWN': 'm-c', 'WHAT': 'binary'},
@@ -147,7 +153,23 @@ class PayloadValidation(unittest.TestCase):
         mb_run = {'TEARDOWN': 'm-b', 'ACTION': 'plan', 'MANIFEST_SHA': MB_MANIFEST, 'ANCHORS': ','.join(MC_ANCHORS)}
         self.assert_refused(send('purge-run.sh', mb_run), 'ANCHORS must be prepended')
         for bad in ('m-c;id', 'm-c ', 'm_c'):
-            self.assert_refused(send('purge-stage.sh', {'TEARDOWN': bad, 'WHAT': 'binary'}), 'TEARDOWN must be prepended as m-a, m-b, m-c or w6')
+            self.assert_refused(send('purge-stage.sh', {'TEARDOWN': bad, 'WHAT': 'binary'}), 'TEARDOWN must be prepended as m-a, m-b, m-c, m-d or w6')
+
+    def test_m_d_values_reach_only_the_host_check_with_its_own_anchors(self):
+        good = {'purge-stage.sh': {'TEARDOWN': 'm-d', 'WHAT': 'binary'},
+                'purge-run.sh': {'TEARDOWN': 'm-d', 'ACTION': 'plan', 'MANIFEST_SHA': MD_MANIFEST, 'ANCHORS': ','.join(MD_ANCHORS)},
+                'purge-observe.sh': {'TEARDOWN': 'm-d', 'WHEN': 'after'}}
+        for name, values in good.items():
+            result = send(name, values)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertRegex(result.stdout, r"refused: (run as root|not lab02)")
+        # The other teardowns' anchors are not M-D's, and the reverse.
+        for other in (ANCHORS, MB_ANCHORS, MC_ANCHORS):
+            self.assert_refused(send('purge-run.sh', dict(good['purge-run.sh'], ANCHORS=','.join(other))), 'ANCHORS must be prepended')
+        mc_run = {'TEARDOWN': 'm-c', 'ACTION': 'plan', 'MANIFEST_SHA': MC_MANIFEST, 'ANCHORS': ','.join(MD_ANCHORS)}
+        self.assert_refused(send('purge-run.sh', mc_run), 'ANCHORS must be prepended')
+        for bad in ('m-d;id', 'm-d ', 'm_d', 'M-D'):
+            self.assert_refused(send('purge-run.sh', dict(good['purge-run.sh'], TEARDOWN=bad)), 'TEARDOWN must be prepended as m-a, m-b, m-c, m-d or w6')
 
     def test_run_refuses_other_anchor_sets_and_wrong_action_inputs(self):
         good = VALID['purge-run.sh']
@@ -182,10 +204,12 @@ class Pins(unittest.TestCase):
             self.assertEqual(text.count('m-a) ARCHIVE=%s' % ARCHIVE), 1, name)
             self.assertEqual(text.count('m-b) ARCHIVE=%s' % MB_ARCHIVE), 1, name)
             self.assertEqual(text.count('m-c) ARCHIVE=%s' % MC_ARCHIVE), 1, name)
+            self.assertEqual(text.count('m-d) ARCHIVE=%s' % MD_ARCHIVE), 1, name)
             if name != 'purge-run.sh':
                 self.assertIn('TSTATE=%s' % TSTATE, text)
                 self.assertEqual(text.count('m-b) ARCHIVE=%s; TSTATE=%s ;;' % (MB_ARCHIVE, MB_TSTATE)), 1, name)
                 self.assertEqual(text.count('m-c) ARCHIVE=%s; TSTATE=%s ;;' % (MC_ARCHIVE, MC_TSTATE)), 1, name)
+                self.assertEqual(text.count('m-d) ARCHIVE=%s; TSTATE=%s ;;' % (MD_ARCHIVE, MD_TSTATE)), 1, name)
 
     def test_m_b_binding_agrees_with_go(self):
         spec = (ROOT / 'internal/m5purge/spec.go').read_text()
@@ -193,7 +217,7 @@ class Pins(unittest.TestCase):
         self.assertRegex(mb, r'\n\tInstall: +m3teardown\.InstallM5W5Abandon,\n')
         self.assertRegex(mb, r'\n\tAbandon: +"w5-i2",\n')
         self.assertRegex(mb, r'\n\tManifestSHA256: +"%s",\n' % MB_MANIFEST)
-        self.assertIn('var Teardowns = []*Teardown{MA, MB, MC, W6}', spec)
+        self.assertIn('var Teardowns = []*Teardown{MA, MB, MC, MD, W6}', spec)
         r4 = (ROOT / 'internal/m3teardown/m5.go').read_text()
         self.assertIn('Name: "%s"' % MB_ARCHIVE, r4)
         self.assertIn('Stage:          LabRoot + "/m5-teardown-20261122"', r4)
@@ -202,7 +226,7 @@ class Pins(unittest.TestCase):
 
     def test_m_c_binding_agrees_with_go(self):
         spec = (ROOT / 'internal/m5purge/spec.go').read_text()
-        mc = spec[spec.index('var MC = &Teardown{'):spec.index('// W6 is the success-path teardown')]
+        mc = spec[spec.index('var MC = &Teardown{'):spec.index('// MD is the M-D abandon teardown')]
         self.assertRegex(mc, r'\n\tInstall: +m3teardown\.InstallM5W3ppColdAbandon,\n')
         self.assertRegex(mc, r'\n\tAbandon: +"w3pp-e4-cold",\n')
         self.assertRegex(mc, r'\n\tManifestSHA256: +"%s",\n' % MC_MANIFEST)
@@ -215,6 +239,20 @@ class Pins(unittest.TestCase):
             self.assertIn('"%s/' % a, mc)
         # Nothing in the data anchor: the accept-loss route archived no lab-fs.
         self.assertNotIn('"%s/' % MC_ANCHORS[3], mc)
+
+    def test_m_d_binding_agrees_with_go(self):
+        spec = (ROOT / 'internal/m5purge/spec.go').read_text()
+        md = spec[spec.index('var MD = &Teardown{'):spec.index('// W6 is the success-path teardown')]
+        self.assertRegex(md, r'\n\tInstall: +m3teardown\.InstallM5W5pppAbandon,\n')
+        self.assertRegex(md, r'\n\tAbandon: +"w5ppp-i5",\n')
+        self.assertRegex(md, r'\n\tManifestSHA256: +"%s",\n' % MD_MANIFEST)
+        self.assertIn('RequiredLabFiles: []string{', md)
+        self.assertNotIn('Loss:', md)
+        r4 = (ROOT / 'internal/m3teardown/m5.go').read_text()
+        self.assertIn('Name: "%s"' % MD_ARCHIVE, r4)
+        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261130"', r4)
+        for a in MD_ANCHORS:
+            self.assertIn('"%s/' % a, md)
 
 
 class Relocated(M3.Relocated):
@@ -312,6 +350,47 @@ class Relocated(M3.Relocated):
             self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
         # No M-C teardown receipt in this root: the stage refuses.
         self.assert_refused(self.send('purge-stage.sh', {'TEARDOWN': 'm-c', 'WHAT': 'dirs'}), 'teardown receipt')
+
+    def test_run_m_d_execs_its_own_bound_command(self):
+        s = self.at(MD_STAGE)
+        (s / 'purge-r1').mkdir(parents=True, mode=0o700)
+        os.chmod(str(s), 0o700)
+        tool = s / 'purge-r1' / 'lab-m5-purge'
+        self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\necho tool_ran\n' % self.log, 0o500)
+        digest = sha(tool)
+        anchors = ','.join(str(self.at(a)) for a in MD_ANCHORS)
+        plan = {'TEARDOWN': 'm-d', 'ACTION': 'plan', 'MANIFEST_SHA': MD_MANIFEST, 'ANCHORS': anchors}
+        for values, argv in ((plan, ['plan', '--teardown', 'm-d', '--manifest-sha256', MD_MANIFEST, '--anchors', anchors]),
+                             ({'TEARDOWN': 'm-d', 'ACTION': 'apply', 'PLAN_SHA': H64}, ['apply', '--teardown', 'm-d', '--plan-sha256', H64])):
+            result = self.send('purge-run.sh', values, pins=[(self.PIN, digest)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
+        # No M-D teardown receipt in this root: the stage refuses.
+        self.assert_refused(self.send('purge-stage.sh', {'TEARDOWN': 'm-d', 'WHAT': 'dirs'}), 'teardown receipt')
+
+    def test_observe_m_d_lists_its_anchors_and_lab_fs(self):
+        etc, opt, varlib, data = MD_ANCHORS
+        q = 'lab-fs/abandoned-w5ppp-i5/fleet/4e17ad4dd623897b8245f42335ccc7c9'
+        self.write(self.at(etc + '/control-plane-configuration/private/database-url'), 'SECRET url')
+        self.write(self.at(opt + '/delivery-stage/runs/launch-r1/receipt.json'), '{}')
+        self.write(self.at(data + '/lab-fs/service-agent/identity.json'), 'SECRET identity')
+        self.write(self.at(data + '/' + q + '/persistent-ownership/8f6031a36244d5309715b25455eb6fdf.prepared.json'), '{}')
+        self.write(self.at(data + '/lab-fs/workspace/persistent-network/8f6031a36244d5309715b25455eb6fdf.released.json'), '{}')
+        self.write(self.at(data + '/' + q + '/checkpoint-captures/c/state.bin'), 'vmstate')
+        self.write(self.at(MC_ANCHORS[0] + '/server-ca/ca-key.pem'), 'SECRET M-C key')  # M-C's anchor: retained, stat-only
+        self.write(self.at(MD_TSTATE + '/complete.json'), '{}')
+        out = self.send('purge-observe.sh', {'TEARDOWN': 'm-d', 'WHEN': 'before'}).stdout
+        self.assertNotIn('SECRET', out)
+        self.assertIn('teardown=m-d archive=%s when=before' % MD_ARCHIVE, out)
+        self.assertIn(' control-plane-configuration/private/database-url class=database-url\n', out)
+        self.assertIn(' lab-fs/service-agent/identity.json class=node-identity\n', out)
+        self.assertIn(' %s/checkpoint-captures/c/state.bin keep=guest-data\n' % q, out)
+        # The two required lab files are listed (kept, untagged).
+        self.assertRegex(out, r' [0-9a-f]{64} %s/persistent-ownership/8f6031a36244d5309715b25455eb6fdf\.prepared\.json\n' % q)
+        self.assertRegex(out, r' [0-9a-f]{64} lab-fs/workspace/persistent-network/8f6031a36244d5309715b25455eb6fdf\.released\.json\n')
+        self.assertIn('retained=%s paths=' % self.at(MC_ANCHORS[0]), out)
+        self.assertNotIn('ca-key.pem class=', out)
+        self.assertTrue(out.endswith('secret_matches=2\n'), out[-200:])
 
     def test_observe_m_c_lists_its_anchors_without_lab_fs(self):
         etc, opt, varlib, data = MC_ANCHORS
