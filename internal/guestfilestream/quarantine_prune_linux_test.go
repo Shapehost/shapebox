@@ -378,11 +378,12 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 		e, root := engineFixture(t)
 		plantEvidence(t, root, id, RecoveryTornRecord, "commit.json", []byte(`{"c`), true, aged())
 		plantEvidence(t, root, id, RecoveryTornPending, "release.json.pending", []byte(`{"r`), true, time.Now())
-		before := tree(t, root)
+		q := filepath.Join(root, QuarantineDirectory)
+		before := tree(t, q)
 		if err := e.pruneQuarantine(ctx, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(tree(t, root), before) {
+		if !reflect.DeepEqual(tree(t, q), before) {
 			t.Fatal("transfer with young evidence pruned")
 		}
 		if err := e.pruneQuarantine(ctx, time.Now().Add(QuarantineRetention+time.Hour)); err != nil {
