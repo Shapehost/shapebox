@@ -221,14 +221,18 @@ snapshot keep working; every API mutation and node receipt fails, and
 
 A control-plane background loop (`exec_private_purge`,
 `exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
-`metrics_snapshot`) keeps failing. Errors are never logged verbatim; the
-journal shows the fixed line for the loop (for example `Metrics snapshot
-deferred`).
+`session_record_retention`, `metrics_snapshot`) keeps failing. Errors are
+never logged verbatim; the journal shows the fixed line for the loop (for
+example `Metrics snapshot deferred`).
 
 1. If `loop="metrics_snapshot"`, treat it as
    [AgentsCloudDatabaseSnapshotStale](#agentsclouddatabasesnapshotstale).
 2. Otherwise check the database the same way. A purge loop that keeps
    failing leaves expired private exec or file payloads in place longer.
+3. If `loop="session_record_retention"` (journal line `Session record
+   retention deferred`), deleted machines' open file transfers keep counting
+   against their project and node, and ended records are not pruned. See
+   [session record retention](../session-record-retention.md#troubleshooting).
 
 ### AgentsCloudAPIErrorRateHigh
 
@@ -670,6 +674,34 @@ corrected retirement can be admitted.
    still has no product exit. Do not edit the database. Record the evidence
    and escalate: the only exit is the installation teardown (CKP-103
    remainder); silence the alert with an expiry once escalated.
+
+### AgentsCloudCheckpointSuspendUnsettled
+
+A checkpoint has stayed `suspending` for over five minutes
+([CKP-105](../security/findings-register.md#ckp-105)). A suspend grant lasts
+at most 30 seconds, so the suspend has failed: every failure after the
+helper's durable suspend intent keeps the intent, the guest may be **paused**,
+and every retry refuses with the cause class `intent_retained`. The product
+has no recovery for this yet
+([post-Pause recovery design](../design/checkpoint-post-pause-recovery.md),
+slices S2–S5). Nothing retries it and every hold stays charged.
+
+1. Read the typed failure: `suspend_failure` (stage and class) in
+   `vmctl user checkpoint --checkpoint <id>`; the full cause (errno and
+   bounded message) in the control plane's `machine_checkpoints.suspend_failure`
+   record; the node journal's `checkpoint_suspend_failure_cause` event; and
+   the helper journal's `checkpoint_suspend_failure` event, whose `stage` is
+   one of `pre_pause`, `pause`, `paused_check`, `outputs_absent`,
+   `snapshot_create`, `copy`, `final_paused`, `network`, `publish`, `exit` or
+   `receipt`. The node's runtime lookup now names the state
+   (`runtime suspend unsettled: checkpoint … stage … class …`) instead of
+   `helper probe rejected`.
+2. Do not restart the helper to "unstick" it: the VMM dies with the helper
+   (the guest's RAM is lost) and the case becomes owner-lost.
+3. Record the evidence and escalate. Until the recovery slices ship, the
+   only exits are the ones the [design](../design/checkpoint-post-pause-recovery.md)
+   lists for W3″ (installation teardown); silence the alert with an expiry
+   once escalated.
 
 ### AgentsCloudRevokedNodeHoldsCharged
 

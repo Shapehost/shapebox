@@ -55,6 +55,10 @@ func (r CheckpointResumeFailureReport) Valid() bool {
 	if r.Version != 1 || !commandID.MatchString(r.CheckpointID) || !commandID.MatchString(r.OperationID) || !resumeFailureDigest.MatchString(r.CommandSHA256) || !r.Cause.Valid() {
 		return false
 	}
+	// A suspend cause (CKP-105 follow-up S1) is never a resume report.
+	if hostruntime.SuspendOnlyStage(r.Cause.Stage) || r.Cause.Class == hostruntime.SuspendIntentRetainedClass {
+		return false
+	}
 	switch r.AttemptKind {
 	case "":
 		return r.Phase == "" && !hostruntime.TransitionOnlyStage(r.Cause.Stage)

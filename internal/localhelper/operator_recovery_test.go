@@ -50,11 +50,28 @@ func TestOperatorRecoveryStrictInputAndNoRetry(t *testing.T) {
 		}
 	}
 }
+
+// operatorSocketDir returns a private directory with a short name for the
+// operator socket tests. startOperatorRecovery refuses a recovery.sock path
+// longer than 100 bytes (sun_path), and t.TempDir() names its directory after
+// the test: under TMPDIR=/root/tmp the 63-byte name of
+// TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission put the path
+// at up to 101 bytes, so the test failed on the runner's TMPDIR, not on the
+// code.
+func operatorSocketDir(t *testing.T) string {
+	t.Helper()
+	d, e := os.MkdirTemp("", "ors")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
 func TestOperatorRecoverySocketPrivateAndReplacementPreserved(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root socket ownership")
 	}
-	config := Config{SocketPath: filepath.Join(t.TempDir(), "helper.sock")}
+	config := Config{SocketPath: filepath.Join(operatorSocketDir(t), "helper.sock")}
 	fake := &refusingRecovery{}
 	stop, e := startOperatorRecovery(context.Background(), config, fake, func() (func(), bool) { return func() {}, true })
 	if e != nil {
@@ -90,7 +107,7 @@ func TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission(t *testing.
 	if os.Geteuid() != 0 {
 		t.Skip("root socket ownership")
 	}
-	config := Config{SocketPath: filepath.Join(t.TempDir(), "helper.sock")}
+	config := Config{SocketPath: filepath.Join(operatorSocketDir(t), "helper.sock")}
 	path := OperatorRecoverySocket(config)
 	if e := os.WriteFile(path, []byte("foreign"), 0600); e != nil {
 		t.Fatal(e)

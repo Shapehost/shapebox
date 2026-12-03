@@ -21,7 +21,7 @@ import (
 var (
 	routeClasses     = []string{"health", "static", "auth", "node", "admin", "project", "events", "websocket"}
 	streamingClasses = []string{"events", "websocket"}
-	backgroundLoops  = []string{"exec_private_purge", "exec_job_private_purge", "file_private_purge", "idle_reconcile", "metrics_snapshot"}
+	backgroundLoops  = []string{"exec_private_purge", "exec_job_private_purge", "file_private_purge", "idle_reconcile", "session_record_retention", "metrics_snapshot"}
 	capacityKinds    = []string{"vcpu", "memory_mib", "disk_mib"}
 )
 
@@ -75,6 +75,8 @@ type controlPlaneMetrics struct {
 	resumeFailures     *metrics.GaugeVec
 	retirementsPending *metrics.Gauge
 	retirementOldest   *metrics.Gauge
+	suspendingOldest   *metrics.Gauge
+	suspendFailures    *metrics.Gauge
 	revokedHolds       *metrics.GaugeVec
 	revokedHoldDisk    *metrics.GaugeVec
 	databaseReadOnly   *metrics.Gauge
@@ -206,6 +208,12 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.retirementOldest, err = gauge("agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds", "Age of the oldest admitted checkpoint resume retirement not yet settled; 0 when none."); err != nil {
 		return nil, err
 	}
+	if m.suspendingOldest, err = gauge("agents_cloud_checkpoint_suspending_oldest_age_seconds", "Age of the oldest checkpoint still suspending, from its admission; 0 when none (CKP-105)."); err != nil {
+		return nil, err
+	}
+	if m.suspendFailures, err = gauge("agents_cloud_checkpoint_suspend_failures_recorded", "Suspending checkpoints with a recorded typed suspend failure: the suspend can no longer succeed and stays held (CKP-105)."); err != nil {
+		return nil, err
+	}
 	if m.revokedHolds, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_revoked_node", Help: "Unreleased checkpoint holds on revoked nodes, by kind; no node receipt can release them.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {
 		return nil, err
 	}
@@ -308,6 +316,8 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	states(m.resumeFailures, s.CheckpointResumeFailuresRecent)
 	m.retirementsPending.Set(float64(s.CheckpointResumeRetirementsPending))
 	m.retirementOldest.Set(s.CheckpointResumeRetirementOldestPendingSeconds)
+	m.suspendingOldest.Set(s.CheckpointSuspendingOldestSeconds)
+	m.suspendFailures.Set(float64(s.CheckpointSuspendFailuresRecorded))
 	revoked := make([]metrics.Sample, 0, len(s.HoldsRevokedNode))
 	revokedDisk := make([]metrics.Sample, 0, len(s.HoldsRevokedNode))
 	for _, h := range s.HoldsRevokedNode {

@@ -102,6 +102,16 @@ func (e *Env) verifyPlan(p *Plan, d *derived) error {
 			return errors.New("purge plan removals differ from what the teardown records and the allowlist derive")
 		}
 	}
+	if len(p.RequiredLabFiles) != len(d.Teardown.LabRequired) {
+		return errors.New("purge plan required lab files differ from the binding's")
+	}
+	for i, rf := range p.RequiredLabFiles {
+		data := d.Teardown.Anchors[3]
+		key := labFS + "/" + d.Teardown.LabRequired[i]
+		if rf.Path != data+"/"+key || rf.Record != p.Before[data][key] {
+			return errors.New("purge plan required lab files differ from the binding's")
+		}
+	}
 	if len(p.Anchors) != len(d.Teardown.Anchors) || len(p.Before) != len(d.Teardown.Anchors) {
 		return errors.New("purge plan anchors differ")
 	}
@@ -427,6 +437,9 @@ func (e *Env) Apply(_ context.Context, sha string) (*Receipt, error) {
 	if ts, err := e.teardownState(d); err != nil || !reflect.DeepEqual(ts, p.TeardownState) {
 		return nil, fmt.Errorf("the teardown state changed since plan (%v)", err)
 	}
+	if err = checkRequiredLab(p, d, invs); err != nil {
+		return nil, err
+	}
 	if err = e.checkAnchors(p, states, invs, gone, maybe); err != nil {
 		return nil, err
 	}
@@ -489,6 +502,9 @@ func (e *Env) Apply(_ context.Context, sha string) (*Receipt, error) {
 	if ts, err := e.teardownState(d); err != nil || !reflect.DeepEqual(ts, p.TeardownState) {
 		return nil, fmt.Errorf("the teardown state changed during the purge (%v)", err)
 	}
+	if err = checkRequiredLab(p, d, invs); err != nil {
+		return nil, err
+	}
 	if err = e.checkAnchors(p, states, invs, all, nil); err != nil {
 		return nil, err
 	}
@@ -541,4 +557,17 @@ func (e *Env) Apply(_ context.Context, sha string) (*Receipt, error) {
 		return nil, err
 	}
 	return rc, nil
+}
+
+// checkRequiredLab requires every required lab file the plan listed to be
+// present now with the record plan observed (inode included).
+func checkRequiredLab(p *Plan, d *derived, invs map[string]Inventory) error {
+	now, err := requiredLab(d, invs)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(now, p.RequiredLabFiles) {
+		return errors.New("a required lab file changed since plan")
+	}
+	return nil
 }

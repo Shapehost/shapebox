@@ -21,7 +21,7 @@ import (
 var modes = []struct {
 	name string
 	mode fixtureMode
-}{{"abandon", modeAbandon}, {"abandon-w5", modeW5}, {"success", modeSuccess}, {"cold-loss", modeColdLoss}}
+}{{"abandon", modeAbandon}, {"abandon-w5", modeW5}, {"success", modeSuccess}, {"cold-loss", modeColdLoss}, {"abandon-w5ppp", modeW5ppp}}
 
 // labCopyCase reports whether a tamper case acts on the lab filesystem copy
 // or its settled tree, which the accept-loss route does not have (its own

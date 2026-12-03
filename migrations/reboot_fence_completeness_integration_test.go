@@ -96,6 +96,11 @@ var rebootFenceExemptTables = map[string]string{
 	"snapshot_publication_credential_holders": "administrator record of a node's bucket credential role; node scoped, no machine lineage",
 	// The release security floor (0083, REL-05 A3) is installation scoped.
 	"release_security_floor": "installation-scoped release security floor; no machine lineage",
+	// Session record tombstones (0088, BRW-05) are body-less, immutable
+	// records of pruned terminal, desktop, file-transfer and preview rows.
+	// The prune only removes rows that ended at least a day ago and never
+	// writes a fenced record; machine_id is kept as text, not as lineage.
+	"session_record_tombstones": "pruned session records; immutable, no machine lineage foreign key",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
@@ -200,7 +205,7 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw

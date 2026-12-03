@@ -31,6 +31,9 @@ var storeMutations = []string{
 // must be classified: a read here, or a mutation on Store (storeMutations).
 var readerMethods = []string{
 	"Close", "InspectDiskRecovery", "LookupTransitionOwnership", "Ownership", "OwnershipDiskRecovery",
+	// PublicationTrace (CKP-105 S0) only stats and reads; it does not even
+	// sweep (TestPublicationTraceRefusesForeignObjectsAndChangesNothing).
+	"PublicationTrace",
 	"ReadCollectionMetadata", "ReadOrdinaryTerminalCollectionMetadata", "ReadOwnershipMetadata",
 	"ReadPublicationMetadata", "ReadTransitionCollectionMetadata", "ReadTransitionOwnershipMetadata",
 	"ValidateOrdinaryTerminalPublicationStage", "Verify", "VerifyDiskRecovery",

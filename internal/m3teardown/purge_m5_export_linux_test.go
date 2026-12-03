@@ -15,7 +15,9 @@ import (
 // revoked, drop), the W5 abandon mode in its dead node form (the M-B
 // shape: handoff stage, exact delivery stage, CP-only revoke) and the
 // w3pp-e4-cold accept-loss route (the M-C shape: no lab filesystem archive,
-// the image removed unattached), and renames
+// the image removed unattached) and the w5ppp-i5 abandon mode (the M-D
+// shape: the transition launch's records, the target jail's payload copies
+// verified in place, the staged allocation released at 02n), and renames
 // each applied root, inodes intact, to
 // $M5PURGE_EXPORT/<mode>, with <mode>.json holding what the purge binds: the
 // fixture's Installation and the values a teardown report gives (manifest,
@@ -27,7 +29,7 @@ func TestExportM5ArchivesForPurge(t *testing.T) {
 	if dir == "" {
 		t.Skip("M5PURGE_EXPORT not set")
 	}
-	for _, mode := range []string{"success", "abandon", "abandon-w5-dead", "cold-loss"} {
+	for _, mode := range []string{"success", "abandon", "abandon-w5-dead", "cold-loss", "abandon-w5ppp"} {
 		t.Run(mode, func(t *testing.T) {
 			// The package's TestMain runs every test once per M3
 			// installation; the M5 fixtures select their own, so one
@@ -45,6 +47,11 @@ func TestExportM5ArchivesForPurge(t *testing.T) {
 				sha, _ = cf.mustPlanCold()
 				r, err = cf.apply(sha)
 				env = cf.env
+			case "abandon-w5ppp":
+				wf := newM5W5pppAbandonFixture(t)
+				sha = wf.mustPlanAbandon()
+				r, err = wf.apply(sha)
+				env = wf.env
 			case "abandon", "abandon-w5-dead":
 				af := (*m5AbandonFixture)(nil)
 				if mode == "abandon" {

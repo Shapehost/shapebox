@@ -120,6 +120,15 @@ func checkpointSpace(p Profile, capture bool) error {
 	return nil
 }
 func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, expected checkpoint.Compatibility) (out *checkpointCapture, err error) {
+	// The manager calls this after the durable suspend intent: every return
+	// names its step for the typed suspend cause (CKP-105 follow-up S1). A
+	// step that tagged itself (pauseAndSnapshot) keeps its own name.
+	stage := "pre_pause"
+	defer func() {
+		if err != nil {
+			err = checkpointSuspendFailure(stage, err)
+		}
+	}()
 	if !operationPattern.MatchString(id) || !expected.Valid() {
 		return nil, ErrInvalid
 	}
@@ -173,6 +182,7 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 	if e = pauseAndSnapshot(ctx, s.client, s.checkpointPaused, outputsAbsent, firecracker.SnapshotPaths{MemoryPath: "/" + memName, StatePath: "/" + stateName}); e != nil {
 		return nil, e
 	}
+	stage = "copy"
 	out = &checkpointCapture{Network: networkState}
 	capture := out
 	defer func() {
@@ -260,9 +270,11 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 			}
 		}
 	}
+	stage = "final_paused"
 	if e = s.checkpointPaused(ctx); e != nil {
 		return nil, e
 	}
+	stage = "copy"
 	if e = syncDir(dir); e != nil {
 		return nil, e
 	}
@@ -574,21 +586,24 @@ type checkpointPauser interface {
 // caller retains the intent and never resumes. Pause, the paused check and the
 // snapshot create carry host-authored details for the helper's suspend
 // failure event (W3″: a cut snapshot create left no helper reason).
+//
+// Each step also names itself (CheckpointSuspendFailure): pause, paused_check,
+// outputs_absent or snapshot_create.
 func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(context.Context) error, outputsAbsent func() error, paths firecracker.SnapshotPaths) error {
 	timer := suspendTimerFrom(ctx)
 	timer.enter(SuspendStagePause)
 	if e := client.Pause(ctx); e != nil {
-		return withHostDetail("checkpoint pause", e)
+		return checkpointSuspendFailure("pause", withHostDetail("checkpoint pause", e))
 	}
 	if e := paused(ctx); e != nil {
-		return withHostDetail("checkpoint paused check", e)
+		return checkpointSuspendFailure("paused_check", withHostDetail("checkpoint paused check", e))
 	}
 	if e := outputsAbsent(); e != nil {
-		return e
+		return checkpointSuspendFailure("outputs_absent", e)
 	}
 	timer.enter(SuspendStageSnapshotCreate)
 	if e := client.CreateFullSnapshot(ctx, paths); e != nil {
-		return withHostDetail("checkpoint snapshot create", e)
+		return checkpointSuspendFailure("snapshot_create", withHostDetail("checkpoint snapshot create", e))
 	}
 	timer.enter(SuspendStageCaptureCopy)
 	return nil
