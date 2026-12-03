@@ -44,7 +44,7 @@ type peer struct {
 	head      uint64
 	headTimer *time.Timer
 	// queue holds the calls waiting for a call slot on this connection,
-	// oldest first (admitLocked).
+	// in admission order (admitLocked, admittedLocked).
 	queue []*waiter
 }
 
@@ -118,10 +118,14 @@ const DefaultProjectPercent = 50
 // A call waits, unsent, until the connection has a free slot and its project
 // holds fewer than its share of the window (requests of the project whose
 // callers wait or that the node has not yet answered, abandoned or not);
-// waiting calls are admitted oldest first, skipping a call whose own project
-// is at its share. So one project, however many terminals it drives, never
-// holds another project's slot, and a call of a project below its share waits
-// for at most the requests already admitted. A call that finds no slot within
+// waiting calls are admitted in queue order, skipping a call whose own project
+// is at its share, and an admitted call's project goes to the back of the
+// queue (admittedLocked, round robin). So one project, however many terminals
+// it drives, never holds another project's slot, and a call of a project below
+// its share waits for at most one admission per project queued ahead of it.
+// The queue is the only per-project state: it holds callers that wait, so it
+// empties when they end and nothing outlives an idle or deleted project. A
+// call that finds no slot within
 // its bound fails ErrWaitTimeout; only a project's own waiting calls beyond
 // maxProjectWaiting are refused with ErrBusy, so no refusal depends on another
 // project's calls.
@@ -245,6 +249,28 @@ func waitingLocked(p *peer, project string) int {
 		}
 	}
 	return n
+}
+
+// admittedLocked removes the admitted call w from p's queue and moves the
+// other waiting calls of its project behind every other project's waiting
+// calls, keeping their order (round robin): a project with many waiting calls
+// takes one slot per turn, and a call of another project waits for at most
+// one admission per project queued ahead of it, however many calls those
+// projects queue.
+func (b *Broker) admittedLocked(p *peer, w *waiter) {
+	others := make([]*waiter, 0, len(p.queue))
+	var same []*waiter
+	for _, v := range p.queue {
+		switch {
+		case v == w:
+		case v.project == w.project:
+			same = append(same, v)
+		default:
+			others = append(others, v)
+		}
+	}
+	p.queue = append(others, same...)
+	b.notifyLocked()
 }
 
 func (b *Broker) dequeueLocked(p *peer, w *waiter) {
@@ -608,7 +634,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 			return empty, e
 		}
 	}
-	b.dequeueLocked(p, w)
+	b.admittedLocked(p, w)
 	p.pending[q.ID] = item
 	b.count++
 	b.mu.Unlock()

@@ -228,10 +228,12 @@ whose callers gave up until the node answers them, and shares those two slots
 per project at `stream_shares.project_percent` (default 50: one slot per
 project; 100 lets one project use both, the behaviour before this share). A
 call that finds no slot waits, unsent, within its own bound (8 s for a
-terminal stream's call); waiting calls are admitted oldest first, skipping a
-call whose own project holds its share. So a project that keeps several
-terminals in a tight loop, or whose guest stalls its answers, only ever waits
-for its own calls, and another project's call finds the other slot free. A
+terminal stream's call); waiting calls are admitted in turn per project
+(round robin), skipping a call whose own project holds its share. So a
+project that keeps several terminals in a tight loop, or whose guest stalls
+its answers, only ever waits for its own calls, another project's call finds
+the other slot free, and with more projects waiting a call waits for at most
+one call per project queued ahead of it, however many each queues. A
 call that still finds no slot at its bound closes its stream `4504
 node_timeout`, as for a node that does not answer: it was never sent, and the
 close does not say who holds the node. Only a project's own calls beyond 16

@@ -641,3 +641,108 @@ func TestBRW81ProcessBoundWaits(t *testing.T) {
 		t.Fatal("count", count)
 	}
 }
+
+// Round robin: a project with many waiting calls takes one slot per turn, so
+// a third project's call is admitted after at most one admission per project
+// queued ahead of it, not after every call those projects queued first.
+func TestBRW81DeepQueueDoesNotStarveAnotherProject(t *testing.T) {
+	b, dial := fairBroker(t)
+	c := dial()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p := currentPeer(t, b)
+	var results []chan error
+	call := func(project string) {
+		done := make(chan error, 1)
+		results = append(results, done)
+		go func() { _, e := b.Call(ctx, "node-a", projectRequest(t, project)); done <- e }()
+	}
+	read := func() Request {
+		t.Helper()
+		q, e := ReadRequest(ctx, c)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return q
+	}
+	call(projA)
+	a1 := read()
+	call(projB)
+	b1 := read()
+	queued := 0
+	for _, project := range []string{projA, projB} {
+		for range 4 {
+			call(project)
+			queued++
+			waitQueued(t, ctx, b, p, queued)
+		}
+	}
+	call(projC)
+	waitQueued(t, ctx, b, p, queued+1)
+	answer := func(q Request) {
+		t.Helper()
+		if e := WriteResponse(ctx, c, response(q)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	answer(a1)
+	a2 := read()
+	answer(b1)
+	b2 := read()
+	answer(a2)
+	next := read()
+	order := requestProject(a2)[:1] + requestProject(b2)[:1] + requestProject(next)[:1]
+	if order != "abc" {
+		t.Fatal("admission order", order, "(the third project waited behind every queued call)")
+	}
+	answer(b2)
+	answer(next)
+	// Serve the rest; every call succeeds.
+	go func() {
+		for {
+			q, e := ReadRequest(ctx, c)
+			if e != nil {
+				return
+			}
+			WriteResponse(ctx, c, response(q))
+		}
+	}()
+	for i, done := range results {
+		if e := <-done; e != nil {
+			t.Fatal("call", i, e)
+		}
+	}
+	idle(t, ctx, b, p)
+}
+
+// admittedLocked removes the admitted call and moves its project's other
+// waiting calls, in order, behind every other project's.
+func TestBRW81AdmittedRotatesProject(t *testing.T) {
+	b := New(context.Background())
+	defer b.Close()
+	p := &peer{pending: map[string]*pending{}, retired: map[string]Request{}}
+	a1, a2, b1, a3, c1 := &waiter{project: projA}, &waiter{project: projA}, &waiter{project: projB}, &waiter{project: projA}, &waiter{project: projC}
+	p.queue = []*waiter{a1, a2, b1, a3, c1}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	wake := b.wake
+	b.admittedLocked(p, a1)
+	want := []*waiter{b1, c1, a2, a3}
+	if len(p.queue) != len(want) {
+		t.Fatal("queue", len(p.queue))
+	}
+	for i := range want {
+		if p.queue[i] != want[i] {
+			t.Fatal("queue order at", i)
+		}
+	}
+	select {
+	case <-wake:
+	default:
+		t.Fatal("admission did not wake the waiting calls")
+	}
+	b.admittedLocked(p, c1)
+	if len(p.queue) != 3 || p.queue[0] != b1 || p.queue[1] != a2 || p.queue[2] != a3 {
+		t.Fatal("sole call of a project")
+	}
+}
