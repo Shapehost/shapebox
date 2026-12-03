@@ -490,8 +490,11 @@ traffic during probes that should send only allowed traffic: a policy fault
 or unexplained guest traffic, not an internet blip. **Inspect the host first**
 (the helper's network policy, the guest image, what the counters named), and
 run `qualification-recover` only once you know the cause. The stray-drop
-residual this retry makes more likely is
-[SEC-59](../security/findings-register.md#sec-59).
+residual this retry made more likely is
+[SEC-59](../security/findings-register.md#sec-59), fixed in releases built
+from the integration branch after [#894](https://github.com/ccycv/agents-cloud/pull/894)
+(each deny probe proves its own drop); REV_S5 still has it, so keep the
+opt-in off there.
 
 These still need explicit recovery, as before: two allow failures in one
 smoke, an outage longer than about 4.5 s, any refused retry, and any
