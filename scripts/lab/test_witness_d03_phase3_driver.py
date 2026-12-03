@@ -161,6 +161,8 @@ def absence(argv):
         # Like the real assembler: the earliest of all four observations, CP included.
         times = [op["parent_observed_at"], op["observed_at"], a["observed_at"], cpo["observed_at"]]
         first = min(times, key=lambda s: datetime.fromisoformat(s))
+        if C.get("observation_shift_s"):
+            first = (datetime.fromisoformat(first) + timedelta(seconds=C["observation_shift_s"])).isoformat()
         absn = {k: True for k in ABS + ["parent_baseline_preserved"]}
         absn.update(observation_sha256=sha(a_raw), installation_plan_sha256="b" * 64, controller_qga_pid=4268)
         raw = jb(dict(absence=absn, cp_acceptance=cpa, observed_at=first, vm_boot_id=C["pins"]["lab02_boot_id"],
@@ -998,6 +1000,11 @@ class StopConditionTest(WorldTest):
     def test_cp_summary_earlier_than_terminal(self):
         # LAB-11: the terminal's observed_at must not be later than the CP observation.
         out = self.stop('gate_lab02', cp_summary_observed_at='2000-01-01T00:00:00Z')
+        self.assertIn('terminal_observed_at_is_earliest', out)
+
+    def test_terminal_earlier_than_every_observation(self):
+        # The terminal time must be the earliest observation, not merely no later than it.
+        out = self.stop('gate_lab02', observation_shift_s=-1)
         self.assertIn('terminal_observed_at_is_earliest', out)
 
     def test_cp_summary_observed_at_malformed(self):
