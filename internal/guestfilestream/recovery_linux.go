@@ -4,6 +4,7 @@ package guestfilestream
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -416,6 +417,8 @@ func damaged(root int, id string) (bool, error) {
 	}
 	return false, nil
 }
+
+func (e *Engine) pruneQuarantine(ctx context.Context, now time.Time) error { return nil }
 
 func never(*Command) bool { return false }
 
