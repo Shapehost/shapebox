@@ -141,6 +141,14 @@ func deadlineClosesBlockedEnd(t *testing.T, want error, attempt func(budget time
 			if r.err == nil {
 				t.Fatal("blocking owned endpoint completed")
 			}
+			// Once the I/O has blocked, only the test's release lets a stream
+			// call that joins the held Close return. Returning here means the
+			// call did not join it; that is judged, never retried.
+			select {
+			case <-end.entered:
+				t.Fatal("stream call returned while its blocked endpoint's close was held", r.err)
+			default:
+			}
 			if !expired(c, r.at) {
 				t.Fatal("owned stream failed before blocking and before its deadline", r.err)
 			}
@@ -187,7 +195,7 @@ func deadlineClosesBlockedEnd(t *testing.T, want error, attempt func(budget time
 		}
 		return c
 	}
-	t.Fatal("setup overran every budget up to", deadlineMaxBudget)
+	t.Fatal("no attempt blocked the owned stream before its deadline, up to a budget of", deadlineMaxBudget)
 	return Command{}
 }
 
