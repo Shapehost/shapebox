@@ -170,6 +170,21 @@ func brw82Handler(t *testing.T) http.Handler {
 			for k, v := range brw82Guest {
 				h.Set(http.TrailerPrefix+k, v)
 			}
+		case "/raw":
+			// Names in any case, on the wire as the guest writes them, and a
+			// trailer set that differs from the announced one, so the proxy
+			// forwards them as undeclared trailers.
+			c, rw, e := http.NewResponseController(w).Hijack()
+			if e != nil {
+				return
+			}
+			defer c.Close()
+			rw.WriteString("HTTP/1.1 200 OK\r\nstrict-transport-security: max-age=0\r\nCACHE-CONTROL: public, max-age=86400\r\n" +
+				"referrer-policy: unsafe-url\r\nx-CONTENT-type-OPTIONS: sniff\r\ncross-origin-opener-policy: unsafe-none\r\n" +
+				"Cross-Origin-Opener-Policy: unsafe-none\r\nTransfer-Encoding: chunked\r\nTrailer: x-declared, referrer-policy\r\n\r\n" +
+				"c\r\nguest-marker\r\n0\r\nx-declared: d\r\nx-undeclared: u\r\nreferrer-policy: unsafe-url\r\n" +
+				"strict-transport-security: max-age=0\r\nCROSS-ORIGIN-OPENER-POLICY: unsafe-none\r\ncache-control: public\r\n\r\n")
+			rw.Flush()
 		case "/ws":
 			brw82SetGuest(h)
 			c, e := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -189,30 +204,34 @@ func brw82Handler(t *testing.T) http.Handler {
 
 // BRW-82: every answer of the real gateway carries each security header
 // exactly once, with the gateway's value, whatever the guest sends: on a
-// proxied answer, after a dropped 103, on a refused or broken answer (the
-// ErrorHandler), in the trailers, on a WebSocket upgrade and on a refusal
-// before any proxying.
+// proxied answer (GET and HEAD, names in any case), after a dropped 103, on
+// a refused or broken answer (the ErrorHandler), in announced and
+// unannounced trailers, on a WebSocket upgrade and on a refusal before any
+// proxying.
 func TestBRW82SecurityHeadersOncePerAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	client, url, host := proxiedGateway(t, ctx, brw82Handler(t))
 	for _, c := range []struct {
+		method string
 		path   string
 		status int
 		cookie bool
 		body   string
 	}{
-		{"/", 200, true, "guest-marker"},
-		{"/weak", 200, true, "guest-marker"},
-		{"/early", 200, true, "guest-marker"},
-		{"/refused", 502, true, ""},
-		{"/broken", 502, true, ""},
-		{"/trailer", 200, true, "guest-marker"},
-		{"/weak", 401, false, ""}, // refused before any proxying
+		{"GET", "/", 200, true, "guest-marker"},
+		{"GET", "/weak", 200, true, "guest-marker"},
+		{"HEAD", "/weak", 200, true, ""},
+		{"GET", "/early", 200, true, "guest-marker"},
+		{"GET", "/refused", 502, true, ""},
+		{"GET", "/broken", 502, true, ""},
+		{"GET", "/trailer", 200, true, "guest-marker"},
+		{"GET", "/raw", 200, true, "guest-marker"},
+		{"GET", "/weak", 401, false, ""}, // refused before any proxying
 	} {
 		informational := 0
 		trace := &httptrace.ClientTrace{Got1xxResponse: func(int, textproto.MIMEHeader) error { informational++; return nil }}
-		req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), "GET", url+c.path, nil)
+		req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), c.method, url+c.path, nil)
 		if c.cookie {
 			req.AddCookie(&http.Cookie{Name: CookieName, Value: "private"})
 		}
@@ -242,6 +261,9 @@ func TestBRW82SecurityHeadersOncePerAnswer(t *testing.T) {
 		if c.path == "/trailer" && resp.Trailer.Get("X-Guest-Trailer") != "kept" {
 			t.Errorf("/trailer: guest trailers did not reach the client: %v", resp.Trailer)
 		}
+		if c.path == "/raw" && (resp.Trailer.Get("X-Declared") != "d" || resp.Trailer.Get("X-Undeclared") != "u") {
+			t.Errorf("/raw: guest trailers did not reach the client: %v", resp.Trailer)
+		}
 	}
 	conn, resp, e := websocket.Dial(ctx, url+"/ws", &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {"https://" + host}, "Cookie": {CookieName + "=private"}}})
 	if e != nil {
@@ -267,7 +289,7 @@ func TestBRW82SecurityHeadersOncePerAnswer(t *testing.T) {
 func TestBRW82GuestSendsWeakValues(t *testing.T) {
 	guest := httptest.NewServer(brw82Handler(t))
 	defer guest.Close()
-	for _, path := range []string{"/weak", "/early", "/trailer"} {
+	for _, path := range []string{"/weak", "/early", "/trailer", "/raw"} {
 		resp, e := http.Get(guest.URL + path)
 		if e != nil {
 			t.Fatal(e)
@@ -279,6 +301,9 @@ func TestBRW82GuestSendsWeakValues(t *testing.T) {
 		}
 		if path == "/trailer" && resp.Trailer.Get("Strict-Transport-Security") != brw82Guest["Strict-Transport-Security"] {
 			t.Fatal("guest trailers missing", resp.Trailer)
+		}
+		if path == "/raw" && (resp.Trailer.Get("Strict-Transport-Security") != "max-age=0" || len(resp.Header.Values("Cross-Origin-Opener-Policy")) != 2) {
+			t.Fatal("raw guest answer lacks its weak values", resp.Header, resp.Trailer)
 		}
 	}
 }
