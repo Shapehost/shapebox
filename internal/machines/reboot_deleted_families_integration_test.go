@@ -153,8 +153,8 @@ func testDeletedOwnerFamilies(t *testing.T, f *rebootDeletedFamiliesCP) {
 		{name: "state-pending-successor", graph: extra, reason: retirement},
 		{name: "machine-file-pending", graph: f.graph, tamper: []string{fileRow("a1", machine, f.head.OperationID, user, "pending")}, restore: []string{`DELETE FROM machine_files WHERE id=repeat('a1',16)`}, reason: files},
 		{name: "machine-file-unknown", graph: f.graph, tamper: []string{fileRow("a2", machine, f.head.OperationID, user, "unknown")}, restore: []string{`DELETE FROM machine_files WHERE id=repeat('a2',16)`}, reason: files},
-		{name: "file-transfer-open", graph: f.graph, tamper: []string{transferRow("b1", machine, user, "transferring")}, restore: []string{`DELETE FROM file_transfers WHERE id=repeat('b1',16)`}, reason: files},
-		{name: "file-transfer-releasing", graph: f.graph, tamper: []string{transferRow("b2", machine, user, "releasing")}, restore: []string{`DELETE FROM file_transfers WHERE id=repeat('b2',16)`}, reason: files},
+		{name: "file-transfer-open", graph: f.graph, tamper: []string{transferRow("b1", machine, user, "transferring")}, restore: []string{`UPDATE file_transfers SET body=jsonb_set(body,'{phase}','"canceled"') WHERE id=repeat('b1',16)`}, reason: files},
+		{name: "file-transfer-releasing", graph: f.graph, tamper: []string{transferRow("b2", machine, user, "releasing")}, restore: []string{`UPDATE file_transfers SET body=jsonb_set(body,'{phase}','"canceled"') WHERE id=repeat('b2',16)`}, reason: files},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
