@@ -140,6 +140,8 @@ def absence(argv):
                  namespaces=dict(links=["enp1s0", "lo"], netns_entries=[]),
                  services=dict(unit_paths_count=0, show={"agents-cloud-node": dict(LoadState="not-found", ActiveState="inactive", MainPID="0")}),
                  cgroups=dict(owned_present=[], owned_by_id_count=0, vmm_named_count=0), observed_at=now())
+        if C.get("absence_at_cp"):
+            a["observed_at"] = json.load(open(os.path.dirname(arg(argv, "--output")) + "/cp-window/cp-observation.json"))["observed_at"]
         for k, v in C.get("fs_patch", {}).items():
             a["filesystem_61002"][k] = v
         patch(a, "absence_patch")
@@ -1008,11 +1010,26 @@ class StopConditionTest(WorldTest):
         self.assertIn('terminal_observed_at_is_earliest', out)
 
     def test_cp_summary_observed_at_malformed(self):
-        for bad in ['not a time', None, 5]:
+        for bad in ['not a time', None, 5, '2026-11-17T19:30:00']:
             with self.subTest(bad=bad):
                 self.setUp()
                 out = self.stop('gate_lab02', cp_summary_observed_at=bad)
-                self.assertIn('cp_observed_at', out)
+                self.assertIn('[cp_observed_at', out)
+
+    def test_cp_observed_at_equal_to_absence_runs(self):
+        # Both on lab02's clock: a CP snapshot stamped the same microsecond as the absence observation is valid.
+        self.w.control['absence_at_cp'] = True
+        rc, out = self.w.run('window')
+        self.assertEqual(rc, 0, out)
+        self.assertIn('GATE_OK lab02', out)
+
+    def test_cp_observed_at_in_the_future(self):
+        # The CP snapshot runs on lab02 before the absence observer, on the same clock.
+        for control in [dict(cp_summary_observed_at='2099-01-01T00:00:00Z'), dict(cp_offset_s=5)]:
+            with self.subTest(control=control):
+                self.setUp()
+                out = self.stop('gate_lab02', **control)
+                self.assertIn('[cp_observed_at]', out)
 
     def test_terminal_wrong_report(self):
         out = self.stop('gate_lab02', terminal_patch={'report_sha256': '0' * 64})

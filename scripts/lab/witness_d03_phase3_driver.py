@@ -885,10 +885,13 @@ def _gate(mode: str, conditions: List[Tuple[str, object]]):
 
 
 def str_ts(value) -> datetime:
-    """ts() for a gate condition: a non-string fails the condition instead of stopping outside the gate."""
+    """ts() for a gate condition: a non-string or zone-less time fails the condition instead of stopping outside the gate."""
     if type(value) is not str:
         raise TypeError('time_type')
-    return ts(value)
+    t = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if t.tzinfo is None:
+        raise ValueError('time_zone')
+    return t
 
 
 def gate_lab02(pins: Pins, raw: Dict[str, bytes], op: dict, cp_obs: dict):
@@ -918,7 +921,9 @@ def gate_lab02(pins: Pins, raw: Dict[str, bytes], op: dict, cp_obs: dict):
         ('cp', lambda: cp['primary_deleted'] is True and cp['peer_deleted'] is True and cp['remaining_machine_holds'] == 0 and cp['remaining_checkpoint_holds'] == 0),
         ('terminal_pins', lambda: t['validator_sha256'] == pins.validator_sha256 and t['receipt_input_sha256'] == pins.receipts_sha256),
         ('terminal_report', lambda: t['report_sha256'] == pins.report_sha256),
-        ('cp_observed_at', lambda: str_ts(cp_obs['observed_at']) is not None),
+        # The CP database is on lab02's loopback, so its snapshot time and the absence observation share
+        # lab02's clock, and the payload runs the CP observer first: a later CP time is not a real snapshot time.
+        ('cp_observed_at', lambda: str_ts(cp_obs['observed_at']) <= str_ts(a['observed_at'])),
         ('terminal_observed_at_is_earliest', lambda: str_ts(t['observed_at']) == min(
             str_ts(op['parent_observed_at']), str_ts(op['observed_at']), str_ts(a['observed_at']), str_ts(cp_obs['observed_at']))),
     ])
