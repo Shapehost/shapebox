@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -142,7 +143,16 @@ func TestTerminalGatewayBusyProjectDoesNotCloseAnotherProjectsTerminal(t *testin
 	if e != nil {
 		t.Fatal(e)
 	}
-	cert := terminalNodeCert(t, f.db, ctx, "node-a")
+	// The node's active certificate (terminalRunningFixture registered it;
+	// a node holds one active certificate).
+	var der []byte
+	if e = f.db.QueryRowContext(ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
+		t.Fatal(e)
+	}
+	cert, e := x509.ParseCertificate(der)
+	if e != nil {
+		t.Fatal(e)
+	}
 	command, e := s.NextCommand(ctx, cert)
 	if e != nil || command == nil {
 		t.Fatal("start command for project B", e)
