@@ -320,7 +320,8 @@ records these readings of §3.2 for review. None of them is a human question:
   The resume retirement executor already requires this pool state
   (`retirementNetworkAbsent` refuses an unreleased entry and proves the namespace
   gone), so a retired restricted resume is the natural first owner of that form.
-  When both refuse, the journal's reason is named first.
+  When both refuse, the journal's reason is named first. Since CKP-106 (below), a
+  receipt that closes the resume binds both.
 - **Empty journal directory.** `checkpointDirectory` makes the directory before the
   request write, so an empty directory is a writer state of a resume that never wrote
   its request. It refuses `unfinished_checkpoint_network`, not silently.
@@ -368,15 +369,19 @@ them is a human question:
   nodes of kinds `intent` and `result`. So the version stays, as for N2.
 
 Follow-up from the N2 review (#817), low priority, recorded as
-[CKP-106](../security/findings-register.md#ckp-106) and not implemented. A retired,
-ordinarily terminal or aborted restricted resume leaves a request-only (or request and
-ack) `checkpoint-network` journal beside an abandoned stage-shaped set. Today that refuses
-`unfinished_checkpoint_network`. A slice could bind such a partial journal, and the
-staged or released set, to the closed outcome that names it: the resume retirement
-receipt (whose executor already proves the pool entry released and the namespace gone,
-`retirementNetworkAbsent`), the ordinary terminal recovery receipt, or the abort
-receipt. It must not gate anything. The root stays refused, which fails closed, and M5
-settles lab02's restricted resumes through the transition and the drain.
+[CKP-106](../security/findings-register.md#ckp-106). A retired or ordinarily terminal
+restricted resume leaves a partial `checkpoint-network` journal beside an abandoned
+stage-shaped set. Status: built (no migration, no control-plane change). The partial
+journal and the released set are bound to the receipt that names the resume: the resume
+retirement receipt (whose executor proves the pool entry released and the namespace gone,
+`retirementNetworkAbsent`; never launched, so at most the request) or the ordinary
+terminal recovery receipt (whose drain releases the claim; any journal prefix). The set
+is accepted only released, in the writer order the journal allows, against the
+request's stage. An abort is pre-claim and never stages a claim, so it binds no journal.
+Torn records and an empty journal directory stay `unfinished_checkpoint_network`. The
+details are in [the reader's section](../reboot-inventory-reader.md#closed-restricted-resume-ckp-106-2026-12-03).
+It gates nothing: M5 settles lab02's restricted resumes through the transition and the
+drain.
 
 ## 5. Compatibility
 
