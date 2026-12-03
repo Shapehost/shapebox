@@ -99,7 +99,7 @@ node capacity and the project quota on every step below.
 | Step | CP change | Held after (MiB) | Code |
 | --- | --- | --- | --- |
 | E.1 create | + `M` | 12,288 | `internal/machines/admission.go:134` |
-| E.4 suspend | + 3`c`: capture, immutable store and private resume copy may coexist; reflink sharing is not counted as released | 37,056 | `internal/machines/checkpoint.go:157-159` |
+| E.4 suspend | + 3`c`: capture, immutable store and private resume copy may coexist; reflink sharing is not counted as released | 37,056 | `internal/machines/checkpoint.go:166-168` |
 | F.3 first resume (claimed, refused by the fault) | + 0 (`additionalDisk` only on a retry) | 37,056 | `internal/machines/checkpoint_resume.go:184-191` |
 | F.5 resume disposal | 3`c` → 2`c` | 28,800 | `internal/machines/checkpoint_resume_disposal.go:57-64, 241` |
 | I.4 transition admission | + `c` | 37,056 | `internal/machines/checkpoint_transition_admission.go:120-126` |

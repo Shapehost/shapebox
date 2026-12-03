@@ -71,7 +71,7 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
 		return zero, false, ErrUnauthorized
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return zero, false, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); e != nil {

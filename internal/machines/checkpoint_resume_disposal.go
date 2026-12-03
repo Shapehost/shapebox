@@ -115,15 +115,8 @@ func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, mac
 	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
 		return zero, false, ErrUnauthorized
 	}
-	// A revoked node can deliver no receipt, so a disposal admitted for it
-	// could never complete (CKP-104). The node row lock serializes with
-	// Revoke; an already admitted disposal still replays above.
-	var revoked bool
-	if e = tx.QueryRowContext(ctx, `SELECT id,revoked_at IS NOT NULL FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node, &revoked); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return zero, false, e
-	}
-	if revoked {
-		return zero, false, ErrConflict
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 AND desired_state<>'reboot_fenced' FOR UPDATE`, machine).Scan(&machine); e != nil {
 		return zero, false, ErrConflict

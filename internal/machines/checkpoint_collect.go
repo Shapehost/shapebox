@@ -65,7 +65,7 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	} else if e != nil {
 		return empty, false, e
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return empty, false, e
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR UPDATE`, machine))

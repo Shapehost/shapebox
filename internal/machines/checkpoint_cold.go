@@ -141,7 +141,12 @@ func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machi
 	} else if e != nil {
 		return empty, false, e
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT reported_generation FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&currentGeneration); e != nil {
+	// CKP-104: refused as a conflict before the readiness check below would
+	// refuse it as no_capacity.
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
+		return empty, false, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT reported_generation FROM nodes WHERE id=$1`, node).Scan(&currentGeneration); e != nil {
 		return empty, false, e
 	}
 	var cap Capacity
