@@ -388,33 +388,36 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 
 // damaged reports a transfer whose journal lost a final record to the
 // quarantine. Such a transfer may be looked up and released, never advanced.
-func damaged(root int, id string) (bool, error) {
+// commitLost reports that the lost record was commit.json: the payload may
+// already have been published (BRW-37).
+func damaged(root int, id string) (hurt, commitLost bool, err error) {
 	top, e := openat(root, QuarantineDirectory, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if e == unix.ENOENT {
-		return false, nil
+		return false, false, nil
 	}
 	if e != nil {
-		return false, e
+		return false, false, e
 	}
 	defer unix.Close(top)
 	fd, e := openat(top, id, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if e == unix.ENOENT {
-		return false, nil
+		return false, false, nil
 	}
 	if e != nil {
-		return false, e
+		return false, false, e
 	}
 	defer unix.Close(fd)
 	list, e := entries(fd, maxQuarantineEntries)
 	if e != nil {
-		return true, e
+		return true, true, e
 	}
 	for _, v := range list {
 		if strings.HasPrefix(v.Name(), RecoveryTornRecord+".") {
-			return true, nil
+			hurt = true
+			commitLost = commitLost || strings.HasPrefix(v.Name(), RecoveryTornRecord+".commit.json.")
 		}
 	}
-	return false, nil
+	return hurt, commitLost, nil
 }
 
 func never(*Command) bool { return false }
