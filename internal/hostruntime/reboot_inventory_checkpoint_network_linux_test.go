@@ -911,25 +911,25 @@ func inventoryCheckpointNetworkPartial(t *testing.T, root, owner string, resume 
 }
 
 // A real retained root holding a launched, never-acknowledged restricted
-// warm resume with a recorded ordinary terminal recovery (CKP-06 N2, the
-// open abandoned-restore question). Its journal holds only the request,
-// and its pool set is the staged claim, unreleased or released by Close.
-// Every other owner rule accepts the closed resume, so this reaches the
-// journal's deferred refusal through validateOwner: it refuses
-// unfinished_checkpoint_network at the request, named before N1's
-// unfinished_restore_network of the same set. Without the journal the set
-// keeps N1's refusal. Inspection changes no byte.
-func TestRebootInventoryCheckpointNetworkTerminalResumeStaysUnfinished(t *testing.T) {
+// warm resume with a recorded ordinary terminal recovery (CKP-106). Its
+// journal holds only the request, and its pool set is the staged claim the
+// recovery's drain released (drainRecoveryResources, recordNetworkReleased).
+// The terminal receipt closes the resume, so the partial journal and the
+// released set are bound to it: the root is accepted, the graph replays
+// byte-identically and inspection changes no byte. An unreleased set is not
+// what the drain leaves and refuses restore_network_record; a launched
+// resume without its request refuses checkpoint_network_record.
+func TestRebootInventoryCheckpointNetworkTerminalResumeBound(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		phases  []string
 		journal bool
 		reason  string
-		latest  string
+		path    string
 	}{
-		{"staged", []string{"intent", "staged"}, true, RecoveryRefusalUnfinishedCheckpointNetwork, ""},
-		{"released", []string{"intent", "staged", "released"}, true, RecoveryRefusalUnfinishedCheckpointNetwork, ""},
-		{"released_without_journal", []string{"intent", "staged", "released"}, false, RecoveryRefusalUnfinishedRestoreNetwork, "released"},
+		{"released", []string{"intent", "staged", "released"}, true, "", ""},
+		{"unreleased", []string{"intent", "staged"}, true, RecoveryRefusalRestoreNetworkRecord, "pool:staged"},
+		{"released_without_journal", []string{"intent", "staged", "released"}, false, RecoveryRefusalCheckpointNetworkRecord, "request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inventoryFixtureRestricted = true
@@ -938,6 +938,7 @@ func TestRebootInventoryCheckpointNetworkTerminalResumeStaysUnfinished(t *testin
 			q := f.q
 			root := q.FleetProfile.Workspace
 			owner := q.Owners[0].OwnerOperationID
+			base := "fleet/" + owner + "/"
 			id := f.id()
 			for _, name := range []string{"fleet", "fleet/" + owner, "persistent-network"} {
 				if e := os.Chown(filepath.Join(root, name), 0, 0); e != nil {
@@ -951,15 +952,58 @@ func TestRebootInventoryCheckpointNetworkTerminalResumeStaysUnfinished(t *testin
 				}
 			}
 			before := restoreTreeDigest(t, root)
-			_, err := InspectRecoveryInventory(context.Background(), q)
+			graph, err := InspectRecoveryInventory(context.Background(), q)
 			if restoreTreeDigest(t, root) != before {
 				t.Fatal("inspection changed the root")
 			}
-			path := checkpointNetworkPath(owner, id, "request")
-			if tc.latest != "" {
-				path = restorePoolPath(id, tc.latest)
+			if tc.reason != "" {
+				path := checkpointNetworkPath(owner, id, tc.path)
+				if strings.HasPrefix(tc.path, "pool:") {
+					path = restorePoolPath(id, strings.TrimPrefix(tc.path, "pool:"))
+				}
+				checkpointNetworkRefusal(t, err, tc.reason, path)
+				return
 			}
-			checkpointNetworkRefusal(t, err, tc.reason, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !graph.Valid() {
+				t.Fatal("invalid graph")
+			}
+			second, err := InspectRecoveryInventory(context.Background(), q)
+			if err != nil || second.SHA256() != graph.SHA256() {
+				t.Fatal("read-only replay differs", err)
+			}
+			kinds := map[string]string{}
+			for _, n := range graph.Nodes {
+				kinds[n.Path] = n.Kind
+				if (strings.HasPrefix(n.Path, base+checkpointNetworkFamily+"/") || strings.HasPrefix(n.Path, "persistent-network/"+id+".")) && n.OwnerOperationID != owner {
+					t.Fatalf("%s owner %q", n.Path, n.OwnerOperationID)
+				}
+			}
+			for name, kind := range map[string]string{
+				checkpointNetworkPath(owner, id, "request"): "intent",
+				restorePoolPath(id, "intent"):               "network",
+				restorePoolPath(id, "staged"):               "network",
+				restorePoolPath(id, "released"):             "network",
+			} {
+				if kinds[name] != kind {
+					t.Fatalf("%s kind %q, want %q", name, kinds[name], kind)
+				}
+			}
+			terminal := base + "persistent-checkpoints/" + id + ".ordinary-terminal.json"
+			for _, e := range [][2]string{
+				{checkpointNetworkPath(owner, id, "request"), base + "persistent-checkpoints/" + id + ".resume-intent.json"},
+				{terminal, checkpointNetworkPath(owner, id, "request")},
+				{terminal, restorePoolPath(id, "released")},
+				{checkpointNetworkPath(owner, id, "request"), restorePoolPath(id, "staged")},
+				{base + "persistent-ownership/" + id + ".prepared.json", restorePoolPath(id, "staged")},
+				{restorePoolPath(id, "released"), restorePoolPath(id, "intent")},
+			} {
+				if !inventoryHasEdge(graph, "command_parent", e[0], e[1]) {
+					t.Fatalf("missing edge %s > %s", e[0], e[1])
+				}
+			}
 		})
 	}
 }
