@@ -437,6 +437,7 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 		}
 	})
 }
+
 // Recovery writes new evidence for a transfer only while its quarantine holds
 // fewer than maxQuarantineEntries entries, and moves at most one entry per
 // evidence record, so one transfer's quarantine holds up to
