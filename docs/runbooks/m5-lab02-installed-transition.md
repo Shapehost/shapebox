@@ -8866,7 +8866,7 @@ How the daemon finds work:
 - **The resume-disposal worker** (`main.go:462`,
   `checkpoint_resume_disposal_worker.go:77-93`) runs every 2 s and polls
   `resume-disposal-next`. That returns any disposal without a result
-  (`machines/checkpoint_resume_disposal.go:301`).
+  (`machines/checkpoint_resume_disposal.go:294`).
 - **The lifecycle loop** (`main.go:563`, every 30 s) works the local command
   inbox. `commands/next` adds a command only while the machine's observed
   state is `pending` (`machines/delivery.go:164`).
