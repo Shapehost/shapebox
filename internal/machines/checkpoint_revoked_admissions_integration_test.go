@@ -43,9 +43,10 @@ func revokedAdmissionState(t *testing.T, ctx context.Context, db *sql.DB) string
 //   - when the revoke commits while the request waits for the node row, the
 //     lock Revoke takes. A check made before that lock, or outside it, would
 //     see the node live and admit;
-//   - and the same request (same key) is admitted once the revoke is undone (a
+//   - the same request (same key) is admitted once the revoke is undone (a
 //     test-only row edit; the product has no un-revoke), so revocation is the
-//     only cause of the refusal.
+//     only cause of the refusal;
+//   - and that admitted request still replays after a second revoke.
 func assertRevokedAdmission(t *testing.T, ctx context.Context, db *sql.DB, node string, admit func() error) {
 	t.Helper()
 	var state string
@@ -125,6 +126,20 @@ func assertRevokedAdmission(t *testing.T, ctx context.Context, db *sql.DB, node 
 	}
 	if revokedAdmissionState(t, ctx, db) == before {
 		t.Fatal("admission wrote nothing")
+	}
+
+	// The request admitted before a revoke still replays after it, because
+	// the replay path runs before the node row lock. A fresh admission is
+	// refused on a revoked node (above), so success here is the replay.
+	admitted := revokedAdmissionState(t, ctx, db)
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET state='Revoked',revoked_at=clock_timestamp() WHERE id=$1`, node); e != nil {
+		t.Fatal(e)
+	}
+	if e := admit(); e != nil {
+		t.Fatal("an admission accepted before the revoke did not replay after it", e)
+	}
+	if revokedAdmissionState(t, ctx, db) != admitted {
+		t.Fatal("replay after the revoke wrote rows")
 	}
 }
 
