@@ -32,8 +32,12 @@ func engineFixture(t *testing.T) (*Engine, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := e.Close(context.Background()); err != nil {
-			t.Error(err)
+		// Bounded: a test that leaked the operation slot fails here with its
+		// own message instead of hanging the package until the go test timeout.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := e.Close(ctx); err != nil {
+			t.Error("engine close: operation slot still held", err)
 		}
 	})
 	return e, root
