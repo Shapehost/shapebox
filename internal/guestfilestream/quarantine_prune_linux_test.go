@@ -323,6 +323,21 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"kind-for-another-entry": func(t *testing.T, q string) {
+			plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryTornRecord, "payload", []byte(`{"p`), true, aged())
+		},
+		"pending-kind-for-final-record": func(t *testing.T, q string) {
+			plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryTornPending, "release.json", []byte(`{"r`), true, aged())
+		},
+		"final-kind-for-pending-record": func(t *testing.T, q string) {
+			plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryTornRecord, "release.json.pending", []byte(`{"r`), true, aged())
+		},
+		"named-empty-transfer": func(t *testing.T, q string) {
+			plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryEmptyTransfer, "transfer", nil, false, aged())
+		},
+		"empty-transfer-with-bytes": func(t *testing.T, q string) {
+			plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryEmptyTransfer, "", []byte("x"), false, aged())
+		},
 		"directory": func(t *testing.T, q string) {
 			if err := os.Mkdir(filepath.Join(q, "nested"), 0700); err != nil {
 				t.Fatal(err)

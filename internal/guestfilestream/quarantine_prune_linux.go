@@ -146,6 +146,9 @@ func pruneTransfer(top int, id string, now time.Time) error {
 		if r.TransferID != id || quarantineName(r.Kind, r.Entry, r.ContentSHA256) != base {
 			return &JournalError{id, n, JournalForeignRecord}
 		}
+		if !engineEvidence(r) {
+			return &JournalError{id, n, JournalUnknownEntry}
+		}
 		if now.Before(r.RecordedAt.Add(QuarantineRetention)) {
 			young = true
 		}
@@ -186,21 +189,48 @@ func pruneTransfer(top int, id string, now time.Time) error {
 	return unix.Fsync(top)
 }
 
-// quarantineBase reports a name quarantineName can produce.
+// quarantineBase reports a name quarantineName can produce for an entry
+// recovery handles under that kind.
 func quarantineBase(base string) bool {
 	kind, rest, ok := strings.Cut(base, ".")
 	i := strings.LastIndexByte(rest, '.')
 	if !ok || i < 0 || !shortDigestPattern.MatchString(rest[i+1:]) {
 		return false
 	}
+	return engineLabel(kind, rest[:i])
+}
+
+// engineLabel reports an entry label recovery writes for kind: a ".pending"
+// record for torn_pending and abandoned_pending, a final record for
+// torn_record, the payload for orphan_payload and "transfer" for
+// empty_transfer.
+func engineLabel(kind, label string) bool {
+	record, pending := strings.CutSuffix(label, ".pending")
 	switch kind {
-	case RecoveryTornPending, RecoveryTornRecord, RecoveryAbandonedPending, RecoveryOrphanPayload, RecoveryEmptyTransfer:
-	default:
+	case RecoveryTornPending, RecoveryAbandonedPending:
+		return pending && recordNames[record]
+	case RecoveryTornRecord:
+		return !pending && recordNames[label]
+	case RecoveryOrphanPayload:
+		return label == "payload"
+	case RecoveryEmptyTransfer:
+		return label == "transfer"
+	}
+	return false
+}
+
+// engineEvidence reports evidence exactly as recovery writes it: a moved
+// record fits the metadata limit, and an empty transfer has no entry name and
+// the empty digest.
+func engineEvidence(r RecoveryEvidence) bool {
+	if r.Kind == RecoveryEmptyTransfer {
+		empty := sha256.Sum256(nil)
+		return r.Entry == "" && r.Size == 0 && r.ContentSHA256 == hex.EncodeToString(empty[:])
+	}
+	if !engineLabel(r.Kind, r.Entry) {
 		return false
 	}
-	label := rest[:i]
-	record, _ := strings.CutSuffix(label, ".pending")
-	return label == "transfer" || label == "payload" || recordNames[record]
+	return r.Kind == RecoveryOrphanPayload || r.Size <= MaxMetadataBytes
 }
 
 // movedMatches reports a moved entry with the size and digest its evidence
