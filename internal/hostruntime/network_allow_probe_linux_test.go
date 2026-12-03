@@ -340,3 +340,21 @@ func TestRunQualificationPassesProbeRetryReport(t *testing.T) {
 		t.Fatal("sink after removal", err, reached)
 	}
 }
+
+// SEC-59: a deny probe whose own packet got out to a silent destination
+// fails, even when a stray guest packet (the ICMP port-unreachable a late
+// DNS reply draws) lands in the probe's shared counter in its window.
+func TestPersistentProbeStrayDropDoesNotSatisfyDenyProbe(t *testing.T) {
+	for _, c := range []struct{ id, counter string }{{"port-deny", "other_drops"}, {"spoof-mac-deny", "mac_spoof_ipv4_drops"}} {
+		n, h := probeFixture(t, optedInLane())
+		h.guest[c.id] = []func() error{func() error {
+			h.ns[c.counter]++ // the stray; the probe's own packet is not dropped
+			return &allowProbeCommandFailure{ExitCode: 1, err: errors.New("network guest execution failed (exit=1)")}
+		}}
+		ctx, _ := probeCtx(t)
+		result, e := n.Probe(ctx, "/nonexistent/vsock")
+		if e == nil || result.FailedStage != c.id || qualificationNetworkPassed(result) {
+			t.Fatal(c.id, "a stray drop satisfied the deny probe", e, result.FailedStage)
+		}
+	}
+}
