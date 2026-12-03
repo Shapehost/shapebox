@@ -634,6 +634,15 @@ If it differs, stop. The remote helper and every remote payload are generated
 from these bytes. Each run writes the exact rendered payloads into its new
 record directory, so the reviewed source fully determines what is sent.
 
+**Bytes changed after the archive (LAB-11, 3 December 2026).** The phase 3
+retry ran on, and archived with, the bytes pinned above. Since then, the
+driver's two earliest-timestamp gates (`terminal_observed_at_is_earliest` and
+`gate_times`) also take the CP snapshot's `observed_at`, as the lab02 assembler
+already did. The current file therefore no longer hashes to `301e9820…`, and
+the pin check above stops on it. The executed bytes stay verifiable with
+`git show 2d8e2a00…`. Any reuse of the driver needs a new execution review and
+a new pin.
+
 Run the tests with
 `python3 -m unittest discover -s scripts/lab -p test_witness_d03_phase3_driver.py`.
 They drive the real driver, the real bash payloads and the real helper against

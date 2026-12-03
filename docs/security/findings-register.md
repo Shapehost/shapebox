@@ -89,9 +89,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **69** · medium: **269** · low: **302**
-- Status: open: **167** · needs-lab-evidence: **47** · accepted-risk-proposed: **49** · fixed: **388**
+- Status: open: **166** · needs-lab-evidence: **47** · accepted-risk-proposed: **49** · fixed: **389**
 - Category: security: **152** · reliability: **257** · operability: **98** · test-infra: **144**
-- Found by review and fixed: **156**. Found by review and not yet fixed: **15**.
+- Found by review and fixed: **157**. Found by review and not yet fixed: **14**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -104,10 +104,10 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 110 | 0 | 24 | 62 | 24 | 27 | 7 | 3 | 73 |
 | [AND](#and--m6-android) M6 Android | 9 | 0 | 3 | 2 | 4 | 2 | 2 | 1 | 4 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 39 | 3 | 10 | 17 | 9 | 14 | 3 | 3 | 19 |
-| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 4 | 4 | 28 |
+| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 18 | 4 | 4 | 29 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 21 | 0 | 0 | 114 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **651** | **11** | **69** | **269** | **302** | **167** | **47** | **49** | **388** |
+| **Total** | **651** | **11** | **69** | **269** | **302** | **166** | **47** | **49** | **389** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -165,7 +165,7 @@ the collection receipt bound, read-only readiness and key-less backups
 the preview attachment quota consumed by refused retries ([SEC-10](#sec-10)) by [#631](https://github.com/ccycv/agents-cloud/pull/631);
 the attachments consumed by refusals after the row and the cross-tenant pending pairings ([SEC-60](#sec-60)) by [#634](https://github.com/ccycv/agents-cloud/pull/634);
 the publication collection starvation with a full node journal and behind an identity-mismatched tombstone ([SNP-05](#snp-05), [SNP-09](#snp-09)) by [#637](https://github.com/ccycv/agents-cloud/pull/637);
-the maintenance plan's wait-only assessment of `transition_running` checkpoints ([OPS-11](#ops-11)) by [#649](https://github.com/ccycv/agents-cloud/pull/649); the preview gateway's doubled security headers ([BRW-82](#brw-82)) by [#890](https://github.com/ccycv/agents-cloud/pull/890).
+the maintenance plan's wait-only assessment of `transition_running` checkpoints ([OPS-11](#ops-11)) by [#649](https://github.com/ccycv/agents-cloud/pull/649); the preview gateway's doubled security headers ([BRW-82](#brw-82)) by [#890](https://github.com/ccycv/agents-cloud/pull/890); the phase 3 driver's earliest-timestamp gate without the CP observation ([LAB-11](#lab-11)) by [#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM).
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
@@ -178,7 +178,6 @@ the maintenance plan's wait-only assessment of `transition_running` checkpoints 
 | [CKP-106](#ckp-106) | A partial `checkpoint-network` journal of a closed restricted resume is not bound to its closing receipt | open | low |
 | [CKP-110](#ckp-110) | Strict checkpoint verification ignores publication provenance | open | low |
 | [INS-17](#ins-17) | Persistent-install rediscovery and node revocation acceptance pending | needs-lab-evidence | high |
-| [LAB-11](#lab-11) | Driver earliest-timestamp gate omits CP observation | open | low |
 | [OPS-36](#ops-36) | The one-year node CA has no rotation; issuance stops an hour before it expires | open (partial: detection by [#696](https://github.com/ccycv/agents-cloud/pull/696); CP verify-only CA by [#700](https://github.com/ccycv/agents-cloud/pull/700); written, undrilled interim procedure by [#720](https://github.com/ccycv/agents-cloud/pull/720); CP rotation state, not rolling, by [#725](https://github.com/ccycv/agents-cloud/pull/725)) | high |
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
@@ -335,8 +334,8 @@ Still open:
 
 ## Findings fixed during review
 
-**156** register entries were found by a review pass and fixed before or at
-merge. Another 15 review-found entries are still open (listed
+**157** register entries were found by a review pass and fixed before or at
+merge. Another 14 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -483,6 +482,7 @@ or authority defects caught in review:
 | [LAB-50](#lab-50) | Teardown inventory opened directories following a final symlink | [#337](https://github.com/ccycv/agents-cloud/pull/337) e4cb36cb | low |
 | [LAB-51](#lab-51) | Teardown plan omitted secret inputs from stdout; accepted directories | [#341](https://github.com/ccycv/agents-cloud/pull/341) ddb2bd5b | low |
 | [LAB-15](#lab-15) | M3 install runbook enrollment step lacked `--request`/`--output` | [#648](https://github.com/ccycv/agents-cloud/pull/648) | low |
+| [LAB-11](#lab-11) | Phase 3 driver earliest-timestamp gate omitted the CP observation | [#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM) | low |
 | [TST-001](#tst-001) | Android observer leak check matches its own command line | [#589](https://github.com/ccycv/agents-cloud/pull/589) | medium |
 | [TST-002](#tst-002) | Cancelled Android acceptance run can report passed=true | [#589](https://github.com/ccycv/agents-cloud/pull/589) | medium |
 | [TST-004](#tst-004) | Failed orientation action panics driver, skipping teardown | [#589](https://github.com/ccycv/agents-cloud/pull/589) | medium |
@@ -1059,7 +1059,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="lab-08"></a>**LAB-08** | Unattributed parent-host drift during lab runs (containers, firewall, services) — Final snapshots matched baseline, but intermediate drift remains unexplained. | operability | medium — Unexplained changes on shared parent host during runs; cause not attributed; undermines preservation claims | open | `docs/reports/m3-authenticated-guest-files-2026-11-13.md:33`; `docs/reports/m3-desktop-integration-2026-11-14.md:203`; `docs/reports/m3-desktop-integration-2026-11-14.md:206`; `docs/reports/m3-desktop-integration-2026-11-14.md:440`; `docs/reports/m3-desktop-integration-2026-11-14.md:571`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:55`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:73` | attribute drift (claude-repro services, elastic_hodgkin/admiring_jones containers, firewall digest, packagekit) |
 | <a name="lab-09"></a>**LAB-09** | VM reset clears volatile node prerequisites (ip_forward, /run/netns) — Restored manually in lab before retry. | operability | medium — After reboot node failed qualification until manually restored | open | `docs/reports/m4-import-allocation-recovery-2026-11-14.md:58`; `docs/reports/m4-import-allocation-recovery-2026-11-14.md:60`; `docs/reports/m4-import-admission-recovery-2026-11-14.md:58-59` | make prerequisites persistent/boot-time on installed nodes |
 | <a name="lab-10"></a>**LAB-10** | 741 quarantine parent comparison incomplete | operability | low — Render-container changes and incomplete parent comparison remain limits | open | `docs/reports/witness741-rotation-2026-11-16.md:71-75` | None stated |
-| <a name="lab-11"></a>**LAB-11** | Driver earliest-timestamp gate omits CP observation — Codex finding; witness archived in #375. | operability | low — Clock skew could abort a valid window; tool already used successfully | open · review | [#370](https://github.com/ccycv/agents-cloud/pull/370) review comment (witness_d03_phase3_driver.py:913); `scripts/lab/witness_d03_phase3_driver.py:913` | None unless driver reused |
+| <a name="lab-11"></a>**LAB-11** | Driver earliest-timestamp gate omits CP observation — Codex finding; witness archived in #375. Fixed in source by [#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM) (3 December 2026): the lab02 assembler sets `observed_at` to the earliest of the parent, operator, absence and CP observations (`scripts/lab/observe_network_d03_absence.py:482`), but the driver's `terminal_observed_at_is_earliest` took the minimum of the first three only, so a CP snapshot stamped earlier (database clock behind the operator's) stopped a valid window, and `gate_times` neither printed the CP offset nor checked it. Both gates now take the `d03-cp-observe` summary's `observed_at` (the snapshot's own; the summary's `observation_sha256` is already bound to the transferred `cp-observation.json`), and a missing or non-string CP time fails `gate_lab02` as `cp_observed_at`. Reproduced first: with the fake CP snapshot 30 s earlier, the old driver stopped at `gate_lab02 [terminal_observed_at_is_earliest]`. The fake CP observer and assembler now behave like the real ones. 117 of 117 driver tests pass on Python 3.11 and 3.9; mutation check MUTSUMMARY. The executed retry's pinned bytes (`2d8e2a00`, `301e9820…`) are unchanged in history; the current file no longer matches that pin, so any reuse needs a new execution review and pin. Not run on a lab host. | operability | low — Clock skew could abort a valid window; tool already used successfully | fixed ([#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM)) · review | [#370](https://github.com/ccycv/agents-cloud/pull/370) review comment (witness_d03_phase3_driver.py:913); `scripts/lab/witness_d03_phase3_driver.py:921-923`; `scripts/lab/witness_d03_phase3_driver.py:950`; `scripts/lab/test_witness_d03_phase3_driver.py:795`; `scripts/lab/test_witness_d03_phase3_driver.py:809`; `scripts/lab/test_witness_d03_phase3_driver.py:998` | new execution review and pin before any reuse |
 | <a name="lab-12"></a>**LAB-12** | Guest sshd effective configuration not verified on lab hosts | security | low — sshd -T not credited on fresh lab; route-account checks ran only in a container | open | `docs/reports/fresh-m0-lab-02-2026-11-16.md:26-30`; `docs/runbooks/m3-loopback-origin.md:11`; `docs/runbooks/m3-loopback-origin.md:71-74`; `docs/runbooks/m3-lab02-installation.md:200-211` | Verify effective sshd config on lab02 |
 | <a name="lab-13"></a>**LAB-13** | lab02 tool directory holds world-writable (0666) public key | security | low — Writable key file on lab host until teardown | open | [#385](https://github.com/ccycv/agents-cloud/pull/385) body; [#385](https://github.com/ccycv/agents-cloud/pull/385) review comment | Remove in step-4 teardown |
 | <a name="lab-14"></a>**LAB-14** | Local object-store fixture stopped after reboot (disabled at boot) | operability | low — Lab prerequisite silently absent after reboot | open | `docs/reports/m4-snapshot-publication-engine-2026-11-13.md:17`; `docs/reports/m5-checkpoint-resume-ack-recovery-2026-11-15.md:46`; `docs/reports/lab02-reboot-149-2026-11-17.md:25-28` | verify/start fixture after every lab reboot |
