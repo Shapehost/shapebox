@@ -149,7 +149,7 @@ func (s *Store) RequestOrdinaryResumeRecoveryRepair(ctx context.Context, actor, 
 	if err = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); err != nil {
 		return out, false, ErrUnauthorized
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); err != nil {
+	if err = lockAdmissionNode(ctx, tx, node); err != nil {
 		return out, false, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
