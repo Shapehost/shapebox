@@ -120,18 +120,24 @@ is a BRW-20 finding. Stop and report it. Do not run the case again.
 
 ## S1: terminal relay stress, capacity at the bound (BRW-24)
 
-**What it proves.** At the node terminal relay's bound, the stressing streams
-end with the typed `4429 capacity` and no retry, and a terminal stream of
-another project keeps working.
+**What it proves.** At the node terminal relay's bound, one project's
+terminals in a tight loop are held to that project's share of the node: they
+wait for each other and none closes, and a terminal stream of another project
+keeps working.
 
-**The bound.** The node terminal relay admits two pending calls per node
-connection. A further call gets `ErrBusy`
-(`internal/terminalrelay/broker.go:421`), and the gateway closes that stream
-`4429 capacity` (`internal/httpapi/terminal.go:406`). This bound is per node,
-not per project. A busy node can therefore also close the observer stream of
-another project, and the row's "other projects' streams continue" may not
-hold. The driver records that outcome as `OBSERVER_AFFECTED` (exit 3): a
-BRW-24 finding, not a driver failure.
+**The bound.** The node terminal relay runs two calls per node connection,
+and the control plane shares those two slots per project
+([BRW-81](../security/findings-register.md#brw-81), fixed in source): one per
+project at the default `stream_shares.project_percent` of 50. A call of a
+project at its share waits, unsent, for its own project's call to be answered
+(`internal/terminalrelay/broker.go`, `Call`); the other project's call takes
+the free slot. Only a project's own 17th waiting call on one node is refused,
+`4429 capacity`, and a call that finds no slot within its 8 s bound closes
+`4504 node_timeout` (`internal/httpapi/terminal.go`,
+`terminalCallFailure`). With 2 to 4 stress streams neither happens, so no
+stream closes. Before BRW-81 the two calls were shared by every project on the
+node: the stress streams closed `4429 capacity` and the observer could close
+too.
 
 **Mechanism.** `scripts/lab/terminal-stress-client` (Mac, through the
 tunnel) runs these steps:
@@ -142,8 +148,8 @@ tunnel) runs these steps:
    which stays within the four-live-terminals-per-machine quota.
 3. For `--duration` (10 to 120 s) the stress terminals issue back-to-back
    `read` calls.
-4. It records each stream's calls and its typed close, then writes the
-   receipt.
+4. It records each stream's calls, its slowest call (`slowest_call_ms`) and
+   its typed close, then writes the receipt.
 
 It creates terminals only on these two machines.
 
@@ -155,18 +161,23 @@ It creates terminals only on these two machines.
   --receipt="$E/s1/receipt.json"
 ```
 
-**Pass.** Exit 0 with verdict `bound_reached`: at least one stress stream
-closed `4429 capacity`, no stress stream closed otherwise, and the observer
-stayed open and kept answering. The other outcomes are:
+**Pass.** Exit 0 with verdict `share_held`: no stream closed, every stress
+stream made calls, and the observer stayed open and kept answering. Record
+the observer's `slowest_call_ms`. `OBSERVER_AFFECTED` should no longer occur.
+The other outcomes are:
 
-- `bound_not_reached` (exit 3): no capacity close was observed. Record it;
-  do not raise `--streams` past 4.
-- `UNEXPECTED_CLOSE` (exit 3): a stream closed with any other code.
-- `OBSERVER_AFFECTED` (exit 3): see above. This includes an observer that
-  stops answering inside the window: a call that outlives its own 10 s bound
-  is recorded as `call_timeout`, not as the end of the window.
+- `CAPACITY_CLOSE` (exit 3): a stress stream closed `4429 capacity`. This is
+  the per-node bound of a release before BRW-81; on a release with the fix it
+  is a finding.
+- `STRESS_STARVED` (exit 3): a stress stream made no call in the window.
+- `UNEXPECTED_CLOSE` (exit 3): a stream closed with any other code, including
+  `4504 node_timeout`.
+- `OBSERVER_AFFECTED` (exit 3): the observer closed, failed or never
+  answered: the BRW-81 regression. This includes an observer that stops
+  answering inside the window: a call that outlives its own 10 s bound is
+  recorded as `call_timeout`, not as the end of the window.
 
-`4429` is expected here only. The matrix's stop condition "4429 outside S1"
+S1 now expects no `4429` either. The matrix's stop condition "4429 outside S1"
 still applies to every other case.
 
 ## V1: hostile preview guest (BRW-23)
@@ -330,16 +341,14 @@ is lab evidence. The review of
 [#868](https://github.com/ccycv/agents-cloud/pull/868) triaged them as
 follows.
 
-- **S1 bound is per node: register row [BRW-81](../security/findings-register.md#brw-81)
-  (open, medium, proposed).** The node terminal relay's two-call in-flight
-  limit (`internal/terminalrelay/broker.go:421`) is shared by every project on
-  the node, and any failed call ends the stream
-  (`internal/httpapi/terminal.go:510-513`). A project that keeps that window
-  full therefore closes other projects' terminals with `4429 capacity`, where
-  desktop and file streams answer `node_unavailable` for the node's global
-  bound. [SEC-55](../security/findings-register.md#sec-55) records the missing
-  project share as a low accepted risk on the grounds that the window holds
-  short requests; it does not cover a sustained loop. See
+- **S1 bound was per node: register row [BRW-81](../security/findings-register.md#brw-81)
+  (fixed in source, medium, proposed; lab evidence pending).** The node
+  terminal relay's two-call in-flight limit was shared by every project on
+  the node, and any failed call ends the stream. A project that kept that
+  window full therefore closed other projects' terminals with `4429
+  capacity`. The control plane now shares the window per project, a call
+  waits for a slot instead of being refused, and only a project's own waiting
+  calls can be refused, so S1 expects `share_held`. See
   [S1](#s1-terminal-relay-stress-capacity-at-the-bound-brw-24).
 - **Security headers twice: register row [BRW-82](../security/findings-register.md#brw-82)
   (fixed in source, low, proposed).** On a proxied answer, the real preview

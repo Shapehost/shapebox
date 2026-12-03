@@ -14,7 +14,9 @@ owned SSH tunnel, as the operator. It never runs a command on lab02 itself.
       write; the answer is UNKNOWN, final, and the shell is not replaced.
   J2  file-stream journal: stage a PUT to "prepared", write one malformed
       record (a truncated commit.json) in the guest's journal through guest
-      exec, then Commit once: a typed refusal, and no file is published.
+      exec, then Commit once: a typed refusal, no file is published, the
+      record is quarantined with evidence (BRW-80), Release answers released
+      and a new PUT on the same machine commits.
 
 Every input is an environment variable, validated before anything runs. A
 refusal prints "refused: <reason>" and exits 2 having done nothing. The run is
@@ -95,13 +97,13 @@ STAGE_KEYS = {
 BOOT_ARGV = ['/bin/cat', '/proc/sys/kernel/random/boot_id']
 
 # J2 writer: refuses unless the transfer's journal holds exactly a prepared PUT
-# (internal/guestfilestream/engine_linux.go:261-358) and the target is absent,
-# and is the machine's only transfer, then creates commit.json once
-# (noclobber) as a private root file whose body is a truncated JSON object.
-# readRecord rejects it (engine_linux.go:186-207), so every later status,
-# Commit or Release of the transfer is ErrUncertain. Every later Prepare on the
-# machine reads it too (capacity, engine_linux.go:396-432) and is refused, so
-# J2 runs on its own fixture machine, deleted afterwards.
+# and the target is absent, and is the machine's only transfer, then creates
+# commit.json once (noclobber) as a private root file whose body is a truncated
+# JSON object. The engine classifies it as provably incomplete
+# (internal/guestfilestream/recovery_linux.go, tornPrefix), writes evidence,
+# moves it to the quarantine and refuses to advance the transfer (Commit is a
+# typed refusal); Release still frees it and the machine takes new transfers
+# (BRW-80). J2 runs on its own fixture machine, deleted afterwards.
 J2_WRITE = r'''set -eu
 umask 077
 case "$1" in *[!0-9a-f]*) echo 'refused: transfer'; exit 2;; esac
@@ -129,12 +131,19 @@ case "$1" in *[!0-9a-f]*) echo 'refused: transfer'; exit 2;; esac
 case "$2" in lw2-j2-*) ;; *) echo 'refused: name'; exit 2;; esac
 case "$2" in *[!a-z0-9-]*) echo 'refused: name'; exit 2;; esac
 D=/data/.agents-cloud-file-stream/$1
+Q=/data/.agents-cloud-file-stream-quarantine/$1
 if [ -e /data/workspace/$2 ] || [ -L /data/workspace/$2 ]; then echo 'target=present'; else echo 'target=absent'; fi
 echo "names=$(cd "$D" && ls -A | LC_ALL=C sort | tr '\n' ' ')"
+if [ -d "$Q" ] && [ ! -L "$Q" ]; then echo "quarantine=$(cd "$Q" && ls -A | LC_ALL=C sort | tr '\n' ' ')"; else echo 'quarantine='; fi
 cd "$D" && for f in *; do echo "entry=$(stat -c '%n:%s:%a:%u:%h' -- "$f")"; done
 '''
 J2_NAMES_BEFORE = 'allocated.json intent.json payload prepared.json '
 J2_NAMES_AFTER = 'allocated.json commit.json intent.json payload prepared.json '
+J2_NAMES_RELEASED = 'allocated.json intent.json prepared.json release.json released.json '
+J2_NAMES_RECOVERED = 'allocated.json commit.json committed.json intent.json prepared.json '
+# The quarantine of the first transfer after Commit: the moved record and its
+# evidence, named torn_record.commit.json.<first 16 hex of its SHA-256>.
+J2_QUARANTINE = r'torn_record\.commit\.json\.([0-9a-f]{16})'
 
 # B1 container reads. SNAP lists the Chromium browser main process(es): an
 # executable named chrome, chromium or headless_shell whose command line has
@@ -385,7 +394,7 @@ class Driver:
             raise NotRun('the transfer did not reach prepared')
         transfer = prepared['transfer_id']
         self.r['transfer_id'] = transfer
-        self.r['teardown'] = 'delete this fixture machine: the malformed record refuses its file transfers'
+        self.r['teardown'] = 'delete this fixture machine (fault fixture hygiene; recovery needs no deletion)'
         self.injected = True
         self.r['write_at'] = now()
         status, exit_code, text = self.exec_job('j2-write', ['/bin/sh', '-c', J2_WRITE, 'sh', transfer, name])
@@ -399,12 +408,47 @@ class Driver:
         code, status_answer = self.client('j2-status', '--transfer', transfer)
         self.r['status_exit'] = code
         self.r['status'] = status_answer
-        status, exit_code, text = self.exec_job('j2-observe', ['/bin/sh', '-c', J2_OBSERVE, 'sh', transfer, name])
-        observed = dict(l.split('=', 1) for l in text.splitlines()[:16] if '=' in l and l.split('=', 1)[0] in ('target', 'names'))
-        entries = [clean(l.split('=', 1)[1]) for l in text.splitlines()[:16] if l.startswith('entry=')]
-        self.r['observe'] = {'completed': status == 'completed' and exit_code == 0, 'target': clean(observed.get('target')),
-                             'names': [clean(n) for n in observed.get('names', '').split()][:16], 'entries': entries}
-        return j2_verdict(written, commit, answer, status_answer, self.r['observe'])
+        self.r['observe'] = self.j2_observe('j2-observe', transfer, name)
+        release, recovery = None, {}
+        if written and commit is not None:
+            release = self.j2_recover(transfer)
+            recovery = self.r['recovery']
+        return j2_verdict(written, commit, answer, status_answer, self.r['observe'], release, recovery)
+
+    def j2_observe(self, suffix, transfer, name):
+        status, exit_code, text = self.exec_job(suffix, ['/bin/sh', '-c', J2_OBSERVE, 'sh', transfer, name])
+        lines = text.splitlines()[:24]
+        observed = dict(l.split('=', 1) for l in lines if '=' in l and l.split('=', 1)[0] in ('target', 'names', 'quarantine'))
+        entries = [clean(l.split('=', 1)[1]) for l in lines if l.startswith('entry=')]
+        return {'completed': status == 'completed' and exit_code == 0, 'target': clean(observed.get('target')),
+                'names': [clean(n) for n in observed.get('names', '').split()][:16],
+                'quarantine': [clean(n) for n in observed.get('quarantine', '').split()][:16], 'entries': entries}
+
+    def j2_recover(self, transfer):
+        """Release the damaged transfer, then stage and commit a new PUT."""
+        c = self.c
+        code, released = self.client('j2-release', '--transfer', transfer)
+        self.r['release'] = {'exit': code, 'answer': released}
+        rec = self.r['recovery'] = {}
+        rec['observe_released'] = self.j2_observe('j2-released', transfer, self.r['name'])
+        name = 'lw2-j2-' + secrets.token_hex(8)
+        request = secrets.token_hex(16)
+        payload = Path(c['EVIDENCE']) / ('J2-%s.recovery.input' % c['RUN'])
+        fd = os.open(str(payload), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(secrets.token_bytes(4096))
+        rec.update(name=name, request=request, input_sha256=hashlib.sha256(payload.read_bytes()).hexdigest())
+        code, staged = self.client('j2-stage', '--request', request, '--input', str(payload), '--name', name)
+        rec['stage_exit'] = code
+        rec['stage'] = staged
+        prepared = next((s for s in staged if s.get('stage') == 'prepared'), None)
+        second = prepared.get('transfer_id') if prepared else None
+        if code != 0 or re.fullmatch(HEX32, str(second)) is None or second == transfer:
+            return self.r['release']
+        rec['transfer_id'] = second
+        rec['commit_exit'], rec['commit'] = self.client('j2-commit', '--transfer', second)
+        rec['observe'] = self.j2_observe('j2-recovered', second, name)
+        return self.r['release']
 
     def b1(self):
         c = self.c
@@ -555,7 +599,7 @@ def u1_verdict(code, out):
     return reasons
 
 
-def j2_verdict(written, commit_exit, commit, status, observe):
+def j2_verdict(written, commit_exit, commit, status, observe, release, recovery):
     reasons = []
     if not written:
         return ['the malformed record was not written']
@@ -569,8 +613,21 @@ def j2_verdict(written, commit_exit, commit, status, observe):
         reasons.append('the transfer reads committed or unreadable')
     if not observe.get('completed') or observe.get('target') != 'absent':
         reasons.append('a file was published or the guest read failed')
-    if observe.get('names') != J2_NAMES_AFTER.split():
-        reasons.append('the journal changed beyond the malformed record')
+    q = observe.get('quarantine') or []
+    m = [re.fullmatch(J2_QUARANTINE + r'(\.json)?', str(n)) for n in q]
+    if observe.get('names') != J2_NAMES_BEFORE.split() or len(q) != 2 or not all(m) or m[0].group(1) != m[1].group(1) or [bool(x.group(2)) for x in m] != [False, True]:
+        reasons.append('the malformed record was not quarantined with evidence')
+    r = find((release or {}).get('answer', []), 'j2-release')
+    released = (recovery or {}).get('observe_released') or {}
+    if (release or {}).get('exit') != 0 or r is None or r.get('refused') is not False or r.get('phase') != 'released' \
+            or released.get('target') != 'absent' or released.get('names') != J2_NAMES_RELEASED.split():
+        reasons.append('release did not free the damaged transfer')
+    rec = recovery or {}
+    x = find(rec.get('commit', []), 'j2-commit')
+    o = rec.get('observe') or {}
+    if rec.get('stage_exit') != 0 or rec.get('commit_exit') != 0 or x is None or x.get('refused') is not False or x.get('phase') != 'committed' \
+            or x.get('receipt_state') != 'committed' or not o.get('completed') or o.get('target') != 'present' or o.get('names') != J2_NAMES_RECOVERED.split():
+        reasons.append('the machine did not take a new transfer')
     return reasons
 
 
