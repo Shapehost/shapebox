@@ -1387,7 +1387,7 @@ after one because F.3 needs a Ready node and a renewal racing the window would
 make E.4/F.4's provenance selection ambiguous. The fault may stay set across
 renewals (the [F.3 clear gate](#f3-clear-gate) clears it only after the
 helper's refusal; W3b held it 43 minutes across three accepted renewals). `OWNER` is the manifest's `source.disk_owner_operation_id` (F.1);
-the machine's directory is `<workspace>/fleet/<OWNER>` (`internal/hostruntime/fleet.go:207`):
+the machine's directory is `<workspace>/fleet/<OWNER>` (`internal/hostruntime/fleet.go:215`):
 
 ```bash
 compose "$E/fault-verify.sh" "$X5/fault-quota-set.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=verify
@@ -7891,10 +7891,10 @@ The reviewer checked the PR against the product code and reproduced its
 claims, without lab access. The payload is unchanged, so
 `OBSERVE_QUALIFICATION_SHA256` stays `f3be11b7…`.
 - **Fleet layout.**
-  - `PersistentFleet.manager` (`internal/hostruntime/fleet.go:197-226`) gives
+  - `PersistentFleet.manager` (`internal/hostruntime/fleet.go:205-234`) gives
     the manager `<ws>/fleet/<owner>`. The store is that workspace's
     `checkpoint-artifacts`.
-  - A resume's routing record keeps the previous owner (`fleet.go:594`), so the
+  - A resume's routing record keeps the previous owner (`fleet.go:602`), so the
     checkpoint never changes store before F.
   - `fleetLegacyClear` keeps the root store free of retained work on a fleet
     helper. A root-plus-fleet result is refused as ambiguous anyway.
@@ -9056,7 +9056,7 @@ Transition and successor lines:
   - `assignment <op>: helper probe rejected` for any of `SOURCE_OP`,
     `RESUME_OP`, `TRANSITION_OP` and `K1_RESUME_OP`. `PersistentFleet.Inspect`
     answers `ErrBusy` while the owner's checkpoint-activity gate is held by
-    the suspend or the resume (`hostruntime/fleet.go:645-651`), the helper
+    the suspend or the resume (`hostruntime/fleet.go:653-659`), the helper
     lookup turns that into 409 (`localhelper/runtime.go:342-344`) and the
     client into this line (`localhelper/client.go:89`). Between the suspend
     and the resume no session is live, so a non-current op's `Inspect` is
@@ -12016,7 +12016,7 @@ interval. Either is expected there:
   gate from `fleet_activity` to return
   (`internal/hostruntime/fleet_checkpoint.go:243-250`, including
   `manager_compatibility`, `persistent_checkpoint_manager.go:328-329`). The
-  lookup gets `ErrBusy` (`fleet.go:645-651`), then 409
+  lookup gets `ErrBusy` (`fleet.go:653-659`), then 409
   (`internal/localhelper/runtime.go:342-344`), then `helper probe rejected`
   (`client.go:85-89`). The helper logs `inspect failed: smoke busy` at the
   same instant. The tick is not serialized with the redelivery

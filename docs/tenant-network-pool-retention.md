@@ -63,7 +63,7 @@ Deviations and open items, decided in the implementation PR:
 - **This is not the last ceiling.** Fleet routes (`fleet/<op>.json`) are also
   never removed. `PersistentFleet.entries` refuses more than 2,048 entries
   in `fleet/` (`fleet.go:149`), and runtime UIDs are never reused
-  (`fleet.go:520`). With pool pruning, the fleet directory binds next for
+  (`fleet.go:528`). With pool pruning, the fleet directory binds next for
   normal launches, at about 2,048 lifetime operations of any network mode.
   That is roughly 2.2× today's runway, not unbounded. For reboot
   registration and the service-install drain walk, the 16,384-entry bound
@@ -86,7 +86,7 @@ tenant record, found by grepping `readPool(`, `readPoolRecords(`,
 | # | Reader | What it reads of a released tenant `X` | Safe if `X` is pruned? |
 | --- | --- | --- | --- |
 | R1 | `readPool` / `readPoolRecords` (`network_pool_linux.go:216`, `:262`) | Every record. Counts IDs against 1,024 (`:312`), files against 5,120 (`:276-283`). Slot and link uniqueness only for unreleased (`:366`). | Absent: yes. **Midpoint** (released present, earlier records gone): refused today. Only `poolRetiringQualification` (`:230`) accepts that, and only for `ac-qualification-`. **Needs change.** |
-| R2 | `setup` reuse and capacity guard (`network_pool_linux.go:806`, `:809`) | Refuses an ID already in the pool, and refuses at 1,024 IDs. | Capacity: that is the point. Reuse: after a prune, `Setup(X)` is no longer refused by the pool. The primary guards are the owner's persistent history (`persistent.go:133`, replays the old status) and the exclusive route write (`fleet.go:552`, `:623`, `fleet_checkpoint.go:237`). **Add a tombstone check as defense in depth.** |
+| R2 | `setup` reuse and capacity guard (`network_pool_linux.go:806`, `:809`) | Refuses an ID already in the pool, and refuses at 1,024 IDs. | Capacity: that is the point. Reuse: after a prune, `Setup(X)` is no longer refused by the pool. The primary guards are the owner's persistent history (`persistent.go:133`, replays the old status) and the exclusive route write (`fleet.go:560`, `:623`, `fleet_checkpoint.go:237`). **Add a tombstone check as defense in depth.** |
 | R3 | `preflightInventory` (`network_pool_linux.go:561`) | Skips released entries. | Yes. |
 | R4 | `Close` (`network_pool_linux.go:1176-1186`) | Its own unreleased entry. | Yes: never a victim. |
 | R5 | Checkpoint network, `stagedOwnershipNetworkClaim` (`checkpoint_network_linux.go:122-138`, pool lock taken) | Its own live staged entry. | Yes: unreleased. |
@@ -122,7 +122,7 @@ locks in §2.1.
 | D1 | **Pool: a released set.** `readPoolRecords` returns `X` with `Released`. The set is intent plus active plus released, or for a restore intent plus staged plus activation-intent plus active plus released, every record equal under the existing rules (`network_pool_linux.go:317-374`). The released claim has the active shape: `HostIfIndex >= 1` and both policy digests. The released file's **bytes** equal the active file's (and the staged file's, for a restore); otherwise `X` is kept. **Or** an interrupted prune's midpoint (T1–T3 in §3.2) whose tombstone already holds the released record's bytes: the prune resumes it at its next step, and the keep rules in §4 do not apply. | A released record is written only after the kernel objects were verified gone (`:1173-1184`, `persistent_recovery_linux.go:609-612`), so `X` holds no slot. The active shape means a prepared ownership could have bound it. Without the midpoint rule an interrupted prune would never reach T4. | R1, R3, R4, R7, R8, R9, R17, R18, R22 |
 | D2 | **Route.** `fleet/X.json` is valid in `f.entries()` (`fleet.go:146`), with `NetworkMode == restricted_ipv4_egress` and owner `O`. Namespace `ac-persistent-X`. | Every tenant allocation is made after its route is written. A pool ID without a route is damage, or belongs to the qualification lane. It is kept. | R13 (`:95-97`), R14 |
 | D3 | **Terminal record in `fleet/O`**, one of: (a) `persistent/X.stopped.json` with `State == stopped`, `ValidObservation`, `Evidence.CleanupVerified` and the route's `CommandSHA256`. This is the drain verifier's own test (`serviceinstall/forwarding_runtime_linux.go:385-401`), written by `Stop`, `failedCleanStart` or `publishRecoveredStopped` (`persistent.go:349`, `:488`, `persistent_recovery.go:229`). (b) `persistent-checkpoints/X.checkpoint-stopped.json` plus `X.resume-exited.json` (`checkpoint_stop.go:122-133`). (c) A suspend receipt `persistent-checkpoints/<S>.suspended.json` that passes `SuspendResult.ValidateFor`, with `Command.Source.StartOperationID == X` and a recorded `SourceExit` (`persistent_checkpoint_manager.go:58`, `:241-246`). | The runtime exited and its cleanup was verified. Recovery commands (R12) exist only for prepared runtimes without such a record. §3.6 makes the implementation prove this for each caller. | R11, R12 |
-| D4 | **No in-flight authority.** Fleet level: every session map in `PersistentFleet` is empty (`fleet.go:41-57`). That is wider than the history prune's four-map check (`qualification_history_retention_linux.go:232`): it adds the ordinary disposal and cleanup, transition predecessor disposal, ambiguous, never, terminal and resume-disposal maps. Owner level: `f.checkpointActivities[O] == nil`, `snapshotOwnerPending(O)` false (`persistent_snapshot_store.go:340`), `guestExecPending()` false (`guest_exec.go:413`), `checkpointLifecycleFence(fleet/O)` passes (`checkpoint_lifecycle_fence.go:12`), and `persistent-restarts/` is empty. These are the preconditions `PersistentFleet.Delete` already uses (`fleet.go:670-688`, `persistent_delete.go:36-41`). | No command can be preparing a recovery, disposal, retirement or transition for `O` while the prune runs. | R11, R12, R16 |
+| D4 | **No in-flight authority.** Fleet level: every session map in `PersistentFleet` is empty (`fleet.go:41-57`). That is wider than the history prune's four-map check (`qualification_history_retention_linux.go:232`): it adds the ordinary disposal and cleanup, transition predecessor disposal, ambiguous, never, terminal and resume-disposal maps. Owner level: `f.checkpointActivities[O] == nil`, `snapshotOwnerPending(O)` false (`persistent_snapshot_store.go:340`), `guestExecPending()` false (`guest_exec.go:413`), `checkpointLifecycleFence(fleet/O)` passes (`checkpoint_lifecycle_fence.go:12`), and `persistent-restarts/` is empty. These are the preconditions `PersistentFleet.Delete` already uses (`fleet.go:678-696`, `persistent_delete.go:36-41`). | No command can be preparing a recovery, disposal, retirement or transition for `O` while the prune runs. | R11, R12, R16 |
 | D5 | **No unreleased reuse.** `X` is not the live session's operation (`m.active.OperationID`), and no later pool ID shares `X`'s 10-character link prefix while unreleased. | The live session's own records are R5 and R6. | R5, R6, R19 |
 | D6 | **Recovery fence absent.** `recoveryAdmissionFence(f.p)` passes (`reboot_retirement_authority.go:136`). | A registered root's graph binds the pool files (R14). | R13, R14, R16 |
 
@@ -431,7 +431,7 @@ lane then cannot renew, and the node stops being qualified.
 | Ceiling | Where | Counts | Days at 120/day, 10 owners |
 | --- | --- | --- | --- |
 | `fleet/` entries ≤ 2,048 | `fleet.go:149` | One route per launch of **any** network mode, plus one directory per owner | about 17 ((2,048 − 10) / 120) |
-| Runtime UIDs < base + 1,024 | `fleet.go:520` | Owners ever created (UIDs are never reused) | n/a (owners, not launches) |
+| Runtime UIDs < base + 1,024 | `fleet.go:528` | Owners ever created (UIDs are never reused) | n/a (owners, not launches) |
 | Owner history < 1,024 | `persistent.go:151` | Launches of one owner | about 85 days for one machine at 12/day |
 | Drain verifier walk ≤ 16,384 | `serviceinstall/forwarding_runtime_linux.go:173` | Files under the base, excluding skipped subtrees | depends on per-launch files |
 
@@ -449,7 +449,7 @@ once `fleet/` holds 1,024 live routes (`publication_import.go:121`). See
 [fleet-route-retention.md](fleet-route-retention.md) §7.
 
 **Fleet route retention is the next design.** A route is the reuse witness
-(`fleet.go:520-552`) and the reboot inventory's anchor (`reboot_inventory_linux.go:494`, `:529`), so it needs the same
+(`fleet.go:528-560`) and the reboot inventory's anchor (`reboot_inventory_linux.go:494`, `:529`), so it needs the same
 reference analysis. That is out of scope here.
 
 ## 7. Implementation outline (for the separate PR)

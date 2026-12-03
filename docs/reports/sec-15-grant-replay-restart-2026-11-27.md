@@ -5,6 +5,7 @@ was accepted, so there is no product change. Status: partial. Part 1 is [#724](h
 Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the guest-session, retirement, snapshot and publication-restore grant kinds.
 Part 3 ([#753](https://github.com/ccycv/agents-cloud/pull/753), section 6) covers the checkpoint preparation scopes and the executions they lead to.
 Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), section 7) covers the grant families still untested after part 3.
+Part 5 ([#859](https://github.com/ccycv/agents-cloud/pull/859), section 8) replays suspend, resume, discovery and the probes that parts 1 to 4 argued from code.
 
 ## 1. How a helper refuses reuse of a signed grant
 
@@ -466,9 +467,47 @@ export begin and read replays, and the cold recovery replay). The lab gate was o
 host stayed at 108 to 109 GiB free, below the runner's 120 GiB threshold. The executiongrant test change was therefore
 not compiled; it was checked by reading only.
 
-## 8. Still not covered (why SEC-15 stays partial)
+## 8. Part 5: suspend, resume, discovery and the probes
 
-- Suspend, resume, checkpoint discovery and the recovery, refusal and ownership-observation probes are argued from code
-  and existing tests (section 7.1), not replayed across a modelled restart.
-- A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
-  and the generation change is tested for every route that binds it.
+Part 5 ([#859](https://github.com/ccycv/agents-cloud/pull/859), M7-03 exit-gate slice M7-S7) replays the grants that section 7.1
+argued from code, with the restart model of parts 1 to 4. It adds tests only: no replay was accepted, so there is no product,
+wire or migration change.
+
+### 8.1 Tests
+
+- `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (`internal/hostruntime`, root, the retained-source fixture of
+  `TestSameProcessSuspendFaultedResumeRetireDispose`): the real `Suspend` publishes a checkpoint, then the helper restarts
+  twice (`restartedCheckpointFleet`). After the first restart, an identical suspend returns the recorded receipt (manager and
+  fleet routes) and never captures, with or without the retained source session. The restarted helper then takes the resume,
+  which is claimed and refused at `backend_start` by the fixture's space fault, as on lab02. After the second restart, the
+  identical resume is refused before its claim without the source session, and at `manager_claim` with recovery required
+  when the source session is retained. Discovery is refused (`ErrProfileConflict`) because no source runs. No backend is
+  reached, no hostruntime journal operation writes, and nothing changes under the workspace.
+- `TestSEC15SuspendReplayAfterCrashNeverCapturesAgain`: a crash after the suspend intent, and one after the capture and the
+  source exit but before the receipt. The replay goes to a restarted helper that holds a running, capture-capable session for
+  the same start (the worst case). It is refused before the backend: no second Pause, snapshot or exit, no write.
+- `TestSEC15CheckpointProbesReadOnlyAcrossHelperRestart`: the recovery probe, the resume refusal probe and the transition
+  ownership observation, replayed twice to a restarted helper inside their window, return the same answer (every field but
+  the observation time) and write nothing. The refusal probe leaves no abort record.
+- `TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry` (`internal/localhelper`): a discovery, suspend or
+  resume grant reaches the manager on its own generation and is refused with `403` before the manager on a helper restarted
+  on another generation (new boot id) and once expired. A restart on the same generation reaches the manager again, which
+  decides from its journal (above).
+
+### 8.2 Lab results and mutants
+
+Lab host container as root (not privileged), `TMPDIR=/root/tmp` and a container machine-id: all four tests pass.
+Mutants (each applied alone, the four tests above): 5 of 5 killed.
+
+| Mutant | Killed by |
+|---|---|
+| `suspend` skips the prior-intent check (`if len(entries) != 0`) | `TestSEC15SuspendReplayAfterCrashNeverCapturesAgain` (a second capture) |
+| `resume` ignores a claim that is not fresh | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (not refused at `manager_claim`) |
+| a replayed suspend with a receipt answers recovery required instead of the receipt | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` |
+| `DiscoverCheckpoint` drops its running-state check | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (the exited source is inspected) |
+| `checkpointAuthorityAt` drops the generation comparison | `TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry` |
+
+## 9. Still not covered (why SEC-15 stays partial)
+
+- A real host reboot on a lab host (LW13). The reboot case is argued from the persistent workspace and the boot-id generation
+  change, and the generation change is tested for every route that binds it, now including discovery, suspend and resume.
