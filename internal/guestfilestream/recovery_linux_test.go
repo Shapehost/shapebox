@@ -1020,10 +1020,12 @@ func TestTornPrefix(t *testing.T) {
 }
 
 // A commit record torn after its payload was published must not let the
-// transfer read as prepared: without the payload in the transfer, nothing
-// proves the publish did not happen, so the commit stays uncertain (BRW-37)
-// and Release and the sweep keep holding it.
-func TestRecoveryTornCommitAfterPublishStaysUncertain(t *testing.T) {
+// transfer pass as prepared: without commit.json and without the payload,
+// nothing proves the publish did not happen. The journal is inconsistent, so
+// Lookup, Release and the sweep fail closed and keep the transfer and the
+// file (as a BRW-37 uncertain commit); the machine takes no new transfer
+// until an operator repair (BRW-80 remaining).
+func TestRecoveryTornCommitAfterPublishFailsClosed(t *testing.T) {
 	e, root := engineFixture(t)
 	ctx := context.Background()
 	data := bytes.Repeat([]byte("p"), 4096)
@@ -1047,21 +1049,27 @@ func TestRecoveryTornCommitAfterPublishStaysUncertain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "commit.json"), []byte(`{"command":`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	st, err := e.Lookup(ctx, c)
-	if err != nil || st.State != "uncertain" {
+	if st, err := e.Lookup(ctx, c); !errors.Is(err, ErrUncertain) {
 		t.Fatal("torn commit after publish reads as", st.State, err)
 	}
-	var j *JournalError
-	if _, err = e.Commit(ctx, c, d); !errors.As(err, &j) || j.Kind != JournalDamaged {
-		t.Fatal("damaged transfer advanced", err)
+	if got := evidenceKinds(t, root, c.TransferID); len(got) != 1 || got[0] != RecoveryTornRecord+":commit.json" {
+		t.Fatal("evidence", got)
 	}
-	if _, err = e.Release(ctx, c); err == nil {
-		t.Fatal("released a possibly published commit")
+	if _, err := e.Commit(ctx, c, d); err == nil {
+		t.Fatal("damaged transfer advanced")
 	}
-	if err = e.Sweep(ctx, c.ExpiresAt.Add(Retention)); err == nil {
-		t.Fatal("sweep released a possibly published commit")
+	if _, err := e.Release(ctx, c); !errors.Is(err, ErrUncertain) {
+		t.Fatal("released a possibly published commit", err)
 	}
-	if !exists(dir) || exists(filepath.Join(dir, "release.json")) || !exists(target) {
-		t.Fatal("uncertain commit not held", names(t, dir))
+	if err := e.Sweep(ctx, c.ExpiresAt.Add(Retention)); !errors.Is(err, ErrUncertain) {
+		t.Fatal("sweep released a possibly published commit", err)
+	}
+	next := engineCommand("2", data)
+	next.Name = "next.bin"
+	if _, err := e.Prepare(ctx, next); err == nil {
+		t.Fatal("machine took a new transfer beside an inconsistent journal")
+	}
+	if got := strings.Join(names(t, dir), " "); got != "allocated.json intent.json prepared.json" || !exists(target) {
+		t.Fatal("uncertain commit not held", got)
 	}
 }
