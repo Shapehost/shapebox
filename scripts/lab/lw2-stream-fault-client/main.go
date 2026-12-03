@@ -53,7 +53,7 @@ func parse(args []string) (options, error) {
 	var o options
 	f := flag.NewFlagSet("lw2-stream-fault-client", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	f.StringVar(&o.mode, "mode", "", "b1-probe, l3-send, l3-replay, u1, j2-stage, j2-commit, j2-status")
+	f.StringVar(&o.mode, "mode", "", "b1-probe, l3-send, l3-replay, u1, j2-stage, j2-commit, j2-status, j2-release")
 	f.StringVar(&o.origin, "origin", "", "https://127.0.0.1:PORT")
 	f.StringVar(&o.ca, "ca-file", "", "CA file")
 	f.StringVar(&o.state, "state-dir", "", "CLI state directory")
@@ -67,7 +67,7 @@ func parse(args []string) (options, error) {
 	f.StringVar(&o.request, "request", "", "j2-stage: vmctl-style request ID (32 hex)")
 	f.StringVar(&o.input, "input", "", "j2-stage: private input file")
 	f.StringVar(&o.name, "name", "", "j2-stage: guest basename")
-	f.StringVar(&o.transfer, "transfer", "", "j2-commit, j2-status: transfer ID")
+	f.StringVar(&o.transfer, "transfer", "", "j2-commit, j2-status, j2-release: transfer ID")
 	f.DurationVar(&o.deadline, "deadline", 0, "b1-probe: probe window")
 	f.DurationVar(&o.interval, "interval", 0, "b1-probe: attempt interval")
 	if f.Parse(args) != nil || f.NArg() != 0 {
@@ -108,7 +108,7 @@ func (o options) validate() error {
 		if o.run != "" || !noReplay || !noProbe || !hexID.MatchString(o.request) || o.input == "" || !regexp.MustCompile(`^lw2-j2-[0-9a-f]{16}$`).MatchString(o.name) || o.transfer != "" {
 			return errInvalid
 		}
-	case "j2-commit", "j2-status":
+	case "j2-commit", "j2-status", "j2-release":
 		if o.run != "" || !noReplay || !noProbe || !empty(o.request, o.input, o.name) || !hexID.MatchString(o.transfer) {
 			return errInvalid
 		}
@@ -119,7 +119,7 @@ func (o options) validate() error {
 }
 
 func run(ctx context.Context, o options, out io.Writer) error {
-	if o.mode == "j2-stage" || o.mode == "j2-commit" || o.mode == "j2-status" {
+	if o.mode == "j2-stage" || o.mode == "j2-commit" || o.mode == "j2-status" || o.mode == "j2-release" {
 		return files(ctx, o, out)
 	}
 	c, e := dial(o)
