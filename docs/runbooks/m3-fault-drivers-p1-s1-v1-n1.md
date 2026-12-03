@@ -120,18 +120,24 @@ is a BRW-20 finding. Stop and report it. Do not run the case again.
 
 ## S1: terminal relay stress, capacity at the bound (BRW-24)
 
-**What it proves.** At the node terminal relay's bound, the stressing streams
-end with the typed `4429 capacity` and no retry, and a terminal stream of
-another project keeps working.
+**What it proves.** At the node terminal relay's bound, one project's
+terminals in a tight loop are held to that project's share of the node: they
+wait for each other and none closes, and a terminal stream of another project
+keeps working.
 
-**The bound.** The node terminal relay admits two pending calls per node
-connection. A further call gets `ErrBusy`
-(`internal/terminalrelay/broker.go:421`), and the gateway closes that stream
-`4429 capacity` (`internal/httpapi/terminal.go:406`). This bound is per node,
-not per project. A busy node can therefore also close the observer stream of
-another project, and the row's "other projects' streams continue" may not
-hold. The driver records that outcome as `OBSERVER_AFFECTED` (exit 3): a
-BRW-24 finding, not a driver failure.
+**The bound.** The node terminal relay runs two calls per node connection,
+and the control plane shares those two slots per project
+([BRW-81](../security/findings-register.md#brw-81), fixed in source): one per
+project at the default `stream_shares.project_percent` of 50. A call of a
+project at its share waits, unsent, for its own project's call to be answered
+(`internal/terminalrelay/broker.go`, `Call`); the other project's call takes
+the free slot. Only a project's own 17th waiting call on one node is refused,
+`4429 capacity`, and a call that finds no slot within its 8 s bound closes
+`4504 node_timeout` (`internal/httpapi/terminal.go`,
+`terminalCallFailure`). With 2 to 4 stress streams neither happens, so no
+stream closes. Before BRW-81 the two calls were shared by every project on the
+node: the stress streams closed `4429 capacity` and the observer could close
+too.
 
 **Mechanism.** `scripts/lab/terminal-stress-client` (Mac, through the
 tunnel) runs these steps:
@@ -142,8 +148,8 @@ tunnel) runs these steps:
    which stays within the four-live-terminals-per-machine quota.
 3. For `--duration` (10 to 120 s) the stress terminals issue back-to-back
    `read` calls.
-4. It records each stream's calls and its typed close, then writes the
-   receipt.
+4. It records each stream's calls, its slowest call (`slowest_call_ms`) and
+   its typed close, then writes the receipt.
 
 It creates terminals only on these two machines.
 
@@ -155,18 +161,23 @@ It creates terminals only on these two machines.
   --receipt="$E/s1/receipt.json"
 ```
 
-**Pass.** Exit 0 with verdict `bound_reached`: at least one stress stream
-closed `4429 capacity`, no stress stream closed otherwise, and the observer
-stayed open and kept answering. The other outcomes are:
+**Pass.** Exit 0 with verdict `share_held`: no stream closed, every stress
+stream made calls, and the observer stayed open and kept answering. Record
+the observer's `slowest_call_ms`. `OBSERVER_AFFECTED` should no longer occur.
+The other outcomes are:
 
-- `bound_not_reached` (exit 3): no capacity close was observed. Record it;
-  do not raise `--streams` past 4.
-- `UNEXPECTED_CLOSE` (exit 3): a stream closed with any other code.
-- `OBSERVER_AFFECTED` (exit 3): see above. This includes an observer that
-  stops answering inside the window: a call that outlives its own 10 s bound
-  is recorded as `call_timeout`, not as the end of the window.
+- `CAPACITY_CLOSE` (exit 3): a stress stream closed `4429 capacity`. This is
+  the per-node bound of a release before BRW-81; on a release with the fix it
+  is a finding.
+- `STRESS_STARVED` (exit 3): a stress stream made no call in the window.
+- `UNEXPECTED_CLOSE` (exit 3): a stream closed with any other code, including
+  `4504 node_timeout`.
+- `OBSERVER_AFFECTED` (exit 3): the observer closed, failed or never
+  answered: the BRW-81 regression. This includes an observer that stops
+  answering inside the window: a call that outlives its own 10 s bound is
+  recorded as `call_timeout`, not as the end of the window.
 
-`4429` is expected here only. The matrix's stop condition "4429 outside S1"
+S1 now expects no `4429` either. The matrix's stop condition "4429 outside S1"
 still applies to every other case.
 
 ## V1: hostile preview guest (BRW-23)
@@ -178,7 +189,9 @@ through the installed gateway:
   spelling and a SEC-78 informational answer;
 - reach the browser with `Clear-Site-Data`, `Service-Worker-Allowed`,
   `Alt-Svc` or an authentication challenge;
-- widen HSTS;
+- widen, weaken or repeat any of the gateway's five security headers (HSTS,
+  `Cache-Control`, `Referrer-Policy`, `X-Content-Type-Options`,
+  `Cross-Origin-Opener-Policy`);
 - read the dashboard's credentials;
 - serve oversized or stalled headers, or receive a service-worker,
   cross-site, foreign-origin or `/_agents/` request.
@@ -194,16 +207,16 @@ The row had no definition before this page. This is the definition.
   1. it creates one preview route (`port` 8080) on the fixture machine;
   2. it bootstraps one preview session through the tunnelled preview
      listener, with SNI set to the route host;
-  3. it sends each of the 14 cases once;
+  3. it sends each of the 15 cases once;
   4. it reads the fixture's `/hits` counters;
   5. it revokes its route.
 
 Each expected status is the gateway's source rule:
 
 - a refused guest cookie, oversized headers and the 10 s header timeout give
-  502 (`internal/previewgateway/gateway.go:229`, `:300`);
-- service workers give 403 (`:154`);
-- `/_agents/` paths give 405 (`:158`).
+  502 (`internal/previewgateway/gateway.go:236`, `:340`);
+- service workers give 403 (`:161`);
+- `/_agents/` paths give 405 (`:165`).
 
 `internal/previewgateway/v1_hostile_fixture_test.go` runs the same cases
 against the real gateway. It also checks that every guarded case fails when
@@ -229,9 +242,13 @@ listener, V1 is `not run: no preview listener`.
 
 Every case also fails if any informational (1xx) answer reaches the client.
 The Go client would otherwise hide a forwarded `103` behind the final
-answer (SEC-78).
+answer (SEC-78). Every case, refusals and upstream failures included, also
+fails unless each of the five security headers appears exactly once with the
+gateway's value ([BRW-82](../security/findings-register.md#brw-82)); the
+`hsts_not_widened` and `security_headers_not_weakened` cases have the guest
+send its own values for them.
 
-**Pass.** Exit 0 with verdict `gateway_refused_hostile_guest`: 14 of 14
+**Pass.** Exit 0 with verdict `gateway_refused_hostile_guest`: 15 of 15
 cases, and `revoke_status` 200. `check_FAILED` (exit 3) lists each case that
 differs. Stop it with an exec of `systemctl stop lw2-v1-fixture`.
 
@@ -324,27 +341,23 @@ is lab evidence. The review of
 [#868](https://github.com/ccycv/agents-cloud/pull/868) triaged them as
 follows.
 
-- **S1 bound is per node: register row [BRW-81](../security/findings-register.md#brw-81)
-  (open, medium, proposed).** The node terminal relay's two-call in-flight
-  limit (`internal/terminalrelay/broker.go:421`) is shared by every project on
-  the node, and any failed call ends the stream
-  (`internal/httpapi/terminal.go:510-513`). A project that keeps that window
-  full therefore closes other projects' terminals with `4429 capacity`, where
-  desktop and file streams answer `node_unavailable` for the node's global
-  bound. [SEC-55](../security/findings-register.md#sec-55) records the missing
-  project share as a low accepted risk on the grounds that the window holds
-  short requests; it does not cover a sustained loop. See
+- **S1 bound was per node: register row [BRW-81](../security/findings-register.md#brw-81)
+  (fixed in source, medium, proposed; lab evidence pending).** The node
+  terminal relay's two-call in-flight limit was shared by every project on
+  the node, and any failed call ends the stream. A project that kept that
+  window full therefore closed other projects' terminals with `4429
+  capacity`. The control plane now shares the window per project, a call
+  waits for a slot instead of being refused, and only a project's own waiting
+  calls can be refused, so S1 expects `share_held`. See
   [S1](#s1-terminal-relay-stress-capacity-at-the-bound-brw-24).
 - **Security headers twice: register row [BRW-82](../security/findings-register.md#brw-82)
-  (open, low, proposed).** On a proxied answer, the real preview gateway sends
-  each of its five security headers twice. It sets them on the writer first
-  (`internal/previewgateway/gateway.go:128`), then on the proxied answer
-  (`:249`), and the proxy adds the answer's headers. The doubled HSTS is
-  harmless: both values are the gateway's, so a guest cannot widen HSTS, and V1
-  accepts repeated identical values. The doubled
-  `Cross-Origin-Opener-Policy` does not parse as a structured-field item, so a
-  browser can ignore it. The fix is small (clear the five headers from the
-  writer before proxying); this PR does not change product code.
+  (fixed in source, low, proposed).** On a proxied answer, the real preview
+  gateway sent each of its five security headers twice: it set them on the
+  writer first, then on the proxied answer, and the proxy adds the answer's
+  headers. The doubled `Cross-Origin-Opener-Policy` does not parse as a
+  structured-field item, so a browser can ignore it. The gateway now clears
+  them from the writer before proxying, so each answer carries exactly one
+  copy, the gateway's, and V1 checks that on every case.
 - **One open file transfer per guest: not a product defect.** The guest engine
   refuses every new `prepare` while any transfer is neither released nor
   committed (`internal/guestfilestream/engine_linux.go:427`). That matches the
