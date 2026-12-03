@@ -189,7 +189,9 @@ Even so, the retry needs two guards:
      counters are quiet during the allow probes on the qualified image
      (section 7).
 
-**Residual: a stray drop can credit a later deny probe.** A deny probe passes
+**Residual: a stray drop can credit a later deny probe** (fixed in source
+after this design, without the policy change below: see
+[SEC-59](security/findings-register.md#sec-59)). A deny probe passes
 on "command failed **and** its counter increased". The counters are shared:
 `port-deny` uses `other_drops`, and after `restore-ip` (original address,
 spoofed MAC) any guest IPv4 packet lands in `mac_spoof_ipv4_drops`, the
@@ -813,4 +815,10 @@ it:
   [SEC-59](security/findings-register.md#sec-59) row asks for (accept, or add
   `icmp_error_drops`) is still open; a release does not set the opt-in until
   it is made.
+  *Update, 3 December 2026:* SEC-59 is fixed in source on the integration
+  branch (not in REV_S5) without a policy change: during the deny phase each
+  deny probe also proves that its own flow reached the claim chain that must
+  drop it and none of it got past, counted by a deny-phase-only table
+  (`internal/hostruntime/network_deny_probe_linux.go`). A release built from
+  a base with the fix no longer needs the decision before it sets the opt-in.
 
