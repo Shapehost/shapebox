@@ -68,8 +68,8 @@ clears lets the same retirement complete. Only a failure that never clears is a 
 | **R2a** version 2: no capture matches the command's provenance digest | `checkpoint_resume_retirement_current_linux.go:119`, `:184` (`ErrNotFound`) | Yes for this command. The digest is operator-supplied | **Yes, this is the one exception.** A corrected retirement can name the right digest. But "not found" cannot tell a wrong digest from a capture that was removed. In the second case every command fails, up to the 16-refusal bound |
 | **R2b** version 2: the running helper is not the historical helper (any helper upgrade or handoff since the claim), or the capture does not bind the resume's node generation or manifest time | `checkpoint_resume_retirement_current_linux.go:104-109`, `:127` | Yes. It is bound to the helper build and to the immutable resume command | **No.** Every retirement of the attempt embeds the same resume command and meets the same running binary |
 | **R3** compatibility changed: architecture, host or boot ID, kernel, CPU or microcode, Firecracker or jailer version, device layout (`internal/checkpoint/manifest.go:63-73`) | `checkpoint_resume_retirement_linux.go:210` against `Resume.CurrentCompatibility`, which the control plane copies from the manifest (`internal/machines/checkpoint_resume.go:243`) | Yes. A host reboot alone causes it | **No.** The value is part of the immutable resume command. After a reboot, reboot retirement and reboot collection also refuse, because the checkpoint is not `running`, `suspended` or `retired` (`internal/machines/reboot_retirement.go:319`, `internal/machines/reboot_collection.go:165`) |
-| **R4** network residue: an unreleased pool entry or network objects named by the attempt | `checkpoint_resume_retirement_linux.go:205`, `:772-790` | Yes. No product path removes an unlaunched attempt's network | **No.** It is bound to the attempt ID. It is also a launch-path signal, which weakens the no-launch assumption (§3) |
-| **R5** execution row exists, then a typed mismatch appears before the next preparation | `checkpoint_resume_retirement_refusal.go:76` | Yes. Since #674 the helper's tombstone refuses every later preparation of that command | Typing is irrelevant here. This is S6 item 1. If the control plane accepted that refusal, a corrected retirement could complete, as in §1 |
+| **R4** network residue: an unreleased pool entry or network objects named by the attempt | `checkpoint_resume_retirement_linux.go:205`, `:772-790` | Yes. No product path removes an unlaunched ordinary resume attempt's network (the CKP-108 unspawned settlement, `persistent_unspawned_linux.go:23`, covers guarded transition boots only) | **No.** It is bound to the attempt ID. It is also a launch-path signal, which weakens the no-launch assumption (§3) |
+| **R5** execution row exists, then a typed mismatch appears before the next preparation | `internal/machines/checkpoint_resume_retirement_refusal.go:76` | Yes. Since #674 the helper's tombstone refuses every later preparation of that command | Typing is irrelevant here. This is S6 item 1. If the control plane accepted that refusal, a corrected retirement could complete, as in §1 |
 
 Other untyped `ErrRecoveryRequired` outcomes (an unexpected tree object, a foreign quarantine
 entry, a broken store) are integrity signals. They belong with the damaged-checkpoint
@@ -79,6 +79,11 @@ classes of [CKP-10](checkpoint-damaged-recovery.md), not here.
 or from a refusal beside an execution row. R1, R2b, R3 and R4 have no exit except
 teardown, unless the copy can be released without a completed retirement. That release
 is the destructive abandon below.
+
+"No exit" means that no retirement command, corrected or not, can complete. An
+out-of-band change to the helper can still clear R1 (configure an audited policy that
+names the command's digests) or R2b (reinstall the historical helper build, if it can
+still be qualified). Neither is a refusal, and a refusal adds nothing to either.
 
 ## 3. What retirement proves, and what an abandon must still prove
 
@@ -98,7 +103,9 @@ A completed retirement establishes three things before the control plane release
   copy budget once at its receipt, classified as the initial or a retry copy
   ([disposal design](../checkpoint-quarantine-disposal-design.md)).
 
-R1, R2b and R4 are exactly the cases where **P1 is not available**. An abandon keeps P2
+R1, R2b, R3 and R4 (and R2a once the capture is gone) are exactly the cases where
+**P1 is not available**: preparation stops before the historical helper and provenance
+checks that establish it. An abandon keeps P2
 and P3 and replaces P1 with a weaker **P1′, "not running now, and never again"**:
 
 - under the manager lock and the checkpoint abort lock, the machine has no session except
@@ -155,9 +162,15 @@ The plan runs under the manager lock and the checkpoint abort lock:
    disposal), **refuse the abandon**. Completion or repair of that retirement is the exit.
    This is the #674 rule turned around: a refusal is written only when no history
    exists, and an abandon proceeds only when no history exists.
-3. Record the `persistent-disks/<attempt>` tree by identity (device, inode, size, mode,
+3. If the attempt has network residue (R4: an unreleased pool entry or network objects
+   named by the attempt), **refuse the abandon** (proposed). The abandon releases no
+   network allocation, and releasing the disk copy beside a held allocation would leave
+   the reboot inventory and the network drain verifier refusing the host. So R4 stays
+   with the teardown unless the owner extends the abandon with a drain of the attempt's
+   network, which is a second destructive action (**HUMAN**, Q7).
+4. Record the `persistent-disks/<attempt>` tree by identity (device, inode, size, mode,
    owner, link count and content digest), as the retirement plan does.
-4. Return `CheckpointResumeAbandonPlan` with a domain-separated `PlanSHA256` and a short
+5. Return `CheckpointResumeAbandonPlan` with a domain-separated `PlanSHA256` and a short
    expiry (proposed: 15 minutes, as CKP-10 Q4(c)).
 
 ### 4.3 Apply (helper, grant of at most 30 seconds, bound to the plan hash)
@@ -191,7 +204,9 @@ state. The tenant's exit is delete. Checkpoint collect must accept the abandon-d
 proof in place of a retirement-disposal proof. A warm retry would need a new kind of
 ownership entry for an abandoned attempt, which is an on-disk format change. The existing
 cold boot starts from `aborted` (`internal/machines/checkpoint_cold.go:155-158`).
-Extending it to this state is out of scope.
+Extending it to this state is out of scope. Reboot retirement and reboot collection keep
+refusing the machine, because `resume_abandoned` is not `running`, `suspended` or
+`retired` (§2, R3), until the tenant deletes it.
 
 ### 4.6 Reboot, inventory, teardown and compatibility
 
@@ -251,14 +266,18 @@ Extending it to this state is out of scope.
 4. **Two-person rule.** Must a second, distinct platform administrator approve the exact
    plan hash? Recommended: **yes**. It deletes bytes that no tenant action proved
    disposable, as CKP-10 Q3 proposes for D4 and D7.
-5. **Admission conditions and tenant notice.** What minimum unsettled age is needed
-   (proposed: 1 hour)? What does the tenant see (proposed: the resume `failed` with
-   reason `abandoned_by_operator` and the disposal receipt hash, as CKP-10 Q1)?
+5. **Admission conditions and tenant notice.** What minimum unsettled age is needed?
+   What does the tenant see? Recommended: **1 hour** (the stuck-retirement alert
+   threshold), and the resume `failed` with reason `abandoned_by_operator` and the
+   disposal receipt hash, as CKP-10 Q1.
 6. **After an abandon.** Should the checkpoint be resume-terminal, with delete as the only
-   exit (proposed), or retryable? Retryable needs an ownership entry for an abandoned
-   attempt, which is an on-disk format change.
-7. **Reboot subclass.** Should the abandon stay same-boot only (proposed) and leave R3
-   after a reboot to the multi-generation reboot contract?
+   exit, or retryable? Retryable needs an ownership entry for an abandoned attempt, which
+   is an on-disk format change. Recommended: **resume-terminal**.
+7. **Scope: reboot subclass and network residue.** Should the abandon stay same-boot only
+   and leave R3 after a reboot to the multi-generation reboot contract? Should it refuse
+   an attempt with network residue (R4), or also drain that network? Recommended:
+   **same-boot only, and refuse R4** in the first version. Draining an unlaunched
+   attempt's network is a separate destructive action with its own evidence.
 8. **More refusal typing** (S6 item 2). Given §2, type only R2a (an unknown provenance
    digest) as a refusal, or nothing more? Recommended: **R2a only**, and only if Q2 is (a).
    With an abandon, typing adds little.
