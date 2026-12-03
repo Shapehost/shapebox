@@ -1,0 +1,440 @@
+//go:build linux
+
+package guestfilestream
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"golang.org/x/sys/unix"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"time"
+)
+
+// QuarantineDirectory sits beside the journal, not inside it, so an older
+// engine that lists the journal never sees it.
+const QuarantineDirectory = ".agents-cloud-file-stream-quarantine"
+const maxTransferEntries = 16
+const maxQuarantineEntries = 32
+
+var recordNames = map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "release.json": true, "released.json": true}
+
+type entryClass int
+
+const (
+	entryComplete entryClass = iota
+	entryTorn
+)
+
+type journalEntry struct {
+	name, base string
+	pending    bool
+	class      entryClass
+	raw        []byte
+	record     diskRecord
+}
+
+// tornPrefix reports bytes that a failed or interrupted write of a record can
+// leave: nothing, or a strict prefix of a JSON object followed only by NUL
+// bytes (a size extended before its data reached the disk). A complete JSON
+// value, or bytes that are not a valid prefix, are not torn.
+func tornPrefix(b []byte) bool {
+	t := bytes.TrimRight(b, "\x00")
+	if len(t) == 0 {
+		return true
+	}
+	if t[0] != '{' {
+		return false
+	}
+	var v any
+	return json.NewDecoder(bytes.NewReader(t)).Decode(&v) == io.ErrUnexpectedEOF
+}
+
+// classify reads one record entry without trusting it. It returns a
+// JournalError for an entry that is neither complete nor provably torn, and
+// the raw error for an I/O failure.
+func classify(dir int, id, name string) (journalEntry, error) {
+	out := journalEntry{name: name}
+	out.base, out.pending = strings.CutSuffix(name, ".pending")
+	fd, e := openat(dir, name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if e == unix.ELOOP || e == unix.ENXIO || e == unix.EXDEV {
+		return out, &JournalError{id, name, JournalUnsafeEntry}
+	}
+	if e != nil {
+		return out, e
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	_, size, e := statFile(fd)
+	if e != nil {
+		return out, &JournalError{id, name, JournalUnsafeEntry}
+	}
+	if size > MaxMetadataBytes {
+		return out, &JournalError{id, name, JournalUnreadable}
+	}
+	b, e := io.ReadAll(io.LimitReader(f, MaxMetadataBytes+1))
+	if e != nil {
+		return out, e
+	}
+	if int64(len(b)) != size {
+		return out, &JournalError{id, name, JournalUnreadable}
+	}
+	out.raw = b
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(&out.record) == nil && d.Decode(&struct{}{}) == io.EOF {
+		out.class = entryComplete
+		return out, nil
+	}
+	if tornPrefix(b) {
+		out.class = entryTorn
+		return out, nil
+	}
+	return out, &JournalError{id, name, JournalUnreadable}
+}
+
+type recovery struct {
+	root, transfer, qfd int
+	id                  string
+}
+
+func (r *recovery) close() {
+	if r.qfd >= 0 {
+		unix.Close(r.qfd)
+	}
+}
+func (r *recovery) dir() (int, error) {
+	if r.qfd >= 0 {
+		return r.qfd, nil
+	}
+	top, e := makeDir(r.root, QuarantineDirectory, 0700)
+	if e != nil {
+		return -1, e
+	}
+	defer unix.Close(top)
+	fd, e := openat(top, r.id, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if e == nil {
+		if privateDir(fd) != nil {
+			unix.Close(fd)
+			return -1, &JournalError{r.id, QuarantineDirectory, JournalUnsafeEntry}
+		}
+		r.qfd = fd
+		return fd, nil
+	}
+	if e != unix.ENOENT {
+		return -1, e
+	}
+	list, e := entries(top, MaxTransfers)
+	if e == ErrCapacity || e == nil && len(list) >= MaxTransfers {
+		return -1, &JournalError{r.id, QuarantineDirectory, JournalQuarantine}
+	}
+	if e != nil {
+		return -1, e
+	}
+	if r.qfd, e = makeDir(top, r.id, 0700); e != nil {
+		r.qfd = -1
+		return -1, e
+	}
+	return r.qfd, nil
+}
+
+// evidence durably records what is about to leave the journal and returns the
+// quarantine name for it. A record left by an interrupted earlier attempt for
+// the same entry and bytes is reused.
+func (r *recovery) evidence(kind, entry string, size int64, sum string) (string, error) {
+	q, e := r.dir()
+	if e != nil {
+		return "", e
+	}
+	label := entry
+	if label == "" {
+		label = "transfer"
+	}
+	base := kind + "." + label + "." + sum[:16]
+	want := RecoveryEvidence{Version: 1, TransferID: r.id, Entry: entry, Kind: kind, Size: size, ContentSHA256: sum}
+	if b, e := readEvidence(q, base+".json"); e == nil {
+		b.RecordedAt = time.Time{}
+		if b != want {
+			return "", &JournalError{r.id, entry, JournalQuarantine}
+		}
+		return base, nil
+	} else if e != unix.ENOENT {
+		return "", e
+	}
+	if e = unix.Unlinkat(q, base+".json.pending", 0); e != nil && e != unix.ENOENT {
+		return "", e
+	}
+	list, e := entries(q, maxQuarantineEntries)
+	if e == ErrCapacity || e == nil && len(list) >= maxQuarantineEntries {
+		return "", &JournalError{r.id, entry, JournalQuarantine}
+	}
+	if e != nil {
+		return "", e
+	}
+	want.RecordedAt = time.Now().UTC()
+	b, e := json.Marshal(want)
+	if e != nil {
+		return "", e
+	}
+	if e = writeFile(q, base+".json", b); e != nil {
+		return "", e
+	}
+	return base, nil
+}
+func readEvidence(dir int, name string) (RecoveryEvidence, error) {
+	var out RecoveryEvidence
+	fd, e := openat(dir, name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if e != nil {
+		return out, e
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	if _, size, e := statFile(fd); e != nil || size > MaxMetadataBytes {
+		return out, ErrUncertain
+	}
+	b, e := io.ReadAll(io.LimitReader(f, MaxMetadataBytes+1))
+	if e != nil {
+		return out, e
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(&out) != nil || d.Decode(&struct{}{}) != io.EOF || !out.valid() {
+		return out, ErrUncertain
+	}
+	return out, nil
+}
+
+// move quarantines one record entry after its evidence is durable.
+func (r *recovery) move(kind string, x journalEntry) error {
+	sum := sha256.Sum256(x.raw)
+	base, e := r.evidence(kind, x.name, int64(len(x.raw)), hex.EncodeToString(sum[:]))
+	if e != nil {
+		return e
+	}
+	if _, e = step("quarantine:move"); e != nil {
+		return e
+	}
+	e = unix.Renameat2(r.transfer, x.name, r.qfd, base, unix.RENAME_NOREPLACE)
+	if e == unix.EEXIST {
+		// The same bytes were quarantined before; the evidence names them.
+		e = unix.Unlinkat(r.transfer, x.name, 0)
+	}
+	if e != nil {
+		return e
+	}
+	if e = unix.Fsync(r.qfd); e != nil {
+		return e
+	}
+	return unix.Fsync(r.transfer)
+}
+
+// dropPayload removes a payload no allocated record names. Its bytes were
+// never acknowledged, so the evidence keeps only size and digest.
+func (r *recovery) dropPayload() error {
+	fd, e := openat(r.transfer, "payload", unix.O_RDONLY|unix.O_NONBLOCK, 0)
+	if e != nil {
+		return &JournalError{r.id, "payload", JournalUnsafeEntry}
+	}
+	f := os.NewFile(uintptr(fd), "payload")
+	defer f.Close()
+	if _, _, e = statFile(fd); e != nil {
+		return &JournalError{r.id, "payload", JournalUnsafeEntry}
+	}
+	h := sha256.New()
+	size, e := io.Copy(h, io.LimitReader(f, MaxFileBytes))
+	if e != nil {
+		return e
+	}
+	if _, e = r.evidence(RecoveryOrphanPayload, "payload", size, hex.EncodeToString(h.Sum(nil))); e != nil {
+		return e
+	}
+	if _, e = step("quarantine:unlink"); e != nil {
+		return e
+	}
+	if e = unix.Unlinkat(r.transfer, "payload", 0); e != nil {
+		return e
+	}
+	return unix.Fsync(r.transfer)
+}
+
+// repair runs under the journal lock with *transfer open on the transfer
+// directory id. It changes nothing unless every entry is classified. It
+// quarantines provably incomplete entries in every case. Never-effective
+// entries (complete ".pending" records, an unrecorded payload) are moved aside
+// only when abandon accepts the transfer's command; otherwise repair returns a
+// held JournalError. An empty directory is removed and *transfer set to -1.
+func repair(root, journal int, transfer *int, id string, abandon func(*Command) bool) (removed bool, err error) {
+	list, e := entries(*transfer, maxTransferEntries)
+	if e == ErrCapacity {
+		return false, &JournalError{id, "", JournalUnknownEntry}
+	}
+	if e != nil {
+		return false, e
+	}
+	var torn, pending []journalEntry
+	finals := map[string]diskRecord{}
+	payload := false
+	for _, v := range list {
+		if v.Name() == "payload" {
+			payload = true
+			continue
+		}
+		base, _ := strings.CutSuffix(v.Name(), ".pending")
+		if !recordNames[base] {
+			return false, &JournalError{id, v.Name(), JournalUnknownEntry}
+		}
+		x, e := classify(*transfer, id, v.Name())
+		if e != nil {
+			return false, e
+		}
+		switch {
+		case x.class == entryTorn:
+			torn = append(torn, x)
+		case x.pending:
+			pending = append(pending, x)
+		default:
+			finals[x.base] = x.record
+		}
+	}
+	var command *Command
+	if r, ok := finals["intent.json"]; ok {
+		command = &r.Command
+	} else {
+		for _, x := range pending {
+			if x.base == "intent.json" {
+				command = &x.record.Command
+			}
+		}
+	}
+	if command != nil && (command.Validate() != nil || command.TransferID != id) {
+		return false, &JournalError{id, "intent.json", JournalForeignRecord}
+	}
+	for name, r := range finals {
+		if command == nil {
+			return false, &JournalError{id, name, JournalMissingIntent}
+		}
+		if !reflect.DeepEqual(r.Command, *command) {
+			return false, &JournalError{id, name, JournalForeignRecord}
+		}
+	}
+	for _, x := range pending {
+		if command == nil {
+			return false, &JournalError{id, x.name, JournalMissingIntent}
+		}
+		if !reflect.DeepEqual(x.record.Command, *command) {
+			return false, &JournalError{id, x.name, JournalForeignRecord}
+		}
+	}
+	_, allocated := finals["allocated.json"]
+	orphan := payload && !allocated
+	if orphan && command == nil {
+		return false, &JournalError{id, "payload", JournalMissingIntent}
+	}
+	if orphan && len(finals) > 1 {
+		return false, &JournalError{id, "payload", JournalInconsistent}
+	}
+	r := &recovery{root: root, transfer: *transfer, qfd: -1, id: id}
+	defer r.close()
+	for _, x := range torn {
+		kind := RecoveryTornRecord
+		if x.pending {
+			kind = RecoveryTornPending
+		}
+		if e = r.move(kind, x); e != nil {
+			return false, e
+		}
+	}
+	if len(pending) > 0 || orphan {
+		if !abandon(command) {
+			if len(pending) > 0 {
+				return false, &JournalError{id, pending[0].name, JournalHeldPending}
+			}
+			return false, &JournalError{id, "payload", JournalHeldPayload}
+		}
+		for _, x := range pending {
+			if e = r.move(RecoveryAbandonedPending, x); e != nil {
+				return false, e
+			}
+		}
+		if orphan {
+			if e = r.dropPayload(); e != nil {
+				return false, e
+			}
+		}
+	}
+	if len(finals) > 0 || payload && !orphan {
+		return false, nil
+	}
+	empty := sha256.Sum256(nil)
+	if _, e = r.evidence(RecoveryEmptyTransfer, "", 0, hex.EncodeToString(empty[:])); e != nil {
+		return false, e
+	}
+	if _, e = step("quarantine:rmdir"); e != nil {
+		return false, e
+	}
+	if e = unix.Unlinkat(journal, id, unix.AT_REMOVEDIR); e != nil {
+		return false, e
+	}
+	unix.Close(*transfer)
+	*transfer = -1
+	return true, unix.Fsync(journal)
+}
+
+// damaged reports a transfer whose journal lost a final record to the
+// quarantine. Such a transfer may be looked up and released, never advanced.
+func damaged(root int, id string) (bool, error) {
+	top, e := openat(root, QuarantineDirectory, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if e == unix.ENOENT {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	defer unix.Close(top)
+	fd, e := openat(top, id, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if e == unix.ENOENT {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	defer unix.Close(fd)
+	list, e := entries(fd, maxQuarantineEntries)
+	if e != nil {
+		return true, e
+	}
+	for _, v := range list {
+		if strings.HasPrefix(v.Name(), RecoveryTornRecord+".") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func never(*Command) bool { return false }
+
+var errStop = errors.New("guest file stream step stopped")
+
+// errStopZeroed is a crash after the file size grew but before its data
+// reached the disk: the kept prefix is followed by NUL bytes.
+var errStopZeroed = fmt.Errorf("%w with a zero tail", errStop)
+
+// fault is a test seam and nil in production. It may fail a named mutation
+// step. errStop models a crash: the operation ends with no cleanup. keep >= 0
+// on a ":write" step (size is the record length) writes only that many
+// bytes first.
+var fault func(step string, size int) (keep int, err error)
+
+func step(name string) (int, error) { return sizedStep(name, 0) }
+func sizedStep(name string, size int) (int, error) {
+	if fault == nil {
+		return -1, nil
+	}
+	return fault(name, size)
+}
