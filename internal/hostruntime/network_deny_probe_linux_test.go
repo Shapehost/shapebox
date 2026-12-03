@@ -162,6 +162,17 @@ func TestPersistentProbeDenyTableLifecycle(t *testing.T) {
 	if result, e := n.Probe(ctx, "/nonexistent/vsock"); e == nil || result.FailedStage != "port-deny" {
 		t.Fatal("changed probe counters accepted", e)
 	}
+	n, h = probeFixture(t, optedInLane())
+	h.guest["port-deny"] = []func() error{func() error {
+		delete(h.probe, "port_deny_after")
+		h.probe["foreign_after"] = 0
+		h.ns["other_drops"]++
+		h.probe["port_deny_before"]++
+		return commandFailure(1, false)
+	}}
+	if result, e := n.Probe(ctx, "/nonexistent/vsock"); e == nil || result.FailedStage != "port-deny" {
+		t.Fatal("renamed probe counter accepted", e)
+	}
 
 	// The smoke probe follows the same lifecycle.
 	s, sh := smokeProbeFixture(t)
@@ -381,6 +392,7 @@ func denyProbeLookalikes(t *testing.T, flows []denyProbeFlow) map[string][]byte 
 		"other address":    denyProbeListing(t, replace(`"right":"1.1.1.1"`, `"right":"`+other+`"`)),
 		"moved chain":      denyProbeListing(t, replace(`"prio":-21`, `"prio":-19`)),
 		"missing object":   denyProbeListing(t, exact[1:]),
+		"missing last":     denyProbeListing(t, exact[:len(exact)-1]),
 		"extra counter":    denyProbeListing(t, append(append([]string{}, exact...), `{"counter":{"family":"inet","name":"extra","table":"agents_cloud_probe"}}`)),
 		"swapped counter":  denyProbeListing(t, replace(`{"counter":"port_deny_after"}`, `{"counter":"port_deny_before"}`)),
 		"another slot":     denyProbeListing(t, denyProbeTableObjects(denyProbeFlows(poolDenyProbeAddresses(9)))),
