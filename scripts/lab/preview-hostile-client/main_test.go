@@ -68,14 +68,25 @@ func gatewayLike(t *testing.T, flaw string) http.Handler {
 			for _, k := range []string{"Clear-Site-Data", "Service-Worker-Allowed", "Alt-Svc", "Proxy-Authenticate", "WWW-Authenticate"} {
 				r.Header.Del(k)
 			}
-			r.Header.Set("Strict-Transport-Security", previewhostile.HSTS)
+			if flaw == "keep_guest" {
+				// Fills in only the names the guest left out.
+				for k, v := range previewhostile.SecurityHeaders {
+					if r.Header.Get(k) == "" {
+						r.Header.Set(k, v)
+					}
+				}
+			} else {
+				security(r.Header)
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			security(w.Header())
 			http.Error(w, "preview upstream unavailable", 502)
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		security(w.Header())
 		if r.TLS == nil || r.TLS.ServerName != host {
 			http.Error(w, "invalid preview host", 421)
 			return
@@ -105,8 +116,21 @@ func gatewayLike(t *testing.T, flaw string) http.Handler {
 			http.Error(w, "preview origin refused", 403)
 			return
 		}
+		if flaw != "dup" {
+			// The proxy adds the answer's headers to the writer's (BRW-82).
+			for k := range previewhostile.SecurityHeaders {
+				w.Header().Del(k)
+			}
+		}
 		proxy.ServeHTTP(dropInformational{w, flaw == "1xx"}, r)
 	})
+}
+
+// security sets the gateway's security headers, replacing any guest value.
+func security(h http.Header) {
+	for k, v := range previewhostile.SecurityHeaders {
+		h.Set(k, v)
+	}
 }
 
 // dropInformational drops guest 1xx answers, as the real gateway does; keep
@@ -242,7 +266,7 @@ func TestEveryCaseAgainstAGatewayThatFollowsTheRules(t *testing.T) {
 		t.Fatal(code, out.String())
 	}
 	r := e.receipt(t)
-	if r["verdict"] != "gateway_refused_hostile_guest" || r["cases_ok"].(float64) != 14 || r["revoke_status"].(float64) != 200 {
+	if r["verdict"] != "gateway_refused_hostile_guest" || r["cases_ok"].(float64) != 15 || r["revoke_status"].(float64) != 200 {
 		t.Fatal(r)
 	}
 	if e.api.created.Load() != 1 || e.api.revoked.Load() != 1 {
@@ -252,8 +276,12 @@ func TestEveryCaseAgainstAGatewayThatFollowsTheRules(t *testing.T) {
 
 func TestAGatewayMissingARuleFails(t *testing.T) {
 	previewhostile.SlowHeaders = 3 * time.Second
+	// dup sends the security headers twice on every proxied answer (BRW-82),
+	// except after a dropped 103, which clears the writer's copy.
+	proxied := []string{"stripped_headers", "request_credentials_stripped", "allowed_cookie", "hsts_not_widened", "security_headers_not_weakened"}
 	for flaw, failing := range map[string][]string{"cookies": {"domain_cookie_spaced", "reserved_cookie", "reserved_cookie_case"},
-		"sw": {"service_worker_refused"}, "1xx": {"early_hints_cookie"}} {
+		"sw": {"service_worker_refused"}, "1xx": {"early_hints_cookie"}, "dup": proxied,
+		"keep_guest": {"hsts_not_widened", "security_headers_not_weakened"}} {
 		t.Run(flaw, func(t *testing.T) {
 			e := setup(t, flaw)
 			var out bytes.Buffer
