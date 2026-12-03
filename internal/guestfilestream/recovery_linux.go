@@ -183,6 +183,7 @@ func (r *recovery) evidence(kind, entry string, size int64, sum string) (string,
 	}
 	return base, nil
 }
+
 // quarantineName is the quarantine name of the evidence (plus ".json") and
 // of the moved entry for kind, entry and the entry's digest.
 func quarantineName(kind, entry, sum string) string {
