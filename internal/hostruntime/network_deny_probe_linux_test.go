@@ -393,6 +393,7 @@ func denyProbeLookalikes(t *testing.T, flows []denyProbeFlow) map[string][]byte 
 		"moved chain":      denyProbeListing(t, replace(`"prio":-21`, `"prio":-19`)),
 		"missing object":   denyProbeListing(t, exact[1:]),
 		"missing last":     denyProbeListing(t, append(append([]string{}, exact[:len(exact)-2]...), exact[len(exact)-1])),
+		"dormant table":    denyProbeListing(t, replace(`{"table":{"family":"inet","name":"agents_cloud_probe"}}`, `{"table":{"family":"inet","flags":"dormant","name":"agents_cloud_probe"}}`)),
 		"extra counter":    denyProbeListing(t, append(append([]string{}, exact...), `{"counter":{"family":"inet","name":"extra","table":"agents_cloud_probe"}}`)),
 		"swapped counter":  denyProbeListing(t, replace(`{"counter":"port_deny_after"}`, `{"counter":"port_deny_before"}`)),
 		"another slot":     denyProbeListing(t, denyProbeTableObjects(denyProbeFlows(poolDenyProbeAddresses(9)))),

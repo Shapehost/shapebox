@@ -239,14 +239,8 @@ func validateDenyProbeTable(data []byte, flows []denyProbeFlow) error {
 	if e != nil {
 		return ErrRecoveryRequired
 	}
-	want := denyProbeTableObjects(flows)
-	if len(got) != len(want) {
+	if strings.Join(got, "\n") != strings.Join(denyProbeTableObjects(flows), "\n") {
 		return ErrRecoveryRequired
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			return ErrRecoveryRequired
-		}
 	}
 	return nil
 }
