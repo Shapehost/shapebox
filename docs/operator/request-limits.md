@@ -132,6 +132,7 @@ tenant's usage.
 | Desktop relay streams | node, per relay connection | 2 | — | 1 | browser stream closed `4429 capacity` (project share) or `4503 node_unavailable` (any other refusal) |
 | File-stream relay streams | node, per relay connection | 2 | — | 1 | browser stream closed `4429 capacity` (project share) or `4503 node_unavailable` (any other refusal) |
 | Preview relay streams | node, per relay connection | 4 | — | 2 | `409 preview unavailable` (unchanged, untyped) |
+| Terminal relay calls (PTY and discovery requests) | control plane, per node relay connection | 2 | — | 1 (`stream_shares.project_percent` of 2) | none: a call waits for a slot within its bound, then the stream closes `4504 node_timeout` (a ticket request answers `503 node_relay_timeout`); only a project's own 17th waiting call on one node is refused, `4429 capacity` |
 
 Control-plane user and project shares come from `stream_shares`
 (`user_percent`, `project_percent`; default 25 and 50, validated
@@ -218,8 +219,28 @@ like the in-process request limits. Several control-plane processes each apply
 their pools in full, and during a node relay handover (make-before-break after
 certificate rotation) the old and the new relay connection each apply their
 own bounds while the old one drains. Fairness across processes or across a
-handover is out of scope. The terminal relay carries short PTY requests, not
-streams: its per-node in-flight window (2 requests) has no project share.
+handover is out of scope.
+
+**Terminal relay calls (BRW-81).** The node runs two terminal relay requests
+at a time and reads the next only when one ends. The control plane therefore
+sends at most two unanswered requests on a node connection, counting requests
+whose callers gave up until the node answers them, and shares those two slots
+per project at `stream_shares.project_percent` (default 50: one slot per
+project; 100 lets one project use both, the behaviour before this share). A
+call that finds no slot waits, unsent, within its own bound (8 s for a
+terminal stream's call); waiting calls are admitted in turn per project
+(round robin), skipping a call whose own project holds its share. So a
+project that keeps several terminals in a tight loop, or whose guest stalls
+its answers, only ever waits for its own calls, another project's call finds
+the other slot free, and with more projects waiting a call waits for at most
+one call per project queued ahead of it, however many each queues. A
+call that still finds no slot at its bound closes its stream `4504
+node_timeout`, as for a node that does not answer: it was never sent, and the
+close does not say who holds the node. Only a project's own calls beyond 16
+waiting on one node connection are refused, `4429 capacity`, a count that
+depends on that project alone. Two projects that each keep their slot busy
+still delay a third on the same node (the window is two); no single project
+can. A delayed call admitted just before its bound may then miss the node's answer: it closes `4503 node_unavailable` and marks the session `uncertain` (a reattach recovers it), as for a slow node.
 
 ### Node relay call bounds
 
@@ -255,8 +276,8 @@ A connection also ends on an invalid or unknown answer. It carries at most 16
 unanswered requests (callers still waiting plus abandoned requests whose answer
 has not arrived). While it carries 16, a new request is refused without being
 sent, answered like a call timeout (`503 node_relay_timeout`, a stream closed
-`4504 node_timeout`; a terminal request keeps its busy answer, `4429
-capacity`), so no abandoned request is ever forgotten and a late answer never
+`4504 node_timeout`; the terminal relay instead waits for one of its two slots,
+above), so no abandoned request is ever forgotten and a late answer never
 ends the connection. The refusals stop as soon as the node answers; a node that
 stops answering is reconnected by the liveness rule above.
 
@@ -463,9 +484,9 @@ address, so node traffic is unaffected by proxy configuration.
 
 - Stream and relay fair shares are per process and per node relay connection
   ([above](#stream-and-relay-fair-shares)); there is no fairness across
-  control-plane processes, and the terminal relay's per-node in-flight PTY
-  window is not shared per project. The node-side project share has local
-  tests only (no lab host, no real browser population).
+  control-plane processes. The node-side project share and the terminal
+  relay's project share have local tests only (no lab host, no real browser
+  population).
 
 - Preview gateway: a distributed forged-request flood refuses new previews
   (bootstrap) and sessions not recognized yet; `trusted_proxies` does not
