@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:531`). The threat model
+  model not done" (`docs/security/findings-register.md:530`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: not named yet. Decisions brief item 8 recommends "Name a reviewer and a
@@ -68,7 +68,7 @@ which the review gives input but does not decide.
 | Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:402`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
-| Preview origin | `internal/previewgateway/gateway.go:127` (`ServeHTTP`) | B8 rows of the threat model |
+| Preview origin | `internal/previewgateway/gateway.go:134` (`ServeHTTP`) | B8 rows of the threat model |
 | Metrics listeners | `internal/metrics/http.go:48` (`ValidateListen`) | B11 rows |
 | Host paths built by the helper | [host path inventory](host-path-inventory.md) | `TestHostPathInventoryGuard` (`internal/hostpath`) |
 
@@ -190,7 +190,7 @@ SEC-59 as §5 item 19.
 49 register rows have the status `accepted-risk-proposed`; 27 of them are in
 the security category. None is accepted. The register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:207`) and the decisions brief
+(`docs/security/findings-register.md:206`) and the decisions brief
 (`docs/decisions-brief.md:400`) all count 49. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),

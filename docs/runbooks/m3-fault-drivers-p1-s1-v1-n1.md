@@ -189,7 +189,9 @@ through the installed gateway:
   spelling and a SEC-78 informational answer;
 - reach the browser with `Clear-Site-Data`, `Service-Worker-Allowed`,
   `Alt-Svc` or an authentication challenge;
-- widen HSTS;
+- widen, weaken or repeat any of the gateway's five security headers (HSTS,
+  `Cache-Control`, `Referrer-Policy`, `X-Content-Type-Options`,
+  `Cross-Origin-Opener-Policy`);
 - read the dashboard's credentials;
 - serve oversized or stalled headers, or receive a service-worker,
   cross-site, foreign-origin or `/_agents/` request.
@@ -205,16 +207,16 @@ The row had no definition before this page. This is the definition.
   1. it creates one preview route (`port` 8080) on the fixture machine;
   2. it bootstraps one preview session through the tunnelled preview
      listener, with SNI set to the route host;
-  3. it sends each of the 14 cases once;
+  3. it sends each of the 15 cases once;
   4. it reads the fixture's `/hits` counters;
   5. it revokes its route.
 
 Each expected status is the gateway's source rule:
 
 - a refused guest cookie, oversized headers and the 10 s header timeout give
-  502 (`internal/previewgateway/gateway.go:229`, `:300`);
-- service workers give 403 (`:154`);
-- `/_agents/` paths give 405 (`:158`).
+  502 (`internal/previewgateway/gateway.go:236`, `:340`);
+- service workers give 403 (`:161`);
+- `/_agents/` paths give 405 (`:165`).
 
 `internal/previewgateway/v1_hostile_fixture_test.go` runs the same cases
 against the real gateway. It also checks that every guarded case fails when
@@ -240,9 +242,13 @@ listener, V1 is `not run: no preview listener`.
 
 Every case also fails if any informational (1xx) answer reaches the client.
 The Go client would otherwise hide a forwarded `103` behind the final
-answer (SEC-78).
+answer (SEC-78). Every case, refusals and upstream failures included, also
+fails unless each of the five security headers appears exactly once with the
+gateway's value ([BRW-82](../security/findings-register.md#brw-82)); the
+`hsts_not_widened` and `security_headers_not_weakened` cases have the guest
+send its own values for them.
 
-**Pass.** Exit 0 with verdict `gateway_refused_hostile_guest`: 14 of 14
+**Pass.** Exit 0 with verdict `gateway_refused_hostile_guest`: 15 of 15
 cases, and `revoke_status` 200. `check_FAILED` (exit 3) lists each case that
 differs. Stop it with an exec of `systemctl stop lw2-v1-fixture`.
 
@@ -345,15 +351,13 @@ follows.
   calls can be refused, so S1 expects `share_held`. See
   [S1](#s1-terminal-relay-stress-capacity-at-the-bound-brw-24).
 - **Security headers twice: register row [BRW-82](../security/findings-register.md#brw-82)
-  (open, low, proposed).** On a proxied answer, the real preview gateway sends
-  each of its five security headers twice. It sets them on the writer first
-  (`internal/previewgateway/gateway.go:128`), then on the proxied answer
-  (`:249`), and the proxy adds the answer's headers. The doubled HSTS is
-  harmless: both values are the gateway's, so a guest cannot widen HSTS, and V1
-  accepts repeated identical values. The doubled
-  `Cross-Origin-Opener-Policy` does not parse as a structured-field item, so a
-  browser can ignore it. The fix is small (clear the five headers from the
-  writer before proxying); this PR does not change product code.
+  (fixed in source, low, proposed).** On a proxied answer, the real preview
+  gateway sent each of its five security headers twice: it set them on the
+  writer first, then on the proxied answer, and the proxy adds the answer's
+  headers. The doubled `Cross-Origin-Opener-Policy` does not parse as a
+  structured-field item, so a browser can ignore it. The gateway now clears
+  them from the writer before proxying, so each answer carries exactly one
+  copy, the gateway's, and V1 checks that on every case.
 - **One open file transfer per guest: not a product defect.** The guest engine
   refuses every new `prepare` while any transfer is neither released nor
   committed (`internal/guestfilestream/engine_linux.go:427`). That matches the
