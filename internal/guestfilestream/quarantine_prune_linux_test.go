@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -251,11 +252,14 @@ func TestQuarantinePruneKeepsEvidenceOfUnfinishedTransfers(t *testing.T) {
 }
 
 // Anything the prune does not recognise keeps the whole transfer's evidence
-// and is reported typed; other transfers are still pruned.
+// and is reported typed; other transfers are still pruned. Two transfers are
+// bad, so a prune that stops at the first one (directory order is not sorted)
+// fails.
 func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 	ctx := context.Background()
 	id := strings.Repeat("1", 32)
 	other := strings.Repeat("2", 32)
+	bad := strings.Repeat("3", 32)
 	cases := map[string]func(t *testing.T, q string){
 		"data-without-evidence": func(t *testing.T, q string) {
 			if err := os.WriteFile(filepath.Join(q, RecoveryTornRecord+".commit.json.0123456789abcdef"), []byte("{"), 0600); err != nil {
@@ -264,13 +268,23 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 		},
 		"foreign-evidence": func(t *testing.T, q string) {
 			raw, _ := os.ReadFile(filepath.Join(q, evidenceFile(t, q)))
-			if err := os.WriteFile(filepath.Join(q, evidenceFile(t, q)), bytes.Replace(raw, []byte(id), []byte(strings.Repeat("3", 32)), 1), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(q, evidenceFile(t, q)), bytes.Replace(raw, []byte(filepath.Base(q)), []byte(strings.Repeat("4", 32)), 1), 0600); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"renamed-evidence": func(t *testing.T, q string) {
 			n := evidenceFile(t, q)
 			if err := os.Rename(filepath.Join(q, n), filepath.Join(q, RecoveryTornRecord+".intent.json.0000000000000000.json")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"renamed-pair": func(t *testing.T, q string) {
+			n, _ := strings.CutSuffix(evidenceFile(t, q), ".json")
+			to := strings.Replace(n, ".commit.json.", ".release.json.", 1)
+			if err := os.Rename(filepath.Join(q, n), filepath.Join(q, to)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(q, n+".json"), filepath.Join(q, to+".json")); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -297,14 +311,14 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 		},
 		"moved-entry-linked": func(t *testing.T, q string) {
 			n, _ := strings.CutSuffix(evidenceFile(t, q), ".json")
-			if err := os.Link(filepath.Join(q, n), filepath.Join(q, "..", "..", "link")); err != nil {
+			if err := os.Link(filepath.Join(q, n), filepath.Join(q, "..", "..", "link-"+filepath.Base(q))); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"data-for-dataless-kind": func(t *testing.T, q string) {
 			sum := sha256.Sum256(nil)
 			digest := hex.EncodeToString(sum[:])
-			base := plantEvidence(t, filepath.Dir(filepath.Dir(q)), id, RecoveryEmptyTransfer, "", nil, false, aged())
+			base := plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryEmptyTransfer, "", nil, false, aged())
 			if err := os.WriteFile(filepath.Join(q, base), nil, 0600); err != nil || !strings.HasSuffix(base, digest[:16]) {
 				t.Fatal(err)
 			}
@@ -330,18 +344,32 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 			e, root := engineFixture(t)
 			plantEvidence(t, root, id, RecoveryTornRecord, "commit.json", []byte(`{"c`), true, aged())
 			plantEvidence(t, root, other, RecoveryTornRecord, "commit.json", []byte(`{"c`), true, aged())
-			q := filepath.Join(root, QuarantineDirectory, id)
-			plant(t, q)
-			before := tree(t, q)
+			plantEvidence(t, root, bad, RecoveryTornRecord, "commit.json", []byte(`{"c`), true, aged())
+			before := map[string]map[string]string{}
+			for _, v := range []string{id, bad} {
+				q := filepath.Join(root, QuarantineDirectory, v)
+				plant(t, q)
+				before[v] = tree(t, q)
+			}
 			err := e.pruneQuarantine(ctx, time.Now())
-			var j *JournalError
-			if !errors.As(err, &j) || j.TransferID != id || !IsJournalRepair(err) {
-				t.Fatal("unexpected quarantine content not reported typed", err)
+			reported := []string{}
+			for _, x := range joined(err) {
+				var j *JournalError
+				if !errors.As(x, &j) || !IsJournalRepair(x) {
+					t.Fatal("unexpected quarantine content not reported typed", x)
+				}
+				reported = append(reported, j.TransferID)
 			}
-			if !reflect.DeepEqual(tree(t, q), before) {
-				t.Fatal("unexpected quarantine content changed")
+			sort.Strings(reported)
+			if !reflect.DeepEqual(reported, []string{id, bad}) {
+				t.Fatal("bad transfers reported", reported, err)
 			}
-			if got := quarantined(t, root); !reflect.DeepEqual(got, []string{id}) {
+			for _, v := range []string{id, bad} {
+				if !reflect.DeepEqual(tree(t, filepath.Join(root, QuarantineDirectory, v)), before[v]) {
+					t.Fatal("unexpected quarantine content changed")
+				}
+			}
+			if got := quarantined(t, root); !reflect.DeepEqual(got, []string{id, bad}) {
 				t.Fatal("one bad transfer stopped the prune", got)
 			}
 		})
@@ -393,6 +421,15 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 			t.Fatal("aged transfer kept", got)
 		}
 	})
+}
+func joined(err error) []error {
+	if err == nil {
+		return nil
+	}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		return j.Unwrap()
+	}
+	return []error{err}
 }
 func evidenceFile(t *testing.T, q string) string {
 	t.Helper()
