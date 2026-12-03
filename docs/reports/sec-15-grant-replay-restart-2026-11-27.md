@@ -315,6 +315,44 @@ not privileged), leaving out the two `TestSEC15*` tests that fail there with `op
 mutant; every remaining `TestSEC15*` test passes there unmutated. It ran everything else on the lab host, at the final
 head's base merge.
 
+### 6.4 Which check refuses an expired preparation
+
+The #887 review found that removing the request-window check on the transition-terminal or ordinary-recovery preparation
+route survived `TestSEC15PreparationGrantReplayToAnotherGenerationAndAfterExpiry`. That test's request and grant close
+together, so the grant check refused the replay instead. Each preparation route has three checks before the manager: the
+request's own window (`ValidAt`, 400 with the route's own message), the grant (`VerifyCheckpointFor`: signature, scope,
+hash, node, generation, not-before and expiry; 403 `invalid preparation authority`) and that the request does not outlive
+its grant (the same 403). The expired replay now has to be refused by the request window (400 with the route's message).
+`TestSEC15PreparationRequestAndGrantWindowsRefusedByTheirOwnCheck`, in the same file, runs all 11 routes. Each case fails
+exactly one check and passes the others, and must get that check's status and message with 0 manager calls. The cases
+are: a request that has expired or is not valid yet while its grant is valid; a request that outlives a grant that is
+still valid; and a grant that is not valid yet, has expired, or binds another generation while its request is valid.
+Every case builds its own request and grant, and the only waits are 50 ms windows that close before one shared sleep.
+
+An expired grant with a valid request cannot isolate the grant-expiry check. Such a request always outlives its grant,
+so the outlive check refuses it too, with the same 403. That case only shows the refusal comes from the authority stage,
+not the request window. The outlive check is proved on its own by the case with a grant that is still valid.
+
+Lab container (golang:1.27.3, 4 CPU): gofmt and vet are clean; the full `localhelper` package passes with and without
+`-race`; both tests pass 50 of 50 runs without `-race` and 30 of 30 with it, with no data race.
+
+Mutants (`-run TestSEC15Preparation`, `-timeout 4m` each): 15 of 16 killed, 0 `[build failed]`.
+
+| Mutant | Result |
+|---|---|
+| M01 transition terminal handler: request window → `Valid()` (the #887 survivor) | killed (expired replay got 403, not 400; a request not yet valid reached the manager) |
+| M02 ordinary recovery handler: request window → `Valid()` (the #887 survivor) | killed (same) |
+| M03 transition terminal request `ValidAt`: drop expiry | killed (an expired request with a valid grant reached the manager) |
+| M04 ordinary recovery request `ValidAt`: drop expiry | killed (same) |
+| M05 transition terminal request `ValidAt`: drop not-before | killed (a request not yet valid reached the manager) |
+| M06 resume retirement handler: request window → `Valid()` | killed |
+| M07 transition ambiguous disposal handler: request window → `Valid()` | killed |
+| M08–M11 transition terminal, ordinary recovery, ordinary repair, resume retirement handlers: drop request-outlives-grant | killed, each (a request that outlives a valid grant was prepared) |
+| M12 `executiongrant.Verify`: drop not-before | killed (a grant not yet valid was accepted) |
+| M13 `executiongrant.Verify`: drop expiry | survived the preparation tests, redundant on these routes: the outlive check refuses every expired grant whose request is valid (see above). The full `executiongrant` and `localhelper` packages kill it (`TestGrantBindingExpiryAndSignature`, `TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry` and 28 more) |
+| M14 `VerifyCheckpointFor`: drop the generation binding | killed (a grant for another generation was accepted on a current helper) |
+| M15, M16 transition terminal, ordinary recovery `verifyAt`: drop the historical-generation gate | killed, each (`TestSEC15PreparationGrantReplayToAnotherGenerationAndAfterExpiry`) |
+
 ## 7. Part 4: the remaining grant families
 
 Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), built on #753) covers the families listed as untested after part 3: the checkpoint
