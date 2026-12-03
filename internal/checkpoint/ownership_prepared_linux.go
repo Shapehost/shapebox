@@ -80,6 +80,17 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 				return e
 			}
 			defer unix.Close(dir)
+			// CKP-110: as verifyLocked, present provenance binds the exact
+			// directory and object identities; legacy has none.
+			pub, provenance, e := readProvenance(root, m.CheckpointID, m.SHA256())
+			if e != nil {
+				return e
+			}
+			if provenance {
+				if st, e := collectionStat(dir); e != nil || !samePublicationDirectory(st, pub.Directory) {
+					return ErrRecoveryRequired
+				}
+			}
 			files := []preparedOwnershipFile{}
 			defer func() {
 				for _, f := range files {
@@ -90,7 +101,7 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 			if e != nil || len(names) != 5 {
 				return ErrStore
 			}
-			for _, item := range append(artifactList(m), artifactItem{manifestFileName, Artifact{}}) {
+			for i, item := range append(artifactList(m), artifactItem{manifestFileName, Artifact{}}) {
 				fd, e := unix.Openat(dir, item.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 				if e != nil {
 					return e
@@ -101,6 +112,11 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 					return ErrStore
 				}
 				files = append(files, preparedOwnershipFile{item.name, fd, before})
+				if provenance {
+					if st, e := collectionStat(fd); e != nil || st != pub.Files[i] {
+						return ErrRecoveryRequired
+					}
+				}
 				if item.name == manifestFileName {
 					raw, e := readStoreFile(dir, manifestFileName, MaxManifestBytes)
 					if e != nil {
