@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -29,10 +28,6 @@ func smokeProbeFixture(t *testing.T) (*smokeNetwork, *probeHost) {
 	return n, h
 }
 
-func commandFailure() error {
-	return &allowProbeCommandFailure{ExitCode: 1, err: errors.New("network guest execution failed (exit=1)")}
-}
-
 // The stray-drop modes of one deny probe. In "leak" the probe's own packet
 // got past the chain that must drop it (a policy hole) towards a silent
 // destination, and a stray packet raised the probe's named counter in its
@@ -47,7 +42,7 @@ func strayDeny(h *probeHost, id, mode string) func() error {
 			h.probe[denyProbeCounter(id, "before")]++
 			h.probe[denyProbeCounter(id, "after")]++
 		}
-		return commandFailure()
+		return commandFailure(1, false)
 	}
 }
 
@@ -107,7 +102,7 @@ func TestDenyProbeOwnFlowDoesNotReplaceNamedCounter(t *testing.T) {
 					}
 					return nil
 				}
-				return commandFailure()
+				return commandFailure(1, false)
 			}}
 			ctx, _ := probeCtx(t)
 			if result, e := n.Probe(ctx, "/nonexistent/vsock"); e == nil || result.FailedStage != id {
@@ -162,7 +157,7 @@ func TestPersistentProbeDenyTableLifecycle(t *testing.T) {
 		delete(h.probe, "port_deny_after")
 		h.ns["other_drops"]++
 		h.probe["port_deny_before"]++
-		return commandFailure()
+		return commandFailure(1, false)
 	}}
 	if result, e := n.Probe(ctx, "/nonexistent/vsock"); e == nil || result.FailedStage != "port-deny" {
 		t.Fatal("changed probe counters accepted", e)

@@ -501,6 +501,7 @@ func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepa
 	}
 	return nil
 }
+
 // recoveryNamespaceFirewall proves the claim namespace's tables: the claim's
 // inet table (its recorded digest, with the ARP guard when present) and,
 // beside it, at most a deny-probe table left by a crash mid-probe, which must
