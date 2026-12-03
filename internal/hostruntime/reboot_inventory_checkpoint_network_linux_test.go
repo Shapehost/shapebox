@@ -28,16 +28,16 @@ type checkpointNetworkCase struct {
 	staged    poolClaim
 	resumes   map[string]ResumeCommand
 	resumed   map[string]ResumeResult
-	// closed holds the bound receipts of resumes that did not complete
-	// (CKP-106).
-	closed  map[string]inventoryResumeClosure
-	journal map[string][]byte
+	journal   map[string][]byte
 	pool      map[string]map[string]poolClaim
 	prepared  map[string]PersistentOwnership
 	routes    map[string]RecoveryFleetRoute
 	dirs      map[string]RecoveryRootComponent
 	// files overrides or adds captured files by path after the defaults.
 	files map[string]*recoveryInventoryFile
+	// closed holds the bound receipts of resumes that did not complete
+	// (CKP-106).
+	closed map[string]inventoryResumeClosure
 }
 
 // newCheckpointNetworkCase is a completed restricted warm resume: the whole
