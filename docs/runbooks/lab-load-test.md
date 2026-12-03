@@ -52,7 +52,7 @@ From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:105` (LW11).
 - **Two control-plane processes.** The installer writes one CP unit. No page
   documents two CP processes on one database as a supported layout. The
   shared budgets were tested only with several limiter instances in
-  containers (`docs/operator/request-limits.md:495-499`). The SEC-28 probe
+  containers (`docs/operator/request-limits.md:497-501`). The SEC-28 probe
   below needs a reviewed layout first: **MISSING**. Do not start a second CP
   process ad hoc. Its background loops would run twice against the install's
   database.
