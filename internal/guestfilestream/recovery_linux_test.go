@@ -1116,3 +1116,37 @@ func TestRecoveryMismatchedEvidenceFailsClosed(t *testing.T) {
 		t.Fatal("mismatched evidence changed the tree")
 	}
 }
+
+// A complete pending intent that names another transfer is never moved aside
+// for this one, even once its own retention has passed: Lookup and the sweep
+// fail closed with a typed foreign_record and leave the tree unchanged.
+func TestRecoveryForeignPendingIntentIsNeverConsumed(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	other := engineCommand("2", []byte("abc"))
+	setFault(t, func(s string, n int) (int, error) {
+		if s == "intent.json:rename" {
+			return -1, errStop
+		}
+		return -1, nil
+	})
+	if _, err := e.Prepare(ctx, other); !errors.Is(err, errStop) {
+		t.Fatal(err)
+	}
+	fault = nil
+	c := engineCommand("3", []byte("abc"))
+	if err := os.Rename(journalDir(root, other.TransferID), journalDir(root, c.TransferID)); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, root)
+	var j *JournalError
+	if _, err := e.Lookup(ctx, c); !errors.As(err, &j) || j.Kind != JournalForeignRecord || !IsJournalRepair(err) {
+		t.Fatal("foreign pending intent", err)
+	}
+	if err := e.Sweep(ctx, other.ExpiresAt.Add(Retention)); !errors.As(err, &j) || j.Kind != JournalForeignRecord {
+		t.Fatal("sweep consumed a foreign pending intent", err)
+	}
+	if got := tree(t, root); !reflect.DeepEqual(got, before) {
+		t.Fatal("foreign pending intent changed the tree")
+	}
+}
