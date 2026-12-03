@@ -39,6 +39,7 @@ func testBridge(t *testing.T) (*Bridge, guestfilestream.Command) {
 	})
 	return b, c
 }
+
 // watchdog bounds waits that only a hung bridge exceeds; it is not a budget
 // the property under test depends on, so a loaded host cannot trip it.
 const watchdog = 30 * time.Second
