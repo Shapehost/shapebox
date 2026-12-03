@@ -5,11 +5,14 @@ package guestfilestream
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -1071,5 +1074,45 @@ func TestRecoveryTornCommitAfterPublishFailsClosed(t *testing.T) {
 	}
 	if got := strings.Join(names(t, dir), " "); got != "allocated.json intent.json prepared.json" || !exists(target) {
 		t.Fatal("uncertain commit not held", got)
+	}
+}
+
+// Evidence already under the quarantine name of an entry is reused only when
+// it describes the same bytes. Evidence that does not match fails closed:
+// the entry stays in the journal and no new evidence replaces the old.
+func TestRecoveryMismatchedEvidenceFailsClosed(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	data := []byte("abc")
+	c := engineCommand("1", data)
+	preparedPut(t, e, c, data)
+	dir := journalDir(root, c.TransferID)
+	torn := []byte(`{"command":`)
+	if err := os.WriteFile(filepath.Join(dir, "release.json.pending"), torn, 0600); err != nil {
+		t.Fatal(err)
+	}
+	q := filepath.Join(root, QuarantineDirectory, c.TransferID)
+	if err := os.MkdirAll(q, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(torn)
+	digest := hex.EncodeToString(sum[:])
+	wrong := RecoveryEvidence{Version: 1, TransferID: c.TransferID, Entry: "release.json.pending", Kind: RecoveryTornPending, Size: int64(len(torn)) + 1, ContentSHA256: digest, RecordedAt: time.Now().UTC()}
+	b, err := json.Marshal(wrong)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(q, RecoveryTornPending+".release.json.pending."+digest[:16]+".json")
+	if err = os.WriteFile(name, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, root)
+	_, err = e.Lookup(ctx, c)
+	var j *JournalError
+	if !errors.As(err, &j) || j.Kind != JournalQuarantine || !IsJournalRepair(err) {
+		t.Fatal("mismatched evidence reused", err)
+	}
+	if got := tree(t, root); !reflect.DeepEqual(got, before) {
+		t.Fatal("mismatched evidence changed the tree")
 	}
 }
