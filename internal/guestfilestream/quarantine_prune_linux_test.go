@@ -210,7 +210,7 @@ func TestQuarantineFullRecoversAfterPrune(t *testing.T) {
 func TestQuarantinePruneKeepsEvidenceOfUnfinishedTransfers(t *testing.T) {
 	ctx := context.Background()
 	data := []byte("abc")
-	for _, state := range []string{"prepared", "committed", "unreadable", "absent", "released"} {
+	for _, state := range []string{"prepared", "committed", "unreadable", "unreadable-intent", "foreign-intent", "absent", "released"} {
 		t.Run(state, func(t *testing.T) {
 			e, root := engineFixture(t)
 			c := engineCommand("1", data)
@@ -228,6 +228,23 @@ func TestQuarantinePruneKeepsEvidenceOfUnfinishedTransfers(t *testing.T) {
 					}
 				case "unreadable":
 					if err := os.WriteFile(filepath.Join(journalDir(root, c.TransferID), "stray"), nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "unreadable-intent", "foreign-intent":
+					raw := []byte("not json")
+					if state == "foreign-intent" {
+						other := engineCommand("2", data)
+						b, err := json.Marshal(diskRecord{Command: other})
+						if err != nil {
+							t.Fatal(err)
+						}
+						raw = b
+					}
+					intent := filepath.Join(journalDir(root, c.TransferID), "intent.json")
+					if err := os.Remove(intent); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(intent, raw, 0600); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -322,6 +339,9 @@ func TestQuarantinePruneFailsClosedOnUnexpectedContent(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(q, base), nil, 0600); err != nil || !strings.HasSuffix(base, digest[:16]) {
 				t.Fatal(err)
 			}
+		},
+		"oversized-record-evidence": func(t *testing.T, q string) {
+			plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryTornRecord, "release.json", bytes.Repeat([]byte("r"), MaxMetadataBytes+1), false, aged())
 		},
 		"kind-for-another-entry": func(t *testing.T, q string) {
 			plantEvidence(t, filepath.Dir(filepath.Dir(q)), filepath.Base(q), RecoveryTornRecord, "payload", []byte(`{"p`), true, aged())
