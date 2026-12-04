@@ -15,11 +15,13 @@ import (
 // teardown runs on the coordinator-accepted boot (AcceptBoot).
 
 // coldTestBoot and coldTestAcceptance stand for the coordinator's recorded
-// acceptance of a post-reset boot; coldOtherBoot is a boot nobody accepted.
+// acceptance of a post-reset boot; coldOtherBoot is a boot nobody accepted
+// (canonical, and not retired: c1613882…, which it was until REV_S5 step 13,
+// is retired since the lab host reboots of 3 December).
 const (
 	coldTestBoot       = "5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b"
 	coldTestAcceptance = "4c1d2f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"
-	coldOtherBoot      = "c1613882-bc6d-4db9-8b52-352ee9565fe3"
+	coldOtherBoot      = "7c2e5b1d-3a4f-4b6c-8d9e-0f1a2b3c4d5e"
 	// coldTestLoss stands for the SHA-256 of the recorded loss decision.
 	coldTestLoss = "7e2a9c4b1d0f8e3a6c5b4d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a"
 )
@@ -407,6 +409,7 @@ func TestAcceptBoot(t *testing.T) {
 		"M-A and M-B's boot":   {retiredBoots[0], coldTestAcceptance, "retired lab02 boot"},
 		"the install boot":     {retiredBoots[1], coldTestAcceptance, "retired lab02 boot"},
 		"the first post-reset": {retiredBoots[2], coldTestAcceptance, "retired lab02 boot"},
+		"M-D's boot":           {retiredBoots[3], coldTestAcceptance, "retired lab02 boot"},
 		"no digest":            {coldTestBoot, "", "SHA-256 (64 lowercase hex digits)"},
 		"a short digest":       {coldTestBoot, coldTestAcceptance[:63], "SHA-256 (64 lowercase hex digits)"},
 		"an uppercase digest":  {coldTestBoot, strings.ToUpper(coldTestAcceptance), "SHA-256 (64 lowercase hex digits)"},
@@ -422,7 +425,8 @@ func TestAcceptBoot(t *testing.T) {
 	}
 	// The retired list is exactly the runbook's ended lab02 boots, and the
 	// installation boot is one of them.
-	if !reflect.DeepEqual(retiredBoots, []string{"d7a1d856-0f6c-4926-9782-064907e41b68", "462f4777-1321-45d4-9d3e-eb7388c580bf", "a185ab02-cb3d-4dd0-a176-66f6d902332f"}) {
+	if !reflect.DeepEqual(retiredBoots, []string{"d7a1d856-0f6c-4926-9782-064907e41b68", "462f4777-1321-45d4-9d3e-eb7388c580bf", "a185ab02-cb3d-4dd0-a176-66f6d902332f",
+		"c1613882-bc6d-4db9-8b52-352ee9565fe3"}) {
 		t.Fatalf("retired boots %v", retiredBoots)
 	}
 	// The installation boot refuses even if it were not listed.
@@ -496,20 +500,32 @@ func TestColdDescriptionNamesTheAcceptance(t *testing.T) {
 // post-reset form, teardown-run.sh refuses the same retired boots as
 // AcceptBoot and binds no post-reset boot of its own. Since M-D the bound
 // shape runs on its pinned boot: the payload takes no accepted boot at all,
-// names no retired boot, and refuses M-C's inputs.
+// names no retired boot, and refuses M-C's inputs. Since the W6 r4 pin PR
+// (REV_S5 step 13) the payload binds the success path's boot (CurrentM5 has
+// nothing pending; TestM5PayloadsNameTheStageOnlyOncePinned), and M-D's boot
+// c1613882… is retired.
 func TestRetiredBootsEqualThePayload(t *testing.T) {
 	b, err := os.ReadFile("../../scripts/lab/m5_lab02/teardown-run.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := string(b)
+	pinned := CurrentM5
+	if len(CurrentM5.M5.Pending) != 0 {
+		pinned = CurrentM5Abandon
+	}
+	for _, boot := range retiredBoots {
+		if boot == pinned.BootID {
+			t.Fatalf("the payloads' boot %s is retired", boot)
+		}
+	}
 	if CurrentM5Abandon.M5.Abandon.Cold == nil {
 		for _, boot := range retiredBoots {
 			if strings.Contains(run, boot) {
 				t.Fatalf("teardown-run.sh names the retired boot %s", boot)
 			}
 		}
-		if strings.Contains(run, "RETIRED_BOOTS=") || strings.Contains(run, "BOOT=$ACCEPTED_BOOT") || strings.Count(run, "\nBOOT="+CurrentM5Abandon.BootID+"\n") != 1 ||
+		if strings.Contains(run, "RETIRED_BOOTS=") || strings.Contains(run, "BOOT=$ACCEPTED_BOOT") || strings.Count(run, "\nBOOT="+pinned.BootID+"\n") != 1 ||
 			!strings.Contains(run, "${ACCEPTED_BOOT+set}${ACCEPTANCE_SHA+set}${LOSS_DECISION_SHA+set}") {
 			t.Fatal("teardown-run.sh must pin the bound shape's boot and refuse every accepted-boot input")
 		}

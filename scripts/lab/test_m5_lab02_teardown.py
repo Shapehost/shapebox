@@ -14,15 +14,18 @@ from test_m3_lab02_fresh import BASH, H64, LAB02_BOOT, PIN_PLACEHOLDER, ROOT, Re
 
 M5 = ROOT / 'scripts' / 'lab' / 'm5_lab02'
 PAYLOADS = ('teardown-stage.sh', 'teardown-run.sh', 'teardown-observe.sh')
-STAGE = '/opt/agents-cloud-lab/m5-teardown-20261130'
-# The boot of the installation the payloads name (InstallM520261130, W2‴,
-# and its M-D abandon shape w5ppp-i5). LAB02_BOOT is the earlier
+STAGE = '/opt/agents-cloud-lab/m5-teardown-20261204'
+# The boot of the installation the payloads name (InstallM520261204, W2⁗:
+# the success path, REV_S5 step 13). LAB02_BOOT is the earlier
 # installations' boot.
-M5_BOOT = 'c1613882-bc6d-4db9-8b52-352ee9565fe3'
-# lab02's ended boots: M-A and M-B's, the W2″ install's, the first post-reset route's.
-RETIRED = ('d7a1d856-0f6c-4926-9782-064907e41b68', '462f4777-1321-45d4-9d3e-eb7388c580bf', 'a185ab02-cb3d-4dd0-a176-66f6d902332f')
-# M-C's post-reset route took an accepted boot and a loss decision; M-D runs
-# on its pinned boot, so both are refused (a record).
+M5_BOOT = '629495c4-9033-4325-9a62-40d07e9e9bba'
+# lab02's ended boots: M-A and M-B's, the W2″ install's, the first post-reset
+# route's, and MC-R's, the W2‴ install's and M-D's (ended by the lab host
+# reboots of 3 December). r4's retiredBoots is the same list.
+RETIRED = ('d7a1d856-0f6c-4926-9782-064907e41b68', '462f4777-1321-45d4-9d3e-eb7388c580bf', 'a185ab02-cb3d-4dd0-a176-66f6d902332f',
+           'c1613882-bc6d-4db9-8b52-352ee9565fe3')
+# M-C's post-reset route took an accepted boot and a loss decision; the
+# success path runs on its pinned boot, so both are refused (a record).
 COLD_BOOT = '5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b'
 ACCEPTANCE = '4c1d2f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d'
 LOSS = '7e2a9c4b1d0f8e3a6c5b4d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a'
@@ -58,19 +61,22 @@ class Static(unittest.TestCase):
         self.assertTrue(pin('teardown-run.sh') == PIN_PLACEHOLDER or re.match(r'^[0-9a-f]{64}$', pin('teardown-run.sh')))
 
     def test_stage_and_boot_equal_the_bound_installation(self):
-        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261130"', SPEC)
+        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261204"', SPEC)
         self.assertIn('BootID:         "%s"' % M5_BOOT, SPEC)
         for name in ('teardown-stage.sh', 'teardown-run.sh'):
             self.assertIn('S=' + STAGE if name == 'teardown-stage.sh' else 'T=' + STAGE + '/teardown-r4/lab-m5-teardown', (M5 / name).read_text())
         self.assertIn('BOOT=' + M5_BOOT, (M5 / 'teardown-run.sh').read_text())
-        # No earlier boot is named, and no input boot is taken: M-D and the
-        # success path run on the installation boot.
+        # No earlier boot is named, and no input boot is taken: the success
+        # path runs on the installation boot. No abandon shape is composed:
+        # M-D is applied and its boot retired.
         run = (M5 / 'teardown-run.sh').read_text()
         for b in RETIRED + (LAB02_BOOT,):
             self.assertNotIn(b, run)
         self.assertEqual(run.count('\nBOOT='), 1)
         self.assertNotIn('BOOT=$ACCEPTED_BOOT', run)
-        self.assertIn('[ "$ABANDON" = w5ppp-i5 ]', run)
+        self.assertIn('[ -z "${ABANDON+set}" ] || refuse', run)
+        for gone in ('ABANDON_ARGS', '--abandon', 'w5ppp-i5 ]'):
+            self.assertNotIn(gone, run)
 
     def test_mutating_payloads_never_name_guarded_paths(self):
         for name in ('teardown-stage.sh', 'teardown-run.sh'):
@@ -84,7 +90,7 @@ class Static(unittest.TestCase):
                      'losetup -j', '/sys/block/loop*/loop/backing_file', '/etc/fstab', 'data_free_bytes=', '/var/lib/agents-cloud-m5-install',
                      '/var/lib/agents-cloud-m5-ca', '/var/lib/agents-cloud-m5-forward', '/opt/agents-cloud-lab/m5-g4-fault',
                      '/opt/agents-cloud-lab/m5-delivery-*', '/opt/agents-cloud-lab/m5-handoff-*', '/opt/agents-cloud-lab/m5-install-*',
-                     '.recovery-m5-20261130/lab-fs', "like 'ac_m5_%'", 'getent passwd ac-m5-forward', 'absent_failures=$n',
+                     '.recovery-m5-20261204/lab-fs', "like 'ac_m5_%'", 'getent passwd ac-m5-forward', 'absent_failures=$n',
                      '/run/systemd/system', 'agents-cloud-local-object-store.service'):
             self.assertIn(want, text)
         # The data XFS (one rw xfs mount of /dev/vdb) and a readable dump count
@@ -128,27 +134,21 @@ class RelocatedTeardownR4(Relocated):
                              ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'MANIFEST_SHA': H64}, 'MANIFEST_SHA applies only'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': 'x'}, 'MANIFEST_SHA must be prepended'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'DATABASE': 'drop'}, 'bound by the manifest'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp'}, 'must be w5ppp-i5'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': ''}, 'must be w5ppp-i5'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5 '}, 'must be w5ppp-i5'),
-                             # M-A's, M-B's and M-C's shapes are done: never bound again.
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'}, 'must be w5ppp-i5'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3c-f4'}, 'must be w5ppp-i5'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5-i2'}, 'must be w5ppp-i5'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5-i2'}, 'must be w5ppp-i5'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4'}, 'must be w5ppp-i5'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4'}, 'must be w5ppp-i5'),
-                             (dict({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold'}, **ACCEPT), 'must be w5ppp-i5'),
-                             (dict({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4-cold'}, **ACCEPT), 'must be w5ppp-i5'),
-                             # M-D's decisions: M5-H7 revoke, M5-H8 drop.
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'ABANDON': 'w5ppp-i5'}, 'only REVOCATION=revoked DATABASE=drop'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5'}, 'only REVOCATION=revoked DATABASE=drop'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'x'}, 'must be w5ppp-i5'),
+                             # No abandon shape is taken: M-A's, M-B's, M-C's and
+                             # M-D's are done (M-D's boot c1613882… is retired).
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5'}, 'ABANDON is not taken'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5ppp-i5'}, 'ABANDON is not taken'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': ''}, 'ABANDON is not taken'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': ''}, 'ABANDON is not taken'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep', 'ABANDON': 'w5ppp-i5'}, 'ABANDON is not taken'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'}, 'ABANDON is not taken'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5-i2'}, 'ABANDON is not taken'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3pp-e4'}, 'ABANDON is not taken'),
+                             (dict({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3pp-e4-cold'}, **ACCEPT), 'ABANDON is not taken'),
                              # M-C's post-reset inputs are refused for every form.
                              (dict({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'}, **ACCEPT), "post-reset route's inputs"),
                              (dict({'ACTION': 'apply', 'MANIFEST_SHA': H64}, **ACCEPT), "post-reset route's inputs"),
-                             (dict({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5'}, **ACCEPT), "post-reset route's inputs"),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5ppp-i5', 'ACCEPTED_BOOT': ''}, "post-reset route's inputs"),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ACCEPTED_BOOT': ''}, "post-reset route's inputs"),
                              ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ACCEPTANCE_SHA': ACCEPTANCE}, "post-reset route's inputs"),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'LOSS_DECISION_SHA': ''}, "post-reset route's inputs")):
             self.assert_refused(self.run_payload('teardown-run.sh', values), text)
@@ -264,12 +264,13 @@ class RelocatedTeardownR4(Relocated):
         # M-A's and M-B's boot (before lab02's reboot) refuses too.
         (self.root / 'proc/sys/kernel/random/boot_id').write_text(LAB02_BOOT + '\n')
         self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
-        # M-D runs on the installation boot only: every other boot refuses it.
-        abandon = {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5'}
+        # The success path runs on the installation boot only: every other
+        # boot refuses it, M-D's retired c1613882… included.
         for boot in RETIRED + (LAB02_BOOT, COLD_BOOT, '0' * 8 + M5_BOOT[8:]):
             (self.root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
-            self.assert_refused(self.run_payload('teardown-run.sh', abandon, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
-            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5ppp-i5'}, pins=[(self.PIN, digest)]),
+            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'}, pins=[(self.PIN, digest)]),
+                                'not on boot ' + M5_BOOT)
+            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64}, pins=[(self.PIN, digest)]),
                                 'not on boot ' + M5_BOOT)
         self.assertFalse(Path(str(self.log) + '.argv').exists())
 
@@ -280,10 +281,11 @@ class RelocatedTeardownR4(Relocated):
                  ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'drop']),
                 ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
                  ['plan', '--boot-id', M5_BOOT, '--revocation', 'not-reached', '--database', 'keep']),
-                ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64]),
-                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5'},
-                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w5ppp-i5']),
-                ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5ppp-i5'}, ['apply', '--manifest-sha256', H64, '--abandon', 'w5ppp-i5'])):
+                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'},
+                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'keep']),
+                ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop'},
+                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'not-reached', '--database', 'drop']),
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64])):
             boot = M5_BOOT
             (self.root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
             r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)])
@@ -300,8 +302,9 @@ class RelocatedTeardownR4(Relocated):
         argv and execs LAB_M5_TEARDOWN_BIN (lab-m5-teardown built from this
         checkout: `go build -o "$LAB_M5_TEARDOWN_BIN" ./cmd/lab-m5-teardown`).
         The tool must refuse only after parsing: at the host adapter when not
-        root, or, as root, at the pending values or the absent stage
-        /opt/agents-cloud-lab (so as root this refuses to run where that exists).
+        root, or, as root, at the absent stage /opt/agents-cloud-lab: nothing
+        is pending since the r4 pin PR after W5⁗ (so as root this refuses to
+        run where that exists).
         Skipped without LAB_M5_TEARDOWN_BIN (the Mac has no Go toolchain).
         """
         tool_bin = os.environ.get('LAB_M5_TEARDOWN_BIN', '')
@@ -319,30 +322,30 @@ class RelocatedTeardownR4(Relocated):
         parse_refusals = ('usage:', 'invalid arguments', 'unknown mode', ' requires --', ' does not accept --', 'go together',
                           '--abandon must name', 'an accepted boot is an input', 'a loss decision is an input',
                           '--database must be keep or drop')
-        for values in ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5ppp-i5'},
-                       {'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5ppp-i5'},
-                       {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'},
+        for values in ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'},
+                       {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'},
+                       {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop'},
                        {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
                        {'ACTION': 'apply', 'MANIFEST_SHA': H64}):
             with self.subTest(values=values):
                 r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)], LAB_M5_TEARDOWN_BIN=tool_bin)
                 argv = Path(str(self.log) + '.argv').read_text().splitlines()
                 self.assertEqual(argv[0], values['ACTION'])
-                self.assertEqual('ABANDON' in values, '--abandon' in argv)
+                self.assertNotIn('--abandon', argv)
                 self.assertNotIn('--accepted-boot-id', argv)
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 err = r.stderr.strip()
                 self.assertTrue(err.startswith('lab-m5-teardown: ') and '\n' not in err, err)
                 for p in parse_refusals:
                     self.assertNotIn(p, err, 'refused at argument parsing')
+                self.assertNotIn('still pending', err)  # nothing is pending since the r4 pin PR after W5⁗
                 if not root:
                     self.assertIn(err, ('lab-m5-teardown: root required', 'lab-m5-teardown: Linux lab host required'))
-                elif 'ABANDON' not in values:
-                    self.assertIn('still pending', err)  # the success path's W5‴ counts stay pending
                 else:
                     self.assertIn('/opt/agents-cloud-lab', err)
                     if values['ACTION'] == 'plan':
-                        self.assertIn('ABANDON w5ppp-i5', r.stdout)
+                        self.assertIn('installation: m5-20261204', r.stdout)
+                        self.assertNotIn('ABANDON', r.stdout)
 
     def test_observe_requires_its_values(self):
         for values, text in (({}, 'DB must be prepended'), ({'DB': 'keep'}, 'CP_ID must be prepended'),

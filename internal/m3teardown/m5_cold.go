@@ -159,12 +159,16 @@ func coldForm() *ColdForm {
 // retiredBoots are lab02's boots that ended (runbook: M-A and M-B on
 // d7a1d856…, the W2″ installation and M-C r2 on 462f4777…, the first
 // post-reset route on a185ab02…, ended by the lab host's power loss of 28
-// November 17:28:26Z). No acceptance names one of them; teardown-run.sh
-// carries the same list (TestRetiredBootsEqualThePayload).
+// November 17:28:26Z; MC-R, the W2‴ installation and M-D on c1613882…,
+// ended by the lab host reboots of 3 December). No acceptance names one of
+// them, and teardown-run.sh names none of them: it binds only the bound
+// installation's boot (TestRetiredBootsEqualThePayload; the payload tests'
+// RETIRED list is this one).
 var retiredBoots = []string{
 	"d7a1d856-0f6c-4926-9782-064907e41b68",
 	"462f4777-1321-45d4-9d3e-eb7388c580bf",
 	"a185ab02-cb3d-4dd0-a176-66f6d902332f",
+	"c1613882-bc6d-4db9-8b52-352ee9565fe3",
 }
 
 // canonicalBoot is the kernel's boot_id form: a random (version 4, RFC 4122

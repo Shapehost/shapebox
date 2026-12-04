@@ -7124,11 +7124,11 @@ merge; head `ff3861a2`, whose file equals the merge's): `c00a5a96…`, so
 | `scripts/lab/m5_parent_capacity/observe.py` (G19, parent payload, read-only; `PCAP_SHA`) | `6c466c9efc5f46534a87950eb4da0fa0440ea86031433c2ee752068c05993aa8` |
 | `scripts/lab/m5_parent_capacity/README.md` (G19) | `accff1ede2cd79e54e683a8e9da621745bb56c476af61fb67c5abd30037af1c5` |
 | `scripts/lab/test_m5_parent_capacity.py` (G19 tests) | `1076e99bacc0d2673875c0f7d34c873c9fd47c4744d34a74f9aeb8314e4de2f1` |
-| teardown r4 binary `lab-m5-teardown` (G10; built twice from the merge, [M.1](#m1-build-the-r4-binary)) | `98b519ccedb2e59c2b1cf52aede4227b5ef58a1a0e6af953c1d2767cf1ed4cf7` |
-| `scripts/lab/m5_lab02/teardown-stage.sh` (G10) | `9781ab352c4db764e4d5b1559b6ddca5a25b2ce52e5320a51acf8b997b7205d0` |
-| `scripts/lab/m5_lab02/teardown-run.sh` (G10) | `1922a164214c33d8ff780a7d7c73fd83b60eedd013fe3c4447ae8be3ac9454e2` |
-| `scripts/lab/m5_lab02/teardown-observe.sh` (G10, read-only) | `1d5bcc1a8abc9972100dd80b49d0d8f06b6431bd9da15e9c8cf1efbc38363023` |
-| `scripts/lab/test_m5_lab02_teardown.py` (G10 tests) | `fb9a1ce98a09ef80207ae62d6b415f78b718892ce41bfb9bed4774fee113ca9c` |
+| teardown r4 binary `lab-m5-teardown` (G10; built twice from the merge, [M.1](#m1-build-the-r4-binary)) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/teardown-stage.sh` (G10) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/teardown-run.sh` (G10) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/teardown-observe.sh` (G10, read-only) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_teardown.py` (G10 tests) | `<pinned at merge>` |
 
 ## Validation of this revision
 
