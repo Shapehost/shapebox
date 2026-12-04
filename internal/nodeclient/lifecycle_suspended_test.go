@@ -22,6 +22,13 @@ func suspendedLookupError(c machines.Command) error {
 // against a lookup answer and records every control-plane route used.
 func lifecycleLookupCase(t *testing.T, command machines.Command, lookup RuntimeLookup) (lifecycleErr, runtimeErr error, paths map[string]int, helper map[string]int) {
 	t.Helper()
+	return lifecycleDesiredLookupCase(t, command, "running", lookup)
+}
+
+// lifecycleDesiredLookupCase is lifecycleLookupCase with the control plane
+// answering the given desired state.
+func lifecycleDesiredLookupCase(t *testing.T, command machines.Command, desired string, lookup RuntimeLookup) (lifecycleErr, runtimeErr error, paths map[string]int, helper map[string]int) {
+	t.Helper()
 	var mu sync.Mutex
 	paths, helper = map[string]int{}, map[string]int{}
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +39,7 @@ func lifecycleLookupCase(t *testing.T, command machines.Command, lookup RuntimeL
 		case "/v1/nodes/commands/next":
 			json.NewEncoder(w).Encode(map[string]any{"command": nil})
 		case "/v1/nodes/commands/desired":
-			json.NewEncoder(w).Encode(lifecycleDesired(command, "running"))
+			json.NewEncoder(w).Encode(lifecycleDesired(command, desired))
 		case "/v1/nodes/commands/observe":
 			acceptRuntimeReport(t, w, r, command)
 		default:
