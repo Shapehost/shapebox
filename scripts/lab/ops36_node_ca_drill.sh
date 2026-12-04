@@ -38,7 +38,7 @@ step() {
   t0=$(ts); "$@" >"$O/$id.out" 2>&1; rc=$?; t1=$(ts)
   if { [ "$expect" = ok ] && [ $rc -eq 0 ]; } || { [ "$expect" = fail ] && [ $rc -ne 0 ]; }; then verdict=PASS; else verdict=DIFF; DIFFS=$((DIFFS + 1)); fi
   echo "STEP $id $verdict rc=$rc expect=$expect start=$t0 end=$t1 :: $desc"
-  head -c 1500 "$O/$id.out" | sed 's/^/    | /'
+  { head -c 1500 "$O/$id.out"; echo; } | sed '/^$/d; s/^/    | /'
   return $rc
 }
 # check ID DESCRIPTION EXPECTED ACTUAL
@@ -221,9 +221,13 @@ fi
 cfg "$CONFIG.ops36" "$D/new-ca" "$D/old-ca/ca.pem"
 
 #### §3 node A: drain, cordon, plan, revoke ####################################
-step s31-drain ok "§3.1 node-maintenance-set active->draining" -- vm node-maintenance-set --node "${NODEID[A]}" --from active --to draining
+step s31-plan-first ok "§3.1 read the plan first: maintenance_mode" -- vm node-maintenance-plan --node "${NODEID[A]}"
+note "plan A before §3.1: $(grep -o '"maintenance_mode":"[a-z]*"' "$O/s31-plan-first.out")"
+# A node with no capacity row (never qualified, as every drill node) reports
+# "cordoned" and every transition answers conflict (node_maintenance_mode.go).
+step s31-drain fail "§3.1 active->draining on a node without a capacity row: conflict" -- vm node-maintenance-set --node "${NODEID[A]}" --from active --to draining
 step s31-plan ok "§3.1 node-maintenance-plan" -- vm node-maintenance-plan --node "${NODEID[A]}"
-step s33-cordon ok "§3.3 node-maintenance-set draining->cordoned" -- vm node-maintenance-set --node "${NODEID[A]}" --from draining --to cordoned
+step s33-cordon fail "§3.3 draining->cordoned on a node without a capacity row: conflict" -- vm node-maintenance-set --node "${NODEID[A]}" --from draining --to cordoned
 step s33-plan ok "§3.3 node-maintenance-plan (empty node)" -- vm node-maintenance-plan --node "${NODEID[A]}"
 for f in machines runtime_drained retained_disks maintenance_mode; do note "plan A $f: $(grep -o "\"$f\":[^,}]*" "$O/s33-plan.out" | head -1)"; done
 step s34-revoke-confirm-mismatch fail "§3.4 node-revoke refuses a wrong --confirm" -- vm node-revoke --node "${NODEID[A]}" --confirm "${NODEID[B]}"
@@ -243,8 +247,8 @@ SWITCH=$(ts)
 step s4-start-new ok "§4 step 1 restart on the new CA with the old CA verify-only" -- start_cp new
 check s4-prefix-new "§4 step 2 authority_key_info names the new CA" "${NEW_PEM:0:12}" "$(nodeca_prefix)"
 check s4-can-issue "§4 step 2 can_issue" 1 "$(metric agents_cloud_node_ca_can_issue_node_certificate)"
-REM=$(metric agents_cloud_node_ca_remaining_seconds); REM=${REM%.*}
-check s4-remaining "§4 step 2 remaining_seconds is about one year (> 364 days)" yes "$([ "${REM:-0}" -gt 31449600 ] && echo yes || echo no)"
+REM=$(metric agents_cloud_node_ca_remaining_seconds)
+check s4-remaining "§4 step 2 remaining_seconds is about one year (> 364 days; value $REM)" yes "$(awk -v r="${REM:-0}" 'BEGIN{print (r+0 > 31449600) ? "yes" : "no"}')"
 check s4-no-warning "§4 step 2 no 'Warning: node CA' line" 0 "$(grep -c 'Warning: node CA' "$O/cp-new.log")"
 step s4-window-after ok "§4 step 3 query after the switch" -- sqlq "$SQL"
 step s4-heartbeat-B "ok" "node B (old CA) still heartbeats after the switch (verify-only CA)" -- wait_heartbeat "${NODEID[B]}" "$SWITCH"
@@ -272,9 +276,9 @@ note "node C rotated at $ROT_C; certificates: $(sqlq "SELECT status, overlap_unt
 #### refused configurations and rollback (during C's overlap) ###################
 stop_cp
 cfg "$D/etc/same.json" "$D/new-ca" "$D/new-ca/ca.pem"
-step s4-refuse-same fail "verify-only CA equal to the active CA is refused" -- refused_cp same "$D/etc/same.json"
+step s4-refuse-same ok "refused: verify-only CA equal to the active CA" -- refused_cp same "$D/etc/same.json"
 cfg "$D/etc/two.json" "$D/new-ca" "$D/old-ca/ca.pem" "$D/cliff-ca/ca.pem"
-step s4-refuse-two fail "two verify-only entries are refused" -- refused_cp two "$D/etc/two.json"
+step s4-refuse-two ok "refused: two verify-only entries" -- refused_cp two "$D/etc/two.json"
 cfg "$D/etc/no-verify.json" "$D/new-ca"
 cp "$D/etc/no-verify.json" "$CONFIG"
 step s4-start-no-verify ok "switch without a verify-only CA (§9 variant) starts" -- start_cp no-verify
@@ -362,8 +366,8 @@ step s6-drop-verify ok "§6 step 3 restart without node_ca_verify_cert_files" --
 step s6-retire ok "§6 step 4 retire the old CA" -- vm node-ca-rotation retire --ca-cert "$D/old-ca/ca.pem" --confirm "$OLD_DER"
 step s6-retire-again ok "retire repeats safely" -- vm node-ca-rotation retire --ca-cert "$D/old-ca/ca.pem" --confirm "$OLD_DER"
 stop_cp
-step s8-after-retire-active fail "§8 after retire: CONFIG.pre-ops36 is refused" -- refused_cp pre "$CONFIG.pre-ops36"
-step s8-after-retire-verify fail "§8 after retire: the old CA as verify-only is refused" -- refused_cp ops36 "$CONFIG.ops36"
+step s8-after-retire-active ok "refused: §8 after retire, CONFIG.pre-ops36" -- refused_cp pre "$CONFIG.pre-ops36"
+step s8-after-retire-verify ok "refused: §8 after retire, the old CA as verify-only" -- refused_cp ops36 "$CONFIG.ops36"
 step s6-final ok "final configuration starts" -- start_cp final2
 step s6-A2-final ok "the re-enrolled node still works" -- agent heartbeat A2
 stop_cp
@@ -390,9 +394,9 @@ if [ -n "$PGBIN" ] && [ -x "$PGBIN/psql" ]; then
   tcfg "$T/etc/t-ops36.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem" "$T/keys/ca.pem"
   step s7-switch ok "§7 switch with the receipt's CA verify-only starts" -- starts_cp "$T/etc/t-ops36.json"
   tcfg "$T/etc/t-drop.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem"
-  step s7-drop fail "§7 the receipt's CA dropped is refused" -- refused_cp tdrop "$T/etc/t-drop.json"
+  step s7-drop ok "refused: §7 the receipt's CA dropped" -- refused_cp tdrop "$T/etc/t-drop.json"
   tcfg "$T/etc/t-source.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem" "$D/new-ca/ca.pem"
-  step s7-source fail "§7 the source CA as verify-only is refused" -- refused_cp tsource "$T/etc/t-source.json"
+  step s7-source ok "refused: §7 the source CA as verify-only" -- refused_cp tsource "$T/etc/t-source.json"
 else
   note "§7 not drilled: no PostgreSQL 16 client tools (pg_restore must match the server major)"
 fi
