@@ -12008,10 +12008,17 @@ hold. One addition, from the C5 port:
 - **S3** reports the timing line's `outcome` and `stage` with the node lines.
   The line does not say whether a failure came before Pause unless its stage
   does (`dispatch` to `pause`).
-- `node-journal.sh` prints lines of at most 400 characters and the first 150
+- **(Coordinator decision N8 (G12 #891 condition 4), 4 December.)**
+  `node-journal.sh` prints lines of at most 400 characters and the first 150
   and last 50 helper lines of the window
-  (`scripts/lab/m5_lab02/node-journal.sh:84`, `:90`). A cut line, or one in
-  the skipped middle, is recorded as `no_event`; no unpinned read replaces it.
+  (`scripts/lab/m5_lab02/node-journal.sh:84`, `:90`). Every timing line is
+  longer, so it is cut. From the N8 payload's pins on, the `suspend_timing`
+  line printed right after it gives the event's fields whole, and S2 takes
+  its values from that line. A timing line with no `suspend_timing` line
+  after it, or one with `suspend_timing invalid`, is recorded with
+  `snapshot_create=cut`, and with its `outcome`, `stage`, `grant_budget_ms`
+  and `total_ms` as the cut line shows them. A line in the skipped middle is
+  recorded as `no_event`; no unpinned read replaces it.
 
 **The digest equality** ([REV_S3](#w5-precondition-preflight-digest-equality-before-i2))
 at W3⁗ E.4, W4⁗ H.3 and W5⁗ before I.2, unchanged:
