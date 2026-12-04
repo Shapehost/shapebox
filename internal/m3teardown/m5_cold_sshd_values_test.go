@@ -37,7 +37,7 @@ func TestRunSSHDIsRouteAccountsDirectory(t *testing.T) {
 // /run/sshd: each runs on its installation boot, where route-account made it
 // or ssh.service runs).
 func TestEnsureRunSSHDOnlyPostReset(t *testing.T) {
-	for _, in := range []*Installation{InstallM520261130, InstallM520261127, InstallM5W3ppAbandon, InstallM5W5Abandon, InstallM5W3cAbandon} {
+	for _, in := range []*Installation{InstallM520261204, InstallM520261130, InstallM520261127, InstallM5W3ppAbandon, InstallM5W5Abandon, InstallM5W3cAbandon} {
 		useInstall(t, in)
 		e := &Env{Root: t.TempDir()}
 		if _, err := e.ensureRunSSHD(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "only in the post-reset shape") {
