@@ -498,7 +498,8 @@ node CA … cannot cover a node certificate` at startup in this state.
    extends it. Expired-certificate recovery needs a valid CA too
    ([expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery)).
    The way back is the re-enrollment of every node under a new CA
-   ([node CA replacement](node-ca-replacement.md), not drilled). Once
+   ([node CA replacement](node-ca-replacement.md); drilled in a container, not on
+   installed hosts). Once
    a node's certificate has expired it cannot receive the typed teardown.
    Revoking it still works (a control-plane action), but its machines,
    checkpoints and holds then stay on the control plane with no typed way to
