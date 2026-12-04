@@ -11984,12 +11984,13 @@ runbook:
 is the new `TOOL_SHA`), `G11B_FILES` with the merges named, and
 `AWAITING_PINS`, emptied. No G14 driver or G16 row changes.
 
-**Step 6b values (prepared 4 December).** The re-pin PR was drafted after
-W1⁗ B.2 and C.2 and M5-H2, from the W1⁗ report
+**Step 6b values (prepared and completed 4 December).** The re-pin PR was
+drafted after W1⁗ B.2 and C.2 and M5-H2, from the W1⁗ report
 ([`m5-lab02-w1pppp-2026-12-04.md`](../reports/m5-lab02-w1pppp-2026-12-04.md),
-#908), which records B.2 passed (Mac, 4 December) and C.2 passed on lab02
-(4 December, boot `629495c4…`). The re-pin PR does not merge before #908
-does. M5-H2 for the REV_S5 pair was given on 4 December. The user's answer,
+#908, merged `c40f31b2`), which records B.2 passed (Mac, 4 December) and C.2
+passed on lab02 (4 December, boot `629495c4…`). Every value below was
+re-checked against the merged report; its review changed one deviation note
+and no value. M5-H2 for the REV_S5 pair was given on 4 December. The user's answer,
 verbatim: "Approve M5-H2 (Recommended)". Its option text: "Approve the REV_S5
 pair, the audit hash c5c8924c… and the carried E.4 rule. I start W1⁗ (Mac
 build/sign, then C.2 on lab02) and quote your answer verbatim in the W1⁗
@@ -12013,17 +12014,17 @@ W1⁗ report. C.2 confirmed the two values only it could, and filled none:
 | `RELEASE_MANIFEST_SHA` | `69edba3e864181387715f206bc46e3000469a13811cdea60e17a2a190e242163` | W1⁗ B.2 manifest; the appendix's verbatim manifest (2,236 B with its newline) |
 | `RELEASE_KEY_ID` | `067de7fccf9d35550a9b436e06631a691178e7a6236f61d7625c8d283c5bf809` | W1⁗ B.2 `key_id` |
 | `RELEASE_DIR_NAME` | `release-m3-209328d6-20261204` (`DAY1⁗` `20261204`) | W1⁗ frozen inputs (`DAY1⁗`); C.2's release dir on lab02 (`/opt/agents-cloud-lab/release-m3-209328d6-20261204`) |
-| W1⁗ report (install test `W1PPPP_REPORT`) | `docs/reports/m5-lab02-w1pppp-2026-12-04.md` | #908; C.2 passed |
+| W1⁗ report (install test `W1PPPP_REPORT`) | `docs/reports/m5-lab02-w1pppp-2026-12-04.md` | #908, merged `c40f31b2`; C.2 passed |
 | `RA`, `V`, the G14 `vmctl_sha256` | runbook values only, not in this PR: `RA=~/.local/share/agents-cloud-tools/m3-release-209328d6-20261204`, `V=$RA/tools/vmctl-darwin` `29bd75d27aa6aa53d0fbdfc67320b08f566f9e8800bb50d3351a2f46c7e0f5e1` | W1⁗ B.2 (`vmctl-darwin`) |
 | H.1 `REL_T`, `DAY_T` | `5047af9b`, `20261204` | W1⁗ B.2; C.2's B5 release dir on lab02 (`/opt/agents-cloud-lab/release-m3-5047af9b-20261204`) |
 | `TOOL_SHA`, the two G3 pin rows | `<pinned at merge>` | the pins PR after the re-pin merges |
 
-**The C.2-dependent items.** The tool holds every value above, so
-`require_pins()` passes; C.2 confirmed two of them and filled nothing.
+**The C.2-dependent items: resolved.** The tool holds every value above,
+so `require_pins()` passes; C.2 confirmed two of them and filled nothing.
 `test_m5_lab02_install.py` reads the W1⁗ report through `w1pppp_report()`,
-which fails with "W1⁗ report pending" until #908 has merged into the tree
-the test runs in. With it merged, the re-pin PR merges its base and the
-report tests pass. C.2's extracted `bin/guest-agent` is `656c6a33…` in both
+which fails with "W1⁗ report pending" while the report is absent from the
+tree the test runs in. #908 merged as `c40f31b2`, the re-pin PR merged its
+base, and the report tests pass. C.2's extracted `bin/guest-agent` is `656c6a33…` in both
 releases, so the candidate is reused and B.3 is not run. `CurrentM5` stays
 `InstallM520261130` until REV_S5 step 9 binds the W2⁗ install, so
 `TestM5InstallInputsAreFrozen` keeps the two-region allowance against

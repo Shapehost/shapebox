@@ -163,9 +163,9 @@ def journal_lines():
 # filled from what W1'''' B.2 fixed, the G12 REV_S5 delta (G4, reproduced cold twice and again by
 # rv891 from 209328d6) and the REV_S5 helper-pair audit (HELPER_A5, HELPER_B5,
 # audit_evidence_sha256; M5-H2 of 2026-12-04). W1'''' C.2 confirmed the C.2-dependent items on
-# lab02 on 2026-12-04: the W1'''' report (#908) records C.2 passed, the stage RELEASE_DIR_NAME
-# names, and the extracted half of the GUEST_AGENT_SHA reuse check. So W1PPPP_C2_PENDING is
-# empty and w1pppp_report() returns the report once #908 has merged.
+# lab02 on 2026-12-04: the merged W1'''' report (#908, merge c40f31b2) records C.2 passed, the
+# stage RELEASE_DIR_NAME names, and the extracted half of the GUEST_AGENT_SHA reuse check. So
+# W1PPPP_C2_PENDING is empty and w1pppp_report() returns the report.
 # The candidate is W1's, reused unchanged: release A5's signed bin/guest-agent is release A4's.
 # Releases A (REV_S, W1 2026-11-21), A2 (REV_S2, W1' 2026-11-22), A3 (REV_S3, W1'' 2026-11-24/27)
 # and A4 (REV_S4, W1''' 2026-11-27/30) stay as history: the frozen copies under
@@ -177,7 +177,7 @@ REV_T5 = '5047af9bcfbfbe3f1f7bf76b4d590d95ffdba775'
 AUDIT = ROOT / 'docs/runbooks/m5-helper-pair-audit-rev-s5.md'
 AUDIT_EVIDENCE_SHA = 'c5c8924c977aad36d3af4346123594a4aea7ec9be0af1c5de07abf401eeada02'
 DELTA_REVIEW = ROOT / 'docs/reports/m5-rev-s5-g12-delta-2026-12-03.md'   # G12 REV_S5 delta, #891
-W1PPPP_REPORT = ROOT / 'docs/reports/m5-lab02-w1pppp-2026-12-04.md'   # W1'''' C.2 passed (2026-12-04), #908
+W1PPPP_REPORT = ROOT / 'docs/reports/m5-lab02-w1pppp-2026-12-04.md'   # W1'''' C.2 passed (2026-12-04), #908 (merge c40f31b2)
 W1_RESUME = ROOT / 'docs/reports/m5-lab02-w1-resume-2026-11-21.md'
 HELPER_A5 = '855d0e2e5d84e1188b3a90e45e55c8c40bfb4997c7a8fc9ff6a389082f69aa17'
 HELPER_B5 = 'e6b0e4ef14ba6e4082890534ae669240ceadbf245cc1709bb209f579ff20ab61'
@@ -456,7 +456,7 @@ class PinTests(unittest.TestCase):
         # The W1'''' report records release A5's signed manifest (never the audit). It must be the
         # final report: C.2 passed on lab02, nothing left to fill. All labels (frozen inputs, the
         # B.2 table, the W1'''' release bindings, the C.2 table's release dir on lab02 and the
-        # guest-agent reuse sentence) are those of the W1'''' report (#908).
+        # guest-agent reuse sentence) are those of the merged W1'''' report (#908, merge c40f31b2).
         report = w1pppp_report()
         text = report.read_text()
         flat = ' '.join(text.split())
