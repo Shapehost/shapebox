@@ -2,6 +2,8 @@ package checkpoint
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -24,6 +26,22 @@ func TestPublicationMetadataAfterTransitionCollection(t *testing.T) {
 			}
 			if found, e := s.ReadPublicationMetadata(ctx, m.CheckpointID, pin); e != nil || !found {
 				t.Fatal("after transition collection", found, e)
+			}
+		})
+	}
+}
+
+// The transition fallback accepts only a valid transition receipt: a published
+// checkpoint whose collection record is damaged stays refused.
+func TestPublicationMetadataRefusesDamagedCollectionRecord(t *testing.T) {
+	for _, name := range []string{".collected.json", ".collection-intent.json"} {
+		t.Run(name, func(t *testing.T) {
+			s, root, m, _ := transitionCollectionFixture(t, "unobserved-exit")
+			if e := os.WriteFile(filepath.Join(root, m.CheckpointID+name), []byte("{}\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if found, e := s.ReadPublicationMetadata(context.Background(), m.CheckpointID, m.SHA256()); e == nil {
+				t.Fatal("damaged collection record accepted", found)
 			}
 		})
 	}
