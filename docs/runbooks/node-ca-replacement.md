@@ -51,7 +51,9 @@ What it costs, in short:
 - **Every node gets a new node ID.** There is no un-revoke.
 
 Base: `codex/network-retention-integration` at `2d6de15a`. Every `path:line`
-citation is against that commit.
+citation is against that commit, except the ones the container drill added
+(2026-12-04, each next to an "observed in the container drill" or "the drill"
+note), which are against `fadaabd2`.
 
 ## Contents
 
@@ -374,7 +376,7 @@ recorded, for each one that has not, that you accept what happens to it below.
    A refused verify-only CA stops startup. A field-level problem (two entries,
    or the same file as `node_ca_cert_file`) prints only
    `control plane failed: invalid configuration`, with no detail
-   (`internal/config/config.go:161-173`, `cmd/control-plane/main.go:68-70`).
+   (`internal/config/config.go:188-200`, `cmd/control-plane/main.go:68-70`).
    A certificate-level problem prints `control plane failed: invalid
    verify-only node CA certificate` (`cmd/control-plane/node_ca_trust.go:19`).
    The drill saw the first message for both of its field-level cases. A restored installation that fails

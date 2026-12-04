@@ -210,7 +210,7 @@ service:
    another identity still stops the agent, with `revocation marker names node
    …, not the installed identity`.
 3. Issue a new enrollment ticket and install again with a fresh service plan.
-   The node gets a **new** node ID. To move every node to a new node CA this way, see [node CA replacement](../runbooks/node-ca-replacement.md) (not drilled).
+   The node gets a **new** node ID. To move every node to a new node CA this way, see [node CA replacement](../runbooks/node-ca-replacement.md) (drilled in a container only, not on installed hosts).
 
 ## Certificate rotation (renewal)
 
@@ -1151,8 +1151,10 @@ records nothing because it is not built.
   ([OPS-36](../security/findings-register.md#ops-36)): until the rotation of
   OPS-05 K2b and K3 reaches every node, the only path is to re-enroll every
   node under a new CA. The written procedure is
-  [node CA replacement](../runbooks/node-ca-replacement.md). It has **not been
-  drilled**.
+  [node CA replacement](../runbooks/node-ca-replacement.md). Its control-plane
+  and node-identity half has been drilled in a container
+  ([report](../reports/ops36-node-ca-replacement-container-drill-2026-12-04.md));
+  its host half (machines, installer, units) has **not been drilled**.
 
 ## Security floor (report only)
 
