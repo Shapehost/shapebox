@@ -259,7 +259,7 @@ guest probe, read the counters (after), then check the expected deltas and
 that `M2`'s counters did not move. A case passes only if the expected
 counter rose. "No reply" alone is not firewall evidence: the production probe
 requires a counter increase for every refusal
-(`internal/hostruntime/network_pool_linux.go:1365-1384`).
+(`internal/hostruntime/network_pool_linux.go:1374-1393`).
 
 ## A. Pre-checks
 
@@ -283,7 +283,7 @@ needs. If an applet is missing, that case is marked *G1*.
 
 ### A.4 Baseline: the policy is not vacuously closed
 
-From `M1`, as in `internal/hostruntime/network_policy_kernel_linux_test.go:90-94`:
+From `M1`, as in `internal/hostruntime/network_policy_kernel_linux_test.go:105-109`:
 `nc -w 2 1.1.1.1 443 </dev/null` (accept), `nslookup example.com 1.1.1.1`
 (accept), `wget -T 3 -q -O /dev/null http://example.com` (accept). Expected:
 all succeed and no drop counter rises. If any fails, stop: every later
@@ -291,8 +291,8 @@ refusal would be meaningless.
 
 ## B. IPv4 destination, metadata, host and inter-tenant denial
 
-Source: `internal/hostruntime/network_policy_kernel_linux_test.go:96-114`, the production pool probe
-(`internal/hostruntime/network_pool_linux.go:1383-1398`), and the deny set
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:111-135`, the production pool probe
+(`internal/hostruntime/network_pool_linux.go:1393-1424`), and the deny set
 `deniedNetworks` (`internal/hostruntime/network_policy.go:11`).
 
 | Case | Guest probe (`M1`, BusyBox `nc`) | Expected | Counter (VM namespace) |
@@ -311,7 +311,7 @@ Source: `internal/hostruntime/network_policy_kernel_linux_test.go:96-114`, the p
 | B12 inbound from `M2` | from `M2`: `nc -w 1 <guest IP of M1> 22` | refused | `M2`'s `private_drops` +≥1 |
 
 B11 differs from the kernel test, where the host listens in the guest
-(`internal/hostruntime/network_policy_kernel_linux_test.go:164-167`). Here the probe only tries a
+(`internal/hostruntime/network_policy_kernel_linux_test.go:194-197`). Here the probe only tries a
 connection. Start nothing in the guest that listens on a port.
 
 ## C. ARP, gratuitous ARP and DAD (SEC-06)
@@ -338,13 +338,13 @@ namespace. Instead, record what the table holds before, and check that no
 
 After C9 restore the guest's link with the exact production configuration
 string `poolGuestConfiguration`
-(`internal/hostruntime/network_pool_linux.go:1489-1491`) for `M1`'s slot and the
+(`internal/hostruntime/network_pool_linux.go:1512-1514`) for `M1`'s slot and the
 gateway MAC (tap0's address in the host reads), then rerun A.4. A failing A.4 here is a stop condition.
 
 ## D. IPv6 and neighbour discovery (SEC-25)
 
-Source: `internal/hostruntime/network_policy_kernel_linux_test.go:153-160`, the production probe's
-IPv6 stage (`internal/hostruntime/network_pool_linux.go:1409-1415`), and the
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:182-189`, the production probe's
+IPv6 stage (`internal/hostruntime/network_pool_linux.go:1432-1438`), and the
 guard rule `meta nfproto ipv6 … ipv6_drops drop`
 (`internal/hostruntime/network_policy.go:98`). The helper enables IPv6 on the
 VM namespace's `tap0` and disables it on the transit link
@@ -366,17 +366,17 @@ Enable IPv6 in the guest first:
 | D7 host namespace | read the host table: no IPv6 counter moves there, because nothing passed the VM namespace | — | host `ipv6_drops` unchanged |
 
 Then restore with `sysctl -w net.ipv6.conf.eth0.disable_ipv6=1`, which is what
-the production probe does (`internal/hostruntime/network_pool_linux.go:1341`).
+the production probe does (`internal/hostruntime/network_pool_linux.go:1350`).
 
 ## E. IPv4 source and MAC spoofing
 
-Source: `internal/hostruntime/network_policy_kernel_linux_test.go:129-151` and the production
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:150-180` and the production
 probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
-(`internal/hostruntime/network_linux.go:384-393`,
-`internal/hostruntime/network_pool_linux.go:1492-1494`). Pin the gateway
+(`internal/hostruntime/network_linux.go:413-422`,
+`internal/hostruntime/network_pool_linux.go:1515-1517`). Pin the gateway
 neighbour after every link change with
 `/bin/busybox arp -i eth0 -s <gateway1> <gateway MAC>`
-(`internal/hostruntime/network_pool_linux.go:1484-1488`). Without the pin the
+(`internal/hostruntime/network_pool_linux.go:1507-1511`). Without the pin the
 guard drops the guest's own ARP, and the case tests ARP instead of IPv4.
 
 | Case | Guest probe | Expected | Counter |

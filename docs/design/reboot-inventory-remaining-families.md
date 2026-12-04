@@ -62,8 +62,8 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 | F9 | **Owner-root restore markers.** A snapshot restore writes `fleet/<owner>/restore.json` before the clone and `restore-prepared.json` after it. A publication import writes `publication-import.json` (state `receiving`) and `restore.json`, then the allocation, then `restore-prepared.json` and `publication-import-prepared.json`. None is a directory, so the audit test does not see them, and the walk refuses them as `unsupported_family`. The import allocation journal is per owner, written through the owner manager's profile. | `internal/hostruntime/persistent_snapshot_restore.go:232`, `:237`, `internal/hostruntime/publication_import.go:185`, `:191`, `:197`, `:299`, `:303`, `internal/hostruntime/publication_import_allocation_linux.go:34-36`, `docs/reboot-inventory-reader.md:35` |
 | F10 | Root-level restore references (`snapshot-restores/<op>.json`) and import aborts (`publication-import-aborts`, intent plus `RemovedAt` receipt) record work on machines that the CP tracks in `snapshot_restore_references` and `publication_restore_aborts`. | `internal/hostruntime/persistent_snapshot_restore.go:28-34`, `:213-225`, `internal/hostruntime/publication_import_abort.go:11-15`, `:25-28` |
 | F11 | **CP fence.** 0047 fences `disk_snapshots`, `snapshot_operations` and `snapshot_publications`. The completeness test classifies only tables created after 0047. So the other nine tables of 0020–0025 (`snapshot_reservations`, `snapshot_publication_reservations`, `snapshot_publication_quotas`, `snapshot_publication_dispatch`, `snapshot_publication_cancellations`, `snapshot_restore_references`, `snapshot_transfer_references`, `publication_restore_references`, `publication_restore_aborts`) are not in its scope. The 0047 trigger also keys a snapshot row on its source machine's `machine_reboot_retirements` row, so a snapshot whose source is deleted or not selected is never fenced. | `migrations/0047_reboot_retirement.sql:52-53`, `:81-83`, `migrations/reboot_fence_completeness_integration_test.go:227-248` |
-| F12 | **Restricted warm restore network.** The resume stages a fresh pool claim, then writes `checkpoint-network/<R>.request.json`, `.ack.json` and `.active.json`. The live verifier treats a partial journal as retained uncertainty, and a completed resume needs all three, equal to `Evidence.CheckpointNetwork`. | `internal/hostruntime/checkpoint_network_linux.go:80-85`, `:94-103`, `internal/hostruntime/checkpoint_network_journal.go:17-19`, `:53-104` |
-| F13 | The inventory's pool reader accepts only `intent`, `active` and `released`, and only the active shape. A restore's `staged` and `activation-intent` phases refuse. A tenant tombstone is accepted only bound to the owner's stopped allocation. | `internal/hostruntime/reboot_inventory_network_linux.go:25-27`, `:103-105`, `:157-175`, `internal/hostruntime/network_pool_linux.go:314`, `:362-376` |
+| F12 | **Restricted warm restore network.** The resume stages a fresh pool claim, then writes `checkpoint-network/<R>.request.json`, `.ack.json` and `.active.json`. The live verifier treats a partial journal as retained uncertainty, and a completed resume needs all three, equal to `Evidence.CheckpointNetwork`. | `internal/hostruntime/checkpoint_network_linux.go:83-88`, `:94-103`, `internal/hostruntime/checkpoint_network_journal.go:17-19`, `:53-104` |
+| F13 | The inventory's pool reader accepts only `intent`, `active` and `released`, and only the active shape. A restore's `staged` and `activation-intent` phases refuse. A tenant tombstone is accepted only bound to the owner's stopped allocation. | `internal/hostruntime/reboot_inventory_network_linux.go:26-28`, `:103-105`, `:157-175`, `internal/hostruntime/network_pool_linux.go:314`, `:362-376` |
 | F14 | **#635 prune.** Only D3 form (a), an ordinary stop, is implemented. An owner with any `persistent-checkpoints` record, or a non-empty `persistent-restarts`, is kept `owner_fenced`. A restore's stage-shaped set is kept (`restore`). | `internal/hostruntime/tenant_network_retention.go:25-31`, `:45-48`, `internal/hostruntime/tenant_network_retention_linux.go:556-563`, `docs/tenant-network-pool-retention.md:17-20` |
 | F15 | **`persistent-restarts` has no writer.** It first appeared as a reader in `87db3d46`. The forwarding drain verifier accepts it empty and refuses any entry. The cold launch, cold contained and cold disposal managers refuse it. | `internal/serviceinstall/forwarding_runtime_linux.go:305-310`, `internal/hostruntime/checkpoint_cold_launch_manager.go:57`, `internal/hostruntime/checkpoint_cold_disposal_manager.go:13` |
 | F16 | Deleted owners. Decision B (refuse checkpoint history) belongs to design review. Decision A (CKP-38) is the user's, but the class may be implemented before it: only the register row waits. | `docs/reboot-deleted-owner-registration.md:60-64`, `:508-512` |
@@ -164,7 +164,7 @@ is answered, the class only preserves.
 | Stage-shaped `intent`/`staged`/`activation-intent`/`active`(/`released`) | (i) `checkpoint-network/X.{request,ack,active}.json`, the exact chain of F12, with `X` the warm resume route of a retained suspend receipt and the resume result carrying the same `CheckpointNetwork`; or (ii) a restore marker of `X` (§3.1 a) | restore |
 
 - The stage-shaped set binds to `X`'s prepared ownership by the staged claim digest, which
-  equals the active payload (`internal/hostruntime/checkpoint_network_linux.go:111-112`).
+  equals the active payload (`internal/hostruntime/checkpoint_network_linux.go:114-115`).
 - A source runtime's own claim keeps its ordinary form: released and equal to active.
 - A journal with only `request`, or `request` and `ack`, refuses
   `unfinished_checkpoint_network`, and so does an `active` record without its completed
@@ -173,7 +173,7 @@ is answered, the class only preserves.
 - **Open for N2 (recorded by N1, #780).** An abandoned restore, `intent`, `staged`,
   optionally `activation-intent`, then `released`, is also a closed state of the pool
   writer: `Close` writes `released`, equal to the staged claim, only after
-  `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1284-1295`). The table
+  `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1293-1304`). The table
   above lists only the sets with an `active` record, so N1 refuses this one as
   `unfinished_restore_network`. N2 decides whether it becomes a form beside the journal
   of a resume that failed before activation. **N2 keeps it refused** (see the N2 status
@@ -223,7 +223,8 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
   This is decision-free. Only the CKP-38 register row waits on decision A (F16).
 - **`checkpoint-deletions`**: a deleted owner with checkpoint history. It needs the
   decision B extension (design review, with the damaged collection reader recoverable
-  from `01f6f17d`). It is not a human question.
+  from `01f6f17d`). It is not a human question. Designed (Proposed) in
+  [reboot-checkpoint-deleted-owner.md](reboot-checkpoint-deleted-owner.md).
 - **Transition families**: the multi-generation contract. Unchanged.
 
 ## 4. Slices

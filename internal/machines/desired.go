@@ -59,15 +59,22 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 	// Completed typed checkpoint deletion has no ordinary deletion operation.
 	if out.DesiredState == "deleted" && out.DeleteOperationID == "" {
 		var rawCommand, rawReceipt []byte
-		var cleanupOperation string
-		e = tx.QueryRowContext(ctx, `SELECT k.cleanup_command,k.cleanup_receipt,k.cleanup_operation_id FROM machine_checkpoints k JOIN operations o ON o.id=k.cleanup_operation_id JOIN machines m ON m.id=k.machine_id WHERE k.machine_id=$1 AND k.node_id=$2 AND k.state='retired' AND k.cleanup_receipt IS NOT NULL AND o.status='succeeded' AND m.observed_state='deleted' AND m.current_operation_id=$3 AND NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=m.id AND released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations cr JOIN machine_checkpoints ck ON ck.id=cr.checkpoint_id WHERE ck.machine_id=m.id AND cr.released_at IS NULL)`, c.MachineID, node, c.OperationID).Scan(&rawCommand, &rawReceipt, &cleanupOperation)
+		var cleanupOperation, anchorID string
+		e = tx.QueryRowContext(ctx, `SELECT k.cleanup_command,k.cleanup_receipt,k.cleanup_operation_id,k.id FROM machine_checkpoints k JOIN operations o ON o.id=k.cleanup_operation_id JOIN machines m ON m.id=k.machine_id WHERE k.machine_id=$1 AND k.node_id=$2 AND k.state='retired' AND k.cleanup_receipt IS NOT NULL AND o.status='succeeded' AND m.observed_state='deleted' AND m.current_operation_id=$3 AND NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=m.id AND released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations cr JOIN machine_checkpoints ck ON ck.id=cr.checkpoint_id WHERE ck.machine_id=m.id AND cr.released_at IS NULL)`, c.MachineID, node, c.OperationID).Scan(&rawCommand, &rawReceipt, &cleanupOperation, &anchorID)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return out, e
 		}
 		if e == nil {
 			var command hostruntime.CheckpointCleanupCommand
 			var receipt hostruntime.CheckpointCleanupResult
-			if json.Unmarshal(rawCommand, &command) != nil || json.Unmarshal(rawReceipt, &receipt) != nil || !receipt.ValidFor(command) || command.OperationID != cleanupOperation || command.MachineID != c.MachineID || command.NodeID != node || checkpointCleanupCurrentOperation(command) != c.OperationID || checkpointCleanupCurrentHash(command) != c.SHA256() {
+			if json.Unmarshal(rawCommand, &command) != nil || json.Unmarshal(rawReceipt, &receipt) != nil || !receipt.ValidFor(command) || command.OperationID != cleanupOperation || command.MachineID != c.MachineID || command.NodeID != node {
+				return out, ErrConflict
+			}
+			anchor, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1`, anchorID))
+			if err != nil {
+				return out, err
+			}
+			if current, hash := checkpointCleanupMachineCommand(anchor, command); current != c.OperationID || hash != c.SHA256() {
 				return out, ErrConflict
 			}
 			out.DesiredState = "superseded"

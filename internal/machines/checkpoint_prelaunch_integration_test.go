@@ -91,6 +91,7 @@ func TestCheckpointPrelaunchAbortHoldsAndCleanup(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT observed_state FROM machines WHERE id=$1`, current.MachineID).Scan(&observed); e != nil || observed != "deleted" {
 		t.Fatal(observed, e)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, c.OperationID)
 }
 
 func TestCheckpointPrelaunchClaimWinsAbort(t *testing.T) {
