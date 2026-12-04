@@ -283,6 +283,11 @@ func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T)
 		t.Fatal(e)
 	}
 	coldRefused("unqualified", func(e error) bool { return errors.Is(e, ErrNoCapacity) }, nil)
+	// Nor does an accepted qualification whose host generation names no boot.
+	coldRefused("no-boot", func(e error) bool { return errors.Is(e, ErrNoCapacity) }, func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, newCPU)(h)
+		h.BootID = ""
+	})
 	// Back on the checkpoint's boot, the cold recovery is admitted.
 	newGeneration = changeHostGeneration(t, ctx, db, start.NodeID, sameBootCPUChange(source, newCPU))
 	cold, replayed, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, start.MachineID, "cold-changed", true)
