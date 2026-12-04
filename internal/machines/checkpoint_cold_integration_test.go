@@ -3,16 +3,29 @@
 package machines
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
 )
+
+// onCheckpointBoot gives node a new accepted qualification for the same
+// generation whose host generation names the checkpoint's host boot and host,
+// as a real qualification on that boot does. The default fixture
+// qualification names no boot, and a cold recovery is admitted only on the
+// checkpoint's boot (CKP-102).
+func onCheckpointBoot(t *testing.T, ctx context.Context, db *sql.DB, node string, source checkpoint.Compatibility) {
+	t.Helper()
+	requalify(t, ctx, db, node, qualificationtest.Requalification{Receipt: `jsonb_set(jsonb_set(q.receipt,'{host_generation,boot_id}',to_jsonb($2::text)),'{host_generation,machine_id_hash}',to_jsonb($3::text))`, Args: []any{source.HostBootID, source.HostID}})
+}
 
 func TestCheckpointColdRecoveryAuthorityAndHolds(t *testing.T) { testCheckpointColdRecovery(t, false) }
 func TestCheckpointColdOwnerLifecycle(t *testing.T)            { testCheckpointColdRecovery(t, true) }
@@ -76,6 +89,8 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool)
 		t.Fatal(e)
 	}
 	host.CPUIdentitySHA256 = strings.Repeat("e", 64)
+	// The cold recovery boots on the checkpoint's host boot only (CKP-102).
+	host.BootID, host.MachineIDHash = q.Resume.Manifest.Compatibility.HostBootID, q.Resume.Manifest.Compatibility.HostID
 	hostBytes, _ = json.Marshal(host)
 	digest := sha256.Sum256(hostBytes)
 	newGeneration := hex.EncodeToString(digest[:])
