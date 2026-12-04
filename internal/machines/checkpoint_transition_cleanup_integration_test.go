@@ -52,8 +52,19 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 	// CKP-113: until the cleanup completes the current operation reads
 	// deleted (no ordinary deletion operation), as before.
 	current := transitionCleanupCurrentCommand(t, ctx, db, c)
-	if desired, err := s.Desired(ctx, cert, current.OperationID, current.SHA256()); err != nil || desired.DesiredState != "deleted" || desired.DeleteOperationID != "" {
-		t.Fatal("desired before transition cleanup", desired, err)
+	// A never-delivered current command (a never-launched transition) has no
+	// command receipt: Desired refuses it before and after, as on the base,
+	// and the node never polls it.
+	var delivered bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_command_receipts WHERE operation_id=$1)`, current.OperationID).Scan(&delivered); err != nil {
+		t.Fatal(err)
+	}
+	desiredBefore, err := s.Desired(ctx, cert, current.OperationID, current.SHA256())
+	if delivered && (err != nil || desiredBefore.DesiredState != "deleted" || desiredBefore.DeleteOperationID != "") {
+		t.Fatal("desired before transition cleanup", desiredBefore, err)
+	}
+	if !delivered && !errors.Is(err, ErrConflict) {
+		t.Fatal("undelivered desired before transition cleanup", desiredBefore, err)
 	}
 	if _, err = db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=false WHERE id='admin'`); err != nil {
 		t.Fatal(err)
@@ -98,8 +109,12 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 	if after := transitionCleanupCurrentCommand(t, ctx, db, c); after.OperationID != current.OperationID || after.SHA256() != current.SHA256() {
 		t.Fatal("transition cleanup moved the current operation", after.OperationID, current.OperationID)
 	}
-	if desired, err := s.Desired(ctx, cert, current.OperationID, current.SHA256()); err != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" || desired.CurrentOperationID != current.OperationID {
-		t.Fatal("desired after transition cleanup", desired, err)
+	desiredAfter, err := s.Desired(ctx, cert, current.OperationID, current.SHA256())
+	if delivered && (err != nil || desiredAfter.DesiredState != "superseded" || desiredAfter.DeleteOperationID != "" || desiredAfter.CurrentOperationID != current.OperationID) {
+		t.Fatal("desired after transition cleanup", desiredAfter, err)
+	}
+	if !delivered && !errors.Is(err, ErrConflict) {
+		t.Fatal("undelivered desired after transition cleanup", desiredAfter, err)
 	}
 	transitionCleanupDesiredBinding(t, s, db, ctx, cert, current, cleanup.Command.OperationID)
 }
