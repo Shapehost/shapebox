@@ -152,6 +152,7 @@ func TestResumedCheckpointStopAndDeleteSettlesForR4(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
 		t.Fatal(e)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, cc.OperationID)
 	// S.4: everything released, the checkpoint retired, the machine deleted.
 	cp, e = s.GetCheckpoint(ctx, "operator", execProject, r.ID)
 	if e != nil || cp.State != "retired" || cp.CleanupReceipt == nil || !cp.CleanupReceipt.ArtifactsRemoved {

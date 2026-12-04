@@ -212,7 +212,13 @@ order (§4.3). The owner is accepted only if every rule holds:
      o.ProfileSHA256`;
    - there is no cold field.
 6. **Current operation.** `m.current_operation_id = checkpointCleanupCurrentOperation(c)`
-   (F5). The retryable variant fails this rule today (F6), unless CD0 changes it.
+   (F5). The retryable variant failed this rule (F6) until CD0:
+   [#918](https://github.com/ccycv/agents-cloud/pull/918)
+   ([CKP-112](../security/findings-register.md#ckp-112)) binds the completion through
+   the anchor with `checkpointCleanupMachineCommand(A, c)`. For the retryable variant
+   that is the anchor's failed attempt; for every other variant it equals
+   `checkpointCleanupCurrentOperation(c)`. So CD1 states rule 6 with
+   `checkpointCleanupMachineCommand(A, c)`, and the retryable variant passes it.
    The refusal is `checkpoint_deletion_pending`, which fails closed.
 7. **Every checkpoint row closed.** Every `machine_checkpoints` row of `m` is
    `retired`, and every `machine_checkpoint_reservations` row is released. The pins of
@@ -421,7 +427,7 @@ that lands, rule 6 refuses the owner `checkpoint_deletion_pending`.
 
 | Slice | Content | Gate |
 |---|---|---|
-| CD0 | Fix F6, so that a retryable-variant checkpoint delete leaves `observed_state='deleted'`. This is separate work, already in progress when this note was reviewed; this note does not specify the fix and only depends on its result. Until it lands, rule 6 refuses the retryable owner (fail closed) | §7.1 result |
+| CD0 | Fix F6, so that a retryable-variant checkpoint delete leaves `observed_state='deleted'`. This is separate work, already in progress when this note was reviewed; this note does not specify the fix and only depends on its result. Done in [#918](https://github.com/ccycv/agents-cloud/pull/918) (CKP-112, rule 6 above) | §7.1 result |
 | CD1 | Registration: host adapter (§3), the restored `ValidateDamagedCollectionSnapshot`, the CP class (§4), the closure field, the immutability migration, typed reasons, and the tests of §7.2–7.3 | #874 merged (it reuses D2's composition and allowlist) |
 | CD2 | Storage-only collection (§5) and its migration, executor variant and matrix sequence | CD1, and §9 Q1 for the abort-evidence owner |
 | CD3 | Docs: reader doc rows, register rows CKP-102 (remainder 2), CKP-06, CKP-07 (new trigger), and `docs/operator/upgrade.md` (upgrade the CP first, as for D1 and D2) | with CD1 and CD2 |

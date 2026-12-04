@@ -273,6 +273,7 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
 		t.Fatal(e)
 	}
+	checkpointDeletedMachine(t, ctx, db, c.MachineID, c.OperationID, cc.OperationID)
 	desired, e := s.Desired(ctx, cert, c.OperationID, c.SHA256())
 	if e != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" {
 		t.Fatal("completed checkpoint cleanup still requests ordinary delete", desired, e)
