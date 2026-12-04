@@ -86,6 +86,10 @@ func (e *Env) entryPolicy(s EntrySpec) ownerPolicy {
 		return e.workspacePolicy()
 	case s.Origin == OriginProduct:
 		return ownerPolicy{uids: ids(NodeUID), gids: map[uint32]bool{e.RootGID: true, NodeGID: true}}
+	case s.Origin == OriginHelper:
+		// The REV_S5 console tail: the helper (User=root, Group=61002)
+		// writes it, so root:61002 only (m5_console.go).
+		return ownerPolicy{uids: ids(), gids: map[uint32]bool{NodeGID: true}}
 	}
 	return e.rootOnly()
 }

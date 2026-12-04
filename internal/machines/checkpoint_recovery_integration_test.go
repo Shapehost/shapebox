@@ -94,6 +94,7 @@ func TestCheckpointRecoveryAuthorityHoldsAndCleanup(t *testing.T) {
 	if _, replay, e := s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil || !replay {
 		t.Fatal("cleanup replay", e)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, cc.OperationID)
 	if e = db.QueryRowContext(ctx, `SELECT released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1`, current.MachineID).Scan(&held); e != nil || !held {
 		t.Fatal("hold retained", e)
 	}

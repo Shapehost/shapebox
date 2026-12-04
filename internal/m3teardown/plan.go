@@ -596,6 +596,15 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 				if err = e.checkShape(s.Source, en.Inventory, rules); err != nil {
 					return "", nil, err
 				}
+			} else if s.Origin == OriginHelper {
+				// The REV_S5 helper's guest console tail (N1): only its own
+				// tree, and only for an installation whose helper keeps it.
+				if s.Source != HelperConsoleRoot {
+					return "", nil, fmt.Errorf("helper entry other than the console tail: %s", s.Source)
+				}
+				if err = e.checkConsoleTail(en.Inventory); err != nil {
+					return "", nil, err
+				}
 			} else if s.Origin == OriginTool {
 				return "", nil, fmt.Errorf("tool entry without a shape: %s", s.Source)
 			} else if s.Origin == OriginLab && m5() == nil {
