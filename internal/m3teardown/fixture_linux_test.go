@@ -48,8 +48,8 @@ type fakeHost struct {
 	listDrop   int
 	stops      map[string]int
 	recovers   int
-	// recoverExes are the vmctl paths step 03 executed, in order.
-	recoverExes []string
+	// recoverBin are the vmctl paths step 03 executed, in order.
+	recoverBin []string
 	reloads    int
 	sshReloads int
 	resets     map[string]int
@@ -324,7 +324,7 @@ func (h *fakeHost) RuntimeDrained(context.Context) error {
 func (h *fakeHost) WorkspaceDrained(context.Context) error { return h.wsErr }
 func (h *fakeHost) NetworkRecover(_ context.Context, exe string) ([]byte, error) {
 	h.recovers++
-	h.recoverExes = append(h.recoverExes, exe)
+	h.recoverBin = append(h.recoverBin, exe)
 	// The real host executes only these two paths (host_linux.go).
 	if exe != VMCTL && (StagedVMCTL == "" || exe != StagedVMCTL) {
 		return nil, errors.New("refusing to execute " + exe)

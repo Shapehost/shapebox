@@ -68,13 +68,13 @@ func TestCheckStagedVMCTLPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for v, want := range map[string]string{
-		"":                       "plan requires the staged vmctl's SHA-256",
-		good[:63]:                "plan requires the staged vmctl's SHA-256",
-		good + "0":               "plan requires the staged vmctl's SHA-256",
-		strings.ToUpper(good):    "plan requires the staged vmctl's SHA-256",
-		" " + good[1:]:           "plan requires the staged vmctl's SHA-256",
-		CurrentM5.VMCTLSHA256:    "is the installed release's vmctl",
-		"g" + good[1:]:           "plan requires the staged vmctl's SHA-256",
+		"":                           "plan requires the staged vmctl's SHA-256",
+		good[:63]:                    "plan requires the staged vmctl's SHA-256",
+		good + "0":                   "plan requires the staged vmctl's SHA-256",
+		strings.ToUpper(good):        "plan requires the staged vmctl's SHA-256",
+		" " + good[1:]:               "plan requires the staged vmctl's SHA-256",
+		CurrentM5.VMCTLSHA256:        "is the installed release's vmctl",
+		"g" + good[1:]:               "plan requires the staged vmctl's SHA-256",
 		good[:32] + "\n" + good[33:]: "plan requires the staged vmctl's SHA-256",
 	} {
 		if err := CheckStagedVMCTLPin(v); err == nil || !strings.Contains(err.Error(), want) {

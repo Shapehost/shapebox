@@ -48,8 +48,8 @@ func TestStagedVMCTLPlanBindsItAndApplyRunsIt(t *testing.T) {
 	if _, err = mf.apply(sha); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(mf.host.recoverExes, []string{StagedVMCTL}) {
-		t.Fatalf("step 03 executed %v, want only the staged vmctl", mf.host.recoverExes)
+	if !reflect.DeepEqual(mf.host.recoverBin, []string{StagedVMCTL}) {
+		t.Fatalf("step 03 executed %v, want only the staged vmctl", mf.host.recoverBin)
 	}
 	ok, detail, err := mf.env.readStep(stepForwarding, "intent", sha)
 	var intent map[string]string
@@ -196,8 +196,8 @@ func TestStagedVMCTLStep03RechecksBeforeItRuns(t *testing.T) {
 	if _, err = mf.apply(sha); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(mf.host.recoverExes, []string{StagedVMCTL}) {
-		t.Fatalf("step 03 executed %v", mf.host.recoverExes)
+	if !reflect.DeepEqual(mf.host.recoverBin, []string{StagedVMCTL}) {
+		t.Fatalf("step 03 executed %v", mf.host.recoverBin)
 	}
 }
 

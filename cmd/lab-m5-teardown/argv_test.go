@@ -519,10 +519,10 @@ func TestStagedVMCTLPinIsPlanOnly(t *testing.T) {
 	requireRefusedBeforeHost(t, success, append(success.applyArgv(), "--vmctl-sha256", vmctlSH), "apply does not accept --vmctl-sha256")
 	requireRefusedBeforeHost(t, success, []string{"allowlist", "--vmctl-sha256", vmctlSH}, "allowlist does not accept --vmctl-sha256")
 	for v, want := range map[string]string{
-		vmctlSH[:63]:                      "plan requires the staged vmctl's SHA-256",
-		strings.ToUpper(vmctlSH):          "plan requires the staged vmctl's SHA-256",
-		"":                                "plan requires the staged vmctl's SHA-256",
-		m3teardown.CurrentM5.VMCTLSHA256:  "is the installed release's vmctl",
+		vmctlSH[:63]:                     "plan requires the staged vmctl's SHA-256",
+		strings.ToUpper(vmctlSH):         "plan requires the staged vmctl's SHA-256",
+		"":                               "plan requires the staged vmctl's SHA-256",
+		m3teardown.CurrentM5.VMCTLSHA256: "is the installed release's vmctl",
 	} {
 		requireRefusedBeforeHost(t, success, success.planArgvWith(v), want)
 	}
