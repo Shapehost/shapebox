@@ -11955,13 +11955,18 @@ binding):
 - **Required (fail closed).** W3⁗'s create opens a tail before W6, so plan
   refuses `required installation path missing` when the tree is absent, and
   `helper console tail path missing` when `console/` is.
-- **The tail's own shape**, at plan: root 0700 holding exactly `console/`
-  (root 0700); below it only `<owner>/` (root 0700, a 32-hex ID or `base`)
-  and `<runtime>.log` or `<runtime>.log.1` (root 0600, a 32-hex ID, at most
-  32 KiB); at most 4 runtimes per owner and 64 owners. These are the bounds
-  of `console_tail_linux.go` at `209328d6`, whose bytes are frozen in
-  `testdata/rev-s5-console-tail/` (`28e66f65…`). The owner policy is root
-  only, and a symlink, hardlink or nested path refuses. An empty
+- **The tail's own shape**, at plan: every path is the helper's
+  `root:61002` (the helper unit is `User=root`, `Group=61002`,
+  `internal/serviceinstall/units.go` at `209328d6`, and neither the helper
+  nor the tail changes a group or chowns; W2⁗'s D.7 guard read the helper's
+  `/run/netns` as `directory 700 0:61002` the same way). The tree is 0700
+  holding exactly `console/` (0700); below it only `<owner>/` (0700, a
+  32-hex ID or `base`) and `<runtime>.log` or `<runtime>.log.1` (0600, a
+  32-hex ID, at most 32 KiB); at most 4 runtimes per owner and 64 owners.
+  These are the bounds of `console_tail_linux.go` at `209328d6`, whose bytes
+  are frozen in `testdata/rev-s5-console-tail/` (`28e66f65…`). The owner
+  policy is `root:61002` only (a `root:root` or node-owned path refuses), and
+  a symlink, hardlink or nested path refuses. An empty
   `<TRANSITION_OP>.log` from a launch refused before its spawn (N12) is
   accepted.
 - **Exact, not settled.** The tail is written only by a running jailer and

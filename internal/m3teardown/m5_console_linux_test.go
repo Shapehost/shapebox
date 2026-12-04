@@ -67,13 +67,13 @@ func TestM5ConsoleTailIsArchivedAndRemoved(t *testing.T) {
 	if err != nil || !bytes.Equal(got, before) {
 		t.Fatalf("archive %s differs: %v", dst, err)
 	}
-	inv, err := mf.env.inventory(en.Target, mf.env.rootOnly(), false)
+	inv, err := mf.env.inventory(en.Target, mf.env.entryPolicy(en.EntrySpec), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for k, want := range en.Inventory {
 		g := inv[k]
-		if g.Kind != want.Kind || g.Mode != want.Mode || g.SHA256 != want.SHA256 || g.Size != want.Size || g.Inode != want.Inode {
+		if g.Kind != want.Kind || g.Mode != want.Mode || g.SHA256 != want.SHA256 || g.Size != want.Size || g.Inode != want.Inode || g.UID != 0 || g.GID != NodeGID || want.GID != NodeGID {
 			t.Fatalf("archived %s: %+v, planned %+v", k, g, want)
 		}
 	}
@@ -106,15 +106,21 @@ func TestM5ConsoleTailRefusesAtPlan(t *testing.T) {
 		{"only the parent (no console/)", func(mf *m5Fixture) { os.RemoveAll(mf.env.path(HelperConsole)) }, "helper console tail path missing"},
 		{"a file instead of the tree", func(mf *m5Fixture) {
 			os.RemoveAll(mf.env.path(HelperConsoleRoot))
-			mf.file(HelperConsoleRoot, "x", 0o600)
+			mf.chown(mf.fileAt(HelperConsoleRoot, "x"), 0, NodeGID)
 		}, "shape"},
-		{"a foreign file beside console/", func(mf *m5Fixture) { mf.file(HelperConsoleRoot+"/notes", "x", 0o600) }, "shape"},
-		{"an unknown owner name", func(mf *m5Fixture) { mf.dir(HelperConsole+"/owner", 0o700) }, "shape"},
-		{"a .log.2", func(mf *m5Fixture) { mf.file(own+"/"+consoleSource+".log.2", "x", 0o600) }, "shape"},
+		{"a foreign file beside console/", func(mf *m5Fixture) { mf.chown(mf.fileAt(HelperConsoleRoot+"/notes", "x"), 0, NodeGID) }, "shape"},
+		{"an unknown owner name", func(mf *m5Fixture) {
+			mf.dir(HelperConsole+"/owner", 0o700)
+			mf.chown(HelperConsole+"/owner", 0, NodeGID)
+		}, "shape"},
+		{"a .log.2", func(mf *m5Fixture) { mf.chown(mf.fileAt(own+"/"+consoleSource+".log.2", "x"), 0, NodeGID) }, "shape"},
 		{"a 0644 tail", func(mf *m5Fixture) { os.Chmod(mf.env.path(log), 0o644) }, "shape"},
 		{"a 0755 parent", func(mf *m5Fixture) { os.Chmod(mf.env.path(HelperConsoleRoot), 0o755) }, "shape"},
 		{"an oversized tail", func(mf *m5Fixture) { mf.file(log, strings.Repeat("x", consoleTailFileBytes+1), 0o600) }, "shape"},
 		{"a node-owned tail", func(mf *m5Fixture) { mf.chown(log, NodeUID, NodeGID) }, "foreign owner"},
+		// The helper's group is 61002: a root:root path is not the tail's.
+		{"a root:root tail", func(mf *m5Fixture) { mf.chown(log, 0, 0) }, "foreign owner"},
+		{"a root:root parent", func(mf *m5Fixture) { mf.chown(HelperConsoleRoot, 0, 0) }, "foreign owner"},
 		{"a symlinked tail", func(mf *m5Fixture) {
 			os.Remove(mf.env.path(log))
 			os.Symlink("/etc/shadow", mf.env.path(log))
@@ -124,7 +130,7 @@ func TestM5ConsoleTailRefusesAtPlan(t *testing.T) {
 		}, "hardlinked"},
 		{"five runtimes", func(mf *m5Fixture) {
 			for i := 0; i < 2; i++ {
-				mf.file(fmt.Sprintf("%s/%032x.log", own, i+7), "x", 0o600)
+				mf.chown(mf.fileAt(fmt.Sprintf("%s/%032x.log", own, i+7), "x"), 0, NodeGID)
 			}
 		}, "more than the tail keeps"},
 	} {
@@ -158,7 +164,7 @@ func TestM5ConsoleTailChangedAfterPlanRefuses(t *testing.T) {
 			f.Close()
 		}, "installation path changed since plan: " + HelperConsoleRoot},
 		{"a runtime added", func(mf *m5Fixture) {
-			mf.file(HelperConsole+"/base/"+consoleSuccessor+".log", "", 0o600)
+			mf.chown(mf.fileAt(HelperConsole+"/base/"+consoleSuccessor+".log", ""), 0, NodeGID)
 		}, "installation path changed since plan: " + HelperConsoleRoot},
 		{"the tree removed", func(mf *m5Fixture) { os.RemoveAll(mf.env.path(HelperConsoleRoot)) }, HelperConsoleRoot},
 	} {

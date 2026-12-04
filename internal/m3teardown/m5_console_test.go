@@ -160,15 +160,16 @@ func TestM5ConsoleTailBindsOnlyTheREVS5Install(t *testing.T) {
 	}
 }
 
-// consoleInv is a console tail inventory as the tail makes it, root-owned:
-// paths ending in "/" are 0700 directories, others 0600 files of n bytes.
+// consoleInv is a console tail inventory as the tail makes it, the
+// helper's root:61002: paths ending in "/" are 0700 directories, others
+// 0600 files of n bytes.
 func consoleInv(paths map[string]int64) Inventory {
-	inv := Inventory{".": {Kind: "dir", Mode: 0o700}, "console": {Kind: "dir", Mode: 0o700}}
+	inv := Inventory{".": {Kind: "dir", Mode: 0o700, GID: NodeGID}, "console": {Kind: "dir", Mode: 0o700, GID: NodeGID}}
 	for p, n := range paths {
 		if strings.HasSuffix(p, "/") {
-			inv[strings.TrimSuffix(p, "/")] = Record{Kind: "dir", Mode: 0o700}
+			inv[strings.TrimSuffix(p, "/")] = Record{Kind: "dir", Mode: 0o700, GID: NodeGID}
 		} else {
-			inv[p] = Record{Kind: "file", Mode: 0o600, Size: n}
+			inv[p] = Record{Kind: "file", Mode: 0o600, GID: NodeGID, Size: n}
 		}
 	}
 	return inv
@@ -208,8 +209,8 @@ func TestCheckConsoleTailShape(t *testing.T) {
 	set := func(k string, rec Record) func(Inventory) {
 		return func(inv Inventory) { inv[k] = rec }
 	}
-	file := func(mode uint32, n int64) Record { return Record{Kind: "file", Mode: mode, Size: n} }
-	dirRec := func(mode uint32) Record { return Record{Kind: "dir", Mode: mode} }
+	file := func(mode uint32, n int64) Record { return Record{Kind: "file", Mode: mode, GID: NodeGID, Size: n} }
+	dirRec := func(mode uint32) Record { return Record{Kind: "dir", Mode: mode, GID: NodeGID} }
 	over := func(owners, runtimes int) func(Inventory) {
 		return func(inv Inventory) {
 			for i := 0; i < owners; i++ {
@@ -231,9 +232,13 @@ func TestCheckConsoleTailShape(t *testing.T) {
 		}, "path missing"},
 		"root mode 0755":             {set(".", dirRec(0o755)), "shape"},
 		"root is a file":             {set(".", file(0o700, 0)), "shape"},
-		"root not root-owned":        {set(".", Record{Kind: "dir", Mode: 0o700, UID: 61002}), "shape"},
+		"root not root-owned":        {set(".", Record{Kind: "dir", Mode: 0o700, UID: 61002, GID: NodeGID}), "shape"},
+		"root group root":            {set(".", Record{Kind: "dir", Mode: 0o700}), "shape"},
 		"console mode 0750":          {set("console", dirRec(0o750)), "shape"},
-		"console group not root":     {set("console", Record{Kind: "dir", Mode: 0o700, GID: 61002}), "shape"},
+		"console group root":         {set("console", Record{Kind: "dir", Mode: 0o700}), "shape"},
+		"owner group root":           {set("console/"+o, Record{Kind: "dir", Mode: 0o700}), "shape"},
+		"runtime group root":         {set("console/"+o+"/"+r+".log", Record{Kind: "file", Mode: 0o600, Size: 1}), "shape"},
+		"runtime group 1":            {set("console/"+o+"/"+r+".log", Record{Kind: "file", Mode: 0o600, GID: 1, Size: 1}), "shape"},
 		"a foreign file beside":      {set("other", file(0o600, 1)), "shape"},
 		"a foreign directory beside": {set("console.old", dirRec(0o700)), "shape"},
 		"a file in console/":         {set("console/"+r+".log", file(0o600, 1)), "shape"},
@@ -246,7 +251,7 @@ func TestCheckConsoleTailShape(t *testing.T) {
 		"runtime .txt":               {set("console/"+o+"/"+r+".txt", file(0o600, 1)), "shape"},
 		"runtime without suffix":     {set("console/"+o+"/"+r, file(0o600, 1)), "shape"},
 		"runtime mode 0644":          {set("console/"+o+"/"+r+".log", file(0o644, 1)), "shape"},
-		"runtime owned by 61002":     {set("console/"+o+"/"+r+".log", Record{Kind: "file", Mode: 0o600, UID: 61002, Size: 1}), "shape"},
+		"runtime owned by 61002":     {set("console/"+o+"/"+r+".log", Record{Kind: "file", Mode: 0o600, UID: 61002, GID: NodeGID, Size: 1}), "shape"},
 		"runtime is a directory":     {set("console/"+o+"/"+r2+".log", dirRec(0o700)), "shape"},
 		"runtime is a symlink":       {set("console/"+o+"/"+r2+".log", Record{Kind: "symlink", Mode: 0o777, Target: "/etc/shadow"}), "shape"},
 		"runtime over 32 KiB":        {set("console/"+o+"/"+r+".log", file(0o600, consoleTailFileBytes+1)), "shape"},

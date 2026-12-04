@@ -9,10 +9,14 @@ package m3teardown
 // console_tail_linux.go:41 at 209328d6). It makes that root with
 // os.MkdirAll of its parent, so /var/lib/agents-cloud-helper is the tail's
 // too, and nothing else at REV_S5 writes there. The layout is
-// console/<owner>/<runtime>.log and <runtime>.log.1, directories root 0700
-// and files root 0600, at most 32 KiB per file, 4 runtimes per owner and
+// console/<owner>/<runtime>.log and <runtime>.log.1, directories 0700
+// and files 0600, at most 32 KiB per file, 4 runtimes per owner and
 // 64 owners; <owner> and <runtime> are opaque 32-hex operation IDs, or
-// "base" for a non-fleet owner.
+// "base" for a non-fleet owner. The helper runs User=root, Group=61002
+// (internal/serviceinstall/units.go at 209328d6) and neither the tail nor
+// the helper changes a group or chowns, so every path of the tree is
+// root:61002 (as the helper's /run/netns is: the W2⁗ report's D.7 guard,
+// "directory 700 0:61002"; m5purge's OwnerHelper).
 //
 // /var/lib is one of r4's preserved listings, so without this binding W6's
 // plan would record /var/lib/agents-cloud-helper and leave it, with the
@@ -49,7 +53,8 @@ import (
 
 // OriginHelper is a tree the running helper writes outside every installer
 // journal: the REV_S5 guest console tail, bound by its own shape
-// (checkConsoleTail), never by a receipt.
+// (checkConsoleTail), never by a receipt. Its owner policy is the helper's
+// root:61002 only (Env.entryPolicy).
 const OriginHelper Origin = "product_helper_runtime"
 
 const (
@@ -87,8 +92,8 @@ func consoleTailDescription() string {
 	if !consoleTail() {
 		return ""
 	}
-	return fmt.Sprintf("binding: helper guest console tail %s (N1: required; root 0700 with exactly %s/, then <owner>/ root 0700 and <runtime>.log or <runtime>.log.1 root 0600 of at most %d bytes, owner and runtime 32-hex IDs or owner \"base\", at most %d runtimes per owner and %d owners); unchanged from plan, archived to %s and removed",
-		HelperConsoleRoot, consoleTailDir, consoleTailFileBytes, consoleTailRuntimesPerOwner, consoleTailOwners, Anchors[2]+"/"+consoleTailArchive)
+	return fmt.Sprintf("binding: helper guest console tail %s (N1: required; every path the helper's root:%d; 0700 with exactly %s/, then <owner>/ 0700 and <runtime>.log or <runtime>.log.1 0600 of at most %d bytes, owner and runtime 32-hex IDs or owner \"base\", at most %d runtimes per owner and %d owners); unchanged from plan, archived to %s and removed",
+		HelperConsoleRoot, NodeGID, consoleTailDir, consoleTailFileBytes, consoleTailRuntimesPerOwner, consoleTailOwners, Anchors[2]+"/"+consoleTailArchive)
 }
 
 // checkConsoleTail requires inv, the inventory of HelperConsoleRoot, to be
@@ -100,8 +105,9 @@ func (e *Env) checkConsoleTail(inv Inventory) error {
 	bad := func(rel string, r Record) error {
 		return fmt.Errorf("helper console tail path differs from the tail's shape: %s/%s (%s %d:%d %o)", HelperConsoleRoot, rel, r.Kind, r.UID, r.GID, r.Mode)
 	}
+	// The helper's own identity (User=root, Group=61002): root:61002.
 	root := func(r Record, kind string, mode uint32) bool {
-		return r.Kind == kind && r.UID == e.RootUID && r.GID == e.RootGID && r.Mode == mode
+		return r.Kind == kind && r.UID == e.RootUID && r.GID == NodeGID && r.Mode == mode
 	}
 	for _, rel := range []string{".", consoleTailDir} {
 		r, ok := inv[rel]

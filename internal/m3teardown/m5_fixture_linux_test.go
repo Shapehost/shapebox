@@ -485,20 +485,32 @@ const (
 	consoleRefused   = "32e8d6cd553ac6d373f776401257c321"
 )
 
-// writeConsoleTail writes the tail tree a REV_S5 helper leaves: root 0700
-// directories, root 0600 files of at most 32 KiB.
+// writeConsoleTail writes the tail tree a REV_S5 helper (User=root,
+// Group=61002) leaves: root:61002 0700 directories, root:61002 0600 files of
+// at most 32 KiB.
 func (mf *m5Fixture) writeConsoleTail() {
 	f := mf.fixture
 	f.dir(HelperConsoleRoot, 0o700)
 	f.dir(HelperConsole, 0o700)
 	own := HelperConsole + "/" + consoleOwner
 	f.dir(own, 0o700)
-	f.file(own+"/"+consoleSource+".log.1", strings.Repeat("[    0.000000] Linux version\\x1b[0m\n", 800), 0o600)
-	f.file(own+"/"+consoleSource+".log", "agents-cloud guest agent ready\n", 0o600)
-	f.file(own+"/"+consoleSuccessor+".log", "resumed from checkpoint\n", 0o600)
-	f.file(own+"/"+consoleRefused+".log", "", 0o600)
 	f.dir(HelperConsole+"/base", 0o700)
-	f.file(HelperConsole+"/base/"+consoleSource+".log", "qualification\n", 0o600)
+	for _, p := range []string{
+		HelperConsoleRoot, HelperConsole, own, HelperConsole + "/base",
+		f.fileAt(own+"/"+consoleSource+".log.1", strings.Repeat("[    0.000000] Linux version\\x1b[0m\n", 800)),
+		f.fileAt(own+"/"+consoleSource+".log", "agents-cloud guest agent ready\n"),
+		f.fileAt(own+"/"+consoleSuccessor+".log", "resumed from checkpoint\n"),
+		f.fileAt(own+"/"+consoleRefused+".log", ""),
+		f.fileAt(HelperConsole+"/base/"+consoleSource+".log", "qualification\n"),
+	} {
+		f.chown(p, 0, NodeGID)
+	}
+}
+
+// fileAt writes a 0600 file and returns its path.
+func (f *fixture) fileAt(p, content string) string {
+	f.file(p, content, 0o600)
+	return p
 }
 
 func m5HelperJSON(s *M5Spec) string {
