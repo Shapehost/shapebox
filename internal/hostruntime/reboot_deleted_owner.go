@@ -11,7 +11,14 @@ package hostruntime
 // reboot_deleted_owner.go), and a storage-only version 2 collection variant
 // removes the owner directory without releasing anything.
 
-import "strings"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+)
 
 // persistentDeletionFamily is the owner family a completed delete writes.
 const persistentDeletionFamily = "persistent-deletions"
@@ -31,6 +38,20 @@ const (
 	// RecoveryRefusalDeletedOwnerStorageRemains: a completed delete pair
 	// while a persistent-disks entry of the owner remains.
 	RecoveryRefusalDeletedOwnerStorageRemains = "deleted_owner_storage_remains"
+	// RecoveryRefusalDeletedOwnerExecRetirement: an exec-retirement family
+	// beside a completed delete pair that is not exactly the committed
+	// state.json, with its receipt, in the writer's canonical encoding (CKP-06
+	// D2). The delete requires that state (checkpointLifecycleFence), and the
+	// control plane neither changes a deleted machine's desired state while a
+	// batch is unacknowledged (migration 0046) nor issues a batch for a
+	// machine that is not running, so no retirement runs after the delete.
+	RecoveryRefusalDeletedOwnerExecRetirement = "deleted_owner_exec_retirement"
+	// RecoveryRefusalDeletedOwnerGuestFile: a guest file intent beside a
+	// completed delete pair that names a start without a stop record, or that
+	// started after that stop (CKP-06 D2). The guest file writer starts an
+	// operation only on the running runtime of its start, and the delete
+	// needs every member stopped.
+	RecoveryRefusalDeletedOwnerGuestFile = "deleted_owner_guest_file"
 )
 
 // RebootDeletedOwnerBinding names the exact completed delete of a deleted
@@ -107,4 +128,44 @@ func RebootDeletedOwnerBound(g RecoveryGraph, b RebootDeletedOwnerBinding) bool 
 		}
 	}
 	return found == 2 && routed
+}
+
+// RebootDeletedExecRetirementPath is the root-relative path of a deleted
+// owner's committed guest exec retirement state (CKP-06 D2).
+func RebootDeletedExecRetirementPath(owner string) string {
+	return "fleet/" + owner + "/" + execRetirementFamily + "/state.json"
+}
+
+// RebootDeletedExecRetirementSHA256 is the raw digest of the committed
+// exec-retirement state that RetireExec leaves after the completed batch c
+// with receipt r: the bytes writeExecRetirement publishes, json.Marshal of
+// the state. It is "" when the state cannot be encoded.
+func RebootDeletedExecRetirementSHA256(c guestexec.RetirementCommand, r guestexec.RetirementReceipt) string {
+	raw, e := json.Marshal(execRetirementState{Version: 1, Command: c, Receipt: &r})
+	if e != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// RebootDeletedExecRetirementBound reports whether g records exactly the
+// deleted owner's guest exec retirement with the given raw digest: one result
+// node at the committed state path, owned by owner, with that content digest,
+// and no other record of the family. An empty digest requires that g records
+// no exec-retirement record of the owner (CKP-06 D2).
+func RebootDeletedExecRetirementBound(g RecoveryGraph, owner, digest string) bool {
+	state := RebootDeletedExecRetirementPath(owner)
+	family := "fleet/" + owner + "/" + execRetirementFamily + "/"
+	found := false
+	for _, n := range g.Nodes {
+		if !strings.HasPrefix(n.Path, family) {
+			continue
+		}
+		if digest == "" || n.Path != state || n.Kind != "result" || n.OwnerOperationID != owner || n.ContentSHA256 != digest {
+			return false
+		}
+		found = true
+	}
+	return found == (digest != "")
 }

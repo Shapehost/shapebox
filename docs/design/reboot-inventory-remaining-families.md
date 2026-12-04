@@ -240,7 +240,7 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
 | S1 | `paired-snapshots`, `snapshot-exports`, import aborts (§3.1 b) | F1′ | Node-held artifact class: host adapter, closure field, CP scope rule. Preserve only. Also the node-scoped fence for the snapshot rows it binds (F11), moved here from F1′ because only S1 defines that binding |
 | S2 | snapshot restore after reboot | **HUMAN** Q1 | Lift the preserve-only rule |
 | D1 | `persistent-deletions` | none (CKP-99 design) | Already designed; register row waits on **HUMAN** CKP-38 A. Built in #821 (migration 0086) |
-| D2 | `checkpoint-deletions` | design review (decision B) | Deleted owner with checkpoint history |
+| D2 | `guest-files`, `exec-retirement` beside a delete (built, see the D2 status); `checkpoint-deletions` | none for the first two; design review (decision B) for the rest | Deleted owner with guest file and exec retention history; deleted owner with checkpoint history |
 | C1 | cold families, damage fence | **HUMAN** CKP-10 Q6 | S6b |
 | — | `persistent-restarts` | — | None (§3.4) |
 
@@ -368,6 +368,56 @@ them is a human question:
   `CompleteDelete`) locks the machine `FOR UPDATE` first.
 - **Graph version.** D1 adds no node kind and no graph field. The records are owner
   nodes of kinds `intent` and `result`. So the version stays, as for N2.
+
+Status: the first part of D2 is built (no migration, no control-plane wire
+change), as the #821 review recommended: any machine that ever transferred a file
+holds `guest-files`, so D1 still refused many real deleted owners. Both families
+join the deleted-owner allowlist, composed with the delete from their writers.
+Restore and import markers stay refused (`deleted_owner_history`): their CP
+references are released by `CompleteDelete`, so they need their own composition.
+The implementation records these readings for review. None of them is a human
+question:
+
+- **The fence is frozen by the delete.** The delete runs only while the
+  exec-retirement fence is its committed `state.json` with a receipt
+  (`checkpointLifecycleFence`), migration 0046 refuses the delete's
+  `desired_state` change while a batch is unacknowledged, and
+  `NextExecRetirement` issues a batch only for a running machine. So beside a
+  completed delete the only writer state is that committed state, and every
+  other shape (empty directory, pending successor, missing receipt, torn or
+  non-canonical state) refuses `deleted_owner_exec_retirement` rather than the
+  adapter's `unfinished_exec_retirement`.
+- **Exec retirement is bound to its row.** Registration reads the machine's
+  `exec_helper_retirements` row `FOR SHARE` after the machine lock, requires it
+  acknowledged, of this owner and node, and requires the graph's
+  `state.json` node to carry the digest of `json.Marshal` of its command and
+  receipt, which is what `writeExecRetirement` publishes. A machine without a row
+  must have no such record. Refusal: `deleted_owner_exec_retirement_binding`.
+- **Guest files are not bound row by row.** The control plane row is the
+  outcome authority, so registration refuses a `pending` or `unknown`
+  `machine_files` row and a non-terminal `file_transfers` row of the deleted
+  machine (`deleted_owner_file_outcome`), as `rebootCollectionBusy` already does
+  at collection. The host records authorize nothing; the host adapter accepts
+  only their writer's closed output and adds one composition rule: every intent
+  names a stopped start and did not start after its stop
+  (`deleted_owner_guest_file`). The expiry and the replay of an existing intent
+  still write on a deleted owner, and their records are judged by the guest file
+  adapter as for a live owner.
+- **Residual.** A file command whose row stays `pending` (never delivered) or
+  ends `unknown` keeps its machine unregistrable, deleted or not: the
+  per-machine rule already refused such machines before D1. D2 only names the
+  reason for a deleted owner.
+- **Lock order.** `NextExecRetirement` locks the machine before the row;
+  `AuthorizeExecRetirement`, `CompleteExecRetirement` and `AckExecRetirement`
+  lock the row and then at most share the machine. The registration shares
+  the machine, then shares the row, so neither order deadlocks.
+- **Compatibility.** No node kind, graph field, closure field, wire field or
+  migration. A deleted owner without these families registers exactly as under
+  D1. An older helper refuses the families beside a delete
+  (`deleted_owner_history`). An older (D1) control plane accepts the graph
+  without the exec retirement binding and the typed file reason, but its
+  per-machine rule still refuses an unacknowledged batch and an open file
+  outcome. So, as for D1, upgrade the control plane first.
 
 Follow-up from the N2 review (#817), low priority, recorded as
 [CKP-106](../security/findings-register.md#ckp-106). A retired or ordinarily terminal
