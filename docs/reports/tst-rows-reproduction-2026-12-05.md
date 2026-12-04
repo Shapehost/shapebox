@@ -137,5 +137,10 @@ sleeping past it. Either way the test stops depending on how fast the node reach
 - The November `drained-test-initial-failure.log` and the TST-030 filtered output are not in the
   repository, so TST-012 and TST-030 are matched by mechanism, not by log.
 - The checkpoint run stopped after 5 of the planned 11 passes (time limit, above).
+- All runs are bound to `9da9d1c6`. This branch later merged the base at `947787a8`
+  (#929, #931, #933, #934). That merge changed none of the test files or the code lines cited
+  here. It changed other files in `internal/machines`, `internal/nodeclient` and
+  `internal/httpapi` (audit producers, publication restore, lifecycle lookups); the runs were not
+  repeated on it.
 - No run reproduced the November host overload. These runs ran on a 32-core host shared with
   other agents' runs; inside the containers, CPU pressure was low.
