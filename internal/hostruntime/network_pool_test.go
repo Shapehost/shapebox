@@ -32,6 +32,9 @@ type poolKernel struct {
 	legacyARP bool
 	// nftLog records every nft invocation as "<namespace>|<args>|<input>".
 	nftLog []string
+	// listings replaces the listing of one present table, keyed
+	// "<namespace>|<key>" (the deny-probe table's real shape).
+	listings map[string][]byte
 }
 
 func newPoolKernel() *poolKernel {
@@ -88,6 +91,12 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 		}
 		if len(args) < 3 || args[0] != "-j" {
 			return nil, fmt.Errorf("unexpected nft %v", args)
+		}
+		if len(args) == 5 && args[2] == "table" {
+			key := poolKernelKey(args[3], args[4])
+			if _, present := k.tables[namespace][key]; present && k.listings[namespace+"|"+key] != nil {
+				return k.listings[namespace+"|"+key], nil
+			}
 		}
 		keys := []string{}
 		for key := range k.tables[namespace] {

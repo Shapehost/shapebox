@@ -11530,7 +11530,7 @@ lines at `REV_S4` `1931f0d5`, confirmed in the rv872 review on #872):
 - A restricted-network transition launch writes
   `checkpoint-network/<op>.request.json` inside its guarded boot
   (`internal/hostruntime/persistent_linux.go:249` →
-  `checkpoint_network_linux.go:85`). That is after the last pre-boot
+  `checkpoint_network_linux.go:88`). That is after the last pre-boot
   `verify(true)` and before the before-spawn guard (`persistent_linux.go:285-286`).
 - The guard (`checkpoint_transition_launch_linux.go:206-226`) runs the
   source fence (`checkpoint_transition_launch_fence_linux.go:16-22`), which
