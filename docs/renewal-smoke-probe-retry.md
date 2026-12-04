@@ -37,7 +37,7 @@ On lab02 (release B2, helper `cc3de14f…`, node generation `9d7c6363…`):
   `/bin/busybox nslookup example.com 1.1.1.1`, run in the guest through the
   vsock exec with a 3,000 ms bound. Every flag after it is `no` only because
   the probe loop returns at the first failure
-  (`internal/hostruntime/network_pool_linux.go:1232-1240`). The same probe had
+  (`internal/hostruntime/network_pool_linux.go:1236-1244`). The same probe had
   passed 14.5 minutes earlier.
 - On B2 the node agent then exited 1
   (`qualification smoke failed; retained receipt requires recovery`) six
@@ -61,12 +61,12 @@ lasts a few seconds becomes an operator page and a readiness outage.
 
 | Fact | Where |
 | --- | --- |
-| Allow probes, in order: `dns-allow` (`nslookup example.com 1.1.1.1`), `http-allow` (`wget -T 2 … http://example.com`), `tcp443-allow` (`nc -w 1 1.1.1.1 443`). Each is one guest exec. The first failure ends the probe and sets `failed_stage` | `network_pool_linux.go:1232-1240`; the same sequence in the plain smoke, `network_linux.go:302-313` |
-| Deny probes pass only when the command **fails and** a drop counter **increased**: `private-deny`, `metadata-deny`, `gateway-deny`, `port-deny`, `inter-vm-deny`, `spoof-ip-deny`, `ipv6-deny`, `spoof-mac-deny` | `negative`, `network_pool_linux.go:1242-1299` |
+| Allow probes, in order: `dns-allow` (`nslookup example.com 1.1.1.1`), `http-allow` (`wget -T 2 … http://example.com`), `tcp443-allow` (`nc -w 1 1.1.1.1 443`). Each is one guest exec. The first failure ends the probe and sets `failed_stage` | `network_pool_linux.go:1236-1244`; the same sequence in the plain smoke, `network_linux.go:316-327` |
+| Deny probes pass only when the command **fails and** a drop counter **increased**: `private-deny`, `metadata-deny`, `gateway-deny`, `port-deny`, `inter-vm-deny`, `spoof-ip-deny`, `ipv6-deny`, `spoof-mac-deny` | `negative`, `network_pool_linux.go:1246-1308` |
 | Configuration steps mutate guest or host state: `gateway-mac-observation`, `net-config`, `spoof-ip-config`, `ipv6-config`, `restore-ip`, `restore-network` | same function |
 | The renewal smoke runs in the qualification lane, whose network is a `PersistentNetwork` (`qualificationNetwork`). `PersistentNetwork.Probe` is **also** the probe of persistent sessions and checkpoint resume | `qualification_lane.go:58-64`, `runner_linux.go:328-333`, `persistent_linux.go:415-429` |
-| Guest exec bound: 3,000 ms per command inside the guest (`TimeoutMS`). The host side caps each request at **5 s** (`guestRequest`'s own `context.WithTimeout`), so a command result (not a transport error) can arrive up to 5 s after the request, not 3.0–3.5 s. The probe exec distinguishes a transport failure (`guestRequest` error) from a command result (`ExitCode`, `TimedOut`, `Canceled`, `Truncated`) | `network_pool_linux.go:1366-1388`, `guestclient.go:15-17,55-66` |
-| **A claim has two nft tables with the same name** `acpn_<id12>`: the VM-namespace table (input and forward chains `policy drop`, every drop rule counted) and the host-namespace table (`policy accept`, with its own counted `private_drops`, `host_drops` and `other_drops` rules and the NAT chain). `smokeNetwork.counters` reads **only the namespace table**, and returns every named counter in it: `private_drops`, `host_drops`, `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`, `ipv6_drops`, and the five limit counters (`egress_rate_drops`, `egress_packet_drops`, `conn_rate_drops`, `conn_limit_drops`, `ingress_rate_drops`). `inter_vm_drops` is not an nft counter: `Probe` sets it to the constant 1 | `network_pool_linux.go:71,477-479,844,853,1277,1300`; `network_linux.go:262-289`; `network_policy.go:58-122`; `network_pool.go:73-82` |
+| Guest exec bound: 3,000 ms per command inside the guest (`TimeoutMS`). The host side caps each request at **5 s** (`guestRequest`'s own `context.WithTimeout`), so a command result (not a transport error) can arrive up to 5 s after the request, not 3.0–3.5 s. The probe exec distinguishes a transport failure (`guestRequest` error) from a command result (`ExitCode`, `TimedOut`, `Canceled`, `Truncated`) | `network_pool_linux.go:1375-1397`, `guestclient.go:15-17,55-66` |
+| **A claim has two nft tables with the same name** `acpn_<id12>`: the VM-namespace table (input and forward chains `policy drop`, every drop rule counted) and the host-namespace table (`policy accept`, with its own counted `private_drops`, `host_drops` and `other_drops` rules and the NAT chain). `smokeNetwork.counters` reads **only the namespace table**, and returns every named counter in it: `private_drops`, `host_drops`, `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`, `ipv6_drops`, and the five limit counters (`egress_rate_drops`, `egress_packet_drops`, `conn_rate_drops`, `conn_limit_drops`, `ingress_rate_drops`). `inter_vm_drops` is not an nft counter: `Probe` sets it to the constant 1 | `network_pool_linux.go:71,477-479,844,853,1277,1300`; `network_linux.go:265-306`; `network_policy.go:58-122`; `network_pool.go:73-82` |
 | In the VM-namespace guest egress chain, any guest packet that is not DNS to 1.1.1.1 or TCP 80/443 hits `counter name other_drops drop`. That includes the ICMP port-unreachable a guest sends when a **late UDP reply** arrives for a socket that has already closed | `network_policy.go:105-111` |
 | **The node agent and the helper are one executable.** Both units run `/opt/agents-cloud-services/releases/<sha256>/node-agent` (`run` and `helper`). `vmctl node service-apply` installs both from one artifact and installs the smoke profile from a pinned plan file. The checkpoint-transition handoff replaces **both** unit files with the same target executable (it stops the node unit first, then the helper, then starts the target helper and node), and it pins `smoke-profile.json` unchanged | `serviceinstall/units.go:23,65`, `serviceinstall/apply.go:370-371,480-481`; `scripts/lab/checkpoint_transition_handoff.py:156-181,545-555` |
 | Time bounds: the runner and journal contexts are 90 s, the helper handler 120 s, the node's helper client 125 s and `qualify` 150 s | `runner_linux.go:23`, `journal.go:101`, `localhelper/smoke.go:51,70`, `nodeclient/qualification.go:441` |
@@ -189,7 +189,9 @@ Even so, the retry needs two guards:
      counters are quiet during the allow probes on the qualified image
      (section 7).
 
-**Residual: a stray drop can credit a later deny probe.** A deny probe passes
+**Residual: a stray drop can credit a later deny probe** (fixed in source
+after this design, without the policy change below: see
+[SEC-59](security/findings-register.md#sec-59)). A deny probe passes
 on "command failed **and** its counter increased". The counters are shared:
 `port-deny` uses `other_drops`, and after `restore-ip` (original address,
 spoofed MAC) any guest IPv4 packet lands in `mac_spoof_ipv4_drops`, the
@@ -483,7 +485,7 @@ the rule turns a passing network into a failing one, with the same result.
 
 Sessions and checkpoint resume never retry, so their checks
 (`persistent_status.go:12`, `checkpoint_network.go:28`,
-`checkpoint_transition_execution.go:97`, `checkpoint_network_linux.go:42`)
+`checkpoint_transition_execution.go:97`, `checkpoint_network_linux.go:45`)
 also require `AllowRetry == nil`.
 
 What `dns=true` means changes from "passed on the first attempt" to "passed
@@ -813,4 +815,10 @@ it:
   [SEC-59](security/findings-register.md#sec-59) row asks for (accept, or add
   `icmp_error_drops`) is still open; a release does not set the opt-in until
   it is made.
+  *Update, 3 December 2026:* SEC-59 is fixed in source on the integration
+  branch (not in REV_S5) without a policy change: during the deny phase each
+  deny probe also proves that its own flow reached the claim chain that must
+  drop it and none of it got past, counted by a deny-phase-only table
+  (`internal/hostruntime/network_deny_probe_linux.go`). A release built from
+  a base with the fix no longer needs the decision before it sets the opt-in.
 
