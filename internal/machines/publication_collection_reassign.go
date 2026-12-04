@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // Source dispositions an administrator may assert when moving collection off
@@ -195,5 +197,5 @@ func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, projec
 	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_collection_assignments(`+assignmentColumns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, a.OperationID, a.TombstoneOperationID, a.PublicationID, a.ProjectID, a.FromNodeID, a.ToNodeID, a.Disposition, a.CollectionStarted, a.RequestedBy, a.AssignedAt); e != nil {
 		return empty, false, e
 	}
-	return a, false, tx.Commit()
+	return a, false, audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "publication.collection.reassign", audit.OutcomeSucceeded).Target(project, publication).Operation(op).Reason(disposition).With("tombstone_operation_id", t.OperationID, "from_node_id", current, "to_node_id", toNode, "collection_started", started))
 }
