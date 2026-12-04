@@ -48,8 +48,7 @@ type fakeHost struct {
 	listDrop   int
 	stops      map[string]int
 	recovers   int
-	// recoverBin are the vmctl paths step 03 executed, in order.
-	recoverBin []string
+	recoverBin []string // the vmctl paths step 03 executed, in order
 	reloads    int
 	sshReloads int
 	resets     map[string]int

@@ -110,7 +110,7 @@ func TestStagedVMCTLPlanRefuses(t *testing.T) {
 		// The stage itself is r4's state parent: prepareState refuses first.
 		{"stage 0750", func(mf *m5Fixture) { os.Chmod(mf.env.path(Stage), 0o750) }, "teardown stage must be a root-owned 0700 directory"},
 		{"binary directory owner", func(mf *m5Fixture) { mf.chown(filepath.Dir(StagedVMCTL), NodeUID, 0) }, "is not a root 0700 directory"},
-		{"lab root writable", func(mf *m5Fixture) { os.Chmod(mf.env.path(LabRoot), 0o777) }, "ancestor is not root-protected"},
+		{"lab root writable", func(mf *m5Fixture) { os.Chmod(mf.env.path(LabRoot), 0o777) }, "staged vmctl ancestor is not root-protected: " + LabRoot},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -255,7 +255,7 @@ func TestStagedVMCTLManifestConsistency(t *testing.T) {
 // TestStagedVMCTLNotTakenByTheRecords: every earlier binding runs the
 // installed vmctl at step 03 as before and refuses a staged-vmctl pin.
 func TestStagedVMCTLNotTakenByTheRecords(t *testing.T) {
-	mf := newM5FixtureWith(t, useM5W5Abandon)
+	mf := newM5W5AbandonFixture(t).m5Fixture
 	if TakesStagedVMCTL() || StagedVMCTL != "" {
 		t.Fatal("the W5 abandon binding takes a staged vmctl")
 	}
@@ -264,4 +264,23 @@ func TestStagedVMCTLNotTakenByTheRecords(t *testing.T) {
 		t.Fatalf("plan: %v", err)
 	}
 	mf.noManifest()
+	// A record binding's manifest never carries a staged vmctl, and step 03
+	// runs the installed one.
+	_, m, err := mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop})
+	if err != nil {
+		t.Fatalf("record plan: %v", err)
+	}
+	if m.M5.RecoverVMCTL != nil || !m5ManifestConsistent(m) {
+		t.Fatalf("record plan bound a staged vmctl %+v", m.M5.RecoverVMCTL)
+	}
+	if exe, pin, err := mf.env.recoverVMCTL(m); err != nil || exe != VMCTL || pin != VMCTLSHA256 {
+		t.Fatalf("record step 03 vmctl %q %q %v", exe, pin, err)
+	}
+	m.M5.RecoverVMCTL = &StagedVMCTLManifest{Path: CurrentM5.Stage + "/" + stagedVMCTLName, Record: Record{Kind: "file", Mode: 0o500, Size: 1, SHA256: mf.vmctlSHA}, InstalledSHA256: VMCTLSHA256}
+	if m5ManifestConsistent(m) {
+		t.Fatal("a record binding's manifest with a staged vmctl is consistent")
+	}
+	if _, _, err := mf.env.recoverVMCTL(m); err == nil {
+		t.Fatal("a record binding would run a staged vmctl")
+	}
 }

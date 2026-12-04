@@ -12346,11 +12346,21 @@ r4's behaviour changes.
   lab02's files: `network.json` (whose SHA-256 the forwarding journal binds),
   the boot's `service-network/<boot>/` journal and the workspace under the
   installer `data_dir`. It reads no release path or digest. Between
-  `209328d6` and the integration tip, `networkTransaction` and the
-  recover path's journal format are unchanged. `forwardingRuntimeDrained`
-  gains only the held/staged pool exemptions, which this path calls with no
-  exemption (`pool == nil`), and the transition-aware publication read of the
-  fix PR. The review of this PR re-checks this against the fix PR's merge.
+  `209328d6` and the integration tip `947787a8`, `networkTransaction` and the
+  recover path's journal records are unchanged: `forwarding.go` changes only
+  in `verifyForwardingJournal`'s error detail and in the new held-network
+  helpers. `forwardingRuntimeDrained` was split into
+  `forwardingRuntimeResidue` and `forwardingWorkspaceDrained`, and the walk
+  gained the held/staged pool exemptions, which this path calls with none.
+- **The drain check step 03's vmctl runs is r4's own.** Step 03 first calls
+  `serviceinstall.VerifyForwardingRuntimeDrained` in process
+  (`Host.RuntimeDrained`). That is the same `forwardingRuntimeDrained` the
+  staged vmctl's `network-recover` runs next, from the same merge, over the
+  same unchanged store. Plan's own workspace drain check, read-only at M.3,
+  is that function's workspace half. So a passing M.3 shows, before
+  anything is changed, that the verifier step 03 will run accepts lab02's
+  store. The installed A5 vmctl could not give that. The review of this PR
+  re-checks these claims against the fix PR's merge.
 
 **Payloads.**
 - `teardown-stage.sh WHAT=vmctl` (after `upload.py` put `teardown-r4/vmctl`)
@@ -12415,7 +12425,7 @@ again**, and no CP API call, login or tunnel is needed for M.2–M.6.
 | Step | Action | Pass |
 | --- | --- | --- |
 | W6.0′ | the fix PR merged, then this revision merged after its independent review, then its pins PR (above) | `TEARDOWN_SHA` and `VMCTL_SHA` the new pins in both payloads and the G10 rows; `SUPERSEDED_SHA` names `5146d79a…` and neither new pin; `test_m5_g10_pins.py` passes with `AWAITING = False` |
-| W6.1′ (A) | **Read-only, with no revoke.** Every A pre-check (A.1 Mac power with caffeinate, A.2, A.4 `parent-before.json`, lab01 off), the A.G drain and gate close, and `d7_plus_9d` recorded (not a stop, above). Then `observe-state.sh`, the `/run/netns` guard, the console-tail `stat`, `observe-qualification.sh`, `observe-holds.sh MACHINE=3d445914…`, `observe-runtime.sh OPERATION=eaf6b211…` and `node-journal.sh` from W6's close (22:17:06Z) | boot **`629495c4…`**; **`/run/netns` `directory 700 0:61002`**; console tail `0700 0:61002`. Every W6 close value still holds, except the node, which shows **the revoked forms**: the node unit `inactive/dead` in the collected form (`Result=success`, `NRestarts=0`, no exec status or start time); no node-agent line after W6's 22:14:09Z `node revoked by control plane; stopping`; the CP node row revoked. Unchanged since W6's close: helper 40349 and CP 32399 `active/running` with `NRestarts=0`; holds equal to W6's `holds-close` and runtime equal to its `runtime-close`, except timestamps and journal counts; `vmm_processes=0`; 0 helper lines but the known rv925 C form. The node's qualification row ages out (it is revoked): recorded, not a stop. Anything else: stop |
+| W6.1′ (A) | **Read-only, with no revoke.** Every A pre-check (A.1 Mac power with caffeinate, A.2, A.4 `parent-before.json`, lab01 off), the A.G drain and gate close, and `d7_plus_9d` recorded (not a stop, above). Then `observe-state.sh`, the `/run/netns` guard, the console-tail `stat`, `observe-qualification.sh`, `observe-holds.sh MACHINE=3d445914…`, `observe-runtime.sh OPERATION=eaf6b211…` and `node-journal.sh` from W6's close (22:17:06Z) | boot **`629495c4…`**; **`/run/netns` `directory 700 0:61002`**; console tail `0700 0:61002`. Every W6 close value still holds. The node shows W6's **revoked forms**: the node unit `inactive/dead` in the collected form (`Result=success`, `NRestarts=0`, no exec status or start time); no node-agent line after W6's 22:14:09Z `node revoked by control plane; stopping`; the CP node row revoked. Unchanged since W6's close: helper 40349 and CP 32399 `active/running` with `NRestarts=0`; holds equal to W6's `holds-close` and runtime equal to its `runtime-close`, except timestamps and journal counts; `vmm_processes=0`; `node-journal.sh` with 0 node and 0 helper lines since the stop (rv925 C). The node's qualification row ages out (it is revoked): recorded, not a stop. Anything else: stop |
 | W6.2′ | **The tunnel stays closed**: start no supervisor, then `lsof -nP -iTCP:18443 -sTCP:LISTEN` on the Mac and `observe-tunnel-closed.sh`. If the coordinator asks for a CP read, it runs over a new tunnel name as a read only (`user nodes`, expecting `Revoked`), and the tunnel is closed again before W6.3′ | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent |
 | W6.2c′ | **Off-lab dry run of the plan and apply argv** (nothing sent to lab02). Take r4 and vmctl from the pins PR's builds and check `shasum -a 256` against `TEARDOWN_SHA` and `VMCTL_SHA`. Then run r4 in a fresh `golang:1.27.3` container on the lab host (`--rm --network none`, no volumes, no `/opt/agents-cloud-lab`; Colima's disk is full, as at W6) with `teardown-run.sh`'s two `exec` argv: `plan --boot-id 629495c4-9033-4325-9a62-40d07e9e9bba --revocation revoked --database drop --vmctl-sha256 <VMCTL_SHA>` and `apply --manifest-sha256 <any 64 lowercase hex>`. Run each as nobody and as root | as nobody, each exits 1 with exactly `lab-m5-teardown: root required`. As root, the plan prints `installation: m5-20261204`, the allowlist with **`step 03-forwarding-rollback: /opt/agents-cloud-lab/m5-teardown-20261204/teardown-r4/vmctl node network-recover`**, then `lstat /opt/agents-cloud-lab/m5-teardown-20261204: no such file or directory`; apply stops the same way. Any parsing refusal (`… requires --…`, `… does not accept --…`, `a staged vmctl is an input`, `plan requires the staged vmctl`, `is the installed release's vmctl`), or a binary that is not its pin: stop before W6.3′, with nothing changed on lab02 |
 | W6.3′ (M.2) | `teardown-stage.sh WHAT=replace`, then `upload.py` of the new r4, `WHAT=binary`, `upload.py` of the vmctl to `teardown-r4/vmctl`, and `WHAT=vmctl`. Do not send `WHAT=dirs`, which would refuse because the stage exists | `removed superseded 5146d79a…` (before it, the stage held only `teardown-r4/` with that binary and `state/` with at most the plan's empty lock), then `teardown_r4_stage_replace_done`; binary pin `OK`, root `0500` single-link; vmctl pin `OK`, `root:root 500 1 <size>`, `teardown_r4_stage_vmctl_done` |
