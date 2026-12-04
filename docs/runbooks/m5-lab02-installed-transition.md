@@ -1387,7 +1387,7 @@ after one because F.3 needs a Ready node and a renewal racing the window would
 make E.4/F.4's provenance selection ambiguous. The fault may stay set across
 renewals (the [F.3 clear gate](#f3-clear-gate) clears it only after the
 helper's refusal; W3b held it 43 minutes across three accepted renewals). `OWNER` is the manifest's `source.disk_owner_operation_id` (F.1);
-the machine's directory is `<workspace>/fleet/<OWNER>` (`internal/hostruntime/fleet.go:207`):
+the machine's directory is `<workspace>/fleet/<OWNER>` (`internal/hostruntime/fleet.go:215`):
 
 ```bash
 compose "$E/fault-verify.sh" "$X5/fault-quota-set.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=verify
@@ -5804,10 +5804,10 @@ M's M-D notes, the W6 binding checklist (re-pointed to REV_S5), the pins
 section (reset), and the REV_S5 step 0b link.
 
 **Status: the `m-d` binding is written** (`internal/m5purge` `MD`, the m-d
-binding PR; not merged). Its `PURGE_SHA` and the M5-H9 pin rows are
-`<pinned at merge>` and `AWAITING` is true until its pins PR rebuilds
-`lab-m5-purge` from that merge ([pins](#pins-of-the-m5-h9-purge-files)).
-Part L for `m-d` has not run.
+binding PR #889, merged as `1127d764`). Its `PURGE_SHA` and the M5-H9 pin
+rows are re-pinned at that merge by its pins PR
+([pins](#pins-of-the-m5-h9-purge-files): `lab-m5-purge` `75e00db2…`;
+`AWAITING` is false). Part L for `m-d` has not run.
 
 1. `MD = &Teardown{Name: "m-d", Report: "docs/reports/m5-lab02-md-2026-12-01.md",
    Install: m3teardown.InstallM5W5pppAbandon, Abandon: "w5ppp-i5", …}`.
@@ -6033,9 +6033,9 @@ the REV_S4 reinstall (W2‴).
 Status (M-D): **the `m-d` binding is written** (M-D resumed and applied on
 2026-12-01, [report](../reports/m5-lab02-md-2026-12-01.md); values in
 [the binding](#m5-h9-for-m-d-the-m-d-purge-binding)), with its exact rows
-and two required lab files. **Part L for `m-d` has not run**: it waits for
-the binding's merge and its pins PR (`PURGE_SHA` and the six rows are
-`<pinned at merge>`). **Part M for the W2‴ install**
+and two required lab files. **Part L for `m-d` has not run**: the binding merged as
+`1127d764` (#889) and its pins PR filled `PURGE_SHA` (`75e00db2…`) and the
+six rows, so part L is one run from here. **Part M for the W2‴ install**
 (`m5-lab02-install-20261130/private`) is REV_S5 step 8b, after the REV_S5
 reinstall has started from fresh keys and sessions. W6's binding moves to
 the REV_S5 reinstall.
@@ -6052,7 +6052,7 @@ The same code serves every bound teardown. One binary binds them all
 | `m-a` | the [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november) abandon teardown of the W3c-stuck install (r4 `ac5440b3`, applied 22 November, [report](../reports/m5-lab02-ma2-2026-11-22.md)) | `m5-20261120` | **bound**: every value below is from the M-A report and receipt. Part L **done** 2026-11-22 (receipt `b4c1de6f…`); part M **done** 2026-11-22 (Mac receipt `10ec8c5c…`) |
 | `m-b` | the [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) abandon teardown of the W5-stuck W2′ install (r4 `7b36a639`, dead node form, applied 23 November, [report](../reports/m5-lab02-mb3-2026-11-23.md)) | `m5-20261122` | **bound** with exact rows ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)); merged `64ebdc32` (#618), `PURGE_SHA` `711ed625…` pinned at that merge. Part L **done** 2026-11-24 (receipt `30047db5…`, [report](../reports/m5-lab02-purge-l-mb-2026-11-24.md)); part M of `install-20261122/private` after W2″ has fresh secrets |
 | `m-c` | the [M-C](#m-c-abandon-teardown-of-the-w3-stuck-installation-r4-abandon-mode-w3pp-e4-27-november) abandon teardown of the W3″-stuck W2″ install on r4's accept-loss route (r4 `49f6cfa3`, `w3pp-e4-cold`, applied 30 November, [report](../reports/m5-lab02-mc-2026-11-28.md#mc-r-r4-pass-accept-loss-teardown-applied-30-november)) | `m5-20261127` | **bound** with exact rows and `Loss` ([plan](#m5-h9-for-m-c-the-m-c-purge-binding-accept-loss)); merged `bf29e5dc` (#823), `PURGE_SHA` `300992d5…` pinned at that merge. Part L **not run**; part M (`install-20261127/private`) is REV_S4 step 8b |
-| `m-d` | the [M-D](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) abandon teardown of the W5‴-stuck W2‴ install (r4 `58a3b7f3`, `w5ppp-i5`, applied 1 December after the resume, [report](../reports/m5-lab02-md-2026-12-01.md)) | `m5-20261130` | **bound** with exact rows and two required lab files ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)); the binding PR is not merged, `PURGE_SHA` `<pinned at merge>`. Part L **not run**; part M (`install-20261130/private`) is REV_S5 step 8b |
+| `m-d` | the [M-D](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) abandon teardown of the W5‴-stuck W2‴ install (r4 `58a3b7f3`, `w5ppp-i5`, applied 1 December after the resume, [report](../reports/m5-lab02-md-2026-12-01.md)) | `m5-20261130` | **bound** with exact rows and two required lab files ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)); merged `1127d764` (#889), `PURGE_SHA` `75e00db2…` pinned at that merge. Part L **not run**; part M (`install-20261130/private`) is REV_S5 step 8b |
 | `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)); the W2′, W2″ and W2‴ installs never reach it (M-B, M-C and M-D replace it), so it moves to the REV_S5 reinstall | that reinstall's name | **pending**: plan, apply and all three payloads refuse until the [W6 binding](#w6-binding-checklist) is filled |
 
 ### M5-H9 for M-C: the m-c purge binding (accept-loss)
@@ -6786,10 +6786,11 @@ Filled by this tool's pins PR from its merge commit, like the G10 rows
 and both payloads' `PURGE_SHA` are `<pinned at merge>` and the payloads
 refuse):
 
-**Reset by the m-d binding PR** (1 December): `MD` changes the binary and
-the three payloads, so every row and both payloads' `PURGE_SHA` are
-`<pinned at merge>` and `AWAITING` is true until its pins PR rebuilds
-`lab-m5-purge` twice from that merge. Part L for `m-d` uses that pin.
+Filled at `1127d764` (#889's merge, the m-d purge binding, which had reset
+every row): `lab-m5-purge` built twice from `git archive 1127d764` piped into
+fresh `golang:1.27.3` containers with empty caches and no volumes (release
+flags as in L.2), both `75e00db23d2732bb7ec870d86b893e69b961dcee903a189c1cc80986e0fb7f46`, 9,283,796 B; the payload rows include the
+filled `PURGE_SHA`, and `AWAITING` is false. Part L for `m-d` uses this pin.
 
 Earlier: filled at `bf29e5dc` (#823's merge, the m-c purge binding, which
 had reset every row): `lab-m5-purge` built twice from `git archive bf29e5dc`
@@ -6807,12 +6808,12 @@ M-A's part L ran with the earlier pin, filled at `7dfe1681` (#556's merge) by #5
 
 | File | SHA-256 |
 | --- | --- |
-| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `<pinned at merge>` |
+| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `75e00db23d2732bb7ec870d86b893e69b961dcee903a189c1cc80986e0fb7f46` |
+| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `ed4cf9b953a8e48dde6eb5e2318a4b0a0a1ee53ef1a85a82fbc79319d7bfa400` |
+| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `b6269b5d811f3ab7f0952fac9435109fe84b66c521f242b85323d8e2191ad4c6` |
+| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `ebcb1ce25848c51208ec2332ff042a7a14d5cd038676d0f0b3afeb7cd7b02dc6` |
+| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `95ed3d546d4250b65ce335ee1c5e47120081b45706b24d6eb58feb9886bb1903` |
+| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `3ab42597a81d306cac4d875f1e841d60e4fc0f67305b2315c2888ea9e4b8f76c` |
 
 ## Settlement and stop table
 
@@ -7890,10 +7891,10 @@ The reviewer checked the PR against the product code and reproduced its
 claims, without lab access. The payload is unchanged, so
 `OBSERVE_QUALIFICATION_SHA256` stays `f3be11b7…`.
 - **Fleet layout.**
-  - `PersistentFleet.manager` (`internal/hostruntime/fleet.go:197-226`) gives
+  - `PersistentFleet.manager` (`internal/hostruntime/fleet.go:205-234`) gives
     the manager `<ws>/fleet/<owner>`. The store is that workspace's
     `checkpoint-artifacts`.
-  - A resume's routing record keeps the previous owner (`fleet.go:594`), so the
+  - A resume's routing record keeps the previous owner (`fleet.go:602`), so the
     checkpoint never changes store before F.
   - `fleetLegacyClear` keeps the root store free of retained work on a fleet
     helper. A root-plus-fleet result is refused as ambiguous anyway.
@@ -8865,7 +8866,7 @@ How the daemon finds work:
 - **The resume-disposal worker** (`main.go:462`,
   `checkpoint_resume_disposal_worker.go:77-93`) runs every 2 s and polls
   `resume-disposal-next`. That returns any disposal without a result
-  (`machines/checkpoint_resume_disposal.go:301`).
+  (`machines/checkpoint_resume_disposal.go:294`).
 - **The lifecycle loop** (`main.go:563`, every 30 s) works the local command
   inbox. `commands/next` adds a command only while the machine's observed
   state is `pending` (`machines/delivery.go:164`).
@@ -9055,7 +9056,7 @@ Transition and successor lines:
   - `assignment <op>: helper probe rejected` for any of `SOURCE_OP`,
     `RESUME_OP`, `TRANSITION_OP` and `K1_RESUME_OP`. `PersistentFleet.Inspect`
     answers `ErrBusy` while the owner's checkpoint-activity gate is held by
-    the suspend or the resume (`hostruntime/fleet.go:645-651`), the helper
+    the suspend or the resume (`hostruntime/fleet.go:653-659`), the helper
     lookup turns that into 409 (`localhelper/runtime.go:342-344`) and the
     client into this line (`localhelper/client.go:89`). Between the suspend
     and the resume no session is live, so a non-current op's `Inspect` is
@@ -11770,7 +11771,7 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
 | 0 | **M-D**: the abandon teardown of the W2‴ install that W5‴ left stuck, exactly as its [section](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) says ([M-D.0](#m-d0-before-the-window-no-lab-access), [M-D.1–M-D.7](#m-d1m-d7-run-one-window-same-boot-c1613882)). It runs on A4 with the REV_S4 payloads, and `REV_S5` does not gate it (M-D.0 item 3). **Deadline: M-D.6 completes before `d7_plus_9d` = 2026-12-09T15:39:45Z** (M-D.0 item 4). A.P runs under the user's item 5 ([lab01 rule](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5)). **Stopped at M-D.4 on 1 December** ([status](#m-d-status-1-december)) | first run, then [resumed](#m-d-resume-after-the-r4-argument-fix-1-december) without a second revoke | #875 merged (**done**); its combined pins PR #878 merged `1bb2ed7c` (**done**); for the resume, the r4 argument fix #885 (merged `48b5191f`) and its pins PR #886 (merged `38e129e6`); boot `c1613882…`, helper PID 54105 and cgroup inode 24035 unchanged (M-D.0 item 2) | resumed window about 1 h |
-| 0b | **m-d purge, part L**, after M-D.7: the `m-d` binding PR ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)), its pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-d`, one run). **Part M** (`m5-lab02-install-20261130/private` on the Mac) is step 8b: M5-H9(c) allows it only once the REV_S5 reinstall has started from fresh keys and sessions, as with m-c | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
+| 0b | **m-d purge, part L**, after M-D.7: the `m-d` binding PR ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)), its pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-d`, one run). **Part M** (`m5-lab02-install-20261130/private` on the Mac) is step 8b: M5-H9(c) allows it only once the REV_S5 reinstall has started from fresh keys and sessions, as with m-c. **Status (3 December):** the binding merged as `1127d764` (#889); its pins PR filled `PURGE_SHA` `75e00db2…` and the M5-H9 rows (`AWAITING` false), so part L is one run | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
 | 1 | **The fix PR** (`codex/rev-s5-transition-launch` into `release/m5-rev-s5-base`) merges after its independent review, with its runs recorded: gofmt, vet, build, the targeted tests, D3, mutants on the adapted hunks | new | the coordinator's composition decision (**given**) | review 0.5–1 d |
 | 2 | **Freeze `REV_S5`**: the merge commit of step 1, with the [four freeze checks](#rev_s5-and-rev_t5) | new | 1 | 15 min |
 | 3 | **G12 delta review `REV_S4..REV_S5`** ([what it reviews](#what-the-g12-rev_s5-delta-reviews)), including the CKP-12 CP-gap behaviour and the console tail | new, delta only | 2 | 0.5–1 d (the 19 hostruntime groups, two cold reproductions, D3, the re-reads, the review) |
@@ -12015,7 +12016,7 @@ interval. Either is expected there:
   gate from `fleet_activity` to return
   (`internal/hostruntime/fleet_checkpoint.go:243-250`, including
   `manager_compatibility`, `persistent_checkpoint_manager.go:328-329`). The
-  lookup gets `ErrBusy` (`fleet.go:645-651`), then 409
+  lookup gets `ErrBusy` (`fleet.go:653-659`), then 409
   (`internal/localhelper/runtime.go:342-344`), then `helper probe rejected`
   (`client.go:85-89`). The helper logs `inspect failed: smoke busy` at the
   same instant. The tick is not serialized with the redelivery

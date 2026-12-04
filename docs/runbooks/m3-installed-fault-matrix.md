@@ -111,7 +111,7 @@ table (retry or no retry).
 | 4003 `relay_ended` | G1: desktop or file stream whose guest side closed |
 | 4401 `unauthorized` | A2, A3: membership removed or role lowered during a live stream |
 | 4403 `revoked` | desktop **Close access**; lapsed attachment lease |
-| 4410 `ticket_expired` | T1: a ticket presented after its `expires_at` (returned at issue: `internal/httpapi/terminal.go:141`, `internal/httpapi/desktop.go:120`) |
+| 4410 `ticket_expired` | T1: a ticket presented after its `expires_at` (returned at issue: `internal/httpapi/terminal.go:146`, `internal/httpapi/desktop.go:120`) |
 | 4412 `generation_mismatch` | H1: a stream reopened after its machine was restarted cold |
 | 4422 `session_unavailable` | G1: terminal reattach after guest-agent loss (BRW-14 fixture: `internal/httpapi/terminal_agent_loss_integration_test.go:21-35`) |
 | 4503 `node_unavailable` / 4504 `node_timeout` | R2, N1: node agent restart or node↔CP partition while a stream opens or renews |
@@ -158,9 +158,9 @@ retry it.
 | **L3** | PTY (BRW-21) | `lw2_stream_faults.py` `CASE=L3`: the client sends one marker input and is `SIGKILL`ed before it reads the reply; a fresh ticket reattaches and sends the **same** frame once | same terminal and epoch, the pending sequence already consumed on reattach (the input ran, its reply was lost); the replay is answered `running` with the next sequence; the marker holds exactly one byte (one side effect); the terminal closes 4000 `session_ended` | receipt `L3-<RUN>.json`: send and replay stages, sequences, marker count, guest boot ID before and after |
 | **U1** | terminal (BRW-25) | `lw2_stream_faults.py` `CASE=U1`: a raw tty with no reader (`exec sleep`) and inert 4 KiB input frames until the guest's PTY write cannot complete within its bound (`internal/guestprotocol/pty_linux.go:266-322`) | an explicit UNKNOWN answer, no automatic replacement input or shell: that frame answers `unknown`/`outcome_unknown` and closes 4422 `session_unavailable`; a reattach shows the same session and epoch with the sequence consumed; the exact retry answers UNKNOWN again | receipt `U1-<RUN>.json`: frames accepted, each answer and close, guest boot ID before and after |
 | **J1** | file-stream read spool (BRW-18) | `scripts/lab/file-stream-replay-client` (same `--origin`, `--ca-file`, `--state-dir`, `--project`, `--machine` each time): `--mode prepare --request <name> --name <guest file larger than one chunk>` prints the transfer ID; then `--mode partial --transfer-id <ID>`; then R2; then `--mode read --transfer-id <ID>` and `--mode release --transfer-id <ID>`. Every mode but `prepare` refuses `--request` and `--name` (`scripts/lab/file-stream-replay-client/main.go:81-99`) | the spool replays from its journal; `read` prints `streamed` with the descriptor's size and SHA-256; `release` prints `released` and frees the hold | client JSON per mode, node journal |
-| **J2** | file-stream journal (BRW-18) | `lw2_stream_faults.py` `CASE=J2`, on a new fixture machine deleted afterwards: a 64 KiB PUT staged to `prepared`, then one guest exec writes a truncated `commit.json` into that transfer's journal, then one Commit | typed refusal, no partial file adopted: Commit refused with a typed code; the transfer is not `committed`; no file in `/data/workspace` | receipt `J2-<RUN>.json`: stage, writer and Commit answers, journal names and modes (never contents), target absence |
+| **J2** | file-stream journal (BRW-18, [BRW-80](../security/findings-register.md#brw-80)) | `lw2_stream_faults.py` `CASE=J2`, on a new fixture machine deleted afterwards: a 64 KiB PUT staged to `prepared`, then one guest exec writes a truncated `commit.json` into that transfer's journal, then one Commit; then one Release of that transfer and a new 4 KiB PUT (stage and Commit) on the same machine | typed refusal, no partial file adopted, then recovery: Commit refused with a typed code; the transfer is not `committed`; no file in `/data/workspace`; the truncated record has left the journal (the four prepared records remain) and `/data/.agents-cloud-file-stream-quarantine/<transfer>` holds exactly that record and its evidence (`torn_record.commit.json.<16 hex>` and `….json`); Release answers `released`; the new PUT commits (`committed` receipt) and its file is present | receipt `J2-<RUN>.json`: stage, writer, Commit, Release and recovery answers, journal and quarantine names and modes (never contents), target absence and the new file's presence |
 | **P1** | guest parser (BRW-20) | `scripts/lab/m3_fault_psvn/p1-guest-parser.sh` (driver committed, pins pending; [P1](m3-fault-drivers-p1-s1-v1-n1.md#p1-guest-parser-refuses-malformed-streams-on-its-own-brw-20)): malformed streams sent directly to the guest bridge | the guest refuses independently of the gateway | payload JSON, guest `/data` listing |
-| **S1** | terminal relay stress (BRW-24) | `scripts/lab/terminal-stress-client` (driver committed, pins pending; [S1](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24)). The source driver `internal/streamdriver` records close categories for a soak-style run | 4429 `capacity` at the bound; other projects' streams continue | client receipt |
+| **S1** | terminal relay stress (BRW-24) | `scripts/lab/terminal-stress-client` (driver committed, pins pending; [S1](m3-fault-drivers-p1-s1-v1-n1.md#s1-terminal-relay-stress-capacity-at-the-bound-brw-24)). The source driver `internal/streamdriver` records close categories for a soak-style run | the stress project held to its share of the node's terminal relay: its streams wait, none closes (no 4429, BRW-81); other projects' streams continue | client receipt |
 
 ### Authorization and revocation (LW3)
 
@@ -259,8 +259,8 @@ Open owner questions for these drivers:
   seen (`release_path` `immediate`). Is that a pass, or must B1 show the lease
   lapse (which would need the browser's TCP path held open, for example by
   stopping instead of killing the container)?
-- **Q-J2.** J2's malformed record also refuses every later transfer on its
-  machine until the machine is deleted (the product gap is
-  [BRW-80](../security/findings-register.md#brw-80)). Is deletion the accepted cleanup, or
-  should a reviewed repair (removing the exact malformed record, then Release)
-  be part of the case?
+- **Q-J2.** Moot since the BRW-80 recovery: the engine quarantines J2's
+  truncated record with typed evidence, Release frees the transfer and the
+  machine takes new transfers, so J2 now drills the recovery instead of
+  deleting the machine to clean up ([BRW-80](../security/findings-register.md#brw-80)). The
+  fixture machine is still deleted afterwards, as for every fault fixture.

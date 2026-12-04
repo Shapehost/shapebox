@@ -40,7 +40,7 @@ esac
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 T=/opt/agents-cloud-lab/m5-purge-$ARCHIVE/purge-r1/lab-m5-purge
 # The SHA-256 of lab-m5-purge built twice from this tool's merge commit.
-PURGE_SHA='<pinned at merge>'
+PURGE_SHA='75e00db23d2732bb7ec870d86b893e69b961dcee903a189c1cc80986e0fb7f46'
 [[ $PURGE_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'purge binary pin is not filled in (pins PR after the merge)'
 echo "$PURGE_SHA  $T" | sha256sum -c --strict - || refuse 'purge binary differs from its pin'
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'purge binary is not root 0500 single-link (send purge-stage.sh WHAT=binary)'

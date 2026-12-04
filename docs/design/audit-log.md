@@ -124,7 +124,7 @@ stop application bugs, not the role that owns the table.
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:16`, `:176`, `:180` | `operations`, `snapshot_publications` | **none** | no actor |
 | Publication restore | `internal/machines/publication_restore.go:24`, `:303` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`) |
 | Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:213`, `:295` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately |
-| Checkpoint suspend and resume | `internal/machines/checkpoint.go:223-226`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
+| Checkpoint suspend and resume | `internal/machines/checkpoint.go:232-235`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
 ### 1.5 Checkpoint and host operator actions: disposal, sanction, disarm, abandon
 

@@ -30,11 +30,17 @@ const (
 )
 
 // fakeCP is the terminal API and attach socket. Calls of the stress project
-// run concurrently; a call that finds two already in flight closes its stream
-// 4429 capacity, as the node relay's ErrBusy does. mode changes that rule.
+// take its one slot of the node window in turn, as the node relay's project
+// share does (BRW-81), and no stream closes. mode changes that rule:
+// old_bound closes a stress call that finds two in flight 4429 capacity (the
+// per-node bound before BRW-81), observer_hit closes the observer 4429,
+// observer_stall stops answering the observer, server_error closes each
+// stress stream 4500 at its tenth call, starve never answers the first stress
+// stream.
 type fakeCP struct {
-	mode     string // "" | "no_bound" | "observer_hit" | "server_error"
+	mode     string
 	inflight atomic.Int32
+	share    sync.Mutex
 	mu       sync.Mutex
 	created  int
 	cookies  map[string]bool
@@ -97,20 +103,26 @@ func (f *fakeCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ws.Close(4429, "capacity")
 				return
 			}
-			busy := false
-			if stress {
+			if stress && f.mode == "starve" && p[4] == fmt.Sprintf("%032x", 2) {
+				<-ctx.Done() // the first stress stream is never answered
+				return
+			}
+			if stress && f.mode == "server_error" && offset >= 27 {
+				ws.Close(4500, "server_error")
+				return
+			}
+			if stress && f.mode == "old_bound" {
 				n := f.inflight.Add(1)
-				busy = n > 2 && f.mode != "no_bound"
 				time.Sleep(2 * time.Millisecond)
 				f.inflight.Add(-1)
-			}
-			if busy {
-				if f.mode == "server_error" {
-					ws.Close(4500, "server_error")
-				} else {
+				if n > 2 {
 					ws.Close(4429, "capacity")
+					return
 				}
-				return
+			} else if stress {
+				f.share.Lock()
+				time.Sleep(2 * time.Millisecond)
+				f.share.Unlock()
 			}
 			offset += 3
 			ws.Write(ctx, websocket.MessageText, []byte(fmt.Sprintf(`{"status":"running","next_offset":%d}`, offset)))
@@ -188,34 +200,33 @@ func receipt(t *testing.T, ev env) map[string]any {
 	return r
 }
 
-func TestBoundReachedWhileTheObserverContinues(t *testing.T) {
+func TestShareHeldWhileTheObserverContinues(t *testing.T) {
 	ev := setup(t, "")
 	var out bytes.Buffer
 	if code := run(ev.args(nil), &out); code != 0 {
 		t.Fatal(code, out.String())
 	}
 	r := receipt(t, ev)
-	if r["verdict"] != "bound_reached" {
+	if r["verdict"] != "share_held" {
 		t.Fatal(r["verdict"])
 	}
 	obs := r["observer"].(map[string]any)
-	if obs["close_code"].(float64) != 0 || obs["calls_ok"].(float64) < 10 {
+	if obs["close_code"].(float64) != 0 || obs["calls_ok"].(float64) < 10 || obs["slowest_call_ms"] == nil {
 		t.Fatal("observer", obs)
 	}
-	capacity := 0
 	for _, s := range r["stress"].([]any) {
-		if s.(map[string]any)["close_code"].(float64) == 4429 {
-			capacity++
+		if m := s.(map[string]any); m["close_code"].(float64) != 0 || m["calls_ok"].(float64) < 10 {
+			t.Fatal("stress stream", m)
 		}
 	}
-	if capacity == 0 || strings.Contains(out.String(), "cookie") {
-		t.Fatal("no capacity close", r["stress"])
+	if strings.Contains(out.String(), "cookie") {
+		t.Fatal("a secret reached the output")
 	}
 }
 
 func TestDeviationsAreReported(t *testing.T) {
-	for mode, want := range map[string]string{"no_bound": "bound_not_reached", "observer_hit": "OBSERVER_AFFECTED",
-		"observer_stall": "OBSERVER_AFFECTED", "server_error": "UNEXPECTED_CLOSE"} {
+	for mode, want := range map[string]string{"old_bound": "CAPACITY_CLOSE", "observer_hit": "OBSERVER_AFFECTED",
+		"observer_stall": "OBSERVER_AFFECTED", "server_error": "UNEXPECTED_CLOSE", "starve": "STRESS_STARVED"} {
 		t.Run(mode, func(t *testing.T) {
 			ev := setup(t, mode)
 			var over map[string]string
@@ -262,7 +273,7 @@ func TestEndOfWindowIsNotATransportError(t *testing.T) {
 func TestVerdictRules(t *testing.T) {
 	ok := &stream{CallsOK: 5}
 	cap := &stream{CloseCode: 4429, CloseReason: "capacity"}
-	if v, c := verdict([]*stream{cap, {}}, ok); v != "bound_reached" || c != 0 {
+	if v, c := verdict([]*stream{{CallsOK: 1}, {CallsOK: 9}}, ok); v != "share_held" || c != 0 {
 		t.Fatal(v)
 	}
 	for _, tc := range []struct {
@@ -270,12 +281,15 @@ func TestVerdictRules(t *testing.T) {
 		obs    *stream
 		want   string
 	}{
-		{[]*stream{cap}, &stream{CallsOK: 0}, "OBSERVER_AFFECTED"},
-		{[]*stream{cap}, &stream{CallsOK: 3, Error: "transport"}, "OBSERVER_AFFECTED"},
+		{[]*stream{{CallsOK: 1}}, &stream{CallsOK: 0}, "OBSERVER_AFFECTED"},
+		{[]*stream{{CallsOK: 1}}, &stream{CallsOK: 3, Error: "transport"}, "OBSERVER_AFFECTED"},
+		{[]*stream{{CallsOK: 1}}, &stream{CallsOK: 3, CloseCode: 4429, CloseReason: "capacity"}, "OBSERVER_AFFECTED"},
 		{[]*stream{cap}, &stream{CallsOK: 3, CloseCode: 4503}, "OBSERVER_AFFECTED"},
 		{[]*stream{{CloseCode: 4429, CloseReason: "other"}}, ok, "UNEXPECTED_CLOSE"},
+		{[]*stream{{CallsOK: 1, CloseCode: 4504, CloseReason: "node_timeout"}}, ok, "UNEXPECTED_CLOSE"},
 		{[]*stream{cap, {Error: "transport"}}, ok, "UNEXPECTED_CLOSE"},
-		{[]*stream{{}, {}}, ok, "bound_not_reached"},
+		{[]*stream{{CallsOK: 4}, {}}, ok, "STRESS_STARVED"},
+		{[]*stream{{CallsOK: 4}, cap}, ok, "CAPACITY_CLOSE"},
 	} {
 		if v, c := verdict(tc.stress, tc.obs); v != tc.want || c != 3 {
 			t.Fatal(tc.want, v)

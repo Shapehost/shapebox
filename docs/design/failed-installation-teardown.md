@@ -108,7 +108,7 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Account `agents-cloud` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:21-30`, `docs/operator/uninstall.md:46`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1796`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
 | Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:94`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:243`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
-| Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:207`) | Range in the fleet limits | archived with the workspace |
+| Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:215`) | Range in the fleet limits | archived with the workspace |
 | Delegated cgroups `…/agents-cloud-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-8`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
 | netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:131`, `:233`; `internal/hostruntime/network_linux.go:31`; `internal/hostruntime/network_pool_linux.go:81`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:278`) | typed deletion and recovery; **nothing** in the LNX-18 window |
 | Lab only: loop-mounted XFS data filesystem, sshd fragment, extra service accounts, CP database and role | Lab installers | Lab install journal | m3, r4 (`internal/m3teardown/spec.go:1-16`, `internal/m3teardown/m5.go:3-20`, `internal/m3teardown/sql.go:1-20`) |
@@ -174,7 +174,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
   (`docs/reboot-inventory-reader.md:9-30`). `TestRebootInventoryFamilyAuditCoversWriters`
   (`internal/hostruntime/reboot_inventory_family_audit_linux_test.go:105`) keeps that table
   complete. It is read-only. It was built for reboot retirement and authorizes nothing.
-- The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:155`).
+- The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:163`).
   Terminal records of an old identity are never selected by the new one
   (`docs/runbooks/node-ca-replacement.md:498-514`).
 - Interrupted-create recovery refuses the LNX-18 window

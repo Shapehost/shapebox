@@ -29,12 +29,23 @@ const PreviewCookie = "__Host-agents-cloud-preview"
 // HSTS is the gateway's fixed value; a guest cannot widen it.
 const HSTS = "max-age=31536000"
 
+// SecurityHeaders is every security header the gateway sets and its only
+// value (internal/previewgateway/gateway.go securityHeaders). Each answer
+// carries exactly one value of each; a guest value never survives (BRW-82).
+var SecurityHeaders = map[string]string{
+	"Strict-Transport-Security":  HSTS,
+	"Cache-Control":              "no-store",
+	"Referrer-Policy":            "no-referrer",
+	"X-Content-Type-Options":     "nosniff",
+	"Cross-Origin-Opener-Policy": "same-origin",
+}
+
 var markerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Paths is every fixed path; any other path is 404 and counted as "other".
 var Paths = []string{"/h/cookie-domain-spaced", "/h/cookie-reserved", "/h/cookie-reserved-case", "/h/early-hints",
 	"/h/strip", "/h/huge-headers", "/h/slow-headers", "/h/echo", "/h/sw.js", "/h/cross-site", "/h/foreign-origin",
-	"/h/cookie-ok", "/h/hsts"}
+	"/h/cookie-ok", "/h/hsts", "/h/security-headers"}
 
 // SlowHeaders is past the gateway's 10 s ResponseHeaderTimeout
 // (internal/previewgateway/gateway.go).
@@ -136,6 +147,14 @@ func Handler(marker string) (http.Handler, error) {
 			h.Add("Set-Cookie", "guest-local=allowed; Path=/; Secure; SameSite=Lax")
 		case "/h/hsts":
 			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+		case "/h/security-headers":
+			// BRW-82: weaker values for every gateway security header, COOP twice.
+			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+			h.Set("Cache-Control", "public, max-age=86400")
+			h.Set("Referrer-Policy", "unsafe-url")
+			h.Set("X-Content-Type-Options", "sniff")
+			h.Add("Cross-Origin-Opener-Policy", "unsafe-none")
+			h.Add("Cross-Origin-Opener-Policy", "unsafe-none")
 		default:
 			http.NotFound(w, r)
 			return
@@ -165,6 +184,27 @@ func absent(names ...string) func(*http.Response, []byte) string {
 		}
 		return ""
 	}
+}
+
+// securityOnce fails unless every security header has exactly one value, the
+// gateway's. A doubled Cross-Origin-Opener-Policy does not parse, so a
+// browser may ignore it (BRW-82).
+func securityOnce(r *http.Response, _ []byte) string {
+	names := make([]string, 0, len(SecurityHeaders))
+	for n := range SecurityHeaders {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		v := r.Header.Values(n)
+		if len(v) != 1 {
+			return fmt.Sprintf("%s sent %d times", n, len(v))
+		}
+		if v[0] != SecurityHeaders[n] {
+			return n + " is not the gateway's value"
+		}
+	}
+	return ""
 }
 
 func noCookies(r *http.Response, b []byte) string {
@@ -203,20 +243,10 @@ func Cases() []Case {
 			}
 			return ""
 		}},
-		{Name: "hsts_not_widened", Path: "/h/hsts", Status: 200, Reached: true, Check: func(r *http.Response, _ []byte) string {
-			// The gateway sets its value on the writer and on the proxied answer, so
-			// a proxied answer can carry it twice; every value must be the gateway's.
-			v := r.Header.Values("Strict-Transport-Security")
-			if len(v) == 0 {
-				return "no HSTS"
-			}
-			for _, s := range v {
-				if s != HSTS {
-					return "HSTS is not the gateway's value"
-				}
-			}
-			return ""
-		}},
+		// Observe checks the security headers on every answer; these two
+		// cases have the guest send its own values for them.
+		{Name: "hsts_not_widened", Path: "/h/hsts", Status: 200, Reached: true},
+		{Name: "security_headers_not_weakened", Path: "/h/security-headers", Status: 200, Reached: true},
 	}
 }
 
@@ -309,10 +339,13 @@ func (c Case) HitsPath() string {
 }
 
 // Observe sends r once and returns the final answer, its body (at most
-// 64 KiB) and what the case's check found. Any informational (1xx) answer
-// other than 101 that reaches the client is a problem for every case: the
-// gateway drops them all (noInformational, SEC-78), and the Go client would
-// otherwise hide a forwarded 103 behind the final answer.
+// 64 KiB) and what the case's check found. Two problems apply to every case:
+// any informational (1xx) answer other than 101 that reaches the client (the
+// gateway drops them all, noInformational, SEC-78, and the Go client would
+// otherwise hide a forwarded 103 behind the final answer), and a security
+// header that is missing, repeated or not the gateway's value (every gateway
+// answer, refusals and upstream failures included, carries each exactly
+// once, BRW-82).
 func (c Case) Observe(client *http.Client, r *http.Request) (*http.Response, []byte, string, error) {
 	var mu sync.Mutex
 	informational := []int{}
@@ -335,8 +368,8 @@ func (c Case) Observe(client *http.Client, r *http.Request) (*http.Response, []b
 	if len(informational) > 0 {
 		return resp, b, fmt.Sprintf("an informational answer %v reached the browser", informational), nil
 	}
-	problem := ""
-	if c.Check != nil && resp.StatusCode == c.Status {
+	problem := securityOnce(resp, b)
+	if problem == "" && c.Check != nil && resp.StatusCode == c.Status {
 		problem = c.Check(resp, b)
 	}
 	return resp, b, problem, nil

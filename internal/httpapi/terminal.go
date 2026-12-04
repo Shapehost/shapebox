@@ -32,6 +32,11 @@ func NewWithTerminalRelay(service *auth.Service, cfg config.Config, nodes *enrol
 		return nil, errors.New("terminal relay requires stores and context")
 	}
 	v := h.(*Handler)
+	// The node relay's call window is shared per project at the same
+	// project share as the stream pools (BRW-81).
+	if e = broker.SetProjectPercent(v.shares.ProjectPercent); e != nil {
+		return nil, e
+	}
 	v.terminalBroker = broker
 	v.terminalContext = ctx
 	v.terminalSlots = streamlimit.New(terminalStreamCapacity, v.shares)
@@ -353,6 +358,19 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// terminalCallFailure maps a failed PTY relay call to its close reason. Only
+// the project's own calls waiting on the node beyond their bound are refused
+// busy (4429 capacity; BRW-81). A call that found no free call slot within
+// its bound closes node_timeout, as for a node that did not answer, so a node
+// busy with other projects' calls is never attributed to them. Every other
+// failure is node_unavailable.
+func terminalCallFailure(e error) streamClose {
+	if errors.Is(e, terminalrelay.ErrBusy) {
+		return closeCapacity
+	}
+	return nodeCallFailure(e)
+}
+
 // terminalAttached returns the close reason for its own exit paths; the
 // maintenance goroutine sends its reason itself before it cancels.
 func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, sc *streamCloser, p auth.Principal, project, machine, id, attachment string) streamClose {
@@ -401,10 +419,7 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, sc *s
 		dispatched = true
 		response, e := h.terminalBroker.Call(callCtx, q.Identity.NodeID, terminalrelay.Request{Version: 1, PTY: &q, Grant: g})
 		if e != nil {
-			callReason = closeNodeUnavailable
-			if errors.Is(e, terminalrelay.ErrBusy) {
-				callReason = closeCapacity
-			}
+			callReason = terminalCallFailure(e)
 			if errors.Is(e, terminalrelay.ErrUnavailable) || errors.Is(e, terminalrelay.ErrBusy) {
 				dispatched = false
 			}

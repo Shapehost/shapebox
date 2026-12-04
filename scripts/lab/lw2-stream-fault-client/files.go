@@ -16,7 +16,8 @@ import (
 //   - j2-stage: admit a PUT transfer, prepare it and stream the input, and stop
 //     at "prepared" (no Commit);
 //   - j2-commit: send Commit once and record the answer, typed refusal or not;
-//   - j2-status: read the transfer's control-plane phase.
+//   - j2-status: read the transfer's control-plane phase;
+//   - j2-release: send Release once and record the answer.
 func files(ctx context.Context, o options, out io.Writer) error {
 	c, e := userclient.Open(userclient.Config{Origin: o.origin, CAFile: o.ca, StateDirectory: o.state})
 	if e != nil {
@@ -51,11 +52,8 @@ func files(ctx context.Context, o options, out io.Writer) error {
 		}
 		emit(out, map[string]any{"stage": "prepared", "transfer_id": t.ID, "size": status.Descriptor.Size, "content_sha256": status.Descriptor.ContentSHA256, "guest_state": status.State})
 		return nil
-	case "j2-commit", "j2-status":
-		action := ""
-		if o.mode == "j2-commit" {
-			action = "commit"
-		}
+	case "j2-commit", "j2-status", "j2-release":
+		action := map[string]string{"j2-commit": "commit", "j2-status": "", "j2-release": "release"}[o.mode]
 		t, e := c.FileTransferAction(ctx, o.project, o.machine, o.transfer, action)
 		var api *userclient.APIError
 		if errors.As(e, &api) {

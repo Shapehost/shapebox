@@ -214,7 +214,7 @@ the mapping above, which is an inference.
 **Excluded:**
 - **Grant, preparation and acceptance expiry.** All were valid at 17:23:25: grant to :47.689,
   preparation to 17:32:14, acceptance to 17:37:31, policy to 21:17:13.
-- **The busy gate.** `ErrBusy` at `:248` comes before durable writes. Inspect's gate (`fleet.go:649`)
+- **The busy gate.** `ErrBusy` at `:248` comes before durable writes. Inspect's gate (`fleet.go:657`)
   is not on this route.
 - **Transport.** The client received an HTTP status.
 - **REV_S2's preflight-pin cause.** I.2 and I.3 passed; `preflight_digests distinct=1`; and the I.5
