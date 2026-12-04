@@ -175,6 +175,11 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 				t.Fatal(e)
 			}
 			current = *retry.ResumeCommand
+			// The node takes the resume grant before it claims the attempt; that
+			// records the attempt's command receipt, which Desired serves.
+			if _, e = s.AuthorizeResume(ctx, cert, retry.ID, current.SHA256()); e != nil {
+				t.Fatal("second attempt grant", e)
+			}
 		}
 	}
 	beforeCleanup := usageDisk()
