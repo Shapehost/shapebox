@@ -396,6 +396,12 @@ func TestRebootInventoryRefusesDeletedOwnerFamilyStates(t *testing.T) {
 			}
 			return RecoveryRefusalDeletedOwnerExecRetirement, retirement(owner) + "/nested"
 		}},
+		// A sibling the writer never names, not only its pending successor.
+		{"exec-retirement-sibling-file", func(t *testing.T, root, owner, head string, f *deletedFamilies) (string, string) {
+			raw, _ := os.ReadFile(filepath.Join(root, RebootDeletedExecRetirementPath(owner)))
+			write(t, root, retirement(owner)+"/other.json", raw)
+			return RecoveryRefusalDeletedOwnerExecRetirement, retirement(owner) + "/other.json"
+		}},
 		// The fence's own adapter still binds the closed state.
 		{"exec-retirement-foreign-generation", func(t *testing.T, root, owner, head string, f *deletedFamilies) (string, string) {
 			s := readState(t, root, owner)
