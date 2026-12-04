@@ -599,6 +599,134 @@ class Observation(Relocated):
         self.assertEqual(out.splitlines()[-1], 'complete=no incomplete=observer')
 
 
+TIMING_CK, TIMING_OP = '85953374cbc838f3298516bfaba61ff1', '8f6031a36244d5309715b25455eb6fdf'
+TIMING_STAGES = ('dispatch', 'lock_wait', 'admission', 'capture_prepare', 'pause', 'snapshot_create', 'capture_copy', 'publish',
+                 'source_exit', 'receipt')
+COMPLETED = dict(dispatch=3, lock_wait=0, admission=1, capture_prepare=12, pause=4, snapshot_create=11834, capture_copy=402, publish=9,
+                 source_exit=211, receipt=2)
+
+
+def timing_event(outcome='completed', stage='receipt', budget=29874, total=12478, stages=None, **extra):
+    """One helper checkpoint_suspend_timing line as REV_S5 logs it: log.Printf's prefix, then json.Marshal of
+    logCheckpointSuspendTiming's struct (field order kept, stages_ms keys sorted, grant_budget_ms omitted without a deadline)."""
+    doc = dict(version=1, event='checkpoint_suspend_timing', checkpoint_id=TIMING_CK, operation_id=TIMING_OP, command_sha256='5e' * 32,
+               outcome=outcome, stage=stage)
+    if budget is not None:
+        doc['grant_budget_ms'] = budget
+    stages = COMPLETED if stages is None else stages
+    doc.update(total_ms=total, stages_ms=dict(sorted(stages.items())) if isinstance(stages, dict) else stages)
+    doc.update(extra)
+    return '2026/11/23 10:12:30 ' + json.dumps(doc, separators=(',', ':'))
+
+
+def timing_fields(outcome='completed', stage='receipt', budget='29874', total='12478', stages=None, unlisted=0):
+    stages = COMPLETED if stages is None else stages
+    shown = ','.join('%s:%s' % (k, stages[k]) for k in TIMING_STAGES if k in stages)
+    return ('suspend_timing checkpoint_id=%s operation_id=%s outcome=%s stage=%s grant_budget_ms=%s total_ms=%s stages_ms=%s unlisted_stages=%d'
+            % (TIMING_CK, TIMING_OP, outcome, stage, budget, total, shown, unlisted))
+
+
+class SuspendTiming(Relocated):
+    """N8 of the G12 REV_S5 delta: the timing line is longer than LINE_MAX, so its fields follow it whole."""
+
+    def helper_section(self, out):
+        lines = out.splitlines()
+        return lines[lines.index('===JOURNAL unit=%s' % HELPER_UNIT) + 2:lines.index(next(l for l in lines if l.startswith('journal_end unit=%s ' % HELPER_UNIT)))]
+
+    def test_a_cut_timing_line_is_followed_by_its_fields_whole(self):
+        failed_stages = dict(dispatch=2, lock_wait=0, admission=1, capture_prepare=10, pause=3, snapshot_create=9981)
+        events = [timing_event(), timing_event('failed', 'snapshot_create', 29900, 9997, failed_stages), timing_event(budget=None)]
+        self.journal(HELPER_UNIT, ''.join(jline('2026-11-23T10:12:3%d.000000+00:00' % i, 'agents-cloud-helper[5890]', e) for i, e in enumerate(events)))
+        out = self.send().stdout
+        section = self.helper_section(out)
+        self.assertEqual(len(section), 6, section)
+        for i, e in enumerate(events):
+            # The journal line itself is exactly as before: redacted and cut at 400, snapshot_create lost.
+            self.assertGreater(len(e), 440)
+            cut = e[:400] + '...(+%d)' % (len(e) - 400)
+            self.assertEqual(section[2 * i], '2026-11-23T10:12:3%d.000000+00:00 agents-cloud-helper[5890] %s' % (i, cut))
+            self.assertNotIn('snapshot_create":', section[2 * i])
+        self.assertEqual(section[1], timing_fields())
+        self.assertEqual(section[3], timing_fields('failed', 'snapshot_create', '29900', '9997', failed_stages))
+        self.assertEqual(section[5], timing_fields(budget='absent'))
+        self.assertIn('snapshot_create:11834,', section[1])
+        self.assertIn('journal_end unit=%s printed=3 withheld=0' % HELPER_UNIT, out)
+        self.assertNotIn('5e' * 32, '\n'.join(section[1::2]))
+        self.assertEqual(out.splitlines()[-1], 'complete=yes')
+
+    def test_only_the_helper_unit_and_only_this_event(self):
+        line = jline('2026-11-23T10:12:30.000000+00:00', 'agents-cloud-helper[5890]', timing_event())
+        self.journal(UNIT, line)
+        self.journal(CP_UNIT, line)
+        other = timing_event().replace('checkpoint_suspend_timing', 'checkpoint_suspend_failure')
+        self.journal(HELPER_UNIT, ''.join(jline('2026-11-23T10:12:3%d.000000+00:00' % i, 'agents-cloud-helper[5890]', m) for i, m in enumerate(
+            [other, 'x ' + timing_event(), timing_event() + ' x', timing_event()[20:].replace('"version":1', '"version":2'),
+             '2026/11/23 10:12:30  ' + timing_event()[20:]])))
+        self.journal('kernel', jline('2026-11-23T10:12:30.000000+00:00', 'kernel', 'node-agent ' + timing_event()))
+        out = self.send().stdout
+        self.assertNotIn('suspend_timing ', out)
+        self.assertIn('journal_end unit=%s printed=5 withheld=0' % HELPER_UNIT, out)
+        # The bare JSON (no log prefix) and an unparsed journal line: only a parsed line of this unit counts.
+        self.journal(HELPER_UNIT, jline('2026-11-23T10:12:30.000000+00:00', 'agents-cloud-helper[5890]', timing_event()[20:]) + timing_event() + '\n')
+        section = self.helper_section(self.send().stdout)
+        self.assertEqual(section[1], timing_fields())
+        self.assertEqual(section[2:], ['~ ' + timing_event()[:400] + '...(+%d)' % (len(timing_event()) - 400)])
+
+    def test_values_outside_their_forms(self):
+        cases = [
+            (timing_event('done', 'Stage ' + SECRET, -1, True, dict(COMPLETED, snapshot_create='9', pause=3600001)),
+             timing_fields('<unlisted>', '<unlisted>', 'invalid', 'invalid', dict(COMPLETED, snapshot_create='invalid', pause='invalid'))),
+            (timing_event(stages=dict(COMPLETED, **{'token_' + SECRET: 1, 'x': 2}), checkpoint_id=SECRET.lower() + 'a' * 13,
+                          operation_id=TIMING_OP.upper()),
+             timing_fields(unlisted=2).replace(TIMING_CK, 'invalid').replace(TIMING_OP, 'invalid')),
+            (timing_event(total=3600000, stages={}), timing_fields(total='3600000', stages={}).replace('stages_ms=', 'stages_ms=none')),
+            (timing_event(stages=[1]), timing_fields(stages={}).replace('stages_ms=', 'stages_ms=invalid')),
+            (timing_event(budget=1.5, outcome=None, stage=['receipt'], checkpoint_id=None, operation_id=''),
+             timing_fields('<unlisted>', '<unlisted>', 'invalid').replace(TIMING_CK, 'null').replace(TIMING_OP, 'empty')),
+            ('2026/11/23 10:12:30 {"version":1,"event":"checkpoint_suspend_timing","stages_ms":{"snapshot_create":1}',
+             'suspend_timing invalid'),
+            ('{"version":1,"event":"checkpoint_suspend_timing","note":"x"}',
+             'suspend_timing checkpoint_id=absent operation_id=absent outcome=absent stage=absent grant_budget_ms=absent '
+             'total_ms=absent stages_ms=absent unlisted_stages=0'),
+        ]
+        self.journal(HELPER_UNIT, ''.join(jline('2026-11-23T10:12:%02d.000000+00:00' % i, 'agents-cloud-helper[5890]', m)
+                                          for i, (m, _) in enumerate(cases)))
+        out = self.send().stdout
+        section = self.helper_section(out)
+        self.assertEqual(section[1::2], [want for _, want in cases])
+        self.assertNotIn(SECRET.lower()[:6], '\n'.join(section[1::2]).lower())
+        self.assertEqual(out.splitlines()[-1], 'complete=yes')
+
+    def test_a_withheld_line_prints_no_fields(self):
+        for planted in ('Bearer ' + SECRET, 'token ' + SECRET + '7', '-----BEGIN', 'eyJhbGciOi.' + SECRET):
+            self.journal(HELPER_UNIT, jline('2026-11-23T10:12:30.000000+00:00', 'agents-cloud-helper[5890]',
+                                            timing_event(stages=dict(COMPLETED, **{planted: 1}))))
+            out = self.send().stdout
+            self.assertIn('2026-11-23T10:12:30.000000+00:00 agents-cloud-helper[5890] <withheld>', out, planted)
+            self.assertNotIn('suspend_timing ', out, planted)
+            self.assertIn('journal_end unit=%s printed=1 withheld=1' % HELPER_UNIT, out, planted)
+
+    def test_the_skipped_middle_stays_skipped_and_output_stays_bounded(self):
+        stamp = lambda i: '2026-11-23T10:1%d:%02d.%06d+00:00' % (i // 6000, i // 100 % 60, i)
+        self.journal(HELPER_UNIT, ''.join(jline(stamp(i), 'agents-cloud-helper[5890]', timing_event(total=i)) for i in range(1000)))
+        biggest = {k: 3600000 for k in TIMING_STAGES}
+        self.journal(UNIT, ''.join(jline(stamp(i), 'node-agent[1]', 'line %d %s' % (i, 'x ' * 400)) for i in range(1000)))
+        self.journal(CP_UNIT, ''.join(jline(stamp(i), 'cp[1]', 'line %d %s' % (i, 'x ' * 400)) for i in range(1000)))
+        out = self.send({'SINCE': SINCE, 'UNTIL': UNTIL, 'CHALLENGE': CHALLENGE}).stdout
+        lines = out.splitlines()
+        fields = [l for l in lines if l.startswith('suspend_timing ')]
+        self.assertEqual(fields, [timing_fields(total=str(i)) for i in list(range(150)) + list(range(950, 1000))])
+        self.assertIn('lines_skipped=800', lines)
+        self.assertIn('journal_end unit=%s printed=200 withheld=0' % HELPER_UNIT, lines)
+        self.assertLessEqual(len(lines), 1501)
+        self.assertTrue(all(len(l) <= 600 for l in lines))
+        self.assertEqual(lines[-1], 'complete=yes')
+        self.journal(HELPER_UNIT, jline(stamp(0), 'agents-cloud-helper[5890]', timing_event('replayed', 'capture_prepare', 3600000, 3600000, biggest)))
+        widest = [l for l in self.send().stdout.splitlines() if l.startswith('suspend_timing ')]
+        self.assertEqual(widest, [timing_fields('replayed', 'capture_prepare', '3600000', '3600000', biggest)])
+        self.assertLessEqual(len(widest[0]), 420)
+
+
 class SmokeJournal(Relocated):
     def values(self):
         return {'SINCE': SINCE, 'UNTIL': UNTIL, 'CHALLENGE': CHALLENGE}
