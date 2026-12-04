@@ -807,7 +807,9 @@ Items marked **[security design]** decide security properties.
      reach its nodes has one supported path: a new CA, then revoke, teardown and
      re-enrollment of every node before the expiry. Is that acceptable as the interim
      procedure, and who tracks each installation's date? The procedure is written, using
-     K2a's verify-only CA for the switch, but not drilled:
+     K2a's verify-only CA for the switch, and drilled in a container only (not on
+     installed hosts,
+     [report](../reports/ops36-node-ca-replacement-container-drill-2026-12-04.md)):
      [node CA replacement](../runbooks/node-ca-replacement.md).
 4. **[security design] How a new CA reaches nodes.** Operator-delivered by a node-local
    command (proposed; keeps "never fetch trust roots")? Or CP-delivered, signed by the old
