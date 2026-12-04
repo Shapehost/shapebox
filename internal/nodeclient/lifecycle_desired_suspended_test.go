@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 )
@@ -202,6 +203,7 @@ func TestLifecycleDesiredSuspendedRunningIsLoggedRateLimited(t *testing.T) {
 	running := runtimeStatusFixture(command)
 	var revision atomic.Int64
 	var present atomic.Bool
+	var helperCalls atomic.Int64
 	present.Store(true)
 	var mu sync.Mutex
 	paths := map[string]int{}
@@ -231,7 +233,13 @@ func TestLifecycleDesiredSuspendedRunningIsLoggedRateLimited(t *testing.T) {
 		}
 		s := running
 		return &s, nil
-	}, nil, nil)
+	}, func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PersistentStatus, error) {
+		helperCalls.Add(1)
+		return hostruntime.PersistentStatus{}, errors.New("unexpected start")
+	}, func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error) {
+		helperCalls.Add(1)
+		return hostruntime.PersistentStatus{}, errors.New("unexpected stop")
+	})
 	logs := captureSlog(t)
 	pass := func(step string, want int) {
 		t.Helper()
@@ -294,6 +302,9 @@ func TestLifecycleDesiredSuspendedRunningIsLoggedRateLimited(t *testing.T) {
 	c.mu.Unlock()
 	if kept {
 		t.Fatal("absent runtime kept its record")
+	}
+	if n := helperCalls.Load(); n != 0 {
+		t.Fatal("desired suspended reached the helper", n)
 	}
 	mu.Lock()
 	defer mu.Unlock()
