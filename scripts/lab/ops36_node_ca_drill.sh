@@ -16,12 +16,15 @@
 # AGENTS_CLOUD_TEST_DATABASE_URL must name that disposable database.
 # OPS36_OVERLAP_WAIT (seconds, default 330) is how long the drop-off check
 # waits after a forced rotation; OPS36_SKIP_CLIFF=1 skips the cliff phase.
+# OPS36_DIR (default /tmp/ops36-drill) and OPS36_RESTORED_DB (default
+# ops36_restored) let ops36_node_ca_drill_mutants.sh run it more than once.
 set -uo pipefail
 umask 077
 
 DSN=${AGENTS_CLOUD_TEST_DATABASE_URL:?disposable database required}
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
-D=/tmp/ops36-drill
+D=${OPS36_DIR:-/tmp/ops36-drill}
+TDB=${OPS36_RESTORED_DB:-ops36_restored}
 [ ! -e "$D" ] || { echo "drill directory exists" >&2; exit 2; }
 mkdir -m 700 -p "$D"/{bin,out,etc,tls,admin,tickets,nodes,backups,custody,archive}
 B=$D/bin O=$D/out CONFIG=$D/etc/control-plane.json
@@ -376,8 +379,8 @@ stop_cp
 if [ -n "$PGBIN" ] && [ -x "$PGBIN/psql" ]; then
   T=$D/target; mkdir -m 700 -p "$T"/{keys,receipt,etc}
   read -r ENC COLL CTYPE < <(sqlq "SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname=current_database()" | tr '\t' ' ')
-  step s7-createdb ok "target database" -- "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 "$DSN" -c "CREATE DATABASE ops36_restored TEMPLATE template0 ENCODING '$ENC' LC_COLLATE '$COLL' LC_CTYPE '$CTYPE'"
-  TDSN=$(printf '%s' "$DSN" | sed 's#/agents_cloud_test?#/ops36_restored?#')
+  step s7-createdb ok "target database" -- "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 "$DSN" -c "CREATE DATABASE $TDB TEMPLATE template0 ENCODING '$ENC' LC_COLLATE '$COLL' LC_CTYPE '$CTYPE'"
+  TDSN=$(printf '%s' "$DSN" | sed "s#/[^/?]*?#/$TDB?#")
   printf '%s\n' "$TDSN" >"$T/etc/db-url"; chmod 600 "$T/etc/db-url"
   tcfg() { # FILE ACTIVE_CERT ACTIVE_KEY [VERIFY]
     {
