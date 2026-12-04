@@ -1164,14 +1164,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	// pool sets of completed restricted warm resumes, and (CKP-106) the
 	// partial journal and released set of a resume closed by its bound
 	// retirement or ordinary terminal receipt.
-	closed := map[string]inventoryResumeClosure{}
-	for id := range history.retired {
-		closed[id] = inventoryResumeClosure{receipt: base + "persistent-checkpoints/" + id + ".resume-retired.json"}
-	}
-	for id := range ordinary.terminals {
-		closed[id] = inventoryResumeClosure{receipt: base + "persistent-checkpoints/" + id + ".ordinary-terminal.json", launched: true}
-	}
-	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed, closed)
+	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed, inventoryResumeClosures(owner, history.retired, ordinary.terminals))
 	if e != nil {
 		return e
 	}

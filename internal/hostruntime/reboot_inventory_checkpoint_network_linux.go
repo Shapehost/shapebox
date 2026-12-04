@@ -92,6 +92,21 @@ type inventoryResumeClosure struct {
 	launched bool
 }
 
+// inventoryResumeClosures names, by resume ID, the bound receipt that
+// closed each of owner's resumes that did not complete: the adapters' bound
+// retirements (never launched) and ordinary terminal recoveries (launched).
+func inventoryResumeClosures(owner RecoveryOwnerProfile, retired map[string]CheckpointResumeRetirementResult, terminals map[string]OrdinaryResumeRecoveryResult) map[string]inventoryResumeClosure {
+	base := "fleet/" + owner.OwnerOperationID + "/persistent-checkpoints/"
+	closed := map[string]inventoryResumeClosure{}
+	for id := range retired {
+		closed[id] = inventoryResumeClosure{receipt: base + id + ".resume-retired.json"}
+	}
+	for id := range terminals {
+		closed[id] = inventoryResumeClosure{receipt: base + id + ".ordinary-terminal.json", launched: true}
+	}
+	return closed
+}
+
 // inventoryClosedJournal is the journal entry of a closed resume.
 type inventoryClosedJournal struct {
 	inventoryResumeClosure

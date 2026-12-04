@@ -477,6 +477,10 @@ func TestRebootInventoryCheckpointNetworkClosedResumeRules(t *testing.T) {
 		// A launched resume always wrote its request, and its set binds
 		// its prepared runtime.
 		{"terminal_without_journal", true, nil, []string{"intent", "staged", "released"}, nil, RecoveryRefusalCheckpointNetworkRecord, "request"},
+		// The closed resume's set is its owner's: a foreign route refuses.
+		{"terminal_foreign_route", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			k.routes[k.id] = RecoveryFleetRoute{Owner: strings.Repeat("e", 32), NetworkMode: "restricted_ipv4_egress"}
+		}, RecoveryRefusalRestoreNetworkRecord, "pool:released"},
 		{"terminal_without_prepared", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) { delete(k.prepared, k.id) }, "", "retained inventory network prepared provenance"},
 		{"terminal_foreign_prepared", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
 			p := k.prepared[k.id]
@@ -595,6 +599,49 @@ func TestRebootInventoryCheckpointNetworkClosedResumeRules(t *testing.T) {
 		_, err := k.inspect()
 		checkpointNetworkRefusal(t, err, RecoveryRefusalCheckpointNetworkRecord, k.path("request"))
 	})
+}
+
+// The closure map names each bound receipt with its launch: a retirement
+// never launched, an ordinary terminal recovery did (CKP-106).
+func TestRebootInventoryResumeClosures(t *testing.T) {
+	owner := RecoveryOwnerProfile{OwnerOperationID: strings.Repeat("b", 32)}
+	retired, terminal := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	got := inventoryResumeClosures(owner, map[string]CheckpointResumeRetirementResult{retired: {}}, map[string]OrdinaryResumeRecoveryResult{terminal: {}})
+	base := "fleet/" + owner.OwnerOperationID + "/persistent-checkpoints/"
+	want := map[string]inventoryResumeClosure{
+		retired:  {receipt: base + retired + ".resume-retired.json"},
+		terminal: {receipt: base + terminal + ".ordinary-terminal.json", launched: true},
+	}
+	if len(got) != len(want) || got[retired] != want[retired] || got[terminal] != want[terminal] {
+		t.Fatalf("closures %+v, want %+v", got, want)
+	}
+	if len(inventoryResumeClosures(owner, nil, nil)) != 0 {
+		t.Fatal("closures without receipts")
+	}
+}
+
+// A completed resume's journal binds through its result even beside a
+// closure (which the adapters never accept together, CKP-106): the proof
+// is the result's, not a receipt's.
+func TestRebootInventoryCheckpointNetworkCompletedBesideClosure(t *testing.T) {
+	k := newCheckpointNetworkCase(t)
+	k.setPool(k.id, "intent", "staged", "activation-intent", "active", "released")
+	receipt := "fleet/" + k.owner + "/persistent-checkpoints/" + k.id + ".ordinary-terminal.json"
+	k.closed = map[string]inventoryResumeClosure{k.id: {receipt: receipt, launched: true}}
+	s, err := k.inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := false
+	for _, e := range s.edges {
+		if e.From == receipt {
+			t.Fatalf("receipt edge %+v beside a completed resume", e)
+		}
+		resumed = resumed || (e.From == "fleet/"+k.owner+"/persistent-checkpoints/"+k.id+".resumed.json" && e.To == k.path("active"))
+	}
+	if !resumed {
+		t.Fatal("completed resume not bound to its result")
+	}
 }
 
 // otherResume is k's resume command and proof for another resume
