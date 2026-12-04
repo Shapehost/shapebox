@@ -11453,6 +11453,16 @@ which this section does not change.
   It carries `console_tail_linux.go` ([N1](#human-inputs-and-decisions-for-rev_s5))
   and one test-only path under `internal/httpapi/` (freeze check 3).
 - Not started: step 1 onwards, and every lab action of the ⁗ windows.
+- **Status (4 December):** steps 0, 0b, 1, 2 and 3 are done, as the status
+  notes in the [order table](#rev_s5-order-and-dependencies) record: M-D
+  passed (#883), m-d part L passed (#903), #888 merged, **`REV_S5` is frozen
+  as `209328d6`**, and the G12 delta #891 merged with APPROVE WITH
+  CONDITIONS. lab02's accepted boot is now `629495c4…` (step 7's status).
+  Open, not a freeze condition: `namespacePresent` and lab02's iproute2
+  6.1.0, which prints nothing (not `[]`) for `ip -j netns list` when no
+  namespace exists
+  ([G12 open item](../reports/m5-rev-s5-g12-delta-2026-12-03.md#open-item-does-not-block-the-freeze-namespacepresent-on-lab02s-iproute2));
+  its analysis PR is pending.
 
 | Item | Name used here |
 | --- | --- |
@@ -11770,17 +11780,17 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
-| 0 | **M-D**: the abandon teardown of the W2‴ install that W5‴ left stuck, exactly as its [section](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) says ([M-D.0](#m-d0-before-the-window-no-lab-access), [M-D.1–M-D.7](#m-d1m-d7-run-one-window-same-boot-c1613882)). It runs on A4 with the REV_S4 payloads, and `REV_S5` does not gate it (M-D.0 item 3). **Deadline: M-D.6 completes before `d7_plus_9d` = 2026-12-09T15:39:45Z** (M-D.0 item 4). A.P runs under the user's item 5 ([lab01 rule](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5)). **Stopped at M-D.4 on 1 December** ([status](#m-d-status-1-december)) | first run, then [resumed](#m-d-resume-after-the-r4-argument-fix-1-december) without a second revoke | #875 merged (**done**); its combined pins PR #878 merged `1bb2ed7c` (**done**); for the resume, the r4 argument fix #885 (merged `48b5191f`) and its pins PR #886 (merged `38e129e6`); boot `c1613882…`, helper PID 54105 and cgroup inode 24035 unchanged (M-D.0 item 2) | resumed window about 1 h |
-| 0b | **m-d purge, part L**, after M-D.7: the `m-d` binding PR ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)), its pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-d`, one run). **Part M** (`m5-lab02-install-20261130/private` on the Mac) is step 8b: M5-H9(c) allows it only once the REV_S5 reinstall has started from fresh keys and sessions, as with m-c. **Status (3 December):** the binding merged as `1127d764` (#889); its pins PR filled `PURGE_SHA` `75e00db2…` and the M5-H9 rows (`AWAITING` false), so part L is one run | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
-| 1 | **The fix PR** (`codex/rev-s5-transition-launch` into `release/m5-rev-s5-base`) merges after its independent review, with its runs recorded: gofmt, vet, build, the targeted tests, D3, mutants on the adapted hunks | new | the coordinator's composition decision (**given**) | review 0.5–1 d |
-| 2 | **Freeze `REV_S5`**: the merge commit of step 1, with the [four freeze checks](#rev_s5-and-rev_t5) | new | 1 | 15 min |
-| 3 | **G12 delta review `REV_S4..REV_S5`** ([what it reviews](#what-the-g12-rev_s5-delta-reviews)), including the CKP-12 CP-gap behaviour and the console tail | new, delta only | 2 | 0.5–1 d (the 19 hostruntime groups, two cold reproductions, D3, the re-reads, the review) |
+| 0 | **M-D**: the abandon teardown of the W2‴ install that W5‴ left stuck, exactly as its [section](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november) says ([M-D.0](#m-d0-before-the-window-no-lab-access), [M-D.1–M-D.7](#m-d1m-d7-run-one-window-same-boot-c1613882)). It runs on A4 with the REV_S4 payloads, and `REV_S5` does not gate it (M-D.0 item 3). **Deadline: M-D.6 completes before `d7_plus_9d` = 2026-12-09T15:39:45Z** (M-D.0 item 4). A.P runs under the user's item 5 ([lab01 rule](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5)). **Stopped at M-D.4 on 1 December** ([status](#m-d-status-1-december)). **Status (4 December):** the resumed M-D **passed** M-D.1′–M-D.7 on 1 December ([report](../reports/m5-lab02-md-2026-12-01.md), #883) | first run, then [resumed](#m-d-resume-after-the-r4-argument-fix-1-december) without a second revoke | #875 merged (**done**); its combined pins PR #878 merged `1bb2ed7c` (**done**); for the resume, the r4 argument fix #885 (merged `48b5191f`) and its pins PR #886 (merged `38e129e6`); boot `c1613882…`, helper PID 54105 and cgroup inode 24035 unchanged (M-D.0 item 2) | resumed window about 1 h |
+| 0b | **m-d purge, part L**, after M-D.7: the `m-d` binding PR ([binding](#m5-h9-for-m-d-the-m-d-purge-binding)), its pins PR (new `PURGE_SHA`), then part L (`TEARDOWN=m-d`, one run). **Part M** (`m5-lab02-install-20261130/private` on the Mac) is step 8b: M5-H9(c) allows it only once the REV_S5 reinstall has started from fresh keys and sessions, as with m-c. **Status (3 December):** the binding merged as `1127d764` (#889); its pins PR filled `PURGE_SHA` `75e00db2…` and the M5-H9 rows (`AWAITING` false), so part L is one run. **Status (4 December):** part L **passed** on 2026-12-03, gate reopened 23:59Z, on boot `629495c4…`: plan `c7d5249b…`, receipt `8ddd9242…`, 9 removed, L.6 `secret_matches=0` (report: PR #903). Part M stays step 8b | new | 0 | binding 2–3 h, pins 1 h, part L 30 min |
+| 1 | **The fix PR** (`codex/rev-s5-transition-launch` into `release/m5-rev-s5-base`) merges after its independent review, with its runs recorded: gofmt, vet, build, the targeted tests, D3, mutants on the adapted hunks. **Status (3 December):** #888 merged as `209328d6` (merge commit, 22:53:01Z) after its independent review rv888: the full `internal/hostruntime` run (recorded complete, [G12 G7](../reports/m5-rev-s5-g12-delta-2026-12-03.md)), D3 PASS, 16/16 mutants killed | new | the coordinator's composition decision (**given**) | review 0.5–1 d |
+| 2 | **Freeze `REV_S5`**: the merge commit of step 1, with the [four freeze checks](#rev_s5-and-rev_t5). **Status (3 December, coordinator freeze record): `REV_S5` FROZEN = `209328d6618d8d6483592f865946e9ef4307084a`.** The four freeze checks hold: `^1` = `1931f0d5…`, `^2` = `eeb3e6c0…` (the reviewed head), tree `3720ee00…` = `eeb3e6c0`'s | new | 1 | 15 min |
+| 3 | **G12 delta review `REV_S4..REV_S5`** ([what it reviews](#what-the-g12-rev_s5-delta-reviews)), including the CKP-12 CP-gap behaviour and the console tail. **Status (4 December):** merged as #891 (`21c01dd7`, [report](../reports/m5-rev-s5-g12-delta-2026-12-03.md)), **APPROVE WITH CONDITIONS**. The W1⁗ required values (G4, reproduced cold again from `209328d6` by rv891): `control-plane` `d376d41e…`, `control-plane-recovery` `0da52c66…`, `guest-agent` `656c6a33…` (reused, B.3 skipped), `node-agent` (`HELPER_A5`) `855d0e2e…`, `vmctl` `3ffc35b3…`. Conditions 3 and 4 are the coordinator's [N1 and N8 decisions](#human-inputs-and-decisions-for-rev_s5); condition 5 is the [N9–N12 notes](#journal-lines-under-rev_s5) | new, delta only | 2 | 0.5–1 d (the 19 hostruntime groups, two cold reproductions, D3, the re-reads, the review) |
 | 4 | **G9 `REV_T5`** (the DO-NOT-MERGE PR on `REV_S5`), then **W1⁗ B.2** on the Mac: build and sign A5 (`REV_S5`) and B5 (`REV_T5`), and rebuild `vmctl-darwin` from `REV_S5` (new `RA`/`V`). Mac only, disposable keys; nothing reaches lab02 before step 5, and B.2's output is discarded if M5-H2 is refused (the REV_S4 coordinator rule). **B.3 is skipped** ([reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s5)) | redo (marker reused byte for byte) | 2 | `REV_T5` 15 min; B.2 1–1.5 h |
 | 4b | **The helper-pair audit `docs/runbooks/m5-helper-pair-audit-rev-s5.md`**, in the form of [the REV_S4 audit](m5-helper-pair-audit-rev-s4.md): A5.1 revisions and checks, A5.2 cold reproduction twice on the lab host (`HELPER_A5`, `HELPER_B5`, which B.2's `bin/node-agent` rows must equal), A5.3 the marker-only diff and the binary analysis, A5.4 what the M5-H2 approver checks. Its **`audit_evidence_sha256`** is the file's SHA-256 at its commit. The REV_S4 audit stays byte-identical at `7f7d3c99…`, because the W1‴–W5‴ reports and the install test until step 6b bind it | redo (every hash new) | 2, 4 (in parallel with 3) | 2–3 h incl. review |
 | 5 | **M5-H2: HUMAN STEP, the user's approval** ([question](#human-inputs-and-decisions-for-rev_s5)). The user approves `REV_T5`, `HELPER_A5`/`HELPER_B5`, the REV_S5 audit with its `audit_evidence_sha256`, and the carried E.4 rule for W3⁗–W6, having read A5.4 and the step 3 verdict. It is quoted verbatim in the W1⁗ report. The W5⁗ I.1 policy uses this hash, never `7f7d3c99…` or an earlier one. **Hard gate:** it is not asked before step 3's runs are recorded complete | redo | 3, 4b | the user's time |
 | 6 | **W1⁗ C.2**: verify both releases on lab02 as `release-m3-<REV_S5_8>-<DAY1⁗>` and `release-m3-<REV_T5_8>-<DAY1⁗>`. The W1⁗ report records the release bindings, `manifest_cmp=0` and the guest-agent reuse check. **C.2 runs after M-D.7, or before the resumed M-D's M-D.4 by the coordinator's decision, never in between** ([why](#when-w1-c2-may-run-relative-to-m-b); that read must be repeated at the r4 source the resumed M-D stages, not `81e50b69`, before C.2 goes first) | redo | 5; also 0 | C.2 45 min; W1⁗ report PR 1–2 h |
 | 6b | **REV_S5 value re-pins** ([below](#rev_s5-value-re-pins)) and their pins PR, **including the G3 re-pin** (new `TOOL_SHA`) and the release-N follow-up that forbids A5 and B5 | redo | 6 | 2–3 h incl. review; pins 1 h |
-| 7 | **Gate before W2⁗** (no lab action). All of these hold: M-D.7 passed; m-d part L passed; the lab02 boot is still `c1613882…` (a reboot needs a new coordinator review, [reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s5)); step 6b's pins PR merged; the M5-H5 A.P approval (the user's item 5) is in force; the lab host's free space is plausible against the [A.P arithmetic](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5); if the console tail is in `REV_S5`, its r4 treatment is decided | — | 0, 0b, 6b | — |
+| 7 | **Gate before W2⁗** (no lab action). All of these hold: M-D.7 passed; m-d part L passed; the lab02 boot is still `c1613882…` (a reboot needs a new coordinator review, [reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s5)); step 6b's pins PR merged; the M5-H5 A.P approval (the user's item 5) is in force; the lab host's free space is plausible against the [A.P arithmetic](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5); if the console tail is in `REV_S5`, its r4 treatment is decided. **Status (4 December):** M-D.7 and m-d part L passed; the console tail's treatment is decided (N1). Boot `c1613882…` is retired. After the lab host reboots of 2026-12-03, the coordinator's written review accepted boot `629495c4-9033-4325-9a62-40d07e9e9bba` (lab02 was shut off and started with `virsh start`, not rebooted from our side), and this condition now names that boot | — | 0, 0b, 6b | — |
 | 8 | **W2⁗** fresh install (D) from A5 with the new `TOOL_SHA`. A.P first, under item 5. New day `DAY2⁗`, different from `20261120`, `20261122`, `20261127` and `20261130`. New evidence directory `m5-lab02-install-<DAY2⁗>` with its own key, sessions and ticket. The node is Ready at D.7, which starts the [REV_S5 time bound](#rev_s5-time-bound) | redo | 7 | 1 h |
 | 8b | **m-d part M** on the Mac, after W2⁗'s D.8 (the M5-H9(c) precondition) | new | 8, 0b | 15 min |
 | 9 | **r4 success-path binding** for the W2⁗ install, in the [REV_S4 step 9](#rev_s4-step-9-r4-binding-of-the-w2-install-30-november) form: `InstallM5<DAY2⁗>` = `CurrentM5`, new frozen copies `install-m5-<DAY2⁗>/`, `TestM5InstallInputsAreFrozen` strict again, the W3⁗–W5⁗ values pending. `InstallM520261130` and `InstallM5W5pppAbandon` stay as records. Its route-account shape is whichever of r4's three W2⁗'s receipt shows. It also binds the console tail decision, if any | new | 8, 0 | 2–3 h incl. review (in parallel with W3⁗) |
@@ -11830,6 +11840,14 @@ The path grows if:
 
 The M-D deadline (2026-12-09T15:39:45Z) is about 8 days away and is not on
 the critical path.
+
+**Status (4 December).** The teardown chain is done. The resumed M-D passed
+M-D.1′–M-D.7 on 1 December, on boot `c1613882…`
+([report](../reports/m5-lab02-md-2026-12-01.md), #883), before the
+2026-12-09T15:39:45Z deadline. m-d part L passed on 2026-12-03 (report:
+PR #903). Step 0b no longer waits; step 7 waits only for the release chain
+([order table](#rev_s5-order-and-dependencies)). The critical-path estimate
+above is the 1 December one.
 
 ### What is reused, and the checks that allow it (REV_S5)
 
@@ -12038,6 +12056,40 @@ expects them. Anywhere else they are a deviation, reported with the step:
 | `checkpoint_suspend_timing` (JSON) | helper | each suspend: E.4, K.1 |
 | `checkpoint_transition_resume_failure` (JSON) with `operation_id=<TRANSITION_OP>`, and the node's `checkpoint_resume_failure_cause … attempt_kind=transition phase=prepare\|launch …` and `checkpoint_resume_failure_report` | helper, node | only with a refused I.5 ([W5⁗ I.5 plan](#w5-i5-under-rev_s5-one-more-refusal-of-the-ckp-108-kind)) |
 | `checkpoint_resume_failure_cause … cause=unavailable` | node | never on `REV_S5` (both helpers send a cause): a deviation |
+
+**Notes from the G12 REV_S5 delta** (condition 5; N9–N12 of the
+[report](../reports/m5-rev-s5-g12-delta-2026-12-03.md), #891). They record
+what its re-reads 3, 5 and 8 found. The table above and the
+[W5⁗ I.5 plan](#w5-i5-under-rev_s5-one-more-refusal-of-the-ckp-108-kind)
+are not edited; read them with these notes:
+- **N9, `cause=unavailable`.** The table's "never on `REV_S5`" is too strong.
+  The line can legitimately appear when the helper refused before its manager
+  (an ordinary resume's 400 or 403), or when the helper call itself failed
+  (socket, transport, deadline). No `checkpoint_resume_failure_report`
+  follows it. It stays a deviation, reported with the step, not a stop.
+- **N10, the daemon at I.5 settlement** (`REV_S4` behaviour, unchanged). No
+  daemon worker takes a transition terminal or disposal from the CP, but the
+  restored node daemon re-flushes a node-journal record with a helper result
+  of either phase, so it can complete a journaled I.5 terminal or disposal.
+  The I.5 plan's "No daemon worker takes it" (step 3) holds only for
+  CP-offered work. The
+  [daemon pass rule](#pass-rule-for-a-delivery-the-daemon-can-also-execute)
+  applies to steps 3 and 4 alike, which answers step 4's open question.
+- **N11, what the CKP-12 lines can show.** A transition prepare refused at
+  the helper's configuration or grant check (`transition_validation`,
+  `transition_authority`) sends the cause header but leaves **no** helper
+  journal line; the node's `checkpoint_resume_failure_cause` line is then
+  the only record. And `node-journal.sh` cuts lines at 400 characters: the
+  helper's `checkpoint_transition_resume_failure` line is about 345
+  characters plus its `message`, so a message near the 96-byte cap is cut.
+  `phase`, `stage` and `class` come before `message` and survive. The
+  node's cause line carries the same `message` and is about 13 characters
+  shorter.
+- **N12, the console tail of a refused launch.** The tail is opened before
+  the before-spawn guard, so a CKP-108 refusal at I.5 leaves an empty
+  `/var/lib/agents-cloud-helper/console/<owner>/<TRANSITION_OP>.log`. It is
+  outside every ownership family, so `never_launched` neither sees nor needs
+  it. If read, it is recorded as expected. N1's r4 treatment covers it.
 
 ### W5⁗ I.5 under REV_S5: one more refusal of the CKP-108 kind
 
@@ -12271,12 +12323,26 @@ records that reading. **Reminder: after W6, the last lab window, the user
 turns the deviation off with `sudo pmset -a disablesleep 0`.** No agent runs
 it.
 
+**Status (4 December):** the Mac's `pmset` `SleepDisabled` reads 0, so
+windows use the runbook's own A.1 form unless the user restores the
+deviation (m-d part L did so by the coordinator's decision, PR #903).
+
 **Decided (the coordinator, 1 December, under the user's delegation):**
 - `REV_S5` = `REV_S4` `1931f0d5` plus the helper- and node-only backports
   listed above;
 - no control-plane migration: the CP refuses the node's cause report, and the
   cause stays in the helper journal and the response header;
 - the C5 port is in `REV_S5` (rv851).
+
+**Decided (the coordinator, 3 December, about 15:19Z; G12 conditions 3 and 4,
+[report](../reports/m5-rev-s5-g12-delta-2026-12-03.md)):**
+- **N1: keep the console tail in `REV_S5`.** W6's r4 archives and removes
+  `/var/lib/agents-cloud-helper/console`, bound in step 9.
+- **G12 N8** (every `checkpoint_suspend_timing` line is longer than
+  `node-journal.sh`'s 400 characters and is cut before
+  `stages_ms.snapshot_create`): **no product change.** The observation
+  script is fixed, with its pins, and S2 records `snapshot_create=cut`,
+  before W3⁗ E.4.
 
 **New decisions:**
 
