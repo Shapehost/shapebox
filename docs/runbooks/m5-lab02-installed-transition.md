@@ -10317,13 +10317,14 @@ that separate test, so filling the rows changes neither pinned file. These rows
 are outside the G5/G11b table, so no other pin changes.
 
 The N8 change (the `suspend_timing` line, G12 REV_S5 delta N8) changed both
-files after `5314712c…`/`be094c58…`, so both rows are `<pinned at merge>` and
-`AWAITING` is true again until its pins PR fills them from its merge.
+files after `5314712c…`/`be094c58…`; its pins PR filled both rows from its
+merge commit `3a7b1650` (PR #911; `AWAITING` is false again; while it was true
+both rows were `<pinned at merge>`).
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `3320aabc86f0ea61f4c873a2946849921fae1d017d9df8603558eed590b5798b` |
+| `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `4c8ed4bbfd2e21f4c915fcf089bcf9cd6cf56b7fe23343ea620a940256f93a54` |
 
 ## Node unit reset-failed and start (M-B attempt-2 route 2, 23 November)
 
