@@ -7,8 +7,10 @@ asked for one labci sweep over five old test-infrastructure rows:
 [TST-015](../security/findings-register.md#tst-015),
 [TST-025](../security/findings-register.md#tst-025) and
 [TST-030](../security/findings-register.md#tst-030). None of the five reproduces on the current
-base. Two have a fixing commit already in the base, and the other two do not reproduce in a
-4 GiB container. The sweep found one new flaky test, registered as
+base. Two (TST-015, TST-025) have a fixing commit already in the base. TST-012 matches the
+mechanism of a fix in the base, but its original log is not in the repository, so the match is
+by mechanism, not by log line. The other two (TST-003, TST-030) do not reproduce in a 4 GiB
+container; the cause of TST-030 is not confirmed. The sweep found one new flaky test, registered as
 [TST-136](../security/findings-register.md#tst-136).
 
 ## Environment
