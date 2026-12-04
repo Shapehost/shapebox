@@ -146,3 +146,40 @@ func TestPublishReplayRefusesProvenanceMismatch(t *testing.T) {
 		t.Fatal("refused replay changed the store")
 	}
 }
+
+// Same uid, other group, on the directory or one object: only the provenance
+// identity notices it, on the prepared retirement's own descriptors too.
+func TestPreparedRetirementRefusesGroupChange(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("chown needs root")
+	}
+	for _, name := range []string{"directory", StateFileName, manifestFileName} {
+		t.Run(name, func(t *testing.T) {
+			s, root, m := publishedSourceExited(t)
+			ctx := context.Background()
+			owner, fresh, e := s.ClaimResume(ctx, m.CheckpointID, m.SHA256(), resumeIdentity(m), m.Compatibility)
+			if e != nil || !fresh {
+				t.Fatal("ClaimResume", e)
+			}
+			path := filepath.Join(root, m.CheckpointID)
+			if name != "directory" {
+				path = objectPath(root, m, name)
+			}
+			if e := os.Chown(path, os.Geteuid(), os.Getegid()+1); e != nil {
+				t.Fatal(e)
+			}
+			before := storeTree(t, root)
+			p, e := s.PrepareUnlaunchedRetirement(ctx, m, owner)
+			if e == nil {
+				p.Close()
+				t.Fatal("PrepareUnlaunchedRetirement accepted a group change")
+			}
+			if !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatalf("PrepareUnlaunchedRetirement: %v, want ErrRecoveryRequired", e)
+			}
+			if after := storeTree(t, root); !equalTrees(before, after) {
+				t.Fatal("refusal changed the store")
+			}
+		})
+	}
+}
