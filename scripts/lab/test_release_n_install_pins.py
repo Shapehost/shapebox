@@ -61,14 +61,14 @@ ANDROID_FILE_PINS = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.js
 # checked both ways: the frozen spelling is gone and every behaviour-preserving
 # spelling is present.
 #
-# The pin is the M5 runbook's row: G3 re-pinned for release A4 by REV_S4 step 6b
-# (#799, merged 254175f3). The A2 pin 43dc5494 failed two source-drift tests (#587's
+# The pin is the M5 runbook's row: G3 re-pinned for release A5 by REV_S5 step 6b
+# (#909, merged 160d0404). The A2 pin 43dc5494 failed two source-drift tests (#587's
 # observer argument, R6 in docs/runbooks/m5-rev-s-review.md E8; #657's NetworkRebind
 # guard). Since REV_S3 step 6b (#623, 9869f64f) G3's test binds both spellings, so at
-# this pin it runs 74 tests and fails none, and the allow-list is empty.
+# this pin it runs 75 tests and fails none, and the allow-list is empty.
 G3_TEST = 'scripts/lab/test_m5_lab02_install.py'
-G3_TEST_PIN = 'dfa26a4298da6c75727bbea649f331475abb7d37c7be0870ed8d9853a6cfd010'
-G3_TEST_COUNT = 74
+G3_TEST_PIN = 'c93e8daf29af6dbb8c65fb9f9b37f1fb2a1d89dc8667b363aacc638c6b59c184'
+G3_TEST_COUNT = 75
 G3_SOURCE_DRIFT = {}
 
 

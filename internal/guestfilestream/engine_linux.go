@@ -333,7 +333,7 @@ func (s *session) inspect(abandon func(*Command) bool) (Status, bool, error) {
 	}
 	out, e := s.status()
 	if e != nil || out.State == "absent" {
-		return out, false, e
+		return out, false, explain(s.root, s.command.TransferID, e)
 	}
 	hurt, e := damaged(s.root, s.command.TransferID)
 	return out, hurt, e
@@ -530,7 +530,7 @@ func (s *session) capacity() error {
 		state, e := other.status()
 		unix.Close(fd)
 		if e != nil {
-			return e
+			return explain(s.root, v.Name(), e)
 		}
 		if state.State != "released" && state.State != "committed" {
 			return ErrCapacity
@@ -962,8 +962,9 @@ func (e *Engine) Release(ctx context.Context, c Command) (Receipt, error) {
 // deadline. An ambiguous commit or replaced inode remains held for recovery.
 // A transfer directory without a readable intent is repaired instead (see
 // repair): never-effective entries are moved aside once no command or an
-// expired one claims them. One transfer's failure does not stop the others;
-// Sweep returns every failure joined.
+// expired one claims them. Then it prunes the quarantine (see
+// pruneQuarantine). One transfer's failure does not stop the others; Sweep
+// returns every failure joined.
 func (e *Engine) Sweep(ctx context.Context, now time.Time) error {
 	if ctx == nil || now.IsZero() {
 		return ErrInvalid
@@ -992,6 +993,9 @@ func (e *Engine) Sweep(ctx context.Context, now time.Time) error {
 		if err != nil {
 			failures = append(failures, err)
 		}
+	}
+	if err = e.pruneQuarantine(ctx, now); err != nil {
+		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
 }
