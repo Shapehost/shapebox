@@ -2741,7 +2741,7 @@ passed explicitly in the payload, and an empty or other value refuses.
 
 | Input | Decision | How it runs |
 | --- | --- | --- |
-| **M5-H7** | **revoke** | After K.4 and before M.3, over the W6 tunnel as the administrator, exactly once: `"$V" user node-revoke "${C[@]}" "${A[@]}" --node e316599210fc843bb25cb386148ce1d0 --confirm e316599210fc843bb25cb386148ce1d0 > "$E/node-revoke.json"` (the W2‴ install's node, `InstallM520261130.ReservedNodeID`, since REV_S4 step 9; the first install's `d4d897ac…` was revoked at M-A.2, the W2′ install's `4f11d9de…` at M-B and the W2″ install's `0eabb6ed…` at M-C, and none is named again), then `"$V" user nodes "${C[@]}" "${A[@]}" > "$E/nodes-revoked.json"` (`Revoked`). The node agent exits 77 (#472); `observe-state.sh` shows the node unit `inactive/dead`. M.3 passes `REVOCATION=revoked`; r4's plan requires `Result=success`, `NRestarts=0`, `revoked.json` naming the node, and either `ExecMainStatus=77` or systemd's collected form (no exec status at all: the disabled, unreferenced unit is garbage-collected after it stops, as M-A saw; [r4 revision](#r4-revision-after-the-m-a-refusal-22-november)) |
+| **M5-H7** | **revoke** | After K.4 and before M.3, over the W6 tunnel as the administrator, exactly once: `"$V" user node-revoke "${C[@]}" "${A[@]}" --node 4ba417f76dbd9104c07deb8793d80490 --confirm 4ba417f76dbd9104c07deb8793d80490 > "$E/node-revoke.json"` (the W2⁗ install's node, `InstallM520261204.ReservedNodeID`, since [REV_S5 step 13](#rev_s5-step-13-the-w6-r4-pin-pr-4-december); the first install's `d4d897ac…` was revoked at M-A.2, the W2′ install's `4f11d9de…` at M-B, the W2″ install's `0eabb6ed…` at M-C and the W2‴ install's `e3165992…` at M-D.2, and none is named again; `TestM5W6RevokeTargetIsTheBoundNode`), then `"$V" user nodes "${C[@]}" "${A[@]}" > "$E/nodes-revoked.json"` (`Revoked`). The node agent exits 77 (#472); `observe-state.sh` shows the node unit `inactive/dead`. M.3 passes `REVOCATION=revoked`; r4's plan requires `Result=success`, `NRestarts=0`, `revoked.json` naming the node, and either `ExecMainStatus=77` or systemd's collected form (no exec status at all: the disabled, unreferenced unit is garbage-collected after it stops, as M-A saw; [r4 revision](#r4-revision-after-the-m-a-refusal-22-november)) |
 | **M5-H8** | **drop after a verified dump** | M.3 passes `DATABASE=drop`. r4's step 07 writes the custom-format dump through an owned partial, verifies its table of contents against the plan's catalog and only then drops the database and role (step 08); the dump stays in `<Stage>/state/database.dump` (root-only), and M.6's `teardown-observe.sh` must show it readable (`DUMP_UNREADABLE` absent) and no `ac_m5_%` database |
 | **M5-H9** | **archive, then purge** | r4 archives (the anchors and `lab-fs`) and purges nothing; its receipt says so. The purge of the archived secrets (node identity key and certificate, server CA key, execution key, database URL, the bootstrap token and session profiles in `$P`) is a **separate reviewed tool after M.6**, as H3′ was for the 19 November installation (`cmd/lab-m3-purge`, PR #481): [M5-H9: purge of the archived secrets](#m5-h9-purge-of-the-archived-secrets) (`cmd/lab-m5-purge`, parts L and M), which binds the M-A teardown now and the W6 teardown after its [binding](#w6-binding-checklist), with its own pins and lab send. Until it runs, the anchors stay root `0700` as r4 left them |
 
@@ -12162,6 +12162,35 @@ leaves to this PR:
   added (M-B's attempt-3 pins PR kept `c3e863d2…` out for the same reason),
   and the used `58a3b7f3…` stays out (a used stage is never restaged).
 
+**W6's revoke target (rv925).** The [M5-H7 row](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)
+named the W2‴ install's node `e316599210fc843bb25cb386148ce1d0`, which M-D.2
+revoked (M5-H7 is spent for it). W6 revokes **`4ba417f76dbd9104c07deb8793d80490`**
+(`InstallM520261204.ReservedNodeID`) exactly once, and the row now names it
+in both `--node` and `--confirm`, in the form REV_S4 step 9 used. r4 binds
+the same node: plan requires the CP's one node row to be it and `revoked`,
+and the node state's `revoked.json` (#472) to name it. No G10 payload names a
+node. `TestM5W6RevokeTargetIsTheBoundNode` fails if the M5-H7 row's
+`--node`/`--confirm` is not `CurrentM5.ReservedNodeID`, if the row, the M
+section or a G10 payload names the full ID of an earlier installation's node
+(`e3165992…` included), or if `CurrentM5`'s node is one of them.
+
+**rv925's W6 journal expectations against r4.** The rv925 review comment on
+#925 lists W6's expected lines: before the revoke, on every lifecycle tick,
+`assignment <op>: helper probe rejected` for `1fa77f99…`, `5112fca0…` and
+`b01ab9ee…`, `assignment eaf6b211…: missing desired deletion operation`, the
+bare `control-plane request failed` on every other tick and the helper's
+`inspect failed: smoke recovery required`; after the revoke, the node's
+`node revoked by control plane; stopping` and no node or helper line until
+M.5. r4 checks none of these journal lines: it reads no journal but the
+installer's. What r4 does read agrees with the review: the node unit after
+the revoke `inactive/dead`, `Result=success`, `NRestarts=0` (the W5⁗
+wrapper's five stop/starts are not automatic restarts) with exit status 77
+or the collected form; `revoked.json` and the CP node row for `4ba417f7…`;
+the helper on `HELPER_B5` with a clean close at apply (status 0); the
+`m5RerunSuccessTransition` counts, which the persistent lookups do not move.
+The one database write they cause, the `refusal_probe` challenge on
+`56b71e55…`, is in a column r4 does not read.
+
 **The argv, end to end.** `TestPayloadArgvReachesThePlanStage` composes the
 plan and apply argv from `teardown-run.sh` itself (each M5-H7/M5-H8 pair) and
 runs them into a fake tree: plan reaches the host identity check and apply
@@ -12304,6 +12333,9 @@ runbook:
 - H.1: `REL_T` = `<REV_T5_8>`, `DAY_T` = `<DAY1⁗>`.
 - The named journal lines: W3⁗'s `RESUME_OP`, `SOURCE_OP` and last resume
   event.
+- W6's M5-H7 revoke target: the W2⁗ install's node `4ba417f7…`
+  (`InstallM520261204.ReservedNodeID`; [REV_S5 step 13](#rev_s5-step-13-the-w6-r4-pin-pr-4-december) re-pins the M5-H7
+  row). `e3165992…` was revoked at M-D.2 and is never named again.
 - Unchanged: `DT`, `HT`, `DELIVER_SHA256` `7e20b288…` and
   `OBSERVE_QUALIFICATION_SHA256` `45cb3fd5…`.
 

@@ -3,6 +3,7 @@ package m3teardown
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -270,5 +271,120 @@ func TestM5W3ppppW5ppppRecordedValuesCatchMutations(t *testing.T) {
 	}
 	if p := m5W3ppppW5ppppProblems(InstallM520261204, w3, w4, w5); len(p) != 0 {
 		t.Fatalf("a mutant changed the bound installation: %v", p)
+	}
+}
+
+// m5W6RevokeProblems lists where W6's M5-H7 revoke target is not the bound
+// installation's node (rv925: the runbook's M5-H7 row still named the W2‴
+// install's e3165992…, which M-D.2 revoked). The row's --node and --confirm
+// must both be in's ReservedNodeID, exactly once; the W6 section (runbook M,
+// up to M-A) and the G10 payloads must not name an earlier installation's
+// node; and in's node is none of them.
+func m5W6RevokeProblems(in *Installation, earlier []*Installation, runbook string, payloads map[string]string) []string {
+	var out []string
+	i := strings.Index(runbook, "### M. Teardown (window W6)\n")
+	j := strings.Index(runbook, "\n### M-A. ")
+	if i < 0 || j < i {
+		return []string{"the runbook has no W6 section (### M. … ### M-A.)"}
+	}
+	section := runbook[i:j]
+	var rows []string
+	for _, l := range strings.Split(section, "\n") {
+		if strings.HasPrefix(l, "| **M5-H7** |") {
+			rows = append(rows, l)
+		}
+	}
+	if len(rows) != 1 {
+		return append(out, fmt.Sprintf("the W6 section has %d M5-H7 rows, want 1", len(rows)))
+	}
+	m := regexp.MustCompile(`--node ([0-9a-f]{32}) --confirm ([0-9a-f]{32})`).FindAllStringSubmatch(rows[0], -1)
+	if len(m) != 1 || m[0][1] != in.ReservedNodeID || m[0][2] != in.ReservedNodeID {
+		out = append(out, fmt.Sprintf("the M5-H7 row revokes %v, want exactly --node %s --confirm %s", m, in.ReservedNodeID, in.ReservedNodeID))
+	}
+	if strings.Count(rows[0], "user node-revoke ") != 1 {
+		out = append(out, "the M5-H7 row must revoke exactly once")
+	}
+	if !strings.Contains(rows[0], "`InstallM5"+strings.TrimPrefix(in.Name, "m5-")+".ReservedNodeID`") {
+		out = append(out, "the M5-H7 row does not name the bound installation's ReservedNodeID")
+	}
+	for _, e := range earlier {
+		if e.ReservedNodeID == in.ReservedNodeID {
+			out = append(out, fmt.Sprintf("the bound node %s is %s's, already revoked", in.ReservedNodeID, e.Name))
+		}
+		if strings.Contains(section, e.ReservedNodeID) {
+			out = append(out, fmt.Sprintf("the W6 section names %s's node %s", e.Name, e.ReservedNodeID))
+		}
+		for name, text := range payloads {
+			if strings.Contains(text, e.ReservedNodeID) || strings.Contains(text, e.ReservedNodeID[:8]) {
+				out = append(out, fmt.Sprintf("%s names %s's node %s", name, e.Name, e.ReservedNodeID[:8]))
+			}
+		}
+	}
+	if !strings.Contains(runbook, "- W6's M5-H7 revoke target: the W2⁗ install's node `"+in.ReservedNodeID[:8]+"…`") {
+		out = append(out, "the REV_S5 dependent values do not name W6's revoke target")
+	}
+	return out
+}
+
+func m5W6RevokeInputs(t *testing.T) (earlier []*Installation, runbook string, payloads map[string]string) {
+	t.Helper()
+	read := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	payloads = map[string]string{}
+	for _, n := range []string{"teardown-stage.sh", "teardown-run.sh", "teardown-observe.sh"} {
+		payloads[n] = read("../../scripts/lab/m5_lab02/" + n)
+	}
+	return []*Installation{InstallM520261120, InstallM520261122, InstallM520261127, InstallM520261130},
+		read("../../docs/runbooks/m5-lab02-installed-transition.md"), payloads
+}
+
+// TestM5W6RevokeTargetIsTheBoundNode: W6 revokes the W2⁗ install's node
+// 4ba417f7… (CurrentM5.ReservedNodeID, which r4's plan binds through the CP
+// node row and revoked.json) exactly once, and no W6 path names an earlier
+// installation's node: e3165992… (M-D.2), 0eabb6ed… (M-C), 4f11d9de… (M-B)
+// or d4d897ac… (M-A.2), each already revoked.
+func TestM5W6RevokeTargetIsTheBoundNode(t *testing.T) {
+	earlier, runbook, payloads := m5W6RevokeInputs(t)
+	if CurrentM5.ReservedNodeID != "4ba417f76dbd9104c07deb8793d80490" {
+		t.Fatalf("CurrentM5's node %s is not the W2⁗ install's", CurrentM5.ReservedNodeID)
+	}
+	for _, p := range m5W6RevokeProblems(CurrentM5, earlier, runbook, payloads) {
+		t.Error(p)
+	}
+	// Mutants: the W2‴ node back in the row (both or either flag), in a
+	// payload, or as the bound node; a second revoke.
+	w2ppp := InstallM520261130.ReservedNodeID
+	row := "--node " + CurrentM5.ReservedNodeID + " --confirm " + CurrentM5.ReservedNodeID
+	for name, c := range map[string]struct {
+		in      *Installation
+		runbook string
+		payload string
+	}{
+		"row W2‴ node":      {CurrentM5, strings.Replace(runbook, row, "--node "+w2ppp+" --confirm "+w2ppp, 1), ""},
+		"row W2‴ --node":    {CurrentM5, strings.Replace(runbook, row, "--node "+w2ppp+" --confirm "+CurrentM5.ReservedNodeID, 1), ""},
+		"row W2‴ --confirm": {CurrentM5, strings.Replace(runbook, row, "--node "+CurrentM5.ReservedNodeID+" --confirm "+w2ppp, 1), ""},
+		"row twice":         {CurrentM5, strings.Replace(runbook, row, row+` then "$V" user node-revoke `+row, 1), ""},
+		"payload W2‴ node":  {CurrentM5, runbook, "NODE=" + w2ppp + "\n"},
+		"bound W2‴ node": {func() *Installation {
+			c := copyInstallation(CurrentM5)
+			c.ReservedNodeID = w2ppp
+			return c
+		}(), runbook, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := map[string]string{}
+			for k, v := range payloads {
+				p[k] = v
+			}
+			p["teardown-run.sh"] += c.payload
+			if len(m5W6RevokeProblems(c.in, earlier, c.runbook, p)) == 0 {
+				t.Fatalf("mutant %s passed", name)
+			}
+		})
 	}
 }
