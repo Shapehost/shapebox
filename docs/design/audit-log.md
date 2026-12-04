@@ -88,7 +88,7 @@ stop application bugs, not the role that owns the table.
 | Machine quota change | `internal/machines/store.go:150` (`ConfigureQuota`) | `project_quotas` upsert in place (`:181`) | — | **none**: no actor, previous value lost |
 | Node capacity change | `internal/machines/store.go:88` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:139`); a maintenance transition with actor only when the mode changes (`:144`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
 | Template registration | `internal/machines/store.go:216` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:261`) | admin | durable, not chained |
-| Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable, not chained |
+| Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable; now chained as `publication.collection.reassign` (§8) |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
 | Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
@@ -122,8 +122,8 @@ stop application bugs, not the role that owns the table.
 | Snapshot read (get and list) | `internal/machines/snapshot.go:61`, `:80` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:16`, `:176`, `:180` | `operations`, `snapshot_publications` | **none** | no actor |
-| Publication restore | `internal/machines/publication_restore.go:24`, `:303` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`) |
-| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:213`, `:295` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately |
+| Publication restore | `internal/machines/publication_restore.go:24`, `:303` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
+| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:213`, `:295` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
 | Checkpoint suspend and resume | `internal/machines/checkpoint.go:232-235`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
 ### 1.5 Checkpoint and host operator actions: disposal, sanction, disarm, abandon
@@ -1030,6 +1030,35 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   pass returns the error, logs "Idle reconciliation deferred" and retries on its
   next tick. The candidate has already been rotated to the back of the page.
 
+- **S4 publication retention and restore**, built by
+  [#931](https://github.com/ccycv/agents-cloud/pull/931). Each event is written by
+  `RecordAndCommit` as the last step of its action's transaction, after the action's own
+  locks (membership, the publication project lock, node rows, publication and tombstone
+  rows), then the head. Every event
+  targets the publication. Replays, refusals and conflicts record nothing.
+  - `publication.tombstone`: the user who requested the deletion, under their session,
+    `succeeded` (the tombstone operation settles in the same transaction; remote
+    collection is later node work), with the operation, `details.grace_seconds` and
+    `details.publication_state` (`verified`, `released` or `canceled_dispatched`; the last
+    is collected as a sweep).
+  - `publication.tombstone_revoke`: the user, `succeeded`, with the revoke operation and
+    `details.tombstone_operation_id`, the tombstone it ended. This is the record of the
+    revoker that §1.4 found missing.
+  - `publication.collection.reassign`: the platform administrator (`platform_admin`),
+    `succeeded`, with the operation. The disposition the administrator asserted is the
+    reason code, `source_revoked` or `source_declared_lost`. The details are
+    `tombstone_operation_id`, `from_node_id`, `to_node_id` and `collection_started`.
+  - `publication.restore`: the admission, `accepted`, with the restore operation and
+    `details.machine_id`, the new machine, like `snapshot.restore`. Its completion is in
+    the remainder below.
+
+  Both `pending:` sites of the operations guard are now actions. The tombstone, its revoke
+  and the reassignment share the insert helper `syncOperation`; the guard maps it to one
+  clause per calling file and fails when another file calls the helper without a clause.
+  No wire, route or migration change. A held head fails each path with `ErrHeadBusy`, and
+  nothing commits: the routes answer `503 temporarily_unavailable`, and the browser's retry
+  with the same key commits once.
+
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
@@ -1041,18 +1070,23 @@ blocker:
   provisioning). §4.1 makes them need the MAC secret. OIDC unbind is recorded now, like
   every API producer, without a MAC; once S2 adds the MAC it must refuse without the
   secret, like the others.
-- **S3/S4 remainder, no human answer needed:**
-  - completion events still unbuilt. Machine create, start and snapshot restore settle
-    through runtime observations, which also settle other command versions. They need
-    a rule for which report counts, and for whether a `failed` boot records a
-    completion. Each checkpoint operator family settles through its own receipt, about
-    20 handlers. `failed` outcomes are not recorded yet: a resume failure, a refused
-    retirement and a discovery cancel that ends a suspend;
-  - publication tombstone, collection reassign and publication restore;
+- **S3/S4 remainder.** No §7 question blocks these, but each needs a written rule
+  before it is built:
+  - completion events of machine create, start, snapshot restore and publication
+    restore. These settle through runtime observations, which also settle other command
+    versions. They need a rule for which report counts, and for whether a `failed` boot
+    records a completion;
+  - completion events of the checkpoint operator families (about 20 receipt handlers)
+    and the `failed` outcomes (a resume failure, a refused retirement, a discovery cancel
+    that ends a suspend). The registry has no failed-completion shape (`Completion`
+    allows `succeeded` only), and which receipt results map to `failed` is not written
+    down;
+  - `node.host_stack.changed` (§2.5): an observation whose actor (the reporting node or
+    a `system` component) and trigger (which reported baseline digest change counts) are
+    only sketched;
   - the rotation acknowledgement: `certificate.rotate.acknowledge` is proposed in §2.2 and
     needs design review before it is built;
-  - the cross-node matrix assertion for node routes that write events (§6, S3);
-  - `node.host_stack.changed`.
+  - the cross-node matrix assertion for node routes that write events (§6, S3).
 - **S5 (Q5):** the read API and export.
 - **S6 (Q3):** retention and partitions.
 - **Q12:** the role split.
