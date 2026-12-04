@@ -25,7 +25,7 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 
-AWAITING = True
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
 SECTION = '## Node agent journal observation after the M-B.1 stop (23 November)'
 PINS = '### Pins of the node journal observer'
