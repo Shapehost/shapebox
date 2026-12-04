@@ -206,15 +206,15 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 	// CKP-111: the machine is still on the consumed failed attempt, not on the
 	// command's source start. A completion bound to anything else, or finding
 	// no unreleased reservation, refuses whole.
-	unbound := func(name, breakSQL, restoreSQL string, args ...any) {
+	unbound := func(name, breakSQL string, breakArgs []any, restoreSQL string, restoreArgs []any) {
 		t.Helper()
-		if _, e := db.ExecContext(ctx, breakSQL, args...); e != nil {
+		if _, e := db.ExecContext(ctx, breakSQL, breakArgs...); e != nil {
 			t.Fatal(name, e)
 		}
 		if _, _, e := s.CompleteCheckpointCleanup(ctx, cert, terminal); !errors.Is(e, ErrCheckpointCleanupBinding) {
 			t.Fatal(name, "unbound completion", e)
 		}
-		if _, e := db.ExecContext(ctx, restoreSQL, args...); e != nil {
+		if _, e := db.ExecContext(ctx, restoreSQL, restoreArgs...); e != nil {
 			t.Fatal(name, e)
 		}
 		var state string
@@ -229,9 +229,10 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 			t.Fatal(name, "unbound cleanup released storage")
 		}
 	}
-	unbound("source start current", `UPDATE machines SET current_operation_id=$2 WHERE id=$1`, `UPDATE machines SET current_operation_id=$3 WHERE id=$1`, current.MachineID, start.OperationID, current.OperationID)
-	unbound("desired not deleted", `UPDATE machines SET desired_state='suspended' WHERE id=$1 AND $2::text IS NOT NULL`, `UPDATE machines SET desired_state='deleted' WHERE id=$1 AND $2::text IS NOT NULL`, current.MachineID, "")
-	unbound("reservation released", `UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1 AND $2::text IS NOT NULL`, `UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1 AND $2::text IS NOT NULL`, current.MachineID, "")
+	machine := []any{current.MachineID}
+	unbound("source start current", `UPDATE machines SET current_operation_id=$2 WHERE id=$1`, []any{current.MachineID, start.OperationID}, `UPDATE machines SET current_operation_id=$2 WHERE id=$1`, []any{current.MachineID, current.OperationID})
+	unbound("desired not deleted", `UPDATE machines SET desired_state='suspended' WHERE id=$1`, machine, `UPDATE machines SET desired_state='deleted' WHERE id=$1`, machine)
+	unbound("reservation released", `UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1`, machine, `UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1`, machine)
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil {
 		t.Fatal(e)
 	}
