@@ -49,6 +49,26 @@ func disposalRetireAttempt(t *testing.T, s *Store, db *sql.DB, ctx context.Conte
 	}
 	return cp
 }
+// checkpointDeletedMachine asserts the end state of a completed checkpoint
+// delete that ends the machine: deleted on both sides, still on the operation
+// it was on at admission, its one reservation released, and the cleanup
+// operation succeeded (CKP-111).
+func checkpointDeletedMachine(t *testing.T, ctx context.Context, db *sql.DB, machine, current, cleanup string) {
+	t.Helper()
+	var desired, observed, op string
+	if e := db.QueryRowContext(ctx, `SELECT desired_state,observed_state,current_operation_id FROM machines WHERE id=$1`, machine).Scan(&desired, &observed, &op); e != nil || desired != "deleted" || observed != "deleted" || op != current {
+		t.Fatalf("checkpoint-deleted machine desired=%s observed=%s current=%s want current=%s (%v)", desired, observed, op, current, e)
+	}
+	var rows, released int
+	if e := db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE released_at IS NOT NULL AND compute_released_at IS NOT NULL) FROM machine_reservations WHERE machine_id=$1`, machine).Scan(&rows, &released); e != nil || rows != 1 || released != 1 {
+		t.Fatalf("checkpoint-deleted reservation rows=%d released=%d (%v)", rows, released, e)
+	}
+	var status string
+	if e := db.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1`, cleanup).Scan(&status); e != nil || status != "succeeded" {
+		t.Fatalf("checkpoint cleanup operation %s (%v)", status, e)
+	}
+}
+
 func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
 	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); e != nil {
@@ -182,12 +202,48 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 	if usageDisk() != beforeCleanup {
 		t.Fatal("invalid cleanup released storage")
 	}
+	// CKP-111: the machine is still on the consumed failed attempt, not on the
+	// command's source start. A completion bound to anything else, or finding
+	// no unreleased reservation, refuses whole.
+	unbound := func(name, breakSQL, restoreSQL string, args ...any) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, breakSQL, args...); e != nil {
+			t.Fatal(name, e)
+		}
+		if _, _, e := s.CompleteCheckpointCleanup(ctx, cert, terminal); !errors.Is(e, ErrCheckpointCleanupBinding) {
+			t.Fatal(name, "unbound completion", e)
+		}
+		if _, e := db.ExecContext(ctx, restoreSQL, args...); e != nil {
+			t.Fatal(name, e)
+		}
+		var state string
+		var receipt, held bool
+		if e := db.QueryRowContext(ctx, `SELECT state,cleanup_receipt IS NOT NULL FROM machine_checkpoints WHERE id=$1`, cleanup.ID).Scan(&state, &receipt); e != nil || state != "cleaning" || receipt {
+			t.Fatal(name, "partial anchor", state, receipt, e)
+		}
+		if e := db.QueryRowContext(ctx, `SELECT observed_state<>'deleted' AND (SELECT released_at IS NULL FROM machine_reservations WHERE machine_id=$1) FROM machines WHERE id=$1`, current.MachineID).Scan(&held); e != nil || !held {
+			t.Fatal(name, "partial machine release", e)
+		}
+		if usageDisk() != beforeCleanup {
+			t.Fatal(name, "unbound cleanup released storage")
+		}
+	}
+	unbound("source start current", `UPDATE machines SET current_operation_id=$2 WHERE id=$1`, `UPDATE machines SET current_operation_id=$3 WHERE id=$1`, current.MachineID, start.OperationID, current.OperationID)
+	unbound("desired not deleted", `UPDATE machines SET desired_state='suspended' WHERE id=$1 AND $2::text IS NOT NULL`, `UPDATE machines SET desired_state='deleted' WHERE id=$1 AND $2::text IS NOT NULL`, current.MachineID, "")
+	unbound("reservation released", `UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1 AND $2::text IS NOT NULL`, `UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1 AND $2::text IS NOT NULL`, current.MachineID, "")
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil {
 		t.Fatal(e)
+	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, cc.OperationID)
+	for _, op := range []Command{current, start} {
+		if desired, e := s.Desired(ctx, cert, op.OperationID, op.SHA256()); e != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" {
+			t.Fatal("retryable cleanup desired state", op.OperationID, desired.DesiredState, e)
+		}
 	}
 	if _, replay, e := s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil || !replay {
 		t.Fatal("terminal cleanup replay", e)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, cc.OperationID)
 	if usageDisk() != 0 {
 		t.Fatal("terminal cleanup left storage charged")
 	}

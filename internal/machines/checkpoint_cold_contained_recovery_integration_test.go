@@ -236,6 +236,7 @@ func TestCheckpointColdContainedRecoveryHoldsAndRaces(t *testing.T) {
 			if _, replay, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil || !replay {
 				t.Fatal("final replay", e)
 			}
+			checkpointDeletedMachine(t, ctx, db, current.MachineID, cold.OperationID, cc.OperationID)
 			if final := usageNow(); final.Machines != before.Machines-1 || final.VCPUs != template.Spec.VCPUs || final.MemoryMiB != template.Spec.MemoryMiB+template.Spec.OverheadMiB || final.DiskMiB != template.Spec.DiskMiB+template.Spec.SnapshotMiB {
 				t.Fatal("final holds", final)
 			}
