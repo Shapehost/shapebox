@@ -143,7 +143,7 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 	// One independently rotating v5 inspection runs after ordinary lifecycle
 	// work. Only its failed Inspect can request read-only recovery authority.
 	c.mu.Lock()
-	probeBudget.target = nextRecoveryProbe(ids, commands, c.checkpointRecoveryCursor)
+	probeBudget.target = nextRecoveryProbe(ids, commands, c.checkpointRecoveryCursor, probeBudget.superseded)
 	c.checkpointRecoveryCursor = probeBudget.target
 	c.mu.Unlock()
 	if probeBudget.target != "" && ctx.Err() == nil {
@@ -169,6 +169,9 @@ func (c *Client) reconcileAssignmentMode(ctx context.Context, command machines.C
 	}
 	if desired.OperationID != command.OperationID || desired.CommandSHA256 != command.SHA256() || desired.MachineID != command.MachineID || desired.AssignmentID != command.AssignmentID || desired.NodeID != command.NodeID || desired.DesiredRevision < 0 {
 		return errors.New("invalid desired assignment binding")
+	}
+	if desired.DesiredState == "superseded" {
+		noteSuperseded(ctx, command.OperationID)
 	}
 	if cleanupOnly && desired.DesiredState != "stopped" && desired.DesiredState != "deleted" {
 		return nil
@@ -217,9 +220,43 @@ func (c *Client) reconcileLifecycleAssignment(ctx context.Context, command machi
 	// A suspended checkpoint is settled, not a failure. As before this
 	// change, no desired-state action follows its lookup.
 	if suspended, err := suspendedLookup(e, command); suspended || err != nil {
+		// CKP-113: the helper's history cannot prove the state of an older op
+		// of a checkpoint lineage and refuses its lookup. Such an op is settled
+		// only when the CP answers superseded; it gets no action either way.
+		var refused *runtimeLookupRefusal
+		if errors.As(err, &refused) && c.desiredSuperseded(ctx, command) {
+			return nil
+		}
 		return err
 	}
 	return c.reconcileAssignmentMode(ctx, command, false, actual != nil && actual.State == "running")
+}
+
+// runtimeLookupRefusal marks the helper's "runtime ownership uncertain" answer
+// to this pass's own runtime lookup. Its text is the helper's error unchanged.
+type runtimeLookupRefusal struct{ err error }
+
+func (e *runtimeLookupRefusal) Error() string { return e.err.Error() }
+func (e *runtimeLookupRefusal) Unwrap() error { return e.err }
+
+// helperOwnershipUncertain reports the helper's typed 409 lookup answer.
+func helperOwnershipUncertain(err error) bool {
+	var refusal interface{ OwnershipUncertain() bool }
+	return errors.As(err, &refusal) && refusal.OwnershipUncertain()
+}
+
+// desiredSuperseded polls the CP's desired state for command and reports
+// whether it is exactly superseded and bound to command. Any failure is false.
+func (c *Client) desiredSuperseded(ctx context.Context, command machines.Command) bool {
+	var desired machines.DesiredState
+	if c.post(ctx, "/v1/nodes/commands/desired", map[string]string{"operation_id": command.OperationID, "command_sha256": command.SHA256()}, &desired, true) != nil {
+		return false
+	}
+	if desired.DesiredState != "superseded" || desired.OperationID != command.OperationID || desired.CommandSHA256 != command.SHA256() || desired.MachineID != command.MachineID || desired.AssignmentID != command.AssignmentID || desired.NodeID != command.NodeID || desired.DesiredRevision < 0 {
+		return false
+	}
+	noteSuperseded(ctx, command.OperationID)
+	return true
 }
 
 // suspendedLookup reports whether e is the helper's typed suspended answer
@@ -287,6 +324,9 @@ func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.
 		// INS-40: a helper 409 with a typed VMM exit class is reported once
 		// to the CP as evidence (lifecycleMu is held); the error stands.
 		c.reportVMMExit(ctx, command, e)
+		if helperOwnershipUncertain(e) {
+			return nil, &runtimeLookupRefusal{err: e}
+		}
 		return nil, e
 	}
 	if actual == nil {

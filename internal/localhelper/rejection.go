@@ -35,6 +35,12 @@ func (e *HelperRejection) VMMExitClass() (string, bool) {
 
 func (e *HelperRejection) Error() string { return "helper probe rejected" }
 
+// OwnershipUncertain reports the helper's 409 answer: it could not prove the
+// runtime's state (for a lookup, "runtime ownership uncertain").
+func (e *HelperRejection) OwnershipUncertain() bool {
+	return e != nil && e.Status == http.StatusConflict
+}
+
 // FailureCause implements hostruntime.FailureCauser.
 func (e *HelperRejection) FailureCause() (hostruntime.FailureCause, bool) {
 	if e == nil || e.cause == nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"strings"
 	"testing"
@@ -48,6 +49,12 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 	if err != nil {
 		t.Fatal("cleanup admission", err)
 	}
+	// CKP-113: until the cleanup completes the current operation reads
+	// deleted (no ordinary deletion operation), as before.
+	current := transitionCleanupCurrentCommand(t, ctx, db, c)
+	if desired, err := s.Desired(ctx, cert, current.OperationID, current.SHA256()); err != nil || desired.DesiredState != "deleted" || desired.DeleteOperationID != "" {
+		t.Fatal("desired before transition cleanup", desired, err)
+	}
 	if _, err = db.ExecContext(ctx, `UPDATE auth_users SET platform_admin=false WHERE id='admin'`); err != nil {
 		t.Fatal(err)
 	}
@@ -85,5 +92,91 @@ func completeTransitionCleanupTest(t *testing.T, s *Store, db *sql.DB, ctx conte
 	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$1 AND released_at IS NOT NULL AND compute_released_at IS NOT NULL AND disk_released_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations h JOIN machine_checkpoints c ON c.id=h.checkpoint_id WHERE c.machine_id=$1 AND h.released_at IS NULL)`, c.MachineID).Scan(&held); err != nil || !held {
 		t.Fatal("physical cleanup did not release all debt", err)
 	}
+	// CKP-113: the completed cleanup bound to the current operation reads
+	// superseded, like a completed typed checkpoint deletion, so the node
+	// stops reporting "missing desired deletion operation" every tick.
+	if after := transitionCleanupCurrentCommand(t, ctx, db, c); after.OperationID != current.OperationID || after.SHA256() != current.SHA256() {
+		t.Fatal("transition cleanup moved the current operation", after.OperationID, current.OperationID)
+	}
+	if desired, err := s.Desired(ctx, cert, current.OperationID, current.SHA256()); err != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" || desired.CurrentOperationID != current.OperationID {
+		t.Fatal("desired after transition cleanup", desired, err)
+	}
+	transitionCleanupDesiredBinding(t, s, db, ctx, cert, current, cleanup.Command.OperationID)
+}
 
+func transitionCleanupCurrentCommand(t *testing.T, ctx context.Context, db *sql.DB, c Command) Command {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var current string
+	if err = tx.QueryRowContext(ctx, `SELECT current_operation_id FROM machines WHERE id=$1`, c.MachineID).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	command, err := loadCommand(ctx, tx, c.NodeID, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return command
+}
+
+// transitionCleanupDesiredBinding checks that only a completed cleanup bound
+// to the current command maps deleted to superseded. Each case runs in its own
+// rolled-back transaction.
+func transitionCleanupDesiredBinding(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, cleanup string) {
+	t.Helper()
+	otherHash := current
+	otherHash.Generation++
+	for _, tc := range []struct {
+		name     string
+		change   string
+		command  Command
+		node     string
+		want     bool
+		conflict bool
+	}{
+		{name: "bound", command: current, node: current.NodeID, want: true},
+		// Anything short of a completed, settled cleanup keeps deleted.
+		{name: "operation not succeeded", change: `UPDATE operations SET status='running' WHERE id=$1`, command: current, node: current.NodeID},
+		{name: "no result", change: `UPDATE checkpoint_transition_lifecycle SET result=NULL,completed_at=NULL WHERE operation_id=$1`, command: current, node: current.NodeID},
+		{name: "machine not observed deleted", change: `UPDATE machines SET observed_state='stopped' WHERE id=(SELECT machine_id FROM checkpoint_resume_attempts a JOIN checkpoint_transition_lifecycle l ON l.resume_operation_id=a.operation_id WHERE l.operation_id=$1)`, command: current, node: current.NodeID},
+		{name: "machine reservation held", change: `UPDATE machine_reservations SET released_at=NULL WHERE machine_id=(SELECT machine_id FROM checkpoint_resume_attempts a JOIN checkpoint_transition_lifecycle l ON l.resume_operation_id=a.operation_id WHERE l.operation_id=$1)`, command: current, node: current.NodeID},
+		{name: "checkpoint reservation held", change: `UPDATE machine_checkpoint_reservations SET released_at=NULL,release_receipt=NULL WHERE checkpoint_id IN (SELECT k.id FROM machine_checkpoints k JOIN checkpoint_resume_attempts a ON a.machine_id=k.machine_id JOIN checkpoint_transition_lifecycle l ON l.resume_operation_id=a.operation_id WHERE l.operation_id=$1)`, command: current, node: current.NodeID},
+		{name: "other node", command: current, node: "other-node"},
+		// A completed cleanup that does not bind this exact command is a conflict.
+		{name: "other command hash", command: otherHash, node: current.NodeID, conflict: true},
+		{name: "foreign cleanup machine", change: `UPDATE checkpoint_transition_lifecycle SET command=jsonb_set(command,'{machine_id}',to_jsonb(repeat('7',32))) WHERE operation_id=$1`, command: current, node: current.NodeID, conflict: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if tc.change != "" {
+				if _, err = tx.ExecContext(ctx, `SET LOCAL session_replication_role=replica`); err != nil {
+					t.Fatal(err)
+				}
+				changed, err := tx.ExecContext(ctx, tc.change, cleanup)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := changed.RowsAffected(); err != nil || n == 0 {
+					t.Fatal("binding case changed nothing", n, err)
+				}
+			}
+			got, err := transitionCleanupSupersedes(ctx, tx, tc.command, tc.node)
+			if tc.conflict {
+				if !errors.Is(err, ErrConflict) || got {
+					t.Fatal("unbound cleanup", got, err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatal(got, err)
+			}
+		})
+	}
 }
