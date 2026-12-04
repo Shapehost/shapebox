@@ -61,7 +61,7 @@ Findings: [CKP-102](../security/findings-register.md#ckp-102) remainder (2) and
 | F13 | **Drafted reader.** `ValidateDamagedCollectionSnapshot` accepts an integrity-marked receipt only with: the exact evidence, ownership at `RetireDamaged`'s revision 2 with a source exit and no consumer, no disposal chain, and an intent naming exactly the provenance objects. It was removed in `412dbceb` because nothing called it. | **01f6f17d** `internal/checkpoint/damaged_snapshot.go:87-115` |
 | F14 | **The D1 class.** Registration reads the machine and its reservation `FOR SHARE`, then the deletion row and its operation. It binds the canonical re-encoding of the jsonb receipt to the stored raw digest. It refuses a deleted machine with any checkpoint row (decision B). | `internal/machines/reboot_deleted_owner.go:86-112`, `:129-131`, `:140-148` |
 | F15 | **Dispatch.** Owners are dispatched as held, deleted (`persistent-deletions` nodes) or else cleaned. A held owner with deletion records refuses `deletion_pending`. | `internal/machines/reboot_ownership.go:102`, `:132-161` |
-| F16 | **D2 (#874).** `guest-files` and `exec-retirement` join the deleted-owner allowlist. The exec-retirement fence must be the committed canonical state with its receipt. Every guest file intent must name a start that has a **stop record**. The CP checks `machine_files`, `file_transfers` and the `exec_helper_retirements` binding. | **#874** `internal/hostruntime/reboot_inventory_deletions_linux.go:276-325`, **#874** `internal/machines/reboot_deleted_owner.go:229` |
+| F16 | **D2 (#874).** `guest-files` and `exec-retirement` join the deleted-owner allowlist. The exec-retirement fence must be the committed canonical state with its receipt. Every guest file intent must name a start that has a **stop record**. The CP checks `machine_files`, `file_transfers` and the `exec_helper_retirements` binding. | **#874** `internal/hostruntime/reboot_inventory_deletions_linux.go:276-324`, **#874** `internal/machines/reboot_deleted_owner.go:229` |
 | F17 | **Lock order.** `checkpointNode` locks the machine `FOR UPDATE`, then the checkpoint row. `DeleteCheckpointMachine` locks the machine, then the checkpoint rows. | `internal/machines/checkpoint_delivery.go:19-51`, `internal/machines/checkpoint_cleanup.go:66`, `:95` |
 | F18 | **Old-generation grant.** The cleanup grant is signed for the command's own node generation, and the helper verifies it against that generation. The profile lock still passes `recoveryAdmissionFence`. | `internal/machines/checkpoint_cleanup.go:271`, `internal/localhelper/runtime_checkpoint_cleanup.go:68`, `internal/hostruntime/reboot_retirement_authority.go:136`, `:161` |
 
@@ -153,7 +153,7 @@ delete". Without one, it still refuses.
   name a start that has a stop record **or** a `.suspended.json` source exit, and it
   must not start after that end. Like D2, the CP's `machine_files` and `file_transfers`
   rule decides outcomes (`DeleteCheckpointMachine` already refuses open transfers for
-  the recovery, aborted and cold variants, `checkpoint_cleanup.go:156-190`).
+  the recovery, aborted and cold variants, `internal/machines/checkpoint_cleanup.go:156-190`).
 - **Exec retirement.** Same as #874. `CleanupCheckpoint` holds the same fence as
   `Delete` (`checkpoint_cleanup_manager.go:222`).
 
@@ -232,7 +232,7 @@ manifest appear in the graph, and every graph manifest appear in a row.
 
 **Digest choice (recommended).** Compare the canonical re-encoding of the jsonb receipt,
 exactly as D1 does (F14). No new column is needed, because the CP stored
-`json.Marshal(input)` (`checkpoint_cleanup.go:300`, `:346`). The CD1 cross-package test
+`json.Marshal(input)` (`internal/machines/checkpoint_cleanup.go:300`, `:346`). The CD1 cross-package test
 (§7) must prove that `json.Marshal(decode(jsonb))` is byte-equal to the helper file for
 every variant, including the abort with integrity evidence and the version 2 disposals.
 If any variant does not round-trip, add a `cleanup_receipt_sha256 bytea` column in the
@@ -285,7 +285,7 @@ existing `deleted_owner_collected` and `deleted_owner_generation`.
   Also refuse an UPDATE or DELETE of a released `machine_checkpoint_reservations` row of
   that machine. Use 0086's pattern: its own constraint names and its own TRUNCATE
   function, so the 0082 guard count is unchanged. No current writer updates a completed
-  anchor (`grep` shows the only `cleanup_receipt=` write at `checkpoint_cleanup.go:346`).
+  anchor (`grep` shows the only `cleanup_receipt=` write at `internal/machines/checkpoint_cleanup.go:346`).
   So no product path changes.
 - **No fence migration.** As in D1, the deleted machine is never reboot-fenced (F3). Its
   rows are protected by the locks, the immutability triggers and the re-check at
