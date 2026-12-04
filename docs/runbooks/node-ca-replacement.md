@@ -1,11 +1,19 @@
 # Node CA replacement: re-enroll every node under a new CA (interim, OPS-36)
 
-> **NOT DRILLED.** This procedure is written from the source tree and the
-> existing runbooks. No part of it has run on an installed control plane or
-> node as one procedure. The lab drill that would credit it is a separate
-> lab window ([drill checklist](#lab-drill-checklist)). Until that drill
-> passes, treat every step as a reviewed plan, and stop at the first result
-> that differs from what this page says.
+> **Drilled in a container only, not on installed hosts.** The control-plane
+> and node-identity half of this procedure ran end to end in one disposable
+> container: a real control plane over TLS, its own PostgreSQL 16, and real
+> `node-agent` processes with no helper, runtime, systemd or VMs
+> ([container drill report](../reports/ops36-node-ca-replacement-container-drill-2026-12-04.md),
+> `scripts/lab/ops36_node_ca_drill.sh`). It covered §1, §2.2–§2.5, §3 on empty
+> nodes, §4 and its window, §5.1–§5.4 for the node identity, §6, §7 and §8.
+> Every difference it found is corrected below. The host half has not run:
+> evacuation and restore of machines, the installer (`service-plan`,
+> `service-apply`), the units, managed forwarding, the helper's workspace and
+> the scheduled backup service. That is the remaining lab window
+> ([drill checklist](#lab-drill-checklist)). Until it passes, treat those steps
+> as a reviewed plan, and stop at the first result that differs from what this
+> page says.
 
 The node CA that `vmctl node-ca-init` creates is valid for one year, and
 nothing renews it ([OPS-36](../security/findings-register.md#ops-36)). A
@@ -87,6 +95,13 @@ drops off as its certificate expires, within the hour. The typed teardown in
 plane. So every node's teardown and revocation must finish, and the switch
 must happen, **before `NotAfter` − 1 h of the old CA**. Leave margin: a
 teardown that is refused needs time to resolve.
+
+The container drill checked the cliff with a CA 62 minutes from expiry.
+`agents_cloud_node_ca_can_issue_node_certificate` went from 1 to 0 when
+`agents_cloud_node_ca_remaining_seconds` reached 3600. From then on enrollment
+failed, and the node printed only `node agent failed: control-plane request
+failed`. The control plane still restarted, with the startup line
+`Warning: node CA … cannot cover a node certificate …`.
 
 Check the date on the control-plane host whatever the alerts say. A `REV_S3`
 control plane exports no CA gauge and has no CA alert
@@ -224,13 +239,24 @@ parallel is fine once the first has passed every check.
 
 ### 3.1 Stop new placements
 
+Read the node's current mode first. `--from` must be exactly that mode:
+
 ```sh
+vmctl user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE   # "maintenance_mode"
 vmctl user node-maintenance-set --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --node NODE --from active --to draining
 ```
 
 It takes only `--node`, `--from`, `--to` and connection flags
-(`cmd/vmctl/user_onboarding.go:60-66`). While `draining`, machines on the
+(`cmd/vmctl/user_onboarding.go:60-66`). Any other current mode answers
+`API request rejected: conflict`. So does a node with **no capacity
+specification** (it never had `node-capacity-set`, for example because it
+never qualified). Such a node cannot receive work, and the plan already reports
+it as `"maintenance_mode":"cordoned"` (`internal/machines/node_maintenance.go:299-304`,
+`internal/machines/node_maintenance_mode.go:90-93`). For such a node, skip the
+two `node-maintenance-set` commands of this section and of
+[§3.3](#33-cordon-and-verify-the-node-is-empty), and go on with the plan's
+checks. The container drill met exactly this case: its nodes never qualified. While `draining`, machines on the
 node can still resume on the same host, snapshot and publish
 ([cordon](../operator/nodes.md#cordon)). Do not cordon yet: a full cordon
 refuses snapshot capture (`internal/machines/snapshot.go:197-201`).
@@ -345,9 +371,13 @@ recorded, for each one that has not, that you accept what happens to it below.
    journalctl -u agents-cloud-control-plane.service -n 50
    ```
 
-   A refused verify-only CA stops startup with `invalid verify-only node CA
-   certificate` or a configuration error (`cmd/control-plane/node_ca_trust.go:19`,
-   `internal/config/config.go:161-173`). A restored installation that fails
+   A refused verify-only CA stops startup. A field-level problem (two entries,
+   or the same file as `node_ca_cert_file`) prints only
+   `control plane failed: invalid configuration`, with no detail
+   (`internal/config/config.go:161-173`, `cmd/control-plane/main.go:68-70`).
+   A certificate-level problem prints `control plane failed: invalid
+   verify-only node CA certificate` (`cmd/control-plane/node_ca_trust.go:19`).
+   The drill saw the first message for both of its field-level cases. A restored installation that fails
    its key check stops with `restored installation keys are missing, …`
    (`cmd/control-plane/main.go:436-437`). In either case, put
    `CONFIG.pre-ops36` back and restart ([§8](#8-abort-and-rollback-points-what-is-irreversible)).
@@ -375,6 +405,20 @@ recorded, for each one that has not, that you accept what happens to it below.
    ([AgentsCloudRevokedNodeHoldsCharged](alerts.md#agentscloudrevokednodeholdscharged)).
    Do not run `node-agent rotate` on such a node: it starts that end at once.
 
+   Observed in the container drill: the forced rotation printed
+   `node agent failed: issuer pin mismatch`. The old certificate's
+   `overlap_until` was the rotation time plus 5 minutes, and the node kept
+   authenticating until then. After it, the node's requests failed with only
+   `node agent failed: control-plane request failed`. The node's journal names
+   neither the CA nor mutual TLS, so watch the §4 query and the control plane,
+   not the node, for this end. A revocation sent **inside** the overlap reached
+   the node (`node revoked by control plane`, `revoked.json` written). One sent
+   **after** the overlap also reached it, as long as the old CA stayed
+   verify-only: the control plane still matched the retired certificate to the
+   revoked node and answered with the typed revocation. Teardown commands do
+   not reach a node after its overlap, so this does not help with stranded
+   holds.
+
    To list the nodes that can still authenticate under the old CA (read-only,
    on the control-plane database; `issuer_sha256` is set at every insert
    since migration 0076 and is `NULL` on older rows,
@@ -391,6 +435,15 @@ recorded, for each one that has not, that you accept what happens to it below.
 
    After the last host's [§3](#3-per-node-before-the-switch), this lists
    nothing. A revoked node is excluded because it cannot authenticate anyway.
+
+   **A node that refused its rotation still has a new-CA certificate in the
+   database.** The control plane stores the certificate it issued before the
+   node refuses its `ca_pem`. In the drill, that row stayed `active` under the
+   new CA until its own expiry, an hour later, while the node held only the old
+   certificate. So this query, `node-ca-rotation status` and its `by_issuer`
+   counts show such a node as moved to the new CA when it has in fact dropped
+   off. Before you trust them, check each listed node's `last_heartbeat` in
+   `vmctl user nodes`.
 
 4. **Back up after the switch (B1).** The key custodian exports a new key
    bundle. It now wraps the new CA key and the unchanged execution key
@@ -471,6 +524,10 @@ systemctl daemon-reload
 Move the **whole** `DATA/service-agent`. A kept `revoked.json` stops the new
 agent (`revocation marker names node …`,
 [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
+A kept `identity.json` stops it earlier, with `node state trust mismatch`,
+because the identity binds the old CA file's hash
+(`internal/nodeclient/client.go:394-395`). The container drill saw both
+refusals before it moved the directory.
 `DATA/service-install` must go too: while it exists, apply replays the old
 plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
 `/run/agents-cloud-helper` must be absent after the helper stopped. If it is
@@ -550,7 +607,13 @@ file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:74`,
 plan that still carries the old CA enrolls a node that pins the old CA. Its
 enrollment fails with `node issuer pin mismatch`
 (`internal/nodeclient/client.go:710-713`) after the ticket has been redeemed,
-and then needs another revoke, teardown and ticket.
+and then needs another revoke, teardown and ticket. In the container drill the
+refused enrollment left the reserved node in the inventory, not revoked, with
+one certificate under the new CA. A second `enroll` from the same state
+directory failed the same way, and fixing only the configuration's CA file is
+refused too (`node state trust mismatch`), because the state is bound to the
+old pin. Revoke that node ID, then go through [§5.1](#51-tear-the-old-installation-down)
+again.
 
 Review the rest of the plan as for a first install
 ([service install](service-install.md)).
@@ -599,8 +662,12 @@ flags at `cmd/vmctl/user.go:105-106`.)
 
 ## 6. After the last host
 
-1. The query in [§4](#4-the-switch) step 3 lists nothing, and every
-   non-revoked node's usable certificate names the new CA.
+1. The query in [§4](#4-the-switch) step 3 lists nothing, every
+   non-revoked node's usable certificate names the new CA, **and** every
+   non-revoked node has a current heartbeat. Without the heartbeat check, a
+   node that refused its rotation and dropped off still looks moved
+   ([§4](#4-the-switch) step 3). Revoke any such node; it needs
+   [§5](#5-per-host-after-the-switch).
 2. Take backup B2 and check it against the new bundle, as in [§4](#4-the-switch) step 4.
 3. **Non-restored installation:** you may drop `node_ca_verify_cert_files` at a
    later planned restart, once no node certificate under the old CA is usable
@@ -676,7 +743,7 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
 | During [§3](#3-per-node-before-the-switch), before a node's revocation | Return the node to service (`node-capacity-set` without `"maintenance": true`, [cordon](../operator/nodes.md#cordon)) | Machines, checkpoints and snapshots you deleted are gone. RAM is lost for every machine you stopped. Evacuation publications stay, and can be restored on any qualified node |
 | After a node's revocation, before the switch | None for that node. Its host can still be re-enrolled under the **old** CA, while the old CA issues, with [§5](#5-per-host-after-the-switch) and the old `ca.pem`. That restores capacity until the old CA's cliff, and then this procedure is needed again | The revocation and the node ID |
 | During [§5](#5-per-host-after-the-switch), for one host | Stop at the failed step and keep the archive. The host stays out of service; the archived identity is revoked and cannot come back. A refusal before apply changes anything needs only its cause fixed. After apply has written its journal, never delete the journal to retry: run the same plan again, which replays it ([uninstall](../operator/uninstall.md)). A redeemed ticket under the wrong CA pin needs revocation, teardown and a new ticket ([§5.3](#53-plan-check-the-plan-apply)) | Nothing beyond that host. The other hosts and the switch are unaffected |
-| After the switch | `cp -p CONFIG.pre-ops36 CONFIG` and restart, **only while the old CA still issues** | Every node enrolled under the new CA refuses the old CA at its next rotation, and drops off the same way as in [§4](#4-the-switch) step 3. It then needs re-enrollment. A restored installation's rollback configuration must still load the receipt's CA, which `CONFIG.pre-ops36` does |
+| After the switch | `cp -p CONFIG.pre-ops36 CONFIG` and restart, **only while the old CA still issues** | Every node enrolled under the new CA **fails at once**: `CONFIG.pre-ops36` does not trust the new CA, so mutual TLS refuses its certificate at its first request after the restart (the container drill: `node agent failed: control-plane request failed`, with no rotation involved). It then needs re-enrollment under the old CA. Going forward again (`CONFIG.ops36`) before such a node's certificate expires brought it back unchanged in the drill. Listing the new CA as verify-only in the rollback configuration would keep those nodes for the 5–50 minute window of [§4](#4-the-switch) step 3 instead; that variant has not been drilled. A restored installation's rollback configuration must still load the receipt's CA, which `CONFIG.pre-ops36` does |
 | After `node-ca-rotation retire` of the old CA ([§6](#6-after-the-last-host) step 4) | None. Startup refuses a configuration that loads the old CA's key | The retired record (no un-retire). Only forward |
 | After `NotAfter` − 1 h of the old CA | None | The old CA can no longer issue. Only forward |
 
@@ -715,10 +782,50 @@ B0 only to roll the database back, and only before any new node has enrolled.
 
 ## Lab drill checklist
 
-The drill is lab work. It is not done, and nothing on this page is credited
-until a drill report exists. Run it in its own lab window, under the lab
-gate and run order, on hosts and an installation built for it. Never run it
-on a production installation.
+The drill is lab work. Run it in its own lab window, under the lab gate and
+run order, on hosts and an installation built for it. Never run it on a
+production installation.
+
+**Already covered by the container drill**
+([report](../reports/ops36-node-ca-replacement-container-drill-2026-12-04.md)),
+in one disposable container with no helper, runtime, units or VMs. Its nodes
+never qualified, so they had no capacity specification and no machines:
+
+- §1: the gauges and the startup warnings on a short-lived CA, the cliff at
+  `NotAfter` − 1 h, enrollment refused after it, and a restart past it. Not
+  the Prometheus alert path: that is `promtool`'s, in the repository's tests.
+- §2.2: a cancelled ticket cannot enroll.
+- §2.3 and §4 step 4: B0, B1 and B2 by a manual `control-plane-recovery backup`,
+  the bundles, `verify-key-bundle`, and the manifest's CA. The old bundle is
+  refused against B1. Not the scheduled backup service.
+- §2.4: `node-ca-init`, the modes, and both hashes by `sha256sum` and `openssl`.
+- §3 on empty nodes: the plan, `--confirm`, revocation, exit 77, the journal
+  line and `revoked.json`. Drain and cordon were refused (`conflict`), because
+  a node without a capacity specification has no mode to move from (§3.1).
+- §4: the switch, the authority metric, the gauges, no warning line, the §4
+  query, the window (a forced rotation, `issuer pin mismatch`, the five-minute
+  overlap, revocation inside and after it, and the drop-off), the refused
+  configurations, and the §9 switch without a verify-only CA (the old-CA node
+  failed at once).
+- §5.1–§5.4 for the node identity: the kept `identity.json` and the kept
+  `revoked.json` refusals, the new pin, `issuer_sha256`, a rotation under the
+  new CA, the inventory, and the negative run with the old CA.
+- §6: the query empty, `retire` refused while loaded (`ca_still_loaded`), then
+  done and repeated, and both configurations that load the old CA refused
+  after it.
+- §7: a fenced restore of B2, startup with the receipt's CA verify-only, and
+  both refusals.
+- §8: a rollback before and after a new-CA node enrolled.
+
+**Still needed from the lab window** (the items below that the list above
+does not cover): the installed control plane and its unit and scheduled
+backup; real Ready nodes with a capacity specification, so drain and cordon
+move; every machine-level step of §3.2 and §5.5 (evacuation, publication,
+restore, tombstone reassignment, holds); §5.1's unit, forwarding and archive
+steps; §5.3's `service-plan` and `service-apply`; §5.4's qualification and a
+rotation by the running agent one hour later; the helper's workspace and its
+old records; the window measured with the running agent's own rotation
+instead of a forced one; and the time per node and for the whole window.
 
 **Environment**
 
