@@ -241,6 +241,50 @@ func TestCheckpointResumeAfterSameBootGenerationChangeRecoversCold(t *testing.T)
 	if _, _, e = s.CompleteCheckpointAbort(ctx, cert, fence); e != nil {
 		t.Fatal("abort completion", e)
 	}
+	// CKP-102 remainder 3: the helper boots a cold recovery only on the
+	// checkpoint's own host boot (ColdCompatibilityMatches), so the CP admits
+	// none on another boot or host, or while it cannot prove the current boot.
+	// A refused admission changes nothing.
+	coldState := func() string {
+		t.Helper()
+		var raw string
+		if e := db.QueryRowContext(ctx, `SELECT jsonb_build_object('machine',(SELECT to_jsonb(m) FROM machines m WHERE id=$1),'checkpoints',(SELECT jsonb_agg(to_jsonb(k) ORDER BY id) FROM machine_checkpoints k WHERE machine_id=$1),'cold',(SELECT count(*) FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1),'incarnations',(SELECT count(*) FROM machine_incarnations WHERE machine_id=$1),'operations',(SELECT count(*) FROM operations WHERE action='machine.checkpoint.cold-recover'),'reservations',(SELECT jsonb_agg(to_jsonb(x) ORDER BY machine_id) FROM machine_reservations x))::text`, start.MachineID).Scan(&raw); e != nil {
+			t.Fatal(e)
+		}
+		return raw
+	}
+	coldRefused := func(step string, want func(error) bool, change func(*hostruntime.HostGeneration)) {
+		t.Helper()
+		if change != nil {
+			changeHostGeneration(t, ctx, db, start.NodeID, change)
+		}
+		before := coldState()
+		if _, _, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, start.MachineID, "cold-"+step, true); !want(e) {
+			t.Fatal(step, "cold recovery admitted or wrong refusal", e)
+		}
+		if coldState() != before {
+			t.Fatal(step, "refused cold recovery changed state")
+		}
+	}
+	oldBoot := func(e error) bool {
+		var refusal *CheckpointColdRefusal
+		return errors.As(e, &refusal) && refusal.Reason == CheckpointColdOldBoot && errors.Is(e, ErrConflict)
+	}
+	coldRefused("reboot", oldBoot, func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, newCPU)(h)
+		h.BootID = "01234567-89ab-cdef-0123-456789abcdef"
+	})
+	coldRefused("host", oldBoot, func(h *hostruntime.HostGeneration) {
+		sameBootCPUChange(source, newCPU)(h)
+		h.MachineIDHash = strings.Repeat("a", 64)
+	})
+	// A reported generation without its qualification proves no boot.
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, start.NodeID, strings.Repeat("b", 64)); e != nil {
+		t.Fatal(e)
+	}
+	coldRefused("unqualified", func(e error) bool { return errors.Is(e, ErrNoCapacity) }, nil)
+	// Back on the checkpoint's boot, the cold recovery is admitted.
+	newGeneration = changeHostGeneration(t, ctx, db, start.NodeID, sameBootCPUChange(source, newCPU))
 	cold, replayed, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, start.MachineID, "cold-changed", true)
 	if e != nil || replayed {
 		t.Fatal("cold recovery", e)
