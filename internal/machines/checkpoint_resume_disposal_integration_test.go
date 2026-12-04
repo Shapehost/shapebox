@@ -230,7 +230,8 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 		}
 	}
 	machine := []any{current.MachineID}
-	unbound("source start current", `UPDATE machines SET current_operation_id=$2 WHERE id=$1`, []any{current.MachineID, start.OperationID}, `UPDATE machines SET current_operation_id=$2 WHERE id=$1`, []any{current.MachineID, current.OperationID})
+	moveCurrent := `UPDATE machines SET current_operation_id=$2,assignment_id=$3 WHERE id=$1`
+	unbound("source start current", moveCurrent, []any{current.MachineID, start.OperationID, start.AssignmentID}, moveCurrent, []any{current.MachineID, current.OperationID, current.AssignmentID})
 	unbound("desired not deleted", `UPDATE machines SET desired_state='suspended' WHERE id=$1`, machine, `UPDATE machines SET desired_state='deleted' WHERE id=$1`, machine)
 	unbound("reservation released", `UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1`, machine, `UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1`, machine)
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil {
