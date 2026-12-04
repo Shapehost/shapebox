@@ -25,6 +25,9 @@ type ckp100NodeRun[R any] struct {
 	lookups    int
 	executes   int
 	lookupDown bool
+	// grantFrom and grantUntil bound the execution grant the fixture CP
+	// issued: the window inside which the helper may complete a receipt.
+	grantFrom  time.Time
 	grantUntil time.Time
 }
 
@@ -66,7 +69,16 @@ func (n *ckp100NodeRun[R]) execute(build func(time.Time) R, foreign func() R) (R
 		n.lookupDown = true
 		return zero, errCKP100Lost
 	}
-	r := build(time.Now().UTC())
+	// lost_after_receipt: the helper completed this execution inside its
+	// grant and the response was lost. The receipt is stamped at the grant's
+	// issue time, a fixed instant inside the window, not at time.Now(): the
+	// node checks the window before it journals its intent and calls execute,
+	// and under -race the journal write alone can outlast the 300 ms window
+	// (TST-136). A real helper refuses an expired grant, so a receipt
+	// completed after expiry is not this case. The window's end is covered by
+	// deadline_between_receipt_and_response, and a receipt of another
+	// execution by foreign_receipt.
+	r := build(n.grantFrom)
 	n.durable = &r
 	return zero, errors.New("transport lost after receipt")
 }
@@ -139,7 +151,7 @@ func runCKP100Node[R any](t *testing.T, f ckp100NodeFamily[R]) {
 					json.NewEncoder(w).Encode(map[string]any{"request": request, "grant": sign(f.prepareScope, hash, now, until)})
 				case "/v1/nodes/checkpoints/" + f.prefix + "-authorize":
 					authorizes++
-					n.grantUntil = now.Add(300 * time.Millisecond)
+					n.grantFrom, n.grantUntil = now, now.Add(300*time.Millisecond)
 					if f.window != nil {
 						x, hash := f.window(now, n.grantUntil)
 						json.NewEncoder(w).Encode(map[string]any{"execution": x, "grant": sign(f.scope, hash, now, n.grantUntil)})
