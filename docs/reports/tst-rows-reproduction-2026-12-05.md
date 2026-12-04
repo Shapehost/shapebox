@@ -38,6 +38,7 @@ base. Two have a fixing commit already in the base, and the other two do not rep
 | TST-015, TST-012 | `tstrep-http` | PostgreSQL, the whole `./internal/httpapi` package, `-race -tags integration`, twice | 2 of 2 PASS | not recorded (sampler output went to the test log) |
 | TST-030 | `tstrep-http` | `TestAuthorizationMatrixEveryBrowserAndNodeRoute` and `TestOversizedBodiesNeverReadPastBound` in one `-race` run, `-count=30` | 30 + 30 pass, 0 fail, 386 s | 1056 MiB / 817 MiB |
 | TST-012 | `tstrep-http` | `TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata` and `TestHTTPTestSchemaDropTerminatesStragglingPoolTransactions`, `-race`, `-count=50` | 50 + 50 pass, no `deadlock` in the output | 441 MiB / 235 MiB |
+| TST-136 (new) | `tstrep-sib`, `tstrep-sibwin` | `-race` `TestSiblingFamiliesSettleLostResponseByOneLookup` `-count=20`; then its `transition_collect` subtests `-count=100` with the fixture's 300 ms window and with 2 s | 17 of 20 pass; 300 ms: 90 of 100 pass; 2 s: 100 of 100 pass | 2068 MiB (build) / 79 MiB |
 
 The checkpoint run had ten binary passes planned. One `-race` pass of the package takes about
 1000 s, so the run was stopped after the fifth pass, to stay inside the runner's two-hour limit.
@@ -121,9 +122,11 @@ validates the authority and saves its journal. Under `-race` on 4 CPUs that can 
 test-fixture timing margin, not a product defect: refusing a receipt from outside the execution
 window is the CKP-18 rule. The other 59 subtests (12 families, 5 modes each) did not fail in these runs.
 
-A comparison run (`tstrep-sibwin`: the `transition_collect` subtests `-count=100`, with the
-300 ms window and with a 2 s window) waits for the lab gate, which was draining for the M5 W6
-window. Its result is added below when it has run.
+A comparison run confirms the cause. `tstrep-sibwin` ran the `transition_collect` subtests
+`-race -count=100` in one container: first with the fixture as it is (300 ms), then with only
+that line changed to 2 s. With 300 ms, `lost_after_receipt` failed 10 of 100 times, every time
+with the same "helper receipt lookup differs" error, and the other four modes passed. With 2 s,
+all 500 subtests passed. Peak memory was 2068 MiB (during the build).
 
 Proposed fix (not made here): stamp the fake receipt from a clock fixed inside the window, such as
 `issued` plus 1 ms, instead of `time.Now()`. Or widen the window and keep the deadline modes
