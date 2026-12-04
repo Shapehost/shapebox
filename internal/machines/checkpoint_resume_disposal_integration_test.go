@@ -53,7 +53,7 @@ func disposalRetireAttempt(t *testing.T, s *Store, db *sql.DB, ctx context.Conte
 // checkpointDeletedMachine asserts the end state of a completed checkpoint
 // delete that ends the machine: deleted on both sides, still on the operation
 // it was on at admission, its one reservation released, and the cleanup
-// operation succeeded (CKP-111).
+// operation succeeded (CKP-112).
 func checkpointDeletedMachine(t *testing.T, ctx context.Context, db *sql.DB, machine, current, cleanup string) {
 	t.Helper()
 	var desired, observed, op string
@@ -208,7 +208,7 @@ func TestResumeDisposalProvenanceAndExactlyOnceAccounting(t *testing.T) {
 	if usageDisk() != beforeCleanup {
 		t.Fatal("invalid cleanup released storage")
 	}
-	// CKP-111: the machine is still on the consumed failed attempt, not on the
+	// CKP-112: the machine is still on the consumed failed attempt, not on the
 	// command's source start. A completion bound to anything else, or finding
 	// no unreleased reservation, refuses whole.
 	unbound := func(name, breakSQL string, breakArgs []any, restoreSQL string, restoreArgs []any) {

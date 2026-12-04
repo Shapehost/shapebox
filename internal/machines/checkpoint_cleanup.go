@@ -506,7 +506,7 @@ func checkpointCleanupExecOne(ctx context.Context, tx *sql.Tx, query string, arg
 
 // checkpointCleanupMachineCommand is the machine's current operation, and its
 // command digest, that the cleanup anchored by anchor completes. A retryable
-// delete (CKP-111) names the source start as StartOperationID, but its machine
+// delete (CKP-112) names the source start as StartOperationID, but its machine
 // is still on the consumed failed attempt: the anchor's resume, whose
 // retirement receipt names it and whose manifest source is the command's start.
 // Every other shape is checkpointCleanupCurrentOperation.
