@@ -44,6 +44,7 @@ func TestCheckpointColdLaunchRecoveryHoldsAndRaces(t *testing.T) {
 				t.Fatal(e)
 			}
 
+			onCheckpointBoot(t, ctx, db, current.NodeID, fence.Command.Resume.Manifest.Compatibility)
 			cold, _, e := s.ColdRecoverCheckpoint(ctx, "operator", execProject, current.MachineID, "cold", true)
 			if e != nil {
 				t.Fatal(e)
