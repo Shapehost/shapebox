@@ -183,7 +183,12 @@ input is requested where a design asks for it.
 
 The brief's N2 (SEC-59, SEC-75; `:229-231`) is not marked [SEC], but it
 changes deny-probe evidence and guest flow limits. The threat model lists
-SEC-59 as §5 item 19.
+SEC-59 as §5 item 19. SEC-59 no longer waits on an accept-or-`icmp_error_drops`
+decision: the coordinator chose option B on 3 December 2026 and
+[#894](https://github.com/ccycv/agents-cloud/pull/894) fixed it in source on
+the integration branch without a policy or fingerprint change. REV_S5 does not
+contain the fix and keeps the earlier guidance (the allow-probe retry opt-in
+stays off).
 
 ## 6. Open accepted risks
 
