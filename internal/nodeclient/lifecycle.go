@@ -235,6 +235,7 @@ func suspendedLookup(e error, command machines.Command) (bool, error) {
 	}
 	return true, nil
 }
+
 // reconcileOwnedAssignment also returns the helper's lookup answer when the
 // pass reached it (nil otherwise).
 func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.Command) (*hostruntime.PersistentStatus, error) {
