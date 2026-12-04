@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -43,6 +44,16 @@ const (
 	// RebootRefusalDeletedOwnerGeneration: the machine, its deletion or its
 	// head command is not on this node and old generation.
 	RebootRefusalDeletedOwnerGeneration = "deleted_owner_generation"
+	// RebootRefusalDeletedOwnerExecRetirement: the deleted machine's guest
+	// exec retirement row is not the acknowledged, completed batch of this
+	// owner on this node whose committed state the graph records byte for
+	// byte, or the graph records an exec-retirement state the control plane
+	// holds no row for (CKP-06 D2).
+	RebootRefusalDeletedOwnerExecRetirement = "deleted_owner_exec_retirement_binding"
+	// RebootRefusalDeletedOwnerFileOutcome: a guest file operation of the
+	// deleted machine whose machine_files row is pending or unknown, or a
+	// file transfer not released, committed or canceled (CKP-06 D2).
+	RebootRefusalDeletedOwnerFileOutcome = "deleted_owner_file_outcome"
 )
 
 // RebootDeletedOwnerRefusal is the typed refusal of the deleted-owner class.
@@ -186,7 +197,71 @@ func rebootDeletedOwner(ctx context.Context, tx *sql.Tx, registration hostruntim
 	if !hostruntime.RebootDeletedOwnerBound(g, b) {
 		return empty, deletedOwnerRefusal(RebootRefusalDeletionReceiptMismatch)
 	}
+	if e = rebootDeletedOwnerFamilies(ctx, tx, o, registration.NodeID, g); e != nil {
+		return empty, e
+	}
 	return RebootDeletedOwnerClosure{MachineID: o.MachineID, ProjectID: o.ProjectID, NodeID: registration.NodeID, Binding: b}, nil
+}
+
+// rebootDeletedOwnerFamilies binds the guest file and guest exec retention
+// history of a deleted owner (CKP-06 D2), after rebootDeletedOwnerRead locked
+// the machine.
+//
+// Guest files and file transfers: the control plane row is the authority on
+// each outcome, so a machine_files row that is pending or unknown, or a file
+// transfer that is not released, committed or canceled, refuses. For a deleted
+// machine these rows only move towards closed (no file or transfer is
+// admitted for a machine that is not running), so they are read without a
+// lock, as rebootCollectionBusy reads them. The host's guest-files records
+// are not bound row by row: they authorize nothing, and the host adapter
+// accepts only their writer's closed output.
+//
+// Exec retirement: the host fence of a deleted owner is exactly the committed
+// state of its last completed batch (the delete requires it, and migration
+// 0046 refuses the delete while a batch is unacknowledged). The machine's
+// exec_helper_retirements row, read FOR SHARE, must be that batch,
+// acknowledged, of this owner on this node, and the graph must record the
+// canonical state of its command and receipt byte for byte; a machine with no
+// row must have no exec-retirement record. Lock order: NextExecRetirement
+// locks the machine FOR UPDATE before the row; Authorize, Complete and Ack
+// lock the row FOR UPDATE and take at most a FOR SHARE lock on the machine,
+// which the registration's own FOR SHARE lock does not block.
+func rebootDeletedOwnerFamilies(ctx context.Context, tx *sql.Tx, o hostruntime.RecoveryOwnerProfile, node string, g hostruntime.RecoveryGraph) error {
+	var open bool
+	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_files WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))`, o.MachineID).Scan(&open); e != nil {
+		return e
+	}
+	if open {
+		return deletedOwnerRefusal(RebootRefusalDeletedOwnerFileOutcome)
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT owner_operation_id,node_id,command,receipt,acknowledged FROM exec_helper_retirements WHERE machine_id=$1 ORDER BY owner_operation_id FOR SHARE`, o.MachineID)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	// owner_operation_id is the key, so at most one row names this owner.
+	digest := ""
+	for rows.Next() {
+		var owner, rowNode string
+		var command, receipt []byte // a NULL receipt does not decode
+		var acknowledged bool
+		if e = rows.Scan(&owner, &rowNode, &command, &receipt, &acknowledged); e != nil {
+			return e
+		}
+		var c guestexec.RetirementCommand
+		var r guestexec.RetirementReceipt
+		if owner != o.OwnerOperationID || rowNode != node || !acknowledged || json.Unmarshal(command, &c) != nil || json.Unmarshal(receipt, &r) != nil {
+			return deletedOwnerRefusal(RebootRefusalDeletedOwnerExecRetirement)
+		}
+		digest = hostruntime.RebootDeletedExecRetirementSHA256(c, r)
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	if !hostruntime.RebootDeletedExecRetirementBound(g, o.OwnerOperationID, digest) {
+		return deletedOwnerRefusal(RebootRefusalDeletedOwnerExecRetirement)
+	}
+	return nil
 }
 
 // rebootDeletedCollectionPreconditions re-runs the deleted-owner rule at

@@ -53,6 +53,12 @@ func preserveExecTerminal(dir string, in guestExecIntent) error {
 	return writeExclusive(dir, filepath.Base(path), e)
 }
 
+// execRetirementFamily is the owner's guest exec retention fence. Its only
+// writer, writeExecRetirementWithSync, keeps one committed file, state.json,
+// and one transient successor, state.pending.json, which it renames over
+// state.json.
+const execRetirementFamily = "exec-retirement"
+
 type execRetirementState struct {
 	Version int                          `json:"version"`
 	Command guestexec.RetirementCommand  `json:"command"`

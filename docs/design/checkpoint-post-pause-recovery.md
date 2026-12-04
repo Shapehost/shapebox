@@ -140,7 +140,7 @@ disk, and it is already treated as a fence.
 | Lifecycle lookup | `persistentSession.Inspect` requires `State == "Running"`. `LookupSuspended` requires a retained session to be `suspended` | `internal/hostruntime/persistent_linux.go:460-463`; `internal/hostruntime/persistent_suspended_lookup.go:55-57` |
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:12-27`; `internal/hostruntime/persistent.go:94`, `:272` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
-| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:936-938` (the suspend records are read at `:633-648`; the neighbouring `:872-876` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:872` |
+| Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:938-940` (the suspend records are read at `:633-648`; the neighbouring `:874-878` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:874` |
 | Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:716-718`, `:905`; `internal/machines/checkpoint_delivery.go:405` |
 
 ### 1.4 Facts the design relies on
