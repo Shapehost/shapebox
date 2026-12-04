@@ -125,7 +125,7 @@ a `private/`.
 
 | Check | Observed | |
 | --- | --- | --- |
-| W2⁗'s `$I` | `~/.local/share/agents-cloud-tools/m5-lab02-install-20261204` (`drwx------`, uid 501), per the W2⁗ report ([PR #914](https://github.com/ccycv/agents-cloud/pull/914), draft, branch `codex/m5-w2pppp-report`, read at head `3dcfa7b4`, while in progress; both quoted lines are unchanged at the finished head `4e966d65` the reviewer read; Frozen inputs: "`I = E = ~/.local/share/agents-cloud-tools/m5-lab02-install-20261204/`, secrets under `$I/private` (new, empty at creation)"; "`DAY2⁗` `20261204` (≠ `20261120`, `20261122`, `20261127`, `20261130`)"). It is none of `install-20261121`, `-20261122`, `-20261127`, `-20261130` | = |
+| W2⁗'s `$I` | `~/.local/share/agents-cloud-tools/m5-lab02-install-20261204` (`drwx------`, uid 501), per the W2⁗ report ([PR #914](https://github.com/ccycv/agents-cloud/pull/914), draft, branch `codex/m5-w2pppp-report`, read at head `3dcfa7b4`, while in progress; both quoted lines are unchanged in the merged report (`cac169d0`, head `2d624929`); Frozen inputs: "`I = E = ~/.local/share/agents-cloud-tools/m5-lab02-install-20261204/`, secrets under `$I/private` (new, empty at creation)"; "`DAY2⁗` `20261204` (≠ `20261120`, `20261122`, `20261127`, `20261130`)"). It is none of `install-20261121`, `-20261122`, `-20261127`, `-20261130` | = |
 | Evidence directories | `$TOOLS` holds `m5-lab02-install-{20261121,20261122,20261127,20261130,20261204}`; the only one newer than `install-20261130` is W2⁗'s. No W3⁗ evidence directory exists yet | = |
 | Files that mention `install-20261130` | `grep -rl --exclude-dir=private install-20261130` over `install-20261204` exited 1 (none). `grep -rlE 'install-2026112[127]'` likewise exited 1 | = |
 | Running processes | no command line contains `install-20261130` (count 0 at 11:06Z, after the operator's own shells were accounted for, and 0 at the 11:08:16Z re-check, which had no exclusions; see Deviations) | = |
@@ -138,10 +138,10 @@ From W2⁗'s evidence outside `private/` and the draft report, without opening
 
 | Check | Observed | |
 | --- | --- | --- |
-| Evidence manifest | `install-20261204/evidence-sha256.txt`: 252 rows, `bc8fc994877123329c4f96610bf0ea2b5f201e79cc3cc6f052a1087d69b8a3dc` (read at 11:06Z, when the W2⁗ report was still in progress; unchanged at review, and the finished report at `4e966d65` records the same 252 rows and hash). 0 rows under `private/`; `shasum -c` passes on every row | = |
+| Evidence manifest | `install-20261204/evidence-sha256.txt`: 252 rows, `bc8fc994877123329c4f96610bf0ea2b5f201e79cc3cc6f052a1087d69b8a3dc` (read at 11:06Z, when the W2⁗ report was still in progress; unchanged at review, and the merged report records the same 252 rows and hash). 0 rows under `private/`; `shasum -c` passes on every row | = |
 | Fresh `private/` | W2⁗ report: "secrets under `$I/private` (new, empty at creation)". `install-20261204/private` is `drwx------` uid 501, last modified 2026-12-04T11:01:02Z, within the W2⁗ window | = |
 | Key generation and upload (D.2) | `uploads.log` line 4: `2026-12-04T10:58:23Z m5-forward-key.pub -> /opt/agents-cloud-lab/m5-install-bcc52486-20261204/m5-forward.pub` (92 B). W2⁗'s sealed lab copy (`seal.send.txt`) has sha256 `81654dfadcf577e37c60f36e6a550bc176ae3f75f30183fefef27385fcbb5619` | = |
-| Not W2‴'s key | W2‴'s uploaded `.pub` was `aa259aac0fb09ff68ce4e48bafdc961c881933fc2706c7cd40140e16654c4d8b` ([W2‴ report](m5-lab02-w2ppp-2026-11-30.md), D.2). M.1's own line for the old `$P/m5-forward-key.pub` (printed by the helper) is `aa259aac…`. So the old `$P` holds W2‴'s key pair, and W2⁗'s `81654dfa…` is a different one. The finished W2⁗ report (`4e966d65`, D.2) gives the same `81654dfa…` as "a **new** key, generated in this window at 10:58:23Z" | = |
+| Not W2‴'s key | W2‴'s uploaded `.pub` was `aa259aac0fb09ff68ce4e48bafdc961c881933fc2706c7cd40140e16654c4d8b` ([W2‴ report](m5-lab02-w2ppp-2026-11-30.md), D.2). M.1's own line for the old `$P/m5-forward-key.pub` (printed by the helper) is `aa259aac…`. So the old `$P` holds W2‴'s key pair, and W2⁗'s `81654dfa…` is a different one. The merged W2⁗ report (D.2) gives the same `81654dfa…` as "a **new** key, generated in this window at 10:58:23Z" | = |
 | Logins (D.4) | The login outputs beside `private/`, `install-20261204/session-{admin,operator}.json` (keys `expires_at` and `user` only, no cookie or CSRF), read `2026-12-04T23:00:01.053663Z` and `…23:00:13.180591Z`. W2‴'s, in `install-20261130`, read `2026-12-01T03:38:27.720809Z` and `…03:38:35.118437Z`. These are new sessions from new logins, not copies | = |
 | D.7/D.8 done | `install-20261204/ids.txt`: `NODE=4ba417f76dbd9104c07deb8793d80490`, `READY_AT=2026-12-04T11:01:15Z`. The ticket upload (`uploads.log`, `2026-12-04T11:00:26Z node.ticket`, 44 B) is W2⁗'s own. The D.8 `/run/netns` guard returned at `2026-12-04T11:01:30Z` (`netns-d8.returned`). As stated in the operator's brief: "W2⁗ PASSED (node 4ba417f7 Ready 2026-12-04T11:01:15Z, D.8 done, new evidence dir m5-lab02-install-20261204 with its own key/sessions/ticket)" | = |
 
@@ -416,11 +416,13 @@ other line differs. The nine names outside `private/` are unchanged.
   coordinator's statement in the operator's brief that W2⁗ passed, more than
   from report text. The W2⁗ manifest was read at 252 rows (`bc8fc994…`) and
   may grow as that report is finished.
-  - At review (rv917) #914 was at head `4e966d65`, finished and no longer
-    in progress, and still open under review. The lines quoted above are
-    unchanged there. Its D.2 gives the uploaded `m5-forward.pub` as
-    `81654dfa…`, a new key. Its next-steps list says the step 8b
-    M5-H9(c) precondition holds. The manifest is still 252 rows,
-    `bc8fc994…`.
+  - At review (rv917), #914 was merged as `cac169d0` (head `2d624929`).
+    The lines quoted above are unchanged there. Its D.2 gives the uploaded
+    `m5-forward.pub` as `81654dfa…`, a new key. Its next-steps list says
+    the step 8b M5-H9(c) precondition holds. The manifest is still 252
+    rows, `bc8fc994…`.
+  - W3⁗ ran after part M, in its own new evidence directory
+    `m5-lab02-w3pppp-20261204` (no `private/`). At review, a
+    `grep -rl install-20261130` over it found nothing.
 - **No caffeinate, gate or lab step.** Part M is Mac-only. It took 102 s from
   M.1 to the last observation, including the coordinator's review.
