@@ -92,9 +92,9 @@ The install tool pins the same value as `MIGRATION_LIST_SHA256`.
 The tool is derived from G3 and changes only what LW1 C.2 lists:
 
 - the release, candidate and migration pins of release N (all `<pinned at merge>`
-  until the C pin PR). Every M5 release (G3's A, A2, A3, A4 and the H.1 targets
-  B, B2, B3, B4; all are still on lab02), and every M3 and M5 candidate, are
-  refused;
+  until the C pin PR). Every M5 release (G3's A, A2, A3, A4, A5 and the H.1
+  targets B, B2, B3, B4, B5; all are still on lab02), and every M3 and M5
+  candidate, are refused;
 - `cp-prepare` also installs `bin/control-plane-recovery` (pinned, 0755);
 - a new read-only `upgrade-check` step. It runs
   `/opt/agents-cloud/bin/control-plane-recovery upgrade-check --config /etc/agents-cloud/control-plane.json --timeout 30s`

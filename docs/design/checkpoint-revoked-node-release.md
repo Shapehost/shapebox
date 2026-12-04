@@ -4,9 +4,10 @@ Status: **Proposed.** C7 of the [M5 exit-gate audit](../reports/m5-exit-gate-aud
 asks for the CKP-104 release path to be written down. This page does that. One part needs no owner
 decision and is built: checkpoint admissions that only a node receipt can complete are refused for
 a machine on a revoked node (§3; the resume disposal in [#851](https://github.com/ccycv/agents-cloud/pull/851),
-the other seven admissions after it). Every other part below waits for the owner (§5).
+seven admissions in [#898](https://github.com/ccycv/agents-cloud/pull/898), the recovery, repair,
+cleanup and transition admissions after it). Every other part below waits for the owner (§5).
 
-Base: `codex/network-retention-integration` at `65500b6f` (§3 updated at `35b915d0`).
+Base: `codex/network-retention-integration` at `65500b6f` (§3 updated at `35b915d0` and `9f1ef4db`).
 
 ## 1. The finding
 
@@ -68,30 +69,67 @@ disposal from a state where it is admissible. Each one is refused when the revok
 and also when the revoke commits while the admission waits for the node row. Both times it writes
 nothing. With the revoke undone, the same request (same key) is admitted.
 
-**Not covered by this review.** These admission files outside the list also have no `revoked_at`,
-`runtime_current` or readiness reference:
-- `checkpoint_cold_launch_recovery.go`;
-- `checkpoint_cold_contained_recovery.go`;
-- `checkpoint_ordinary_recovery.go`;
-- `checkpoint_ordinary_recovery_repair.go`;
-- `checkpoint_ordinary_disposal_repair.go`;
-- `checkpoint_ordinary_cleanup_repair.go`;
-- `checkpoint_ordinary_resume_cleanup.go` (`CleanupOrdinaryResume`);
-- the transition admissions that lock the node row: `checkpoint_transition_admission.go`,
-  `checkpoint_transition_ambiguous.go`, `checkpoint_transition_ambiguous_disposal.go`,
-  `checkpoint_transition_disposal.go`, `checkpoint_transition_predecessor_disposal.go` and
-  `checkpoint_transition_observation.go` (found by the review of
-  [#898](https://github.com/ccycv/agents-cloud/pull/898), by `grep`, not reviewed per path).
+### Second slice: the admissions the first review did not cover
 
-A later slice should check each one and apply the same helper where a node receipt is needed.
-(Reboot retirement and collection, and transition cleanup, collect and terminal, already read
-`revoked_at`.) `checkpoint_transition_cancel.go` (`CancelCheckpointTransition`) is, by its own
-comment, completed by the control plane alone from its own rows, so like the discovery cancel below
-it is a release path and must not get the refusal.
+[#898](https://github.com/ccycv/agents-cloud/pull/898) and its review listed thirteen more admission
+files that lock the node row with no revocation check in the file. Each was read for one question:
+can the operation it creates ever complete without a receipt from the node?
 
-`checkpoint_cancel.go` (`CancelCheckpointDiscovery`) must **not** get this refusal. It completes in
-the CP alone and releases the checkpoint reservation of a discovery that has no suspend command yet.
-So for a checkpoint revoked in that phase, it is already a release path.
+| File | Admission | Completed by | Before | Now |
+| --- | --- | --- | --- | --- |
+| `checkpoint_cold_launch_recovery.go` | `RecoverCheckpointColdLaunch` | node receipt (`CompleteCheckpointColdLaunchRecovery`) | admitted | refused |
+| `checkpoint_cold_contained_recovery.go` | `RecoverCheckpointColdContained` | node receipt (`CompleteCheckpointColdContainedRecovery`) | admitted | refused |
+| `checkpoint_ordinary_recovery.go` | `RequestOrdinaryResumeRecovery` | node receipt (`CompleteOrdinaryResumeRecovery`) | admitted | refused |
+| `checkpoint_ordinary_recovery_repair.go` | `RequestOrdinaryResumeRecoveryRepair` | node receipt (a new grant to the same node) | admitted | refused |
+| `checkpoint_ordinary_disposal_repair.go` | `RepairOrdinaryResumeDisposal` | node receipt (a new grant to the same node) | admitted | refused |
+| `checkpoint_ordinary_cleanup_repair.go` | `RepairOrdinaryResumeCleanup` | node receipt (a new grant to the same node) | admitted | refused |
+| `checkpoint_ordinary_resume_cleanup.go` | `CleanupOrdinaryResume` | node receipt (`CompleteOrdinaryResumeCleanup`) | admitted | refused |
+| `checkpoint_transition_admission.go` | `AdmitCheckpointTransition` | node launch receipt; `CancelCheckpointTransition` only undoes it | refused as 409 `no_capacity` by the readiness check of `transitionPreparationFresh` | refused |
+| `checkpoint_transition_ambiguous.go` | `RequestCheckpointTransitionAmbiguous` | node receipt | **already refused** as 409 `conflict` | unchanged |
+| `checkpoint_transition_ambiguous_disposal.go` | `RequestCheckpointTransitionAmbiguousDisposal` | node receipt | **already refused** | unchanged |
+| `checkpoint_transition_disposal.go` | `RequestCheckpointTransitionDisposal` | node receipt | **already refused** | unchanged |
+| `checkpoint_transition_predecessor_disposal.go` | `RequestCheckpointTransitionPredecessorDisposal` | node receipt | **already refused** | unchanged |
+| `checkpoint_transition_observation.go` | `RequestCheckpointTransitionOwnershipObservation` | node receipt | **already refused** | unchanged |
+
+None of them can complete without the node. The eight that were not refused now call
+`lockAdmissionNode` where each already took the node row lock, after the project quota row and before
+the machine row, so the lock order is unchanged. Each answers 409 `conflict`. The five transition
+lifecycle admissions were already refused the same way. The check lives in a shared helper,
+`transitionRecoveryCurrent` (`checkpoint_transition_terminal.go`), which requires `n.revoked_at IS
+NULL`. Each of the five calls it after taking the node row lock, so a revoke that commits while the
+admission waits is seen. The file-by-file `grep` missed this because the check is not in their files.
+A comment there now names CKP-104.
+
+`TestCheckpointRecoveryAdmissionsRefusedOnRevokedNode` drives each of the thirteen from a state where
+it is admissible, with the same four steps as `TestCheckpointAdmissionsRefusedOnRevokedNode`:
+- refused, with no row written, when the revoke committed first;
+- refused, with no row written, when the revoke commits while the admission waits for the node row;
+- admitted once the revoke is undone, with the same request (same key);
+- still replayed after a second revoke.
+
+The ownership observation has no idempotency key (each request issues a new challenge), so it has no
+replay step.
+
+**Stay allowed.** Two releases are completed by the control plane alone from its own rows, so they
+are how holds on a revoked node are given back, and must not be refused:
+- `CancelCheckpointDiscovery` (`checkpoint_cancel.go`) releases the checkpoint reservation of a
+  discovery that has no suspend command yet.
+- `CancelCheckpointTransition` (`checkpoint_transition_cancel.go`) settles an admitted transition that
+  never obtained launch authority and releases its copy debt.
+
+`TestCheckpointControlPlaneReleasesAllowedOnRevokedNode` runs each one while a revoke holds the node
+row, and checks that it waits for the revoke and then succeeds.
+
+**Outside the list, unchanged.** Three more checkpoint admissions lock the node row without reading
+`revoked_at`: `ResumeCheckpoint`, `PrepareCheckpointTransition` and `RefreshCheckpointDiscovery`. Each
+already refuses a node that is not `Ready`, and so a revoked one, as 409 `no_capacity` by its
+readiness check, as `Suspend` did before #898. Moving them to `conflict` is left for a later slice.
+
+**Suspend lock order.** The #898 review found that no test pinned the order in which `Suspend` takes
+its locks: project quota row, then node row. A mutant that took the node row first survived.
+`TestCheckpointSuspendLocksQuotaBeforeNode` queues a cold `Start` of another machine of the project
+on the same node, then a `Suspend`, behind a held quota row, and releases it. Both succeed. With the
+node row taken first, the two deadlock.
 
 ## 4. The release path: two options for the owner
 
