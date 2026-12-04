@@ -229,6 +229,20 @@ func TestStagedVMCTLManifestConsistency(t *testing.T) {
 			t.Fatalf("%s: a changed staged vmctl binding is consistent", name)
 		}
 	}
+	// Step 03 never executes another path than the bound one, even if a
+	// manifest named it.
+	for _, p := range []string{VMCTL, Stage + "/teardown-r4/lab-m5-teardown"} {
+		s := good
+		s.Path = p
+		m.M5.RecoverVMCTL = &s
+		if exe, _, err := mf.env.recoverVMCTL(m); err == nil || !strings.Contains(err.Error(), "not this binding's") {
+			t.Fatalf("step 03 would execute %q (%v)", exe, err)
+		}
+	}
+	m.M5.RecoverVMCTL = &good
+	if exe, sha, err := mf.env.recoverVMCTL(m); err != nil || exe != StagedVMCTL || sha != good.Record.SHA256 {
+		t.Fatalf("recoverVMCTL %q %q %v", exe, sha, err)
+	}
 	m.M5.RecoverVMCTL = nil
 	if m5ManifestConsistent(m) {
 		t.Fatal("a manifest without the staged vmctl is consistent for the W6 binding")

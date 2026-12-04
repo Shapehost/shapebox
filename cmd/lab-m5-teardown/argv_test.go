@@ -505,7 +505,8 @@ func TestBuiltCommandParsesEveryPayloadArgv(t *testing.T) {
 // input of the success path only (TakesStagedVMCTL, the W6 resume): plan
 // without it, apply or allowlist with it, an abandon shape with it, a value
 // that is not 64 lowercase hex digits and the installed release's vmctl all
-// refuse at argument parsing, before any host access.
+// refuse at argument parsing, before any host access (Plan's own
+// CheckStagedVMCTLPin refusal of a record binding is in m3teardown's tests).
 func TestStagedVMCTLPinIsPlanOnly(t *testing.T) {
 	success, _ := shapeByKey("success")
 	bind(t, success)
@@ -533,7 +534,7 @@ func TestStagedVMCTLPinIsPlanOnly(t *testing.T) {
 		t.Run(s.key, func(t *testing.T) {
 			bind(t, s)
 			argv := append(s.planArgv(), "--vmctl-sha256", vmctlSH)
-			requireRefusedBeforeHost(t, s, argv, "a staged vmctl is an input of the W6 resume only")
+			requireRefusedBeforeHost(t, s, argv, "plan does not accept --vmctl-sha256")
 		})
 	}
 }

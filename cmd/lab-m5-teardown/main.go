@@ -136,14 +136,6 @@ func run(args []string, out io.Writer) error {
 	if m3teardown.TakesStagedVMCTL() {
 		plans = append(plans, "vmctl-sha256")
 	}
-	if set["vmctl-sha256"] {
-		if mode != "plan" {
-			return fmt.Errorf("%s does not accept --vmctl-sha256", mode)
-		}
-		if err := m3teardown.CheckStagedVMCTLPin(*vmctl); err != nil {
-			return err
-		}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
 	switch mode {
@@ -177,6 +169,10 @@ func run(args []string, out io.Writer) error {
 		// M5-H8: an explicit decision; `--database=` is not one.
 		if *database != m3teardown.DatabaseKeep && *database != m3teardown.DatabaseDrop {
 			return errors.New("--database must be keep or drop (M5-H8 has no default)")
+		}
+		// The staged vmctl's pin is checked before any host access.
+		if err := m3teardown.CheckStagedVMCTLPin(*vmctl); err != nil {
+			return err
 		}
 	case "apply":
 		if err := only(append([]string{"manifest-sha256"}, boots...), "abandon"); err != nil {
