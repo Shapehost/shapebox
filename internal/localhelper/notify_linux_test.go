@@ -112,7 +112,7 @@ func TestHelperChildrenDoNotInheritNotifySocket(t *testing.T) {
 		mu.Lock()
 		childOutputs = append(childOutputs, string(out))
 		mu.Unlock()
-		return installer.Snapshot{}, e
+		return installer.Snapshot{Status: "Blocked"}, e
 	}
 	uid := uint32(os.Getuid())
 	socket := filepath.Join(dir, "helper.sock")
