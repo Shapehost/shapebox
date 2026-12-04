@@ -26,7 +26,7 @@ Classes:
 Open PRs checked on 2026-12-04 (`gh pr list`): #927, #902, #865, #792, #772, #697, #608, #559,
 #511. None duplicates an item ranked below.
 
-Counts: A 11, B 12, C 141, C (lab window) 73, D 4, D? 4, X 14.
+Counts: A 11, B 11, C 138, C (lab window) 76, D 4, D? 5, X 14.
 
 The register is almost entirely blocked on owner decisions and lab windows. The no-decision work
 is small: one high row (SEC-07), a few medium rows in publications (SNP-06, SNP-13, SNP-56,
@@ -145,12 +145,14 @@ partial, not fixed. Conflicts: none.
 Locations: `internal/localhelper/notify.go:14-33` (reads `NOTIFY_SOCKET` and never unsets it),
 `internal/localhelper/server.go:409`, `internal/serviceinstall/units.go:60-61`
 (`Type=notify`, `NotifyAccess=main`); source `docs/reports/m3-lab02-install-2026-11-18.md:58-60`.
-Plan: read the variable once at helper start, then `os.Unsetenv("NOTIFY_SOCKET")` before any child is spawned. This is what
-`sd_notify(unset_environment=1)` does. Notify with the saved value. A container test runs the
-helper's notify path with a fake unixgram listener and checks that a spawned child's environment
-has no `NOTIFY_SOCKET` and that exactly one `READY=1` arrives from the main PID. If the sender
-turns out to be a child that is not the helper, the test names it. Conflicts: none.
-`NotifyAccess=main` stays.
+Plan: read the variable once at helper start, then `os.Unsetenv("NOTIFY_SOCKET")` before any
+child is spawned. This is what `sd_notify(unset_environment=1)` does. Notify with the saved
+value. Today the only helper child that inherits the environment is `systemctl show`
+(`internal/hostruntime/cgroup_linux.go:68`); the jailer and the network tools run with an
+explicit `Env`. A container test runs the helper's notify path with a fake unixgram listener and
+checks that a spawned child's environment has no `NOTIFY_SOCKET` and that exactly one `READY=1`
+arrives from the main PID. If the sender turns out to be a child that is not the helper, the
+test names it. Conflicts: none. `NotifyAccess=main` stays.
 
 ### 7. SEC-82: remaining hostile-path fixtures (A, low, M; tests only)
 
@@ -214,6 +216,7 @@ only after the coordinator confirms that none of those collide.
 | [TST-020](../security/findings-register.md#tst-020) (D?) | close: a selector slip in one report | The node preview relay has tests in `internal/nodeclient/preview_relay_test.go` since [#101](https://github.com/ccycv/agents-cloud/pull/101) (`3bb4982c`), the same day as the report |
 | [LAB-09](../security/findings-register.md#lab-09) (D?) | probably superseded on managed installs | `agents-cloud-network.service` restores forwarding at boot (`internal/serviceinstall/forwarding.go`, `87db3d46`; the helper `Requires=` it, `internal/serviceinstall/units.go:76`). The fence accepts an absent `/run/netns` (`internal/hostruntime/fence.go:114-118`). Confirm at the next lab reboot |
 | [TST-016](../security/findings-register.md#tst-016), [TST-026](../security/findings-register.md#tst-026) (D?) | close as recorded | One-off operator or probe slips in single lab sessions. No repository code is named |
+| [TST-028](../security/findings-register.md#tst-028) (D?) | close as recorded | No file in the repository outside `docs/reports/` produces `original_containers_preserved`: the check that failed was in an out-of-repo runner on the shared Colima VM. Confirm it is retired |
 | [OPS-18](../security/findings-register.md#ops-18) | status cell `open` → `open (partial: #726)` | The description already says the non-superuser half is fixed by #726 |
 | [SEC-04](../security/findings-register.md#sec-04) | status cell `open` → `open (partial: #702)` | The description already says "Status: partial, by #702" |
 | [SEC-15](../security/findings-register.md#sec-15) | add [#887](https://github.com/ccycv/agents-cloud/pull/887) and [#896](https://github.com/ccycv/agents-cloud/pull/896) (tests only) to the partial list | #896 left the row unedited on purpose (path citation unchanged), but its new test `TestSEC15PreparationRequestAndGrantWindowsRefusedByTheirOwnCheck` is SEC-15 evidence |
@@ -233,8 +236,11 @@ summary and re-map citations: docscheck catches only some drift.
   LAB-18, LAB-20.
 - Real guests on a lab host: SEC-02, SEC-25, SEC-12, SEC-15 (LW13 reboot), LNX-03, BRW-02
   (privileged image builder), BRW-20, SNP-20, CKP-03, CKP-21, OPS-08.
-- Second host (D-01): INS-03, LNX-05, LNX-17, SNP-04, SNP-10, CKP-08. Android-capable host:
-  AND-01–AND-04, SEC-26, SEC-84. Soak window: OPS-01, TST-009.
+- Second host (D-01): INS-03, LNX-05, LNX-17, SNP-04, SNP-10, CKP-08. INS-03 is the D-01
+  decision itself, and SNP-04 (D-05) and CKP-08 (design §10) also wait on other decisions, so
+  the appendix marks those three C. Android-capable host:
+  AND-01–AND-04, SEC-26, SEC-84. Soak window: OPS-01, TST-009. TST-013's fixture fix is (A), but its proof needs the next
+  real-guest run.
 - Old lab VMs and installations: LAB-01, LAB-03–LAB-06, LAB-14, INS-06, INS-15.
 
 **Tracker decisions D-03 to D-06.** D-03 licence: REL-04, REL-06. D-04 custody, IdP and preview
@@ -265,8 +271,9 @@ gateway).
 - Ops and lab: OPS-04 (alert channel, tracing backend), OPS-13 (log shipping), LAB-02, LAB-07,
   LAB-08, LAB-16, TST-005, TST-014, TST-019, TST-022, TST-027, LNX-02, INS-10, INS-11, INS-14,
   INS-18, REL-09 (a lab01 parameter; lab01 stays off).
-- Close as recorded? Their next step is "none": TST-024, LAB-10, LAB-19, and LAB-24 (an old
-  retained installation).
+- Close as recorded? Their next step is "none" or "retained as failed": TST-024, LAB-10,
+  LAB-19. LAB-24's next step is an installed recovery of the old retained 13345 installation:
+  close it with that installation, or schedule the recovery.
 - CKP-11: forwarding is the owned steady state (`ip_forward=1`) under managed forwarding since
   `87db3d46`. Close it as superseded, or still define a rollback for failed runs?
 
@@ -295,7 +302,7 @@ in draft #772. BRW-36 has a docs-only (A) part. BRW-37 goes with BRW-80.
 | [SEC-02](../security/findings-register.md#sec-02) | blocker | needs-lab-evidence | C (lab window) | Lab run with a real guest exceeding each limit; tune defaults; size `nf_conntrack_max` |
 | [SEC-25](../security/findings-register.md#sec-25) | blocker | needs-lab-evidence | C (lab window) | Lab run with real guest image |
 | [SEC-26](../security/findings-register.md#sec-26) | high | needs-lab-evidence | C (lab window) | Managed Android node run (M6) |
-| [SEC-84](../security/findings-register.md#sec-84) | high | needs-lab-evidence | C | Managed Android node run (M6), with SEC-26 and AND-03 |
+| [SEC-84](../security/findings-register.md#sec-84) | high | needs-lab-evidence | C (lab window) | Managed Android node run (M6), with SEC-26 and AND-03 |
 | [SEC-27](../security/findings-register.md#sec-27) | high | needs-lab-evidence | C (lab window) | Run M7-02 execution-key rotation drill |
 | [SEC-28](../security/findings-register.md#sec-28) | medium | needs-lab-evidence | B | top 10 #8: several CP processes sharing one PG in containers; the preview rate-limit choice stays C |
 | [SEC-29](../security/findings-register.md#sec-29) | medium | accepted-risk-proposed | C | accept or reject the proposed risk |
@@ -356,7 +363,7 @@ in draft #772. BRW-36 has a docs-only (A) part. BRW-37 goes with BRW-80.
 | [LNX-06](../security/findings-register.md#lnx-06) | medium | accepted-risk-proposed | C | accept or reject the proposed risk |
 | [LNX-07](../security/findings-register.md#lnx-07) | low | accepted-risk-proposed | C | accept or reject the proposed risk |
 | [LNX-08](../security/findings-register.md#lnx-08) | low | accepted-risk-proposed | C | accept or reject the proposed risk |
-| [LNX-17](../security/findings-register.md#lnx-17) | high | open | C | D-01 (second compute host), then a two-host interrupted-create run |
+| [LNX-17](../security/findings-register.md#lnx-17) | high | open | C (lab window) | D-01 (second compute host), then a two-host interrupted-create run |
 | [LNX-18](../security/findings-register.md#lnx-18) | high | open | X | excluded: draft #865 awaiting owner N3 |
 | [LNX-19](../security/findings-register.md#lnx-19) | medium | open | X | excluded: draft #865 awaiting owner N3 |
 | [BRW-01](../security/findings-register.md#brw-01) | medium | open | C | Decide production ingress/preview-domain deployment |
@@ -468,7 +475,7 @@ in draft #772. BRW-36 has a docs-only (A) part. BRW-37 goes with BRW-80.
 | [AND-03](../security/findings-register.md#and-03) | high | needs-lab-evidence | C (lab window) | lab run on authorized Android-capable node |
 | [AND-04](../security/findings-register.md#and-04) | medium | needs-lab-evidence | C (lab window) | fresh built candidate cold-reopen run |
 | [AND-05](../security/findings-register.md#and-05) | low | accepted-risk-proposed | C | accept or reject the proposed risk |
-| [OPS-01](../security/findings-register.md#ops-01) | blocker | open | C | owner to schedule soak window; run on lab hosts with `state_canary`, node inventories and, for several tenants |
+| [OPS-01](../security/findings-register.md#ops-01) | blocker | open | C (lab window) | owner to schedule soak window; run on lab hosts with `state_canary`, node inventories and, for several tenants |
 | [OPS-02](../security/findings-register.md#ops-02) | blocker | open | C | real-host report; D-06 decision |
 | [OPS-03](../security/findings-register.md#ops-03) | high | open | C | Remainder: off-site copy destination (D-05; only an operator hook exists); backup retention policy decision (D |
 | [OPS-04](../security/findings-register.md#ops-04) | high | open | C | alert channel/on-call and tracing backend; Grafana/Prometheus render could be done in containers (B) once routing is chosen |
@@ -519,7 +526,7 @@ in draft #772. BRW-36 has a docs-only (A) part. BRW-37 goes with BRW-80.
 | [TST-009](../security/findings-register.md#tst-009) | medium | open | C (lab window) | soak harness remainder runs with OPS-01 |
 | [TST-011](../security/findings-register.md#tst-011) | low | open | D | row itself: superseded by the 4b53 acceptance; nothing to do |
 | [TST-012](../security/findings-register.md#tst-012) | low | open | B | flake sweep: drained-output test under -count; deadlock log is historical |
-| [TST-013](../security/findings-register.md#tst-013) | low | open | B | make the lab fixture package fetch robust (cache) - only if the fixture is still used |
+| [TST-013](../security/findings-register.md#tst-013) | low | open | A | the in-guest package update is still in `scripts/lab/linux_product_fixture.py:542`; making it robust (cache or bounded per-index fetch) needs no decision, but it runs in a real guest, so the proof waits for the next real-guest lab run (labci cannot run it) |
 | [TST-014](../security/findings-register.md#tst-014) | low | open | C | investigate or accept (lab parent) |
 | [TST-015](../security/findings-register.md#tst-015) | low | open | B | top 10 #10 (flake sweep): -count loops on labci; close or fix |
 | [TST-016](../security/findings-register.md#tst-016) | low | open | D? | one-off Mac-side shell slip in a lab session; no repo code named. Propose close as recorded |
@@ -532,7 +539,7 @@ in draft #772. BRW-36 has a docs-only (A) part. BRW-37 goes with BRW-80.
 | [TST-025](../security/findings-register.md#tst-025) | low | open | B | top 10 #10 (flake sweep): rerun TestOrdinaryResumeCleanup* on labci |
 | [TST-026](../security/findings-register.md#tst-026) | low | open | D? | one-off probe expectation in a 2026-11-14 executor run; propose close as recorded |
 | [TST-027](../security/findings-register.md#tst-027) | low | open | C | operator decision on Colima profile |
-| [TST-028](../security/findings-register.md#tst-028) | low | open | A | scope the harness container-preservation check to owned containers (if the harness is in-repo); low value |
+| [TST-028](../security/findings-register.md#tst-028) | low | open | D? | the all-container `original_containers_preserved` check was in an out-of-repo Mac-side runner (only its evidence JSON is in the repo); propose close as recorded |
 | [TST-029](../security/findings-register.md#tst-029) | low | open | D | composition merged by #286 (310fc111); Transition* tests run in the full hostruntime chunk groups |
 | [TST-030](../security/findings-register.md#tst-030) | low | open | B | top 10 #10 (flake sweep): -race -count on ./internal/httpapi |
 | [GOV-01](../security/findings-register.md#gov-01) | high | open | X | excluded: #697 awaiting owner (required checks) |
