@@ -255,8 +255,19 @@ func TestLifecycleDesiredSuspendedRunningIsLoggedRateLimited(t *testing.T) {
 		}
 		c.desiredSuspendedRunning[command.OperationID] = s
 	}
+	// A record for an operation no longer in the inbox is pruned by the pass.
+	gone := strings.Repeat("f", 32)
+	c.mu.Lock()
+	c.desiredSuspendedRunning = map[string]desiredSuspendedRunning{gone: {}}
+	c.mu.Unlock()
 	revision.Store(7)
 	pass("fresh", 0)
+	c.mu.Lock()
+	_, stale := c.desiredSuspendedRunning[gone]
+	c.mu.Unlock()
+	if stale {
+		t.Fatal("removed operation kept its record")
+	}
 	backdate(desiredSuspendedRunningAfter-time.Minute, 0)
 	pass("under threshold", 0)
 	backdate(time.Minute, 0)
