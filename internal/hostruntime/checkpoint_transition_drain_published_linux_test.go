@@ -363,3 +363,62 @@ func transitionCleanedPins(t *testing.T, workspace string) (typed, ordinary stri
 	}
 	return typed, ordinary
 }
+
+// TestTransitionCleanedShutdownHistory (CKP-115): K.3's ordinary stop of the
+// successor leaves its graceful-shutdown intent/request pair under
+// persistent-shutdown/, which the drain walk verifies with
+// VerifyCompletedShutdownHistory. That verifier took the owner's checkpoint
+// history from VerifyCollectedCheckpointHistory only, which refuses every
+// transition lineage. It now uses the transition-cleaned history for such an
+// owner, and still refuses an incomplete or changed pair.
+func TestTransitionCleanedShutdownHistory(t *testing.T) {
+	requireRootOwnedNamespace(t)
+	_, workspace, _ := publishedTransitionWorkspace(t, helperServiceGID, true)
+	ctx := context.Background()
+	dir := filepath.Join(workspace, "persistent-shutdown")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("K.3 left no intent/request pair", len(entries), err)
+	}
+	if err = VerifyCompletedShutdownHistory(ctx, workspace); err != nil {
+		t.Fatal("completed K.3 shutdown of a transition-cleaned owner refused", err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err = VerifyCompletedShutdownHistory(ctx, workspace); err == nil {
+			t.Fatal("accepted a shutdown without", entry.Name())
+		}
+		changed := strings.Replace(string(original), `"version":1`, `"version":2`, 1)
+		if err = os.WriteFile(path, []byte(changed), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err = VerifyCompletedShutdownHistory(ctx, workspace); err == nil {
+			t.Fatal("accepted a changed", entry.Name())
+		}
+		if err = os.WriteFile(path, original, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The dispatch is exact: an ordinary resume cleanup beside the
+	// transition cleanup is not a verified history.
+	both := filepath.Join(workspace, "ordinary-resume-cleanups")
+	if err = os.Mkdir(both, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = VerifyCompletedShutdownHistory(ctx, workspace); err == nil {
+		t.Fatal("accepted an ordinary resume cleanup beside the transition cleanup")
+	}
+	if err = os.Remove(both); err != nil {
+		t.Fatal(err)
+	}
+	if err = VerifyCompletedShutdownHistory(ctx, workspace); err != nil {
+		t.Fatal("restored", err)
+	}
+}
