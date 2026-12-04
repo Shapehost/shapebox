@@ -253,3 +253,35 @@ in afterwards.
   - N02 (`len(raw) == 0`, which makes the `bytes` import unused) is **invalid
     [build failed]**.
   - rv888's M08 was rerun here and is killed again.
+
+## 6. Independent review rv906 (2026-12-04)
+
+These runs were on the lab host, against `0b54552c`, which is head `284eb58f` merged with base `240edb38`.
+
+- **Verdict (a) holds.** In iproute2 6.1.0's source (`ip/ipnetns.c`), `netns_list` returns 0 before
+  `new_json_obj` when `opendir` fails, and `create_netns_dir` calls `mkdir(…, 0755)`.
+  - Every REV_S5 `VerifyGone`/`namespacePresent` caller runs after a `netns add` on the same boot,
+    except `qualificationFenceResidue`.
+  - `qualificationFenceResidue` is reachable only through `node-agent qualification-recover`.
+- **`rv906-priv`** was the one authorized `--privileged` container. It was removed afterwards. It
+  ran Debian's `iproute2_6.1.0-3` binary and 6.15.0:
+
+  | State of `/run/netns` | `ip -j netns list` (rc 0, stderr empty) |
+  | --- | --- |
+  | absent | 0 bytes |
+  | empty directory, read as root | `[]\n` |
+  | `0700` directory, read as nobody | 0 bytes |
+  | `0700` directory, read with gid 61002 | 0 bytes |
+
+  - A root `ip netns add` under umask 0077 and egid 61002 gives `directory 700 0:61002`.
+  - `ip netns delete` keeps the directory unchanged.
+  - With no `/run/netns`, the new tests pass, M10 is killed, and the base parse fails the M10
+    test with `smoke recovery required`. D3 passes (5/5).
+- **`rv906-mut`** (non-privileged): M08 and six parse and caller mutants (empty check off,
+  `null` accepted, malformed accepted, short output read as empty, target missed, parse error
+  swallowed). All **7 were killed, 0 survived**, and the baselines passed.
+- **`rv906-net2`**: every test that uses the fake pool kernel, plus `TestPool*`,
+  `TestPersistentNetwork*`, `TestRestoreN*`, `TestStaged*`, `TestReleased*`,
+  `TestRebootInventory*` and `TestTransitionUnspawned*`. The run is `ok`: 166 passed, 0 failed.
+  Three tests skipped because they need `ip`/`nft`; `rv906-priv` covered the M10 one.
+- **`rv906-fmtvet`**: gofmt clean, vet clean, `partition OK` (1127 tests).
