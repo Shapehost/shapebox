@@ -21,7 +21,7 @@ func (c *Client) getPublicationRestoreAbort(ctx context.Context, command machine
 	}
 	err := c.publicationRestoreAbortPost(ctx, "abort-get", map[string]string{"operation_id": command.OperationID, "command_sha256": command.SHA256()}, &reply)
 	if err != nil {
-		return nil, err
+		return nil, restoreStage(PublicationRestoreControlPlane, err)
 	}
 	if reply.Abort != nil && !reply.Abort.ValidFor(command) {
 		return nil, errors.New("publication restore abort identity differs")
@@ -94,7 +94,7 @@ func (c *Client) importPublication(ctx context.Context, command machines.Command
 	cancelWatch()
 	observed := <-done
 	if observed.err != nil {
-		return observed.err
+		return restoreStage(PublicationRestoreControlPlane, observed.err)
 	}
 	if observed.abort == nil {
 		return workErr
@@ -111,9 +111,9 @@ func (c *Client) importPublication(ctx context.Context, command machines.Command
 	}
 	s.Abort = &observed.abort.Abort
 	if err = c.savePublicationRestore(command, s); err != nil {
-		return err
+		return restoreStage(PublicationRestoreJournal, err)
 	}
-	return c.flushPublicationRestoreAbort(ctx, command, s, runtime, socket)
+	return restoreStage(PublicationRestoreAbortFailed, c.flushPublicationRestoreAbort(ctx, command, s, runtime, socket))
 }
 func validPublicationRestoreAbortCompletion(v machines.PublicationRestoreAbort, s publicationRestoreState, released bool) bool {
 	if s.Abort == nil || !s.Drained || !v.ValidFor(v.Command) || v.Command.SHA256() != s.Spec.Restore.CommandSHA256 || !v.Abort.ValidFor(s.Spec) || v.Abort.SHA256() != s.Abort.SHA256() {
