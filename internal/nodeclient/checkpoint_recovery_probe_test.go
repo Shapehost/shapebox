@@ -136,7 +136,7 @@ func TestCheckpointRecoveryRotationDoesNotStarveCurrentAfterObsoleteFailure(t *t
 	})
 	cursor := ""
 	for tick := 0; tick < 2; tick++ {
-		selected := nextRecoveryProbe(ids, commands, cursor)
+		selected := nextRecoveryProbe(ids, commands, cursor, nil)
 		cursor = selected
 		ctx := context.WithValue(context.Background(), recoveryProbeBudgetKey{}, &recoveryProbeBudget{target: selected})
 		err := client.observeFailedCheckpoint(ctx, commands[selected])
