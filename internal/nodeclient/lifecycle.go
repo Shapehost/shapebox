@@ -169,6 +169,11 @@ func (c *Client) reconcileAssignmentMode(ctx context.Context, command machines.C
 	switch desired.DesiredState {
 	case "superseded", "reboot_fenced":
 		return nil
+	case "suspended":
+		// CKP-111: the typed checkpoint protocol owns this state. Admission sets
+		// it before the node's suspend starts, so a running runtime here is in
+		// transition; start would resurrect it and no stop was admitted.
+		return nil
 	case "running":
 		prepared, err := c.publicationRestorePrepared(command)
 		if err != nil || !prepared {
