@@ -78,6 +78,17 @@ class Static(unittest.TestCase):
         for gone in ('ABANDON_ARGS', '--abandon', 'w5ppp-i5 ]'):
             self.assertNotIn(gone, run)
 
+    def test_payloads_name_no_earlier_installation(self):
+        # The stage, anchors, dump path and boot are the bound installation's
+        # only: no payload names M-A's, M-B's, M-C's or M-D's names or boots.
+        for name in PAYLOADS:
+            text = (M5 / name).read_text()
+            for old in ('m5-20261120', 'm5-20261122', 'm5-20261127', 'm5-20261130') + RETIRED + (LAB02_BOOT,):
+                self.assertNotIn(old, text, '%s names %s' % (name, old))
+        observe = (M5 / 'teardown-observe.sh').read_text()
+        self.assertEqual(observe.count('recovery-m5-20261204'), 6)  # four anchors, lab-fs stat and ls
+        self.assertEqual(observe.count(STAGE + '/state/database.dump'), 1)
+
     def test_mutating_payloads_never_name_guarded_paths(self):
         for name in ('teardown-stage.sh', 'teardown-run.sh'):
             text = (M5 / name).read_text()
