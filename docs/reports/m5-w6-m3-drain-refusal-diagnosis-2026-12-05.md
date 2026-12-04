@@ -48,6 +48,10 @@ the integration tip `947787a8`.
     `VerifyTransitionCleanedCheckpointHistory` (`serviceinstall/forwarding.go:277`, `:502` at
     `209328d6`). It is the same code with the same bug (runbook row 03: "release A's vmctl must contain
     this change").
+  - At `56c0699c`, the non-cold `stepForwarding` first runs r4's own drain check
+    (`m3teardown/apply.go:773`, `host_linux.go:405-406`). Only after that does it exec the pinned
+    installed `VMCTL` (`apply.go:779`, `host_linux.go:413`). W6's plan prints this step-03 line
+    (`plan/output.txt`).
   - So **an r4-only fix moves the refusal from M.3 to apply step 03**.
 - **Recommended route: (b), widened.** The REV_S5-written store is legitimate and the helper on lab02
   needs nothing, so no REV_S6. The details are in §4:
@@ -190,6 +194,20 @@ wrote the start record with the default fixture shape's cgroup limits, while thi
 the same reason. With the limits corrected (`w6dx-prov3`), the start-record check passes, and the table
 above comes from that run. The earliest run (`w6dx-gid`, unpublished, all four verifier combinations)
 also showed that egid alone changes nothing: no store step refused at gid 0.
+
+**Independent re-run (review, `rv937-repro`).** The reviewer repeated the `w6dx-prov3` matrix: both
+writers at gid 61002, published and unpublished, with both verifiers at gid 61002 and at gid 0. All
+writers exited 0, and the results matched the table above. One extra verifier was added: a
+checkpoint-package probe at each revision. On the published typed pin it gave:
+
+- `readProvenance` → found, no error (the provenance is valid);
+- `collectionOwnershipMetadata` → `checkpoint store requires exact protected artifacts`;
+- `readTransitionCollectionLocked` → collected, no error;
+- a strict decode of its `.collected.json` (receipt version 3, phase `transition_retired`) as
+  `CollectionReceipt` → `json: unknown field "prior_ownership"`.
+
+The ordinary pin (version 1, `retired`) passes `collectionOwnershipMetadata`. That pins the refusal to
+the ordinary decode of the typed receipt, not to the provenance.
 
 ## 4. Recommended route
 
