@@ -10239,6 +10239,10 @@ report: one read-only send that prints the exit reason.
   - `systemctl show` of the node, helper, control-plane and network units;
   - each of the node, helper and control-plane journals in the window,
     redacted and bounded, with a per-unit summary;
+  - after each printed helper `checkpoint_suspend_timing` line (REV_S5; it
+    is longer than the 400-character line bound), a `suspend_timing` line
+    with its fields whole in fixed forms, `stages_ms` and `snapshot_create`
+    included (G12 REV_S5 delta N8);
   - this window's kernel OOM, segfault and trap lines;
   - with `CHALLENGE`, the helper's smoke-journal intent and receipt fields for
     that operation;
@@ -10299,10 +10303,14 @@ payload's merge commit `12415ec8` (PR #594; `scripts/lab/test_m5_node_journal_pi
 that separate test, so filling the rows changes neither pinned file. These rows
 are outside the G5/G11b table, so no other pin changes.
 
+The N8 change (the `suspend_timing` line, G12 REV_S5 delta N8) changed both
+files after `5314712c…`/`be094c58…`, so both rows are `<pinned at merge>` and
+`AWAITING` is true again until its pins PR fills them from its merge.
+
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `5314712cc265d676532bdcdcfe34dde1e6466e0812f43e456d82d92e43e16bc5` |
-| `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `be094c58a6254f08907fe953a68f07bda383de2d2dd16761474b143cab897132` |
+| `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `<pinned at merge>` |
 
 ## Node unit reset-failed and start (M-B attempt-2 route 2, 23 November)
 
@@ -12088,10 +12096,17 @@ hold. One addition, from the C5 port:
 - **S3** reports the timing line's `outcome` and `stage` with the node lines.
   The line does not say whether a failure came before Pause unless its stage
   does (`dispatch` to `pause`).
-- `node-journal.sh` prints lines of at most 400 characters and the first 150
+- **(Coordinator decision N8 (G12 #891 condition 4), 4 December.)**
+  `node-journal.sh` prints lines of at most 400 characters and the first 150
   and last 50 helper lines of the window
-  (`scripts/lab/m5_lab02/node-journal.sh:84`, `:90`). A cut line, or one in
-  the skipped middle, is recorded as `no_event`; no unpinned read replaces it.
+  (`scripts/lab/m5_lab02/node-journal.sh:84`, `:90`). Every timing line is
+  longer, so it is cut. From the N8 payload's pins on, the `suspend_timing`
+  line printed right after it gives the event's fields whole, and S2 takes
+  its values from that line. A timing line with no `suspend_timing` line
+  after it, or one with `suspend_timing invalid`, is recorded with
+  `snapshot_create=cut`, and with its `outcome`, `stage`, `grant_budget_ms`
+  and `total_ms` as the cut line shows them. A line in the skipped middle is
+  recorded as `no_event`; no unpinned read replaces it.
 
 **The digest equality** ([REV_S3](#w5-precondition-preflight-digest-equality-before-i2))
 at W3⁗ E.4, W4⁗ H.3 and W5⁗ before I.2, unchanged:
