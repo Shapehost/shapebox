@@ -455,6 +455,11 @@ func newM5FixtureWith(t *testing.T, use func(*testing.T) *M5Spec) *m5Fixture {
 	f.file(helperBExe(), "node-agent-binary-B", 0o555)
 	os.Chmod(f.env.path(filepath.Dir(helperBExe())), 0o555)
 
+	// The REV_S5 helper's guest console tail (N1), as W3⁗-W5⁗ leave it.
+	if consoleTail() {
+		mf.writeConsoleTail()
+	}
+
 	// complete.json: the installer's bytes, with the G2 policy.
 	mf.writeCompletion(planSHA, netSHA, helperSHA, nil)
 	mf.writeStages()
@@ -467,6 +472,45 @@ func newM5FixtureWith(t *testing.T, use func(*testing.T) *M5Spec) *m5Fixture {
 	f.file(NodeState+"/revoked.json", `{"version":1,"node_id":"`+ReservedNodeID+`","certificate_sha256":"`+strings.Repeat("d", 64)+`","path":"`+NodeState+`/identity.json","observed_at":"2026-11-20T12:00:00Z"}`, 0o600)
 	f.chown(NodeState+"/revoked.json", NodeUID, NodeGID)
 	return mf
+}
+
+// Console tail fixture names: the proof's fleet owner with three runtimes
+// (the source machine's tail rotated once, the successor's, and the empty
+// tail a launch refused before its spawn leaves, N12), and a non-fleet
+// "base" owner.
+const (
+	consoleOwner     = "4e17ad4dd623897b8245f42335ccc7c9"
+	consoleSource    = "85953374cbc838f3298516bfaba61ff1"
+	consoleSuccessor = "8f6031a36244d5309715b25455eb6fdf"
+	consoleRefused   = "32e8d6cd553ac6d373f776401257c321"
+)
+
+// writeConsoleTail writes the tail tree a REV_S5 helper (User=root,
+// Group=61002) leaves: root:61002 0700 directories, root:61002 0600 files of
+// at most 32 KiB.
+func (mf *m5Fixture) writeConsoleTail() {
+	f := mf.fixture
+	f.dir(HelperConsoleRoot, 0o700)
+	f.dir(HelperConsole, 0o700)
+	own := HelperConsole + "/" + consoleOwner
+	f.dir(own, 0o700)
+	f.dir(HelperConsole+"/base", 0o700)
+	for _, p := range []string{
+		HelperConsoleRoot, HelperConsole, own, HelperConsole + "/base",
+		f.fileAt(own+"/"+consoleSource+".log.1", strings.Repeat("[    0.000000] Linux version\\x1b[0m\n", 800)),
+		f.fileAt(own+"/"+consoleSource+".log", "agents-cloud guest agent ready\n"),
+		f.fileAt(own+"/"+consoleSuccessor+".log", "resumed from checkpoint\n"),
+		f.fileAt(own+"/"+consoleRefused+".log", ""),
+		f.fileAt(HelperConsole+"/base/"+consoleSource+".log", "qualification\n"),
+	} {
+		f.chown(p, 0, NodeGID)
+	}
+}
+
+// fileAt writes a 0600 file and returns its path.
+func (f *fixture) fileAt(p, content string) string {
+	f.file(p, content, 0o600)
+	return p
 }
 
 func m5HelperJSON(s *M5Spec) string {

@@ -80,9 +80,13 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # until its own pins PR builds the binary twice from its merge, adds
 # dd5c5150… to SUPERSEDED (the M-D stage holds it; WHAT=replace removes it)
 # and fills the five rows. That pins PR built it twice from #885's merge,
-# added dd5c5150… to SUPERSEDED and filled the five rows. A later r4 change
-# sets this true again until its own pins PR.
-AWAITING = False
+# added dd5c5150… to SUPERSEDED and filled the five rows. REV_S5 step 9
+# (CurrentM5 = InstallM520261204, the W2⁗ install's success-path binding, and
+# the N1 console tail archived and removed) changes the r4 binary, so it sets
+# this true again until its own pins PR builds the binary twice from its
+# merge; SUPERSEDED stays as it is. A later r4 change sets this true again
+# until its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '48b5191f'  # #885's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '58a3b7f3c66061828fe49435c117888b2107b9d21fe03938288ed4457aea0232'
