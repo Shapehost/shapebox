@@ -49,6 +49,7 @@ func disposalRetireAttempt(t *testing.T, s *Store, db *sql.DB, ctx context.Conte
 	}
 	return cp
 }
+
 // checkpointDeletedMachine asserts the end state of a completed checkpoint
 // delete that ends the machine: deleted on both sides, still on the operation
 // it was on at admission, its one reservation released, and the cleanup
