@@ -128,7 +128,8 @@ again at the close. Every run passed every item (`precheck-l1.txt`,
 - the Mac booted 2026-12-01 17:33:34Z, more than 30 minutes earlier;
 - `caffeinate -dims -t 14400`, PID 92102, asserted from 23:55:22Z to
   23:59:08Z (`caffeinate.txt`), then was killed;
-- the 1-minute load was 4.05–4.16 against `hw.ncpu` 18;
+- the 1-minute load was 4.05–4.23 against `hw.ncpu` 18 (4.38 at the
+  close);
 - `lsof_exit=1` (A.2: no 18443 listener);
 - no lab-host test container (`-go`/`-pg`/`labci-`) on the parent or Colima.
 
