@@ -102,9 +102,13 @@ type Client struct {
 	publicationTransfer       publicationTransferGate
 	publicationRestoreMu      sync.Mutex
 	publicationRestoreRuntime PublicationRestoreRuntime
-	publicationMu             sync.Mutex
-	publicationBackend        publicationBackendSettings
-	publicationMultipartSweep time.Time // guarded by publicationMu
+	// publicationRestoreFailures and publicationRestoreClock are guarded by
+	// publicationRestoreMu; the clock is a test seam (nil in production).
+	publicationRestoreFailures map[string]*publicationRestoreFailureRecord
+	publicationRestoreClock    func() time.Time
+	publicationMu              sync.Mutex
+	publicationBackend         publicationBackendSettings
+	publicationMultipartSweep  time.Time // guarded by publicationMu
 	// publicationRetireRefused remembers, per publication, when the control
 	// plane last refused to retire its journal record (guarded by
 	// publicationMu). It only spaces out retries; it is never authority.

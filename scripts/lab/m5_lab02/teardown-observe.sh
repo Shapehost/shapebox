@@ -61,10 +61,10 @@ for p in /opt/agents-cloud-lab/m5-install-* /opt/agents-cloud-lab/m5-delivery-* 
   if [ -e "$p" ] || [ -L "$p" ]; then echo "PRESENT $p"; n=$((n+1)); fi
 done
 echo '== anchors (expect root 0700) and the lab filesystem archive'
-stat -c '%U:%G %a %n' /etc/.agents-cloud-recovery-m5-20261130 /opt/.agents-cloud-recovery-m5-20261130 \
-  /var/lib/.agents-cloud-recovery-m5-20261130 /var/lib/agents-cloud/.recovery-m5-20261130 \
-  /var/lib/agents-cloud/.recovery-m5-20261130/lab-fs 2>&1
-ls /var/lib/agents-cloud/.recovery-m5-20261130/lab-fs 2>&1
+stat -c '%U:%G %a %n' /etc/.agents-cloud-recovery-m5-20261204 /opt/.agents-cloud-recovery-m5-20261204 \
+  /var/lib/.agents-cloud-recovery-m5-20261204 /var/lib/agents-cloud/.recovery-m5-20261204 \
+  /var/lib/agents-cloud/.recovery-m5-20261204/lab-fs 2>&1
+ls /var/lib/agents-cloud/.recovery-m5-20261204/lab-fs 2>&1
 echo '== accounts (expect nothing)'
 getent passwd ac-m5-forward agents-cloud-cp agents-cloud 999 "$CP_ID" 61002
 getent group ac-m5-forward agents-cloud-cp agents-cloud 988 "$CP_ID" 61002
@@ -78,7 +78,7 @@ sshd -t && echo sshd_t_ok
 echo "== database (DB=$DB: keep lists the ac_m5_ pair, drop lists nothing)"
 runuser -u postgres -- psql -XAtc "select datname from pg_database where datname like 'ac_m5_%'"
 runuser -u postgres -- psql -XAtc "select rolname from pg_roles where rolname like 'ac_m5_%'"
-D=/opt/agents-cloud-lab/m5-teardown-20261130/state/database.dump
+D=/opt/agents-cloud-lab/m5-teardown-20261204/state/database.dump
 sha256sum "$D"
 if listing=$(pg_restore --list "$D" 2>&1); then
   echo "dump_table_data=$(printf '%s\n' "$listing" | grep -c 'TABLE DATA public')"

@@ -473,9 +473,11 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunPublicationRestoreWorker(workerCtx, observability.onWorkerError("publication_restore", func() {
-				fmt.Fprintln(os.Stderr, "Publication restore incomplete; retaining exact import identity and reservations")
-			}))
+			report := observability.onWorkerError("publication_restore", func() {})
+			client.RunPublicationRestoreWorker(workerCtx, func(failures []nodeclient.PublicationRestoreFailure) {
+				report()
+				reportPublicationRestoreFailures(os.Stderr, failures)
+			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
