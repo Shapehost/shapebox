@@ -28,12 +28,13 @@ makes one-year CAs. The cliff phase used a 62-minute CA. The new CAs were made b
 |---|---|---|---|
 | 1 | `8d637f34` | `ops36-drill1`, 2026-12-03 23:59Z–2026-12-04 00:09Z | 9 differences: 6 were harness expectation errors (refusal steps marked inverted), 1 a harness number-format bug (`3.15e+07`), 2 real (drain and cordon `conflict`, below). Runbook corrected |
 | 2 | `9238c1ac` | `ops36-drill2`, 2026-12-04 01:16Z–01:26Z | **115 checks, 0 differences** after the harness fixes and the runbook corrections |
+| 3 | `39a30b3c` | `ops36-drill3`, 2026-12-04 02:29Z–02:38Z | **115 checks, 0 differences** after the §7 source-CA case was made stricter (the mutation check below) |
 
 The run's full output is the lab runner's log for `ops36-drill2`. It holds no key, ticket,
 password or bundle content: only exit statuses, public CA hashes, node IDs of the disposable
 installation, and command output.
 
-## Results by runbook section (run 2)
+## Results by runbook section (runs 2 and 3)
 
 Every line is one `STEP` (command, exit status, expectation) or `CHECK` (expected and actual
 value) of the harness. All passed.
@@ -55,7 +56,7 @@ value) of the harness. All passed.
 | 5.2–5.4 | Re-enrollment | A new ticket, a node configuration with the new `ca.pem` and a fresh state directory: enrolled. `identity.json` `node_ca_sha256` (only that field read) = `sha256sum` of the new `ca.pem`. `issuer_sha256` = the new DER hash. A rotation under the new CA succeeded, the node heartbeats, and the inventory lists the old ID as `Revoked` |
 | 5.3 negative | Old CA after the switch | `node agent failed: node issuer pin mismatch` after redemption. The reserved node stays in the inventory, not revoked, with one certificate. A retry fails the same way. Revocation is required (runbook expanded) |
 | 6 | After the last host | The §4 query is empty. B2 and `verify-key-bundle` passed. `retire` while loaded: `API request rejected: ca_still_loaded`. After a restart without `node_ca_verify_cert_files`, `retire` succeeded (generation 0→1) and repeated safely. Afterwards both `CONFIG.pre-ops36` and `CONFIG.ops36` are refused at startup, with the retired-CA messages for the active and the verify-only slot |
-| 7 | Fenced restore of B2, then a replacement on the target | The restore wrote receipt v2 (`mode: fenced`). The target served. A new CA with the receipt's CA verify-only served. Dropping the receipt's CA, and listing the source's CA as verify-only, both refused with `restored installation keys are missing, do not match the restored metadata, or are the source installation's keys` |
+| 7 | Fenced restore of B2, then a replacement on the target | The restore wrote receipt v2 (`mode: fenced`). The target served. A new CA with the receipt's CA verify-only served. Dropping the receipt's CA, and listing the source's CA as verify-only beside the receipt's CA (run 3; run 2 dropped the receipt's CA in that case too, see the mutation check), both refused with `restored installation keys are missing, do not match the restored metadata, or are the source installation's keys` |
 | 8 | Rollback | Before any new-CA node: `CONFIG.pre-ops36` served the old CA. **After a new-CA node enrolled (difference from the runbook, corrected):** that node failed at its first request after the rollback, not at its next rotation, because the rollback configuration does not trust the new CA. Going forward again brought it back unchanged |
 
 ## Differences found and corrected in the runbook
@@ -74,6 +75,30 @@ value) of the harness. All passed.
 6. §5.1 and §5.3: the exact refusals for kept state, and what a wrong-CA enrollment leaves
    behind.
 7. §1: the observed cliff, and the opaque node-side message after it.
+
+## Mutation check of the drill
+
+`scripts/lab/ops36_node_ca_drill_mutants.sh` breaks one product behaviour per mutant in a copy
+of the source. It runs the whole drill against a fresh database and requires a difference at the
+step that checks that behaviour. Lab runs `ops36-mut-a` to `ops36-mut-e` used 9 mutants. No
+counted result is a build failure. The first M6 and M9 attempts did not build, because of a
+runner quoting bug (bash 5.2 `patsub_replacement`); they were fixed and re-run, and the
+failures are not counted.
+
+| Mutant | Change | Result |
+|---|---|---|
+| M1 | Overlap 5 → 15 minutes (`internal/enrollment/rotation.go`) | Killed: the node no longer drops off at rotation + 5.5 min |
+| M2 | Verify-only CAs left out of the TLS pool (`internal/nodepki/trust.go`) | Killed: old-CA nodes fail right after the switch (7 differences) |
+| M3 | `CanCover` without the one-hour margin (`internal/nodepki/pki.go`) | Killed: `can_issue` stays 1 and enrollment works past the cliff |
+| M4 | Rotation `ca_pem` pin check removed (`internal/nodeclient/rotation.go`) | Detected by the refusal-text check only. The rotation is still refused, by the next check (the issued certificate must chain to the pinned CA, `untrusted issued certificate`), so the outcome does not change |
+| M5 | Enrollment `ca_pem` pin check removed (`internal/nodeclient/client.go`) | Detected by the refusal-text check only, for the same reason (`issued certificate is not trusted`) |
+| M6 | Retired verify-only CA accepted at startup (`cmd/control-plane/node_ca_rotation.go`) | Killed |
+| M7 | Revocation exit status 77 → 1 (`internal/nodeclient/revocation.go`) | Killed |
+| M8 | No CA-expiry startup warning (`cmd/control-plane/authority.go`) | Killed |
+| M9 | Source-CA key check skipped after a fenced restore (`internal/cprecovery/receipt_ca_set.go`) | **Survived** the run 2 form of the §7 case, which also dropped the receipt's CA, so startup refused for that other reason. The case was fixed to keep the receipt's CA loaded (run 3, 0 differences). Then it was killed (`ops36-mut-e`) |
+
+Result: 7 killed at their target step, 2 detected only by their refusal text (the product's
+second check gives the same outcome), 0 undetected.
 
 ## What remains for the lab window
 
