@@ -48,3 +48,4 @@ for want in "$@"; do
   echo "MUTANT $id $verdict file=$file target=$step target_result=${target:-absent} total_diffs=$diffs"
   grep '^\(STEP\|CHECK\) [^ ]* DIFF' "/tmp/drill-$id.log" | cut -c1-200 | sed 's/^/    /'
 done
+true

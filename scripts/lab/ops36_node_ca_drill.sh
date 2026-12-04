@@ -398,8 +398,9 @@ if [ -n "$PGBIN" ] && [ -x "$PGBIN/psql" ]; then
   step s7-switch ok "§7 switch with the receipt's CA verify-only starts" -- starts_cp "$T/etc/t-ops36.json"
   tcfg "$T/etc/t-drop.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem"
   step s7-drop ok "refused: §7 the receipt's CA dropped" -- refused_cp tdrop "$T/etc/t-drop.json"
-  tcfg "$T/etc/t-source.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem" "$D/new-ca/ca.pem"
-  step s7-source ok "refused: §7 the source CA as verify-only" -- refused_cp tsource "$T/etc/t-source.json"
+  # The receipt's CA stays loaded (active), so only the source CA can refuse.
+  tcfg "$T/etc/t-source.json" "$T/keys/ca.pem" "$T/keys/ca-key.pem" "$D/new-ca/ca.pem"
+  step s7-source ok "refused: §7 the source CA as verify-only beside the receipt's CA" -- refused_cp tsource "$T/etc/t-source.json"
 else
   note "§7 not drilled: no PostgreSQL 16 client tools (pg_restore must match the server major)"
 fi
