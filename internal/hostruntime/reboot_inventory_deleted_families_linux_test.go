@@ -375,6 +375,13 @@ func TestRebootInventoryRefusesDeletedOwnerFamilyStates(t *testing.T) {
 			write(t, root, RebootDeletedExecRetirementPath(owner), raw)
 			return RecoveryRefusalDeletedOwnerExecRetirement, RebootDeletedExecRetirementPath(owner)
 		}},
+		// The control plane binds the raw digest, so only the writer's exact
+		// bytes are accepted: not even a trailing newline.
+		{"exec-retirement-trailing-newline", func(t *testing.T, root, owner, head string, f *deletedFamilies) (string, string) {
+			raw, _ := os.ReadFile(filepath.Join(root, RebootDeletedExecRetirementPath(owner)))
+			write(t, root, RebootDeletedExecRetirementPath(owner), append(raw, '\n'))
+			return RecoveryRefusalDeletedOwnerExecRetirement, RebootDeletedExecRetirementPath(owner)
+		}},
 		{"exec-retirement-torn", func(t *testing.T, root, owner, head string, f *deletedFamilies) (string, string) {
 			raw, _ := os.ReadFile(filepath.Join(root, RebootDeletedExecRetirementPath(owner)))
 			write(t, root, RebootDeletedExecRetirementPath(owner), raw[:len(raw)/2])
