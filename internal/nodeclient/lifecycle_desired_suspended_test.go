@@ -2,6 +2,8 @@ package nodeclient
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -95,7 +97,68 @@ func TestLifecycleHandlesEveryDesiredState(t *testing.T) {
 	}
 }
 
-var desiredStateCheck = regexp.MustCompile(`machines_desired_state_check CHECK\(desired_state IN \(([^)]*)\)\)`)
+var (
+	desiredStateCheck   = regexp.MustCompile(`(?is)\bmachines_desired_state_check\s+CHECK\s*\(\s*desired_state\s+IN\s*\(([^)]*)\)\s*\)`)
+	desiredStateDrop    = regexp.MustCompile(`(?i)\bDROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?machines_desired_state_check\b`)
+	desiredStateMention = regexp.MustCompile(`(?i)\bmachines_desired_state_check\b`)
+)
+
+// desiredStatesFrom returns the states of the last machines_desired_state_check
+// in migrations given in apply order. Every mention of the constraint must be
+// a drop or a parsed check: a form the pattern misses fails instead of
+// silently leaving an older set as the newest.
+func desiredStatesFrom(migrations []string) ([]string, error) {
+	var last string
+	for i, sql := range migrations {
+		checks := desiredStateCheck.FindAllStringSubmatch(sql, -1)
+		if mentions, drops := len(desiredStateMention.FindAllString(sql, -1)), len(desiredStateDrop.FindAllString(sql, -1)); mentions != drops+len(checks) {
+			return nil, fmt.Errorf("migration %d: unparsed machines_desired_state_check", i)
+		}
+		for _, m := range checks {
+			last = m[1]
+		}
+	}
+	if last == "" {
+		return nil, errors.New("no machines_desired_state_check")
+	}
+	var states []string
+	for _, s := range strings.Split(last, ",") {
+		states = append(states, strings.Trim(strings.TrimSpace(s), "'"))
+	}
+	return states, nil
+}
+
+func TestDesiredStatesFromMigrationsParsesRobustly(t *testing.T) {
+	base := "ALTER TABLE machines ADD CONSTRAINT machines_desired_state_check CHECK(desired_state IN ('running','stopped'));"
+	for name, tc := range map[string]struct {
+		later string
+		want  string
+	}{
+		"spaced":     {"ALTER TABLE machines DROP CONSTRAINT IF EXISTS machines_desired_state_check;\nALTER TABLE machines ADD CONSTRAINT machines_desired_state_check CHECK (desired_state IN ( 'running', 'stopped', 'paused' ));", "running,stopped,paused"},
+		"multi-line": {"alter table machines drop constraint machines_desired_state_check;\nalter table machines add constraint machines_desired_state_check check (\n  desired_state in (\n    'running',\n    'paused'\n  )\n);", "running,paused"},
+		"untouched":  {"CREATE TABLE other(id text);", "running,stopped"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			states, err := desiredStatesFrom([]string{base, tc.later})
+			if err != nil || strings.Join(states, ",") != tc.want {
+				t.Fatal(states, err)
+			}
+		})
+	}
+	for name, later := range map[string]string{
+		"other form": "ALTER TABLE machines ADD CONSTRAINT machines_desired_state_check CHECK(desired_state = ANY (ARRAY['running','paused']));",
+		"comment":    "-- machines_desired_state_check now also admits paused",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if states, err := desiredStatesFrom([]string{base, later}); err == nil {
+				t.Fatal("unparsed constraint accepted", states)
+			}
+		})
+	}
+	if states, err := desiredStatesFrom([]string{"CREATE TABLE other(id text);"}); err == nil {
+		t.Fatal("missing constraint accepted", states)
+	}
+}
 
 // latestDesiredStates reads the newest machines_desired_state_check.
 func latestDesiredStates(t *testing.T) []string {
@@ -105,19 +168,17 @@ func latestDesiredStates(t *testing.T) []string {
 		t.Fatal("migrations unavailable", err)
 	}
 	sort.Strings(files)
-	var last string
+	migrations := make([]string, 0, len(files))
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range desiredStateCheck.FindAllStringSubmatch(string(raw), -1) {
-			last = m[1]
-		}
+		migrations = append(migrations, string(raw))
 	}
-	var states []string
-	for _, s := range strings.Split(last, ",") {
-		states = append(states, strings.Trim(strings.TrimSpace(s), "'"))
+	states, err := desiredStatesFrom(migrations)
+	if err != nil {
+		t.Fatal(err)
 	}
 	// The set this change was written against; a new state must be handled
 	// in reconcileAssignmentMode and added here.
