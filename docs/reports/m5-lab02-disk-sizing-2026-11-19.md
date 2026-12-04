@@ -116,7 +116,7 @@ F.5 before I.3, K.1 would need `M + 7c` = 70,080.
 ### A.3 Helper: the same peak, counted against real free space
 
 The helper sums reservations in `PersistentFleet.resourceUsage`
-(`internal/hostruntime/fleet.go:394-407`): retained machine budgets
+(`internal/hostruntime/fleet.go:402-415`): retained machine budgets
 (`fleet_resources.go:10-21`), the checkpoint graph, snapshots and exports. The
 checkpoint graph (`internal/hostruntime/checkpoint_projection.go`) counts:
 
@@ -129,7 +129,7 @@ checkpoint graph (`internal/hostruntime/checkpoint_projection.go`) counts:
 
 | Step | Helper change | Held/checked (MiB) | Code |
 | --- | --- | --- | --- |
-| create | + `M` | 12,288 | `fleet.go:456` |
+| create | + `M` | 12,288 | `fleet.go:464` |
 | E.4 suspend | + 2`c` | 28,800 | `fleet_checkpoint.go:113-120` |
 | F.3 resume claim | + `c` (checked before the claim) | 37,056 | `fleet_checkpoint.go:205-219` |
 | F.4 retirement → F.5 disposal | `c` released | 28,800 | `checkpoint_projection.go:427-436` |

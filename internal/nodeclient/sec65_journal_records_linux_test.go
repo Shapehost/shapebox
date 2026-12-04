@@ -145,13 +145,17 @@ func sec65QualificationHistory(t *testing.T) hostpathtest.Record {
 	}, Read: func() error { return c.archiveQualification(p, "explicit_retirement") }}
 }
 
-func TestSEC65HostileRecordsRefusedByNodeJournals(t *testing.T) {
-	hostpathtest.RunRecords(t, []hostpathtest.Reader{
+func sec65NodeReaders() []hostpathtest.Reader {
+	return []hostpathtest.Reader{
 		{Name: "checkpoint", Build: sec65Checkpoint},
 		{Name: "stop", Build: sec65Stop},
 		{Name: "deletion", Build: sec65Deletion},
 		{Name: "guest-exec", Build: sec65Exec},
 		{Name: "guest-file", Build: sec65File},
 		{Name: "qualification-history", Build: sec65QualificationHistory},
-	})
+	}
+}
+
+func TestSEC65HostileRecordsRefusedByNodeJournals(t *testing.T) {
+	hostpathtest.RunRecords(t, sec65NodeReaders())
 }
