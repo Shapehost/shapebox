@@ -6867,7 +6867,7 @@ window that needs it.
 | --- | --- | --- | --- |
 | **G1** | **Done in this PR.** `vmctl user checkpoint-transition-{disposal,ambiguous-disposal,predecessor-disposal}` sent `terminal_id`; the server decodes `terminal_operation_id` and rejects unknown fields (`internal/httpapi/checkpoint_transition_recovery_request.go:107-111`), so all three admissions failed with 400. The client now uses the server's field name; a strict-decoder test covers all three actions and refuses the old field | these are the settlement paths for a failed launch (I.5) and for a predecessor disposal after the handoff | W5 |
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
-| **G3** | **Tool in its own PR** (pins in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b); bytes: the tool and its test from REV_S4 step 6b, #799 (merged `254175f3`; re-pinned for A3 by REV_S3 step 6b, #623 at `e18e4755`; for A2 by REV_S2 step 7, #567 at `d88f2923`; first pinned by the G3 pin PR #527 at `f908f4c5`), the five payloads from #489 (merged `343c0bc5`)): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's data XFS since M5-H11 of 20 November, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. **Constants filled from W1 in the [G3 pin PR](#g3-pin-pr-21-november)** (release A `188b31a0`, `candidate-aXSTmFd4`, as P-7); its file rows in the pins table are G11b's. **Re-pinned for release A2 (`REV_S2` `49a1a075`) by [REV_S2 step 7](#rev_s2-step-7-g3-re-pin-for-release-a2-and-the-dependent-values-22-november)**: its pins PR filled the tool's and its test's rows at `d88f2923` (#567's merge; new `TOOL_SHA` `a2f00b25…`); the five payloads are unchanged. **Re-pinned for release A3 (`REV_S3` `3cadf7d1`) by [REV_S3 step 6b](#rev_s3-value-re-pins)**: its pins PR filled the tool's and its test's rows at `e18e4755` (#623's merge; new `TOOL_SHA` `7a26d05b…`). **Re-pinned for release A4 (`REV_S4` `1931f0d5`) by [REV_S4 step 6b](#rev_s4-value-re-pins)**: its pins PR filled the tool's and its test's rows at `254175f3` (#799's merge; new `TOOL_SHA` `784d3044…`) | install | W2 |
+| **G3** | **Tool in its own PR** (pins in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b); bytes: the tool and its test from REV_S4 step 6b, #799 (merged `254175f3`; re-pinned for A3 by REV_S3 step 6b, #623 at `e18e4755`; for A2 by REV_S2 step 7, #567 at `d88f2923`; first pinned by the G3 pin PR #527 at `f908f4c5`), the five payloads from #489 (merged `343c0bc5`)): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's data XFS since M5-H11 of 20 November, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. **Constants filled from W1 in the [G3 pin PR](#g3-pin-pr-21-november)** (release A `188b31a0`, `candidate-aXSTmFd4`, as P-7); its file rows in the pins table are G11b's. **Re-pinned for release A2 (`REV_S2` `49a1a075`) by [REV_S2 step 7](#rev_s2-step-7-g3-re-pin-for-release-a2-and-the-dependent-values-22-november)**: its pins PR filled the tool's and its test's rows at `d88f2923` (#567's merge; new `TOOL_SHA` `a2f00b25…`); the five payloads are unchanged. **Re-pinned for release A3 (`REV_S3` `3cadf7d1`) by [REV_S3 step 6b](#rev_s3-value-re-pins)**: its pins PR filled the tool's and its test's rows at `e18e4755` (#623's merge; new `TOOL_SHA` `7a26d05b…`). **Re-pinned for release A4 (`REV_S4` `1931f0d5`) by [REV_S4 step 6b](#rev_s4-value-re-pins)**: its pins PR filled the tool's and its test's rows at `254175f3` (#799's merge; new `TOOL_SHA` `784d3044…`). **Re-pinned for release A5 (`REV_S5` `209328d6`) by [REV_S5 step 6b](#rev_s5-value-re-pins)**: the tool's and its test's rows are `<pinned at merge>` until its pins PR (new `TOOL_SHA`) | install | W2 |
 | **G4** | **Fault pair done in PR #483** (option D, amended M5-H4; pins in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b); bytes from #496 (merged `dc9a8800`)): [design note](m5-g4-predecessor-fault.md); `fault-quota-set.sh`/`fault-quota-clear.sh` with `MODE=apply|verify`; fake-tool tests (bash 3.2, Python 3.9) and the same payloads run unchanged on a real loop XFS with `prjquota`; Go real-XFS tests that a workspace filler is refused before the claim and that the owner-directory quota separates the two checks and restores exactly. **G4b host side done in the review of #483:** a Linux root real-XFS test drives the product `PersistentFleet.Resume` under the quota to `resume_claimed` with the intent and no copy/prepared/launched record (control without the quota reaches the copy), the fault clears byte for byte, and never-launched retirement (v1) completes on that attempt. **G4b CP side done** (#505, merged `188b31a0` = `REV_S`; Go tests only, no lab payload or pin row; PostgreSQL integration tests in `internal/machines/g4_predecessor_cp_integration_test.go`): `TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission` drives the CP from resume admission and grant through the node's failure path (refusal probe issued, a revision-2 "refusal" refused `ErrInvalid`, abort refused) and pins the F.3 rows: desired `running`, observed `resuming` (never `resume_refused`, see F.3), checkpoint `resuming` with the command, probe and no observation, resume operation unsettled, compute and the 3 × (memory + disk + 64) checkpoint hold held, the resume redelivered and re-signed after the probe; retirement admission refused for each perturbed F.3 field; then F.4 admission (version 1 command binding `HELPER_A` and the provenance digest verbatim: the v1/v2 policy distinction is the helper's, the CP issues the same command), delivery through `/v1/nodes/checkpoints/next` (`resume_retiring`, same command hash), the fence (no resume grant, no probe), prepare/authorize/receipt (ownership version 2 revision 3 `resume_retryable`, one retired attempt; machine `suspended`/`suspended`; compute released, disk held; resume `canceled`, retirement `succeeded`); F.5 disposal `checkpoint_initial` admitted, delivered and receipted (checkpoint hold 3 → 2 × budget); then the target generation, transition preparation, node acceptance and **admission** on the same checkpoint (version 7 command succeeding that retirement: prior ownership, `previous_retirement_sha256`, copy debt). `TestG4PredecessorLiveDisposalBlocksTransitionPreparation` and `TestG4AdmittedUnexecutedDisposalDoesNotBlockPreparation` pin F.5's order against preparation. The CP-side fixture `transitionSource` (split from `transitionPreparationFixture`) stops at resume admission. No product finding; the F.3 and F.5 texts were corrected from the code | F | G4b done; W3 |
 | **G5** | **Done in #487** (pins in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b), for the file the W3 E.4 stop fixes last changed at `8945e4ac`, for the three files the F.3 clear-gate revision changed at `b43d2180`, for the same three files at `7b4d34b1` (#564's merge, the resume-event summary) by [REV_S2 step 7](#rev_s2-step-7-g3-re-pin-for-release-a2-and-the-dependent-values-22-november), for the four files REV_S3 step 1b changed at `86812892` (#611's merge) by its pins PR, for the four files the W3″ E.4 suspend observer changed at `7ae4f376` (#787's merge) by its pins PR, for `test_m5_lab02_observe.py`, which REV_S3 step 9 changed, at `e7abe3ec` (#783's merge) by the M-C pins PR, and for the three files M-D added or changed (`observe-transition.sh`, `test_m5_lab02_observe_transition.py`, `test_m5_lab02_observe.py`) at `81e50b69` (#875's merge) by the combined M-D pins PR; bytes from #487 (merged `09428a5a`: `observe-ownership.sh`), #516 (merged `6e963051`: `observe-holds.sh`), #533 (merged `8945e4ac`: `observe-qualification.sh`; [W3 E.4 stop fixes](#w3-e4-stop-fixes-21-november)) #537 (merged `b43d2180`: `observe-runtime.sh`, `README.md`, `test_m5_lab02_observe.py`; [F.3 clear-gate revision](#f3-clear-gate-revision-21-november)), #564 (merged `7b4d34b1`: the same three files, head `93654711`), #611 (merged `86812892`: `observe-qualification.sh`, `observe-runtime.sh`, `README.md`, `test_m5_lab02_observe.py`, head `c6e0435f`; [REV_S3 G5 change](#rev_s3-g5-change-the-preflight-digest-print)), #787 (merged `7ae4f376`: `observe-suspend.sh`, `test_m5_lab02_observe_suspend.py`, `README.md`, `test_m5_lab02_observe.py`, head `751b16e4`; the G5 addition below this table) #783 (merged `e7abe3ec`: `test_m5_lab02_observe.py`, head `ff3861a2`; [REV_S3 step 9](#rev_s3-step-9-r4-binding-of-the-w2-install-27-november)) and #875 (merged `81e50b69`: `observe-transition.sh`, `test_m5_lab02_observe_transition.py`, `test_m5_lab02_observe.py`, head `60bae5bd`; [M-D](#m-d-abandon-teardown-of-the-w5-stuck-installation-r4-abandon-mode-w5ppp-i5-30-november))). Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent` to `observe-qualification.sh` on the M5 installation (the G3 `data_dir`; the default is the M3 `/var/lib/agents-cloud/service-agent`, nothing else is accepted), `CHECKPOINT=` (and optionally `OWNER=`, the fleet owner) to `observe-ownership.sh` (and `CHECKPOINT=` to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
@@ -7035,6 +7035,12 @@ release A4 and sets the two G3 rows back to `<pinned at merge>`
 Its A4 values (`784d3044…`, `dfa26a42…`) are frozen under
 `install-m5-20261130/` (`InstallM520261130`) by REV_S4 step 9.
 
+[REV_S5 step 6b](#rev_s5-value-re-pins) re-pins the G3 tool and its test for
+release A5 and sets the two G3 rows back to `<pinned at merge>`
+(`AWAITING_PINS`) until its pins PR. Their A4 values (`784d3044…`,
+`dfa26a42…`) stay bound, for r4, by the frozen copies under
+`internal/m3teardown/testdata/install-m5-20261130/` (`InstallM520261130`).
+
 The W3″ E.4 suspend observer (#787, the G5 addition below the gap table) added
 two rows (`observe-suspend.sh`, `test_m5_lab02_observe_suspend.py`) and set the
 G5 `README.md` and `test_m5_lab02_observe.py` rows back to `<pinned at merge>`
@@ -7080,13 +7086,13 @@ merge; head `ff3861a2`, whose file equals the merge's): `c00a5a96…`, so
 | `scripts/lab/test_m5_manifest_compare.py` (G11a tests) | `25c539c6362c3fb8493f8d2c177c48eba1fe6c48da0d0e2911cc737aed113757` |
 | `scripts/lab/m5_lab02/release-verify.sh` (G11a; B.2 release verify on lab02) | `b85adbe6156211c7528eafbb84ec500e853a307e7e7fd2ee0225a0ef74f5bc16` |
 | `scripts/lab/test_m5_lab02_release_verify.py` (G11a tests) | `3e838a503e6996511fe3f608470e1c7b7a5d55f8974723599e112354ea54879a` |
-| `scripts/lab/m5_lab02_install.py` (G3) | `784d3044b9a551eece1a834a743ce9205ec27f962e274712be11d08b5b5669ca` |
+| `scripts/lab/m5_lab02_install.py` (G3) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install/install-seal.sh` (G3) | `0af78bd40b2f788c50941870ccac29b21d7909db9c4b5d624415d195cbfa1c85` |
 | `scripts/lab/m5_lab02_install/install-stage.sh` (G3) | `e6c1ac85724201886ce09106e9995a153526d7beb2f60c626971d6b44bd2a5ba` |
 | `scripts/lab/m5_lab02_install/install-tool.sh` (G3) | `d8b50c76efbb2c07c25bc59f7234f134d0a3d3f4804dfe87e4edba7b5e79765a` |
 | `scripts/lab/m5_lab02_install/node-apply.sh` (G3) | `3f870fdb0b65ac44bb59de5dd1824f022fa4ab2cabdd865e3078f5dfb1dc853c` |
 | `scripts/lab/m5_lab02_install/node-plan.sh` (G3) | `2e19cb4f6e62834ef4ae6c83fa1a390bcdec35ac051d8e92b535cc6a8edbd7c6` |
-| `scripts/lab/test_m5_lab02_install.py` (G3) | `dfa26a4298da6c75727bbea649f331475abb7d37c7be0870ed8d9853a6cfd010` |
+| `scripts/lab/test_m5_lab02_install.py` (G3) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/minimal-stage.sh` (G16) | `cc9c62408eb31d24f1826c73013731f0febcfd2e6e7974d85e0ae4afefcc8d6a` |
 | `scripts/lab/m5_lab02/minimal-admission.sh` (G16) | `8dba1bf600570778445a0703f44afa256081813ce39f5ad206ea7a36e00f8a95` |
 | `scripts/lab/m5_lab02/minimal-build.sh` (G16) | `146e57d0ba85326c10a4f0cd5d93671c920ddf5f14220a7c4a6c543c8e64f78e` |
@@ -11977,6 +11983,67 @@ runbook:
 **The pins PR** fills, from the merged bytes: the two G3 rows (the tool's row
 is the new `TOOL_SHA`), `G11B_FILES` with the merges named, and
 `AWAITING_PINS`, emptied. No G14 driver or G16 row changes.
+
+**Step 6b values (prepared and completed 4 December).** The re-pin PR was
+drafted after W1⁗ B.2 and C.2 and M5-H2, from the W1⁗ report
+([`m5-lab02-w1pppp-2026-12-04.md`](../reports/m5-lab02-w1pppp-2026-12-04.md),
+#908, merged `c40f31b2`), which records B.2 passed (Mac, 4 December) and C.2
+passed on lab02 (4 December, boot `629495c4…`). Every value below was
+re-checked against the merged report; its review changed one deviation note
+and no value. M5-H2 for the REV_S5 pair was given on 4 December. The user's answer,
+verbatim: "Approve M5-H2 (Recommended)". Its option text: "Approve the REV_S5
+pair, the audit hash c5c8924c… and the carried E.4 rule. I start W1⁗ (Mac
+build/sign, then C.2 on lab02) and quote your answer verbatim in the W1⁗
+report." The values come from the G12 REV_S5 delta (G4; #891, merged
+`21c01dd7`), the REV_S5 audit (#904, merged `0489616d`;
+`audit_evidence_sha256`
+`c5c8924c977aad36d3af4346123594a4aea7ec9be0af1c5de07abf401eeada02`) and the
+W1⁗ report. C.2 confirmed the two values only it could, and filled none:
+
+| Value | REV_S5 value | Source |
+| --- | --- | --- |
+| `RELEASE_VERSION` | `v0.0.0-lab+m5.209328d6` | G4; W1⁗ B.2 `VER` |
+| `RELEASE_PINS` `bin/control-plane` | `d376d41eefbde1c30b9e1c11f919f01223e506c25e1dbdf311826bde5851214e` | G4; W1⁗ release bindings (equal) |
+| `RELEASE_PINS` `bin/vmctl`, `RELEASE_COMPANION_SHA` | `3ffc35b3be2330ce44114ca032e879fbf8787db7ef94f49cbc15c38bcfc210de` | G4; W1⁗ release bindings and B.2 companion |
+| `RELEASE_PINS` `bin/node-agent` (`HELPER_A5`) | `855d0e2e5d84e1188b3a90e45e55c8c40bfb4997c7a8fc9ff6a389082f69aa17` | audit A5.2; G4; W1⁗ release bindings |
+| `HELPER_B5` (install test, H.1, I.1) | `e6b0e4ef14ba6e4082890534ae669240ceadbf245cc1709bb209f579ff20ab61` | audit A5.2; W1⁗ release bindings (B5) |
+| unit, sysusers | unchanged (`6178afe7…`, `648519ac…`) | W1⁗ B.2 (both releases) |
+| `GUEST_AGENT_SHA`, `CANDIDATE_*` | unchanged (`656c6a33…`, `candidate-aXSTmFd4`) | signed half: G4, audit A5.2 and W1⁗ release bindings; extracted half: C.2's guest-agent reuse check (holds in both extracted releases; B.3 not run) |
+| `AUDIT`, `AUDIT_EVIDENCE_SHA` (install test) | `m5-helper-pair-audit-rev-s5.md`, `c5c8924c…` | M5-H2 (step 5) |
+| `RELEASE_ARCHIVE_SHA` | `3ea160e5e9b07cb6a8b54f0d6f8a4d5279a0a0da01e15d8cf8d37d9d447c050d` | W1⁗ B.2 archive |
+| `RELEASE_MANIFEST_SHA` | `69edba3e864181387715f206bc46e3000469a13811cdea60e17a2a190e242163` | W1⁗ B.2 manifest; the appendix's verbatim manifest (2,236 B with its newline) |
+| `RELEASE_KEY_ID` | `067de7fccf9d35550a9b436e06631a691178e7a6236f61d7625c8d283c5bf809` | W1⁗ B.2 `key_id` |
+| `RELEASE_DIR_NAME` | `release-m3-209328d6-20261204` (`DAY1⁗` `20261204`) | W1⁗ frozen inputs (`DAY1⁗`); C.2's release dir on lab02 (`/opt/agents-cloud-lab/release-m3-209328d6-20261204`) |
+| W1⁗ report (install test `W1PPPP_REPORT`) | `docs/reports/m5-lab02-w1pppp-2026-12-04.md` | #908, merged `c40f31b2`; C.2 passed |
+| `RA`, `V`, the G14 `vmctl_sha256` | runbook values only, not in this PR: `RA=~/.local/share/agents-cloud-tools/m3-release-209328d6-20261204`, `V=$RA/tools/vmctl-darwin` `29bd75d27aa6aa53d0fbdfc67320b08f566f9e8800bb50d3351a2f46c7e0f5e1` | W1⁗ B.2 (`vmctl-darwin`) |
+| H.1 `REL_T`, `DAY_T` | `5047af9b`, `20261204` | W1⁗ B.2; C.2's B5 release dir on lab02 (`/opt/agents-cloud-lab/release-m3-5047af9b-20261204`) |
+| `TOOL_SHA`, the two G3 pin rows | `<pinned at merge>` | the pins PR after the re-pin merges |
+
+**The C.2-dependent items: resolved.** The tool holds every value above,
+so `require_pins()` passes; C.2 confirmed two of them and filled nothing.
+`test_m5_lab02_install.py` reads the W1⁗ report through `w1pppp_report()`,
+which fails with "W1⁗ report pending" while the report is absent from the
+tree the test runs in. #908 merged as `c40f31b2`, the re-pin PR merged its
+base, and the report tests pass. C.2's extracted `bin/guest-agent` is `656c6a33…` in both
+releases, so the candidate is reused and B.3 is not run. `CurrentM5` stays
+`InstallM520261130` until REV_S5 step 9 binds the W2⁗ install, so
+`TestM5InstallInputsAreFrozen` keeps the two-region allowance against
+`install-m5-20261130`.
+
+**The release-N follow-up, in this PR.** This record is the first runbook
+edit that names A5's release directory, so `FORBIDDEN_RELEASE_VERSIONS`
+gains `v0.0.0-lab+m5.209328d6` (A5) and `v0.0.0-lab+m5.5047af9b` (B5).
+`G3_TEST_PIN`, `G3_TEST_COUNT` and `test_release_n_lab02_install.py`'s
+`G3_TOOL_SHA` follow the G3 rows: the pins PR sets them. Until then the
+release-N tests that read G3's rows fail on the `<pinned at merge>` rows,
+as the G3 rows do.
+
+**Source drift.** The install test binds the G12 REV_S5 delta in its own
+report (`docs/reports/m5-rev-s5-g12-delta-2026-12-03.md`, G4) instead of
+`m5-rev-s-review.md`, whose F4 binds REV_S4. The W1⁗ report's labels for
+`DAY1⁗` ("B.2 build day") and its bindings heading (with "audit A5.4 item
+4") are read as written. This re-pin changes nothing outside the tool's
+release block and the test's pins section.
 
 ### Carried rules under REV_S5
 
