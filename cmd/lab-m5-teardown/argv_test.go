@@ -36,6 +36,9 @@ const (
 	acceptanceSH = "4c1d2f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"
 	lossSH       = "7e2a9c4b1d0f8e3a6c5b4d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a"
 	manifestSH   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	// vmctlSH stands for the staged step-03 vmctl's pin (teardown-run.sh
+	// VMCTL_SHA) while the payload holds the pins PR's placeholder.
+	vmctlSH = "5e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f"
 )
 
 func TestMain(m *testing.M) {
@@ -137,9 +140,18 @@ func (s shape) boot() string {
 	return s.inst.BootID
 }
 
-func (s shape) planArgv() []string {
+func (s shape) planArgv() []string { return s.planArgvWith(vmctlSH) }
+
+// planArgvWith is the plan argv with the given staged-vmctl pin: the success
+// path's payload passes --vmctl-sha256 (the W6 resume, TakesStagedVMCTL);
+// no abandon shape's payload ever did.
+func (s shape) planArgvWith(vmctl string) []string {
 	rev, db := "revoked", "drop" // the abandon decisions (M-A, kept since)
-	return append([]string{"plan", "--boot-id", s.boot(), "--revocation", rev, "--database", db}, s.inputs()...)
+	a := []string{"plan", "--boot-id", s.boot(), "--revocation", rev, "--database", db}
+	if s.inst == nil {
+		a = append(a, "--vmctl-sha256", vmctl)
+	}
+	return append(a, s.inputs()...)
 }
 
 func (s shape) applyArgv() []string {
@@ -340,7 +352,12 @@ func payloadArgv(t *testing.T, rev, db string) (plan, apply []string) {
 		!strings.Contains(text, "\n[ -z \"${ABANDON+set}\" ] || refuse ") {
 		t.Fatal("teardown-run.sh: the success-path payload must refuse ABANDON and compose no --abandon")
 	}
+	vmctl := one(`(?m)^VMCTL_SHA='([^'\n]*)'$`)[1]
+	if vmctl == "<pinned at merge>" {
+		vmctl = vmctlSH
+	}
 	vars := map[string][]string{
+		`"$VMCTL_SHA"`:    {vmctl},
 		`"$BOOT"`:         {one(`(?m)^BOOT=([0-9a-f-]{36})$`)[1]},
 		`"$REVOCATION"`:   {rev},
 		`"$DATABASE"`:     {db},
@@ -388,13 +405,16 @@ func TestPayloadArgvReachesThePlanStage(t *testing.T) {
 	}
 	for _, d := range [][2]string{{"revoked", "drop"}, {"not-reached", "keep"}, {"revoked", "keep"}, {"not-reached", "drop"}} {
 		plan, apply := payloadArgv(t, d[0], d[1])
-		if want := success.planArgv(); d == [2]string{"revoked", "drop"} && strings.Join(plan, " ") != strings.Join(want, " ") {
+		if len(plan) != 9 || plan[7] != "--vmctl-sha256" {
+			t.Fatalf("teardown-run.sh's success-path plan argv %q passes no staged vmctl pin", plan)
+		}
+		if want := success.planArgvWith(plan[8]); d == [2]string{"revoked", "drop"} && strings.Join(plan, " ") != strings.Join(want, " ") {
 			t.Fatalf("teardown-run.sh's success-path plan argv %q, want %q", plan, want)
 		}
 		if want := success.applyArgv(); strings.Join(apply, " ") != strings.Join(want, " ") {
 			t.Fatalf("teardown-run.sh's success-path apply argv %q, want %q", apply, want)
 		}
-		if plan[0] != "plan" || len(plan) != 7 || plan[2] != pinned.BootID || plan[4] != d[0] || plan[6] != d[1] || apply[0] != "apply" || len(apply) != 3 {
+		if plan[0] != "plan" || len(plan) != 9 || plan[2] != pinned.BootID || plan[4] != d[0] || plan[6] != d[1] || apply[0] != "apply" || len(apply) != 3 {
 			t.Fatalf("teardown-run.sh's success-path argv %q %q", plan, apply)
 		}
 		requirePlanStage(t, success, plan)
@@ -405,7 +425,8 @@ func TestPayloadArgvReachesThePlanStage(t *testing.T) {
 // parseRefusals are run()'s argument refusals: a child whose error carries
 // one of them refused at parsing.
 var parseRefusals = []string{"usage:", "invalid arguments", "unknown mode", " requires --", " does not accept --", "go together",
-	"--abandon must name", "an accepted boot is an input", "a loss decision is an input", "--database must be keep or drop"}
+	"--abandon must name", "an accepted boot is an input", "a loss decision is an input", "--database must be keep or drop",
+	"a staged vmctl is an input", "plan requires the staged vmctl", "is the installed release's vmctl"}
 
 // TestBuiltCommandParsesEveryPayloadArgv runs the real main() of this
 // command in a child process (the test binary re-executed, TestMain) with
@@ -477,5 +498,42 @@ func TestBuiltCommandParsesEveryPayloadArgv(t *testing.T) {
 				t.Fatalf("%s %v: plan printed no success-path allowlist:\n%s", k.s.key, k.argv, stdout.String())
 			}
 		}
+	}
+}
+
+// TestStagedVMCTLPinIsPlanOnly: the staged step-03 vmctl's pin is a plan
+// input of the success path only (TakesStagedVMCTL, the W6 resume): plan
+// without it, apply or allowlist with it, an abandon shape with it, a value
+// that is not 64 lowercase hex digits and the installed release's vmctl all
+// refuse at argument parsing, before any host access.
+func TestStagedVMCTLPinIsPlanOnly(t *testing.T) {
+	success, _ := shapeByKey("success")
+	bind(t, success)
+	m3teardown.Use(m3teardown.CurrentM5)
+	if !m3teardown.TakesStagedVMCTL() {
+		t.Fatal("the success path takes no staged vmctl")
+	}
+	plan := success.planArgv()
+	requirePlanStage(t, success, plan)
+	requireRefusedBeforeHost(t, success, without(plan, "--vmctl-sha256"), "plan requires --vmctl-sha256")
+	requireRefusedBeforeHost(t, success, append(success.applyArgv(), "--vmctl-sha256", vmctlSH), "apply does not accept --vmctl-sha256")
+	requireRefusedBeforeHost(t, success, []string{"allowlist", "--vmctl-sha256", vmctlSH}, "allowlist does not accept --vmctl-sha256")
+	for v, want := range map[string]string{
+		vmctlSH[:63]:                      "plan requires the staged vmctl's SHA-256",
+		strings.ToUpper(vmctlSH):          "plan requires the staged vmctl's SHA-256",
+		"":                                "plan requires the staged vmctl's SHA-256",
+		m3teardown.CurrentM5.VMCTLSHA256:  "is the installed release's vmctl",
+	} {
+		requireRefusedBeforeHost(t, success, success.planArgvWith(v), want)
+	}
+	for _, s := range shapes {
+		if s.inst == nil {
+			continue
+		}
+		t.Run(s.key, func(t *testing.T) {
+			bind(t, s)
+			argv := append(s.planArgv(), "--vmctl-sha256", vmctlSH)
+			requireRefusedBeforeHost(t, s, argv, "a staged vmctl is an input of the W6 resume only")
+		})
 	}
 }

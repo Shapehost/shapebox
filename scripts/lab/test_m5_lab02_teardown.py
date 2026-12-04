@@ -44,9 +44,20 @@ def superseded():
     return found[0]
 
 
-def pin(name):
-    found = re.findall(r"^TEARDOWN_SHA='([^'\n]*)'$", (M5 / name).read_text(), re.M)
-    assert len(found) == 1, (name, found)
+def pin(name, var='TEARDOWN_SHA'):
+    found = re.findall(r"^%s='([^'\n]*)'$" % var, (M5 / name).read_text(), re.M)
+    assert len(found) == 1, (name, var, found)
+    return found[0]
+
+
+def vpin(name):
+    """The staged step-03 vmctl's pin (VMCTL_SHA; runbook "W6 resume after the M.3 drain refusal")."""
+    return pin(name, 'VMCTL_SHA')
+
+
+def superseded_vmctl():
+    found = re.findall(r"^SUPERSEDED_VMCTL_SHA='([^'\n]*)'$", (M5 / 'teardown-stage.sh').read_text(), re.M)
+    assert len(found) == 1 and re.match(r'^([0-9a-f]{64}( [0-9a-f]{64})*)?$', found[0]), found
     return found[0]
 
 
@@ -59,6 +70,29 @@ class Static(unittest.TestCase):
     def test_pins_are_one_value_and_placeholder_until_the_pins_pr(self):
         self.assertEqual(pin('teardown-stage.sh'), pin('teardown-run.sh'))
         self.assertTrue(pin('teardown-run.sh') == PIN_PLACEHOLDER or re.match(r'^[0-9a-f]{64}$', pin('teardown-run.sh')))
+        # The staged vmctl's pin: one value in both payloads, filled by the
+        # same pins PR as TEARDOWN_SHA, and never the r4 binary's.
+        self.assertEqual(vpin('teardown-stage.sh'), vpin('teardown-run.sh'))
+        self.assertEqual(vpin('teardown-run.sh') == PIN_PLACEHOLDER, pin('teardown-run.sh') == PIN_PLACEHOLDER)
+        if vpin('teardown-run.sh') != PIN_PLACEHOLDER:
+            self.assertRegex(vpin('teardown-run.sh'), r'^[0-9a-f]{64}$')
+            self.assertNotEqual(vpin('teardown-run.sh'), pin('teardown-run.sh'))
+            self.assertNotIn(vpin('teardown-run.sh'), superseded_vmctl().split())
+        # No vmctl was ever staged, so nothing is superseded yet.
+        self.assertEqual(superseded_vmctl(), '')
+
+    def test_step03_vmctl_is_the_staged_one(self):
+        # Both payloads name the staged vmctl beside the binary, run checks
+        # it before either action, and plan passes its pin to the tool.
+        stage = (M5 / 'teardown-stage.sh').read_text()
+        run = (M5 / 'teardown-run.sh').read_text()
+        self.assertIn('\nV=$S/teardown-r4/vmctl\n', stage)
+        self.assertIn('\nV=' + STAGE + '/teardown-r4/vmctl\n', run)
+        self.assertEqual(run.count('--vmctl-sha256'), 1)
+        self.assertIn('exec "$T" plan --boot-id "$BOOT" --revocation "$REVOCATION" --database "$DATABASE" --vmctl-sha256 "$VMCTL_SHA"\n', run)
+        self.assertIn('exec "$T" apply --manifest-sha256 "$MANIFEST_SHA"\n', run)
+        self.assertLess(run.index('echo "$VMCTL_SHA  $V" | sha256sum -c --strict -'), run.index('date -u'))
+        self.assertIn('= 0:0:500:1 ] || refuse', run)
 
     def test_stage_and_boot_equal_the_bound_installation(self):
         self.assertIn('Stage:          LabRoot + "/m5-teardown-20261204"', SPEC)
@@ -116,6 +150,16 @@ class Static(unittest.TestCase):
 
 class RelocatedTeardownR4(Relocated):
     PIN = pin('teardown-run.sh')
+    VPIN = vpin('teardown-run.sh')
+
+    def pins(self, t=None, v=None):
+        """Line-exact pin replacements (both pins share the placeholder text)."""
+        out = []
+        if t is not None:
+            out.append(("TEARDOWN_SHA='%s'" % self.PIN, "TEARDOWN_SHA='%s'" % t))
+        if v is not None:
+            out.append(("VMCTL_SHA='%s'" % self.VPIN, "VMCTL_SHA='%s'" % v))
+        return out
 
     def setUp(self):
         super().setUp()
@@ -132,8 +176,16 @@ class RelocatedTeardownR4(Relocated):
         self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\necho tool_ran\n' % self.log, mode)
         return tool, sha(tool)
 
+    def fake_vmctl(self, mode=0o500, text='vmctl built from the fix merge\n'):
+        s = self.at(STAGE)
+        (s / 'teardown-r4').mkdir(parents=True, mode=0o700, exist_ok=True)
+        os.chmod(s, 0o700)
+        v = s / 'teardown-r4' / 'vmctl'
+        self.write(v, text, mode)
+        return v, sha(v)
+
     def test_stage_values(self):
-        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'rebuild'}), 'dirs, replace, binary or decision')
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'rebuild'}), 'dirs, replace, binary, vmctl or decision')
         self.fake_tool()
         self.assertIn('WHAT=replace', self.run_payload('teardown-stage.sh', {'WHAT': 'dirs'}).stdout)
 
@@ -168,10 +220,20 @@ class RelocatedTeardownR4(Relocated):
     def test_unfilled_pin_refuses_before_the_binary(self):
         if self.PIN != PIN_PLACEHOLDER:
             self.skipTest('pinned')
-        self.fake_tool(0o644)
+        tool, digest = self.fake_tool(0o644)
+        v, vdigest = self.fake_vmctl(0o644)
         self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}), 'pin is not filled in')
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}), 'staged vmctl pin is not filled in')
         self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'}), 'pin is not filled in')
-        self.assertEqual(self.mode(self.at(STAGE + '/teardown-r4/lab-m5-teardown')), 0o644)
+        # Either pin alone filled still refuses.
+        self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'}, pins=self.pins(t=digest)),
+                            'staged vmctl pin is not filled in')
+        self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64}, pins=self.pins(v=vdigest)),
+                            'teardown binary pin is not filled in')
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(t=digest)), 'staged vmctl pin is not filled in')
+        self.assertEqual(self.mode(tool), 0o644)
+        self.assertEqual(self.mode(v), 0o644)
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
 
     def test_stage_dirs_once_and_binary_checks(self):
         r = self.run_payload('teardown-stage.sh', {'WHAT': 'dirs'})
@@ -180,14 +242,48 @@ class RelocatedTeardownR4(Relocated):
         self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'dirs'}), 'already exists')
         tool, digest = self.fake_tool(0o644)
         self.write(tool.parent / 'extra', 'x')
-        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)]), 'teardown-r4 holds extra')
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=self.pins(t=digest)), 'teardown-r4 holds extra')
         os.unlink(str(tool.parent / 'extra'))
-        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, 'f' * 64)])
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=self.pins(t='f' * 64))
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn('teardown_r4_stage_binary_done', r.stdout)
-        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)])
+        # The staged vmctl beside it is allowed, and left as it is.
+        v, _ = self.fake_vmctl(0o644)
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=self.pins(t=digest))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.mode(tool), 0o500)
+        self.assertEqual(self.mode(v), 0o644)
+
+    def test_stage_vmctl_checks(self):
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v='a' * 64)), 'teardown-r4 is not the root 0700 binary directory')
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'dirs'})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v='a' * 64)), 'staged vmctl is not a single-link regular file')
+        v, digest = self.fake_vmctl(0o644)
+        tool, _ = self.fake_tool(0o644)
+        self.write(v.parent / 'vmctl.old', 'x')
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v=digest)), 'teardown-r4 holds vmctl.old')
+        os.unlink(str(v.parent / 'vmctl.old'))
+        os.link(str(v), str(self.at(STAGE) / 'vmctl-link'))
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v=digest)), 'staged vmctl is not a single-link regular file')
+        os.unlink(str(self.at(STAGE) / 'vmctl-link'))
+        os.chmod(v.parent, 0o755)
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v=digest)), 'teardown-r4 is not the root 0700 binary directory')
+        os.chmod(v.parent, 0o700)
+        # Another pin: the check fails in the same call, and no done line.
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v='f' * 64))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('FAILED', r.stdout)
+        self.assertNotIn('teardown_r4_stage_vmctl_done', r.stdout)
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v=digest))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(': OK', r.stdout)
+        self.assertIn('teardown_r4_stage_vmctl_done', r.stdout)
+        self.assertEqual(self.mode(v), 0o500)
+        self.assertEqual(self.mode(tool), 0o644)  # WHAT=vmctl touches only the vmctl
+        os.unlink(str(v))
+        os.symlink('lab-m5-teardown', str(v))
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'vmctl'}, pins=self.pins(v=digest)), 'staged vmctl is not a single-link regular file')
 
     def unused_stage(self):
         """A stage as a refused plan leaves it (the 22 November M-A attempt's form):
@@ -200,8 +296,11 @@ class RelocatedTeardownR4(Relocated):
         lock = self.write(state / 'lock', '', 0o600)
         return tool, digest, lock
 
-    def replace(self, staged_digest, new_pin='a' * 64):
-        return self.run_payload('teardown-stage.sh', {'WHAT': 'replace'}, pins=[(self.PIN, new_pin), (superseded(), staged_digest)])
+    def replace(self, staged_digest, new_pin='a' * 64, vmctl_pin='b' * 64, superseded_vmctl_pins=None):
+        pins = self.pins(t=new_pin, v=vmctl_pin) + [(superseded(), staged_digest)]
+        if superseded_vmctl_pins is not None:
+            pins.append(("SUPERSEDED_VMCTL_SHA='%s'" % superseded_vmctl(), "SUPERSEDED_VMCTL_SHA='%s'" % superseded_vmctl_pins))
+        return self.run_payload('teardown-stage.sh', {'WHAT': 'replace'}, pins=pins)
 
     def test_replace_restages_only_an_unused_stage(self):
         tool, digest, lock = self.unused_stage()
@@ -217,12 +316,57 @@ class RelocatedTeardownR4(Relocated):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn('removed', r.stdout)
         new, new_digest = self.fake_tool(0o644)
-        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, new_digest)])
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=self.pins(t=new_digest))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.mode(new), 0o500)
         # The new pin's own binary is never removed.
         self.assert_refused(self.replace(digest, new_pin=new_digest), 'already holds the pinned binary')
         self.assertTrue(new.exists())
+
+    def test_replace_handles_the_staged_vmctl(self):
+        # The W6 resume's M.2: the stage holds the superseded r4 binary and
+        # no vmctl; replace removes the binary, then binary and vmctl stage.
+        tool, digest, lock = self.unused_stage()
+        r = self.replace(digest)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('removed superseded ' + digest, r.stdout)
+        self.assertNotIn('vmctl', r.stdout)
+        # A staged vmctl equal to the current pin is kept.
+        v, vdigest = self.fake_vmctl()
+        r = self.replace(digest, vmctl_pin=vdigest)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('kept pinned vmctl ' + vdigest, r.stdout)
+        self.assertTrue(v.exists())
+        # Another vmctl refuses, and nothing is removed: not the superseded r4
+        # binary either (every check runs before any removal).
+        tool, digest = self.fake_tool()
+        r = self.replace(digest)
+        self.assert_refused(r, 'the staged vmctl %s is not a superseded vmctl pin' % vdigest)
+        self.assertTrue(tool.exists() and v.exists())
+        # A superseded vmctl pin is removed with the superseded binary.
+        r = self.replace(digest, superseded_vmctl_pins=vdigest)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('removed superseded ' + digest, r.stdout)
+        self.assertIn('removed superseded vmctl ' + vdigest, r.stdout)
+        self.assertFalse(tool.exists() or v.exists())
+        self.assertTrue(lock.exists())
+        # A vmctl that is a symlink or hardlinked refuses, removing nothing.
+        tool, digest = self.fake_tool()
+        os.symlink('lab-m5-teardown', str(v))
+        self.assert_refused(self.replace(digest, superseded_vmctl_pins=digest), 'staged vmctl is not a single-link regular file')
+        os.unlink(str(v))
+        v, vdigest = self.fake_vmctl()
+        os.link(str(v), str(self.root / 'var' / 'vmctl-link'))
+        self.assert_refused(self.replace(digest, vmctl_pin=vdigest), 'staged vmctl is not a single-link regular file')
+        self.assertTrue(tool.exists() and v.exists())
+
+    def test_replace_needs_the_vmctl_pin(self):
+        if self.VPIN != PIN_PLACEHOLDER:
+            self.skipTest('pinned')
+        tool, digest, _ = self.unused_stage()
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'replace'}, pins=self.pins(t='a' * 64) + [(superseded(), digest)])
+        self.assert_refused(r, 'staged vmctl pin is not filled in')
+        self.assertTrue(tool.exists())
 
     def test_replace_refuses_a_used_or_unexpected_stage(self):
         def refused(edit, text, digest_of=None):
@@ -265,41 +409,70 @@ class RelocatedTeardownR4(Relocated):
 
     def test_run_checks_boot_pin_and_mode_before_exec(self):
         tool, digest = self.fake_tool()
+        v, vdigest = self.fake_vmctl()
+        both = self.pins(t=digest, v=vdigest)
         plan = {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'}
-        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, 'f' * 64)]), 'differs from its pin')
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=self.pins(t='f' * 64, v=vdigest)), 'teardown binary differs from its pin')
         os.chmod(tool, 0o700)
-        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not root 0500 single-link')
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=both), 'not root 0500 single-link')
         os.chmod(tool, 0o500)
         (self.root / 'proc/sys/kernel/random/boot_id').write_text('0' * 8 + M5_BOOT[8:] + '\n')
-        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=both), 'not on boot ' + M5_BOOT)
         # M-A's and M-B's boot (before lab02's reboot) refuses too.
         (self.root / 'proc/sys/kernel/random/boot_id').write_text(LAB02_BOOT + '\n')
-        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on boot ' + M5_BOOT)
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=both), 'not on boot ' + M5_BOOT)
         # The success path runs on the installation boot only: every other
         # boot refuses it, M-D's retired c1613882… included.
         for boot in RETIRED + (LAB02_BOOT, COLD_BOOT, '0' * 8 + M5_BOOT[8:]):
             (self.root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
-            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'}, pins=[(self.PIN, digest)]),
+            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'}, pins=both),
                                 'not on boot ' + M5_BOOT)
-            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64}, pins=[(self.PIN, digest)]),
+            self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64}, pins=both),
                                 'not on boot ' + M5_BOOT)
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
+
+    def test_run_checks_the_staged_vmctl_before_exec(self):
+        # Absent, another pin, another mode, a symlink, a hardlink: both
+        # actions refuse before the tool runs.
+        tool, digest = self.fake_tool()
+        (self.root / 'proc/sys/kernel/random/boot_id').write_text(M5_BOOT + '\n')
+        actions = ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'}, {'ACTION': 'apply', 'MANIFEST_SHA': H64})
+        v = self.at(STAGE + '/teardown-r4/vmctl')
+        for values in actions:
+            self.assert_refused(self.run_payload('teardown-run.sh', values, pins=self.pins(t=digest, v='c' * 64)), 'staged vmctl is not a regular file')
+        v, vdigest = self.fake_vmctl()
+        for values in actions:
+            self.assert_refused(self.run_payload('teardown-run.sh', values, pins=self.pins(t=digest, v='c' * 64)), 'staged vmctl differs from its pin')
+            for mode in (0o555, 0o700, 0o400, 0o510):
+                os.chmod(v, mode)
+                self.assert_refused(self.run_payload('teardown-run.sh', values, pins=self.pins(t=digest, v=vdigest)), 'staged vmctl is not root:root 0500 single-link')
+            os.chmod(v, 0o500)
+            os.link(str(v), str(self.at(STAGE) / 'vmctl-link'))
+            self.assert_refused(self.run_payload('teardown-run.sh', values, pins=self.pins(t=digest, v=vdigest)), 'staged vmctl is not root:root 0500 single-link')
+            os.unlink(str(self.at(STAGE) / 'vmctl-link'))
+        os.rename(str(v), str(v) + '.real')
+        os.symlink('vmctl.real', str(v))
+        for values in actions:
+            self.assert_refused(self.run_payload('teardown-run.sh', values, pins=self.pins(t=digest, v=vdigest)), 'staged vmctl is not a regular file')
         self.assertFalse(Path(str(self.log) + '.argv').exists())
 
     def test_run_execs_the_pinned_tool(self):
         tool, digest = self.fake_tool()
+        v, vdigest = self.fake_vmctl()
+        vm = ['--vmctl-sha256', vdigest]
         for values, argv in (
                 ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'},
-                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'drop']),
+                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'drop'] + vm),
                 ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
-                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'not-reached', '--database', 'keep']),
+                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'not-reached', '--database', 'keep'] + vm),
                 ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'},
-                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'keep']),
+                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'revoked', '--database', 'keep'] + vm),
                 ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop'},
-                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'not-reached', '--database', 'drop']),
+                 ['plan', '--boot-id', M5_BOOT, '--revocation', 'not-reached', '--database', 'drop'] + vm),
                 ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64])):
             boot = M5_BOOT
             (self.root / 'proc/sys/kernel/random/boot_id').write_text(boot + '\n')
-            r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)])
+            r = self.run_payload('teardown-run.sh', values, pins=self.pins(t=digest, v=vdigest))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('tool_ran', r.stdout)
             self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
@@ -330,18 +503,21 @@ class RelocatedTeardownR4(Relocated):
         tool = s / 'teardown-r4' / 'lab-m5-teardown'
         self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\nexec "$LAB_M5_TEARDOWN_BIN" "$@"\n' % self.log, 0o500)
         digest = sha(tool)
+        v, vdigest = self.fake_vmctl()
         parse_refusals = ('usage:', 'invalid arguments', 'unknown mode', ' requires --', ' does not accept --', 'go together',
                           '--abandon must name', 'an accepted boot is an input', 'a loss decision is an input',
-                          '--database must be keep or drop')
+                          '--database must be keep or drop', 'a staged vmctl is an input', 'plan requires the staged vmctl',
+                          "is the installed release's vmctl")
         for values in ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'},
                        {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'},
                        {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop'},
                        {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
                        {'ACTION': 'apply', 'MANIFEST_SHA': H64}):
             with self.subTest(values=values):
-                r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)], LAB_M5_TEARDOWN_BIN=tool_bin)
+                r = self.run_payload('teardown-run.sh', values, pins=self.pins(t=digest, v=vdigest), LAB_M5_TEARDOWN_BIN=tool_bin)
                 argv = Path(str(self.log) + '.argv').read_text().splitlines()
                 self.assertEqual(argv[0], values['ACTION'])
+                self.assertEqual(argv[-2:] == ['--vmctl-sha256', vdigest], values['ACTION'] == 'plan')
                 self.assertNotIn('--abandon', argv)
                 self.assertNotIn('--accepted-boot-id', argv)
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)

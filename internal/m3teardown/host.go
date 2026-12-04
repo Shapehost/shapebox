@@ -138,9 +138,11 @@ type Host interface {
 	ObserveForwarding(context.Context) (json.RawMessage, error)
 	RuntimeDrained(context.Context) error
 	WorkspaceDrained(context.Context) error
-	// NetworkRecover executes the pinned vmctl network-recover with the fixed
-	// installed config and returns stdout.
-	NetworkRecover(context.Context) ([]byte, error)
+	// NetworkRecover executes vmctl network-recover with the fixed installed
+	// config and returns stdout. exe is the pinned installed VMCTL or the
+	// selected binding's staged StagedVMCTL (verified by the caller); any
+	// other path refuses.
+	NetworkRecover(ctx context.Context, exe string) ([]byte, error)
 	// Account observes one of the three fixed accounts (fixedAccount); the
 	// control-plane account's IDs are the receipt-bound ones.
 	Account(ctx context.Context, spec AccountSpec) (AccountState, error)
