@@ -161,6 +161,10 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 	return serveWithOperations(ctx, c, observe, smoke, generation, nil, nil)
 }
 func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation, runtimes ...*runtimeHandler) error {
+	// BRW-11: no child started while serving inherits NOTIFY_SOCKET.
+	if err := DetachServiceNotification(); err != nil {
+		return err
+	}
 	metrics := &hostruntime.GenerationMetrics{}
 	generation = measuredGeneration(metrics, generation)
 	for _, runtime := range runtimes {

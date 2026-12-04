@@ -427,3 +427,48 @@ func TestSuspendResumeEvents(t *testing.T) {
 		}
 	}
 }
+
+// SEC-07 S4 publication retention and restore (design §1.4): the tombstone,
+// its revoke and the collection reassignment settle in their transaction
+// (succeeded), the restore is admitted (accepted). A reassignment's reason
+// is one of the two source dispositions, and no node completes any of them.
+func TestPublicationRetentionEvents(t *testing.T) {
+	ctx := context.Background()
+	fp := make([]byte, 32)
+	tomb := User("u", "publication.tombstone", OutcomeSucceeded).Target("p", "x").Operation("op").With("grace_seconds", int64(3600), "publication_state", "canceled_dispatched")
+	move := Admin("a", "publication.collection.reassign", OutcomeSucceeded).Reason("source_declared_lost").Target("p", "x").Operation("op").With("tombstone_operation_id", "t", "from_node_id", "n1", "to_node_id", "n2", "collection_started", true)
+	for name, e := range map[string]Event{
+		"tombstone":        tomb,
+		"tombstone revoke": User("u", "publication.tombstone_revoke", OutcomeSucceeded).Target("p", "x").Operation("op").With("tombstone_operation_id", "t"),
+		"reassign lost":    move,
+		"reassign revoked": move.Reason("source_revoked"),
+		"restore":          User("u", "publication.restore", OutcomeAccepted).Target("p", "x").Operation("op").With("machine_id", "m"),
+	} {
+		if _, err := validate(e.fill(ctx)); err != nil {
+			t.Error(name, err)
+		}
+	}
+	for name, e := range map[string]Event{
+		"tombstone accepted":   User("u", "publication.tombstone", OutcomeAccepted).Target("p", "x").Operation("op"),
+		"grace as text":        tomb.With("grace_seconds", "3600"),
+		"tombstone machine":    tomb.With("machine_id", "m"),
+		"revoke accepted":      User("u", "publication.tombstone_revoke", OutcomeAccepted).Target("p", "x").Operation("op"),
+		"reassign no reason":   move.Reason("bored"),
+		"reassign node reason": move.Reason("compromised"),
+		"started as text":      move.With("collection_started", "true"),
+		"restore succeeded":    User("u", "publication.restore", OutcomeSucceeded).Target("p", "x").Operation("op"),
+		"restore snapshot":     User("u", "publication.restore", OutcomeAccepted).Target("p", "x").Operation("op").With("snapshot_id", "s"),
+		"restore completion":   Node("n", fp, "publication.restore", OutcomeSucceeded).Target("p", "x").Operation("op").With("receipt_sha256", "ab"),
+		"tombstone completion": Node("n", fp, "publication.tombstone", OutcomeSucceeded).Target("p", "x").Operation("op").With("receipt_sha256", "ab"),
+		"system tombstone":     System("retention", "publication.tombstone", OutcomeSucceeded).Target("p", "x").Operation("op"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Error(name, err)
+		}
+	}
+	for _, action := range []string{"publication.tombstone", "publication.tombstone_revoke", "publication.collection.reassign", "publication.restore"} {
+		if spec := Actions[action]; spec.TargetKind != "publication" || spec.Completion != nil {
+			t.Error(action, spec)
+		}
+	}
+}

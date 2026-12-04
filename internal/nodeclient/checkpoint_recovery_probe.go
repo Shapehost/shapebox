@@ -16,6 +16,21 @@ type recoveryProbeBudgetKey struct{}
 type recoveryProbeBudget struct {
 	used   bool
 	target string
+	// superseded holds the assignments the CP answered superseded in this
+	// pass (CKP-113). The CP grants no recovery probe for a non-current
+	// operation, so the rotating probe skips them.
+	superseded map[string]bool
+}
+
+// noteSuperseded records in this pass's budget that the CP answered id
+// superseded. Outside a lifecycle pass it does nothing.
+func noteSuperseded(ctx context.Context, id string) {
+	if budget, ok := ctx.Value(recoveryProbeBudgetKey{}).(*recoveryProbeBudget); ok {
+		if budget.superseded == nil {
+			budget.superseded = map[string]bool{}
+		}
+		budget.superseded[id] = true
+	}
 }
 
 type checkpointRecoveryRequest struct {
@@ -93,11 +108,12 @@ func (c *Client) observeFailedCheckpoint(ctx context.Context, command machines.C
 
 // Rotate independently of the lifecycle batch cursor: obsolete failed v5
 // assignments must not monopolize the single expensive probe slot each tick.
-func nextRecoveryProbe(ids []string, commands map[string]machines.Command, after string) string {
+// Assignments in skip (answered superseded this pass) are never selected.
+func nextRecoveryProbe(ids []string, commands map[string]machines.Command, after string, skip map[string]bool) string {
 	first := ""
 	for _, id := range ids {
 		c := commands[id]
-		if c.Version != 5 || c.CheckpointResume == nil {
+		if c.Version != 5 || c.CheckpointResume == nil || skip[id] {
 			continue
 		}
 		if first == "" {

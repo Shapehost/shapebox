@@ -32,12 +32,12 @@ Every object key is under the store's installation prefix
 
 | Path | Check that keeps it inside one project |
 |---|---|
-| API restore, get, cancel or delete of another project's publication ID | `publicationInProject` before the idempotency record, then `WHERE id=$1 AND project_id=$2` (`internal/machines/publication_restore.go:53`, `:74`; [SEC-58](findings-register.md#sec-58)) |
+| API restore, get, cancel or delete of another project's publication ID | `publicationInProject` before the idempotency record, then `WHERE id=$1 AND project_id=$2` (`internal/machines/publication_restore.go:54`, `:74`; [SEC-58](findings-register.md#sec-58)) |
 | CP row of one project whose recorded source names another | `scanPublication` refuses `Source.ProjectID != ProjectID` (`internal/machines/publication.go:81`). A foreign key ties the row's snapshot to the same project (`migrations/0021_snapshot_publications.sql:24`) |
 | Node restore command | Delivery requires `RestoreProjectID` to be the machine's project (`internal/machines/delivery.go:144`). The command requires it to be the snapshot's project (`internal/machines/command.go:131`), and so does the restore spec (`internal/hostruntime/publication_restore.go:30`). Restore authority re-reads the publication by project (`internal/machines/publication_restore_authority.go:35`, `:63`) |
 | Node import | Reads the manifest and chunks only under the command's source project, with a pinned digest (`internal/nodeclient/publication_restore.go:249`) |
 | Manifest at a project's key | `matches`/`matchesV2` require the manifest's `project_id` to be the caller's project (`internal/snapshotpublication/engine.go:67`, `versioned.go:36`). A sweep's unnamed manifests must name the swept project (`sweep.go:377`, `:387`) |
-| Collection plan | Protectors come only from the target's project (`internal/machines/publication_retention.go:477`). Every reference must have the target's project (`internal/snapshotpublication/collect.go:90`). The collection's project must be the target's project (`internal/machines/publication_retention.go:89`). Deleted keys come from that project (`collect.go:117`) |
+| Collection plan | Protectors come only from the target's project (`internal/machines/publication_retention.go:478`). Every reference must have the target's project (`internal/snapshotpublication/collect.go:90`). The collection's project must be the target's project (`internal/machines/publication_retention.go:99`). Deleted keys come from that project (`collect.go:117`) |
 
 ## Tests
 

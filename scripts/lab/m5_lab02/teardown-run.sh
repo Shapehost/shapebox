@@ -9,13 +9,10 @@
 # neither has a default. apply takes nothing else: the manifest binds both, and
 # M5-H6(h) is the go-ahead for apply after the plan review. The boot is fixed: the
 # lab filesystem does not survive a reboot, and the tool refuses any other boot.
-# Optional, for both actions: ABANDON=w5ppp-i5 runs the r4 abandon mode
-# (runbook M-D: the W5‴-stuck W2‴ install, its transition prepared and never
-# spawned) instead of the success path; its plan takes only REVOCATION=revoked
-# and DATABASE=drop (the M-A decisions, kept for M-B, M-C and M-D), and its
-# apply must name it again. Both run on the installation boot. M-A's w3c-f4,
-# M-B's w5-i2 and M-C's w3pp-e4 and w3pp-e4-cold are done and refused here,
-# and so are M-C's post-reset inputs ACCEPTED_BOOT, ACCEPTANCE_SHA and
+# This is the success path of the W2⁗ install (W6, runbook M); it takes no
+# ABANDON. M-A's w3c-f4, M-B's w5-i2, M-C's w3pp-e4 and w3pp-e4-cold and M-D's
+# w5ppp-i5 are done (M-D's boot c1613882… is retired) and ABANDON is refused
+# here, and so are M-C's post-reset inputs ACCEPTED_BOOT, ACCEPTANCE_SHA and
 # LOSS_DECISION_SHA.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
@@ -31,29 +28,23 @@ apply)
   ;;
 *) refuse 'ACTION must be prepended as plan or apply' ;;
 esac
-ABANDON_ARGS=()
-# The installation boot (W2‴); the success path and M-D are bound to it.
-BOOT=c1613882-bc6d-4db9-8b52-352ee9565fe3
-if [ -n "${ABANDON+set}" ]; then
-  [ "$ABANDON" = w5ppp-i5 ] || refuse 'ABANDON, when prepended, must be w5ppp-i5 (runbook M-D)'
-  if [ "$ACTION" = plan ]; then
-    [ "$REVOCATION" = revoked ] && [ "$DATABASE" = drop ] || refuse 'ABANDON plan takes only REVOCATION=revoked DATABASE=drop (runbook M-D decisions)'
-  fi
-  ABANDON_ARGS=(--abandon "$ABANDON")
-fi
-[ -z "${ACCEPTED_BOOT+set}${ACCEPTANCE_SHA+set}${LOSS_DECISION_SHA+set}" ] || refuse 'ACCEPTED_BOOT, ACCEPTANCE_SHA and LOSS_DECISION_SHA were the M-C post-reset route'"'"'s inputs (a record); M-D and the success path run on their pinned boot'
+# The installation boot (W2⁗, accepted by the coordinator after the lab host
+# reboots of 3 December); the success path is bound to it.
+BOOT=629495c4-9033-4325-9a62-40d07e9e9bba
+[ -z "${ABANDON+set}" ] || refuse 'ABANDON is not taken: M-D (w5ppp-i5) is applied and its boot retired, and no abandon shape is bound to the W2⁗ stage (runbook M.0, r4 pin PR checklist item 7)'
+[ -z "${ACCEPTED_BOOT+set}${ACCEPTANCE_SHA+set}${LOSS_DECISION_SHA+set}" ] || refuse 'ACCEPTED_BOOT, ACCEPTANCE_SHA and LOSS_DECISION_SHA were the M-C post-reset route'"'"'s inputs (a record); the success path runs on its pinned boot'
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse "lab02 is not on boot $BOOT; stop and escalate (runbook M: r4 runs on its bound boot only)"
-T=/opt/agents-cloud-lab/m5-teardown-20261130/teardown-r4/lab-m5-teardown
+T=/opt/agents-cloud-lab/m5-teardown-20261204/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='98b519ccedb2e59c2b1cf52aede4227b5ef58a1a0e6af953c1d2767cf1ed4cf7'
+TEARDOWN_SHA='5146d79a9a9515096822c92d07ae1304c3b3f8e9ed3d4798f6b8f0084957ff5f'
 [[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the r4 merge)'
 echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'teardown binary is not root 0500 single-link (send teardown-stage.sh WHAT=binary)'
 date -u +%FT%TZ
 if [ "$ACTION" = plan ]; then
-  exec "$T" plan --boot-id "$BOOT" --revocation "$REVOCATION" --database "$DATABASE" ${ABANDON_ARGS[@]+"${ABANDON_ARGS[@]}"}
+  exec "$T" plan --boot-id "$BOOT" --revocation "$REVOCATION" --database "$DATABASE"
 fi
-exec "$T" apply --manifest-sha256 "$MANIFEST_SHA" ${ABANDON_ARGS[@]+"${ABANDON_ARGS[@]}"}
+exec "$T" apply --manifest-sha256 "$MANIFEST_SHA"

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 )
 
@@ -294,7 +295,7 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,next_check_at) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$7)`, op, p.ID, project, p.NodeID, actor, t.TombstonedAt, t.GraceUntil); e != nil {
 		return empty, false, e
 	}
-	return t, false, tx.Commit()
+	return t, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.tombstone", audit.OutcomeSucceeded).Target(project, p.ID).Operation(op).With("grace_seconds", int64(grace/time.Second), "publication_state", p.State))
 }
 
 // RevokePublicationTombstone cancels a deletion request during its grace
@@ -367,7 +368,7 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET revoked_at=$2,revoke_operation_id=$3,deferred_reason=NULL WHERE operation_id=$1`, t.OperationID, now, op); e != nil {
 		return empty, false, e
 	}
-	return t, false, tx.Commit()
+	return t, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.tombstone_revoke", audit.OutcomeSucceeded).Target(project, publication).Operation(op).With("tombstone_operation_id", t.OperationID))
 }
 
 // publicationInProject answers ErrUnauthorized unless publication is a

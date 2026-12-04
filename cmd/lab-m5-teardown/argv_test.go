@@ -316,10 +316,12 @@ func TestEveryShapeParsesItsPayloadArgv(t *testing.T) {
 
 // payloadArgv composes the plan and apply argv exactly as
 // scripts/lab/m5_lab02/teardown-run.sh does, from the script's own text: its
-// BOOT= line, its ABANDON name and abandon plan decisions, its ABANDON_ARGS
-// array and its two exec lines. Any token it does not know fails the test,
-// so a change to the payload's composition must change this test with it.
-func payloadArgv(t *testing.T, abandon bool, rev, db string) (plan, apply []string) {
+// BOOT= line and its two exec lines. Since the W6 r4 pin PR (REV_S5 step 13)
+// the payload composes no abandon shape: it refuses ABANDON (M-D is applied
+// and its boot retired), and it has no ABANDON_ARGS. Any token it does not
+// know fails the test, so a change to the payload's composition must change
+// this test with it.
+func payloadArgv(t *testing.T, rev, db string) (plan, apply []string) {
 	t.Helper()
 	b, err := os.ReadFile("../../scripts/lab/m5_lab02/teardown-run.sh")
 	if err != nil {
@@ -334,21 +336,15 @@ func payloadArgv(t *testing.T, abandon bool, rev, db string) (plan, apply []stri
 		}
 		return m[0]
 	}
+	if strings.Contains(text, "ABANDON_ARGS") || strings.Contains(text, "--abandon") ||
+		!strings.Contains(text, "\n[ -z \"${ABANDON+set}\" ] || refuse ") {
+		t.Fatal("teardown-run.sh: the success-path payload must refuse ABANDON and compose no --abandon")
+	}
 	vars := map[string][]string{
 		`"$BOOT"`:         {one(`(?m)^BOOT=([0-9a-f-]{36})$`)[1]},
 		`"$REVOCATION"`:   {rev},
 		`"$DATABASE"`:     {db},
 		`"$MANIFEST_SHA"`: {manifestSH},
-		`"$ABANDON"`:      {one(`(?m)^  \[ "\$ABANDON" = ([a-z0-9-]+) \] \|\| refuse`)[1]},
-	}
-	if abandon {
-		d := one(`(?m)^    \[ "\$REVOCATION" = ([a-z-]+) \] && \[ "\$DATABASE" = ([a-z]+) \] \|\| refuse`)
-		if d[1] != rev || d[2] != db {
-			t.Fatalf("teardown-run.sh's abandon plan takes REVOCATION=%s DATABASE=%s, not %s %s", d[1], d[2], rev, db)
-		}
-	}
-	if strings.Count(text, "ABANDON_ARGS=") != 2 || !strings.Contains(text, "\nABANDON_ARGS=()\n") {
-		t.Fatal("teardown-run.sh: ABANDON_ARGS is not one empty default and one abandon assignment")
 	}
 	expand := func(tokens []string) []string {
 		t.Helper()
@@ -365,51 +361,40 @@ func payloadArgv(t *testing.T, abandon bool, rev, db string) (plan, apply []stri
 		}
 		return out
 	}
-	vars[`${ABANDON_ARGS[@]+"${ABANDON_ARGS[@]}"}`] = nil
-	if abandon {
-		vars[`${ABANDON_ARGS[@]+"${ABANDON_ARGS[@]}"}`] = expand(strings.Fields(one(`(?m)^  ABANDON_ARGS=\(([^)\n]*)\)$`)[1]))
-	}
 	plan = expand(strings.Fields(one(`(?m)^  exec "\$T" (plan [^\n]*)$`)[1]))
 	apply = expand(strings.Fields(one(`(?m)^exec "\$T" (apply [^\n]*)$`)[1]))
 	return plan, apply
 }
 
 // TestPayloadArgvReachesThePlanStage: the argv teardown-run.sh composes now,
-// for ACTION=plan and ACTION=apply, with and without ABANDON, parses and
-// reaches the plan and apply stages of the bound installation. This is the
-// check M-D's r4 lacked.
+// for ACTION=plan and ACTION=apply and each M5-H7/M5-H8 decision pair,
+// parses and reaches the plan and apply stages of the bound installation.
+// This is the check M-D's r4 lacked. Since the W6 r4 pin PR (REV_S5 step 13)
+// the payload is the success path's only, on the W2⁗ install's boot, and
+// nothing is pending: plan reaches the host identity check and apply the
+// reviewed manifest. The abandon shapes' own argv stay covered by
+// TestEveryShapeParsesItsPayloadArgv.
 func TestPayloadArgvReachesThePlanStage(t *testing.T) {
-	bound, ok := shapeByKey(m3teardown.CurrentM5Abandon.M5.Abandon.Name)
-	if !ok || bound.inst != m3teardown.CurrentM5Abandon {
-		t.Fatalf("the bound abandon shape %s is not in this test's table", m3teardown.CurrentM5Abandon.M5.Abandon.Name)
-	}
-	if bound.cold {
-		t.Fatal("the bound abandon shape takes an accepted boot: teardown-run.sh refuses ACCEPTED_BOOT, so extend payloadArgv first")
-	}
-	plan, apply := payloadArgv(t, true, "revoked", "drop")
-	if want := bound.planArgv(); strings.Join(plan, " ") != strings.Join(want, " ") {
-		t.Fatalf("teardown-run.sh's abandon plan argv %q, want %q", plan, want)
-	}
-	if want := bound.applyArgv(); strings.Join(apply, " ") != strings.Join(want, " ") {
-		t.Fatalf("teardown-run.sh's abandon apply argv %q, want %q", apply, want)
-	}
-	bind(t, bound)
-	requirePlanStage(t, bound, plan)
-	requireApplyStage(t, bound, apply)
 	success, _ := shapeByKey("success")
 	// The payloads name the boot of the binding a reviewed pin last staged r4
 	// for: CurrentM5's once nothing is pending, until then the abandon
-	// binding's (TestM5PayloadsNameTheStageOnlyOncePinned). Since REV_S5 step
-	// 9 that is M-D's c1613882… while the W2⁗ install's W3⁗-W5⁗ values are
-	// pending; the r4 pin PR after W5⁗ moves BOOT= to 629495c4…, and this
-	// check then binds the success path's own boot again.
+	// binding's (TestM5PayloadsNameTheStageOnlyOncePinned). From REV_S5 step 9
+	// that was M-D's c1613882… while the W2⁗ install's W3⁗-W5⁗ values were
+	// pending; the r4 pin PR after W5⁗ moved BOOT= to 629495c4…, and this
+	// check binds the success path's own boot again.
 	pinned := m3teardown.CurrentM5
 	if len(m3teardown.CurrentM5.M5.Pending) != 0 {
 		pinned = m3teardown.CurrentM5Abandon
 	}
 	for _, d := range [][2]string{{"revoked", "drop"}, {"not-reached", "keep"}, {"revoked", "keep"}, {"not-reached", "drop"}} {
-		plan, apply := payloadArgv(t, false, d[0], d[1])
-		if plan[0] != "plan" || len(plan) != 7 || plan[2] != pinned.BootID || apply[0] != "apply" || len(apply) != 3 {
+		plan, apply := payloadArgv(t, d[0], d[1])
+		if want := success.planArgv(); d == [2]string{"revoked", "drop"} && strings.Join(plan, " ") != strings.Join(want, " ") {
+			t.Fatalf("teardown-run.sh's success-path plan argv %q, want %q", plan, want)
+		}
+		if want := success.applyArgv(); strings.Join(apply, " ") != strings.Join(want, " ") {
+			t.Fatalf("teardown-run.sh's success-path apply argv %q, want %q", apply, want)
+		}
+		if plan[0] != "plan" || len(plan) != 7 || plan[2] != pinned.BootID || plan[4] != d[0] || plan[6] != d[1] || apply[0] != "apply" || len(apply) != 3 {
 			t.Fatalf("teardown-run.sh's success-path argv %q %q", plan, apply)
 		}
 		requirePlanStage(t, success, plan)
@@ -425,10 +410,11 @@ var parseRefusals = []string{"usage:", "invalid arguments", "unknown mode", " re
 // TestBuiltCommandParsesEveryPayloadArgv runs the real main() of this
 // command in a child process (the test binary re-executed, TestMain) with
 // each shape's payload argv, and with the argv composed from teardown-run.sh
-// now. Every child must refuse only after argument parsing: "root required"
-// at the host adapter when not root; as root (the lab-host runner), Plan or
-// Apply on "/" refusing at the pending values or at the absent
-// /opt/agents-cloud-lab stage, before any write. As root the test refuses to
+// now (the success path's, on the W2⁗ install's boot). Every child must
+// refuse only after argument parsing: "root required" at the host adapter
+// when not root; as root (the lab-host runner), Plan or Apply on "/" refusing
+// at the absent /opt/agents-cloud-lab stage (nothing is pending since the W6
+// r4 pin PR), before any write. As root the test refuses to
 // run where /opt/agents-cloud-lab exists (a lab host).
 func TestBuiltCommandParsesEveryPayloadArgv(t *testing.T) {
 	root := os.Geteuid() == 0
@@ -445,12 +431,11 @@ func TestBuiltCommandParsesEveryPayloadArgv(t *testing.T) {
 	for _, s := range shapes {
 		cases = append(cases, c{s, s.planArgv()}, c{s, s.applyArgv()})
 	}
-	bound, _ := shapeByKey(m3teardown.CurrentM5Abandon.M5.Abandon.Name)
-	plan, apply := payloadArgv(t, true, "revoked", "drop")
-	cases = append(cases, c{bound, plan}, c{bound, apply})
 	success, _ := shapeByKey("success")
-	plan, apply = payloadArgv(t, false, "not-reached", "keep")
-	cases = append(cases, c{success, plan}, c{success, apply})
+	for _, d := range [][2]string{{"revoked", "drop"}, {"not-reached", "keep"}} {
+		plan, apply := payloadArgv(t, d[0], d[1])
+		cases = append(cases, c{success, plan}, c{success, apply})
+	}
 	for _, k := range cases {
 		cmd := exec.Command(os.Args[0], k.argv...)
 		cmd.Env = append(os.Environ(), mainEnv+"=1", shapeEnv+"="+k.s.key)
@@ -483,8 +468,13 @@ func TestBuiltCommandParsesEveryPayloadArgv(t *testing.T) {
 			if !strings.Contains(msg, "/opt/agents-cloud-lab") {
 				t.Fatalf("%s %v: %q, want the absent stage's refusal", k.s.key, k.argv, msg)
 			}
-			if k.argv[0] == "plan" && !strings.Contains(stdout.String(), "ABANDON "+k.s.name()) {
+			if k.argv[0] == "plan" && k.s.inst != nil && !strings.Contains(stdout.String(), "ABANDON "+k.s.name()) {
 				t.Fatalf("%s %v: plan printed no ABANDON allowlist:\n%s", k.s.key, k.argv, stdout.String())
+			}
+			// The success path got past the pending values (nothing is
+			// pending since the W6 r4 pin PR) and printed its own allowlist.
+			if k.argv[0] == "plan" && k.s.inst == nil && (!strings.Contains(stdout.String(), "installation: "+m3teardown.CurrentM5.Name+"\n") || strings.Contains(stdout.String(), "ABANDON")) {
+				t.Fatalf("%s %v: plan printed no success-path allowlist:\n%s", k.s.key, k.argv, stdout.String())
 			}
 		}
 	}
