@@ -29,6 +29,8 @@ makes one-year CAs. The cliff phase used a 62-minute CA. The new CAs were made b
 | 1 | `8d637f34` | `ops36-drill1`, 2026-12-03 23:59Z–2026-12-04 00:09Z | 9 differences: 6 were harness expectation errors (refusal steps marked inverted), 1 a harness number-format bug (`3.15e+07`), 2 real (drain and cordon `conflict`, below). Runbook corrected |
 | 2 | `9238c1ac` | `ops36-drill2`, 2026-12-04 01:16Z–01:26Z | **115 checks, 0 differences** after the harness fixes and the runbook corrections |
 | 3 | `39a30b3c` | `ops36-drill3`, 2026-12-04 02:29Z–02:38Z | **115 checks, 0 differences** after the §7 source-CA case was made stricter (the mutation check below) |
+| 4 (review) | `04133a82` | `rv907-drill`, 2026-12-04 06:13Z–06:23Z | **115 checks, 0 differences**, reproduced by the independent review of #907 |
+| 5 (review) | `7d465be7` | `rv907-drill-fix`, 2026-12-04 07:23Z–07:32Z | **136 checks, 0 differences**, `complete=yes`, exit 0, with the review's harness hardening: a run that stops early or skips a phase now exits non-zero (`RESULT … complete=no`), missing PostgreSQL 16 client tools or openssl is a difference instead of a silent skip, and each of 20 refusal steps also checks the refusal text the runbook cites (the 21 new `CHECK` lines) |
 
 The run's full output is the lab runner's log for `ops36-drill2`. It holds no key, ticket,
 password or bundle content: only exit statuses, public CA hashes, node IDs of the disposable
@@ -99,6 +101,9 @@ failures are not counted.
 
 Result: 7 killed at their target step, 2 detected only by their refusal text (the product's
 second check gives the same outcome), 0 undetected.
+
+The review of #907 re-ran M2, M4, M6 and M9 at `04133a82` (`rv907-mut-a`, `rv907-mut-b`): M2
+killed (7 differences), M6 and M9 killed, M4 detected only by its refusal text, as above.
 
 ## What remains for the lab window
 
