@@ -223,7 +223,8 @@ writer has ever produced it (F15), so a present one has an unknown origin. No sl
   This is decision-free. Only the CKP-38 register row waits on decision A (F16).
 - **`checkpoint-deletions`**: a deleted owner with checkpoint history. It needs the
   decision B extension (design review, with the damaged collection reader recoverable
-  from `01f6f17d`). It is not a human question.
+  from `01f6f17d`). It is not a human question. Designed (Proposed) in
+  [reboot-checkpoint-deleted-owner.md](reboot-checkpoint-deleted-owner.md).
 - **Transition families**: the multi-generation contract. Unchanged.
 
 ## 4. Slices
