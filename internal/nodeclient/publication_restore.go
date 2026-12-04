@@ -282,6 +282,9 @@ func (c *Client) importPublicationBytes(ctx context.Context, command machines.Co
 	if err != nil {
 		return restoreStage(PublicationRestoreHelper, err)
 	}
+	if root == nil || data == nil {
+		return restoreStage(PublicationRestoreHelper, errors.New("publication restore writer unavailable"))
+	}
 	if _, err = engine.RestoreVersionedPinnedToScratch(ctx, source.SourceSpec(), source.PublicationID, source.EffectiveManifestVersion(), source.PublicationManifestSHA256, publicationRestoreHelperWriter{root}, publicationRestoreHelperWriter{data}); err != nil {
 		return restoreStage(PublicationRestoreStoreUnreadable, err)
 	}

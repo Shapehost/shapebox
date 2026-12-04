@@ -378,6 +378,22 @@ func TestPublicationRestoreScratchWriteFailureIsHelperClass(t *testing.T) {
 	}
 }
 
+// An unavailable scratch writer is a helper failure, refused before any store
+// read, never a nil dereference inside reconstruction.
+func TestPublicationRestoreNilWriterIsHelperClass(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	c.mu.Lock()
+	c.publicationRestoreRuntime.Writer = func(context.Context, string, machines.Command, string, func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
+		return nil, nil
+	}
+	c.mu.Unlock()
+	failures := publicationRestoreFailuresOf(c.ReconcilePublicationRestores(context.Background()))
+	if len(failures) != 1 || failures[0].OperationID != low.OperationID || failures[0].Class != PublicationRestoreHelper || h.seals[low.OperationID] != 0 {
+		t.Fatalf("failures %+v seals %d", failures, h.seals[low.OperationID])
+	}
+}
+
 func TestPublicationRestoreWorkerReportsTypedFailures(t *testing.T) {
 	low, high, backend := publicationRestorePairFixture(t)
 	corruptPublicationChunk(t, backend, "rooA")
