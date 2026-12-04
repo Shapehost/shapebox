@@ -63,7 +63,7 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 | F10 | Root-level restore references (`snapshot-restores/<op>.json`) and import aborts (`publication-import-aborts`, intent plus `RemovedAt` receipt) record work on machines that the CP tracks in `snapshot_restore_references` and `publication_restore_aborts`. | `internal/hostruntime/persistent_snapshot_restore.go:28-34`, `:213-225`, `internal/hostruntime/publication_import_abort.go:11-15`, `:25-28` |
 | F11 | **CP fence.** 0047 fences `disk_snapshots`, `snapshot_operations` and `snapshot_publications`. The completeness test classifies only tables created after 0047. So the other nine tables of 0020–0025 (`snapshot_reservations`, `snapshot_publication_reservations`, `snapshot_publication_quotas`, `snapshot_publication_dispatch`, `snapshot_publication_cancellations`, `snapshot_restore_references`, `snapshot_transfer_references`, `publication_restore_references`, `publication_restore_aborts`) are not in its scope. The 0047 trigger also keys a snapshot row on its source machine's `machine_reboot_retirements` row, so a snapshot whose source is deleted or not selected is never fenced. | `migrations/0047_reboot_retirement.sql:52-53`, `:81-83`, `migrations/reboot_fence_completeness_integration_test.go:227-248` |
 | F12 | **Restricted warm restore network.** The resume stages a fresh pool claim, then writes `checkpoint-network/<R>.request.json`, `.ack.json` and `.active.json`. The live verifier treats a partial journal as retained uncertainty, and a completed resume needs all three, equal to `Evidence.CheckpointNetwork`. | `internal/hostruntime/checkpoint_network_linux.go:83-88`, `:94-103`, `internal/hostruntime/checkpoint_network_journal.go:17-19`, `:53-104` |
-| F13 | The inventory's pool reader accepts only `intent`, `active` and `released`, and only the active shape. A restore's `staged` and `activation-intent` phases refuse. A tenant tombstone is accepted only bound to the owner's stopped allocation. | `internal/hostruntime/reboot_inventory_network_linux.go:26-28`, `:103-105`, `:157-175`, `internal/hostruntime/network_pool_linux.go:314`, `:362-376` |
+| F13 | The inventory's pool reader accepts only `intent`, `active` and `released`, and only the active shape. A restore's `staged` and `activation-intent` phases refuse. A tenant tombstone is accepted only bound to the owner's stopped allocation. | `internal/hostruntime/reboot_inventory_network_linux.go:27-28`, `:103-105`, `:157-175`, `internal/hostruntime/network_pool_linux.go:314`, `:362-376` |
 | F14 | **#635 prune.** Only D3 form (a), an ordinary stop, is implemented. An owner with any `persistent-checkpoints` record, or a non-empty `persistent-restarts`, is kept `owner_fenced`. A restore's stage-shaped set is kept (`restore`). | `internal/hostruntime/tenant_network_retention.go:25-31`, `:45-48`, `internal/hostruntime/tenant_network_retention_linux.go:556-563`, `docs/tenant-network-pool-retention.md:17-20` |
 | F15 | **`persistent-restarts` has no writer.** It first appeared as a reader in `87db3d46`. The forwarding drain verifier accepts it empty and refuses any entry. The cold launch, cold contained and cold disposal managers refuse it. | `internal/serviceinstall/forwarding_runtime_linux.go:305-310`, `internal/hostruntime/checkpoint_cold_launch_manager.go:57`, `internal/hostruntime/checkpoint_cold_disposal_manager.go:13` |
 | F16 | Deleted owners. Decision B (refuse checkpoint history) belongs to design review. Decision A (CKP-38) is the user's, but the class may be implemented before it: only the register row waits. | `docs/reboot-deleted-owner-registration.md:60-64`, `:508-512` |
@@ -321,7 +321,8 @@ records these readings of §3.2 for review. None of them is a human question:
   The resume retirement executor already requires this pool state
   (`retirementNetworkAbsent` refuses an unreleased entry and proves the namespace
   gone), so a retired restricted resume is the natural first owner of that form.
-  When both refuse, the journal's reason is named first.
+  When both refuse, the journal's reason is named first. Since CKP-106 (below), a
+  receipt that closes the resume binds both.
 - **Empty journal directory.** `checkpointDirectory` makes the directory before the
   request write, so an empty directory is a writer state of a resume that never wrote
   its request. It refuses `unfinished_checkpoint_network`, not silently.
@@ -419,15 +420,19 @@ question:
   outcome. So, as for D1, upgrade the control plane first.
 
 Follow-up from the N2 review (#817), low priority, recorded as
-[CKP-106](../security/findings-register.md#ckp-106) and not implemented. A retired,
-ordinarily terminal or aborted restricted resume leaves a request-only (or request and
-ack) `checkpoint-network` journal beside an abandoned stage-shaped set. Today that refuses
-`unfinished_checkpoint_network`. A slice could bind such a partial journal, and the
-staged or released set, to the closed outcome that names it: the resume retirement
-receipt (whose executor already proves the pool entry released and the namespace gone,
-`retirementNetworkAbsent`), the ordinary terminal recovery receipt, or the abort
-receipt. It must not gate anything. The root stays refused, which fails closed, and M5
-settles lab02's restricted resumes through the transition and the drain.
+[CKP-106](../security/findings-register.md#ckp-106). A retired or ordinarily terminal
+restricted resume leaves a partial `checkpoint-network` journal beside an abandoned
+stage-shaped set. Status: built (no migration, no control-plane change). The partial
+journal and the released set are bound to the receipt that names the resume: the resume
+retirement receipt (whose executor proves the pool entry released and the namespace gone,
+`retirementNetworkAbsent`; never launched, so at most the request) or the ordinary
+terminal recovery receipt (whose drain releases the claim; any journal prefix). The set
+is accepted only released, in the writer order the journal allows, against the
+request's stage. An abort is pre-claim and never stages a claim, so it binds no journal.
+Torn records and an empty journal directory stay `unfinished_checkpoint_network`. The
+details are in [the reader's section](../reboot-inventory-reader.md#closed-restricted-resume-ckp-106-2026-12-03).
+It gates nothing: M5 settles lab02's restricted resumes through the transition and the
+drain.
 
 ## 5. Compatibility
 

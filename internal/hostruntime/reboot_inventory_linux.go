@@ -1163,8 +1163,10 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		return e
 	}
 	// The checkpoint-network journal (CKP-06 N2) binds the stage-shaped
-	// pool sets of completed restricted warm resumes.
-	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed)
+	// pool sets of completed restricted warm resumes, and (CKP-106) the
+	// partial journal and released set of a resume closed by its bound
+	// retirement or ordinary terminal receipt.
+	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed, inventoryResumeClosures(owner, history.retired, ordinary.terminals))
 	if e != nil {
 		return e
 	}
