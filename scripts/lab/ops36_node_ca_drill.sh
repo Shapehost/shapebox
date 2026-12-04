@@ -29,7 +29,7 @@ TDB=${OPS36_RESTORED_DB:-ops36_restored}
 mkdir -m 700 -p "$D"/{bin,out,etc,tls,admin,tickets,nodes,backups,custody,archive}
 B=$D/bin O=$D/out CONFIG=$D/etc/control-plane.json
 ORIGIN=https://127.0.0.1:18443 METRICS=http://127.0.0.1:19090/metrics
-DIFFS=0
+DIFFS=0 COUNT=0 DONE=0
 
 ts() { date -u +%FT%T.%3NZ; }
 note() { echo "NOTE $(ts) $*"; }
@@ -38,7 +38,7 @@ note() { echo "NOTE $(ts) $*"; }
 step() {
   local id=$1 expect=$2 desc=$3; shift 4
   local t0 t1 rc verdict
-  t0=$(ts); "$@" >"$O/$id.out" 2>&1; rc=$?; t1=$(ts)
+  t0=$(ts); "$@" >"$O/$id.out" 2>&1; rc=$?; t1=$(ts); COUNT=$((COUNT + 1))
   if { [ "$expect" = ok ] && [ $rc -eq 0 ]; } || { [ "$expect" = fail ] && [ $rc -ne 0 ]; }; then verdict=PASS; else verdict=DIFF; DIFFS=$((DIFFS + 1)); fi
   echo "STEP $id $verdict rc=$rc expect=$expect start=$t0 end=$t1 :: $desc"
   { head -c 1500 "$O/$id.out"; echo; } | sed '/^$/d; s/^/    | /'
@@ -46,14 +46,17 @@ step() {
 }
 # check ID DESCRIPTION EXPECTED ACTUAL
 check() {
-  local verdict=PASS
+  local verdict=PASS; COUNT=$((COUNT + 1))
   [ "$3" = "$4" ] || { verdict=DIFF; DIFFS=$((DIFFS + 1)); }
   echo "CHECK $1 $verdict $(ts) :: $2 :: expected=[$3] actual=[$4]"
 }
 # contains ID DESCRIPTION FILE PATTERN
 contains() {
+  COUNT=$((COUNT + 1))
   if grep -q -- "$4" "$3"; then echo "CHECK $1 PASS $(ts) :: $2 :: found [$4]"; else DIFFS=$((DIFFS + 1)); echo "CHECK $1 DIFF $(ts) :: $2 :: missing [$4] in $(basename "$3")"; fi
 }
+# refusal ID TEXT: the refused step ID printed TEXT (not just any failure)
+refusal() { contains "$1-text" "refusal text of $1" "$O/$1.out" "$2"; }
 sqlq() { "$B/drill-tool" sql "$DSN" "$1"; }
 metric() { curl -s "$METRICS" | awk -v m="$1" '$1 == m {print $2}'; }
 nodeca_prefix() { curl -s "$METRICS" | sed -n 's/^agents_cloud_authority_key_info{authority="node_ca",sha256_prefix="\([0-9a-f]*\)"} 1$/\1/p'; }
@@ -113,7 +116,11 @@ cleanup() {
   stop_cp
   for n in "${!NODEPID[@]}"; do [ -n "${NODEPID[$n]}" ] && kill -TERM "${NODEPID[$n]}" 2>/dev/null; done
   wait 2>/dev/null
-  echo "RESULT diffs=$DIFFS"
+  # A run that stopped early (build failure, a shell error) or skipped a
+  # phase must not read as a clean drill: complete=no exits non-zero.
+  echo "RESULT diffs=$DIFFS checks=$COUNT complete=$([ "$DONE" = 1 ] && echo yes || echo no) cliff=$([ "${OPS36_SKIP_CLIFF:-0}" = 1 ] && echo skipped || echo drilled)"
+  [ "$DONE" = 1 ] && [ "$DIFFS" = 0 ] && exit 0
+  exit 1
 }
 trap cleanup EXIT
 
@@ -129,6 +136,8 @@ PGBIN=
 [ -x /usr/lib/postgresql/16/bin/pg_dump ] && PGBIN=/usr/lib/postgresql/16/bin
 [ -z "$PGBIN" ] && PGBIN=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
 note "postgres-bin=${PGBIN:-none} openssl=$(command -v openssl || echo none)"
+# Without these the B0/B1/B2, §7 and openssl steps would be skipped silently.
+check p0-tools "PostgreSQL 16 client tools and openssl are present" "/usr/lib/postgresql/16/bin yes yes" "${PGBIN:-none} $([ -x "$PGBIN/psql" ] && echo yes || echo no) $(command -v openssl >/dev/null && echo yes || echo no)"
 (cd "$SRC" && export CGO_ENABLED=0 GOTOOLCHAIN=local &&
   go build -trimpath -o "$B/control-plane" ./cmd/control-plane &&
   go build -trimpath -o "$B/vmctl" ./cmd/vmctl &&
@@ -166,6 +175,7 @@ if [ "${OPS36_SKIP_CLIFF:-0}" != 1 ]; then
   CLIFF_ID=$(ticket cliff ops36-cliff)
   node_cfg cliff "$D/cliff-ca/ca.pem" "$CLIFF_ID"
   step s1-cliff-enroll fail "enrollment past the cliff is refused" -- agent enroll cliff
+  refusal s1-cliff-enroll "control-plane request failed"
   step s1-cliff-ticket-cancel ok "cancel the cliff ticket" -- vm enrollment-ticket-cancel --ticket "$("$B/drill-tool" jget "$O/ticket-cliff.json" id)" --reason withdrawn
   stop_cp
   step s1-cliff-restart ok "the control plane still starts past the cliff" -- start_cp cliff2
@@ -199,6 +209,7 @@ FREEZE_ID=$(ticket freeze ops36-freeze)
 node_cfg freeze "$D/old-ca/ca.pem" "$FREEZE_ID"
 step s22-cancel ok "§2.2 enrollment-ticket-cancel" -- vm enrollment-ticket-cancel --ticket "$("$B/drill-tool" jget "$O/ticket-freeze.json" id)" --reason withdrawn
 step s22-redeem-cancelled fail "§2.2 a cancelled ticket cannot enroll" -- agent enroll freeze
+refusal s22-redeem-cancelled "control-plane request failed"
 
 #### §2.3 B0 ###################################################################
 if [ -n "$PGBIN" ]; then
@@ -213,6 +224,7 @@ cp -p "$CONFIG" "$CONFIG.pre-ops36"
 #### §2.4 new CA ###############################################################
 step s24-node-ca-init ok "§2.4 vmctl node-ca-init --directory NEW_DIR" -- "$B/vmctl" node-ca-init --directory "$D/new-ca"
 step s24-node-ca-init-exists fail "node-ca-init refuses an existing directory" -- "$B/vmctl" node-ca-init --directory "$D/new-ca"
+refusal s24-node-ca-init-exists "issuer directory must not already exist"
 read -r NEW_PEM NEW_DER NEW_NOTAFTER < <("$B/drill-tool" hash "$D/new-ca/ca.pem")
 note "new CA pem=$NEW_PEM der=$NEW_DER not_after=$NEW_NOTAFTER; modes $(stat -c '%a %n' "$D/new-ca" "$D/new-ca"/* | tr '\n' ' ')"
 check s24-sha256sum "sha256sum NEW_DIR/ca.pem is the PEM-file hash" "$NEW_PEM" "$(sha256sum "$D/new-ca/ca.pem" | cut -d' ' -f1)"
@@ -229,11 +241,14 @@ note "plan A before §3.1: $(grep -o '"maintenance_mode":"[a-z]*"' "$O/s31-plan-
 # A node with no capacity row (never qualified, as every drill node) reports
 # "cordoned" and every transition answers conflict (node_maintenance_mode.go).
 step s31-drain fail "§3.1 active->draining on a node without a capacity row: conflict" -- vm node-maintenance-set --node "${NODEID[A]}" --from active --to draining
+refusal s31-drain "API request rejected: conflict"
 step s31-plan ok "§3.1 node-maintenance-plan" -- vm node-maintenance-plan --node "${NODEID[A]}"
 step s33-cordon fail "§3.3 draining->cordoned on a node without a capacity row: conflict" -- vm node-maintenance-set --node "${NODEID[A]}" --from draining --to cordoned
+refusal s33-cordon "API request rejected: conflict"
 step s33-plan ok "§3.3 node-maintenance-plan (empty node)" -- vm node-maintenance-plan --node "${NODEID[A]}"
 for f in machines runtime_drained retained_disks maintenance_mode; do note "plan A $f: $(grep -o "\"$f\":[^,}]*" "$O/s33-plan.out" | head -1)"; done
 step s34-revoke-confirm-mismatch fail "§3.4 node-revoke refuses a wrong --confirm" -- vm node-revoke --node "${NODEID[A]}" --confirm "${NODEID[B]}"
+refusal s34-revoke-confirm-mismatch "--confirm with the same ID"
 step s34-revoke ok "§3.4 node-revoke" -- vm node-revoke --node "${NODEID[A]}" --confirm "${NODEID[A]}"
 for _ in $(seq 120); do kill -0 "${NODEPID[A]}" 2>/dev/null || break; sleep 1; done
 wait "${NODEPID[A]}"; RC_A=$?; NODEPID[A]=
@@ -280,12 +295,15 @@ note "node C rotated at $ROT_C; certificates: $(sqlq "SELECT status, overlap_unt
 stop_cp
 cfg "$D/etc/same.json" "$D/new-ca" "$D/new-ca/ca.pem"
 step s4-refuse-same ok "refused: verify-only CA equal to the active CA" -- refused_cp same "$D/etc/same.json"
+refusal s4-refuse-same "control plane failed: invalid configuration"
 cfg "$D/etc/two.json" "$D/new-ca" "$D/old-ca/ca.pem" "$D/cliff-ca/ca.pem"
 step s4-refuse-two ok "refused: two verify-only entries" -- refused_cp two "$D/etc/two.json"
+refusal s4-refuse-two "control plane failed: invalid configuration"
 cfg "$D/etc/no-verify.json" "$D/new-ca"
 cp "$D/etc/no-verify.json" "$CONFIG"
 step s4-start-no-verify ok "switch without a verify-only CA (§9 variant) starts" -- start_cp no-verify
 step s4-no-verify-C fail "§9: without the verify-only CA an old-CA node fails at once" -- agent heartbeat C
+refusal s4-no-verify-C "control-plane request failed"
 stop_cp
 cp -p "$CONFIG.pre-ops36" "$CONFIG"
 step s8-rollback-pre ok "§8 rollback before any new-CA node: CONFIG.pre-ops36 starts" -- start_cp rollback1
@@ -300,6 +318,7 @@ if [ -n "$PGBIN" ]; then
   step s4-backup-b1 ok "§4 step 4 backup B1" -- "$B/control-plane-recovery" backup --config "$CONFIG" --output "$D/backups/B1" --postgres-bin "$PGBIN"
   step s4-verify-b1 ok "§4 step 4 verify-key-bundle B1 bundle-1" -- "$B/control-plane-recovery" verify-key-bundle --backup "$D/backups/B1" --keys "$D/custody/bundle-1" --wrapping-key "$D/custody/wrap.key"
   step s4-verify-b1-old fail "the old bundle does not match B1" -- "$B/control-plane-recovery" verify-key-bundle --backup "$D/backups/B1" --keys "$D/custody/bundle-0" --wrapping-key "$D/custody/wrap.key"
+  refusal s4-verify-b1-old "key bundle does not contain the keys recorded by the backup"
   check s4-b1-names-new "B1 manifest names the new CA" "$NEW_DER" "$("$B/drill-tool" jget "$D/backups/B1/manifest.json" keys.node_ca_cert_sha256)"
 fi
 
@@ -309,8 +328,10 @@ NEWA=$(ticket A2 ops36-node-A2)
 node_cfg A2 "$D/new-ca/ca.pem" "$NEWA"
 sed -i "s#$D/nodes/A2/state#$D/nodes/A/state#" "$D/nodes/A2/node.json"
 step s51-old-state fail "§5.1 a kept state directory is refused (new CA pin vs identity.json)" -- agent enroll A2
+refusal s51-old-state "node state trust mismatch"
 mkdir -m 700 "$D/nodes/A-partial"; mv "$D/nodes/A/state/identity.json" "$D/nodes/A-partial/"
 step s51-kept-marker fail "§5.1 a kept revoked.json alone is refused" -- agent enroll A2
+refusal s51-kept-marker "revocation marker names node"
 mv "$D/nodes/A-partial/identity.json" "$D/nodes/A/state/"
 mv "$D/nodes/A/state" "$D/archive/A-state"
 node_cfg A2 "$D/new-ca/ca.pem" "$NEWA"
@@ -329,6 +350,7 @@ step s53-wrong-ca fail "§5.3 negative: old CA pin after the switch" -- agent en
 contains s53-wrong-ca-msg "refusal text" "$O/s53-wrong-ca.out" "node issuer pin mismatch"
 note "after the refused enrollment: node row $(sqlq "SELECT n.id, n.revoked_at IS NOT NULL, count(c.*) FROM nodes n LEFT JOIN node_certificates c ON c.node_id=n.id WHERE n.id='$WRONG' GROUP BY 1,2" | tr '\t' ' ')"
 step s53-wrong-ca-retry fail "the same ticket cannot be used again with the right CA (state keeps the old pin)" -- agent enroll D
+refusal s53-wrong-ca-retry "node issuer pin mismatch"
 step s53-wrong-ca-revoke ok "the wrongly enrolled reservation is revoked" -- vm node-revoke --node "$WRONG" --confirm "$WRONG"
 
 #### §8 rollback after the switch with one new-CA node ##############################
@@ -337,6 +359,7 @@ cp -p "$CONFIG.pre-ops36" "$CONFIG"
 step s8-rollback ok "§8 rollback to CONFIG.pre-ops36 with a new-CA node enrolled" -- start_cp rollback2
 stop_agent A2
 step s8-rollback-A2 fail "§8 the new-CA node after the rollback" -- agent heartbeat A2
+refusal s8-rollback-A2 "control-plane request failed"
 note "§8 new-CA node error: $(tail -c 300 "$O/s8-rollback-A2.out" | tr '\n' ' ')"
 stop_cp
 cp -p "$CONFIG.ops36" "$CONFIG"
@@ -348,9 +371,11 @@ WAIT=${OPS36_OVERLAP_WAIT:-330}
 note "waiting until $WAIT s after node C's rotation for the overlap to end"
 while [ $(( $(date +%s) - $(date -d "$ROT_C" +%s) )) -lt "$WAIT" ]; do sleep 5; done
 step s4-dropoff-C fail "node C drops off after the five-minute overlap" -- agent heartbeat C
+refusal s4-dropoff-C "control-plane request failed"
 note "node C drop-off error: $(tail -c 300 "$O/s4-dropoff-C.out" | tr '\n' ' ')"
 step s4-revoke-C ok "revoke node C after it dropped off" -- vm node-revoke --node "${NODEID[C]}" --confirm "${NODEID[C]}"
 step s4-revoked-C fail "node C after its revocation" -- agent heartbeat C
+refusal s4-revoked-C "node revoked by control plane"
 note "node C after revocation: $(tail -c 300 "$O/s4-revoked-C.out" | tr '\n' ' '); marker: $([ -f "$D/nodes/C/state/revoked.json" ] && echo yes || echo no)"
 
 #### §6 after the last host ##########################################################
@@ -370,7 +395,9 @@ step s6-retire ok "§6 step 4 retire the old CA" -- vm node-ca-rotation retire -
 step s6-retire-again ok "retire repeats safely" -- vm node-ca-rotation retire --ca-cert "$D/old-ca/ca.pem" --confirm "$OLD_DER"
 stop_cp
 step s8-after-retire-active ok "refused: §8 after retire, CONFIG.pre-ops36" -- refused_cp pre "$CONFIG.pre-ops36"
+refusal s8-after-retire-active "names a retired node CA as the active CA"
 step s8-after-retire-verify ok "refused: §8 after retire, the old CA as verify-only" -- refused_cp ops36 "$CONFIG.ops36"
+refusal s8-after-retire-verify "names a retired node CA as verify-only"
 step s6-final ok "final configuration starts" -- start_cp final2
 step s6-A2-final ok "the re-enrolled node still works" -- agent heartbeat A2
 stop_cp
@@ -398,10 +425,13 @@ if [ -n "$PGBIN" ] && [ -x "$PGBIN/psql" ]; then
   step s7-switch ok "§7 switch with the receipt's CA verify-only starts" -- starts_cp "$T/etc/t-ops36.json"
   tcfg "$T/etc/t-drop.json" "$T/n2/ca.pem" "$T/n2/ca-key.pem"
   step s7-drop ok "refused: §7 the receipt's CA dropped" -- refused_cp tdrop "$T/etc/t-drop.json"
+  refusal s7-drop "restored installation keys are missing"
   # The receipt's CA stays loaded (active), so only the source CA can refuse.
   tcfg "$T/etc/t-source.json" "$T/keys/ca.pem" "$T/keys/ca-key.pem" "$D/new-ca/ca.pem"
   step s7-source ok "refused: §7 the source CA as verify-only beside the receipt's CA" -- refused_cp tsource "$T/etc/t-source.json"
+  refusal s7-source "restored installation keys are missing"
 else
   note "§7 not drilled: no PostgreSQL 16 client tools (pg_restore must match the server major)"
 fi
+DONE=1
 note "done; diffs=$DIFFS"
