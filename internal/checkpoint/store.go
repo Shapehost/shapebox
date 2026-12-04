@@ -368,28 +368,27 @@ func verifyLocked(ctx context.Context, rootFD int, id, pin string) (Manifest, er
 		return zero, e
 	}
 	defer unix.Close(dir)
-	// CKP-110: a provenance record, when present, must be valid and must name
-	// the exact directory and object identities read below. A content-identical
+	// CKP-110: the provenance record must exist, be valid and name the exact
+	// directory and object identities read below. A content-identical
 	// substitution or an invalid record means something other than the store
-	// wrote under its directory: refuse, and leave the evidence in place for a
-	// diagnosis. A legacy checkpoint published before provenance existed has no
-	// record; it keeps the content-only check and is never backfilled
+	// wrote under its directory. A missing record cannot be told apart from a
+	// deleted one, so a legacy checkpoint published before records existed is
+	// refused too (owner decision 2026-12-04). Refuse, write nothing, never
+	// backfill, and leave the evidence in place for a diagnosis
 	// (docs/design/checkpoint-damaged-recovery.md §6 Q9).
 	p, provenance, e := readProvenance(rootFD, id, pin)
 	if e != nil {
 		return zero, e
 	}
+	if !provenance {
+		return zero, ErrRecoveryRequired
+	}
 	sameObject := func(i int, fd int) bool {
-		if !provenance {
-			return true
-		}
 		st, e := collectionStat(fd)
 		return e == nil && st == p.Files[i]
 	}
-	if provenance {
-		if st, e := collectionStat(dir); e != nil || !samePublicationDirectory(st, p.Directory) {
-			return zero, ErrRecoveryRequired
-		}
+	if st, e := collectionStat(dir); e != nil || !samePublicationDirectory(st, p.Directory) {
+		return zero, ErrRecoveryRequired
 	}
 	names, e := inventory(dir, 5)
 	if e != nil || len(names) != 5 {

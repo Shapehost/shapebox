@@ -80,16 +80,18 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 				return e
 			}
 			defer unix.Close(dir)
-			// CKP-110: as verifyLocked, present provenance binds the exact
-			// directory and object identities; legacy has none.
+			// CKP-110: as verifyLocked, the provenance record must exist and
+			// bind the exact directory and object identities; a missing one
+			// (deleted, or legacy) is refused.
 			pub, provenance, e := readProvenance(root, m.CheckpointID, m.SHA256())
 			if e != nil {
 				return e
 			}
-			if provenance {
-				if st, e := collectionStat(dir); e != nil || !samePublicationDirectory(st, pub.Directory) {
-					return ErrRecoveryRequired
-				}
+			if !provenance {
+				return ErrRecoveryRequired
+			}
+			if st, e := collectionStat(dir); e != nil || !samePublicationDirectory(st, pub.Directory) {
+				return ErrRecoveryRequired
 			}
 			files := []preparedOwnershipFile{}
 			defer func() {
@@ -112,10 +114,8 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 					return ErrStore
 				}
 				files = append(files, preparedOwnershipFile{item.name, fd, before})
-				if provenance {
-					if st, e := collectionStat(fd); e != nil || st != pub.Files[i] {
-						return ErrRecoveryRequired
-					}
+				if st, e := collectionStat(fd); e != nil || st != pub.Files[i] {
+					return ErrRecoveryRequired
 				}
 				if item.name == manifestFileName {
 					// Read the held descriptor, not the name: its identity is
