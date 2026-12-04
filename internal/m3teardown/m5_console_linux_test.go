@@ -124,6 +124,7 @@ func TestM5ConsoleTailRefusesAtPlan(t *testing.T) {
 		{"a symlinked tail", func(mf *m5Fixture) {
 			os.Remove(mf.env.path(log))
 			os.Symlink("/etc/shadow", mf.env.path(log))
+			mf.chown(log, 0, NodeGID)
 		}, "symlink"},
 		{"a hardlinked tail", func(mf *m5Fixture) {
 			os.Link(mf.env.path(log), mf.env.path(own+"/"+consoleRefused+".log.1"))
