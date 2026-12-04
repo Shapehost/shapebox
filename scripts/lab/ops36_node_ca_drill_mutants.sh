@@ -20,17 +20,16 @@ M2|internal/nodepki/trust.go|pool\.AddCert\(c\)|_ = c|s4-heartbeat-B|0
 M3|internal/nodepki/pki.go|now\.Add\(CertificateLifetime\)\.Before\(i\.certificate\.NotAfter\)|now.Before(i.certificate.NotAfter)|s1-cliff-can-issue-after|1
 M4|internal/nodeclient/rotation.go|!bytes\.Equal\(expected\.Bytes, returned\.Bytes\)|false|s4-rotate-B|0
 M5|internal/nodeclient/client.go|!bytes\.Equal\(expectedCA\.Bytes, returnedCA\.Bytes\)|false|s53-wrong-ca|0
-M6|cmd/control-plane/node_ca_rotation.go|if len\(retired\) > 0 \{|if false \&\& len(retired) > 0 {|s8-after-retire-verify|0
+M6|cmd/control-plane/node_ca_rotation.go|if len\(retired\) > 0 \{|if false && len(retired) > 0 {|s8-after-retire-verify|0
 M7|internal/nodeclient/revocation.go|RevokedExitStatus = 77|RevokedExitStatus = 1|s34-agent-exit|0
 M8|cmd/control-plane/authority.go|out = append\(out, fmt\.Sprintf\("Warning: node CA %s expires in|_ = append(out, fmt.Sprintf("Warning: node CA %s expires in|s1-warning-old|0
-M9|internal/cprecovery/receipt_ca_set.go|if r\.SourceKeys != nil && id\.sharesKey|if false \&\& r.SourceKeys != nil \&\& id.sharesKey|s7-source|0
+M9|internal/cprecovery/receipt_ca_set.go|if r\.SourceKeys != nil && id\.sharesKey|if false && r.SourceKeys != nil && id.sharesKey|s7-source|0
 '
 
 ( export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client >/dev/null ) >/dev/null 2>&1
 for want in "$@"; do
   line=$(printf '%s\n' "$MUTANTS" | grep "^$want|") || { echo "MUTANT $want INVALID unknown"; continue; }
   IFS='|' read -r id file pat rep step cliff <<<"$line"
-  rep=${rep//\\&/&}
   work=/tmp/mut-$id; rm -rf "$work"; mkdir -p "$work"; cp -a "$SRC/." "$work/"
   n=$(PAT=$pat perl -ne '$n++ if /$ENV{PAT}/; END{print $n+0}' "$work/$file")
   if [ "$n" != 1 ]; then echo "MUTANT $id INVALID pattern matches $n lines in $file"; continue; fi
