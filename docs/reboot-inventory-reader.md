@@ -377,13 +377,16 @@ allowed states. `TestRebootRegistrationAcceptsAbortedCheckpointButNeverRetires` 
 this. The root becomes registrable and its other owners can be retired. The aborted
 owner stays held until a human decides CKP-10 Q6 (cold recovery from an old-boot
 checkpoint) or the tenant deletes the checkpoint. Warm resume stays refused (the CP
-resumes only `suspended` or `resume_retryable` checkpoints). The CP's
-`ColdRecoverCheckpoint` admission checks the node's current generation, not the
-checkpoint's boot, so after the reboot it can admit a cold recovery of that machine;
-the helper then refuses it before writing anything (`ColdCompatibilityMatches`
-requires the checkpoint's host boot, `checkpoint_cold_manager.go`), and the operation
-never completes. Nothing is booted or reused. A typed CP refusal of old-boot cold
-admission belongs to the Q6 decision (slice S6b), found by the #675 review.
+resumes only `suspended` or `resume_retryable` checkpoints). Cold recovery is refused
+too. The helper boots one only on the checkpoint's host boot (`ColdCompatibilityMatches`,
+`checkpoint_cold_manager.go`) and refuses every other attempt before it writes anything.
+Since #910 the CP's `ColdRecoverCheckpoint` admission refuses it first
+(`checkpointColdSameBoot`, `internal/machines/checkpoint_cold_boot.go`): the node's
+accepted qualification for its reported generation must name the checkpoint's host boot
+and host, or the admission refuses `no_capacity` (no proof) or the typed conflict
+`checkpoint_cold_old_boot` (another boot or host) and writes nothing. Before, it admitted
+an operation that held the machine and could never complete (found by the #675 review).
+Lifting the rule is CKP-10 Q6 (slice S6b).
 
 Only one writer produces an integrity-marked collection receipt: `CollectDamaged`,
 called only by the checkpoint delete (`CleanupCheckpoint`), which the control plane

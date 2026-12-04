@@ -55,8 +55,8 @@ G11B_FILES = {
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '86812892'),
-    'scripts/lab/m5_lab02_install.py': ('G3', '254175f3'),                    # #799 (REV_S4 step 6b, release A4); REV_S5 step 6b re-pins it
-    'scripts/lab/test_m5_lab02_install.py': ('G3', '254175f3'),
+    'scripts/lab/m5_lab02_install.py': ('G3', '160d0404'),                    # #909 (REV_S5 step 6b, release A5)
+    'scripts/lab/test_m5_lab02_install.py': ('G3', '160d0404'),
     'scripts/lab/m5_lab02_install/install-seal.sh': ('G3', '343c0bc5'),       # #489
     'scripts/lab/m5_lab02_install/install-stage.sh': ('G3', '343c0bc5'),
     'scripts/lab/m5_lab02_install/install-tool.sh': ('G3', '343c0bc5'),
@@ -108,10 +108,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # M-D (#875, 30 November) adds the M-D.1 transition-launch observer (observe-transition.sh) and its
 # tests, two new G5 files, and adds it to the common G5 tests (test_m5_lab02_observe.py); the combined pins PR after M-D's merge filled the three rows
 # at #875's merge 81e50b69, named that merge here and in the G5 gap row, so the set is empty again.
-# REV_S5 step 6b re-pins the G3 tool and its test for release A5 (values in the release block and the
-# test's pins section only); those two rows await the step's pins PR (new TOOL_SHA at its merge; the G3
-# gap row and the two G11B_FILES merges then name that merge).
-AWAITING_PINS = frozenset({'scripts/lab/m5_lab02_install.py', 'scripts/lab/test_m5_lab02_install.py'})
+# REV_S5 step 6b (#909) re-pinned the G3 tool and its test for release A5 (values in the release block
+# and the test's pins section only); its pins PR filled those two rows at #909's merge 160d0404 (the new
+# TOOL_SHA), so the set is empty again.
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
