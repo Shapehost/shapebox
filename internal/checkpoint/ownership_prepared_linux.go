@@ -118,11 +118,27 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 					}
 				}
 				if item.name == manifestFileName {
-					raw, e := readStoreFile(dir, manifestFileName, MaxManifestBytes)
-					if e != nil {
-						return e
+					// Read the held descriptor, not the name: its identity is
+					// the one checked above (CKP-110).
+					raw := make([]byte, MaxManifestBytes+1)
+					n := 0
+					for n < len(raw) {
+						k, e := unix.Pread(fd, raw[n:], int64(n))
+						if e == unix.EINTR {
+							continue
+						}
+						if e != nil {
+							return e
+						}
+						if k == 0 {
+							break
+						}
+						n += k
 					}
-					actual, e := DecodeManifest(raw)
+					if n > MaxManifestBytes || int64(n) != before.Size {
+						return ErrStore
+					}
+					actual, e := DecodeManifest(raw[:n])
 					if e != nil || actual.SHA256() != m.SHA256() {
 						return ErrStore
 					}
