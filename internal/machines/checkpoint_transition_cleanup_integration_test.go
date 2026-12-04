@@ -144,6 +144,15 @@ func transitionCleanupDesiredBinding(t *testing.T, s *Store, db *sql.DB, ctx con
 	t.Helper()
 	otherHash := current
 	otherHash.Generation++
+	// rv929: another transition resume command under the same operation and
+	// machine command preimage. It must not bind through the cleanup's edge.
+	otherTransition := otherHash
+	if current.CheckpointTransition != nil {
+		transition := *current.CheckpointTransition
+		transition.PreparationID = strings.Repeat("6", 32)
+		otherTransition = current
+		otherTransition.CheckpointTransition = &transition
+	}
 	for _, tc := range []struct {
 		name     string
 		change   string
@@ -162,6 +171,7 @@ func transitionCleanupDesiredBinding(t *testing.T, s *Store, db *sql.DB, ctx con
 		{name: "other node", command: current, node: "other-node"},
 		// A completed cleanup that does not bind this exact command is a conflict.
 		{name: "other command hash", command: otherHash, node: current.NodeID, conflict: true},
+		{name: "other transition command", command: otherTransition, node: current.NodeID, conflict: true},
 		{name: "foreign cleanup machine", change: `UPDATE checkpoint_transition_lifecycle SET command=jsonb_set(command,'{machine_id}',to_jsonb(repeat('7',32))) WHERE operation_id=$1`, command: current, node: current.NodeID, conflict: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
