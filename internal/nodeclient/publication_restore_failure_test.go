@@ -1,0 +1,473 @@
+package nodeclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/snapshotexport"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+// publicationRestorePairFixture returns two restores on one node and one store:
+// low sorts before high. Each has its own publication and disk bytes.
+func publicationRestorePairFixture(t *testing.T) (low, high machines.Command, backend *publicationTestBackend) {
+	t.Helper()
+	backend = &publicationTestBackend{objects: map[string][]byte{}}
+	engine, err := snapshotpublication.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := func(op, machine, assignment, publication, root, data string) machines.Command {
+		command, _ := publicationRestoreFixture(t)
+		source := *command.PublicationRestore
+		m := source.Snapshot
+		m.Root = hostruntime.SnapshotDisk{Bytes: int64(len(root)), SHA256: publicationHash([]byte(root))}
+		m.Data = hostruntime.SnapshotDisk{Bytes: int64(len(data)), SHA256: publicationHash([]byte(data))}
+		source.Snapshot = m
+		source.PublicationID = publication
+		p, err := engine.Publish(context.Background(), source.SourceSpec(), publication, bytes.NewReader([]byte(root)), bytes.NewReader([]byte(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		source.PublicationManifestSHA256 = p.ManifestSHA256
+		command.OperationID, command.MachineID, command.AssignmentID = op, machine, assignment
+		command.SnapshotManifestSHA256 = m.SHA256()
+		command.PublicationRestore = &source
+		command.RestoreIdentity = &guestbootstrap.RestoreIdentity{Version: 1, SnapshotID: command.SnapshotID, MachineID: machine, OperationID: op, Nonce: strings.Repeat("9", 64)}
+		if !command.Valid() {
+			t.Fatal("invalid publication restore pair fixture")
+		}
+		return command
+	}
+	low = build(strings.Repeat("2", 32), strings.Repeat("1", 32), strings.Repeat("3", 32), strings.Repeat("7", 32), "rooA", "datA")
+	high = build(strings.Repeat("d", 32), strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("6", 32), "rooB", "datB")
+	return low, high, backend
+}
+
+// corruptPublicationChunk replaces a stored chunk with same-length bytes whose
+// digest differs, the way the A6 tamper does.
+func corruptPublicationChunk(t *testing.T, backend *publicationTestBackend, content string) string {
+	t.Helper()
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	digest := publicationHash([]byte(content))
+	for key := range backend.objects {
+		if strings.HasSuffix(key, "/"+digest) {
+			backend.objects[key] = []byte(strings.Repeat("X", len(content)))
+			return key
+		}
+	}
+	t.Fatal("chunk not found")
+	return ""
+}
+
+type publicationRestorePairHarness struct {
+	t                     *testing.T
+	commands              map[string]machines.Command
+	abortGetFails         map[string]bool
+	abortFor              map[string]*machines.PublicationRestoreAbort
+	writeFails            map[string]bool
+	drains                atomic.Int32
+	mu                    sync.Mutex
+	helper                map[string]*hostruntime.PublicationImportStatus
+	written               map[string][]byte
+	begins, seals, aborts map[string]int
+	opens                 atomic.Int32
+	now                   time.Time
+}
+
+func newPublicationRestorePairHarness(t *testing.T, backend *publicationTestBackend, commands ...machines.Command) (*Client, *publicationRestorePairHarness) {
+	t.Helper()
+	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now()}
+	for _, command := range commands {
+		h.commands[command.OperationID] = command
+	}
+	raw, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(raw)
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/nodes/publication-restores/abort-drain" {
+			h.drains.Add(1)
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		var in struct {
+			OperationID   string `json:"operation_id"`
+			CommandSHA256 string `json:"command_sha256"`
+			Scope         string `json:"scope"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		command, ok := h.commands[in.OperationID]
+		if !ok || in.CommandSHA256 != command.SHA256() {
+			t.Error("unexpected restore identity", r.URL.Path)
+			http.Error(w, "bad", 400)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/nodes/publication-restores/abort-get":
+			h.mu.Lock()
+			fail, abort := h.abortGetFails[in.OperationID], h.abortFor[in.OperationID]
+			h.mu.Unlock()
+			if fail {
+				http.Error(w, "unavailable", 503)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"abort": abort})
+		case "/v1/nodes/publication-restores/authorize":
+			grant, e := signer.SignPublicationRestore(in.Scope, command.SHA256(), command.NodeID, command.NodeGeneration, command.OperationID, time.Now().UTC())
+			if e != nil {
+				t.Error(e)
+			}
+			json.NewEncoder(w).Encode(grant)
+		default:
+			t.Error("unexpected request", r.URL.Path)
+			http.Error(w, "bad", 400)
+		}
+	}))
+	c := open()
+	t.Cleanup(func() { c.Close() })
+	c.mu.Lock()
+	c.cfg.PublicationReconciliation = true
+	c.cfg.HelperSocket = "/tmp/helper"
+	c.mu.Unlock()
+	c.publicationRestoreClock = func() time.Time { h.mu.Lock(); defer h.mu.Unlock(); return h.now }
+	source := commands[0].PublicationRestore
+	if err := c.SetPublicationBackend(machines.PublicationBackend{ID: source.BackendID, ConfigSHA256: source.BackendConfigSHA256, Scope: source.BackendScope, Enabled: true}, func(context.Context) (snapshotpublication.Backend, func(), error) {
+		h.opens.Add(1)
+		return backend, func() {}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status := func(command machines.Command, state string) hostruntime.PublicationImportStatus {
+		spec, _ := command.PublicationRestoreSpec()
+		return hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: command.SHA256(), State: state}
+	}
+	if err := c.SetPublicationRestoreRuntime(PublicationRestoreRuntime{
+		Lookup: func(_ context.Context, _ string, command machines.Command) (hostruntime.PublicationImportStatus, bool, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if s := h.helper[command.OperationID]; s != nil {
+				return *s, true, nil
+			}
+			return hostruntime.PublicationImportStatus{}, false, nil
+		},
+		Begin: func(_ context.Context, _ string, command machines.Command, _ executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			s := status(command, "receiving")
+			h.helper[command.OperationID] = &s
+			h.begins[command.OperationID]++
+			h.written[command.OperationID] = make([]byte, 8)
+			return s, nil
+		},
+		Writer: func(_ context.Context, _ string, command machines.Command, role string, _ func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
+			return publicationRestorePairWriter{h: h, id: command.OperationID, role: role}, nil
+		},
+		Seal: func(_ context.Context, _ string, command machines.Command, _ executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			s := status(command, "prepared")
+			h.helper[command.OperationID] = &s
+			h.seals[command.OperationID]++
+			return s, nil
+		},
+		AbortLookup: func(context.Context, string, machines.Command, hostruntime.PublicationImportAbort) (hostruntime.PublicationImportAbortReceipt, bool, error) {
+			t.Error("unexpected abort lookup")
+			return hostruntime.PublicationImportAbortReceipt{}, false, errors.New("unexpected")
+		},
+		Abort: func(_ context.Context, _ string, command machines.Command, _ hostruntime.PublicationImportAbort, _ executiongrant.Grant) (hostruntime.PublicationImportAbortReceipt, error) {
+			h.mu.Lock()
+			h.aborts[command.OperationID]++
+			h.mu.Unlock()
+			return hostruntime.PublicationImportAbortReceipt{}, errors.New("unexpected")
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range commands {
+		seedPublicationRestore(t, c, command)
+	}
+	return c, h
+}
+
+func (h *publicationRestorePairHarness) advance(d time.Duration) {
+	h.mu.Lock()
+	h.now = h.now.Add(d)
+	h.mu.Unlock()
+}
+
+type publicationRestorePairWriter struct {
+	h        *publicationRestorePairHarness
+	id, role string
+}
+
+func (w publicationRestorePairWriter) WriteAt(p []byte, off int64) (int, error) {
+	w.h.mu.Lock()
+	defer w.h.mu.Unlock()
+	if w.h.writeFails[w.id] {
+		return 0, errors.New("scratch write failed")
+	}
+	if w.role == "data" {
+		off += 4
+	}
+	return copy(w.h.written[w.id][off:], p), nil
+}
+
+// SNP-56 (b) and (c): a restore whose publication has a corrupt chunk fails
+// with a typed class, stays unsealed and unaborted, is retried only after a
+// per-operation backoff, and never stops a later-sorted restore from sealing.
+func TestPublicationRestoreCorruptChunkDoesNotStarveLaterRestores(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	key := corruptPublicationChunk(t, backend, "rooA")
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+
+	err := c.ReconcilePublicationRestores(context.Background())
+	if !errors.Is(err, snapshotexport.ErrIntegrity) {
+		t.Fatal("corrupt chunk not refused", err)
+	}
+	failures := publicationRestoreFailuresOf(err)
+	want := PublicationRestoreFailure{OperationID: low.OperationID, Class: PublicationRestoreIntegrityMismatch, Attempt: 1, RetryAfter: publicationRestoreBackoffBase}
+	if len(failures) != 1 || failures[0] != want {
+		t.Fatalf("failures %+v, want %+v", failures, want)
+	}
+	if h.begins[high.OperationID] != 0 {
+		t.Fatal("more than one import in a pass")
+	}
+	// The next pass must not re-read the corrupt publication; it imports high.
+	if err = c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal("held restore failed the pass of a later restore", err)
+	}
+	if ready, err := c.publicationRestorePrepared(high); err != nil || !ready || h.seals[high.OperationID] != 1 || !bytes.Equal(h.written[high.OperationID], []byte("rooBdatB")) {
+		t.Fatal("later restore starved behind the corrupt one", err)
+	}
+	opens := h.opens.Load()
+	for range 3 {
+		if err = c.ReconcilePublicationRestores(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.opens.Load() != opens || h.begins[low.OperationID] != 1 {
+		t.Fatal("corrupt publication re-read before its backoff")
+	}
+	// After the backoff the held restore is retried, fails the same way and
+	// backs off further; the cause is not re-reported (attempt 2).
+	h.advance(publicationRestoreBackoffBase)
+	err = c.ReconcilePublicationRestores(context.Background())
+	failures = publicationRestoreFailuresOf(err)
+	want = PublicationRestoreFailure{OperationID: low.OperationID, Class: PublicationRestoreIntegrityMismatch, Attempt: 2, RetryAfter: 2 * publicationRestoreBackoffBase}
+	if len(failures) != 1 || failures[0] != want {
+		t.Fatalf("retry failures %+v, want %+v", failures, want)
+	}
+	s, found, err := c.readPublicationRestore(low)
+	if err != nil || !found || s.Prepared != nil || s.Abort != nil || h.seals[low.OperationID] != 0 || h.aborts[low.OperationID] != 0 {
+		t.Fatal("corrupt restore sealed, released or aborted", err)
+	}
+	if h.helper[low.OperationID].State != "receiving" {
+		t.Fatal("corrupt restore lost its staging import")
+	}
+	if ready, _ := c.publicationRestorePrepared(low); ready {
+		t.Fatal("corrupt restore start gate open")
+	}
+	if _, err = c.RuntimeCommand(context.Background(), low.OperationID, "start"); err == nil {
+		t.Fatal("corrupt restore started")
+	}
+	// The report is typed and bounded: no error text, key, digest or backend.
+	line := failures[0].String()
+	if line != fmt.Sprintf("operation=%s class=integrity_mismatch attempt=2 retry_after=30s", low.OperationID) {
+		t.Fatal("unexpected report", line)
+	}
+	for _, secret := range []string{key, "projects/", "integrity mismatch", low.PublicationRestore.BackendID, low.PublicationRestore.BackendConfigSHA256, low.PublicationRestore.PublicationManifestSHA256} {
+		if strings.Contains(line, secret) {
+			t.Fatal("report leaks", secret)
+		}
+	}
+	// Repair: the retry after the next backoff seals and clears the record.
+	backend.mu.Lock()
+	backend.objects[key] = []byte("rooA")
+	backend.mu.Unlock()
+	h.advance(2 * publicationRestoreBackoffBase)
+	if err = c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal("repaired restore", err)
+	}
+	if ready, err := c.publicationRestorePrepared(low); err != nil || !ready || !bytes.Equal(h.written[low.OperationID], []byte("rooAdatA")) {
+		t.Fatal("repaired restore not prepared", err)
+	}
+	if len(c.publicationRestoreFailures) != 0 {
+		t.Fatal("failure record retained after success", c.publicationRestoreFailures)
+	}
+}
+
+// A non-import failure (the control plane's abort lookup for one restore) is
+// recorded and the pass still imports the next restore.
+func TestPublicationRestoreAbortLookupFailureDoesNotBlockNextRestore(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.abortGetFails[low.OperationID] = true
+	err := c.ReconcilePublicationRestores(context.Background())
+	failures := publicationRestoreFailuresOf(err)
+	if len(failures) != 1 || failures[0].OperationID != low.OperationID || failures[0].Class != PublicationRestoreControlPlane || failures[0].Attempt != 1 || failures[0].RetryAfter != 0 {
+		t.Fatalf("failures %+v", failures)
+	}
+	if ready, err := c.publicationRestorePrepared(high); err != nil || !ready {
+		t.Fatal("later restore blocked by an earlier abort lookup", err)
+	}
+	if h.begins[low.OperationID] != 0 {
+		t.Fatal("imported without abort lookup")
+	}
+	// Abort lookups are never deferred, and a persisting failure is reported
+	// once (attempt grows).
+	err = c.ReconcilePublicationRestores(context.Background())
+	if failures = publicationRestoreFailuresOf(err); len(failures) != 1 || failures[0].Attempt != 2 {
+		t.Fatalf("second pass %+v", failures)
+	}
+	h.mu.Lock()
+	h.abortGetFails[low.OperationID] = false
+	h.mu.Unlock()
+	if err = c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := c.publicationRestorePrepared(low); err != nil || !ready {
+		t.Fatal("recovered restore not imported", err)
+	}
+}
+
+// A deferred import never defers abort handling: an operator abort of the
+// held restore is acted on at the next pass, inside its import backoff.
+func TestPublicationRestoreDeferredImportStillHandlesAbort(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	corruptPublicationChunk(t, backend, "rooA")
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	if err := c.ReconcilePublicationRestores(context.Background()); err == nil {
+		t.Fatal("corrupt chunk accepted")
+	}
+	spec, _ := low.PublicationRestoreSpec()
+	h.mu.Lock()
+	h.abortFor[low.OperationID] = &machines.PublicationRestoreAbort{Command: low, Abort: hostruntime.PublicationImportAbort{Spec: spec, AbortOperationID: strings.Repeat("f", 32), RequestedAt: time.Now().UTC()}, State: "requested"}
+	h.mu.Unlock()
+	err := c.ReconcilePublicationRestores(context.Background())
+	failures := publicationRestoreFailuresOf(err)
+	if h.drains.Load() != 1 || len(failures) != 1 || failures[0].OperationID != low.OperationID || failures[0].Class != PublicationRestoreAbortFailed || failures[0].RetryAfter != 0 {
+		t.Fatalf("abort of a deferred restore not handled: drains %d failures %+v", h.drains.Load(), failures)
+	}
+	if s, _, err := c.readPublicationRestore(low); err != nil || s.Abort == nil || !s.Drained {
+		t.Fatal("abort not journaled", err)
+	}
+}
+
+// A scratch write failure is the helper's, not the store's.
+func TestPublicationRestoreScratchWriteFailureIsHelperClass(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.writeFails[low.OperationID] = true
+	failures := publicationRestoreFailuresOf(c.ReconcilePublicationRestores(context.Background()))
+	if len(failures) != 1 || failures[0].Class != PublicationRestoreHelper {
+		t.Fatalf("failures %+v", failures)
+	}
+}
+
+func TestPublicationRestoreWorkerReportsTypedFailures(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	corruptPublicationChunk(t, backend, "rooA")
+	c, _ := newPublicationRestorePairHarness(t, backend, low, high)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan []PublicationRestoreFailure, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.RunPublicationRestoreWorker(ctx, func(f []PublicationRestoreFailure) {
+			select {
+			case got <- f:
+			default:
+			}
+			cancel()
+		})
+	}()
+	select {
+	case f := <-got:
+		if len(f) != 1 || f[0].OperationID != low.OperationID || f[0].Class != PublicationRestoreIntegrityMismatch || f[0].Attempt != 1 {
+			t.Fatalf("worker report %+v", f)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker did not report")
+	}
+	<-done
+}
+
+func TestPublicationRestoreFailureClassification(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want PublicationRestoreFailureClass
+	}{
+		{snapshotexport.ErrIntegrity, PublicationRestoreIntegrityMismatch},
+		{restoreStage(PublicationRestoreStoreUnreadable, fmt.Errorf("read: %w", snapshotexport.ErrIntegrity)), PublicationRestoreIntegrityMismatch},
+		{snapshotpublication.ErrConflict, PublicationRestoreIntegrityMismatch},
+		{errPublicationRestorePin, PublicationRestoreIntegrityMismatch},
+		{restoreStage(PublicationRestoreStoreUnreadable, snapshotpublication.ErrNotFound), PublicationRestoreStoreMissing},
+		{restoreStage(PublicationRestoreHelper, context.DeadlineExceeded), PublicationRestoreTimeout},
+		{context.Canceled, PublicationRestoreCanceled},
+		{restoreStage(PublicationRestoreStoreUnreadable, errors.New("s3 GET projects/p/chunks/raw/x: 500")), PublicationRestoreStoreUnreadable},
+		{restoreStage(PublicationRestoreStoreUnreadable, restoreStage(PublicationRestoreHelper, errors.New("helper write"))), PublicationRestoreHelper},
+		{restoreStage(PublicationRestoreStoreUnreadable, restoreStage(PublicationRestoreAuthority, errors.New("grant"))), PublicationRestoreAuthority},
+		{restoreStage("bogus", errors.New("x")), PublicationRestoreJournal},
+		{errors.New("untagged"), PublicationRestoreJournal},
+	} {
+		if got := classifyPublicationRestore(tc.err, PublicationRestoreJournal); got != tc.want {
+			t.Errorf("%v: got %s want %s", tc.err, got, tc.want)
+		}
+	}
+	// Attempt counts consecutive failures of one class; a new class restarts
+	// it, so its cause is reported once too. Only imports back off.
+	c := &Client{publicationRestoreClock: func() time.Time { return time.Unix(0, 0) }}
+	op := strings.Repeat("a", 32)
+	for i, step := range []struct {
+		err      error
+		imported bool
+		attempt  int
+		retry    time.Duration
+	}{{snapshotexport.ErrIntegrity, true, 1, 15 * time.Second}, {snapshotexport.ErrIntegrity, true, 2, 30 * time.Second}, {context.DeadlineExceeded, true, 1, time.Minute}, {restoreStage(PublicationRestoreControlPlane, errors.New("503")), false, 1, 0}} {
+		f := publicationRestoreFailuresOf(c.publicationRestoreFailed(op, step.err, PublicationRestoreInternal, step.imported))
+		if len(f) != 1 || f[0].Attempt != step.attempt || f[0].RetryAfter != step.retry {
+			t.Errorf("step %d: %+v", i, f)
+		}
+	}
+	if !c.publicationRestoreDeferred(op, time.Unix(59, 0)) || c.publicationRestoreDeferred(op, time.Unix(60, 0)) || c.publicationRestoreDeferred(strings.Repeat("b", 32), time.Unix(0, 0)) {
+		t.Error("deferral window wrong")
+	}
+	if restoreStage(PublicationRestoreHelper, nil) != nil {
+		t.Fatal("nil error tagged")
+	}
+	for failures, want := range map[int]time.Duration{1: 15 * time.Second, 2: 30 * time.Second, 3: time.Minute, 6: 8 * time.Minute, 7: 10 * time.Minute, 1000: 10 * time.Minute} {
+		if got := publicationRestoreBackoff(failures); got != want {
+			t.Errorf("backoff(%d) = %s want %s", failures, got, want)
+		}
+	}
+	for f, want := range map[PublicationRestoreFailure]string{
+		{Class: PublicationRestoreJournal, Attempt: 1}:                                                                                 "operation=node class=journal attempt=1 retry_after=0s",
+		{OperationID: "../x\nclass=fake", Class: "secret-key-AKIA", Attempt: 3, RetryAfter: time.Minute}:                               "operation=invalid class=internal attempt=3 retry_after=1m0s",
+		{OperationID: strings.Repeat("a", 32), Class: PublicationRestoreStoreMissing, Attempt: 1, RetryAfter: 1500 * time.Millisecond}: "operation=" + strings.Repeat("a", 32) + " class=store_missing attempt=1 retry_after=2s",
+	} {
+		if got := f.String(); got != want {
+			t.Errorf("String() = %q want %q", got, want)
+		}
+	}
+	if f := publicationRestoreFailuresOf(errors.Join(errors.New("raw"), context.Canceled)); len(f) != 1 || f[0].Class != PublicationRestoreCanceled {
+		t.Fatalf("untyped error %+v", f)
+	}
+	if f := publicationRestoreFailuresOf(nil); f != nil {
+		t.Fatal("nil error reported")
+	}
+}
