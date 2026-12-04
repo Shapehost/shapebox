@@ -121,11 +121,13 @@ func rootProtected(dir string) bool {
 // KernelRefusal reports the kernel's refusals a reader returns unchanged: a
 // symlink refused by O_NOFOLLOW or RESOLVE_NO_SYMLINKS (ELOOP), a component
 // that is no longer a directory (ENOTDIR), a record missing after a moved
-// directory (ENOENT), a socket opened by path (ENXIO), and a device the
+// directory (ENOENT), a socket opened by path (ENXIO), a device the
 // container's device cgroup refuses to open (EPERM, EACCES; on a host the
-// open succeeds and the descriptor's type check refuses it).
+// open succeeds and the descriptor's type check refuses it), and openat2's
+// RESOLVE_BENEATH refusal when a concurrent rename may have moved the
+// lookup out of its starting directory (EXDEV, EAGAIN; SEC-82 races).
 func KernelRefusal(err error) bool {
-	for _, want := range []error{syscall.ELOOP, syscall.ENOTDIR, os.ErrNotExist, syscall.ENXIO, syscall.EPERM, syscall.EACCES} {
+	for _, want := range []error{syscall.ELOOP, syscall.ENOTDIR, os.ErrNotExist, syscall.ENXIO, syscall.EPERM, syscall.EACCES, syscall.EXDEV, syscall.EAGAIN} {
 		if errors.Is(err, want) {
 			return true
 		}
@@ -226,9 +228,16 @@ func socket(t *testing.T, target string) error {
 	return os.Chmod(target, 0o600)
 }
 
-// exchange atomically swaps target with alt while read is called
+// exchange atomically swaps the record with alt while the reader is called
 // repeatedly, and restores the tree. It returns a failure description.
 func exchange(t *testing.T, fx Record, alt string, fifos ...string) string {
+	t.Helper()
+	return exchangeAt(t, fx, fx.Target, alt, fifos...)
+}
+
+// exchangeAt is exchange for any path of the tree: the record, one of its
+// ancestor directories or the root.
+func exchangeAt(t *testing.T, fx Record, target, alt string, fifos ...string) string {
 	t.Helper()
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -243,7 +252,7 @@ func exchange(t *testing.T, fx Record, alt string, fifos ...string) string {
 				return
 			default:
 			}
-			if err := unix.Renameat2(unix.AT_FDCWD, fx.Target, unix.AT_FDCWD, alt, unix.RENAME_EXCHANGE); err != nil {
+			if err := unix.Renameat2(unix.AT_FDCWD, target, unix.AT_FDCWD, alt, unix.RENAME_EXCHANGE); err != nil {
 				swapErr = err
 				return
 			}
@@ -253,7 +262,7 @@ func exchange(t *testing.T, fx Record, alt string, fifos ...string) string {
 	var calls, accepted, refused int
 	var bad []string
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && len(bad) == 0; {
-		err, hung := call(fx.Read, append([]string{fx.Target, alt}, fifos...)...)
+		err, hung := call(fx.Read, append([]string{fx.Target, target, alt}, fifos...)...)
 		calls++
 		switch {
 		case hung:
@@ -272,7 +281,7 @@ func exchange(t *testing.T, fx Record, alt string, fifos ...string) string {
 		t.Fatalf("exchange: %v", swapErr)
 	}
 	if swaps%2 == 1 {
-		if err := unix.Renameat2(unix.AT_FDCWD, fx.Target, unix.AT_FDCWD, alt, unix.RENAME_EXCHANGE); err != nil {
+		if err := unix.Renameat2(unix.AT_FDCWD, target, unix.AT_FDCWD, alt, unix.RENAME_EXCHANGE); err != nil {
 			t.Fatal(err)
 		}
 	}

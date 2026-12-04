@@ -1,0 +1,119 @@
+package localhelper
+
+// SEC-15 part 5 at the helper routes: checkpoint discovery, suspend and
+// resume. Their grants bind the node generation, and checkpointAuthority
+// compares it with the helper's own current observation. A grant replayed to
+// a helper that restarted on another generation (a host reboot) or after its
+// expiry is refused before the manager. A replay to a restarted helper on the
+// same generation reaches the manager, whose journal decides: the recorded
+// suspend receipt, or a refused resume claim
+// (internal/hostruntime grant_replay_restart_part5_linux_test.go).
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+type sec15Part5Fake struct {
+	runtimeFake
+	runtimeCheckpointer
+	calls int
+}
+
+func (f *sec15Part5Fake) DiscoverCheckpoint(context.Context, hostruntime.CheckpointDiscovery) (hostruntime.CheckpointDiscoveryResult, error) {
+	f.calls++
+	return hostruntime.CheckpointDiscoveryResult{}, hostruntime.ErrProfileConflict
+}
+func (f *sec15Part5Fake) Suspend(context.Context, hostruntime.SuspendCommand) (hostruntime.SuspendResult, error) {
+	f.calls++
+	return hostruntime.SuspendResult{}, hostruntime.ErrRecoveryRequired
+}
+func (f *sec15Part5Fake) Resume(context.Context, hostruntime.ResumeCommand) (hostruntime.ResumeResult, error) {
+	f.calls++
+	return hostruntime.ResumeResult{}, hostruntime.ErrRecoveryRequired
+}
+
+func TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry(t *testing.T) {
+	s := sec15Signer(t)
+	observed, rebooted := runtimeObservation(), rebootedObservation(t)
+	now := time.Now().UTC()
+	window := 1500 * time.Millisecond
+
+	suspend, _, _ := helperRecoveryCommands()
+	a := observed.Generation.Artifacts
+	suspend.Source.NodeGenerationSHA256 = observed.SHA256
+	suspend.Source.KernelSHA256, suspend.Source.RootFSSHA256, suspend.Source.DataDiskSHA256 = a.Kernel, a.RootFS, a.DataDisk
+	suspend.Source.FirecrackerSHA256, suspend.Source.JailerSHA256, suspend.Source.InitrdSHA256 = a.Firecracker, a.Jailer, a.Initrd
+	suspend.Resources = observed.Generation.EffectiveRuntimeProfile()
+	suspend.Source.RuntimeProfileSHA256 = suspend.Resources.SHA256()
+	if !suspend.Valid() {
+		t.Fatal("invalid suspend fixture")
+	}
+	discovery := hostruntime.CheckpointDiscovery{Version: 1, CheckpointID: suspend.CheckpointID, ChallengeID: strings.Repeat("8", 32), Source: suspend.Source, Resources: suspend.Resources, IssuedAt: now, ExpiresAt: now.Add(window)}
+	if !discovery.Valid() {
+		t.Fatal("invalid discovery fixture")
+	}
+	resume, _ := diagnosticResumeFixture(t)
+	r := *resume.CheckpointResume
+
+	type route struct {
+		path, node string
+		body       func(executiongrant.Grant) any
+		sign       func() (executiongrant.Grant, error)
+	}
+	routes := map[string]route{
+		"discover": {"discover", suspend.Source.NodeID, func(g executiongrant.Grant) any {
+			return RuntimeCheckpointDiscoveryRequest{Command: discovery, Grant: g}
+		}, func() (executiongrant.Grant, error) {
+			return s.SignCheckpoint(executiongrant.CheckpointDiscoveryScope, discovery.SHA256(), suspend.Source.NodeID, observed.SHA256, suspend.Source.SuspendOperationID, now, now.Add(window))
+		}},
+		"suspend": {"suspend", suspend.Source.NodeID, func(g executiongrant.Grant) any { return RuntimeCheckpointSuspendRequest{Command: suspend, Grant: g} }, func() (executiongrant.Grant, error) {
+			return s.SignCheckpoint(executiongrant.CheckpointSuspendScope, suspend.SHA256(), suspend.Source.NodeID, observed.SHA256, suspend.Source.SuspendOperationID, now, now.Add(window))
+		}},
+		"resume": {"resume", resume.NodeID, func(g executiongrant.Grant) any { return RuntimeCheckpointResumeRequest{Command: resume, Grant: g} }, func() (executiongrant.Grant, error) {
+			return s.SignCheckpoint(executiongrant.CheckpointResumeScope, r.SHA256(), resume.NodeID, observed.SHA256, resume.OperationID, now, now.Add(window))
+		}},
+	}
+	helper := func(f *sec15Part5Fake, node string, g hostruntime.GenerationObservation) *runtimeHandler {
+		return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: node, PublicKey: s.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) { return g, nil }}
+	}
+	type replay struct {
+		r    route
+		f    *sec15Part5Fake
+		body any
+	}
+	replays := map[string]replay{}
+	for name, x := range routes {
+		g, e := x.sign()
+		if e != nil {
+			t.Fatal(name, e)
+		}
+		body := x.body(g)
+		f := &sec15Part5Fake{}
+		// The consumed grant reaches the manager (the fake's refusal stands
+		// for whatever its journal answers).
+		if w := sec15Post(helper(f, x.node, observed), checkpointPrefix+x.path, body); w.Code == 403 || w.Code == 400 || f.calls != 1 {
+			t.Fatalf("%s: consume: %d %s calls=%d", name, w.Code, w.Body.String(), f.calls)
+		}
+		// A helper restarted on another generation refuses before the manager.
+		if w := sec15Post(helper(f, x.node, rebooted), checkpointPrefix+x.path, body); w.Code != 403 || f.calls != 1 {
+			t.Fatalf("%s: replay to another generation: %d %s calls=%d", name, w.Code, w.Body.String(), f.calls)
+		}
+		// The same generation after a restart: the manager decides again.
+		if w := sec15Post(helper(f, x.node, observed), checkpointPrefix+x.path, body); w.Code == 403 || w.Code == 400 || f.calls != 2 {
+			t.Fatalf("%s: same-generation replay not delegated: %d calls=%d", name, w.Code, f.calls)
+		}
+		replays[name] = replay{x, f, body}
+	}
+	time.Sleep(time.Until(now.Add(window)) + 100*time.Millisecond)
+	for name, x := range replays {
+		if w := sec15Post(helper(x.f, x.r.node, observed), checkpointPrefix+x.r.path, x.body); w.Code != 403 || x.f.calls != 2 {
+			t.Fatalf("%s: expired replay: %d %s calls=%d", name, w.Code, w.Body.String(), x.f.calls)
+		}
+	}
+}

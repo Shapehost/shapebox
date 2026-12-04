@@ -29,6 +29,11 @@ const (
 	RecoveryEmptyTransfer    = "empty_transfer"
 )
 
+// QuarantineRetention is how long recovery evidence of a finished transfer
+// stays in the quarantine. The sweep prunes it afterwards (see
+// pruneQuarantine).
+const QuarantineRetention = 7 * 24 * time.Hour
+
 // JournalError kinds. Held kinds clear through Release or the sweep. Repair
 // kinds need a reviewed operator repair of the named entry.
 const (

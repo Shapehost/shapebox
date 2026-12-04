@@ -99,7 +99,7 @@ node capacity and the project quota on every step below.
 | Step | CP change | Held after (MiB) | Code |
 | --- | --- | --- | --- |
 | E.1 create | + `M` | 12,288 | `internal/machines/admission.go:134` |
-| E.4 suspend | + 3`c`: capture, immutable store and private resume copy may coexist; reflink sharing is not counted as released | 37,056 | `internal/machines/checkpoint.go:157-159` |
+| E.4 suspend | + 3`c`: capture, immutable store and private resume copy may coexist; reflink sharing is not counted as released | 37,056 | `internal/machines/checkpoint.go:166-168` |
 | F.3 first resume (claimed, refused by the fault) | + 0 (`additionalDisk` only on a retry) | 37,056 | `internal/machines/checkpoint_resume.go:184-191` |
 | F.5 resume disposal | 3`c` → 2`c` | 28,800 | `internal/machines/checkpoint_resume_disposal.go:57-64, 241` |
 | I.4 transition admission | + `c` | 37,056 | `internal/machines/checkpoint_transition_admission.go:120-126` |
@@ -116,7 +116,7 @@ F.5 before I.3, K.1 would need `M + 7c` = 70,080.
 ### A.3 Helper: the same peak, counted against real free space
 
 The helper sums reservations in `PersistentFleet.resourceUsage`
-(`internal/hostruntime/fleet.go:394-407`): retained machine budgets
+(`internal/hostruntime/fleet.go:402-415`): retained machine budgets
 (`fleet_resources.go:10-21`), the checkpoint graph, snapshots and exports. The
 checkpoint graph (`internal/hostruntime/checkpoint_projection.go`) counts:
 
@@ -129,7 +129,7 @@ checkpoint graph (`internal/hostruntime/checkpoint_projection.go`) counts:
 
 | Step | Helper change | Held/checked (MiB) | Code |
 | --- | --- | --- | --- |
-| create | + `M` | 12,288 | `fleet.go:456` |
+| create | + `M` | 12,288 | `fleet.go:464` |
 | E.4 suspend | + 2`c` | 28,800 | `fleet_checkpoint.go:113-120` |
 | F.3 resume claim | + `c` (checked before the claim) | 37,056 | `fleet_checkpoint.go:205-219` |
 | F.4 retirement → F.5 disposal | `c` released | 28,800 | `checkpoint_projection.go:427-436` |
