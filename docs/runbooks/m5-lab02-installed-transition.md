@@ -2637,8 +2637,9 @@ values:
   `m5-20261204` anchors and the `…/m5-teardown-20261204/state/database.dump`
   path, **and `teardown-run.sh` `BOOT=629495c4-9033-4325-9a62-40d07e9e9bba`**
   (the W2⁗ install's boot, accepted by the coordinator after the lab host
-  reboots of 3 December). M-D's boot `c1613882…` joins r4's `retiredBoots`
-  and the payload tests' list of retired boots. `ABANDON` is no longer
+  reboots of 3 December). M-D's boot `c1613882…` and the 3 December boot
+  `dd46e37c…` join r4's `retiredBoots` and the payload tests' list of
+  retired boots. `ABANDON` is no longer
   taken (M-D is applied and its boot retired), and `SUPERSEDED_SHA` is
   unchanged (`98b519cc…` was never staged; the new stage never held a
   binary);
@@ -12049,8 +12050,8 @@ boot by the same rule: the success-path argv `teardown-run.sh` composes
 today names `c1613882…` and reaches the plan and apply stages (the pending
 refusal); the r4 pin PR moves `BOOT=` to `629495c4…` and that check then
 binds the success path's own boot. (Not changed here: `retiredBoots` and
-`teardown-run.sh`'s list do not yet name `c1613882…`, retired by the lab host
-reboots of 3 December. The r4 pin PR that moves `BOOT=` is the place to add
+`teardown-run.sh`'s list do not yet name `c1613882…`, retired since its clean
+shutdown for the lab host reboot of 1 December. The r4 pin PR that moves `BOOT=` is the place to add
 it. [REV_S5 step 13](#rev_s5-step-13-the-w6-r4-pin-pr-4-december) moved the payloads and `BOOT=` and added it.)
 
 **Frozen copies; step 6b's allowance ends.**
@@ -12138,9 +12139,13 @@ fails it):
 their own checks: a pending entry or a stand-in put back refuses again
 (`TestM5UnpinnedRefusesAtPlanAndApply`).
 
-**Retired boot (rv921, rv926).** Lab02's boot `c1613882-bc6d-4db9-8b52-352ee9565fe3`
-(MC-R, the W2‴ install and M-D) ended with the lab host reboots of 3
-December. It joins r4's `retiredBoots`, so `AcceptBoot` refuses it, and the
+**Retired boots (rv921, rv926, rv927).** Lab02's boot `c1613882-bc6d-4db9-8b52-352ee9565fe3`
+(MC-R, the W2‴ install and M-D) ended with a clean shutdown at 1 December
+14:32:04Z, for the user's lab host reboot; `dd46e37c-42bb-46a5-be6a-3131fac96448`,
+the boot accepted on 3 December, on which nothing was installed, ended with
+a clean shutdown at 3 December 14:05:52Z (the coordinator's boot acceptances
+`boot-acceptance-dd46e37c.txt` and `boot-acceptance-629495c4.txt` retire
+both). Both join r4's `retiredBoots`, so `AcceptBoot` refuses them, and the
 payload tests' list of retired boots; `teardown-run.sh` names no retired boot
 (`TestRetiredBootsEqualThePayload`).
 

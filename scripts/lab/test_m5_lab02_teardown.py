@@ -20,10 +20,10 @@ STAGE = '/opt/agents-cloud-lab/m5-teardown-20261204'
 # installations' boot.
 M5_BOOT = '629495c4-9033-4325-9a62-40d07e9e9bba'
 # lab02's ended boots: M-A and M-B's, the W2″ install's, the first post-reset
-# route's, and MC-R's, the W2‴ install's and M-D's (ended by the lab host
-# reboots of 3 December). r4's retiredBoots is the same list.
+# route's, MC-R's, the W2‴ install's and M-D's (ended 1 December), and
+# dd46e37c… (no install; ended 3 December). r4's retiredBoots is the same list.
 RETIRED = ('d7a1d856-0f6c-4926-9782-064907e41b68', '462f4777-1321-45d4-9d3e-eb7388c580bf', 'a185ab02-cb3d-4dd0-a176-66f6d902332f',
-           'c1613882-bc6d-4db9-8b52-352ee9565fe3')
+           'c1613882-bc6d-4db9-8b52-352ee9565fe3', 'dd46e37c-42bb-46a5-be6a-3131fac96448')
 # M-C's post-reset route took an accepted boot and a loss decision; the
 # success path runs on its pinned boot, so both are refused (a record).
 COLD_BOOT = '5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b'

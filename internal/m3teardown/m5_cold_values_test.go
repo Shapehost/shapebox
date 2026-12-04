@@ -17,7 +17,7 @@ import (
 // coldTestBoot and coldTestAcceptance stand for the coordinator's recorded
 // acceptance of a post-reset boot; coldOtherBoot is a boot nobody accepted
 // (canonical, and not retired: c1613882…, which it was until REV_S5 step 13,
-// is retired since the lab host reboots of 3 December).
+// is retired since its clean shutdown of 1 December).
 const (
 	coldTestBoot       = "5f0e3c1a-7b2d-4e8f-9a6b-1c2d3e4f5a6b"
 	coldTestAcceptance = "4c1d2f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"
@@ -410,6 +410,7 @@ func TestAcceptBoot(t *testing.T) {
 		"the install boot":     {retiredBoots[1], coldTestAcceptance, "retired lab02 boot"},
 		"the first post-reset": {retiredBoots[2], coldTestAcceptance, "retired lab02 boot"},
 		"M-D's boot":           {retiredBoots[3], coldTestAcceptance, "retired lab02 boot"},
+		"the 3 December boot":  {retiredBoots[4], coldTestAcceptance, "retired lab02 boot"},
 		"no digest":            {coldTestBoot, "", "SHA-256 (64 lowercase hex digits)"},
 		"a short digest":       {coldTestBoot, coldTestAcceptance[:63], "SHA-256 (64 lowercase hex digits)"},
 		"an uppercase digest":  {coldTestBoot, strings.ToUpper(coldTestAcceptance), "SHA-256 (64 lowercase hex digits)"},
@@ -426,7 +427,7 @@ func TestAcceptBoot(t *testing.T) {
 	// The retired list is exactly the runbook's ended lab02 boots, and the
 	// installation boot is one of them.
 	if !reflect.DeepEqual(retiredBoots, []string{"d7a1d856-0f6c-4926-9782-064907e41b68", "462f4777-1321-45d4-9d3e-eb7388c580bf", "a185ab02-cb3d-4dd0-a176-66f6d902332f",
-		"c1613882-bc6d-4db9-8b52-352ee9565fe3"}) {
+		"c1613882-bc6d-4db9-8b52-352ee9565fe3", "dd46e37c-42bb-46a5-be6a-3131fac96448"}) {
 		t.Fatalf("retired boots %v", retiredBoots)
 	}
 	// The installation boot refuses even if it were not listed.
