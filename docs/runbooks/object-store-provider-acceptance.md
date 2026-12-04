@@ -187,7 +187,7 @@ tests on a fake tree only; none has run on any host:
 
 - **A6.** Restore admission is a control-plane transaction that never reads
   the store. It inserts a `pending` machine, its reservation and the restore
-  reference (`internal/machines/publication_restore.go:282-303`). The node
+  reference (`internal/machines/publication_restore.go:283-304`). The node
   then authenticates the manifest pin before it creates scratch files, and
   checks every chunk digest while it writes scratch, before the helper seals
   the import (`internal/nodeclient/publication_restore.go:247-293`). A digest
@@ -235,12 +235,12 @@ tests on a fake tree only; none has run on any host:
   the kill is judged with the node cgroup frozen, as in the
   [LW4 create-kill tool](lw4-create-kill-tool.md).
 - **A8.** A tombstone refuses new restores (`publicationNotTombstoned`,
-  `internal/machines/publication_retention.go:148-157`, 409 `conflict`). A
+  `internal/machines/publication_retention.go:149-158`, 409 `conflict`). A
   restore admitted before the tombstone keeps its reference until its runtime
   starts (`internal/machines/observations.go:206-210`), or until the machine
   is deleted or the restore aborted. `deferred_reason` is computed only when a
   due tombstone is handed out after grace
-  (`internal/machines/publication_retention.go:447-472`). A restore that
+  (`internal/machines/publication_retention.go:448-473`). A restore that
   completes in seconds has therefore released its reference long before
   grace ends. To see `deferred_reason=restore_reference`, the restore must be
   held past grace. A8b holds it with the A6 tamper.

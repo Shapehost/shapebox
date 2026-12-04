@@ -150,6 +150,21 @@ var Actions = map[string]Spec{
 	"snapshot.restore":   {TargetKind: "snapshot", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
 	"publication.create": {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"snapshot_id": String}, Completion: receiptCompletion},
 
+	// Publication retention and restore (design §1.4). A tombstone and its
+	// revoke settle their operation in their own transaction (remote
+	// collection is later node work), so each is succeeded; the tombstone
+	// keeps the grace and the publication state it tombstoned (a
+	// canceled_dispatched one is collected as a sweep), the revoke the
+	// tombstone it ended. A collection reassignment is a platform
+	// administrator's move of a live tombstone's collection off its current
+	// collector; the disposition the administrator asserted is the reason
+	// code. A publication restore admits a new machine, named in details,
+	// like snapshot.restore.
+	"publication.tombstone":           {TargetKind: "publication", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"grace_seconds": Int, "publication_state": String}},
+	"publication.tombstone_revoke":    {TargetKind: "publication", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"tombstone_operation_id": String}},
+	"publication.collection.reassign": {TargetKind: "publication", Actors: userActor, Outcomes: succeeded, Reasons: CollectionReassignReasons, Details: map[string]Kind{"tombstone_operation_id": String, "from_node_id": String, "to_node_id": String, "collection_started": Bool}},
+	"publication.restore":             {TargetKind: "publication", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"machine_id": String}},
+
 	// User cancels and aborts (design §1.4). A cancel of an undispatched
 	// publication completes in its transaction; a dispatched one is admitted
 	// and completes on the node's release receipt, which settles the cancel
@@ -190,6 +205,11 @@ const (
 
 // NodeRevokeReasons is the closed set of optional node revoke reasons.
 var NodeRevokeReasons = []string{RevokeCompromised, RevokeDecommission, RevokeOther}
+
+// CollectionReassignReasons is the closed set of source dispositions an
+// administrator asserts to reassign publication collection (the values of
+// machines.CollectionSourceRevoked and CollectionSourceDeclaredLost).
+var CollectionReassignReasons = []string{"source_revoked", "source_declared_lost"}
 
 var (
 	actionPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)

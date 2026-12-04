@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -303,5 +304,5 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 	if _, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_references(operation_id,publication_id,machine_id,node_id,project_id,issuer_user_id,staging_mib) VALUES($1,$2,$3,$4,$5,$6,$7)`, op, publication, machine, node, project, actor, PublicationStagingMiB); e != nil {
 		return empty, false, e
 	}
-	return m, false, tx.Commit()
+	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.restore", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("machine_id", machine))
 }

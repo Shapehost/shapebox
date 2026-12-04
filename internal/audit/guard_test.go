@@ -19,7 +19,10 @@ import (
 // the file and the operations.action literal ("*" when the action is not a
 // literal at the site). An insert in a helper that does not commit maps to
 // "<action> via <file> <helper>": that file calls the helper and records the
-// action. A site whose action is a variable maps to "<a>|<b>|...".
+// action. A site whose action is a variable maps to "<a>|<b>|...". A
+// helper called from several files maps to one "; "-separated clause per
+// file: the clause without "via" is checked against the helper's own file,
+// and every other file that calls the helper must have its own clause.
 var operationSites = map[string]string{
 	"internal/machines/admission.go machine.create":               "machine.create",
 	"internal/machines/stop.go machine.stop":                      "machine.stop",
@@ -33,13 +36,13 @@ var operationSites = map[string]string{
 
 	"internal/auth/provisioning.go *":              "user.create|user.disable|project.create|member.set|member.remove",
 	"internal/operations/store.go *":               "pending: generic operation store; each caller is audited at its own site",
-	"internal/machines/publication_retention.go *": "pending: publication tombstone and revoke, slice S4",
+	"internal/machines/publication_retention.go *": "publication.tombstone|publication.tombstone_revoke; publication.collection.reassign via internal/machines/publication_collection_reassign.go syncOperation",
 
 	"internal/machines/checkpoint_cancel.go machine.checkpoint.cancel":                                                   "checkpoint.discovery.cancel",
 	"internal/machines/checkpoint_prelaunch.go machine.checkpoint.abort":                                                 "checkpoint.resume.abort",
 	"internal/machines/checkpoint_cleanup.go machine.checkpoint.delete":                                                  "checkpoint.machine.delete",
 	"internal/machines/publication_restore_abort.go machine.restore.abort":                                               "publication.restore.abort",
-	"internal/machines/publication_restore.go machine.restore.publication":                                               "pending: publication restore (issuer recorded), slice S4",
+	"internal/machines/publication_restore.go machine.restore.publication":                                               "publication.restore",
 	"internal/machines/publication_cancel.go snapshot.publish.cancel":                                                    "publication.cancel",
 	"internal/machines/publication_cancellation.go snapshot.publish.cancel":                                              "publication.cancel via internal/machines/publication_cancel.go requestPublicationCancellation",
 	"internal/machines/checkpoint.go machine.suspend":                                                                    "machine.suspend",
@@ -107,6 +110,11 @@ func operationInsertKeys(src string) (actions []string, unread int) {
 	return actions, unread
 }
 
+// callsHelper reports whether src calls the function or method helper.
+func callsHelper(src, helper string) bool {
+	return regexp.MustCompile(`(?:^|[^A-Za-z0-9_])` + regexp.QuoteMeta(helper) + `\(`).MatchString(src)
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs("../..")
@@ -152,6 +160,7 @@ func productFiles(t *testing.T) map[string]string {
 // a site mapped to an action stops recording it.
 func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 	seen := map[string]int{}
+	helpers, viaFiles := map[string]string{}, map[string]map[string]bool{}
 	total, unread := 0, 0
 	files := productFiles(t)
 	for path, src := range files {
@@ -178,20 +187,36 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 			if seen[key] > 1 {
 				t.Errorf("second operations insert %s: operationSites maps one audited site per file and action; record the new path and extend the guard", key)
 			}
-			recorder := src
-			if action, via, ok := strings.Cut(want, " via "); ok {
-				file, helper, _ := strings.Cut(via, " ")
-				want, recorder = action, files[file]
-				if helper == "" || !strings.Contains(recorder, helper+"(") || !regexp.MustCompile(`(?m)^func (\([^)]*\) )?`+regexp.QuoteMeta(helper)+`\(`).MatchString(src) {
-					t.Errorf("%s is mapped to %s, which does not call a helper of this file", key, via)
+			recorders := map[string]bool{}
+			for _, clause := range strings.Split(want, "; ") {
+				recorder := src
+				if action, via, ok := strings.Cut(clause, " via "); ok {
+					file, helper, _ := strings.Cut(via, " ")
+					clause, recorder = action, files[file]
+					recorders[file] = true
+					if helper == "" || !callsHelper(recorder, helper) || !regexp.MustCompile(`(?m)^func (\([^)]*\) )?`+regexp.QuoteMeta(helper)+`\(`).MatchString(src) {
+						t.Errorf("%s is mapped to %s, which does not call a helper of this file", key, via)
+					}
+					helpers[key] = helper
+				}
+				// A site whose action is not a literal records one of several
+				// actions; each must be registered and named by the recorder.
+				for _, want := range strings.Split(clause, "|") {
+					if _, ok = Actions[want]; !ok || !strings.Contains(recorder, `audit.RecordAndCommit(`) || !strings.Contains(recorder, `"`+want+`"`) {
+						t.Errorf("%s is mapped to %s but does not record it", key, want)
+					}
 				}
 			}
-			// A site whose action is not a literal records one of several
-			// actions; each must be registered and named by the recorder.
-			for _, want := range strings.Split(want, "|") {
-				if _, ok = Actions[want]; !ok || !strings.Contains(recorder, `audit.RecordAndCommit(`) || !strings.Contains(recorder, `"`+want+`"`) {
-					t.Errorf("%s is mapped to %s but does not record it", key, want)
-				}
+			viaFiles[key] = recorders
+		}
+	}
+	// A helper that inserts an operation is audited only where a clause
+	// names its caller: a new caller in another file is a new unaudited path.
+	for key, helper := range helpers {
+		site, _, _ := strings.Cut(key, " ")
+		for path, src := range files {
+			if path != site && !viaFiles[key][path] && callsHelper(src, helper) {
+				t.Errorf("%s calls %s, the operations insert of %s, without a clause in operationSites", path, helper, key)
 			}
 		}
 	}
