@@ -35,6 +35,9 @@ type checkpointNetworkCase struct {
 	dirs      map[string]RecoveryRootComponent
 	// files overrides or adds captured files by path after the defaults.
 	files map[string]*recoveryInventoryFile
+	// closed holds the bound receipts of resumes that did not complete
+	// (CKP-106).
+	closed map[string]inventoryResumeClosure
 }
 
 // newCheckpointNetworkCase is a completed restricted warm resume: the whole
@@ -134,7 +137,7 @@ func (k *checkpointNetworkCase) snapshot() *recoveryInventorySnapshot {
 func (k *checkpointNetworkCase) inspect() (*recoveryInventorySnapshot, error) {
 	s := k.snapshot()
 	owner := RecoveryOwnerProfile{OwnerOperationID: k.owner}
-	journal, err := s.inspectCheckpointNetwork(owner, k.resumes, k.resumed)
+	journal, err := s.inspectCheckpointNetwork(owner, k.resumes, k.resumed, k.closed)
 	if err != nil {
 		return s, err
 	}
@@ -214,10 +217,10 @@ func TestRebootInventoryCheckpointNetworkAccepted(t *testing.T) {
 	}
 }
 
-// Every writer state of a resume that did not complete refuses
-// unfinished_checkpoint_network at its latest journal record, whatever pool
-// state the writer left beside it, including the abandoned (released) set
-// of design §3.2's open N2 question. An unfinished journal entry is named
+// Every writer state of a resume that did not complete, and that no bound
+// receipt closed, refuses unfinished_checkpoint_network at its latest
+// journal record, whatever pool state the writer left beside it, including
+// the abandoned (released) set of design §3.2's open N2 question. An unfinished journal entry is named
 // before an N1 refusal of another set, and after every other pool rule.
 func TestRebootInventoryCheckpointNetworkUnfinished(t *testing.T) {
 	for _, tc := range []struct {
@@ -329,6 +332,328 @@ func TestRebootInventoryCheckpointNetworkUnfinished(t *testing.T) {
 			t.Fatalf("refusal %v", err)
 		}
 	})
+}
+
+// closeResume makes k's resume one that did not complete and was closed by
+// a bound receipt (CKP-106): a launched resume's ordinary terminal recovery,
+// or a never-launched retirement, which prepared no runtime.
+func (k *checkpointNetworkCase) closeResume(launched bool) string {
+	delete(k.resumed, k.id)
+	receipt := "fleet/" + k.owner + "/persistent-checkpoints/" + k.id + ".resume-retired.json"
+	if launched {
+		receipt = "fleet/" + k.owner + "/persistent-checkpoints/" + k.id + ".ordinary-terminal.json"
+	} else {
+		delete(k.prepared, k.id)
+	}
+	k.closed = map[string]inventoryResumeClosure{k.id: {receipt: receipt, launched: launched}}
+	return receipt
+}
+
+// A resume closed by a bound receipt (CKP-106) binds its partial journal
+// and its released stage-shaped set to that receipt, in every state the
+// receipt's executor leaves: a retirement (never launched) beside a
+// request or no journal entry, an ordinary terminal recovery beside every
+// journal prefix and the pool records the writer order allows. Every record
+// is consumed with its kind and the edges name the writer order and the
+// receipt.
+func TestRebootInventoryCheckpointNetworkClosedResume(t *testing.T) {
+	for _, tc := range []struct {
+		launched bool
+		journal  []string
+		pool     []string
+	}{
+		{false, nil, nil},
+		{false, nil, []string{"intent", "staged", "released"}},
+		{false, []string{"request"}, []string{"intent", "staged", "released"}},
+		{true, []string{"request"}, []string{"intent", "staged", "released"}},
+		{true, []string{"request", "ack"}, []string{"intent", "staged", "released"}},
+		{true, []string{"request", "ack"}, []string{"intent", "staged", "activation-intent", "released"}},
+		{true, []string{"request", "ack"}, []string{"intent", "staged", "activation-intent", "active", "released"}},
+		{true, []string{"request", "ack", "active"}, []string{"intent", "staged", "activation-intent", "active", "released"}},
+	} {
+		name := map[bool]string{true: "terminal", false: "retired"}[tc.launched] + "/" + strings.Join(tc.journal, ",") + "/" + strings.Join(tc.pool, ",")
+		t.Run(name, func(t *testing.T) {
+			k := newCheckpointNetworkCase(t)
+			receipt := k.closeResume(tc.launched)
+			k.setJournal(tc.journal...)
+			if len(tc.journal) == 0 {
+				delete(k.dirs, "fleet/"+k.owner+"/"+checkpointNetworkFamily)
+			}
+			if tc.pool == nil {
+				delete(k.pool, k.id)
+			} else {
+				k.setPool(k.id, tc.pool...)
+			}
+			s, err := k.inspect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			kinds := map[string]string{}
+			for _, phase := range tc.journal {
+				kinds[k.path(phase)] = map[bool]string{true: "intent", false: "result"}[phase == "request"]
+			}
+			for _, phase := range tc.pool {
+				kinds[restorePoolPath(k.id, phase)] = "network"
+			}
+			if len(s.files) != len(kinds) {
+				t.Fatalf("%d files, want %d", len(s.files), len(kinds))
+			}
+			for name, f := range s.files {
+				if !f.used || f.node.Kind != kinds[name] || f.node.OwnerOperationID != k.owner {
+					t.Fatalf("%s: used %v kind %q owner %q", name, f.used, f.node.Kind, f.node.OwnerOperationID)
+				}
+			}
+			edges := map[string]bool{}
+			for _, e := range s.edges {
+				if e.Kind != "command_parent" || edges[e.From+">"+e.To] {
+					t.Fatalf("edge %+v", e)
+				}
+				edges[e.From+">"+e.To] = true
+			}
+			var want []string
+			if len(tc.journal) > 0 {
+				want = append(want, k.path("request")+">fleet/"+k.owner+"/persistent-checkpoints/"+k.id+".resume-intent.json", receipt+">"+k.path(tc.journal[len(tc.journal)-1]))
+				if len(tc.journal) > 1 {
+					want = append(want, k.path("ack")+">"+k.path("request"))
+				}
+				if len(tc.journal) > 2 {
+					want = append(want, k.path("active")+">"+k.path("ack"), k.path("active")+">"+restorePoolPath(k.id, "active"))
+				}
+				if tc.pool != nil {
+					want = append(want, k.path("request")+">"+restorePoolPath(k.id, "staged"))
+				}
+			}
+			if tc.pool != nil {
+				want = append(want, receipt+">"+restorePoolPath(k.id, "released"))
+				if tc.launched {
+					want = append(want, "fleet/"+k.owner+"/persistent-ownership/"+k.id+".prepared.json>"+restorePoolPath(k.id, "staged"))
+				}
+				for _, phase := range tc.pool {
+					want = append(want, restorePoolPath(k.id, phase)+">fleet/"+k.id+".json")
+					if phase != "intent" {
+						want = append(want, restorePoolPath(k.id, phase)+">"+restorePoolPath(k.id, "intent"))
+					}
+				}
+			}
+			if len(edges) != len(want) {
+				t.Fatalf("%d edges, want %d: %v", len(edges), len(want), edges)
+			}
+			for _, e := range want {
+				if !edges[e] {
+					t.Fatalf("missing edge %s", e)
+				}
+			}
+		})
+	}
+}
+
+// Every state beside a closing receipt that its executor cannot leave
+// refuses with its typed reason at the record that breaks the rule
+// (CKP-106). A torn record and an empty journal directory stay unfinished.
+func TestRebootInventoryCheckpointNetworkClosedResumeRules(t *testing.T) {
+	full := []string{"intent", "staged", "activation-intent", "active", "released"}
+	for _, tc := range []struct {
+		name     string
+		launched bool
+		journal  []string
+		pool     []string
+		change   func(k *checkpointNetworkCase)
+		reason   string
+		path     string // journal phase, "pool:<phase>", "dir" or a failure text
+	}{
+		// Both executors prove the claim released first.
+		{"retired_unreleased", false, []string{"request"}, []string{"intent", "staged"}, nil, RecoveryRefusalRestoreNetworkRecord, "pool:staged"},
+		{"retired_unreleased_without_journal", false, nil, []string{"intent", "staged"}, nil, RecoveryRefusalRestoreNetworkRecord, "pool:staged"},
+		{"terminal_unreleased", true, []string{"request", "ack", "active"}, full[:4], nil, RecoveryRefusalRestoreNetworkRecord, "pool:active"},
+		// A retired resume never launched: no acknowledgement, no
+		// activation, no prepared runtime.
+		{"retired_ack", false, []string{"request", "ack"}, []string{"intent", "staged", "released"}, nil, RecoveryRefusalCheckpointNetworkRecord, "ack"},
+		{"retired_activation", false, []string{"request"}, []string{"intent", "staged", "activation-intent", "released"}, nil, RecoveryRefusalRestoreNetworkRecord, "pool:activation-intent"},
+		{"retired_activation_without_journal", false, nil, []string{"intent", "staged", "activation-intent", "released"}, nil, RecoveryRefusalRestoreNetworkRecord, "pool:activation-intent"},
+		{"retired_prepared", false, []string{"request"}, []string{"intent", "staged", "released"}, nil, "", "retained inventory network prepared provenance"},
+		// The writer order between the journal and the pool.
+		{"terminal_activation_before_ack", true, []string{"request"}, []string{"intent", "staged", "activation-intent", "released"}, nil, RecoveryRefusalRestoreNetworkRecord, "pool:activation-intent"},
+		{"terminal_proof_before_active", true, []string{"request", "ack", "active"}, []string{"intent", "staged", "activation-intent", "released"}, nil, RecoveryRefusalCheckpointNetworkRecord, "active"},
+		// A launched resume always wrote its request, and its set binds
+		// its prepared runtime.
+		{"terminal_without_journal", true, nil, []string{"intent", "staged", "released"}, nil, RecoveryRefusalCheckpointNetworkRecord, "request"},
+		// The closed resume's set is its owner's: a foreign route refuses.
+		{"terminal_foreign_route", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			k.routes[k.id] = RecoveryFleetRoute{Owner: strings.Repeat("e", 32), NetworkMode: "restricted_ipv4_egress"}
+		}, RecoveryRefusalRestoreNetworkRecord, "pool:released"},
+		{"terminal_without_prepared", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) { delete(k.prepared, k.id) }, "", "retained inventory network prepared provenance"},
+		{"terminal_foreign_prepared", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			p := k.prepared[k.id]
+			p.NetworkClaimSHA256 = strings.Repeat("e", 64)
+			k.prepared[k.id] = p
+		}, "", "retained inventory network prepared provenance"},
+		// The prepared runtime is a restricted one, and the claim's owner
+		// is that runtime's helper.
+		{"terminal_unrestricted_prepared", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			p := k.prepared[k.id]
+			p.NetworkMode = "isolated_no_nic"
+			k.prepared[k.id] = p
+		}, "", "retained inventory network prepared provenance"},
+		{"terminal_other_helper", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			p := k.prepared[k.id]
+			p.Helper.StartTicks++
+			k.prepared[k.id] = p
+		}, "", "retained inventory network prepared provenance"},
+		{"terminal_late_claim", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			p := k.prepared[k.id]
+			p.PreparedAtUTC = k.staged.CreatedAt.Add(-time.Second)
+			k.prepared[k.id] = p
+		}, "", "retained inventory network prepared provenance"},
+		// The request names this set's stage.
+		{"retired_other_stage", false, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			k.restage(k.staged.Slot%persistentNetworkSlots+1, k.proof.Stage.GatewayMAC)
+			delete(k.resumed, k.id)
+			k.setJournal("request")
+		}, RecoveryRefusalCheckpointNetworkRecord, "request"},
+		{"terminal_other_gateway", true, []string{"request", "ack"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			k.restage(k.staged.Slot, "06:00:00:00:00:01")
+			delete(k.resumed, k.id)
+			k.setJournal("request", "ack")
+		}, RecoveryRefusalCheckpointNetworkRecord, "request"},
+		{"retired_other_claim", false, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			k.staged.HostIfIndex++
+			k.setPool(k.id, "intent", "staged", "released")
+		}, RecoveryRefusalCheckpointNetworkRecord, "request"},
+		// A request without its stage-shaped set.
+		{"retired_request_without_set", false, []string{"request"}, nil, nil, RecoveryRefusalCheckpointNetworkRecord, "request"},
+		{"terminal_request_ordinary_set", true, []string{"request"}, nil, func(k *checkpointNetworkCase) {
+			claim := k.staged
+			claim.InnerIfIndex, claim.TapIfIndex, claim.NamespaceDevice, claim.NamespaceInode, claim.TapMAC = 0, 0, 0, 0, ""
+			raw, _ := json.Marshal(claim)
+			p := k.prepared[k.id]
+			p.NetworkClaimSHA256 = generationDigest(raw)
+			k.prepared[k.id] = p
+			k.pool[k.id] = map[string]poolClaim{"intent": poolBase(claim), "active": claim, "released": claim}
+		}, RecoveryRefusalCheckpointNetworkRecord, "request"},
+		// Torn records and the empty directory stay unfinished.
+		{"retired_torn_request", false, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) { k.journal["request"] = []byte{} }, RecoveryRefusalUnfinishedCheckpointNetwork, "request"},
+		{"terminal_torn_ack", true, []string{"request", "ack"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) { k.journal["ack"] = []byte(`{"version":1`) }, RecoveryRefusalUnfinishedCheckpointNetwork, "ack"},
+		{"retired_empty_directory", false, nil, []string{"intent", "staged", "released"}, nil, RecoveryRefusalUnfinishedCheckpointNetwork, "dir"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 4 {
+				k := newCheckpointNetworkCase(t)
+				prepared := k.prepared[k.id]
+				k.closeResume(tc.launched)
+				if tc.name == "retired_prepared" {
+					k.prepared[k.id] = prepared
+				}
+				k.setJournal(tc.journal...)
+				if len(tc.journal) == 0 && tc.path != "dir" {
+					delete(k.dirs, "fleet/"+k.owner+"/"+checkpointNetworkFamily)
+				}
+				if tc.pool == nil {
+					delete(k.pool, k.id)
+				} else {
+					k.setPool(k.id, tc.pool...)
+				}
+				if tc.change != nil {
+					tc.change(k)
+				}
+				_, err := k.inspect()
+				switch {
+				case tc.reason == "":
+					if err == nil || err.Error() != tc.path {
+						t.Fatalf("refusal %v, want %s", err, tc.path)
+					}
+				case tc.path == "dir":
+					checkpointNetworkRefusal(t, err, tc.reason, "fleet/"+k.owner+"/"+checkpointNetworkFamily)
+				case strings.HasPrefix(tc.path, "pool:"):
+					checkpointNetworkRefusal(t, err, tc.reason, restorePoolPath(k.id, strings.TrimPrefix(tc.path, "pool:")))
+				default:
+					checkpointNetworkRefusal(t, err, tc.reason, k.path(tc.path))
+				}
+			}
+		})
+	}
+	t.Run("unclosed_beside_closed", func(t *testing.T) {
+		// A closed resume binds only itself: another resume's unfinished
+		// entry still refuses.
+		for range 8 {
+			k := newCheckpointNetworkCase(t)
+			k.closeResume(false)
+			k.setJournal("request")
+			k.setPool(k.id, "intent", "staged", "released")
+			second := strings.Repeat("0", 32)
+			c, proof := k.otherResume(second)
+			k.resumes[second] = c
+			name := checkpointNetworkPath(k.owner, second, "request")
+			raw, _ := json.Marshal(checkpointNetworkIntent{1, c.ManifestSHA256, proof.Stage, proof.Request})
+			k.files[name] = &recoveryInventoryFile{raw: raw, node: RecoveryGraphNode{UID: 0, Mode: 0600, Size: int64(len(raw)), ContentSHA256: generationDigest(raw)}}
+			_, err := k.inspect()
+			checkpointNetworkRefusal(t, err, RecoveryRefusalUnfinishedCheckpointNetwork, name)
+		}
+	})
+	t.Run("closed_unrestricted_resume", func(t *testing.T) {
+		// A closed resume of an unrestricted checkpoint has no journal
+		// and no set; one with a request refuses as any such request.
+		k := newCheckpointNetworkCase(t)
+		k.closeResume(true)
+		c := k.c
+		c.Manifest.Network = nil
+		k.resumes[k.id] = c
+		k.setJournal()
+		delete(k.dirs, "fleet/"+k.owner+"/"+checkpointNetworkFamily)
+		delete(k.pool, k.id)
+		p := k.prepared[k.id]
+		p.NetworkMode = "isolated_no_nic"
+		k.prepared[k.id] = p
+		if _, err := k.inspect(); err != nil {
+			t.Fatal(err)
+		}
+		k.dirs["fleet/"+k.owner+"/"+checkpointNetworkFamily] = RecoveryRootComponent{UID: 0, GID: 0, Mode: 0700}
+		k.setJournal("request")
+		_, err := k.inspect()
+		checkpointNetworkRefusal(t, err, RecoveryRefusalCheckpointNetworkRecord, k.path("request"))
+	})
+}
+
+// The closure map names each bound receipt with its launch: a retirement
+// never launched, an ordinary terminal recovery did (CKP-106).
+func TestRebootInventoryResumeClosures(t *testing.T) {
+	owner := RecoveryOwnerProfile{OwnerOperationID: strings.Repeat("b", 32)}
+	retired, terminal := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	got := inventoryResumeClosures(owner, map[string]CheckpointResumeRetirementResult{retired: {}}, map[string]OrdinaryResumeRecoveryResult{terminal: {}})
+	base := "fleet/" + owner.OwnerOperationID + "/persistent-checkpoints/"
+	want := map[string]inventoryResumeClosure{
+		retired:  {receipt: base + retired + ".resume-retired.json"},
+		terminal: {receipt: base + terminal + ".ordinary-terminal.json", launched: true},
+	}
+	if len(got) != len(want) || got[retired] != want[retired] || got[terminal] != want[terminal] {
+		t.Fatalf("closures %+v, want %+v", got, want)
+	}
+	if len(inventoryResumeClosures(owner, nil, nil)) != 0 {
+		t.Fatal("closures without receipts")
+	}
+}
+
+// A completed resume's journal binds through its result even beside a
+// closure (which the adapters never accept together, CKP-106): the proof
+// is the result's, not a receipt's.
+func TestRebootInventoryCheckpointNetworkCompletedBesideClosure(t *testing.T) {
+	k := newCheckpointNetworkCase(t)
+	k.setPool(k.id, "intent", "staged", "activation-intent", "active", "released")
+	receipt := "fleet/" + k.owner + "/persistent-checkpoints/" + k.id + ".ordinary-terminal.json"
+	k.closed = map[string]inventoryResumeClosure{k.id: {receipt: receipt, launched: true}}
+	s, err := k.inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := false
+	for _, e := range s.edges {
+		if e.From == receipt {
+			t.Fatalf("receipt edge %+v beside a completed resume", e)
+		}
+		resumed = resumed || (e.From == "fleet/"+k.owner+"/persistent-checkpoints/"+k.id+".resumed.json" && e.To == k.path("active"))
+	}
+	if !resumed {
+		t.Fatal("completed resume not bound to its result")
+	}
 }
 
 // otherResume is k's resume command and proof for another resume
@@ -701,7 +1026,7 @@ func TestRebootInventoryCheckpointNetworkRealWriterStates(t *testing.T) {
 	requirePoolTransactionLock(t)
 	ctx := context.Background()
 	owner := strings.Repeat("b", 32)
-	for _, failure := range []string{"none", "activate", "publish", "close"} {
+	for _, failure := range []string{"none", "abandon", "activate", "publish", "close"} {
 		t.Run(failure, func(t *testing.T) {
 			c, sourceProof := networkRestoreProofFixture()
 			id := c.Identity.OperationID
@@ -734,22 +1059,61 @@ func TestRebootInventoryCheckpointNetworkRealWriterStates(t *testing.T) {
 				t.Fatal(e)
 			}
 			p := PersistentOwnership{OperationID: id, NetworkMode: "restricted_ipv4_egress", BootID: strings.TrimSpace(string(boot)), Helper: helper, PreparedAtUTC: time.Now().UTC(), NetworkClaimSHA256: generationDigest(raw)}
-			inspect := func(t *testing.T, resumed map[string]ResumeResult) (*recoveryInventorySnapshot, error) {
+			// inspect reads the captured journal and pool. closed holds the
+			// receipt that closed the resume (CKP-106); a retired resume
+			// never prepared a runtime.
+			inspect := func(t *testing.T, resumed map[string]ResumeResult, closed map[string]inventoryResumeClosure) (*recoveryInventorySnapshot, error) {
 				t.Helper()
 				if _, e := readPool(workspace); e != nil {
 					t.Fatal("live pool reader refused", e)
 				}
 				s := checkpointNetworkCapture(t, workspace, "persistent-network", "fleet/"+owner+"/"+checkpointNetworkFamily)
 				o := RecoveryOwnerProfile{OwnerOperationID: owner}
-				journal, err := s.inspectCheckpointNetwork(o, map[string]ResumeCommand{id: c}, resumed)
+				journal, err := s.inspectCheckpointNetwork(o, map[string]ResumeCommand{id: c}, resumed, closed)
 				if err != nil {
 					return s, err
 				}
-				return s, s.inspectRetainedNetworkJournal(o, map[string]PersistentOwnership{id: p}, map[string]RecoveryFleetRoute{id: {Owner: owner, NetworkMode: "restricted_ipv4_egress"}}, journal)
+				prepared := map[string]PersistentOwnership{id: p}
+				if j, ok := closed[id]; ok && !j.launched {
+					prepared = nil
+				}
+				return s, s.inspectRetainedNetworkJournal(o, prepared, map[string]RecoveryFleetRoute{id: {Owner: owner, NetworkMode: "restricted_ipv4_egress"}}, journal)
+			}
+			retired := map[string]inventoryResumeClosure{id: {receipt: "fleet/" + owner + "/persistent-checkpoints/" + id + ".resume-retired.json"}}
+			terminal := map[string]inventoryResumeClosure{id: {receipt: "fleet/" + owner + "/persistent-checkpoints/" + id + ".ordinary-terminal.json", launched: true}}
+			// closedBound requires the closed resume's journal and released
+			// set to be accepted, every captured record bound.
+			closedBound := func(t *testing.T, closed map[string]inventoryResumeClosure, want int) {
+				t.Helper()
+				s, err := inspect(t, nil, closed)
+				if err != nil {
+					t.Fatal("closed journal refused", err)
+				}
+				for name, f := range s.files {
+					if !f.used {
+						t.Fatalf("%s not bound", name)
+					}
+				}
+				if len(s.files) != want {
+					t.Fatalf("%d records, want %d", len(s.files), want)
+				}
 			}
 			path := func(phase string) string { return checkpointNetworkPath(owner, id, phase) }
-			_, err := inspect(t, nil)
+			_, err := inspect(t, nil, nil)
 			checkpointNetworkRefusal(t, err, RecoveryRefusalUnfinishedCheckpointNetwork, path("request"))
+			if failure == "abandon" {
+				// CKP-106: the resume stopped after its request. Its
+				// closing receipt binds the journal only once Close
+				// released the staged claim, as both executors prove.
+				_, err = inspect(t, nil, retired)
+				checkpointNetworkRefusal(t, err, RecoveryRefusalRestoreNetworkRecord, restorePoolPath(id, "staged"))
+				if e := n.Close(ctx); e != nil {
+					t.Fatal(e)
+				}
+				closedBound(t, retired, 4)
+				closedBound(t, terminal, 4)
+				return
+			}
 			ack := guestprotocol.NetworkRebindResult{Version: 1, RequestSHA256: q.SHA256(), GuestBootID: q.GuestBootID, AgentEpoch: q.AgentEpoch, Generation: q.Generation, Observed: guestprotocol.NetworkObservation{IfIndex: c.Manifest.Network.IfIndex, Config: target, Up: true, IPv6Disabled: true, DNS: "1.1.1.1"}}
 			proof, e := checkpointRebindAndActivate(ctx, CheckpointNetworkEvidence{Version: 1, Stage: stage, Request: q}, c.Manifest.Network.IfIndex,
 				func(ctx context.Context) error { return n.VerifyClosedForRestore(ctx, stage) },
@@ -776,27 +1140,50 @@ func TestRebootInventoryCheckpointNetworkRealWriterStates(t *testing.T) {
 				}
 				// The guest acknowledged; the activation never finished or
 				// its proof was never written.
-				_, err = inspect(t, nil)
+				_, err = inspect(t, nil, nil)
 				checkpointNetworkRefusal(t, err, RecoveryRefusalUnfinishedCheckpointNetwork, path("ack"))
+				// Unreleased, the set is not what a receipt's executor
+				// leaves: an injected activation never wrote its pool
+				// records, an injected proof write followed them.
+				latest := "staged"
+				if failure == "publish" {
+					latest = "active"
+				}
+				_, err = inspect(t, nil, terminal)
+				checkpointNetworkRefusal(t, err, RecoveryRefusalRestoreNetworkRecord, restorePoolPath(id, latest))
 				if e := n.Close(ctx); e != nil {
 					t.Fatal(e)
 				}
-				// The abandoned set beside its partial journal.
-				_, err = inspect(t, nil)
+				// The abandoned set beside its partial journal stays
+				// unfinished without a receipt (CKP-106).
+				_, err = inspect(t, nil, nil)
 				checkpointNetworkRefusal(t, err, RecoveryRefusalUnfinishedCheckpointNetwork, path("ack"))
+				// A terminal receipt binds it; a retirement cannot, since
+				// a guest acknowledged.
+				want := 5
+				if failure == "publish" {
+					want = 7
+				}
+				closedBound(t, terminal, want)
+				_, err = inspect(t, nil, retired)
+				checkpointNetworkRefusal(t, err, RecoveryRefusalCheckpointNetworkRecord, path("ack"))
 				return
 			}
 			if e != nil {
 				t.Fatal(e)
 			}
-			_, err = inspect(t, nil)
+			_, err = inspect(t, nil, nil)
 			checkpointNetworkRefusal(t, err, RecoveryRefusalUnfinishedCheckpointNetwork, path("active"))
 			if failure == "close" {
 				if e := n.Close(ctx); e != nil {
 					t.Fatal(e)
 				}
+				// CKP-106: the whole journal and the released set of a
+				// resume that never wrote its result, closed by a terminal
+				// receipt.
+				closedBound(t, terminal, 8)
 			}
-			s, err := inspect(t, map[string]ResumeResult{id: {Command: c, Status: PersistentStatus{Evidence: Evidence{CheckpointNetwork: proof}}}})
+			s, err := inspect(t, map[string]ResumeResult{id: {Command: c, Status: PersistentStatus{Evidence: Evidence{CheckpointNetwork: proof}}}}, nil)
 			if err != nil {
 				t.Fatal("finished journal refused", err)
 			}
@@ -911,25 +1298,25 @@ func inventoryCheckpointNetworkPartial(t *testing.T, root, owner string, resume 
 }
 
 // A real retained root holding a launched, never-acknowledged restricted
-// warm resume with a recorded ordinary terminal recovery (CKP-06 N2, the
-// open abandoned-restore question). Its journal holds only the request,
-// and its pool set is the staged claim, unreleased or released by Close.
-// Every other owner rule accepts the closed resume, so this reaches the
-// journal's deferred refusal through validateOwner: it refuses
-// unfinished_checkpoint_network at the request, named before N1's
-// unfinished_restore_network of the same set. Without the journal the set
-// keeps N1's refusal. Inspection changes no byte.
-func TestRebootInventoryCheckpointNetworkTerminalResumeStaysUnfinished(t *testing.T) {
+// warm resume with a recorded ordinary terminal recovery (CKP-106). Its
+// journal holds only the request, and its pool set is the staged claim the
+// recovery's drain released (drainRecoveryResources, recordNetworkReleased).
+// The terminal receipt closes the resume, so the partial journal and the
+// released set are bound to it: the root is accepted, the graph replays
+// byte-identically and inspection changes no byte. An unreleased set is not
+// what the drain leaves and refuses restore_network_record; a launched
+// resume without its request refuses checkpoint_network_record.
+func TestRebootInventoryCheckpointNetworkTerminalResumeBound(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		phases  []string
 		journal bool
 		reason  string
-		latest  string
+		path    string
 	}{
-		{"staged", []string{"intent", "staged"}, true, RecoveryRefusalUnfinishedCheckpointNetwork, ""},
-		{"released", []string{"intent", "staged", "released"}, true, RecoveryRefusalUnfinishedCheckpointNetwork, ""},
-		{"released_without_journal", []string{"intent", "staged", "released"}, false, RecoveryRefusalUnfinishedRestoreNetwork, "released"},
+		{"released", []string{"intent", "staged", "released"}, true, "", ""},
+		{"unreleased", []string{"intent", "staged"}, true, RecoveryRefusalRestoreNetworkRecord, "pool:staged"},
+		{"released_without_journal", []string{"intent", "staged", "released"}, false, RecoveryRefusalCheckpointNetworkRecord, "request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inventoryFixtureRestricted = true
@@ -938,6 +1325,7 @@ func TestRebootInventoryCheckpointNetworkTerminalResumeStaysUnfinished(t *testin
 			q := f.q
 			root := q.FleetProfile.Workspace
 			owner := q.Owners[0].OwnerOperationID
+			base := "fleet/" + owner + "/"
 			id := f.id()
 			for _, name := range []string{"fleet", "fleet/" + owner, "persistent-network"} {
 				if e := os.Chown(filepath.Join(root, name), 0, 0); e != nil {
@@ -951,15 +1339,58 @@ func TestRebootInventoryCheckpointNetworkTerminalResumeStaysUnfinished(t *testin
 				}
 			}
 			before := restoreTreeDigest(t, root)
-			_, err := InspectRecoveryInventory(context.Background(), q)
+			graph, err := InspectRecoveryInventory(context.Background(), q)
 			if restoreTreeDigest(t, root) != before {
 				t.Fatal("inspection changed the root")
 			}
-			path := checkpointNetworkPath(owner, id, "request")
-			if tc.latest != "" {
-				path = restorePoolPath(id, tc.latest)
+			if tc.reason != "" {
+				path := checkpointNetworkPath(owner, id, tc.path)
+				if strings.HasPrefix(tc.path, "pool:") {
+					path = restorePoolPath(id, strings.TrimPrefix(tc.path, "pool:"))
+				}
+				checkpointNetworkRefusal(t, err, tc.reason, path)
+				return
 			}
-			checkpointNetworkRefusal(t, err, tc.reason, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !graph.Valid() {
+				t.Fatal("invalid graph")
+			}
+			second, err := InspectRecoveryInventory(context.Background(), q)
+			if err != nil || second.SHA256() != graph.SHA256() {
+				t.Fatal("read-only replay differs", err)
+			}
+			kinds := map[string]string{}
+			for _, n := range graph.Nodes {
+				kinds[n.Path] = n.Kind
+				if (strings.HasPrefix(n.Path, base+checkpointNetworkFamily+"/") || strings.HasPrefix(n.Path, "persistent-network/"+id+".")) && n.OwnerOperationID != owner {
+					t.Fatalf("%s owner %q", n.Path, n.OwnerOperationID)
+				}
+			}
+			for name, kind := range map[string]string{
+				checkpointNetworkPath(owner, id, "request"): "intent",
+				restorePoolPath(id, "intent"):               "network",
+				restorePoolPath(id, "staged"):               "network",
+				restorePoolPath(id, "released"):             "network",
+			} {
+				if kinds[name] != kind {
+					t.Fatalf("%s kind %q, want %q", name, kinds[name], kind)
+				}
+			}
+			terminal := base + "persistent-checkpoints/" + id + ".ordinary-terminal.json"
+			for _, e := range [][2]string{
+				{checkpointNetworkPath(owner, id, "request"), base + "persistent-checkpoints/" + id + ".resume-intent.json"},
+				{terminal, checkpointNetworkPath(owner, id, "request")},
+				{terminal, restorePoolPath(id, "released")},
+				{checkpointNetworkPath(owner, id, "request"), restorePoolPath(id, "staged")},
+				{base + "persistent-ownership/" + id + ".prepared.json", restorePoolPath(id, "staged")},
+				{restorePoolPath(id, "released"), restorePoolPath(id, "intent")},
+			} {
+				if !inventoryHasEdge(graph, "command_parent", e[0], e[1]) {
+					t.Fatalf("missing edge %s > %s", e[0], e[1])
+				}
+			}
 		})
 	}
 }

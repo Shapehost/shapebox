@@ -51,7 +51,7 @@ Deviations and open items, decided in the implementation PR:
   bind a tenant allocation through its runtime's prepared ownership record,
   and the product never removes prepared ownership records. If the pool
   record is gone, the reboot inventory refuses the whole root
-  (`reboot_inventory_network_linux.go:122-124`). Persistent recovery refuses
+  (`reboot_inventory_network_linux.go:123-124`). Persistent recovery refuses
   the operation (`persistent_recovery_linux.go:374-390`).
 - **Proposal: relocate, then remove.** A dead allocation's released record
   is first copied, byte for byte, into its owner's private workspace as a
@@ -130,7 +130,7 @@ locks in §2.1.
 
 - A released set without the active shape (`intent` plus a base
   `released`, from a failed setup). The reboot inventory refuses these today
-  (`reboot_inventory_network_linux.go:68`). Tombstoning them would widen what
+  (`reboot_inventory_network_linux.go:69`). Tombstoning them would widen what
   the inventory accepts, which needs its own review.
 - Any partial set with no tombstone.
 - Qualification namespaces. The history prune owns those.
@@ -205,7 +205,7 @@ plays the lone receipt's role: the last record of `X`, written first.
 The bytes are identical by construction. `writePool` marshals the claim
 (`journal.go:190-191`). `readPoolRecords` requires released to equal active
 (`network_pool_linux.go:361`), and active to equal staged for a restore
-(`:347`). The inventory requires canonical bytes (`reboot_inventory_network_linux.go:35-38`).
+(`:347`). The inventory requires canonical bytes (`reboot_inventory_network_linux.go:36-38`).
 So `sha256(tombstone) == sha256(X.active.json)`, or `sha256(X.staged.json)`
 for a restore. That is the `NetworkClaimSHA256` the prepared ownership
 binds (`persistent_ownership_linux.go:192`). This holds only when the same
