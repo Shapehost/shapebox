@@ -34,8 +34,8 @@ import release_n_build  # noqa: E402
 
 ROOT = LAB.parents[1]
 PAYLOADS = LAB / 'release_n_lab02_install'
-# M5 runbook pins table: G3 re-pinned for release A4 by REV_S4 step 6b (#799, merged 254175f3).
-G3_TOOL_SHA = '784d3044b9a551eece1a834a743ce9205ec27f962e274712be11d08b5b5669ca'
+# M5 runbook pins table: G3 re-pinned for release A5 by REV_S5 step 6b (#909, merged 160d0404).
+G3_TOOL_SHA = 'bcc52486d0fa7ba18a6b620abfaa9adee539b753e4931f0b00df1a3fb132269e'
 KEY = 'ssh-ed25519 ' + base64.b64encode(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20' + bytes(range(32))).decode()
 _any_python = mock.patch.object(tool, 'MIN_PYTHON', (0,))
 
