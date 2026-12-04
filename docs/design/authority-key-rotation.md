@@ -130,7 +130,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 
 | Fact | Evidence |
 |---|---|
-| `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:23`, `:30`; `docs/operator/nodes.md:1029-1030` |
+| `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:23`, `:30`; `docs/operator/nodes.md:1032-1033` |
 | The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid one year | `internal/nodepki/pki.go:95-104` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:44-52`, `:133` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:193-194` |
@@ -354,7 +354,7 @@ within a deadline is **HUMAN** (Q3).
 ### 2.5 Offline nodes
 
 A node's leaf lasts one hour. Any node offline at R2 comes back with an expired leaf and needs
-expired-certificate recovery (`docs/operator/nodes.md:985-1000`) whatever the phase.
+expired-certificate recovery (`docs/operator/nodes.md:988-1003`) whatever the phase.
 
 | Node was offline… | On return | What the operator does |
 |---|---|---|
@@ -620,7 +620,7 @@ helper (§1.6). The overlap of §3 must not be used.
 1. **Stop signing with K1.** Restart the CP with K2 and **without** K1 in
    `execution_retired_public_keys` (`internal/machines/execution_key_rotation.go:22-24`). Retained K1 records
    fail closed from now on.
-2. **Contain.** Cordon every node (`docs/operator/nodes.md:1013-1016`) so no new work
+2. **Contain.** Cordon every node (`docs/operator/nodes.md:1016-1019`) so no new work
    lands where K1 is still trusted.
 3. **Re-trust each node.** On each node, as root: `runtime-trust-stage` to K2 with K1 in a
    new `revoked_key_ids` list. Never list it as retired. `verifierFor` and the retained-record

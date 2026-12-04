@@ -35,7 +35,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   possibly not durable. This is the same defect shape as
   [LNX-09](security/findings-register.md#lnx-09).
 - `interruptedStartAbsent` validates the operation id before it joins host
-  paths (`persistent_recovery_linux.go:591`, `TestHostPathInventoryGuard`).
+  paths (`persistent_recovery_linux.go:631`, `TestHostPathInventoryGuard`).
 - **Tenant network retention.** The pool prune tombstones the allocations of
   owners with D3 evidence: a valid `persistent/X.stopped.json`. Interrupted-create
   recovery runs its absence proof, validation and drain only while that terminal

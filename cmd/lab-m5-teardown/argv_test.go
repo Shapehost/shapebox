@@ -180,8 +180,8 @@ func fakeTree(t *testing.T) *bool {
 	return reached
 }
 
-// pending is the success path's refusal in Plan and Apply while W5‴'s
-// counts stay pending (they do for good: M-D replaces M for this install).
+// pending is the success path's refusal in Plan and Apply while the bound
+// W2⁗ install's W3⁗-W5⁗ values are pending (until the r4 pin PR after W5⁗).
 func pending(s shape) bool {
 	return s.inst == nil && len(m3teardown.CurrentM5.M5.Pending) != 0
 }
@@ -397,9 +397,19 @@ func TestPayloadArgvReachesThePlanStage(t *testing.T) {
 	requirePlanStage(t, bound, plan)
 	requireApplyStage(t, bound, apply)
 	success, _ := shapeByKey("success")
+	// The payloads name the boot of the binding a reviewed pin last staged r4
+	// for: CurrentM5's once nothing is pending, until then the abandon
+	// binding's (TestM5PayloadsNameTheStageOnlyOncePinned). Since REV_S5 step
+	// 9 that is M-D's c1613882… while the W2⁗ install's W3⁗-W5⁗ values are
+	// pending; the r4 pin PR after W5⁗ moves BOOT= to 629495c4…, and this
+	// check then binds the success path's own boot again.
+	pinned := m3teardown.CurrentM5
+	if len(m3teardown.CurrentM5.M5.Pending) != 0 {
+		pinned = m3teardown.CurrentM5Abandon
+	}
 	for _, d := range [][2]string{{"revoked", "drop"}, {"not-reached", "keep"}, {"revoked", "keep"}, {"not-reached", "drop"}} {
 		plan, apply := payloadArgv(t, false, d[0], d[1])
-		if plan[0] != "plan" || len(plan) != 7 || plan[2] != m3teardown.CurrentM5.BootID || apply[0] != "apply" || len(apply) != 3 {
+		if plan[0] != "plan" || len(plan) != 7 || plan[2] != pinned.BootID || apply[0] != "apply" || len(apply) != 3 {
 			t.Fatalf("teardown-run.sh's success-path argv %q %q", plan, apply)
 		}
 		requirePlanStage(t, success, plan)

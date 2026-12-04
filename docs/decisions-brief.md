@@ -227,7 +227,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 - **Recommend (a)/(a) for a capped beta.** Per-guest packet and flow limits already bound tunnel bandwidth (#410, #705). Choose (b) before an open beta. Changing it later changes policy fingerprints, so that later change is costly.
 
 **N2. Smoke and limiter residuals** (SEC-59, SEC-75), cheap if accepted.
-- SEC-59: **accept for the next release** (threat model §5 item 19). Keep `qualification_allow_probe_retry` off. Add `icmp_error_drops` with the next fingerprint-changing release.
+- SEC-59: **decided (coordinator, 3 December 2026): option B, no policy change.** Fixed in source on the integration branch by [#894](https://github.com/ccycv/agents-cloud/pull/894): each deny probe also proves its own flow reached the claim chain that drops it, counted by a deny-phase-only table; policy fingerprints are unchanged and `icmp_error_drops` is not needed (threat model §5 item 19). A release built from a base with the fix may set `qualification_allow_probe_retry`. REV_S5 does not contain the fix: there, keep the opt-in off.
 - SEC-75: **keep one-way UDP held to `new_connections_per_second`** for beta. First-packet charging changes every `namespace_policy_sha256` and needs a migration (costly).
 
 **N3. Interrupted-create safety rules** (LNX-18, LNX-19, CKP-02 Q2) **[SEC]**, rank 12.
