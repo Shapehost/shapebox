@@ -126,17 +126,17 @@ func TestLifecycleRefusedLookupStillFailsUnlessSuperseded(t *testing.T) {
 		answer    func(http.ResponseWriter)
 		desired   int
 	}{
-		"running":          {&ownershipUncertain{conflict: true}, answerDesired("running", nil, command), 1},
-		"deleted":          {&ownershipUncertain{conflict: true}, answerDesired("deleted", nil, command), 1},
-		"suspended":        {&ownershipUncertain{conflict: true}, answerDesired("suspended", nil, command), 1},
-		"reboot_fenced":    {&ownershipUncertain{conflict: true}, answerDesired("reboot_fenced", nil, command), 1},
-		"other assignment": {&ownershipUncertain{conflict: true}, answerDesired("superseded", otherAssignment, command), 1},
-		"other operation":  {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.OperationID = strings.Repeat("9", 32) }, command), 1},
-		"other hash":       {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.CommandSHA256 = strings.Repeat("e", 64) }, command), 1},
-		"other machine":    {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.MachineID = strings.Repeat("9", 32) }, command), 1},
-		"other node":       {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.NodeID = "other-node" }, command), 1},
+		"running":           {&ownershipUncertain{conflict: true}, answerDesired("running", nil, command), 1},
+		"deleted":           {&ownershipUncertain{conflict: true}, answerDesired("deleted", nil, command), 1},
+		"suspended":         {&ownershipUncertain{conflict: true}, answerDesired("suspended", nil, command), 1},
+		"reboot_fenced":     {&ownershipUncertain{conflict: true}, answerDesired("reboot_fenced", nil, command), 1},
+		"other assignment":  {&ownershipUncertain{conflict: true}, answerDesired("superseded", otherAssignment, command), 1},
+		"other operation":   {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.OperationID = strings.Repeat("9", 32) }, command), 1},
+		"other hash":        {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.CommandSHA256 = strings.Repeat("e", 64) }, command), 1},
+		"other machine":     {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.MachineID = strings.Repeat("9", 32) }, command), 1},
+		"other node":        {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.NodeID = "other-node" }, command), 1},
 		"negative revision": {&ownershipUncertain{conflict: true}, answerDesired("superseded", func(d *machines.DesiredState) { d.DesiredRevision = -1 }, command), 1},
-		"cp failure":       {&ownershipUncertain{conflict: true}, func(w http.ResponseWriter) { http.Error(w, "unavailable", 503) }, 1},
+		"cp failure":        {&ownershipUncertain{conflict: true}, func(w http.ResponseWriter) { http.Error(w, "unavailable", 503) }, 1},
 		// Only the helper's typed 409 asks the CP: any other lookup failure
 		// is returned as before, with no desired poll.
 		"not a conflict": {&ownershipUncertain{conflict: false}, answerDesired("superseded", nil, command), 0},

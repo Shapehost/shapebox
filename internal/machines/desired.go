@@ -106,7 +106,8 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 // transitionCleanupSupersedes reports whether a completed transition
 // lifecycle cleanup deleted the machine whose current operation is c. It
 // binds c as cleanup admission did: the cleanup's start, or a never-exited
-// transition resume of that start whose exact command is the cleanup's edge.
+// transition resume of that start whose exact command is the cleanup's edge
+// (its resume command and the machine command preimage it signs).
 // A completed cleanup that binds another command is a conflict.
 func transitionCleanupSupersedes(ctx context.Context, tx *sql.Tx, c Command, node string) (bool, error) {
 	var operation string
@@ -127,7 +128,7 @@ func transitionCleanupSupersedes(ctx context.Context, tx *sql.Tx, c Command, nod
 		return true, nil
 	}
 	for _, edge := range command.Transitions {
-		if c.CheckpointTransition != nil && edge.Resume.Identity.OperationID == c.OperationID && edge.Ownership.ResumeExit == nil && edge.Resume.Manifest.Source.StartOperationID == command.StartOperationID && edge.Resume.Manifest.Source.StartCommandSHA256 == command.StartCommandSHA256 && edge.Resume.SHA256() == c.CheckpointTransition.SHA256() {
+		if c.CheckpointTransition != nil && edge.Resume.Identity.OperationID == c.OperationID && edge.Ownership.ResumeExit == nil && edge.Resume.Manifest.Source.StartOperationID == command.StartOperationID && edge.Resume.Manifest.Source.StartCommandSHA256 == command.StartCommandSHA256 && edge.Resume.SHA256() == c.CheckpointTransition.SHA256() && edge.Resume.MachineCommandSHA256 == c.MachineCommandPreimageSHA256() {
 			return true, nil
 		}
 	}
