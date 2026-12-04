@@ -11463,6 +11463,11 @@ which this section does not change.
   namespace exists
   ([G12 open item](../reports/m5-rev-s5-g12-delta-2026-12-03.md#open-item-does-not-block-the-freeze-namespacepresent-on-lab02s-iproute2));
   its analysis PR is pending.
+- **Status (4 December, later):** step 4's `REV_T5` (#902, `5047af9b`) and
+  step 4b (#904, `audit_evidence_sha256` `c5c8924c…`) are done, and the user
+  approved M5-H2 (step 5) at 06:10:59Z. W1⁗ (B.2, then C.2) is next. The
+  user also decided A.1 for W1⁗–W6
+  ([human inputs](#human-inputs-and-decisions-for-rev_s5)).
 
 | Item | Name used here |
 | --- | --- |
@@ -11785,9 +11790,9 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 | 1 | **The fix PR** (`codex/rev-s5-transition-launch` into `release/m5-rev-s5-base`) merges after its independent review, with its runs recorded: gofmt, vet, build, the targeted tests, D3, mutants on the adapted hunks. **Status (3 December):** #888 merged as `209328d6` (merge commit, 22:53:01Z) after its independent review rv888: the full `internal/hostruntime` run (recorded complete, [G12 G7](../reports/m5-rev-s5-g12-delta-2026-12-03.md)), D3 PASS, 16/16 mutants killed | new | the coordinator's composition decision (**given**) | review 0.5–1 d |
 | 2 | **Freeze `REV_S5`**: the merge commit of step 1, with the [four freeze checks](#rev_s5-and-rev_t5). **Status (3 December, coordinator freeze record): `REV_S5` FROZEN = `209328d6618d8d6483592f865946e9ef4307084a`.** The four freeze checks hold: `^1` = `1931f0d5…`, `^2` = `eeb3e6c0…` (the reviewed head), tree `3720ee00…` = `eeb3e6c0`'s | new | 1 | 15 min |
 | 3 | **G12 delta review `REV_S4..REV_S5`** ([what it reviews](#what-the-g12-rev_s5-delta-reviews)), including the CKP-12 CP-gap behaviour and the console tail. **Status (4 December):** merged as #891 (`21c01dd7`, [report](../reports/m5-rev-s5-g12-delta-2026-12-03.md)), **APPROVE WITH CONDITIONS**. The W1⁗ required values (G4, reproduced cold again from `209328d6` by rv891): `control-plane` `d376d41e…`, `control-plane-recovery` `0da52c66…`, `guest-agent` `656c6a33…` (reused, B.3 skipped), `node-agent` (`HELPER_A5`) `855d0e2e…`, `vmctl` `3ffc35b3…`. Conditions 3 and 4 are the coordinator's [N1 and N8 decisions](#human-inputs-and-decisions-for-rev_s5); condition 5 is the [N9–N12 notes](#journal-lines-under-rev_s5) | new, delta only | 2 | 0.5–1 d (the 19 hostruntime groups, two cold reproductions, D3, the re-reads, the review) |
-| 4 | **G9 `REV_T5`** (the DO-NOT-MERGE PR on `REV_S5`), then **W1⁗ B.2** on the Mac: build and sign A5 (`REV_S5`) and B5 (`REV_T5`), and rebuild `vmctl-darwin` from `REV_S5` (new `RA`/`V`). Mac only, disposable keys; nothing reaches lab02 before step 5, and B.2's output is discarded if M5-H2 is refused (the REV_S4 coordinator rule). **B.3 is skipped** ([reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s5)) | redo (marker reused byte for byte) | 2 | `REV_T5` 15 min; B.2 1–1.5 h |
-| 4b | **The helper-pair audit `docs/runbooks/m5-helper-pair-audit-rev-s5.md`**, in the form of [the REV_S4 audit](m5-helper-pair-audit-rev-s4.md): A5.1 revisions and checks, A5.2 cold reproduction twice on the lab host (`HELPER_A5`, `HELPER_B5`, which B.2's `bin/node-agent` rows must equal), A5.3 the marker-only diff and the binary analysis, A5.4 what the M5-H2 approver checks. Its **`audit_evidence_sha256`** is the file's SHA-256 at its commit. The REV_S4 audit stays byte-identical at `7f7d3c99…`, because the W1‴–W5‴ reports and the install test until step 6b bind it | redo (every hash new) | 2, 4 (in parallel with 3) | 2–3 h incl. review |
-| 5 | **M5-H2: HUMAN STEP, the user's approval** ([question](#human-inputs-and-decisions-for-rev_s5)). The user approves `REV_T5`, `HELPER_A5`/`HELPER_B5`, the REV_S5 audit with its `audit_evidence_sha256`, and the carried E.4 rule for W3⁗–W6, having read A5.4 and the step 3 verdict. It is quoted verbatim in the W1⁗ report. The W5⁗ I.1 policy uses this hash, never `7f7d3c99…` or an earlier one. **Hard gate:** it is not asked before step 3's runs are recorded complete | redo | 3, 4b | the user's time |
+| 4 | **G9 `REV_T5`** (the DO-NOT-MERGE PR on `REV_S5`), then **W1⁗ B.2** on the Mac: build and sign A5 (`REV_S5`) and B5 (`REV_T5`), and rebuild `vmctl-darwin` from `REV_S5` (new `RA`/`V`). Mac only, disposable keys; nothing reaches lab02 before step 5, and B.2's output is discarded if M5-H2 is refused (the REV_S4 coordinator rule). **B.3 is skipped** ([reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s5)) **Status (4 December):** `REV_T5` = `5047af9bcfbfbe3f1f7bf76b4d590d95ffdba775`, [#902](https://github.com/ccycv/agents-cloud/pull/902) (DO NOT MERGE): one commit on `209328d6`, the marker only ([audit A5.1](m5-helper-pair-audit-rev-s5.md#a51-revisions)). W1⁗ B.2 is not recorded here: it runs in the W1⁗ window, and the W1⁗ report records it | redo (marker reused byte for byte) | 2 | `REV_T5` 15 min; B.2 1–1.5 h |
+| 4b | **The helper-pair audit `docs/runbooks/m5-helper-pair-audit-rev-s5.md`**, in the form of [the REV_S4 audit](m5-helper-pair-audit-rev-s4.md): A5.1 revisions and checks, A5.2 cold reproduction twice on the lab host (`HELPER_A5`, `HELPER_B5`, which B.2's `bin/node-agent` rows must equal), A5.3 the marker-only diff and the binary analysis, A5.4 what the M5-H2 approver checks. Its **`audit_evidence_sha256`** is the file's SHA-256 at its commit. The REV_S4 audit stays byte-identical at `7f7d3c99…`, because the W1‴–W5‴ reports and the install test until step 6b bind it **Status (4 December):** done. #904 merged as `0489616d` (the audit file at `242f0597`), **`audit_evidence_sha256` = `c5c8924c977aad36d3af4346123594a4aea7ec9be0af1c5de07abf401eeada02`**. A5.2's cold reproduction gives `HELPER_A5` = `855d0e2e…aa17` (G12's G4 value) and `HELPER_B5` = `e6b0e4ef…ab61` ([A5.2](m5-helper-pair-audit-rev-s5.md#a52-cold-reproduction-lab-host-release-target)). The REV_S4 audit is still `7f7d3c99…` | redo (every hash new) | 2, 4 (in parallel with 3) | 2–3 h incl. review |
+| 5 | **M5-H2: HUMAN STEP, the user's approval** ([question](#human-inputs-and-decisions-for-rev_s5)). The user approves `REV_T5`, `HELPER_A5`/`HELPER_B5`, the REV_S5 audit with its `audit_evidence_sha256`, and the carried E.4 rule for W3⁗–W6, having read A5.4 and the step 3 verdict. It is quoted verbatim in the W1⁗ report. The W5⁗ I.1 policy uses this hash, never `7f7d3c99…` or an earlier one. **Hard gate:** it is not asked before step 3's runs are recorded complete **Status (4 December):** **APPROVED by the user** (answer 2026-12-04T06:10:59Z), after step 3's runs were recorded complete: `REV_T5` `5047af9b…`, `HELPER_A5` `855d0e2e…`, `HELPER_B5` `e6b0e4ef…`, the REV_S5 audit with `audit_evidence_sha256` `c5c8924c…`, and the carried E.4 rule. The question and answer are quoted verbatim in the W1⁗ report (to come) | redo | 3, 4b | the user's time |
 | 6 | **W1⁗ C.2**: verify both releases on lab02 as `release-m3-<REV_S5_8>-<DAY1⁗>` and `release-m3-<REV_T5_8>-<DAY1⁗>`. The W1⁗ report records the release bindings, `manifest_cmp=0` and the guest-agent reuse check. **C.2 runs after M-D.7, or before the resumed M-D's M-D.4 by the coordinator's decision, never in between** ([why](#when-w1-c2-may-run-relative-to-m-b); that read must be repeated at the r4 source the resumed M-D stages, not `81e50b69`, before C.2 goes first) | redo | 5; also 0 | C.2 45 min; W1⁗ report PR 1–2 h |
 | 6b | **REV_S5 value re-pins** ([below](#rev_s5-value-re-pins)) and their pins PR, **including the G3 re-pin** (new `TOOL_SHA`) and the release-N follow-up that forbids A5 and B5 | redo | 6 | 2–3 h incl. review; pins 1 h |
 | 7 | **Gate before W2⁗** (no lab action). All of these hold: M-D.7 passed; m-d part L passed; the lab02 boot is still `c1613882…` (a reboot needs a new coordinator review, [reuse](#what-is-reused-and-the-checks-that-allow-it-rev_s5)); step 6b's pins PR merged; the M5-H5 A.P approval (the user's item 5) is in force; the lab host's free space is plausible against the [A.P arithmetic](#lab-host-capacity-and-the-lab01-ap-rule-for-rev_s5); if the console tail is in `REV_S5`, its r4 treatment is decided. **Status (4 December):** M-D.7 and m-d part L passed; the console tail's treatment is decided (N1). Boot `c1613882…` is retired. After the lab host reboots of 2026-12-03, the coordinator's written review accepted boot `629495c4-9033-4325-9a62-40d07e9e9bba` (lab02 was shut off and started with `virsh start`, not rebooted from our side), and this condition now names that boot | — | 0, 0b, 6b | — |
@@ -11799,7 +11804,7 @@ The teardown chain (steps 0 and 0b) runs in parallel with the release chain
 | 12 | **W5⁗** (I–K). I.1 is a new policy A5 → B5 with the REV_S5 audit hash. The digest equality is checked before I.2. I.5 follows the [W5⁗ I.5 plan](#w5-i5-under-rev_s5-one-more-refusal-of-the-ckp-108-kind). K.1's suspend follows the E.4 rule | redo | 11 | 1.5–2 h (plus 0.5 d if I.5 is settled) |
 | 13 | **W6 r4 pin PR** from the W3⁗–W5⁗ raw evidence ([checklist](#r4-pin-pr-checklist)) | new | 12, 9 | 2–3 h |
 | 14 | **W6** (M.1–M.6) on `InstallM5<DAY2⁗>`, with the [W6 decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9) | first run | 13 | 1 h |
-| 15 | **Final purge**: the [W6 binding](#w6-binding-checklist) PR, `PURGE_SHA` pins, part L (`TEARDOWN=w6`), then part M (`m5-lab02-install-<DAY2⁗>/private`). Then the D6 reminder ([human inputs](#human-inputs-and-decisions-for-rev_s5)) | new | 14 | 2–3 h plus two short runs |
+| 15 | **Final purge**: the [W6 binding](#w6-binding-checklist) PR, `PURGE_SHA` pins, part L (`TEARDOWN=w6`), then part M (`m5-lab02-install-<DAY2⁗>/private`). Then the D6 reminder ([human inputs](#human-inputs-and-decisions-for-rev_s5)). **Status (4 December):** the D6 reminder no longer applies: by the user's decision, A.1 for W1⁗–W6 is the runbook's own form, with `SleepDisabled` 0 ([human inputs](#human-inputs-and-decisions-for-rev_s5)) | new | 14 | 2–3 h plus two short runs |
 
 #### M-D status (1 December)
 
@@ -12012,6 +12017,10 @@ waiver and `run_gid_61002=[]` are carried-over coordinator deviations, as
 the W5‴ brief recorded them (W5‴ report, "The brief's approvals"); each
 window's brief restates them. Tunnel names are new: `w3pppp`, `w4pppp`,
 `w5pppp`.
+
+**Status (4 December):** A.1 no longer runs under the D6 deviation. By the
+user's decision, W1⁗–W6 use the runbook's own A.1 form
+([human inputs](#human-inputs-and-decisions-for-rev_s5)).
 
 #### Journal lines under REV_S5
 
@@ -12316,6 +12325,14 @@ recorded complete and the audit is merged:
 
 > M5-H2 for the REV_S5 pair. Do you approve `REV_T5` `<REV_T5_8>…`, `HELPER_A5` `<…>` and `HELPER_B5` `<…>`, and the REV_S5 helper-pair audit with `audit_evidence_sha256` `<…>`? This also approves the runbook's "E.4 under REV_S4" stop rule, as carried for W3⁗–W6. Without this approval, W1⁗ C.2 on lab02 and everything after it can't start, and the Mac build is thrown away if you refuse.
 
+**Status (4 December): M5-H2 approved.** The coordinator asked it once
+step 3's runs were recorded complete and #904 had merged, with the values
+filled in (`REV_T5` `5047af9b…`, `HELPER_A5` `855d0e2e…aa17`, `HELPER_B5`
+`e6b0e4ef…ab61`, `audit_evidence_sha256` `c5c8924c…`) and the
+`namespacePresent` open item named as a caveat. The user answered "Approve
+M5-H2 (Recommended)" at 2026-12-04T06:10:59Z. The question and the answer
+are quoted verbatim in the W1⁗ report (to come).
+
 **D6, the Mac sleep deviation (the user's item 2).** Item 2 names "M-C, W1‴
 C.2, W2‴, W3‴–W5‴ (and W6)". The coordinator reads it as covering every lab
 window through W6, M-D and the ⁗ windows included, and each window's brief
@@ -12325,8 +12342,17 @@ it.
 
 **Status (4 December):** the Mac's `pmset` `SleepDisabled` reads 0, so
 windows use the runbook's own A.1 form unless the user restores the
-deviation (m-d part L did so by the coordinator's decision,
+deviation (m-d part L used that form, by the coordinator's decision,
 [report](../reports/m5-lab02-purge-l-md-2026-12-03.md)).
+
+**Decided (the user, 4 December, answer 2026-12-04T06:10:59Z): A.1 for
+W1⁗–W6 is the runbook's own form.** `SleepDisabled` stays 0, and every
+remaining window uses the runbook's standard A.1 check: the lid closed only
+while `AppleClamshellCausesSleep` is No, AC power, no Sleep, DarkWake or
+Wake line, and a bounded `caffeinate -dims`. So the D6 paragraph above,
+the carried-rules sentence "A.1 runs under the user's D6 deviation" and the
+post-W6 `disablesleep 0` reminder (step 15) no longer apply. They are kept
+as written, as a record.
 
 **Decided (the coordinator, 1 December, under the user's delegation):**
 - `REV_S5` = `REV_S4` `1931f0d5` plus the helper- and node-only backports
