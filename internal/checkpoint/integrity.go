@@ -271,6 +271,11 @@ func (s *Reader) ReadPublicationMetadata(ctx context.Context, id, pin string) (f
 		found = true
 		_, _, collected, e := collectionOwnershipMetadata(root, id, pin)
 		if e != nil {
+			// A transition collection writes its own receipt shape under the
+			// same "<id>.collected.json" name; the ordinary reader refuses it.
+			if _, transition, te := readTransitionCollectionLocked(root, id, pin); te == nil && transition {
+				return nil
+			}
 			return e
 		}
 		if collected {
