@@ -81,7 +81,7 @@ This slice has no migration and no CP change; the INS-40 follow-up above adds mi
 
 This follow-up implements the visibility half of option 3 below, without the state change or the release.
 
-- **Node.** When a runtime lookup fails with a valid class from the optional header, the node sends `{version, operation_id, command_sha256, class}` to the optional `/v1/nodes/commands/vmm-exit` route (`internal/nodeclient/vmm_exit.go:34-107`). Both lookup paths do this and share one record: the report pass (`internal/nodeclient/runtime_reports.go:240-249`) and lifecycle reconciliation, the installed configuration (`internal/nodeclient/lifecycle.go:273-278`). The lookup failure still fails the pass.
+- **Node.** When a runtime lookup fails with a valid class from the optional header, the node sends `{version, operation_id, command_sha256, class}` to the optional `/v1/nodes/commands/vmm-exit` route (`internal/nodeclient/vmm_exit.go:34-107`). Both lookup paths do this and share one record: the report pass (`internal/nodeclient/runtime_reports.go:240-249`) and lifecycle reconciliation, the installed configuration (`internal/nodeclient/lifecycle.go:284-289`). The lookup failure still fails the pass.
   - It journals `persistent_vmm_exit_observed` once per operation and class, and sends that report once.
   - Every non-retryable answer is logged once (`persistent_vmm_exit_report` with outcome and status) and never retried. That includes a REV_S3 control plane's `403 invalid_origin` for the unrouted path, a `404`, a `400` and a `409`.
   - A transport error, `429` or `5xx` is retried no sooner than every 10 minutes.

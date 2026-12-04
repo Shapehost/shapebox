@@ -156,6 +156,9 @@ type Client struct {
 	// vmmExits remembers each operation's last dead-VMM report (INS-40),
 	// guarded by lifecycleMu; it only suppresses repeats.
 	vmmExits map[string]vmmExitAttempt
+	// desiredSuspendedRunning rate-limits the CKP-111 log of a runtime still
+	// running under desired 'suspended', guarded by mu.
+	desiredSuspendedRunning map[string]desiredSuspendedRunning
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
 	// holding one listed below it. The worker locks above (publicationRestoreMu,

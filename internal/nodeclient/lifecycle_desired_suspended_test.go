@@ -2,16 +2,22 @@ package nodeclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 )
 
 const unknownDesiredState = "unknown desired machine state"
@@ -186,4 +192,111 @@ func latestDesiredStates(t *testing.T) []string {
 		t.Fatal("machines desired states changed:", states)
 	}
 	return states
+}
+
+// A runtime still running long after desired turned 'suspended' (a lost or
+// expired discovery) is logged, rate-limited per operation and desired
+// revision; an absent runtime is settled and never logged.
+func TestLifecycleDesiredSuspendedRunningIsLoggedRateLimited(t *testing.T) {
+	command := testAssignedCommand()
+	running := runtimeStatusFixture(command)
+	var revision atomic.Int64
+	var present atomic.Bool
+	present.Store(true)
+	var mu sync.Mutex
+	paths := map[string]int{}
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths[r.URL.Path]++
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/nodes/commands/next":
+			json.NewEncoder(w).Encode(map[string]any{"command": nil})
+		case "/v1/nodes/commands/desired":
+			d := lifecycleDesired(command, "suspended")
+			d.DesiredRevision = revision.Load()
+			json.NewEncoder(w).Encode(d)
+		case "/v1/nodes/commands/observe":
+			acceptRuntimeReport(t, w, r, command)
+		default:
+			http.Error(w, "unexpected", 500)
+		}
+	}))
+	c := open()
+	t.Cleanup(func() { c.Close() })
+	seedRuntimeInbox(t, c, command)
+	configureLifecycle(c, func(context.Context, string, string) (*hostruntime.PersistentStatus, error) {
+		if !present.Load() {
+			return nil, nil
+		}
+		s := running
+		return &s, nil
+	}, nil, nil)
+	logs := captureSlog(t)
+	pass := func(step string, want int) {
+		t.Helper()
+		if e := c.ReconcileLifecycle(context.Background()); e != nil {
+			t.Fatal(step, e)
+		}
+		if got := strings.Count(logs.String(), `"msg":"lifecycle_desired_suspended_runtime_running"`); got != want {
+			t.Fatal(step, got, logs.String())
+		}
+	}
+	backdate := func(since, logged time.Duration) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		s, ok := c.desiredSuspendedRunning[command.OperationID]
+		if !ok {
+			t.Fatal("no record")
+		}
+		s.since = s.since.Add(-since)
+		if !s.logged.IsZero() {
+			s.logged = s.logged.Add(-logged)
+		}
+		c.desiredSuspendedRunning[command.OperationID] = s
+	}
+	revision.Store(7)
+	pass("fresh", 0)
+	backdate(desiredSuspendedRunningAfter-time.Minute, 0)
+	pass("under threshold", 0)
+	backdate(time.Minute, 0)
+	pass("threshold", 1)
+	for _, field := range []string{`"level":"WARN"`, `"operation_id":"` + command.OperationID + `"`, `"machine_id":"` + command.MachineID + `"`, `"desired_revision":7`, `"running_seconds":30`} { // 300 s and up
+		if !strings.Contains(logs.String(), field) {
+			t.Fatal(field, logs.String())
+		}
+	}
+	pass("repeat suppressed", 1)
+	backdate(0, desiredSuspendedRunningLogInterval)
+	pass("interval", 2)
+	// A new suspend admission is a new revision: its own threshold.
+	revision.Store(8)
+	pass("new revision", 2)
+	backdate(desiredSuspendedRunningAfter, 0)
+	pass("new revision threshold", 3)
+	// An absent runtime is a settled desired 'suspended' (refused resume,
+	// cold recovery): the record is dropped and nothing is logged.
+	present.Store(false)
+	pass("absent", 3)
+	c.mu.Lock()
+	_, kept := c.desiredSuspendedRunning[command.OperationID]
+	c.mu.Unlock()
+	if kept {
+		t.Fatal("absent runtime kept its record")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for path := range paths {
+		if strings.HasPrefix(path, "/v1/nodes/commands/authorize-") {
+			t.Fatal("desired suspended requested authority", path)
+		}
+	}
+}
+
+func TestPruneDesiredSuspendedRunningForgetsRemovedOperations(t *testing.T) {
+	c := &Client{desiredSuspendedRunning: map[string]desiredSuspendedRunning{"a": {}, "b": {}}}
+	c.pruneDesiredSuspendedRunning(map[string]machines.Command{"b": {}})
+	if _, ok := c.desiredSuspendedRunning["a"]; ok || len(c.desiredSuspendedRunning) != 1 {
+		t.Fatal(c.desiredSuspendedRunning)
+	}
 }
