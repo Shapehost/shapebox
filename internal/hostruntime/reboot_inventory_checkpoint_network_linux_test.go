@@ -487,6 +487,18 @@ func TestRebootInventoryCheckpointNetworkClosedResumeRules(t *testing.T) {
 			p.NetworkClaimSHA256 = strings.Repeat("e", 64)
 			k.prepared[k.id] = p
 		}, "", "retained inventory network prepared provenance"},
+		// The prepared runtime is a restricted one, and the claim's owner
+		// is that runtime's helper.
+		{"terminal_unrestricted_prepared", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			p := k.prepared[k.id]
+			p.NetworkMode = "isolated_no_nic"
+			k.prepared[k.id] = p
+		}, "", "retained inventory network prepared provenance"},
+		{"terminal_other_helper", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
+			p := k.prepared[k.id]
+			p.Helper.StartTicks++
+			k.prepared[k.id] = p
+		}, "", "retained inventory network prepared provenance"},
 		{"terminal_late_claim", true, []string{"request"}, []string{"intent", "staged", "released"}, func(k *checkpointNetworkCase) {
 			p := k.prepared[k.id]
 			p.PreparedAtUTC = k.staged.CreatedAt.Add(-time.Second)
