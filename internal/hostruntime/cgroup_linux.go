@@ -65,7 +65,12 @@ func delegatedAuthority(ctx context.Context) error {
 	}
 	query, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	raw, e := exec.CommandContext(query, "/usr/bin/systemctl", "show", "agents-cloud-helper.service", "--property=Delegate,DelegateControllers,ControlGroup,MainPID").Output()
+	show := exec.CommandContext(query, "/usr/bin/systemctl", "show", "agents-cloud-helper.service", "--property=Delegate,DelegateControllers,ControlGroup,MainPID")
+	// BRW-11: a fixed environment, as for every other helper child. systemctl
+	// never sees NOTIFY_SOCKET, so its exit-time EXIT_STATUS= notification
+	// cannot reach the helper unit.
+	show.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "SYSTEMD_PAGER=cat"}
+	raw, e := show.Output()
 	if e != nil || len(raw) > 16384 || !delegatedProperties(string(raw), os.Getpid()) {
 		return errors.New("systemd helper delegation identity not verified")
 	}
