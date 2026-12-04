@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The five G10 rows of the M5 runbook's pins table equal the committed bytes.
 
-The M-D window (the r4 abandon teardown of the W5‴-stuck W2‴ install,
-w5ppp-i5, over REV_S4 step 9's InstallM520261130) stages the r4 binary and
-sends the two teardown payloads to lab02 against these pins:
+The next r4 window (the W2⁗ install's teardown, REV_S5 step 9's
+InstallM520261204, once the r4 pin PR after W5⁗ moves the payloads to its
+stage) stages the r4 binary and sends the two teardown payloads to lab02
+against these pins:
 
 - the binary row is the r4 binary built twice from #921's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
