@@ -3,6 +3,7 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1075,11 +1076,9 @@ func (n *PersistentNetwork) namespacePresent(ctx context.Context) (bool, error) 
 	if e != nil {
 		return false, e
 	}
-	var entries []struct {
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(raw, &entries) != nil {
-		return false, ErrRecoveryRequired
+	entries, e := parseNetnsList(raw)
+	if e != nil {
+		return false, e
 	}
 	for _, entry := range entries {
 		if entry.Name == n.claim.Namespace {
@@ -1087,6 +1086,25 @@ func (n *PersistentNetwork) namespacePresent(ctx context.Context) (bool, error) 
 		}
 	}
 	return false, nil
+}
+
+type netnsEntry struct {
+	Name string `json:"name"`
+}
+
+// parseNetnsList reads "ip -j netns list". iproute2 prints nothing at all (no
+// "[]") when the host has no named network namespace, so output that is empty
+// after trimming whitespace is the empty list. Any other output must be a JSON
+// array; anything else fails closed.
+func parseNetnsList(raw []byte) ([]netnsEntry, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
+	}
+	var entries []netnsEntry
+	if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return nil, ErrRecoveryRequired
+	}
+	return entries, nil
 }
 func tablePresent(data []byte, name string) (bool, error) {
 	return familyTablePresent(data, "inet", name)

@@ -131,6 +131,10 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 				out = append(out, map[string]string{"name": name})
 			}
 		}
+		// iproute2 prints nothing, not "[]", without a named namespace.
+		if len(out) == 0 {
+			return nil, nil
+		}
 		return marshal(out)
 	}
 	if joined == "-j -4 route show default" {

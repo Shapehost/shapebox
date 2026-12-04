@@ -20,10 +20,10 @@
 #   exit), NRestarts, the start/exit/state-change timestamps, the start limit,
 #   memory accounting; each value only in a fixed printable form;
 # - ===JOURNAL per unit (node, helper, control plane): the unit's journal lines
-#   in [SINCE, UNTIL] (`journalctl -u UNIT -b --utc --since @S --until @U`,
-#   which includes systemd's own lines about the unit), redacted (below), at
-#   most 400 characters each; the first and the last lines of each unit up to a
-#   fixed count, with lines_skipped= between them;
+#   in [SINCE, UNTIL] (`journalctl -u UNIT -b --utc --since @S --until @U`, with
+#   systemd's own lines about the unit), redacted (below), at most 400 characters
+#   each, the first and last lines of each unit up to a fixed count, lines_skipped=
+#   between; a printed helper timing line adds its fields whole (TIMING below);
 # - ===SUMMARY per unit, over every line of the window (not only the printed
 #   ones): exit lines (`node agent failed: …` and `revocation detail`) grouped
 #   by redacted message, systemd's exit, result, restart-counter, start and
@@ -193,13 +193,64 @@ def journal(args, label):
     return out
 
 
-def show(entry, withheld):
+# TIMING: the helper's checkpoint_suspend_timing event (REV_S5, C5;
+# internal/localhelper/checkpoint_resume_diagnostic.go) is longer than LINE_MAX,
+# and its stages_ms map sorts snapshot_create near the end, so the cut line
+# loses it. After each such printed helper line, one suspend_timing line gives
+# the event's fields whole, each only in a fixed form: IDs as 32 hex, outcome
+# and stage as the emitted enums (else <unlisted>), milliseconds as integers
+# 0..3600000 (else invalid), the known stages in entry order and a count of
+# other stage names (never the names). It is never printed for a withheld line.
+# About 400 characters at most; the cut journal line above it is unchanged.
+TIMING_UNIT = 'agents-cloud-helper.service'
+TIMING_LINE = re.compile(r'(?:[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} )?(\{"version":1,"event":"checkpoint_suspend_timing",.*\})')
+TIMING_STAGES = ('dispatch', 'lock_wait', 'admission', 'capture_prepare', 'pause', 'snapshot_create', 'capture_copy', 'publish',
+                 'source_exit', 'receipt')
+TIMING_OUTCOMES = ('completed', 'replayed', 'failed')
+
+
+def timing(message):
+    """The suspend_timing line of one helper timing event, or None for any other line."""
+    m = TIMING_LINE.fullmatch(message)
+    if not m:
+        return None
+    try:
+        doc = json.loads(m.group(1))
+        if not isinstance(doc, dict):
+            raise ValueError('not_an_object')
+    except Exception:
+        return 'suspend_timing invalid'
+
+    def ms(key, d=doc):
+        if key not in d:
+            return 'absent'
+        v = d[key]
+        return str(v) if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 3600000 else 'invalid'
+
+    def word(key, allowed):
+        v = doc.get(key)
+        return 'absent' if key not in doc else v if v in allowed else '<unlisted>'
+    stages = doc.get('stages_ms')
+    if isinstance(stages, dict):
+        shown = ','.join('%s:%s' % (k, ms(k, stages)) for k in TIMING_STAGES if k in stages) or 'none'
+        other = sum(1 for k in stages if k not in TIMING_STAGES)
+    else:
+        shown, other = 'absent' if 'stages_ms' not in doc else 'invalid', 0
+    return 'suspend_timing checkpoint_id=%s operation_id=%s outcome=%s stage=%s grant_budget_ms=%s total_ms=%s stages_ms=%s unlisted_stages=%d' % (
+        f(doc, 'id', 'checkpoint_id'), f(doc, 'id', 'operation_id'), word('outcome', TIMING_OUTCOMES), word('stage', TIMING_STAGES),
+        ms('grant_budget_ms'), ms('total_ms'), shown, other)
+
+
+def show(entry, withheld, timed=False):
     at, ident, message = entry
     text, reason = redact(message)
     if reason:
         withheld[0] += 1
         text = '<withheld>'
     print('%s %s %s' % (at, ident, text) if at else '~ %s' % text)
+    extra = timing(message) if timed and at and not reason else None
+    if extra:
+        print(extra)
 
 
 # Summary classes: (name, pattern, group). A group keys on the redacted match.
@@ -250,13 +301,13 @@ def journals():
         lines = journal(['journalctl', '-u', unit, '-b', '--utc'] + window, 'unit=' + unit)
         if lines is None:
             continue
-        withheld = [0]
+        withheld, timed = [0], unit == TIMING_UNIT
         for entry in lines[:head]:
-            show(entry, withheld)
+            show(entry, withheld, timed)
         if len(lines) > head + tail:
             print('lines_skipped=%d' % (len(lines) - head - tail))
         for entry in lines[max(head, len(lines) - tail):]:
-            show(entry, withheld)
+            show(entry, withheld, timed)
         print('journal_end unit=%s printed=%d withheld=%d' % (unit, min(len(lines), head + tail), withheld[0]))
         summary(unit, lines)
     print('===KERNEL')
