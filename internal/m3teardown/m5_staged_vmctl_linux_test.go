@@ -107,7 +107,8 @@ func TestStagedVMCTLPlanRefuses(t *testing.T) {
 			mf.dir(StagedVMCTL, 0o500)
 		}, "regular file required"},
 		{"binary directory 0755", func(mf *m5Fixture) { os.Chmod(mf.env.path(filepath.Dir(StagedVMCTL)), 0o755) }, "is not a root 0700 directory"},
-		{"stage 0750", func(mf *m5Fixture) { os.Chmod(mf.env.path(Stage), 0o750) }, "is not a root 0700 directory"},
+		// The stage itself is r4's state parent: prepareState refuses first.
+		{"stage 0750", func(mf *m5Fixture) { os.Chmod(mf.env.path(Stage), 0o750) }, "teardown stage must be a root-owned 0700 directory"},
 		{"binary directory owner", func(mf *m5Fixture) { mf.chown(filepath.Dir(StagedVMCTL), NodeUID, 0) }, "is not a root 0700 directory"},
 		{"lab root writable", func(mf *m5Fixture) { os.Chmod(mf.env.path(LabRoot), 0o777) }, "ancestor is not root-protected"},
 	}
