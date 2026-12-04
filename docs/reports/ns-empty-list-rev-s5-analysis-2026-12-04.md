@@ -74,7 +74,7 @@ same boot:
 | `persistent_linux.go:565`: `persistentSession.Stop` (suspend `CheckpointExit`, stop, shutdown) | after the session's `netns add` (`:251`) and `netns delete` (`:555`) | **yes**: the session's own; a recovered session's add happened on the same boot |
 | `checkpoint_resume_retirement_linux.go:753`: F.4 retirement of the claimed, never-launched resume | W3⁗ F.4 | yes: D.7's lanes and E.1's machine |
 | `checkpoint_transition_launch_fence_linux.go:85`, `checkpoint_transition_never_linux.go:639`, `persistent_unspawned_linux.go:310`: transition fences and never-launched or unspawned settlement | W5⁗ I.5–K, and their recoveries | yes: D.7, E.1 and the source machine |
-| `qualification_lane_linux.go:31`: `qualificationFenceResidue` (helper `FenceQualification`) | only when the node fences a challenge it marked started but has no helper receipt for (`nodeclient/recovery.go:117-121`) | **not necessarily**: see [§4](#4-the-one-exception-and-the-guard) |
+| `qualification_lane_linux.go:31`: `qualificationFenceResidue` (helper `FenceQualification`) | only when the node fences a challenge it marked started but has no helper receipt for (`nodeclient/recovery.go:117-121`), and that runs only from the operator command `node-agent qualification-recover` (`cmd/node-agent/main.go:409-410`), never on its own | **not necessarily**: see [§4](#4-the-one-exception-and-the-guard) |
 
 `qualificationIdleResidue` and the forwarding drain verifier read `/run/netns`
 directly, and treat an absent directory as empty. They never parse `ip` output.
@@ -97,9 +97,13 @@ directly, and treat an absent directory as empty. They never parse `ip` output.
 
   r4 reads `/run/netns` without `ip`.
 
-**REV_S4 evidence for the same sequence.** The network paths are unchanged between
-`1931f0d5` and `209328d6`. The only differences are error wrapping
-(`withHostDetail`, `boundedCommandFailure`). The evidence:
+**REV_S4 evidence for the same sequence.** Between `1931f0d5` and `209328d6` the
+network code differs only by error wrapping (`withHostDetail`,
+`boundedCommandFailure`). REV_S5 adds one `VerifyGone` caller that REV_S4 did not
+have: CKP-108's unspawned settlement (`settleUnspawnedBoot → settleUnspawned →
+persistent_unspawned_linux.go:310`). It runs only after the guarded boot's own
+`netns add` (`persistent_linux.go:251`, before `recordUnspawned` at `:299`), so the
+argument above covers it, but no REV_S4 window exercised it. The evidence:
 - **W2‴ started on a boot with no `/run/netns`.**
   - Boot `c1613882…` came from the accepted 29 November reboot.
   - Before W2‴, only the M-C teardown ran on that boot, and it never started the
@@ -121,8 +125,14 @@ directly, and treat an absent directory as empty. They never parse `ip` output.
 
 **The exception.** `/run/netns` must be absent, and the node must restart while it holds
 a *started* first qualification challenge, before the helper's runner reached
-`ip netns add`. Then the node's recovery asks the helper for a fence, and
-`qualificationFenceResidue → VerifyGone` refuses on the 0-byte listing.
+`ip netns add`. Even then the node does not fence on its own: after a restart,
+`qualify` asks the helper for the same challenge's smoke again
+(`nodeclient/qualification.go`), and a lane reaches `VerifyGone` only after its own
+`netns add`. Only the operator command `node-agent qualification-recover`
+(`cmd/node-agent/main.go:409-410` → `RecoverQualification`) asks the helper for a
+fence, and then `qualificationFenceResidue → VerifyGone` refuses on the 0-byte
+listing. No window runs that command; it has no reviewed payload
+([REV_S review](../runbooks/m5-rev-s-review.md)).
 
 The effect fails closed:
 - the fence is refused;
@@ -136,21 +146,32 @@ resume) can run before the first lane.
 
 **Proposed guard (operator-only, no REV_S5 change).** For the coordinator to decide:
 1. **Before W2⁗:** the step 7 review of boot `629495c4` ([below](#the-0-byte-reading-on-lab02)).
-   A `/run/netns` absent at W2⁗'s D.1 is then expected, as at W2‴.
+   A `/run/netns` absent at W2⁗'s D.1 is then expected, as at W2‴. Read it at D.1
+   with the same root `stat` (item 2), before the install. Expect it to fail with
+   `No such file or directory`. If the directory already exists at D.1, stop and ask:
+   something other than the helper created it on this boot, and the value item 2
+   expects no longer follows.
 2. **W2⁗:** after D.7 (node Ready), and again at D.8, run a read-only
    `stat -c '%F %a %u:%g' /run/netns` **as root** on lab02. Use whatever root
-   read-only channel the window already uses (QGA). Expect `directory 700 0:61002`. Record
-   it in the window report. If it is absent after D.7, stop: the lane did not do what this
-   analysis says.
+   read-only channel the window already uses (QGA). Expect exactly `directory 700 0:61002`.
+   Record it in the window report. If it is absent or anything else after D.7, stop: the
+   lane did not do what this analysis says.
+   Why that value: iproute2's `create_netns_dir` calls `mkdir("/var/run/netns", 0755)`,
+   and the helper's `UMask=0077` makes that `0700`. The helper runs as `User=root` and
+   `Group=61002` (`serviceinstall/units.go:63-68`), so the owner is `0` and the group is
+   `61002`; `/run` is not set-group-ID. The later self bind-mount does not change the
+   directory's mode or owner.
 3. **A of W3⁗, W4⁗, W5⁗ and W6:** run the same `stat`, plus the boot ID the A
-   checks already read. If `/run/netns` is absent, stop before any state-changing step
-   and escalate. Never `mkdir` it by hand: that is an edit to lab02 to fit.
+   checks already read. If `/run/netns` is absent or the line differs, stop before any
+   state-changing step and escalate. Never `mkdir` it by hand: that is an edit to lab02 to fit.
 4. **No D.7 restart rule is needed beyond the existing one.** A node restart during
    D.7 is already a stop.
 
-`ip -j netns list` is **not** a good observer for this. As a non-root user, or as a
-user outside group 61002, it also prints 0 bytes with exit 0 (EACCES on the `0700`
-directory), so a 0-byte answer cannot tell "absent" from "not readable".
+`ip -j netns list` is **not** a good observer for this. As any non-root user it also
+prints 0 bytes with exit 0 (EACCES on the `0700` directory; group 61002 has no access
+either), so a 0-byte answer cannot tell "absent" from "not readable". The helper runs
+`ip` as root with a full capability set (its unit sets no `CapabilityBoundingSet`), so
+on lab02 the product's own 0-byte reading means absent.
 
 ## The 0-byte reading on lab02
 
@@ -175,7 +196,9 @@ This is the state W2‴ started from on `c1613882…`, so the verdict holds:
 
 Two things stay with the coordinator:
 - step 7's boot condition (`c1613882…`, "a reboot needs a new coordinator review")
-  now needs that review for `629495c4`;
+  now needs that review for `629495c4` (review rv906: the coordinator's written boot
+  acceptance of 2026-12-03/04 accepts `629495c4` for the REV_S5 windows W1⁗–W6, so
+  this is done);
 - §4's guard should be adopted with it.
 
 If the 0-byte reading was not taken as root, it says nothing about the directory either
