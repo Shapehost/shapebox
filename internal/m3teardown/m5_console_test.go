@@ -191,7 +191,7 @@ func TestCheckConsoleTailShape(t *testing.T) {
 		full["console/"+id(0)+"/"+id(100+i)+".log.1"] = consoleTailFileBytes
 	}
 	for name, paths := range map[string]map[string]int64{
-		"empty (no launch yet)": {},
+		"empty (no launch yet)":               {},
 		"a refused launch's empty tail (N12)": {"console/" + o + "/": 0, "console/" + o + "/" + r + ".log": 0},
 		"rotated pair and a second runtime":   {"console/" + o + "/": 0, "console/" + o + "/" + r + ".log": 10, "console/" + o + "/" + r + ".log.1": 32768, "console/" + o + "/" + r2 + ".log": 5},
 		"base owner":                          {"console/base/": 0, "console/base/" + r + ".log": 1},
@@ -224,7 +224,11 @@ func TestCheckConsoleTailShape(t *testing.T) {
 		edit func(Inventory)
 		want string
 	}{
-		"no console directory":       {func(inv Inventory) { delete(inv, "console"); delete(inv, "console/"+o); delete(inv, "console/"+o+"/"+r+".log") }, "path missing"},
+		"no console directory": {func(inv Inventory) {
+			delete(inv, "console")
+			delete(inv, "console/"+o)
+			delete(inv, "console/"+o+"/"+r+".log")
+		}, "path missing"},
 		"root mode 0755":             {set(".", dirRec(0o755)), "shape"},
 		"root is a file":             {set(".", file(0o700, 0)), "shape"},
 		"root not root-owned":        {set(".", Record{Kind: "dir", Mode: 0o700, UID: 61002}), "shape"},
