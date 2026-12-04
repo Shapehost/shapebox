@@ -183,6 +183,50 @@ way (EACCES also prints 0 bytes).
 
 ## 5. Runs
 
-Fill-in from the PR's runs (`nsp-*` on the lab host; `nsp-priv` is the one authorized
-`--privileged` container, removed afterwards): see the PR body for the logs' result
-lines.
+These runs are on the lab host, against commit `801cc4d6` (the fix and the tests on base
+`2de2b60b`). The base then moved by two docs files only (#891, #904), which were merged
+in afterwards.
+
+- **`nsp-priv`.** This was the one authorized `--privileged` container. It was removed
+  afterwards. `/run/netns` was absent (0 bytes) until D3. It ran
+  `scripts/ci/privileged-transition-guard.sh` with each step below:
+  - **The fix:** `TestPoolNetnsList*`, `TestPoolVerifyGoneWithNoNamedNamespace` and the
+    two rv888 tests pass.
+  - **The base parse restored:** the fix's empty check was disabled, with real `ip`.
+    `TestTransitionUnspawnedRecordOnlyRefusesUnreleasedAllocation` fails at its
+    settlement after the release, with `smoke recovery required`. This reproduces the
+    bug (rv888 needed a dummy namespace for that test).
+  - **rv888 M10:** killed. The test fails with "a record-only launch settled beside its
+    unreleased allocation".
+  - **rv888 M08:** killed (`helper-start-ticks`).
+  - **D3** `TestTransitionSpawnGuardRefusalSettlesOnRealBoot`: passes, 5/5 subtests.
+- **`nsp-fmtvet`:** gofmt clean, `go vet ./internal/hostruntime/` clean, and
+  `hostruntime-chunks.sh check` reports `partition OK` (1127 tests).
+- **`nsp-hr-reboot`** (the group of the rv888 tests and of `TestRebootInventory*`): `ok`
+  in 1998 s.
+- **`nsp-hr-rest`** (the group of `TestPool*`, `TestQualification*`, `TestRestore*` and
+  the new tests): everything passes except two **base** failures:
+  - `TestOwnerLocksApplyRebootRecoveryFence` and
+    `TestOwnerLockGuardRejectsUnfencedPrimitives` fail. BRW-80's
+    `guestfilestream/engine_linux.go:Engine.open` (`f7b97699` and later) takes a lock
+    that `reboot_fence_coverage_test.go`'s `nonOwnerLockSites` does not classify. The
+    list still names `Engine.enter`.
+  - The same two files are unchanged at `2de2b60b` and at the current base tip. This
+    PR does not touch them.
+- **Mutation pass (`nsp-mut2`)** on the fix. Narrow set: the new tests. Wide set:
+  `TestPool*`, `TestPersistentNetwork*`, `TestRestoreN*`, `TestQualification*` (without
+  the history long-runs), `TestStaged*`, `TestReleased*`, `TestRebootInventory*`,
+  `TestTransitionUnspawned*` and others. Both baselines pass. **9 valid mutants,
+  9 killed, 0 survived.**
+  - N01: the empty check removed.
+  - N03: a JSON `null` accepted.
+  - N04: malformed output accepted.
+  - N05: the target not recognised.
+  - N06: a parse error swallowed.
+  - N07: a failed command read as absent.
+  - N08: short JSON read as empty.
+  - N09: the entries dropped.
+  - N10: an existing namespace not inspected.
+  - N02 (`len(raw) == 0`, which makes the `bytes` import unused) is **invalid
+    [build failed]**.
+  - rv888's M08 was rerun here and is killed again.
