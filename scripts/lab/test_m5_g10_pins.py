@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The five G10 rows of the M5 runbook's pins table equal the committed bytes.
 
-The next r4 window (the W2⁗ install's teardown, REV_S5 step 9's
-InstallM520261204, once the r4 pin PR after W5⁗ moves the payloads to its
+The next r4 window (W6: the W2⁗ install's teardown, REV_S5 step 9's
+InstallM520261204, whose payloads the r4 pin PR after W5⁗ moved to its
 stage) stages the r4 binary and sends the two teardown payloads to lab02
 against these pins:
 
@@ -86,9 +86,15 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # the N1 console tail archived and removed) changes the r4 binary, so it sets
 # this true again until its own pins PR builds the binary twice from its
 # merge; SUPERSEDED stays as it is. That pins PR built it twice from #921's
-# merge and filled the five rows, with SUPERSEDED unchanged. A later r4 change
-# sets this true again until its own pins PR.
-AWAITING = False
+# merge and filled the five rows, with SUPERSEDED unchanged. The W6 r4 pin PR
+# (REV_S5 step 13: the W3⁗-W5⁗ values filled, nothing pending, c1613882…
+# retired, and the payloads moved to the W2⁗ stage m5-teardown-20261204, its
+# anchors and boot 629495c4…, with no abandon shape) changes the r4 binary and
+# both payloads, so it sets this true again until its own pins PR builds the
+# binary twice from its merge; SUPERSEDED stays as it is (98b519cc… was never
+# staged, and the new stage never held a binary). A later r4 change sets this
+# true again until its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = 'cb9dcfa7'  # #921's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '98b519ccedb2e59c2b1cf52aede4227b5ef58a1a0e6af953c1d2767cf1ed4cf7'

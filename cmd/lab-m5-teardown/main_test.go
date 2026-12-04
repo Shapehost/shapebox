@@ -51,11 +51,11 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 		"installation: m5-20261204\n",
 		"persistent M5 installation",
 		"boot 629495c4-9033-4325-9a62-40d07e9e9bba\n",
-		// Every W3⁗-W5⁗ value is pending (REV_S5 step 9).
-		"PENDING W3⁗ F.0: M5.DeliveryStage",
-		"PENDING W3⁗ F.2: M5.FaultCheckpoint",
-		"PENDING W4⁗ H.1: M5.HandoffStage",
-		"PENDING W5⁗ I-K: M5.Transition",
+		// The W3⁗-W5⁗ values, filled (the W6 r4 pin PR, REV_S5 step 13).
+		"helper handoff /opt/agents-cloud-lab/m5-handoff-407fc408-20261204 run handoff (tool 407fc408",
+		"config 19318eb4e00a769043fb72d051fc229b562c1cce21bdf706fc3907e62d9a5bd4, receipt d6c133bb19c27748607c668c7d5a0444aa18bab80ac4ad2ecea02490d5102aa2)",
+		"G4 fault /opt/agents-cloud-lab/m5-g4-fault/86fe833ff113e1b14218083851ad8959 cleared (settled earlier records [], cleared)",
+		"/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261204",
 		"ac_m5_7b62d52aa70b",
 		"4ba417f76dbd9104c07deb8793d80490",
 		"/opt/agents-cloud-lab/m5-install-bcc52486-20261204",
@@ -84,8 +84,11 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 			t.Fatalf("allowlist output omits %q:\n%s", want, text)
 		}
 	}
-	if n := strings.Count(text, "PENDING "); n != 11 {
-		t.Fatalf("allowlist output lists %d pending values, want the 11 W3⁗-W5⁗ values:\n%s", n, text)
+	if n := strings.Count(text, "PENDING "); n != 0 {
+		t.Fatalf("allowlist output lists %d pending values, want none (the W3⁗-W5⁗ values are filled):\n%s", n, text)
+	}
+	if strings.Contains(text, "-pending") {
+		t.Fatalf("allowlist output names a stand-in path:\n%s", text)
 	}
 	for _, old := range []string{"m3-20261119", "fb235e48", "ac_m3_", "m3-desktop-runtime", "ac-m3-forward"} {
 		if strings.Contains(text, old) {
@@ -109,10 +112,13 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 
 // TestPlanRefusesPendingValues: a binary built while any W3⁗-W5⁗ value is
 // pending can plan nothing; the refusal comes before any host observation.
+// Since the W6 r4 pin PR (REV_S5 step 13) nothing is pending, and plan goes on
+// to the host (TestPayloadArgvReachesThePlanStage,
+// TestBuiltCommandParsesEveryPayloadArgv).
 func TestPlanRefusesPendingValues(t *testing.T) {
 	m3teardown.Use(m3teardown.CurrentM5)
 	if len(m3teardown.CurrentM5.M5.Pending) == 0 {
-		t.Skip("pinned installation")
+		t.Skip("pinned installation: nothing pending since the W6 r4 pin PR")
 	}
 	err := run([]string{"plan", "--boot-id", m3teardown.BootID, "--revocation", "revoked", "--database", "keep"}, &bytes.Buffer{})
 	want := "still pending"
@@ -141,7 +147,7 @@ func TestPlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 // the W5‴ rows with the transition, the staged allocation released at 02n,
 // the installation boot, nothing pending); without it the command binds the
 // success-path installation (the W2⁗ install), whose W3⁗-W5⁗ values are
-// pending. M-A's, M-B's and
+// filled. M-A's, M-B's and
 // M-C's shapes refuse.
 func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })

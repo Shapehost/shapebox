@@ -299,7 +299,8 @@ func TestM5W2ppppRecordedValuesCatchMutations(t *testing.T) {
 // binds the W2‴ install's W5‴ shape (M-D, applied on 1 December), a record
 // like M-A's, M-B's and M-C's before it. The earlier installations and their
 // abandon derivations stay the records M-A, M-B, M-C and M-D ran with: same
-// name, stage, database, node and pending set as before.
+// name, stage, database, node and pending set as before. Since the W6 r4 pin
+// PR (REV_S5 step 13) the W2⁗ install has nothing pending.
 func TestM5CurrentIsTheW2ppppInstallation(t *testing.T) {
 	if CurrentM5 != InstallM520261204 || CurrentM5Abandon != InstallM5W5pppAbandon {
 		t.Fatal("r4 binds the W2⁗ reinstall, and --abandon binds the W2‴ install's W5‴-stuck shape (M-D)")
@@ -307,7 +308,7 @@ func TestM5CurrentIsTheW2ppppInstallation(t *testing.T) {
 	in := CurrentM5
 	if in.Name != "m5-20261204" || in.Stage != "/opt/agents-cloud-lab/m5-teardown-20261204" || in.ReservedNodeID != "4ba417f76dbd9104c07deb8793d80490" ||
 		in.DatabaseName != "ac_m5_7b62d52aa70b" || in.DatabaseRole != "ac_m5_8911b51ed52a" || in.BootID != "629495c4-9033-4325-9a62-40d07e9e9bba" ||
-		in.SSHActive || in.RunSSHDFound || !in.runSSHDCreated() || in.M5.Abandon != nil || len(in.M5.Pending) != 11 || !in.M5.ConsoleTail {
+		in.SSHActive || in.RunSSHDFound || !in.runSSHDCreated() || in.M5.Abandon != nil || len(in.M5.Pending) != 0 || !in.M5.ConsoleTail {
 		t.Fatalf("current M5 installation %+v", in)
 	}
 	useInstall(t, in)
