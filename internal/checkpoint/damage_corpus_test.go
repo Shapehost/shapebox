@@ -30,10 +30,13 @@ import (
 type damageKind struct {
 	name  string
 	class string
-	// strictAccepts marks kinds whose five objects still hold the manifest's
-	// bytes under the expected names, modes, owner and link count. The strict
-	// verifier authenticates content only and never reads provenance, so it
-	// accepts them today (see TestDamageCorpusHeldByEveryStrictPath).
+	// strictAccepts marks the kinds the strict verifier accepts: the intact
+	// control and a legacy checkpoint (no provenance record) whose five
+	// objects still hold the manifest's bytes under the expected names, modes,
+	// owner and link count. Since CKP-110 a present provenance record must be
+	// valid and must name the exact directory and object identities, so a
+	// content-identical substitution and an invalid record are refused (see
+	// TestDamageCorpusHeldByEveryStrictPath).
 	strictAccepts bool
 	states        map[string]string // object name -> state; absent means intact
 	dirSub        bool
@@ -107,9 +110,9 @@ func damageKinds() []damageKind {
 				t.Fatal(e)
 			}
 		}},
-		{name: "replace-state-inode", strictAccepts: true, class: DamageD4, states: mm(StateFileName, ObjectSubstituted), inject: replaceInode(StateFileName)},
-		{name: "replace-root-inode", strictAccepts: true, class: DamageD4, states: mm(RootFileName, ObjectSubstituted), inject: replaceInode(RootFileName)},
-		{name: "replace-directory", strictAccepts: true, class: DamageD4, dirSub: true, inject: func(t *testing.T, root string, m Manifest) {
+		{name: "replace-state-inode", class: DamageD4, states: mm(StateFileName, ObjectSubstituted), inject: replaceInode(StateFileName)},
+		{name: "replace-root-inode", class: DamageD4, states: mm(RootFileName, ObjectSubstituted), inject: replaceInode(RootFileName)},
+		{name: "replace-directory", class: DamageD4, dirSub: true, inject: func(t *testing.T, root string, m Manifest) {
 			dir := filepath.Join(root, m.CheckpointID)
 			if e := os.Rename(dir, dir+".old"); e != nil {
 				t.Fatal(e)
@@ -126,6 +129,8 @@ func damageKinds() []damageKind {
 				t.Fatal(e)
 			}
 		}},
+		{name: "replace-manifest-inode", class: DamageD4, states: mm(manifestFileName, ObjectSubstituted), inject: replaceInode(manifestFileName)},
+		{name: "replace-memory-inode", class: DamageD4, states: mm(MemoryFileName, ObjectSubstituted), inject: replaceInode(MemoryFileName)},
 		{name: "chmod-state", class: DamageD4, states: mm(StateFileName, ObjectMetadataChanged), inject: func(t *testing.T, root string, m Manifest) {
 			if e := os.Chmod(objectPath(root, m, StateFileName), 0400); e != nil {
 				t.Fatal(e)
@@ -146,17 +151,26 @@ func damageKinds() []damageKind {
 				t.Fatal(e)
 			}
 		}},
+		// Same uid, other group: only provenance identity notices it.
+		{name: "chgrp-state", class: DamageD4, root: true, states: mm(StateFileName, ObjectMetadataChanged), inject: func(t *testing.T, root string, m Manifest) {
+			if e := os.Chown(objectPath(root, m, StateFileName), os.Geteuid(), os.Getegid()+1); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		// Legacy: a checkpoint published before provenance existed. It keeps
+		// the strict content-only path (CKP-110; checkpoint-damaged-recovery.md
+		// §6 Q9): missing provenance is never treated as tampering here.
 		{name: "delete-provenance", strictAccepts: true, class: DamageD6, states: mm(ProvenanceObjectName, ObjectMissing), inject: unlinkObject(ProvenanceObjectName)},
 		{name: "delete-provenance-and-flip-memory", class: DamageD6, states: mm(ProvenanceObjectName, ObjectMissing, MemoryFileName, ObjectDigestMismatch), inject: func(t *testing.T, root string, m Manifest) {
 			unlinkObject(ProvenanceObjectName)(t, root, m)
 			damageOriginal(t, root, m, MemoryFileName)
 		}},
-		{name: "corrupt-provenance", strictAccepts: true, class: DamageD7, states: mm(ProvenanceObjectName, ObjectDigestMismatch), inject: func(t *testing.T, root string, m Manifest) {
+		{name: "corrupt-provenance", class: DamageD7, states: mm(ProvenanceObjectName, ObjectDigestMismatch), inject: func(t *testing.T, root string, m Manifest) {
 			if e := os.WriteFile(objectPath(root, m, ProvenanceObjectName), []byte("{}\n"), 0600); e != nil {
 				t.Fatal(e)
 			}
 		}},
-		{name: "corrupt-provenance-and-replace-state", strictAccepts: true, class: DamageD7, states: mm(ProvenanceObjectName, ObjectDigestMismatch, StateFileName, ObjectSubstituted), inject: func(t *testing.T, root string, m Manifest) {
+		{name: "corrupt-provenance-and-replace-state", class: DamageD7, states: mm(ProvenanceObjectName, ObjectDigestMismatch, StateFileName, ObjectSubstituted), inject: func(t *testing.T, root string, m Manifest) {
 			replaceInode(StateFileName)(t, root, m)
 			if e := os.WriteFile(objectPath(root, m, ProvenanceObjectName), []byte("{}\n"), 0600); e != nil {
 				t.Fatal(e)
@@ -244,13 +258,11 @@ func TestDamageCorpusExpectedObservationsDeriveTheirClass(t *testing.T) {
 // The held corpus: each kind injected into a real published, source-exited
 // checkpoint. A damaged kind is refused by every strict store path, the
 // integrity inspector accepts only D1, and the store tree is unchanged by the
-// refusals. A strictAccepts kind (the intact control, a content-identical
-// substituted inode or directory, and a missing or invalid provenance record
-// over intact bytes) is accepted by Verify and ClaimResume today, because the
-// strict verifier checks names, modes, owner, link count and content, not
-// provenance identity; the integrity inspector still gives it no evidence.
-// That is current behaviour pinned for the later slices, not a claim that it
-// is right: the design inventories D4, D6 and D7 as held.
+// refusals. A strictAccepts kind (the intact control, and a legacy checkpoint
+// without a provenance record over intact bytes) is accepted by Verify and
+// ClaimResume; the integrity inspector still gives it no evidence. Since
+// CKP-110 a content-identical substituted inode or directory, a changed group
+// and an invalid provenance record are refused like every other damaged kind.
 func TestDamageCorpusHeldByEveryStrictPath(t *testing.T) {
 	for _, k := range damageKinds() {
 		t.Run(k.name, func(t *testing.T) {

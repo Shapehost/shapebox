@@ -96,6 +96,7 @@ func TestResumeDisposalHistoricalCollection(t *testing.T) {
 				if _, replay, e := s.CompleteCheckpointCleanup(ctx, cert, terminal); e != nil || !replay {
 					t.Fatal("cleanup replay", e)
 				}
+				checkpointDeletedMachine(t, ctx, db, start.MachineID, successor.OperationID, cc.OperationID)
 				tx, e := db.BeginTx(ctx, nil)
 				if e != nil {
 					t.Fatal(e)

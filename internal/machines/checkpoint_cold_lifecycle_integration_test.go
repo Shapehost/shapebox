@@ -135,6 +135,7 @@ func testColdOwnerLifecycle(t *testing.T, s *Store, db *sql.DB, ctx context.Cont
 	if _, _, err = s.CompleteCheckpointCleanup(ctx, cert, receipt); err != nil {
 		t.Fatal("final cleanup", err)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, q.OperationID)
 	var held int
 	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_reservations WHERE machine_id=$1 AND released_at IS NULL`, current.MachineID).Scan(&held); err != nil || held != 0 {
 		t.Fatal("logical hold", held, err)

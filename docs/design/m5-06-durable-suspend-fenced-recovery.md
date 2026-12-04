@@ -217,7 +217,7 @@ The export path mirrors snapshot export. Three new grant scopes,
 
 - `begin` opens the checkpoint store reader under the owner lock;
 - `begin` verifies the manifest against the pin (`checkpoint.Reader.Verify`,
-  `internal/checkpoint/store.go:430`);
+  `internal/checkpoint/store.go:466`);
 - `begin` writes an **export reference** in the checkpoint directory. Collection, integrity
   recovery and disposal refuse while it exists. This is a new hold kind, `checkpoint_export`,
   beside `HoldKinds` (`internal/machines/observability.go:286`);
@@ -747,7 +747,7 @@ the CP records them.
 | Marker written, node crashes before the claim | the retry finds its own marker and claims. Until then K is consumed for every other consumer. A crash here can strand K (§7.1) but never run it twice |
 | Versioning or object lock turned off later | the SEC-04 metrics report it. The CP refuses new durable admissions and every consumption of a durable K (`durable_bucket_unprotected`) until it is back |
 | Marker retention shorter than the CP backup retention plus the grace | refused at durable admission (`durable_bucket_unprotected`). The CP compares the marker retention it will request with the configured D-06 retention |
-| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:532`) |
+| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:533`) |
 | A node too old to write markers | a K whose durability left `local_only` is never resumed or claimed on a node without the capability `checkpoint_consumption_marker: 1` (§7.2). Upload admission already requires that capability on the source |
 | A root-compromised consumer node skips the marker | out of scope, like every host-root threat (§6.1) |
 
@@ -1106,7 +1106,7 @@ durable disks remains a later extension (§11).
    attempt ID, M′ and its assignment, the source fence digest, T's host ID, boot ID and
    generation, and the time.
    Publication uses the store's existing atomic stage, fsync, rename and directory-fsync sequence
-   (`internal/checkpoint/store.go:434-582`).
+   (`internal/checkpoint/store.go:470-618`).
 5. The initial ownership is **version 3, `imported`**. Its validity rule replaces the two
    same-host rules of §1.1: runtime identities bind `HostBootID == import.HostBootID`, not
    `m.Compatibility.HostBootID`; the resume identity's node generation must equal
@@ -1316,7 +1316,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 | R2a: phase written, receipt lost | `relinquished` on disk | a lookup returns the receipt. The CP accepts identical bytes |
 | R3 import: crash before the intent | nothing | retry `begin` |
 | R3: crash after the intent, before seal | partial staging | `begin` replay returns the intent; writes resume or replay by role and index; or the import abort disposes the staging by identity |
-| R3: crash between seal stage and rename | the store's existing publish boundaries (`internal/checkpoint/store.go:537`, `:561`, `:565`, `:577`, `:582`) | the existing orphan sweep and replay rules. The import intent decides whether a found sealed record is this import's |
+| R3: crash between seal stage and rename | the store's existing publish boundaries (`internal/checkpoint/store.go:573`, `:597`, `:601`, `:613`, `:618`) | the existing orphan sweep and replay rules. The import intent decides whether a found sealed record is this import's |
 | Marker PUT ambiguous, node crash before the version check | a marker version for M′ on T may exist | the retry lists versions (§4.6). Its own marker means claim, and none means put again |
 | Marker written, crash before the claim | K consumed for every other consumer; the attempt can no longer be aborted | the claim is retried on T. If T is lost for good here, K is stranded (`transfer_marker_stranded`): a fail-closed state shown to the operator. Q5 governs it, like C3 |
 | R4 claim and launch | the existing claim, lost-ACK and dead-resume recovery, on the imported record; CP records on the attempt | the claim result moves the attempt to `claimed` and M and K to `transferred` in one transaction (§5.1) |
