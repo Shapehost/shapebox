@@ -10,9 +10,12 @@ import (
 	"testing"
 )
 
-// CKP-110: the strict store paths bind a present provenance record to the
-// exact directory and object identities they read. A legacy checkpoint (no
-// record) keeps the content-only path and is never backfilled.
+// CKP-110: the strict store paths bind the provenance record to the exact
+// directory and object identities they read. A checkpoint without a record
+// (a deleted record, or a legacy checkpoint published before records existed)
+// is refused: recovery required, nothing written, never backfilled
+// (docs/design/checkpoint-damaged-recovery.md §6 Q9, owner decision
+// 2026-12-04).
 
 func publishedSourceExited(t *testing.T) (*Store, string, Manifest) {
 	t.Helper()
@@ -59,45 +62,6 @@ func TestStrictVerifyRefusesDirectoryGroupChange(t *testing.T) {
 	if _, _, e := s.ClaimResume(ctx, m.CheckpointID, m.SHA256(), resumeIdentity(m), m.Compatibility); e == nil {
 		t.Fatal("ClaimResume accepted a directory group change")
 	}
-}
-
-// Legacy: no provenance record. Every strict path keeps accepting intact
-// bytes and none of them writes a record.
-func TestStrictPathsKeepLegacyWithoutProvenance(t *testing.T) {
-	s, root, m := publishedSourceExited(t)
-	ctx := context.Background()
-	pin := m.SHA256()
-	record := objectPath(root, m, ProvenanceObjectName)
-	if e := os.Remove(record); e != nil {
-		t.Fatal(e)
-	}
-	absent := func(step string) {
-		t.Helper()
-		if _, e := os.Lstat(record); !os.IsNotExist(e) {
-			t.Fatalf("%s backfilled provenance: %v", step, e)
-		}
-	}
-	if _, e := s.Verify(ctx, m.CheckpointID, pin); e != nil {
-		t.Fatal("Verify", e)
-	}
-	absent("Verify")
-	owner, fresh, e := s.ClaimResume(ctx, m.CheckpointID, pin, resumeIdentity(m), m.Compatibility)
-	if e != nil || !fresh {
-		t.Fatal("ClaimResume", e)
-	}
-	absent("ClaimResume")
-	p, e := s.PrepareUnlaunchedRetirement(ctx, m, owner)
-	if e != nil {
-		t.Fatal("PrepareUnlaunchedRetirement", e)
-	}
-	p.Close()
-	absent("PrepareUnlaunchedRetirement")
-	// Publish replay over an intact legacy directory stays idempotent.
-	blocked := forbiddenReader{t}
-	if _, e := s.Publish(ctx, m, Sources{blocked, blocked, blocked, blocked}); e != nil {
-		t.Fatal("Publish replay", e)
-	}
-	absent("Publish")
 }
 
 // A substitution after a fresh claim is refused by the prepared unlaunched
