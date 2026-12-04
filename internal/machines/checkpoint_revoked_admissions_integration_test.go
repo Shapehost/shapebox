@@ -200,6 +200,7 @@ func abortedResumeAttempt(t *testing.T, s *Store, db *sql.DB, ctx context.Contex
 	if _, _, e = s.CompleteCheckpointAbort(ctx, cert, fence); e != nil {
 		t.Fatal(e)
 	}
+	onCheckpointBoot(t, ctx, db, current.NodeID, fence.Command.Resume.Manifest.Compatibility)
 	return current
 }
 
