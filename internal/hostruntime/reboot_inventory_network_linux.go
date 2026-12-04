@@ -20,7 +20,8 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 // checkpoint-network journal (CKP-06 N2): a stage-shaped set its journal
 // binds is accepted, every bound ID must have one, and an unfinished
 // journal entry refuses after every other pool rule passed. A nil journal
-// binds nothing.
+// binds nothing. Since CKP-106 a set the journal names as closed by a bound
+// receipt is accepted released (bindClosedRestoreNetwork).
 func (s *recoveryInventorySnapshot) inspectRetainedNetworkJournal(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute, journal *inventoryCheckpointNetwork) error {
 	if journal == nil {
 		journal = &inventoryCheckpointNetwork{}
@@ -65,7 +66,7 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetworkJournal(owner Recovery
 			// A restore's stage-shaped set (CKP-06 N1). It is classified
 			// here, accepted when owner's checkpoint-network journal binds
 			// it (N2), and otherwise refused below.
-			refusal, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links, journal.bound)
+			refusal, e := s.inspectRestoreNetwork(owner, id, phases, prepared, routes, slots, links, journal)
 			if e != nil {
 				return e
 			}
@@ -206,6 +207,14 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetworkJournal(owner Recovery
 			// A journal entry without its stage-shaped set: the ID's pool
 			// set is absent or of another form.
 			unmatched = append(unmatched, checkpointNetworkPath(owner.OwnerOperationID, id, "active"))
+		}
+	}
+	for id, j := range journal.closed {
+		if j.request && !restorePoolSet(records[id]) {
+			// A closed resume's request without its stage-shaped set
+			// (CKP-106): the request follows the stage, and no writer
+			// removes a restore set.
+			unmatched = append(unmatched, checkpointNetworkPath(owner.OwnerOperationID, id, "request"))
 		}
 	}
 	if len(unmatched) > 0 {

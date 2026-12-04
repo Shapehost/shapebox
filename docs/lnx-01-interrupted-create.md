@@ -128,7 +128,7 @@ manual removal of the objects or records is outside the safety rules.
 - The create family in the M5-05 matrices (`create-isolated`,
   `create-restricted`): process death
   (`durable_transfer_death_linux_test.go:182`), power loss and I/O error at
-  every durable boundary (`durable_transfer_sequences_linux_test.go:622`). Each
+  every durable boundary (`durable_transfer_sequences_linux_test.go:624`). Each
   kernel step is reported through the durable seam, so the matrices also kill
   and fail there. After every kill (process death, and errHJAbort in the I/O
   matrix) and every injected I/O error, restart recovery must end with either

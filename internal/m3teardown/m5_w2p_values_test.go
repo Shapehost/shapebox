@@ -284,7 +284,8 @@ func copyInstallation(in *Installation) *Installation {
 // teardown ran with (CurrentM5Abandon, M-D's since its pins; it has nothing
 // pending); once CurrentM5 has
 // nothing pending, the r4 pin PR has moved them to CurrentM5's names and boot
-// (runbook M.0, r4 pin PR checklist).
+// (runbook M.0, r4 pin PR checklist): since the W6 r4 pin PR (REV_S5 step 13)
+// the W2⁗ install's m5-20261204 and boot 629495c4….
 func TestM5PayloadsNameTheStageOnlyOncePinned(t *testing.T) {
 	read := func(n string) string {
 		b, err := os.ReadFile("../../scripts/lab/m5_lab02/" + n)

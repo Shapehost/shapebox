@@ -193,11 +193,11 @@ func (c *Client) publicationRestoreGrant(ctx context.Context, command machines.C
 func (c *Client) importPublicationBytes(ctx context.Context, command machines.Command, settings publicationBackendSettings, runtime PublicationRestoreRuntime, socket string) error {
 	spec, err := command.PublicationRestoreSpec()
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreJournal, err)
 	}
 	s, found, err := c.readPublicationRestore(command)
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreJournal, err)
 	}
 	if found && s.Prepared != nil {
 		return nil
@@ -205,24 +205,24 @@ func (c *Client) importPublicationBytes(ctx context.Context, command machines.Co
 	if !found {
 		s = publicationRestoreState{Version: 1, Spec: spec}
 		if err = c.savePublicationRestore(command, s); err != nil {
-			return err
+			return restoreStage(PublicationRestoreJournal, err)
 		}
 	}
 	if runtime.Lookup == nil || runtime.Begin == nil || runtime.Writer == nil || runtime.Seal == nil || socket == "" {
-		return errors.New("publication restore helper unavailable")
+		return restoreStage(PublicationRestoreHelper, errors.New("publication restore helper unavailable"))
 	}
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	status, exists, err := runtime.Lookup(call, socket, command)
 	cancel()
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreHelper, err)
 	}
 	if exists && !status.ValidFor(spec) {
-		return errors.New("publication import identity mismatch")
+		return restoreStage(PublicationRestoreHelper, errors.New("publication import identity mismatch"))
 	}
 	if exists && status.State == "prepared" {
 		s.Prepared = &status
-		return c.savePublicationRestore(command, s)
+		return restoreStage(PublicationRestoreJournal, c.savePublicationRestore(command, s))
 	}
 	release, gateErr := c.acquirePublicationTransfer(ctx)
 	if gateErr != nil {
@@ -231,74 +231,78 @@ func (c *Client) importPublicationBytes(ctx context.Context, command machines.Co
 	defer release()
 	source := spec.Source
 	if settings.Open == nil || !settings.Identity.Enabled || settings.Identity.ID != source.BackendID || settings.Identity.ConfigSHA256 != source.BackendConfigSHA256 || settings.Identity.Scope != source.BackendScope {
-		return errors.New("publication restore backend unavailable or changed")
+		return restoreStage(PublicationRestoreBackendUnavailable, errors.New("publication restore backend unavailable or changed"))
 	}
 	backend, closeBackend, err := settings.Open(ctx)
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreBackendUnavailable, err)
 	}
 	if closeBackend != nil {
 		defer closeBackend()
 	}
 	engine, err := snapshotpublication.New(backend)
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreBackendUnavailable, err)
 	}
 	// Authenticate the immutable catalog pin before creating scratch files, then
 	// enforce it again inside reconstruction using exactly one manifest read.
 	publication, err := engine.LookupVersioned(ctx, source.SourceSpec(), source.PublicationID, source.EffectiveManifestVersion())
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreStoreUnreadable, err)
 	}
 	if publication.ManifestSHA256 != source.PublicationManifestSHA256 {
-		return errors.New("publication restore manifest pin differs")
+		return errPublicationRestorePin
 	}
 	grant, err := c.publicationRestoreGrant(ctx, command, executiongrant.PublicationRestoreBeginScope)
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreAuthority, err)
 	}
 	call, cancel = context.WithTimeout(ctx, 10*time.Second)
 	status, err = runtime.Begin(call, socket, command, grant)
 	cancel()
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreHelper, err)
 	}
 	if !status.ValidFor(spec) {
-		return errors.New("invalid publication import begin receipt")
+		return restoreStage(PublicationRestoreHelper, errors.New("invalid publication import begin receipt"))
 	}
 	if status.State == "prepared" {
 		s.Prepared = &status
-		return c.savePublicationRestore(command, s)
+		return restoreStage(PublicationRestoreJournal, c.savePublicationRestore(command, s))
 	}
 	refresh := func(ctx context.Context) (executiongrant.Grant, error) {
-		return c.publicationRestoreGrant(ctx, command, executiongrant.PublicationRestoreWriteScope)
+		grant, err := c.publicationRestoreGrant(ctx, command, executiongrant.PublicationRestoreWriteScope)
+		return grant, restoreStage(PublicationRestoreAuthority, err)
 	}
 	root, err := runtime.Writer(ctx, socket, command, "root", refresh)
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreHelper, err)
 	}
 	data, err := runtime.Writer(ctx, socket, command, "data", refresh)
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreHelper, err)
 	}
-	if _, err = engine.RestoreVersionedPinnedToScratch(ctx, source.SourceSpec(), source.PublicationID, source.EffectiveManifestVersion(), source.PublicationManifestSHA256, root, data); err != nil {
-		return err
+	if root == nil || data == nil {
+		return restoreStage(PublicationRestoreHelper, errors.New("publication restore writer unavailable"))
+	}
+	if _, err = engine.RestoreVersionedPinnedToScratch(ctx, source.SourceSpec(), source.PublicationID, source.EffectiveManifestVersion(), source.PublicationManifestSHA256, publicationRestoreHelperWriter{root}, publicationRestoreHelperWriter{data}); err != nil {
+		return restoreStage(PublicationRestoreStoreUnreadable, err)
 	}
 	grant, err = c.publicationRestoreGrant(ctx, command, executiongrant.PublicationRestoreSealScope)
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreAuthority, err)
 	}
 	call, cancel = context.WithTimeout(ctx, 10*time.Second)
 	status, err = runtime.Seal(call, socket, command, grant)
 	cancel()
 	if err != nil {
-		return err
+		return restoreStage(PublicationRestoreHelper, err)
 	}
 	if !status.ValidFor(spec) || status.State != "prepared" {
-		return errors.New("publication import not prepared")
+		return restoreStage(PublicationRestoreHelper, errors.New("publication import not prepared"))
 	}
 	s.Prepared = &status
-	return c.savePublicationRestore(command, s)
+	return restoreStage(PublicationRestoreJournal, c.savePublicationRestore(command, s))
 }
 
 // Audit the bounded namespace only under publicationRestoreMu. Lifecycle reads
@@ -356,6 +360,12 @@ func (c *Client) auditPublicationRestores(ctx context.Context, commands map[stri
 	return syncQualificationDir(dir)
 }
 
+// ReconcilePublicationRestores makes one pass over the node's received
+// publication restores in operation-ID order. A restore that fails is recorded
+// with a typed class and the pass goes on to the next restore (SNP-56 (c)); at
+// most one import runs per pass, so admission stays serial. A failed import is
+// deferred with a per-operation backoff; abort handling never is. The returned
+// error carries every failure as a PublicationRestoreFailure.
 func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
 	c.publicationRestoreMu.Lock()
 	defer c.publicationRestoreMu.Unlock()
@@ -371,52 +381,85 @@ func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return c.publicationRestoreFailed("", err, PublicationRestoreJournal, false)
 	}
 	if err = c.auditPublicationRestores(ctx, commands); err != nil {
-		return err
+		return c.publicationRestoreFailed("", err, PublicationRestoreJournal, false)
+	}
+	for id := range c.publicationRestoreFailures {
+		if _, ok := commands[id]; !ok {
+			delete(c.publicationRestoreFailures, id)
+		}
 	}
 	ids := make([]string, 0, len(receipts))
 	for id := range receipts {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	now := c.publicationRestoreTime()
+	var failures []error
 	for _, id := range ids {
 		command := commands[id]
 		if command.Version != 4 || command.Action != "machine.restore.publication" {
 			continue
 		}
 		if !command.Valid() || command.NodeID != node || !validCommandReceipt(receipts[id], command) {
-			return errors.New("invalid received publication restore")
+			return errors.Join(append(failures, c.publicationRestoreFailed("", errors.New("invalid received publication restore"), PublicationRestoreJournal, false))...)
 		}
-		state, found, err := c.readPublicationRestore(command)
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		done, imported, err := c.reconcilePublicationRestore(ctx, command, settings, runtime, socket, now)
 		if err != nil {
-			return err
+			failures = append(failures, c.publicationRestoreFailed(id, err, PublicationRestoreInternal, imported))
+		} else if done {
+			delete(c.publicationRestoreFailures, id)
 		}
-		if found && (state.AbortReleased != nil || state.AbortSuperseded != nil) {
-			continue
+		if imported {
+			break
 		}
-		if handled, err := c.reconcilePublicationRestoreAbort(ctx, command, runtime, socket); err != nil || handled {
-			return err
-		}
-		prepared, err := c.publicationRestorePrepared(command)
-		if err != nil {
-			return err
-		}
-		if prepared {
-			continue
-		}
-		return c.importPublication(ctx, command, settings, runtime, socket)
 	}
-	return ctx.Err()
+	return errors.Join(append(failures, ctx.Err())...)
 }
-func (c *Client) RunPublicationRestoreWorker(ctx context.Context, onError func()) {
+
+// reconcilePublicationRestore handles one restore. done means it needs no
+// further import (prepared or terminal); imported means an import ran.
+func (c *Client) reconcilePublicationRestore(ctx context.Context, command machines.Command, settings publicationBackendSettings, runtime PublicationRestoreRuntime, socket string, now time.Time) (done, imported bool, err error) {
+	state, found, err := c.readPublicationRestore(command)
+	if err != nil {
+		return false, false, restoreStage(PublicationRestoreJournal, err)
+	}
+	if found && (state.AbortReleased != nil || state.AbortSuperseded != nil) {
+		return true, false, nil
+	}
+	if handled, err := c.reconcilePublicationRestoreAbort(ctx, command, runtime, socket); err != nil || handled {
+		return handled && err == nil, false, restoreStage(PublicationRestoreAbortFailed, err)
+	}
+	prepared, err := c.publicationRestorePrepared(command)
+	if err != nil {
+		return false, false, restoreStage(PublicationRestoreJournal, err)
+	}
+	if prepared {
+		return true, false, nil
+	}
+	if c.publicationRestoreDeferred(command.OperationID, now) {
+		return false, false, nil
+	}
+	if err = c.importPublication(ctx, command, settings, runtime, socket); err != nil {
+		return false, true, err
+	}
+	return true, true, nil
+}
+
+// RunPublicationRestoreWorker reports every failed pass with its typed,
+// secret-free failures; the raw error text is never passed out.
+func (c *Client) RunPublicationRestoreWorker(ctx context.Context, onError func([]PublicationRestoreFailure)) {
 	for ctx.Err() == nil {
 		job, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		err := c.ReconcilePublicationRestores(job)
 		cancel()
 		if err != nil && ctx.Err() == nil && onError != nil {
-			onError()
+			onError(publicationRestoreFailuresOf(err))
 		}
 		timer := time.NewTimer(2 * time.Second)
 		select {

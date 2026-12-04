@@ -524,6 +524,15 @@ maintenance pass, 30 days after each record ended unless
 against the upgraded database. It was proposed as `0087` and renumbered after
 #850 took that number.
 
+Since CKP-06 D2 a deleted owner that also holds `guest-files` or
+`exec-retirement` registers too. No migration and no wire change. Upgrade the
+control plane first: a D1 control plane accepts such an owner without binding
+its exec retirement row to the host state. An older helper still refuses the
+families beside a delete (`deleted_owner_history`). A deleted machine with a
+`machine_files` row that is pending or unknown, or an open file transfer,
+refuses `deleted_owner_file_outcome`, as such a machine was already refused
+before.
+
 ## Rollback limits
 
 - Scheduled control-plane backup with `custody_identity_file`

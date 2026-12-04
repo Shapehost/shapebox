@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"path"
+	"sort"
 	"strings"
 )
 
@@ -28,16 +29,21 @@ import (
 // empty or torn record is a delete that did not finish
 // (RecoveryRefusalUnfinishedDeletion). Every other shape is one the writer
 // cannot leave (RecoveryRefusalDeletionRecord). A completed pair beside any
-// family outside the version 1 allowlist refuses
-// RecoveryRefusalDeletedOwnerHistory (decision B). The adapter reads records
+// family outside the allowlist refuses RecoveryRefusalDeletedOwnerHistory
+// (decision B); the guest file and exec retirement families it admits since
+// CKP-06 D2 are first composed with the delete (inspectDeletedOwnerFamilies).
+// The adapter reads records
 // only; it neither completes a delete nor infers that cgroups or namespaces
 // are absent (they died with the old boot).
 
-// deletedOwnerFamilies is the version 1 family allowlist of a deleted owner
-// (design §2.4, decision B). Any other family beside a completed delete pair
-// refuses RecoveryRefusalDeletedOwnerHistory: checkpoint, transition, resume,
-// cleanup, cold, recovery, restore, exec-retirement, guest-file and restart
-// history needs its own composition with the delete closure.
+// deletedOwnerFamilies is the family allowlist of a deleted owner: the
+// version 1 list (design §2.4, decision B) and, since CKP-06 D2, the guest
+// file journal and the guest exec retention fence, each composed with the
+// delete closure by inspectDeletedOwnerFamilies and then accepted only as its
+// own adapter's closed output. Any other family beside a completed delete
+// pair refuses RecoveryRefusalDeletedOwnerHistory: checkpoint, transition,
+// resume, cleanup, cold, recovery, restore and restart history needs its own
+// composition with the delete closure.
 var deletedOwnerFamilies = map[string]bool{
 	"persistent":                true,
 	"persistent-lineage":        true,
@@ -49,6 +55,8 @@ var deletedOwnerFamilies = map[string]bool{
 	fleetRetiredRouteFamily:     true,
 	tenantNetworkReleasedFamily: true,
 	persistentDeletionFamily:    true,
+	guestFileFamily:             true,
+	execRetirementFamily:        true,
 }
 
 // deletionRecordBound is the writer's journal bound (readJournalMode).
@@ -228,6 +236,9 @@ func (s *recoveryInventorySnapshot) inspectDeletion(owner RecoveryOwnerProfile, 
 			}
 		}
 	}
+	if e = s.inspectDeletedOwnerFamilies(base, stops); e != nil {
+		return nil, e
+	}
 	if e = s.consume(p.intent, "intent", owner.OwnerOperationID, nil); e != nil {
 		return nil, e
 	}
@@ -237,6 +248,79 @@ func (s *recoveryInventorySnapshot) inspectDeletion(owner RecoveryOwnerProfile, 
 	s.edge("command_parent", p.intent, s.routePath(head))
 	s.edge("command_parent", p.receipt, p.intent)
 	return &inventoryDeletedOwner{head: head, receipt: receipt}, nil
+}
+
+// inspectDeletedOwnerFamilies composes the guest exec retention fence and the
+// guest file journal of a deleted owner with its completed delete (CKP-06
+// D2). It runs before their own adapters, which then accept each family only
+// as its writer's closed output and refuse its unfinished states with their
+// own typed reasons.
+//
+// Exec retirement: the delete runs only while the fence is exactly the
+// committed state.json with its receipt (checkpointLifecycleFence, through
+// execRetirementLifecycleFence), and no batch runs after it: the control plane
+// refuses to change a machine's desired state while its batch is
+// unacknowledged (migration 0046) and issues a batch only for a running
+// machine. So beside a completed delete the family holds exactly that state,
+// in the canonical encoding writeExecRetirement publishes, because the control
+// plane binds its raw digest. An empty directory, a pending successor, a state
+// without its receipt, a torn, empty or substituted state, or any other entry
+// refuses RecoveryRefusalDeletedOwnerExecRetirement.
+//
+// Guest files: an operation starts only on the running runtime of its start
+// (PersistentManager.File), and the delete needs every member stopped. So
+// every intent names a start with a stop record and did not start after it.
+// Expiry and the replay of an existing intent still write after the delete;
+// their records are the guest file adapter's to judge. An intent that does
+// not decode is left to that adapter too.
+func (s *recoveryInventorySnapshot) inspectDeletedOwnerFamilies(base string, stops map[string]PersistentStatus) error {
+	retirement := base + execRetirementFamily
+	if _, exists := s.dirs[retirement]; exists {
+		refuse := func(name string) error {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerExecRetirement, Path: name}
+		}
+		for name := range s.dirs {
+			if strings.HasPrefix(name, retirement+"/") {
+				return refuse(name)
+			}
+		}
+		state := retirement + "/state.json"
+		for name := range s.files {
+			if strings.HasPrefix(name, retirement+"/") && name != state {
+				return refuse(name)
+			}
+		}
+		f := s.files[state]
+		if f == nil {
+			return refuse(retirement)
+		}
+		var value execRetirementState
+		if decode(f.raw, &value) != nil || !value.valid() || value.Receipt == nil {
+			return refuse(state)
+		}
+		if canonical, e := json.Marshal(value); e != nil || !bytes.Equal(canonical, f.raw) {
+			return refuse(state)
+		}
+	}
+	var intents []string
+	for name := range s.files {
+		if strings.HasPrefix(name, base+guestFileFamily+"/") && strings.HasSuffix(name, ".intent.json") {
+			intents = append(intents, name)
+		}
+	}
+	sort.Strings(intents)
+	for _, name := range intents {
+		var in guestFileIntent
+		if decode(s.files[name].raw, &in) != nil {
+			continue
+		}
+		// A stopped record always carries StoppedAt (ValidObservation).
+		stop, stopped := stops[in.StartOperationID]
+		if !stopped || in.StartedAt.After(*stop.StoppedAt) {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerGuestFile, Path: name}
+		}
+	}
+	return nil
 }
 
 // dirNames and fileNames list the inventoried directories and files

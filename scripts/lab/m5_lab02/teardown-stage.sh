@@ -1,7 +1,7 @@
 # lab02 QGA payload (one send per WHAT; runbook M-C, or M in W6): stage the pinned
 # teardown tool revision r4 (lab-m5-teardown, gap G10) for the M5
 # installed-transition installation. Prepend:
-#   WHAT=dirs     create root 0700 .../m5-teardown-20261130 and its teardown-r4/;
+#   WHAT=dirs     create root 0700 .../m5-teardown-20261204 and its teardown-r4/;
 #                 refuses an existing stage
 #   WHAT=replace  restage an unused stage (a plan that refused wrote no
 #                 manifest): the stage holds only teardown-r4/ with at most a
@@ -24,10 +24,10 @@ case "${WHAT-}" in dirs|replace|binary|decision) ;; *) refuse 'WHAT must be prep
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
-S=/opt/agents-cloud-lab/m5-teardown-20261130
+S=/opt/agents-cloud-lab/m5-teardown-20261204
 B=$S/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='98b519ccedb2e59c2b1cf52aede4227b5ef58a1a0e6af953c1d2767cf1ed4cf7'
+TEARDOWN_SHA='5146d79a9a9515096822c92d07ae1304c3b3f8e9ed3d4798f6b8f0084957ff5f'
 # The r4 binaries an earlier reviewed pin staged, or pinned for staging, that
 # an unused stage may hold: 3b1c5a40… (#788's merge 522e1e30, left by the
 # refused 28 November M-C r2 attempt), 853f12d1… (#810's merge 6af00a44,
@@ -38,7 +38,9 @@ TEARDOWN_SHA='98b519ccedb2e59c2b1cf52aede4227b5ef58a1a0e6af953c1d2767cf1ed4cf7'
 # MC-R r3's MC-R.3 staged it on 30 November and its plan refused at sshd -t),
 # and dd5c5150… (#875's merge 81e50b69, M-D's w5ppp-i5 binary, pinned by
 # #878; M-D.3 staged it on 1 December and its plan refused at argument
-# parsing at M-D.4; M-D.3′'s WHAT=replace removes it).
+# parsing at M-D.4; M-D.3′'s WHAT=replace removes it). The W2⁗ stage
+# m5-teardown-20261204 has never held a binary, and 98b519cc… (#921's merge
+# cb9dcfa7, pinned by #926) was never staged, so neither is added.
 SUPERSEDED_SHA='3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d 853f12d1bf03726d5749544470a50339f97a5c2652e739645f6676caeaeadc40 bc5c119c3d3404d4f966fd8e6ce4245bc8557794a67a480e800dd807167d4114 2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f dd5c5150bdc27c2e4c75a1fd621037d8a83f5389288b91ac7a02f5c2539bd3bd'
 set -e
 umask 077
