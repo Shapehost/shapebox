@@ -5,7 +5,7 @@ Status: **Proposed; slices S1 to S3 implemented**. S1 and S2 by
 `vmctl user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
 publisher sweep skip; see [publications](../operator/publications.md#credential-holders)).
-S3 by [#S3PR](https://github.com/ccycv/agents-cloud/pull/S3PR): the opt-in
+S3 by [#943](https://github.com/ccycv/agents-cloud/pull/943): the opt-in
 `publication_collector_holders` setting (default `"off"`), eligibility in hand-out, in-flight
 requests and reassignment, the three holder stranded reasons, the alert runbook and the
 deployable order in [bucket protection](../operator/bucket-protection.md#least-privilege-proposal)
