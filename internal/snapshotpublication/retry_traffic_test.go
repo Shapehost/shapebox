@@ -154,7 +154,7 @@ func TestRetriedPublicationSkipsUploadOfVerifiedStoredChunks(t *testing.T) {
 // is still attempted (it cannot overwrite) and the readback refuses it.
 func TestStoredChunkSkippedOnlyOnExactReadback(t *testing.T) {
 	for _, version := range []string{"v1", "v2"} {
-		for _, name := range []string{"corrupt", "short", "unreadable"} {
+		for _, name := range []string{"corrupt", "short", "unreadable", "nil-stream"} {
 			t.Run(version+"/"+name, func(t *testing.T) {
 				b, e, s, root, data, refuse := retryFixture(t)
 				*refuse = false // only the chunk can fail this publication
@@ -169,10 +169,13 @@ func TestStoredChunkSkippedOnlyOnExactReadback(t *testing.T) {
 					stored = stored[:len(stored)-1]
 				}
 				b.objects[key] = stored
-				if name == "unreadable" {
+				if name == "unreadable" || name == "nil-stream" {
 					b.openHook = func(k string) (io.ReadCloser, error) {
-						if k == key {
+						if k == key && name == "unreadable" {
 							return nil, errInjected
+						}
+						if k == key {
+							return nil, nil // a broken backend: no error, no stream
 						}
 						raw, ok := b.objects[k]
 						if !ok {

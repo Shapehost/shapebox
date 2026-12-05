@@ -63,6 +63,7 @@ type publishBackoffFixture struct {
 	reads, complete atomic.Int32
 	drained         atomic.Int32
 	cancel          atomic.Bool
+	helperOverride  atomic.Pointer[hostruntime.ExportStatus]
 	clockMu         sync.Mutex
 	now             time.Time
 }
@@ -184,6 +185,9 @@ func newPublishBackoffFixture(t *testing.T) *publishBackoffFixture {
 	}
 	if e = f.c.SetPublicationRuntime(PublicationRuntime{
 		Lookup: func(context.Context, string, hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
+			if o := f.helperOverride.Load(); o != nil {
+				return *o, true, nil
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if helper == nil {
@@ -322,5 +326,31 @@ func TestPublicationByteBackoffIgnoresCanceledPass(t *testing.T) {
 	f.backend.hook = nil
 	if e, calls, _ := f.pass(context.Background()); errors.Is(e, errPublicationPublishDeferred) || calls == 0 {
 		t.Fatal("pass after a canceled pass was deferred", e, calls)
+	}
+}
+
+// Receipt lookups are never delayed (SNP-57): inside the byte backoff window,
+// a helper receipt that already holds a verified decision (a prior
+// acknowledgement outlived the journal) is recovered and completed on the next
+// pass, with no backend call and no source read.
+func TestPublicationByteBackoffNeverDelaysReceiptRecovery(t *testing.T) {
+	f := newPublishBackoffFixture(t)
+	ctx := context.Background()
+	if e, _, _ := f.pass(ctx); e == nil || f.failures() != 1 {
+		t.Fatal("first pass", e)
+	}
+	if e, _, _ := f.pass(ctx); !errors.Is(e, errPublicationPublishDeferred) {
+		t.Fatal("second pass not deferred", e)
+	}
+	c := f.command
+	manifest := strings.Repeat("a", 64)
+	f.helperOverride.Store(&hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "released", Decision: &hostruntime.ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "verified", ManifestSHA256: manifest}})
+	e, calls, reads := f.pass(ctx)
+	if e != nil || calls != 0 || reads != 0 || f.complete.Load() != 1 {
+		t.Fatalf("receipt recovery inside the window: err=%v backend calls=%d source reads=%d completions=%d", e, calls, reads, f.complete.Load())
+	}
+	records, e := f.c.readPublications(ctx)
+	if s := records[c.PublicationID]; e != nil || s.Result == nil || s.Result.ManifestSHA256 != manifest || s.Released == nil {
+		t.Fatal("recovered receipt not journaled and released", e)
 	}
 }
