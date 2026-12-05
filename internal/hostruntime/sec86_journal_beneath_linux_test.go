@@ -169,3 +169,47 @@ func TestSEC86RepairsUnlinkBelowJournalDescriptor(t *testing.T) {
 		})
 	}
 }
+
+// SEC-86: a refused or failed open below the journal descriptor never falls
+// back to the journal's path. The opened journal directory is moved away and
+// a directory holding a record the opened one lacks takes its path; reading
+// that record below the descriptor must report it missing.
+func TestSEC86JournalOpenHasNoPathFallback(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	root := hostpathtest.NewRoot(t)
+	dir, err := execDirectory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := openTrustedJournal(root, filepath.Base(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if err = os.Rename(dir, dir+"-opened"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := hostpathtest.ValidID
+	name := id + ".expired.json"
+	if err = writeExclusive(dir, name, guestexec.Result{Version: 1, ExecID: id, CommandSHA256: sec16Hash, Status: "rejected", ErrorCode: "result_expired"}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := openJournalAt(journal, name, os.O_RDONLY); !os.IsNotExist(err) {
+		if f != nil {
+			f.Close()
+		}
+		t.Errorf("openJournalAt: %v, want not exist", err)
+	}
+	var r guestexec.Result
+	if err := execReadAt(journal, name, &r); !os.IsNotExist(err) {
+		t.Errorf("execReadAt: %v, want not exist (read %+v)", err, r)
+	}
+	if _, err := readJournalAt(journal, name, false); !os.IsNotExist(err) {
+		t.Errorf("readJournalAt: %v, want not exist", err)
+	}
+}
