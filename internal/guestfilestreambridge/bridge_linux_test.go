@@ -210,3 +210,57 @@ func TestFileStreamControlDisconnectCancelsAndJoins(t *testing.T) {
 		t.Fatal("disk work ended only at its deadline, not on disconnect")
 	}
 }
+
+// BRW-83: a commit the guest definitively refused because the name exists in
+// the workspace answers a released status whose receipt carries the typed
+// failure, and the existing file is untouched.
+func TestFileStreamBridgeCommitRefusedTargetExists(t *testing.T) {
+	data := []byte("refused upload")
+	c := command(data)
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	provider := func(context.Context) (string, string, error) { return c.GuestBootID, c.AgentEpoch, nil }
+	engine, e := guestfilestream.NewEngine(root, provider)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := New(engine, provider)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { b.Close(context.Background()) })
+	q := Request{Version: 2, Operation: "prepare", Command: &c, ExpiresAt: time.Now().UTC().Add(20 * time.Second)}
+	r := control(t, b, q)
+	d := r.Status.Descriptor
+	q.Operation = "write"
+	q.Descriptor = d
+	client, _, done := exchange(t, b, q)
+	if e := guestfilestream.SendPayload(client, bytes.NewReader(data), *d); e != nil {
+		t.Fatal(e)
+	}
+	var state guestfilestream.Status
+	if e := guestfilestream.ReadMetadata(client, &state); e != nil || state.State != "prepared" {
+		t.Fatal("write result", e)
+	}
+	client.Close()
+	<-done
+	target := root + "/workspace/" + c.Name
+	if e := os.WriteFile(target, []byte("tenant"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	q.Operation = "commit"
+	for i := 0; i < 2; i++ {
+		r = control(t, b, q)
+		if r.Status == nil || r.Status.State != "released" || r.Status.Receipt == nil || r.Status.Receipt.Failure != guestfilestream.FailureTargetExists || *r.Status.Descriptor != *d {
+			t.Fatal("refused commit status", i, r.Status)
+		}
+	}
+	if got, _ := os.ReadFile(target); string(got) != "tenant" {
+		t.Fatal("existing file changed")
+	}
+	q.Operation = "lookup"
+	q.Descriptor = nil
+	if r = control(t, b, q); r.Status.State != "released" || r.Status.Receipt.Failure != guestfilestream.FailureTargetExists {
+		t.Fatal("lookup", r.Status)
+	}
+}

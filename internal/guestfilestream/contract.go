@@ -29,6 +29,16 @@ var ErrInvalid = errors.New("invalid guest file stream")
 var ErrConflict = errors.New("guest file stream conflict")
 var ErrUncertain = errors.New("guest file stream requires recovery")
 var ErrCapacity = errors.New("guest file stream capacity held")
+
+// ErrTargetExists reports a PUT whose publish the guest definitively refused
+// because its name already exists in the workspace (BRW-83). Nothing was
+// published; the transfer is released with a Receipt whose Failure is
+// FailureTargetExists.
+var ErrTargetExists = errors.New("guest file stream publish target exists")
+
+// FailureTargetExists is the only Receipt.Failure value: a definitive publish
+// refusal (see ErrTargetExists).
+const FailureTargetExists = "target_exists"
 var idPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var nodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -125,11 +135,15 @@ type Receipt struct {
 	DescriptorSHA256 string    `json:"descriptor_sha256,omitempty"`
 	State            string    `json:"state"`
 	CompletedAt      time.Time `json:"completed_at"`
+	// Failure is set only on the "released" receipt of a PUT whose publish
+	// was definitively refused (FailureTargetExists): the descriptor's bytes
+	// were never published and the staged payload is gone.
+	Failure string `json:"failure,omitempty"`
 }
 
 func (r Receipt) ValidFor(c Command) bool {
 	h, e := c.SHA256()
-	return e == nil && r.Version == Version && r.TransferID == c.TransferID && r.CommandSHA256 == h && !r.CompletedAt.IsZero() && r.CompletedAt.Location() == time.UTC && ((r.State == "committed" && c.Action == ActionPut) || (r.State == "streamed" && c.Action == ActionGet) || r.State == "released") && ((r.State == "released" && r.DescriptorSHA256 == "") || digestPattern.MatchString(r.DescriptorSHA256))
+	return e == nil && r.Version == Version && r.TransferID == c.TransferID && r.CommandSHA256 == h && !r.CompletedAt.IsZero() && r.CompletedAt.Location() == time.UTC && ((r.State == "committed" && c.Action == ActionPut) || (r.State == "streamed" && c.Action == ActionGet) || r.State == "released") && ((r.State == "released" && r.DescriptorSHA256 == "") || digestPattern.MatchString(r.DescriptorSHA256)) && (r.Failure == "" || r.Failure == FailureTargetExists && r.State == "released" && c.Action == ActionPut && digestPattern.MatchString(r.DescriptorSHA256))
 }
 
 type Status struct {

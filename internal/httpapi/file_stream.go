@@ -151,7 +151,16 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 			}
 		}
 	}
+	if action == "commit" && publishRefused(record) {
+		// A repeated commit of a refused publish gets the same typed answer.
+		writePublishRefused(w, record)
+		return true
+	}
 	record, e = h.fileStreamControl(r.Context(), p, project, machine, id, action)
+	if e == nil && action == "commit" && publishRefused(record) {
+		writePublishRefused(w, record)
+		return true
+	}
 	if noderelay.Transient(e) {
 		// Prepare (lookup, then prepare) is safe to repeat for the same
 		// transfer. Commit and release keep the conflict answer: their callers
@@ -168,6 +177,18 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 		writeJSON(w, 200, record)
 	}
 	return true
+}
+// publishRefused reports a PUT the guest released because its publish was
+// definitively refused (BRW-83), for example because the name already exists
+// in the workspace. Nothing was published and the guest staging is freed.
+func publishRefused(record machines.FileTransfer) bool {
+	return record.Phase == "released" && record.Receipt != nil && record.Receipt.Failure != ""
+}
+
+// writePublishRefused answers a refused commit with a typed conflict (reason
+// "target_exists") and the released transfer.
+func writePublishRefused(w http.ResponseWriter, record machines.FileTransfer) {
+	writeJSON(w, 409, map[string]any{"error": "conflict", "reason": record.Receipt.Failure, "transfer": record})
 }
 func (h *Handler) fileStreamControl(ctx context.Context, p auth.Principal, project, machine, id, action string) (machines.FileTransfer, error) {
 	r, g, e := h.machines.AuthorizeFileTransfer(ctx, p, project, machine, id, filestreamrelay.Scope(action), "")

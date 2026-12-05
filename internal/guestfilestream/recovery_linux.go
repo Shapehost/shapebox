@@ -24,7 +24,7 @@ const QuarantineDirectory = ".agents-cloud-file-stream-quarantine"
 const maxTransferEntries = 16
 const maxQuarantineEntries = 32
 
-var recordNames = map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "release.json": true, "released.json": true}
+var recordNames = map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "refused.json": true, "release.json": true, "released.json": true}
 
 type entryClass int
 

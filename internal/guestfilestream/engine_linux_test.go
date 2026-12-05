@@ -80,15 +80,18 @@ func TestEnginePutNeedsExplicitCommitAndPreservesCreateOnly(t *testing.T) {
 	}
 	next := engineCommand("2", []byte("different"))
 	nd := preparedPut(t, e, next, []byte("different"))
-	if _, err = e.Commit(context.Background(), next, nd); err == nil {
-		t.Fatal("existing target overwritten")
+	// The publish is definitively refused (BRW-83): nothing is overwritten
+	// and the transfer is released with the typed failure.
+	refused, err := e.Commit(context.Background(), next, nd)
+	if !errors.Is(err, ErrTargetExists) || refused.State != "released" || refused.Failure != FailureTargetExists {
+		t.Fatal("existing target overwritten or not refused typed", err)
 	}
 	got, _ = os.ReadFile(target)
 	if !bytes.Equal(got, data) {
 		t.Fatal("create-only violated")
 	}
-	if _, err = e.Release(context.Background(), next); err == nil {
-		t.Fatal("ambiguous commit discarded")
+	if r, err := e.Release(context.Background(), next); err != nil || r != refused {
+		t.Fatal("refused commit not released", err)
 	}
 }
 
