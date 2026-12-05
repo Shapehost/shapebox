@@ -160,7 +160,7 @@ with a 64 MiB cap (`internal/cprecovery/protect.go:31`,
 (`internal/cprecovery/seal.go:305`). With these short identifiers (`project-N`, an
 11-character backend ID) the crossing point is about 64,700 references. Identifier
 length moves it: 1-character IDs take 985 bytes per reference (about 68,100), and
-128-character project and backend IDs take 1,413 bytes (about 47,500). Even the
+128-character project and backend IDs take 1,411 bytes (about 47,500). Even the
 shortest identifiers make 100,000 references 98.5 MB.
 `TestArtifactManifestBoundIdentifierLength` reproduces both ends without a database
 or store (see [reproduce](#reproduce)). Above the crossing,

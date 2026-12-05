@@ -432,7 +432,33 @@ surfaces. They do not change a threat row.
 | Request-limit defaults, the 50 % node relay share, refusing untrusted forwarding headers | [Request limits](../operator/request-limits.md); B1 request-flood row | Confirmation; untuned defaults |
 | Preview gateway defaults, the direct-peer key, the anonymous burst of 120, the reserve disclosure | B8 D row; B1 throttling row | Confirmation; previews only if they are in beta scope ([SEC-08](findings-register.md#sec-08)) |
 
-The reviewer is also asked to confirm the 51 `accepted-risk-proposed` rows and
-the security-design questions that wait on a review: the reboot contract Q1–Q11,
-CKP-10 Q3, Q5, Q6 and Q8, and the audit-log questions (decisions brief G3, S5
-and K8). The [reviewer packet](reviewer-packet.md) lists them.
+The reviewer is also asked to look again at the 51 `accepted-risk` rows (49
+of the former 51 `accepted-risk-proposed` rows plus SEC-87 and SEC-88, which
+the owner accepted on 2026-12-05; §9.6) and at the security-design questions
+that wait on a review: the reboot contract Q1–Q11, CKP-10 Q3, Q5 and Q8 (Q6 is
+decided), and the audit-log questions (decisions brief G3, S5 and K8). The
+[reviewer packet](reviewer-packet.md) lists them.
+
+### 9.6 Owner decisions of 5 December 2026 (recorded, not a review)
+
+The owner answered the [decisions brief](../decisions-brief.md#decided-since-the-27-nov-brief)
+on 2026-12-05. For this document:
+
+- **Reviewer (G3).** The owner reviews this threat model and signs for beta
+  ("I review it myself"). This is recorded as a limitation: a self-review, not
+  an independent one. [SEC-01](findings-register.md#sec-01) stays open until
+  the review is done.
+- **Accepted risks.** 49 of the 51 `accepted-risk-proposed` rows are now
+  `accepted-risk` (batches B and C); [BRW-31](findings-register.md#brw-31) is to be
+  fixed by #772 instead and [CKP-37](findings-register.md#ckp-37) is not an
+  acceptance item. [SEC-87](findings-register.md#sec-87) and
+  [SEC-88](findings-register.md#sec-88) are accepted for a single CP process in
+  beta, to be revisited with HA.
+- **§8 and §9.5 inputs.** Item 2 (egress): N1, accept 1.1.1.1:53 and open 80/443
+  under the per-guest limits with an abuse procedure for a capped beta, and an
+  allowlist proxy before an open beta. Items 5 and 6: D-05 is decided (S1: a
+  published trust statement for beta, client-side encryption before GA); D-04
+  is decided in part (K1, K2, A1 without the IdP name, N4 without the domain
+  name). Previews are in beta scope (N4). The §8 confirmations themselves are
+  still the reviewer's.
+
