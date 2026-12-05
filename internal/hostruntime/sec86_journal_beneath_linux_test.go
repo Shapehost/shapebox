@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -40,5 +41,64 @@ func TestSEC86PoolRefusesSymlinkBeneathWorkspace(t *testing.T) {
 		return ""
 	}); bad != "" {
 		t.Fatal(bad)
+	}
+}
+
+// SEC-86: every helper journal reader closes the root and journal directory
+// descriptors it opens, on success and on refusal (the record replaced by a
+// symlink). The garbage collector is off while descriptors are counted, so
+// an *os.File left to its finalizer counts as a leak.
+func TestSEC86HelperReadersCloseDescriptors(t *testing.T) {
+	open := func() int {
+		entries, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	for _, r := range append(sec65Readers(), sec82Readers()...) {
+		t.Run(r.Name, func(t *testing.T) {
+			if r.NeedsRoot && os.Geteuid() != 0 {
+				t.Skip("reader requires root")
+			}
+			fx := r.Build(t)
+			moved := fx.Target + ".sec86-moved"
+			refused := func() error {
+				if err := os.Rename(fx.Target, moved); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(moved, fx.Target); err != nil {
+					t.Fatal(err)
+				}
+				err := fx.Read()
+				if e := os.Remove(fx.Target); e != nil {
+					t.Fatal(e)
+				}
+				if e := os.Rename(moved, fx.Target); e != nil {
+					t.Fatal(e)
+				}
+				if err == nil {
+					t.Fatal("read a symlinked record")
+				}
+				return nil
+			}
+			for name, read := range map[string]func() error{"read": fx.Read, "refused": refused} {
+				if err := read(); err != nil {
+					t.Fatalf("%s control: %v", name, err)
+				}
+				gc := debug.SetGCPercent(-1)
+				before := open()
+				for range 20 {
+					if err := read(); err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
+				}
+				after := open()
+				debug.SetGCPercent(gc)
+				if after > before {
+					t.Errorf("%s: %d descriptors open before 20 reads, %d after", name, before, after)
+				}
+			}
+		})
 	}
 }
