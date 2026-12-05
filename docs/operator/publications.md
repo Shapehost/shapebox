@@ -187,6 +187,11 @@ authority: the hand-out still checks the identity the node reports at that
 moment. The gauge `agents_cloud_publication_tombstones_stranded{reason}`
 counts the same tombstones ([observability](../observability.md)).
 
+`stranded_reason`, including the three holder reasons, is not operator-only:
+every member of the project reads `publication-retention`. The holder reasons
+say no more than `collector_holders` and `collector_holder_role` below
+([SEC-89](../security/findings-register.md#sec-89)).
+
 ## Credential holders
 
 SNP-06/SNP-13 slices S1 to S3
@@ -306,6 +311,11 @@ With `"enforce"`:
   `snapshot_publication_collection_assignments` with disposition
   `source_not_collector`, the delete request's operation and its requester,
   and `publication-retention` shows the picked node as `collector_node_id`.
+  Project members read that field (and the delete response), so the pick
+  tells them which node of the pool holds the collector credential, and its
+  load count spans every project's tombstones
+  ([SEC-89](../security/findings-register.md#sec-89), pending the owner's
+  acceptance).
   With no eligible collector the source stays the collector and the tombstone
   strands with a holder reason once due. A pick does not waive the
   `transfer_reference` wait: only a revoked source does.

@@ -39,6 +39,15 @@ concurrent revocation of the source deadlocked: review of #944). The assignment 
 request's operation ID for both `operation_id` and `tombstone_operation_id`. The tombstone audit
 event is unchanged; the pick is in the assignment row.
 
+Audience (review of #943/#944/#948): `publication-retention` and the delete response are
+readable by every project member, not by operators only. The three holder stranded reasons
+of S3 are therefore member-readable; they say no more than S1's `collector_holders` count
+and `collector_holder_role` already do. Under `"enforce"` the `collector_node_id` of a
+tombstone whose source is not eligible names the node S4 picked, so a member learns which
+pool node holds the collector credential for the destination, and the pick's tie-break
+counts live tombstones of every project, a coarse cross-project signal. Recorded as
+[SEC-89](../security/findings-register.md#sec-89) for the owner's acceptance.
+
 Base: `codex/network-retention-integration` at `b1fe4124`. Every `path:line` citation is
 against that commit, and was re-checked unchanged at `41da46d4` (the base when this note was
 reviewed).
