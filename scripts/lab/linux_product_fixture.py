@@ -274,7 +274,7 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
     progress['exec_ids']=exec_ids
     progress['exec_attempts']=[]
     helper_exec_budget=None
-    def execute(argv, timeout=30000, machine_id=mid, package_diagnostics=False, allow_owner_loss=False):
+    def execute(argv, timeout=30000, machine_id=mid, package_diagnostics=False, allow_owner_loss=False, completed_result=False):
         check(deadline-time.monotonic()>125,'Candidate fixture deadline exhausted')
         payload={'argv':argv,'env':['DEBIAN_FRONTEND=noninteractive'],'cwd':'/','timeout_ms':timeout,'max_output_bytes':16384}
         budget_before=helper_exec_budget.before(machine_id) if helper_exec_budget is not None else None
@@ -299,6 +299,14 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
         if allow_owner_loss:
             check(row.get('machine_id')==machine_id and (row.get('status')=='unknown' or (row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out'))),'Owner-loss command rejected or failed; never retry')
             return row
+        if completed_result:
+            # Package fetches only: a definite completed failure is returned for the
+            # caller's bounded retry policy; unknown or truncated results still stop.
+            check(row.get('machine_id')==machine_id and row.get('status')=='completed' and type(r.get('exit_code')) is int and not r.get('truncated'),'Package fetch incomplete or unknown; no automatic retry')
+            if helper_exec_budget is not None:helper_exec_budget.after(machine_id,budget_before)
+            ok=r.get('exit_code')==0 and not r.get('timed_out')
+            if ok:exec_ids.append(row['id'])
+            return {'exit_code':r.get('exit_code'),'timed_out':bool(r.get('timed_out')),'stdout':base64.b64decode(r.get('stdout',''),validate=True).decode(errors='replace'),'stderr':base64.b64decode(r.get('stderr',''),validate=True).decode(errors='replace')}
         check(row.get('machine_id')==machine_id and row.get('status')=='completed' and r.get('exit_code')==0 and not r.get('timed_out') and not r.get('truncated'),'Candidate command incomplete or unknown; no automatic retry')
         if helper_exec_budget is not None:helper_exec_budget.after(machine_id,budget_before)
         exec_ids.append(row['id']);return base64.b64decode(r.get('stdout',''),validate=True).decode()
@@ -533,14 +541,22 @@ def run(*, android_config=None, checkpoint_network_config=None, work, fixture, p
             progress['stage']='package_installation'
         # Keep each signed index update within the existing 30s guest exec bound.
         # Preserve other suites' lists; do not alter the image's configured sources.
+        # TST-013: each index refresh and the archive download is its own bounded,
+        # retried fetch; the install itself never fetches and is never retried.
+        from guest_package_fetch import download_argv, fetch_with_retries, index_update_argv, install_argv
         execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'])
+        package_fetches=progress.setdefault('package_fetches',[])
+        def package_fetch(argv):
+            return lambda:execute(argv,package_diagnostics=True,completed_result=True)
+        package_retry_budget=lambda:deadline-time.monotonic()>180
         for suite in ('noble','noble-updates','noble-security'):
             # The fixture installs hello from main; unrelated universe indexes are
             # unnecessary and can exceed the bounded guest command deadline.
             for component in ('main',):
                 source='deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] https://snapshot.ubuntu.com/ubuntu/20261111T000000Z/ '+suite+' '+component
-                execute(['/bin/sh','-c','set -eu; printf "%s\\n" "$1" >/tmp/candidate-apt-source.list; apt-get -o Dir::Etc::sourcelist=/tmp/candidate-apt-source.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any -o Acquire::Retries=0 -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 update','sh',source],package_diagnostics=True)
-        package=execute(['/bin/sh','-c','set -eu; v=$(apt-cache policy hello | sed -n "s/^  Candidate: //p"); test -n "$v"; test "$v" != "(none)"; apt-get -y --no-install-recommends -o Acquire::Retries=0 -o Acquire::https::Timeout=8 install "hello=$v" >&2; dpkg-query -W -f=\'${Version}\' hello'],package_diagnostics=True).strip()
+                fetch_with_retries(package_fetch(index_update_argv(source)),'index '+suite+'/'+component,record=package_fetches,may_retry=package_retry_budget)
+        fetch_with_retries(package_fetch(download_argv('hello')),'archive hello',record=package_fetches,may_retry=package_retry_budget)
+        package=execute(install_argv('hello'),package_diagnostics=True).strip()
         execute(['/bin/sh','-c','set -eu; if dpkg-query -W hello >/dev/null 2>&1; then exit 1; fi'],machine_id=peer_id)
         progress.update(package='hello',package_version=package,package_installed=True,peer_package_unchanged=True,stage='package_execution')
         execute(['/bin/sh','-c','set -eu; hello >/dev/null; sync'])
