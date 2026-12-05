@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -211,5 +212,53 @@ func TestSEC86JournalOpenHasNoPathFallback(t *testing.T) {
 	}
 	if _, err := readJournalAt(journal, name, false); !os.IsNotExist(err) {
 		t.Errorf("readJournalAt: %v, want not exist", err)
+	}
+}
+
+// SEC-86: the checks trusted, execDirectory and fileDirectory made by path
+// are made on the guest exec and guest file journal descriptors. Each reader
+// refuses a journal directory that is group-writable or owned by another
+// user (errUntrustedNamespace), or that is not mode 0700
+// (ErrRecoveryRequired); the restored tree reads again.
+func TestSEC86TrustedJournalDirectoryChecksOnDescriptor(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	for _, r := range []hostpathtest.Reader{
+		{Name: "guest-exec-intents", Build: sec65GuestExecReader},
+		{Name: "guest-file-intents", Build: sec65GuestFileReader},
+	} {
+		t.Run(r.Name, func(t *testing.T) {
+			fx := r.Build(t)
+			journal := filepath.Dir(fx.Target)
+			if err := fx.Read(); err != nil {
+				t.Fatalf("control: %v", err)
+			}
+			restoreMode := func() error { return os.Chmod(journal, 0o700) }
+			for _, c := range []struct {
+				name           string
+				apply, restore func() error
+				want           error
+			}{
+				{"mode-0750", func() error { return os.Chmod(journal, 0o750) }, restoreMode, ErrRecoveryRequired},
+				{"mode-0711", func() error { return os.Chmod(journal, 0o711) }, restoreMode, ErrRecoveryRequired},
+				{"group-writable", func() error { return os.Chmod(journal, 0o720) }, restoreMode, errUntrustedNamespace},
+				{"foreign-owner", func() error { return os.Lchown(journal, 65534, -1) }, func() error { return os.Lchown(journal, 0, -1) }, errUntrustedNamespace},
+			} {
+				if err := c.apply(); err != nil {
+					t.Fatal(err)
+				}
+				err := fx.Read()
+				if e := c.restore(); e != nil {
+					t.Fatal(e)
+				}
+				if !errors.Is(err, c.want) {
+					t.Errorf("%s: %v, want %v", c.name, err, c.want)
+				}
+				if err := fx.Read(); err != nil {
+					t.Errorf("%s restored: %v", c.name, err)
+				}
+			}
+		})
 	}
 }
