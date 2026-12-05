@@ -76,3 +76,29 @@ func TestBackupFailsWhenArtifactsDoNotReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestBackupRefusesOversizedArtifactsBeforeDump: a manifest the readers would
+// refuse for its size fails backup at artifact_manifest with
+// DocumentTooLargeError, before pg_dump writes anything (OPS-40). The bound is
+// lowered so the fixture's manifest exceeds it.
+func TestBackupRefusesOversizedArtifactsBeforeDump(t *testing.T) {
+	serverConfig, _, _ := scheduleSource(t)
+	saved := maxArtifactsDocumentBytes
+	maxArtifactsDocumentBytes = 8
+	t.Cleanup(func() { maxArtifactsDocumentBytes = saved })
+	cfg, err := config.Load(serverConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(privateDir(t), "backup")
+	_, err = Backup(context.Background(), BackupOptions{Config: cfg, Output: out, PostgresBin: os.Getenv("AGENTS_CLOUD_TEST_POSTGRES_BIN"), Timeout: 10 * time.Minute})
+	var tooLarge *DocumentTooLargeError
+	if !errors.Is(err, ErrRefused) || !errors.As(err, &tooLarge) || tooLarge.Limit != 8 || !strings.Contains(err.Error(), "artifact_manifest: artifacts.json is too large") {
+		t.Fatalf("backup with an oversized artifact manifest: %v", err)
+	}
+	for _, name := range []string{dumpFile, inventoryFile, artifactsFile, manifestFile} {
+		if _, err = os.Stat(filepath.Join(out, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s exists after a refusal before the dump: %v", name, err)
+		}
+	}
+}
