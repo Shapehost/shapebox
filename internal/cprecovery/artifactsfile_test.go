@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -129,10 +130,16 @@ func TestArtifactsDocumentAtBoundReadsBack(t *testing.T) {
 	}
 	raw = nil
 	resealManifest(t, dir, len(set.References))
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	v, err := VerifyBackup(dir)
+	runtime.ReadMemStats(&after)
 	if err != nil || len(v.Artifacts.References) != maxArtifactReferences {
 		t.Fatalf("verify-backup refused the worst case: %v", err)
 	}
+	// Recorded for the register (OPS-40): the memory the recovery tool spends.
+	t.Logf("worst case at the bound: %d bytes; VerifyBackup allocated %d MiB, live heap after %d MiB", maxArtifactsDocumentBytes, (after.TotalAlloc-before.TotalAlloc)>>20, after.HeapAlloc>>20)
 	key := filepath.Join(privateDir(t), "backup.key")
 	if err = GenerateWrappingKey(key); err != nil {
 		t.Fatal(err)
