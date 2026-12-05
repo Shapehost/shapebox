@@ -79,6 +79,11 @@ func readForwardingFileRecordAt(dir *os.File, rel string, limit int64, value any
 // walk's): the journal is opened below ownerDir and every record read below
 // a descriptor (SEC-86).
 func forwardingGuestFilesDrained(ctx context.Context, owner string, ownerDir *os.File, history *hostruntime.CheckpointDrainHistory) error {
+	if ownerDir == nil {
+		// The workspace itself is named guest-files: its owner is above the
+		// pinned workspace.
+		return ErrRecoveryRequired
+	}
 	dir := filepath.Join(owner, "guest-files")
 	if e := rootPath(dir, true); e != nil {
 		return e
@@ -117,6 +122,7 @@ func forwardingGuestFilesDrained(ctx context.Context, owner string, ownerDir *os
 		return ErrRecoveryRequired
 	}
 	now := time.Now().UTC()
+	var persistent *os.File
 	for id, kinds := range records {
 		if e := ctx.Err(); e != nil {
 			return e
@@ -138,8 +144,17 @@ func forwardingGuestFilesDrained(ctx context.Context, owner string, ownerDir *os
 			}
 			began, ended = op.StartedAt, op.ExitedAt
 		} else {
+			// The stopped status is read below the persistent directory's own
+			// descriptor, opened once below ownerDir: every open is one
+			// component (SEC-86).
+			if persistent == nil {
+				if persistent, e = openDrainDirectory(ownerDir, "persistent"); e != nil {
+					return ErrRecoveryRequired
+				}
+				defer persistent.Close()
+			}
 			var stopped hostruntime.PersistentStatus
-			if readForwardingFileRecordAt(ownerDir, filepath.Join("persistent", in.StartOperationID+".stopped.json"), 1<<20, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != in.StartOperationID || stopped.StoppedAt == nil {
+			if readForwardingFileRecordAt(persistent, in.StartOperationID+".stopped.json", 1<<20, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != in.StartOperationID || stopped.StoppedAt == nil {
 				return ErrRecoveryRequired
 			}
 			began, ended = stopped.StartedAt, *stopped.StoppedAt
