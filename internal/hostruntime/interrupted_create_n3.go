@@ -343,6 +343,9 @@ func (m *PersistentManager) discardEmptyStartIntent(ctx context.Context, r Recov
 	if e = emptyStartIntentAlone(m.p.Workspace, r.OperationID); e != nil {
 		return true, e
 	}
+	// Every lineage record of the operation is a persistent-lineage entry
+	// named with its id, which the scan above already refuses; this reads
+	// the lineage through its own validating reader as a second check.
 	lineage, e := readRestartLineage(m.p.Workspace)
 	if e != nil {
 		return true, e

@@ -696,7 +696,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### LNX — M2 Linux runtime, images and networking
 
-20 findings.
+21 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
