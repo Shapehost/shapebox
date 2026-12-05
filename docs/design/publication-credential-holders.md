@@ -10,7 +10,7 @@ S3 by [#943](https://github.com/ccycv/agents-cloud/pull/943): the opt-in
 requests and reassignment, the three holder stranded reasons, the alert runbook and the
 deployable order in [bucket protection](../operator/bucket-protection.md#least-privilege-proposal)
 (see [enforcement](../operator/publications.md#enforcement)). S4 by
-[#S4PR](https://github.com/ccycv/agents-cloud/pull/S4PR): the initial collector pick under
+[#944](https://github.com/ccycv/agents-cloud/pull/944): the initial collector pick under
 `"enforce"`. With `"off"` selection, reassignment and the initial collector are unchanged.
 S5 and the installer are not implemented. Decisions that belong to the human owner are in §7, and every section that
 depends on one is marked **HUMAN**.
