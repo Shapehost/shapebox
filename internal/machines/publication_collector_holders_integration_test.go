@@ -414,6 +414,18 @@ func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
 	grantRole("node-c", PublicationRolePublisher)
 	report(certC)
 	wantPick(tombstone(p2), "node-b")
+	// A holder outside the project's pool is not eligible.
+	undo(p2)
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET pool='other' WHERE id='node-b'`); e != nil {
+		t.Fatal(e)
+	}
+	if tomb2 = tombstone(p2); tomb2.CollectorNodeID != "node-a" || len(picks(tomb2)) != 0 {
+		t.Fatal("holder outside the pool picked", tomb2)
+	}
+	undo(p2)
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET pool='lab' WHERE id='node-b'`); e != nil {
+		t.Fatal(e)
+	}
 	// The picked collector is handed the collection once due.
 	expireGrace(t, db, ctx, p1.ID)
 	got, e := s.NextPublicationCollectionSinglePageWithRole(ctx, certB, backend, &backend, PublicationRoleCollector)
@@ -422,5 +434,11 @@ func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
 	}
 	if v, _ := s.GetPublicationTombstone(ctx, "operator", "project", p1.ID); v.CollectorNodeID != "node-b" || v.NodeID != "node-a" {
 		t.Fatalf("retention view %+v", v)
+	}
+	// A revoked node's live row (a fenced restore revokes without
+	// withdrawing) is not eligible.
+	revokeNode(t, db, ctx, "node-b")
+	if tomb2 = tombstone(p2); tomb2.CollectorNodeID != "node-a" || len(picks(tomb2)) != 0 {
+		t.Fatal("revoked holder picked", tomb2)
 	}
 }
