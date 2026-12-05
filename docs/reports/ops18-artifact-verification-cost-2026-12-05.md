@@ -18,10 +18,15 @@ The measurement also found a **defect at the reference bound**. Backup collects 
 reference, and `VerifyBackup` reads at most 64 MiB of it. Above about 64,700
 restorable publications, every `verify-backup`, every scheduled run (stage
 `verify_files`) and every `restore` refuses the backup with "artifacts.json is
-malformed". That includes its PostgreSQL metadata. See [the bound](#the-reference-bound-defect).
+malformed". That includes its PostgreSQL metadata. Depending on identifier length the
+crossing lies between about 47,500 and 68,100 references, never at 100,000. See
+[the bound](#the-reference-bound-defect). It has its own register row,
+[OPS-40](../security/findings-register.md#ops-40).
 
-The row stays `open`. The cost is now measured, but closing it needs owner decisions
-(below). The proposed severity rises from low to medium because of the bound defect.
+The OPS-18 row stays `open`. The cost is now measured, but closing it needs owner
+decisions (below). Its proposed severity rises from low to medium: on a remote store
+the restore's artifacts stage fills the 2 h default deadline at about 0.6 TiB of
+referenced data (model), and no scheduled check covers artifacts.
 
 ## What verification reads
 
@@ -153,9 +158,12 @@ time.
 with a 64 MiB cap (`internal/cprecovery/protect.go:31`,
 `internal/cprecovery/restore.go:108`), and opening a sealed entry applies the same cap
 (`internal/cprecovery/seal.go:305`). With these short identifiers (`project-N`, an
-11-character backend ID) the crossing point is about 64,700 references. Longer project
-and backend IDs (up to 128 characters each) push it down to about 48,000
-(estimated from the measured per-reference size). Above it,
+11-character backend ID) the crossing point is about 64,700 references. Identifier
+length moves it: 1-character IDs take 985 bytes per reference (about 68,100), and
+128-character project and backend IDs take 1,413 bytes (about 47,500). Even the
+shortest identifiers make 100,000 references 98.5 MB.
+`TestArtifactManifestBoundIdentifierLength` reproduces both ends without a database
+or store (see [reproduce](#reproduce)). Above the crossing,
 `backup` still succeeds, but nothing can verify or restore that backup, PostgreSQL
 metadata included. A scheduled run reports a failure at `verify_files`. A manual
 `backup` gives no sign of the problem until someone runs `verify-backup` or `restore`.
@@ -178,7 +186,7 @@ bandwidth:
 | Local, page cache (measured) | ~0 | — | 0.8 h | ~2.5 TiB |
 | LAN / same-region store, 10 Gbit/s | 20 ms | ~1.1 GiB/s | 1.5 h | ~1.4 TiB |
 | Remote S3, 1 Gbit/s | 50 ms | ~115 MiB/s | 3.4 h | ~0.6 TiB |
-| Remote S3, 200 Mbit/s | 80 ms | ~23 MiB/s | 9.8 h | ~0.2 TiB |
+| Remote S3, 200 Mbit/s | 80 ms | ~23 MiB/s | 9.5 h | ~0.2 TiB |
 
 The remote rows are a model built on the measured CPU term and the measured latency
 check; no WAN provider was measured.
@@ -260,7 +268,9 @@ export AGENTS_CLOUD_TEST_S3_ENDPOINT=http://127.0.0.1:9000 AGENTS_CLOUD_TEST_S3_
   AGENTS_CLOUD_ARTIFACT_SCALE_PLAN='[{"name":"L2-8G","profile":"mixed","pubs":16,"root_mib":256,"data_mib":256}]'
 go test -tags artifactscale -run 'TestArtifactVerificationScale|TestArtifactLargestManifest' -count=1 -v -timeout 100m ./internal/cprecovery/
 # reference bound (PostgreSQL only):
-AGENTS_CLOUD_TEST_DATABASE_URL=... go test -tags artifactscale -run TestArtifactManifestBound -count=1 -v ./internal/cprecovery/
+AGENTS_CLOUD_TEST_DATABASE_URL=... go test -tags artifactscale -run 'TestArtifactManifestBound$' -count=1 -v ./internal/cprecovery/
+# reference bound by identifier length (no database or store):
+go test -tags artifactscale -run TestArtifactManifestBoundIdentifierLength -count=1 -v ./internal/cprecovery/
 ```
 
 The full tier plan used here:
