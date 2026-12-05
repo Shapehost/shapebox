@@ -76,12 +76,17 @@ store. The qualified provider is also still untested.
 - The review rerun `rv945-sw` also checked the guard in the same container:
   without `AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1` both tests skip; with it and
   `AGENTS_CLOUD_TEST_S3_TLS=1` both refuse before touching a provider.
+- The review added an exclusive lock object (`snp14-storage-full.lock`, created
+  with `If-None-Match: *`) so the two tests cannot fill one provider at once. In
+  `rv945-sw2` a single `go test -p 2` over both packages failed the second test
+  at the lock (`412 PreconditionFailed`) while the node test passed alone.
 
 | Run | Head | Store test | Node test |
 |---|---|---|---|
 | `snp14-sw4` (SeaweedFS) | `ddb224e8` | PASS (42 s) | PASS (1.8 s) |
 | `snp14-minio3` (MinIO) | `ddb224e8` | PASS (287 s) | PASS (2.5 s) |
 | `rv945-sw` (SeaweedFS, review rerun) | `2b9bc203` | PASS (47 s) | PASS (5.7 s) |
+| `rv945-sw3` (SeaweedFS, review rerun with the lock) | `e1e2493a` | PASS (42 s) | PASS (5.8 s) |
 | `snp14-minio2` (MinIO) | `8001d3d9` | PASS (287 s) | PASS (296 s) |
 | `snp14-sw3` (SeaweedFS) | `7df0636e` | FAIL: D got one post-free attempt (fixed in `ddb224e8`) | PASS |
 | `snp14-sw2` (SeaweedFS) | `8001d3d9` | FAIL: no recovery in 10 min, vacuum too early (see below) | PASS |
