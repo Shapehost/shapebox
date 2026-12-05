@@ -213,7 +213,9 @@ func crashesAt(step string) []crash {
 }
 
 // checkRecovered verifies the state after recovery and that the machine takes
-// a new transfer, unless the crashed one is an uncertain commit (BRW-37).
+// a new transfer, unless the crashed one is an uncertain commit whose payload
+// is still in staging (BRW-37). An uncertain commit whose payload left
+// staging holds only itself (BRW-80): it stays refused, the machine is not.
 func checkRecovered(t *testing.T, e *Engine, root string, c Command, data []byte, epoch string, recoverErr error) {
 	t.Helper()
 	dir := journalDir(root, c.TransferID)
@@ -253,17 +255,33 @@ func checkRecovered(t *testing.T, e *Engine, root string, c Command, data []byte
 	default:
 		t.Fatal("recovery refused", recoverErr, names(t, dir))
 	}
+	staged := exists(filepath.Join(dir, "payload"))
 	payload := []byte("next transfer")
 	next := commandAt("9", "next.bin", epoch, payload)
 	d, err := e.Prepare(context.Background(), next)
-	if uncertain {
+	if uncertain && staged {
 		if !errors.Is(err, ErrCapacity) {
-			t.Fatal("uncertain commit lost its hold", err)
+			t.Fatal("staged uncertain commit lost its hold", err)
 		}
 		return
 	}
 	if err != nil {
 		t.Fatal("machine still refuses new transfers", err)
+	}
+	if uncertain {
+		before := tree(t, dir)
+		if _, err := e.Prepare(context.Background(), c); !errors.Is(err, ErrUncertain) {
+			t.Fatal("uncertain transfer prepared again", err)
+		}
+		if _, err := e.Release(context.Background(), c); !errors.Is(err, ErrUncertain) {
+			t.Fatal("uncertain transfer released", err)
+		}
+		if st, err := e.Lookup(context.Background(), c); err == nil && st.State != "uncertain" {
+			t.Fatal("uncertain transfer reads as", st.State)
+		}
+		if after := tree(t, dir); !reflect.DeepEqual(before, after) {
+			t.Fatal("uncertain transfer changed beside a new transfer")
+		}
 	}
 	if _, err = e.Write(context.Background(), next, io.NopCloser(bytes.NewReader(payload))); err != nil {
 		t.Fatal(err)
@@ -1087,13 +1105,29 @@ func TestRecoveryTornCommitAfterPublishFailsClosed(t *testing.T) {
 	if err := e.Sweep(ctx, c.ExpiresAt.Add(Retention)); !errors.Is(err, ErrUncertain) {
 		t.Fatal("sweep released a possibly published commit", err)
 	}
-	next := engineCommand("2", data)
+	// The payload has left staging: the transfer holds only itself (BRW-80).
+	next := engineCommand("2", []byte("next"))
 	next.Name = "next.bin"
-	if _, err := e.Prepare(ctx, next); err == nil {
-		t.Fatal("machine took a new transfer beside an inconsistent journal")
+	nd := preparedPut(t, e, next, []byte("next"))
+	if _, err := e.Commit(ctx, next, nd); err != nil {
+		t.Fatal("machine refused a new transfer beside one uncertain transfer", err)
+	}
+	var j *JournalError
+	for _, op := range []func() error{
+		func() error { _, err := e.Prepare(ctx, c); return err },
+		func() error { _, err := e.Commit(ctx, c, d); return err },
+		func() error { _, err := e.Release(ctx, c); return err },
+		func() error { _, err := e.Lookup(ctx, c); return err },
+	} {
+		if err := op(); !errors.As(err, &j) || j.Kind != JournalInconsistent || j.Entry != "commit.json" || j.TransferID != c.TransferID || !IsJournalRepair(err) {
+			t.Fatal("uncertain transfer not refused typed", err)
+		}
 	}
 	if got := strings.Join(names(t, dir), " "); got != "allocated.json intent.json prepared.json" || !exists(target) {
 		t.Fatal("uncertain commit not held", got)
+	}
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("published file changed", err)
 	}
 }
 

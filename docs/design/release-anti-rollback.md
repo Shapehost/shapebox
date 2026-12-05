@@ -161,7 +161,7 @@ The floor is the highest epoch that has run.
   lowering function (§3.3).
 - In the `migrations.Apply` transaction, after the schema check, the CP refuses to start if
   its compiled epoch is below the row (`below_security_floor`). If its epoch is higher, it
-  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:99`), so it
+  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:114`), so it
   makes the same check.
 - Every CP binary older than this migration already refuses the database by F11. That covers
   C4 for pre-mechanism releases.
