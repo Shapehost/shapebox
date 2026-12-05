@@ -748,6 +748,14 @@ func TestN3DiscardEmptyStartIntent(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"family-symlink", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			// A family exchanged with a symlink is never followed (SEC-86):
+			// the scan refuses instead of reading the target.
+			target := t.TempDir()
+			if e := os.Symlink(target, filepath.Join(m.p.Workspace, "persistent-guest-files-link")); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"other-intent-name", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
 			// Only persistent/<id>.intent.json is exempt, not the same leaf
 			// in another family.

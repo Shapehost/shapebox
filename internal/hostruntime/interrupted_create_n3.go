@@ -389,28 +389,40 @@ var emptyStartIntentMarkers = map[string]bool{restoreMarkerName: true, restorePr
 // guest, deletion, network-release and retained-disk directories) whose name
 // contains the operation id refuses, except persistent/<id>.intent.json
 // itself; so does a restore or import marker that names it. Restart lineage
-// is checked by the caller. Any unsafe or oversized entry refuses.
+// is checked by the caller. Any unsafe or oversized entry refuses. Like the
+// journal readers (SEC-86, journal_beneath_linux.go), it pins the workspace
+// once and lists and opens every family below that descriptor, never by
+// path.
 func emptyStartIntentAlone(workspace, id string) error {
 	if !operationPattern.MatchString(id) {
 		return ErrInvalid
 	}
-	root, e := emptyStartIntentReadDir(workspace)
+	fd, e := unix.Open(workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return e
 	}
-	for _, family := range root {
+	root := os.NewFile(uintptr(fd), workspace)
+	defer root.Close()
+	families, e := emptyStartIntentReadDir(root)
+	if e != nil {
+		return e
+	}
+	for _, family := range families {
 		name := family.Name()
 		if strings.Contains(name, id) {
 			return ErrRecoveryRequired
 		}
-		path := filepath.Join(workspace, name)
-		st, e := os.Lstat(path)
-		if e != nil {
-			return e
-		}
 		switch {
-		case st.Mode().IsDir():
-			entries, e := emptyStartIntentReadDir(path)
+		case family.Type()&os.ModeSymlink != 0:
+			// A family exchanged with a symlink is never followed.
+			return ErrRecoveryRequired
+		case family.IsDir():
+			dir, e := openJournalBeneath(root, name)
+			if e != nil {
+				return e
+			}
+			entries, e := emptyStartIntentReadDir(dir)
+			dir.Close()
 			if e != nil {
 				return e
 			}
@@ -424,10 +436,20 @@ func emptyStartIntentAlone(workspace, id string) error {
 				return ErrRecoveryRequired
 			}
 		case emptyStartIntentMarkers[name]:
-			if !st.Mode().IsRegular() || st.Size() > unpinnedEvidenceLimit*16 {
+			if !family.Type().IsRegular() {
 				return ErrRecoveryRequired
 			}
-			raw, e := os.ReadFile(path)
+			f, e := openJournalAt(root, name, unix.O_RDONLY|unix.O_NONBLOCK)
+			if e != nil {
+				return e
+			}
+			var st unix.Stat_t
+			if e = unix.Fstat(int(f.Fd()), &st); e != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size > unpinnedEvidenceLimit*16 {
+				f.Close()
+				return ErrRecoveryRequired
+			}
+			raw, e := io.ReadAll(io.LimitReader(f, unpinnedEvidenceLimit*16+1))
+			f.Close()
 			if e != nil {
 				return e
 			}
@@ -439,14 +461,9 @@ func emptyStartIntentAlone(workspace, id string) error {
 	return nil
 }
 
-// emptyStartIntentReadDir reads one directory, refusing more than
+// emptyStartIntentReadDir lists one open directory, refusing more than
 // emptyStartIntentDirLimit entries.
-func emptyStartIntentReadDir(path string) ([]os.DirEntry, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
+func emptyStartIntentReadDir(f *os.File) ([]os.DirEntry, error) {
 	entries, e := f.ReadDir(emptyStartIntentDirLimit + 1)
 	if e != nil && e != io.EOF {
 		return nil, e

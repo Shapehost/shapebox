@@ -629,7 +629,7 @@ func TestRebootInventoryCompletedRestartRetiredSource(t *testing.T) {
 	}
 }
 
-// TestRebootInventoryKernelIntent (N3 draft, LNX-18 (a)): a fresh create's
+// TestRebootInventoryKernelIntent (N3, LNX-18 (a)): a fresh create's
 // kernel intent is accepted only as history bound to its prepared record:
 // the same helper, boot and work directory, before preparation. Anything
 // else, and an interrupted create's intent with no prepared record, refuses.
