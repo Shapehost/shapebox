@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,79 @@ func TestSEC86JournalDirectoryChecksOnDescriptor(t *testing.T) {
 				if err := fx.Read(); err != nil {
 					t.Errorf("%s restored: %v", c.name, err)
 				}
+			}
+		})
+	}
+}
+
+// SEC-86: the node agent's journal repairs (the inboxes' pending-file
+// cleanup, the outboxes' unlinks, the qualification archive's rename, link
+// and staged unlink) act below the journal descriptor. The opened journal
+// is moved away and a directory holding the same names takes its path; each
+// operation must change the opened directory and leave the one at the path.
+func TestSEC86JournalRepairsActBelowDescriptor(t *testing.T) {
+	state := t.TempDir()
+	path := filepath.Join(state, "guest-execs")
+	write := func(dir string, names ...string) {
+		t.Helper()
+		for _, n := range names {
+			if err := os.WriteFile(filepath.Join(dir, n), []byte("sec86\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	exists := func(dir, name string) bool {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	for _, c := range []struct {
+		name string
+		op   func(*os.File) error
+		// opened and atPath are the names each directory must hold after
+		// the operation; both start with "a" and "c".
+		opened, atPath []string
+	}{
+		{"unlink", func(d *os.File) error { return unlinkJournalAt(d, "a") }, []string{"c"}, []string{"a", "c"}},
+		{"rename", func(d *os.File) error { return renameJournalAt(d, "a", "b") }, []string{"b", "c"}, []string{"a", "c"}},
+		{"link", func(d *os.File) error { return linkJournalAt(d, "a", "b") }, []string{"a", "b", "c"}, []string{"a", "c"}},
+		{"mkdir", func(d *os.File) error { return mkdirJournalAt(d, "b", 0o700) }, []string{"a", "b", "c"}, []string{"a", "c"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write(path, "a", "c")
+			dir, err := openCommandJournal(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			moved := filepath.Join(state, "opened-"+c.name)
+			if err = os.Rename(path, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write(path, "a", "c")
+			if err = c.op(dir); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range []struct {
+				dir  string
+				want []string
+			}{{moved, c.opened}, {path, c.atPath}} {
+				for _, n := range []string{"a", "b", "c"} {
+					if got, want := exists(d.dir, n), slices.Contains(d.want, n); got != want {
+						t.Errorf("%s: %s present %v, want %v", d.dir, n, got, want)
+					}
+				}
+			}
+			if err = os.RemoveAll(path); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
