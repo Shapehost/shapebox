@@ -134,8 +134,9 @@ func resolvesToRegister(from, cited string) bool {
 // (with any bare `:N` continuations) in docs. Each cited line or range must
 // exist and must not start or end on a blank line. For a single-line
 // citation, when the citation's table row or sentence names register row IDs
-// (SEC-01, CKP-114, D-06, in text, link text or a #sec-01 anchor), at least
-// one of them must appear on the cited register line. Ranges and citations
+// (SEC-01, CKP-114, D-06, in text, link text or a #sec-01 anchor), one of them
+// must be the ID the cited register row defines; a cited line that is not a
+// finding or decision row must hold one of them anywhere. Ranges and citations
 // with no ID nearby only get the line checks. It returns one message per
 // problem and the number of register citations seen.
 func checkRegisterRefs(register string, docs []doc) (problems []string, n int) {
@@ -177,9 +178,17 @@ func checkRegisterRefs(register string, docs []doc) (problems []string, n int) {
 					continue
 				}
 				target := reg[first-1]
+				// On a finding or decision row only the ID the row defines
+				// counts: neighbouring rows often link each other, so an ID
+				// anywhere on the line would let a shifted citation pass.
+				// Other lines (summaries, prose) match any ID on them.
 				onLine := map[string]bool{}
-				for _, id := range rowIDs(target, nil) {
-					onLine[id] = true
+				if def := registerRowRE.FindStringSubmatch(target); def != nil {
+					onLine[def[1]+def[2]] = true
+				} else {
+					for _, id := range rowIDs(target, nil) {
+						onLine[id] = true
+					}
 				}
 				matched := false
 				for _, id := range want {
@@ -193,7 +202,9 @@ func checkRegisterRefs(register string, docs []doc) (problems []string, n int) {
 					expected = "one of " + strings.Join(want, ", ")
 				}
 				found := "no row ID"
-				if ids := rowIDs(target, known); len(ids) > 0 {
+				if def := registerRowRE.FindStringSubmatch(target); def != nil {
+					found = "row " + def[1] + def[2]
+				} else if ids := rowIDs(target, known); len(ids) > 0 {
 					found = strings.Join(ids, ", ")
 				}
 				text := []rune(strings.TrimSpace(target))
@@ -288,7 +299,8 @@ func TestDatedReportsAreSkipped(t *testing.T) {
 
 func TestCheckRegisterRefs(t *testing.T) {
 	// Lines: 1 heading, 2 blank, 3 SEC-01, 4 SEC-02 (links SEC-10), 5 table
-	// separator, 6 D-06 (links OPS-14), 7 OPS-14, 8 summary, 9 SEC-10, 10 blank.
+	// separator, 6 D-06 (links OPS-14), 7 OPS-14, 8 summary (names SEC-01),
+	// 9 SEC-10, 10 blank.
 	register := strings.Join([]string{
 		"# Register",
 		"",
@@ -297,7 +309,7 @@ func TestCheckRegisterRefs(t *testing.T) {
 		"|---|---|",
 		"| D-06 | Capacity limits | [OPS-14](#ops-14) |",
 		`| <a name="ops-14"></a>**OPS-14** | no retention |`,
-		"39 findings.",
+		"39 findings; SEC-01 is the oldest.",
 		`| <a name="sec-10"></a>**SEC-10** | later row |`,
 		"",
 	}, "\n") + "\n"
@@ -317,18 +329,26 @@ func TestCheckRegisterRefs(t *testing.T) {
 		{name: "unknown IDs ignored", text: "M7-06, CKP-999 and F12 (`" + r + ":8`)."},
 		{name: "no ID, line only", text: "The summary (`" + r + ":8`) counts 39."},
 		{name: "range skips the ID check", text: "SEC-01 to SEC-02 (`" + r + ":3-4`)."},
-		{name: "ID anywhere on cited line", text: "SEC-10 (`" + r + ":4`)."},
+		{name: "ID anywhere on a line that is not a row", text: "SEC-01 is counted (`" + r + ":8`)."},
 		{name: "relative and bare paths", text: "SEC-01 (`../security/findings-register.md:3`, `findings-register.md:3`)."},
 		{name: "other files ignored", text: "SEC-01 (`docs/security/threat-model.md:9`, `:12`)."},
 		{
 			name: "wrong row in table",
 			text: "| F12 | OPS-14 | `" + r + ":4`, `docs/x.md:1` |",
-			want: []string{`:1 cites ` + r + `:4: expected OPS-14 on register line 4, found SEC-02, SEC-10 ("| <a name=\"sec-02\"></a>**SEC-02** | see [SEC-10](#sec-10) |")`},
+			want: []string{`:1 cites ` + r + `:4: expected OPS-14 on register line 4, found row SEC-02 ("| <a name=\"sec-02\"></a>**SEC-02** | see [SEC-10](#sec-10) |")`},
 		},
 		{
 			name: "prefix is not a match",
 			text: "SEC-01 (`" + r + ":9`).",
-			want: []string{`:1 cites ` + r + `:9: expected SEC-01 on register line 9, found SEC-10 ("| <a name=\"sec-10\"></a>**SEC-10** | later row |")`},
+			want: []string{`:1 cites ` + r + `:9: expected SEC-01 on register line 9, found row SEC-10 ("| <a name=\"sec-10\"></a>**SEC-10** | later row |")`},
+		},
+		{
+			name: "a row that only links the ID",
+			text: "SEC-10 (`" + r + ":4`). OPS-14 (`" + r + ":6`).",
+			want: []string{
+				`:1 cites ` + r + `:4: expected SEC-10 on register line 4, found row SEC-02 ("| <a name=\"sec-02\"></a>**SEC-02** | see [SEC-10](#sec-10) |")`,
+				`:1 cites ` + r + `:6: expected OPS-14 on register line 6, found row D-06 ("| D-06 | Capacity limits | [OPS-14](#ops-14) |")`,
+			},
 		},
 		{
 			name: "table separator",
@@ -338,12 +358,12 @@ func TestCheckRegisterRefs(t *testing.T) {
 		{
 			name: "multi-ID, none matches",
 			text: "OPS-14 or SEC-02 (`" + r + ":3`).",
-			want: []string{`:1 cites ` + r + `:3: expected one of OPS-14, SEC-02 on register line 3, found SEC-01 ("| <a name=\"sec-01\"></a>**SEC-01** | review not done |")`},
+			want: []string{`:1 cites ` + r + `:3: expected one of OPS-14, SEC-02 on register line 3, found row SEC-01 ("| <a name=\"sec-01\"></a>**SEC-01** | review not done |")`},
 		},
 		{
 			name: "continuation checked",
 			text: "SEC-01 (`" + r + ":3`, `:7`).",
-			want: []string{`:1 cites ` + r + `:7: expected SEC-01 on register line 7, found OPS-14 ("| <a name=\"ops-14\"></a>**OPS-14** | no retention |")`},
+			want: []string{`:1 cites ` + r + `:7: expected SEC-01 on register line 7, found row OPS-14 ("| <a name=\"ops-14\"></a>**OPS-14** | no retention |")`},
 		},
 		{
 			name: "blank, past the end, bad range",
