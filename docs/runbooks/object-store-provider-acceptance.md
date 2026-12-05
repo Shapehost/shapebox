@@ -194,7 +194,7 @@ tests on a fake tree only; none has run on any host:
   mismatch is `snapshot publication integrity mismatch`
   (`internal/snapshotexport/stream.go:12`). It is not a terminal state: the
   restore worker records the failure and retries
-  (`internal/nodeclient/publication_restore.go:456-472`). So "refused before a
+  (`internal/nodeclient/publication_restore.go:462-478`). So "refused before a
   machine is admitted" holds here only as "no import is sealed and no VMM is
   launched". On a node and control plane with SNP-56 (a) (owner answer to
   Q4) the restore then fails on its own: see the fourth consequence below.
@@ -210,21 +210,21 @@ tests on a fake tree only; none has run on any host:
     error. The first failure of an operation with a given class also prints
     `Publication restore failed: operation=<operation ID>
     class=integrity_mismatch attempt=1 retry_after=15s`
-    (`cmd/node-agent/publication_restore_report.go:15-22`,
-    `internal/nodeclient/publication_restore_failure.go:17-32`). The line
+    (`cmd/node-agent/publication_restore_report.go:17-27`,
+    `internal/nodeclient/publication_restore_failure.go:20-35`). The line
     holds no key, digest, backend setting or error text. Before: only the
     `Publication restore incomplete` line, and the cause was shown by the A6
     control (step 9) alone.
   - Each import retry reads the publication again from its first chunk, root
     disk first (`internal/snapshotexport/stream.go:159-193`), but a failed
     import of one operation is retried only after a backoff of 15 s that
-    doubles up to 10 min (`internal/nodeclient/publication_restore_failure.go:74-84`).
+    doubles up to 10 min (`internal/nodeclient/publication_restore_failure.go:85-95`).
     So in A6 step 6's 10 minutes the line repeats about six times, not every
     2 s. Before: every 2 s. `lw9-store.sh` tampers the first stored chunk of
     the root disk, so a retry stops at its first chunk read.
   - The worker handles the node's restores in operation-ID order, runs at
     most one import per pass, and goes on past a failing restore
-    (`internal/nodeclient/publication_restore.go:369-452`). A held `M6` (A6)
+    (`internal/nodeclient/publication_restore.go:371-458`). A held `M6` (A6)
     or A8b R1 no longer stops a later-sorted restore on lab02; an abort of the
     held restore is handled at the next pass, inside its backoff. Before: the
     worker returned at the first failure, so start no other publication
