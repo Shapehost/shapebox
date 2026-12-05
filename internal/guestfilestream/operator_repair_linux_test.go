@@ -663,3 +663,36 @@ func TestRepairReportDryRunBinding(t *testing.T) {
 		}
 	}
 }
+
+// The prune removes an operator-moved object only while it is the one its
+// evidence records: a replaced object keeps the transfer's quarantine and is
+// reported.
+func TestOperatorRepairPruneKeepsAReplacedObject(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	c := engineCommand("1", []byte("p"))
+	preparedPut(t, e, c, []byte("p"))
+	if err := os.WriteFile(filepath.Join(journalDir(root, c.TransferID), "stray"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mustRepair(t, e, repairOf(JournalFault{c.TransferID, "stray", JournalUnknownEntry}, repairRID, false))
+	if _, err := e.Release(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(root, QuarantineDirectory, c.TransferID, repairBase(RepairActionEntry, repairRID))
+	// Another object type under the same name. (A new file after the removal
+	// can reuse the inode number.)
+	if err := os.Remove(moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(moved, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var j *JournalError
+	if err := e.Sweep(ctx, time.Now().Add(QuarantineRetention+time.Hour)); !errors.As(err, &j) || j.Kind != JournalUnknownEntry {
+		t.Fatal("prune of a replaced object", err)
+	}
+	if !exists(moved) || !exists(moved+".json") {
+		t.Fatal("replaced object or its evidence pruned")
+	}
+}
