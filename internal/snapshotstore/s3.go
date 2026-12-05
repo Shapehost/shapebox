@@ -32,6 +32,7 @@ var (
 	ErrInvalid     = errors.New("invalid snapshot object-store configuration or request")
 	ErrUnavailable = errors.New("snapshot object store unavailable")
 )
+
 // expectContinueTimeout bounds the wait for a provider's 100 Continue before
 // a large PUT body is sent anyway (SNP-57).
 const expectContinueTimeout = time.Second

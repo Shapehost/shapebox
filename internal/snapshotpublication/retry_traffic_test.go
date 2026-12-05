@@ -153,40 +153,53 @@ func TestRetriedPublicationSkipsUploadOfVerifiedStoredChunks(t *testing.T) {
 // A stored object that does not read back exactly is never skipped: the PUT
 // is still attempted (it cannot overwrite) and the readback refuses it.
 func TestStoredChunkSkippedOnlyOnExactReadback(t *testing.T) {
-	for _, name := range []string{"corrupt", "short", "unreadable"} {
-		t.Run(name, func(t *testing.T) {
-			b, e, s, root, data, _ := retryFixture(t)
-			key := chunkKey(s.ProjectID, digest(root[:snapshotexport.ChunkBytes]))
-			stored := bytes.Clone(root[:snapshotexport.ChunkBytes])
-			switch name {
-			case "corrupt":
-				stored[100] ^= 1
-			case "short":
-				stored = stored[:len(stored)-1]
-			}
-			b.objects[key] = stored
-			if name == "unreadable" {
-				b.openHook = func(k string) (io.ReadCloser, error) {
-					if k == key {
-						return nil, errInjected
-					}
-					raw, ok := b.objects[k]
-					if !ok {
-						return nil, ErrNotFound
-					}
-					return io.NopCloser(bytes.NewReader(bytes.Clone(raw))), nil
+	for _, version := range []string{"v1", "v2"} {
+		for _, name := range []string{"corrupt", "short", "unreadable"} {
+			t.Run(version+"/"+name, func(t *testing.T) {
+				b, e, s, root, data, refuse := retryFixture(t)
+				*refuse = false // only the chunk can fail this publication
+				// Random bytes do not compress, so v2 stores this chunk raw at
+				// the same content-addressed key as v1.
+				key := chunkKey(s.ProjectID, digest(root[:snapshotexport.ChunkBytes]))
+				stored := bytes.Clone(root[:snapshotexport.ChunkBytes])
+				switch name {
+				case "corrupt":
+					stored[100] ^= 1
+				case "short":
+					stored = stored[:len(stored)-1]
 				}
-			}
-			_, err := e.Publish(context.Background(), s, publicationID, bytes.NewReader(root), bytes.NewReader(data))
-			if err == nil {
-				t.Fatal("publication accepted a stored chunk that does not read back exactly")
-			}
-			if b.chunkPuts == 0 || b.memoryBackend.puts[0] != key {
-				t.Fatal("chunk that failed readback was skipped without an upload attempt", b.memoryBackend.puts)
-			}
-			if !bytes.Equal(b.objects[key], stored) {
-				t.Fatal("stored object overwritten")
-			}
-		})
+				b.objects[key] = stored
+				if name == "unreadable" {
+					b.openHook = func(k string) (io.ReadCloser, error) {
+						if k == key {
+							return nil, errInjected
+						}
+						raw, ok := b.objects[k]
+						if !ok {
+							return nil, ErrNotFound
+						}
+						return io.NopCloser(bytes.NewReader(bytes.Clone(raw))), nil
+					}
+				}
+				var err error
+				if version == "v1" {
+					_, err = e.Publish(context.Background(), s, publicationID, bytes.NewReader(root), bytes.NewReader(data))
+				} else {
+					_, err = e.PublishV2(context.Background(), s, publicationID, snapshotexport.EncoderProfileV2, bytes.NewReader(root), bytes.NewReader(data))
+				}
+				if err == nil {
+					t.Fatal("publication accepted a stored chunk that does not read back exactly")
+				}
+				if b.chunkPuts == 0 || b.memoryBackend.puts[0] != key {
+					t.Fatal("chunk that failed readback was skipped without an upload attempt", b.memoryBackend.puts)
+				}
+				if !bytes.Equal(b.objects[key], stored) {
+					t.Fatal("stored object overwritten")
+				}
+				if _, ok := b.objects[manifestKey(s.ProjectID, publicationID)]; ok {
+					t.Fatal("manifest published over a chunk that does not read back exactly")
+				}
+			})
+		}
 	}
 }
