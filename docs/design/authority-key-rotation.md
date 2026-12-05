@@ -455,7 +455,7 @@ ready.
 - **Reload in place.** The helper re-reads `RuntimeTrust` on a typed local request from root,
   never from the node agent's UID. The helper's main socket admits only the agent's UID
   (`internal/localhelper/server.go:416`). The reload therefore goes on a root-only socket,
-  like the operator recovery socket (`internal/localhelper/operator_recovery.go:79`). A
+  like the operator recovery socket (`internal/localhelper/operator_recovery.go:84`). A
   tenant, a guest or a compromised node agent cannot trigger or shape it. (The one exception
   is the optional K7 promotion in §5.1. It is authorized by a signature, not by the caller.)
   The helper accepts the new document only if:
