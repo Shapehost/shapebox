@@ -68,6 +68,7 @@ const (
 	badPass    = "wrong-password-sec28"
 	adminEmail = "admin@sec28.test"
 	userEmail  = "victim@sec28.test"
+	knownEmail = "known%d@sec28.test"
 )
 
 var (
@@ -95,6 +96,7 @@ type world struct {
 	proxy      *proxy
 	adminPass  string
 	userPass   string
+	knownPass  string
 	admin      session
 	project    string
 	nodeCert   tls.Certificate
@@ -419,6 +421,13 @@ func (w *world) bootstrap() {
 	if st != 200 {
 		must(fmt.Errorf("status %d", st), "user create")
 	}
+	w.knownPass = "known-" + randomHex(12)
+	for k := 1; k <= 2; k++ {
+		st, _ = rawProxy(w.source(), http.MethodPost, "/v1/admin/users", map[string]any{"key": randomHex(16), "spec": map[string]string{"email": fmt.Sprintf(knownEmail, k)}, "password": w.knownPass}, &w.admin)
+		if st != 200 {
+			must(fmt.Errorf("status %d", st), "known user create")
+		}
+	}
 	// enroll one node for the node-bucket measurement
 	var ticket struct {
 		Token string `json:"token"`
@@ -497,7 +506,6 @@ func loginLike(src, path string, body map[string]string) (result, session) {
 	bk, _ := strconv.Atoi(resp.Header.Get("Sec28-Backend"))
 	return result{status: resp.StatusCode, err: parsed.Error, latency: time.Since(start), backend: bk, retry: resp.Header.Get("Retry-After")}, s
 }
-
 
 // loginPinned sends one password login from src, pinned to backend pin (0 = round-robin).
 func loginPinned(src, email, password string, pin int) result {
@@ -889,6 +897,66 @@ func (w *world) scenarios() []outcome {
 		})
 		o := outcome{Name: "P5 node (one node certificate)", Class: "node", Tier: "per-process", Topology: "one enrolled node, 2400 mTLS POST /v1/nodes/commands/lifecycle-priority (malformed body, 400 after the charge), direct round-robin over the backends, 12 concurrent", ElapsedS: el, Burst: 200, PerSecond: 50}
 		summarize(&o, rs, is429("rate_limited:node"), n)
+		return []outcome{o}
+	})
+
+	// P7 known-address login reserve during a distributed login flood. User k
+	// completes one login from its own address pinned to backend k, so only
+	// that process records the (account, address) pair. Then every backend's
+	// login global ceiling is flooded and each user tries the right password
+	// from the same address on every backend.
+	add("login_reserve", func() []outcome {
+		w.settle(10 * time.Second)
+		home := map[int]string{1: w.source(), 2: w.source()}
+		var learn []result
+		for k := 1; k <= 2; k++ {
+			learn = append(learn, loginPinned(home[k], fmt.Sprintf(knownEmail, k), w.knownPass, k))
+		}
+		stop := make(chan struct{})
+		var flood atomic.Int64
+		var wg sync.WaitGroup
+		for b := 1; b <= n; b++ {
+			for j := 0; j < 2; j++ {
+				wg.Add(1)
+				go func(b int) {
+					defer wg.Done()
+					for {
+						select {
+						case <-stop:
+							return
+						default:
+						}
+						loginPinned(w.source(), "flood-"+randomHex(6)+"@sec28.test", badPass, b)
+						flood.Add(1)
+					}
+				}(b)
+			}
+		}
+		time.Sleep(2 * time.Second)
+		var rs []result
+		var names []string
+		start := time.Now()
+		for k := 1; k <= 2; k++ {
+			for b := 1; b <= n; b++ {
+				r := loginPinned(home[k], fmt.Sprintf(knownEmail, k), w.knownPass, b)
+				rs = append(rs, r)
+				names = append(names, fmt.Sprintf("user %d (learned on backend %d) via backend %d: %d %s", k, k, b, r.status, r.err))
+				time.Sleep(300 * time.Millisecond)
+			}
+		}
+		el := time.Since(start).Seconds()
+		close(stop)
+		wg.Wait()
+		o := outcome{Name: "P7 known-address login reserve under flood", Class: "login_reserve", Tier: "per-process", Topology: fmt.Sprintf("2 users each logged in once from their own address on one backend (learn statuses %d, %d); then every backend's login global ceiling flooded (2 in flight per backend, %d flood attempts) and each user tried the right password from the same address on each backend", learn[0].status, learn[1].status, flood.Load()), ElapsedS: el, Burst: 0, PerSecond: 0, Note: strings.Join(names, "; ")}
+		summarize(&o, rs, is429("try_later"), n)
+		o.Verdict = "reserve admitted only where the pair was learned"
+		for i, r := range rs {
+			k, b := i/n+1, i%n+1
+			if (k == b) != (r.status == 200) {
+				o.Verdict = "UNEXPECTED: see note"
+			}
+		}
+		w.settle(10 * time.Second)
 		return []outcome{o}
 	})
 
