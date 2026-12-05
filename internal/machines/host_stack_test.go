@@ -44,6 +44,7 @@ func TestNodeMaintenanceHostStackAssessment(t *testing.T) {
 			maintenanceMachine("suspended", "suspended", false, &NodeMaintenanceCheckpoint{ID: "a", State: "suspended"}),
 			maintenanceMachine("retryable", "suspended", false, &NodeMaintenanceCheckpoint{ID: "b", State: "resume_retryable"}),
 			maintenanceMachine("stranded", "suspended", false, &NodeMaintenanceCheckpoint{ID: "c", State: "suspended", Stranded: true}),
+			maintenanceMachine("rebooted", "suspended", false, &NodeMaintenanceCheckpoint{ID: "g", State: "suspended", Stranded: true, sourceBootEnded: true}),
 			maintenanceMachine("resuming", "resuming", false, &NodeMaintenanceCheckpoint{ID: "d", State: "resuming"}),
 			maintenanceMachine("discovering", "running", false, &NodeMaintenanceCheckpoint{ID: "e", State: "discovering"}),
 			maintenanceMachine("refused", "resume_refused", false, &NodeMaintenanceCheckpoint{ID: "f", State: "suspended"}),
@@ -69,6 +70,8 @@ func TestNodeMaintenanceHostStackAssessment(t *testing.T) {
 		expect("suspended", []string{ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, reason})
 		expect("retryable", []string{ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, reason})
 		expect("stranded", []string{ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, reason, RefuseCheckpointIncompatible})
+		// CKP-109: after a reboot restoring the stack cannot help either.
+		expect("rebooted", []string{ChoiceDelete}, []string{RefuseRAMCheckpointRelocation, reason, RefuseCheckpointIncompatible})
 		expect("resuming", []string{ChoiceWait}, []string{RefuseCheckpointInProgress, reason})
 		// A running machine keeps running but is not offered a suspension:
 		// a new RAM checkpoint on this stack would be held too.
@@ -78,7 +81,7 @@ func TestNodeMaintenanceHostStackAssessment(t *testing.T) {
 		expect("refused", []string{ChoiceExplicitRecovery, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, RefuseRecoveryPending})
 		expect("stopped", []string{ChoiceSnapshotPublishRestore, ChoiceDelete, ChoiceWait}, []string{})
 		h := plan.HostStack
-		if !slices.Equal(h.AffectedMachines, []string{"suspended", "retryable", "stranded", "resuming"}) || !slices.Equal(h.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceDisarm, HostStackChoiceColdRestart, HostStackChoiceRequalify}) {
+		if !slices.Equal(h.AffectedMachines, []string{"suspended", "retryable", "stranded", "rebooted", "resuming"}) || !slices.Equal(h.Choices, []string{HostStackChoiceRestore, HostStackChoiceDrain, HostStackChoiceDisarm, HostStackChoiceColdRestart, HostStackChoiceRequalify}) {
 			t.Fatal("node host stack", reason, h)
 		}
 		// Held machines carry the reason into the upgrade preflight; the
@@ -88,7 +91,7 @@ func TestNodeMaintenanceHostStackAssessment(t *testing.T) {
 		}
 		// Re-assessment is idempotent.
 		assessNodeMaintenance(&plan)
-		if len(plan.HostStack.AffectedMachines) != 4 || len(plan.HostStack.Choices) != 5 {
+		if len(plan.HostStack.AffectedMachines) != 5 || len(plan.HostStack.Choices) != 5 {
 			t.Fatal("re-assessment accumulated", plan.HostStack)
 		}
 	}

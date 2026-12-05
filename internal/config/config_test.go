@@ -214,3 +214,63 @@ func TestOutboxAlertTableBytesValidation(t *testing.T) {
 		}
 	}
 }
+
+// BRW-05: session_record_retention_seconds is optional (zero keeps 30 days);
+// an explicit value must lie in one day..one year, and the key round-trips
+// through the strict loader.
+func TestSessionRecordRetentionValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key"}
+	for _, ok := range []int64{0, 86400, 30 * 86400, 365 * 86400} {
+		c.SessionRecordRetentionSeconds = ok
+		if err := c.Validate(); err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, bad := range []int64{-1, 1, 86399, 365*86400 + 1} {
+		c.SessionRecordRetentionSeconds = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	dir := t.TempDir()
+	for value, want := range map[string]int64{"": 0, `,"session_record_retention_seconds":604800`: 604800} {
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load(path)
+		if err != nil || loaded.SessionRecordRetentionSeconds != want {
+			t.Fatal(value, loaded.SessionRecordRetentionSeconds, err)
+		}
+	}
+}
+
+// SNP-06/SNP-13 S3: publication_collector_holders is optional and opt-in.
+// Only "off" (the default, also "") and "enforce" are accepted, and the key
+// round-trips through the strict loader.
+func TestPublicationCollectorHoldersValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key"}
+	for _, ok := range []string{"", "off", "enforce"} {
+		c.PublicationCollectorHolders = ok
+		if err := c.Validate(); err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, bad := range []string{"on", "Enforce", "enforce ", "true", "dry-run"} {
+		c.PublicationCollectorHolders = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	dir := t.TempDir()
+	for value, want := range map[string]string{"": "", `,"publication_collector_holders":"enforce"`: "enforce"} {
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load(path)
+		if err != nil || loaded.PublicationCollectorHolders != want {
+			t.Fatal(value, loaded.PublicationCollectorHolders, err)
+		}
+	}
+}

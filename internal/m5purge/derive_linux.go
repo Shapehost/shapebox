@@ -424,7 +424,8 @@ func deriveLabCopy(t *Teardown, settled map[string]Inventory, la m3teardown.LabA
 		r, ok := labInv[k]
 		base := filepath.Base(k)
 		img := (strings.HasPrefix(k, cand) && (base == "root.ext4" || base == "data.ext4")) ||
-			(t.Abandon != "" && strings.HasPrefix(k, t.Install.M5.Abandon.Quarantine+"/fleet/"+t.Install.M5.Abandon.Owner+"/") && (base == "root.ext4" || base == "data.ext4" || base == "memory.bin"))
+			(t.Abandon != "" && strings.HasPrefix(k, t.Install.M5.Abandon.Quarantine+"/fleet/"+t.Install.M5.Abandon.Owner+"/") && (base == "root.ext4" || base == "data.ext4" || base == "memory.bin")) ||
+			k == launchMemory(t)
 		if !ok || r.Kind != "file" || r.SHA256 != v || !hexPin.MatchString(v) || !img {
 			return nil, fmt.Errorf("teardown lab archive verified-in-place path is not a settled guest or candidate image: %s", k)
 		}
@@ -467,7 +468,30 @@ func deriveLabCopy(t *Teardown, settled map[string]Inventory, la m3teardown.LabA
 	if labDigest(labWant) != t.LabArchive.SHA256 || files != la.Files || dirs != la.Dirs || size != la.Bytes {
 		return nil, errors.New("the settled lab filesystem less the verified-in-place images does not derive the receipt's lab archive")
 	}
+	// The required lab files (m-d): each a regular file of the copy as
+	// r4's records give it, so plan and apply can require it live.
+	if x := t.Exact; x != nil {
+		for _, rel := range x.RequiredLabFiles {
+			if r, ok := labWant[rel]; !ok || r.Kind != "file" {
+				return nil, fmt.Errorf("required lab file %s/%s/%s is not a regular file in the teardown's settled record", AnchorsOf(t.Archive())[3], labFS, rel)
+			}
+			tb.LabRequired = append(tb.LabRequired, rel)
+		}
+	}
 	return labWant, nil
+}
+
+// launchMemory is the transition launch's target jail memory copy (r4
+// m5_abandon_transition.go targetPayload "checkpoint-memory.bin"), which r4
+// verifies in place below the quarantine and never copies; "" when the
+// abandon shape has no transition launch.
+func launchMemory(t *Teardown) string {
+	a := t.Install.M5.Abandon
+	if a == nil || a.Launch == nil {
+		return ""
+	}
+	op := a.Launch.Op
+	return a.Quarantine + "/fleet/" + a.Owner + "/persistent-disks/" + op + "/jails/firecracker/" + op + "/root/checkpoint-memory.bin"
 }
 
 // checkLossShape requires the receipt's lab filesystem record to be the

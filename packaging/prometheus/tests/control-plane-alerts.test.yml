@@ -124,6 +124,37 @@ tests:
         alertname: AgentsCloudCheckpointRetirementStuck
         exp_alerts: []
 
+  # A suspend stuck past five minutes fires (CKP-105); a short one or none
+  # (0) never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_suspending_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 30+30x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AgentsCloudCheckpointSuspendUnsettled
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AgentsCloudCheckpointSuspendUnsettled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A checkpoint has been suspending for over five minutes"
+              description: "The oldest suspending checkpoint is 10m 0s old; a suspend grant lasts 30 s. Its suspend failed after the helper's intent, so the guest may be paused and every hold stays charged (CKP-105)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendunsettled"
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_suspending_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AgentsCloudCheckpointSuspendUnsettled
+        exp_alerts: []
+
   # A revocation fires once and resolves by itself: a node revoked on purpose
   # does not page forever.
   - interval: 30s

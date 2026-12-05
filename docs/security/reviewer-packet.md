@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:526`). The threat model
+  model not done" (`docs/security/findings-register.md:535`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: not named yet. Decisions brief item 8 recommends "Name a reviewer and a
@@ -24,11 +24,11 @@ outcomes in the [findings register](findings-register.md), the
 ## 1. What the review is asked to produce
 
 1. A pass over the [threat model](threat-model.md) against its §8 checklist
-   (`docs/security/threat-model.md:307-315`). §9.5 maps each checklist line to
+   (`docs/security/threat-model.md:308-316`). §9.5 maps each checklist line to
    its evidence and to what is still open.
 2. Answers to the security-design questions that wait on a reviewer:
    - the multi-generation reboot contract, Q1–Q11
-     (`docs/design/multi-generation-reboot-contract.md:1097-1115`). Its steps 3
+     (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
      (`docs/design/checkpoint-damaged-recovery.md:514-555`; brief S5);
@@ -68,7 +68,7 @@ which the review gives input but does not decide.
 | Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:402`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
-| Preview origin | `internal/previewgateway/gateway.go:127` (`ServeHTTP`) | B8 rows of the threat model |
+| Preview origin | `internal/previewgateway/gateway.go:134` (`ServeHTTP`) | B8 rows of the threat model |
 | Metrics listeners | `internal/metrics/http.go:48` (`ValidateListen`) | B11 rows |
 | Host paths built by the helper | [host path inventory](host-path-inventory.md) | `TestHostPathInventoryGuard` (`internal/hostpath`) |
 
@@ -183,15 +183,20 @@ input is requested where a design asks for it.
 
 The brief's N2 (SEC-59, SEC-75; `:229-231`) is not marked [SEC], but it
 changes deny-probe evidence and guest flow limits. The threat model lists
-SEC-59 as §5 item 19.
+SEC-59 as §5 item 19. SEC-59 no longer waits on an accept-or-`icmp_error_drops`
+decision: the coordinator chose option B on 3 December 2026 and
+[#894](https://github.com/ccycv/agents-cloud/pull/894) fixed it in source on
+the integration branch without a policy or fingerprint change. REV_S5 does not
+contain the fix and keeps the earlier guidance (the allow-probe retry opt-in
+stays off).
 
 ## 6. Open accepted risks
 
-49 register rows have the status `accepted-risk-proposed`; 27 of them are in
+51 register rows have the status `accepted-risk-proposed`; 28 of them are in
 the security category. None is accepted. The register summary
 (`docs/security/findings-register.md:92`), its human-decision table
 (`docs/security/findings-register.md:206`) and the decisions brief
-(`docs/decisions-brief.md:400`) all count 49. The brief's table used to list
+(`docs/decisions-brief.md:400`) all count 51. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
@@ -206,13 +211,13 @@ recommendations below are the brief's (`docs/decisions-brief.md:398-412`).
 | Design confirmations | [SEC-35](findings-register.md#sec-35), [SEC-36](findings-register.md#sec-36), [SEC-37](findings-register.md#sec-37), [BRW-41](findings-register.md#brw-41), [REL-13](findings-register.md#rel-13), [LNX-06](findings-register.md#lnx-06), [LNX-07](findings-register.md#lnx-07), [SNP-36](findings-register.md#snp-36), [SNP-37](findings-register.md#snp-37), [AND-05](findings-register.md#and-05), [OPS-23](findings-register.md#ops-23), [OPS-24](findings-register.md#ops-24), [INS-21](findings-register.md#ins-21), [INS-22](findings-register.md#ins-22) | Confirm as designed |
 | Tenant-visible residuals | [BRW-30](findings-register.md#brw-30), [SNP-34](findings-register.md#snp-34), [BRW-32](findings-register.md#brw-32), [BRW-33](findings-register.md#brw-33), [BRW-35](findings-register.md#brw-35), [BRW-36](findings-register.md#brw-36), [BRW-37](findings-register.md#brw-37), [BRW-38](findings-register.md#brw-38), [BRW-39](findings-register.md#brw-39) | Accept and add a tenant-facing limitations page |
 | Needs a small action | [BRW-31](findings-register.md#brw-31) | Fix instead of accepting (open PR [#772](https://github.com/ccycv/agents-cloud/pull/772)) |
-| Other | [SNP-33](findings-register.md#snp-33), [SNP-35](findings-register.md#snp-35), [CKP-29](findings-register.md#ckp-29), [CKP-38](findings-register.md#ckp-38), [BRW-28](findings-register.md#brw-28), [OPS-22](findings-register.md#ops-22), [LAB-26](findings-register.md#lab-26), [LAB-28](findings-register.md#lab-28), [LAB-29](findings-register.md#lab-29) | Per brief S6, S7, A2 and O4; the LAB rows are lab-only |
+| Other | [SNP-33](findings-register.md#snp-33), [SNP-35](findings-register.md#snp-35), [CKP-29](findings-register.md#ckp-29), [CKP-38](findings-register.md#ckp-38), [BRW-28](findings-register.md#brw-28), [OPS-22](findings-register.md#ops-22), [LAB-26](findings-register.md#lab-26), [LAB-28](findings-register.md#lab-28), [LAB-29](findings-register.md#lab-29), [SEC-89](findings-register.md#sec-89), [CKP-116](findings-register.md#ckp-116) | Per brief S6, S7, A2 and O4; the LAB rows are lab-only; SEC-89 is the owner's choice between accepting and restricting to platform administrators; CKP-116 is the owner's choice between accepting it as not reachable and adding the verifier dispatch now |
 | Not an acceptance item | [CKP-37](findings-register.md#ckp-37) | Needs a fresh installed transition acceptance |
 
 ## 7. Lab runs the review depends on
 
 §8 of the threat model names §5 items 1, 3 and 4 as needing lab hosts
-(`docs/security/threat-model.md:311`). Two lab windows cover most of them,
+(`docs/security/threat-model.md:312`). Two lab windows cover most of them,
 LW6 and LW10. Neither has run. Both come after the current M5 lab cycle: the
 lab plan starts every LW window after M5 W6 ([lab evidence plan](../lab-evidence-plan.md),
 "Inputs and assumptions"). Item 4's node CA part, the drill of the interim

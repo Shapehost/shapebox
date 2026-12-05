@@ -102,13 +102,22 @@ type Client struct {
 	publicationTransfer       publicationTransferGate
 	publicationRestoreMu      sync.Mutex
 	publicationRestoreRuntime PublicationRestoreRuntime
-	publicationMu             sync.Mutex
-	publicationBackend        publicationBackendSettings
-	publicationMultipartSweep time.Time // guarded by publicationMu
+	// publicationRestoreFailures and publicationRestoreClock are guarded by
+	// publicationRestoreMu; the clock is a test seam (nil in production).
+	publicationRestoreFailures map[string]*publicationRestoreFailureRecord
+	publicationRestoreClock    func() time.Time
+	publicationMu              sync.Mutex
+	publicationBackend         publicationBackendSettings
+	publicationMultipartSweep  time.Time // guarded by publicationMu
 	// publicationRetireRefused remembers, per publication, when the control
 	// plane last refused to retire its journal record (guarded by
 	// publicationMu). It only spaces out retries; it is never authority.
 	publicationRetireRefused map[string]time.Time
+	// publicationPublishFailures spaces out byte publication retries per
+	// publication (SNP-57); publicationPublishClock is a test seam (nil in
+	// production). Both are guarded by publicationMu and never authority.
+	publicationPublishFailures map[string]*publicationPublishFailureRecord
+	publicationPublishClock    func() time.Time
 	// publicationJournalObserved is the journal size and the number of
 	// records whose retirement the control plane refused within the retry
 	// interval, as of the last publication poll (nil before it). It is read
@@ -156,6 +165,9 @@ type Client struct {
 	// vmmExits remembers each operation's last dead-VMM report (INS-40),
 	// guarded by lifecycleMu; it only suppresses repeats.
 	vmmExits map[string]vmmExitAttempt
+	// desiredSuspendedRunning rate-limits the CKP-111 log of a runtime still
+	// running under desired 'suspended', guarded by mu.
+	desiredSuspendedRunning map[string]desiredSuspendedRunning
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
 	// holding one listed below it. The worker locks above (publicationRestoreMu,

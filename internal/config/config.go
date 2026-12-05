@@ -31,11 +31,22 @@ type Config struct {
 	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
 	// Zero selects the default; explicit values must stay within store bounds.
 	PublicationRetentionGraceSeconds int64 `json:"publication_retention_grace_seconds,omitempty"`
+	// PublicationCollectorHolders is the collector holder mode (SNP-06/SNP-13
+	// S3, docs/design/publication-credential-holders.md §3.2): "off" (the
+	// default, also selected by "") records holders and reports but changes
+	// no selection; "enforce" hands out, keeps and reassigns collection only
+	// to an eligible collector holder and never falls back to another node.
+	PublicationCollectorHolders string `json:"publication_collector_holders,omitempty"`
 	// ExecJobMaxRuntimeSeconds caps the max_runtime_ms a long-running guest
 	// exec job may request. Zero selects one hour; explicit values must lie in
 	// 60..21600 (the guest protocol ceiling is six hours).
-	ExecJobMaxRuntimeSeconds int64  `json:"exec_job_max_runtime_seconds,omitempty"`
-	ExecutionSigningKeyFile  string `json:"execution_signing_key_file,omitempty"`
+	ExecJobMaxRuntimeSeconds int64 `json:"exec_job_max_runtime_seconds,omitempty"`
+	// SessionRecordRetentionSeconds is how long an ended terminal, desktop,
+	// file-transfer or preview record is kept before it is pruned into a
+	// tombstone (BRW-05, docs/session-record-retention.md). Zero selects 30
+	// days; explicit values must lie in 86400..31536000 (one day to one year).
+	SessionRecordRetentionSeconds int64  `json:"session_record_retention_seconds,omitempty"`
+	ExecutionSigningKeyFile       string `json:"execution_signing_key_file,omitempty"`
 	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
 	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
 	// the action fails with a retryable 503 and rolls back. Zero (the
@@ -146,6 +157,9 @@ func (c Config) Validate() error {
 	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
 		return errors.New("publication retention grace must be between one hour and one year")
 	}
+	if c.PublicationCollectorHolders != "" && c.PublicationCollectorHolders != "off" && c.PublicationCollectorHolders != "enforce" {
+		return errors.New(`publication collector holders must be "off" or "enforce"`)
+	}
 	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
 		return errors.New("audit head lock timeout must be between 100 and 60000 ms")
 	}
@@ -154,6 +168,9 @@ func (c Config) Validate() error {
 	}
 	if c.ExecJobMaxRuntimeSeconds != 0 && (c.ExecJobMaxRuntimeSeconds < 60 || c.ExecJobMaxRuntimeSeconds > 21600) {
 		return errors.New("exec job maximum runtime must be between 60 and 21600 seconds")
+	}
+	if c.SessionRecordRetentionSeconds != 0 && (c.SessionRecordRetentionSeconds < 86400 || c.SessionRecordRetentionSeconds > 365*86400) {
+		return errors.New("session record retention must be between 86400 and 31536000 seconds")
 	}
 
 	if len(c.ExecutionRetiredPublicKeys) > 0 {

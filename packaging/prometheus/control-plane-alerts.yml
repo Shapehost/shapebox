@@ -249,6 +249,17 @@ groups:
           description: "The oldest admitted retirement that is neither completed nor refused is {{ $value | humanizeDuration }} old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
           runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointretirementstuck
 
+      - alert: AgentsCloudCheckpointSuspendUnsettled
+        expr: agents_cloud_checkpoint_suspending_oldest_age_seconds > 300
+        for: 1m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "A checkpoint has been suspending for over five minutes"
+          description: "The oldest suspending checkpoint is {{ $value | humanizeDuration }} old; a suspend grant lasts 30 s. Its suspend failed after the helper's intent, so the guest may be paused and every hold stays charged (CKP-105)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointsuspendunsettled
+
       - alert: AgentsCloudRevokedNodeHoldsCharged
         expr: sum by (job, instance) (agents_cloud_storage_holds_revoked_node) > 0
         for: 15m
@@ -279,7 +290,7 @@ groups:
           component: control-plane
         annotations:
           summary: "{{ $value }} publication tombstone(s) are stranded"
-          description: "Their collector is revoked, silent or reports another destination identity, so the collection hand-out will not give them out."
+          description: "Their collector is revoked, silent or reports another destination identity, or (with publication_collector_holders enforce) is not an eligible collector holder, so the collection hand-out will not give them out."
           runbook_url: docs/runbooks/alerts.md#agentscloudpublicationtombstonesstranded
 
       - alert: AgentsCloudPublicationCancellationsRefused

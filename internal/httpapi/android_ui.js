@@ -13,6 +13,14 @@ export function androidForkDisclosureText(d) {
   if (!d || d.version !== 1 || typeof d.summary !== "string" || !d.summary || d.summary.length > 2048 || !Array.isArray(d.copied) || !Array.isArray(d.reset)) return "Fork disclosure unavailable: assume a fork copies all app data, Android identifiers and app credentials.";
   return d.summary;
 }
+// A typed pre-install refusal: the API's android_refusal must agree with the
+// guest's typed result, and nothing may be reported as installed.
+export function androidInstallRefusalText(record, decoded) {
+  const r = record?.android_refusal;
+  if (!r && !decoded?.refusal) return null;
+  if (!r || r.code !== "apk_native_abi_unsupported" || decoded?.refusal !== r.code || r.installed !== false || decoded.installed_sha256 || typeof r.message !== "string" || !r.message || r.message.length > 1024 || r.package !== decoded.package || !Array.isArray(r.apk_native_abis) || r.apk_native_abis.length === 0 || r.apk_native_abis.join() !== (decoded.apk_native_abis || []).join()) throw Error("Install refusal mismatch");
+  return "Install refused (" + r.code + "): " + r.message;
+}
 export class AndroidUI {
   constructor({ root, api, project, machine, onDisplayChange, limitations, forkDisclosure }) {
     this.onDisplayChange=onDisplayChange; this.display=null;
@@ -107,6 +115,10 @@ export class AndroidUI {
     if (this.pending.action === "uninstall") {
       if (decoded.package !== this.pending.package || !decoded.binding || Object.keys(this.pending.binding).some(k => decoded.binding[k] !== this.pending.binding[k])) throw Error("Uninstalled package identity mismatch");
       for (const option of [...this.packages.options]) if (option.value === decoded.package) option.remove();
+    }
+    if (this.pending.action === "install") {
+      const refusal = androidInstallRefusalText(r, decoded);
+      if (refusal) { this.status.textContent = refusal; this.pending = null; this.operationID = null; return; }
     }
     if (this.pending.action === "list") {
       this.packages.replaceChildren(); for (const p of decoded.packages || []) { const option = document.createElement("option"); option.value = p; option.textContent = p; this.packages.append(option); }

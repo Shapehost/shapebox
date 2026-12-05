@@ -1617,7 +1617,7 @@
     {
       "id": 37,
       "type": "timeseries",
-      "title": "Publication tombstones and refused cancellations",
+      "title": "Publication tombstones, refused cancellations and credential rotation due",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1652,6 +1652,15 @@
           },
           "expr": "sum by (reason) (agents_cloud_publication_cancellations_refused{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "refused {{reason}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(agents_cloud_publication_credential_rotation_due{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "credential rotation due"
         }
       ],
       "options": {
@@ -2468,6 +2477,59 @@
         }
       },
       "description": "Seconds since the last ANALYZE or autoanalyze of the table: how old the row estimate is. Absent when never analyzed."
+    },
+    {
+      "id": 58,
+      "type": "timeseries",
+      "title": "Suspends unsettled",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 152
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_checkpoint_suspending_oldest_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} / 60",
+          "legendFormat": "oldest suspending (minutes)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_checkpoint_suspend_failures_recorded{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "typed suspend failures"
+        }
+      ],
+      "description": "AgentsCloudCheckpointSuspendUnsettled",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     }
   ]
 }

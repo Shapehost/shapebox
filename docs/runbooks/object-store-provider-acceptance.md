@@ -39,7 +39,7 @@ The delegate records each answer verbatim and stops if one is missing.
 - **Node destinations** must be HTTPS unless they are loopback HTTP with
   `allow_loopback_http`, and only `scope: "local"` may use loopback HTTP
   (`internal/publicationconfig/config.go:61`; the endpoint rule is
-  `internal/snapshotstore/s3.go:95-100`). A provider VM is therefore
+  `internal/snapshotstore/s3.go:100-105`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
   which replaces the system roots (`internal/publicationconfig/config.go:37-45`).
 - **The contract tests** accept only an `http://127.0.0.1:` endpoint
@@ -103,7 +103,7 @@ loopback next to its TLS listener, P1 waits for the source change.
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
    (`internal/nodeclient/client.go:62`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:264`). This is
+   `publication_reconciliation` (`internal/nodeclient/client.go:269`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
@@ -187,35 +187,47 @@ tests on a fake tree only; none has run on any host:
 
 - **A6.** Restore admission is a control-plane transaction that never reads
   the store. It inserts a `pending` machine, its reservation and the restore
-  reference (`internal/machines/publication_restore.go:282-303`). The node
+  reference (`internal/machines/publication_restore.go:283-304`). The node
   then authenticates the manifest pin before it creates scratch files, and
   checks every chunk digest while it writes scratch, before the helper seals
-  the import (`internal/nodeclient/publication_restore.go:247-289`). A digest
+  the import (`internal/nodeclient/publication_restore.go:247-293`). A digest
   mismatch is `snapshot publication integrity mismatch`
   (`internal/snapshotexport/stream.go:12`). It is not a terminal state: the
-  restore worker returns the error and retries every 2 s
-  (`internal/nodeclient/publication_restore.go:413-429`). So "refused before a
+  restore worker records the failure and retries
+  (`internal/nodeclient/publication_restore.go:456-472`). So "refused before a
   machine is admitted" holds here only as "no import is sealed and no VMM is
   launched; the machine stays `pending` until `publication-restore-abort`".
   See owner question Q4 and [SNP-56](../security/findings-register.md#snp-56).
-  Three consequences shape A6 and A8b:
-  - The error text is never logged. The worker's error callback takes no
-    error, so the node journal shows only `Publication restore incomplete;
-    retaining exact import identity and reservations` on each failed pass
-    (`cmd/node-agent/main.go:476-478`, `cmd/node-agent/metrics.go:174-181`).
-    That a held restore was held by the tamper is shown by the A6 control
-    (step 9), not by the journal.
-  - Each retry reads the publication again from its first chunk, root disk
-    first (`internal/snapshotexport/stream.go:159-193`). `lw9-store.sh`
-    therefore tampers the first stored chunk of the root disk, so a retry
-    stops at its first chunk read.
-  - The worker handles the node's restores in operation-ID order and returns
-    at the first that fails (`internal/nodeclient/publication_restore.go:383-409`).
-    While `M6` (A6) or A8b's R1 is held, a restore on lab02 whose operation
-    ID sorts after it does not progress. Start no other publication restore
-    on lab02 until the held one is aborted.
+  Three consequences shape A6 and A8b. Each names the node agent's behaviour
+  since [#932](https://github.com/ccycv/agents-cloud/pull/932) (SNP-56 (b)
+  and (c)); a node built before it behaves as the "Before" note says:
+  - The cause is logged once, typed and without error text. Each failed pass
+    still prints `Publication restore incomplete; retaining exact import
+    identity and reservations` and counts a `worker="publication_restore"`
+    error. The first failure of an operation with a given class also prints
+    `Publication restore failed: operation=<operation ID>
+    class=integrity_mismatch attempt=1 retry_after=15s`
+    (`cmd/node-agent/publication_restore_report.go:15-22`,
+    `internal/nodeclient/publication_restore_failure.go:17-32`). The line
+    holds no key, digest, backend setting or error text. Before: only the
+    `Publication restore incomplete` line, and the cause was shown by the A6
+    control (step 9) alone.
+  - Each import retry reads the publication again from its first chunk, root
+    disk first (`internal/snapshotexport/stream.go:159-193`), but a failed
+    import of one operation is retried only after a backoff of 15 s that
+    doubles up to 10 min (`internal/nodeclient/publication_restore_failure.go:74-84`).
+    So in A6 step 6's 10 minutes the line repeats about six times, not every
+    2 s. Before: every 2 s. `lw9-store.sh` tampers the first stored chunk of
+    the root disk, so a retry stops at its first chunk read.
+  - The worker handles the node's restores in operation-ID order, runs at
+    most one import per pass, and goes on past a failing restore
+    (`internal/nodeclient/publication_restore.go:369-452`). A held `M6` (A6)
+    or A8b R1 no longer stops a later-sorted restore on lab02; an abort of the
+    held restore is handled at the next pass, inside its backoff. Before: the
+    worker returned at the first failure, so start no other publication
+    restore on lab02 until the held one is aborted.
 - **A7.** Chunks are created with `If-None-Match: *`
-  (`internal/snapshotstore/s3.go:238`). The publication journal is written by
+  (`internal/snapshotstore/s3.go:248`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
   (`internal/nodeclient/publication_journal.go:95-176`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family
@@ -223,12 +235,12 @@ tests on a fake tree only; none has run on any host:
   the kill is judged with the node cgroup frozen, as in the
   [LW4 create-kill tool](lw4-create-kill-tool.md).
 - **A8.** A tombstone refuses new restores (`publicationNotTombstoned`,
-  `internal/machines/publication_retention.go:148-157`, 409 `conflict`). A
+  `internal/machines/publication_retention.go:149-158`, 409 `conflict`). A
   restore admitted before the tombstone keeps its reference until its runtime
   starts (`internal/machines/observations.go:206-210`), or until the machine
   is deleted or the restore aborted. `deferred_reason` is computed only when a
   due tombstone is handed out after grace
-  (`internal/machines/publication_retention.go:447-472`). A restore that
+  (`internal/machines/publication_retention.go:448-473`). A restore that
   completes in seconds has therefore released its reference long before
   grace ends. To see `deferred_reason=restore_reference`, the restore must be
   held past grace. A8b holds it with the A6 tamper.
@@ -280,7 +292,10 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
    the node and helper journals once at the end, as the M3 fresh cycle reads
    them. Pass: `M6` stays `pending`. The node journal repeats `Publication
    restore incomplete; retaining exact import identity and reservations`
-   (the integrity error text itself is not logged; see above), and
+   (at the import backoff, see above). A node with SNP-56 (b) also prints
+   `Publication restore failed: operation=<M6's restore operation>
+   class=integrity_mismatch attempt=1 …` exactly once; the integrity error
+   text itself is never logged. And
    `agents_cloud_node_worker_errors_total{worker="publication_restore"}`
    rises. The node's `agents_cloud_node_helper_call_duration_seconds` shows no
    new `publication_restore_seal` call, and the helper journal no runtime start
@@ -375,9 +390,9 @@ A8=(VMCTL=<release N vmctl> VMCTL_STATE=<vmctl state dir> EVIDENCE=$E)
    `LAB_CONFIRM=--lab-confirm=a6:$PUB8b:$RUN8B`.
 2. `… VARIANT=held PHASE=start WAIT_S=300 …`. Pass: R1 is admitted and
    stays `pending`, held by the integrity error as in A6 step 6. R2 is
-   refused with `conflict`. Record `r1_machine`. Until step 4 aborts R1, start
-   no other publication restore on lab02 (see A6 in "What the source
-   predicts").
+   refused with `conflict`. Record `r1_machine`. On a node built before
+   SNP-56 (c), start no other publication restore on lab02 until step 4
+   aborts R1 (see A6 in "What the source predicts").
 3. After `grace_until`, and once a collection pass has run (the collector
    polls; allow 15 minutes): `… PHASE=after-grace WAIT_S=60 …`. Pass:
    `deferred_reason` `restore_reference` and no `collection_started_at`.
@@ -411,13 +426,13 @@ verbatim in the report.
   before retention ends. The repair puts the original bytes back as a new
   version, and never uses `DeleteObjectVersion`. Acceptable?
 - **Q4 (product).** An integrity mismatch on restore has no terminal state.
-  The machine stays `pending`, the node retries every 2 s, and only
+  The machine stays `pending`, the node retries with a backoff, and only
   `publication-restore-abort` releases it. Is "never sealed, never launched,
   released by abort" enough for the gate's "detect corruption"? Or should a
   restore fail on its own with a typed reason? The second is a source change
-  and is not part of this page. The gap, with the unlogged error and the
-  per-node blocking, is register row
-  [SNP-56](../security/findings-register.md#snp-56).
+  and is not part of this page. The gap is register row
+  [SNP-56](../security/findings-register.md#snp-56); its unlogged error and
+  per-node blocking are fixed in source (SNP-56 (b), (c)).
 
 Not covered here: the same-node restore regression of `c61e0da5391d` with
 the source machine and local snapshot deleted, which the audit also lists.

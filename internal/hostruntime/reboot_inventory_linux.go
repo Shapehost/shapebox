@@ -701,8 +701,10 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 	}
 	// A completed delete (CKP-99, CKP-06 D1), first: a deleted owner may
-	// hold only the version 1 families, so any other history refuses
-	// deleted_owner_history before its own adapter runs.
+	// hold only the allowlisted families, so any other history refuses
+	// deleted_owner_history before its own adapter runs. The guest file and
+	// exec retirement families are composed with the delete here (D2) and
+	// judged by their own adapters below.
 	deleted, e := s.inspectDeletion(owner, routes, stops, restarts)
 	if e != nil {
 		return e
@@ -1187,8 +1189,10 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		return e
 	}
 	// The checkpoint-network journal (CKP-06 N2) binds the stage-shaped
-	// pool sets of completed restricted warm resumes.
-	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed)
+	// pool sets of completed restricted warm resumes, and (CKP-106) the
+	// partial journal and released set of a resume closed by its bound
+	// retirement or ordinary terminal receipt.
+	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed, inventoryResumeClosures(owner, history.retired, ordinary.terminals))
 	if e != nil {
 		return e
 	}

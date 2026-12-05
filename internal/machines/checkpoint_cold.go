@@ -141,7 +141,12 @@ func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machi
 	} else if e != nil {
 		return empty, false, e
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT reported_generation FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&currentGeneration); e != nil {
+	// CKP-104: refused as a conflict before the readiness check below would
+	// refuse it as no_capacity.
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
+		return empty, false, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT reported_generation FROM nodes WHERE id=$1`, node).Scan(&currentGeneration); e != nil {
 		return empty, false, e
 	}
 	var cap Capacity
@@ -161,6 +166,9 @@ func (s *Store) ColdRecoverCheckpoint(ctx context.Context, actor, project, machi
 	}
 	if r.AbortCommand == nil || r.AbortReceipt == nil || !r.AbortReceipt.ValidFor(*r.AbortCommand) || r.ResumeCommand == nil || r.ResumeCommand.OperationID != m.CurrentOperationID || r.CleanupCommand != nil {
 		return empty, false, ErrConflict
+	}
+	if e = checkpointColdSameBoot(ctx, tx, node, r.AbortReceipt.Command.Resume.Manifest.Compatibility); e != nil {
+		return empty, false, e
 	}
 	var busy bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))`, machine).Scan(&busy); e != nil {

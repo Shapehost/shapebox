@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,24 +64,31 @@ type fakeCluster struct {
 	// machine, to inject state loss.
 	onTransition func(action string, g *fakeGuest)
 	// notTmpfs makes ram-plant report a non-tmpfs directory; failDiskPlant
-	// makes disk-plant fail (an unwritable path or a full disk).
+	// makes disk-write fail (an unwritable path or a full disk).
 	notTmpfs, failDiskPlant bool
+	// failRotate makes rotations (disk-write over an existing marker,
+	// ram-write) fail: before their effect, or with rotateLands after the
+	// whole command took effect.
+	failRotate, rotateLands bool
 	// failRestore refuses restores; restores counts admitted ones.
 	failRestore bool
 	restores    int
 	// canaryLog records canary operations as "op:machine".
 	canaryLog []string
+	// canaryArgs records every canary operation argument.
+	canaryArgs []string
 }
 
 // fakeGuest is the simulated guest state canary commands act on.
 type fakeGuest struct {
 	disk map[string]string // path -> content
-	ram  map[string]string // tmpfs dir -> token
+	ram  map[string]string // tmpfs dir -> canary file content
+	pid  map[string]string // tmpfs dir -> token of the process its pid file names
 	proc map[string]bool   // live canary process tokens
 }
 
 func newGuest() *fakeGuest {
-	return &fakeGuest{disk: map[string]string{}, ram: map[string]string{}, proc: map[string]bool{}}
+	return &fakeGuest{disk: map[string]string{}, ram: map[string]string{}, pid: map[string]string{}, proc: map[string]bool{}}
 }
 
 func newFakeCluster() *fakeCluster {
@@ -132,7 +140,7 @@ func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, 
 		m.Observed = "stopped"
 		// A cold stop loses RAM and every process.
 		if g := f.guests[machine]; g != nil {
-			g.ram, g.proc = map[string]string{}, map[string]bool{}
+			g.ram, g.pid, g.proc = map[string]string{}, map[string]string{}, map[string]bool{}
 		}
 	case "suspend":
 		if f.failSuspend {
@@ -249,47 +257,92 @@ func (f *fakeCluster) Exec(ctx context.Context, machine string, argv []string, t
 	if g == nil || f.machines[machine] == nil || f.machines[machine].Observed != "running" {
 		return -1, errors.New("machine not running")
 	}
+	arity := map[string]int{"disk-write": 3, "disk-verify": 5, "ram-plant": 4, "ram-write": 3, "ram-verify": 6}
 	ops := argv[4:]
-	if len(ops)%3 != 0 {
-		return 2, nil
-	}
-	for i := 0; i < len(ops); i += 3 {
-		op, a, b := ops[i], ops[i+1], ops[i+2]
+	f.canaryArgs = append(f.canaryArgs, ops...)
+	late := false
+	for len(ops) > 0 {
+		n := arity[ops[0]]
+		if n == 0 || len(ops) < n {
+			return 2, nil
+		}
+		op, a := ops[0], ops[1]
+		args := ops[2:n]
+		ops = ops[n:]
 		f.canaryLog = append(f.canaryLog, op+":"+machine)
 		switch op {
-		case "disk-plant":
+		case "disk-write":
+			_, rotating := g.disk[a]
 			if f.failDiskPlant {
 				return 1, nil
 			}
-			g.disk[a] = b
+			if rotating && f.failRotate && !f.rotateLands {
+				return 1, nil
+			}
+			late = late || rotating && f.failRotate
+			g.disk[a] = args[0]
 		case "disk-verify":
 			c, ok := g.disk[a]
 			if !ok {
 				return exitDiskMissing, nil
 			}
-			if sum := sha256.Sum256([]byte(c)); hex.EncodeToString(sum[:]) != b {
+			if !fakeSame(c, args[1], args[2]) {
+				if fakeOlder(c, args[0]) {
+					return exitDiskRolledBack, nil
+				}
 				return exitDiskChanged, nil
 			}
 		case "ram-plant":
 			if f.notTmpfs {
 				return exitNotTmpfs, nil
 			}
-			g.ram[a], g.proc[b] = b, true
+			g.ram[a], g.proc[args[0]], g.pid[a] = args[1], true, args[0]
+		case "ram-write":
+			if _, ok := g.pid[a]; !ok {
+				return 1, nil
+			}
+			if f.failRotate && !f.rotateLands {
+				return 1, nil
+			}
+			late = late || f.failRotate
+			g.ram[a] = args[0]
 		case "ram-verify":
-			t, ok := g.ram[a]
+			c, ok := g.ram[a]
 			switch {
 			case !ok:
 				return exitRAMMissing, nil
-			case t != b:
+			case !fakeSame(c, args[1], args[2]) && fakeOlder(c, args[0]):
+				return exitRAMRolledBack, nil
+			case !fakeSame(c, args[1], args[2]):
 				return exitRAMChanged, nil
-			case !g.proc[b]:
+			case g.pid[a] != args[3] || !g.proc[args[3]]:
 				return exitRAMProcessLost, nil
 			}
-		default:
-			return 2, nil
 		}
 	}
+	if late {
+		// The rotation took effect, but the command failed afterwards
+		// (for example a transport error).
+		return 1, nil
+	}
 	return 0, nil
+}
+
+// fakeSame and fakeOlder mirror the canary script's checks.
+func fakeSame(content, sha, alt string) bool {
+	sum := sha256.Sum256([]byte(content))
+	h := hex.EncodeToString(sum[:])
+	return h == sha || h == alt
+}
+
+func fakeOlder(content, gen string) bool {
+	head, _, ok := strings.Cut(content, "-")
+	if !ok || !strings.HasPrefix(head, "g") {
+		return false
+	}
+	have, err := strconv.ParseUint(head[1:], 10, 64)
+	want, err2 := strconv.ParseUint(gen, 10, 64)
+	return err == nil && err2 == nil && have < want
 }
 
 // exposition renders CP-like metrics from the fake state.

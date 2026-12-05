@@ -22,6 +22,12 @@ func helperCommand(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	if args[0] == "helper" || args[0] == "helper-recovery" {
+		// BRW-11: take NOTIFY_SOCKET out of the environment before any
+		// child (systemctl during PrepareDelegatedCgroups, ip, nft, the
+		// jailer) can inherit it. Serve still sends READY=1 to it.
+		if err := localhelper.DetachServiceNotification(); err != nil {
+			return err
+		}
 		path := flags.String("config", "", "protected local helper configuration")
 		if err := flags.Parse(args[1:]); err != nil {
 			return errors.New("invalid helper flags")

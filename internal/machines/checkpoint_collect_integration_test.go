@@ -184,6 +184,7 @@ func TestCheckpointCollectAuthorityLineageAndAccounting(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, final); e != nil {
 		t.Fatal("final completion", e)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, cc.OperationID)
 	var release []byte
 	if e = db.QueryRowContext(ctx, `SELECT release_receipt FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, targetID).Scan(&release); e != nil {
 		t.Fatal(e)

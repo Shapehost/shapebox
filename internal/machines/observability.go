@@ -179,6 +179,9 @@ type ObservabilityCounts struct {
 	// PublicationCancellationsRefused counts canceling publications whose
 	// node refused to journal the cancellation, by typed reason.
 	PublicationCancellationsRefused []StateCount `json:"publication_cancellations_refused"`
+	// PublicationCredentialRotationDue counts credential holder rows of
+	// revoked nodes not recorded as rotated (SNP-06/SNP-13 S5). Report only.
+	PublicationCredentialRotationDue int64 `json:"publication_credential_rotation_due"`
 
 	// The fields below feed the alerting minimum (OPS-04). They are aggregate
 	// over all nodes and never carry a node, machine or project identifier.
@@ -203,6 +206,13 @@ type ObservabilityCounts struct {
 	// migration 0075), and the age of the oldest one (0 if none) (CKP-103).
 	CheckpointResumeRetirementsPending             int64   `json:"checkpoint_resume_retirements_pending"`
 	CheckpointResumeRetirementOldestPendingSeconds float64 `json:"checkpoint_resume_retirement_oldest_pending_seconds"`
+	// CheckpointSuspendingOldestSeconds is the age of the oldest checkpoint
+	// still 'suspending', from its admission (0 if none),
+	// and CheckpointSuspendFailuresRecorded counts 'suspending' checkpoints
+	// with a recorded typed suspend failure (CKP-105 follow-up S1). A suspend
+	// grant lasts at most 30 s, so a suspend older than minutes is stuck.
+	CheckpointSuspendingOldestSeconds float64 `json:"checkpoint_suspending_oldest_seconds"`
+	CheckpointSuspendFailuresRecorded int64   `json:"checkpoint_suspend_failures_recorded"`
 	// HoldsRevokedNode counts unreleased checkpoint holds on revoked nodes
 	// (CKP-104), by RevokedNodeHoldKinds; no receipt can release them.
 	HoldsRevokedNode []HoldCount `json:"holds_revoked_node"`
@@ -565,7 +575,10 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
  UNION ALL SELECT 'file_transfer',count(*) FROM file_transfers WHERE attachment_expires_at>clock_timestamp()`, SessionKinds); e != nil {
 		return out, e
 	}
-	if out.PublicationTombstonesStranded, e = countStates(ctx, tx, `SELECT reason,count(*) FROM (SELECT `+tombstoneStrandedReason+` AS reason FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.revoked_at IS NULL AND t.collected_at IS NULL) s WHERE reason IS NOT NULL GROUP BY reason LIMIT 64`, PublicationStrandedReasons); e != nil {
+	if out.PublicationTombstonesStranded, e = countStates(ctx, tx, `SELECT reason,count(*) FROM (SELECT `+s.strandedReasonSQL()+` AS reason FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.revoked_at IS NULL AND t.collected_at IS NULL) s WHERE reason IS NOT NULL GROUP BY reason LIMIT 64`, PublicationStrandedReasons); e != nil {
+		return out, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_publication_credential_holders h JOIN nodes n ON n.id=h.node_id WHERE `+rotationDueSQL).Scan(&out.PublicationCredentialRotationDue); e != nil {
 		return out, e
 	}
 	if out.PublicationCancellationsRefused, e = countStates(ctx, tx, `SELECT r.reason,count(*) FROM snapshot_publication_cancellation_refusals r JOIN snapshot_publications p ON p.id=r.publication_id AND p.state='canceling' AND p.cancel_operation_id=r.cancel_operation_id JOIN snapshot_publication_cancellations c ON c.publication_id=r.publication_id AND c.drained_completion IS NULL GROUP BY r.reason LIMIT 64`, PublicationCancellationRefusalReasons); e != nil {
@@ -647,6 +660,11 @@ func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts
 		return e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(o.created_at)),0)::float8 FROM checkpoint_resume_retirements r JOIN operations o ON o.id=r.operation_id WHERE r.result IS NULL AND r.refusal IS NULL`).Scan(&out.CheckpointResumeRetirementsPending, &out.CheckpointResumeRetirementOldestPendingSeconds); e != nil {
+		return e
+	}
+	// Age from the checkpoint's admission: discovery, which precedes
+	// 'suspending', is bounded by its own short challenge.
+	if e = tx.QueryRowContext(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(created_at)),0)::float8,count(*) FILTER (WHERE suspend_failure IS NOT NULL) FROM machine_checkpoints WHERE state='suspending'`).Scan(&out.CheckpointSuspendingOldestSeconds, &out.CheckpointSuspendFailuresRecorded); e != nil {
 		return e
 	}
 	for _, h := range revokedNodeHoldQueries {

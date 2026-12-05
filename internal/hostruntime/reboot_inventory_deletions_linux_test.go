@@ -36,6 +36,14 @@ func deletedOwnerFixture(t *testing.T, restart bool) (RecoveryInventoryRequest, 
 // (collectionPeer) as the second owner.
 func deletedOwnerFixtureWith(t *testing.T, restart, peer bool) (RecoveryInventoryRequest, string, string) {
 	t.Helper()
+	return deletedOwnerFixtureRunning(t, restart, peer, nil)
+}
+
+// deletedOwnerFixtureRunning runs running, when set, while the head is still
+// running, before its authorized stop (CKP-06 D2: the guest file and exec
+// retention writers run on a running owner).
+func deletedOwnerFixtureRunning(t *testing.T, restart, peer bool, running func(q RecoveryInventoryRequest, owner, head string)) (RecoveryInventoryRequest, string, string) {
+	t.Helper()
 	q, add := inventoryFixture(t)
 	owner := strings.Repeat("a", 32)
 	original := add(owner, owner, 65536)
@@ -69,6 +77,9 @@ func deletedOwnerFixtureWith(t *testing.T, restart, peer bool) (RecoveryInventor
 		if e = os.RemoveAll(filepath.Join(root, base, "persistent-disks", owner)); e != nil {
 			t.Fatal(e)
 		}
+	}
+	if running != nil {
+		running(q, owner, head)
 	}
 	if _, e := stopAuthorizedInFixture(t, filepath.Join(q.FleetProfile.Workspace, "fleet", owner), head, "graceful"); e != nil {
 		t.Fatal("authorized stop", e)
@@ -456,11 +467,14 @@ func TestRebootInventoryRefusesUnfinishedOrSubstitutedDeletions(t *testing.T) {
 			}
 			return RecoveryRefusalDeletedOwnerHistory, "fleet/" + owner + "/persistent-checkpoints"
 		}},
-		{"guest-files-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
-			if e := os.Mkdir(filepath.Join(root, "fleet", owner, guestFileFamily), 0700); e != nil {
+		// guest-files and exec-retirement are admitted since CKP-06 D2
+		// (reboot_inventory_deleted_families_linux_test.go); dead-owner
+		// recovery history is still outside the allowlist.
+		{"recovery-history-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
+			if e := os.Mkdir(filepath.Join(root, "fleet", owner, persistentRecoveryFamily), 0700); e != nil {
 				t.Fatal(e)
 			}
-			return RecoveryRefusalDeletedOwnerHistory, "fleet/" + owner + "/" + guestFileFamily
+			return RecoveryRefusalDeletedOwnerHistory, "fleet/" + owner + "/" + persistentRecoveryFamily
 		}},
 		{"restore-marker-beside", false, func(t *testing.T, root, owner, head string) (string, string) {
 			write(t, root, "fleet/"+owner+"/"+restoreMarkerName, []byte("{}"), 0600)
@@ -489,64 +503,73 @@ func TestRebootInventoryRefusesUnfinishedOrSubstitutedDeletions(t *testing.T) {
 // cache, one outcome of that power loss; the other, an empty file, is the
 // unfinished row before it). Every kill point is reached.
 func TestRebootInventoryDeleteCrashRows(t *testing.T) {
-	errKilled := errors.New("killed")
 	for _, restart := range []bool{false, true} {
 		t.Run(map[bool]string{false: "single", true: "restarted"}[restart], func(t *testing.T) {
-			t.Cleanup(func() { durableHook = nil })
-			var ops []durableOp
-			run := func(kill int) (string, error) {
-				q, owner, head := deletedOwnerFixture(t, restart)
-				seen := 0
-				durableHook = func(op durableOp) error {
-					if op.Done {
-						return nil
-					}
-					if kill >= 0 && seen >= kill {
-						seen++
-						return errKilled
-					}
-					seen++
-					if kill < 0 {
-						ops = append(ops, op)
-					}
-					return nil
-				}
-				_, err := deleteInFixture(t, q, owner, head)
-				durableHook = nil
-				g, inspectErr := InspectRecoveryInventory(context.Background(), q)
-				var refusal *RecoveryInventoryRefusal
-				switch {
-				case inspectErr == nil && !deletedOwnerHasNodes(g, owner):
-					return "ordinary", err
-				case inspectErr == nil:
-					return "deleted", err
-				case errors.As(inspectErr, &refusal) && refusal.Reason == RecoveryRefusalUnfinishedDeletion:
-					return "unfinished", err
-				}
-				t.Fatalf("kill %d: unexpected verdict %v", kill, inspectErr)
-				return "", err
-			}
-			if verdict, err := run(-1); err != nil || verdict != "deleted" {
-				t.Fatal("unkilled delete", verdict, err)
-			}
-			total := len(ops)
-			order := map[string]int{"ordinary": 0, "unfinished": 1, "deleted": 2}
-			last, seen := 0, map[string]bool{}
-			for kill := 0; kill <= total; kill++ {
-				verdict, err := run(kill)
-				if kill < total && !errors.Is(err, errKilled) {
-					t.Fatalf("kill %d not observed by the writer: %v", kill, err)
-				}
-				if order[verdict] < last {
-					t.Fatalf("kill %d (%+v): verdict %s after a later one", kill, ops[min(kill, total-1)], verdict)
-				}
-				last = order[verdict]
-				seen[verdict] = true
-			}
-			if !seen["unfinished"] || !seen["deleted"] {
-				t.Fatalf("verdicts %v over %d kill points", seen, total)
-			}
+			runDeleteCrashRows(t, func(t *testing.T) (RecoveryInventoryRequest, string, string) {
+				return deletedOwnerFixture(t, restart)
+			})
 		})
+	}
+}
+
+// runDeleteCrashRows is the kill matrix of TestRebootInventoryDeleteCrashRows
+// over the stopped owners build returns (CKP-06 D1, reused by D2).
+func runDeleteCrashRows(t *testing.T, build func(t *testing.T) (RecoveryInventoryRequest, string, string)) {
+	t.Helper()
+	errKilled := errors.New("killed")
+	t.Cleanup(func() { durableHook = nil })
+	var ops []durableOp
+	run := func(kill int) (string, error) {
+		q, owner, head := build(t)
+		seen := 0
+		durableHook = func(op durableOp) error {
+			if op.Done {
+				return nil
+			}
+			if kill >= 0 && seen >= kill {
+				seen++
+				return errKilled
+			}
+			seen++
+			if kill < 0 {
+				ops = append(ops, op)
+			}
+			return nil
+		}
+		_, err := deleteInFixture(t, q, owner, head)
+		durableHook = nil
+		g, inspectErr := InspectRecoveryInventory(context.Background(), q)
+		var refusal *RecoveryInventoryRefusal
+		switch {
+		case inspectErr == nil && !deletedOwnerHasNodes(g, owner):
+			return "ordinary", err
+		case inspectErr == nil:
+			return "deleted", err
+		case errors.As(inspectErr, &refusal) && refusal.Reason == RecoveryRefusalUnfinishedDeletion:
+			return "unfinished", err
+		}
+		t.Fatalf("kill %d: unexpected verdict %v", kill, inspectErr)
+		return "", err
+	}
+	if verdict, err := run(-1); err != nil || verdict != "deleted" {
+		t.Fatal("unkilled delete", verdict, err)
+	}
+	total := len(ops)
+	order := map[string]int{"ordinary": 0, "unfinished": 1, "deleted": 2}
+	last, seen := 0, map[string]bool{}
+	for kill := 0; kill <= total; kill++ {
+		verdict, err := run(kill)
+		if kill < total && !errors.Is(err, errKilled) {
+			t.Fatalf("kill %d not observed by the writer: %v", kill, err)
+		}
+		if order[verdict] < last {
+			t.Fatalf("kill %d (%+v): verdict %s after a later one", kill, ops[min(kill, total-1)], verdict)
+		}
+		last = order[verdict]
+		seen[verdict] = true
+	}
+	if !seen["unfinished"] || !seen["deleted"] {
+		t.Fatalf("verdicts %v over %d kill points", seen, total)
 	}
 }
 

@@ -151,6 +151,14 @@ func fleetMode(mode string) string {
 }
 func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 	result := map[string]fleetEntry{}
+	// NewPersistentFleet checked the fleet directory and its workspace once
+	// (trusted); the records are read by path, so refuse either one replaced
+	// since by a symlink or another object (SEC-85).
+	for _, dir := range []string{filepath.Dir(f.dir), f.dir} {
+		if st, e := os.Lstat(dir); e != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 || !ownedByCurrentUser(st) {
+			return nil, ErrRecoveryRequired
+		}
+	}
 	files, e := os.ReadDir(f.dir)
 	if e != nil || len(files) > 2048 {
 		return nil, ErrRecoveryRequired

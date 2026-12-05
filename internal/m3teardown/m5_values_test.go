@@ -14,10 +14,12 @@ import (
 // value a later window gives is listed in M5Spec.Pending and holds a
 // stand-in. No other value does, and no value is left from the synthetic
 // draft. The r4 pin PR is complete exactly when the bound installation's
-// Pending is empty and this test still passes. The first install
-// (InstallM520261120), the W2′ install (InstallM520261122) and the W2″
-// install (InstallM520261127) are records that are never pinned further.
-// Their pending sets stay as they were.
+// Pending is empty and this test still passes: since the W6 r4 pin PR (REV_S5
+// step 13) the W2⁗ install (InstallM520261204) has nothing pending. The first
+// install (InstallM520261120), the W2′ install (InstallM520261122), the W2″
+// install (InstallM520261127) and the W2‴ install (InstallM520261130) are
+// records that are never pinned further. Their pending sets stay as they
+// were.
 func TestM5PendingValuesAreTheOnlyStandIns(t *testing.T) {
 	byInstall := map[*Installation]map[string]bool{}
 	for _, c := range []struct {
@@ -37,10 +39,15 @@ func TestM5PendingValuesAreTheOnlyStandIns(t *testing.T) {
 		// M-C tore it down): every W3″, W4″ and W5″ value stays pending.
 		{InstallM520261127, m5RerunSuccessTransition, []string{"M5.DeliveryStage", "M5.FaultCheckpoint", "M5.FaultOwner", "M5.HandoffConfigSHA256", "M5.HandoffReceiptSHA256",
 			"M5.HandoffStage", "M5.HandoffWork", "M5.TargetHelperUnitSHA256", "M5.TargetNodeUnitSHA256", "M5.TargetPreflightSHA256", "M5.Transition"}},
-		// The W2‴ reinstall (CurrentM5 since REV_S4 step 9): the M-D PR filled
-		// the W3‴ and W4‴ values (TestM5W3pppW4pppRecordedValues), so only
-		// W5‴'s counts are pending (for good: W5‴ stopped at I.5).
+		// The W2‴ reinstall (CurrentM5 from REV_S4 step 9 to REV_S5 step 9):
+		// the M-D PR filled the W3‴ and W4‴ values
+		// (TestM5W3pppW4pppRecordedValues), so only W5‴'s counts are pending
+		// (for good: W5‴ stopped at I.5, and M-D tore it down).
 		{InstallM520261130, m5RerunSuccessTransition, []string{"M5.Transition"}},
+		// The W2⁗ reinstall (CurrentM5 since REV_S5 step 9): the W6 r4 pin PR
+		// (REV_S5 step 13) filled every W3⁗, W4⁗ and W5⁗ value
+		// (TestM5W3ppppW5ppppRecordedValues), so nothing may be pending.
+		{InstallM520261204, m5RerunSuccessTransition, nil},
 	} {
 		t.Run(c.in.Name, func(t *testing.T) {
 			byInstall[c.in] = checkPendingStandIns(t, c.in, c.transition, c.allowed)
@@ -262,8 +269,10 @@ func TestM5PinChecklistNamesEveryPendingValue(t *testing.T) {
 // Both refuse before touching the host or the state directory: the Env has
 // no Host, and its empty Root stays empty (a guard that let them on would
 // fail on the nil Host or write only under that directory). It holds for the
-// bound W2‴ installation, whose W3‴ and W4‴ values are filled and only W5‴'s
-// counts are pending, for the W2″
+// bound W2⁗ installation, whose W3⁗-W5⁗ values are all filled (a pending
+// entry or a stand-in put back refuses again), for the W2‴
+// record, whose W3‴ and W4‴ values are filled and only W5‴'s counts are
+// pending, for the W2″
 // record, whose W3″-W5″ values stay pending, for the W2′ record, whose W3′
 // and W4 values are filled and only W5's counts are pending, and for the
 // first install's record.
@@ -274,6 +283,7 @@ func TestM5UnpinnedRefusesAtPlanAndApply(t *testing.T) {
 		// stand-in fields once Pending is emptied ("" when none is left)
 		pending, standIns string
 	}{
+		{InstallM520261204, "", ""},
 		{InstallM520261130, "1 M5 installation values are still pending (M5.Transition)", ""},
 		{InstallM520261127, "11 M5 installation values are still pending (M5.DeliveryStage, M5.FaultCheckpoint, ",
 			"M5.DeliveryStage, M5.FaultCheckpoint, M5.FaultOwner, M5.HandoffConfigSHA256, M5.HandoffReceiptSHA256, M5.HandoffStage, M5.HandoffWork, M5.TargetHelperUnitSHA256, M5.TargetNodeUnitSHA256, M5.TargetPreflightSHA256 still hold stand-ins"},
@@ -301,10 +311,11 @@ func checkUnpinnedRefuses(t *testing.T, base *Installation, pendingErr, standInE
 		}
 	}
 	useInstall(t, base)
-	if len(base.M5.Pending) == 0 {
-		t.Skip("pinned installation")
+	if len(base.M5.Pending) != 0 {
+		refuse(pendingErr)
+	} else if pendingErr != "" {
+		t.Fatalf("%s has nothing pending: no pending refusal %q", base.Name, pendingErr)
 	}
-	refuse(pendingErr)
 
 	// Pending emptied, values left.
 	in := *base
@@ -312,9 +323,16 @@ func checkUnpinnedRefuses(t *testing.T, base *Installation, pendingErr, standInE
 	spec.Pending = nil
 	in.M5 = &spec
 	useInstall(t, &in)
+	if len(base.M5.Pending) == 0 {
+		// The bound W2⁗ installation (the W6 r4 pin PR): a pending entry
+		// put back refuses again, before any stand-in check.
+		spec.Pending = []PendingValue{{"M5.Transition", "W5⁗ I-K", "put back"}}
+		refuse("1 M5 installation values are still pending (M5.Transition)")
+		spec.Pending = nil
+	}
 	if standInErr == "" {
-		// The W2′ installation holds no stand-in any more: emptying Pending
-		// alone passes the guard (the counts left at the expected success
+		// The W2′ installation (and the W2‴ and W2⁗ ones) holds no stand-in
+		// any more: emptying Pending alone passes the guard (the counts left at the expected success
 		// path must then equal the live database at plan, which fails
 		// closed). A stand-in put back into a filled value refuses again,
 		// the delivery stage path included.

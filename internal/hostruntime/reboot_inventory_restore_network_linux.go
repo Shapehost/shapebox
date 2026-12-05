@@ -20,8 +20,10 @@ package hostruntime
 // (readPoolRecordBytes) does, binds a complete one to its owner's prepared
 // runtime and holds its slot in the pool-wide collision check. The restore
 // form needs a provenance: since slice N2 the checkpoint-network journal of
-// a completed warm resume binds its set
-// (reboot_inventory_checkpoint_network_linux.go). A restore marker (R1)
+// a completed warm resume binds its set, and since CKP-106 the receipt that
+// closed a resume that did not complete binds its released set with its
+// partial journal (reboot_inventory_checkpoint_network_linux.go). A restore
+// marker (R1)
 // binds none, because a snapshot restore or import never stages a claim.
 // Every other restore form refuses with a typed reason.
 
@@ -94,8 +96,9 @@ func restorePoolPath(id, phase string) string {
 // so the reason does not depend on map order. A complete set of another
 // owner is classified in that owner's pass (pending nil). slots and links
 // are the pool-wide collision sets: an unreleased restore claim holds its
-// slot as an ordinary one does.
-func (s *recoveryInventorySnapshot) inspectRestoreNetwork(owner RecoveryOwnerProfile, id string, phases map[string]poolClaim, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute, slots map[int]bool, links map[string]bool, bound map[string]CheckpointNetworkEvidence) (pending *RecoveryInventoryRefusal, err error) {
+// slot as an ordinary one does. journal is owner's checkpoint-network
+// journal.
+func (s *recoveryInventorySnapshot) inspectRestoreNetwork(owner RecoveryOwnerProfile, id string, phases map[string]poolClaim, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute, slots map[int]bool, links map[string]bool, journal *inventoryCheckpointNetwork) (pending *RecoveryInventoryRefusal, err error) {
 	complete, err := restorePoolShape(id, phases)
 	if err != nil {
 		return nil, err
@@ -112,10 +115,20 @@ func (s *recoveryInventorySnapshot) inspectRestoreNetwork(owner RecoveryOwnerPro
 	if !ok || route.NetworkMode != "restricted_ipv4_egress" {
 		return nil, inventoryFailure("network route missing")
 	}
-	if proof, ok := bound[id]; ok {
+	if proof, ok := journal.bound[id]; ok {
 		// The set of a completed warm resume, whose journal names its
 		// stage (CKP-06 N2).
 		return nil, s.bindRestoreNetwork(owner, id, phases, complete, proof, route, prepared)
+	}
+	if j, ok := journal.closed[id]; ok {
+		// The set of a resume a bound receipt closed (CKP-106).
+		return nil, s.bindClosedRestoreNetwork(owner, id, phases, j, route, prepared)
+	}
+	if _, released := phases["released"]; released && route.Owner != owner.OwnerOperationID {
+		// Another owner's released set may be closed by that owner's
+		// receipt (CKP-106): it is classified in that owner's pass, which
+		// every route owner has.
+		return nil, nil
 	}
 	if !complete {
 		return &RecoveryInventoryRefusal{Reason: RecoveryRefusalUnfinishedRestoreNetwork, Path: restorePoolPath(id, restorePoolLatest(phases))}, nil

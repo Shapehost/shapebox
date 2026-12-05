@@ -321,6 +321,11 @@ func TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed(t *testing.T) {
 			if !c.Valid() || c.Message != tc.message || c.Class != tc.class {
 				t.Fatalf("cause %+v, want message %q class %q", c, tc.message, tc.class)
 			}
+			// CKP-105 follow-up S1: each step also names its stage.
+			stage := map[string]string{"pause": "pause", "paused": "paused_check", "absent": "outputs_absent", "snapshot": "snapshot_create", "snapshot-api": "snapshot_create"}[tc.fail]
+			if c.Stage != stage || !SuspendFailureCauseRetained(c) {
+				t.Fatalf("cause stage %q, want %q", c.Stage, stage)
+			}
 			if strings.Contains(c.Message, "GUEST_SECRET") || strings.Contains(c.Message, "/private") {
 				t.Fatal("error text leaked into the cause")
 			}

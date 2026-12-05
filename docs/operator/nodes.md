@@ -210,7 +210,7 @@ service:
    another identity still stops the agent, with `revocation marker names node
    …, not the installed identity`.
 3. Issue a new enrollment ticket and install again with a fresh service plan.
-   The node gets a **new** node ID. To move every node to a new node CA this way, see [node CA replacement](../runbooks/node-ca-replacement.md) (not drilled).
+   The node gets a **new** node ID. To move every node to a new node CA this way, see [node CA replacement](../runbooks/node-ca-replacement.md) (drilled in a container only, not on installed hosts).
 
 ## Certificate rotation (renewal)
 
@@ -490,8 +490,11 @@ traffic during probes that should send only allowed traffic: a policy fault
 or unexplained guest traffic, not an internet blip. **Inspect the host first**
 (the helper's network policy, the guest image, what the counters named), and
 run `qualification-recover` only once you know the cause. The stray-drop
-residual this retry makes more likely is
-[SEC-59](../security/findings-register.md#sec-59).
+residual this retry made more likely is
+[SEC-59](../security/findings-register.md#sec-59), fixed in releases built
+from the integration branch after [#894](https://github.com/ccycv/agents-cloud/pull/894)
+(each deny probe proves its own drop); REV_S5 still has it, so keep the
+opt-in off there.
 
 These still need explicit recovery, as before: two allow failures in one
 smoke, an outage longer than about 4.5 s, any refused retry, and any
@@ -1151,8 +1154,10 @@ records nothing because it is not built.
   ([OPS-36](../security/findings-register.md#ops-36)): until the rotation of
   OPS-05 K2b and K3 reaches every node, the only path is to re-enroll every
   node under a new CA. The written procedure is
-  [node CA replacement](../runbooks/node-ca-replacement.md). It has **not been
-  drilled**.
+  [node CA replacement](../runbooks/node-ca-replacement.md). Its control-plane
+  and node-identity half has been drilled in a container
+  ([report](../reports/ops36-node-ca-replacement-container-drill-2026-12-04.md));
+  its host half (machines, installer, units) has **not been drilled**.
 
 ## Security floor (report only)
 

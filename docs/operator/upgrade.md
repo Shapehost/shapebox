@@ -122,8 +122,8 @@ non-terminal checkpoint, the explicit choices that exist (for example
   (`ram_checkpoint_relocation_unsupported`). If the node is cordoned, the plan adds
   `resume_refused_while_cordoned`.
 - A checkpoint whose source generation differs from the node's reported
-  generation, or cannot be attributed, is marked `stranded`. Its only choices are
-  explicit recovery or delete.
+  generation, or cannot be attributed, is marked `stranded`: explicit recovery or
+  delete, or delete alone once the node's qualification shows another boot (CKP-109).
 - A machine believed running without a current observation is
   `runtime_ambiguous_requires_verified_fencing`.
 - Stopped machines do not block an upgrade, but their disks stay on the host
@@ -489,6 +489,49 @@ whose completion the control plane never recorded refuses registration with
 `deletion_pending`, and the ordinary delete path can finish it only while the
 root is not yet fenced. Collect deleted owners in the first registration after
 a reboot.
+
+Migration `0087` (typed checkpoint suspend failure, register CKP-105 follow-up
+slice S1) adds two nullable columns to `machine_checkpoints`,
+`suspend_failure` (a `jsonb` object of at most 65,536 bytes) and
+`suspend_failure_recorded_at`, two CHECKs (the pair is set together, and only
+on a checkpoint with a suspend command) and a `BEFORE UPDATE` row trigger,
+`checkpoint_suspend_failure_once`, that refuses any change of a recorded
+failure with SQLSTATE `23514`. A node's `suspend-failure` report fills them
+once; nothing changes state, holds or reservations. It changes no existing
+row, column, constraint or trigger. An older control plane cannot start
+against the upgraded database. It was proposed as `0086` and renumbered
+after #821 took that number.
+
+Migration `0088` (session record retention, register BRW-05,
+[session record retention](../session-record-retention.md)) adds the table
+`session_record_tombstones`, the nullable column `file_transfers.ended_at` and
+nine indexes for live counts and the prune walk. On `terminal_sessions`,
+`desktop_sessions`, `file_transfers` and `preview_routes` it adds an insert and
+key-update trigger, `<surface>_tombstoned`, that refuses a pruned record's ID
+or request key (SQLSTATE `23505`, constraint `session_record_tombstoned`), and
+a deferred delete trigger, `<surface>_tombstone_required`, that refuses at
+commit the removal of a row that is live, ended less than 24 hours ago, or has
+no matching tombstone (SQLSTATE `23514`, constraint
+`session_record_tombstone_required`). On `preview_routes` the insert trigger
+and a `BEFORE DELETE` trigger, `preview_route_host_release`, take a per-host
+advisory lock, so a create racing a prune of its host waits and is refused.
+Tombstones refuse `UPDATE`, `DELETE` and `TRUNCATE` (constraint
+`session_record_tombstone_immutable`). The migration
+rewrites no row; rows that ended before it keep a NULL `ended_at` and age from
+their expiry. The upgraded control plane starts pruning on its first
+maintenance pass, 30 days after each record ended unless
+`session_record_retention_seconds` is set. An older control plane cannot start
+against the upgraded database. It was proposed as `0087` and renumbered after
+#850 took that number.
+
+Since CKP-06 D2 a deleted owner that also holds `guest-files` or
+`exec-retirement` registers too. No migration and no wire change. Upgrade the
+control plane first: a D1 control plane accepts such an owner without binding
+its exec retirement row to the host state. An older helper still refuses the
+families beside a delete (`deleted_owner_history`). A deleted machine with a
+`machine_files` row that is pending or unknown, or an open file transfer,
+refuses `deleted_owner_file_outcome`, as such a machine was already refused
+before.
 
 ## Rollback limits
 

@@ -279,11 +279,13 @@ func copyInstallation(in *Installation) *Installation {
 // name one stage, one set of anchors and one boot: those of the binding a
 // reviewed pin last staged r4 for. Each installation's are its own (M-A's
 // m5-20261120, M-B's m5-20261122, the W2″ install's m5-20261127, the W2‴
-// install's m5-20261130). While CurrentM5 has values pending, the payloads
-// stay on the abandon binding the last abandon teardown ran with
-// (CurrentM5Abandon, M-C's since its pins; it has nothing pending); once CurrentM5 has
+// install's m5-20261130, the W2⁗ install's m5-20261204). While CurrentM5 has
+// values pending, the payloads stay on the abandon binding the last abandon
+// teardown ran with (CurrentM5Abandon, M-D's since its pins; it has nothing
+// pending); once CurrentM5 has
 // nothing pending, the r4 pin PR has moved them to CurrentM5's names and boot
-// (runbook M.0, r4 pin PR checklist).
+// (runbook M.0, r4 pin PR checklist): since the W6 r4 pin PR (REV_S5 step 13)
+// the W2⁗ install's m5-20261204 and boot 629495c4….
 func TestM5PayloadsNameTheStageOnlyOncePinned(t *testing.T) {
 	read := func(n string) string {
 		b, err := os.ReadFile("../../scripts/lab/m5_lab02/" + n)
@@ -316,7 +318,7 @@ func TestM5PayloadsNameTheStageOnlyOncePinned(t *testing.T) {
 		}
 		pinned = CurrentM5Abandon
 	}
-	for _, in := range []*Installation{InstallM520261120, InstallM520261122, InstallM520261127, InstallM520261130} {
+	for _, in := range []*Installation{InstallM520261120, InstallM520261122, InstallM520261127, InstallM520261130, InstallM520261204} {
 		if want := in.Stage == pinned.Stage; !all(names(in), want) {
 			t.Fatalf("the payloads must name exactly %s (%s): %s %v", pinned.Stage, pinned.Name, in.Name, names(in))
 		}

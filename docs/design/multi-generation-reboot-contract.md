@@ -61,7 +61,7 @@ Citations use `path:line` against `a0002635`.
   operation (`internal/machines/checkpoint_transition_preparation.go:178`). So the
   predecessor is always the checkpoint's last **retired ordinary resume attempt**. An
   ordinary resume inherits the previous command's `NodeGeneration` (`c := old`,
-  `internal/machines/checkpoint_resume.go:207`), so that attempt is on the source
+  `internal/machines/checkpoint_resume.go:230`), so that attempt is on the source
   generation.
 
 So every transition-admitted machine has incarnations on its node under two generation
@@ -136,7 +136,7 @@ device, with a distinct inode and profile, and onto the same boot, kernel, helpe
 
 The remaining residual is generations that change **without** a transition: restart
 (`internal/machines/restart.go:103`, `:154`) and cold recovery
-(`internal/machines/checkpoint_cold.go:140`, `:213`) move a machine onto the node's current
+(`internal/machines/checkpoint_cold.go:149`, `:225`) move a machine onto the node's current
 generation. Those straddles are out of scope (Q4).
 
 **F2. The node generation of a machine is the qualification-lane generation.** Evidence
@@ -348,7 +348,7 @@ None of these mentions a generation. What is generation-specific is what the fen
 - **Non-transition straddles** (`generation_straddle_untyped`): a machine whose
   incarnations change generation other than at a transition incarnation. That means
   restart (`internal/machines/restart.go:154`) or cold recovery
-  (`internal/machines/checkpoint_cold.go:213`) onto a newer helper generation. See open
+  (`internal/machines/checkpoint_cold.go:241`) onto a newer helper generation. See open
   question Q4.
 - Lineages that span more than one boot, cross-node recovery, restoring old RAM, and
   version 1 (fleet-base) registrations.
@@ -455,10 +455,12 @@ qualification. Today that holds by construction, not by check:
   Ready `node_inventory` join (`internal/machines/admission.go:194`,
   `internal/machines/snapshot_restore.go:100`, `internal/machines/publication_restore.go:170`);
 - restart needs an accepted qualification on both sides (`internal/machines/restart_generation.go:26`, `:33`);
-- cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:140`),
+- cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:149`),
   but its eligibility check requires the node to be Ready on it (`checkpointLaunchEligible`,
   `internal/machines/checkpoint_resume.go:26`);
-- an ordinary resume inherits the old generation;
+- an ordinary resume inherits the old generation (so does the probe-only attempt after a
+  same-boot generation change, `internal/machines/checkpoint_resume_generation.go`, which
+  adds no generation);
 - a transition's target needs the node's current accepted qualification (F1).
 
 The v3 rule therefore makes this a checked invariant. Take every machine with an open
@@ -1118,7 +1120,7 @@ Steps 1 and 2 are blocked by none of them.
 | Q1 | **What proves "never execution-authorized"?** | (a) CP only: zero grant rows of the attempt (resume- or lifecycle-keyed), zero receipts, zero lifecycle rows, read in a statement after the machine `FOR UPDATE`, re-asserted by the §5.1 trigger in the fence transaction, plus host absence of any path containing the op id. (b) As (a), and also require `preparation_request IS NULL`, so no prepare grant was ever issued either. (c) As (a), plus a host attestation that no prepare session existed. | **(a).** Prepare is read-only on the host, and its session is in memory and dies with the boot (F5). (b) would refuse the common "prepared, then the host crashed" case for no gain. (c) is not provable after a reboot. | 7 |
 | Q2 | **Issued, expired, unrecorded attempts** (`transition_delivery_uncertain`: at least one grant row, all expired, no host record) | (a) Stay held. (b) Accept with an explicit operator acknowledgement row. (c) Accept on host absence alone. | **(a).** Host absence is only node-asserted, and a lost dirent before the directory fsync is real absence after an execution grant (F6). (b) needs its own reviewed contract. | none (stays refused) |
 | Q3 | **Completeness source and set bound** | Source: (a) every accepted qualification of the node with the anchor's boot ID and lane identity, including retired and expired rows; (b) only unretired rows. Bound: n ≤ 4, or larger. Lane identity: (device, inode), so a lane directory recreated within one boot counts as a different root. | **(a), n ≤ 4, (device, inode).** Any accepted generation can carry incarnations. More than 4 helper generations in one boot refuses, and the root stays held. | 3 |
-| Q4 | **Non-transition straddles** (restart, `internal/machines/restart.go:103-170`; cold recovery, `internal/machines/checkpoint_cold.go:140-236`; both move a machine onto the current generation) | (a) Refuse, `generation_straddle_untyped`. (b) Accept a straddle at restart or cold recovery when both generations are set members and the command is typed. | **(a).** No typed cross-generation proof exists for these. (b) is a separate contract. | 3 |
+| Q4 | **Non-transition straddles** (restart, `internal/machines/restart.go:103-170`; cold recovery, `internal/machines/checkpoint_cold.go:149-259`; both move a machine onto the current generation) | (a) Refuse, `generation_straddle_untyped`. (b) Accept a straddle at restart or cold recovery when both generations are set members and the command is typed. | **(a).** No typed cross-generation proof exists for these. (b) is a separate contract. | 3 |
 | Q5 | **Retained grant signatures in the read-only inventory** | (a) The CP digest binding of `.transition-execution.json` to its exact grant row is the authority. (b) The inventory also verifies the signature with the issuer key. | **(a).** The projection already says this is metadata, not signature authority (`internal/hostruntime/checkpoint_projection.go:279-280`). (b) adds a key dependency to a read-only path. | 5 |
 | Q6 | **Cgroup identity across members** | (a) Set validity clears cgroup identity for every member. (b) Members may differ in cgroup only if some accepted transition between them had `AllowCgroupRecreation=true`. Otherwise cgroup must be equal. | **(b)** for transition-linked members. For G4 peers with no transition link, require equal cgroup. That is stricter than the current draft's (a), and it closes a "cgroup changed without a policy" path. | 3 |
 | Q7 | **Acknowledged but uncollected `transition_running`** | (a) Stay held. (b) Retirement-only acceptance, with a rule for the source checkpoint's unreleased hold. | **(a)** until a separate design defines the hold rule. | none |

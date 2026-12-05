@@ -59,17 +59,35 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 	// Completed typed checkpoint deletion has no ordinary deletion operation.
 	if out.DesiredState == "deleted" && out.DeleteOperationID == "" {
 		var rawCommand, rawReceipt []byte
-		var cleanupOperation string
-		e = tx.QueryRowContext(ctx, `SELECT k.cleanup_command,k.cleanup_receipt,k.cleanup_operation_id FROM machine_checkpoints k JOIN operations o ON o.id=k.cleanup_operation_id JOIN machines m ON m.id=k.machine_id WHERE k.machine_id=$1 AND k.node_id=$2 AND k.state='retired' AND k.cleanup_receipt IS NOT NULL AND o.status='succeeded' AND m.observed_state='deleted' AND m.current_operation_id=$3 AND NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=m.id AND released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations cr JOIN machine_checkpoints ck ON ck.id=cr.checkpoint_id WHERE ck.machine_id=m.id AND cr.released_at IS NULL)`, c.MachineID, node, c.OperationID).Scan(&rawCommand, &rawReceipt, &cleanupOperation)
+		var cleanupOperation, anchorID string
+		e = tx.QueryRowContext(ctx, `SELECT k.cleanup_command,k.cleanup_receipt,k.cleanup_operation_id,k.id FROM machine_checkpoints k JOIN operations o ON o.id=k.cleanup_operation_id JOIN machines m ON m.id=k.machine_id WHERE k.machine_id=$1 AND k.node_id=$2 AND k.state='retired' AND k.cleanup_receipt IS NOT NULL AND o.status='succeeded' AND m.observed_state='deleted' AND m.current_operation_id=$3 AND NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=m.id AND released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations cr JOIN machine_checkpoints ck ON ck.id=cr.checkpoint_id WHERE ck.machine_id=m.id AND cr.released_at IS NULL)`, c.MachineID, node, c.OperationID).Scan(&rawCommand, &rawReceipt, &cleanupOperation, &anchorID)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return out, e
 		}
 		if e == nil {
 			var command hostruntime.CheckpointCleanupCommand
 			var receipt hostruntime.CheckpointCleanupResult
-			if json.Unmarshal(rawCommand, &command) != nil || json.Unmarshal(rawReceipt, &receipt) != nil || !receipt.ValidFor(command) || command.OperationID != cleanupOperation || command.MachineID != c.MachineID || command.NodeID != node || checkpointCleanupCurrentOperation(command) != c.OperationID || checkpointCleanupCurrentHash(command) != c.SHA256() {
+			if json.Unmarshal(rawCommand, &command) != nil || json.Unmarshal(rawReceipt, &receipt) != nil || !receipt.ValidFor(command) || command.OperationID != cleanupOperation || command.MachineID != c.MachineID || command.NodeID != node {
 				return out, ErrConflict
 			}
+			anchor, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1`, anchorID))
+			if err != nil {
+				return out, err
+			}
+			if current, hash := checkpointCleanupMachineCommand(anchor, command); current != c.OperationID || hash != c.SHA256() {
+				return out, ErrConflict
+			}
+			out.DesiredState = "superseded"
+		}
+	}
+	// CKP-113: a completed transition lifecycle cleanup deletes the machine
+	// without an ordinary deletion operation too.
+	if out.DesiredState == "deleted" && out.DeleteOperationID == "" {
+		superseded, err := transitionCleanupSupersedes(ctx, tx, c, node)
+		if err != nil {
+			return out, err
+		}
+		if superseded {
 			out.DesiredState = "superseded"
 		}
 	}
@@ -83,6 +101,38 @@ func (s *Store) Desired(ctx context.Context, leaf *x509.Certificate, operation, 
 		}
 	}
 	return out, tx.Commit()
+}
+
+// transitionCleanupSupersedes reports whether a completed transition
+// lifecycle cleanup deleted the machine whose current operation is c. It
+// binds c as cleanup admission did: the cleanup's start, or a never-exited
+// transition resume of that start whose exact command is the cleanup's edge
+// (its resume command and the machine command preimage it signs).
+// A completed cleanup that binds another command is a conflict.
+func transitionCleanupSupersedes(ctx context.Context, tx *sql.Tx, c Command, node string) (bool, error) {
+	var operation string
+	var rawCommand, rawResult []byte
+	e := tx.QueryRowContext(ctx, `SELECT l.operation_id,l.command,l.result FROM checkpoint_transition_lifecycle l JOIN operations o ON o.id=l.operation_id JOIN checkpoint_resume_attempts a ON a.operation_id=l.resume_operation_id JOIN machine_checkpoints k ON k.id=a.checkpoint_id JOIN machines m ON m.id=k.machine_id WHERE k.machine_id=$1 AND k.node_id=$2 AND l.kind='cleanup' AND l.result IS NOT NULL AND l.completed_at IS NOT NULL AND o.status='succeeded' AND m.observed_state='deleted' AND m.current_operation_id=$3 AND NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=m.id AND released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM machine_checkpoint_reservations cr JOIN machine_checkpoints ck ON ck.id=cr.checkpoint_id WHERE ck.machine_id=m.id AND cr.released_at IS NULL)`, c.MachineID, node, c.OperationID).Scan(&operation, &rawCommand, &rawResult)
+	if errors.Is(e, sql.ErrNoRows) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	var command hostruntime.TransitionCleanupCommand
+	var result hostruntime.TransitionCleanupResult
+	if json.Unmarshal(rawCommand, &command) != nil || !command.Valid() || json.Unmarshal(rawResult, &result) != nil || !result.ValidFor(command) || command.OperationID != operation || command.MachineID != c.MachineID || command.NodeID != node {
+		return false, ErrConflict
+	}
+	if c.OperationID == command.StartOperationID && c.SHA256() == command.StartCommandSHA256 {
+		return true, nil
+	}
+	for _, edge := range command.Transitions {
+		if c.CheckpointTransition != nil && edge.Resume.Identity.OperationID == c.OperationID && edge.Ownership.ResumeExit == nil && edge.Resume.Manifest.Source.StartOperationID == command.StartOperationID && edge.Resume.Manifest.Source.StartCommandSHA256 == command.StartCommandSHA256 && edge.Resume.SHA256() == c.CheckpointTransition.SHA256() && edge.Resume.MachineCommandSHA256 == c.MachineCommandPreimageSHA256() {
+			return true, nil
+		}
+	}
+	return false, ErrConflict
 }
 
 // LifecyclePriority is a scheduling hint, never execution authority. Each selected

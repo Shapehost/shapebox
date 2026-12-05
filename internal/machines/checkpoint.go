@@ -45,17 +45,24 @@ type CheckpointOperation struct {
 	ResumeCommand           *Command                                       `json:"resume_command,omitempty"`
 	ResumeReceipt           *hostruntime.ResumeResult                      `json:"resume_receipt,omitempty"`
 	CreatedAt               time.Time                                      `json:"created_at"`
+
+	// SuspendFailure is the stage and class of a suspend that failed after
+	// its intent or was refused because the intent is retained (CKP-105
+	// follow-up S1). Optional; omitted when none was reported.
+	SuspendFailure *CheckpointSuspendFailureSummary `json:"suspend_failure,omitempty"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL)`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),suspend_failure,suspend_failure_recorded_at`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation
-	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto []byte
-	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto)
+	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto, sf []byte
+	var sfAt sql.NullTime
+	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto, &sf, &sfAt)
 	if e != nil {
 		return r, e
 	}
+	r.SuspendFailure = suspendFailureSummary(sf, sfAt)
 	if json.Unmarshal(d, &r.Discovery) != nil || !r.Discovery.Valid() {
 		return r, ErrConflict
 	}
@@ -138,6 +145,15 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	}
 	var q Quota
 	if e = tx.QueryRowContext(ctx, `SELECT machines,vcpus,memory_mib,disk_mib,pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB, &q.Pool); e != nil {
+		return empty, false, e
+	}
+	// CKP-104: refused as a conflict before execRuntime's readiness check
+	// would refuse it as no_capacity. Same lock order: quota, node, machine.
+	var node string
+	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
+		return empty, false, e
+	}
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return empty, false, e
 	}
 	c, e := execRuntime(ctx, tx, project, machine, "")

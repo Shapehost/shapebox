@@ -42,7 +42,7 @@ None of the node-agent or helper files cited below changed between
 `run` (`cmd/node-agent/main.go:534-608`) loops in this order:
 1. `EnsureEnrolled` (`:539`);
 2. `RotationDue`/`Rotate` (`:546`);
-3. `Heartbeat` (`:553`), which posts the heartbeat (`internal/nodeclient/client.go:705`)
+3. `Heartbeat` (`:553`), which posts the heartbeat (`internal/nodeclient/client.go:710`)
    and only then runs `qualify` (`:715`).
 
 The process exits with status 1 (`exitStatus`, `main.go:43-57`) when that
@@ -141,7 +141,7 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
    - `wget -T 2 http://example.com`;
    - `nc -w 1 1.1.1.1 443`
 
-   (`network_pool_linux.go:1177`, the same in `network_linux.go:302-310`). Any
+   (`network_pool_linux.go:1177`, the same in `network_linux.go:316-324`). Any
    one failure sets `network.failed_stage` and `success=false`
    (`journal.go:110`). The whole smoke took 16.6 s at 09:58. A probe that fails
    early fits the shorter run that the 10:13:52Z start implies (about 10 s).

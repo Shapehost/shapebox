@@ -159,12 +159,19 @@ func coldForm() *ColdForm {
 // retiredBoots are lab02's boots that ended (runbook: M-A and M-B on
 // d7a1d856…, the W2″ installation and M-C r2 on 462f4777…, the first
 // post-reset route on a185ab02…, ended by the lab host's power loss of 28
-// November 17:28:26Z). No acceptance names one of them; teardown-run.sh
-// carries the same list (TestRetiredBootsEqualThePayload).
+// November 17:28:26Z; MC-R, the W2‴ installation and M-D on c1613882…,
+// ended by a clean shutdown for the lab host reboot of 1 December 14:32:04Z;
+// dd46e37c…, on which nothing was installed, ended by a clean shutdown at 3
+// December 14:05:52Z; the coordinator's boot acceptances retire both). No
+// acceptance names one of them, and teardown-run.sh names none of them: it
+// binds only the bound installation's boot (TestRetiredBootsEqualThePayload;
+// the payload tests' RETIRED list is this one).
 var retiredBoots = []string{
 	"d7a1d856-0f6c-4926-9782-064907e41b68",
 	"462f4777-1321-45d4-9d3e-eb7388c580bf",
 	"a185ab02-cb3d-4dd0-a176-66f6d902332f",
+	"c1613882-bc6d-4db9-8b52-352ee9565fe3",
+	"dd46e37c-42bb-46a5-be6a-3131fac96448",
 }
 
 // canonicalBoot is the kernel's boot_id form: a random (version 4, RFC 4122
@@ -176,18 +183,29 @@ var canonicalBoot = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[8
 // clears both.
 var acceptedBoot, acceptedBootSHA256 string
 
+// TakesAcceptedBoot reports whether plan and apply of the selected
+// installation take the coordinator-accepted boot and its acceptance digest:
+// exactly when the selected abandon shape has a post-reset (cold) form. It is
+// the one rule for both sides: AcceptBoot refuses the pair whenever it is
+// false, and lab-m5-teardown requires the pair for plan and apply whenever it
+// is true (and only then), so argument parsing and AcceptBoot cannot
+// disagree (M-D's r4 dd5c5150… required the pair for every --abandon while
+// AcceptBoot refused it for w5ppp-i5).
+func TakesAcceptedBoot() bool { return coldForm() != nil }
+
 // AcceptBoot records the coordinator-accepted boot of the selected
 // installation's post-reset shape and the SHA-256 of the written acceptance
 // (the text file in the window's evidence). It refuses for every shape
-// without a cold form (the success path, w3c-f4, w5-i2, w3pp-e4: each runs
-// on its pinned boot), a value that is not a canonical boot UUID, a retired
-// boot, the installation boot, an acceptance digest that is not 64 lowercase
-// hex digits, and a second, different acceptance.
+// without a cold form (the success path, w3c-f4, w5-i2, w3pp-e4, w5ppp-i5:
+// each runs on its pinned boot; TakesAcceptedBoot), a value that is not a
+// canonical boot UUID, a retired boot, the installation boot, an acceptance
+// digest that is not 64 lowercase hex digits, and a second, different
+// acceptance.
 func AcceptBoot(boot, acceptanceSHA256 string) error {
 	if selected == nil {
 		return errors.New("no installation selected")
 	}
-	if coldForm() == nil {
+	if !TakesAcceptedBoot() {
 		name := "the success path"
 		if a := m5Abandon(); a != nil {
 			name = "abandon shape " + a.Name

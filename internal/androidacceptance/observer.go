@@ -88,6 +88,111 @@ type Identity struct {
 	ContainerID string `json:"container_id"`
 }
 
+// PrivilegeThread is one VMM thread's identity, seccomp mode and capability
+// sets as /proc/<pid>/task/<tid>/status reports them.
+type PrivilegeThread struct {
+	UID        []string `json:"uid"`
+	GID        []string `json:"gid"`
+	Seccomp    string   `json:"seccomp"`
+	NoNewPrivs string   `json:"no_new_privs"`
+	CapEff     string   `json:"cap_eff"`
+	CapPrm     string   `json:"cap_prm"`
+}
+
+// CgroupMember is one process of the operation's helper cgroup.
+type CgroupMember struct {
+	PID int    `json:"pid"`
+	Exe string `json:"exe"`
+}
+
+// Privilege is raw node evidence that the Android container's privilege stays
+// inside the tenant microVM. The verdict is computed by PrivilegeVerdict.
+type Privilege struct {
+	Version                  int               `json:"version"`
+	Verb                     string            `json:"verb"`
+	MachineID                string            `json:"machine_id"`
+	OwnerOperation           string            `json:"owner_operation"`
+	CurrentOperation         string            `json:"current_operation"`
+	RuntimeUID               uint32            `json:"runtime_uid"`
+	RuntimeGID               uint32            `json:"runtime_gid"`
+	RuntimeNetworkMode       string            `json:"runtime_network_mode"`
+	OwnershipVerified        bool              `json:"ownership_verified"`
+	VMMPID                   int               `json:"vmm_pid"`
+	VMMExe                   string            `json:"vmm_exe"`
+	VMMCgroup                string            `json:"vmm_cgroup"`
+	VMMThreads               []PrivilegeThread `json:"vmm_threads"`
+	HelperCgroupMembers      []CgroupMember    `json:"helper_cgroup_members"`
+	HostContainerRuntimes    []string          `json:"host_container_runtimes"`
+	HostAndroidProcesses     []string          `json:"host_android_processes"`
+	GuestContainerID         string            `json:"guest_container_id"`
+	GuestContainerPrivileged bool              `json:"guest_container_privileged"`
+}
+
+// helperCgroup is the helper's delegated cgroup for persistent runtimes
+// (scripts/lab/android_acceptance_observer.py HELPER_CGROUP_REL).
+const helperCgroup = "/system.slice/agents-cloud-helper.service/persistent/"
+
+// minRuntimeID is the lowest per-VM UID/GID a fleet may assign
+// (hostruntime.FleetLimits.Valid).
+const minRuntimeID = 65536
+
+var containerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var operationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// PrivilegeVerdict returns every violated property of the privilege boundary
+// (empty means the privileged Android container is confined to the microVM):
+// the owned VMM is a jailed firecracker in its own helper cgroup, every thread
+// runs as the per-VM non-root UID and GID with seccomp filter mode and no
+// capabilities, the cgroup holds nothing else, the runtime has no NIC, no host
+// container runtime runs and no host process names the Android container, and
+// the guest itself reports the privileged container. Missing evidence fails.
+func PrivilegeVerdict(x Privilege) []string {
+	var bad []string
+	if !x.OwnershipVerified {
+		bad = append(bad, "launched VMM not verified against the helper ownership records")
+	}
+	if x.RuntimeUID < minRuntimeID || x.RuntimeGID < minRuntimeID {
+		bad = append(bad, fmt.Sprintf("runtime UID/GID %d/%d is not a per-VM identity (>= %d)", x.RuntimeUID, x.RuntimeGID, minRuntimeID))
+	}
+	if x.RuntimeNetworkMode != "isolated_no_nic" {
+		bad = append(bad, "runtime network mode is "+strconv.Quote(x.RuntimeNetworkMode)+", not isolated_no_nic")
+	}
+	if x.VMMPID <= 1 || x.VMMExe != "firecracker" {
+		bad = append(bad, fmt.Sprintf("owned runtime process %d is %q, not the jailed firecracker", x.VMMPID, x.VMMExe))
+	}
+	if x.VMMCgroup != helperCgroup+x.CurrentOperation || !operationID.MatchString(x.CurrentOperation) {
+		bad = append(bad, "VMM cgroup "+strconv.Quote(x.VMMCgroup)+" is not the operation's helper cgroup")
+	}
+	if len(x.VMMThreads) == 0 {
+		bad = append(bad, "no VMM thread evidence")
+	}
+	uid, gid := strconv.FormatUint(uint64(x.RuntimeUID), 10), strconv.FormatUint(uint64(x.RuntimeGID), 10)
+	for i, t := range x.VMMThreads {
+		if !slices.Equal(t.UID, []string{uid, uid, uid, uid}) || !slices.Equal(t.GID, []string{gid, gid, gid, gid}) {
+			bad = append(bad, fmt.Sprintf("VMM thread %d runs as uid %v gid %v, not %s/%s", i, t.UID, t.GID, uid, gid))
+		}
+		if t.Seccomp != "2" {
+			bad = append(bad, fmt.Sprintf("VMM thread %d seccomp mode %q, not 2 (filter)", i, t.Seccomp))
+		}
+		if strings.Trim(t.CapEff, "0") != "" || strings.Trim(t.CapPrm, "0") != "" || t.CapEff == "" || t.CapPrm == "" {
+			bad = append(bad, fmt.Sprintf("VMM thread %d holds capabilities (eff %q prm %q)", i, t.CapEff, t.CapPrm))
+		}
+	}
+	if len(x.HelperCgroupMembers) != 1 || x.HelperCgroupMembers[0].PID != x.VMMPID || x.HelperCgroupMembers[0].Exe != "firecracker" {
+		bad = append(bad, fmt.Sprintf("helper cgroup holds %v, not only the VMM", x.HelperCgroupMembers))
+	}
+	if len(x.HostContainerRuntimes) > 0 {
+		bad = append(bad, "node host runs a container runtime: "+strings.Join(x.HostContainerRuntimes, "; "))
+	}
+	if len(x.HostAndroidProcesses) > 0 {
+		bad = append(bad, "node host process names the Android container: "+strings.Join(x.HostAndroidProcesses, "; "))
+	}
+	if !containerID.MatchString(x.GuestContainerID) || !x.GuestContainerPrivileged {
+		bad = append(bad, "the guest does not report the privileged Android container (no in-guest evidence)")
+	}
+	return bad
+}
+
 // Leaks lists node resources still owned by any of the run's operations.
 type Leaks struct {
 	Version        int      `json:"version"`
@@ -277,6 +382,15 @@ func (o ExternalObserver) Identity(ctx context.Context, m MachineRef) (Identity,
 	e := o.run(ctx, &r, "identity", machineArgs(m)...)
 	if e == nil && (r.Version != 1 || r.Verb != "identity" || r.MachineID != m.ID) {
 		e = errors.New("observer identity envelope differs")
+	}
+	return r, e
+}
+
+func (o ExternalObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, error) {
+	var r Privilege
+	e := o.run(ctx, &r, "privilege", machineArgs(m)...)
+	if e == nil && (r.Version != 1 || r.Verb != "privilege" || r.MachineID != m.ID || r.OwnerOperation != m.OperationID || r.CurrentOperation != m.CurrentOperationID) {
+		e = errors.New("observer privilege envelope differs")
 	}
 	return r, e
 }

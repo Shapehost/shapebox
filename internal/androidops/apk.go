@@ -5,22 +5,114 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"slices"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
 
 const maxManifest = 1 << 20
 
+// SupportedNativeABI is the only native ABI the pinned Android template runs
+// (androidruntime.TemplateLimitations().NativeABIs; a test binds the two).
+const SupportedNativeABI = "x86_64"
+
+// RefusalNativeABI is the typed install refusal for an APK that ships native
+// libraries but none for SupportedNativeABI. The guest returns it before
+// anything is sent to the package manager.
+const RefusalNativeABI = "apk_native_abi_unsupported"
+
+// OtherABI reports a native-library directory that is not a known Android ABI
+// name (for example a nested or misspelled directory). The package manager
+// never matches it, so it counts as native code without an x86_64 build.
+const OtherABI = "other"
+
+// knownABIs are the Android ABI directory names reported by name, sorted.
+var knownABIs = []string{"arm64-v8a", "armeabi", "armeabi-v7a", "mips", "mips64", "riscv64", "x86", "x86_64"}
+
+// APK is what the guest reads from a sealed APK before it installs anything.
+type APK struct {
+	Package string
+	// NativeABIs lists, sorted and unique, the ABI of every native library the
+	// package manager would consider (see nativeABI): a known ABI name or
+	// OtherABI. Empty means the APK is ABI-neutral (no native code).
+	NativeABIs []string
+}
+
+// Installable reports whether the package manager can select an ABI the
+// template runs: the APK has no native libraries, or it has an x86_64 build.
+func (a APK) Installable() bool {
+	return len(a.NativeABIs) == 0 || slices.Contains(a.NativeABIs, SupportedNativeABI)
+}
+
+// ValidRefusedABIs reports whether abis is a typed refusal's ABI list: one to
+// all reportable names, strictly sorted, and without the supported ABI.
+func ValidRefusedABIs(abis []string) bool {
+	if len(abis) == 0 || len(abis) > len(knownABIs)+1 {
+		return false
+	}
+	for i, abi := range abis {
+		if abi == SupportedNativeABI || (abi != OtherABI && !slices.Contains(knownABIs, abi)) || (i > 0 && abis[i-1] >= abi) {
+			return false
+		}
+	}
+	return true
+}
+
+// nativeABI applies the package manager's native-library rule
+// (NativeLibraryHelper's iterator, non-debuggable form) to one archive entry
+// name: an entry under lib/, at least 14 bytes, whose last path element is a
+// safe file name starting with "lib" and ending in ".so". The ABI is the text
+// between "lib/" and the last slash, and is reported as a known ABI name or
+// OtherABI. Directories, other files and entries outside lib/ are not native
+// libraries and make no ABI claim.
+func nativeABI(name string) (string, bool) {
+	if !strings.HasPrefix(name, "lib/") || len(name) < 14 {
+		return "", false
+	}
+	slash := strings.LastIndexByte(name, '/')
+	base := name[slash+1:]
+	if base == "" || !safeLibraryName(base) || !strings.HasPrefix(base, "lib") || !strings.HasSuffix(base, ".so") {
+		return "", false
+	}
+	if slash < len("lib/") {
+		return OtherABI, true
+	}
+	if abi := name[len("lib/"):slash]; slices.Contains(knownABIs, abi) {
+		return abi, true
+	}
+	return OtherABI, true
+}
+
+// safeLibraryName is the package manager's isFilenameSafe character set.
+func safeLibraryName(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || strings.IndexByte("+,-./=_", c) >= 0) {
+			return false
+		}
+	}
+	return true
+}
+
 // APKPackage reads only a bounded binary AndroidManifest.xml from the verified
 // APK. Resource references, duplicate manifests and ambiguous package attributes
 // are rejected; no external parser, executable or caller path is involved.
 func APKPackage(r io.ReaderAt, size int64) (string, error) {
+	a, e := InspectAPK(r, size)
+	return a.Package, e
+}
+
+// InspectAPK reads the package name (as APKPackage) and the native-library
+// ABIs named by the archive's central directory. It never decompresses a
+// library; on any error the returned APK is empty.
+func InspectAPK(r io.ReaderAt, size int64) (APK, error) {
 	if size < 22 || size > 64<<20 {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
 	tail := make([]byte, min(size, 65557))
 	if _, e := r.ReadAt(tail, size-int64(len(tail))); e != nil {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
 	end := -1
 	for i := len(tail) - 22; i >= 0; i-- {
@@ -30,41 +122,50 @@ func APKPackage(r io.ReaderAt, size int64) (string, error) {
 		}
 	}
 	if end < 0 {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
 	eocd := tail[end:]
 	count := binary.LittleEndian.Uint16(eocd[10:])
 	cdSize := int64(binary.LittleEndian.Uint32(eocd[12:]))
 	cdOffset := int64(binary.LittleEndian.Uint32(eocd[16:]))
 	if binary.LittleEndian.Uint32(eocd[4:]) != 0 || binary.LittleEndian.Uint16(eocd[8:]) != count || count < 1 || count > 4096 || cdSize > 4<<20 || cdOffset+cdSize > size-int64(len(tail))+int64(end) {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
 	archive, e := zip.NewReader(r, size)
 	if e != nil || len(archive.File) != int(count) {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
 	var manifest *zip.File
+	var abis []string
 	for _, file := range archive.File {
 		if file.Name == "AndroidManifest.xml" {
 			if manifest != nil {
-				return "", ErrInvalid
+				return APK{}, ErrInvalid
 			}
 			manifest = file
 		}
+		if abi, ok := nativeABI(file.Name); ok && !slices.Contains(abis, abi) {
+			abis = append(abis, abi)
+		}
 	}
+	slices.Sort(abis)
 	if manifest == nil || manifest.UncompressedSize64 == 0 || manifest.UncompressedSize64 > maxManifest {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
 	stream, e := manifest.Open()
 	if e != nil {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
 	defer stream.Close()
 	raw, e := io.ReadAll(io.LimitReader(stream, maxManifest+1))
 	if e != nil || len(raw) > maxManifest || uint64(len(raw)) != manifest.UncompressedSize64 {
-		return "", ErrInvalid
+		return APK{}, ErrInvalid
 	}
-	return manifestPackage(raw)
+	p, e := manifestPackage(raw)
+	if e != nil {
+		return APK{}, e
+	}
+	return APK{Package: p, NativeABIs: abis}, nil
 }
 func manifestPackage(raw []byte) (string, error) {
 	u16 := func(b []byte) uint16 { return binary.LittleEndian.Uint16(b) }

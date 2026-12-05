@@ -60,7 +60,7 @@ func (s *Store) Wake(ctx context.Context, p auth.Principal, project, machine str
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE machine_id=$1 AND state='suspended'`, machine).Scan(&checkpointID); e != nil {
 		return z, e
 	}
-	r, replayed, e := s.resumeTx(ctx, tx, p.User.ID, project, machine, "idle-wake:"+checkpointID)
+	r, replayed, e := s.resumeTx(ctx, tx, p.User.ID, project, machine, "idle-wake:"+checkpointID, false)
 	if errors.Is(e, ErrNoCapacity) || errors.Is(e, ErrQuotaExceeded) {
 		z.Status = "capacity_unavailable"
 		return z, nil

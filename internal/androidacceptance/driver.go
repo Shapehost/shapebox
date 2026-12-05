@@ -686,6 +686,18 @@ func (d *Driver) exposure(ctx context.Context, m machines.Machine, id string) bo
 	return d.check(id, "ADB exposure", "ADB only on guest 127.0.0.1, firewall drops present, no guest NIC, no host ADB listener", len(bad) == 0, strings.Join(bad, "; "))
 }
 
+// privilege checks the G6.4 boundary: the privileged Android container is
+// visible only through the guest, and the node runs it only as a jailed,
+// seccomp-filtered, capability-free VMM under its per-VM identity.
+func (d *Driver) privilege(ctx context.Context, m machines.Machine, id string) bool {
+	x, e := d.Observer.Privilege(ctx, refOf(m))
+	if e != nil {
+		return d.fail(id, "privilege boundary", e)
+	}
+	bad := PrivilegeVerdict(x)
+	return d.check(id, "privilege boundary", "VMM jailed as per-VM UID/GID with seccomp 2 and no capabilities, alone in its helper cgroup, no NIC; no host container runtime or host process for the Android container; guest reports the privileged container", len(bad) == 0, strings.Join(bad, "; "))
+}
+
 func (d *Driver) stepNegatives(ctx context.Context) error {
 	for _, kind := range []string{"exec", "files", "terminals", "previews"} {
 		rejected, e := d.API.RawAccess(ctx, d.source.ID, kind)
@@ -713,6 +725,7 @@ func (d *Driver) stepNegatives(ctx context.Context) error {
 		d.check("M6-05.other_project_denied", "other-project denial", "non-member read and typed Android action are refused (403/404)", ok, observed)
 	}
 	d.exposure(ctx, d.source, "M6-05.adb_loopback_only")
+	d.privilege(ctx, d.source, "M6-05.privilege_inside_microvm")
 	if len(d.Config.ExternalADBTargets) == 0 {
 		d.check("M6-05.no_public_adb", "public ADB reachability", "at least one external vantage target configured", false, "none configured")
 	}

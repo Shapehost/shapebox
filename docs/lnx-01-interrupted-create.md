@@ -35,7 +35,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   possibly not durable. This is the same defect shape as
   [LNX-09](security/findings-register.md#lnx-09).
 - `interruptedStartAbsent` validates the operation id before it joins host
-  paths (`persistent_recovery_linux.go:591`, `TestHostPathInventoryGuard`).
+  paths (`persistent_recovery_linux.go:631`, `TestHostPathInventoryGuard`).
 - **Tenant network retention.** The pool prune tombstones the allocations of
   owners with D3 evidence: a valid `persistent/X.stopped.json`. Interrupted-create
   recovery runs its absence proof, validation and drain only while that terminal
@@ -66,8 +66,8 @@ replays the existing route. "Recovery" means explicit operator recovery
 | 0 | CP create: machine, reservation, command in one transaction | `internal/machines/admission.go:36` | CP rows | n/a | n/a | Before commit nothing exists; after commit the keyed retry returns it (`create_retry_integration_test.go:37`) |
 | 1 | Agent persists the command, acks, persists the receipt | `internal/nodeclient/commands.go:73`, `:77`, `:88` | `command-inbox/<id>.command.json`, `.receipt.json` | n/a | Inbox re-read; unacked command acked again | Same; immutable files are fsynced |
 | 2 | Start grant | `internal/machines/authorization.go:14` | CP grant | n/a | Fresh grant on retry | Same |
-| 3 | Fleet route = host capacity reservation | `internal/hostruntime/fleet.go:568` | `fleet/<id>.json` | No intent: `Inspect` answers not-found, the route keeps the slot reserved, and the retry completes the create | The helper start continues on the manager context (`persistent.go:167`); the agent's retry finds it | Route lost (nothing to do) or durable (retry) |
-| 4 | Owner workspace | `fleet.go:219` | `fleet/<id>/` | Retry | as 3 | as 3 |
+| 3 | Fleet route = host capacity reservation | `internal/hostruntime/fleet.go:576` | `fleet/<id>.json` | No intent: `Inspect` answers not-found, the route keeps the slot reserved, and the retry completes the create | The helper start continues on the manager context (`persistent.go:167`); the agent's retry finds it | Route lost (nothing to do) or durable (retry) |
+| 4 | Owner workspace | `fleet.go:227` | `fleet/<id>/` | Retry | as 3 | as 3 |
 | 5 | Start lock, history, journal dir + parent barrier | `persistent.go:118`, `:129`, `:183`, `:186` | `persistent/` (empty) | Retry. **Before this change** the empty directory fenced all admission ([LNX-20](security/findings-register.md#lnx-20)) | as 3 | as 3 |
 | 6 | Start intent | `persistent.go:190` | `persistent/<id>.intent.json` | Recovery: resource absence proved, nothing removed. **Before this change** no recovery path existed | as 3 | Intent lost → retry; durable → recovery |
 | 7 | Session dirs, pinned binaries, jail, reflinked disks + dir barrier | `persistent_linux.go:144`, `:163`, `:196`, `:202`, `:210` | `persistent-disks/<id>/…` | Recovery; disks retained, then removed by ordinary deletion | as 3 | as 6; disk bytes not used by recovery |
@@ -164,7 +164,7 @@ manual removal of the objects or records is outside the safety rules.
 - The create family in the M5-05 matrices (`create-isolated`,
   `create-restricted`): process death
   (`durable_transfer_death_linux_test.go:182`), power loss and I/O error at
-  every durable boundary (`durable_transfer_sequences_linux_test.go:622`). Each
+  every durable boundary (`durable_transfer_sequences_linux_test.go:624`). Each
   kernel step is reported through the durable seam, so the matrices also kill
   and fail there. After every kill (process death, and errHJAbort in the I/O
   matrix) and every injected I/O error, restart recovery must end with either

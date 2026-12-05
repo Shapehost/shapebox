@@ -221,14 +221,18 @@ snapshot keep working; every API mutation and node receipt fails, and
 
 A control-plane background loop (`exec_private_purge`,
 `exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
-`metrics_snapshot`) keeps failing. Errors are never logged verbatim; the
-journal shows the fixed line for the loop (for example `Metrics snapshot
-deferred`).
+`session_record_retention`, `metrics_snapshot`) keeps failing. Errors are
+never logged verbatim; the journal shows the fixed line for the loop (for
+example `Metrics snapshot deferred`).
 
 1. If `loop="metrics_snapshot"`, treat it as
    [AgentsCloudDatabaseSnapshotStale](#agentsclouddatabasesnapshotstale).
 2. Otherwise check the database the same way. A purge loop that keeps
    failing leaves expired private exec or file payloads in place longer.
+3. If `loop="session_record_retention"` (journal line `Session record
+   retention deferred`), deleted machines' open file transfers keep counting
+   against their project and node, and ended records are not pruned. See
+   [session record retention](../session-record-retention.md#troubleshooting).
 
 ### AgentsCloudAPIErrorRateHigh
 
@@ -435,9 +439,9 @@ restore gives the target a new one-year CA (OPS-05 K1).
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:387-388`). A node that keeps the old file
+   (`internal/nodeclient/client.go:392-393`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:710-713`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:715-718`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
@@ -494,7 +498,8 @@ node CA … cannot cover a node certificate` at startup in this state.
    extends it. Expired-certificate recovery needs a valid CA too
    ([expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery)).
    The way back is the re-enrollment of every node under a new CA
-   ([node CA replacement](node-ca-replacement.md), not drilled). Once
+   ([node CA replacement](node-ca-replacement.md); drilled in a container, not on
+   installed hosts). Once
    a node's certificate has expired it cannot receive the typed teardown.
    Revoking it still works (a control-plane action), but its machines,
    checkpoints and holds then stay on the control plane with no typed way to
@@ -671,6 +676,34 @@ corrected retirement can be admitted.
    and escalate: the only exit is the installation teardown (CKP-103
    remainder); silence the alert with an expiry once escalated.
 
+### AgentsCloudCheckpointSuspendUnsettled
+
+A checkpoint has stayed `suspending` for over five minutes
+([CKP-105](../security/findings-register.md#ckp-105)). A suspend grant lasts
+at most 30 seconds, so the suspend has failed: every failure after the
+helper's durable suspend intent keeps the intent, the guest may be **paused**,
+and every retry refuses with the cause class `intent_retained`. The product
+has no recovery for this yet
+([post-Pause recovery design](../design/checkpoint-post-pause-recovery.md),
+slices S2–S5). Nothing retries it and every hold stays charged.
+
+1. Read the typed failure: `suspend_failure` (stage and class) in
+   `vmctl user checkpoint --checkpoint <id>`; the full cause (errno and
+   bounded message) in the control plane's `machine_checkpoints.suspend_failure`
+   record; the node journal's `checkpoint_suspend_failure_cause` event; and
+   the helper journal's `checkpoint_suspend_failure` event, whose `stage` is
+   one of `pre_pause`, `pause`, `paused_check`, `outputs_absent`,
+   `snapshot_create`, `copy`, `final_paused`, `network`, `publish`, `exit` or
+   `receipt`. The node's runtime lookup now names the state
+   (`runtime suspend unsettled: checkpoint … stage … class …`) instead of
+   `helper probe rejected`.
+2. Do not restart the helper to "unstick" it: the VMM dies with the helper
+   (the guest's RAM is lost) and the case becomes owner-lost.
+3. Record the evidence and escalate. Until the recovery slices ship, the
+   only exits are the ones the [design](../design/checkpoint-post-pause-recovery.md)
+   lists for W3″ (installation teardown); silence the alert with an expiry
+   once escalated.
+
 ### AgentsCloudRevokedNodeHoldsCharged
 
 Checkpoint reservations or retry resume copies (attempts that charged an
@@ -785,6 +818,24 @@ hand-out will not give their collector. Follow
 [stranded tombstones](../operator/publications.md#stranded-tombstones) for the
 reason in the `reason` label: reassign the collection for a revoked or lost
 collector, or fix the collector's backend file.
+
+With `publication_collector_holders` `"enforce"`
+([enforcement](../operator/publications.md#enforcement)) three more reasons
+appear. Collection never falls back to a node that is not a holder, so the
+remote charge stays held until you act:
+
+- `no_collector_holder`: no node in the project's pool is a collector holder
+  for the publication's destination. Grant one
+  (`vmctl user publication-holder grant --node NODE --role collector`) to a
+  node that holds the collector credential, then reassign the collection to it.
+- `collector_not_holder`: reassign the collection to a collector holder, or
+  grant the current collector one if it holds the collector credential.
+- `collector_role_mismatch`: the collector does not report
+  `credential_role` `collector`. Upgrade its node agent and set
+  `"role": "collector"` in its backend file, or reassign.
+
+After a fenced restore every node is revoked, so every due tombstone strands
+until holders are granted to the re-enrolled nodes.
 
 ### AgentsCloudPublicationCancellationsRefused
 

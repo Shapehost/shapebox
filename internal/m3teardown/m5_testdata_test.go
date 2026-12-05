@@ -13,20 +13,21 @@ import (
 // m5FrozenInputs maps each M5 installation to the directory under testdata
 // that freezes the tool bytes it ran with: the first install (W2, release A),
 // the W2′ reinstall (release A2, REV_S2 re-freeze step 9), the W2″
-// reinstall (release A3, REV_S3 step 9) and the W2‴ reinstall (release A4,
-// REV_S4 step 9).
+// reinstall (release A3, REV_S3 step 9), the W2‴ reinstall (release A4,
+// REV_S4 step 9) and the W2⁗ reinstall (release A5, REV_S5 step 9).
 var m5FrozenInputs = map[*Installation]string{
 	InstallM520261120: "testdata/install-m5-20261121",
 	InstallM520261122: "testdata/install-m5-20261122",
 	InstallM520261127: "testdata/install-m5-20261127",
 	InstallM520261130: "testdata/install-m5-20261130",
+	InstallM520261204: "testdata/install-m5-20261204",
 }
 
 // m5FrozenHistory chains the frozen copies, oldest first: each copy may
 // differ from the next only inside the release-pin regions and, between the
 // W2′ and W2″ copies, by the two REV_S3 rewrites of the test
 // (m5REVS3Rewrites). The last one is CurrentM5's.
-var m5FrozenHistory = []*Installation{InstallM520261120, InstallM520261122, InstallM520261127, InstallM520261130}
+var m5FrozenHistory = []*Installation{InstallM520261120, InstallM520261122, InstallM520261127, InstallM520261130, InstallM520261204}
 
 // m5FrozenRewrites are the rewrites outside the release-pin regions allowed
 // from the copy of installation `from` to the next one in m5FrozenHistory.
@@ -45,8 +46,8 @@ var m5FrozenFiles = map[string]string{
 // TestM5InstallInputsAreFrozen binds each M5 installation's frozen G3 tool
 // (the bytes its D ran), handoff tool and delivery wrapper to its r4
 // Installation. It requires the live files to equal the bound installation's
-// (CurrentM5's, the W2‴ install's) copies byte for byte, with no exception
-// (REV_S4 step 9 ends the REV_S4 step-6b allowance). It checks that the
+// (CurrentM5's, the W2⁗ install's) copies byte for byte, with no exception
+// (REV_S5 step 9 ends the REV_S5 step-6b allowance). It checks that the
 // details r4 requires in the journal and receipts are what the frozen tool
 // writes.
 //
@@ -57,8 +58,9 @@ var m5FrozenFiles = map[string]string{
 // the W2″ copies only where REV_S3 step 6b re-pinned it for release A3:
 // inside the release-pin regions, and in the test by exactly the two
 // m5REVS3Rewrites. The W2″ copies may differ from the W2‴ copies only where
-// REV_S4 step 6b re-pinned it for release A4: inside the release-pin
-// regions. In the tool that region runs over the constants from
+// REV_S4 step 6b re-pinned it for release A4, and the W2‴ copies from the
+// W2⁗ copies only where REV_S5 step 6b re-pinned it for release A5: inside
+// the release-pin regions. In the tool that region runs over the constants from
 // PLACEHOLDER to GUEST_AGENT_SHA, and only values and comments may change
 // there. In the test it is the pins section.
 func TestM5InstallInputsAreFrozen(t *testing.T) {
@@ -91,7 +93,7 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 	// changed tool needs its own re-pin and a new frozen copy, and r4 is
 	// bound to what ran).
 	current, ok := m5FrozenInputs[CurrentM5]
-	if !ok || current != "testdata/install-m5-20261130" {
+	if !ok || current != "testdata/install-m5-20261204" {
 		t.Fatalf("CurrentM5 %s has no frozen inputs of its own", CurrentM5.Name)
 	}
 	for name, repo := range m5FrozenFiles {
@@ -106,7 +108,8 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 	// Each earlier copy (history) differs from the next only inside the
 	// release-pin regions and by the rewrites listed for it (#567's check
 	// between the first two copies, REV_S3 step 6b's between the W2′ and W2″
-	// ones, REV_S4 step 6b's between the W2″ and W2‴ ones).
+	// ones, REV_S4 step 6b's between the W2″ and W2‴ ones, REV_S5 step 6b's
+	// between the W2‴ and W2⁗ ones).
 	for i := 0; i+1 < len(m5FrozenHistory); i++ {
 		from, to := m5FrozenHistory[i], m5FrozenHistory[i+1]
 		old, next := m5FrozenInputs[from], m5FrozenInputs[to]

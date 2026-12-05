@@ -3,6 +3,8 @@ package guestprotocol
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
@@ -44,4 +46,49 @@ func (a *androidCoordinator) action(ctx context.Context, q Request) Response {
 	}
 	r.Exec = &ExecResult{Stdout: raw, ExitCode: 0}
 	return r
+}
+
+var errAPKRefused = errors.New("APK refused")
+
+// sealedAPK is the sealed, immutable upload the guest installs from.
+type sealedAPK interface {
+	io.ReaderAt
+	io.Seeker
+}
+
+// installSealedAPK reads the APK's package and native-library ABIs, and calls
+// install only when the template can run it. An APK whose native libraries
+// include no x86_64 build is returned with Installable false and install is
+// never called, so nothing reaches the package manager. A malformed APK or the
+// reserved text-input package is an error.
+func installSealedAPK(apk sealedAPK, size int64, install func(packageName string) error) (androidops.APK, error) {
+	info, e := androidops.InspectAPK(apk, size)
+	if e != nil {
+		return androidops.APK{}, e
+	}
+	if !androidops.TenantPackage(info.Package) {
+		return androidops.APK{}, errAPKRefused
+	}
+	if !info.Installable() {
+		return info, nil
+	}
+	if _, e = apk.Seek(0, io.SeekStart); e != nil {
+		return androidops.APK{}, e
+	}
+	if e = install(info.Package); e != nil {
+		return androidops.APK{}, e
+	}
+	return info, nil
+}
+
+// installOutcome records what installSealedAPK did: a typed refusal for an APK
+// the template cannot run (nothing installed), or the verified installed APK.
+func installOutcome(r *androidops.Result, info androidops.APK, contentSHA256 string) {
+	r.Package = info.Package
+	if !info.Installable() {
+		r.Refusal = androidops.RefusalNativeABI
+		r.APKNativeABIs = info.NativeABIs
+		return
+	}
+	r.InstalledSHA256 = contentSHA256
 }

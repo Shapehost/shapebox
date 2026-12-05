@@ -1,0 +1,250 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/execidentity"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/userclient"
+)
+
+type androidServer struct {
+	mu       sync.Mutex
+	posts    []map[string]any
+	install  machines.ExecRecord
+	describe machines.ExecRecord
+	pending  int
+	// lose drops this many install admission replies after admitting them.
+	lose     int
+	admitted map[string]bool
+}
+
+const (
+	cliProject  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	cliMachine  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	describeOp  = "cccccccccccccccccccccccccccccccc"
+	installOp   = "dddddddddddddddddddddddddddddddd"
+	cliTransfer = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+)
+
+var cliBinding = androidops.Binding{Version: 2, GuestBootID: "11111111-2222-3333-4444-555555555555", AgentEpoch: strings.Repeat("b", 32), ProfileSHA256: strings.Repeat("c", 64), ContainerID: strings.Repeat("d", 64), ContainerEpoch: strings.Repeat("e", 64)}
+
+func completed(id string, stdout any) machines.ExecRecord {
+	raw, _ := json.Marshal(stdout)
+	code := 0
+	return machines.ExecRecord{ID: id, Status: "completed", Result: &guestexec.Result{Status: "completed", ExitCode: &code, Stdout: raw}}
+}
+
+func (s *androidServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/login" {
+		http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "cookie", Path: "/", HttpOnly: true})
+		json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+		return
+	}
+	base := "/v1/projects/" + cliProject + "/machines/" + cliMachine + "/android/actions"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == base:
+		var body map[string]any
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &body)
+		s.posts = append(s.posts, body)
+		id := describeOp
+		if body["action"] == "install" {
+			id = installOp
+			key, _ := body["key"].(string)
+			if s.admitted == nil {
+				s.admitted = map[string]bool{}
+			}
+			s.admitted[key] = true
+			if s.lose > 0 {
+				s.lose--
+				w.WriteHeader(502)
+				return
+			}
+		}
+		w.WriteHeader(202)
+		json.NewEncoder(w).Encode(map[string]any{"operation": machines.ExecRecord{ID: id, Status: "pending"}, "replayed": false})
+	case r.Method == http.MethodGet && r.URL.Path == base+"/"+describeOp:
+		json.NewEncoder(w).Encode(s.describe)
+	case r.Method == http.MethodGet && r.URL.Path == base+"/"+installOp:
+		if s.pending > 0 {
+			s.pending--
+			json.NewEncoder(w).Encode(machines.ExecRecord{ID: installOp, Status: "pending"})
+			return
+		}
+		json.NewEncoder(w).Encode(s.install)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func androidCLI(t *testing.T, s *androidServer) (string, *httptest.Server) {
+	t.Helper()
+	server := httptest.NewServer(s)
+	t.Cleanup(server.Close)
+	dir, e := filepath.EvalSymlinks(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chmod(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	c, e := userclient.Open(userclient.Config{Origin: server.URL, StateDirectory: dir, DevLoopback: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	if e = c.Login(context.Background(), "test@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	return dir, server
+}
+
+func newAndroidServer() *androidServer {
+	s := &androidServer{}
+	s.describe = completed(describeOp, androidops.Result{Version: 1, OperationID: describeOp, DeviceID: cliMachine, Action: "describe", Binding: cliBinding})
+	refusal := androidops.RefusalOf(androidops.Result{Action: "install", Package: "org.example.arm", Refusal: androidops.RefusalNativeABI, APKNativeABIs: []string{"arm64-v8a"}})
+	s.install = completed(installOp, map[string]string{"opaque": "guest result"})
+	s.install.AndroidRefusal = refusal
+	return s
+}
+
+// The describe step is never replayed, so it uses a fresh expiring identity
+// that the server admits now and exec retirement can later collect, not a
+// permanent legacy key.
+func expiringKey(k string) bool {
+	w, e := execidentity.Parse(k)
+	return e == nil && w != 0 && execidentity.ValidAt(w, 0, time.Now(), true)
+}
+
+func TestAndroidInstallCLIReportsTypedRefusal(t *testing.T) {
+	s := newAndroidServer()
+	s.pending = 1
+	dir, server := androidCLI(t, s)
+	var out bytes.Buffer
+	e := userCommandInput([]string{"android-install", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--transfer-id", cliTransfer, "--request", "probe-1", "--interval", "1s"}, strings.NewReader(""), &out)
+	var refused *AndroidRefusalError
+	if !errors.As(e, &refused) || refused.Refusal.Code != "apk_native_abi_unsupported" || !strings.HasPrefix(e.Error(), "apk_native_abi_unsupported: APK refused before install") {
+		t.Fatalf("error %v", e)
+	}
+	if !strings.Contains(out.String(), `"android_refusal"`) || !strings.Contains(out.String(), `"apk_native_abis": [`) {
+		t.Fatal("record not printed", out.String())
+	}
+	if s.pending != 0 {
+		t.Fatal("pending operation not polled to completion")
+	}
+	if len(s.posts) != 2 || s.posts[0]["action"] != "describe" || s.posts[1]["action"] != "install" || s.posts[1]["transfer_id"] != cliTransfer {
+		t.Fatalf("posts %v", s.posts)
+	}
+	sent, _ := json.Marshal(s.posts[1]["binding"])
+	var got androidops.Binding
+	if json.Unmarshal(sent, &got) != nil || got != cliBinding {
+		t.Fatalf("install binding %s, want the described %+v", sent, cliBinding)
+	}
+	if k0, k1 := s.posts[0]["key"].(string), s.posts[1]["key"].(string); k0 == k1 || !expiringKey(k0) || k1 != androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1") {
+		t.Fatalf("keys %q %q", k0, k1)
+	}
+}
+
+func TestAndroidInstallCLIOrdinaryOutcomes(t *testing.T) {
+	s := newAndroidServer()
+	s.install.AndroidRefusal = nil
+	dir, server := androidCLI(t, s)
+	args := func(action string, extra ...string) []string {
+		return append([]string{action, "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--interval", "1s"}, extra...)
+	}
+	var out bytes.Buffer
+	if e := userCommandInput(args("android-install", "--transfer-id", cliTransfer, "--request", "app-1"), strings.NewReader(""), &out); e != nil {
+		t.Fatal("ordinary install failed", e)
+	}
+	out.Reset()
+	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e != nil || !strings.Contains(out.String(), installOp) {
+		t.Fatal("operation read", e, out.String())
+	}
+	rejected := completed(installOp, map[string]string{"opaque": "guest result"})
+	rejected.Status = "rejected"
+	s.install = rejected
+	out.Reset()
+	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e == nil || !strings.Contains(e.Error(), "not confirmed (rejected)") {
+		t.Fatal("rejected record reported as success", e)
+	}
+	s.install = machines.ExecRecord{ID: installOp, Status: "unknown"}
+	out.Reset()
+	if e := userCommandInput(args("android-operation", "--operation", installOp), strings.NewReader(""), &out); e == nil || !strings.Contains(e.Error(), "not confirmed") {
+		t.Fatal("unknown outcome reported as success", e)
+	}
+	s.describe = machines.ExecRecord{ID: describeOp, Status: "unknown"}
+	posts := len(s.posts)
+	if e := userCommandInput(args("android-install", "--transfer-id", cliTransfer, "--request", "app-2"), strings.NewReader(""), &out); e == nil || len(s.posts) != posts+1 {
+		t.Fatal("install admitted without a confirmed describe", e, len(s.posts)-posts)
+	}
+}
+
+func TestAndroidCLIFlagsRefusedBeforeRequests(t *testing.T) {
+	s := newAndroidServer()
+	dir, server := androidCLI(t, s)
+	for _, extra := range [][]string{
+		{"android-install"},
+		{"android-install", "--transfer-id", cliTransfer},
+		{"android-install", "--transfer-id", cliTransfer, "--request", "-bad"},
+		{"android-install", "--transfer-id", cliTransfer, "--request", "a/b"},
+		{"android-install", "--transfer-id", cliTransfer, "--request", "r", "--operation", installOp},
+		{"android-operation", "--operation", installOp, "--request", "r"},
+		{"android-operation"},
+		{"android-operation", "--operation", installOp, "--transfer-id", cliTransfer},
+		{"android-operation", "--operation", installOp, "--interval", "0s"},
+		{"android-operation", "--operation", installOp, "--timeout", "31m"},
+		{"android-operation", "--operation", installOp, "extra"},
+	} {
+		argv := append([]string{extra[0], "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine}, extra[1:]...)
+		var out bytes.Buffer
+		if e := userCommandInput(argv, strings.NewReader(""), &out); e == nil || out.Len() != 0 {
+			t.Fatalf("%v accepted: %v", extra, e)
+		}
+	}
+	if len(s.posts) != 0 {
+		t.Fatal("invalid flags reached the server", s.posts)
+	}
+}
+
+// A lost install reply is resolved by rerunning with the same request name:
+// the replay carries the same admission key, so the server replays the one
+// admitted install instead of admitting another.
+func TestAndroidInstallCLIReplaysLostAdmission(t *testing.T) {
+	s := newAndroidServer()
+	s.lose = 1
+	dir, server := androidCLI(t, s)
+	argv := []string{"android-install", "--origin", server.URL, "--state-dir", dir, "--dev-loopback", "--project", cliProject, "--machine", cliMachine, "--transfer-id", cliTransfer, "--request", "probe-1", "--interval", "1s"}
+	var out bytes.Buffer
+	if e := userCommandInput(argv, strings.NewReader(""), &out); e == nil || !strings.Contains(e.Error(), "same --request") || out.Len() != 0 {
+		t.Fatal("lost admission not reported with its replay instruction", e, out.String())
+	}
+	var refused *AndroidRefusalError
+	if e := userCommandInput(argv, strings.NewReader(""), &out); !errors.As(e, &refused) {
+		t.Fatal("replay did not resolve the operation", e)
+	}
+	if len(s.admitted) != 1 || !s.admitted[androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1")] {
+		t.Fatalf("install keys %v, want one stable key", s.admitted)
+	}
+	for _, other := range [][4]string{{cliProject, cliMachine, cliTransfer, "probe-2"}, {cliProject, cliMachine, strings.Repeat("f", 32), "probe-1"}, {cliProject, strings.Repeat("c", 32), cliTransfer, "probe-1"}, {strings.Repeat("c", 32), cliMachine, cliTransfer, "probe-1"}} {
+		if androidInstallKey(other[0], other[1], other[2], other[3]) == androidInstallKey(cliProject, cliMachine, cliTransfer, "probe-1") {
+			t.Fatal("install key ignores", other)
+		}
+	}
+}

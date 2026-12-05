@@ -213,7 +213,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 **S6. Checkpoint accounting residuals** (CKP-38, CKP-104, CKP-02 Q6, CKP-103, CKP-29), cheap.
 - CKP-38: **option 1** (#601). The completed delete receipt is the storage release, and `disk_released_at` stays NULL.
 - CKP-104 and CKP-02 Q6: **accept and document for beta.** Holds stay counted. A CP release based on a node-root claim is new authority.
-- CKP-103: no helper-refusal settlement once an execution row exists (it rests on the CP's never-granted fact). Type the listed permanent failures. No destructive abandon yet.
+- CKP-103: no helper-refusal settlement once an execution row exists (it rests on the CP's never-granted fact). No destructive abandon for beta. The [abandon design](design/checkpoint-resume-retirement-abandon.md) (Proposed, Q1–Q8) found that typing the listed permanent failures gives them no exit. A refusal only settles back to `resuming`. Every retirement of the same attempt then fails the same way, because the cause is the helper's configuration or build, or the immutable resume command (compatibility, which includes a reboot, or network residue). The one exception is a wrong version 2 provenance digest. **So the real question is the abandon** (Q2: recommend (a), teardown-only as an accepted risk for beta, and (b), a fenced abandon with a 30-day forensic hold and two administrators, before GA). Type only that digest case (Q8).
 - CKP-29: **accept the bounded 409 residual.** Nothing is lost or applied twice.
 
 **S7. Other storage product calls** (SNP-24, SNP-25, SNP-33, SNP-34, BRW-30), cheap.
@@ -227,7 +227,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 - **Recommend (a)/(a) for a capped beta.** Per-guest packet and flow limits already bound tunnel bandwidth (#410, #705). Choose (b) before an open beta. Changing it later changes policy fingerprints, so that later change is costly.
 
 **N2. Smoke and limiter residuals** (SEC-59, SEC-75), cheap if accepted.
-- SEC-59: **accept for the next release** (threat model §5 item 19). Keep `qualification_allow_probe_retry` off. Add `icmp_error_drops` with the next fingerprint-changing release.
+- SEC-59: **decided (coordinator, 3 December 2026): option B, no policy change.** Fixed in source on the integration branch by [#894](https://github.com/ccycv/agents-cloud/pull/894): each deny probe also proves its own flow reached the claim chain that drops it, counted by a deny-phase-only table; policy fingerprints are unchanged and `icmp_error_drops` is not needed (threat model §5 item 19). A release built from a base with the fix may set `qualification_allow_probe_retry`. REV_S5 does not contain the fix: there, keep the opt-in off.
 - SEC-75: **keep one-way UDP held to `new_connections_per_second`** for beta. First-packet charging changes every `namespace_policy_sha256` and needs a migration (costly).
 
 **N3. Interrupted-create safety rules** (LNX-18, LNX-19, CKP-02 Q2) **[SEC]**, rank 12.
@@ -397,7 +397,7 @@ All of this can be reversed in minutes.
 
 ### Accepted-risk proposals awaiting acceptance
 
-49 rows are `accepted-risk-proposed`. All are cheap to accept, and each can be reopened.
+51 rows are `accepted-risk-proposed`. All are cheap to accept, and each can be reopened.
 The threat model §8 asks the reviewer to confirm them (G3).
 
 | Group | Rows | Recommendation |
@@ -408,7 +408,7 @@ The threat model §8 asks the reviewer to confirm them (G3).
 | Design confirmations | SEC-35, SEC-36, SEC-37, BRW-41, REL-13, LNX-06, LNX-07, SNP-36, SNP-37, AND-05, OPS-23, OPS-24, INS-21 (dev only), INS-22 | Confirm as designed |
 | Tenant-visible residuals | BRW-30, SNP-34, BRW-32, BRW-33, BRW-35, BRW-36, BRW-37, BRW-38, BRW-39 | Accept and add one tenant-facing limitations page |
 | Needs a small action, not acceptance | BRW-31 (escaped PTY descendants) | Fix BRW-31 with cgroup cleanup. BRW-34 (epoch rotation on recreation, [#761](https://github.com/ccycv/agents-cloud/pull/761)) and BRW-40 (archive packages, [#762](https://github.com/ccycv/agents-cloud/pull/762)) were fixed instead of accepted and left this table |
-| Other | SNP-33, SNP-35, CKP-29, CKP-38, BRW-28, OPS-22, LAB-26, LAB-28, LAB-29 | See S6, S7, A2 and O4. SNP-35 needs a product node-lost state later. The LAB rows are lab-only: accept |
+| Other | SNP-33, SNP-35, CKP-29, CKP-38, BRW-28, OPS-22, LAB-26, LAB-28, LAB-29, SEC-89, CKP-116 | See S6, S7, A2 and O4. SNP-35 needs a product node-lost state later. The LAB rows are lab-only: accept. SEC-89 (member-visible collector pick under `"enforce"`): accept, or restrict to platform administrators; the register row gives both. CKP-116 (the drain refuses an ordinary-cleaned owner's shutdown records, a shape the product cannot produce): accept as not reachable, or add the verifier dispatch now |
 | Not an acceptance item | CKP-37 | Needs a fresh installed transition acceptance, not a decision |
 
 ## Cheap now vs costly later

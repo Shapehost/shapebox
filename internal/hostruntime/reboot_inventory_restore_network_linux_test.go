@@ -214,14 +214,19 @@ func TestRebootInventoryRestoreNetworkUnknownPhase(t *testing.T) {
 
 // A complete restore set binds to its owner's prepared runtime by the staged
 // claim digest, its owner and its creation time, and its route must be a
-// restricted route. A set of another owner is left to that owner's pass.
+// restricted route. A set of another owner is left to that owner's pass, and
+// so (CKP-106) is another owner's released, unfinished set, which that
+// owner's receipt may close; an unreleased one still refuses here.
 func TestRebootInventoryRestoreNetworkBinding(t *testing.T) {
 	full := []string{"intent", "staged", "activation-intent", "active", "released"}
-	for _, mode := range []string{"bound", "no_prepared", "foreign_digest", "active_digest", "foreign_helper", "late_claim", "no_nic_prepared", "no_route", "unrestricted_route", "other_owner", "unfinished_no_route"} {
+	for _, mode := range []string{"bound", "no_prepared", "foreign_digest", "active_digest", "foreign_helper", "late_claim", "no_nic_prepared", "no_route", "unrestricted_route", "other_owner", "unfinished_no_route", "other_owner_abandoned", "other_owner_unfinished"} {
 		t.Run(mode, func(t *testing.T) {
 			phases := full
-			if mode == "unfinished_no_route" {
+			switch mode {
+			case "unfinished_no_route", "other_owner_unfinished":
 				phases = full[:2]
+			case "other_owner_abandoned":
+				phases = []string{"intent", "staged", "released"}
 			}
 			c, id := newRestoreNetworkCase(phases...)
 			p := c.prepared[id]
@@ -245,7 +250,7 @@ func TestRebootInventoryRestoreNetworkBinding(t *testing.T) {
 				delete(c.routes, id)
 			case "unrestricted_route":
 				c.routes[id] = RecoveryFleetRoute{Owner: c.owner, NetworkMode: "isolated_no_nic"}
-			case "other_owner":
+			case "other_owner", "other_owner_abandoned", "other_owner_unfinished":
 				c.routes[id] = RecoveryFleetRoute{Owner: strings.Repeat("e", 32), NetworkMode: "restricted_ipv4_egress"}
 				delete(c.prepared, id)
 			}
@@ -256,7 +261,9 @@ func TestRebootInventoryRestoreNetworkBinding(t *testing.T) {
 			switch mode {
 			case "bound":
 				restoreRefusal(t, err, RecoveryRefusalUnboundRestoreNetwork, restorePoolPath(id, "active"))
-			case "other_owner":
+			case "other_owner_unfinished":
+				restoreRefusal(t, err, RecoveryRefusalUnfinishedRestoreNetwork, restorePoolPath(id, "staged"))
+			case "other_owner", "other_owner_abandoned":
 				if err != nil {
 					t.Fatal(err)
 				}

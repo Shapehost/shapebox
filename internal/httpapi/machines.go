@@ -198,6 +198,13 @@ func machineError(w http.ResponseWriter, err error) {
 		writeJSON(w, 409, map[string]string{"error": "conflict", "reason": stack.Reason})
 		return
 	}
+	// CKP-102: a cold recovery refused because the node left the
+	// checkpoint's host boot keeps the conflict class and names the reason.
+	var cold *machines.CheckpointColdRefusal
+	if errors.As(err, &cold) {
+		writeJSON(w, 409, map[string]string{"error": "conflict", "reason": cold.Reason})
+		return
+	}
 	switch {
 	case errors.Is(err, machines.ErrExecJobActive):
 		writeJSON(w, 409, map[string]any{"error": "exec_job_active", "retryable": true})

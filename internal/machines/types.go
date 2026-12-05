@@ -25,6 +25,13 @@ type Store struct {
 	retiredExecutionKeys []string
 	// execJobMaxRuntime is the configured job runtime maximum (0: default).
 	execJobMaxRuntime time.Duration
+	// sessionRetention keeps ended session records (0: default); see
+	// session_retention.go.
+	sessionRetention time.Duration
+	// collectorHoldersEnforce is publication_collector_holders: "enforce"
+	// (SNP-06/SNP-13 S3); false is "off", the default. See
+	// publication_credential_holders.go.
+	collectorHoldersEnforce bool
 }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }

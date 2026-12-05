@@ -5,6 +5,7 @@ was accepted, so there is no product change. Status: partial. Part 1 is [#724](h
 Part 2 ([#743](https://github.com/ccycv/agents-cloud/pull/743), section 5) covers the guest-session, retirement, snapshot and publication-restore grant kinds.
 Part 3 ([#753](https://github.com/ccycv/agents-cloud/pull/753), section 6) covers the checkpoint preparation scopes and the executions they lead to.
 Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), section 7) covers the grant families still untested after part 3.
+Part 5 ([#859](https://github.com/ccycv/agents-cloud/pull/859), section 8) replays suspend, resume, discovery and the probes that parts 1 to 4 argued from code.
 
 ## 1. How a helper refuses reuse of a signed grant
 
@@ -96,7 +97,7 @@ files before and after.
 | Kind | One-shot record | Where | Survives helper restart |
 |---|---|---|---|
 | exec-job observe, cancel | None by design: neither starts anything. Each binds one job id, and the durable start intent binds the command and the guest agent epoch. An unknown job gets `job_not_found` with no frame. Cancel is idempotent in the guest | `internal/hostruntime/guest_exec_job.go:170`, `:175`, `:258`, `:275` | yes (the intent is in the workspace) |
-| exec retirement | The pending command is durable before any removal; the receipt is durable after it. The identical command returns the receipt; another command needs the previous receipt and a valid successor | `internal/hostruntime/guest_exec_retirement.go:196`, `:199`, `:230`, `:257` | yes |
+| exec retirement | The pending command is durable before any removal; the receipt is durable after it. The identical command returns the receipt; another command needs the previous receipt and a valid successor | `internal/hostruntime/guest_exec_retirement.go:202`, `:205`, `:236`, `:263` | yes |
 | runtime (reboot) retirement | Root-owned recovery journal (root, intent, result). The grant and the current generation are checked before the lock or journal | `internal/hostruntime/reboot_retirement_authority.go:37`; `reboot_retirement_executor_linux.go` | yes: the call keeps no memory |
 | snapshot create, delete | Paired-snapshot journal: `intent`, `ready`, `delete`, `deleted`. Ready returns the receipt without cloning; deleted returns the receipt without unlinking; another delete operation or a create after a delete is a conflict | `internal/hostruntime/persistent_snapshot_store.go:209`, `:212`, `:238`, `:241` | yes |
 | publication restore (begin, write, seal) | Import status in the owner workspace. A prepared import returns the status; a write after the seal is refused. Begin is resumable by design (a crashed begin completes the same allocation) | `internal/hostruntime/publication_import.go:225`, `:263` | yes |
@@ -314,6 +315,44 @@ not privileged), leaving out the two `TestSEC15*` tests that fail there with `op
 mutant; every remaining `TestSEC15*` test passes there unmutated. It ran everything else on the lab host, at the final
 head's base merge.
 
+### 6.4 Which check refuses an expired preparation
+
+The #887 review found that removing the request-window check on the transition-terminal or ordinary-recovery preparation
+route survived `TestSEC15PreparationGrantReplayToAnotherGenerationAndAfterExpiry`. That test's request and grant close
+together, so the grant check refused the replay instead. Each preparation route has three checks before the manager: the
+request's own window (`ValidAt`, 400 with the route's own message), the grant (`VerifyCheckpointFor`: signature, scope,
+hash, node, generation, not-before and expiry; 403 `invalid preparation authority`) and that the request does not outlive
+its grant (the same 403). The expired replay now has to be refused by the request window (400 with the route's message).
+`TestSEC15PreparationRequestAndGrantWindowsRefusedByTheirOwnCheck`, in the same file, runs all 11 routes. Each case fails
+exactly one check and passes the others, and must get that check's status and message with 0 manager calls. The cases
+are: a request that has expired or is not valid yet while its grant is valid; a request that outlives a grant that is
+still valid; and a grant that is not valid yet, has expired, or binds another generation while its request is valid.
+Every case builds its own request and grant, and the only waits are 50 ms windows that close before one shared sleep.
+
+An expired grant with a valid request cannot isolate the grant-expiry check. Such a request always outlives its grant,
+so the outlive check refuses it too, with the same 403. That case only shows the refusal comes from the authority stage,
+not the request window. The outlive check is proved on its own by the case with a grant that is still valid.
+
+Lab container (golang:1.27.3, 4 CPU): gofmt and vet are clean; the full `localhelper` package passes with and without
+`-race`; both tests pass 50 of 50 runs without `-race` and 30 of 30 with it, with no data race.
+
+Mutants (`-run TestSEC15Preparation`, `-timeout 4m` each): 15 of 16 killed, 0 `[build failed]`.
+
+| Mutant | Result |
+|---|---|
+| M01 transition terminal handler: request window → `Valid()` (the #887 survivor) | killed (expired replay got 403, not 400; a request not yet valid reached the manager) |
+| M02 ordinary recovery handler: request window → `Valid()` (the #887 survivor) | killed (same) |
+| M03 transition terminal request `ValidAt`: drop expiry | killed (an expired request with a valid grant reached the manager) |
+| M04 ordinary recovery request `ValidAt`: drop expiry | killed (same) |
+| M05 transition terminal request `ValidAt`: drop not-before | killed (a request not yet valid reached the manager) |
+| M06 resume retirement handler: request window → `Valid()` | killed |
+| M07 transition ambiguous disposal handler: request window → `Valid()` | killed |
+| M08–M11 transition terminal, ordinary recovery, ordinary repair, resume retirement handlers: drop request-outlives-grant | killed, each (a request that outlives a valid grant was prepared) |
+| M12 `executiongrant.Verify`: drop not-before | killed (a grant not yet valid was accepted) |
+| M13 `executiongrant.Verify`: drop expiry | survived the preparation tests, redundant on these routes: the outlive check refuses every expired grant whose request is valid (see above). The full `executiongrant` and `localhelper` packages kill it (`TestGrantBindingExpiryAndSignature`, `TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry` and 28 more) |
+| M14 `VerifyCheckpointFor`: drop the generation binding | killed (a grant for another generation was accepted on a current helper) |
+| M15, M16 transition terminal, ordinary recovery `verifyAt`: drop the historical-generation gate | killed, each (`TestSEC15PreparationGrantReplayToAnotherGenerationAndAfterExpiry`) |
+
 ## 7. Part 4: the remaining grant families
 
 Part 4 ([#779](https://github.com/ccycv/agents-cloud/pull/779), built on #753) covers the families listed as untested after part 3: the checkpoint
@@ -428,9 +467,47 @@ export begin and read replays, and the cold recovery replay). The lab gate was o
 host stayed at 108 to 109 GiB free, below the runner's 120 GiB threshold. The executiongrant test change was therefore
 not compiled; it was checked by reading only.
 
-## 8. Still not covered (why SEC-15 stays partial)
+## 8. Part 5: suspend, resume, discovery and the probes
 
-- Suspend, resume, checkpoint discovery and the recovery, refusal and ownership-observation probes are argued from code
-  and existing tests (section 7.1), not replayed across a modelled restart.
-- A real host reboot on a lab host. The reboot case is argued from the persistent workspace and the boot-id generation change,
-  and the generation change is tested for every route that binds it.
+Part 5 ([#859](https://github.com/ccycv/agents-cloud/pull/859), M7-03 exit-gate slice M7-S7) replays the grants that section 7.1
+argued from code, with the restart model of parts 1 to 4. It adds tests only: no replay was accepted, so there is no product,
+wire or migration change.
+
+### 8.1 Tests
+
+- `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (`internal/hostruntime`, root, the retained-source fixture of
+  `TestSameProcessSuspendFaultedResumeRetireDispose`): the real `Suspend` publishes a checkpoint, then the helper restarts
+  twice (`restartedCheckpointFleet`). After the first restart, an identical suspend returns the recorded receipt (manager and
+  fleet routes) and never captures, with or without the retained source session. The restarted helper then takes the resume,
+  which is claimed and refused at `backend_start` by the fixture's space fault, as on lab02. After the second restart, the
+  identical resume is refused before its claim without the source session, and at `manager_claim` with recovery required
+  when the source session is retained. Discovery is refused (`ErrProfileConflict`) because no source runs. No backend is
+  reached, no hostruntime journal operation writes, and nothing changes under the workspace.
+- `TestSEC15SuspendReplayAfterCrashNeverCapturesAgain`: a crash after the suspend intent, and one after the capture and the
+  source exit but before the receipt. The replay goes to a restarted helper that holds a running, capture-capable session for
+  the same start (the worst case). It is refused before the backend: no second Pause, snapshot or exit, no write.
+- `TestSEC15CheckpointProbesReadOnlyAcrossHelperRestart`: the recovery probe, the resume refusal probe and the transition
+  ownership observation, replayed twice to a restarted helper inside their window, return the same answer (every field but
+  the observation time) and write nothing. The refusal probe leaves no abort record.
+- `TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry` (`internal/localhelper`): a discovery, suspend or
+  resume grant reaches the manager on its own generation and is refused with `403` before the manager on a helper restarted
+  on another generation (new boot id) and once expired. A restart on the same generation reaches the manager again, which
+  decides from its journal (above).
+
+### 8.2 Lab results and mutants
+
+Lab host container as root (not privileged), `TMPDIR=/root/tmp` and a container machine-id: all four tests pass.
+Mutants (each applied alone, the four tests above): 5 of 5 killed.
+
+| Mutant | Killed by |
+|---|---|
+| `suspend` skips the prior-intent check (`if len(entries) != 0`) | `TestSEC15SuspendReplayAfterCrashNeverCapturesAgain` (a second capture) |
+| `resume` ignores a claim that is not fresh | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (not refused at `manager_claim`) |
+| a replayed suspend with a receipt answers recovery required instead of the receipt | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` |
+| `DiscoverCheckpoint` drops its running-state check | `TestSEC15SuspendResumeAndDiscoveryReplayAcrossHelperRestart` (the exited source is inspected) |
+| `checkpointAuthorityAt` drops the generation comparison | `TestSEC15CheckpointSourceGrantReplayToAnotherGenerationAndAfterExpiry` |
+
+## 9. Still not covered (why SEC-15 stays partial)
+
+- A real host reboot on a lab host (LW13). The reboot case is argued from the persistent workspace and the boot-id generation
+  change, and the generation change is tested for every route that binds it, now including discovery, suspend and resume.

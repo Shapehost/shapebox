@@ -143,6 +143,7 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 		CheckpointResumeRetirementsPending:             1,
 		CheckpointResumeRetirementOldestPendingSeconds: 4000,
 		HoldsRevokedNode:                               []machines.HoldCount{{Kind: "checkpoint", Count: 1, DiskMiB: 512}, {Kind: "resume_copy", Count: 0}},
+		PublicationCredentialRotationDue:               3,
 	}, steps: []machines.StepSample{{Class: "create", Step: "queue", Outcome: "running", Seconds: 0.2}, {Class: "create", Step: "total", Outcome: "succeeded", Seconds: 42}}})
 	out = scrape(t, m)
 	for _, want := range []string{
@@ -167,6 +168,7 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="60"} 1`,
 		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="30"} 0`,
 		`agents_cloud_nodes_heartbeat_stale 1`,
+		`agents_cloud_publication_credential_rotation_due 3`,
 		`agents_cloud_nodes_certificate_min_remaining_seconds -30.5`,
 		`agents_cloud_nodes_host_stack{state="changed"} 1`,
 		`agents_cloud_checkpoint_resume_failures_recent{class="busy"} 2`,
