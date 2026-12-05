@@ -6,7 +6,7 @@ package nodeclient
 // exchange race (hostpathtest.RunAncestorRaces). SEC-80 closes the state
 // directory swap before commandDirectorySafe and stateDirectoryCurrent check
 // it; this race exchanges the directories between that check and the open of
-// the record below them.
+// the record below them, which SEC-86 closes.
 
 import (
 	"testing"
@@ -14,15 +14,8 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
 )
 
-var sec82AncestorRaceDefects = map[string]string{
-	"checkpoint":            "SEC-86: checks the directory, then opens the record below it by path",
-	"stop":                  "SEC-86: checks the directory, then opens the record below it by path",
-	"deletion":              "SEC-86: checks the directory, then opens the record below it by path",
-	"guest-exec":            "SEC-86: checks the directory, then opens the record below it by path",
-	"guest-file":            "SEC-86: checks the directory, then opens the record below it by path",
-	"qualification-history": "SEC-86: checks the directory, then opens the record below it by path",
-}
-
+// No node journal is a known loser (SEC-86): each is opened by descriptor
+// beneath the pinned state directory and read relative to it.
 func TestSEC82AncestorAndRootRacesAgainstNodeJournals(t *testing.T) {
-	hostpathtest.RunAncestorRaces(t, sec65NodeReaders(), sec82AncestorRaceDefects)
+	hostpathtest.RunAncestorRaces(t, sec65NodeReaders(), nil)
 }

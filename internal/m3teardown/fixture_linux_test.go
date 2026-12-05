@@ -48,6 +48,10 @@ type fakeHost struct {
 	listDrop   int
 	stops      map[string]int
 	recovers   int
+	recoverBin []string // the vmctl paths step 03 executed, in order
+	// wsDrained, when set, is plan's workspace drain (the real verifier
+	// in TestR4DrainsPassOnPublishedREVS5Store); nil: wsErr.
+	wsDrained  func() error
 	reloads    int
 	sshReloads int
 	resets     map[string]int
@@ -319,9 +323,19 @@ func (h *fakeHost) RuntimeDrained(context.Context) error {
 	}
 	return h.drainErr
 }
-func (h *fakeHost) WorkspaceDrained(context.Context) error { return h.wsErr }
-func (h *fakeHost) NetworkRecover(context.Context) ([]byte, error) {
+func (h *fakeHost) WorkspaceDrained(context.Context) error {
+	if h.wsDrained != nil {
+		return h.wsDrained()
+	}
+	return h.wsErr
+}
+func (h *fakeHost) NetworkRecover(_ context.Context, exe string) ([]byte, error) {
 	h.recovers++
+	h.recoverBin = append(h.recoverBin, exe)
+	// The real host executes only these two paths (host_linux.go).
+	if exe != VMCTL && (StagedVMCTL == "" || exe != StagedVMCTL) {
+		return nil, errors.New("refusing to execute " + exe)
+	}
 	if h.units[NodeUnit].ActiveState != "inactive" || h.units[HelperUnit].ActiveState != "inactive" || h.fwd != "prepared" {
 		return nil, errors.New("network-recover refused")
 	}
@@ -480,6 +494,9 @@ type fixture struct {
 	ticket   string
 	pubB64   string
 	receipts map[string]map[string]any
+	// vmctlSHA is the staged step-03 vmctl's pin plan takes
+	// (TakesStagedVMCTL; "" otherwise).
+	vmctlSHA string
 }
 
 func (f *fixture) dir(p string, mode os.FileMode) {
@@ -883,7 +900,7 @@ func (f *fixture) decision(nodeID string) {
 }
 
 func (f *fixture) plan(rev, db string) (string, *Manifest, error) {
-	return f.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: rev, Database: db})
+	return f.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: rev, Database: db, VMCTLSHA256: f.vmctlSHA})
 }
 
 func (f *fixture) mustPlan(rev, db string) string {

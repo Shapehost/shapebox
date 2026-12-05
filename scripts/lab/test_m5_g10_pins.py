@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The five G10 rows of the M5 runbook's pins table equal the committed bytes.
+"""The six G10 rows of the M5 runbook's pins table equal the committed bytes.
 
 The next r4 window (W6: the W2⁗ install's teardown, REV_S5 step 9's
 InstallM520261204, whose payloads the r4 pin PR after W5⁗ moved to its
@@ -8,16 +8,21 @@ against these pins:
 
 - the binary row is the r4 binary built twice from #927's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
+- the staged vmctl row (since the W6 resume after the M.3 drain refusal) is
+  `vmctl` built twice from the same merge as r4 and equals the one `VMCTL_SHA`
+  both payloads embed; r4's step 03 runs it instead of lab02's installed
+  release A5 vmctl;
 - the four file rows equal the SHA-256 of the files in this checkout:
   `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
   `TEARDOWN_SHA` filled; `teardown-observe.sh` and the payload tests as merged;
 - the G10 gap row and the fill line (REV_S5 step 13) name the merge and the binary;
 - `teardown-stage.sh`'s `SUPERSEDED_SHA` (what `WHAT=replace` may remove) names
-  exactly the binaries earlier pins staged, and never the current pin.
+  exactly the binaries earlier pins staged, and never the current pin, and
+  `SUPERSEDED_VMCTL_SHA` likewise for the staged vmctl.
 
 While AWAITING is true (a merged r4 change whose pins PR has not merged yet,
 such as the abandon special-file revision after the 22 November M-A refusal),
-all five rows and both payloads' `TEARDOWN_SHA` must be `<pinned at merge>`:
+all six rows and both payloads' `TEARDOWN_SHA` and `VMCTL_SHA` must be `<pinned at merge>`:
 no window stages r4 until its pins PR fills them, sets AWAITING to false and
 names the new merge and binary below.
 
@@ -93,12 +98,28 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # both payloads, so it sets this true again until its own pins PR builds the
 # binary twice from its merge; SUPERSEDED stays as it is (98b519cc… was never
 # staged, and the new stage never held a binary). That pins PR built it twice
-# from #927's merge and filled the five rows, with SUPERSEDED unchanged. A
-# later r4 change sets this true again until its own pins PR.
-AWAITING = False
+# from #927's merge and filled the five rows, with SUPERSEDED unchanged. W6
+# stopped at M.3 (#935: the transition-cleaned drain verifier refused the
+# published typed pin, #937); the W6 resume revision (r4 runs step 03 with a
+# vmctl built from the same merge and staged beside it: VMCTL_SHA and the
+# sixth row) changes the r4 binary and both payloads, so it sets this true
+# again until its own pins PR builds both binaries twice from its merge, fills
+# the six rows and both pins, and adds 5146d79a… to SUPERSEDED (W6's M.2
+# staged it on the W2⁗ stage; MUST_SUPERSEDE). A later r4 change sets this
+# true again until its own pins PR.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '56c0699c'  # #927's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '5146d79a9a9515096822c92d07ae1304c3b3f8e9ed3d4798f6b8f0084957ff5f'
+# The staged step-03 vmctl, built twice from the same merge (filled by the
+# pins PR with G10_MERGE and TEARDOWN_SHA).
+VMCTL_SHA = PLACEHOLDER
+# The r4 binaries a pins PR must list in SUPERSEDED because a window staged
+# them on the current stage: W6's M.2 staged 5146d79a… on 4 December, and
+# the resumed M.2's WHAT=replace removes it.
+MUST_SUPERSEDE = ('5146d79a9a9515096822c92d07ae1304c3b3f8e9ed3d4798f6b8f0084957ff5f',)
+# The step-03 vmctl binaries WHAT=replace may remove: none was ever staged.
+SUPERSEDED_VMCTL = ()
 # The r4 binaries earlier pins staged, or pinned for staging, that
 # WHAT=replace may remove from the current stage: #788's merge 522e1e30's,
 # left staged by the refused 28 November M-C r2 attempt, and #810's merge
@@ -122,6 +143,8 @@ SUPERSEDED = ('3b1c5a40354f98a36adcb3a9792b025bc582c5b9a481c88e210407ee8cf7a34d'
               '2d7f3050ff0e51a17be7fe423609536069b391e35f10b9a74ea873f2403c423f',
               'dd5c5150bdc27c2e4c75a1fd621037d8a83f5389288b91ac7a02f5c2539bd3bd')
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
+VMCTL_ROW = 'staged step-03 vmctl `vmctl`'
+BINARY_ROWS = (BINARY_ROW, VMCTL_ROW)
 FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
          'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')
 PAYLOADS = FILES[:2]
@@ -133,32 +156,32 @@ def pin_section(text):
 
 
 def g10_rows(text):
-    """{name: value} of the five G10 rows (the binary's row keyed by BINARY_ROW)."""
+    """{name: value} of the six G10 rows (the binaries' rows keyed by BINARY_ROW and VMCTL_ROW)."""
     rows = {}
     for line in pin_section(text).splitlines():
-        for name in (BINARY_ROW,) + tuple('`%s`' % p for p in FILES):
+        for name in BINARY_ROWS + tuple('`%s`' % p for p in FILES):
             if line.startswith('| %s (G10' % name):
                 found = re.findall(r'^\| [^|]* \| `([^`]+)` \|$', line)
                 if len(found) != 1 or name in rows:
                     raise AssertionError('malformed or duplicate G10 row: %s' % line)
                 rows[name] = found[0]
-    if len(rows) != 5:
-        raise AssertionError('expected five G10 rows, found %s' % sorted(rows))
+    if len(rows) != 6:
+        raise AssertionError('expected six G10 rows, found %s' % sorted(rows))
     return rows
 
 
-def embedded(root, path):
-    found = re.findall(r"^TEARDOWN_SHA='([^'\n]*)'$", (root / path).read_text(), re.M)
+def embedded(root, path, var='TEARDOWN_SHA'):
+    found = re.findall(r"^%s='([^'\n]*)'$" % var, (root / path).read_text(), re.M)
     if len(found) != 1:
-        raise AssertionError('%s: expected one TEARDOWN_SHA, found %s' % (path, found))
+        raise AssertionError('%s: expected one %s, found %s' % (path, var, found))
     return found[0]
 
 
-def superseded(root):
-    found = re.findall(r"^SUPERSEDED_SHA='([^'\n]*)'$", (root / PAYLOADS[0]).read_text(), re.M)
+def superseded(root, var='SUPERSEDED_SHA'):
+    found = re.findall(r"^%s='([^'\n]*)'$" % var, (root / PAYLOADS[0]).read_text(), re.M)
     if len(found) != 1:
-        raise AssertionError('%s: expected one SUPERSEDED_SHA, found %s' % (PAYLOADS[0], found))
-    return tuple(found[0].split(' '))
+        raise AssertionError('%s: expected one %s, found %s' % (PAYLOADS[0], var, found))
+    return tuple(found[0].split(' ')) if found[0] else ()
 
 
 def check_awaiting(text, root):
@@ -168,8 +191,9 @@ def check_awaiting(text, root):
         if value != PLACEHOLDER:
             raise AssertionError('%s: filled while AWAITING; the pins PR sets AWAITING false' % name)
     for path in PAYLOADS:
-        if embedded(root, path) != PLACEHOLDER:
-            raise AssertionError('%s: TEARDOWN_SHA filled while AWAITING' % path)
+        for var in ('TEARDOWN_SHA', 'VMCTL_SHA'):
+            if embedded(root, path, var) != PLACEHOLDER:
+                raise AssertionError('%s: %s filled while AWAITING' % (path, var))
 
 
 def check(text, root):
@@ -182,9 +206,13 @@ def check(text, root):
             raise AssertionError('%s: pin is not a full SHA-256: %r' % (name, value))
     if rows[BINARY_ROW] != TEARDOWN_SHA:
         raise AssertionError('binary row %s is not the reviewed build %s' % (rows[BINARY_ROW], TEARDOWN_SHA))
+    if rows[VMCTL_ROW] != VMCTL_SHA or VMCTL_SHA == TEARDOWN_SHA:
+        raise AssertionError('vmctl row %s is not the reviewed build %s' % (rows[VMCTL_ROW], VMCTL_SHA))
     for path in PAYLOADS:
         if embedded(root, path) != rows[BINARY_ROW]:
             raise AssertionError('%s: TEARDOWN_SHA differs from the binary row' % path)
+        if embedded(root, path, 'VMCTL_SHA') != rows[VMCTL_ROW]:
+            raise AssertionError('%s: VMCTL_SHA differs from the vmctl row' % path)
     for path in FILES:
         actual = hashlib.sha256((root / path).read_bytes()).hexdigest()
         if rows['`%s`' % path] != actual:
@@ -193,11 +221,20 @@ def check(text, root):
         raise AssertionError('SUPERSEDED_SHA %s is not exactly the earlier staged pins %s' % (superseded(root), SUPERSEDED))
     if rows[BINARY_ROW] in SUPERSEDED or TEARDOWN_SHA in SUPERSEDED:
         raise AssertionError('SUPERSEDED_SHA names the current pin: WHAT=replace could remove it')
+    for sha in MUST_SUPERSEDE:
+        if sha not in SUPERSEDED:
+            raise AssertionError('SUPERSEDED_SHA lacks %s…, which a window staged on this stage' % sha[:8])
+    if superseded(root, 'SUPERSEDED_VMCTL_SHA') != SUPERSEDED_VMCTL:
+        raise AssertionError('SUPERSEDED_VMCTL_SHA %s is not exactly the earlier staged vmctl pins %s' % (superseded(root, 'SUPERSEDED_VMCTL_SHA'), SUPERSEDED_VMCTL))
+    if rows[VMCTL_ROW] in SUPERSEDED_VMCTL:
+        raise AssertionError('SUPERSEDED_VMCTL_SHA names the current pin: WHAT=replace could remove it')
     gap = re.findall(r'^\| \*\*G10\*\* \|[^\n]*$', text, re.M)
     if len(gap) != 1 or 'filled at `%s`' % G10_MERGE not in gap[0] or '`%s…`' % TEARDOWN_SHA[:8] not in gap[0]:
         raise AssertionError('the G10 gap row does not name the merge %s and the binary' % G10_MERGE)
     if 'merge `%s`:** `TEARDOWN_SHA`\n   `%s`' % (G10_MERGE, TEARDOWN_SHA) not in text:
         raise AssertionError('the runbook does not record the fill from %s' % G10_MERGE)
+    if '`VMCTL_SHA`\n   `%s`' % VMCTL_SHA not in text:
+        raise AssertionError('the runbook does not record the vmctl fill from %s' % G10_MERGE)
 
 
 class G10Pins(unittest.TestCase):
@@ -224,9 +261,11 @@ class G10Pins(unittest.TestCase):
             for path in PAYLOADS:
                 target = root / path
                 original = target.read_bytes()
-                target.write_bytes(original.replace(PLACEHOLDER.encode(), ('0' * 64).encode()))
-                with self.assertRaisesRegex(AssertionError, 'TEARDOWN_SHA filled while AWAITING', msg=path):
-                    check(self.text, root)
+                for var in ('TEARDOWN_SHA', 'VMCTL_SHA'):
+                    line = "%s='%s'" % (var, PLACEHOLDER)
+                    target.write_bytes(original.replace(line.encode(), ("%s='%s'" % (var, '0' * 64)).encode()))
+                    with self.assertRaisesRegex(AssertionError, '%s filled while AWAITING' % var, msg=(path, var)):
+                        check(self.text, root)
                 target.write_bytes(original)
 
     def test_rows_equal_the_committed_bytes(self):
@@ -247,7 +286,7 @@ class G10Pins(unittest.TestCase):
                 check(self.text.replace('`%s` |' % value, '`<pinned at merge>` |'), ROOT)
             start = self.text.index('| %s (G10' % name)
             end = self.text.index('\n', start) + 1
-            with self.assertRaisesRegex(AssertionError, 'expected five G10 rows', msg=name):
+            with self.assertRaisesRegex(AssertionError, 'expected six G10 rows', msg=name):
                 check(self.text[:start] + self.text[end:], ROOT)
 
     def test_wrong_merge_fails(self):
@@ -292,6 +331,15 @@ class G10Pins(unittest.TestCase):
                 target.write_bytes(original.replace(TEARDOWN_SHA.encode(), ('0' * 64).encode()))
                 text = self.text.replace(hashlib.sha256(original).hexdigest(), hashlib.sha256(target.read_bytes()).hexdigest())
                 with self.assertRaisesRegex(AssertionError, 'TEARDOWN_SHA differs', msg=path):
+                    check(text, root)
+                target.write_bytes(original)
+            # The same for one payload's VMCTL_SHA (the staged step-03 vmctl).
+            for path in PAYLOADS:
+                target = root / path
+                original = target.read_bytes()
+                target.write_bytes(original.replace(("VMCTL_SHA='%s'" % VMCTL_SHA).encode(), ("VMCTL_SHA='%s'" % ('0' * 64)).encode()))
+                text = self.text.replace(hashlib.sha256(original).hexdigest(), hashlib.sha256(target.read_bytes()).hexdigest())
+                with self.assertRaisesRegex(AssertionError, 'VMCTL_SHA differs', msg=path):
                     check(text, root)
                 target.write_bytes(original)
             check(self.text, root)

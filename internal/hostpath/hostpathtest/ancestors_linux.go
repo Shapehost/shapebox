@@ -25,8 +25,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -158,4 +160,50 @@ func RunAncestorRaces(t *testing.T, readers []Reader, known map[string]string) {
 			}
 		})
 	}
+}
+
+// ExchangeLoop exchanges target and alt (renameat2 RENAME_EXCHANGE) in a loop
+// for d while check is called repeatedly, restores the tree and returns the
+// first non-empty result of check. SEC-86 uses it with a relative symlink that
+// stays beneath the root, which RESOLVE_BENEATH alone would follow and only
+// RESOLVE_NO_SYMLINKS refuses (the RunAncestorRaces links point outside the
+// root).
+func ExchangeLoop(t *testing.T, target, alt string, d time.Duration, check func() string) string {
+	t.Helper()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var swaps int
+	var swapErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := unix.Renameat2(unix.AT_FDCWD, target, unix.AT_FDCWD, alt, unix.RENAME_EXCHANGE); err != nil {
+				swapErr = err
+				return
+			}
+			swaps++
+		}
+	}()
+	bad, calls := "", 0
+	for deadline := time.Now().Add(d); time.Now().Before(deadline) && bad == ""; calls++ {
+		bad = check()
+	}
+	close(stop)
+	wg.Wait()
+	if swapErr != nil {
+		t.Fatalf("exchange: %v", swapErr)
+	}
+	if swaps%2 == 1 {
+		if err := unix.Renameat2(unix.AT_FDCWD, target, unix.AT_FDCWD, alt, unix.RENAME_EXCHANGE); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("exchange loop: %d calls over %d exchanges", calls, swaps)
+	return bad
 }

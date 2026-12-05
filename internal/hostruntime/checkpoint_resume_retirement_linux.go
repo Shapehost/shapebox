@@ -798,6 +798,11 @@ func retirementNetworkAbsent(ctx context.Context, p Profile, c ResumeCommand) er
 // readResumeRetirementPlan reads a prior resume retirement plan: the plan
 // directory, when present, must be a trusted namespace, and the plan is a
 // private journal record. stage names the step for the caller's refusal.
+//
+// The directory is opened by descriptor beneath the pinned workspace and
+// checked again on it, and the plan is read and made durable relative to it
+// (SEC-86): an exchange of the workspace or the directory after the check
+// cannot redirect the read.
 func readResumeRetirementPlan(workspace, id string, stage *string) ([]byte, error) {
 	planDir := filepath.Join(workspace, "checkpoint-resume-retirements")
 	if _, err := os.Lstat(planDir); err == nil {
@@ -808,5 +813,35 @@ func readResumeRetirementPlan(workspace, id string, stage *string) ([]byte, erro
 		return nil, err
 	}
 	*stage = "prior_plan"
-	return readJournalMode(filepath.Join(planDir, id+".json"), true)
+	root, err := openJournalRoot(workspace)
+	if journalLinkRefused(err) {
+		return nil, errUntrustedNamespace
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := openJournalBeneath(root, "checkpoint-resume-retirements")
+	if journalLinkRefused(err) {
+		return nil, errUntrustedNamespace
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	for _, f := range []*os.File{root, dir} {
+		if st, err := journalStat(f); err != nil {
+			return nil, err
+		} else if !journalTrustedDirectory(st) {
+			return nil, errUntrustedNamespace
+		}
+	}
+	raw, err := readJournalAt(dir, id+".json", true)
+	if err != nil {
+		return nil, err
+	}
+	if err = syncJournalDir(dir); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }

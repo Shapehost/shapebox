@@ -79,6 +79,11 @@ func startOperatorRecovery(ctx context.Context, c Config, manager operatorRecove
 			http.Error(w, "recovery busy", 503)
 			return
 		}
+		if r.URL.Path == OperatorFileStreamRepairPath {
+			repair, _ := manager.(operatorFileStreamRepairRuntime)
+			serveOperatorFileStreamRepair(w, r, repair)
+			return
+		}
 		serveOperatorRecovery(w, r, manager)
 	})
 	go func() { _ = server.Serve(credentialListener{listener, 0}) }()

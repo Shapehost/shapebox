@@ -43,6 +43,9 @@ func run(args []string, out io.Writer) error {
 	if len(args) >= 2 && args[0] == "node" && args[1] == "runtime-recover-evidence" {
 		return runtimeRecoveryEvidence(args[2:], out)
 	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "file-stream-repair" {
+		return fileStreamRepair(args[2:], out)
+	}
 	if len(args) >= 2 && args[0] == "checkpoint" && args[1] == "command-hash" {
 		return checkpointCommandHashCommand(args[2:], out)
 	}

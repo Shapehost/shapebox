@@ -211,6 +211,32 @@ func poolDirectory(workspace string, create bool) (string, error) {
 	}
 	return dir, nil
 }
+
+// openPoolJournal is poolDirectory for a reader (SEC-86): the pool directory
+// opened beneath the pinned workspace, with poolDirectory's checks on both
+// descriptors. A missing pool directory is returned as is.
+func openPoolJournal(workspace string) (*os.File, error) {
+	root, e := openJournalRoot(workspace)
+	if e != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer root.Close()
+	if st, e := journalStat(root); e != nil || !journalPrivateDirectory(st) {
+		return nil, ErrRecoveryRequired
+	}
+	dir, e := openJournalBeneath(root, "persistent-network")
+	if journalLinkRefused(e) {
+		return nil, ErrRecoveryRequired
+	}
+	if e != nil {
+		return nil, e
+	}
+	if st, e := journalStat(dir); e != nil || !journalPrivateDirectory(st) {
+		dir.Close()
+		return nil, ErrRecoveryRequired
+	}
+	return dir, nil
+}
 func poolBase(c poolClaim) poolClaim {
 	c.HostPolicySHA256 = ""
 	c.NamespacePolicySHA256 = ""
@@ -289,19 +315,15 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 	out := map[string]poolEntry{}
 	present := map[string][]string{}
 	raws := map[string]map[string][]byte{}
-	dir, e := poolDirectory(workspace, false)
+	dir, e := openPoolJournal(workspace)
 	if os.IsNotExist(e) {
 		return out, present, raws, nil
 	}
 	if e != nil {
 		return nil, nil, nil, e
 	}
-	f, e := os.Open(dir)
-	if e != nil {
-		return nil, nil, nil, e
-	}
-	entries, e := f.ReadDir(persistentNetworkRecords*5 + 1)
-	f.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(persistentNetworkRecords*5 + 1)
 	if e != nil && e != io.EOF {
 		return nil, nil, nil, e
 	}
@@ -322,7 +344,7 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 		if kind == "" || !operationPattern.MatchString(id) {
 			return nil, nil, nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalFile(filepath.Join(dir, name), true)
+		raw, e := readJournalAt(dir, name, true)
 		if e != nil {
 			return nil, nil, nil, e
 		}
@@ -407,7 +429,7 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 	for id := range present {
 		sort.Strings(present[id])
 	}
-	if e = syncDir(dir); e != nil {
+	if e = syncJournalDir(dir); e != nil {
 		return nil, nil, nil, e
 	}
 	return out, present, raws, nil
