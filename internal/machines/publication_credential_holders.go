@@ -148,7 +148,12 @@ type PublicationCredentialHolder struct {
 	RotatedBy string             `json:"rotated_by,omitempty"`
 	RotatedAt *time.Time         `json:"rotated_at,omitempty"`
 
-	NodeRevoked     bool                `json:"node_revoked"`
+	NodeRevoked bool `json:"node_revoked"`
+	// RotationDue marks a row of a revoked node whose bucket credential has
+	// not been recorded as rotated (S5, design §3.3): revoking a node does
+	// not revoke its credential at the provider. Withdrawn rows count too.
+	// Report only: it blocks nothing (Q3).
+	RotationDue     bool                `json:"rotation_due"`
 	ReportedBackend *PublicationBackend `json:"reported_backend,omitempty"`
 	ReportedRole    string              `json:"reported_role,omitempty"`
 	ReportedAt      *time.Time          `json:"reported_at,omitempty"`
@@ -179,6 +184,7 @@ const (
 	HolderRefusalRoleConflict       = "holder_role_conflict"
 	HolderRefusalNotFound           = "holder_not_found"
 	HolderRefusalBackendUnavailable = "publication_backend_unconfigured"
+	HolderRefusalNodeNotRevoked     = "node_not_revoked"
 )
 
 func holderRefusal(reason string) error { return &PublicationHolderRefusal{Reason: reason} }
@@ -241,6 +247,7 @@ func scanHolder(row scanner, now time.Time) (PublicationCredentialHolder, error)
 	if h.RevokedAt == nil {
 		h.ReportStatus = holderReportStatus(h, now)
 	}
+	h.RotationDue = h.NodeRevoked && h.RotatedAt == nil
 	return h, nil
 }
 
@@ -361,9 +368,66 @@ func (s *Store) RevokePublicationCredentialHolder(ctx context.Context, actor, ho
 	return h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.revoke", h))
 }
 
+// MarkPublicationCredentialRotated records that the bucket credential behind
+// one holder row of a revoked node has been rotated at the provider, which
+// clears the row from the rotation report (S5, design §3.3). Platform
+// administrators only. The node must be revoked: a row marked while its node
+// is live would never show as due after a later revocation, so that is
+// refused (node_not_revoked). Marking a marked row changes nothing and is
+// reported as a replay. Each mark records publication.holder.rotated. It
+// blocks and unblocks nothing (Q3).
+func (s *Store) MarkPublicationCredentialRotated(ctx context.Context, actor, holder string) (_ PublicationCredentialHolder, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
+	var empty PublicationCredentialHolder
+	if !text(actor, 128) || !commandID.MatchString(holder) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return empty, false, e
+	}
+	now, e := holderNow(ctx, tx)
+	if e != nil {
+		return empty, false, e
+	}
+	// A node's revocation is irreversible, so its state needs no lock.
+	h, e := scanHolder(tx.QueryRowContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE h.id=$1 FOR UPDATE OF h`, holder), now)
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, holderRefusal(HolderRefusalNotFound)
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if h.RotatedAt != nil {
+		return h, true, tx.Commit()
+	}
+	if !h.NodeRevoked {
+		return empty, false, holderRefusal(HolderRefusalNodeNotRevoked)
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_credential_holders SET rotated_by=$2,rotated_at=$3 WHERE id=$1 AND rotated_at IS NULL`, holder, actor, now); e != nil {
+		return empty, false, e
+	}
+	h.RotatedBy, h.RotatedAt, h.RotationDue = actor, &now, false
+	return h, false, audit.RecordAndCommit(ctx, tx, holderEvent(actor, "publication.holder.rotated", h))
+}
+
 // ListPublicationCredentialHolders lists holder rows, optionally of one node,
 // with each node's state and last report. Platform administrators only.
-func (s *Store) ListPublicationCredentialHolders(ctx context.Context, actor, node string) (_ PublicationHolderList, err error) {
+func (s *Store) ListPublicationCredentialHolders(ctx context.Context, actor, node string) (PublicationHolderList, error) {
+	return s.ListPublicationCredentialHoldersFiltered(ctx, actor, node, false)
+}
+
+// rotationDueSQL is true for a holder row h of node n that is rotation due.
+const rotationDueSQL = `(n.revoked_at IS NOT NULL OR n.state='Revoked') AND h.rotated_at IS NULL`
+
+// ListPublicationCredentialHoldersFiltered also filters to rotation-due rows
+// (S5). The report is administrator-only: tenants never see other nodes'
+// credential rows (coordinator decision, design §3.3).
+func (s *Store) ListPublicationCredentialHoldersFiltered(ctx context.Context, actor, node string, rotationDue bool) (_ PublicationHolderList, err error) {
 	defer unknownIsUnauthorized(&err)
 	var empty PublicationHolderList
 	if !text(actor, 128) || (node != "" && !text(node, 128)) {
@@ -381,7 +445,7 @@ func (s *Store) ListPublicationCredentialHolders(ctx context.Context, actor, nod
 	if e != nil {
 		return empty, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE ($1='' OR h.node_id=$1) ORDER BY h.revoked_at IS NOT NULL,h.granted_at DESC,h.id LIMIT $2`, node, PublicationHolderListLimit+1)
+	rows, e := tx.QueryContext(ctx, `SELECT `+holderColumns+holderJoins+` WHERE ($1='' OR h.node_id=$1) AND (NOT $3 OR (`+rotationDueSQL+`)) ORDER BY h.revoked_at IS NOT NULL,h.granted_at DESC,h.id LIMIT $2`, node, PublicationHolderListLimit+1, rotationDue)
 	if e != nil {
 		return empty, e
 	}

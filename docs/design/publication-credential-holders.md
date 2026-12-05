@@ -1,6 +1,6 @@
 # Publication credential holders (design, SNP-06 / SNP-13 / SEC-04)
 
-Status: **Proposed; slices S1 to S3 implemented**. S1 and S2 by
+Status: **Proposed; slices S1 to S5 implemented**. S1 and S2 by
 [#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0081`, the holder table,
 `vmctl user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
@@ -11,8 +11,10 @@ requests and reassignment, the three holder stranded reasons, the alert runbook 
 deployable order in [bucket protection](../operator/bucket-protection.md#least-privilege-proposal)
 (see [enforcement](../operator/publications.md#enforcement)). S4 by
 [#944](https://github.com/ccycv/agents-cloud/pull/944): the initial collector pick under
-`"enforce"`. With `"off"` selection, reassignment and the initial collector are unchanged.
-S5 and the installer are not implemented. Decisions that belong to the human owner are in §7, and every section that
+`"enforce"`. S5 by [#948](https://github.com/ccycv/agents-cloud/pull/948): the
+administrator-only rotation report and `rotated` command (§3.3, coordinator decision on its
+placement). With `"off"` selection, reassignment and the initial collector are unchanged.
+The installer is not implemented. Decisions that belong to the human owner are in §7, and every section that
 depends on one is marked **HUMAN**.
 
 Implementation notes (#747): the admin commands are under `vmctl user` (like
@@ -215,6 +217,19 @@ narrows credentials.
   `vmctl node publication-holder rotated` (audited). The bucket credential stays
   valid at the provider until someone rotates it (F9). **HUMAN** (Q3): who rotates, and whether
   that gates anything.
+
+  **Coordinator decision (2026-12-05, S5): the report is administrator-only.** Tenants must not
+  see other nodes' revoked credential rows, and `publication-retention` is readable by every
+  project member. So, deviating from the placement above, `credential_rotation_due` is **not**
+  in `publication-retention`. It is a `rotation_due` flag on every row of
+  `vmctl user publication-holder list` (route `GET /v1/publication-credential-holders`, with a
+  strict `rotation_due=true` filter), and the gauge
+  `agents_cloud_publication_credential_rotation_due`. The command is
+  `vmctl user publication-holder rotated --holder ID --confirm ID`
+  (`POST /v1/publication-credential-holders/rotated`, administrators only, step-up sensitive,
+  audited as `publication.holder.rotated`). It refuses a row whose node is not revoked
+  (`409 node_not_revoked`), because a mark made while the node is live would hide the row
+  from the report after a later revocation. It is report only and blocks nothing (Q3).
 
 Automatic reassignment when a collector is revoked is deliberately left out of the first
 slices (§7 Q5).

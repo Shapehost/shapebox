@@ -63,6 +63,7 @@ type controlPlaneMetrics struct {
 	sessions          *metrics.GaugeVec
 	strandedTombs     *metrics.GaugeVec
 	refusedCancels    *metrics.GaugeVec
+	rotationDue       *metrics.Gauge
 	steps             *metrics.HistogramVec
 	// Alerting-minimum gauges (OPS-04, docs/runbooks/alerts.md).
 	heartbeatStale   *metrics.Gauge
@@ -170,6 +171,9 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 		return nil, err
 	}
 	if m.refusedCancels, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_cancellations_refused", Help: "Canceling publications whose node refused to journal the cancellation, by typed reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationCancellationRefusalReasons) + 1}); err != nil {
+		return nil, err
+	}
+	if m.rotationDue, err = gauge("agents_cloud_publication_credential_rotation_due", "Publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated (report only)."); err != nil {
 		return nil, err
 	}
 	if m.steps, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_operation_step_duration_seconds", Help: "Operation step durations from recorded transitions (queue, progress, execute, direct, total) by bounded class and outcome.", Labels: []string{"op_class", "step", "outcome"}, MaxSeries: len(machines.OperationClasses) * 11}, stepBuckets); err != nil {
@@ -303,6 +307,7 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	}
 	m.holds.Replace(holds)
 	m.holdDisk.Replace(disk)
+	m.rotationDue.Set(float64(s.PublicationCredentialRotationDue))
 	m.heartbeatStale.Set(float64(s.NodesHeartbeatStale))
 	minRemaining := math.NaN()
 	if s.NodesCertificateMinRemainingSeconds != nil {

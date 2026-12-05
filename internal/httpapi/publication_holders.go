@@ -14,40 +14,55 @@ import (
 // like the other administrator mutations. The records change no collector
 // selection in this slice.
 //
-//	GET  /v1/publication-credential-holders[?node=ID]
-//	POST /v1/publication-credential-holders        {"node_id","role"[,"backend"]}
-//	POST /v1/publication-credential-holders/revoke {"holder_id"}
+//	GET  /v1/publication-credential-holders[?node=ID][&rotation_due=true]
+//	POST /v1/publication-credential-holders         {"node_id","role"[,"backend"]}
+//	POST /v1/publication-credential-holders/revoke  {"holder_id"}
+//	POST /v1/publication-credential-holders/rotated {"holder_id"} (S5)
+//
+// The rotation report (S5) is only here, for administrators: tenants never
+// see other nodes' credential rows (coordinator decision, design §3.3).
 const (
-	publicationHoldersPath       = "/v1/publication-credential-holders"
-	publicationHoldersRevokePath = "/v1/publication-credential-holders/revoke"
+	publicationHoldersPath        = "/v1/publication-credential-holders"
+	publicationHoldersRevokePath  = "/v1/publication-credential-holders/revoke"
+	publicationHoldersRotatedPath = "/v1/publication-credential-holders/rotated"
 )
 
 // publicationHolderQuery reports whether r is the one holder route that
-// accepts a query string (the listing's node filter, parsed strictly by
-// publicationHolderNode).
+// accepts a query string (the listing's filters, parsed strictly by
+// publicationHolderFilter).
 func publicationHolderQuery(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.Path == publicationHoldersPath && r.URL.RawQuery != "" && !r.URL.ForceQuery
 }
 
-// publicationHolderNode parses "node=ID": exactly one non-empty node, no
-// other parameter.
-func publicationHolderNode(raw string) (string, bool) {
+// publicationHolderFilter parses the listing's query: at most one non-empty
+// "node=ID" and at most one "rotation_due=true" (S5), nothing else.
+func publicationHolderFilter(raw string) (node string, rotationDue bool, ok bool) {
 	if raw == "" {
-		return "", true
+		return "", false, true
 	}
 	if len(raw) > 256 {
-		return "", false
+		return "", false, false
 	}
 	values, err := url.ParseQuery(raw)
-	if err != nil || len(values) != 1 || len(values["node"]) != 1 || values["node"][0] == "" {
-		return "", false
+	if err != nil || len(values) == 0 {
+		return "", false, false
 	}
-	return values["node"][0], true
+	for key, v := range values {
+		switch {
+		case key == "node" && len(v) == 1 && v[0] != "":
+			node = v[0]
+		case key == "rotation_due" && len(v) == 1 && v[0] == "true":
+			rotationDue = true
+		default:
+			return "", false, false
+		}
+	}
+	return node, rotationDue, true
 }
 
 func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	path := r.URL.Path
-	if path != publicationHoldersPath && path != publicationHoldersRevokePath {
+	if path != publicationHoldersPath && path != publicationHoldersRevokePath && path != publicationHoldersRotatedPath {
 		return false
 	}
 	if h.machines == nil {
@@ -57,12 +72,12 @@ func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Reques
 	if path == publicationHoldersPath {
 		switch r.Method {
 		case http.MethodGet:
-			node, ok := publicationHolderNode(r.URL.RawQuery)
+			node, rotationDue, ok := publicationHolderFilter(r.URL.RawQuery)
 			if !ok {
 				failure(w, 400, "invalid_request")
 				return true
 			}
-			v, e := h.machines.ListPublicationCredentialHolders(r.Context(), actor, node)
+			v, e := h.machines.ListPublicationCredentialHoldersFiltered(r.Context(), actor, node, rotationDue)
 			if e != nil {
 				publicationHolderError(w, e)
 				return true
@@ -108,7 +123,11 @@ func (h *Handler) publicationHolderRequest(w http.ResponseWriter, r *http.Reques
 	if !decode(w, r, &in) {
 		return true
 	}
-	v, replay, e := h.machines.RevokePublicationCredentialHolder(r.Context(), actor, in.HolderID)
+	revoke := h.machines.RevokePublicationCredentialHolder
+	if path == publicationHoldersRotatedPath {
+		revoke = h.machines.MarkPublicationCredentialRotated
+	}
+	v, replay, e := revoke(r.Context(), actor, in.HolderID)
 	if e != nil {
 		publicationHolderError(w, e)
 		return true

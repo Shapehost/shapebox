@@ -129,6 +129,8 @@ var Actions = map[string]Spec{
 	// node, the public destination identity and the role; never a credential.
 	"publication.holder.grant":  {TargetKind: "credential_holder", Actors: userActor, Outcomes: succeeded, Details: holderDetails},
 	"publication.holder.revoke": {TargetKind: "credential_holder", Actors: userActor, Outcomes: succeeded, Details: holderDetails},
+	// S5: the bucket credential behind a revoked node's row was rotated.
+	"publication.holder.rotated": {TargetKind: "credential_holder", Actors: userActor, Outcomes: succeeded, Details: holderDetails},
 
 	// Machine lifecycle admissions (design §1.3). Stop and delete are also
 	// completion-audited: the node's receipt records the second, linked event.
