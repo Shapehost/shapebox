@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -136,10 +137,28 @@ func TestStagedVMCTLApplyRefusesAChange(t *testing.T) {
 	}{
 		{"other bytes", func(mf *m5Fixture) { mf.file(StagedVMCTL, "other vmctl", 0o500) }, "differs from its pin"},
 		{"new inode", func(mf *m5Fixture) {
+			// Write the same bytes beside the original and rename them
+			// over: the original's inode is still allocated when the
+			// replacement's is, so the numbers differ on every filesystem.
+			// Removing first lets ext4 or XFS (a TMPDIR under the container
+			// overlay) hand the freed number straight back, and the same
+			// device, inode, owner, mode and bytes are the planned record.
 			p := mf.env.path(StagedVMCTL)
+			var before, after syscall.Stat_t
+			if err := syscall.Lstat(p, &before); err != nil {
+				mf.t.Fatal(err)
+			}
 			raw, _ := os.ReadFile(p)
-			os.Remove(p)
-			mf.file(StagedVMCTL, string(raw), 0o500)
+			mf.file(StagedVMCTL+".new", string(raw), 0o500)
+			if err := os.Rename(p+".new", p); err != nil {
+				mf.t.Fatal(err)
+			}
+			if err := syscall.Lstat(p, &after); err != nil {
+				mf.t.Fatal(err)
+			}
+			if after.Ino == before.Ino || after.Dev != before.Dev {
+				mf.t.Fatalf("replacement is not a new inode on the same device (%d:%d, was %d:%d)", after.Dev, after.Ino, before.Dev, before.Ino)
+			}
 		}, "changed since plan"},
 		{"mode", func(mf *m5Fixture) { os.Chmod(mf.env.path(StagedVMCTL), 0o555) }, "is not root:root 0500"},
 		{"removed", func(mf *m5Fixture) { os.Remove(mf.env.path(StagedVMCTL)) }, "staged vmctl unavailable"},
