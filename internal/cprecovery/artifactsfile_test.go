@@ -74,10 +74,10 @@ func TestWorstArtifactReferenceIsMaximal(t *testing.T) {
 		t.Fatalf("worst-case excluded states refused: %v", err)
 	}
 	for name, edit := range map[string]func(ArtifactSet){
-		"one more state":  func(s ArtifactSet) { s.Excluded["extra"] = 1 },
-		"longer state":    func(s ArtifactSet) { s.Excluded[strings.Repeat("a", excludedStateChars+1)] = 1 },
-		"escaped state":   func(s ArtifactSet) { s.Excluded["<"] = 1 },
-		"negative count":  func(s ArtifactSet) { s.Excluded["pending"] = -1 },
+		"one more state": func(s ArtifactSet) { s.Excluded["extra"] = 1 },
+		"longer state":   func(s ArtifactSet) { s.Excluded[strings.Repeat("a", excludedStateChars+1)] = 1 },
+		"escaped state":  func(s ArtifactSet) { s.Excluded["<"] = 1 },
+		"negative count": func(s ArtifactSet) { s.Excluded["pending"] = -1 },
 	} {
 		s := worstArtifactSet(1)
 		if name == "negative count" || name == "escaped state" || name == "longer state" {
