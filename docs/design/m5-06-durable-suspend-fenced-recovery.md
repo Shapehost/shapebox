@@ -1370,7 +1370,7 @@ CP may abort the attempt instead. The durable copy and the fence on S are untouc
 
 **Migrations.** Numbering is tentative. The first takes the next free number at merge time,
 which is `0090` or later: #850 took `migrations/0087_checkpoint_suspend_failure.sql`, #877
-took `migrations/0088_session_record_retention.sql`, and CKP-105 S2 takes
+took `migrations/0088_session_record_retention.sql`, and CKP-105 S2 (#964) takes
 `migrations/0089_checkpoint_suspend_recovery_probe.sql`. Each slice that needs schema carries its own:
 
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus

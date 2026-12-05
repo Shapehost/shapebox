@@ -2,7 +2,7 @@
 
 Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 and S1
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
-implemented in the CKP-105 S2 PR (§10.2).** S3–S6 are not implemented. #791 was design only.
+implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2).** S3–S6 are not implemented. #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
 records how S0, S1 and S2 were built.
@@ -806,7 +806,7 @@ The questions as they were asked:
 
 ### 10.2 S2
 
-The CKP-105 S2 PR builds S2 on `codex/network-retention-integration` at `d5f993d2`, after the
+[#964](https://github.com/ccycv/agents-cloud/pull/964) builds S2 on `codex/network-retention-integration` at `d5f993d2` (merged with `ca91ab36`), after the
 owner decisions of §8. It changes no guest and releases nothing.
 
 - **Helper.** `PersistentFleet.ProbeSuspendRecovery` (`internal/hostruntime/checkpoint_suspend_recovery_probe.go`)
