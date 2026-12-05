@@ -366,6 +366,7 @@ func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
 		t.Fatal("no holder", tomb)
 	}
 	expireGrace(t, db, ctx, p1.ID)
+	report(certA) // the report reasons come first
 	if v, _ := s.GetPublicationTombstone(ctx, "operator", "project", p1.ID); v.StrandedReason != StrandedNoCollectorHolder {
 		t.Fatal("stranded", v.StrandedReason)
 	}
