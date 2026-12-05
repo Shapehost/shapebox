@@ -706,6 +706,59 @@ func TestArtifactManifestBound(t *testing.T) {
 	}
 }
 
+// TestArtifactManifestBoundIdentifierLength brackets the reference count at
+// which artifacts.json outgrows the VerifyBackup cap for the shortest and the
+// longest identifiers the reference validation accepts. It needs no database
+// or store: references are built directly and written as backup writes them.
+// Even the shortest identifiers cannot reach maxArtifactReferences.
+func TestArtifactManifestBoundIdentifierLength(t *testing.T) {
+	half := snapshotexport.MaxLogicalBytes / 2
+	for _, c := range []struct {
+		name               string
+		project, backend   string
+		scope, format      string
+		version            int
+		diskBytes          int64
+		counts             []int
+		wantOK, wantRefuse int
+	}{
+		// 128-character project and backend IDs, the longest scope and format,
+		// 12-digit disk sizes (root + data = MaxLogicalBytes).
+		{"longest", strings.Repeat("p", 128), strings.Repeat("b", 128), "independent_unqualified", snapshotexport.FormatV2, snapshotexport.VersionV2, half, []int{47000, 48000}, 47000, 48000},
+		// 1-character IDs, the shortest scope and format, 1-byte disks.
+		{"shortest", "p", "b", "local", snapshotexport.Format, snapshotexport.Version, 1, []int{68000, 69000, maxArtifactReferences}, 68000, 69000},
+	} {
+		for _, n := range c.counts {
+			refs := make([]ArtifactReference, n)
+			for i := range refs {
+				spec := snapshotexport.SourceSpec{ProjectID: c.project, SnapshotID: fmt.Sprintf("%032x", i), SourceManifestSHA256: strings.Repeat("a", 64),
+					Root: snapshotexport.DiskSpec{Bytes: c.diskBytes, SHA256: strings.Repeat("b", 64)}, Data: snapshotexport.DiskSpec{Bytes: c.diskBytes, SHA256: strings.Repeat("c", 64)}}
+				refs[i] = ArtifactReference{PublicationID: fmt.Sprintf("%032x", i), ProjectID: c.project, SnapshotID: spec.SnapshotID, State: "released", BackendID: c.backend,
+					BackendConfigSHA256: strings.Repeat("d", 64), BackendScope: c.scope, ManifestVersion: c.version, ManifestFormat: c.format, ManifestSHA256: strings.Repeat("e", 64), Source: spec}
+			}
+			if err := refs[0].validate(); err != nil {
+				t.Fatalf("%s: fixture reference rejected: %v", c.name, err)
+			}
+			dir := sealedBackup(t, "https://ops18.example", KeyIdentity{}, refs)
+			info, err := os.Stat(filepath.Join(dir, artifactsFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, verr := VerifyBackup(dir)
+			fmt.Printf("ARTIFACT-BOUND-IDS %s\n", mustJSON(map[string]any{"case": c.name, "references": n, "artifacts_json_bytes": info.Size(), "bytes_per_ref": float64(info.Size()) / float64(n), "document_cap_bytes": maxDocumentBytes, "verify_backup_ok": verr == nil}))
+			if (info.Size() <= maxDocumentBytes) != (verr == nil) {
+				t.Errorf("%s %d: artifacts.json %d bytes, VerifyBackup error %v", c.name, n, info.Size(), verr)
+			}
+			if n == c.wantOK && verr != nil {
+				t.Errorf("%s %d: expected VerifyBackup to accept, got %v", c.name, n, verr)
+			}
+			if n >= c.wantRefuse && (verr == nil || !strings.Contains(verr.Error(), "artifacts.json is malformed")) {
+				t.Errorf("%s %d: expected the artifacts.json refusal, got %v", c.name, n, verr)
+			}
+		}
+	}
+}
+
 // seedPublicationRows inserts n restorable publications (verified result,
 // remote reservation held) in one transaction.
 func seedPublicationRows(ctx context.Context, db *sql.DB, n int) error {
