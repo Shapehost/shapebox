@@ -183,7 +183,7 @@ configuration change or one stale host is enough to cause it. Filed as
   password login, OIDC start, OIDC callback and login page reserves help a known
   user only on the process that recorded the address or started the flow, and
   that a balancer without client-address affinity admits such a user on about
-  1 in N attempts during a flood (`docs/operator/request-limits.md:56-63`).
+  1 in N attempts during a flood (`docs/operator/request-limits.md:56-62`).
 - **Needs a decision (SEC-87):** either require client-address affinity in any
   future multi-process layout, or move the known-address and pending-flow sets
   into PostgreSQL. The second option costs a database read on the flood path that
