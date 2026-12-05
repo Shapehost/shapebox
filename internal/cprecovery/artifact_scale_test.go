@@ -739,3 +739,53 @@ func seedPublicationRows(ctx context.Context, db *sql.DB, n int) error {
 	}
 	return tx.Commit()
 }
+
+// TestArtifactLargestManifest measures the per-publication metadata cost of
+// verification at the format bound: a v2 manifest with MaxChunks compressed
+// extents (1 TiB logical), looked up and validated as VerifyArtifacts does
+// before it fetches the first chunk. Verification holds one such manifest at a
+// time, so this is the memory that does not depend on the number of
+// publications. It needs no store (an in-memory backend holds the manifest).
+func TestArtifactLargestManifest(t *testing.T) {
+	if os.Getenv("AGENTS_CLOUD_ARTIFACT_SCALE_PLAN") == "" && os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL") == "" {
+		t.Skip("run with the OPS-18 measurement environment")
+	}
+	chunk := snapshotexport.ChunkBytes
+	data := int64(snapshotexport.MaxChunks - 1)
+	m := snapshotexport.ManifestV2{Version: snapshotexport.VersionV2, Format: snapshotexport.FormatV2, ChunkBytes: chunk, ProjectID: scaleProject, SnapshotID: tagHex(32, "max"), SourceManifestSHA256: tagHex(64, "max-source"),
+		Root: snapshotexport.DiskV2{Bytes: chunk, SHA256: tagHex(64, "max-root")}, Data: snapshotexport.DiskV2{Bytes: data * chunk, SHA256: tagHex(64, "max-data")}}
+	extent := func(role string, i int64) snapshotexport.ExtentV2 {
+		return snapshotexport.ExtentV2{Role: role, Offset: i * chunk, Length: chunk, Encoding: "gzip", SHA256: tagHex(64, role, i), StoredSHA256: tagHex(64, "stored", role, i), StoredBytes: chunk/2 + i%1000}
+	}
+	m.Root.Extents = []snapshotexport.ExtentV2{extent("root", 0)}
+	for i := int64(0); i < data; i++ {
+		m.Data.Extents = append(m.Data.Extents, extent("data", i))
+	}
+	raw, err := m.Canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := snapshotexport.SourceSpec{ProjectID: scaleProject, SnapshotID: m.SnapshotID, SourceManifestSHA256: m.SourceManifestSHA256, Root: snapshotexport.DiskSpec{Bytes: m.Root.Bytes, SHA256: m.Root.SHA256}, Data: snapshotexport.DiskSpec{Bytes: m.Data.Bytes, SHA256: m.Data.SHA256}}
+	id := tagHex(32, "max-publication")
+	backend := &memoryBackend{objects: map[string][]byte{"projects/" + scaleProject + "/publications/" + id + "/manifest-v1.json": raw}}
+	engine, _ := snapshotpublication.New(backend)
+	m = snapshotexport.ManifestV2{}
+	runtime.GC()
+	debug.FreeOSMemory()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	started := time.Now()
+	p, err := engine.LookupVersioned(context.Background(), spec, id, snapshotexport.VersionV2)
+	lookupS := time.Since(started).Seconds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	started = time.Now()
+	legacyErr := p.V2.Validate() // ReconstructV2 validates again (and builds the v1 view) before the first fetch
+	validateS := time.Since(started).Seconds()
+	runtime.ReadMemStats(&after)
+	retained := after.HeapAlloc - before.HeapAlloc
+	runtime.KeepAlive(p)
+	fmt.Printf("ARTIFACT-MAX-MANIFEST %s\n", mustJSON(map[string]any{"extents": len(p.V2.Root.Extents) + len(p.V2.Data.Extents), "logical_bytes": p.V2.Root.Bytes + p.V2.Data.Bytes, "manifest_json_bytes": len(raw), "json_cap_bytes": snapshotexport.MaxJSONBytes,
+		"lookup_s": lookupS, "validate_s": validateS, "allocated_mib": float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20), "heap_after_mib": float64(retained) / (1 << 20), "validate_ok": legacyErr == nil}))
+}
