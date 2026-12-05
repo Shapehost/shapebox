@@ -371,13 +371,16 @@ func TestContractStorageFullFailsClosedAndRecoversOnRealS3(t *testing.T) {
 		}
 	}
 
-	// 6. Free the filler and retry the same identities.
+	// 6. Free the filler and retry the same identities. Providers may reclaim
+	// deleted space lazily (MinIO trash, SeaweedFS vacuum), so the retry is
+	// bounded at 10 minutes and the delay is logged.
 	deleted := env.freeFiller(t, ctx)
 	vacuumIfConfigured(t)
 	t.Logf("SNP14 freed %d filler objects", deleted)
 	var pinC string
 	attempts := 0
-	deadline := time.Now().Add(3 * time.Minute)
+	freedAt := time.Now()
+	deadline := freedAt.Add(10 * time.Minute)
 	for {
 		attempts++
 		pinC, e = c.publish(ctx, engine)
@@ -388,9 +391,9 @@ func TestContractStorageFullFailsClosedAndRecoversOnRealS3(t *testing.T) {
 		time.Sleep(5 * time.Second)
 	}
 	if e != nil {
-		t.Fatalf("C did not publish within 3 minutes after freeing space (%d attempts): %v", attempts, e)
+		t.Fatalf("C did not publish within 10 minutes after freeing space (%d attempts): %v", attempts, e)
 	}
-	t.Logf("SNP14 publish C after freeing: succeeded on attempt %d", attempts)
+	t.Logf("SNP14 publish C after freeing: succeeded on attempt %d, %s after the filler deletes returned", attempts, time.Since(freedAt).Round(time.Second))
 	if e = c.restore(t, ctx, engine, pinC); e != nil {
 		t.Fatal("restore C after recovery", e)
 	}

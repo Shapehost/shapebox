@@ -280,7 +280,8 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 		}
 	}
 	attempts := 0
-	deadline := time.Now().Add(3 * time.Minute)
+	freedAt := time.Now()
+	deadline := freedAt.Add(10 * time.Minute)
 	for {
 		attempts++
 		if e = c.ReconcilePublications(context.Background()); e == nil || time.Now().After(deadline) {
@@ -307,5 +308,5 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 	} else {
 		stream.Close()
 	}
-	t.Logf("SNP14 node recovered after freeing: completed on worker attempt %d; begin=1 complete=1 release=1", attempts)
+	t.Logf("SNP14 node recovered after freeing: completed on worker attempt %d, %s after the filler deletes returned; begin=1 complete=1 release=1", attempts, time.Since(freedAt).Round(time.Second))
 }
