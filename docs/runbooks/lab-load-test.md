@@ -213,7 +213,7 @@ memory, filesystem, nested VM) and the proposal below.
 ## Capacity proposal ("you generate, I confirm")
 
 The decisions brief sets the method for D-06: the coordinator measures on
-lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:134`). The
+lab02 and proposes, and the owner confirms (`docs/decisions-brief.md:138`). The
 brief gives no format, so the report ends with this table. The owner answers
 each row `confirm` or a changed value; until then nothing is a supported
 limit.
