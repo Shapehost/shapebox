@@ -135,7 +135,9 @@ func TestPlanRefusesPendingValues(t *testing.T) {
 func TestPlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 	m3teardown.Use(m3teardown.CurrentM5)
 	for _, v := range []string{"", "Keep", "default"} {
-		err := run([]string{"plan", "--boot-id", m3teardown.BootID, "--revocation", "revoked", "--database=" + v}, &bytes.Buffer{})
+		// The success path's plan also takes the staged vmctl's pin (the W6
+		// resume); the database decision is still refused on its own.
+		err := run([]string{"plan", "--boot-id", m3teardown.BootID, "--revocation", "revoked", "--database=" + v, "--vmctl-sha256", strings.Repeat("5e", 32)}, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "M5-H8") {
 			t.Fatalf("--database=%q: %v", v, err)
 		}
