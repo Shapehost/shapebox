@@ -352,9 +352,11 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 		checkpointHistories[owner] = &value
 		return &value, nil
 	}
-	// Bound the traversal and never descend into retained disk trees.
+	// Bound the traversal and never descend into retained disk trees. The
+	// walk lists every directory by descriptor beneath the pinned workspace
+	// (SEC-86, walkWorkspace).
 	count := 0
-	return filepath.WalkDir(workspace, func(path string, d os.DirEntry, e error) error {
+	return walkWorkspace(workspace, func(path string, d os.DirEntry, parentDir *os.File, e error) error {
 		if e != nil {
 			return e
 		}
@@ -406,7 +408,7 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				if e != nil {
 					return e
 				}
-				if e := forwardingGuestFilesDrained(ctx, filepath.Dir(path), history); e != nil {
+				if e := forwardingGuestFilesDrained(ctx, filepath.Dir(path), parentDir, history); e != nil {
 					return e
 				}
 				return filepath.SkipDir

@@ -9,9 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -28,25 +31,32 @@ type forwardingFileIntent struct {
 	RetainUntil      time.Time `json:"retain_until"`
 }
 
-func readForwardingFileRecord(path string, limit int64, value any) error {
-	if e := rootPath(path, false); e != nil {
+// readForwardingFileRecordAt reads the record rel below the directory
+// descriptor dir (SEC-86): the record's path is still checked as before
+// (rootPath), then the record is checked without following, opened once below
+// the descriptor without following or blocking, and refused unless that is
+// the inode the check saw.
+func readForwardingFileRecordAt(dir *os.File, rel string, limit int64, value any) error {
+	if e := rootPath(filepath.Join(dir.Name(), rel), false); e != nil {
 		return e
 	}
-	before, e := os.Lstat(path)
+	var before unix.Stat_t
+	e := unix.Fstatat(int(dir.Fd()), rel, &before, unix.AT_SYMLINK_NOFOLLOW)
+	runtime.KeepAlive(dir)
 	if e != nil {
 		return e
 	}
-	f, e := readRegular(path, limit)
+	f, e := openDrainAt(dir, rel, unix.O_RDONLY|unix.O_NONBLOCK)
 	if e != nil {
 		return e
 	}
 	defer f.Close()
 	st, e := f.Stat()
-	if e != nil {
-		return e
+	if e != nil || !st.Mode().IsRegular() || st.Size() > limit {
+		return errors.New("bounded regular input required")
 	}
 	identity, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || identity.Uid != 0 || identity.Nlink != 1 || st.Mode().Perm() != 0600 || !os.SameFile(before, st) || st.Size() <= 0 {
+	if !ok || identity.Uid != 0 || identity.Nlink != 1 || st.Mode().Perm() != 0600 || identity.Dev != before.Dev || identity.Ino != before.Ino || st.Size() <= 0 {
 		return ErrRecoveryRequired
 	}
 	raw, e := io.ReadAll(io.LimitReader(f, limit+1))
@@ -64,7 +74,11 @@ func readForwardingFileRecord(path string, limit int64, value any) error {
 
 // Verify the whole fixed guest-file journal before skipping its subtree. This is
 // read-only terminal evidence, not guest file publication or launch authority.
-func forwardingGuestFilesDrained(ctx context.Context, owner string, history *hostruntime.CheckpointDrainHistory) error {
+//
+// owner is the owner directory's path and ownerDir its descriptor (the
+// walk's): the journal is opened below ownerDir and every record read below
+// a descriptor (SEC-86).
+func forwardingGuestFilesDrained(ctx context.Context, owner string, ownerDir *os.File, history *hostruntime.CheckpointDrainHistory) error {
 	dir := filepath.Join(owner, "guest-files")
 	if e := rootPath(dir, true); e != nil {
 		return e
@@ -73,7 +87,7 @@ func forwardingGuestFilesDrained(ctx context.Context, owner string, history *hos
 	if e != nil || st.Mode().Perm() != 0700 {
 		return ErrRecoveryRequired
 	}
-	f, e := openForwardingFileDirectory(dir)
+	f, e := openForwardingFileDirectory(ownerDir, "guest-files")
 	if e != nil {
 		return e
 	}
@@ -111,7 +125,7 @@ func forwardingGuestFilesDrained(ctx context.Context, owner string, history *hos
 			return ErrRecoveryRequired
 		}
 		var in forwardingFileIntent
-		if readForwardingFileRecord(filepath.Join(dir, id+".intent.json"), 65536, &in) != nil || in.Version != 1 || in.FileID != id || !forwardingFileDigest.MatchString(in.CommandSHA256) || !regexpOperation.MatchString(in.StartOperationID) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
+		if readForwardingFileRecordAt(f, id+".intent.json", 65536, &in) != nil || in.Version != 1 || in.FileID != id || !forwardingFileDigest.MatchString(in.CommandSHA256) || !regexpOperation.MatchString(in.StartOperationID) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
 			return ErrRecoveryRequired
 		}
 		// These boundaries are all host clock observations. Guest result timestamps
@@ -125,7 +139,7 @@ func forwardingGuestFilesDrained(ctx context.Context, owner string, history *hos
 			began, ended = op.StartedAt, op.ExitedAt
 		} else {
 			var stopped hostruntime.PersistentStatus
-			if readForwardingFileRecord(filepath.Join(owner, "persistent", in.StartOperationID+".stopped.json"), 1<<20, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != in.StartOperationID || stopped.StoppedAt == nil {
+			if readForwardingFileRecordAt(ownerDir, filepath.Join("persistent", in.StartOperationID+".stopped.json"), 1<<20, &stopped) != nil || !stopped.ValidObservation() || stopped.State != "stopped" || !stopped.Evidence.CleanupVerified || stopped.OperationID != in.StartOperationID || stopped.StoppedAt == nil {
 				return ErrRecoveryRequired
 			}
 			began, ended = stopped.StartedAt, *stopped.StoppedAt
@@ -135,25 +149,27 @@ func forwardingGuestFilesDrained(ctx context.Context, owner string, history *hos
 		}
 		if kinds["result"] {
 			var result guestfile.Result
-			if readForwardingFileRecord(filepath.Join(dir, id+".result.json"), 65536, &result) != nil || !completedForwardingFile(in, result) {
+			if readForwardingFileRecordAt(f, id+".result.json", 65536, &result) != nil || !completedForwardingFile(in, result) {
 				return ErrRecoveryRequired
 			}
 		}
 		if kinds["expired"] {
 			var result guestfile.Result
-			if readForwardingFileRecord(filepath.Join(dir, id+".expired.json"), 65536, &result) != nil || result.Version != 1 || result.FileID != id || result.CommandSHA256 != in.CommandSHA256 || result.Status != "rejected" || result.ErrorCode != "result_expired" || !result.StartedAt.Equal(in.StartedAt) || !result.CompletedAt.Equal(in.RetainUntil) || now.Before(in.RetainUntil) || result.Size != 0 || result.ContentSHA256 != "" || len(result.Data) != 0 {
+			if readForwardingFileRecordAt(f, id+".expired.json", 65536, &result) != nil || result.Version != 1 || result.FileID != id || result.CommandSHA256 != in.CommandSHA256 || result.Status != "rejected" || result.ErrorCode != "result_expired" || !result.StartedAt.Equal(in.StartedAt) || !result.CompletedAt.Equal(in.RetainUntil) || now.Before(in.RetainUntil) || result.Size != 0 || result.ContentSHA256 != "" || len(result.Data) != 0 {
 				return ErrRecoveryRequired
 			}
 		}
 	}
 	return nil
 }
-func openForwardingFileDirectory(path string) (*os.File, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+
+// openForwardingFileDirectory opens the journal directory name below the
+// owner directory's descriptor.
+func openForwardingFileDirectory(owner *os.File, name string) (*os.File, error) {
+	f, e := openDrainDirectory(owner, name)
 	if e != nil {
 		return nil, e
 	}
-	f := os.NewFile(uintptr(fd), path)
 	st, e := f.Stat()
 	if e != nil {
 		f.Close()
