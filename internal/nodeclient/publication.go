@@ -147,9 +147,18 @@ func (c *Client) flushPublicationSuccess(ctx context.Context, s publicationState
 					return e
 				}
 			}
+			if c.publicationPublishDeferred(command.PublicationID) {
+				return errPublicationPublishDeferred
+			}
 			if e = c.publishBytes(ctx, &s, settings, runtime, socket); e != nil {
+				// A canceled or expired pass (cancellation observed, worker
+				// stopping) is not a publication failure and is not deferred.
+				if ctx.Err() == nil {
+					c.publicationPublishFailed(command.PublicationID)
+				}
 				return e
 			}
+			delete(c.publicationPublishFailures, command.PublicationID)
 		}
 	}
 	if s.Completion == nil {
@@ -317,6 +326,7 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	c.prunePublicationPublishFailures(records)
 	// Retirement runs first, so a full journal of settled records frees space
 	// before a cancellation it could not otherwise record is refused. Its
 	// failure never blocks the rest of the poll.
