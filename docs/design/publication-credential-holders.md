@@ -1,19 +1,52 @@
 # Publication credential holders (design, SNP-06 / SNP-13 / SEC-04)
 
-Status: **Proposed; slices S1 and S2 implemented** by
+Status: **Proposed; slices S1 to S5 implemented**. S1 and S2 by
 [#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0081`, the holder table,
 `vmctl user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
 publisher sweep skip; see [publications](../operator/publications.md#credential-holders)).
-Nothing is enforced: selection, reassignment and the initial collector are unchanged. S3–S5
-and the installer are not implemented. Decisions that belong to the human owner are in §7,
-and every section that depends on one is marked **HUMAN**.
+S3 by [#943](https://github.com/ccycv/agents-cloud/pull/943): the opt-in
+`publication_collector_holders` setting (default `"off"`), eligibility in hand-out, in-flight
+requests and reassignment, the three holder stranded reasons, the alert runbook and the
+deployable order in [bucket protection](../operator/bucket-protection.md#least-privilege-proposal)
+(see [enforcement](../operator/publications.md#enforcement)). S4 by
+[#944](https://github.com/ccycv/agents-cloud/pull/944): the initial collector pick under
+`"enforce"`. S5 by [#948](https://github.com/ccycv/agents-cloud/pull/948): the
+administrator-only rotation report and `rotated` command (§3.3, coordinator decision on its
+placement). With `"off"` selection, reassignment and the initial collector are unchanged.
+The installer is not implemented. Decisions that belong to the human owner are in §7, and every section that
+depends on one is marked **HUMAN**.
 
 Implementation notes (#747): the admin commands are under `vmctl user` (like
 `node-revoke`), not `vmctl node`. Withdrawal is `revoke --holder ID`. The `rotated_by` and
 `rotated_at` columns exist but S5's `rotated` command does not yet. `source_not_collector` is
 allowed by the CHECK, but nothing writes it before S4. A fenced restore's bulk revocation
 does not withdraw holder rows; `list` shows them as `node_revoked`.
+
+Implementation notes (S3): no migration. A reassignment toward an ineligible target is a
+typed `409` (`no_collector_holder`, `target_not_collector_holder`, `target_role_mismatch`),
+and a page, progress or completion refused after a mid-run withdrawal is a plain `409`. The
+holder check of an in-flight request applies to uncollected tombstones only, so a completion
+replay needs no row. Under `"enforce"` a node that reports no identity is not handed even its
+own source's collection (it reports no role, §6).
+
+Implementation notes (S4): the source is eligible only with all three conditions, including a
+fresh `collector` report; the pick never names the source, and takes the picked holder row
+`FOR SHARE` after the project and publication locks. Before any holder row it takes the node
+rows of the source and of the identity's live collector holders `FOR KEY SHARE`, in node ID
+order, as node revocation locks the node before its holder rows (without it, a delete and a
+concurrent revocation of the source deadlocked: review of #944). The assignment row reuses the delete
+request's operation ID for both `operation_id` and `tombstone_operation_id`. The tombstone audit
+event is unchanged; the pick is in the assignment row.
+
+Audience (review of #943/#944/#948): `publication-retention` and the delete response are
+readable by every project member, not by operators only. The three holder stranded reasons
+of S3 are therefore member-readable; they say no more than S1's `collector_holders` count
+and `collector_holder_role` already do. Under `"enforce"` the `collector_node_id` of a
+tombstone whose source is not eligible names the node S4 picked, so a member learns which
+pool node holds the collector credential for the destination, and the pick's tie-break
+counts live tombstones of every project, a coarse cross-project signal. Recorded as
+[SEC-89](../security/findings-register.md#sec-89) for the owner's acceptance.
 
 Base: `codex/network-retention-integration` at `b1fe4124`. Every `path:line` citation is
 against that commit, and was re-checked unchanged at `41da46d4` (the base when this note was
@@ -193,6 +226,19 @@ narrows credentials.
   `vmctl node publication-holder rotated` (audited). The bucket credential stays
   valid at the provider until someone rotates it (F9). **HUMAN** (Q3): who rotates, and whether
   that gates anything.
+
+  **Coordinator decision (2026-12-05, S5): the report is administrator-only.** Tenants must not
+  see other nodes' revoked credential rows, and `publication-retention` is readable by every
+  project member. So, deviating from the placement above, `credential_rotation_due` is **not**
+  in `publication-retention`. It is a `rotation_due` flag on every row of
+  `vmctl user publication-holder list` (route `GET /v1/publication-credential-holders`, with a
+  strict `rotation_due=true` filter), and the gauge
+  `agents_cloud_publication_credential_rotation_due`. The command is
+  `vmctl user publication-holder rotated --holder ID --confirm ID`
+  (`POST /v1/publication-credential-holders/rotated`, administrators only, step-up sensitive,
+  audited as `publication.holder.rotated`). It refuses a row whose node is not revoked
+  (`409 node_not_revoked`), because a mark made while the node is live would hide the row
+  from the report after a later revocation. It is report only and blocks nothing (Q3).
 
 Automatic reassignment when a collector is revoked is deliberately left out of the first
 slices (§7 Q5).

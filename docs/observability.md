@@ -98,7 +98,8 @@ read-only.
 | `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
 | `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
 | `agents_cloud_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
-| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch; with `publication_collector_holders` "enforce" also no_collector_holder, collector_not_holder, collector_role_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `agents_cloud_publication_credential_rotation_due` | gauge | —: publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated ([rotation report](operator/publications.md#credential-rotation-report)); report only, no alert |
 | `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
 | `agents_cloud_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
 | `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |

@@ -3,7 +3,9 @@
 package machines
 
 import (
+	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -241,5 +243,134 @@ func TestPublicationCredentialHolderRecordAndReport(t *testing.T) {
 	// The node's report never reaches the audit chain.
 	if auditMentions(t, ctx, db, "credential_role") {
 		t.Fatal("audit mentions report or secret")
+	}
+}
+
+// SNP-06/SNP-13 S5 (design §3.3, coordinator decision): every holder row of a
+// revoked node whose credential is not recorded as rotated is rotation due,
+// whether the row is live or withdrawn. The report is administrator-only:
+// the listing's flag and filter and the gauge, never the tenant-readable
+// tombstone view. An administrator marks a row rotated once, audited, and
+// only for a revoked node. The report blocks nothing.
+func TestPublicationCredentialRotationReport(t *testing.T) {
+	s, db, ctx, _, _, p, backend := publicationRestoreFixture(t)
+	reassignmentFixture(t, db, ctx)
+	other := backend
+	other.ConfigSHA256 = strings.Repeat("b", 64)
+	grant := func(node string, b PublicationBackend, role string) PublicationCredentialHolder {
+		t.Helper()
+		h, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", node, b, role)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return h
+	}
+	a := grant("node-a", backend, PublicationRoleCollector)
+	b := grant("node-b", backend, PublicationRoleCollector)
+	b2 := grant("node-b", other, PublicationRolePublisher)
+	due := func(node string) []string {
+		t.Helper()
+		l, e := s.ListPublicationCredentialHoldersFiltered(ctx, "admin", node, true)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var ids []string
+		for _, h := range l.Holders {
+			if !h.RotationDue {
+				t.Fatalf("filtered row not due %+v", h)
+			}
+			ids = append(ids, h.ID)
+		}
+		sort.Strings(ids)
+		return ids
+	}
+	gauge := func() int64 {
+		t.Helper()
+		c, e := s.ObservabilitySnapshot(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c.PublicationCredentialRotationDue
+	}
+	if got := due(""); len(got) != 0 || gauge() != 0 {
+		t.Fatal("rotation due before any revocation", got)
+	}
+	// Validation and authority before any lookup.
+	if _, _, e := s.MarkPublicationCredentialRotated(ctx, "operator", a.ID); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("non-administrator", e)
+	}
+	if _, e := s.ListPublicationCredentialHoldersFiltered(ctx, "operator", "", true); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("non-administrator report", e)
+	}
+	if _, _, e := s.MarkPublicationCredentialRotated(ctx, "admin", "nope"); !errors.Is(e, ErrInvalid) {
+		t.Fatal("invalid holder id", e)
+	}
+	if _, _, e := s.MarkPublicationCredentialRotated(ctx, "admin", strings.Repeat("f", 32)); holderRefusalReason(e) != HolderRefusalNotFound {
+		t.Fatal("unknown holder", e)
+	}
+	// A live node's row is refused and nothing is written.
+	events := auditCount(t, ctx, db)
+	if _, _, e := s.MarkPublicationCredentialRotated(ctx, "admin", a.ID); holderRefusalReason(e) != HolderRefusalNodeNotRevoked || !errors.Is(e, ErrConflict) {
+		t.Fatal("live node marked rotated", e)
+	}
+	var rotated bool
+	if e := db.QueryRowContext(ctx, `SELECT rotated_at IS NOT NULL FROM snapshot_publication_credential_holders WHERE id=$1`, a.ID).Scan(&rotated); e != nil || rotated || auditCount(t, ctx, db) != events {
+		t.Fatal("refusal wrote", rotated, e)
+	}
+	// A revoked node's rows are due, live (a fenced restore revokes without
+	// withdrawing) and withdrawn alike.
+	if _, _, e := s.RevokePublicationCredentialHolder(ctx, "admin", b2.ID); e != nil {
+		t.Fatal(e)
+	}
+	if got := due(""); len(got) != 0 {
+		t.Fatal("withdrawn row of a live node due", got)
+	}
+	revokeNode(t, db, ctx, "node-b")
+	want := []string{b.ID, b2.ID}
+	sort.Strings(want)
+	if got := due(""); strings.Join(got, ",") != strings.Join(want, ",") || gauge() != 2 {
+		t.Fatal("rotation due", got, gauge())
+	}
+	if got := due("node-a"); len(got) != 0 {
+		t.Fatal("node filter", got)
+	}
+	l, e := s.ListPublicationCredentialHolders(ctx, "admin", "")
+	if e != nil || len(l.Holders) != 3 || holderByID(t, l, a.ID).RotationDue || !holderByID(t, l, b.ID).RotationDue || !holderByID(t, l, b2.ID).RotationDue {
+		t.Fatalf("unfiltered listing %+v %v", l, e)
+	}
+	// Marking clears one row, once, audited.
+	m, replay, e := s.MarkPublicationCredentialRotated(ctx, "admin", b.ID)
+	if e != nil || replay || m.RotatedBy != "admin" || m.RotatedAt == nil || m.RotationDue {
+		t.Fatal("mark", m, replay, e)
+	}
+	r := wantAudit(t, ctx, db, "publication.holder.rotated", "admin", "", b.ID, "")
+	if detail(r, "node_id") != "node-b" || detail(r, "role") != "collector" || detail(r, "backend_id") != backend.ID || !r.Admin {
+		t.Fatalf("rotated event %+v", r)
+	}
+	if got := due(""); len(got) != 1 || got[0] != b2.ID || gauge() != 1 {
+		t.Fatal("after mark", got, gauge())
+	}
+	again, replay, e := s.MarkPublicationCredentialRotated(ctx, "admin", b.ID)
+	if e != nil || !replay || again.RotatedAt == nil || !again.RotatedAt.Equal(*m.RotatedAt) || again.RotationDue || len(auditEvents(t, ctx, db, "publication.holder.rotated", b.ID)) != 1 {
+		t.Fatal("repeated mark", again, replay, e)
+	}
+	if _, _, e = s.MarkPublicationCredentialRotated(ctx, "admin", b2.ID); e != nil || gauge() != 0 || len(due("")) != 0 {
+		t.Fatal("withdrawn row mark", e)
+	}
+	if l, e = s.ListPublicationCredentialHolders(ctx, "admin", "node-b"); e != nil || holderByID(t, l, b.ID).RotationDue || holderByID(t, l, b2.ID).RotationDue || holderByID(t, l, b.ID).RotatedBy != "admin" {
+		t.Fatalf("marked rows still due %+v %v", l, e)
+	}
+	// Tenants never see the report: the tombstone view carries no rotation
+	// field and no other node's credential row.
+	if _, _, e = s.TombstonePublication(ctx, "operator", "project", p.ID, "delete-rot", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	tomb, e := s.GetPublicationTombstone(ctx, "operator", "project", p.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, _ := json.Marshal(tomb)
+	if strings.Contains(string(raw), "rotat") || strings.Contains(string(raw), "node-b") {
+		t.Fatal("tenant view shows the rotation report", string(raw))
 	}
 }

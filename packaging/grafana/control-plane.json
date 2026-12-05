@@ -1617,7 +1617,7 @@
     {
       "id": 37,
       "type": "timeseries",
-      "title": "Publication tombstones and refused cancellations",
+      "title": "Publication tombstones, refused cancellations and credential rotation due",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1652,6 +1652,15 @@
           },
           "expr": "sum by (reason) (agents_cloud_publication_cancellations_refused{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "refused {{reason}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(agents_cloud_publication_credential_rotation_due{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "credential rotation due"
         }
       ],
       "options": {

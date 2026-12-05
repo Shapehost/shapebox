@@ -439,9 +439,9 @@ restore gives the target a new one-year CA (OPS-05 K1).
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:387-388`). A node that keeps the old file
+   (`internal/nodeclient/client.go:392-393`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:710-713`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:715-718`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
@@ -818,6 +818,24 @@ hand-out will not give their collector. Follow
 [stranded tombstones](../operator/publications.md#stranded-tombstones) for the
 reason in the `reason` label: reassign the collection for a revoked or lost
 collector, or fix the collector's backend file.
+
+With `publication_collector_holders` `"enforce"`
+([enforcement](../operator/publications.md#enforcement)) three more reasons
+appear. Collection never falls back to a node that is not a holder, so the
+remote charge stays held until you act:
+
+- `no_collector_holder`: no node in the project's pool is a collector holder
+  for the publication's destination. Grant one
+  (`vmctl user publication-holder grant --node NODE --role collector`) to a
+  node that holds the collector credential, then reassign the collection to it.
+- `collector_not_holder`: reassign the collection to a collector holder, or
+  grant the current collector one if it holds the collector credential.
+- `collector_role_mismatch`: the collector does not report
+  `credential_role` `collector`. Upgrade its node agent and set
+  `"role": "collector"` in its backend file, or reassign.
+
+After a fenced restore every node is revoked, so every due tombstone strands
+until holders are granted to the re-enrolled nodes.
 
 ### AgentsCloudPublicationCancellationsRefused
 

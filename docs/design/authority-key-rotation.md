@@ -107,7 +107,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
      new CA, then issues under the new one. Leaf certificates last an hour, so every online
      node moves to the new CA within about an hour of cut-over. The old CA is retired when no
      live node certificate chains to it. Nodes need a **trust set** instead of today's
-     single pinned CA hash (`internal/nodeclient/client.go:374-375`).
+     single pinned CA hash (`internal/nodeclient/client.go:379-380`).
   3. **Scheduled execution-key rotation** on the existing `key_id` and
      `retired_public_keys` mechanism (§3). The node helper reloads its trust in place,
      without a restart. A restart ends running machines and moves the node generation. Nodes
@@ -149,10 +149,10 @@ row: "mTLS client certificate verified against node CA and current DB identity"
 
 | Fact | Evidence |
 |---|---|
-| Node trust roots are operator inputs, never fetched | `internal/nodeclient/client.go:336-342` |
-| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:532-536` |
-| `identity.json` binds the server URL and the SHA-256 of **both** CA files. A changed file stops the agent with `node state trust mismatch` | `internal/nodeclient/client.go:343-344`, `:374-375` |
-| Enrollment and rotation require the first certificate of the returned `ca_pem` to equal the first certificate of the pinned file (DER compare of the first PEM block). Startup and every delivery path re-run the same check on the installed identity | `internal/nodeclient/client.go:697-700`; `internal/nodeclient/rotation.go:109-111`; `internal/nodeclient/client.go:419` |
+| Node trust roots are operator inputs, never fetched | `internal/nodeclient/client.go:341-347` |
+| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:537-541` |
+| `identity.json` binds the server URL and the SHA-256 of **both** CA files. A changed file stops the agent with `node state trust mismatch` | `internal/nodeclient/client.go:348-349`, `:379-380` |
+| Enrollment and rotation require the first certificate of the returned `ca_pem` to equal the first certificate of the pinned file (DER compare of the first PEM block). Startup and every delivery path re-run the same check on the installed identity | `internal/nodeclient/client.go:702-705`; `internal/nodeclient/rotation.go:109-111`; `internal/nodeclient/client.go:424` |
 | The issued leaf must then verify under a root pool built from **every** certificate in the pinned file | `internal/nodeclient/rotation.go:122-126` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and a completed recovery's CA to equal the pin | `internal/nodeclient/certificate_recovery.go:80-81`, `:199-200` |
 | The agent rotates within 15 minutes of expiry. The old leaf overlaps for at most five minutes | `internal/nodeclient/rotation.go:287`; `internal/enrollment/rotation.go:190`; `docs/operator/nodes.md:217-221` |
@@ -255,7 +255,7 @@ This bounds the risk honestly, so the proposal is not oversold.
    existing rotation (`internal/enrollment/rotation.go:116`). The CP simply signs with the
    new issuer and returns the new CA as `ca_pem`.
 4. **Trust roots stay operator inputs.** Nodes do not fetch CAs from the CP. This keeps the
-   rule at `internal/nodeclient/client.go:336`. A CP-delivered alternative is **HUMAN** (Q4).
+   rule at `internal/nodeclient/client.go:341`. A CP-delivered alternative is **HUMAN** (Q4).
 5. **Every step is explicit.** No timer moves a rotation forward. A command checks the
    precondition of the next phase and refuses if it is not met.
 
@@ -315,7 +315,7 @@ within a deadline is **HUMAN** (Q3).
 - **The file.** `node-ca.pem` may hold one or two `CERTIFICATE` blocks within the existing
   16 KiB bound. A strict parser refuses anything else.
 - **The state binding.** `identity.json` keeps `node_ca_sha256`, now the hash of the
-  canonical trust-set bytes (`internal/nodeclient/client.go:374`). Accidental drift still stops the agent. A
+  canonical trust-set bytes (`internal/nodeclient/client.go:379`). Accidental drift still stops the agent. A
   deliberate change goes through a new root-run local command. *Amended by INS-01 §7.3
   (2026-11-27):* the command is `vmctl node trust-stage --plan P --plan-sha256 H`, a class
   (i-T) apply. The node service is not stopped first; the apply restarts the node unit once,
@@ -327,7 +327,7 @@ within a deadline is **HUMAN** (Q3).
   must verify under that CA alone. Today the root pool takes every certificate in the file
   (`internal/nodeclient/rotation.go:122-126`). K3 must build it from the named active member
   only, or a recovery-only CA (§2.5) would still authorize a new leaf. The startup and
-  delivery self-checks (`internal/nodeclient/client.go:419`) select the member that issued the
+  delivery self-checks (`internal/nodeclient/client.go:424`) select the member that issued the
   installed leaf, not the file's first block.
 - **Reporting.** The heartbeat's capabilities object gains `node_ca_trust`, the sorted list
   of trust-set CA fingerprints. Capabilities are stored raw (`internal/enrollment/store.go:320`),
@@ -541,7 +541,7 @@ is the same case without a receipt.
 |---|---|---|---|
 | **A. Fresh authority on fenced restore** (proposal) | `restore --mode fenced` generates a new node CA and execution key for the target, or takes operator-supplied ones that it checks differ from the source. It never decrypts the source's private keys. The source public identities are recorded as history | Shared private keys, for good. The key bundle and wrapping key no longer travel to drill targets | Re-enrolled hosts get the new CA and key at install, which re-enrollment already requires (`docs/runbooks/disaster-recovery.md:182-186`) |
 | B. Forced rotation after restore | The target starts with source keys, and a rotation (§2, §3) must finish within a deadline | Bounded sharing window | Fenced nodes are all revoked, so there is nothing to rotate *to*. The window has no purpose in fenced mode |
-| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:374`) |
+| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:379`) |
 
 **Proposal: A for fenced mode.** B only for takeover (§4.3). C is rejected as a security
 control. The distinct keys of option A *are* the installation binding. A non-secret
@@ -771,7 +771,7 @@ removes the shared authority for the default restore mode, which is the headline
   (§3.3). REV_S3 nodes therefore cannot take part in an emergency revoke except by
   dropping K1 outright (§3.2).
 - **Node CA: REV_S3 cannot rotate.** Its agent binds one CA hash and refuses a different
-  `ca_pem` (`internal/nodeclient/client.go:374-375`, `internal/nodeclient/rotation.go:109-111`). At R2 such a node fails closed
+  `ca_pem` (`internal/nodeclient/client.go:379-380`, `internal/nodeclient/rotation.go:109-111`). At R2 such a node fails closed
   within the hour. It must be upgraded before R1, or excluded and re-enrolled.
 - **Heartbeat reports.** New capability keys are stored raw (`internal/enrollment/store.go:320`). A REV_S3 CP
   ignores them, and a new CP treats a missing report as "not staged".

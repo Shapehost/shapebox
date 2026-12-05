@@ -176,24 +176,33 @@ tombstone past grace:
 | `collector_not_reporting` | No collection request from the collector for an hour (never, down, worker off, or busy with exports for longer than a run) | Check the node; reassign if it is lost |
 | `collector_identity_unreported` | The collector was reassigned and reports no destination identity | Configure its publication backend file for the publication's destination |
 | `collector_identity_mismatch` | The collector reports another destination identity | Fix its backend file, or reassign to a node with the right one |
+| `no_collector_holder` | Only with `"enforce"` ([enforcement](#enforcement)): no node in the project's pool holds a live collector holder row for the publication's destination | Grant a collector holder, then reassign to it |
+| `collector_not_holder` | Only with `"enforce"`: another node holds one, the collector does not | Reassign to a collector holder, or grant the collector one if it holds the collector credential |
+| `collector_role_mismatch` | Only with `"enforce"`: the collector holds one but its last request did not report `credential_role` `collector` (no role, as every `REV_S3` node, or `publisher`) | Upgrade the node and set `"role": "collector"` in its backend file, or reassign |
 
-No value means the tombstone is due and will be handed out (or is waiting
+The report reasons come first, then the three holder reasons in the order
+shown. No value means the tombstone is due and will be handed out (or is waiting
 for the reason in `deferred_reason`). `stranded_reason` is evidence, not
 authority: the hand-out still checks the identity the node reports at that
 moment. The gauge `agents_cloud_publication_tombstones_stranded{reason}`
 counts the same tombstones ([observability](../observability.md)).
 
+`stranded_reason`, including the three holder reasons, is not operator-only:
+every member of the project reads `publication-retention`. The holder reasons
+say no more than `collector_holders` and `collector_holder_role` below
+([SEC-89](../security/findings-register.md#sec-89)).
+
 ## Credential holders
 
-SNP-06/SNP-13 slices S1 and S2
+SNP-06/SNP-13 slices S1 to S3
 ([design](../design/publication-credential-holders.md)). A **holder** is a
 platform administrator's record that one node holds the bucket credential of
 one role (`publisher` or `collector`) for one destination identity. The record
-is the authority. In this release it is **recorded and shown only**: the
-collection hand-out, reassignment, the initial collector and the stranded
-reasons are unchanged, and nothing is enforced. Enforcement (S3) and its
-default are later slices, and the default is an open human question (design
-§7 Q6).
+is the authority. By default (`publication_collector_holders` `"off"`) it is
+**recorded and shown only**: the collection hand-out, reassignment, the initial
+collector and the stranded reasons are unchanged. The opt-in `"enforce"` mode
+is described under [enforcement](#enforcement). Whether `"enforce"` should
+become the default is an open human question (design §7 Q6).
 
 ```sh
 vmctl user publication-holder list [--node NODE]
@@ -258,11 +267,107 @@ collection request that carries `credential_role` (`400`). Upgrade the control
 plane, `control-plane-recovery` (it reads the same backend files) and the node
 agent first, and only then set `role` in any backend file.
 
+### Enforcement
+
+Slice S3. Set `"publication_collector_holders": "enforce"` in the control
+plane configuration (default `"off"`; any other value refuses start) and
+restart it. A node is then an **eligible collector** of a publication only
+when all of these hold:
+
+1. a live holder row records it as `collector` for the publication's
+   destination identity;
+2. its collection request reports that identity and `credential_role`
+   `collector` (for a reassignment target: its last request, within the hour);
+3. it is not revoked, has a certificate and is in the project's pool.
+
+With `"enforce"`:
+
+- **Hand-out.** A node is handed only the collections it is an eligible
+  collector of. Other due tombstones are skipped without any write and show
+  `no_collector_holder`, `collector_not_holder` or `collector_role_mismatch`
+  ([stranded tombstones](#stranded-tombstones)). A node that reports no role
+  (every `REV_S3` node) still publishes and restores, but is handed no
+  collection, not even of its own publications.
+- **Runs in flight.** Each page, progress report and completion of an
+  uncollected collection also requires the collector's live collector holder
+  row. Withdrawing the row (or revoking the node) stops a running collection
+  at its next request with `409`: progress so far stays recorded, the
+  tombstone and the remote charge are kept, and the next hand-out goes only
+  to an eligible collector. A completion replay of a collected tombstone needs
+  no row.
+- **Reassignment.** `publication-collection-reassign` refuses a target that is
+  not an eligible collector with `409` and a reason, and records nothing:
+  `no_collector_holder` (no node in the pool holds one),
+  `target_not_collector_holder`, or `target_role_mismatch` (the target holds
+  one but has not reported this identity with `credential_role` `collector`
+  in the last hour: start the upgraded node agent with `"role": "collector"`
+  and wait for its next collection request). `source_declared_lost` stays
+  allowed, toward an eligible target only.
+- **Initial collector** (slice S4). A new tombstone's collector is its
+  source node if the source is an eligible collector. Otherwise the control
+  plane picks, once and in the delete request's transaction, the eligible
+  collector of the project's pool with the fewest live, uncollected
+  tombstones (ties by node ID). The pick is recorded in
+  `snapshot_publication_collection_assignments` with disposition
+  `source_not_collector`, the delete request's operation and its requester,
+  and `publication-retention` shows the picked node as `collector_node_id`.
+  Project members read that field (and the delete response), so the pick
+  tells them which node of the pool holds the collector credential, and its
+  load count spans every project's tombstones
+  ([SEC-89](../security/findings-register.md#sec-89), pending the owner's
+  acceptance).
+  With no eligible collector the source stays the collector and the tombstone
+  strands with a holder reason once due. A pick does not waive the
+  `transfer_reference` wait: only a revoked source does.
+- **Never a fallback.** Collection never goes to a node that is not a
+  holder. With no collector holder, a delete request is still accepted, the
+  tombstone waits with `no_collector_holder`, and the remote charge stays
+  held. `AgentsCloudPublicationTombstonesStranded` fires after an hour.
+
+**Order.** Before `"enforce"`: upgrade the control plane, `control-plane-recovery`
+and the nodes meant to collect; set `"role"` in their backend files; grant
+their holder rows; and check `vmctl user publication-holder list` shows them
+`consistent`. Then switch to `"enforce"` and watch the stranded gauge: a
+tombstone stranded with a holder reason names what to fix. Tombstones that
+exist when you switch are not re-picked: reassign them. A fenced restore
+revokes every node, so under `"enforce"` every due tombstone strands until
+holders are granted to the re-enrolled nodes. Switching back to `"off"`
+restores the previous selection at once and changes no row.
+
 `publication-retention` also shows, for the tombstone's collector and the
 publication's destination identity: `collector_holder_role` (its live holder
 row, if any), `collector_reported_role` (the role it last reported) and
 `collector_holders` (live `collector` holders of the identity on non-revoked
 nodes of the project's pool, shown also when it is `0`). These are evidence only.
+
+### Credential rotation report
+
+Slice S5. Revoking a node does not revoke its bucket credential at the
+provider: the credential stays valid until someone rotates it. Every holder
+row of a revoked node whose credential is not recorded as rotated is
+**rotation due**, whether the row is live (a fenced restore revokes nodes
+without withdrawing their rows) or was withdrawn with the node.
+
+```sh
+vmctl user publication-holder list --rotation-due [--node NODE]
+vmctl user publication-holder rotated --holder HOLDER_ID --confirm HOLDER_ID
+```
+
+- Every row of `list` carries `rotation_due`; `--rotation-due`
+  (`GET /v1/publication-credential-holders?rotation_due=true`) lists only
+  those rows. The gauge `agents_cloud_publication_credential_rotation_due`
+  counts them.
+- After rotating (or deleting) the credential at the provider, record it with
+  `rotated` (`POST /v1/publication-credential-holders/rotated`). It refuses a
+  row whose node is not revoked (`409 node_not_revoked`), and an unknown row
+  (`409 holder_not_found`). A repeat answers `"replayed": true`. Each mark
+  records `publication.holder.rotated` ([audit](audit.md)). A mark is written
+  once and never cleared.
+- The report is for administrators only. It is not shown in
+  `publication-retention`, which project members read.
+- It is a report: it blocks nothing, and no alert fires. Who rotates, how
+  quickly, and whether a due rotation should block anything is an open human
+  question (design §7 Q3).
 
 ## Node publication journal retention
 

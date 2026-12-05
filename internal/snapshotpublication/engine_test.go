@@ -351,15 +351,25 @@ func TestBackendReadbackIsLengthBoundedAndCloses(t *testing.T) {
 	b := newMemoryBackend()
 	e, _ := New(b)
 	s, root, data := sourceFixture()
-	object := &endlessObject{}
-	b.openHook = func(string) (io.ReadCloser, error) { return object, nil }
+	var object *endlessObject
+	var opened []*endlessObject
+	b.openHook = func(string) (io.ReadCloser, error) {
+		object = &endlessObject{}
+		opened = append(opened, object)
+		return object, nil
+	}
 	if _, err := e.Publish(context.Background(), s, publicationID, bytes.NewReader(root), bytes.NewReader(data)); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}
-	if object.read != len(root)+1 || !object.closed {
-		t.Fatal("unbounded chunk readback", object.read, object.closed)
+	// One readback before the upload (SNP-57 skip check), one after it.
+	if len(opened) != 2 {
+		t.Fatal("chunk readbacks", len(opened))
 	}
-	object = &endlessObject{}
+	for _, o := range opened {
+		if o.read != len(root)+1 || !o.closed {
+			t.Fatal("unbounded chunk readback", o.read, o.closed)
+		}
+	}
 	if _, err := e.Lookup(context.Background(), s, publicationID); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}

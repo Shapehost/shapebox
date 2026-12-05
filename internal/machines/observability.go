@@ -179,6 +179,9 @@ type ObservabilityCounts struct {
 	// PublicationCancellationsRefused counts canceling publications whose
 	// node refused to journal the cancellation, by typed reason.
 	PublicationCancellationsRefused []StateCount `json:"publication_cancellations_refused"`
+	// PublicationCredentialRotationDue counts credential holder rows of
+	// revoked nodes not recorded as rotated (SNP-06/SNP-13 S5). Report only.
+	PublicationCredentialRotationDue int64 `json:"publication_credential_rotation_due"`
 
 	// The fields below feed the alerting minimum (OPS-04). They are aggregate
 	// over all nodes and never carry a node, machine or project identifier.
@@ -572,7 +575,10 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
  UNION ALL SELECT 'file_transfer',count(*) FROM file_transfers WHERE attachment_expires_at>clock_timestamp()`, SessionKinds); e != nil {
 		return out, e
 	}
-	if out.PublicationTombstonesStranded, e = countStates(ctx, tx, `SELECT reason,count(*) FROM (SELECT `+tombstoneStrandedReason+` AS reason FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.revoked_at IS NULL AND t.collected_at IS NULL) s WHERE reason IS NOT NULL GROUP BY reason LIMIT 64`, PublicationStrandedReasons); e != nil {
+	if out.PublicationTombstonesStranded, e = countStates(ctx, tx, `SELECT reason,count(*) FROM (SELECT `+s.strandedReasonSQL()+` AS reason FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.revoked_at IS NULL AND t.collected_at IS NULL) s WHERE reason IS NOT NULL GROUP BY reason LIMIT 64`, PublicationStrandedReasons); e != nil {
+		return out, e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_publication_credential_holders h JOIN nodes n ON n.id=h.node_id WHERE `+rotationDueSQL).Scan(&out.PublicationCredentialRotationDue); e != nil {
 		return out, e
 	}
 	if out.PublicationCancellationsRefused, e = countStates(ctx, tx, `SELECT r.reason,count(*) FROM snapshot_publication_cancellation_refusals r JOIN snapshot_publications p ON p.id=r.publication_id AND p.state='canceling' AND p.cancel_operation_id=r.cancel_operation_id JOIN snapshot_publication_cancellations c ON c.publication_id=r.publication_id AND c.drained_completion IS NULL GROUP BY r.reason LIMIT 64`, PublicationCancellationRefusalReasons); e != nil {
