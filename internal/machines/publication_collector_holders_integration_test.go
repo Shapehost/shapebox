@@ -304,12 +304,15 @@ func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	grant := func(node string) {
+	grantRole := func(node, role string) PublicationCredentialHolder {
 		t.Helper()
-		if _, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", node, backend, PublicationRoleCollector); e != nil {
+		h, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", node, backend, role)
+		if e != nil {
 			t.Fatal(e)
 		}
+		return h
 	}
+	grant := func(node string) PublicationCredentialHolder { return grantRole(node, PublicationRoleCollector) }
 	seq := 0
 	tombstone := func(p SnapshotPublication) PublicationTombstone {
 		t.Helper()
@@ -369,7 +372,7 @@ func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
 	undo(p1)
 	// Holders that have not reported collector are not eligible.
 	grant("node-b")
-	grant("node-c")
+	c3 := grant("node-c")
 	if tomb = tombstone(p1); tomb.CollectorNodeID != "node-a" || len(picks(tomb)) != 0 {
 		t.Fatal("holders without reports picked", tomb)
 	}
@@ -400,7 +403,17 @@ func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_collector_reports SET reported_at=clock_timestamp()-interval '2 hours' WHERE node_id='node-a'`); e != nil {
 		t.Fatal(e)
 	}
-	wantPick(tombstone(p2), "node-c")
+	tomb2 = tombstone(p2)
+	wantPick(tomb2, "node-c")
+	// A withdrawn collector row, or a publisher row, is not a collector
+	// holder, although node-c still reports collector and carries less load.
+	undo(p2)
+	if _, _, e := s.RevokePublicationCredentialHolder(ctx, "admin", c3.ID); e != nil {
+		t.Fatal(e)
+	}
+	grantRole("node-c", PublicationRolePublisher)
+	report(certC)
+	wantPick(tombstone(p2), "node-b")
 	// The picked collector is handed the collection once due.
 	expireGrace(t, db, ctx, p1.ID)
 	got, e := s.NextPublicationCollectionSinglePageWithRole(ctx, certB, backend, &backend, PublicationRoleCollector)
