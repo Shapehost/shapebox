@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -106,7 +107,7 @@ func lstree(t *testing.T, root string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(root, p)
-		st := info.Sys().(*unix.Stat_t)
+		st := info.Sys().(*syscall.Stat_t)
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
 			l, _ := os.Readlink(p)
