@@ -23,7 +23,7 @@ documents for one.
 | Is an account lockout cluster-wide? | **Yes, as documented.** Once the account cell was drained, the right password from a fresh address was refused (`429 try_later`) on every backend |
 | Are the per-process tiers per process? | **Yes, as documented.** `client`, `anonymous_global`, `user`, `node`, the login global ceiling and the redeem global ceiling each admitted N × (burst + rate × t) to within one request: N = 3 × one budget |
 | Can a limit be bypassed by spreading across processes? | Only the per-process tiers, which the documentation says are per process: an attacker gets N times them. No shared budget can be bypassed |
-| Does the documented behaviour match? | Yes, for every measured class. Two consequences are not stated or not detected: the known-user login reserves work only on the process that recorded the user ([SEC-87](../security/findings-register.md#sec-87)), and a process with a different `request_limits.shared` silently charges the shared cell at its own rate ([SEC-88](../security/findings-register.md#sec-88)) |
+| Does the documented behaviour match? | Yes, for every measured class. Two consequences were not stated or are not detected: the known-user login reserves work only on the process that recorded the user ([SEC-87](../security/findings-register.md#sec-87)), and a process with a different `request_limits.shared` silently charges the shared cell at its own rate ([SEC-88](../security/findings-register.md#sec-88)) |
 
 ## Environment
 
@@ -142,13 +142,13 @@ Each user tried the right password from the same address on every backend:
 
 The reserve admitted each user only on the process that recorded the pair.
 Behind a non-sticky balancer, a returning user on a known address during a login
-flood gets in on 1 in N attempts instead of every attempt. The guide states that
+flood gets in on 1 in N attempts instead of every attempt. The guide stated that
 the known-address set is per process (`docs/operator/request-limits.md:53`), but
-not this consequence. The same per-process state, read from the code but not
+not this consequence (now added, see below). The same per-process state, read from the code but not
 measured here (no IdP in the container), drives two more reserves:
 
 - The OIDC callback reserve admits only a flow "this process started"
-  (`docs/operator/request-limits.md:88`, `internal/httpapi/throttle.go:348`).
+  (`docs/operator/request-limits.md:96`, `internal/httpapi/throttle.go:348`).
   During a flood, a callback that lands on another process is refused.
 - The OIDC start and login page reserves use the known-address set of the
   process that saw the login (`internal/httpapi/login_page_limits.go:90`).
@@ -170,19 +170,20 @@ Each process charges the shared cell with its own configured rate
 (`internal/httpapi/shared_limits.go:71-72`), so the process with the larger burst
 keeps admitting against a cell the others treat as empty. The guide says the
 settings "must be the same in every process's configuration"
-(`docs/operator/request-limits.md:432`), so this is documented behaviour.
+(`docs/operator/request-limits.md:442`), so this is documented behaviour.
 Nothing detects a mismatch: no startup check, log line or metric. A rolling
 configuration change or one stale host is enough to cause it. Filed as
 [SEC-88](../security/findings-register.md#sec-88).
 
-## Proposed fixes (not built)
+## Proposed fixes
 
-- **Decision-free, documentation only (SEC-87):** add a sentence to "Known
-  addresses", "OIDC during a login flood" and "Not covered" in
-  `docs/operator/request-limits.md`. With several processes, the password login,
-  OIDC start, OIDC callback and login page reserves help a known user only on the
-  process that recorded the address or started the flow. A non-sticky balancer
-  admits such a user on about 1 in N attempts during a flood.
+- **Decision-free, documentation only (SEC-87), done in the same PR:**
+  "Known addresses", "OIDC during a login flood" and "Not covered" in
+  `docs/operator/request-limits.md` now say that, with several processes, the
+  password login, OIDC start, OIDC callback and login page reserves help a known
+  user only on the process that recorded the address or started the flow, and
+  that a balancer without client-address affinity admits such a user on about
+  1 in N attempts during a flood (`docs/operator/request-limits.md:56-63`).
 - **Needs a decision (SEC-87):** either require client-address affinity in any
   future multi-process layout, or move the known-address and pending-flow sets
   into PostgreSQL. The second option costs a database read on the flood path that
