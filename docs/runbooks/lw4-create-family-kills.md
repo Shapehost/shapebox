@@ -39,8 +39,12 @@ From the [plan, LW4 row](../lab-evidence-plan.md#group-a-release-n-on-lab02):
 ### What this window must not do
 
 **Do not open the LNX-18 or LNX-19 windows** (plan, LW4 prerequisites).
-Recovery refuses both, and the host then stays fenced until a human decision
-([LNX-01, windows that need a human decision](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision)).
+A release without the N3 rules (owner decision 5 December 2026,
+[PR #865](https://github.com/ccycv/agents-cloud/pull/865)) refuses both, and
+the host then stays fenced
+([LNX-01, windows W1 and W2](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)).
+Opening them on purpose on a release with N3 is a separate, later LW4
+extension.
 A refusal ends install A early and moves LW14 forward:
 
 - **LNX-18 (W1):** a kill after the network namespace exists and before
@@ -104,7 +108,7 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
        `ac-persistent-<OP>` exists and `prepared.json` is absent or
        zero-length (W1), or if `$H/supervisor/cgroup.procs` holds any PID
        besides the helper's `MainPID`. The last rule closes the race in
-       [LNX-01 W1](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision):
+       [LNX-01 W1](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3):
        an in-flight `ip netns add` child (`fixedCommand`) is frozen with the
        helper, does not die with it, and could create the namespace after
        this check. Record the case as `missed:<window>` (`missed:child` for
@@ -376,7 +380,7 @@ apply. In addition, stop, keep every file and report when:
 - the trigger killed in W1 or W2 (its own check failed), the restarted node
   agent refuses its command inbox, or recovery refuses
   an owner: the host is fenced. Do not remove anything by hand
-  ([LNX-01](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision):
+  ([LNX-01](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3):
   "Any manual removal of the objects or records is outside the safety
   rules"). Report; LW14 moves forward;
 - a full-create row ends with an extra record or a missing resource, or a

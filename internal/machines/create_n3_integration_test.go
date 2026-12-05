@@ -12,7 +12,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
-// N3 (draft, awaiting the owner decision; hostruntime interrupted_create_n3.go)
+// N3 (owner decision 2026-12-05; hostruntime interrupted_create_n3.go)
 // changes only the helper. These tests pin that the control plane needs no
 // change for either outcome: no migration, no new wire field.
 //

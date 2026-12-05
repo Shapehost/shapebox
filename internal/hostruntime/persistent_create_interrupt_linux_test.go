@@ -1185,7 +1185,7 @@ func TestCreateInterruptEveryStepConverges(t *testing.T) {
 				}
 			}
 			t.Logf("%d kill points: %d converged, refused by window %v, N3 attributions %v", len(ops), converged, windows, attributed)
-			// N3 (draft): the LNX-18 window and the zero-length start intent
+			// N3: the LNX-18 window and the zero-length start intent
 			// converge; only a zero-length route or started record, which N3
 			// keeps refused, may still refuse.
 			if converged+windows["poisoned-lifecycle-record"] != len(ops) || len(windows) > 1 || (len(windows) == 1 && windows["poisoned-lifecycle-record"] == 0) {

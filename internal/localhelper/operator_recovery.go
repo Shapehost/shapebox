@@ -103,7 +103,7 @@ func serveOperatorRecovery(w http.ResponseWriter, r *http.Request, manager opera
 	defer cancel()
 	receipt, e := manager.RecoverStopped(ctx, input)
 	if errors.Is(e, hostruntime.ErrStartIntentDiscarded) {
-		// N3, LNX-19 (draft): no terminal and no receipt. The operation is
+		// N3, LNX-19: no terminal and no receipt. The operation is
 		// back to its route alone, and the control plane's retry recreates
 		// the create. Same status as a refusal: nothing was retired.
 		log.Printf("explicit runtime recovery discarded a zero-length start intent: %v", e)

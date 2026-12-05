@@ -20,3 +20,6 @@ func recoverInterruptedStartResources(context.Context, Profile, PersistentOwners
 func interruptedUnpinnedResources(context.Context, Profile, string, unpinnedAttribution, bool) error {
 	return ErrRecoveryRequired
 }
+func DraftUnpinnedCreateEvidence(context.Context, string, string) (UnpinnedCreateEvidence, error) {
+	return UnpinnedCreateEvidence{}, ErrRecoveryRequired
+}

@@ -2,10 +2,10 @@
 
 package hostruntime
 
-// N3 (draft, awaiting the owner decision): the interrupted-create safety rules
+// N3 (owner decision 2026-12-05): the interrupted-create safety rules
 // of interrupted_create_n3.go on the LNX-01 create family's fake kernel side
 // (persistent_create_interrupt_linux_test.go). Each option is proven on its
-// own by toggling n3Rules, then the recommended set as a whole.
+// own by toggling n3Rules, then the decided set as a whole.
 
 import (
 	"context"
@@ -571,6 +571,25 @@ func TestN3EvidenceMustMatchTheWindow(t *testing.T) {
 
 // n3EmptyIntent leaves a create killed after its start intent was created and
 // before its bytes were written: the zero-length form of LNX-19.
+// n3WriteUnder writes workspace/family/name (0600, family 0700); nil data
+// makes name a directory.
+func n3WriteUnder(t *testing.T, workspace, family, name string, data []byte) {
+	t.Helper()
+	dir := filepath.Join(workspace, family)
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if data == nil {
+		if e := os.Mkdir(filepath.Join(dir, name), 0700); e != nil {
+			t.Fatal(e)
+		}
+		return
+	}
+	if e := os.WriteFile(filepath.Join(dir, name), data, 0600); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func n3EmptyIntent(t *testing.T) (*createInterrupt, *PersistentManager) {
 	t.Helper()
 	x := newCreateInterrupt(t, true, true)
@@ -702,6 +721,38 @@ func TestN3DiscardEmptyStartIntent(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		// Families the scan covers without naming them: every directory
+		// under the workspace root, and the owner-root restore markers.
+		{"unspawned-record", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			n3WriteUnder(t, m.p.Workspace, "persistent-ownership", id+unspawnedSuffix, []byte("{}"))
+		}},
+		{"deletion-receipt", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			n3WriteUnder(t, m.p.Workspace, persistentDeletionFamily, id+".receipt.json", []byte("{}"))
+		}},
+		{"guest-file-record", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			n3WriteUnder(t, m.p.Workspace, guestFileFamily, "x-"+id+".json", []byte("{}"))
+		}},
+		{"network-released", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			n3WriteUnder(t, m.p.Workspace, tenantNetworkReleasedFamily, id+".json", []byte("{}"))
+		}},
+		{"unknown-family", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			n3WriteUnder(t, m.p.Workspace, "some-future-family", id, nil)
+		}},
+		{"root-entry", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			if e := os.WriteFile(filepath.Join(m.p.Workspace, id+".json"), []byte("{}"), 0600); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"restore-marker", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			if e := os.WriteFile(filepath.Join(m.p.Workspace, restoreMarkerName), []byte(`{"operation_id":"`+id+`"}`), 0600); e != nil {
+				t.Fatal(e)
+			}
+		}},
+		{"other-intent-name", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
+			// Only persistent/<id>.intent.json is exempt, not the same leaf
+			// in another family.
+			n3WriteUnder(t, m.p.Workspace, "persistent-lineage", id+".intent.json", []byte("{}"))
+		}},
 		{"mode-0644", func(t *testing.T, _ *createInterrupt, m *PersistentManager) {
 			if e := os.Chmod(filepath.Join(m.p.Workspace, "persistent", id+".intent.json"), 0644); e != nil {
 				t.Fatal(e)
@@ -725,6 +776,24 @@ func TestN3DiscardEmptyStartIntent(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unrelated-records-do-not-block", func(t *testing.T) {
+		// Other operations' records in every family, and a restore marker
+		// naming another operation, leave the rule applicable.
+		x, m := n3EmptyIntent(t)
+		other := strings.Repeat("d", 32)
+		n3WriteUnder(t, m.p.Workspace, "persistent-ownership", other+unspawnedSuffix, []byte("{}"))
+		n3WriteUnder(t, m.p.Workspace, persistentDeletionFamily, other+".receipt.json", []byte("{}"))
+		n3WriteUnder(t, m.p.Workspace, "some-future-family", other, nil)
+		if e := os.WriteFile(filepath.Join(m.p.Workspace, restoreMarkerName), []byte(`{"operation_id":"`+other+`"}`), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := emptyStartIntentAlone(m.p.Workspace, x.in.Entry.OperationID); e != nil {
+			t.Fatal("unrelated records refused the rule", e)
+		}
+		if e := emptyStartIntentAlone(m.p.Workspace, other); e == nil {
+			t.Fatal("the other operation's own records did not refuse")
+		}
+	})
 	t.Run("refuse-restart-lineage", func(t *testing.T) {
 		x, m := n3EmptyIntent(t)
 		previous := strings.Repeat("a", 32)

@@ -572,3 +572,78 @@ func (k unpinnedKernel) noOrphanHelperChildren(ctx context.Context) error {
 	}
 	return nil
 }
+
+// DraftUnpinnedCreateEvidence is the read-only first step of LNX-18 option
+// (b)'s operator procedure (docs/lnx-01-interrupted-create.md, "Operator
+// procedure for LNX-18 (b)"). It observes the live objects of one
+// interrupted create's window by their derived names and returns an
+// UnpinnedCreateEvidence draft that carries this host, this boot and each
+// present object's identity. The draft is deliberately incomplete: the
+// reviewer must check the objects, attest condition 5 and name themselves
+// and the ticket before the record is valid. It changes nothing.
+func DraftUnpinnedCreateEvidence(ctx context.Context, operationID, commandSHA256 string) (UnpinnedCreateEvidence, error) {
+	return unpinnedKernel{}.draft(ctx, operationID, commandSHA256)
+}
+
+func (k unpinnedKernel) draft(ctx context.Context, id, command string) (UnpinnedCreateEvidence, error) {
+	k = k.withDefaults()
+	var v UnpinnedCreateEvidence
+	if !operationPattern.MatchString(id) || !digestPattern.MatchString(command) {
+		return v, ErrInvalid
+	}
+	boot, e := n3BootID()
+	if e != nil {
+		return v, e
+	}
+	host, e := n3Hostname()
+	if e != nil {
+		return v, e
+	}
+	v = UnpinnedCreateEvidence{Version: 1, Scope: "lnx18_unpinned_create_evidence", OperationID: id, CommandSHA256: command, Hostname: host, BootID: boot}
+	for _, item := range []struct {
+		path  string
+		flags int
+		dst   **ObjectIdentity
+	}{
+		{filepath.Join(k.netnsDir, "ac-persistent-"+id), unix.O_RDONLY | unix.O_NONBLOCK, &v.Namespace},
+		{filepath.Join(k.cgroupRoot, id), unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NONBLOCK, &v.Cgroup},
+	} {
+		fd, e := openOwnershipPath(item.path, item.flags)
+		if e == unix.ENOENT {
+			continue
+		}
+		if e != nil {
+			return v, e
+		}
+		identity, _, e := ownershipObjectFD(fd)
+		unix.Close(fd)
+		if e != nil {
+			return v, e
+		}
+		*item.dst = &identity
+	}
+	raw, e := k.exec(ctx, "", "/usr/sbin/ip", "-j", "link", "show")
+	if e != nil {
+		return v, e
+	}
+	var links []poolLink
+	if json.Unmarshal(raw, &links) != nil {
+		return v, ErrRecoveryRequired
+	}
+	for _, link := range links {
+		if link.Name == "acpo"+id[:10] {
+			v.HostLinkIndex = link.Index
+		}
+	}
+	if raw, e = k.exec(ctx, "", "/usr/sbin/nft", "-j", "list", "tables"); e != nil {
+		return v, e
+	}
+	handle, present, e := unpinnedTableHandle(raw, "acpn_"+id[:12])
+	if e != nil {
+		return v, e
+	}
+	if present {
+		v.HostTableHandle = handle
+	}
+	return v, nil
+}

@@ -559,3 +559,41 @@ func TestN3UnpinnedKernelIntentOnlyWindows(t *testing.T) {
 		})
 	}
 }
+
+// TestN3DraftEvidenceMatchesTheWindow: the operator draft of LNX-18 (b)
+// records exactly the identities observe later requires, changes nothing,
+// and is not a valid record until the reviewer attests and signs it.
+func TestN3DraftEvidenceMatchesTheWindow(t *testing.T) {
+	f := newUnpinnedFixture(t)
+	command := strings.Repeat("3", 64)
+	host, e := n3Hostname()
+	if e != nil {
+		t.Fatal(e)
+	}
+	v, e := f.k.draft(context.Background(), f.id, command)
+	if e != nil || len(f.h.mutations) != 0 {
+		t.Fatal("draft", e, f.h.mutations)
+	}
+	if v.Namespace == nil || *v.Namespace != f.nsID || v.Cgroup == nil || *v.Cgroup != f.cgID || v.HostLinkIndex != 7 || v.HostTableHandle != 5 || v.BootID != f.boot || v.Hostname != host || v.OperationID != f.id || v.CommandSHA256 != command {
+		t.Fatalf("draft does not match the window: %+v", v)
+	}
+	request := RecoveryRequest{OperationID: f.id, CommandSHA256: command, RecoveryID: strings.Repeat("e", 32)}
+	if v.validFor(request, host, f.boot) {
+		t.Fatal("an unreviewed draft is a valid record")
+	}
+	v.NoForeignObjects, v.Reviewer, v.Ticket = true, "reviewer", "TICKET-1"
+	if !v.validFor(request, host, f.boot) {
+		t.Fatal("a completed draft is not a valid record")
+	}
+	f.a = unpinnedAttribution{Kind: AttributionOperatorEvidence, SHA256: strings.Repeat("2", 64), BootID: f.boot, Evidence: &v}
+	if e = f.run(true); e != nil {
+		t.Fatal("drain under the completed draft", e)
+	}
+	// Absent objects are omitted.
+	if v, e = f.k.draft(context.Background(), f.id, command); e != nil || v.Namespace != nil || v.Cgroup != nil || v.HostLinkIndex != 0 || v.HostTableHandle != 0 {
+		t.Fatalf("draft of an empty window: %+v %v", v, e)
+	}
+	if _, e = f.k.draft(context.Background(), "bad", command); !errors.Is(e, ErrInvalid) {
+		t.Fatal("invalid operation accepted", e)
+	}
+}

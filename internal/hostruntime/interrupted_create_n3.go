@@ -27,12 +27,12 @@ import (
 //   - W2, LNX-19: a zero-length (poisoned) start intent, route or started
 //     record.
 //
-// DRAFT, AWAITING OWNER DECISION N3. This file is the seam: every N3 rule is
-// one field of interruptedCreateRules, and the rules are read nowhere else.
-// n3Rules holds the brief's recommendation: both LNX-18 options and the
-// LNX-19 candidate rule. Picking one LNX-18 option deletes the other's code
-// (the PR description lists the exact delta); the toggles exist so the tests
-// prove each option on its own.
+// Owner decision N3, 2026-12-05: both LNX-18 options ((a) for new creates,
+// (b) with an operator evidence record for hosts that already have the
+// window) and the LNX-19 candidate rule. This file is the seam: every N3
+// rule is one field of interruptedCreateRules, and the rules are read
+// nowhere else. n3Rules holds the decided set; the toggles exist so the
+// tests prove each rule on its own.
 type interruptedCreateRules struct {
 	// PinBeforeKernel is LNX-18 option (a), for new creates. A fresh create
 	// writes CreateKernelIntent (persistent-ownership/<id>.kernel-intent.json)
@@ -56,7 +56,7 @@ type interruptedCreateRules struct {
 	DiscardEmptyStartIntent bool
 }
 
-// n3Rules is the brief's recommendation for N3 (draft; not decided).
+// n3Rules is the decided N3 set (owner decision 2026-12-05).
 var n3Rules = interruptedCreateRules{PinBeforeKernel: true, OperatorEvidence: true, DiscardEmptyStartIntent: true}
 
 // ErrStartIntentDiscarded reports that explicit recovery discarded a
@@ -370,52 +370,88 @@ func (m *PersistentManager) discardEmptyStartIntent(ctx context.Context, r Recov
 	return true, ErrStartIntentDiscarded
 }
 
-// emptyStartIntentAlone refuses if any record or retained directory of the
-// operation exists besides its start intent.
+// emptyStartIntentDirLimit bounds each directory the LNX-19 scan reads.
+const emptyStartIntentDirLimit = 65536
+
+// emptyStartIntentMarkers are the owner-root restore and import markers
+// (reboot_restore.go). Their names are fixed, so the scan reads their bytes:
+// a restore or import names its operation inside them.
+var emptyStartIntentMarkers = map[string]bool{restoreMarkerName: true, restorePreparedMarkerName: true, importMarkerName: true, importPreparedMarkerName: true, importDisksMarkerName: true}
+
+// emptyStartIntentAlone refuses if anything of the operation exists in the
+// owner workspace besides its start intent. It does not rely on a list of
+// record families: every entry of the workspace root and of each directory
+// directly under it (every family: lifecycle, ownership with its kernel
+// intent and CKP-108 unspawned record, recovery, shutdown, checkpoint,
+// guest, deletion, network-release and retained-disk directories) whose name
+// contains the operation id refuses, except persistent/<id>.intent.json
+// itself; so does a restore or import marker that names it. Restart lineage
+// is checked by the caller. Any unsafe or oversized entry refuses.
 func emptyStartIntentAlone(workspace, id string) error {
-	for _, item := range []struct {
-		dir   string
-		names []string
-	}{
-		{"persistent", []string{id + ".started.json", id + ".stop-intent.json", id + ".stopped.json"}},
-		{"persistent-ownership", []string{id + ".prepared.json", id + ".launched.json", id + ".containment.json", id + createKernelIntentSuffix}},
-		{"persistent-recovery", []string{id + ".intent.json", id + ".receipt.json"}},
-		{"persistent-shutdown", []string{id + ".intent.json", id + ".request.json", id + ".complete.json", id + ".fallback.json"}},
-		{"persistent-checkpoints", nil},
-		{"persistent-disks", []string{id}},
-	} {
-		parent := filepath.Join(workspace, item.dir)
-		st, e := os.Lstat(parent)
-		if os.IsNotExist(e) {
-			continue
+	if !operationPattern.MatchString(id) {
+		return ErrInvalid
+	}
+	root, e := emptyStartIntentReadDir(workspace)
+	if e != nil {
+		return e
+	}
+	for _, family := range root {
+		name := family.Name()
+		if strings.Contains(name, id) {
+			return ErrRecoveryRequired
 		}
+		path := filepath.Join(workspace, name)
+		st, e := os.Lstat(path)
 		if e != nil {
 			return e
 		}
-		if !st.IsDir() {
-			return ErrRecoveryRequired
-		}
-		if item.names == nil {
-			// Any checkpoint record names operations by prefix; refuse any
-			// entry that mentions this one.
-			entries, e := os.ReadDir(parent)
+		switch {
+		case st.Mode().IsDir():
+			entries, e := emptyStartIntentReadDir(path)
 			if e != nil {
 				return e
 			}
 			for _, entry := range entries {
-				if strings.Contains(entry.Name(), id) {
-					return ErrRecoveryRequired
+				if !strings.Contains(entry.Name(), id) {
+					continue
 				}
+				if name == "persistent" && entry.Name() == id+".intent.json" {
+					continue
+				}
+				return ErrRecoveryRequired
 			}
-			continue
-		}
-		for _, name := range item.names {
-			if _, e := os.Lstat(filepath.Join(parent, name)); !os.IsNotExist(e) {
+		case emptyStartIntentMarkers[name]:
+			if !st.Mode().IsRegular() || st.Size() > unpinnedEvidenceLimit*16 {
+				return ErrRecoveryRequired
+			}
+			raw, e := os.ReadFile(path)
+			if e != nil {
+				return e
+			}
+			if bytes.Contains(raw, []byte(id)) {
 				return ErrRecoveryRequired
 			}
 		}
 	}
 	return nil
+}
+
+// emptyStartIntentReadDir reads one directory, refusing more than
+// emptyStartIntentDirLimit entries.
+func emptyStartIntentReadDir(path string) ([]os.DirEntry, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	entries, e := f.ReadDir(emptyStartIntentDirLimit + 1)
+	if e != nil && e != io.EOF {
+		return nil, e
+	}
+	if len(entries) > emptyStartIntentDirLimit {
+		return nil, ErrRecoveryRequired
+	}
+	return entries, nil
 }
 
 type createWindowLockKey struct{}
