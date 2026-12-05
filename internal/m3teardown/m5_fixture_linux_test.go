@@ -455,6 +455,12 @@ func newM5FixtureWith(t *testing.T, use func(*testing.T) *M5Spec) *m5Fixture {
 	f.file(helperBExe(), "node-agent-binary-B", 0o555)
 	os.Chmod(f.env.path(filepath.Dir(helperBExe())), 0o555)
 
+	// The step-03 vmctl staged beside r4 (teardown-stage.sh WHAT=vmctl),
+	// for the binding that runs it (the W6 resume).
+	if TakesStagedVMCTL() {
+		mf.stageVMCTL("vmctl-binary-from-the-fix-merge")
+	}
+
 	// The REV_S5 helper's guest console tail (N1), as W3⁗-W5⁗ leave it.
 	if consoleTail() {
 		mf.writeConsoleTail()
@@ -505,6 +511,15 @@ func (mf *m5Fixture) writeConsoleTail() {
 	} {
 		f.chown(p, 0, NodeGID)
 	}
+}
+
+// stageVMCTL writes the staged step-03 vmctl as teardown-stage.sh WHAT=vmctl
+// leaves it (root:root 0500 single-link in the root 0700 teardown-r4/) and
+// makes its digest the plan's pin.
+func (mf *m5Fixture) stageVMCTL(content string) {
+	f := mf.fixture
+	f.dir(filepath.Dir(StagedVMCTL), 0o700)
+	f.vmctlSHA = f.file(StagedVMCTL, content, 0o500)
 }
 
 // fileAt writes a 0600 file and returns its path.
@@ -708,7 +723,7 @@ func (mf *m5Fixture) writeM5Receipts() {
 
 // plan is plan with the r4 options; apply runs apply on the reviewed sha.
 func (mf *m5Fixture) planM5() (string, *Manifest, error) {
-	return mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop})
+	return mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop, VMCTLSHA256: mf.vmctlSHA})
 }
 
 func (mf *m5Fixture) apply(sha string) (*Receipt, error) {

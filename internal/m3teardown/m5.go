@@ -138,6 +138,13 @@ type M5Spec struct {
 	// archives and removes (runbook N1, REV_S5 step 9; m5_console.go). false
 	// for every installation of an earlier release, whose helper has none.
 	ConsoleTail bool
+
+	// StagedVMCTL: step 03 runs the vmctl staged beside r4 (StagedVMCTL,
+	// m5_staged_vmctl.go), pinned by plan's --vmctl-sha256, instead of the
+	// installed release's. Only the W2⁗ install (the W6 resume after the
+	// M.3 drain refusal); false for every record, whose step 03 ran or
+	// would run the installed vmctl.
+	StagedVMCTL bool
 }
 
 // PendingValue is one installation value only a later window gives: Field is
@@ -1085,6 +1092,13 @@ var InstallM520261204 = &Installation{
 
 		// The REV_S5 helper's guest console tail (runbook N1).
 		ConsoleTail: true,
+
+		// W6 stopped at M.3 (#935): the transition-cleaned drain verifier
+		// refused the published typed pin (#937). Release A5's vmctl has
+		// the same verifier in network-recover, so the resumed W6 runs
+		// step 03 with the vmctl built from r4's merge, staged beside r4
+		// (runbook "W6 resume after the M.3 drain refusal").
+		StagedVMCTL: true,
 	},
 }
 

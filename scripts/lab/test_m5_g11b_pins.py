@@ -11,7 +11,7 @@ Mac, against their pins (the runbook's D.1 `TOOL_SHA`, `DT`, `HT` and every
   its files (the reviewed bytes), as the G11a, G16 and G19 gap rows do;
 - the only placeholders left in the table are the AWAITING_PINS rows of a
   merged fix whose pins PR has not merged yet (no window starts until it has).
-  The five G10 rows belong to test_m5_g10_pins.py: they may be placeholders
+  The six G10 rows belong to test_m5_g10_pins.py: they may be placeholders
   only while its AWAITING is true (read from that file, which -I cannot
   import).
 
@@ -73,7 +73,9 @@ G11B_FILES = {
 DIRECTORIES = {'scripts/lab/m5_lab02_install': '*.sh', 'scripts/lab/testdata/m5_chain_fakes': '*'}
 # Filled by the M-A pins PR (test_m5_g10_pins.py checks them); a placeholder in
 # any of them fails here too.
-G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teardown-stage.sh`',
+# The staged step-03 vmctl row is the sixth (the W6 resume after the M.3
+# drain refusal).
+G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', 'staged step-03 vmctl `vmctl`', '`scripts/lab/m5_lab02/teardown-stage.sh`',
             '`scripts/lab/m5_lab02/teardown-run.sh`', '`scripts/lab/m5_lab02/teardown-observe.sh`',
             '`scripts/lab/test_m5_lab02_teardown.py`')
 
@@ -229,7 +231,7 @@ class G11bPins(unittest.TestCase):
         survey = rows['scripts/lab/m5_lab02/disk-survey.sh']
         with self.assertRaisesRegex(AssertionError, 'placeholders outside AWAITING_PINS'):
             check(self.text.replace('`%s`' % survey, '`%s`' % PLACEHOLDER), ROOT)
-        # And so is any G10 row set back to the placeholder (all five are filled).
+        # And so is any G10 row set back to the placeholder (all six are filled).
         for name in G10_ROWS if not G10_AWAITING else ():
             start = self.text.index('| %s (G10' % name)
             end = self.text.index('\n', start)

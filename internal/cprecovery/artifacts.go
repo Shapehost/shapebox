@@ -117,7 +117,7 @@ func collectArtifacts(ctx context.Context, tx *sql.Tx, schema string) (ArtifactS
 }
 
 func (r ArtifactReference) validate() error {
-	if !publicationID.MatchString(r.PublicationID) || !hex64.MatchString(r.ManifestSHA256) || !backendPattern.MatchString(r.BackendID) || !hex64.MatchString(r.BackendConfigSHA256) || (r.State != "verified" && r.State != "released") {
+	if !publicationID.MatchString(r.PublicationID) || !hex64.MatchString(r.ManifestSHA256) || !backendPattern.MatchString(r.BackendID) || !hex64.MatchString(r.BackendConfigSHA256) || (r.State != "verified" && r.State != "released") || (r.BackendScope != "local" && r.BackendScope != "independent_unqualified") {
 		return errors.New("artifact reference identity is malformed")
 	}
 	if r.Source.Validate() != nil || r.Source.ProjectID != r.ProjectID || r.Source.SnapshotID != r.SnapshotID {

@@ -145,7 +145,7 @@ stop application bugs, not the role that owns the table.
 | Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:50` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
 | Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:158` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
 | Node revoke | `internal/enrollment/store.go:348`, `:357` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
-| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:226-238` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
+| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:231-243` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:116`, `:216` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:65`, `:132`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
 | Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:110`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
@@ -454,7 +454,7 @@ anchor target.
   key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:106`). A leak of one
   key must not forge another key's artifacts, and the audit key's verifiers (operators and
   auditors) are not the grant key's verifiers (helpers). It must never be the release
-  signing key (REL-02, `SECURITY.md:30`).
+  signing key (REL-02, `SECURITY.md:37`).
 - **MAC secret, `audit_mac_key_file`.** A 32-byte symmetric secret on the CP host, mode
   0600, in the same custody class as the checkpoint key. It is symmetric, so whoever verifies
   MACs could also forge them. Operators run the full verifier on a trusted host that holds
@@ -578,7 +578,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:362`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:367`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
