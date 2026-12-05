@@ -279,8 +279,17 @@ func TestOperatorRepairHostileJournalEntries(t *testing.T) {
 						t.Fatal(name, "of a repaired transfer", err)
 					}
 				}
-			} else if _, err := e.Release(ctx, c); err != nil {
-				t.Fatal("release after an entry repair", err)
+			} else {
+				// A moved final record or payload leaves its transfer
+				// release-only.
+				if recordNames[f.Entry] || f.Entry == "payload" {
+					if _, err := e.Prepare(ctx, c); !errors.As(err, &j) || j.Kind != JournalDamaged {
+						t.Fatal("transfer with a moved record not damaged", err)
+					}
+				}
+				if _, err := e.Release(ctx, c); err != nil {
+					t.Fatal("release after an entry repair", err)
+				}
 			}
 			if _, err := e.Prepare(ctx, other); err != nil {
 				t.Fatal("machine still refuses new transfers", err)
