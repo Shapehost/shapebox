@@ -197,11 +197,17 @@ waiting out MinIO's trash cycle, or running a SeaweedFS vacuum.
    | `snp57-base-sw2` (before) | `e6e65d96` (base + test) | 25,171,506 | 16,780,975 | FAIL: stored chunks sent again |
    | `snp57-fix-sw2` (after) | `73fd9d83` | 8,392,983 | 16,780,101 | PASS |
    | `snp57-minio` (after, MinIO) | `4d4a8335` | 4,375 | 16,781,692 | PASS |
+   | `rv949-sw` (review, merge with base) | `72efcc83` | 8,392,983 | 16,780,101 | PASS |
+   | `rv949-minio` (review, MinIO, merge with base) | `72efcc83` | 8,392,983 | 16,781,696 | PASS |
 
    On SeaweedFS the 8 MiB still written is the refused new chunk: SeaweedFS
    reads a body before it refuses it for space, so `100 Continue` does not save
-   it. MinIO refuses before the body, so with the fix it receives only request
-   headers. Each
+   it. MinIO refused before the body in `snp57-minio`, so that pass sent only
+   request headers. In the review re-run on the same MinIO release
+   (`rv949-minio`) MinIO read the new chunk's body before refusing it. Whether
+   the refused body is sent therefore depends on the provider and its state.
+   The client change only makes the saving possible; it does not guarantee it.
+   The stored chunks were not sent again in any run after the fix. Each
    retry still reads the stored chunks back in full, now at most once per
    backoff interval. In the node test the two passes after the first failure
    were deferred with no source read, and the publication completed 12 s after
