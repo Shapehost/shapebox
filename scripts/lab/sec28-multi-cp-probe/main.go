@@ -213,7 +213,9 @@ func newProxy(cps []*cp) *proxy {
 	for _, c := range cps {
 		p.backends = append(p.backends, &url.URL{Scheme: "https", Host: c.listen})
 	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: rootPool, ServerName: "127.0.0.1"}, MaxIdleConnsPerHost: 256, ForceAttemptHTTP2: false}
+	// The proxy connects to the backends from its trusted address.
+	dialer := &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.2")}, Timeout: 5 * time.Second}
+	transport := &http.Transport{DialContext: dialer.DialContext, TLSClientConfig: &tls.Config{RootCAs: rootPool, ServerName: "127.0.0.1"}, MaxIdleConnsPerHost: 256, ForceAttemptHTTP2: false}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			i := int(p.rr.Add(1)-1) % len(p.backends)
