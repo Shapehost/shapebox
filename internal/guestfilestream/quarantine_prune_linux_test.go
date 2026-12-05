@@ -197,6 +197,10 @@ func TestQuarantineFullRecoversAfterPrune(t *testing.T) {
 	if got := quarantined(t, root); !reflect.DeepEqual(got, []string{young}) {
 		t.Fatal("prune", len(got))
 	}
+	// A fresh command: planting 1024 transfers' evidence can outlast the
+	// first one's lifetime under -race.
+	next = engineCommand("2", data)
+	next.Name = "next.bin"
 	if _, err := e.Prepare(ctx, next); err != nil {
 		t.Fatal("machine still blocked after the prune", err)
 	}
@@ -603,8 +607,9 @@ func TestQuarantinePruneCrashIsIdempotent(t *testing.T) {
 }
 
 // A commit.json torn after its payload was published is refused with a typed
-// error that names the transfer and the record, on that transfer and on every
-// Prepare the capacity check refuses because of it.
+// error that names the transfer and the record, on that transfer. Its payload
+// has left staging, so it holds only itself: another transfer proceeds
+// (BRW-80, owner decision 2026-12-05).
 func TestRecoveryTornCommitAfterPublishIsTyped(t *testing.T) {
 	e, root := engineFixture(t)
 	ctx := context.Background()
@@ -630,16 +635,19 @@ func TestRecoveryTornCommitAfterPublishIsTyped(t *testing.T) {
 	check("sweep", e.Sweep(ctx, c.ExpiresAt.Add(Retention)))
 	next := engineCommand("2", data)
 	next.Name = "next.bin"
-	_, err = e.Prepare(ctx, next)
-	check("prepare of another transfer", err)
+	if _, err = e.Prepare(ctx, next); err != nil {
+		t.Fatal("prepare of another transfer", err)
+	}
+	_, err = e.Prepare(ctx, c)
+	check("prepare of the uncertain transfer", err)
 	if !exists(filepath.Join(root, "workspace", c.Name)) || !exists(journalDir(root, c.TransferID)) {
 		t.Fatal("uncertain commit not held")
 	}
 }
 
 // Only a quarantined commit.json is reported as the inconsistent record: a
-// different torn final record after the publish keeps the untyped refusal
-// rather than naming the wrong entry.
+// different torn final record after the publish is reported inconsistent for
+// the whole transfer rather than naming the wrong entry.
 func TestRecoveryOtherTornFinalAfterPublishIsNotCommit(t *testing.T) {
 	e, root := engineFixture(t)
 	ctx := context.Background()
@@ -661,7 +669,7 @@ func TestRecoveryOtherTornFinalAfterPublishIsNotCommit(t *testing.T) {
 	}
 	_, err := e.Lookup(ctx, c)
 	var j *JournalError
-	if !errors.Is(err, ErrUncertain) || errors.As(err, &j) {
+	if !errors.Is(err, ErrUncertain) || !errors.As(err, &j) || *j != (JournalError{c.TransferID, "", JournalInconsistent}) {
 		t.Fatal("torn prepared.json after publish", err)
 	}
 	if got := evidenceKinds(t, root, c.TransferID); !reflect.DeepEqual(got, []string{RecoveryTornRecord + ":prepared.json"}) {
