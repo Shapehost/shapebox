@@ -418,45 +418,49 @@ func TestPublishRefusedForgedRecordsRefused(t *testing.T) {
 		{"no-identity", func(r *diskRecord) { r.Identity = nil }},
 		{"descriptor-digest", func(r *diskRecord) { r.Receipt.DescriptorSHA256 = r.Receipt.CommandSHA256 }},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e, root := engineFixture(t)
-			ctx := context.Background()
-			data := []byte("forged")
-			c := engineCommand("1", data)
-			d := preparedPut(t, e, c, data)
-			write(t, filepath.Join(root, "workspace", c.Name), "tenant")
-			setFault(t, func(s string, n int) (int, error) {
-				if s == "refused:unlink" {
-					return -1, errStop
+		// Forged before the payload left staging, and after (when only the
+		// record chain, not the payload, can refuse it).
+		for _, at := range []string{"refused:unlink", "released.json:create"} {
+			t.Run(tc.name+"/"+at, func(t *testing.T) {
+				e, root := engineFixture(t)
+				ctx := context.Background()
+				data := []byte("forged")
+				c := engineCommand("1", data)
+				d := preparedPut(t, e, c, data)
+				write(t, filepath.Join(root, "workspace", c.Name), "tenant")
+				setFault(t, func(s string, n int) (int, error) {
+					if s == at {
+						return -1, errStop
+					}
+					return -1, nil
+				})
+				if _, err := e.Commit(ctx, c, d); err == nil {
+					t.Fatal("crash not reached")
 				}
-				return -1, nil
+				fault = nil
+				dir := journalDir(root, c.TransferID)
+				fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unix.Close(fd)
+				r, err := readRecord(fd, "refused.json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc.forge(&r)
+				os.Remove(filepath.Join(dir, "refused.json"))
+				if err = writeRecord(fd, "refused.json", r); err != nil {
+					t.Fatal(err)
+				}
+				if st, err := e.Lookup(ctx, c); err == nil {
+					t.Fatal("forged refusal read as", st.State)
+				}
+				if exists(filepath.Join(dir, "payload")) != (at == "refused:unlink") || exists(filepath.Join(dir, "released.json")) {
+					t.Fatal("forged refusal settled", names(t, dir))
+				}
 			})
-			if _, err := e.Commit(ctx, c, d); err == nil {
-				t.Fatal("crash not reached")
-			}
-			fault = nil
-			dir := journalDir(root, c.TransferID)
-			fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer unix.Close(fd)
-			r, err := readRecord(fd, "refused.json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			tc.forge(&r)
-			os.Remove(filepath.Join(dir, "refused.json"))
-			if err = writeRecord(fd, "refused.json", r); err != nil {
-				t.Fatal(err)
-			}
-			if st, err := e.Lookup(ctx, c); err == nil {
-				t.Fatal("forged refusal read as", st.State)
-			}
-			if !exists(filepath.Join(dir, "payload")) || exists(filepath.Join(dir, "released.json")) {
-				t.Fatal("forged refusal settled", names(t, dir))
-			}
-		})
+		}
 	}
 	// A released.json with a failure but no refused.json, or with a receipt
 	// other than the refusal's, is refused too.
