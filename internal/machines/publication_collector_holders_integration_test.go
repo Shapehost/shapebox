@@ -443,3 +443,79 @@ func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
 		t.Fatal("revoked holder picked", tomb2)
 	}
 }
+
+// SNP-06/SNP-13 S4: the initial pick takes node rows before holder rows, as
+// node revocation does (node FOR UPDATE, then its holder rows). A delete that
+// locked the source's holder row first and then needed the node row for the
+// tombstone's foreign keys deadlocked with a concurrent revocation (#944
+// review).
+func TestPublicationCollectorHoldersPickVersusNodeRevoke(t *testing.T) {
+	s, db, ctx, certA, c := snapshotFixture(t, true, true)
+	if e := s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); e != nil {
+		t.Fatal(e)
+	}
+	backend := PublicationBackend{ID: "lab-store", ConfigSHA256: strings.Repeat("a", 64), Scope: "local", Enabled: true}
+	p := releasedPublication(t, s, ctx, certA, snapshotReady(t, s, ctx, certA, c, "pick-revoke"), backend, "publish-1")
+	certB := reassignmentFixture(t, db, ctx)
+	if e := s.SetPublicationCollectorHolders(PublicationCollectorHoldersEnforce); e != nil {
+		t.Fatal(e)
+	}
+	for _, n := range []string{"node-a", "node-b"} {
+		if _, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", n, backend, PublicationRoleCollector); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := s.NextPublicationCollectionSinglePageWithRole(ctx, certA, backend, &backend, PublicationRoleCollector); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.NextPublicationCollectionSinglePageWithRole(ctx, certB, backend, &backend, PublicationRoleCollector); e != nil {
+		t.Fatal(e)
+	}
+	// The revocation: node row FOR UPDATE first, as enrollment.RevokeWithReason.
+	rev, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rev.Rollback()
+	if _, e = rev.ExecContext(ctx, `SELECT 1 FROM nodes WHERE id='node-a' FOR UPDATE`); e != nil {
+		t.Fatal(e)
+	}
+	type res struct {
+		t PublicationTombstone
+		e error
+	}
+	done := make(chan res, 1)
+	go func() {
+		tomb, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete-revoke", time.Hour)
+		done <- res{tomb, e}
+	}()
+	// Wait until the delete waits on a lock.
+	for i := 0; ; i++ {
+		var waiting int
+		if e = db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND datname=current_database()`).Scan(&waiting); e != nil {
+			t.Fatal(e)
+		}
+		if waiting > 0 {
+			break
+		}
+		if i > 200 {
+			t.Fatal("delete never waited")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if _, e = rev.ExecContext(ctx, `UPDATE nodes SET state='Revoked',revoked_at=clock_timestamp() WHERE id='node-a'`); e != nil {
+		t.Fatal("revoke node", e)
+	}
+	_, revErr := rev.ExecContext(ctx, `UPDATE snapshot_publication_credential_holders SET revoked_by='admin',revoked_at=clock_timestamp() WHERE node_id='node-a' AND revoked_at IS NULL`)
+	if revErr == nil {
+		revErr = rev.Commit()
+	}
+	r := <-done
+	t.Logf("revoke err=%v; delete err=%v collector=%q", revErr, r.e, r.t.CollectorNodeID)
+	if revErr != nil || r.e != nil {
+		t.Fatalf("lock-order failure: revoke=%v delete=%v", revErr, r.e)
+	}
+	if r.t.CollectorNodeID != "node-b" {
+		t.Fatalf("collector %q, want node-b (source revoked)", r.t.CollectorNodeID)
+	}
+}

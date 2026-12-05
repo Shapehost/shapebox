@@ -275,7 +275,16 @@ const CollectionSourceNotCollector = "source_not_collector"
 // the source stays the collector and the tombstone strands once due. Callers
 // hold the project quota locks and the publication row, which every
 // tombstone, collection and reassignment takes before any holder row.
+//
+// The node rows of the source and of every live collector holder of the
+// identity are taken FOR KEY SHARE first, in node ID order. Node revocation
+// and grant lock the node row before its holder rows, and the tombstone and
+// assignment inserts need FOR KEY SHARE on the nodes they name; taking a
+// holder row first would deadlock with a concurrent revocation of that node.
 func initialCollector(ctx context.Context, tx *sql.Tx, p SnapshotPublication, project string) (string, error) {
+	if _, e := tx.ExecContext(ctx, `SELECT n.id FROM nodes n WHERE n.id=$1 OR n.id IN (SELECT h.node_id FROM snapshot_publication_credential_holders h WHERE h.backend_id=$2 AND h.backend_config_sha256=$3 AND h.backend_scope=$4 AND h.role='collector' AND h.revoked_at IS NULL) ORDER BY n.id FOR KEY SHARE OF n`, p.NodeID, p.Backend.ID, p.Backend.ConfigSHA256, p.Backend.Scope); e != nil {
+		return "", e
+	}
 	source, e := lockCollectorHolder(ctx, tx, p.NodeID, project, p.Backend)
 	if e != nil {
 		return "", e
