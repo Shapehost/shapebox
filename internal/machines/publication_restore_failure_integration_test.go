@@ -360,7 +360,7 @@ func TestPublicationRestoreTerminalFailureRacesUserAbort(t *testing.T) {
 }
 
 // A report for a reboot-fenced machine is refused before any row is written;
-// once the fence is gone it counts.
+// once the fence is gone it counts, until the restore is no longer unstarted.
 func TestPublicationRestoreFailureRebootFenced(t *testing.T) {
 	s, db, cert, m, c := restoreFailureCommand(t)
 	ctx := t.Context()
@@ -375,5 +375,13 @@ func TestPublicationRestoreFailureRebootFenced(t *testing.T) {
 	release()
 	if v := reportRestoreFailure(t, s, cert, c, 2, "store_missing"); v.TerminalFailures != 1 {
 		t.Fatal("after fence", v)
+	}
+	// A restore that is no longer unstarted (here its reference is gone) is
+	// refused: only an unstarted restore can be counted or aborted.
+	if _, e := db.ExecContext(ctx, `UPDATE publication_restore_references SET released_at=clock_timestamp() WHERE operation_id=$1`, c.OperationID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(3), Class: "store_missing"}); !errors.Is(e, ErrConflict) {
+		t.Fatal("started restore counted", e)
 	}
 }

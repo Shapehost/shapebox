@@ -219,6 +219,14 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 **S7. Other storage product calls** (SNP-24, SNP-25, SNP-33, SNP-34, BRW-30), cheap.
 **Recommend:** keep explicit deletion (SNP-24); no offline capture in beta (SNP-25); accept the SNP-33 caps for beta; accept SNP-34 and BRW-30, and document them for tenants and in the backup/WAL retention note.
 
+**S8. Restore of a corrupt publication** (SNP-56 (a), LW9 Q4), cheap. **Decided 2026-12-05** (batch C): a
+typed terminal failure only for `integrity_mismatch` and `store_missing`, after about 5 attempts, released
+through the abort path. **Built** (s56a PR, see [SNP-56](security/findings-register.md#snp-56)): the node reports
+each failed import; the control plane counts consecutive terminal-class failures (other classes neither count
+nor reset) in `publication_restore_failures` (migration 0089); the fifth requests the ordinary publication
+restore abort, whose drain, helper receipt and completion release the holds, and the restore operation ends
+`failed` with the class. No new release authority. Lab evidence is still A6 on a node with this change.
+
 ### Networking
 
 **N1. Guest egress model** (SEC-06, SEC-25), top 6 **[SEC]**.

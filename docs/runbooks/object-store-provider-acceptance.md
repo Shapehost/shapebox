@@ -196,11 +196,14 @@ tests on a fake tree only; none has run on any host:
   restore worker records the failure and retries
   (`internal/nodeclient/publication_restore.go:456-472`). So "refused before a
   machine is admitted" holds here only as "no import is sealed and no VMM is
-  launched; the machine stays `pending` until `publication-restore-abort`".
+  launched". On a node and control plane with SNP-56 (a) (owner answer to
+  Q4) the restore then fails on its own: see the fourth consequence below.
+  Before (a), the machine stays `pending` until `publication-restore-abort`.
   See owner question Q4 and [SNP-56](../security/findings-register.md#snp-56).
-  Three consequences shape A6 and A8b. Each names the node agent's behaviour
+  Four consequences shape A6 and A8b. Each names the node agent's behaviour
   since [#932](https://github.com/ccycv/agents-cloud/pull/932) (SNP-56 (b)
-  and (c)); a node built before it behaves as the "Before" note says:
+  and (c)) or since SNP-56 (a); a node built before it behaves as the
+  "Before" note says:
   - The cause is logged once, typed and without error text. Each failed pass
     still prints `Publication restore incomplete; retaining exact import
     identity and reservations` and counts a `worker="publication_restore"`
@@ -226,6 +229,22 @@ tests on a fake tree only; none has run on any host:
     held restore is handled at the next pass, inside its backoff. Before: the
     worker returned at the first failure, so start no other publication
     restore on lab02 until the held one is aborted.
+  - SNP-56 (a): the node reports every failed import, with its class, to the
+    control plane (`/v1/nodes/publication-restores/failure`). The control
+    plane counts the classes `integrity_mismatch` and `store_missing`; other
+    classes neither count nor reset the count. At the fifth counted failure
+    it requests the ordinary publication restore abort itself
+    (`internal/machines/publication_restore_failure.go`), and the node drains
+    and removes the import at its next pass, as for an operator's abort. With
+    the import backoff the fifth import runs about 4 minutes after the first
+    (0, 15, 45, 105, 225 s). The node prints `Publication restore failed
+    terminally; releasing through abort: operation=… class=integrity_mismatch
+    … counted=5` once; the restore operation ends `failed` with
+    `failure.class` `integrity_mismatch`, the machine `deleted`, and the
+    reservation, staging and publication reference are released. The control
+    plane's `agents_cloud_publication_restore_failures_terminal_recent`
+    rises and `AgentsCloudPublicationRestoreFailedTerminally` fires. Before:
+    `pending` until an operator abort.
 - **A7.** Chunks are created with `If-None-Match: *`
   (`internal/snapshotstore/s3.go:248`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
@@ -290,7 +309,14 @@ obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "
    --request a6-r1`. Record the machine `M6`, which is `pending`.
 6. For 10 minutes, every minute: `vmctl user machines --project $P6`. Read
    the node and helper journals once at the end, as the M3 fresh cycle reads
-   them. Pass: `M6` stays `pending`. The node journal repeats `Publication
+   them. On a node and control plane with SNP-56 (a) the pass is different:
+   `M6` is `pending` for about 4 minutes and then `deleted`; the restore
+   operation (`vmctl user operation …`) is `failed` with `failure.class`
+   `integrity_mismatch` and `failure.attempts` 5; the node journal shows the
+   terminal line once; the step 7 release checks hold without step 7, whose
+   abort is then refused with `conflict` (record it and go on to step 8).
+   Every other check of this step stays. Before (a): pass when `M6` stays
+   `pending`. The node journal repeats `Publication
    restore incomplete; retaining exact import identity and reservations`
    (at the import backoff, see above). A node with SNP-56 (b) also prints
    `Publication restore failed: operation=<M6's restore operation>
@@ -392,7 +418,12 @@ A8=(VMCTL=<release N vmctl> VMCTL_STATE=<vmctl state dir> EVIDENCE=$E)
    stays `pending`, held by the integrity error as in A6 step 6. R2 is
    refused with `conflict`. Record `r1_machine`. On a node built before
    SNP-56 (c), start no other publication restore on lab02 until step 4
-   aborts R1 (see A6 in "What the source predicts").
+   aborts R1 (see A6 in "What the source predicts"). **Open for a node with
+   SNP-56 (a):** the tamper then holds R1 for about 4 minutes, not past
+   grace, so steps 3–4 cannot pass as written. A8b needs a hold of a class
+   that does not count (for example the node's backend identity changed,
+   `backend_unavailable`) or must run on a control plane without SNP-56 (a);
+   the choice is the window owner's, recorded in the report.
 3. After `grace_until`, and once a collection pass has run (the collector
    polls; allow 15 minutes): `… PHASE=after-grace WAIT_S=60 …`. Pass:
    `deferred_reason` `restore_reference` and no `collection_started_at`.
@@ -425,14 +456,16 @@ verbatim in the report.
   bytes as a noncurrent version. With object lock they cannot be removed
   before retention ends. The repair puts the original bytes back as a new
   version, and never uses `DeleteObjectVersion`. Acceptable?
-- **Q4 (product).** An integrity mismatch on restore has no terminal state.
-  The machine stays `pending`, the node retries with a backoff, and only
+- **Q4 (product). Answered 2026-12-05** (decisions brief batch C, S8): a
+  typed terminal failure only for `integrity_mismatch` and `store_missing`,
+  after about 5 attempts, with automatic release through the abort path.
+  Built as SNP-56 (a) (see A6 above and register row
+  [SNP-56](../security/findings-register.md#snp-56)). The question was: an
+  integrity mismatch on restore has no terminal state; the machine stays
+  `pending`, the node retries with a backoff, and only
   `publication-restore-abort` releases it. Is "never sealed, never launched,
-  released by abort" enough for the gate's "detect corruption"? Or should a
-  restore fail on its own with a typed reason? The second is a source change
-  and is not part of this page. The gap is register row
-  [SNP-56](../security/findings-register.md#snp-56); its unlogged error and
-  per-node blocking are fixed in source (SNP-56 (b), (c)).
+  released by abort" enough for the gate's "detect corruption", or should a
+  restore fail on its own with a typed reason?
 
 Not covered here: the same-node restore regression of `c61e0da5391d` with
 the source machine and local snapshot deleted, which the audit also lists.
