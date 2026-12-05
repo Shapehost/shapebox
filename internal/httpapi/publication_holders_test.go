@@ -22,10 +22,10 @@ func TestPublicationHolderRouteClassification(t *testing.T) {
 		}
 	}
 	for target, want := range map[string]bool{
-		"/v1/publication-credential-holders?node=a":        true,
-		"/v1/publication-credential-holders":               false,
-		"/v1/publication-credential-holders?":              false,
-		"/v1/publication-credential-holders/revoke?node=a": false,
+		"/v1/publication-credential-holders?node=a":                    true,
+		"/v1/publication-credential-holders":                           false,
+		"/v1/publication-credential-holders?":                          false,
+		"/v1/publication-credential-holders/revoke?node=a":             false,
 		"/v1/publication-credential-holders/rotated?rotation_due=true": false,
 		"/v1/publication-credential-holders?rotation_due=true":         true,
 	} {
