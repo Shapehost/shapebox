@@ -3,12 +3,14 @@
 package hostruntime
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
 )
 
@@ -98,6 +100,71 @@ func TestSEC86HelperReadersCloseDescriptors(t *testing.T) {
 				if after > before {
 					t.Errorf("%s: %d descriptors open before 20 reads, %d after", name, before, after)
 				}
+			}
+		})
+	}
+}
+
+// SEC-86: the guest exec expiry and the guest file terminal repair unlink
+// below the journal descriptor they read through. The journal directory is
+// moved away after it is opened and a directory holding the same record
+// name takes its path; the repair must remove the opened directory's record
+// and leave the one now at the path.
+func TestSEC86RepairsUnlinkBelowJournalDescriptor(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the journals require root-owned ancestors")
+	}
+	id := hostpathtest.ValidID
+	now := time.Now().UTC()
+	cases := []struct {
+		name   string
+		dir    func(string) (string, error)
+		record string
+		repair func(*os.File) error
+	}{
+		{"guest-exec-expiry", execDirectory, id + ".result.json", func(journal *os.File) error {
+			in := guestExecIntent{Version: 1, ExecID: id, CommandSHA256: sec16Hash, StartOperationID: id[:31] + "1", StartedAt: now.Add(-2 * time.Hour), RetainUntil: now.Add(-time.Hour)}
+			_, err := execExpireAt(journal, in)
+			return err
+		}},
+		{"guest-file-terminal", fileDirectory, id + ".result.json", func(journal *os.File) error {
+			return fileRemovePrivateAt(context.Background(), journal, id+".result.json")
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := hostpathtest.NewRoot(t)
+			dir, err := c.dir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := guestexec.Result{Version: 1, ExecID: id, CommandSHA256: sec16Hash, Status: "succeeded"}
+			if err = writeExclusive(dir, c.record, record); err != nil {
+				t.Fatal(err)
+			}
+			journal, err := openTrustedJournal(root, filepath.Base(dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			moved := dir + "-opened"
+			if err = os.Rename(dir, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err = writeExclusive(dir, c.record, record); err != nil {
+				t.Fatal(err)
+			}
+			if err = c.repair(journal); err != nil {
+				t.Fatalf("repair: %v", err)
+			}
+			if _, err = os.Lstat(filepath.Join(moved, c.record)); !os.IsNotExist(err) {
+				t.Errorf("the opened journal's record was not removed: %v", err)
+			}
+			if _, err = os.Lstat(filepath.Join(dir, c.record)); err != nil {
+				t.Errorf("the record now at the journal's path was removed: %v", err)
 			}
 		})
 	}
