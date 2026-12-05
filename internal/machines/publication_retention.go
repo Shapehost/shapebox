@@ -408,7 +408,7 @@ func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, pub
 		return empty, e
 	}
 	var reason sql.NullString
-	if e = tx.QueryRowContext(ctx, `SELECT `+tombstoneStrandedReason+` FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.operation_id=$1`, t.OperationID).Scan(&reason); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT `+s.strandedReasonSQL()+` FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.operation_id=$1`, t.OperationID).Scan(&reason); e != nil {
 		return empty, e
 	}
 	t.StrandedReason = reason.String
@@ -529,8 +529,26 @@ var errCollectorChanged = errors.Join(ErrUnauthorized, errors.New("publication c
 
 // lockCollection takes project quota -> node identity -> publication ->
 // tombstone locks, matching the publication delivery order. Only the assigned
-// collector may fetch or complete a collection.
-func lockCollection(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
+// collector may fetch or complete a collection. Under "enforce" (S3) the
+// collector of an uncollected tombstone must also hold a live collector
+// holder row for the publication's identity (eligibility conditions 1 and
+// 3), taken FOR SHARE last; otherwise errCollectorNotHolder.
+func (s *Store) lockCollection(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
+	t, p, e := lockCollectionRows(ctx, tx, leaf, node, publication)
+	if e != nil || !s.collectorHoldersEnforce || t.CollectedAt != nil {
+		return t, p, e
+	}
+	holder, e := lockCollectorHolder(ctx, tx, node, t.ProjectID, p.Backend)
+	if e != nil {
+		return t, p, e
+	}
+	if !holder {
+		return t, p, errCollectorNotHolder
+	}
+	return t, p, nil
+}
+
+func lockCollectionRows(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
 	var t PublicationTombstone
 	var p SnapshotPublication
 	var project string
@@ -597,7 +615,7 @@ func (s *Store) CompletePublicationCollection(ctx context.Context, leaf *x509.Ce
 	if e != nil {
 		return empty, false, e
 	}
-	t, p, e := lockCollection(ctx, tx, leaf, node, result.PublicationID)
+	t, p, e := s.lockCollection(ctx, tx, leaf, node, result.PublicationID)
 	if e != nil {
 		return empty, false, e
 	}

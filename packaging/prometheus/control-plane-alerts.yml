@@ -290,7 +290,7 @@ groups:
           component: control-plane
         annotations:
           summary: "{{ $value }} publication tombstone(s) are stranded"
-          description: "Their collector is revoked, silent or reports another destination identity, so the collection hand-out will not give them out."
+          description: "Their collector is revoked, silent or reports another destination identity, or (with publication_collector_holders enforce) is not an eligible collector holder, so the collection hand-out will not give them out."
           runbook_url: docs/runbooks/alerts.md#agentscloudpublicationtombstonesstranded
 
       - alert: AgentsCloudPublicationCancellationsRefused
