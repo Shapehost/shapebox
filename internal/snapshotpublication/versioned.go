@@ -38,7 +38,8 @@ func matchesV2(m snapshotexport.ManifestV2, s snapshotexport.SourceSpec) bool {
 }
 
 // PublishV2 requires an explicit supported encoder profile. Every stored object
-// is read back at its one immutable key and checked in encoded AND decoded form.
+// is read back at its one immutable key and checked in encoded AND decoded form;
+// an object that already verifies there is not uploaded again.
 // The manifest uses the SAME historical manifest-v1.json locator. That filename
 // is a stable locator, not permission to reinterpret its contents as v1.
 func (e *Engine) PublishV2(ctx context.Context, s snapshotexport.SourceSpec, id, encoderProfile string, root, data io.ReaderAt) (PublicationV2, error) {
@@ -51,24 +52,20 @@ func (e *Engine) PublishV2(ctx context.Context, s snapshotexport.SourceSpec, id,
 	}
 	m, err := snapshotexport.ScanV2(ctx, encoderProfile, s, root, data, func(ctx context.Context, c snapshotexport.ChunkV2, stored []byte) error {
 		key := versionedChunkKey(s.ProjectID, c.Extent)
+		// As in Publish: an object at its content-addressed key that already
+		// verifies in encoded and decoded form is not uploaded again (SNP-57).
+		if e.verifyStoredV2(ctx, key, c.Extent) == nil {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		putErr := e.backend.PutIfAbsent(ctx, key, bytes.NewReader(stored), int64(len(stored)))
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		stream, openErr := e.backend.Open(ctx, key)
-		if openErr != nil {
-			if stream != nil {
-				stream.Close()
-			}
-			return errors.Join(putErr, openErr)
-		}
-		if stream == nil {
-			return errors.Join(putErr, ErrConflict)
-		}
-		_, verifyErr := snapshotexport.DecodeChunkV2(ctx, c.Extent, stream)
-		closeErr := stream.Close()
-		if verifyErr != nil || closeErr != nil {
-			return errors.Join(putErr, verifyErr, closeErr)
+		if err := e.verifyStoredV2(ctx, key, c.Extent); err != nil {
+			return errors.Join(putErr, err)
 		}
 		return nil
 	})
@@ -94,6 +91,27 @@ func (e *Engine) PublishV2(ctx context.Context, s snapshotexport.SourceSpec, id,
 		return empty, ErrConflict
 	}
 	return PublicationV2{ID: id, Manifest: *result.V2, ManifestSHA256: result.ManifestSHA256}, nil
+}
+
+// verifyStoredV2 reads one stored object back and checks it in encoded and
+// decoded form against its extent. nil means the object is exact.
+func (e *Engine) verifyStoredV2(ctx context.Context, key string, extent snapshotexport.ExtentV2) error {
+	stream, err := e.backend.Open(ctx, key)
+	if err != nil {
+		if stream != nil {
+			stream.Close()
+		}
+		return err
+	}
+	if stream == nil {
+		return ErrConflict
+	}
+	_, verifyErr := snapshotexport.DecodeChunkV2(ctx, extent, stream)
+	closeErr := stream.Close()
+	if verifyErr != nil || closeErr != nil {
+		return errors.Join(verifyErr, closeErr)
+	}
+	return ctx.Err()
 }
 
 // LookupVersioned checks canonical metadata, never object availability. Version

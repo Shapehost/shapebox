@@ -361,6 +361,28 @@ func TestContractStorageFullFailsClosedAndRecoversOnRealS3(t *testing.T) {
 		t.Logf("SNP14 retry C while full: refused again, classes=%s", errorClasses(e))
 	}
 
+	// 4b. SNP-57: E's root is A's two stored root chunks plus one new chunk,
+	// so publishing E is refused only after two stored chunks. One retry pass
+	// must not upload the stored chunks again; it still reads them back.
+	fixE := newFullFixture(t, strings.Repeat("e", 32), append(bytes.Clone(a.root), randomBytes(t, chunk)...), a.data)
+	if _, err := fixE.publish(ctx, engine); err == nil {
+		t.Fatal("publication E with a new chunk succeeded while full")
+	}
+	up, down, uncount := countTraffic(env.store)
+	_, errE := fixE.publish(ctx, engine)
+	upE, downE := up.Load(), down.Load()
+	uncount()
+	if errE == nil {
+		t.Fatal("retry of E succeeded while full")
+	}
+	if _, look := engine.Lookup(ctx, fixE.spec, fixE.id); !errors.Is(look, snapshotpublication.ErrNotFound) {
+		t.Fatal("manifest for refused publication E:", errorClasses(look))
+	}
+	t.Logf("SNP57 retry E while full (2 stored chunks, then a new one): client wrote %d bytes, read %d bytes (one chunk is %d), classes=%s", upE, downE, chunk, errorClasses(errE))
+	if upE > int64(chunk)+1<<20 {
+		t.Errorf("retry of E uploaded %d bytes: more than the one new chunk, so the stored chunks were sent again", upE)
+	}
+
 	// 5. Product collection while full (target A; B and D protect).
 	protectors := []snapshotpublication.ManifestRef{{ID: b.id, Version: snapshotexport.VersionV2, Source: b.spec, ManifestSHA256: pubB.ManifestSHA256}}
 	if pinD != "" {

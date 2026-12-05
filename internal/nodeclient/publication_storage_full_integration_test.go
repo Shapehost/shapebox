@@ -256,6 +256,10 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 			t.Fatal("publication succeeded on a full store", pass)
 		}
 		t.Logf("SNP14 node pass %d while full: %q after %s, source reads this pass=%d", pass, e.Error(), time.Since(start).Round(time.Millisecond), reads.Load()-before)
+		// SNP-57: after the first failure the byte retry waits out its backoff.
+		if pass > 0 && (!errors.Is(e, errPublicationPublishDeferred) || reads.Load() != before) {
+			t.Fatal("byte retry not deferred after a failure", pass, e)
+		}
 		if completeCalls.Load() != 0 || manifestPresent() {
 			t.Fatal("durability reported while full", pass)
 		}

@@ -195,7 +195,7 @@ stays off).
 49 register rows have the status `accepted-risk-proposed`; 27 of them are in
 the security category. None is accepted. The register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:205`) and the decisions brief
+(`docs/security/findings-register.md:204`) and the decisions brief
 (`docs/decisions-brief.md:400`) all count 49. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),

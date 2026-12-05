@@ -118,11 +118,11 @@ the independent-host proof.
 - **Write-once objects and manifest last.** `Publish` uploads each chunk with `PutIfAbsent`,
   verifies it by exact read-back, publishes the canonical manifest only after both disks verify,
   and reads it back (`internal/snapshotpublication/engine.go:71-119`). The S3 adapter sends
-  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:168-172`). Object
-  keys are a closed set of patterns (`internal/snapshotstore/s3.go:128-136`).
+  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:178-182`). Object
+  keys are a closed set of patterns (`internal/snapshotstore/s3.go:138-146`).
 - **Pinned restore.** The node authenticates the manifest against the CP pin before it creates
   scratch files (`internal/nodeclient/publication_restore.go:247-255`). The engine restores from
-  that single verified read (`internal/snapshotpublication/engine.go:202-205`).
+  that single verified read (`internal/snapshotpublication/engine.go:213-216`).
 - **Helper-owned import.** Managed restore writes disks through `begin`/`write`/`seal` grants
   (`internal/executiongrant/publication_restore.go:9-11`), with a durable prepared record and
   source-node readiness that is not an admission dependency
@@ -238,7 +238,7 @@ projects/<project>/checkpoints/<checkpoint-id>/durable-v1.json        (DCM, writ
 projects/<project>/checkpoints/<checkpoint-id>/consumed.json          (mandatory consumption marker, §4.6)
 ```
 
-Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:128-136`). The
+Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:138-146`). The
 choice of prefix is deliberate:
 
 - **No cross-checkpoint deduplication.** Memory chunks do not join the shared
@@ -288,7 +288,7 @@ extents, far under the bound.
 - The CP records `durable_manifest_sha256` once (immutable, as other receipts are). Every restore
   command carries it. The target authenticates the DCM bytes against it **before** it allocates
   or writes anything, then reconstructs from that single read, as
-  `RestorePinnedToScratch` does (`internal/snapshotpublication/engine.go:202-205`).
+  `RestorePinnedToScratch` does (`internal/snapshotpublication/engine.go:213-216`).
 - The target re-verifies the local manifest bytes against `local_manifest_sha256`, decodes them
   with the strict decoder, and checks that the decoded manifest equals the CP's stored manifest.
 
@@ -343,7 +343,7 @@ read key for every tenant.
 | Interruption | State left | Next step |
 | --- | --- | --- |
 | Node or helper crash before any object | export reference may exist | the node retries `begin` with a fresh grant; `begin` is idempotent on the same operation |
-| Crash during chunk upload | some immutable chunks; no DCM | a retry of the same operation re-scans. `PutIfAbsent` plus read-back makes each chunk idempotent, and an ambiguous PUT is resolved by read-back (`internal/snapshotpublication/engine.go:89-94`) |
+| Crash during chunk upload | some immutable chunks; no DCM | a retry of the same operation re-scans. `PutIfAbsent` plus read-back makes each chunk idempotent, and an ambiguous PUT is resolved by read-back (`internal/snapshotpublication/engine.go:100-105`) |
 | DCM PUT ambiguous | DCM present or absent | lookup by key: exact canonical bytes mean success; different bytes mean `ErrConflict`, and the CP marks `upload_failed` (never `durable`) |
 | CP completion lost | DCM present, CP `uploading` | the node re-posts the same completion. The CP accepts identical bytes and refuses others |
 | Local resume admitted mid-upload | upload cancelled | the node writes the consumption marker before the claim (§4.6). The CP marks `upload_failed` with reason `consumed`. The objects other than the marker become remote debt |
@@ -417,7 +417,7 @@ A mismatch found only at load time is found **after** the claim, so K is already
 
 The class therefore adds a **KVM platform** component. The helper observes it as root. No
 collector exists today: the tree reads none of these values, and the node reports only that
-`/dev/kvm` is present (`internal/nodeclient/client.go:786`). S2 writes the collector
+`/dev/kvm` is present (`internal/nodeclient/client.go:791`). S2 writes the collector
 (`KVM_CREATE_VM` and one scratch vCPU for `KVM_GET_TSC_KHZ`, closed again before it returns).
 
 | Sub-component | Observation | Why |
@@ -520,7 +520,7 @@ admission transaction **and again by T's helper** against its own observation:
    recovery for a planned move whose target failed. It is also the one-host path of S7a and S8
    (§8).
 6. **Capability.** T advertises `checkpoint_import: 1` in its heartbeat capabilities (the map at
-   `internal/nodeclient/client.go:785-818`).
+   `internal/nodeclient/client.go:790-823`).
 
 The CP shows the eligible targets per suspended durable checkpoint in `vmctl user checkpoint` and
 the node maintenance plan. This is the "suspend and move to a compatible host" choice of plan §13
@@ -723,7 +723,7 @@ long one.
 holds bucket credentials (§2.2). The CP signs the claim grant (cross-host) or the resume grant
 (local) first. Then, before the helper's claim, the node:
 
-1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:168-172`);
+1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:178-182`);
 2. whatever the PUT returned (created, 412 or ambiguous), lists the key's versions and reads the
    **oldest** version that is not a delete marker, by its version ID;
 3. goes on to the claim if that version names this consumer. If it names another consumer, the
