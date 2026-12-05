@@ -1,0 +1,41 @@
+agents-cloud
+Copyright 2026 The agents-cloud Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The project will be renamed `bothy` in a later, separate change. Until then the
+module path, command names and install paths keep the `agents-cloud` name.
+
+Third-party components embedded in this repository
+--------------------------------------------------
+
+The control-plane binary embeds browser libraries from
+internal/httpapi/vendor/. They keep their own licences, which are carried
+verbatim beside them and in every release archive's THIRD_PARTY_NOTICES:
+
+- xterm.js 6.0.0 and @xterm/addon-fit 0.11.0, MIT licence
+  (internal/httpapi/vendor/xterm-LICENSE,
+  internal/httpapi/vendor/addon-fit-LICENSE).
+- noVNC 1.7.0, core JavaScript under the Mozilla Public License 2.0, with its
+  bundled pako under the MIT licence (licence summary:
+  internal/httpapi/vendor/novnc/LICENSE.txt).
+
+noVNC core/rfb.js is modified (MPL-2.0 source availability)
+------------------------------------------------------------
+
+internal/httpapi/vendor/novnc/core/rfb.js is a locally patched copy of the
+noVNC 1.7.0 file of the same name. The patch emits `completeframe` only after a
+complete full-frame update has flushed while connected, for session-bound
+screenshot export. The upstream and patched SHA-256 digests and the patch
+description are recorded in internal/httpapi/vendor/novnc/provenance.json
+(`local_patches`).
+
+That file remains under the Mozilla Public License 2.0, not the Apache License.
+Its Source Code Form, including the modification, is the file at that path in
+this repository's public GitHub source, at the source commit named in each
+release's signed manifest. Upstream noVNC is available from
+https://github.com/novnc/noVNC/releases/tag/v1.7.0. The MPL-2.0 text is at
+https://mozilla.org/MPL/2.0/.
+
+Go modules linked into the released binaries are listed, with their licence
+texts, in each release archive's THIRD_PARTY_NOTICES and sbom/*.spdx.json.
