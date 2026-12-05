@@ -115,7 +115,9 @@ run the two packages one after the other (`go test` runs package binaries in
 parallel; `-p 1` also works). Each test first creates the object
 `snp14-storage-full.lock` at the bucket root with `If-None-Match: *` and
 deletes it when done, so a concurrent second test fails at once instead of
-corrupting the first one's results.
+corrupting the first one's results. Start a fresh server for each run: a
+provider can stay full after a test frees its objects (see the reclaim delays in
+the report below), and the lock write then fails with the provider's error.
 
 | Variable | Value |
 | --- | --- |

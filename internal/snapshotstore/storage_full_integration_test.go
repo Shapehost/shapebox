@@ -70,7 +70,10 @@ func (c contractEnv) lockStorageFull(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	if _, e := c.raw.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(storageFullLockKey), Body: strings.NewReader("1"), ContentLength: aws.Int64(1), IfNoneMatch: aws.String("*")}, storageFullRaw); e != nil {
-		t.Fatalf("storage-full lock %s not acquired (%s): another storage-full test holds the provider; run the two packages one after the other (or -p 1), and on a fresh server", storageFullLockKey, describeS3Error(e))
+		if strings.Contains(describeS3Error(e), "status=412") {
+			t.Fatalf("storage-full lock %s is held: another storage-full test is filling this provider; run the two packages one after the other (or -p 1)", storageFullLockKey)
+		}
+		t.Fatalf("storage-full lock %s not written (%s): is the provider still full from an earlier run? Use a fresh server", storageFullLockKey, describeS3Error(e))
 	}
 	t.Cleanup(func() {
 		c.raw.DeleteObject(context.Background(), &s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(storageFullLockKey)}, storageFullRaw)

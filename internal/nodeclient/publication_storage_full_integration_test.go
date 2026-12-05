@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -64,7 +66,11 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 	// binaries in parallel. Released after the purge below (cleanups run LIFO).
 	const lockKey = "snp14-storage-full.lock"
 	if _, e := raw.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(lockKey), Body: strings.NewReader("1"), ContentLength: aws.Int64(1), IfNoneMatch: aws.String("*")}); e != nil {
-		t.Fatalf("storage-full lock %s not acquired (%v): another storage-full test holds the provider; run the two packages one after the other (or -p 1), and on a fresh server", lockKey, e)
+		var response *smithyhttp.ResponseError
+		if errors.As(e, &response) && response.HTTPStatusCode() == http.StatusPreconditionFailed {
+			t.Fatalf("storage-full lock %s is held: another storage-full test is filling this provider; run the two packages one after the other (or -p 1)", lockKey)
+		}
+		t.Fatalf("storage-full lock %s not written (%v): is the provider still full from an earlier run? Use a fresh server", lockKey, e)
 	}
 	t.Cleanup(func() {
 		raw.DeleteObject(context.Background(), &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(lockKey)})
