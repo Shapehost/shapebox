@@ -314,7 +314,7 @@ PostgreSQL integration test (vmctl PG tests run with `--network container:<PG>`)
   with `role` is refused by an old node. That is the point: an old binary cannot misread a
   narrowed credential as full. `control-plane-recovery` reads the same backend files today
   (`docs/operator/bucket-protection.md:23`), so it is upgraded before any file gets `role`.
-- **Fenced restore**: a restore revokes every node (`docs/runbooks/disaster-recovery.md:238`),
+- **Fenced restore**: a restore revokes every node (`docs/runbooks/disaster-recovery.md:253`),
   so no node is eligible and `"enforce"` strands every due tombstone until holders are granted
   to the re-enrolled nodes. That retains, and the stranded alert says what to do.
 - **Identity digest**: unchanged (F1). No publication row and no CP config value changes.
