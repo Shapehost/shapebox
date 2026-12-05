@@ -143,6 +143,18 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 		t.Fatal(e)
 	}
 
+	// A retry copy with a release row is no longer a hold, for the gate or
+	// the gauge.
+	if _, e := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES(repeat('b',32),$1,'machine.resume','alert-released',decode(repeat('ad',32),'hex'),'{}','succeeded'),(repeat('c',32),$1,'machine.checkpoint.resume-dispose','alert-release',decode(repeat('ae',32),'hex'),'{}','succeeded')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,additional_disk_mib) SELECT repeat('b',32),checkpoint_id,project_id,machine_id,node_id,'operator','{}',128 FROM checkpoint_resume_attempts WHERE operation_id=repeat('9',32)`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO checkpoint_resume_copy_releases(resume_operation_id,checkpoint_id,release_operation_id,copy_disk_mib,receipt) SELECT operation_id,checkpoint_id,repeat('c',32),128,'{}' FROM checkpoint_resume_attempts WHERE operation_id=repeat('b',32)`); e != nil {
+		t.Fatal(e)
+	}
+
 	// A cold recovery source disk is a checkpoint hold of the revoke gate too
 	// (CKP-104); the gauge does not count it.
 	if _, e := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(repeat('7',32),$1,'machine.checkpoint-cold-recover','alert-cold',decode(repeat('ac',32),'hex'),'{}')`, execProject); e != nil {
