@@ -404,7 +404,10 @@ func (s *Store) AdmitRebootCollectionRepair(ctx context.Context, actor, operatio
 	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_reboot_collection_repairs(operation_id,generation,issuer_id,repair_sha256,repair) VALUES($1,$2,$3,$4,$5)`, operation, generation, actor, repair.SHA256(), string(rr)); e != nil {
 		return empty, e
 	}
-	if e = tx.Commit(); e != nil {
+	// SEC-07 (audit design §2.2, reboot.*): the administrator who opened the
+	// repair window, linked to the collection operation; a replay of the same
+	// generation returns above and records nothing.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "reboot.collect.repair", audit.OutcomeAccepted).Target(row.project, row.machine).Operation(operation).With("generation", generation, "repair_sha256", repair.SHA256())); e != nil {
 		return empty, e
 	}
 	return repair, nil
