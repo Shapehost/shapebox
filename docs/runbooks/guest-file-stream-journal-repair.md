@@ -98,7 +98,9 @@ refusal, and on a repair that was not applied.
 If the answer is lost (timeout, helper restart), run the same command with the
 **same** `--repair-id`. A repair that already moved its object reports it
 again; one that stopped after its evidence finishes the move. Never pick a new
-repair ID to retry.
+repair ID to retry, and never reuse one for another repair: the guest finds a
+repair ID only in the quarantine of the transfer it names, so the same ID on
+another transfer is not refused.
 
 ## 4. Check
 
@@ -123,14 +125,15 @@ anything. A refusal changes nothing and returns the transfer's current fault.
 | `not_found` | the journal does not hold the transfer | diagnose again |
 | `diagnosis_changed` | the transfer's current fault is not the target (another kind or entry, a held fault, or no fault) | diagnose again; use the current fault |
 | `entry_absent` | the fault names an entry that is not in the transfer (for example a `commit.json` already in the quarantine) | move the whole transfer |
-| `repair_id_reused` | this repair ID already recorded another target | use a new repair ID for the new target |
+| `repair_id_reused` | this repair ID already recorded another target of the same transfer | use a new repair ID for the new target |
 | `object_changed` | the object is not the one this repair ID recorded | stop and report; something else changed the guest |
 | `quarantine_full` | no room for evidence | wait for the prune, then retry |
 
 The helper answers 400 to a request that is not a repair kind or not an exact
 single entry name (no `/`, `..`, spaces or control bytes), and 409 when the
-machine is not running under that start operation or a file-stream call is
-already running.
+machine is not running under that start operation, a file-stream call is
+already running, or the guest returned no report (for example its quarantine
+directory is not a private directory: nothing moved; inspect the guest).
 
 ## What the repair never does
 
