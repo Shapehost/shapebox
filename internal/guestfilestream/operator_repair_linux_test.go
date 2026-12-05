@@ -568,3 +568,29 @@ func TestOperatorRepairPruneBoundsAndCrash(t *testing.T) {
 		}
 	})
 }
+
+// An object already at the repair's quarantine name, without this repair's
+// evidence, is never replaced: the move refuses and both objects stay.
+func TestOperatorRepairNeverReplacesAQuarantineName(t *testing.T) {
+	e, root := engineFixture(t)
+	c := engineCommand("1", []byte("n"))
+	preparedPut(t, e, c, []byte("n"))
+	dir := journalDir(root, c.TransferID)
+	if err := os.WriteFile(filepath.Join(dir, "stray"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	q := filepath.Join(root, QuarantineDirectory, c.TransferID)
+	if err := os.MkdirAll(q, 0700); err != nil {
+		t.Fatal(err)
+	}
+	planted := filepath.Join(q, repairBase(RepairActionEntry, repairRID))
+	if err := os.WriteFile(planted, []byte("planted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.Repair(context.Background(), repairOf(JournalFault{c.TransferID, "stray", JournalUnknownEntry}, repairRID, false)); err == nil && r.Applied {
+		t.Fatal("repair replaced an object at its quarantine name")
+	}
+	if got, err := os.ReadFile(planted); err != nil || string(got) != "planted" || !exists(filepath.Join(dir, "stray")) {
+		t.Fatal("quarantine name replaced or entry moved", err)
+	}
+}
