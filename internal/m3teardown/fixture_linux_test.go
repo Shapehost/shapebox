@@ -49,6 +49,9 @@ type fakeHost struct {
 	stops      map[string]int
 	recovers   int
 	recoverBin []string // the vmctl paths step 03 executed, in order
+	// wsDrained, when set, is plan's workspace drain (the real verifier
+	// in TestR4DrainsPassOnPublishedREVS5Store); nil: wsErr.
+	wsDrained func() error
 	reloads    int
 	sshReloads int
 	resets     map[string]int
@@ -320,7 +323,12 @@ func (h *fakeHost) RuntimeDrained(context.Context) error {
 	}
 	return h.drainErr
 }
-func (h *fakeHost) WorkspaceDrained(context.Context) error { return h.wsErr }
+func (h *fakeHost) WorkspaceDrained(context.Context) error {
+	if h.wsDrained != nil {
+		return h.wsDrained()
+	}
+	return h.wsErr
+}
 func (h *fakeHost) NetworkRecover(_ context.Context, exe string) ([]byte, error) {
 	h.recovers++
 	h.recoverBin = append(h.recoverBin, exe)
