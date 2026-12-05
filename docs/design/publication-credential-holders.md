@@ -11,7 +11,7 @@ requests and reassignment, the three holder stranded reasons, the alert runbook 
 deployable order in [bucket protection](../operator/bucket-protection.md#least-privilege-proposal)
 (see [enforcement](../operator/publications.md#enforcement)). S4 by
 [#944](https://github.com/ccycv/agents-cloud/pull/944): the initial collector pick under
-`"enforce"`. S5 by [#S5PR](https://github.com/ccycv/agents-cloud/pull/S5PR): the
+`"enforce"`. S5 by [#948](https://github.com/ccycv/agents-cloud/pull/948): the
 administrator-only rotation report and `rotated` command (§3.3, coordinator decision on its
 placement). With `"off"` selection, reassignment and the initial collector are unchanged.
 The installer is not implemented. Decisions that belong to the human owner are in §7, and every section that
