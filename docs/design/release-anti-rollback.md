@@ -105,7 +105,7 @@ interlock against mistakes and misdirection, not a boundary against root.
   canonical bytes of version 1 or 2. A version 1 record and a release without a record both mean
   epoch 0. An older verifier refuses a version 2 record (F4). That does no harm, because each
   release is verified with its own authenticated `vmctl` companion
-  (`docs/signed-release-archives.md:72-74`).
+  (`docs/signed-release-archives.md:74-76`).
 - **Why an integer and not a version.** A fix backported to an older line (v1.3.5 and v1.4.1)
   carries the same epoch. A version floor would wrongly refuse v1.3.5.
 - **Meaning.** Epoch 0 until the first security bump, so introducing the mechanism changes
