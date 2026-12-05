@@ -399,6 +399,7 @@ func Use(in *Installation) {
 	coldLoop = ""
 	acceptedBoot, acceptedBootSHA256 = "", ""
 	lossDecisionSHA256 = ""
+	useStagedVMCTL(in)
 	ArchiveID = in.Name
 	BootID = in.BootID
 	ReservedNodeID = in.ReservedNodeID
@@ -663,6 +664,8 @@ func PrintAllowlist(w io.Writer) {
 		fmt.Fprintf(w, "step 03-forwarding-rollback: no network-recover (nothing was prepared on boot %s): the post-reboot forwarding check against the service plan equal to the plan's snapshot, the runtime residue check (no runtime cgroup process, no owned namespace), no managed namespace or firewall rule (the workspace and the forwarding journal are in the unread lab image)\n", runBootLabel())
 	} else if coldForm() != nil {
 		fmt.Fprintf(w, "step 03-forwarding-rollback: no network-recover (nothing was prepared on boot %s): the post-reboot forwarding check equal to the plan's snapshot, the runtime drain without %v with the dead claim recorded, no managed namespace or firewall rule, the forwarding journal unchanged\n", runBootID(), abandonSkip(m5Abandon()))
+	} else if TakesStagedVMCTL() {
+		fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (the staged vmctl: root:root 0500 single-link, sha256 = plan's --vmctl-sha256, bound in the manifest and re-verified before it runs; the installed %s sha256 %s is verified and not executed; boot %s only)\n", StagedVMCTL, NetworkConfig, VMCTL, VMCTLSHA256, BootID)
 	} else {
 		fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (vmctl sha256 %s; boot %s only)\n", VMCTL, NetworkConfig, VMCTLSHA256, BootID)
 	}
