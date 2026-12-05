@@ -239,8 +239,14 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("protected checkpoint fixtures require Linux root")
 	}
+	transitionSuccessorLifecycleThroughCleanup(t, transitionSuccessorChainFixture(t, m5G3ChainDiskMiB))
+}
+
+// transitionSuccessorLifecycleThroughCleanup runs K.1 to K.3 on c and returns
+// the K.3 cleanup command; the helper is stopped and reopened at the end.
+func transitionSuccessorLifecycleThroughCleanup(t *testing.T, c transitionSuccessorChain) TransitionCleanupCommand {
+	t.Helper()
 	ctx := context.Background()
-	c := transitionSuccessorChainFixture(t, m5G3ChainDiskMiB)
 	c.suspendedLive()
 	if _, err := c.fleet.resume(ctx, c.resume, observeSuccessorCompatibility(c.resume)); resumeStage(err) != "backend_start" {
 		t.Fatal("successor resume admission and claim", err)
@@ -383,6 +389,7 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal("restarted helper shutdown after K.3 cleanup", err)
 	}
+	return cleanup
 }
 
 // Settlement is exactly the successor suspend edge. Every other transition

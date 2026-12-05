@@ -64,25 +64,42 @@ func checkCitations(register string, read func(string) (string, bool)) (problems
 				problems = append(problems, where+": file does not exist")
 				continue
 			}
-			first, last := spec, spec
-			if i := strings.IndexByte(spec, '-'); i >= 0 {
-				first, last = spec[:i], spec[i+1:]
-			}
-			a, _ := strconv.Atoi(first)
-			b, _ := strconv.Atoi(last)
-			switch {
-			case a < 1 || b < a:
-				problems = append(problems, where+": invalid line range")
-			case b > len(lines):
-				problems = append(problems, fmt.Sprintf("%s: past the end of the file (%d lines)", where, len(lines)))
-			case strings.TrimSpace(lines[a-1]) == "":
-				problems = append(problems, fmt.Sprintf("%s: line %d is blank", where, a))
-			case strings.TrimSpace(lines[b-1]) == "":
-				problems = append(problems, fmt.Sprintf("%s: line %d is blank", where, b))
+			if why := checkRange(lines, spec); why != "" {
+				problems = append(problems, where+": "+why)
 			}
 		}
 	}
 	return problems, seen
+}
+
+// parseRange splits a citation spec "N" or "N-M" into its first and last
+// line. A malformed number parses as 0, which checkRange rejects.
+func parseRange(spec string) (first, last int) {
+	a, b := spec, spec
+	if i := strings.IndexByte(spec, '-'); i >= 0 {
+		a, b = spec[:i], spec[i+1:]
+	}
+	first, _ = strconv.Atoi(a)
+	last, _ = strconv.Atoi(b)
+	return first, last
+}
+
+// checkRange says why spec is not a usable citation into lines: an invalid
+// range, past the end of the file, or starting or ending on a blank line.
+// It returns "" for a good citation.
+func checkRange(lines []string, spec string) string {
+	a, b := parseRange(spec)
+	switch {
+	case a < 1 || b < a:
+		return "invalid line range"
+	case b > len(lines):
+		return fmt.Sprintf("past the end of the file (%d lines)", len(lines))
+	case strings.TrimSpace(lines[a-1]) == "":
+		return fmt.Sprintf("line %d is blank", a)
+	case strings.TrimSpace(lines[b-1]) == "":
+		return fmt.Sprintf("line %d is blank", b)
+	}
+	return ""
 }
 
 func readRepoFile(p string) (string, bool) {

@@ -21,10 +21,16 @@ import (
 // Conservative drain verification: unsupported historical restart journals are
 // retained for explicit investigation, never interpreted as proof of no runtime.
 func forwardingRuntimeDrained(ctx context.Context) error {
+	return forwardingRuntimeDrainedAt(ctx, configRoot+"/smoke-profile.json")
+}
+
+// forwardingRuntimeDrainedAt is forwardingRuntimeDrained over the helper
+// profile at path (the installed configRoot file in production).
+func forwardingRuntimeDrainedAt(ctx context.Context, path string) error {
 	if e := forwardingRuntimeResidue(ctx); e != nil {
 		return e
 	}
-	return forwardingWorkspaceDrained(ctx)
+	return forwardingWorkspaceDrainedAt(ctx, path)
 }
 
 // forwardingRuntimeDrainedExceptHeld is forwardingRuntimeDrained whose
@@ -90,7 +96,12 @@ func forwardingRuntimeResidue(ctx context.Context) error {
 // forwardingWorkspaceDrained is the installed-workspace half of the drain
 // verifier. It does not inspect cgroups, so it can run while the helper serves.
 func forwardingWorkspaceDrained(ctx context.Context) error {
-	path := configRoot + "/smoke-profile.json"
+	return forwardingWorkspaceDrainedAt(ctx, configRoot+"/smoke-profile.json")
+}
+
+// forwardingWorkspaceDrainedAt is forwardingWorkspaceDrained over the helper
+// profile at path; an absent profile means no installed workspace.
+func forwardingWorkspaceDrainedAt(ctx context.Context, path string) error {
 	if _, e := os.Lstat(path); os.IsNotExist(e) {
 		return nil
 	} else if e != nil {
