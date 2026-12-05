@@ -351,11 +351,14 @@ func TestPublicationCredentialRotationReport(t *testing.T) {
 		t.Fatal("after mark", got, gauge())
 	}
 	again, replay, e := s.MarkPublicationCredentialRotated(ctx, "admin", b.ID)
-	if e != nil || !replay || again.RotatedAt == nil || !again.RotatedAt.Equal(*m.RotatedAt) || len(auditEvents(t, ctx, db, "publication.holder.rotated", b.ID)) != 1 {
+	if e != nil || !replay || again.RotatedAt == nil || !again.RotatedAt.Equal(*m.RotatedAt) || again.RotationDue || len(auditEvents(t, ctx, db, "publication.holder.rotated", b.ID)) != 1 {
 		t.Fatal("repeated mark", again, replay, e)
 	}
 	if _, _, e = s.MarkPublicationCredentialRotated(ctx, "admin", b2.ID); e != nil || gauge() != 0 || len(due("")) != 0 {
 		t.Fatal("withdrawn row mark", e)
+	}
+	if l, e = s.ListPublicationCredentialHolders(ctx, "admin", "node-b"); e != nil || holderByID(t, l, b.ID).RotationDue || holderByID(t, l, b2.ID).RotationDue || holderByID(t, l, b.ID).RotatedBy != "admin" {
+		t.Fatalf("marked rows still due %+v %v", l, e)
 	}
 	// Tenants never see the report: the tombstone view carries no rotation
 	// field and no other node's credential row.
