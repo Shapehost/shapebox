@@ -158,9 +158,10 @@ nodes recorded as holding the collector credential once
    `consistent`.
 4. Set `"publication_collector_holders": "enforce"` and restart the control
    plane. Check `agents_cloud_publication_tombstones_stranded`: a holder reason
-   names a node to fix, and tombstones whose collector (their source node) is
-   a publisher must be reassigned to a collector holder. The initial collector
-   is still the source node in this release (design slice S4).
+   names a node to fix. Tombstones that existed before the switch keep their
+   collector (their source node): reassign those whose source is a publisher.
+   New tombstones of a publisher source get an eligible collector holder as
+   their first collector.
 5. Only then narrow the credentials to the policies below.
 
 If a node without delete permission is still given a collection (with
