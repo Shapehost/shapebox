@@ -288,12 +288,26 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 		return empty, false, e
 	}
 	now = now.UTC()
-	t := PublicationTombstone{PublicationID: p.ID, OperationID: op, ProjectID: project, NodeID: p.NodeID, CollectorNodeID: p.NodeID, RequestedBy: actor, TombstonedAt: now, GraceUntil: now.Add(grace)}
+	// The first collector is the source node, unless "enforce" picks an
+	// eligible collector holder because the source is not one (S4).
+	collector := p.NodeID
+	if s.collectorHoldersEnforce {
+		if collector, e = initialCollector(ctx, tx, p, project); e != nil {
+			return empty, false, e
+		}
+	}
+	t := PublicationTombstone{PublicationID: p.ID, OperationID: op, ProjectID: project, NodeID: p.NodeID, CollectorNodeID: collector, RequestedBy: actor, TombstonedAt: now, GraceUntil: now.Add(grace)}
 	if e = syncOperation(ctx, tx, op, project, "snapshot.publication.delete", key, h, raw, map[string]string{"operation_id": op, "publication_id": p.ID}, t); e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,next_check_at) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$7)`, op, p.ID, project, p.NodeID, actor, t.TombstonedAt, t.GraceUntil); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,next_check_at) VALUES($1,$2,$3,$4,$8,$5,$6,$7,$7)`, op, p.ID, project, p.NodeID, actor, t.TombstonedAt, t.GraceUntil, collector); e != nil {
 		return empty, false, e
+	}
+	if collector != p.NodeID {
+		// The pick is recorded once, with the delete request's operation.
+		if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_collection_assignments(`+assignmentColumns+`) VALUES($1,$1,$2,$3,$4,$5,$6,false,$7,$8)`, op, p.ID, project, p.NodeID, collector, CollectionSourceNotCollector, actor, now); e != nil {
+			return empty, false, e
+		}
 	}
 	return t, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.tombstone", audit.OutcomeSucceeded).Target(project, p.ID).Operation(op).With("grace_seconds", int64(grace/time.Second), "publication_state", p.State))
 }
@@ -408,7 +422,7 @@ func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, pub
 		return empty, e
 	}
 	var reason sql.NullString
-	if e = tx.QueryRowContext(ctx, `SELECT `+tombstoneStrandedReason+` FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.operation_id=$1`, t.OperationID).Scan(&reason); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT `+s.strandedReasonSQL()+` FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.operation_id=$1`, t.OperationID).Scan(&reason); e != nil {
 		return empty, e
 	}
 	t.StrandedReason = reason.String
@@ -529,8 +543,26 @@ var errCollectorChanged = errors.Join(ErrUnauthorized, errors.New("publication c
 
 // lockCollection takes project quota -> node identity -> publication ->
 // tombstone locks, matching the publication delivery order. Only the assigned
-// collector may fetch or complete a collection.
-func lockCollection(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
+// collector may fetch or complete a collection. Under "enforce" (S3) the
+// collector of an uncollected tombstone must also hold a live collector
+// holder row for the publication's identity (eligibility conditions 1 and
+// 3), taken FOR SHARE last; otherwise errCollectorNotHolder.
+func (s *Store) lockCollection(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
+	t, p, e := lockCollectionRows(ctx, tx, leaf, node, publication)
+	if e != nil || !s.collectorHoldersEnforce || t.CollectedAt != nil {
+		return t, p, e
+	}
+	holder, e := lockCollectorHolder(ctx, tx, node, t.ProjectID, p.Backend)
+	if e != nil {
+		return t, p, e
+	}
+	if !holder {
+		return t, p, errCollectorNotHolder
+	}
+	return t, p, nil
+}
+
+func lockCollectionRows(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
 	var t PublicationTombstone
 	var p SnapshotPublication
 	var project string
@@ -597,7 +629,7 @@ func (s *Store) CompletePublicationCollection(ctx context.Context, leaf *x509.Ce
 	if e != nil {
 		return empty, false, e
 	}
-	t, p, e := lockCollection(ctx, tx, leaf, node, result.PublicationID)
+	t, p, e := s.lockCollection(ctx, tx, leaf, node, result.PublicationID)
 	if e != nil {
 		return empty, false, e
 	}

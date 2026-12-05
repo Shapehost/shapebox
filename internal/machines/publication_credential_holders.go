@@ -9,22 +9,104 @@ import (
 	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
-// Publication credential holders (SNP-06 / SNP-13 slices S1 and S2,
-// docs/design/publication-credential-holders.md §3.1).
+// Publication credential holders (SNP-06 / SNP-13 slices S1 to S3,
+// docs/design/publication-credential-holders.md §3.1 and §3.2).
 //
 // A holder is a platform administrator's record that one node holds the
 // bucket credential of one role for one destination identity. The record is
 // the authority. The role a node reports from its own backend file is only a
 // consistency check: it is shown next to the record and never grants
-// anything. In these slices neither the record nor the report changes
-// collector selection, reassignment or the multipart sweep on the control
-// plane.
+// anything.
+//
+// With publication_collector_holders "off" (the default) neither the record
+// nor the report changes collector selection or reassignment. With
+// "enforce" (S3), collection is handed out, kept (every page, progress and
+// completion request) and reassigned only to an eligible collector, and
+// never falls back to a node that is not one. A node N is an eligible
+// collector of publication P when:
+//
+//  1. a live holder row records (N, P's identity, collector);
+//  2. N's last collection request is fresh and reported P's identity and
+//     credential_role collector (at hand-out, the request itself);
+//  3. N is not revoked, holds a certificate and is in P's project pool.
+//
+// A due tombstone whose collector is not eligible is skipped without a write
+// and shows a stranded reason. The initial collector (the source node) is
+// unchanged in S3.
 
 // Credential roles (design §3.1).
 const (
 	PublicationRolePublisher = "publisher"
 	PublicationRoleCollector = "collector"
 )
+
+// Collector holder modes (publication_collector_holders, design §3.2). The
+// mode is trusted control-plane configuration, never tenant input.
+const (
+	PublicationCollectorHoldersOff     = "off"
+	PublicationCollectorHoldersEnforce = "enforce"
+)
+
+// SetPublicationCollectorHolders configures the collector holder mode. The
+// empty mode selects "off". Anything else is refused.
+func (s *Store) SetPublicationCollectorHolders(mode string) error {
+	switch mode {
+	case "", PublicationCollectorHoldersOff:
+		s.collectorHoldersEnforce = false
+	case PublicationCollectorHoldersEnforce:
+		s.collectorHoldersEnforce = true
+	default:
+		return ErrInvalid
+	}
+	return nil
+}
+
+// errCollectorNotHolder refuses a page, progress report or completion of a
+// started, uncollected collection under "enforce" when the collector no
+// longer holds a live collector holder row (a withdrawal mid-run). The node
+// stops with its progress recorded and the tombstone and remote charge kept.
+var errCollectorNotHolder = errors.Join(ErrConflict, errors.New("publication collector is not a collector holder"))
+
+// collectorHolderSQL is true when a live collector holder row for the
+// identity of publication p (an alias in the enclosing query) records node
+// (an SQL expression; "" for any node), on a node that is not revoked, has a
+// certificate and is in the pool of project (an SQL expression): eligibility
+// conditions 1 and 3.
+func collectorHolderSQL(node, project string) string {
+	onNode := ""
+	if node != "" {
+		onNode = ` AND h.node_id=` + node
+	}
+	return `EXISTS(SELECT 1 FROM snapshot_publication_credential_holders h JOIN nodes hn ON hn.id=h.node_id JOIN project_quotas hq ON hq.project_id=` + project + ` AND hq.pool=hn.pool
+ WHERE h.backend_id=p.backend_id AND h.backend_config_sha256=p.backend_config_sha256 AND h.backend_scope=p.backend_scope AND h.role='collector' AND h.revoked_at IS NULL` + onNode + `
+ AND hn.revoked_at IS NULL AND hn.state<>'Revoked' AND EXISTS(SELECT 1 FROM node_certificates hc WHERE hc.node_id=hn.id))`
+}
+
+// collectorHolderWhensSQL are the holder stranded reasons, in precedence
+// order, for the collector expression node of a tombstone of project, with
+// its report cr. They follow the report reasons.
+func collectorHolderWhensSQL(node, project string) string {
+	return `
+ WHEN NOT ` + collectorHolderSQL("", project) + ` THEN '` + StrandedNoCollectorHolder + `'
+ WHEN NOT ` + collectorHolderSQL(node, project) + ` THEN '` + StrandedCollectorNotHolder + `'
+ WHEN cr.credential_role IS DISTINCT FROM 'collector' THEN '` + StrandedCollectorRoleMismatch + `'`
+}
+
+// lockCollectorHolder takes the collector's live holder row for backend FOR
+// SHARE if the node is eligible under conditions 1 and 3, so a withdrawal
+// (which locks the row FOR UPDATE) serializes with the request. Callers hold
+// the node identity lock first, as grant and node revocation take the node
+// row before holder rows.
+func lockCollectorHolder(ctx context.Context, tx *sql.Tx, node, project string, backend PublicationBackend) (bool, error) {
+	var holder string
+	e := tx.QueryRowContext(ctx, `SELECT h.id FROM snapshot_publication_credential_holders h JOIN nodes hn ON hn.id=h.node_id JOIN project_quotas hq ON hq.project_id=$2 AND hq.pool=hn.pool
+ WHERE h.node_id=$1 AND h.backend_id=$3 AND h.backend_config_sha256=$4 AND h.backend_scope=$5 AND h.role='collector' AND h.revoked_at IS NULL
+ AND hn.revoked_at IS NULL AND hn.state<>'Revoked' AND EXISTS(SELECT 1 FROM node_certificates hc WHERE hc.node_id=hn.id) FOR SHARE OF h`, node, project, backend.ID, backend.ConfigSHA256, backend.Scope).Scan(&holder)
+	if errors.Is(e, sql.ErrNoRows) {
+		return false, nil
+	}
+	return e == nil, e
+}
 
 // ValidPublicationCredentialRole reports whether role is a named credential
 // role. The empty role (a node that names none) is not one.

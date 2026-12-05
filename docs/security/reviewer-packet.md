@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:532`). The threat model
+  model not done" (`docs/security/findings-register.md:534`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: not named yet. Decisions brief item 8 recommends "Name a reviewer and a
@@ -195,7 +195,7 @@ stays off).
 49 register rows have the status `accepted-risk-proposed`; 27 of them are in
 the security category. None is accepted. The register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:206`) and the decisions brief
+(`docs/security/findings-register.md:204`) and the decisions brief
 (`docs/decisions-brief.md:400`) all count 49. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),

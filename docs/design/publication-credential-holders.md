@@ -1,19 +1,41 @@
 # Publication credential holders (design, SNP-06 / SNP-13 / SEC-04)
 
-Status: **Proposed; slices S1 and S2 implemented** by
+Status: **Proposed; slices S1 to S3 implemented**. S1 and S2 by
 [#747](https://github.com/ccycv/agents-cloud/pull/747) (migration `0081`, the holder table,
 `vmctl user publication-holder list|grant|revoke`, holder evidence in
 `publication-retention`, the optional backend-file `role` sent as `credential_role`, and the
 publisher sweep skip; see [publications](../operator/publications.md#credential-holders)).
-Nothing is enforced: selection, reassignment and the initial collector are unchanged. S3–S5
-and the installer are not implemented. Decisions that belong to the human owner are in §7,
-and every section that depends on one is marked **HUMAN**.
+S3 by [#943](https://github.com/ccycv/agents-cloud/pull/943): the opt-in
+`publication_collector_holders` setting (default `"off"`), eligibility in hand-out, in-flight
+requests and reassignment, the three holder stranded reasons, the alert runbook and the
+deployable order in [bucket protection](../operator/bucket-protection.md#least-privilege-proposal)
+(see [enforcement](../operator/publications.md#enforcement)). S4 by
+[#944](https://github.com/ccycv/agents-cloud/pull/944): the initial collector pick under
+`"enforce"`. With `"off"` selection, reassignment and the initial collector are unchanged.
+S5 and the installer are not implemented. Decisions that belong to the human owner are in §7, and every section that
+depends on one is marked **HUMAN**.
 
 Implementation notes (#747): the admin commands are under `vmctl user` (like
 `node-revoke`), not `vmctl node`. Withdrawal is `revoke --holder ID`. The `rotated_by` and
 `rotated_at` columns exist but S5's `rotated` command does not yet. `source_not_collector` is
 allowed by the CHECK, but nothing writes it before S4. A fenced restore's bulk revocation
 does not withdraw holder rows; `list` shows them as `node_revoked`.
+
+Implementation notes (S3): no migration. A reassignment toward an ineligible target is a
+typed `409` (`no_collector_holder`, `target_not_collector_holder`, `target_role_mismatch`),
+and a page, progress or completion refused after a mid-run withdrawal is a plain `409`. The
+holder check of an in-flight request applies to uncollected tombstones only, so a completion
+replay needs no row. Under `"enforce"` a node that reports no identity is not handed even its
+own source's collection (it reports no role, §6).
+
+Implementation notes (S4): the source is eligible only with all three conditions, including a
+fresh `collector` report; the pick never names the source, and takes the picked holder row
+`FOR SHARE` after the project and publication locks. Before any holder row it takes the node
+rows of the source and of the identity's live collector holders `FOR KEY SHARE`, in node ID
+order, as node revocation locks the node before its holder rows (without it, a delete and a
+concurrent revocation of the source deadlocked: review of #944). The assignment row reuses the delete
+request's operation ID for both `operation_id` and `tombstone_operation_id`. The tombstone audit
+event is unchanged; the pick is in the assignment row.
 
 Base: `codex/network-retention-integration` at `b1fe4124`. Every `path:line` citation is
 against that commit, and was re-checked unchanged at `41da46d4` (the base when this note was

@@ -138,7 +138,9 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		}
 		v, replay, e := h.machines.ReassignPublicationCollection(r.Context(), actor, p[0], p[2], in.Key, in.ToNodeID, in.Disposition, h.publicationBackend)
 		if e != nil {
-			machineError(w, e)
+			// Under publication_collector_holders "enforce", an ineligible
+			// target is a typed 409 naming why (SNP-06/SNP-13 S3).
+			publicationHolderError(w, e)
 		} else {
 			writeJSON(w, 202, map[string]any{"assignment": v, "replayed": replay})
 		}
