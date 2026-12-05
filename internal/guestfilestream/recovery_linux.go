@@ -382,6 +382,24 @@ func repair(root, journal int, transfer *int, id string, abandon func(*Command) 
 			return false, e
 		}
 	}
+	// A transfer whose publish was definitively refused (refused.json is
+	// final, see refusePublish) only ever writes released.json next, with
+	// the receipt refused.json holds. A released.json.pending of it never
+	// took effect and settleRefused writes it again, so it is moved aside
+	// even for a live transfer (BRW-83).
+	if _, ok := p.finals["refused.json"]; ok {
+		kept := p.pending[:0]
+		for _, x := range p.pending {
+			if x.base != "released.json" {
+				kept = append(kept, x)
+				continue
+			}
+			if e = r.move(RecoveryAbandonedPending, x); e != nil {
+				return false, e
+			}
+		}
+		p.pending = kept
+	}
 	if len(p.pending) > 0 || p.orphan {
 		if !abandon(p.command) {
 			if len(p.pending) > 0 {
