@@ -215,7 +215,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
 ### 1.5 Observability today
 
 - The CP exports the smallest remaining *leaf* lifetime over non-revoked nodes
-  (`cmd/control-plane/metrics.go:170`) and alerts below 600 s
+  (`cmd/control-plane/metrics.go:174`) and alerts below 600 s
   (`packaging/prometheus/control-plane-alerts.yml:96-97`). The node agent has the same alert
   for its own leaf (`packaging/prometheus/node-agent-alerts.yml:72-73`).
 - Nothing exports the **CA's** remaining validity or the execution key's age. The manifest

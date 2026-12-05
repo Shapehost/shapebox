@@ -184,7 +184,7 @@ This design keeps that order:
 - Durability is a **separate CP column**, `machine_checkpoints.durability`, with values
   `local_only` (the default for every existing row), `uploading`, `durable` and `upload_failed`.
   It is not a new value of `state`. Durability leaves the 17 states
-  (`internal/machines/observability.go:279`) and every transition rule as they are. The only new
+  (`internal/machines/observability.go:289`) and every transition rule as they are. The only new
   checkpoint states are the cross-host restore's `transfer_fenced` and terminal `transferred`
   (§5.1). S7a adds them to `CheckpointStates` and to the node maintenance plan's terminal set
   (`internal/machines/node_maintenance.go:259`), so that a `transferred` K does not count as an
@@ -220,7 +220,7 @@ The export path mirrors snapshot export. Three new grant scopes,
   `internal/checkpoint/store.go:466`);
 - `begin` writes an **export reference** in the checkpoint directory. Collection, integrity
   recovery and disposal refuse while it exists. This is a new hold kind, `checkpoint_export`,
-  beside `HoldKinds` (`internal/machines/observability.go:286`);
+  beside `HoldKinds` (`internal/machines/observability.go:296`);
 - `read` returns bounded byte ranges of a named role, re-hashed by the node;
 - `release` removes the reference by identity.
 
@@ -1150,7 +1150,7 @@ suspend creates an ordinary `machine_checkpoints` row for M′ on T.
   - CKP-02 teardown of S's install.
 
   A revoked S never gets authority again (`internal/enrollment/store.go:435`). Its holds are
-  counted as holds on a revoked node (CKP-104, `internal/machines/observability.go:259`).
+  counted as holds on a revoked node (CKP-104, `internal/machines/observability.go:269`).
 
 **Refusals on ambiguous ownership.** Every R-step refuses, and never "repairs", on:
 
@@ -1221,7 +1221,7 @@ the new families, as #791 notes for its suffixes
 
 **Interrupted import.** An import abort (scope `linux_checkpoint_import_abort`) removes an
 unsealed staging by identity under its intent. This is the M4 import-abort pattern
-(`docs/publication-managed-restore.md:29-33`). The CP then releases M′'s reservation and
+(`docs/publication-managed-restore.md:29-35`). The CP then releases M′'s reservation and
 staging, and M′ becomes `transfer_aborted` (§5.1). M stays `transfer_fenced` with K still
 durable, and a new attempt can be admitted.
 
@@ -1375,7 +1375,7 @@ took `migrations/0088_session_record_retention.sql`. Each slice that needs schem
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);
   `checkpoint_durable_uploads`; the hold kind `checkpoint_export`, added to `HoldKinds`
-  (`internal/machines/observability.go:286`);
+  (`internal/machines/observability.go:296`);
 - S3: `checkpoint_class_qualifications`;
 - S4: `node_fence_targets`, `machine_source_fences`;
 - S7a: the `machines_node_write_once` trigger; the new `transfer_fenced`, `transferred` and

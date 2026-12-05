@@ -104,7 +104,7 @@ Findings:
 | F8 | The `transfer_reference` deferral is waived only when the collector is not the source and the source is revoked. A declared-lost source keeps the wait. | `internal/machines/publication_retention.go:446`, `docs/operator/publications.md:154-160` |
 | F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:406`, `docs/operator/bucket-protection.md:24` |
 | F10 | When it has no collection, a node runs the stale-multipart sweep **at most every 6 h, for uploads older than 24 h**. The operator docs said "hourly" and "older than an hour" (the store's own floor, `internal/snapshotstore/maintenance.go:122`); they were corrected with this note. | `internal/nodeclient/publication_collection.go:21-24`, `:67-68`, `:226`, `:246`; `docs/security/cross-project-objects.md:100-104` |
-| F11 | The CP decodes node requests strictly. An unknown field answers 400. | `internal/httpapi/guest_file.go:15-23`, `internal/httpapi/publications.go:347-356` |
+| F11 | The CP decodes node requests strictly. An unknown field answers 400. | `internal/httpapi/guest_file.go:15-23`, `internal/httpapi/publications.go:358-367` |
 | F12 | Object keys are already `projects/<project>/...`, and the credential file already accepts a session token. | `internal/snapshotpublication/engine.go:62-63`, `internal/publicationconfig/config.go:46-50` |
 
 ## 2. Constraints
