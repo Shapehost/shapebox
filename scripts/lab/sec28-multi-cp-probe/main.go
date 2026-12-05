@@ -633,6 +633,22 @@ func summarize(o *outcome, rs []result, refusal func(result) bool, n int) {
 	default:
 		o.Verdict = "per-process tier not exceeded by this load"
 	}
+	if e := errored(o); e > 0 {
+		o.Verdict = fmt.Sprintf("INCONCLUSIVE: %d transport errors or 502 responses; %s", e, o.Verdict)
+	}
+}
+
+// errored counts requests that reached no backend (transport error or proxy
+// 502). They are neither admitted nor refused, so a scenario with any of them
+// proves nothing about the limiter.
+func errored(o *outcome) int {
+	n := 0
+	for k, v := range o.Other {
+		if strings.HasPrefix(k, "status_") {
+			n += v
+		}
+	}
+	return n
 }
 
 func is429(codes ...string) func(result) bool {
@@ -1041,7 +1057,9 @@ func main() {
 	fail := false
 	for _, o := range outcomes {
 		fmt.Printf("%-44s sent=%4d admitted=%4d refused=%4d el=%5.2fs shared<=%.0f perproc<=%.0f %s\n", o.Name, o.Sent, o.Admitted, o.Refused, o.ElapsedS, o.BoundShared, o.BoundPerProc, o.Verdict)
-		if strings.HasPrefix(o.Verdict, "FAIL") {
+		// Verdicts set after summarize (P7, S8) can replace an INCONCLUSIVE one,
+		// so transport errors are checked again here.
+		if strings.HasPrefix(o.Verdict, "FAIL") || strings.HasPrefix(o.Verdict, "UNEXPECTED") || strings.HasPrefix(o.Verdict, "INCONCLUSIVE") || errored(&o) > 0 {
 			fail = true
 		}
 	}

@@ -220,4 +220,7 @@ scenarios (`login_address`, `login_account`, `redeem_address`, `ticket_issue`,
 `project_mutation`, `restart`, `client`, `anonymous_global`, `login_global`,
 `redeem_global`, `user`, `node`, `login_reserve`, `mismatch`). The restart
 scenario uses the cells drained by the earlier shared scenarios, so run it with
-them. The probe exits 1 if a shared class admits more than one budget.
+them. The probe exits 1 if a shared class admits more than one budget, if the P7
+reserve pattern is not the expected one, or if any request got a transport
+error or a proxy `502` (such a scenario is inconclusive). None of the recorded
+runs had a transport error or `502`.
