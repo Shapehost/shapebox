@@ -33,7 +33,7 @@ func (b *trafficBackend) PutIfAbsent(ctx context.Context, key string, body io.Re
 }
 func (b *trafficBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	stream, err := b.memoryBackend.Open(ctx, key)
-	if err != nil {
+	if err != nil || stream == nil {
 		return stream, err
 	}
 	return &countedStream{ReadCloser: stream, backend: b}, nil

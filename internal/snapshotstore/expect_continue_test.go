@@ -139,7 +139,7 @@ func TestLargePutBodyDeliveredWithAndWithoutContinue(t *testing.T) {
 			}
 			// The wait is bounded: a provider that never answers 100 costs
 			// about ExpectContinueTimeout (1 s), not a stalled PUT.
-			if elapsed := time.Since(start); elapsed > expectContinueTimeout+4*time.Second {
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
 				t.Fatal("PUT to a provider ignoring Expect stalled", elapsed)
 			}
 		})
