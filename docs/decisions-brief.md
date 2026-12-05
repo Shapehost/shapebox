@@ -253,7 +253,7 @@ Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy;
 
 **S8. Restore of a corrupt publication** (SNP-56 (a), LW9 Q4), cheap. **Decided 2026-12-05** (batch C): a
 typed terminal failure only for `integrity_mismatch` and `store_missing`, after about 5 attempts, released
-through the abort path. **Built** (s56a PR, see [SNP-56](security/findings-register.md#snp-56)): the node reports
+through the abort path. **Built** ([#963](https://github.com/ccycv/agents-cloud/pull/963), see [SNP-56](security/findings-register.md#snp-56)): the node reports
 each failed import; the control plane counts consecutive terminal-class failures (other classes neither count
 nor reset) in `publication_restore_failures` (migration 0089); the fifth requests the ordinary publication
 restore abort, whose drain, helper receipt and completion release the holds, and the restore operation ends
