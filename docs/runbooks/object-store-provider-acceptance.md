@@ -39,7 +39,7 @@ The delegate records each answer verbatim and stops if one is missing.
 - **Node destinations** must be HTTPS unless they are loopback HTTP with
   `allow_loopback_http`, and only `scope: "local"` may use loopback HTTP
   (`internal/publicationconfig/config.go:61`; the endpoint rule is
-  `internal/snapshotstore/s3.go:95-100`). A provider VM is therefore
+  `internal/snapshotstore/s3.go:100-105`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
   which replaces the system roots (`internal/publicationconfig/config.go:37-45`).
 - **The contract tests** accept only an `http://127.0.0.1:` endpoint
@@ -103,7 +103,7 @@ loopback next to its TLS listener, P1 waits for the source change.
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
    (`internal/nodeclient/client.go:62`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:264`). This is
+   `publication_reconciliation` (`internal/nodeclient/client.go:269`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
@@ -227,7 +227,7 @@ tests on a fake tree only; none has run on any host:
     worker returned at the first failure, so start no other publication
     restore on lab02 until the held one is aborted.
 - **A7.** Chunks are created with `If-None-Match: *`
-  (`internal/snapshotstore/s3.go:238`). The publication journal is written by
+  (`internal/snapshotstore/s3.go:248`). The publication journal is written by
   temp file and rename, and a leftover `.pending-*` file is removed on read
   (`internal/nodeclient/publication_journal.go:95-176`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family

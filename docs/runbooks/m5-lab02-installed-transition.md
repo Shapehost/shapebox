@@ -8670,7 +8670,7 @@ message" does not cover it. This section does.
   before the main loop enrolls (`main.go:536-541`).
 - So the worker's first iteration has no certificate. With no local record it
   goes straight to `resume-disposal-next`, and `checkpointPost` fails locally
-  with `invalid node identity` (`internal/nodeclient/client.go:514-518`,
+  with `invalid node identity` (`internal/nodeclient/client.go:519-523`,
   `checkpoint_io.go:84-89`). No request is sent, and no file or row is written.
   The next iteration, 2 s later, has the identity and finds no disposal.
 - Which start-up lines land in `observe-state.sh`'s five-line tail depends on
@@ -8915,7 +8915,7 @@ unchanged. Only the G14 driver changes.
 
 How the daemon finds work:
 - **The daemon and a CLI run exclude each other.** Both take the node state
-  directory's exclusive lock (`internal/nodeclient/client.go:302-304`).
+  directory's exclusive lock (`internal/nodeclient/client.go:307-309`).
   `checkpoint_transition_delivery.py` therefore stops the daemon before the
   CLI runs, and restores it afterwards.
 - **The checkpoint worker** (`cmd/node-agent/main.go:450`,

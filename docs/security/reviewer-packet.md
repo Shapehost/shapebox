@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:534`). The threat model
+  model not done" (`docs/security/findings-register.md:535`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: not named yet. Decisions brief item 8 recommends "Name a reviewer and a
@@ -192,11 +192,11 @@ stays off).
 
 ## 6. Open accepted risks
 
-49 register rows have the status `accepted-risk-proposed`; 27 of them are in
+50 register rows have the status `accepted-risk-proposed`; 28 of them are in
 the security category. None is accepted. The register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:205`) and the decisions brief
-(`docs/decisions-brief.md:400`) all count 49. The brief's table used to list
+(`docs/security/findings-register.md:206`) and the decisions brief
+(`docs/decisions-brief.md:400`) all count 50. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
@@ -211,7 +211,7 @@ recommendations below are the brief's (`docs/decisions-brief.md:398-412`).
 | Design confirmations | [SEC-35](findings-register.md#sec-35), [SEC-36](findings-register.md#sec-36), [SEC-37](findings-register.md#sec-37), [BRW-41](findings-register.md#brw-41), [REL-13](findings-register.md#rel-13), [LNX-06](findings-register.md#lnx-06), [LNX-07](findings-register.md#lnx-07), [SNP-36](findings-register.md#snp-36), [SNP-37](findings-register.md#snp-37), [AND-05](findings-register.md#and-05), [OPS-23](findings-register.md#ops-23), [OPS-24](findings-register.md#ops-24), [INS-21](findings-register.md#ins-21), [INS-22](findings-register.md#ins-22) | Confirm as designed |
 | Tenant-visible residuals | [BRW-30](findings-register.md#brw-30), [SNP-34](findings-register.md#snp-34), [BRW-32](findings-register.md#brw-32), [BRW-33](findings-register.md#brw-33), [BRW-35](findings-register.md#brw-35), [BRW-36](findings-register.md#brw-36), [BRW-37](findings-register.md#brw-37), [BRW-38](findings-register.md#brw-38), [BRW-39](findings-register.md#brw-39) | Accept and add a tenant-facing limitations page |
 | Needs a small action | [BRW-31](findings-register.md#brw-31) | Fix instead of accepting (open PR [#772](https://github.com/ccycv/agents-cloud/pull/772)) |
-| Other | [SNP-33](findings-register.md#snp-33), [SNP-35](findings-register.md#snp-35), [CKP-29](findings-register.md#ckp-29), [CKP-38](findings-register.md#ckp-38), [BRW-28](findings-register.md#brw-28), [OPS-22](findings-register.md#ops-22), [LAB-26](findings-register.md#lab-26), [LAB-28](findings-register.md#lab-28), [LAB-29](findings-register.md#lab-29) | Per brief S6, S7, A2 and O4; the LAB rows are lab-only |
+| Other | [SNP-33](findings-register.md#snp-33), [SNP-35](findings-register.md#snp-35), [CKP-29](findings-register.md#ckp-29), [CKP-38](findings-register.md#ckp-38), [BRW-28](findings-register.md#brw-28), [OPS-22](findings-register.md#ops-22), [LAB-26](findings-register.md#lab-26), [LAB-28](findings-register.md#lab-28), [LAB-29](findings-register.md#lab-29), [SEC-89](findings-register.md#sec-89) | Per brief S6, S7, A2 and O4; the LAB rows are lab-only; SEC-89 is the owner's choice between accepting and restricting to platform administrators |
 | Not an acceptance item | [CKP-37](findings-register.md#ckp-37) | Needs a fresh installed transition acceptance |
 
 ## 7. Lab runs the review depends on

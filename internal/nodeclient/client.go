@@ -113,6 +113,11 @@ type Client struct {
 	// plane last refused to retire its journal record (guarded by
 	// publicationMu). It only spaces out retries; it is never authority.
 	publicationRetireRefused map[string]time.Time
+	// publicationPublishFailures spaces out byte publication retries per
+	// publication (SNP-57); publicationPublishClock is a test seam (nil in
+	// production). Both are guarded by publicationMu and never authority.
+	publicationPublishFailures map[string]*publicationPublishFailureRecord
+	publicationPublishClock    func() time.Time
 	// publicationJournalObserved is the journal size and the number of
 	// records whose retirement the control plane refused within the retry
 	// interval, as of the last publication poll (nil before it). It is read

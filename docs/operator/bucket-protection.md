@@ -32,7 +32,7 @@ credential must be allowed to delete.
 
 | Call | Object | Where |
 | --- | --- | --- |
-| `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:238`; callers `internal/snapshotpublication/engine.go:86`, `:107`, `versioned.go:54`, `:85` |
+| `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:248`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:54`, `:85` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:289`, `:325` |
 | `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; every node, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:220`; caller `internal/nodeclient/publication_collection.go:246`, cadence and age `:21-24`, `:226` |
 
@@ -48,11 +48,11 @@ are their content digests.
 | Action by a writer | Detected? | Where |
 | --- | --- | --- |
 | Overwrite a chunk | Yes, refused on every read: chunk hash and full disk hash (`ErrIntegrity`) | `internal/snapshotexport/stream.go:148` (`Reconstruct`), `compressed.go:397` |
-| Overwrite a manifest, even with another canonical manifest bound to the same source | Yes, refused before any output write: the digest differs from the control-plane pin (`ErrConflict`) | `internal/snapshotpublication/versioned.go:186`, `internal/nodeclient/publication_restore.go:253`, `:288`, `internal/cprecovery/artifacts.go:201` |
+| Overwrite a manifest, even with another canonical manifest bound to the same source | Yes, refused before any output write: the digest differs from the control-plane pin (`ErrConflict`) | `internal/snapshotpublication/versioned.go:204`, `internal/nodeclient/publication_restore.go:253`, `:288`, `internal/cprecovery/artifacts.go:201` |
 | Roll an object back to an older version (versioned bucket: delete the newest version) | Same as overwrite: the older bytes are refused | as above |
 | Delete a chunk or manifest | Reported missing (`ErrNotFound`) **only when read**: at restore, at control-plane recovery verification, or at collection. Without versioning, the data cannot be recovered. | as above |
 | Roll back a manifest that collection reads | Collection stops before its first deletion (`ErrRetained`), so a rollback cannot turn into deletion of chunks other publications still need. Not pinned, because the control plane has no digest for them yet: a protector still being published, and a foreign manifest. Those are checked only for canonical form and source binding, so a replacement is used as found; the publish step then verifies every byte it references before the control plane records it | `internal/snapshotpublication/collect.go:232`, `:252`, `sweep.go:340` |
-| Delete or overwrite during a first publish | A conflicting existing object fails readback verification, so the publication is not completed | `internal/nodeclient/publication.go:215-223` |
+| Delete or overwrite during a first publish | A conflicting existing object fails readback verification, so the publication is not completed | `internal/nodeclient/publication.go:224-232` |
 
 Tests: `TestBucketWriterTamperAndRollbackRefusedOnPinnedRead` and
 `TestBucketWriterRollbackRetainsCollection` (`internal/snapshotstore`), run
