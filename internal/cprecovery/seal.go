@@ -302,8 +302,11 @@ func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
 		if err != nil {
 			return "", refuse("unseal", errSealed.Error())
 		}
-		if hdr.Name != name || hdr.Typeflag != tar.TypeReg || hdr.Size < 0 || (i < 3 && hdr.Size > maxDocumentBytes) {
+		if hdr.Name != name || hdr.Typeflag != tar.TypeReg || hdr.Size < 0 {
 			return "", refuse("unseal", "sealed backup members are malformed")
+		}
+		if limit := sealedMemberLimit(name); i < 3 && hdr.Size > limit {
+			return "", refuseErr("unseal", &DocumentTooLargeError{Name: "sealed " + name, Bytes: hdr.Size, Limit: limit})
 		}
 		h := sha256.New()
 		var raw bytes.Buffer
@@ -379,4 +382,13 @@ func writePrivateStream(path string, fill func(io.Writer) error) error {
 		return err
 	}
 	return syncDir(filepath.Dir(path))
+}
+
+// sealedMemberLimit is the size bound of a sealed document member; it matches
+// the bound VerifyBackup applies to the unsealed file.
+func sealedMemberLimit(name string) int64 {
+	if name == artifactsFile {
+		return maxArtifactsDocumentBytes
+	}
+	return maxDocumentBytes
 }

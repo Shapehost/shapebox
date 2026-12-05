@@ -1,4 +1,4 @@
-# Owner decisions brief (27 Nov 2026, updated 30 Nov)
+# Owner decisions brief (27 Nov 2026, updated 30 Nov; answers of 5 Dec recorded)
 
 Status: **advice only.** This page decides nothing and changes no code. It gathers
 every owner decision that is still pending from the
@@ -10,6 +10,12 @@ design docs in [`docs/design/`](design/), and the owner checklists in the
 [node CA replacement](runbooks/node-ca-replacement.md) runbooks. Each decision appears
 once, with every source ID it covers. Record each answer in the tracker and in the
 source row. Then this page can be dropped or regenerated.
+
+**5 December 2026:** the owner answered most entries in four batches (A: the cheap items; B: the
+accepted-risk table; C: the register's batch of residuals; D: the rest, one by one). Each answer is
+quoted in [Decided since the 27 Nov brief](#decided-since-the-27-nov-brief), and each entry below is
+marked **Decided** in place with what it decided. What stays open is listed in
+[Still open after 5 December](#still-open-after-5-december).
 
 Severities are the register's **proposals**. "Ready work" means slices that are designed
 or fully specified and wait only on the answer.
@@ -81,6 +87,30 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | D1: M5-H2 for the REV_S4 pair (approvals item 3; M1 below) | 2026-11-28 (recorded by the coordinator at 07:19:42Z) | "Approve M5-H2". The option text: "Approve the pair, the audit hash 7f7d3c99…, and the E.4 rule exactly as stated in audit section A4.4. Your answer will be quoted word for word in the W1‴ report, and the W5‴ I.1 policy uses this hash." It covers `REV_T4` `98d28e2b…`, `HELPER_A4` `e126d95e…`, `HELPER_B4` `189d7110…`, the REV_S4 helper-pair audit (#795, `064a90c6`) with `audit_evidence_sha256` `7f7d3c99…`, and the runbook's "E.4 under REV_S4" stop rule for W3‴–W6 | [W1‴ report](reports/m5-lab02-w1ppp-2026-11-27.md#approvals-and-decisions-for-c2-30-november) (#794), with the question and the full values |
 | The lab-XFS image of the stuck W2″ install: ACCEPT LOSS (approvals item 4) | 2026-11-30 (recorded by the coordinator at 06:45:34Z) | "Accept losing it (Recommended)". The option text: "A reviewed decision: r4 removes the 64 GiB image without mounting it or archiving from it. It still dumps and drops the database, keeps all evidence outside the image, and gets the detach-timing fix. This is the simplest r4 revision and the fastest path to the A4 reinstall." It answers the runbook's "or a separate reviewed decision accepts losing it" | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-loss-decision-approvals-item-4) (#798), with the question; [runbook, accept-loss route](runbooks/m5-lab02-installed-transition.md#the-accept-loss-route-of-w3pp-e4-cold) |
 | The lab-host resets of 2026-11-28 were power outages; resume | 2026-11-29 | "we hade power outage, resume the tasks" (verbatim). The reports record it as "The user confirmed both were power outages." The boot acceptance that followed is the coordinator's, not the user's | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-boot-acceptance-mc-r1) (#798); the runbook's "Accepted-boot revision (29 November, after the second power loss)" |
+| Batch A: the cheap items G1, G5, O1, K3, K4, K5, K9, S2 (with SNP-06/13 Q3 and Q6), S3, S4 (with CKP-101), S6, S7, N2, N5, U1, U2, U3, A2, O4 | 2026-12-05 | "Accept all (Recommended)": every recommendation as written in this brief (base `ce07c76e` plus `d5f993d2`) | Each entry below; [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04, D-05, alert channel, SSH gateway rows; GOV-01, GOV-02, CKP-10, CKP-101, CKP-103, CKP-104 rows); [tracker](implementation-tracker.md#decisions-and-blockers) |
+| Batch B: the 51 `accepted-risk-proposed` rows, as grouped in the [table below](#accepted-risk-proposals-awaiting-acceptance) | 2026-12-05 | "Accept all (Recommended)". BRW-31 is fixed through [#772](https://github.com/ccycv/agents-cloud/pull/772) instead; CKP-37 needs a lab acceptance, not a decision | Register: 49 rows now `accepted-risk` ("accepted by the owner 2026-12-05"); BRW-31 and CKP-37 stay `accepted-risk-proposed` |
+| Batch C: the register residuals | 2026-12-05 | "Accept all (Recommended)": SEC-87/SEC-88 document one CP process for beta, revisit with HA; SEC-89 accept (members-visible); CKP-116 accept as not reachable; SNP-56(a) typed terminal failure only for `integrity_mismatch`/`store_missing` after about 5 attempts, released through the abort path; CKP-104 option B (accept and document the holds for beta, no CP release on a node-root claim; deletes on a revoked node stay admitted); BRW-80 an uncertain PUT holds only its own transfer, plus an operator repair command; #913 Q1 yes (collect host evidence on a D1 integrity abort); CKP-10 Q6 no old-boot recovery until the reboot contract review; CKP-103 abandon (a) teardown-only as an accepted risk for beta, (b) a fenced abandon with a 30-day hold and two administrators before GA; close as recorded TST-024, LAB-10, LAB-19, TST-016, TST-026, TST-028; CKP-11 closed, superseded by managed forwarding (`87db3d46`); LAB-24 scheduled into a lab window | Register: each named row |
+| Batch D: the rest | 2026-12-05 | "Ask me one by one now (Recommended)". The answers are the next rows | — |
+| K1 release signing key | 2026-12-05 | "Offline token/air-gapped (Recommended)": an Ed25519 key on a hardware token or air-gapped host held by the owner, one sealed backup, never on the CP or in CI | [K1](#keys-and-custody); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04, release-key row) |
+| S1 object store | 2026-12-05 | "MinIO now, Hetzner later; trust stmt (Recommended)": a MinIO VM now, Hetzner Object Storage later; versioning required; a published trust statement for beta; client-side encryption before GA | [S1](#storage-and-retention); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-05) |
+| N1 guest egress | 2026-12-05 | "Open with limits, capped beta (Recommended)": accept 1.1.1.1:53 and open 80/443 under the per-guest limits with an abuse procedure; choose an allowlist proxy before an open beta | [N1](#networking); register blocker 3 |
+| G4 name and licence | 2026-12-05 | "bothy, Apache-2.0, public (Recommended)" | [G4](#process-and-governance); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-03, licence row) |
+| K2 authority keys | 2026-12-05 | "Files on CP, bundle off-host (Recommended)": files on the CP host for beta, the wrapped bundle and the audit public key held off-host by the owner, old bundles destroyed with their key; keep Ed25519; a separate signer or HSM before production | [K2](#keys-and-custody); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04) |
+| A1 IdP | 2026-12-05 | "IdP you already use + MFA (Recommended)": the owner's existing IdP, MFA `amr` required for platform administrators, `password_sessions=allow` until the IdP is qualified, then `refuse_platform_admin`. **The IdP name is still to be asked** when it is wired | [A1](#authentication-and-idp); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04) |
+| N3 interrupted-create rules | 2026-12-05 | "Both (a)+(b) (Recommended)": LNX-18 (a) a pinned identity before the first kernel object for new creates, and (b) by-name removal under the owner lock with the dead-helper proof and an operator evidence record for existing hosts; LNX-19: accept the candidate rule | [N3](#networking); [register](security/findings-register.md#human-only-decisions-blocking-closure) (interrupted-create row) |
+| M4 typed recovery after Pause | 2026-12-05 | "Accept design proposals (Recommended)". The option text paraphrased the design. Coordinator correction: design §8 proposes only Q1 (a project writer) and Q3 (cgroup `io.max`, fallback `-tags ckp105fault`). Q2 (a tenant-visible reason), the Q3 evidence rule (a fault build counts only for S0), Q4 (R3 roll-forward yes; R2 goes to the CKP-10 disposal), Q5 (the tenant re-issues) and Q6 (R4 disposal by the platform operator only) were the coordinator's recommendations, accepted by the user as worded; the user was told and may override | [M4](#m5-lab-track) |
+| K6, K7, K8 and U4 | 2026-12-05 | "Accept all (Recommended)", as in this brief. K8 Q3b (retention after deletion) stays a legal check for the owner | [K6–K8](#keys-and-custody), [U4](#upgrade-and-release); [register](security/findings-register.md#human-only-decisions-blocking-closure) (memory overcommit row) |
+| G3 security review | 2026-12-05 | "I review it myself": the owner is reviewer and signer for beta. Recorded as a limitation (a self-review, not an independent one) | [G3](#process-and-governance); [register](security/findings-register.md#human-only-decisions-blocking-closure) (security review row) |
+| N4 preview domain | 2026-12-05 | "In scope; I'll pick a domain": previews are in the beta; the owner registers the domain and starts the PSL entry, following the brief's checklist. **The domain name is still to come** | [N4](#networking); [register](security/findings-register.md#human-only-decisions-blocking-closure) (D-04) |
+| G2 integration-branch review | 2026-12-05 | "Yes, after W6 (Recommended)": freeze a candidate SHA after W6, review it by area against the register, the owner approves the final merge to `main`; prune the stale bootstrap ref | [G2](#process-and-governance); register GOV-01 |
+| Soak and the DR and CA drills (O2) | 2026-12-05 | "Right after W6 (Recommended)", but see M6: the user must be told in advance, and it cannot happen now | [O2](#operations-and-on-call); [register](security/findings-register.md#human-only-decisions-blocking-closure) (soak row) |
+| M6 UPS | 2026-12-05 | Verbatim: "when the 72 windows is needed, you need to inform me, right now we ca not do this, this lab is a dual boot, so i need to also boot in windows for different task". The lab host is dual-boot. Never book a long window without asking first. **The UPS itself is not decided** | [M6](#m5-lab-track) |
+| M7 lab01 | 2026-12-05 | "Keep it off as is (Recommended)" | [M7](#m5-lab-track) |
+| A new OPS defect: the `artifacts.json` 64 MiB read cap against the 100k-reference backup limit | 2026-12-05 | "Align the caps + warn (Recommended)": raise the read cap to fit the backup limit's worst case (recovery tool memory only), and the backup self-verifies the `artifacts.json` it wrote, failing loudly if it is unreadable | Register [OPS-40](security/findings-register.md#ops-40) (added by [#953](https://github.com/ccycv/agents-cloud/pull/953)); its next step records this choice |
+| Follow-up: #913 Q1 | 2026-12-05 | "(a) Collect it (Recommended)": collect a D1-integrity-abort owner like any checkpoint-deleted owner; the CP's immutable rows are the retained evidence. This settles the batch C answer "yes (collect host evidence on D1 integrity abort)" as option (a) of [the design's](design/reboot-checkpoint-deleted-owner.md) §9 Q1 | [Register CKP-102](security/findings-register.md#ckp-102) |
+| Follow-up: CKP-104 revoke gate | 2026-12-05 | "Gate with override (Recommended)": `node-revoke` refuses while checkpoint holds remain unless an explicit, recorded override flag is passed (for example `--accept-checkpoint-hold-leak`); a compromised-node revoke is exempt. This is build work | [S6](#storage-and-retention); [register CKP-104](security/findings-register.md#ckp-104) |
+| Follow-up: M4 Q6, second part | 2026-12-05 | "Delete only (Recommended)": after the R4 residue disposal, the `recovery_required` machine leaves service only by delete (the tenant recreates it) | [M4](#m5-lab-track); [register CKP-105](security/findings-register.md#ckp-105) |
+| Follow-up: SEC-87 and SEC-88 | 2026-12-05 | "Accepted-risk (Recommended)" for the single-CP beta; reopen when HA is planned. Confirms the batch C reading | [Register](security/findings-register.md#sec-87) (SEC-87, SEC-88) |
 
 Resolved without a decision: **D3, the lab host disk** (M3 below). Space was recovered on the lab host: the
 coordinator's [step 7 gate](reports/m5-lab02-w2ppp-2026-11-30.md#step-7-gate-the-coordinators-record-step7-gate-revs4txt-verbatim)
@@ -93,7 +123,9 @@ D3 no longer blocks anything.
 ## Decide these first
 
 Ranked by unblocking value: the severity of what each decision blocks, times the ready work
-that waits on it.
+that waits on it. **All ten were decided on 2026-12-05**, each as recommended except item 8,
+which the owner reviews and signs (a self-review). Item 7 still needs the lab02 measurements (D-06),
+and its soak waits for a slot the owner agrees after W6.
 
 | # | Decision (IDs) | Blocks | Recommended | Cost |
 |---|---|---|---|---|
@@ -119,7 +151,7 @@ Each entry gives: the question, what it blocks, the options with their trade-off
 
 ### Keys and custody
 
-**K1. Release signing-key custody** (REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1) **[SEC]**, top 1, costly.
+**K1. Release signing-key custody** (REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1) **[SEC]**, top 1, costly. **Decided 2026-12-05: (b), as recommended.**
 How is the production release key held, distributed, rotated and revoked?
 Blocks: blocker 6 (REL-02); production upgrades (INS-01 U4); the REL-05 epoch authority.
 - (a) Key file on the owner's laptop: simple, but the laptop becomes the trust root.
@@ -131,7 +163,7 @@ Blocks: blocker 6 (REL-02); production upgrades (INS-01 U4); the REL-05 epoch au
   from every CP key (SEC-07 Q1). Release-key rotation (INS-01 Q7): defer past beta. A
   rename release is a reinstall: confirm.
 
-**K2. Authority key custody** (D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1, node CA runbook §2.1) **[SEC]**, top 2.
+**K2. Authority key custody** (D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1, node CA runbook §2.1) **[SEC]**, top 2. **Decided 2026-12-05: (i) for beta, as recommended.**
 Where do the node CA key, execution key, audit key and MAC secret, and the wrapped bundles live, and who may run a rotation?
 Blocks: OPS-05 slices past K2a; SEC-07 S2; OPS-36 drill; OPS-03 (manual `export-keys`); DR (blocker 9).
 - (i) Files on the CP host: works today, but a CP root compromise takes everything.
@@ -142,7 +174,7 @@ Blocks: OPS-05 slices past K2a; SEC-07 S2; OPS-36 drill; OPS-03 (manual `export-
   rotation §4.4). Plan (ii) for production. The design works with (i)
   (`docs/design/authority-key-rotation.md` §8 Q1). Keep Ed25519 (Q2).
 
-**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap.
+**K3. Node CA lifetime and OPS-36 interim path** (OPS-05 Q3, OPS-36) **[SEC]**, cheap. **Decided 2026-12-05: the interim procedure, owner as tracker (batch A).**
 Is the one-year CA, followed by a new CA, revoke and re-enrollment before expiry, the accepted interim procedure? Who tracks each installation's expiry date?
 Blocks: OPS-36 (high).
 - Accept the interim procedure and name a tracker: no code, and an outage at the switch (capacity reaches zero).
@@ -152,23 +184,23 @@ Blocks: OPS-36 (high).
   [runbook](runbooks/node-ca-replacement.md) lab drill, and raise the default lifetime to 3
   years in a later slice.
 
-**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap.
+**K4. Rotation mechanics** (OPS-05 Q4, Q6, Q7) **[SEC]** Q4/Q6, cheap. **Decided 2026-12-05: as recommended (batch A).**
 - Q4, new CA delivery: node-local operator command (proposed), or CP-delivered signed by the old CA. **Recommend node-local.** It keeps "never fetch trust roots".
 - Q6, takeover follow-up: enforced deadline, or alert only. **Recommend alert only** for beta (proposed).
 - Q7, laggards: refuse cut-over until every node reports, or sign per node. **Recommend refuse, with named exclusions** (proposed).
 
-**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap.
+**K5. Fenced restore key disposition** (OPS-05 Q5, Q5a, Q5b) **[SEC]**, cheap. **Decided 2026-12-05: as recommended (batch A).**
 - Q5 base: verify the bundle in custody (`verify-key-bundle`) instead of opening it on the target. **Recommend accept.** #698 already does this.
 - Q5a: `--source-execution-key` defaults to `retained`. Options: default `compromised`, or require the flag. **Recommend requiring the flag.** Forgetting it after a compromise silently keeps the old key as verify-only.
 - Q5b: a supported way to change the disposition later. **Recommend yes, as a later slice;** today it needs a hand edit of a protected receipt.
 
-**K6. K7 successor key in beta** (OPS-05 Q8) **[SEC]**, costly.
+**K6. K7 successor key in beta** (OPS-05 Q8) **[SEC]**, costly. **Decided 2026-12-05: no K7 in beta.**
 Have a dormant fleet-wide trust-replacement key, or visit every node as root after an execution-key compromise?
 - With K7: faster recovery, and a new key that outranks K1 and must be held.
 - Without K7: slow recovery for a small fleet, with no extra trust root.
 - **Recommend no K7 in beta.** The fleet is small, and every new root key adds custody work under K2.
 
-**K7. Anti-rollback policy** (REL-05 Q1–Q6) **[SEC]** Q1–Q3, cheap.
+**K7. Anti-rollback policy** (REL-05 Q1–Q6) **[SEC]** Q1–Q3, cheap. **Decided 2026-12-05: as recommended.**
 - Q1, epoch bumps: signed by the release key, and each must name a published advisory once REL-01 exists. No second approval for beta.
 - Q2, override: node root may lower the floor, typed and recorded host-local, to the target's epoch (proposed).
 - Q3, fleet enforcement: report only for beta (proposed), with artifact-policy revocation as the lever.
@@ -176,7 +208,7 @@ Have a dormant fleet-wide trust-replacement key, or visit every node as root aft
 - Q5/Q6: no node memory of CP epochs and no signed freshness statement in beta; REL-05 stays partial.
 - Reason: everything above report-only needs INS-01 U2 and the K1 key, which do not exist yet (`docs/design/release-anti-rollback.md` §6).
 
-**K8. Audit log security design** (SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12) **[SEC]**, rank 11.
+**K8. Audit log security design** (SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12) **[SEC]**, rank 11. **Decided 2026-12-05: as recommended; Q3b stays a legal check for the owner.**
 Blocks: SEC-07 (high, conditional blocker), slices S2, S5, S6.
 - Q8, implement or accept: implement S1–S4 (S1 and the first producers are built by #715), accept as "auditable, not tamper-evident", or accept SEC-07. **Recommend implementing.** Most of the cost is already paid.
 - Q11, fail closed (built) or open. **Recommend closed.** It keeps "no action without its event" (`docs/design/audit-log.md` §8).
@@ -186,37 +218,37 @@ Blocks: SEC-07 (high, conditional blocker), slices S2, S5, S6.
 - Q5: owners and admins read their own project's events, with operator-only fields (proposed direction; slice S5).
 - Q1b: a new epoch and key after a DR restore (proposed).
 
-**K9. Audit log operational** (SEC-07 Q4, Q6, Q7, Q9, Q10, and OPS-12 Q4), cheap.
+**K9. Audit log operational** (SEC-07 Q4, Q6, Q7, Q9, Q10, and OPS-12 Q4), cheap. **Decided 2026-12-05: the proposals (batch A).**
 **Recommend the proposals:** checkpoints every 5 min or 10,000 events; no read auditing; the §4.2 refusal list with 60 s suppression; no host-local receipts in the chain; no two-person approval in beta. For outbox prunes (OPS-12 Q4), use the counter until SEC-07 S6.
 
 ### Storage and retention
 
-**S1. Object store contract** (D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1, SNP-55, OPS-03) **[SEC]**, top 3.
+**S1. Object store contract** (D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1, SNP-55, OPS-03) **[SEC]**, top 3. **Decided 2026-12-05: as recommended.**
 Blocks: blocker 5 (SEC-03); SEC-04, SNP-02, SNP-04 (high); OPS-03 off-site copy; OPS-19.
 - Provider: MinIO in a VM (lab now) or Hetzner Object Storage (later). **Recommend both,** as the 23 Nov proposal says. Qualify each with `TestContractMultipartCleanupOwnedOnlyOnRealS3`, and keep MinIO's `stale_uploads_expiry` on (#707).
 - SEC-03: client-side encryption (a format change) or a published trust statement. **Recommend the trust statement for beta and encryption before GA.** Plan §14 allows either, and the statement closes blocker 5 without a format change.
 - SEC-04: **recommend requiring versioning** (`require_bucket_versioning`, #702). Object lock only for the audit anchor bucket. Narrow node credentials once collectors are recorded.
 - Costly part: encryption, once chosen, is a stored-format commitment.
 
-**S2. Publication credential holders** (SNP-06/SNP-13 Q2–Q6), cheap.
+**S2. Publication credential holders** (SNP-06/SNP-13 Q2–Q6), cheap. **Decided 2026-12-05: as recommended (batch A).**
 **Recommend:** Q2 option A (the default); Q3, the operator rotates a revoked node's credential within 24 h, and `credential_rotation_due` only alerts; Q4, report the access-key-ID digest; Q5, no automatic reassignment (moves stay an administrator's act); Q6, `"enforce"` becomes the default only after S3 has lab evidence.
 
-**S3. Recovery objectives and retention** (D-06, OPS-03, OPS-06, OPS-12 Q2/Q3/Q5, OPS-14), top 7.
+**S3. Recovery objectives and retention** (D-06, OPS-03, OPS-06, OPS-12 Q2/Q3/Q5, OPS-14), top 7. **Decided 2026-12-05: "you generate, I confirm" (batch A); the measurements and the proposal are still to do, so D-06 stays open.**
 **Recommend "you generate, I confirm":** the coordinator proposes the RPO/RTO, the backup retention (the job has no defaults), the runtime-event and terminal-operation windows, and the outbox alert size from lab02 measurements. OPS-12 Q1: no outbox consumer in beta (proposed). Confirm also that node state is re-enrolled or lost, not backed up (OPS-03).
 
-**S4. Damaged checkpoint product questions** (CKP-10 Q1, Q2, Q4, Q7), cheap.
+**S4. Damaged checkpoint product questions** (CKP-10 Q1, Q2, Q4, Q7), cheap. **Decided 2026-12-05: as recommended (batch A).**
 **Recommend:** Q1, the tenant sees a class-level reason and the disposal receipt hash; Q2, no reset in beta (delete is the only exit; reset can be added later); Q4, the proposed periods (7 days for operator disposal, 30-day forensic hold, 15-minute plans, at least 1 year for receipts); Q7, charge a platform account while the checkpoint awaits an operator, so tenants do not pay for an operator queue.
 
-**S5. Damaged checkpoint security questions** (CKP-10 Q3, Q5, Q6, Q8) **[SEC]**; part of top 8 (reviewer).
+**S5. Damaged checkpoint security questions** (CKP-10 Q3, Q5, Q6, Q8) **[SEC]**; part of top 8 (reviewer). **Decided 2026-12-05: Q6 only (batch C: no old-boot recovery until the reboot contract review); Q3, Q5 and Q8 stay open for the G3 review.**
 **Recommend:** Q3, a second administrator for D4 and D7 (proposed); Q5, open an incident with maintenance mode, but allow a cold restart from the source pair (proposed); Q6, no old-boot recovery (S6b) until the reboot contract review; Q8, a content match is enough for existing checkpoints, and a disk-seal digest for new ones in a later slice (costly: a new on-disk record).
 
-**S6. Checkpoint accounting residuals** (CKP-38, CKP-104, CKP-02 Q6, CKP-103, CKP-29), cheap.
+**S6. Checkpoint accounting residuals** (CKP-38, CKP-104, CKP-02 Q6, CKP-103, CKP-29), cheap. **Decided 2026-12-05: as recommended (batches A, B, C): CKP-104 option B, CKP-103 abandon (a) for beta and (b) before GA.**
 - CKP-38: **option 1** (#601). The completed delete receipt is the storage release, and `disk_released_at` stays NULL.
-- CKP-104 and CKP-02 Q6: **accept and document for beta.** Holds stay counted. A CP release based on a node-root claim is new authority.
+- CKP-104 and CKP-02 Q6: **accept and document for beta.** Holds stay counted. A CP release based on a node-root claim is new authority. **Follow-up decided 2026-12-05: gate the revoke.** `node-revoke` refuses while checkpoint holds remain unless an explicit, recorded override flag is passed; a compromised-node revoke is exempt (build work).
 - CKP-103: no helper-refusal settlement once an execution row exists (it rests on the CP's never-granted fact). No destructive abandon for beta. The [abandon design](design/checkpoint-resume-retirement-abandon.md) (Proposed, Q1–Q8) found that typing the listed permanent failures gives them no exit. A refusal only settles back to `resuming`. Every retirement of the same attempt then fails the same way, because the cause is the helper's configuration or build, or the immutable resume command (compatibility, which includes a reboot, or network residue). The one exception is a wrong version 2 provenance digest. **So the real question is the abandon** (Q2: recommend (a), teardown-only as an accepted risk for beta, and (b), a fenced abandon with a 30-day forensic hold and two administrators, before GA). Type only that digest case (Q8).
 - CKP-29: **accept the bounded 409 residual.** Nothing is lost or applied twice.
 
-**S7. Other storage product calls** (SNP-24, SNP-25, SNP-33, SNP-34, BRW-30), cheap.
+**S7. Other storage product calls** (SNP-24, SNP-25, SNP-33, SNP-34, BRW-30), cheap. **Decided 2026-12-05: as recommended (batch A).**
 **Recommend:** keep explicit deletion (SNP-24); no offline capture in beta (SNP-25); accept the SNP-33 caps for beta; accept SNP-34 and BRW-30, and document them for tenants and in the backup/WAL retention note.
 
 **S8. Restore of a corrupt publication** (SNP-56 (a), LW9 Q4), cheap. **Decided 2026-12-05** (batch C): a
@@ -229,23 +261,23 @@ restore abort, whose drain, helper receipt and completion release the holds, and
 
 ### Networking
 
-**N1. Guest egress model** (SEC-06, SEC-25), top 6 **[SEC]**.
+**N1. Guest egress model** (SEC-06, SEC-25), top 6 **[SEC]**. **Decided 2026-12-05: (a)/(a) for a capped beta, as recommended.**
 - DNS: (a) accept 1.1.1.1:53 as is; (b) a forced per-node resolver with logging; (c) a per-project domain allowlist; (d) nft-only rate and size bounds.
 - 80/443: (a) open with limits and abuse handling; (b) an allowlist through an SNI/Host proxy; (c) closed by default; (d) a forced logging proxy.
 - **Recommend (a)/(a) for a capped beta.** Per-guest packet and flow limits already bound tunnel bandwidth (#410, #705). Choose (b) before an open beta. Changing it later changes policy fingerprints, so that later change is costly.
 
-**N2. Smoke and limiter residuals** (SEC-59, SEC-75), cheap if accepted.
+**N2. Smoke and limiter residuals** (SEC-59, SEC-75), cheap if accepted. **Decided 2026-12-05: as recommended (batch A).**
 - SEC-59: **decided (coordinator, 3 December 2026): option B, no policy change.** Fixed in source on the integration branch by [#894](https://github.com/ccycv/agents-cloud/pull/894): each deny probe also proves its own flow reached the claim chain that drops it, counted by a deny-phase-only table; policy fingerprints are unchanged and `icmp_error_drops` is not needed (threat model §5 item 19). A release built from a base with the fix may set `qualification_allow_probe_retry`. REV_S5 does not contain the fix: there, keep the opt-in off.
 - SEC-75: **keep one-way UDP held to `new_connections_per_second`** for beta. First-packet charging changes every `namespace_policy_sha256` and needs a migration (costly).
 
-**N3. Interrupted-create safety rules** (LNX-18, LNX-19, CKP-02 Q2) **[SEC]**, rank 12.
+**N3. Interrupted-create safety rules** (LNX-18, LNX-19, CKP-02 Q2) **[SEC]**, rank 12. **Decided 2026-12-05: both (a) and (b), and the LNX-19 candidate rule.**
 Blocks: LNX-18 (high; a host stays fenced, with no supported action), LNX-19, CKP-02 T-slices.
 - LNX-18 (a): pin an identity before the first kernel object. A clean fix, but it does not help hosts that already have the window.
 - LNX-18 (b): a by-name removal rule (owner lock, dead-helper proof, no helper child). Works on existing hosts, and rests on an attestation.
 - **Recommend both:** (a) for new creates, and (b) with an operator evidence record for existing hosts, which is the CKP-02 §5 path.
 - LNX-19: **accept the candidate rule.** A zero-length start intent may be unlinked under the owner lock; a zero-length started record stays refused.
 
-**N4. Preview domain checklist** (SEC-08, D-04, BRW-01; [runbook](runbooks/preview-domain.md)) **[SEC]**, only if previews are in beta scope.
+**N4. Preview domain checklist** (SEC-08, D-04, BRW-01; [runbook](runbooks/preview-domain.md)) **[SEC]**, only if previews are in beta scope. **Decided 2026-12-05: previews are in beta scope; the owner picks the domain (not yet named) and follows the checklist.**
 **Recommend:**
 - a dedicated registrable domain on a multi-year registration with auto-renew and a registrar lock;
 - PSL private-section registration started now, since it is slow to reach browsers;
@@ -258,25 +290,25 @@ Blocks: LNX-18 (high; a host stays fenced, with no supported action), LNX-19, CK
 - reissue to the same project after a restore (acceptable, because hosts are derived).
 Cost: the domain choice is costly later, because cookies and links bind to it.
 
-**N5. Direct SSH gateway** (GOV-02, M7-06), cheap.
+**N5. Direct SSH gateway** (GOV-02, M7-06), cheap. **Decided 2026-12-05: no gateway for beta (batch A).**
 **Recommend no gateway for beta.** Terminal, exec and files already go through the API, and a gateway adds an SSH CA (D-04) and a new boundary (register "Questions a human must answer").
 
 ### Upgrade and release
 
-**U1. Node upgrade policy core** (INS-01 Q1, Q2, Q3, Q5) **[SEC]** Q1/Q2, top 4.
+**U1. Node upgrade policy core** (INS-01 Q1, Q2, Q3, Q5) **[SEC]** Q1/Q2, top 4. **Decided 2026-12-05: the design's proposals (batch A).**
 **Recommend the design's proposals** (`docs/design/node-service-upgrade.md` §6):
 - Q1: a CP-signed authorization under the online execution key, class (i) exempt, no online re-check at apply;
 - Q2: automatic rollback only before admission reopens, and the CP also records the floor (cheap to add with U2);
 - Q3: never restart running machines;
 - Q5: N/N−1, with N−1 allowed until the next release.
 
-**U2. Upgrade scope extras** (INS-01 Q3b, Q4, Q6, Q8, Q9) **[SEC]** Q3b/Q4/Q6.
+**U2. Upgrade scope extras** (INS-01 Q3b, Q4, Q6, Q8, Q9) **[SEC]** Q3b/Q4/Q6. **Decided 2026-12-05: as recommended (batch A); the Q8 reboot window needs a slot the owner agrees (M6).**
 **Recommend:** Q3b, allow a cold boot under a new helper on the same boot with a completed authorization, but not across a reboot until the reboot contract review; Q4, no suspended carry in beta (proposed); Q6, insert-only templates (proposed); Q8, a U5 reboot window after M5 W6; Q9, keep all old releases until an explicit prune, and no CP authorization for prune.
 
-**U3. Failed installation teardown** (CKP-02 Q1, Q3, Q4, Q5, Q7; Q2 is in N3, Q6 in S6) **[SEC]** Q4.
+**U3. Failed installation teardown** (CKP-02 Q1, Q3, Q4, Q5, Q7; Q2 is in N3, Q6 in S6) **[SEC]** Q4. **Decided 2026-12-05: the proposals (batch A).**
 **Recommend the proposals:** Q1, always archive, purge only under a retention period, and the owner holds the key and ticket; Q3, retain the 61002 account; Q4, a reviewed record with `cp_unverified`, and revoke after the host teardown (T3 waits on this); Q5, `--plan-sha256` plus `--confirm HOSTNAME`; Q7, yes, the same tool becomes the healthy-node uninstall later.
 
-**U4. OOM and runtime-loss policy** (INS-04, INS-37, INS-40), mixed.
+**U4. OOM and runtime-loss policy** (INS-04, INS-37, INS-40), mixed. **Decided 2026-12-05: as recommended.**
 **Recommend:**
 - keep overcommit at 1.0 and manual restart for beta;
 - render `OOMPolicy=continue` by default in the next upgrade slice (it invalidates plans anyway);
@@ -284,7 +316,7 @@ Cost: the domain choice is costly later, because cookies and links bind to it.
 - size H from the OOM drill before `helper_memory_limit` leaves the lab.
 Cost: an `exit_class` wire change is costly.
 
-**U5. Release policy residue** (REL-03, REL-07, REL-08, `docs/supported-versions.md` open decisions), cheap.
+**U5. Release policy residue** (REL-03, REL-07, REL-08, `docs/supported-versions.md` open decisions), cheap. **Not asked on 2026-12-05; open.**
 **Recommend:**
 - CP packaging the same as the node archive (REL-03);
 - fixes for the latest release only during beta (REL-07);
@@ -292,13 +324,13 @@ Cost: an `exit_class` wire change is costly.
 
 ### Authentication and IdP
 
-**A1. IdP, MFA strength and password sessions** (INS-02, INS-05, INS-13, D-04) **[SEC]**.
+**A1. IdP, MFA strength and password sessions** (INS-02, INS-05, INS-13, D-04) **[SEC]**. **Decided 2026-12-05: as recommended; the IdP name is still to be asked.**
 Blocks: INS-02 and INS-05 (high).
 - Choose the organizational IdP and its `acr`/`amr` values (candidates in `docs/operator/authentication-policy.md`).
 - `password_sessions`: `allow`, `refuse_platform_admin` or `refuse`. The refuse modes stop `vmctl user` administration and local-recovery login.
 - **Recommend:** pick the IdP the owner already uses; require MFA `amr` for platform administrators; keep `allow` until the IdP is qualified, then `refuse_platform_admin`. CLI OIDC login and invitations follow, and reactivation needs an administrator. INS-13: revoke sessions on the next IdP check.
 
-**A2. Membership and operator capabilities** (SEC-24, SEC-76, the K2b retire note from #725, BRW-28), cheap.
+**A2. Membership and operator capabilities** (SEC-24, SEC-76, the K2b retire note from #725, BRW-28), cheap. **Decided 2026-12-05: as recommended (batch A).**
 **Recommend:**
 - SEC-24: yes, owners and admins may revoke another member's desktop;
 - SEC-76: accept the operator stop path as a helper-socket capability (availability only);
@@ -307,11 +339,11 @@ Blocks: INS-02 and INS-05 (high).
 
 ### Operations and on-call
 
-**O1. Alert channel and on-call** (OPS-04), cheap.
+**O1. Alert channel and on-call** (OPS-04), cheap. **Decided 2026-12-05: as recommended (batch A).**
 Blocks: OPS-04 (high, conditional blocker).
 **Recommend one Alertmanager receiver** (email plus a push app) to the owner as sole on-call for beta, paging on critical only. Tracing (#695): no exporter in beta; logs keep the trace context.
 
-**O2. Lab windows and physical acts** (OPS-19 DR drill, OPS-36 CA drill, INS-01 U5 reboot, D-01 Hetzner token, TST-027), cheap.
+**O2. Lab windows and physical acts** (OPS-19 DR drill, OPS-36 CA drill, INS-01 U5 reboot, D-01 Hetzner token, TST-027), cheap. **Decided 2026-12-05: in part:** the DR and CA drills and the soak go right after W6, only in a slot the owner agrees in advance (M6). **The Hetzner token and TST-027 stay open.**
 **Recommend** booking the DR and CA drills together after M5 W6. Send the Hetzner API token through a secret prompt, not chat. Use a dedicated Colima profile for TST-027.
 Closed: the W1″ C.2 Mac lid. C.2 passed under the user's `disablesleep 1` deviation
 ([#768](https://github.com/ccycv/agents-cloud/pull/768); see [decided](#decided-since-the-27-nov-brief)).
@@ -322,7 +354,7 @@ The ‴ windows are M5 below.
 These come from the owner-decisions list of the REV_S4 plan,
 [#785](https://github.com/ccycv/agents-cloud/pull/785) (merged `c177c6b3`; its D1–D6). D1, D2, D4 and D6
 are [decided](#decided-since-the-27-nov-brief). D3 was resolved by the recovered free space, not by a
-decision. D5 (M4) is open. M6 and M7 are lab-infrastructure items that are not in #785.
+decision. D5 (M4) was decided on 2026-12-05. M6 and M7 are lab-infrastructure items that are not in #785.
 
 **M1. M5-H2 for the `REV_S4`/`REV_T4` helper pair** (#785 D1; step 5). **Decided** on 28 Nov: "Approve M5-H2"
 ([decided](#decided-since-the-27-nov-brief)). W1‴ C.2 then passed (#794).
@@ -336,7 +368,7 @@ step 7 gate before W2‴; [decided](#decided-since-the-27-nov-brief)). On 27 Nov
 there by other tenants, mostly fiscal-central-pilot's postgres. No owner decision was taken, and none is
 needed now.
 
-**M4. Typed recovery for a suspend that fails after Pause** (#785 D5; [CKP-105](security/findings-register.md#ckp-105) follow-up), costly: CP state and wire. **Open.**
+**M4. Typed recovery for a suspend that fails after Pause** (#785 D5; [CKP-105](security/findings-register.md#ckp-105) follow-up), costly: CP state and wire. **Decided 2026-12-05: "Accept design proposals (Recommended)".** The design proposes Q1 and Q3; the answers to Q2, the Q3 evidence rule, Q4, Q5 and Q6 are the coordinator's recommendations, accepted as worded (the user was told and may override): Q1 a project writer; Q2 a tenant-visible reason; Q3 cgroup `io.max`, fallback `-tags ckp105fault`, with fault-build evidence counting only for S0; Q4 R3 rolls forward, R2 goes to the CKP-10 disposal; Q5 the tenant re-issues; Q6 the R4 disposal is the platform operator's only. Q6, second part (follow-up, 2026-12-05): "Delete only (Recommended)": after the R4 disposal the `recovery_required` machine leaves service only by delete, and the tenant recreates it.
 The design is [`checkpoint-post-pause-recovery.md`](design/checkpoint-post-pause-recovery.md)
 ([#791](https://github.com/ccycv/agents-cloud/pull/791), merged, status Proposed). It proposes option B (a typed
 abort commanded by the CP) carried out as A (the helper resumes from paused), with D (`recovery_required`)
@@ -368,24 +400,24 @@ route: each one cost a full revision and pins cycle
 ([runbook](runbooks/m5-lab02-installed-transition.md), "Accepted-boot revision (29 November, after the second
 power loss)"). The outages shut off lab02, and the coordinator started it again at 08:16Z on 29 Nov.
 Blocks: nothing directly. It lowers the risk to every remaining window (W3‴ to W6) and to the later soak.
-**Decide** whether to put the lab host on a UPS.
+**Decide** whether to put the lab host on a UPS. **Not decided (2026-12-05).** The owner said the lab host is dual-boot and is also used for Windows: a long window (the 72 h soak) must be agreed with the owner in advance, and cannot happen now.
 
-**M7. Archive and retire lab01** (`agents-cloud-m0-01`), **optional**.
+**M7. Archive and retire lab01** (`agents-cloud-m0-01`), **optional**. **Decided 2026-12-05: keep it off as is.**
 lab01 holds about 148 GiB allocated and carries about 36 GiB of growth commitment
 ([lab-host survey](reports/lab-host-docker-cleanup-and-virsh-survey-2026-11-19.md)). It has been shut off
 since 2026-11-24. It is retained evidence under the runbooks, so retiring it needs its own archive or
 retirement review, with an archive copy elsewhere first.
 Blocks: nothing. The lab01 exclusion (M2) works around it at A.P.
 
-**O3. Hardware and pins** (D-01, D-02, INS-03, LNX-17, SNP-04, CKP-08), costly (money).
+**O3. Hardware and pins** (D-01, D-02, INS-03, LNX-17, SNP-04, CKP-08), costly (money). **Not asked on 2026-12-05; the 23 Nov answer (VMs only) stands.**
 **Recommend keeping VMs only** (the 23 Nov decision). Rent one Hetzner dedicated host only when the two-host gates are the last beta blockers.
 
-**O4. Control-plane HA** (OPS-22), cheap.
+**O4. Control-plane HA** (OPS-22), cheap. **Decided 2026-12-05: a single CP for beta (batch A).**
 **Recommend accepting a single CP for beta,** with a scheduled backup and the restore check (OPS-03).
 
 ### Process and governance
 
-**G1. CI and branch protection** (GOV-01, #697), top 5.
+**G1. CI and branch protection** (GOV-01, #697), top 5. **Decided 2026-12-05: as recommended (batch A).**
 #697 is open with all 11 hosted checks passing; `main` reports "Branch not protected".
 **Recommend:**
 - merge #697;
@@ -393,20 +425,23 @@ Blocks: nothing. The lab01 exclusion (M2) works around it at A.P.
 - protect `main` and `codex/network-retention-integration`, require PRs, and use a recorded owner bypass, because one maintainer cannot approve their own PRs.
 All of this can be reversed in minutes.
 
-**G2. Integration-branch review** (GOV-01 second half, #138, GOV-03), cheap to decide.
+**G2. Integration-branch review** (GOV-01 second half, #138, GOV-03), cheap to decide. **Decided 2026-12-05: yes, after W6.**
 **Recommend:** freeze an M5 candidate SHA, review it by area against the register, then merge into `main` with a merge commit. Prune the stale bootstrap ref (GOV-03).
 
-**G3. Security review and sign-offs** (SEC-01, reboot contract Q1–Q11, milestone sign-off template), top 8.
+**G3. Security review and sign-offs** (SEC-01, reboot contract Q1–Q11, milestone sign-off template), top 8. **Decided 2026-12-05: the owner reviews and signs ("I review it myself"). Recorded as a limitation: a self-review, not an independent one.**
 **Recommend:** name one external or second reviewer for the threat model §8 checklist and the reboot contract Q1–Q11 (most have a stated proposal). The owner signs each milestone exit with the template in the tracker.
 
-**G4. Name and licence** (D-03, REL-04, REL-06), top 9. **Recommend `bothy`** (or any pick, made now), Apache-2.0, with source on public GitHub (this meets the noVNC MPL-2.0 obligation). Costly later, because a rename is a reinstall (INS-01 Q7).
+**G4. Name and licence** (D-03, REL-04, REL-06), top 9. **Decided 2026-12-05: `bothy`, Apache-2.0, public GitHub.** **Recommend `bothy`** (or any pick, made now), Apache-2.0, with source on public GitHub (this meets the noVNC MPL-2.0 obligation). Costly later, because a rename is a reinstall (INS-01 Q7).
 
-**G5. Disclosure** (REL-01), top 10. **Recommend** GitHub private vulnerability reporting, a 5 business-day acknowledgement and a 90-day window, entered in `SECURITY.md`.
+**G5. Disclosure** (REL-01), top 10. **Decided 2026-12-05: as recommended (batch A).** **Recommend** GitHub private vulnerability reporting, a 5 business-day acknowledgement and a 90-day window, entered in `SECURITY.md`.
 
 ### Accepted-risk proposals awaiting acceptance
 
-51 rows are `accepted-risk-proposed`. All are cheap to accept, and each can be reopened.
-The threat model §8 asks the reviewer to confirm them (G3).
+51 rows were `accepted-risk-proposed`. **Decided 2026-12-05 (batches B and C): accept all as recommended.**
+49 rows are now `accepted-risk` in the register ("accepted by the owner 2026-12-05"); BRW-31 is fixed through
+[#772](https://github.com/ccycv/agents-cloud/pull/772) instead, and CKP-37 is not an acceptance item. SEC-89
+is accepted as is (members-visible) and CKP-116 as not reachable. Each can be reopened. The G3 review
+(the owner's) can still reopen any of them.
 
 | Group | Rows | Recommendation |
 |---|---|---|
@@ -423,9 +458,21 @@ The threat model §8 asks the reviewer to confirm them (G3).
 
 - **Cheap and reversible, decide this week:** G1, G5, O1, K3, K4, K5, K9, S2–S4, S6, S7, N2
   (accept), N5, U1, U2, U3, A2, O4, the accepted-risk table, and the soak and lab windows. M1, M2 and M5
-  are decided, and M3 is resolved.
+  are decided, and M3 is resolved. All of these were decided on 2026-12-05, except U5 and the parts of O2
+  listed below.
 - **Costly or irreversible, decide deliberately:** K1 (the release trust root), K2 when it
   moves beyond files, K6 (a new root key), G4 (install paths and module path), S1 encryption
   (stored format), N1 if tightened later and SEC-75 (policy fingerprints and migrations),
   S5 Q8, U4 `exit_class` and M4 (on-disk, CP state and wire formats), the N4 domain, and O3 and M6
   (money). M7 is optional.
+
+## Still open after 5 December
+
+- **A1 IdP name.** The owner's existing IdP is chosen; its name, `acr` and `amr` values are to be asked when it is wired.
+- **N4 domain name.** The owner picks and registers the preview domain, then starts the PSL entry.
+- **K8 Q3b.** The legal basis for retaining pseudonymous audit events after a deletion: a legal check for the owner.
+- **M6 UPS.** Not decided. The lab host is dual-boot, so every long window (the 72 h soak, the U5 reboot window) needs the owner's agreement first.
+- **Soak and the DR and CA drills.** After M5 W6, only in a slot the owner agrees in advance.
+- **D-06 (S3).** The coordinator measures on lab02 and proposes; the owner confirms.
+- **S5 Q3, Q5 and Q8.** For the G3 review, which is now the owner's self-review (recorded as a limitation).
+- **O2:** the Hetzner API token (through a secret prompt) and TST-027. **O3:** not asked; the 23 Nov answer (VMs only) stands. **U5:** not asked.

@@ -18,6 +18,9 @@ type PlanOptions struct {
 	BootID     string
 	Revocation string
 	Database   string
+	// VMCTLSHA256 is the staged step-03 vmctl's pin (TakesStagedVMCTL:
+	// required then, refused otherwise).
+	VMCTLSHA256 string
 }
 
 type installCompletion struct {
@@ -375,6 +378,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 		// verified dump (and only after the lab filesystem archive).
 		return "", nil, errors.New("the abandon mode plans only --revocation revoked --database drop (runbook M-A decisions, kept for M-B)")
 	}
+	if err := CheckStagedVMCTLPin(o.VMCTLSHA256); err != nil {
+		return "", nil, err
+	}
 	if err := e.prepareState(); err != nil {
 		return "", nil, err
 	}
@@ -416,6 +422,11 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, r
 	}
 	if m5() != nil {
 		m.M5 = &M5Manifest{}
+		// The staged step-03 vmctl, before anything reads the services or
+		// the lab filesystem: absent or other bytes refuse here.
+		if m.M5.RecoverVMCTL, err = e.planStagedVMCTL(o.VMCTLSHA256); err != nil {
+			return "", nil, err
+		}
 	}
 	cp := cpAccount(rc.CP.Account.UID, rc.CP.Account.GID)
 	e.cp, m.CPAccount, m.RelayProjectPercent = &cp, cp, selected.RelayProjectPercent
