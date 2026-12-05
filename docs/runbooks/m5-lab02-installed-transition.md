@@ -12263,7 +12263,7 @@ draft PR #935) and stopped at M.3. A passed on boot `629495c4…` with
 refused, with no manifest:
 `runtime workspace drain verifier refused: checkpoint history is not verified terminal: checkpoint store requires exact protected artifacts`.
 The diagnosis ([report](../reports/m5-w6-m3-drain-refusal-diagnosis-2026-12-05.md),
-draft PR #937) names a product bug in shared code. `transitionCleanedStoreTerminal` reads
+#937, merged `823ddefa`) names a product bug in shared code. `transitionCleanedStoreTerminal` reads
 the **typed** (K.2 transition-collected) pin with
 `checkpoint.Reader.ReadPublicationMetadata`. For a published pin, that reader
 decodes `<id>.collected.json` as an ordinary receipt and refuses the v3 typed
@@ -12273,9 +12273,16 @@ tests here".
 
 There are two consumers of that verifier on the W6 path:
 - **r4's own plan** (and its apply guards), which runs it in process. The
-  fix PR (`t3/transition-drain-published-pins`, a reviewed checkpoint and
-  hostruntime fix on the integration branch, with published regression
-  tests) fixes it, and r4 is rebuilt from a merge that carries it.
+  fix is #940 (merged `bea9adf3` into the integration branch). It has two
+  parts:
+  - CKP-114: the typed pin's publication record is read with
+    `checkpoint.Reader.ReadTransitionPublicationMetadata`;
+  - CKP-115: the walk's `VerifyCompletedShutdownHistory` verifies a
+    transition-cleaned owner's K.3 graceful-shutdown intent/request pair
+    against `VerifyTransitionCleanedCheckpointHistory`. Without it, the
+    drain would have refused next, at that pair.
+
+  This revision merges #940, and r4 is rebuilt from that merge.
 - **Step 03's `vmctl node network-recover`.** Until now this ran lab02's
   **installed** release A5 vmctl (`/opt/agents-cloud/bin/vmctl`,
   `3ffc35b3…`, `REV_S5` `209328d6`). Its recover path calls
@@ -12359,8 +12366,36 @@ r4's behaviour changes.
   same unchanged store. Plan's own workspace drain check, read-only at M.3,
   is that function's workspace half. So a passing M.3 shows, before
   anything is changed, that the verifier step 03 will run accepts lab02's
-  store. The installed A5 vmctl could not give that. The review of this PR
-  re-checks these claims against the fix PR's merge.
+  store. The installed A5 vmctl could not give that.
+- **Tested over a REV_S5-written published store.**
+  `TestR4DrainsPassOnPublishedREVS5Store` (`internal/m3teardown`) runs as
+  root in a disposable labci container. REV_S5's own code (`git archive
+  209328d6` with `testdata/revs5-published-store/`) writes the store at
+  egid 61002, in lab02's shape:
+  - one transition-cleaned fleet owner, with no ordinary resume cleanup;
+  - both pins published, one of them typed;
+  - K.3's graceful-shutdown intent/request pair;
+  - every store file `0:61002`.
+
+  REV_S5's own verifier refuses this store with W6's line. This revision's
+  checks all pass over it:
+  - `VerifyTransitionCleanedCheckpointHistory` and the walk's
+    `VerifyCompletedShutdownHistory`;
+  - r4's own drain adapters: plan's `WorkspaceDrained` and step 03's
+    `RuntimeDrained`;
+  - `serviceinstall.VerifyForwardingRuntimeDrained`, the
+    `forwardingRuntimeDrained` that the staged vmctl's `network-recover`
+    runs;
+  - r4's `Plan` and `Apply` with those adapters wired in. Plan binds the
+    staged vmctl, and step 03 executes only it.
+
+  Two changes must each refuse in all of these: a non-canonical typed-pin
+  record, and a shutdown request whose intent is missing. On the pre-#940
+  tree the test fails, and with only CKP-115 reverted it fails at the
+  shutdown pair. The real vmctl binary cannot reach its drain in a
+  container on the lab host: the host kernel is 7.0, and
+  `validForwardingSnapshot` accepts only `6.8.` kernels. The resumed M.3
+  and M.5 on lab02 are the end-to-end proof.
 
 **Payloads.**
 - `teardown-stage.sh WHAT=vmctl` (after `upload.py` put `teardown-r4/vmctl`)
@@ -12393,9 +12428,9 @@ Tests:
   row, the staged step-03 vmctl, is new. All six rows and both payloads'
   `TEARDOWN_SHA` and `VMCTL_SHA` are `<pinned at merge>`, with
   `AWAITING = True` in `test_m5_g10_pins.py`. `SUPERSEDED_SHA` is unchanged
-  here. **This PR must not merge before the fix PR.** Its merge must carry
-  the fix, because the r4 and vmctl built from it are what the resumed W6
-  runs.
+  here. This revision carries the fix: it merges the integration branch
+  with #940 (`bea9adf3`), and the r4 and vmctl built from its merge are
+  what the resumed W6 runs.
 - **The pins PR after the merge** builds both binaries twice from this
   revision's merge commit, in the [M.1](#m1-build-the-r4-binary) form (each
   build in its own fresh `golang:1.27.3` container on the lab host, from
@@ -12417,6 +12452,25 @@ Tests:
     published regression tests do not cover.
 - No resumed W6 step stages anything before that pins PR merges.
 
+**Lab02 on 5 December** (coordinator records; the resumed W6's A quotes
+them):
+- The lab host rebooted into Windows, then came back on Linux (host boot
+  `ec26c07e…`; gate reopened 19:02:04Z).
+- Before that, lab02 was managed-saved (`virsh managedsave`,
+  09:09:09–09:09:14Z). It was restored with `virsh start` at 19:00:37Z on
+  the **same boot `629495c4-9033-4325-9a62-40d07e9e9bba`**. A managed save
+  is not a reboot: the guest's memory, processes and boot ID are kept.
+- After the restore, the guest clock was 9h51m30s behind. It was stepped by
+  restarting `systemd-timesyncd` at 19:01:27Z. QGA `guest-set-time` is
+  blocked.
+- `/run/netns` is still `directory 700 0:61002`. Helper 40349 and CP 32399
+  are alive.
+
+The resumed W6's A records each of these facts: the host boot, the save and
+restore times, the clock offset and its step, and the `systemd-timesyncd`
+restart and its journal lines. None of them stops it. Only lab02's boot ID
+binds r4 (stop table below).
+
 **Steps of the resumed W6** (one window, same boot `629495c4…`, gate
 closed as for W6). It is in the sanctioned form of the
 [M-D resume](#m-d-resume-after-the-r4-argument-fix-1-december). **Never revoke
@@ -12424,8 +12478,8 @@ again**, and no CP API call, login or tunnel is needed for M.2–M.6.
 
 | Step | Action | Pass |
 | --- | --- | --- |
-| W6.0′ | the fix PR merged, then this revision merged after its independent review, then its pins PR (above) | `TEARDOWN_SHA` and `VMCTL_SHA` the new pins in both payloads and the G10 rows; `SUPERSEDED_SHA` names `5146d79a…` and neither new pin; `test_m5_g10_pins.py` passes with `AWAITING = False` |
-| W6.1′ (A) | **Read-only, with no revoke.** Every A pre-check (A.1 Mac power with caffeinate, A.2, A.4 `parent-before.json`, lab01 off), the A.G drain and gate close, and `d7_plus_9d` recorded (not a stop, above). Then `observe-state.sh`, the `/run/netns` guard, the console-tail `stat`, `observe-qualification.sh`, `observe-holds.sh MACHINE=3d445914…`, `observe-runtime.sh OPERATION=eaf6b211…` and `node-journal.sh` from W6's close (22:17:06Z) | boot **`629495c4…`**; **`/run/netns` `directory 700 0:61002`**; console tail `0700 0:61002`. Every W6 close value still holds. The node shows W6's **revoked forms**: the node unit `inactive/dead` in the collected form (`Result=success`, `NRestarts=0`, no exec status or start time); no node-agent line after W6's 22:14:09Z `node revoked by control plane; stopping`; the CP node row revoked. Unchanged since W6's close: helper 40349 and CP 32399 `active/running` with `NRestarts=0`; holds equal to W6's `holds-close` and runtime equal to its `runtime-close`, except timestamps and journal counts; `vmm_processes=0`; `node-journal.sh` with 0 node and 0 helper lines since the stop (rv925 C). The node's qualification row ages out (it is revoked): recorded, not a stop. Anything else: stop |
+| W6.0′ | the fix PR #940 merged (`bea9adf3`), then this revision merged after its independent review, then its pins PR (above) | `TEARDOWN_SHA` and `VMCTL_SHA` the new pins in both payloads and the G10 rows; `SUPERSEDED_SHA` names `5146d79a…` and neither new pin; `test_m5_g10_pins.py` passes with `AWAITING = False` |
+| W6.1′ (A) | **Read-only, with no revoke.** Every A pre-check (A.1 Mac power with caffeinate, A.2, A.4 `parent-before.json`, lab01 off), the A.G drain and gate close, and `d7_plus_9d` recorded (not a stop, above). Then `observe-state.sh`, the `/run/netns` guard, the console-tail `stat`, `observe-qualification.sh`, `observe-holds.sh MACHINE=3d445914…`, `observe-runtime.sh OPERATION=eaf6b211…` and `node-journal.sh` from W6's close (22:17:06Z) | boot **`629495c4…`**; **`/run/netns` `directory 700 0:61002`**; console tail `0700 0:61002`. The [5 December facts](#w6-resume-after-the-m3-drain-refusal-5-december) are recorded (host boot, managed save 09:09:09–09:09:14Z, restore 19:00:37Z, the 9h51m30s guest clock step at 19:01:27Z, the `systemd-timesyncd` restart and its journal lines) and are not stops. Every other W6 close value still holds. The node shows W6's **revoked forms**: the node unit `inactive/dead` in the collected form (`Result=success`, `NRestarts=0`, no exec status or start time); no node-agent line after W6's 22:14:09Z `node revoked by control plane; stopping`; the CP node row revoked. Unchanged since W6's close: helper 40349 and CP 32399 `active/running` with `NRestarts=0`; holds equal to W6's `holds-close` and runtime equal to its `runtime-close`, except timestamps and journal counts; `vmm_processes=0`; `node-journal.sh` with 0 node and 0 helper lines since the stop (rv925 C). The node's qualification row ages out (it is revoked): recorded, not a stop. Anything else: stop |
 | W6.2′ | **The tunnel stays closed**: start no supervisor, then `lsof -nP -iTCP:18443 -sTCP:LISTEN` on the Mac and `observe-tunnel-closed.sh`. If the coordinator asks for a CP read, it runs over a new tunnel name as a read only (`user nodes`, expecting `Revoked`), and the tunnel is closed again before W6.3′ | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent |
 | W6.2c′ | **Off-lab dry run of the plan and apply argv** (nothing sent to lab02). Take r4 and vmctl from the pins PR's builds and check `shasum -a 256` against `TEARDOWN_SHA` and `VMCTL_SHA`. Then run r4 in a fresh `golang:1.27.3` container on the lab host (`--rm --network none`, no volumes, no `/opt/agents-cloud-lab`; Colima's disk is full, as at W6) with `teardown-run.sh`'s two `exec` argv: `plan --boot-id 629495c4-9033-4325-9a62-40d07e9e9bba --revocation revoked --database drop --vmctl-sha256 <VMCTL_SHA>` and `apply --manifest-sha256 <any 64 lowercase hex>`. Run each as nobody and as root | as nobody, each exits 1 with exactly `lab-m5-teardown: root required`. As root, the plan prints `installation: m5-20261204`, the allowlist with **`step 03-forwarding-rollback: /opt/agents-cloud-lab/m5-teardown-20261204/teardown-r4/vmctl node network-recover`**, then `lstat /opt/agents-cloud-lab/m5-teardown-20261204: no such file or directory`; apply stops the same way. Any parsing refusal (`… requires --…`, `… does not accept --…`, `a staged vmctl is an input`, `plan requires the staged vmctl`, `is the installed release's vmctl`), or a binary that is not its pin: stop before W6.3′, with nothing changed on lab02 |
 | W6.3′ (M.2) | `teardown-stage.sh WHAT=replace`, then `upload.py` of the new r4, `WHAT=binary`, `upload.py` of the vmctl to `teardown-r4/vmctl`, and `WHAT=vmctl`. Do not send `WHAT=dirs`, which would refuse because the stage exists | `removed superseded 5146d79a…` (before it, the stage held only `teardown-r4/` with that binary and `state/` with at most the plan's empty lock), then `teardown_r4_stage_replace_done`; binary pin `OK`, root `0500` single-link; vmctl pin `OK`, `root:root 500 1 <size>`, `teardown_r4_stage_vmctl_done` |
@@ -12440,7 +12494,7 @@ again**, and no CP API call, login or tunnel is needed for M.2–M.6.
 | Where | State left | What to do |
 | --- | --- | --- |
 | W6.1′ differs: the boot, a helper or CP restart or another PID, a new or changed CP row, holds or runtime record, the node unit active or not in the collected form, a VMM | nothing changed by the resume | stop before W6.2′. Never revoke, restart, signal, `reset-failed`, reboot or edit anything to fit; report and escalate |
-| lab02 is not on boot `629495c4…` | the lab filesystem is gone with the boot | stop: r4 refuses any other boot, and no resume route covers it; escalate |
+| lab02's boot ID is not `629495c4-9033-4325-9a62-40d07e9e9bba`, at A or at any later step. The 5 December managed save and restore kept it; a reboot, a reset, or a restore that came up as a fresh boot did not | the lab filesystem is gone with the boot | stop: r4 refuses any other boot, and no resume route covers it; escalate |
 | any step would need a CP write, a login or a revoke | — | stop: M5-H7 is spent |
 | W6.2c′ refuses at argument parsing, or a binary is not its pin | nothing changed on lab02 | stop before W6.3′; the fix is another reviewed r4 revision and pins PR |
 | W6.3′ `WHAT=replace` refuses (`not a superseded r4 pin`, `not a superseded vmctl pin`, `not an unused stage`, a `state/` entry other than the empty lock, an extra file) | nothing changed (it removes only after every check) | stop and report the printed value. Never remove or edit stage files by hand |
