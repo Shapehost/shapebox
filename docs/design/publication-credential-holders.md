@@ -30,7 +30,10 @@ own source's collection (it reports no role, §6).
 
 Implementation notes (S4): the source is eligible only with all three conditions, including a
 fresh `collector` report; the pick never names the source, and takes the picked holder row
-`FOR SHARE` after the project and publication locks. The assignment row reuses the delete
+`FOR SHARE` after the project and publication locks. Before any holder row it takes the node
+rows of the source and of the identity's live collector holders `FOR KEY SHARE`, in node ID
+order, as node revocation locks the node before its holder rows (without it, a delete and a
+concurrent revocation of the source deadlocked: review of #944). The assignment row reuses the delete
 request's operation ID for both `operation_id` and `tombstone_operation_id`. The tombstone audit
 event is unchanged; the pick is in the assignment row.
 
