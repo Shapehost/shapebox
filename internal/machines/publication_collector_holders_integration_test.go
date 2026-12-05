@@ -3,13 +3,16 @@
 package machines
 
 import (
+	"context"
 	"crypto/x509"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 )
 
@@ -246,5 +249,165 @@ func TestPublicationCollectorHoldersEnforced(t *testing.T) {
 	withdraw(b)
 	if _, replay, e := s.CompletePublicationCollection(ctx, certB, completedReport(*done)); e != nil || !replay {
 		t.Fatal("completion replay", e)
+	}
+}
+
+// releasedPublication publishes snap to backend and drives it to released,
+// as publicationRestoreFixture does.
+func releasedPublication(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, snap Snapshot, backend PublicationBackend, key string) SnapshotPublication {
+	t.Helper()
+	p, _, e := s.CreatePublication(ctx, "operator", "project", snap.ID, key, backend)
+	if e != nil {
+		t.Fatal(e)
+	}
+	export, e := s.NextPublication(ctx, cert, backend)
+	if e != nil || export == nil || export.PublicationID != p.ID {
+		t.Fatal("export", export, e)
+	}
+	completion, _, e := s.CompletePublication(ctx, cert, PublicationResult{Command: *export, ManifestSHA256: strings.Repeat("e", 64)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	receipt := hostruntime.ExportStatus{Version: 1, Command: *export, CommandSHA256: export.SHA256(), State: "released", Decision: &completion.Decision}
+	if _, _, e = s.CompletePublicationRelease(ctx, cert, receipt); e != nil {
+		t.Fatal(e)
+	}
+	return p
+}
+
+// SNP-06/SNP-13 S4 (design §3.2): under "enforce" a new tombstone's
+// collector is its source node when that node is an eligible collector, and
+// otherwise the eligible node of the pool with the fewest live, uncollected
+// tombstones (ties by node ID), recorded once as source_not_collector with
+// the delete request's operation. With none, the source stays and strands.
+func TestPublicationCollectorHoldersInitialPick(t *testing.T) {
+	s, db, ctx, certA, c := snapshotFixture(t, true, true)
+	if e := s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); e != nil {
+		t.Fatal(e)
+	}
+	backend := PublicationBackend{ID: "lab-store", ConfigSHA256: strings.Repeat("a", 64), Scope: "local", Enabled: true}
+	p1 := releasedPublication(t, s, ctx, certA, snapshotReady(t, s, ctx, certA, c, "pick-1"), backend, "publish-1")
+	p2 := releasedPublication(t, s, ctx, certA, snapshotReady(t, s, ctx, certA, c, "pick-2"), backend, "publish-2")
+	certB := reassignmentFixture(t, db, ctx)
+	var artifacts []byte
+	if e := db.QueryRowContext(ctx, `SELECT manifest FROM node_artifact_policies LIMIT 1`).Scan(&artifacts); e != nil {
+		t.Fatal(e)
+	}
+	addQualifiedNode(t, db, ctx, "node-c", strings.Repeat("c", 32), "cc", string(artifacts))
+	certC := deliveryCert(t, db, ctx, "node-c")
+	if e := s.SetPublicationCollectorHolders(PublicationCollectorHoldersEnforce); e != nil {
+		t.Fatal(e)
+	}
+	report := func(cert *x509.Certificate) {
+		t.Helper()
+		if _, e := s.NextPublicationCollectionSinglePageWithRole(ctx, cert, backend, &backend, PublicationRoleCollector); e != nil {
+			t.Fatal(e)
+		}
+	}
+	grant := func(node string) {
+		t.Helper()
+		if _, _, e := s.GrantPublicationCredentialHolder(ctx, "admin", node, backend, PublicationRoleCollector); e != nil {
+			t.Fatal(e)
+		}
+	}
+	seq := 0
+	tombstone := func(p SnapshotPublication) PublicationTombstone {
+		t.Helper()
+		seq++
+		key := "delete-" + strconv.Itoa(seq)
+		tomb, replay, e := s.TombstonePublication(ctx, "operator", "project", p.ID, key, time.Hour)
+		if e != nil || replay {
+			t.Fatal("tombstone", e)
+		}
+		again, replay, e := s.TombstonePublication(ctx, "operator", "project", p.ID, key, time.Hour)
+		if e != nil || !replay || again.CollectorNodeID != tomb.CollectorNodeID {
+			t.Fatal("tombstone replay", again, e)
+		}
+		return tomb
+	}
+	undo := func(p SnapshotPublication) {
+		t.Helper()
+		seq++
+		if _, _, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo-"+strconv.Itoa(seq)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	picks := func(tomb PublicationTombstone) []PublicationCollectionAssignment {
+		t.Helper()
+		rows, e := db.QueryContext(ctx, `SELECT `+assignmentColumns+` FROM snapshot_publication_collection_assignments WHERE tombstone_operation_id=$1`, tomb.OperationID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer rows.Close()
+		var out []PublicationCollectionAssignment
+		for rows.Next() {
+			a, e := scanAssignment(rows)
+			if e != nil {
+				t.Fatal(e)
+			}
+			out = append(out, a)
+		}
+		return out
+	}
+	wantPick := func(tomb PublicationTombstone, to string) {
+		t.Helper()
+		got := picks(tomb)
+		if tomb.CollectorNodeID != to || len(got) != 1 || got[0].OperationID != tomb.OperationID || got[0].FromNodeID != "node-a" || got[0].ToNodeID != to || got[0].Disposition != CollectionSourceNotCollector || got[0].CollectionStarted || got[0].RequestedBy != "operator" {
+			t.Fatalf("pick of %s: %+v %+v", to, tomb, got)
+		}
+	}
+
+	// No eligible node: the source stays and nothing is recorded.
+	tomb := tombstone(p1)
+	if tomb.CollectorNodeID != "node-a" || len(picks(tomb)) != 0 {
+		t.Fatal("no holder", tomb)
+	}
+	expireGrace(t, db, ctx, p1.ID)
+	if v, _ := s.GetPublicationTombstone(ctx, "operator", "project", p1.ID); v.StrandedReason != StrandedNoCollectorHolder {
+		t.Fatal("stranded", v.StrandedReason)
+	}
+	undo(p1)
+	// Holders that have not reported collector are not eligible.
+	grant("node-b")
+	grant("node-c")
+	if tomb = tombstone(p1); tomb.CollectorNodeID != "node-a" || len(picks(tomb)) != 0 {
+		t.Fatal("holders without reports picked", tomb)
+	}
+	undo(p1)
+	report(certB)
+	report(certC)
+	// Ties go to the lower node ID; load moves the next pick.
+	tomb = tombstone(p1)
+	wantPick(tomb, "node-b")
+	tomb2 := tombstone(p2)
+	wantPick(tomb2, "node-c")
+	undo(p2)
+	// A stale report is not eligible, whatever the load.
+	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_collector_reports SET reported_at=clock_timestamp()-interval '2 hours' WHERE node_id='node-c'`); e != nil {
+		t.Fatal(e)
+	}
+	wantPick(tombstone(p2), "node-b")
+	undo(p2)
+	report(certC)
+	// An eligible source stays the collector, unrecorded, whatever the load.
+	grant("node-a")
+	report(certA)
+	if tomb2 = tombstone(p2); tomb2.CollectorNodeID != "node-a" || len(picks(tomb2)) != 0 {
+		t.Fatal("eligible source replaced", tomb2)
+	}
+	// A source holder with a stale report is replaced.
+	undo(p2)
+	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_collector_reports SET reported_at=clock_timestamp()-interval '2 hours' WHERE node_id='node-a'`); e != nil {
+		t.Fatal(e)
+	}
+	wantPick(tombstone(p2), "node-c")
+	// The picked collector is handed the collection once due.
+	expireGrace(t, db, ctx, p1.ID)
+	got, e := s.NextPublicationCollectionSinglePageWithRole(ctx, certB, backend, &backend, PublicationRoleCollector)
+	if e != nil || got == nil || got.PublicationID != p1.ID || got.NodeID != "node-b" {
+		t.Fatal("picked collector", got, e)
+	}
+	if v, _ := s.GetPublicationTombstone(ctx, "operator", "project", p1.ID); v.CollectorNodeID != "node-b" || v.NodeID != "node-a" {
+		t.Fatalf("retention view %+v", v)
 	}
 }

@@ -239,12 +239,59 @@ func eligibleReassignTarget(ctx context.Context, tx *sql.Tx, toNode, project str
 		}
 		return holderRefusal(HolderRefusalTargetNotHolder)
 	}
-	var reported bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_collector_reports WHERE node_id=$1 AND backend_id=$2 AND backend_config_sha256=$3 AND backend_scope=$4 AND credential_role='collector' AND reported_at>=clock_timestamp()-$5*interval '1 second')`, toNode, p.Backend.ID, p.Backend.ConfigSHA256, p.Backend.Scope, int64(PublicationCollectorReportStale/time.Second)).Scan(&reported); e != nil {
+	reported, e := collectorReported(ctx, tx, toNode, p.Backend)
+	if e != nil {
 		return e
 	}
 	if !reported {
 		return holderRefusal(HolderRefusalTargetRole)
 	}
 	return nil
+}
+
+// collectorReportSQL is true when the last collection request of node (an
+// SQL expression) is fresh and reported identity $2,$3,$4 with
+// credential_role collector (eligibility condition 2); $5 is the staleness
+// bound in seconds.
+func collectorReportSQL(node string) string {
+	return `EXISTS(SELECT 1 FROM snapshot_publication_collector_reports cr WHERE cr.node_id=` + node + ` AND cr.backend_id=$2 AND cr.backend_config_sha256=$3 AND cr.backend_scope=$4 AND cr.credential_role='collector' AND cr.reported_at>=clock_timestamp()-$5*interval '1 second')`
+}
+
+// collectorReported checks eligibility condition 2 for node and backend.
+func collectorReported(ctx context.Context, tx *sql.Tx, node string, backend PublicationBackend) (bool, error) {
+	var reported bool
+	e := tx.QueryRowContext(ctx, `SELECT `+collectorReportSQL("$1"), node, backend.ID, backend.ConfigSHA256, backend.Scope, int64(PublicationCollectorReportStale/time.Second)).Scan(&reported)
+	return reported, e
+}
+
+// CollectionSourceNotCollector is the disposition of an initial pick (S4).
+const CollectionSourceNotCollector = "source_not_collector"
+
+// initialCollector picks a new tombstone's collector under "enforce" (S4,
+// design §3.2). The source node stays the collector if it is eligible.
+// Otherwise the pick is the eligible node of the project's pool with the
+// fewest live, uncollected tombstones, ties by node ID, its holder row taken
+// FOR SHARE so a withdrawal serializes with the pick. With no eligible node
+// the source stays the collector and the tombstone strands once due. Callers
+// hold the project quota locks and the publication row, which every
+// tombstone, collection and reassignment takes before any holder row.
+func initialCollector(ctx context.Context, tx *sql.Tx, p SnapshotPublication, project string) (string, error) {
+	source, e := lockCollectorHolder(ctx, tx, p.NodeID, project, p.Backend)
+	if e != nil {
+		return "", e
+	}
+	if source {
+		if source, e = collectorReported(ctx, tx, p.NodeID, p.Backend); e != nil || source {
+			return p.NodeID, e
+		}
+	}
+	var pick string
+	e = tx.QueryRowContext(ctx, `SELECT h.node_id FROM snapshot_publication_credential_holders h JOIN nodes hn ON hn.id=h.node_id JOIN project_quotas hq ON hq.project_id=$1 AND hq.pool=hn.pool
+ WHERE h.backend_id=$2 AND h.backend_config_sha256=$3 AND h.backend_scope=$4 AND h.role='collector' AND h.revoked_at IS NULL AND h.node_id<>$6
+ AND hn.revoked_at IS NULL AND hn.state<>'Revoked' AND EXISTS(SELECT 1 FROM node_certificates hc WHERE hc.node_id=hn.id) AND `+collectorReportSQL("h.node_id")+`
+ ORDER BY (SELECT count(*) FROM snapshot_publication_tombstones x WHERE x.collector_node_id=h.node_id AND x.revoked_at IS NULL AND x.collected_at IS NULL),h.node_id LIMIT 1 FOR SHARE OF h`, project, p.Backend.ID, p.Backend.ConfigSHA256, p.Backend.Scope, int64(PublicationCollectorReportStale/time.Second), p.NodeID).Scan(&pick)
+	if errors.Is(e, sql.ErrNoRows) {
+		return p.NodeID, nil
+	}
+	return pick, e
 }

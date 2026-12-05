@@ -298,10 +298,17 @@ With `"enforce"`:
   in the last hour: start the upgraded node agent with `"role": "collector"`
   and wait for its next collection request). `source_declared_lost` stays
   allowed, toward an eligible target only.
-- **Initial collector.** Unchanged in this release: a new tombstone's
-  collector is its source node. If the source is not an eligible collector,
-  the tombstone strands with a holder reason once due, and an administrator
-  reassigns it. Choosing an eligible collector automatically is slice S4.
+- **Initial collector** (slice S4). A new tombstone's collector is its
+  source node if the source is an eligible collector. Otherwise the control
+  plane picks, once and in the delete request's transaction, the eligible
+  collector of the project's pool with the fewest live, uncollected
+  tombstones (ties by node ID). The pick is recorded in
+  `snapshot_publication_collection_assignments` with disposition
+  `source_not_collector`, the delete request's operation and its requester,
+  and `publication-retention` shows the picked node as `collector_node_id`.
+  With no eligible collector the source stays the collector and the tombstone
+  strands with a holder reason once due. A pick does not waive the
+  `transfer_reference` wait: only a revoked source does.
 - **Never a fallback.** Collection never goes to a node that is not a
   holder. With no collector holder, a delete request is still accepted, the
   tombstone waits with `no_collector_holder`, and the remote charge stays
@@ -312,7 +319,7 @@ and the nodes meant to collect; set `"role"` in their backend files; grant
 their holder rows; and check `vmctl user publication-holder list` shows them
 `consistent`. Then switch to `"enforce"` and watch the stranded gauge: a
 tombstone stranded with a holder reason names what to fix. Tombstones that
-exist when you switch are not re-assigned automatically. A fenced restore
+exist when you switch are not re-picked: reassign them. A fenced restore
 revokes every node, so under `"enforce"` every due tombstone strands until
 holders are granted to the re-enrolled nodes. Switching back to `"off"`
 restores the previous selection at once and changes no row.
