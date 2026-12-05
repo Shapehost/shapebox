@@ -694,7 +694,7 @@ The owner accepted the proposal of §4 (option B carried out as A, D as the fall
 Q1–Q6 on 2026-12-05. Q1 and Q3 were proposals in this document. The answers to Q2, Q4, Q5 and Q6,
 and the evidence rule of Q3, were the coordinator's recommendations, which the owner accepted as
 worded and may still override. The second part of Q6 was asked as a follow-up and answered
-"delete only".
+"delete only". The record is the [decisions brief, M4](../decisions-brief.md#m5-lab-track).
 
 | Question | Decision | Where it applies |
 | --- | --- | --- |
