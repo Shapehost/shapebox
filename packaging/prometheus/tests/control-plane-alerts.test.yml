@@ -155,6 +155,34 @@ tests:
         alertname: AgentsCloudCheckpointSuspendUnsettled
         exp_alerts: []
 
+  # A held suspend recovery fires while one exists (CKP-105 S2); none (0)
+  # never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_recovery_required"}'
+        values: '0x4 1x20 0x20'
+      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspending"}'
+        values: '1x44'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A failed checkpoint suspend is held for recovery"
+              description: "1 checkpoint(s) are suspend_recovery_required: the helper's probe found a residue class that cannot be aborted back to running. Every hold stays charged until an operator settles it (CKP-105)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired"
+      - eval_time: 20m
+        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        exp_alerts: []
+
   # A revocation fires once and resolves by itself: a node revoked on purpose
   # does not page forever.
   - interval: 30s

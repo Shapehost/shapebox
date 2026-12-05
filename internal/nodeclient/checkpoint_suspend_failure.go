@@ -223,6 +223,11 @@ func (c *Client) noteCheckpointSuspendFailure(ctx context.Context, s checkpointS
 // no authorize request and no helper call, so a suspend that cannot succeed
 // no longer loops every two seconds (W3″).
 func (c *Client) settleRetainedSuspend(ctx context.Context, s checkpointState, r suspendFailureRecord) error {
+	if r.Reported == "recorded" {
+		// CKP-105 follow-up S2: the CP holds the failure; the read-only
+		// probe lets it classify the residue.
+		return c.probeSuspendRecovery(ctx, s)
+	}
 	if r.Reported != "" {
 		return nil
 	}
