@@ -122,6 +122,6 @@ is reset.
 ## Status
 
 The copy-everything behaviour is recorded as [SNP-34](security/findings-register.md#snp-34).
-Its status is `accepted-risk-proposed`: the owner has **not** yet decided
-whether to accept it for beta or to require scrubbing. Until that decision,
-this page describes the current behaviour and nothing is scrubbed.
+Its status is `accepted-risk`: the owner accepted it for beta on 2026-12-05
+(decisions brief batch B, with S7), so this page describes the behaviour beta
+keeps, and nothing is scrubbed.
