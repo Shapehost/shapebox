@@ -162,13 +162,24 @@ class GuestCommandTests(unittest.TestCase):
     def test_hanging_fetch_is_stopped_inside_the_guest_and_is_transient(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
-            (root/'apt-get').write_text('#!/bin/sh\nexec sleep 60\n');(root/'apt-get').chmod(0o755)
+            # Like apt's acquire methods, the fake leaves a child behind; the in-guest
+            # timeout must stop the whole group so no fetcher outlives the attempt.
+            (root/'apt-get').write_text('#!/bin/sh\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! >"$FAKE_CHILD"\nexec sleep 60\n');(root/'apt-get').chmod(0o755)
             argv=[a.replace('/tmp/candidate-apt-source.list',str(root/'source.list')) for a in gpf.index_update_argv(self.SOURCE)]
             argv[2]=argv[2].replace(gpf.GUEST_TIMEOUT,'timeout --kill-after=1s 1s')
             started=time.monotonic()
-            done=subprocess.run(argv,env=dict(os.environ,PATH=str(root)+':'+os.environ['PATH']),capture_output=True,text=True,timeout=20)
+            done=subprocess.run(argv,env=dict(os.environ,PATH=str(root)+':'+os.environ['PATH'],FAKE_CHILD=str(root/'child')),capture_output=True,text=True,timeout=20)
             self.assertLess(time.monotonic()-started,10)
+            self.assertIn(done.returncode,gpf.TIMEOUT_EXIT_CODES)
             self.assertEqual(gpf.classify({'exit_code':done.returncode,'timed_out':False,'stdout':'','stderr':done.stderr}),'transient')
+            child=int((root/'child').read_text())
+            for _ in range(50):
+                try:os.kill(child,0)
+                except ProcessLookupError:break
+                time.sleep(0.1)
+            else:
+                os.kill(child,9)
+                self.fail('fetch child outlived the in-guest timeout')
 
 
 class FixtureWiringTests(unittest.TestCase):
@@ -181,6 +192,8 @@ class FixtureWiringTests(unittest.TestCase):
         self.assertIn("for suite in ('noble','noble-updates','noble-security'):",stage)
         self.assertIn("for component in ('main',):",stage)
         self.assertEqual(stage.count('fetch_with_retries('),2)  # index loop, archive download
+        self.assertIn('package_retry_budget=lambda:deadline-time.monotonic()>180',stage)
+        self.assertEqual(stage.count('record=package_fetches,may_retry=package_retry_budget)'),2)
         self.assertIn("fetch_with_retries(package_fetch(index_update_argv(source))",stage)
         self.assertIn("fetch_with_retries(package_fetch(download_argv('hello'))",stage)
         self.assertIn("package=execute(install_argv('hello'),package_diagnostics=True).strip()",stage)
@@ -223,7 +236,8 @@ class FixtureWiringTests(unittest.TestCase):
         self.assertEqual(progress['exec_attempts'][1]['package_stderr'],'Temporary failure resolving')
 
     def test_unknown_or_truncated_package_fetch_still_stops(self):
-        for row in (self.row(status='unknown',exit_code=None),self.row(truncated=True),self.row(exit_code=None)):
+        for row in (self.row(status='unknown',exit_code=None),self.row(status='unknown',exit_code=0),self.row(status='unknown',exit_code=-1,timed_out=True),
+                    self.row(truncated=True),self.row(exit_code=None),dict(self.row(),machine_id='b'*32)):
             with self.subTest(row=row):
                 execute,calls,_,_=self.execute_scope([row,self.row()])
                 fetch=lambda:execute(['/bin/true'],completed_result=True)
