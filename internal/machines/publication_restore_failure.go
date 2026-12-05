@@ -153,31 +153,38 @@ func (s *Store) ReportPublicationRestoreFailure(ctx context.Context, leaf *x509.
 	if slices.Contains(PublicationRestoreTerminalClasses, r.Class) {
 		v.TerminalFailures++
 	}
+	// The fifth counted failure requests the abort in this transaction and
+	// records the terminal class with the count in one row write (the table
+	// refuses a count of 5 without them).
+	var abortOperation, terminalClassArg sql.NullString
+	var terminalAtArg *time.Time
+	if v.TerminalFailures >= PublicationRestoreTerminalAttempts {
+		// The abort request is the user abort's request, made by the control
+		// plane under a key derived from the restore operation.
+		raw, _ := json.Marshal(map[string]string{"machine_id": c.MachineID})
+		hash := sha256.Sum256(raw)
+		abort, e := requestPublicationRestoreAbort(ctx, tx, m.ProjectID, c.MachineID, publicationRestoreTerminalKey(c.OperationID), raw, hash[:], c, spec)
+		if e != nil {
+			return z, e
+		}
+		abortOperation = sql.NullString{String: abort.Abort.AbortOperationID, Valid: true}
+		terminalClassArg = sql.NullString{String: r.Class, Valid: true}
+		terminalAtArg = &now
+	}
 	if !found {
-		_, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_failures(operation_id,machine_id,last_class,last_attempt_id,reports,terminal_failures,first_reported_at,last_reported_at) VALUES($1,$2,$3,$4,1,$5,$6,$6)`, c.OperationID, c.MachineID, r.Class, r.AttemptID, v.TerminalFailures, now)
+		_, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_failures(operation_id,machine_id,last_class,last_attempt_id,reports,terminal_failures,first_reported_at,last_reported_at,terminal_class,terminal_at,abort_operation_id) VALUES($1,$2,$3,$4,1,$5,$6,$6,$7,$8,$9)`, c.OperationID, c.MachineID, r.Class, r.AttemptID, v.TerminalFailures, now, terminalClassArg, terminalAtArg, abortOperation)
 	} else {
-		_, e = tx.ExecContext(ctx, `UPDATE publication_restore_failures SET last_class=$2,last_attempt_id=$3,reports=reports+1,terminal_failures=$4,last_reported_at=$5 WHERE operation_id=$1`, c.OperationID, r.Class, r.AttemptID, v.TerminalFailures, now)
+		_, e = tx.ExecContext(ctx, `UPDATE publication_restore_failures SET last_class=$2,last_attempt_id=$3,reports=reports+1,terminal_failures=$4,last_reported_at=$5,terminal_class=$6,terminal_at=$7,abort_operation_id=$8 WHERE operation_id=$1`, c.OperationID, r.Class, r.AttemptID, v.TerminalFailures, now, terminalClassArg, terminalAtArg, abortOperation)
 	}
 	if e != nil {
 		return z, e
 	}
-	if v.TerminalFailures < PublicationRestoreTerminalAttempts {
+	if !abortOperation.Valid {
 		return v, tx.Commit()
-	}
-	// The abort request is the user abort's request, made by the control
-	// plane under a key derived from the restore operation.
-	raw, _ := json.Marshal(map[string]string{"machine_id": c.MachineID})
-	hash := sha256.Sum256(raw)
-	abort, e := requestPublicationRestoreAbort(ctx, tx, m.ProjectID, c.MachineID, publicationRestoreTerminalKey(c.OperationID), raw, hash[:], c, spec)
-	if e != nil {
-		return z, e
-	}
-	if _, e = tx.ExecContext(ctx, `UPDATE publication_restore_failures SET terminal_class=$2,terminal_at=$3,abort_operation_id=$4 WHERE operation_id=$1`, c.OperationID, r.Class, now, abort.Abort.AbortOperationID); e != nil {
-		return z, e
 	}
 	v.TerminalClass, v.Terminal = r.Class, true
 	fingerprint := sha256.Sum256(leaf.Raw)
-	return v, audit.RecordAndCommit(ctx, tx, audit.Node(c.NodeID, fingerprint[:], "publication.restore.failed", audit.OutcomeAccepted).Target(m.ProjectID, c.MachineID).Operation(abort.Abort.AbortOperationID).With("restore_operation_id", c.OperationID, "class", r.Class))
+	return v, audit.RecordAndCommit(ctx, tx, audit.Node(c.NodeID, fingerprint[:], "publication.restore.failed", audit.OutcomeAccepted).Target(m.ProjectID, c.MachineID).Operation(abortOperation.String).With("restore_operation_id", c.OperationID, "class", r.Class))
 }
 
 // publicationRestoreTerminalFailureOf returns the terminal failure that
