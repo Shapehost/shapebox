@@ -377,33 +377,33 @@ func TestContractStorageFullFailsClosedAndRecoversOnRealS3(t *testing.T) {
 	deleted := env.freeFiller(t, ctx)
 	vacuumIfConfigured(t)
 	t.Logf("SNP14 freed %d filler objects", deleted)
-	var pinC string
-	attempts := 0
 	freedAt := time.Now()
-	deadline := freedAt.Add(10 * time.Minute)
-	for {
-		attempts++
-		pinC, e = c.publish(ctx, engine)
-		if e == nil || time.Now().After(deadline) {
-			break
+	// retryAfterFree republishes one identity until the provider has reclaimed
+	// enough space, at most 10 minutes after the filler deletes returned.
+	retryAfterFree := func(f fullFixture, name string) string {
+		t.Helper()
+		for attempts := 1; ; attempts++ {
+			pin, e := f.publish(ctx, engine)
+			if e == nil {
+				t.Logf("SNP14 publish %s after freeing: succeeded on attempt %d, %s after the filler deletes returned", name, attempts, time.Since(freedAt).Round(time.Second))
+				return pin
+			}
+			if time.Since(freedAt) > 10*time.Minute {
+				t.Fatalf("%s did not publish within 10 minutes after freeing space (%d attempts): %v", name, attempts, e)
+			}
+			t.Logf("SNP14 retry %s after freeing, attempt %d: classes=%s", name, attempts, errorClasses(e))
+			time.Sleep(5 * time.Second)
+			// SeaweedFS applies filer chunk deletes asynchronously, so a vacuum
+			// issued right after the deletes can find no garbage yet; repeat it.
+			vacuumIfConfigured(t)
 		}
-		t.Logf("SNP14 retry C after freeing, attempt %d: classes=%s", attempts, errorClasses(e))
-		time.Sleep(5 * time.Second)
-		// SeaweedFS applies filer chunk deletes asynchronously, so a vacuum
-		// issued right after the deletes can find no garbage yet; repeat it.
-		vacuumIfConfigured(t)
 	}
-	if e != nil {
-		t.Fatalf("C did not publish within 10 minutes after freeing space (%d attempts): %v", attempts, e)
-	}
-	t.Logf("SNP14 publish C after freeing: succeeded on attempt %d, %s after the filler deletes returned", attempts, time.Since(freedAt).Round(time.Second))
+	pinC := retryAfterFree(c, "C")
 	if e = c.restore(t, ctx, engine, pinC); e != nil {
 		t.Fatal("restore C after recovery", e)
 	}
 	if errD != nil {
-		if pinD, e = d.publish(ctx, engine); e != nil {
-			t.Fatal("D did not publish after freeing space", e)
-		}
+		pinD = retryAfterFree(d, "D")
 		if e = d.restore(t, ctx, engine, pinD); e != nil {
 			t.Fatal("restore D after recovery", e)
 		}
