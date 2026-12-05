@@ -19,13 +19,13 @@ import (
 // naturally idempotent on the server, so no local request record is kept.
 //
 //	vmctl user node-revoke --node ID --confirm ID [--reason compromised|decommission|other] [--accept-checkpoint-hold-leak]
+//	vmctl user enrollment-ticket-cancel --ticket ID --reason issuance_reply_lost|withdrawn|compromised
+//	vmctl user certificate-recovery-cancel --node ID --ticket ID --reason issuance_reply_lost|withdrawn|compromised
 //
 // node-revoke is refused (checkpoint_holds_remain) while the node still holds
 // checkpoint storage that only its receipts can release (CKP-104), unless
 // --accept-checkpoint-hold-leak is passed or the reason is compromised. The
 // control plane records an accepted leak with the revoke.
-//	vmctl user enrollment-ticket-cancel --ticket ID --reason issuance_reply_lost|withdrawn|compromised
-//	vmctl user certificate-recovery-cancel --node ID --ticket ID --reason issuance_reply_lost|withdrawn|compromised
 func userNodeAdminCommand(args []string, out io.Writer) error {
 	action := args[0]
 	f := flag.NewFlagSet("user "+action, flag.ContinueOnError)
