@@ -21,6 +21,8 @@ import (
 
 const fixtureMain = "example.test/agents"
 const fixtureLicense = "Permission is hereby granted, free of charge, to any person obtaining a copy of this software.\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND.\n"
+const fixtureProjectLicense = "Apache License\nVersion 2.0, January 2004\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n"
+const fixtureProjectNotice = "fixture project\nCopyright 2026 The fixture Authors\n"
 const fixtureGoLicense = "Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\nRedistributions of source code must retain the above copyright notice.\nRedistributions in binary form must reproduce the above copyright notice.\nNeither the name of Google LLC nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.\n"
 
 // supplyFixture provides a fake module cache, GOROOT and vendored libraries whose hashes
@@ -100,6 +102,7 @@ func fixture(t *testing.T) (Options, runner) {
 	for _, p := range packaged {
 		writeTree(t, repo, map[string]string{p.Source: "# fixture " + p.Path + "\n"})
 	}
+	writeTree(t, repo, map[string]string{"LICENSE": fixtureProjectLicense, "NOTICE": fixtureProjectNotice})
 	o := Options{Repository: repo, OutputDir: filepath.Join(root, "out"), Version: "v1.2.3", SigningKeyFile: kp}
 	run := func(ctx context.Context, name string, args, env []string, dir string) ([]byte, error) {
 		if name == "git" {
@@ -183,7 +186,7 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
-	want := []string{"THIRD_PARTY_NOTICES", "bin/control-plane", "bin/control-plane-recovery", "bin/guest-agent", "bin/node-agent", "bin/vmctl", "sbom/control-plane-recovery.spdx.json", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/vmctl.spdx.json", "share/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane.service", "share/sysusers.d/agents-cloud-control-plane.conf"}
+	want := []string{"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "bin/control-plane", "bin/control-plane-recovery", "bin/guest-agent", "bin/node-agent", "bin/vmctl", "sbom/control-plane-recovery.spdx.json", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/vmctl.spdx.json", "share/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane.service", "share/sysusers.d/agents-cloud-control-plane.conf"}
 	for _, entry := range want {
 		h, e := tr.Next()
 		if e != nil {
@@ -199,6 +202,9 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 		data, _ := io.ReadAll(tr)
 		if strings.HasPrefix(entry, "share/") && !strings.HasPrefix(string(data), "# fixture "+entry) {
 			t.Fatal("packaged file content mismatch")
+		}
+		if entry == "LICENSE" && string(data) != fixtureProjectLicense || entry == "NOTICE" && string(data) != fixtureProjectNotice {
+			t.Fatal("project licence file content mismatch")
 		}
 		if entry == "bin/vmctl" {
 			comp, _ := os.ReadFile(a.Companion)

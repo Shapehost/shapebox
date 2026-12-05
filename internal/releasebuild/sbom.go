@@ -181,7 +181,11 @@ func licenseComment(c *component) string {
 }
 
 // buildSBOM renders the deterministic SPDX 2.3 document for one shipped binary.
-func buildSBOM(version, commit string, b binaryInfo, inv *inventory) ([]byte, error) {
+// licenseID is the project's own licence, recognized in the shipped LICENSE: it is the
+// binary package's declared licence. The concluded licence stays NOASSERTION because
+// the binary also links the components below under their own licences. A component's
+// declared licence is NOASSERTION unless its provenance records one (noVNC: MPL-2.0).
+func buildSBOM(version, commit, licenseID string, b binaryInfo, inv *inventory) ([]byte, error) {
 	rootID := "SPDXRef-Package-" + idUnsafe.ReplaceAllString(b.Name, "-")
 	doc := spdxDocument{
 		SPDXVersion: "SPDX-2.3", DataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT",
@@ -199,9 +203,9 @@ func buildSBOM(version, commit string, b binaryInfo, inv *inventory) ([]byte, er
 	doc.Packages = append(doc.Packages, spdxPackage{
 		Name: "bin/" + b.Name, SPDXID: rootID, VersionInfo: version, DownloadLocation: noAssertion,
 		Checksums:        []spdxChecksum{{"SHA256", b.SHA256}},
-		LicenseConcluded: noAssertion, LicenseDeclared: noAssertion, CopyrightText: noAssertion,
+		LicenseConcluded: noAssertion, LicenseDeclared: licenseID, CopyrightText: noAssertion,
 		SourceInfo: fmt.Sprintf("Go main module %s built from source commit %s with %s (CGO disabled, trimpath).", b.MainPath, commit, b.GoVersion),
-		Comment:    fmt.Sprintf("Shipped binary, %d bytes. The project's own license has not been declared in the repository.", b.Size),
+		Comment:    fmt.Sprintf("Shipped binary, %d bytes. The project's own source is licensed %s (LICENSE and NOTICE at the archive root); the components below keep their own licences.", b.Size, licenseID),
 	})
 	for _, c := range inv.perBinary[b.Name] {
 		id := spdxID("Component", c)
@@ -209,6 +213,9 @@ func buildSBOM(version, commit string, b binaryInfo, inv *inventory) ([]byte, er
 			Name: c.Name, SPDXID: id, VersionInfo: c.Version, DownloadLocation: noAssertion, FilesAnalyzed: false,
 			LicenseConcluded: noAssertion, LicenseDeclared: noAssertion, CopyrightText: noAssertion,
 			Comment: licenseComment(c),
+		}
+		if c.Declared != "" {
+			p.LicenseDeclared = c.Declared
 		}
 		if c.Source != "" {
 			p.DownloadLocation = c.Source
