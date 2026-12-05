@@ -51,7 +51,7 @@ type fakeHost struct {
 	recoverBin []string // the vmctl paths step 03 executed, in order
 	// wsDrained, when set, is plan's workspace drain (the real verifier
 	// in TestR4DrainsPassOnPublishedREVS5Store); nil: wsErr.
-	wsDrained func() error
+	wsDrained  func() error
 	reloads    int
 	sshReloads int
 	resets     map[string]int
