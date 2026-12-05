@@ -39,6 +39,9 @@ func writeTransitionDrainStarted(t *testing.T, m *PersistentManager, s SuspendRe
 	status.StartedAt = s.Manifest.CreatedAt.Add(-1)
 	status.RuntimeProfile = &s.Manifest.Resources
 	status.RuntimeProfileSHA256 = s.Manifest.Resources.SHA256()
+	// The lineage's own shape limits, as the helper's start record carries
+	// them (observationFixture's are the default shape's).
+	status.Evidence.CgroupLimits = runtimeCgroupLimits(s.Manifest.Resources)
 	dir, err := checkpointDirectory(m.p.Workspace, "persistent")
 	if err != nil {
 		t.Fatal(err)
