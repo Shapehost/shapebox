@@ -432,7 +432,7 @@ surfaces. They do not change a threat row.
 | Request-limit defaults, the 50 % node relay share, refusing untrusted forwarding headers | [Request limits](../operator/request-limits.md); B1 request-flood row | Confirmation; untuned defaults |
 | Preview gateway defaults, the direct-peer key, the anonymous burst of 120, the reserve disclosure | B8 D row; B1 throttling row | Confirmation; previews only if they are in beta scope ([SEC-08](findings-register.md#sec-08)) |
 
-The reviewer is also asked to confirm the 49 `accepted-risk-proposed` rows and
+The reviewer is also asked to confirm the 51 `accepted-risk-proposed` rows and
 the security-design questions that wait on a review: the reboot contract Q1–Q11,
 CKP-10 Q3, Q5, Q6 and Q8, and the audit-log questions (decisions brief G3, S5
 and K8). The [reviewer packet](reviewer-packet.md) lists them.
