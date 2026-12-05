@@ -693,11 +693,13 @@ func TestArtifactManifestBound(t *testing.T) {
 			reason = verr.Error()
 		}
 		row := map[string]any{"references": n, "seed_s": seedS, "collect_s": collectS, "collect_alloc_mib": float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20),
-			"backup_write_s": writeS, "artifacts_json_bytes": info.Size(), "artifacts_json_bytes_per_ref": float64(info.Size()) / float64(n), "document_cap_bytes": maxDocumentBytes,
+			"backup_write_s": writeS, "artifacts_json_bytes": info.Size(), "artifacts_json_bytes_per_ref": float64(info.Size()) / float64(n), "document_cap_bytes": maxArtifactsDocumentBytes,
 			"verify_backup_s": verifyS, "verify_backup_alloc_mib": float64(vb1.TotalAlloc-vb0.TotalAlloc) / (1 << 20), "verify_backup_ok": verr == nil, "verify_backup_refusal": reason, "verified_references": len(v.Artifacts.References)}
 		fmt.Printf("ARTIFACT-BOUND %s\n", mustJSON(row))
-		if (info.Size() <= maxDocumentBytes) != (verr == nil) {
-			t.Errorf("%d references: artifacts.json %d bytes, VerifyBackup error %v", n, info.Size(), verr)
+		// OPS-40: the read bound is derived from the write bound, so every
+		// count backup collects verifies.
+		if _, err := encodeArtifacts(set); err != nil || info.Size() > maxArtifactsDocumentBytes || verr != nil {
+			t.Errorf("%d references: artifacts.json %d bytes (bound %d), encode error %v, VerifyBackup error %v", n, info.Size(), maxArtifactsDocumentBytes, err, verr)
 		}
 		db.Close()
 		if _, err = admin.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
@@ -706,27 +708,27 @@ func TestArtifactManifestBound(t *testing.T) {
 	}
 }
 
-// TestArtifactManifestBoundIdentifierLength brackets the reference count at
-// which artifacts.json outgrows the VerifyBackup cap for the shortest and the
-// longest identifiers the reference validation accepts. It needs no database
-// or store: references are built directly and written as backup writes them.
-// Even the shortest identifiers cannot reach maxArtifactReferences.
+// TestArtifactManifestBoundIdentifierLength writes artifacts.json for the
+// shortest and the longest identifiers the reference validation accepts, at
+// the counts where it crossed the old 64 MiB read cap (about 68,000 and 47,500)
+// and at maxArtifactReferences. Since OPS-40 the read bound is derived from the
+// write bound, so every count verifies. It needs no database or store:
+// references are built directly and written as backup writes them.
 func TestArtifactManifestBoundIdentifierLength(t *testing.T) {
 	half := snapshotexport.MaxLogicalBytes / 2
 	for _, c := range []struct {
-		name               string
-		project, backend   string
-		scope, format      string
-		version            int
-		diskBytes          int64
-		counts             []int
-		wantOK, wantRefuse int
+		name             string
+		project, backend string
+		scope, format    string
+		version          int
+		diskBytes        int64
+		counts           []int
 	}{
 		// 128-character project and backend IDs, the longest scope and format,
 		// 12-digit disk sizes (root + data = MaxLogicalBytes).
-		{"longest", strings.Repeat("p", 128), strings.Repeat("b", 128), "independent_unqualified", snapshotexport.FormatV2, snapshotexport.VersionV2, half, []int{47000, 48000}, 47000, 48000},
+		{"longest", strings.Repeat("p", 128), strings.Repeat("b", 128), "independent_unqualified", snapshotexport.FormatV2, snapshotexport.VersionV2, half, []int{47000, 48000, maxArtifactReferences}},
 		// 1-character IDs, the shortest scope and format, 1-byte disks.
-		{"shortest", "p", "b", "local", snapshotexport.Format, snapshotexport.Version, 1, []int{68000, 69000, maxArtifactReferences}, 68000, 69000},
+		{"shortest", "p", "b", "local", snapshotexport.Format, snapshotexport.Version, 1, []int{68000, 69000, maxArtifactReferences}},
 	} {
 		for _, n := range c.counts {
 			refs := make([]ArtifactReference, n)
@@ -745,15 +747,9 @@ func TestArtifactManifestBoundIdentifierLength(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, verr := VerifyBackup(dir)
-			fmt.Printf("ARTIFACT-BOUND-IDS %s\n", mustJSON(map[string]any{"case": c.name, "references": n, "artifacts_json_bytes": info.Size(), "bytes_per_ref": float64(info.Size()) / float64(n), "document_cap_bytes": maxDocumentBytes, "verify_backup_ok": verr == nil}))
-			if (info.Size() <= maxDocumentBytes) != (verr == nil) {
-				t.Errorf("%s %d: artifacts.json %d bytes, VerifyBackup error %v", c.name, n, info.Size(), verr)
-			}
-			if n == c.wantOK && verr != nil {
-				t.Errorf("%s %d: expected VerifyBackup to accept, got %v", c.name, n, verr)
-			}
-			if n >= c.wantRefuse && (verr == nil || !strings.Contains(verr.Error(), "artifacts.json is malformed")) {
-				t.Errorf("%s %d: expected the artifacts.json refusal, got %v", c.name, n, verr)
+			fmt.Printf("ARTIFACT-BOUND-IDS %s\n", mustJSON(map[string]any{"case": c.name, "references": n, "artifacts_json_bytes": info.Size(), "bytes_per_ref": float64(info.Size()) / float64(n), "document_cap_bytes": maxArtifactsDocumentBytes, "verify_backup_ok": verr == nil}))
+			if info.Size() > maxArtifactsDocumentBytes || verr != nil {
+				t.Errorf("%s %d: artifacts.json %d bytes (bound %d), VerifyBackup error %v", c.name, n, info.Size(), maxArtifactsDocumentBytes, verr)
 			}
 		}
 	}

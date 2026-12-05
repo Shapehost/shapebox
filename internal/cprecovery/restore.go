@@ -104,13 +104,18 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	if err = exactMigrations(v.Manifest.Migrations.Rows); err != nil || !sameMigrations(migrationState(v.Manifest.Migrations.Rows), v.Manifest.Migrations) {
 		return v, refuse("verify_backup", "backup migrations do not match this release")
 	}
-	for name, dst := range map[string]any{inventoryFile: &v.Inventory, artifactsFile: &v.Artifacts} {
-		raw, err := readProtected(filepath.Join(dir, name), maxDocumentBytes)
-		if err != nil || strictJSON(raw, dst) != nil {
-			return v, refuse("verify_backup", name+" is malformed")
-		}
+	raw, err = readProtected(filepath.Join(dir, inventoryFile), maxDocumentBytes)
+	var tooLarge *DocumentTooLargeError
+	if errors.As(err, &tooLarge) {
+		return v, refuseErr("verify_backup", err)
 	}
-	if err = v.Artifacts.validate(); err != nil || len(v.Artifacts.References) != v.Manifest.Artifacts.References {
+	if err != nil || strictJSON(raw, &v.Inventory) != nil {
+		return v, refuse("verify_backup", inventoryFile+" is malformed")
+	}
+	if v.Artifacts, err = readArtifacts(filepath.Join(dir, artifactsFile)); err != nil {
+		return v, refuseErr("verify_backup", err)
+	}
+	if len(v.Artifacts.References) != v.Manifest.Artifacts.References {
 		return v, refuse("verify_backup", "artifact manifest is malformed")
 	}
 	return v, nil
