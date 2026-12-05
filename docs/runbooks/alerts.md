@@ -699,10 +699,47 @@ slices S2–S5). Nothing retries it and every hold stays charged.
    `helper probe rejected`.
 2. Do not restart the helper to "unstick" it: the VMM dies with the helper
    (the guest's RAM is lost) and the case becomes owner-lost.
-3. Record the evidence and escalate. Until the recovery slices ship, the
-   only exits are the ones the [design](../design/checkpoint-post-pause-recovery.md)
+3. Since slice S2 a node that advertises `checkpoint_suspend_recovery` asks
+   for a read-only probe once the failure is recorded. Its class shows as
+   `suspend_observation` in `vmctl user checkpoint`; the node journal logs
+   `checkpoint_suspend_recovery_probe` with the outcome and class, and the
+   helper journal the same event. `running_unpublished` and
+   `paused_unpublished` stay `suspending` (the abort, slices S3–S4, is not
+   built yet); every other class moves the checkpoint to
+   `suspend_recovery_required` (see below).
+4. Record the evidence and escalate. Until the abort ships, the only exits
+   are the ones the [design](../design/checkpoint-post-pause-recovery.md)
    lists for W3″ (installation teardown); silence the alert with an expiry
    once escalated.
+
+### AgentsCloudCheckpointSuspendRecoveryRequired
+
+A checkpoint is `suspend_recovery_required`
+([CKP-105](../security/findings-register.md#ckp-105), slice S2): the helper's
+read-only probe of a suspend that failed after its durable intent found a
+residue class that can never be aborted back to running. The machine is
+observed `recovery_required`; every hold, reservation and the suspend
+operation stay as they were, and the node stops delivering the checkpoint.
+
+1. Read the class: `suspend_observation.class` in
+   `vmctl user checkpoint --checkpoint <id>`. The full observation (residue by
+   name, device and inode; store trace; runtime identity) is the control
+   plane's `machine_checkpoints.suspend_observation` record.
+2. By class (owner decisions of 2026-12-05, design §8):
+   - `owner_lost` (R4): the guest's RAM is gone. The residue disposal is a
+     platform-operator action (slice S5, not built yet); afterwards the
+     machine leaves service only by delete, and the tenant recreates it.
+   - `publication_traced` (R2): a partial publication exists. It goes to the
+     CKP-10 operator disposal
+     ([damaged recovery](../design/checkpoint-damaged-recovery.md)).
+   - `source_exited` (R3): the capture was published and the source exited,
+     but the receipt was lost. A later slice lets the helper roll forward and
+     rebuild the receipt from the store's ownership proof.
+   - `unclassifiable`: the helper found a record or object it cannot account
+     for. Inspect the owner's `persistent-checkpoints/` journal and the jail
+     before anything else.
+3. Do not restart the helper or delete files by hand. Record the evidence and
+   escalate; silence the alert with an expiry once escalated.
 
 ### AgentsCloudRevokedNodeHoldsCharged
 

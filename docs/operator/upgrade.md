@@ -524,6 +524,26 @@ maintenance pass, 30 days after each record ended unless
 against the upgraded database. It was proposed as `0087` and renumbered after
 #850 took that number.
 
+Migration `0089` (read-only probe of a failed checkpoint suspend, register
+CKP-105 follow-up slice S2,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md)) adds the
+checkpoint state `suspend_recovery_required` to the `machine_checkpoints`
+state CHECK and to the unique `machine_checkpoint_active` index (it is
+rebuilt), two nullable `jsonb` columns of at most 65,536 bytes,
+`suspend_probe` and `suspend_observation`, three CHECKs (a probe needs a
+recorded suspend failure, an observation needs a probe, and the held state
+needs a held observation class) and a `BEFORE UPDATE` row trigger,
+`checkpoint_suspend_observation_guard`, that refuses clearing either column,
+any change of a held observation or its probe, and any change of an
+observation once the checkpoint left `suspending` (SQLSTATE `23514`). It
+rewrites no row. An older control plane cannot start against the upgraded
+database. Upgrade the control plane before the node agents: a node advertises
+the heartbeat capability `checkpoint_suspend_recovery` and the control plane
+issues a probe only to such a node; an older control plane answers the new
+node routes 404 and the node drops them. The helper route
+`checkpoints/suspend-recovery-probe` is new: an older helper answers 404 and
+the node logs `helper_unavailable`; nothing changes on the host either way.
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding
