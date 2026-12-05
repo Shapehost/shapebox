@@ -45,6 +45,21 @@ counted, not listed. The backup **references** object-store artifacts; it does
 not copy them. Durability of the object store itself (replication, versioning,
 retention) is outside this tool and is part of D-05.
 
+A backup lists at most 100,000 restorable publications. Every reader of
+`artifacts.json` (`verify-backup`, `restore`, the scheduled run and unseal)
+accepts the largest file that many references can produce with the longest
+identifiers, about 141 MB, so any backup `backup` completes can also be
+verified and restored ([OPS-40](../security/findings-register.md#ops-40));
+`restore` and `verify-backup` may hold several hundred MiB of memory for it at
+that size. `backup` reads `artifacts.json` back with the same reader before it
+writes `manifest.json`. More than 100,000 restorable publications fail the
+backup at `artifact_manifest`; a file the reader would refuse fails it at
+`seal` with "backup wrote an artifacts.json that verify-backup and restore
+cannot read back"; a scheduled run reports either as a failure at stage
+`backup`. A refused file says `artifacts.json is too large: N bytes exceeds
+the M-byte limit` when only its size is wrong and `artifacts.json is
+malformed` otherwise.
+
 Not exported, by design: dashboard TLS and preview TLS keys, the OIDC client
 secret and database credentials are installation-specific and are issued
 afresh for the target installation. The product has no snapshot/data

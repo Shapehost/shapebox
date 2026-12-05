@@ -90,7 +90,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   cliff as its own finding,
   [OPS-36](../security/findings-register.md#ops-36) (high, open).
 - **Restored installations.** A fenced restore installs the **source's private keys** on the
-  target (`internal/cprecovery/restore.go:396-404`), and the startup gate requires the loaded
+  target (`internal/cprecovery/restore.go:401-409`), and the startup gate requires the loaded
   keys to equal them (`internal/cprecovery/receipt.go:121-133`). The two installations then
   share both authorities for as long as both exist. The node CA copy is the lesser risk: the
   CP also requires each certificate's fingerprint and serial in its own database
@@ -206,9 +206,9 @@ without a restart would therefore keep the generation, the checkpoints and the q
 | The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:42-46`, `:173-215` |
 | Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:176`, `:207`; `docs/runbooks/control-plane-backup-schedule.md:22` |
 | Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:276-278` |
-| A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:159-160` |
-| Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:216-242` |
-| After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:396-404` |
+| A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:164-165` |
+| Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:221-247` |
+| After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:401-409` |
 | The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41`, `:121-133`; `cmd/control-plane/main.go:149-156` |
 | The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:212-218`, `:268-270` |
 
@@ -531,7 +531,7 @@ as §2.7. `cutover` needs the CP restart with K2 as `execution_signing_key_file`
 
 After a fenced restore, two databases hold the same node IDs, and two hosts hold the same
 private keys (§1.4). Fencing revokes nodes **in the target's database only**
-(`internal/cprecovery/restore.go:216-242`). The original's nodes still trust the original's keys, which are now
+(`internal/cprecovery/restore.go:221-247`). The original's nodes still trust the original's keys, which are now
 also on the target. A cloned installation, a database and key files copied outside the tool,
 is the same case without a receipt.
 
@@ -552,7 +552,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
 - **Keys stage.** In fenced mode the restore reads the manifest's public `KeyIdentity` and
   does not open the bundle. It then generates a fresh CA (`nodepki.CreateCA`) and execution
   key (`executiongrant.GenerateKey`) into the target's configured paths, `0600`, created
-  exclusively, after the fencing commit (the same place as `internal/cprecovery/restore.go:396-404` today).
+  exclusively, after the fencing commit (the same place as `internal/cprecovery/restore.go:401-409` today).
   `--node-ca-dir` and `--execution-key-file` accept pre-generated material, for custody
   that wants keys made elsewhere.
 - **Verification-only history.** The source execution public key is written into the target
@@ -564,7 +564,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   So the restore takes `--source-execution-key compromised`, and then the source's retained
   records fail closed.
 - **Nodes, in-flight commands and the startup gate.** Fenced mode already revokes every node
-  and retires every certificate in the target (`internal/cprecovery/restore.go:233-242`).
+  and retires every certificate in the target (`internal/cprecovery/restore.go:238-247`).
   The target can neither deliver to nor authenticate a source node, whatever keys it holds.
   Fresh keys change nothing for those nodes. They keep serving the original, which still
   holds its own keys, so grants it has in flight stay valid there. A host moves to the
