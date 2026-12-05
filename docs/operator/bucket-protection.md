@@ -142,13 +142,34 @@ The grant already allowed an unprefixed listing, so the fallback needs no
 extra permission. It can show the sweeping node the key names of other
 prefixes' in-flight uploads in the same bucket.
 
-**This needs a product change before it can be deployed.** The control plane
-must hand collections only to nodes that hold the collector credential (there
-is no such record today). Until then, a node without delete permission that is
-given a collection fails safely: collection stops with the tombstone retained
-(`ErrRetained`/`ErrUnavailable`, never a partial unpinned deletion). The
-failure shows up as `agents_cloud_node_worker_errors_total{worker="publication"}`
-and eventually `AgentsCloudPublicationTombstonesStranded`.
+**Deploy it in this order.** The control plane hands collections only to
+nodes recorded as holding the collector credential once
+`publication_collector_holders` is `"enforce"`
+([credential holders](publications.md#credential-holders),
+[enforcement](publications.md#enforcement)):
+
+1. Upgrade the control plane, `control-plane-recovery` and every node agent.
+2. In each collector node's backend file set `"role": "collector"`, and in
+   every other node's `"role": "publisher"`. A publisher then skips the stale
+   multipart sweep, so its credential may omit the multipart permissions.
+3. Grant the holder rows
+   (`vmctl user publication-holder grant --node NODE --role collector|publisher`)
+   and wait until `vmctl user publication-holder list` shows each live row
+   `consistent`.
+4. Set `"publication_collector_holders": "enforce"` and restart the control
+   plane. Check `agents_cloud_publication_tombstones_stranded`: a holder reason
+   names a node to fix, and tombstones whose collector (their source node) is
+   a publisher must be reassigned to a collector holder. The initial collector
+   is still the source node in this release (design slice S4).
+5. Only then narrow the credentials to the policies below.
+
+If a node without delete permission is still given a collection (with
+`"off"`, or a wrong holder row), it fails safely: collection stops with the
+tombstone retained (`ErrRetained`/`ErrUnavailable`, never a partial unpinned
+deletion). The failure shows up as
+`agents_cloud_node_worker_errors_total{worker="publication"}` and eventually
+`AgentsCloudPublicationTombstonesStranded`. Going back to `"off"` needs the
+full credential on every node that may be handed a collection.
 
 The examples below use AWS IAM syntax with placeholders `BUCKET`, `PREFIX`
 (the destination `prefix`) and `ACCOUNT`. Other providers differ; qualifying
