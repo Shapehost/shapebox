@@ -330,6 +330,35 @@ row, if any), `collector_reported_role` (the role it last reported) and
 `collector_holders` (live `collector` holders of the identity on non-revoked
 nodes of the project's pool, shown also when it is `0`). These are evidence only.
 
+### Credential rotation report
+
+Slice S5. Revoking a node does not revoke its bucket credential at the
+provider: the credential stays valid until someone rotates it. Every holder
+row of a revoked node whose credential is not recorded as rotated is
+**rotation due**, whether the row is live (a fenced restore revokes nodes
+without withdrawing their rows) or was withdrawn with the node.
+
+```sh
+vmctl user publication-holder list --rotation-due [--node NODE]
+vmctl user publication-holder rotated --holder HOLDER_ID --confirm HOLDER_ID
+```
+
+- Every row of `list` carries `rotation_due`; `--rotation-due`
+  (`GET /v1/publication-credential-holders?rotation_due=true`) lists only
+  those rows. The gauge `agents_cloud_publication_credential_rotation_due`
+  counts them.
+- After rotating (or deleting) the credential at the provider, record it with
+  `rotated` (`POST /v1/publication-credential-holders/rotated`). It refuses a
+  row whose node is not revoked (`409 node_not_revoked`), and an unknown row
+  (`409 holder_not_found`). A repeat answers `"replayed": true`. Each mark
+  records `publication.holder.rotated` ([audit](audit.md)). A mark is written
+  once and never cleared.
+- The report is for administrators only. It is not shown in
+  `publication-retention`, which project members read.
+- It is a report: it blocks nothing, and no alert fires. Who rotates, how
+  quickly, and whether a due rotation should block anything is an open human
+  question (design §7 Q3).
+
 ## Node publication journal retention
 
 A node keeps one journal record per publication it was handed. Until this

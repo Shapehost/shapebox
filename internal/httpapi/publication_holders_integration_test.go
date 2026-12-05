@@ -142,3 +142,79 @@ func TestPublicationCredentialHolderRoutes(t *testing.T) {
 		t.Fatal("repeated withdrawal")
 	}
 }
+
+// SNP-06/SNP-13 S5: the rotation report is administrator-only. The listing
+// accepts rotation_due=true (alone or with node), strictly; the rotated
+// route refuses a node that is not revoked, marks a revoked node's row once
+// and repeats as a replay.
+func TestPublicationCredentialRotationRoutes(t *testing.T) {
+	f := newAuthzFixture(t)
+	call := func(method, path, body, session string) authzResult {
+		q := authzRequest{method: method, path: path, body: body, session: session}
+		if method != "GET" {
+			q.origin, q.contentType, q.csrf = authzOrigin, "application/json", auth.CSRF(session)
+		}
+		return f.do(t, q)
+	}
+	admin, owner := f.admin.token, f.owner.token
+	f.h.publicationBackend = machines.PublicationBackend{ID: "lab", ConfigSHA256: strings.Repeat("a", 64), Scope: "local", Enabled: true}
+	var granted struct {
+		Holder   machines.PublicationCredentialHolder `json:"holder"`
+		Replayed bool                                 `json:"replayed"`
+	}
+	decodeInto := func(r authzResult) {
+		t.Helper()
+		granted.Holder, granted.Replayed = machines.PublicationCredentialHolder{}, false
+		if r.status != 200 || json.Unmarshal([]byte(r.body), &granted) != nil {
+			t.Fatal(r)
+		}
+	}
+	decodeInto(call("POST", "/v1/publication-credential-holders", `{"node_id":"node-a","role":"collector"}`, admin))
+	id := granted.Holder.ID
+	if granted.Holder.RotationDue {
+		t.Fatal("live node's row due")
+	}
+	rotated := `{"holder_id":"` + id + `"}`
+	for _, c := range []struct {
+		method, path, body, session string
+		status                      int
+		want                        string
+	}{
+		{"GET", "/v1/publication-credential-holders?rotation_due=true", "", owner, 403, `{"error":"unauthorized"}`},
+		{"POST", "/v1/publication-credential-holders/rotated", rotated, owner, 403, `{"error":"unauthorized"}`},
+		{"GET", "/v1/publication-credential-holders?rotation_due=true", "", admin, 200, `{"holders":[],"truncated":false}`},
+		{"GET", "/v1/publication-credential-holders?rotation_due=true&node=node-a", "", admin, 200, `{"holders":[],"truncated":false}`},
+		{"GET", "/v1/publication-credential-holders?rotation_due=false", "", admin, 400, `{"error":"invalid_request"}`},
+		{"GET", "/v1/publication-credential-holders?rotation_due=1", "", admin, 400, `{"error":"invalid_request"}`},
+		{"GET", "/v1/publication-credential-holders/rotated?rotation_due=true", "", admin, 400, `{"error":"query_not_supported"}`},
+		{"POST", "/v1/publication-credential-holders/rotated?rotation_due=true", rotated, admin, 400, `{"error":"query_not_supported"}`},
+		{"GET", "/v1/publication-credential-holders/rotated", "", admin, 405, ""},
+		{"POST", "/v1/publication-credential-holders/rotated", `{}`, admin, 400, `{"error":"invalid_request"}`},
+		{"POST", "/v1/publication-credential-holders/rotated", `{"holder_id":"` + strings.Repeat("f", 32) + `"}`, admin, 409, `{"error":"holder_not_found"}`},
+		{"POST", "/v1/publication-credential-holders/rotated", rotated, admin, 409, `{"error":"node_not_revoked"}`},
+	} {
+		got := call(c.method, c.path, c.body, c.session)
+		if got.status != c.status || (c.want != "" && strings.TrimSpace(got.body) != c.want) {
+			t.Errorf("%s %s: %s, want %d %s", c.method, c.path, got, c.status, c.want)
+		}
+	}
+	if _, e := f.db.ExecContext(f.ctx, `UPDATE nodes SET state='Revoked',revoked_at=clock_timestamp() WHERE id='node-a'`); e != nil {
+		t.Fatal(e)
+	}
+	var list machines.PublicationHolderList
+	got := call("GET", "/v1/publication-credential-holders?rotation_due=true", "", admin)
+	if got.status != 200 || json.Unmarshal([]byte(got.body), &list) != nil || len(list.Holders) != 1 || list.Holders[0].ID != id || !list.Holders[0].RotationDue {
+		t.Fatal("rotation due listing", got)
+	}
+	decodeInto(call("POST", "/v1/publication-credential-holders/rotated", rotated, admin))
+	if granted.Replayed || granted.Holder.RotatedAt == nil || granted.Holder.RotatedBy != f.admin.id || granted.Holder.RotationDue {
+		t.Fatalf("rotated %+v", granted)
+	}
+	decodeInto(call("POST", "/v1/publication-credential-holders/rotated", rotated, admin))
+	if !granted.Replayed {
+		t.Fatal("repeated rotated")
+	}
+	if got = call("GET", "/v1/publication-credential-holders?rotation_due=true", "", admin); strings.TrimSpace(got.body) != `{"holders":[],"truncated":false}` {
+		t.Fatal("rotated row still due", got)
+	}
+}

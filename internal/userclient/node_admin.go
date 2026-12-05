@@ -196,11 +196,19 @@ func (c *Client) CutOverNodeCA(ctx context.Context) (json.RawMessage, error) {
 }
 
 // PublicationHolders lists publication credential holder rows (SNP-06/SNP-13
-// S1), optionally of one node, with each node's last reported role.
-func (c *Client) PublicationHolders(ctx context.Context, node string) (json.RawMessage, error) {
-	path := "/v1/publication-credential-holders"
+// S1), optionally of one node and optionally only the rows whose credential
+// rotation is due (S5), with each node's last reported role.
+func (c *Client) PublicationHolders(ctx context.Context, node string, rotationDue bool) (json.RawMessage, error) {
+	q := url.Values{}
 	if node != "" {
-		path += "?node=" + url.QueryEscape(node)
+		q.Set("node", node)
+	}
+	if rotationDue {
+		q.Set("rotation_due", "true")
+	}
+	path := "/v1/publication-credential-holders"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
 	}
 	data, _, e := c.request(ctx, path, "GET", nil, true)
 	return data, e
@@ -229,5 +237,16 @@ func (c *Client) RevokePublicationHolder(ctx context.Context, holder string) (js
 		return nil, e
 	}
 	data, _, e := c.request(ctx, "/v1/publication-credential-holders/revoke", "POST", body, true)
+	return data, e
+}
+
+// RotatedPublicationHolder records that the bucket credential behind one
+// holder row of a revoked node has been rotated (S5).
+func (c *Client) RotatedPublicationHolder(ctx context.Context, holder string) (json.RawMessage, error) {
+	body, e := json.Marshal(map[string]string{"holder_id": holder})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/publication-credential-holders/rotated", "POST", body, true)
 	return data, e
 }
