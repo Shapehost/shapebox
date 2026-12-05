@@ -11,7 +11,7 @@ base. Two (TST-015, TST-025) have a fixing commit already in the base. TST-012 m
 mechanism of a fix in the base, but its original log is not in the repository, so the match is
 by mechanism, not by log line. The other two (TST-003, TST-030) do not reproduce in a 4 GiB
 container; the cause of TST-030 is not confirmed. The sweep found one new flaky test, registered as
-[TST-136](../security/findings-register.md#tst-136).
+[TST-136](../security/findings-register.md#tst-136) and fixed in the review of this PR.
 
 ## Environment
 
@@ -36,7 +36,7 @@ container; the cause of TST-030 is not confirmed. The sweep found one new flaky 
 | TST-015 | `tstrep-mach` | same run: `TestOrdinaryResumeRecoveryDeliveryRetainsHistoryAndRequiresIssuedGrant` `-count=15` | 15 of 15 pass, 36.0–36.2 s | as above |
 | TST-015, TST-025 | `tstrep-sib` | PostgreSQL, the whole `./internal/machines` package, `-race -tags integration`, once (the full-package run under which the rows' failures were seen) | 509 pass, 0 fail, 2 skip, 1229 s | 530 MiB / 310 MiB |
 | TST-015 | `tstrep-node` | `-race` `TestOrdinaryCleanupExplicitRepairPreservesPriorIntents` `-count=20` | 20 of 20 pass, 12.4–14.1 s each (102 s alone in November) | 1607 MiB (build) / 1404 MiB |
-| TST-015 | `tstrep-node` | the full `./internal/nodeclient` package, `-race`, once (in November it did not finish in 40 minutes) | completes in 2157 s; one unrelated failure, see [TST-136](#new-flaky-test-tst-136) | 755 MiB / 533 MiB at run time |
+| TST-015 | `tstrep-node` | the full `./internal/nodeclient` package, `-race`, once (in November it did not finish in 40 minutes) | completes in 2157 s; one unrelated failure, see [TST-136](#new-flaky-test-tst-136-fixed-in-this-pr) | 755 MiB / 533 MiB at run time |
 | TST-015, TST-012 | `tstrep-http` | PostgreSQL, the whole `./internal/httpapi` package, `-race -tags integration`, twice | 2 of 2 PASS | not recorded (sampler output went to the test log) |
 | TST-030 | `tstrep-http` | `TestAuthorizationMatrixEveryBrowserAndNodeRoute` and `TestOversizedBodiesNeverReadPastBound` in one `-race` run, `-count=30` | 30 + 30 pass, 0 fail, 386 s | 1056 MiB / 817 MiB |
 | TST-012 | `tstrep-http` | `TestTerminalGatewayNaturalEndDrainsOutputBeforeClosingMetadata` and `TestHTTPTestSchemaDropTerminatesStragglingPoolTransactions`, `-race`, `-count=50` | 50 + 50 pass, no `deadlock` in the output | 441 MiB / 235 MiB |
@@ -100,7 +100,7 @@ integration run at 50 s. A test binary killed by a signal prints `FAIL` with no 
 line, and the filtered output would have hidden the `signal: killed` line. The largest peak of
 that pair here is 1.0 GiB.
 
-## New flaky test (TST-136)
+## New flaky test (TST-136, fixed in this PR)
 
 `TestSiblingFamiliesSettleLostResponseByOneLookup` (CKP-100,
 `internal/nodeclient/lost_response_ckp100_test.go`) failed once in the full nodeclient `-race`
@@ -113,7 +113,7 @@ lost_response_ckp100_test.go:191: durable receipt not adopted after lost respons
 ```
 
 Cause, read from the code: the fixture CP gives every execution an authority window of 300 ms
-(`lost_response_ckp100_test.go:142`, `n.grantUntil = now.Add(300 * time.Millisecond)`). In the
+(`lost_response_ckp100_test.go:142` at `9da9d1c6`, `n.grantUntil = now.Add(300 * time.Millisecond)`; line 154 after the fix). In the
 `lost_after_receipt` mode the fake helper stamps its receipt with `time.Now()` when the node calls
 execute, and the response is lost. The node then looks up the receipt and accepts it only through
 `TransitionCollectExecution.AcceptsResult`, which requires `CompletedAt` before `ExpiresAt`
@@ -130,9 +130,36 @@ that line changed to 2 s. With 300 ms, `lost_after_receipt` failed 10 of 100 tim
 with the same "helper receipt lookup differs" error, and the other four modes passed. With 2 s,
 all 500 subtests passed. Peak memory was 2068 MiB (during the build).
 
-Proposed fix (not made here): stamp the fake receipt from a clock fixed inside the window, such as
-`issued` plus 1 ms, instead of `time.Now()`. Or widen the window and keep the deadline modes
-sleeping past it. Either way the test stops depending on how fast the node reaches execute.
+### Fix (review of #938)
+
+The independent review of [#938](https://github.com/ccycv/agents-cloud/pull/938) fixed it in the
+test (`25a5fb5c`). The fixture CP records when it issued the execution grant (`n.grantFrom`), and in
+`lost_after_receipt` the fake helper stamps its receipt at that instant instead of at `time.Now()`.
+The window stays 300 ms and no sleep changed. The subtest still proves the lost-response case: the
+helper made a durable receipt inside its grant, the execute response was lost, and the node must
+adopt exactly that receipt with one lookup, journal it and acknowledge it once. A real helper
+refuses an expired grant, so a receipt completed after expiry is not this mode. The window's end
+stays covered by `deadline_between_receipt_and_response` (stamped 1 ns before expiry, response
+after it), and a receipt that is not this execution's by `foreign_receipt`.
+
+Checks on labci (`rv938-ckp`, `rv938-ckp2`, `-race`, 4 CPUs):
+
+- The whole test, `-count=20` with the fix: 1200 of 1200 subtests pass (811 s).
+- `transition_collect/lost_after_receipt` alone, `-count=100`: 100 of 100 pass;
+  `transition_cleanup/lost_after_receipt` alone, `-count=100`: 100 of 100 pass; all five
+  `transition_collect` modes, `-count=100` (the comparison run's selection): 500 of 500 pass.
+- Deterministic check: a 400 ms sleep added before the fake execute in `lost_after_receipt` (longer
+  than the window). With the fix, `lost_after_receipt` of all 12 families passes 36 of 36
+  (`-count=3`). With the old fixture it fails 6 of 36 with the TST-136 error ("helper receipt
+  lookup differs from the execution sent"). Six matches the two execution-window families
+  (`transition_collect`, `transition_cleanup`) times three; the per-subtest log was not kept.
+- Mutation: with the node's lookup acceptance replaced by "accept nothing" in
+  `checkpoint_transition_collect.go`, the fixed subtest fails ("durable receipt not adopted"), so
+  the fix did not make it pass vacuously.
+- The unmodified old fixture passed 100 of 100 alone and 500 of 500 across the five modes in these
+  runs: the natural failure rate depends on host load, which is why the delay check above is the
+  evidence.
+- These runs are at the PR head `25a5fb5c` (base `947787a8`). gofmt and `go vet ./internal/nodeclient` are clean.
 
 ## Not done
 
