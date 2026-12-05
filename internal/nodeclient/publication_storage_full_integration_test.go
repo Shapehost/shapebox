@@ -59,6 +59,16 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 			t.Fatal("create bucket", e)
 		}
 	}
+	// Exclusive with snapshotstore's storage-full contract test, which fills
+	// the same provider (same lock key); a multi-package go test runs both
+	// binaries in parallel. Released after the purge below (cleanups run LIFO).
+	const lockKey = "snp14-storage-full.lock"
+	if _, e := raw.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(lockKey), Body: strings.NewReader("1"), ContentLength: aws.Int64(1), IfNoneMatch: aws.String("*")}); e != nil {
+		t.Fatalf("storage-full lock %s not acquired (%v): another storage-full test holds the provider; run the two packages one after the other (or -p 1), and on a fresh server", lockKey, e)
+	}
+	t.Cleanup(func() {
+		raw.DeleteObject(context.Background(), &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(lockKey)})
+	})
 	var run [8]byte
 	rand.Read(run[:])
 	prefix := "snp14-node-" + hex.EncodeToString(run[:])

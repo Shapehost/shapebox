@@ -55,7 +55,26 @@ func storageFullContract(t *testing.T) contractEnv {
 	if os.Getenv(envTLS) != "" {
 		t.Fatal("storage-full contract refuses " + envTLS + ": it fills the provider")
 	}
-	return contract(t)
+	env := contract(t)
+	env.lockStorageFull(t)
+	return env
+}
+
+// storageFullLockKey is taken with If-None-Match by both storage-full tests
+// (this one and nodeclient's TestPublicationWorkerStorageFullOnRealS3). They
+// fill the same provider, so they must never run at once: a multi-package
+// `go test` runs package binaries in parallel. The second one fails here.
+const storageFullLockKey = "snp14-storage-full.lock"
+
+func (c contractEnv) lockStorageFull(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if _, e := c.raw.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(storageFullLockKey), Body: strings.NewReader("1"), ContentLength: aws.Int64(1), IfNoneMatch: aws.String("*")}, storageFullRaw); e != nil {
+		t.Fatalf("storage-full lock %s not acquired (%s): another storage-full test holds the provider; run the two packages one after the other (or -p 1), and on a fresh server", storageFullLockKey, describeS3Error(e))
+	}
+	t.Cleanup(func() {
+		c.raw.DeleteObject(context.Background(), &s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(storageFullLockKey)}, storageFullRaw)
+	})
 }
 
 // describeS3Error names the HTTP status and S3 error code only.

@@ -110,7 +110,12 @@ provider until it refuses writes. They run only with
 server whose data directory is a small dedicated filesystem (the 2026-12-05
 runs used a 128 MiB tmpfs). TLS mode is refused: never point them at a shared or
 real provider. The `^TestContract` pattern above matches the store test, but
-without the opt-in variable it skips.
+without the opt-in variable it skips. The two tests fill the same provider, so
+run the two packages one after the other (`go test` runs package binaries in
+parallel; `-p 1` also works). Each test first creates the object
+`snp14-storage-full.lock` at the bucket root with `If-None-Match: *` and
+deletes it when done, so a concurrent second test fails at once instead of
+corrupting the first one's results.
 
 | Variable | Value |
 | --- | --- |
