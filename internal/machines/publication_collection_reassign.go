@@ -56,6 +56,15 @@ func scanAssignment(row scanner) (PublicationCollectionAssignment, error) {
 //     identity. The target node must also report that identity when it asks
 //     for work, or it receives none.
 //
+// Under publication_collector_holders "enforce" (SNP-06/SNP-13 S3) the target
+// must also be an eligible collector (design §3.1): a live collector holder
+// row for the publication's identity, and a fresh collection request that
+// reported that identity and credential_role collector. Otherwise the move is
+// refused with a typed PublicationHolderRefusal (409): no_collector_holder
+// when no node of the pool holds one, target_not_collector_holder, or
+// target_role_mismatch. source_declared_lost stays allowed, toward an
+// eligible target only. Nothing falls back to a node that is not a holder.
+//
 // Reference fences, plan pinning and exactly-once remote-charge release are
 // unchanged: they run when the new collector asks for and completes the work.
 // Exactly one collector is assigned at any time.
@@ -150,6 +159,11 @@ func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, projec
 	if !backend.Enabled || !backend.valid() || backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
 		return empty, false, ErrConflict
 	}
+	if s.collectorHoldersEnforce {
+		if e = eligibleReassignTarget(ctx, tx, toNode, project, p); e != nil {
+			return empty, false, e
+		}
+	}
 	t, e := scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND project_id=$2 AND revoked_at IS NULL FOR UPDATE`, publication, project))
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, false, ErrConflict
@@ -198,4 +212,39 @@ func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, projec
 		return empty, false, e
 	}
 	return a, false, audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "publication.collection.reassign", audit.OutcomeSucceeded).Target(project, publication).Operation(op).Reason(disposition).With("tombstone_operation_id", t.OperationID, "from_node_id", current, "to_node_id", toNode, "collection_started", started))
+}
+
+// Reassignment refusals under "enforce" (S3).
+const (
+	HolderRefusalNoCollectorHolder = "no_collector_holder"
+	HolderRefusalTargetNotHolder   = "target_not_collector_holder"
+	HolderRefusalTargetRole        = "target_role_mismatch"
+)
+
+// eligibleReassignTarget checks that toNode is an eligible collector of p
+// (design §3.1). The node rows are already locked FOR SHARE; the target's
+// holder row is taken FOR SHARE, so a withdrawal serializes with the move.
+func eligibleReassignTarget(ctx context.Context, tx *sql.Tx, toNode, project string, p SnapshotPublication) error {
+	holder, e := lockCollectorHolder(ctx, tx, toNode, project, p.Backend)
+	if e != nil {
+		return e
+	}
+	if !holder {
+		var pooled bool
+		if e = tx.QueryRowContext(ctx, `SELECT `+collectorHolderSQL("", "$2")+` FROM snapshot_publications p WHERE p.id=$1`, p.ID, project).Scan(&pooled); e != nil {
+			return e
+		}
+		if !pooled {
+			return holderRefusal(HolderRefusalNoCollectorHolder)
+		}
+		return holderRefusal(HolderRefusalTargetNotHolder)
+	}
+	var reported bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_collector_reports WHERE node_id=$1 AND backend_id=$2 AND backend_config_sha256=$3 AND backend_scope=$4 AND credential_role='collector' AND reported_at>=clock_timestamp()-$5*interval '1 second')`, toNode, p.Backend.ID, p.Backend.ConfigSHA256, p.Backend.Scope, int64(PublicationCollectorReportStale/time.Second)).Scan(&reported); e != nil {
+		return e
+	}
+	if !reported {
+		return holderRefusal(HolderRefusalTargetRole)
+	}
+	return nil
 }
