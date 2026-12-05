@@ -1,0 +1,270 @@
+//go:build linux
+
+// This file is not part of this module's build: it lives in testdata. It is
+// copied into internal/hostruntime of a `git archive 209328d6` tree (REV_S5,
+// the helper lab02 runs) by write-store.sh beside it, so the store it writes
+// is written by REV_S5's own code. TestR4DrainsPassOnPublishedREVS5Store
+// (internal/m3teardown) then runs this revision's r4 and vmctl drains over it.
+
+package hostruntime
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+)
+
+// revS5PublishProvenance writes <id>.provenance.json exactly as
+// checkpoint.publishProvenance does inside Store.Publish (the helper's only
+// production publication path): canonical JSON plus newline, 0600, over the
+// published directory's and files' stats.
+func revS5PublishProvenance(t *testing.T, ws string, m checkpoint.Manifest) {
+	t.Helper()
+	type object struct {
+		Device uint64 `json:"device"`
+		Inode  uint64 `json:"inode"`
+		Bytes  int64  `json:"bytes"`
+		Mode   uint32 `json:"mode"`
+		UID    uint32 `json:"uid"`
+		GID    uint32 `json:"gid"`
+		Links  uint64 `json:"links"`
+	}
+	dir := filepath.Join(ws, "checkpoint-artifacts", m.CheckpointID)
+	stat := func(p string) object {
+		var st syscall.Stat_t
+		if err := syscall.Lstat(p, &st); err != nil {
+			t.Fatal("provenance stat", err)
+		}
+		return object{uint64(st.Dev), st.Ino, st.Size, st.Mode, st.Uid, st.Gid, uint64(st.Nlink)}
+	}
+	p := struct {
+		Version   int                 `json:"version"`
+		Manifest  checkpoint.Manifest `json:"manifest"`
+		Directory object              `json:"directory"`
+		Files     [5]object           `json:"files"`
+	}{Version: 1, Manifest: m.Canonical(), Directory: stat(dir)}
+	for i, n := range []string{checkpoint.RootFileName, checkpoint.DataFileName, checkpoint.MemoryFileName, checkpoint.StateFileName, "manifest.json"} {
+		p.Files[i] = stat(filepath.Join(dir, n))
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(ws, "checkpoint-artifacts", m.CheckpointID+".provenance.json")
+	if err = os.WriteFile(path, append(b, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// revS5Lifecycle builds, with REV_S5's code, the lineage lab02's helper
+// left: both captures published as the helper publishes them, K.1 (the
+// successor resumed), K.2 (CollectTransition of the typed pin with the
+// successor running), K.3 (the successor's ordinary graceful stop, which
+// records its persistent-shutdown intent/request pair, then the typed
+// transition cleanup), the helper stopped and reopened.
+func revS5Lifecycle(t *testing.T) Profile {
+	t.Helper()
+	ctx := context.Background()
+	c := transitionSuccessorChainFixture(t, m5G3ChainDiskMiB)
+	c.suspendedLive()
+	revS5PublishProvenance(t, c.m.p.Workspace, c.r.Command.Manifest)
+	revS5PublishProvenance(t, c.m.p.Workspace, c.resume.Manifest)
+	if _, err := c.fleet.resume(ctx, c.resume, observeSuccessorCompatibility(c.resume)); resumeStage(err) != "backend_start" {
+		t.Fatal("successor resume admission and claim", err)
+	}
+	m, rc := c.m, c.resume
+	id, pin := rc.Manifest.CheckpointID, rc.ManifestSHA256
+	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
+	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	shape := m5G3Shape
+	status := observationFixture()
+	status.RuntimeProfile = &shape
+	status.RuntimeProfileSHA256 = shape.SHA256()
+	status.Evidence.CgroupLimits = runtimeCgroupLimits(shape)
+	status.OperationID = rc.Identity.OperationID
+	status.CommandSHA256 = rc.SHA256()
+	status.ProfileSHA256 = rc.ProfileSHA256
+	status.StartedAt = rc.IssuedAt.Add(time.Second)
+	runtime := checkpointRuntimeFixture(rc.Identity.OperationID, rc.SHA256(), rc.CurrentCompatibility.HostBootID)
+	runtime.PID = 2000000200
+	_, prepared := ownershipFixture(t)
+	prepared.OperationID = rc.Identity.OperationID
+	prepared.CommandSHA256 = rc.SHA256()
+	prepared.ProfileSHA256 = rc.ProfileSHA256
+	prepared.RuntimeProfileSHA256 = m.p.RuntimeShape().SHA256()
+	prepared.RuntimeUID = m.p.UID
+	prepared.RuntimeGID = m.p.GID
+	prepared.BootID = runtime.HostBootID
+	prepared.Cgroup = ObjectIdentity{runtime.CgroupDevice, runtime.CgroupInode}
+	prepared = transitionCleanupRuntimeTree(t, m.p, prepared, rc.Manifest, true)
+	if err = writePersistentPrepared(m.p.Workspace, prepared); err != nil {
+		t.Fatal(err)
+	}
+	preparedHash, _ := prepared.SHA256()
+	if err = writePersistentLaunched(m.p.Workspace, prepared, LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: prepared.OperationID, PreparedSHA256: preparedHash, Process: ProcessIdentity{runtime.PID, runtime.StartTicks}, Executable: ObjectIdentity{1, 9}, LaunchedAt: prepared.PreparedAtUTC.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	result := ResumeResult{Version: 1, Command: rc, Status: status, Runtime: runtime, CompletedAt: status.StartedAt.Add(time.Second)}
+	if err = result.ValidateFor(rc); err != nil {
+		t.Fatal("resume result fixture", err)
+	}
+	if _, err = store.RecordResumeRunning(ctx, id, pin, rc.ResumeIdentity(), runtime); err != nil {
+		t.Fatal(err)
+	}
+	if err = writeExclusive(dir, rc.Identity.OperationID+".resumed.json", result); err != nil {
+		t.Fatal(err)
+	}
+	backend := &transitionTerminalBackend{forbiddenCheckpointBackend: forbiddenCheckpointBackend{t: t}, runtime: runtime}
+	m.session = backend
+	m.active = status
+	if _, err = c.fleet.Resume(ctx, rc); err != nil {
+		t.Fatal("successor resume replay", err)
+	}
+	// K.2
+	g, err := readCheckpointAccountingProjection(ctx, m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, complete := checkpointOwnerDisposalRefs(g, c.owner.PriorOwnership)
+	if !complete {
+		t.Fatal("predecessor disposal absent")
+	}
+	collect := TransitionCollectCommand{Version: 1, OperationID: strings.Repeat("c3", 16), Resume: c.r, ExpectedOwnership: c.owner, Successor: c.successor, PriorDisposals: refs, IssuedAt: result.CompletedAt.Add(time.Second)}
+	if _, err = m.CollectTransitionCheckpoint(ctx, collect); err != nil {
+		t.Fatal("K.2 collection with a running successor", err)
+	}
+	// K.3: the successor's ordinary graceful stop, then the cleanup.
+	stopID := strings.Repeat("d4", 16)
+	if stopped, err := m.StopAuthorized(ctx, rc.Identity.OperationID, rc.SHA256(), stopID); err != nil || stopped.State != "stopped" {
+		t.Fatal("K.3 ordinary stop", err)
+	}
+	src := c.r.Command.Manifest.Source
+	pins := []CheckpointPin{{c.r.Command.Manifest.CheckpointID, c.r.Command.ManifestSHA256}, {id, pin}}
+	sort.Slice(pins, func(i, j int) bool { return pins[i].CheckpointID < pins[j].CheckpointID })
+	cleanup := TransitionCleanupCommand{Version: 1, OperationID: strings.Repeat("e5", 16), NodeGenerationSHA256: rc.Identity.NodeGenerationSHA256, MachineID: src.MachineID, NodeID: src.NodeID, StartOperationID: rc.Identity.OperationID, StartCommandSHA256: rc.SHA256(), DiskOwnerOperationID: src.DiskOwnerOperationID, ProfileSHA256: rc.ProfileSHA256, Checkpoints: pins, Transitions: []TransitionCleanupEdge{{Resume: c.r.Command, Ownership: c.owner}}, ResumeDisposals: refs, IssuedAt: time.Now().UTC()}
+	if done, err := m.CleanupTransitionCheckpoint(ctx, cleanup); err != nil || !done.ValidFor(cleanup) {
+		t.Fatal("K.3 cleanup", err)
+	}
+	m.mu.Lock()
+	err = m.stopLocked()
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal("helper shutdown after K.3 cleanup", err)
+	}
+	c.reopened(t)
+	// A launched source has its start record (the on-disk fixture writes
+	// none), with the lineage's own shape limits as the helper writes them.
+	g, err = readCheckpointAccountingProjection(ctx, m.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range g.suspended {
+		_, resumed := g.resumed[s.Manifest.Source.StartOperationID]
+		_, transition := g.transitionResumed[s.Manifest.Source.StartOperationID]
+		if _, e := os.Lstat(filepath.Join(m.p.Workspace, "persistent", s.Manifest.Source.StartOperationID+".started.json")); e == nil || resumed || transition {
+			continue
+		}
+		status := observationFixture()
+		status.OperationID = s.Manifest.Source.StartOperationID
+		status.CommandSHA256 = s.Manifest.Source.StartCommandSHA256
+		status.ProfileSHA256 = profileHash(m.p)
+		status.StartedAt = s.Manifest.CreatedAt.Add(-1)
+		status.RuntimeProfile = &s.Manifest.Resources
+		status.RuntimeProfileSHA256 = s.Manifest.Resources.SHA256()
+		status.Evidence.CgroupLimits = runtimeCgroupLimits(s.Manifest.Resources)
+		pdir, err := checkpointDirectory(m.p.Workspace, "persistent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = writeExclusive(pdir, status.OperationID+".started.json", status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m.p
+}
+
+// TestRevS5PublishedStoreWriter: REVS5_STORE_OUT=<dir> REVS5_WRITER_GID=<gid>
+// (root only). Builds the lineage under egid <gid> with no supplementary
+// groups (the helper unit's User=root Group=61002), then lays it out as an
+// installed workspace: <dir>/root/fleet/<7x32>/ and <dir>/smoke-profile.json
+// (version 1, absolute artifact paths, workspace <dir>/root). It records
+// what REV_S5's own verifiers say about the store in
+// <dir>/revs5-own-verifiers.txt: REV_S5 refuses it (that is W6's M.3 stop).
+func TestRevS5PublishedStoreWriter(t *testing.T) {
+	out := os.Getenv("REVS5_STORE_OUT")
+	if out == "" {
+		t.Skip("REVS5_STORE_OUT unset")
+	}
+	if os.Geteuid() != 0 || !filepath.IsAbs(out) {
+		t.Fatal("root and an absolute output directory required")
+	}
+	gid, err := strconv.Atoi(os.Getenv("REVS5_WRITER_GID"))
+	if err != nil {
+		t.Fatal("REVS5_WRITER_GID", err)
+	}
+	if err = syscall.Setgroups([]int{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = syscall.Setgid(gid); err != nil {
+		t.Fatal(err)
+	}
+	p := revS5Lifecycle(t)
+	ws := p.Workspace
+	ctx := context.Background()
+	_, transitionErr := VerifyTransitionCleanedCheckpointHistory(ctx, ws)
+	shutdownErr := VerifyCompletedShutdownHistory(ctx, ws)
+	report := "egid=" + strconv.Itoa(os.Getegid()) + "\nVerifyTransitionCleanedCheckpointHistory: " + revS5ErrText(transitionErr) + "\nVerifyCompletedShutdownHistory: " + revS5ErrText(shutdownErr) + "\n"
+	t.Log(report)
+	// The installed profile: version 1, absolute artifact paths (inspection
+	// does not open them), workspace <out>/root.
+	p.Workspace = filepath.Join(out, "root")
+	p.Version = 1
+	for i, a := range []*Artifact{&p.Firecracker, &p.Jailer, &p.Kernel, &p.RootFS, &p.DataDisk} {
+		a.Path = "/opt/agents-cloud/fixture-artifacts/" + strconv.Itoa(i)
+	}
+	if p.Initrd != nil {
+		initrd := *p.Initrd
+		initrd.Path = "/opt/agents-cloud/fixture-artifacts/initrd"
+		p.Initrd = &initrd
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(out, "root")
+	if err = os.MkdirAll(filepath.Join(root, "fleet"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(ws, filepath.Join(root, "fleet", strings.Repeat("7", 32))); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(out, "smoke-profile.json"), append(raw, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(out, "revs5-own-verifiers.txt"), []byte(report), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func revS5ErrText(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "refused: " + err.Error()
+}

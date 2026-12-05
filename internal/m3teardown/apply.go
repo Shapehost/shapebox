@@ -383,6 +383,20 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 	if r, err := e.inventoryRoot(StateDir + "/" + stepsDirName); err != nil || r.Kind != "dir" || r.UID != e.RootUID || r.Mode != 0o700 {
 		return nil, errors.New("unsafe teardown journal directory")
 	}
+	// The staged step-03 vmctl the manifest binds must still be the planned
+	// file before apply stops anything; step 03 checks it again before it
+	// runs (m5_staged_vmctl.go).
+	if m.M5 != nil && m.M5.RecoverVMCTL != nil {
+		done, _, err := e.readStep(stepForwarding, "done", sha)
+		if err != nil {
+			return nil, err
+		}
+		if !done {
+			if _, _, err = e.recoverVMCTL(m); err != nil {
+				return nil, fmt.Errorf("%s: %w", stepForwarding, err)
+			}
+		}
+	}
 	if err = e.stepRecheck(ctx, m, sha); err != nil {
 		return nil, fmt.Errorf("%s: %w", stepRecheck, err)
 	}
@@ -754,6 +768,12 @@ func (e *Env) stepForwarding(ctx context.Context, m *Manifest, sha string) (forw
 	if err = e.verifyVMCTL(); err != nil {
 		return res, err
 	}
+	// The vmctl step 03 executes: the installed one, or the staged one the
+	// manifest binds (m5_staged_vmctl.go), re-verified here on every run.
+	exe, exeSHA, err := e.recoverVMCTL(m)
+	if err != nil {
+		return res, err
+	}
 	run := true
 	if intent {
 		if _, rbErr := e.Host.ForwardingRolledBack(ctx); rbErr == nil {
@@ -765,7 +785,11 @@ func (e *Env) stepForwarding(ctx context.Context, m *Manifest, sha string) (forw
 		if err = e.Host.ForwardingPrepared(ctx); err != nil {
 			return res, fmt.Errorf("same-boot forwarding preparation not verified: %w", err)
 		}
-		if err = e.writeStep(stepForwarding, "intent", sha, map[string]string{"config": NetworkConfig, "vmctl_sha256": VMCTLSHA256, "boot_id": BootID}, true); err != nil {
+		intentDetail := map[string]string{"config": NetworkConfig, "vmctl_sha256": exeSHA, "boot_id": BootID}
+		if exe != VMCTL {
+			intentDetail["vmctl"] = exe
+		}
+		if err = e.writeStep(stepForwarding, "intent", sha, intentDetail, true); err != nil {
 			return res, err
 		}
 	}
@@ -776,7 +800,7 @@ func (e *Env) stepForwarding(ctx context.Context, m *Manifest, sha string) (forw
 		if err = e.fault("forwarding:before-recover"); err != nil {
 			return res, err
 		}
-		out, err := e.Host.NetworkRecover(ctx)
+		out, err := e.Host.NetworkRecover(ctx, exe)
 		if err != nil {
 			return res, err
 		}
