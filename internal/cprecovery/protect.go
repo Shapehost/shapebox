@@ -28,6 +28,13 @@ func refuse(stage, reason string) error {
 	return fmt.Errorf("%w: %s: %s", ErrRefused, stage, reason)
 }
 
+// refuseErr is refuse for a typed cause that callers may match with errors.As.
+func refuseErr(stage string, cause error) error {
+	return fmt.Errorf("%w: %s: %w", ErrRefused, stage, cause)
+}
+
+// maxDocumentBytes bounds inventory.json and the sealed manifest member.
+// artifacts.json has its own derived bound, maxArtifactsDocumentBytes.
 const maxDocumentBytes = 64 << 20
 
 // guardOutputParent refuses output locations that would expose or version
@@ -180,7 +187,7 @@ func readProtected(path string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	if st.Size() > limit {
-		return nil, errors.New("protected input exceeds bound")
+		return nil, &DocumentTooLargeError{Name: filepath.Base(path), Bytes: st.Size(), Limit: limit}
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(raw)) != st.Size() {
