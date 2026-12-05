@@ -25,9 +25,11 @@ store is full, on both servers:
   begin 1, complete 1, release 1) and restores byte-exact.
 
 No inconsistent or unrecoverable state was found, so no fail-closed defect is
-filed. The row stays **open**. Four defects remain, listed below: none of them
-weakens fail-closed behaviour, but each one hurts an operator facing a full
-store. The qualified provider is also still untested.
+filed. The row stays **open**. Four defects were found, listed below: none of
+them weakens fail-closed behaviour, but each one hurts an operator facing a
+full store. One (2, the retry traffic) is now fixed in source
+([SNP-57](../security/findings-register.md#snp-57)). The qualified provider is
+also still untested.
 
 ## Setup
 
@@ -166,7 +168,7 @@ In short, the product's own collection works on a full store but does not quickl
 relieve it on either provider. Getting space back depends on the provider:
 waiting out MinIO's trash cycle, or running a SeaweedFS vacuum.
 
-## Defects still open (SNP-14)
+## Defects found (SNP-14)
 
 1. **Storage-full is not a typed failure.** The store maps 500, 400 and 507 to
    `ErrUnavailable`. The node collapses every publish error to one message. The
@@ -175,18 +177,35 @@ waiting out MinIO's trash cycle, or running a SeaweedFS vacuum.
    (`packaging/prometheus/node-agent-alerts.yml:127`) and the stderr line at
    `cmd/node-agent/main.go:465`. An operator cannot tell a full store from an
    outage or a credential fault.
-2. **No backoff, and a mid-upload refusal is retried in full.** The worker
-   polls every 2 s (`internal/nodeclient/publication.go:400`). Each pass
-   re-reads the source and calls `PutIfAbsent` on every chunk with its full body
-   (`engine.go:86`; `versioned.go:54` for v2), even for chunks already stored,
-   then reads each one back in full (`engine.go:90`). The store's transport sets
-   no `ExpectContinueTimeout` (`internal/snapshotstore/s3.go:118`), so the body
-   is sent before the provider's `412`. A publication refused after N stored
-   chunks therefore uploads and downloads N × 8 MiB every 2 s until space
-   returns. (Measured here only for a refusal at the first chunk, which costs
-   one read; the N-chunk cost follows from the code.) The same applies to any
-   persistent failure after the first chunk, so the review split it out as
-   [SNP-57](../security/findings-register.md#snp-57). Related:
+2. **Fixed in source by [#949](https://github.com/ccycv/agents-cloud/pull/949)
+   ([SNP-57](../security/findings-register.md#snp-57)): no backoff, and a
+   mid-upload refusal was retried in full.** The worker polled every 2 s. Each
+   pass re-read the source and called `PutIfAbsent` on every chunk with its full
+   body, even for chunks already stored, then read each one back in full. The
+   store never waited for `100 Continue`, so the body went out before the
+   provider answered. A publication refused after N stored chunks therefore
+   uploaded and downloaded N × 8 MiB every 2 s until space returned. The same
+   applied to any persistent failure after the first chunk. Now a chunk that
+   already reads back exactly is not uploaded again; the node backs off byte
+   retries per publication (15 s doubling to 10 min; cancellations are never
+   deferred); and large PUTs wait for `100 Continue`. The storage-full contract
+   now measures one retry pass of a publication (E) refused at its third chunk
+   after two stored ones, on SeaweedFS:
+
+   | Run | Head | Bytes written | Bytes read | Result |
+   |---|---|---:|---:|---|
+   | `snp57-base-sw2` (before) | `e6e65d96` (base + test) | 25,171,506 | 16,780,975 | FAIL: stored chunks sent again |
+   | `snp57-fix-sw2` (after) | `73fd9d83` | 8,392,983 | 16,780,101 | PASS |
+   | `snp57-minio` (after, MinIO) | `4d4a8335` | 4,375 | 16,781,692 | PASS |
+
+   On SeaweedFS the 8 MiB still written is the refused new chunk: SeaweedFS
+   reads a body before it refuses it for space, so `100 Continue` does not save
+   it. MinIO refuses before the body, so with the fix it receives only request
+   headers. Each
+   retry still reads the stored chunks back in full, now at most once per
+   backoff interval. In the node test the two passes after the first failure
+   were deferred with no source read, and the publication completed 12 s after
+   the filler deletes returned. Related:
    [SNP-08](../security/findings-register.md#snp-08).
 3. **No operator guidance.** `docs/operator/publications.md` does not cover:
    - a full store;
