@@ -454,7 +454,7 @@ anchor target.
   key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:106`). A leak of one
   key must not forge another key's artifacts, and the audit key's verifiers (operators and
   auditors) are not the grant key's verifiers (helpers). It must never be the release
-  signing key (REL-02, `SECURITY.md:30`).
+  signing key (REL-02, `SECURITY.md:37`).
 - **MAC secret, `audit_mac_key_file`.** A 32-byte symmetric secret on the CP host, mode
   0600, in the same custody class as the checkpoint key. It is symmetric, so whoever verifies
   MACs could also forge them. Operators run the full verifier on a trusted host that holds
