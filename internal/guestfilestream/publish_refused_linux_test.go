@@ -358,6 +358,14 @@ func TestPublishOtherFailuresStayUncertain(t *testing.T) {
 	}{
 		{"fault-eio", func(*testing.T, string, string, Command) error { return unix.EIO }},
 		{"fault-enospc", func(*testing.T, string, string, Command) error { return unix.ENOSPC }},
+		// The workspace directory is gone under its open descriptor: the
+		// rename fails ENOENT with the payload still staged and recorded.
+		{"workspace-removed", func(t *testing.T, root, dir string, c Command) error {
+			if err := os.Remove(filepath.Join(root, "workspace")); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		}},
 		{"payload-vanished", func(t *testing.T, root, dir string, c Command) error {
 			if err := os.Rename(filepath.Join(dir, "payload"), filepath.Join(root, "moved")); err != nil {
 				t.Fatal(err)
