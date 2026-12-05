@@ -152,12 +152,17 @@ func readArtifacts(path string) (ArtifactSet, error) {
 	return set, nil
 }
 
+// artifactsWritten runs between writing and reading back artifacts.json;
+// tests use it to damage the file, as sealWritten does for a sealed backup.
+var artifactsWritten = func(string) {}
+
 // writeArtifacts creates artifacts.json from raw and reads it back with
 // readArtifacts. Backup fails unless the read-back equals what it collected.
 func writeArtifacts(path string, raw []byte, want ArtifactSet) error {
 	if err := createPrivateFile(path, raw); err != nil {
 		return err
 	}
+	artifactsWritten(path)
 	got, err := readArtifacts(path)
 	if err != nil {
 		return &ArtifactsReadbackError{Err: err}
