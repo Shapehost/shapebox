@@ -1,0 +1,326 @@
+package nodeclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+func TestPublicationPublishBackoffIsCapped(t *testing.T) {
+	for failures, want := range map[int]time.Duration{0: 15 * time.Second, 1: 15 * time.Second, 2: 30 * time.Second, 3: time.Minute, 6: 8 * time.Minute, 7: 10 * time.Minute, 8: 10 * time.Minute, 1000: 10 * time.Minute} {
+		if got := publicationPublishBackoff(failures); got != want {
+			t.Errorf("backoff(%d) = %s, want %s", failures, got, want)
+		}
+	}
+}
+
+// callCountingBackend counts every backend call, can run a hook first, and
+// refuses manifest PUTs while refuseManifest is set (chunks still store).
+type callCountingBackend struct {
+	snapshotpublication.Backend
+	calls          atomic.Int32
+	hook           func()
+	refuseManifest atomic.Bool
+}
+
+func (b *callCountingBackend) PutIfAbsent(ctx context.Context, key string, body io.Reader, size int64) error {
+	b.calls.Add(1)
+	if b.hook != nil {
+		b.hook()
+	}
+	if b.refuseManifest.Load() && strings.HasSuffix(key, "/manifest-v1.json") {
+		return errObjectStoreDown
+	}
+	return b.Backend.PutIfAbsent(ctx, key, body, size)
+}
+func (b *callCountingBackend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	b.calls.Add(1)
+	if b.hook != nil {
+		b.hook()
+	}
+	return b.Backend.Open(ctx, key)
+}
+
+type publishBackoffFixture struct {
+	c               *Client
+	dir             string
+	command         hostruntime.ExportCommand
+	store           *outageBackend
+	backend         *callCountingBackend
+	reads, complete atomic.Int32
+	drained         atomic.Int32
+	cancel          atomic.Bool
+	clockMu         sync.Mutex
+	now             time.Time
+}
+
+func (f *publishBackoffFixture) advance(d time.Duration) {
+	f.clockMu.Lock()
+	f.now = f.now.Add(d)
+	f.clockMu.Unlock()
+}
+
+// pass runs one worker pass and reports the backend calls and source reads
+// it made.
+func (f *publishBackoffFixture) pass(ctx context.Context) (error, int32, int32) {
+	calls, reads := f.backend.calls.Load(), f.reads.Load()
+	e := f.c.ReconcilePublications(ctx)
+	return e, f.backend.calls.Load() - calls, f.reads.Load() - reads
+}
+
+func (f *publishBackoffFixture) failures() int {
+	if r := f.c.publicationPublishFailures[f.command.PublicationID]; r != nil {
+		return r.failures
+	}
+	return 0
+}
+
+// newPublishBackoffFixture: a publication whose manifest PUT is refused, so
+// every byte pass fails after the chunks are stored (SNP-57).
+func newPublishBackoffFixture(t *testing.T) *publishBackoffFixture {
+	t.Helper()
+	f := &publishBackoffFixture{command: nodePublicationCommand(), now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
+	command := f.command
+	raw, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := executiongrant.NewSigner(raw)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.store = &outageBackend{objects: map[string][]byte{}, downAfterPuts: -1}
+	f.backend = &callCountingBackend{Backend: f.store}
+	f.backend.refuseManifest.Store(true)
+	cancellation := machines.PublicationCancellation{Command: command, CancelOperationID: strings.Repeat("9", 32), RequestedAt: time.Now().UTC()}
+	var mu sync.Mutex
+	var helper *hostruntime.ExportStatus
+	var completion *machines.PublicationCompletion
+	open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/publications/cancellation-next":
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
+		case "/v1/nodes/publications/cancellation-get":
+			var value *machines.PublicationCancellation
+			if f.cancel.Load() {
+				value = &cancellation
+			}
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": value})
+		case "/v1/nodes/publications/next":
+			json.NewEncoder(w).Encode(map[string]any{"command": command})
+		case "/v1/nodes/publications/authorize":
+			var in struct {
+				Scope string `json:"scope"`
+			}
+			json.NewDecoder(r.Body).Decode(&in)
+			hash := command.SHA256()
+			if in.Scope == executiongrant.SnapshotExportReleaseScope {
+				mu.Lock()
+				hash = completion.Decision.SHA256()
+				mu.Unlock()
+			}
+			grant, e := signer.SignSnapshotExport(in.Scope, hash, command.NodeID, command.NodeGenerationSHA256, command.OperationID, time.Now().UTC())
+			if e != nil {
+				t.Error(e)
+			}
+			json.NewEncoder(w).Encode(machines.PublicationAuthorization{Grant: grant})
+		case "/v1/nodes/publications/complete":
+			f.complete.Add(1)
+			var in machines.PublicationResult
+			if json.NewDecoder(r.Body).Decode(&in) != nil || !in.Valid() {
+				http.Error(w, "bad", 400)
+				return
+			}
+			mu.Lock()
+			completion = &machines.PublicationCompletion{PublicationID: command.PublicationID, OperationID: command.OperationID, CommandSHA256: command.SHA256(), State: "verified", Decision: hostruntime.ExportDecision{Version: 1, PublicationID: command.PublicationID, OperationID: command.OperationID, CommandSHA256: command.SHA256(), Outcome: "verified", ManifestSHA256: in.ManifestSHA256}, CompletedAt: time.Now().UTC()}
+			reply := *completion
+			mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]any{"completion": reply, "replayed": false})
+		case "/v1/nodes/publications/released":
+			mu.Lock()
+			completion.State = "released"
+			now := time.Now().UTC()
+			completion.ReleasedAt = &now
+			reply := *completion
+			mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]any{"completion": reply, "replayed": false})
+		case "/v1/nodes/publications/drained":
+			f.drained.Add(1)
+			http.Error(w, "drain acknowledgement unavailable", 503)
+		default:
+			t.Error("unexpected path", r.URL.Path)
+			http.Error(w, "missing", 404)
+		}
+	}))
+	f.dir = dir
+	f.c = open()
+	t.Cleanup(func() { f.c.Close() })
+	f.c.mu.Lock()
+	f.c.cfg.PublicationReconciliation = true
+	f.c.cfg.HelperSocket = "/tmp/test-helper"
+	f.c.mu.Unlock()
+	f.c.publicationPublishClock = func() time.Time {
+		f.clockMu.Lock()
+		defer f.clockMu.Unlock()
+		return f.now
+	}
+	if e = f.c.SetPublicationBackend(machines.PublicationBackend{ID: command.BackendID, ConfigSHA256: command.BackendConfigSHA256, Scope: command.BackendScope, Enabled: true}, func(context.Context) (snapshotpublication.Backend, func(), error) {
+		return f.backend, func() {}, nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.c.SetPublicationRuntime(PublicationRuntime{
+		Lookup: func(context.Context, string, hostruntime.ExportCommand) (hostruntime.ExportStatus, bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if helper == nil {
+				return hostruntime.ExportStatus{}, false, nil
+			}
+			return *helper, true, nil
+		},
+		Begin: func(_ context.Context, _ string, c hostruntime.ExportCommand, _ executiongrant.Grant) (hostruntime.ExportStatus, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			status := hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "prepared"}
+			helper = &status
+			return status, nil
+		},
+		Reader: func(ctx context.Context, _ string, _ hostruntime.ExportCommand, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.ReaderAt, error) {
+			return publicationTestReader{ctx, []byte(role), refresh, &f.reads}, nil
+		},
+		Release: func(_ context.Context, _ string, c hostruntime.ExportCommand, d hostruntime.ExportDecision, _ executiongrant.Grant) (hostruntime.ExportStatus, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			status := hostruntime.ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "released", Decision: &d}
+			helper = &status
+			return status, nil
+		},
+	}); e != nil {
+		t.Fatal(e)
+	}
+	return f
+}
+
+// SNP-57: a publication that keeps failing after its chunks are stored is
+// retried with a capped per-publication backoff, not on every 2 s pass. A
+// deferred pass makes no backend call and no source read, still fails (the
+// worker keeps reporting), and recovery after the window completes once.
+func TestPublicationByteRetryBacksOffPerPublication(t *testing.T) {
+	f := newPublishBackoffFixture(t)
+	ctx := context.Background()
+	e, calls, reads := f.pass(ctx)
+	if e == nil || errors.Is(e, errPublicationPublishDeferred) || calls == 0 || reads == 0 {
+		t.Fatalf("first pass: err=%v backend calls=%d source reads=%d", e, calls, reads)
+	}
+	if f.failures() != 1 {
+		t.Fatal("first failure not recorded", f.failures())
+	}
+	for i, step := range []struct {
+		advance time.Duration
+		runs    bool
+	}{{0, false}, {2 * time.Second, false}, {12 * time.Second, false}, {time.Second, true}, {29 * time.Second, false}, {time.Second, true}, {59 * time.Second, false}, {time.Second, true}} {
+		f.advance(step.advance)
+		e, calls, reads = f.pass(ctx)
+		if e == nil {
+			t.Fatal("pass succeeded while the manifest PUT is refused", i)
+		}
+		if !step.runs {
+			if !errors.Is(e, errPublicationPublishDeferred) || calls != 0 || reads != 0 {
+				t.Fatalf("step %d: deferred pass err=%v backend calls=%d source reads=%d", i, e, calls, reads)
+			}
+			continue
+		}
+		if errors.Is(e, errPublicationPublishDeferred) || calls == 0 || reads == 0 {
+			t.Fatalf("step %d: retry after the backoff did not run: err=%v calls=%d reads=%d", i, e, calls, reads)
+		}
+	}
+	if f.failures() != 4 || f.complete.Load() != 0 || f.store.manifestPresent() {
+		t.Fatal("state while failing", f.failures(), f.complete.Load())
+	}
+	saved, e := readFileState(filepath.Join(f.dir, "publications", f.command.PublicationID+".json"))
+	var state publicationState
+	if e != nil || json.Unmarshal(saved, &state) != nil || !state.Intent || state.Result != nil {
+		t.Fatal("journal must keep the intent without a result", e)
+	}
+
+	// Recovery: the fault clears, the next pass inside the window still
+	// waits, and the first pass after it completes exactly once.
+	f.backend.refuseManifest.Store(false)
+	if e, calls, _ = f.pass(ctx); !errors.Is(e, errPublicationPublishDeferred) || calls != 0 {
+		t.Fatal("pass inside the window", e, calls)
+	}
+	f.advance(publicationPublishBackoff(4))
+	if e, _, _ = f.pass(ctx); e != nil {
+		t.Fatal("pass after the window", e)
+	}
+	if _, ok := f.c.publicationPublishFailures[f.command.PublicationID]; ok {
+		t.Fatal("failure record kept after success")
+	}
+	if e, _, _ = f.pass(ctx); e != nil {
+		t.Fatal("idle pass", e)
+	}
+	records, e := f.c.readPublications(ctx)
+	if e != nil || records[f.command.PublicationID].Released == nil || f.complete.Load() != 1 {
+		t.Fatal("completion after recovery", e, f.complete.Load())
+	}
+}
+
+// A cancellation is never delayed by the byte backoff: it is handled on the
+// very next pass, inside the window, and the failure record is dropped.
+func TestPublicationByteBackoffNeverDelaysCancellation(t *testing.T) {
+	f := newPublishBackoffFixture(t)
+	ctx := context.Background()
+	if e, _, _ := f.pass(ctx); e == nil || f.failures() != 1 {
+		t.Fatal("first pass", e)
+	}
+	if e, _, _ := f.pass(ctx); !errors.Is(e, errPublicationPublishDeferred) {
+		t.Fatal("second pass not deferred", e)
+	}
+	f.cancel.Store(true)
+	e, calls, reads := f.pass(ctx)
+	if e == nil || errors.Is(e, errPublicationPublishDeferred) || f.drained.Load() != 1 || calls != 0 || reads != 0 {
+		t.Fatalf("cancellation inside the window: err=%v drained=%d calls=%d reads=%d", e, f.drained.Load(), calls, reads)
+	}
+	saved, e := readFileState(filepath.Join(f.dir, "publications", f.command.PublicationID+".json"))
+	var state publicationState
+	if e != nil || json.Unmarshal(saved, &state) != nil || state.Cancellation == nil || !state.Drained {
+		t.Fatal("cancellation not journaled and drained inside the window", e)
+	}
+	if e, _, _ = f.pass(ctx); e == nil || f.drained.Load() != 2 {
+		t.Fatal("cancellation acknowledgement not retried on the next pass", e, f.drained.Load())
+	}
+	if _, ok := f.c.publicationPublishFailures[f.command.PublicationID]; ok {
+		t.Fatal("failure record kept for a canceled publication")
+	}
+}
+
+// A pass whose context ends mid-publication (worker stopping, cancellation
+// observed) is not a publication failure and does not defer the next pass.
+func TestPublicationByteBackoffIgnoresCanceledPass(t *testing.T) {
+	f := newPublishBackoffFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	f.backend.hook = cancel
+	if e, _, _ := f.pass(ctx); e == nil {
+		t.Fatal("canceled pass succeeded")
+	}
+	if f.failures() != 0 {
+		t.Fatal("canceled pass recorded as a failure", f.failures())
+	}
+	f.backend.hook = nil
+	if e, calls, _ := f.pass(context.Background()); errors.Is(e, errPublicationPublishDeferred) || calls == 0 {
+		t.Fatal("pass after a canceled pass was deferred", e, calls)
+	}
+}

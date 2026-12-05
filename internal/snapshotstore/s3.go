@@ -32,6 +32,10 @@ var (
 	ErrInvalid     = errors.New("invalid snapshot object-store configuration or request")
 	ErrUnavailable = errors.New("snapshot object store unavailable")
 )
+// expectContinueTimeout bounds the wait for a provider's 100 Continue before
+// a large PUT body is sent anyway (SNP-57).
+const expectContinueTimeout = time.Second
+
 var bucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var regionPattern = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
@@ -115,7 +119,12 @@ func New(c Config, credentials aws.CredentialsProvider) (*Store, error) {
 	if c.RequestTimeout < 100*time.Millisecond || c.RequestTimeout > 2*time.Minute {
 		return nil, ErrInvalid
 	}
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2, ForceAttemptHTTP2: true}
+	// The SDK sends "Expect: 100-continue" on PUTs over 2 MB. Waiting for the
+	// provider's answer before the body lets a PUT it refuses without reading
+	// the body (and closes the connection on) cost no body upload (SNP-57). A
+	// provider that never sends 100 Continue only delays such a PUT by
+	// ExpectContinueTimeout. See boundedResponseTransport for the request proto.
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, ExpectContinueTimeout: expectContinueTimeout, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2, ForceAttemptHTTP2: true}
 	client := &http.Client{Transport: boundedResponseTransport{next: transport}, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrUnavailable }}
 	api := s3.New(s3.Options{Region: c.Region, Credentials: credentials, BaseEndpoint: aws.String(strings.TrimSuffix(c.Endpoint, "/")), UsePathStyle: true, HTTPClient: client, RetryMaxAttempts: 1, RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired})
 	return &Store{api: api, bucket: c.Bucket, prefix: c.Prefix + "/", transport: transport}, nil
@@ -343,6 +352,13 @@ const maxControlResponseBytes int64 = 64 << 10
 type boundedResponseTransport struct{ next http.RoundTripper }
 
 func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	// smithy builds requests without Proto, and net/http's HTTP/1.1 client
+	// waits for 100 Continue only when ProtoAtLeast(1, 1): without this the
+	// SDK's Expect header is sent but the body follows at once (SNP-57).
+	if request.ProtoMajor == 0 && request.Header.Get("Expect") != "" {
+		request = request.Clone(request.Context())
+		request.Proto, request.ProtoMajor, request.ProtoMinor = "HTTP/1.1", 1, 1
+	}
 	response, err := t.next.RoundTrip(request)
 	if err != nil {
 		return nil, err
