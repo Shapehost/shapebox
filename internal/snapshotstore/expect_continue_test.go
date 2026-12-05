@@ -179,3 +179,37 @@ func (c *expectStrippingConn) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// The transport marks an Expect request HTTP/1.1 on a copy: a RoundTripper
+// must not modify the caller's request. Requests without Expect pass as is.
+func TestExpectRequestMarkedHTTP11OnACopy(t *testing.T) {
+	for _, expect := range []string{"100-continue", ""} {
+		var seen *http.Request
+		transport := boundedResponseTransport{next: responseTransportFunc(func(r *http.Request) (*http.Response, error) {
+			seen = r
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(nil)), Request: r}, nil
+		})}
+		request, err := http.NewRequest(http.MethodPut, "http://127.0.0.1:1/bucket/key", bytes.NewReader([]byte("x")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Proto, request.ProtoMajor, request.ProtoMinor = "", 0, 0 // as smithy builds it
+		if expect != "" {
+			request.Header.Set("Expect", expect)
+		}
+		response, err := transport.RoundTrip(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if request.ProtoMajor != 0 || request.Proto != "" {
+			t.Fatal("caller's request modified", request.Proto)
+		}
+		if expect != "" && (seen == request || !seen.ProtoAtLeast(1, 1)) {
+			t.Fatal("Expect request not sent as HTTP/1.1 on a copy", seen.Proto)
+		}
+		if expect == "" && seen != request {
+			t.Fatal("request without Expect copied")
+		}
+	}
+}
