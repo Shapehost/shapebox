@@ -1059,7 +1059,7 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   nothing commits: the routes answer `503 temporarily_unavailable`, and the browser's retry
   with the same key commits once.
 
-- **S4 administrator paths, fail closed**, built by this slice (SEC-07, after the owner's
+- **S4 administrator paths, fail closed**, built by [#961](https://github.com/ccycv/agents-cloud/pull/961) (SEC-07, after the owner's
   K8 decision of 2026-12-05). Every platform-administrator path in the CP now records its
   event, as the last step of its transaction, or is listed as a read. Each event below is
   written by `RecordAndCommit` after the action's own locks. Replays, refusals and
