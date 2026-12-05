@@ -152,7 +152,7 @@ func TestSEC86DrainClosesDescriptors(t *testing.T) {
 			if e != nil {
 				return e
 			}
-			if path == filepath.Join(workspace, stop) {
+			if stop != "" && path == filepath.Join(workspace, stop) {
 				return ErrRecoveryRequired
 			}
 			return nil
