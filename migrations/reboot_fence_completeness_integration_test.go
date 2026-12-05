@@ -101,6 +101,10 @@ var rebootFenceExemptTables = map[string]string{
 	// The prune only removes rows that ended at least a day ago and never
 	// writes a fenced record; machine_id is kept as text, not as lineage.
 	"session_record_tombstones": "pruned session records; immutable, no machine lineage foreign key",
+	// Revoke checkpoint hold records (0089, CKP-104) count, at a node's
+	// revoke, the holds that revoke leaves charged: node scoped, immutable,
+	// and they release nothing.
+	"node_revoke_checkpoint_holds": "checkpoint holds left charged by a node revoke; node scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

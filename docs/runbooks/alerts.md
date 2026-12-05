@@ -714,16 +714,27 @@ documented order does not fire this alert. Every checkpoint
 release needs a receipt from the node, and a revoked node can send none, so
 these holds stay charged to their projects.
 
+Since the revoke gate, `node-revoke` refuses a node that still holds
+checkpoint storage (`checkpoint_holds_remain`), so this fires only after a
+revoke that accepted the leak (`--accept-checkpoint-hold-leak`), a
+`--reason compromised` revoke, a fenced restore, or a revoke by a control plane
+older than the gate ([checkpoint holds block the revoke](../operator/nodes.md#checkpoint-holds-block-the-revoke)).
+
 1. The documented order avoids this for a live node: do the typed workload
    teardown **before** revoking
    ([revocation](../operator/nodes.md#revocation),
    [uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)).
-2. For a node already revoked (or one that died first), there is no
-   control-plane-only release today. Record the counts
-   (`agents_cloud_storage_holds_revoked_node_disk_mib`) and escalate; the
-   release needs a human decision (CKP-104). The alert keeps firing until the
-   holds settle (today only by installation teardown); silence it with an
-   expiry once escalated.
+2. For a revoked node, find who accepted the leak and what it counted:
+   `SELECT node_id,basis,actor_id,recorded_at,checkpoint_holds,cold_source_holds,resume_copy_holds FROM node_revoke_checkpoint_holds`,
+   or the `node.revoke` audit event's `checkpoint_hold_leak` detail. No row
+   means the revoke did not go through the gate (fenced restore, older
+   control plane); record that.
+3. There is no control-plane-only release: for beta the owner accepted these
+   holds as charged (CKP-104 option B, 2026-12-05). Record the counts
+   (`agents_cloud_storage_holds_revoked_node_disk_mib`); they settle only with an
+   installation teardown of the control plane. Silence the alert with an
+   expiry once recorded. The gauge counts checkpoint reservations and retry
+   copies; the gate and the record also count cold recovery source disks.
 
 ### AgentsCloudCapacityDiskNearlyFull
 

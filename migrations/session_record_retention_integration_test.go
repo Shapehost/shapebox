@@ -22,7 +22,7 @@ func TestSessionRecordRetentionMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := sessionRecordRetentionVersion
-	if int64(len(plan)) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "session_record_retention" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(sessionRecordRetentionSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "session_record_retention" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(sessionRecordRetentionSQL))) || Version88SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version87SHA256 || Version87SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendFailureSQL))) {

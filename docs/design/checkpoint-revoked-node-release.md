@@ -1,6 +1,8 @@
 # Release path for checkpoint holds on a revoked node (CKP-104)
 
-Status: **Proposed.** C7 of the [M5 exit-gate audit](../reports/m5-exit-gate-audit-2026-11-30.md)
+Status: **Decided (option B) and built**, 5 December 2026: the owner chose §4 option B with the
+revoke gate; §6 records the decision and the build. The rest of this page is the proposal as
+written. C7 of the [M5 exit-gate audit](../reports/m5-exit-gate-audit-2026-11-30.md)
 asks for the CKP-104 release path to be written down. This page does that. One part needs no owner
 decision and is built: checkpoint admissions that only a node receipt can complete are refused for
 a machine on a revoked node (§3; the resume disposal in [#851](https://github.com/ccycv/agents-cloud/pull/851),
@@ -191,3 +193,54 @@ operator has to opt in. A belongs with the M5-06 fencing design (C1), which need
    `DeleteCheckpointMachine`) of a machine on a revoked node be refused with 409, so the machine
    stays visible with its holds, or stay admitted as today? §3 leaves deletion unchanged until this
    is answered, and does not review whether a deletion admitted on a revoked node can complete.
+
+## 6. Decided: option B with a revoke gate (5 December 2026)
+
+The owner's answers ([decisions brief](../decisions-brief.md), S6 and the CKP-104 follow-up):
+- **Q1: option B** for beta. The holds of a revoked node stay charged and are documented. There is
+  no control-plane release based on a claim about the node's storage: that would be new authority.
+- **Q4: deletes stay admitted.** `Delete` and `DeleteCheckpointMachine` on a revoked node are not
+  refused.
+- **Revoke gate: yes, with an override.** `node-revoke` refuses while checkpoint holds remain,
+  unless the administrator passes an explicit flag that is recorded with the revoke. A revoke with
+  reason `compromised` is exempt, so it is never delayed.
+- Q2 and Q3 belong to option A and stay open with it (after M5, with the M5-06 fencing design).
+
+Built:
+1. **Accounting.** `enrollment.CheckpointHoldQueries` counts, for one node, the checkpoint holds of
+   admission accounting (`usageWhere`) that only a node receipt releases: `checkpoint`
+   (`machine_checkpoint_reservations`), `cold_source` (the source disk a cold recovery keeps) and
+   `resume_copy` (a retry's additional copy, `additional_disk_mib>0`, not disposed, released or
+   reboot-collected). The `agents_cloud_storage_holds_revoked_node` gauge now uses the same queries
+   for its two kinds, so the gate and the gauge cannot drift. The gauge does not count
+   `cold_source`; adding it is a metrics change left for later.
+2. **Gate.** `RevokeNode` (`internal/enrollment/store.go`) checks the administrator, takes the node
+   row lock as before, and only then counts the holds, with read-only queries. Every admission that
+   creates one of these holds takes that same lock first and refuses a revoked node (§3: Suspend,
+   ColdRecoverCheckpoint and AdmitCheckpointTransition through `lockAdmissionNode`; Resume through
+   its node row lock and readiness). So the count is exact: an admission that holds the lock first
+   commits its hold, which the revoke then counts; a revoke that holds it first commits, and the
+   admission is refused. A first revoke with holds and neither override is refused with
+   `CheckpointHoldsError` (an `ErrConflict`), and writes nothing. A repeated revoke of a revoked
+   node changes nothing, as before.
+3. **Route and CLI.** `POST /v1/nodes/{id}/revoke` takes `"accept_checkpoint_hold_leak": true` and
+   answers the refusal with `409 {"error":"checkpoint_holds_remain","node_id",
+   "checkpoint_holds","checkpoint_hold_disk_mib","holds":[…]}`. `vmctl user node-revoke` has
+   `--accept-checkpoint-hold-leak` and prints the count and both ways forward. The dashboard's
+   Revoke control has no override: it shows the refusal.
+4. **Record.** A revoke that leaves holds (accepted, or `compromised`) writes, in its transaction,
+   one row of `node_revoke_checkpoint_holds` (migration 0089): node, basis (`accepted` or
+   `compromised`), administrator, time and the counts and MiB by kind. The row is written only
+   while the node is revoked in the same transaction, needs at least one hold, and refuses
+   `UPDATE`, `DELETE` and `TRUNCATE`. The SEC-07 `node.revoke` event gains
+   `checkpoint_hold_leak`, `checkpoint_holds` and `checkpoint_hold_disk_mib`. The route answers
+   `200` with the record; every other revoke still answers `204`.
+5. **Not gated.** A fenced control-plane restore revokes every node directly
+   (`internal/cprecovery/restore.go`) and writes no record. Lab smokes that revoke through the raw
+   route (`scripts/lab/*_smoke.py`) send `{}`, so they now stop on a node that still holds
+   checkpoint storage.
+
+Operator documentation: [nodes](../operator/nodes.md#checkpoint-holds-block-the-revoke),
+[uninstall](../operator/uninstall.md#order-typed-workload-teardown-first),
+[alert runbook](../runbooks/alerts.md#agentscloudrevokednodeholdscharged),
+[node CA replacement](../runbooks/node-ca-replacement.md) §3.4.

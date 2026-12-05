@@ -4,6 +4,7 @@ package machines
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -142,10 +143,35 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	// After the revoke the checkpoint reservation and the retry copy stay
-	// charged on the revoked node, and the node leaves the node-health
+	// A cold recovery source disk is a checkpoint hold of the revoke gate too
+	// (CKP-104); the gauge does not count it.
+	if _, e := db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(repeat('7',32),$1,'machine.checkpoint-cold-recover','alert-cold',decode(repeat('ac',32),'hex'),'{}')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO machine_checkpoint_cold_recoveries(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,source_disk_mib) SELECT repeat('7',32),checkpoint_id,project_id,machine_id,node_id,'operator','{}',32 FROM checkpoint_resume_attempts WHERE operation_id=repeat('9',32)`); e != nil {
+		t.Fatal(e)
+	}
+
+	// The node-revoke gate counts these holds with the gauge's queries: it
+	// refuses the plain revoke and names every kind.
+	nodes := enrollment.NewStore(db, nil)
+	_, e := nodes.RevokeNode(ctx, "admin", "node-a", enrollment.RevokeRequest{})
+	var refused *enrollment.CheckpointHoldsError
+	if !errors.As(e, &refused) {
+		t.Fatal("revoke with checkpoint holds not refused", e)
+	}
+	gate := map[string]enrollment.CheckpointHoldCount{}
+	for _, h := range refused.Holds {
+		gate[h.Kind] = h
+	}
+	if gate["checkpoint"].Count != 1 || gate["checkpoint"].DiskMiB <= 0 || gate["cold_source"] != (enrollment.CheckpointHoldCount{Kind: "cold_source", Count: 1, DiskMiB: 32}) || gate["resume_copy"] != (enrollment.CheckpointHoldCount{Kind: "resume_copy", Count: 1, DiskMiB: 64}) {
+		t.Fatalf("gate holds %+v", refused.Holds)
+	}
+
+	// After the accepted revoke the checkpoint reservation and the retry copy
+	// stay charged on the revoked node, and the node leaves the node-health
 	// aggregates.
-	if e := enrollment.NewStore(db, nil).Revoke(ctx, "admin", "node-a"); e != nil {
+	if _, e = nodes.RevokeNode(ctx, "admin", "node-a", enrollment.RevokeRequest{AcceptCheckpointHoldLeak: true}); e != nil {
 		t.Fatal(e)
 	}
 	got = snap()
@@ -155,6 +181,9 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 	}
 	if holds["checkpoint"].Count != 1 || holds["checkpoint"].DiskMiB <= 0 || holds["resume_copy"] != (HoldCount{Kind: "resume_copy", Count: 1, DiskMiB: 64}) {
 		t.Fatalf("revoked-node holds %+v", got.HoldsRevokedNode)
+	}
+	if holds["checkpoint"].DiskMiB != gate["checkpoint"].DiskMiB || len(got.HoldsRevokedNode) != len(RevokedNodeHoldKinds) {
+		t.Fatalf("gauge %+v differs from the gate %+v", got.HoldsRevokedNode, refused.Holds)
 	}
 	all := map[string]HoldCount{}
 	for _, h := range got.Holds {

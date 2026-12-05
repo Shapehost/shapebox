@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/hoststack"
 	"github.com/ccycv/agents-cloud/internal/securityepoch"
 )
@@ -593,16 +595,20 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 	return out, tx.Commit()
 }
 
-// A resume attempt holds storage of its own only when it charged an
-// additional copy (a retry): the first attempt's target copy is part of the
-// checkpoint reservation, and no release row is ever written for it. Both
-// resume_copy queries count only attempts with additional_disk_mib>0, so
-// every successful first resume on a later-revoked node is not counted as
-// a hold forever.
-var revokedNodeHoldQueries = []struct{ kind, query string }{
-	{"checkpoint", `SELECT count(*),COALESCE(sum(r.disk_mib),0) FROM machine_checkpoint_reservations r JOIN nodes n ON n.id=r.node_id WHERE r.released_at IS NULL AND (n.state='Revoked' OR n.revoked_at IS NOT NULL)`},
-	{"resume_copy", `SELECT count(*),COALESCE(sum(a.additional_disk_mib),0) FROM checkpoint_resume_attempts a JOIN nodes n ON n.id=a.node_id WHERE a.additional_disk_mib>0 AND (n.state='Revoked' OR n.revoked_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id) AND NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)`},
-}
+// revokedNodeHoldQueries count RevokedNodeHoldKinds on revoked nodes with the
+// queries of the node-revoke gate (enrollment.CheckpointHoldQueries), so the
+// gauge and the gate cannot drift. Only attempts with additional_disk_mib>0
+// count as resume_copy: a first resume's target copy is part of the
+// checkpoint reservation and never gets a release row.
+var revokedNodeHoldQueries = func() []enrollment.CheckpointHoldQuery {
+	var out []enrollment.CheckpointHoldQuery
+	for _, q := range enrollment.CheckpointHoldQueries(`n.state='Revoked' OR n.revoked_at IS NOT NULL`) {
+		if slices.Contains(RevokedNodeHoldKinds, q.Kind) {
+			out = append(out, q)
+		}
+	}
+	return out
+}()
 
 // observeNodeHealth reads the alerting-minimum aggregates (OPS-04) inside the
 // snapshot transaction. Every value is a count, a sum or an age.
@@ -668,8 +674,8 @@ func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts
 		return e
 	}
 	for _, h := range revokedNodeHoldQueries {
-		c := HoldCount{Kind: h.kind}
-		if e = tx.QueryRowContext(ctx, h.query).Scan(&c.Count, &c.DiskMiB); e != nil {
+		c := HoldCount{Kind: h.Kind}
+		if e = tx.QueryRowContext(ctx, h.Query).Scan(&c.Count, &c.DiskMiB); e != nil {
 			return e
 		}
 		out.HoldsRevokedNode = append(out.HoldsRevokedNode, c)

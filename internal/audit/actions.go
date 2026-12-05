@@ -99,7 +99,7 @@ var Actions = map[string]Spec{
 	"template.register": {TargetKind: "template", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"artifact_policy_id": String, "vcpus": Int, "memory_mib": Int, "overhead_mib": Int, "disk_mib": Int, "snapshot_mib": Int, "network_mode": String, "runtime_profile_sha256": String}},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
-	"node.revoke":              {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
+	"node.revoke":              {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int, "checkpoint_hold_leak": String, "checkpoint_holds": Int, "checkpoint_hold_disk_mib": Int}},
 	"enrollment.ticket.issue":  {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"reserved_node_id": String, "ttl_seconds": Int}},
 	"enrollment.ticket.cancel": {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}},
 	"enrollment.redeem":        {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"ticket_id": String, "csr_sha256": String}},
