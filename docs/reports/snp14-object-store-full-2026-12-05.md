@@ -73,11 +73,15 @@ store. The qualified provider is also still untested.
   - A host-side `statfs` sampler recorded tmpfs use every 5 s.
 - Exit codes were captured per `go test` (`STORE_RC`, `NODE_RC`), not through a
   pipe.
+- The review rerun `rv945-sw` also checked the guard in the same container:
+  without `AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1` both tests skip; with it and
+  `AGENTS_CLOUD_TEST_S3_TLS=1` both refuse before touching a provider.
 
 | Run | Head | Store test | Node test |
 |---|---|---|---|
 | `snp14-sw4` (SeaweedFS) | `ddb224e8` | PASS (42 s) | PASS (1.8 s) |
 | `snp14-minio3` (MinIO) | `ddb224e8` | PASS (287 s) | PASS (2.5 s) |
+| `rv945-sw` (SeaweedFS, review rerun) | `2b9bc203` | PASS (47 s) | PASS (5.7 s) |
 | `snp14-minio2` (MinIO) | `8001d3d9` | PASS (287 s) | PASS (296 s) |
 | `snp14-sw3` (SeaweedFS) | `7df0636e` | FAIL: D got one post-free attempt (fixed in `ddb224e8`) | PASS |
 | `snp14-sw2` (SeaweedFS) | `8001d3d9` | FAIL: no recovery in 10 min, vacuum too early (see below) | PASS |
@@ -169,10 +173,15 @@ waiting out MinIO's trash cycle, or running a SeaweedFS vacuum.
 2. **No backoff, and a mid-upload refusal is retried in full.** The worker
    polls every 2 s (`internal/nodeclient/publication.go:400`). Each pass
    re-reads the source and calls `PutIfAbsent` on every chunk with its full body
-   (`engine.go:86`), even for chunks already stored. A publication refused
-   after N stored chunks resends N × 8 MiB every 2 s until space returns.
-   (Measured here only for a refusal at the first chunk, which costs one read;
-   the N-chunk cost follows from the code.) Related:
+   (`engine.go:86`; `versioned.go:54` for v2), even for chunks already stored,
+   then reads each one back in full (`engine.go:90`). The store's transport sets
+   no `ExpectContinueTimeout` (`internal/snapshotstore/s3.go:118`), so the body
+   is sent before the provider's `412`. A publication refused after N stored
+   chunks therefore uploads and downloads N × 8 MiB every 2 s until space
+   returns. (Measured here only for a refusal at the first chunk, which costs
+   one read; the N-chunk cost follows from the code.) The same applies to any
+   persistent failure after the first chunk, so the review split it out as
+   [SNP-57](../security/findings-register.md#snp-57). Related:
    [SNP-08](../security/findings-register.md#snp-08).
 3. **No operator guidance.** `docs/operator/publications.md` does not cover:
    - a full store;
