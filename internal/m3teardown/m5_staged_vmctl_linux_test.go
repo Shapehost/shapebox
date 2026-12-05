@@ -112,6 +112,8 @@ func TestStagedVMCTLPlanRefuses(t *testing.T) {
 		{"stage 0750", func(mf *m5Fixture) { os.Chmod(mf.env.path(Stage), 0o750) }, "teardown stage must be a root-owned 0700 directory"},
 		{"binary directory owner", func(mf *m5Fixture) { mf.chown(filepath.Dir(StagedVMCTL), NodeUID, 0) }, "is not a root 0700 directory"},
 		{"lab root writable", func(mf *m5Fixture) { os.Chmod(mf.env.path(LabRoot), 0o777) }, "staged vmctl ancestor is not root-protected: " + LabRoot},
+		// Group-writable is unsafe too, not only other-writable.
+		{"lab root group-writable", func(mf *m5Fixture) { os.Chmod(mf.env.path(LabRoot), 0o770) }, "staged vmctl ancestor is not root-protected: " + LabRoot},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
