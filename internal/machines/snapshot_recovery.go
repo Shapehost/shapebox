@@ -38,13 +38,13 @@ type PublicationRecoveryItem struct {
 	Actions   map[string]RecoveryAction `json:"actions"`
 }
 type ImportRecoveryItem struct {
-	ReleasedAt         *time.Time                `json:"released_at,omitempty"`
-	MachineID          string                    `json:"machine_id"`
-	OperationID        string                    `json:"operation_id"`
-	PublicationID      string                    `json:"publication_id"`
-	State              string                    `json:"state"`
-	StagingReservedMiB int64                     `json:"staging_reserved_mib"`
-	ReferenceHeld      bool                      `json:"reference_held"`
+	ReleasedAt         *time.Time `json:"released_at,omitempty"`
+	MachineID          string     `json:"machine_id"`
+	OperationID        string     `json:"operation_id"`
+	PublicationID      string     `json:"publication_id"`
+	State              string     `json:"state"`
+	StagingReservedMiB int64      `json:"staging_reserved_mib"`
+	ReferenceHeld      bool       `json:"reference_held"`
 	// Failure is the class-level record of the restore's failed imports
 	// (SNP-56): the last class, the counted terminal-class failures and, once
 	// terminal, the terminal class. Never error text or store details.

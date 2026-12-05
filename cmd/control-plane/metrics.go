@@ -68,7 +68,7 @@ type controlPlaneMetrics struct {
 	restoreTerminal         *metrics.GaugeVec
 	restoreUnreleased       *metrics.Gauge
 	restoreUnreleasedOldest *metrics.Gauge
-	steps             *metrics.HistogramVec
+	steps                   *metrics.HistogramVec
 	// Alerting-minimum gauges (OPS-04, docs/runbooks/alerts.md).
 	heartbeatStale   *metrics.Gauge
 	certMinRemaining atomic.Uint64 // float64 bits; NaN when unknown
