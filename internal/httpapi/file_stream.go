@@ -178,6 +178,7 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 	}
 	return true
 }
+
 // publishRefused reports a PUT the guest released because its publish was
 // definitively refused (BRW-83), for example because the name already exists
 // in the workspace. Nothing was published and the guest staging is freed.

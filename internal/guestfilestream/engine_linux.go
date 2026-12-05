@@ -523,7 +523,7 @@ func receipt(c Command, d *Descriptor, state string) Receipt {
 	if d != nil {
 		dh, _ = d.SHA256()
 	}
-	return Receipt{Version, c.TransferID, h, dh, state, time.Now().UTC()}
+	return Receipt{Version, c.TransferID, h, dh, state, time.Now().UTC(), ""}
 }
 func (s *session) capacity() error {
 	list, e := entries(s.journal, MaxTransfers)
@@ -943,6 +943,7 @@ func (e *Engine) Commit(ctx context.Context, c Command, d Descriptor) (Receipt, 
 	}
 	return r, nil
 }
+
 // refusePublish settles a PUT whose publish definitively did not happen
 // (BRW-83). It is called only when renameat2(RENAME_NOREPLACE) of the staged
 // payload to its workspace name returned EEXIST. Why that is definitive:

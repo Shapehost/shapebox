@@ -39,6 +39,7 @@ var ErrTargetExists = errors.New("guest file stream publish target exists")
 // FailureTargetExists is the only Receipt.Failure value: a definitive publish
 // refusal (see ErrTargetExists).
 const FailureTargetExists = "target_exists"
+
 var idPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var nodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
