@@ -31,7 +31,7 @@ import (
 // refused: this test must never run against a shared or real provider.
 //
 // Optional AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL is a loopback HTTP URL
-// the test GETs after freeing space (SeaweedFS reclaims deleted needles only
+// the test GETs after freeing space and before each retry (SeaweedFS reclaims deleted needles only
 // on volume vacuum, e.g. http://127.0.0.1:9333/vol/vacuum?garbageThreshold=0.0001).
 //
 // Asserted (fail-closed properties): a publication that cannot be stored
@@ -389,6 +389,9 @@ func TestContractStorageFullFailsClosedAndRecoversOnRealS3(t *testing.T) {
 		}
 		t.Logf("SNP14 retry C after freeing, attempt %d: classes=%s", attempts, errorClasses(e))
 		time.Sleep(5 * time.Second)
+		// SeaweedFS applies filer chunk deletes asynchronously, so a vacuum
+		// issued right after the deletes can find no garbage yet; repeat it.
+		vacuumIfConfigured(t)
 	}
 	if e != nil {
 		t.Fatalf("C did not publish within 10 minutes after freeing space (%d attempts): %v", attempts, e)

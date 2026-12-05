@@ -272,13 +272,16 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 			}
 		}
 	}
-	if url := os.Getenv("AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL"); strings.HasPrefix(url, "http://127.0.0.1:") {
-		if response, e := (&http.Client{Timeout: 2 * time.Minute}).Get(url); e == nil {
-			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
-			response.Body.Close()
-			t.Logf("SNP14 node vacuum requested: HTTP %d", response.StatusCode)
+	vacuum := func() {
+		if url := os.Getenv("AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL"); strings.HasPrefix(url, "http://127.0.0.1:") {
+			if response, e := (&http.Client{Timeout: 2 * time.Minute}).Get(url); e == nil {
+				io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+				response.Body.Close()
+				t.Logf("SNP14 node vacuum requested: HTTP %d", response.StatusCode)
+			}
 		}
 	}
+	vacuum()
 	attempts := 0
 	freedAt := time.Now()
 	deadline := freedAt.Add(10 * time.Minute)
@@ -288,6 +291,9 @@ func TestPublicationWorkerStorageFullOnRealS3(t *testing.T) {
 			break
 		}
 		time.Sleep(2 * time.Second) // the worker's own poll interval
+		if attempts%5 == 0 {
+			vacuum() // SeaweedFS applies filer chunk deletes asynchronously
+		}
 	}
 	if e != nil {
 		t.Fatal("resume after freeing space", e)
