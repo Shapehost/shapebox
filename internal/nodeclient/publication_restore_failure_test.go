@@ -88,17 +88,75 @@ type publicationRestorePairHarness struct {
 	begins, seals, aborts map[string]int
 	opens                 atomic.Int32
 	now                   time.Time
+	openFails             atomic.Bool
+	// cp simulates the control plane's failure count (SNP-56 (a)); off, the
+	// failure route answers 404 like a control plane without it.
+	cp          bool
+	reports     []machines.PublicationRestoreFailureReport
+	counted     map[string]int
+	lastAttempt map[string]string
+	terminal    map[string]bool
+	// reportFails answers the next n reports of an operation 503 before
+	// (lostReply) or without (reportFails) committing them.
+	reportFails, lostReply map[string]int
+}
+
+// failureReport mirrors machines.Store.ReportPublicationRestoreFailure: a
+// replay changes nothing, only the terminal classes count, and the fifth
+// counted failure requests the abort.
+func (h *publicationRestorePairHarness) failureReport(w http.ResponseWriter, r *http.Request) {
+	var in machines.PublicationRestoreFailureReport
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		h.t.Error(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.cp {
+		http.Error(w, "not found", 404)
+		return
+	}
+	command, ok := h.commands[in.OperationID]
+	if !ok || in.Version != 1 || in.CommandSHA256 != command.SHA256() || len(in.AttemptID) != 32 {
+		h.t.Error("bad failure report", in)
+	}
+	h.reports = append(h.reports, in)
+	if h.reportFails[in.OperationID] > 0 {
+		h.reportFails[in.OperationID]--
+		http.Error(w, "unavailable", 503)
+		return
+	}
+	if h.lastAttempt[in.OperationID] != in.AttemptID && !h.terminal[in.OperationID] {
+		h.lastAttempt[in.OperationID] = in.AttemptID
+		if in.Class == "integrity_mismatch" || in.Class == "store_missing" {
+			h.counted[in.OperationID]++
+		}
+		if h.counted[in.OperationID] == machines.PublicationRestoreTerminalAttempts {
+			h.terminal[in.OperationID] = true
+			spec, _ := command.PublicationRestoreSpec()
+			h.abortFor[in.OperationID] = &machines.PublicationRestoreAbort{Command: command, Abort: hostruntime.PublicationImportAbort{Spec: spec, AbortOperationID: strings.Repeat("e", 32), RequestedAt: time.Now().UTC()}, State: "requested"}
+		}
+	}
+	if h.lostReply[in.OperationID] > 0 {
+		h.lostReply[in.OperationID]--
+		http.Error(w, "unavailable", 503)
+		return
+	}
+	json.NewEncoder(w).Encode(machines.PublicationRestoreFailureState{LastClass: in.Class, TerminalFailures: h.counted[in.OperationID], Terminal: h.terminal[in.OperationID]})
 }
 
 func newPublicationRestorePairHarness(t *testing.T, backend *publicationTestBackend, commands ...machines.Command) (*Client, *publicationRestorePairHarness) {
 	t.Helper()
-	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now()}
+	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now(), counted: map[string]int{}, lastAttempt: map[string]string{}, terminal: map[string]bool{}, reportFails: map[string]int{}, lostReply: map[string]int{}}
 	for _, command := range commands {
 		h.commands[command.OperationID] = command
 	}
 	raw, _ := executiongrant.GenerateKey()
 	signer, _ := executiongrant.NewSigner(raw)
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/nodes/publication-restores/failure" {
+			h.failureReport(w, r)
+			return
+		}
 		if r.URL.Path == "/v1/nodes/publication-restores/abort-drain" {
 			h.drains.Add(1)
 			http.Error(w, "unavailable", 503)
@@ -147,6 +205,9 @@ func newPublicationRestorePairHarness(t *testing.T, backend *publicationTestBack
 	source := commands[0].PublicationRestore
 	if err := c.SetPublicationBackend(machines.PublicationBackend{ID: source.BackendID, ConfigSHA256: source.BackendConfigSHA256, Scope: source.BackendScope, Enabled: true}, func(context.Context) (snapshotpublication.Backend, func(), error) {
 		h.opens.Add(1)
+		if h.openFails.Load() {
+			return nil, nil, errors.New("backend unavailable")
+		}
 		return backend, func() {}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -485,5 +546,156 @@ func TestPublicationRestoreFailureClassification(t *testing.T) {
 	}
 	if f := publicationRestoreFailuresOf(nil); f != nil {
 		t.Fatal("nil error reported")
+	}
+}
+
+// publicationRestoreReportAsOldControlPlane answers a failure report the way
+// a control plane without SNP-56 (a) does, for harnesses that do not count.
+func publicationRestoreReportAsOldControlPlane(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/v1/nodes/publication-restores/failure" {
+		return false
+	}
+	http.Error(w, "not found", 404)
+	return true
+}
+
+// passUntilImport runs passes, advancing the clock past the backoff, until
+// an import of op has failed (a failure with a retry delay), and returns
+// that pass's failures of op.
+func (h *publicationRestorePairHarness) passUntilImport(c *Client, op string) []PublicationRestoreFailure {
+	h.t.Helper()
+	for range 4 {
+		var mine []PublicationRestoreFailure
+		imported := false
+		for _, f := range publicationRestoreFailuresOf(c.ReconcilePublicationRestores(context.Background())) {
+			if f.OperationID == op {
+				mine = append(mine, f)
+				imported = imported || f.RetryAfter > 0
+			}
+		}
+		if imported {
+			return mine
+		}
+		h.advance(publicationRestoreBackoffMax)
+	}
+	h.t.Fatal("no import of", op, "failed")
+	return nil
+}
+
+// SNP-56 (a): each failed import is reported with a fresh attempt ID; the
+// control plane's fifth counted failure makes the restore terminal, the node
+// says so once, and the next pass acts on the abort without importing again.
+// The boundary: four counted failures are not terminal, the fifth is, and a
+// sixth report is never made.
+func TestPublicationRestoreTerminalAtFifthCountedFailure(t *testing.T) {
+	for _, class := range []string{"integrity_mismatch", "store_missing"} {
+		t.Run(class, func(t *testing.T) {
+			low, high, backend := publicationRestorePairFixture(t)
+			key := corruptPublicationChunk(t, backend, "rooA")
+			if class == "store_missing" {
+				backend.mu.Lock()
+				delete(backend.objects, key)
+				backend.mu.Unlock()
+			}
+			c, h := newPublicationRestorePairHarness(t, backend, low, high)
+			h.cp = true
+			for attempt := 1; attempt <= machines.PublicationRestoreTerminalAttempts; attempt++ {
+				f := h.passUntilImport(c, low.OperationID)
+				if len(f) != 1 || string(f[0].Class) != class || f[0].Counted != attempt || f[0].Terminal != (attempt == machines.PublicationRestoreTerminalAttempts) {
+					t.Fatalf("attempt %d: %+v", attempt, f)
+				}
+			}
+			ids := map[string]bool{}
+			for _, r := range h.reports {
+				if r.OperationID != low.OperationID || r.Class != class || ids[r.AttemptID] {
+					t.Fatalf("report %+v", r)
+				}
+				ids[r.AttemptID] = true
+			}
+			if len(h.reports) != machines.PublicationRestoreTerminalAttempts {
+				t.Fatal("reports", len(h.reports))
+			}
+			begins, opens := h.begins[low.OperationID], h.opens.Load()
+			// The abort the control plane requested is acted on at the next
+			// pass, inside the import backoff; nothing is imported again.
+			h.advance(publicationRestoreBackoffMax)
+			failures := publicationRestoreFailuresOf(c.ReconcilePublicationRestores(context.Background()))
+			if h.drains.Load() != 1 || len(failures) != 1 || failures[0].Class != PublicationRestoreAbortFailed {
+				t.Fatalf("terminal abort not handled: drains %d %+v", h.drains.Load(), failures)
+			}
+			if s, _, err := c.readPublicationRestore(low); err != nil || s.Abort == nil || s.Abort.AbortOperationID != strings.Repeat("e", 32) || s.Prepared != nil {
+				t.Fatal("terminal abort not journaled", err)
+			}
+			if h.begins[low.OperationID] != begins || h.opens.Load() != opens || len(h.reports) != machines.PublicationRestoreTerminalAttempts {
+				t.Fatal("terminal restore imported or reported again")
+			}
+		})
+	}
+}
+
+// A failure of another class neither counts nor resets the count, so a
+// flapping store cannot keep a corrupt restore held; it is still reported.
+func TestPublicationRestoreMixedClassesCountOnlyTerminal(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	corruptPublicationChunk(t, backend, "rooA")
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.cp = true
+	// high would import, and fail too while the backend is down: its import
+	// is already prepared in the helper, so it never opens the backend.
+	spec, _ := high.PublicationRestoreSpec()
+	h.helper[high.OperationID] = &hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: high.SHA256(), State: "prepared"}
+	for i, step := range []struct {
+		down    bool
+		class   PublicationRestoreFailureClass
+		counted int
+	}{{false, PublicationRestoreIntegrityMismatch, 1}, {true, PublicationRestoreBackendUnavailable, 1}, {false, PublicationRestoreIntegrityMismatch, 2}, {true, PublicationRestoreBackendUnavailable, 2}, {false, PublicationRestoreIntegrityMismatch, 3}, {false, PublicationRestoreIntegrityMismatch, 4}, {true, PublicationRestoreBackendUnavailable, 4}, {false, PublicationRestoreIntegrityMismatch, 5}} {
+		h.openFails.Store(step.down)
+		f := h.passUntilImport(c, low.OperationID)
+		if len(f) != 1 || f[0].Class != step.class || f[0].Counted != step.counted || f[0].Terminal != (step.counted == 5) {
+			t.Fatalf("step %d: %+v", i, f)
+		}
+	}
+	if len(h.reports) != 8 || h.reports[1].Class != "backend_unavailable" {
+		t.Fatal("reports", h.reports)
+	}
+}
+
+// A report the control plane did not acknowledge is resent with the same
+// attempt ID, so a lost reply is a replay and never a second count; a 404
+// (a control plane without the route) drops it.
+func TestPublicationRestoreFailureReportRetriedIdempotently(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	corruptPublicationChunk(t, backend, "rooA")
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.cp = true
+	h.reportFails[low.OperationID] = 1
+	if f := h.passUntilImport(c, low.OperationID); len(f) != 1 || f[0].Counted != 0 {
+		t.Fatalf("unacknowledged report %+v", f)
+	}
+	// Inside the backoff the next pass only resends the pending report.
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.reports) != 2 || h.reports[0].AttemptID != h.reports[1].AttemptID || h.counted[low.OperationID] != 1 {
+		t.Fatal("pending report not resent once", h.reports)
+	}
+	h.lostReply[low.OperationID] = 1
+	h.passUntilImport(c, low.OperationID)
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.reports) != 4 || h.reports[2].AttemptID != h.reports[3].AttemptID || h.reports[2].AttemptID == h.reports[1].AttemptID || h.counted[low.OperationID] != 2 {
+		t.Fatal("lost reply counted twice or not resent", h.reports, h.counted)
+	}
+	// Nothing pending: an idle pass sends nothing.
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reports) != 4 {
+		t.Fatal("idle pass reported", err, len(h.reports))
+	}
+	h.mu.Lock()
+	h.cp = false
+	h.mu.Unlock()
+	h.passUntilImport(c, low.OperationID)
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reports) != 4 {
+		t.Fatal("refused report resent", err, len(h.reports))
 	}
 }

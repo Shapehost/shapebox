@@ -173,6 +173,10 @@ var Actions = map[string]Spec{
 	// operation after the drain.
 	"publication.cancel":          {TargetKind: "publication", Actors: userActor, Outcomes: []Outcome{OutcomeAccepted, OutcomeSucceeded}, Details: map[string]Kind{"publication_operation_id": String}, Completion: receiptCompletion},
 	"publication.restore.abort":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String}},
+	// A node's fifth counted import failure of a publication restore
+	// (SNP-56 (a)) admits the abort that releases it; the operation is the
+	// abort and class is the closed terminal class, never error text.
+	"publication.restore.failed": {TargetKind: "machine", Actors: nodeActor, Outcomes: accepted, Details: map[string]Kind{"restore_operation_id": String, "class": String}},
 	"checkpoint.discovery.cancel": {TargetKind: "checkpoint", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machine_id": String, "suspend_operation_id": String}},
 	"checkpoint.resume.abort":     {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},
 	"checkpoint.machine.delete":   {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"checkpoint_id": String}},

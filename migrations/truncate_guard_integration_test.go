@@ -29,6 +29,7 @@ var truncateGuardExemptTables = map[string]string{
 	"desktop_sessions":            "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
 	"file_transfers":              "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
 	"preview_routes":              "UPDATE guard refuses a tombstoned request key only; retention deletes rows (0088), tombstones refuse TRUNCATE",
+	"publication_restore_failures": "UPDATE guard pins a recorded terminal restore failure only (0089, SNP-56 (a)); the release is owned by publication_restore_aborts, so rows are diagnostic counts, truncatable like machine_checkpoints",
 }
 
 // TestRowRefusalTablesRefuseTruncate lists every table carrying a row-level

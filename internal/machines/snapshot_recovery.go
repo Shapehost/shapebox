@@ -45,7 +45,12 @@ type ImportRecoveryItem struct {
 	State              string                    `json:"state"`
 	StagingReservedMiB int64                     `json:"staging_reserved_mib"`
 	ReferenceHeld      bool                      `json:"reference_held"`
-	Actions            map[string]RecoveryAction `json:"actions"`
+	// Failure is the class-level record of the restore's failed imports
+	// (SNP-56): the last class, the counted terminal-class failures and, once
+	// terminal, the terminal class. Never error text or store details.
+	// Absent until a node reports a failure.
+	Failure *PublicationRestoreFailureState `json:"failure,omitempty"`
+	Actions map[string]RecoveryAction       `json:"actions"`
 }
 type SnapshotRecoveryView struct {
 	ProjectID        string                    `json:"project_id"`
@@ -201,16 +206,22 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		}
 		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled."), "delete": recoveryAction(deletable, deleteReason), "delete-revoke": recoveryAction(revocable, revokeReason)}
 	}
-	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id WHERE r.project_id=$1 ORDER BY r.created_at,r.operation_id LIMIT 1025`, project)
+	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL AND f.abort_operation_id=a.abort_operation_id THEN 'failed' WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN f.terminal_at IS NOT NULL THEN 'failed_releasing' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at,f.last_class,COALESCE(f.terminal_failures,0),COALESCE(f.terminal_class,''),f.terminal_at IS NOT NULL FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id LEFT JOIN publication_restore_failures f ON f.operation_id=r.operation_id WHERE r.project_id=$1 ORDER BY r.created_at,r.operation_id LIMIT 1025`, project)
 	if e != nil {
 		return out, e
 	}
 	for rows.Next() {
 		var v ImportRecoveryItem
 		var eligible bool
-		if e = rows.Scan(&v.MachineID, &v.OperationID, &v.PublicationID, &v.State, &v.StagingReservedMiB, &v.ReferenceHeld, &eligible, &v.ReleasedAt); e != nil {
+		var failure PublicationRestoreFailureState
+		var lastClass sql.NullString
+		if e = rows.Scan(&v.MachineID, &v.OperationID, &v.PublicationID, &v.State, &v.StagingReservedMiB, &v.ReferenceHeld, &eligible, &v.ReleasedAt, &lastClass, &failure.TerminalFailures, &failure.TerminalClass, &failure.Terminal); e != nil {
 			rows.Close()
 			return out, e
+		}
+		if lastClass.Valid {
+			failure.LastClass = lastClass.String
+			v.Failure = &failure
 		}
 		v.Actions = map[string]RecoveryAction{"abort": recoveryAction(eligible, "The import is no longer an unstarted pending restore, or an abort is already recorded.")}
 		out.Restores = append(out.Restores, v)

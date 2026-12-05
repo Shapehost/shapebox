@@ -273,6 +273,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/publications/collection-complete", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","report":{}}`, Resource: "publication-tombstoned"},
 	{Path: "/v1/nodes/publication-restores/authorize", Body: `{"operation_id":"{id}","command_sha256":"{sha}","scope":"linux_publication_restore_begin"}`, Resource: "start"},
 	{Path: "/v1/nodes/publication-restores/abort-get", Body: bodyOp, Resource: "start"},
+	{Path: "/v1/nodes/publication-restores/failure", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","attempt_id":"{key}","class":"integrity_mismatch"}`, Resource: "start"},
 	{Path: "/v1/nodes/publication-restores/abort-drain", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort"},
 	{Path: "/v1/nodes/publication-restores/abort-authorize", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort"},
 	{Path: "/v1/nodes/publication-restores/abort-complete", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort-result"},
