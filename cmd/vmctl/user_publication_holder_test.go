@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// SNP-06/SNP-13 S1: vmctl user publication-holder validates its flags before
+// SNP-06/SNP-13 S1 and S5: vmctl user publication-holder validates its flags before
 // opening a profile, so no request is sent for an invalid command.
 func TestUserPublicationHolderFlags(t *testing.T) {
 	hash := strings.Repeat("a", 64)
@@ -19,6 +19,12 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 		{[]string{"publication-holder"}, "usage: vmctl user publication-holder"},
 		{[]string{"publication-holder", "rotate"}, "unsupported publication-holder command"},
 		{[]string{"publication-holder", "list", "--role", "collector"}, "takes only --node"},
+		{[]string{"publication-holder", "grant", "--node", "n", "--role", "collector", "--rotation-due"}, "requires --node ID and --role"},
+		{[]string{"publication-holder", "rotated", "--holder", id}, "rotated requires --holder ID and --confirm"},
+		{[]string{"publication-holder", "rotated", "--holder", id, "--confirm", strings.Repeat("2", 32)}, "rotated requires --holder ID and --confirm"},
+		{[]string{"publication-holder", "rotated", "--holder", id, "--confirm", id, "--rotation-due"}, "rotated requires --holder ID and --confirm"},
+		{[]string{"publication-holder", "rotated", "--holder", id, "--confirm", id, "--node", "n"}, "rotated requires --holder ID and --confirm"},
+		{[]string{"publication-holder", "revoke", "--holder", id, "--confirm", id, "--rotation-due"}, "revoke requires --holder ID and --confirm"},
 		{[]string{"publication-holder", "list", "--holder", id}, "takes only --node"},
 		{[]string{"publication-holder", "list", "extra"}, "invalid publication-holder list flags"},
 		{[]string{"publication-holder", "grant", "--role", "collector"}, "requires --node ID and --role"},
@@ -44,6 +50,9 @@ func TestUserPublicationHolderFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"publication-holder", "list"},
 		{"publication-holder", "list", "--node", "n"},
+		{"publication-holder", "list", "--rotation-due"},
+		{"publication-holder", "list", "--node", "n", "--rotation-due"},
+		{"publication-holder", "rotated", "--holder", id, "--confirm", id},
 		{"publication-holder", "grant", "--node", "n", "--role", "publisher"},
 		{"publication-holder", "grant", "--node", "n", "--role", "collector", "--backend-id", "lab", "--backend-config-sha256", hash, "--backend-scope", "independent_unqualified"},
 		{"publication-holder", "revoke", "--holder", id, "--confirm", id},

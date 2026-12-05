@@ -356,6 +356,7 @@ var authzRoutes = []authzRoute{
 	{Method: "GET", Path: "/v1/publication-credential-holders", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/publication-credential-holders", Class: authzAdmin, Body: `{"node_id":"{node}","role":"collector"}`},
 	{Method: "POST", Path: "/v1/publication-credential-holders/revoke", Class: authzAdmin, Body: `{"holder_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: "/v1/publication-credential-holders/rotated", Class: authzAdmin, Body: `{"holder_id":"` + hex32a + `"}`},
 	// Machine admission (machines.go).
 	{Method: "GET", Path: "/v1/projects/{project}/machine-templates", Class: authzProject},
 	{Method: "GET", Path: "/v1/projects/{project}/machines", Class: authzProject},

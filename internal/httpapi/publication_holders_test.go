@@ -14,6 +14,7 @@ func TestPublicationHolderRouteClassification(t *testing.T) {
 	}{
 		{"POST", "/v1/publication-credential-holders", true},
 		{"POST", "/v1/publication-credential-holders/revoke", true},
+		{"POST", "/v1/publication-credential-holders/rotated", true},
 		{"GET", "/v1/publication-credential-holders", false},
 	} {
 		if sensitiveBrowserRoute(c.method, c.path) != c.want {
@@ -25,6 +26,8 @@ func TestPublicationHolderRouteClassification(t *testing.T) {
 		"/v1/publication-credential-holders":               false,
 		"/v1/publication-credential-holders?":              false,
 		"/v1/publication-credential-holders/revoke?node=a": false,
+		"/v1/publication-credential-holders/rotated?rotation_due=true": false,
+		"/v1/publication-credential-holders?rotation_due=true":         true,
 	} {
 		if got := publicationHolderQuery(httptest.NewRequest("GET", target, nil)); got != want {
 			t.Errorf("query %s: %v", target, got)
@@ -33,18 +36,25 @@ func TestPublicationHolderRouteClassification(t *testing.T) {
 	if publicationHolderQuery(httptest.NewRequest("POST", "/v1/publication-credential-holders?node=a", nil)) {
 		t.Error("query on POST")
 	}
-	for raw, want := range map[string]string{"": "", "node=a": "a", "node=a%2Fb": "a/b"} {
-		if got, ok := publicationHolderNode(raw); !ok || got != want {
-			t.Errorf("node %q: %q %v", raw, got, ok)
+	for raw, want := range map[string]struct {
+		node string
+		due  bool
+	}{
+		"": {}, "node=a": {"a", false}, "node=a%2Fb": {"a/b", false},
+		"rotation_due=true": {"", true}, "node=a&rotation_due=true": {"a", true}, "rotation_due=true&node=a": {"a", true},
+	} {
+		if node, due, ok := publicationHolderFilter(raw); !ok || node != want.node || due != want.due {
+			t.Errorf("filter %q: %q %v %v", raw, node, due, ok)
 		}
 	}
 	long := "node="
 	for len(long) <= 256 {
 		long += "a"
 	}
-	for _, raw := range []string{"node=", "node", "pool=a", "node=a&node=b", "node=a&pool=b", "%zz", long} {
-		if _, ok := publicationHolderNode(raw); ok {
-			t.Errorf("node %q accepted", raw)
+	for _, raw := range []string{"node=", "node", "pool=a", "node=a&node=b", "node=a&pool=b", "%zz", long,
+		"rotation_due=false", "rotation_due=1", "rotation_due=", "rotation_due", "rotation_due=true&rotation_due=true", "rotation_due=TRUE", "node=a&rotation_due=true&x=1"} {
+		if _, _, ok := publicationHolderFilter(raw); ok {
+			t.Errorf("filter %q accepted", raw)
 		}
 	}
 }
