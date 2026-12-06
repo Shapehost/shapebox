@@ -1,4 +1,4 @@
-# Owner decisions brief (27 Nov 2026, updated 30 Nov; answers of 5 Dec recorded)
+# Owner decisions brief (27 Nov 2026, updated 6 Dec; answers of 5 and 6 Dec recorded)
 
 Status: **advice only.** This page decides nothing and changes no code. It gathers
 every owner decision that is still pending from the
@@ -25,9 +25,17 @@ decide it now, revisit later. **Costly** means expensive or irreversible: it cha
 format, on-disk record, policy fingerprint, install path or key trust root, or a published
 promise.
 
-## M5 track status (refreshed 30 Nov)
+## M5 track status (refreshed 6 Dec)
 
-The REV_S4 cycle ([#785](https://github.com/ccycv/agents-cloud/pull/785), merged `c177c6b3`):
+**The M5 lab track is complete.** The `REV_S5` cycle closed it:
+
+- **W6 passed** on 6 Dec ([#935](https://github.com/ccycv/agents-cloud/pull/935), merged `f0728e1f`, [report](reports/m5-lab02-w6-2026-12-04.md)). It stopped at M.3 on 4 Dec after its one M5-H7 revoke of node `4ba417f7…`: r4's drain verifier refused the transition-cleaned store (diagnosis [#937](https://github.com/ccycv/agents-cloud/pull/937), fixed by [#940](https://github.com/ccycv/agents-cloud/pull/940)). It resumed with r4 `ba8a55d6…` and a staged, pinned vmctl `512132de…` ([#939](https://github.com/ccycv/agents-cloud/pull/939), pins [#962](https://github.com/ccycv/agents-cloud/pull/962)), with no second revoke. Manifest `c2154589…`, receipt `56f17533…`, M.6 `absent_failures=0`.
+- **The final purge (step 15) passed** on 6 Dec ([#972](https://github.com/ccycv/agents-cloud/pull/972), merged `4b79667b`). The `w6` binding is [#967](https://github.com/ccycv/agents-cloud/pull/967) and its pins [#971](https://github.com/ccycv/agents-cloud/pull/971) (`PURGE_SHA` `84ba2c5e…`). Part L on lab02: plan `a7e1bc94…`, receipt `99d18b11…`, [report](reports/m5-lab02-purge-l-w6-2026-12-06.md). Part M on the Mac: plan `ea37d82d…`, receipt `8715d5a4…`, [report](reports/m5-lab02-mac-purge-m-w6-2026-12-06.md). Both read `secret_matches=0`.
+- lab02 stays torn down and lab01 stays off. The M5 runbook and its pinned scripts are now historical records.
+- Next, as decided: the G2 integration-branch review ("after W6"), and the soak and the DR and CA drills, only in a slot the owner agrees (O2, M6).
+- **Still the user's to do:** run `sudo pmset -a disablesleep 0`. The last lab window ended on 6 Dec (W6 and step 15), and the coordinator reminded the user on 2026-12-06. It stays listed here until the user confirms it is done.
+
+Earlier (30 Nov), the REV_S4 cycle ([#785](https://github.com/ccycv/agents-cloud/pull/785), merged `c177c6b3`):
 
 - **W1‴ passed** ([#794](https://github.com/ccycv/agents-cloud/pull/794),
   [report](reports/m5-lab02-w1ppp-2026-11-27.md)). B.2 passed on the Mac on 27 Nov. C.2 passed on lab02 on
@@ -81,9 +89,9 @@ Each row is the user's choice, quoted verbatim, and where it is recorded. Record
 | M5-H5 lab01 exclusion at A.P, for W2″ and for the A.P before W3″ | 2026-11-27 | "Approve lab01 exclusion (Recommended)". The option text was: "One-off approval for W2″, and for the check before W3″: lab01 stays off and its disks are left out of the growth count, the flag for the off VM is accepted, and the 30 GiB threshold stays. The operator checks that lab01 is still off with autostart disabled at the start and end of the window. Nothing is deleted. If the disk fills anyway, lab02 pauses rather than corrupting data, but that ends the window." | [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md#approval-for-r3-m5-h5-lab01-exclusion-at-ap-verbatim) (#777); also used at the W3″ A.P ([report](reports/m5-lab02-w3pp-2026-11-27.md)) |
 | Re-freeze to REV_S4 after the W3″ E.4 stop | 2026-11-27 | "Re-freeze REV_S4 with fix (Recommended)" | [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) (#782); the "Re-freeze revision (27 November)" section of [#785](https://github.com/ccycv/agents-cloud/pull/785) (merged `c177c6b3`) |
 | D4: REV_S4 as a backport onto REV_S3 | 2026-11-27 | "Backport onto REV_S3 (Recommended)". REV_S4 = `3cadf7d1` plus the minimal snapshot-create timeout fix, on its own release branch. REV_T4 = that plus the marker-only commit. #784 stays on the integration branch for later releases | [#785](https://github.com/ccycv/agents-cloud/pull/785), its owner-decisions table (merged `c177c6b3`); [W3″ report, conclusion](reports/m5-lab02-w3pp-2026-11-27.md#conclusion-confirmed-cause-and-next-steps) |
-| A.1 deviation for the 27 Nov windows | 2026-11-27 | The user ran `sudo pmset -a disablesleep 1`, the alternative the runbook leaves to the user. A.1 then requires SleepDisabled = 1. Extended to the REV_S4 windows by D6 (next rows). **Still the user's to do:** run `sudo pmset -a disablesleep 0` to revert it after the last lab window. No delegate runs it | [W1″ report](reports/m5-lab02-w1pp-2026-11-27.md) r3, [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md) r3, [W3″ report](reports/m5-lab02-w3pp-2026-11-27.md) (each quotes it) |
+| A.1 deviation for the 27 Nov windows | 2026-11-27 | The user ran `sudo pmset -a disablesleep 1`, the alternative the runbook leaves to the user. A.1 then requires SleepDisabled = 1. Extended to the REV_S4 windows by D6 (next rows). **Still the user's to do:** run `sudo pmset -a disablesleep 0` to revert it after the last lab window. No delegate runs it. The last window ended on 6 Dec; the coordinator reminded the user on 2026-12-06, and it stays listed until the user confirms | [W1″ report](reports/m5-lab02-w1pp-2026-11-27.md) r3, [W2″ report](reports/m5-lab02-w2pp-2026-11-27.md) r3, [W3″ report](reports/m5-lab02-w3pp-2026-11-27.md) (each quotes it) |
 | D2: M5-H5 lab01 exclusion at A.P, extended to M-C, W2‴ and W3‴ (REV_S4 approvals item 1; M2 below) | 2026-11-28 (recorded by the coordinator at 07:07:49Z) | "Extend to M-C, W2‴, W3‴ (Recommended)". The option text: "The same approval text and conditions as W2″/W3″, for these three windows' A.P checks. Nothing is deleted. If lab01's state changes, or the margin falls below 30 GiB even with lab01 excluded, the window stops before changing anything." The conditions (a)–(f) and the disk-monitoring rule of the W2″/W3″ approval (first row) apply unchanged | [M-C report](reports/m5-lab02-mc-2026-11-28.md#m5-h5-window-approval-including-ap) (#798); [W2‴ report](reports/m5-lab02-w2ppp-2026-11-30.md#m5-h5-for-ap-d2-the-lab01-exclusion-extended-revs4-user-approvalstxt-item-1-verbatim) (#827) |
-| D6: the A.1 `disablesleep` deviation, kept for the REV_S4 windows (approvals item 2; M5 below) | 2026-11-28 (recorded by the coordinator at 07:07:49Z) | "Yes, keep disablesleep (Recommended)". The option text: "Use the same A.1 deviation for the REV_S4 windows. You turn it back off (`sudo pmset -a disablesleep 0`) after the last lab window; I won't." The windows covered: M-C, W1‴ C.2, W2‴, W3‴–W5‴ (and W6). **Still the user's to do:** `sudo pmset -a disablesleep 0` after the last window | [M-C report](reports/m5-lab02-mc-2026-11-28.md#a1-the-users-d6-deviation) (#798); [W1‴ report](reports/m5-lab02-w1ppp-2026-11-27.md) (#794) |
+| D6: the A.1 `disablesleep` deviation, kept for the REV_S4 windows (approvals item 2; M5 below) | 2026-11-28 (recorded by the coordinator at 07:07:49Z) | "Yes, keep disablesleep (Recommended)". The option text: "Use the same A.1 deviation for the REV_S4 windows. You turn it back off (`sudo pmset -a disablesleep 0`) after the last lab window; I won't." The windows covered: M-C, W1‴ C.2, W2‴, W3‴–W5‴ (and W6). **Still the user's to do:** `sudo pmset -a disablesleep 0` after the last window (reminded 2026-12-06; listed until the user confirms) | [M-C report](reports/m5-lab02-mc-2026-11-28.md#a1-the-users-d6-deviation) (#798); [W1‴ report](reports/m5-lab02-w1ppp-2026-11-27.md) (#794) |
 | D1: M5-H2 for the REV_S4 pair (approvals item 3; M1 below) | 2026-11-28 (recorded by the coordinator at 07:19:42Z) | "Approve M5-H2". The option text: "Approve the pair, the audit hash 7f7d3c99…, and the E.4 rule exactly as stated in audit section A4.4. Your answer will be quoted word for word in the W1‴ report, and the W5‴ I.1 policy uses this hash." It covers `REV_T4` `98d28e2b…`, `HELPER_A4` `e126d95e…`, `HELPER_B4` `189d7110…`, the REV_S4 helper-pair audit (#795, `064a90c6`) with `audit_evidence_sha256` `7f7d3c99…`, and the runbook's "E.4 under REV_S4" stop rule for W3‴–W6 | [W1‴ report](reports/m5-lab02-w1ppp-2026-11-27.md#approvals-and-decisions-for-c2-30-november) (#794), with the question and the full values |
 | The lab-XFS image of the stuck W2″ install: ACCEPT LOSS (approvals item 4) | 2026-11-30 (recorded by the coordinator at 06:45:34Z) | "Accept losing it (Recommended)". The option text: "A reviewed decision: r4 removes the 64 GiB image without mounting it or archiving from it. It still dumps and drops the database, keeps all evidence outside the image, and gets the detach-timing fix. This is the simplest r4 revision and the fastest path to the A4 reinstall." It answers the runbook's "or a separate reviewed decision accepts losing it" | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-loss-decision-approvals-item-4) (#798), with the question; [runbook, accept-loss route](runbooks/m5-lab02-installed-transition.md#the-accept-loss-route-of-w3pp-e4-cold) |
 | The lab-host resets of 2026-11-28 were power outages; resume | 2026-11-29 | "we hade power outage, resume the tasks" (verbatim). The reports record it as "The user confirmed both were power outages." The boot acceptance that followed is the coordinator's, not the user's | [M-C report](reports/m5-lab02-mc-2026-11-28.md#the-boot-acceptance-mc-r1) (#798); the runbook's "Accepted-boot revision (29 November, after the second power loss)" |
@@ -126,7 +134,7 @@ D3 no longer blocks anything.
 Ranked by unblocking value: the severity of what each decision blocks, times the ready work
 that waits on it. **All ten were decided on 2026-12-05**, each as recommended except item 8,
 which the owner reviews and signs (a self-review). Item 7 still needs the lab02 measurements (D-06),
-and its soak waits for a slot the owner agrees after W6.
+and its soak waits for a slot the owner agrees (W6 is done, 6 Dec).
 
 | # | Decision (IDs) | Blocks | Recommended | Cost |
 |---|---|---|---|---|
@@ -395,8 +403,7 @@ The open questions, from the design's §8:
 
 **M5. The `disablesleep` deviation for the ‴ windows** (#785 D6). **Decided** on 28 Nov: "Yes, keep
 disablesleep (Recommended)", for M-C, W1‴ C.2, W2‴, W3‴–W5‴ (and W6)
-([decided](#decided-since-the-27-nov-brief)). **Still the user's to do:** run `sudo pmset -a disablesleep 0`
-after the last lab window.
+([decided](#decided-since-the-27-nov-brief)). **Still the user's to do:** run `sudo pmset -a disablesleep 0`. The last lab window ended on 6 Dec (W6 and step 15), and the coordinator reminded the user on 2026-12-06. It stays listed here until the user confirms it is done.
 
 **M6. A UPS for the lab host**, cheap (money). Lab infrastructure.
 The lab host lost power twice on 2026-11-28. Each outage changed lab02's boot, which ends every boot-pinned
@@ -476,7 +483,8 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
 - **N4 domain name.** The owner picks and registers the preview domain, then starts the PSL entry.
 - **K8 Q3b.** The legal basis for retaining pseudonymous audit events after a deletion: a legal check for the owner.
 - **M6 UPS.** Not decided. The lab host is dual-boot, so every long window (the 72 h soak, the U5 reboot window) needs the owner's agreement first.
-- **Soak and the DR and CA drills.** After M5 W6, only in a slot the owner agrees in advance.
+- **Soak and the DR and CA drills.** M5 W6 is done (6 Dec); they wait only for a slot the owner agrees in advance.
+- **`sudo pmset -a disablesleep 0`** on the Mac, the user's own step after the last lab window (6 Dec). The coordinator reminded the user on 2026-12-06; listed until the user confirms.
 - **D-06 (S3).** The coordinator measures on lab02 and proposes; the owner confirms.
 - **S5 Q3, Q5 and Q8.** For the G3 review, which is now the owner's self-review (recorded as a limitation).
 - **O2:** the Hetzner API token (through a secret prompt) and TST-027. **O3:** not asked; the 23 Nov answer (VMs only) stands. **U5:** not asked.
