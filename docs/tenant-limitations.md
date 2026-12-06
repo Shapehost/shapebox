@@ -57,17 +57,23 @@ reports the failure. Check or delete that file, and retry to a new
 destination. Cancelling may not interrupt a disk read or sync that is already
 blocked in the kernel, so a cancel can take a while to finish.
 
+**An upload never replaces an existing name** ([BRW-83](security/findings-register.md#brw-83)).
+If a file, folder or link with the upload's name already exists in the
+workspace, the upload is refused at its last step with `conflict` and reason
+`target_exists`, and the dashboard says so. Nothing in the workspace changes,
+the transfer is released, and you can upload again under another name.
+
 **A failed save into the machine can stay held** ([BRW-37](security/findings-register.md#brw-37)).
 An upload is saved into the machine by renaming it into place as its last
-step. If that rename fails after the platform has recorded that it is about to
-happen (for example because a file already exists at the destination), the
-transfer stays held as uncertain. It is not retried automatically. While it
-is held, every later upload and download on that machine is refused: the
-upload is still staged, so the held transfer keeps the machine's whole
-transfer allowance. (An uncertain upload whose bytes have already left
-staging holds only its own transfer.) The operator's journal repair command
-does not clear this case either; ask the platform operator, who may have to
-recreate the machine to clear it.
+step. If that rename fails for another reason (for example a disk error), or
+the machine stops at that moment, after the platform has recorded that the
+rename is about to happen, the transfer stays held as uncertain. It is not
+retried automatically. While it is held, every later upload and download on
+that machine is refused: the upload is still staged, so the held transfer
+keeps the machine's whole transfer allowance. (An uncertain upload whose bytes
+have already left staging holds only its own transfer.) The operator's journal
+repair command does not clear this case either; ask the platform operator, who
+may have to recreate the machine to clear it.
 
 ## Terminals and shells
 

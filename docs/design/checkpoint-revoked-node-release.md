@@ -229,7 +229,7 @@ Built:
    `--accept-checkpoint-hold-leak` and prints the count and both ways forward. The dashboard's
    Revoke control has no override: it shows the refusal.
 4. **Record.** A revoke that leaves holds (accepted, or `compromised`) writes, in its transaction,
-   one row of `node_revoke_checkpoint_holds` (migration 0089): node, basis (`accepted` or
+   one row of `node_revoke_checkpoint_holds` (migration 0090): node, basis (`accepted` or
    `compromised`), administrator, time and the counts and MiB by kind. The row is written only
    while the node is revoked in the same transaction, needs at least one hold, and refuses
    `UPDATE`, `DELETE` and `TRUNCATE`. The SEC-07 `node.revoke` event gains

@@ -101,7 +101,12 @@ var rebootFenceExemptTables = map[string]string{
 	// The prune only removes rows that ended at least a day ago and never
 	// writes a fenced record; machine_id is kept as text, not as lineage.
 	"session_record_tombstones": "pruned session records; immutable, no machine lineage foreign key",
-	// Revoke checkpoint hold records (0089, CKP-104) count, at a node's
+	// Publication restore failure counts (0089, SNP-56 (a)) are a node's
+	// typed diagnostic of its own failed import. The only writer calls
+	// rebootUnfenced, and the abort a terminal count requests is a
+	// publication_restore_aborts row, which 0084 fences.
+	"publication_restore_failures": "typed failure count of an unstarted publication restore; the abort it requests is fenced by 0084",
+	// Revoke checkpoint hold records (0090, CKP-104) count, at a node's
 	// revoke, the holds that revoke leaves charged: node scoped, immutable,
 	// and they release nothing.
 	"node_revoke_checkpoint_holds": "checkpoint holds left charged by a node revoke; node scoped, no machine lineage",

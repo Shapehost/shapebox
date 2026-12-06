@@ -1,6 +1,6 @@
 # Tamper-evident audit log (design, SEC-07)
 
-Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify` and the first S3/S4 producers are built (§8).
+Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify` and the S3/S4 producers of every platform-administrator path are built (§8). The owner decided K8 on 2026-12-05: implement S1–S4, fail closed, with the database role split (§7, §8).
 Everything else is still design only. Several decisions belong to the human owner. §7 lists them, and every
 section that depends on one marks it **HUMAN**.
 
@@ -157,8 +157,8 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:377-383`). By design these lines carry **no user or project ID**
-(`docs/observability.md:360-362`). They go to stdout and the container log driver, so they
+(`docs/observability.md:380-386`). By design these lines carry **no user or project ID**
+(`docs/observability.md:363-365`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 
@@ -1059,19 +1059,90 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   nothing commits: the routes answer `503 temporarily_unavailable`, and the browser's retry
   with the same key commits once.
 
+- **S4 administrator paths, fail closed**, built by [#961](https://github.com/ccycv/agents-cloud/pull/961) (SEC-07, after the owner's
+  K8 decision of 2026-12-05). Every platform-administrator path in the CP now records its
+  event, as the last step of its transaction, or is listed as a read. Each event below is
+  written by `RecordAndCommit` after the action's own locks. Replays, refusals and
+  conflicts record nothing in the action's transaction, and with the head held each path
+  fails with `ErrHeadBusy` and commits nothing. Refusals of these administrator mutations
+  are on the §4.2 refusal list (K9 accepted it with 60-second suppression), so the
+  refusal-event slice (Q7 below), which is not built for any producer yet, must cover them
+  too, in its own transaction.
+  - `node.maintenance.set`: the platform administrator's typed maintenance transition
+    (`POST /v1/nodes/{node}/maintenance-mode`), targeting the node, `succeeded`, with
+    `from_mode`, `to_mode` and the `sequence` of its `node_maintenance_transitions` row. The
+    exact retry replays and records nothing. Leaving maintenance is a capacity change and
+    records `node.capacity.set` as before.
+  - `reboot.root.register`: the administrator's recovery root registration
+    (`POST /v1/recovery/roots`), targeting the node, `succeeded`, with the registration ID
+    and the SHA-256 of the registration and of its graph. It is an observation, not
+    execution authority; the node confirms it later.
+  - `reboot.retire`: the project writer's reboot retirement
+    (`POST .../machines/{m}/reboot-retire`), which fences the machine after the writer
+    acknowledges the loss of process state. `accepted`, with the operation, the
+    registration ID, the fence epoch and, when it replaces a pending retirement after a
+    later boot, `superseded_operation_id`. Platform-admin rights are not needed, but the
+    route had no event and fences a machine, so it is recorded here.
+  - `reboot.collect.repair`: the administrator's collection repair window
+    (`POST /v1/recovery/collections/repair`), `accepted`, linked to the `reboot.collect`
+    admission by its operation ID, with the window's generation and SHA-256.
+  - `checkpoint.transition.prepare`: the administrator's attestation of transition
+    evidence (`POST .../checkpoint-transition-prepare`), `succeeded` (the preparation is
+    stored; the node accepts it later), with the preparation, checkpoint, policy and
+    artifact policy IDs and the evidence SHA-256. No operation exists yet; the admission
+    that follows (`checkpoint.transition`, `details.family`
+    `machine.checkpoint-transition`) names it.
+  - `checkpoint.transition.observe`: the administrator's ownership observation
+    (`POST .../checkpoints/{id}/transition-ownership-observation`). The read changes no
+    machine state, but it issues a signed grant for a helper read on the host, so each
+    grant is recorded, `accepted`, with the resume operation it observes, the checkpoint
+    and the challenge ID. Each request issues a new challenge, so each records one event.
+    A grant whose event cannot be written is not returned.
+  - **The administrator guard** (`internal/audit/guard_admin_test.go`). The operations guard
+    above sees only `INSERT INTO operations`; these paths write other tables. The new guard
+    parses every function of `internal/machines` and `internal/enrollment` that calls the
+    package's `admin` helper and requires an `adminSites` entry for it: an action that the
+    function, or a function of the package it calls or that calls it, names and records
+    with `RecordAndCommit`; or `read: <why>`, and then neither it nor any function it calls
+    names SQL that writes; or `recheck: <why>`, and then it takes no actor (it re-checks the
+    stored issuer of an admitted command on a node path). A new administrator path, a
+    stale entry, a read that writes or a recheck that takes an actor fails it; a self-test
+    pins each. A second test fails when a product file outside its known list names the
+    administrator flag at all (`platform_admin` in SQL, or `PlatformAdmin` in Go, in any
+    spelling), so an administrator check in a new file, in any clause order or on the
+    session principal, cannot bypass the `admin` helpers; its self-test pins those shapes.
+    The review of #961 widened it from the `platform_admin AND` SQL pattern, which missed
+    `... AND platform_admin` and Go checks. The node CA
+    cut-over is listed as a read: it is refused until K3 builds it.
+
+  No wire, route or migration change. A held head answers `503 temporarily_unavailable`
+  on each route; the maintenance transition, the preparation, the registration, the
+  retirement and the repair are compare-and-set or keyed, so the retry commits once and a
+  further retry replays. The observation has no key: its retry issues a new challenge.
+  Tests ran on lab PostgreSQL 16 (one test per producer with exact fields, refusals and
+  replays recording nothing and held-head rollback; the maintenance route's HTTP 503 and
+  retry). A mutation pass killed 16 of 16 mutants, each by a test failure. The review killed
+  15 of 15 more, including a held-head observation that returns its signed grant (now
+  asserted) and the flag guard narrowed back to `platform_admin AND`.
+
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
 blocker:
 
 - **Q1, Q2, Q4:** the per-row MAC, signed checkpoints, off-host anchors and key custody.
-- **Q1, Q3, Q7:** the subject side table, refused logins and refusal events.
+- **Q1, Q3, Q7:** the subject side table, refused logins and refusal events (§4.2; K9
+  decided Q7: the refusal list with 60-second suppression, which includes the refused
+  administrator mutations of every S3/S4 producer above).
 - **Q1:** the other CLI writers (bootstrap issue and renew, OIDC bind, local recovery,
   provisioning). §4.1 makes them need the MAC secret. OIDC unbind is recorded now, like
   every API producer, without a MAC; once S2 adds the MAC it must refuse without the
   secret, like the others.
 - **S3/S4 remainder.** No §7 question blocks these, but each needs a written rule
-  before it is built:
+  before it is built. Project-writer guest-access mutations without an event (idle policy,
+  keepalive leases, desktop and file-transfer sessions, preview create and revoke, exec
+  jobs) are the §2.2 guest-access list and wait for the same kind of rule (which session
+  events count):
   - completion events of machine create, start, snapshot restore and publication
     restore. These settle through runtime observations, which also settle other command
     versions. They need a rule for which report counts, and for whether a `failed` boot
@@ -1089,5 +1160,6 @@ blocker:
   - the cross-node matrix assertion for node routes that write events (§6, S3).
 - **S5 (Q5):** the read API and export.
 - **S6 (Q3):** retention and partitions.
-- **Q12:** the role split.
-- **Q11:** fail closed or open.
+- **Q12 (decided yes, K8):** the role split, slice S2's next step.
+- **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
+  be added.

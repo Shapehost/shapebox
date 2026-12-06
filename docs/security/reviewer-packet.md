@@ -13,7 +13,7 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:535`). The threat model
+  model not done" (`docs/security/findings-register.md:536`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
@@ -21,7 +21,7 @@ outcomes in the [findings register](findings-register.md), the
   limitation, a self-review rather than an independent one. Decisions brief
   item 8 had recommended "Name a reviewer and a date; give them the threat
   model §8 checklist and the two designs" (`docs/decisions-brief.md:139`), and
-  G3 "one external or second reviewer" (`docs/decisions-brief.md:423-424`).
+  G3 "one external or second reviewer" (`docs/decisions-brief.md:434-435`).
 
 ## 1. What the review is asked to produce
 
@@ -67,7 +67,7 @@ which the review gives input but does not decide.
 | Surface | Where it starts | Tests that cover it |
 | --- | --- | --- |
 | Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:136` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:631`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:647`, PostgreSQL) |
-| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:402`) |
+| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:403`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
 | Preview origin | `internal/previewgateway/gateway.go:134` (`ServeHTTP`) | B8 rows of the threat model |
@@ -207,12 +207,12 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
 (`docs/security/findings-register.md:206`) and the decisions brief
-(`docs/decisions-brief.md:432`) all counted 51 proposals. The brief's table used to list
+(`docs/decisions-brief.md:443`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
 and this PR corrected both figures from the rows. The groups and
-recommendations below are the brief's (`docs/decisions-brief.md:430-447`).
+recommendations below are the brief's (`docs/decisions-brief.md:441-458`).
 
 | Group (brief) | Rows | Brief recommendation (accepted 2026-12-05 unless noted) |
 | --- | --- | --- |

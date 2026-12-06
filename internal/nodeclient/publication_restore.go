@@ -362,7 +362,9 @@ func (c *Client) auditPublicationRestores(ctx context.Context, commands map[stri
 
 // ReconcilePublicationRestores makes one pass over the node's received
 // publication restores in operation-ID order. A restore that fails is recorded
-// with a typed class and the pass goes on to the next restore (SNP-56 (c)); at
+// with a typed class and the pass goes on to the next restore (SNP-56 (c)); a
+// failed import is reported to the control plane, which counts the terminal
+// classes and at the bound requests the abort (SNP-56 (a)); at
 // most one import runs per pass, so admission stays serial. A failed import is
 // deferred with a per-operation backoff; abort handling never is. The returned
 // error carries every failure as a PublicationRestoreFailure.
@@ -409,9 +411,13 @@ func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
 		if err = ctx.Err(); err != nil {
 			break
 		}
+		// A report the control plane did not acknowledge last pass goes
+		// first, so a new failure never hides an older one it counts.
+		c.flushPublicationRestoreReport(ctx, command)
 		done, imported, err := c.reconcilePublicationRestore(ctx, command, settings, runtime, socket, now)
 		if err != nil {
-			failures = append(failures, c.publicationRestoreFailed(id, err, PublicationRestoreInternal, imported))
+			failure := c.publicationRestoreFailed(id, err, PublicationRestoreInternal, imported)
+			failures = append(failures, withReport(failure, c.flushPublicationRestoreReport(ctx, command)))
 		} else if done {
 			delete(c.publicationRestoreFailures, id)
 		}

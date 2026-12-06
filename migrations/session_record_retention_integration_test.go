@@ -31,7 +31,7 @@ func TestSessionRecordRetentionMigration(t *testing.T) {
 	if e := apply(ctx, db, plan[:v-1]); e != nil {
 		t.Fatal(e)
 	}
-	if e := Apply(ctx, db); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 	var tables, columns, indexes, triggers int

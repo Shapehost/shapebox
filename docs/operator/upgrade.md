@@ -524,7 +524,22 @@ maintenance pass, 30 days after each record ended unless
 against the upgraded database. It was proposed as `0087` and renumbered after
 #850 took that number.
 
-Migration `0089` (node revoke checkpoint holds, register CKP-104,
+Migration `0089` (typed terminal failure of a publication restore, register
+[SNP-56](../security/findings-register.md#snp-56) (a)) adds the table
+`publication_restore_failures`: per unstarted publication restore, the last
+reported failure class (the closed SNP-56 (b) set), the last attempt ID, the
+report count and the consecutive `integrity_mismatch`/`store_missing` count
+(0 to 5), and once terminal the class, time and the abort operation it
+requested. A `BEFORE UPDATE` row trigger,
+`publication_restore_terminal_failure_once`, refuses any change of a terminal
+row and of a row's identity or first report (SQLSTATE `23514`). It changes no
+existing table, row, constraint or trigger. An older control plane cannot
+start against the upgraded database. A node agent without this change sends
+no reports, so its restores behave as before (held until an operator abort);
+a new node agent against an older control plane gets 404 for its reports and
+drops them. Upgrade the control plane first.
+
+Migration `0090` (node revoke checkpoint holds, register CKP-104,
 [checkpoint holds block the revoke](nodes.md#checkpoint-holds-block-the-revoke))
 adds the table `node_revoke_checkpoint_holds`, one row per node revoked while it
 still held checkpoint storage (basis `accepted` or `compromised`, administrator,

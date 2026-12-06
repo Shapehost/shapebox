@@ -1,0 +1,387 @@
+//go:build integration
+
+package machines
+
+import (
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+// restoreFailureAttempt returns a distinct 32-hex attempt ID for n.
+func restoreFailureAttempt(n int) string { return fmt.Sprintf("%032x", n+1) }
+
+func reportRestoreFailure(t *testing.T, s *Store, cert *x509.Certificate, c *Command, n int, class string) PublicationRestoreFailureState {
+	t.Helper()
+	v, e := s.ReportPublicationRestoreFailure(t.Context(), cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(n), Class: class})
+	if e != nil {
+		t.Fatalf("report %d %s: %v", n, class, e)
+	}
+	return v
+}
+
+// restoreFailureCommand admits a publication restore and returns its
+// delivered, acknowledged command.
+func restoreFailureCommand(t *testing.T) (*Store, *sql.DB, *x509.Certificate, Machine, *Command) {
+	t.Helper()
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+	m, _, e := s.RestorePublication(ctx, "operator", "project", p.ID, "restore", backend)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := s.NextCommand(ctx, cert)
+	if e != nil || c == nil || c.OperationID != m.OperationID {
+		t.Fatal("restore command", e)
+	}
+	if _, e = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	return s, db, cert, m, c
+}
+
+func restoreHoldsHeld(t *testing.T, db *sql.DB, machine string) bool {
+	t.Helper()
+	var held bool
+	if e := db.QueryRowContext(t.Context(), `SELECT r.released_at IS NULL AND r.compute_released_at IS NULL AND f.released_at IS NULL FROM machine_reservations r JOIN publication_restore_references f ON f.machine_id=r.machine_id WHERE r.machine_id=$1`, machine).Scan(&held); e != nil {
+		t.Fatal(e)
+	}
+	return held
+}
+
+func restoreAbortCount(t *testing.T, db *sql.DB, operation string) int {
+	t.Helper()
+	var n int
+	if e := db.QueryRowContext(t.Context(), `SELECT count(*) FROM publication_restore_aborts WHERE operation_id=$1`, operation).Scan(&n); e != nil {
+		t.Fatal(e)
+	}
+	return n
+}
+
+// releaseRestoreAbort runs the node's side of the abort: drain, grant, helper
+// receipt, completion. It returns the completion and its receipt.
+func releaseRestoreAbort(t *testing.T, s *Store, cert *x509.Certificate, c *Command) (PublicationRestoreAbort, hostruntime.PublicationImportAbortReceipt) {
+	t.Helper()
+	ctx := t.Context()
+	a, e := s.GetPublicationRestoreAbort(ctx, cert, c.OperationID, c.SHA256())
+	if e != nil || a == nil || a.State != "requested" {
+		t.Fatal("abort get", a, e)
+	}
+	drained, e := s.DrainPublicationRestoreAbort(ctx, cert, a.Abort)
+	if e != nil || drained.State != "drained" {
+		t.Fatal("drain", e)
+	}
+	if _, e = s.AuthorizePublicationRestoreAbort(ctx, cert, a.Abort); e != nil {
+		t.Fatal("grant", e)
+	}
+	receipt := publicationAbortTestReceipt(t, drained)
+	released, e := s.CompletePublicationRestoreAbort(ctx, cert, receipt)
+	if e != nil || released.State != "released" {
+		t.Fatal("complete", e)
+	}
+	return released, receipt
+}
+
+// SNP-56 (a): for each terminal class, four counted failures keep the restore
+// held with no abort; the fifth records the terminal class and requests the
+// ordinary abort; a sixth changes nothing. The node's abort then releases
+// every hold and settles the restore operation as failed with the class, and
+// a replayed completion is idempotent.
+func TestPublicationRestoreTerminalFailureReleasesThroughAbort(t *testing.T) {
+	for _, class := range PublicationRestoreTerminalClasses {
+		t.Run(class, func(t *testing.T) {
+			s, db, cert, m, c := restoreFailureCommand(t)
+			ctx := t.Context()
+			for n := 1; n < PublicationRestoreTerminalAttempts; n++ {
+				v := reportRestoreFailure(t, s, cert, c, n, class)
+				if v.Terminal || v.TerminalFailures != n || v.LastClass != class || v.TerminalClass != "" {
+					t.Fatalf("report %d: %+v", n, v)
+				}
+				if restoreAbortCount(t, db, c.OperationID) != 0 || !restoreHoldsHeld(t, db, m.ID) {
+					t.Fatalf("report %d aborted or released early", n)
+				}
+			}
+			view, e := s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{})
+			if e != nil || len(view.Restores) != 1 || view.Restores[0].State != "pending" || view.Restores[0].Failure == nil || view.Restores[0].Failure.TerminalFailures != 4 || view.Restores[0].Failure.Terminal || !view.Restores[0].Actions["abort"].Eligible {
+				t.Fatal("view before terminal", view.Restores, e)
+			}
+			v := reportRestoreFailure(t, s, cert, c, PublicationRestoreTerminalAttempts, class)
+			if !v.Terminal || v.TerminalFailures != PublicationRestoreTerminalAttempts || v.TerminalClass != class {
+				t.Fatalf("fifth report %+v", v)
+			}
+			var abortOp, key, status string
+			if e = db.QueryRowContext(ctx, `SELECT f.abort_operation_id,o.idempotency_key,o.status FROM publication_restore_failures f JOIN publication_restore_aborts a ON a.operation_id=f.operation_id AND a.abort_operation_id=f.abort_operation_id JOIN operations o ON o.id=a.abort_operation_id WHERE f.operation_id=$1 AND f.terminal_class=$2 AND a.drained_at IS NULL`, c.OperationID, class).Scan(&abortOp, &key, &status); e != nil || key != "publication-restore-terminal:"+c.OperationID || status != "pending" {
+				t.Fatal("terminal abort request", key, status, e)
+			}
+			var audited int
+			if e = db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action='publication.restore.failed' AND actor_kind='node' AND target_id=$1 AND operation_id=$2 AND details->>'class'=$3 AND details->>'restore_operation_id'=$4`, m.ID, abortOp, class, c.OperationID).Scan(&audited); e != nil || audited != 1 {
+				t.Fatal("audit", audited, e)
+			}
+			if !restoreHoldsHeld(t, db, m.ID) {
+				t.Fatal("terminal report released holds itself")
+			}
+			// The terminal record is immutable for any writer.
+			for _, q := range []string{`UPDATE publication_restore_failures SET reports=reports+1 WHERE operation_id=$1`, `UPDATE publication_restore_failures SET last_class='timeout' WHERE operation_id=$1`} {
+				if _, e = db.ExecContext(ctx, q, c.OperationID); e == nil || !strings.Contains(e.Error(), "recorded once") {
+					t.Fatal("terminal record changed", q, e)
+				}
+			}
+			// A sixth failure (a node that imported once more) changes nothing.
+			if v = reportRestoreFailure(t, s, cert, c, PublicationRestoreTerminalAttempts+1, class); !v.Terminal || v.TerminalFailures != PublicationRestoreTerminalAttempts || restoreAbortCount(t, db, c.OperationID) != 1 {
+				t.Fatalf("sixth report %+v", v)
+			}
+			// The user abort is refused: one abort owns the restore.
+			if _, _, e = s.AbortPublicationRestore(ctx, "operator", "project", m.ID, "user-abort"); !errors.Is(e, ErrConflict) {
+				t.Fatal("user abort after terminal", e)
+			}
+			counts, e := s.ObservabilitySnapshot(ctx)
+			if e != nil || counts.PublicationRestoreTerminalUnreleased != 1 || stateCount(counts.PublicationRestoreTerminalFailuresRecent, class) != 1 {
+				t.Fatal("observability before release", counts.PublicationRestoreTerminalUnreleased, counts.PublicationRestoreTerminalFailuresRecent, e)
+			}
+			if view, e = s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{}); e != nil || view.Restores[0].State != "failed_releasing" || !view.Restores[0].Failure.Terminal || view.Restores[0].Failure.TerminalClass != class || view.Restores[0].Actions["abort"].Eligible {
+				t.Fatal("view while releasing", view.Restores, e)
+			}
+			_, receipt := releaseRestoreAbort(t, s, cert, c)
+			if _, e = s.CompletePublicationRestoreAbort(ctx, cert, receipt); e != nil {
+				t.Fatal("completion replay", e)
+			}
+			if restoreHoldsHeld(t, db, m.ID) {
+				t.Fatal("holds not released")
+			}
+			var released bool
+			if e = db.QueryRowContext(ctx, `SELECT r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL AND f.released_at IS NOT NULL AND m.observed_state='deleted' FROM machine_reservations r JOIN publication_restore_references f ON f.machine_id=r.machine_id JOIN machines m ON m.id=r.machine_id WHERE r.machine_id=$1`, m.ID).Scan(&released); e != nil || !released {
+				t.Fatal("terminal accounting", e)
+			}
+			var observed []byte
+			if e = db.QueryRowContext(ctx, `SELECT status,observed_state FROM operations WHERE id=$1`, c.OperationID).Scan(&status, &observed); e != nil || status != "failed" {
+				t.Fatal("restore operation", status, e)
+			}
+			var settled struct {
+				State   string                            `json:"state"`
+				Failure PublicationRestoreTerminalFailure `json:"failure"`
+			}
+			if json.Unmarshal(observed, &settled) != nil || settled.State != "released" || settled.Failure != (PublicationRestoreTerminalFailure{Class: class, Attempts: PublicationRestoreTerminalAttempts}) {
+				t.Fatal("typed failure", string(observed))
+			}
+			if e = db.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1`, abortOp).Scan(&status); e != nil || status != "succeeded" {
+				t.Fatal("abort operation", status, e)
+			}
+			var reason, failureClass string
+			if e = db.QueryRowContext(ctx, `SELECT payload->>'reason',payload->>'failure_class' FROM outbox_events WHERE operation_id=$1 AND event_type='machine.runtime_observed'`, abortOp).Scan(&reason, &failureClass); e != nil || reason != "publication_import_failed" || failureClass != class {
+				t.Fatal("observation", reason, failureClass, e)
+			}
+			if view, e = s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{}); e != nil || view.Restores[0].State != "failed" || view.Restores[0].ReferenceHeld {
+				t.Fatal("view after release", view.Restores, e)
+			}
+			if counts, e = s.ObservabilitySnapshot(ctx); e != nil || counts.PublicationRestoreTerminalUnreleased != 0 || stateCount(counts.PublicationRestoreTerminalFailuresRecent, class) != 1 {
+				t.Fatal("observability after release", e)
+			}
+			// A late report after the release is answered with the record.
+			if v = reportRestoreFailure(t, s, cert, c, 99, class); !v.Terminal {
+				t.Fatal("late report", v)
+			}
+		})
+	}
+}
+
+func stateCount(counts []StateCount, state string) int64 {
+	for _, c := range counts {
+		if c.State == state {
+			return c.Count
+		}
+	}
+	return -1
+}
+
+// Only integrity_mismatch and store_missing count. Every other class is
+// recorded as the last class and neither counts nor resets; the class that
+// completes the count is the terminal class. A replayed attempt changes
+// nothing, and the same attempt with another class is refused.
+func TestPublicationRestoreFailureMixedClassesAndReplay(t *testing.T) {
+	s, db, cert, m, c := restoreFailureCommand(t)
+	ctx := t.Context()
+	steps := []struct {
+		class   string
+		counted int
+	}{{"integrity_mismatch", 1}, {"store_unreadable", 1}, {"store_missing", 2}, {"backend_unavailable", 2}, {"timeout", 2}, {"integrity_mismatch", 3}, {"helper", 3}, {"authority", 3}, {"control_plane", 3}, {"canceled", 3}, {"internal", 3}, {"journal", 3}, {"abort", 3}, {"store_missing", 4}, {"backend_unavailable", 4}}
+	for i, step := range steps {
+		v := reportRestoreFailure(t, s, cert, c, i, step.class)
+		if v.TerminalFailures != step.counted || v.Terminal || v.LastClass != step.class {
+			t.Fatalf("step %d %s: %+v", i, step.class, v)
+		}
+	}
+	last := len(steps) - 1
+	if v := reportRestoreFailure(t, s, cert, c, last, "backend_unavailable"); v.TerminalFailures != 4 || v.Terminal {
+		t.Fatal("replay counted", v)
+	}
+	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(last), Class: "integrity_mismatch"}); !errors.Is(e, ErrConflict) {
+		t.Fatal("changed replay", e)
+	}
+	var reports int
+	if e := db.QueryRowContext(ctx, `SELECT reports FROM publication_restore_failures WHERE operation_id=$1`, c.OperationID).Scan(&reports); e != nil || reports != len(steps) {
+		t.Fatal("reports", reports, e)
+	}
+	if restoreAbortCount(t, db, c.OperationID) != 0 {
+		t.Fatal("aborted before five counted failures")
+	}
+	// The table bounds the count and pins identity and history.
+	for _, q := range []string{
+		`UPDATE publication_restore_failures SET terminal_failures=6 WHERE operation_id=$1`,
+		`UPDATE publication_restore_failures SET terminal_failures=5 WHERE operation_id=$1`,
+		`UPDATE publication_restore_failures SET terminal_class='store_missing',terminal_at=last_reported_at WHERE operation_id=$1`,
+		`UPDATE publication_restore_failures SET reports=reports-1 WHERE operation_id=$1`,
+		`UPDATE publication_restore_failures SET first_reported_at=first_reported_at-interval '1 second' WHERE operation_id=$1`,
+		`UPDATE publication_restore_failures SET last_class='secret text' WHERE operation_id=$1`,
+	} {
+		if _, e := db.ExecContext(ctx, q, c.OperationID); e == nil {
+			t.Fatal("bound not enforced", q)
+		}
+	}
+	v := reportRestoreFailure(t, s, cert, c, 100, "store_missing")
+	if !v.Terminal || v.TerminalClass != "store_missing" || v.TerminalFailures != 5 || restoreAbortCount(t, db, c.OperationID) != 1 || !restoreHoldsHeld(t, db, m.ID) {
+		t.Fatal("terminal", v)
+	}
+	for _, bad := range []PublicationRestoreFailureReport{
+		{Version: 2, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(200), Class: "store_missing"},
+		{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: "short", Class: "store_missing"},
+		{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(201), Class: "s3 GET projects/x: 500"},
+		{Version: 1, OperationID: "bad", CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(202), Class: "store_missing"},
+	} {
+		if _, e := s.ReportPublicationRestoreFailure(ctx, cert, bad); !errors.Is(e, ErrInvalid) {
+			t.Fatal("invalid report accepted", bad, e)
+		}
+	}
+	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: strings.Repeat("0", 64), AttemptID: restoreFailureAttempt(203), Class: "store_missing"}); !errors.Is(e, ErrConflict) {
+		t.Fatal("other command hash", e)
+	}
+}
+
+// A user abort owns the restore: reports after it neither count nor request
+// a second abort, and its completion stays canceled. Reports for a command
+// that is not a publication restore are refused.
+func TestPublicationRestoreFailureAfterUserAbort(t *testing.T) {
+	s, db, cert, m, c := restoreFailureCommand(t)
+	ctx := t.Context()
+	for n := 1; n < PublicationRestoreTerminalAttempts; n++ {
+		reportRestoreFailure(t, s, cert, c, n, "integrity_mismatch")
+	}
+	if _, _, e := s.AbortPublicationRestore(ctx, "operator", "project", m.ID, "user-abort"); e != nil {
+		t.Fatal(e)
+	}
+	for n := PublicationRestoreTerminalAttempts; n < PublicationRestoreTerminalAttempts+3; n++ {
+		if v := reportRestoreFailure(t, s, cert, c, n, "integrity_mismatch"); v.Terminal || v.TerminalFailures != 4 {
+			t.Fatal("counted after user abort", v)
+		}
+	}
+	if restoreAbortCount(t, db, c.OperationID) != 1 {
+		t.Fatal("second abort")
+	}
+	releaseRestoreAbort(t, s, cert, c)
+	var status string
+	if e := db.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1`, c.OperationID).Scan(&status); e != nil || status != "canceled" {
+		t.Fatal("user abort settled as", status, e)
+	}
+	if view, e := s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{}); e != nil || view.Restores[0].State != "aborted" || view.Restores[0].Failure == nil || view.Restores[0].Failure.Terminal {
+		t.Fatal("view", view.Restores, e)
+	}
+	// After the release the released abort still owns the restore: a report
+	// is answered unchanged and records nothing.
+	if _, e := db.ExecContext(ctx, `DELETE FROM publication_restore_failures WHERE operation_id=$1`, c.OperationID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(300), Class: "store_missing"}); e != nil {
+		t.Fatal("report after released user abort", e)
+	}
+	var rows int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM publication_restore_failures WHERE operation_id=$1`, c.OperationID).Scan(&rows); e != nil || rows != 0 {
+		t.Fatal("recorded after a released abort", rows, e)
+	}
+}
+
+// The fifth counted failure and a user abort race: exactly one abort is
+// recorded and it releases once. Either the user wins (the report then
+// answers unchanged and the restore is canceled) or the report wins (the
+// user is refused and the restore fails with the class).
+func TestPublicationRestoreTerminalFailureRacesUserAbort(t *testing.T) {
+	for round := range 6 {
+		t.Run(fmt.Sprint(round), func(t *testing.T) {
+			s, db, cert, m, c := restoreFailureCommand(t)
+			ctx := t.Context()
+			for n := 1; n < PublicationRestoreTerminalAttempts; n++ {
+				reportRestoreFailure(t, s, cert, c, n, "store_missing")
+			}
+			var wg sync.WaitGroup
+			var report PublicationRestoreFailureState
+			var reportErr, userErr error
+			start := make(chan struct{})
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				report, reportErr = s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(50), Class: "store_missing"})
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				_, _, userErr = s.AbortPublicationRestore(ctx, "operator", "project", m.ID, "user-abort")
+			}()
+			close(start)
+			wg.Wait()
+			if reportErr != nil {
+				t.Fatal("report", reportErr)
+			}
+			want := "canceled"
+			switch {
+			case report.Terminal && errors.Is(userErr, ErrConflict):
+				want = "failed"
+			case !report.Terminal && userErr == nil && report.TerminalFailures == 4:
+			default:
+				t.Fatalf("race outcome: report %+v user %v", report, userErr)
+			}
+			if restoreAbortCount(t, db, c.OperationID) != 1 {
+				t.Fatal("abort count")
+			}
+			releaseRestoreAbort(t, s, cert, c)
+			var status string
+			if e := db.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1`, c.OperationID).Scan(&status); e != nil || status != want {
+				t.Fatal("settled", status, want, e)
+			}
+			if restoreHoldsHeld(t, db, m.ID) {
+				t.Fatal("holds kept")
+			}
+		})
+	}
+}
+
+// A report for a reboot-fenced machine is refused before any row is written;
+// once the fence is gone it counts, until the restore is no longer unstarted.
+func TestPublicationRestoreFailureRebootFenced(t *testing.T) {
+	s, db, cert, m, c := restoreFailureCommand(t)
+	ctx := t.Context()
+	release := fencePublicationSource(t, db, ctx, c.NodeID, "project", m.ID)
+	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(1), Class: "store_missing"}); !errors.Is(e, ErrConflict) {
+		t.Fatal("fenced machine counted", e)
+	}
+	var rows int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM publication_restore_failures`).Scan(&rows); e != nil || rows != 0 {
+		t.Fatal("fenced report wrote", rows, e)
+	}
+	release()
+	if v := reportRestoreFailure(t, s, cert, c, 2, "store_missing"); v.TerminalFailures != 1 {
+		t.Fatal("after fence", v)
+	}
+	// A restore that is no longer unstarted (here its reference is gone) is
+	// refused: only an unstarted restore can be counted or aborted.
+	if _, e := db.ExecContext(ctx, `UPDATE publication_restore_references SET released_at=clock_timestamp() WHERE operation_id=$1`, c.OperationID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.ReportPublicationRestoreFailure(ctx, cert, PublicationRestoreFailureReport{Version: 1, OperationID: c.OperationID, CommandSHA256: c.SHA256(), AttemptID: restoreFailureAttempt(3), Class: "store_missing"}); !errors.Is(e, ErrConflict) {
+		t.Fatal("started restore counted", e)
+	}
+}

@@ -14,10 +14,10 @@ import (
 // nodeRevokeCheckpointHoldsVersion is this migration's number. If another
 // migration takes it first, renumber the file, this constant and the plan
 // entry together.
-const nodeRevokeCheckpointHoldsVersion = 89
+const nodeRevokeCheckpointHoldsVersion = 90
 
-// TestNodeRevokeCheckpointHoldsMigration pins 0089's identity, upgrades a
-// version-88 schema and checks the record's guards: a row only for a revoked
+// TestNodeRevokeCheckpointHoldsMigration pins 0090's identity, upgrades a
+// version-89 schema and checks the record's guards: a row only for a revoked
 // node, at least one hold, and no UPDATE, DELETE or TRUNCATE. The revoke gate
 // that writes it is exercised in internal/machines
 // (checkpoint_revoke_gate_integration_test.go).
@@ -28,8 +28,8 @@ func TestNodeRevokeCheckpointHoldsMigration(t *testing.T) {
 	if int64(len(plan)) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "node_revoke_checkpoint_holds" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(nodeRevokeCheckpointHoldsSQL))) || SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
-	if plan[v-2].checksum != Version88SHA256 || Version88SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(sessionRecordRetentionSQL))) {
-		t.Fatal("migration 88 identity changed")
+	if plan[v-2].checksum != Version89SHA256 || Version89SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(publicationRestoreFailureSQL))) {
+		t.Fatal("migration 89 identity changed")
 	}
 	if e := apply(ctx, db, plan[:v-1]); e != nil {
 		t.Fatal(e)

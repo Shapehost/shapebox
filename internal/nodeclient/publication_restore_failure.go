@@ -2,11 +2,14 @@ package nodeclient
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
 )
@@ -45,11 +48,19 @@ func (k PublicationRestoreFailureClass) valid() bool {
 // caller logs a cause once (Attempt == 1) however long the restore stays held.
 // RetryAfter is the earliest import retry for this operation; zero means the
 // next pass. Abort handling is never deferred.
+//
+// Counted and Terminal are the control plane's answer to the failure report
+// of an import (SNP-56 (a)): the consecutive terminal-class failures it has
+// counted, and whether this report made the restore terminal, so that the
+// control plane has requested the abort that releases it. Both stay zero when
+// the report is not acknowledged yet.
 type PublicationRestoreFailure struct {
 	OperationID string
 	Class       PublicationRestoreFailureClass
 	Attempt     int
 	RetryAfter  time.Duration
+	Counted     int
+	Terminal    bool
 }
 
 func (f PublicationRestoreFailure) String() string {
@@ -91,6 +102,16 @@ type publicationRestoreFailureRecord struct {
 	attempt   int
 	imports   int
 	notBefore time.Time
+	// report is the failed import not yet acknowledged by the control plane
+	// (SNP-56 (a)). A newer failure replaces it, so the control plane sees
+	// only the latest attempt ID; a lost report or a restart only delays the
+	// terminal count, never advances it.
+	report *publicationRestoreReport
+}
+
+type publicationRestoreReport struct {
+	attemptID string
+	class     PublicationRestoreFailureClass
 }
 
 var errPublicationRestorePin = errors.New("publication restore manifest pin differs")
@@ -180,6 +201,12 @@ func (c *Client) publicationRestoreFailed(id string, err error, fallback Publica
 		r.imports++
 		retry = publicationRestoreBackoff(r.imports)
 		r.notBefore = c.publicationRestoreTime().Add(retry)
+		if id != "" {
+			var b [16]byte
+			if _, e := rand.Read(b[:]); e == nil {
+				r.report = &publicationRestoreReport{attemptID: hex.EncodeToString(b[:]), class: class}
+			}
+		}
 	}
 	return &publicationRestoreFailureError{failure: PublicationRestoreFailure{OperationID: id, Class: class, Attempt: r.attempt, RetryAfter: retry}, err: err}
 }
@@ -211,4 +238,36 @@ func publicationRestoreFailuresOf(err error) []PublicationRestoreFailure {
 		out = append(out, PublicationRestoreFailure{Class: classifyPublicationRestore(err, PublicationRestoreInternal), Attempt: 1})
 	}
 	return out
+}
+
+// flushPublicationRestoreReport sends the operation's pending failure report
+// (SNP-56 (a)) and returns the control plane's answer, or nil when nothing was
+// acknowledged. A refusal (4xx: a control plane without the route, or a
+// restore that is no longer unstarted) drops the report; a transport error or
+// a 5xx keeps it for the next pass. Caller holds publicationRestoreMu.
+func (c *Client) flushPublicationRestoreReport(ctx context.Context, command machines.Command) *machines.PublicationRestoreFailureState {
+	r := c.publicationRestoreFailures[command.OperationID]
+	if r == nil || r.report == nil {
+		return nil
+	}
+	var reply machines.PublicationRestoreFailureState
+	err := c.publicationRestoreAbortPost(ctx, "failure", machines.PublicationRestoreFailureReport{Version: 1, OperationID: command.OperationID, CommandSHA256: command.SHA256(), AttemptID: r.report.attemptID, Class: string(r.report.class)}, &reply)
+	if err != nil {
+		var refused *RequestError
+		if errors.As(err, &refused) && !refused.Retryable {
+			r.report = nil
+		}
+		return nil
+	}
+	r.report = nil
+	return &reply
+}
+
+// withReport sets the control plane's answer on a typed failure.
+func withReport(err error, reply *machines.PublicationRestoreFailureState) error {
+	var typed *publicationRestoreFailureError
+	if reply != nil && errors.As(err, &typed) {
+		typed.failure.Counted, typed.failure.Terminal = reply.TerminalFailures, reply.Terminal
+	}
+	return err
 }

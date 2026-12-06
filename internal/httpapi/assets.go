@@ -28,7 +28,7 @@ async function api(path, method = 'GET', body) {
  try{const response=await fetch(path,{method,headers,signal:controller.signal,credentials:'same-origin',cache:'no-store',body:body===undefined?undefined:JSON.stringify(body)});
  if(path!=='/v1/account/password'&&(response.status===401||response.status===403)&&requestEpoch===epoch&&requestProjectEpoch===projectEpoch){if(response.status===401||!path.startsWith('/v1/projects/'))clearAdmin();clearMachines();el('projects').replaceChildren();el('project-select').replaceChildren();if(response.status===401){terminalEnabled=false;fileStreamEnabled=false;previewEnabled=false;csrf='';el('identity').textContent='';el('workspace').hidden=true;el('auth-form').hidden=false;}else if(path.startsWith('/v1/projects/')){el('message').textContent='Project access was denied. Project data has been cleared. Sign in again to refresh your memberships.';}}
  const value = response.status===204 ? {} : await response.json();
- if(!response.ok) {const error=new Error(value.error||'request_failed');error.status=response.status;error.retryAfter=response.headers?.get?.('Retry-After')??null;throw error;}
+ if(!response.ok) {const error=new Error(value.error||'request_failed');error.status=response.status;if(typeof value.reason==='string')error.reason=value.reason;error.retryAfter=response.headers?.get?.('Retry-After')??null;throw error;}
  return value;
  }finally{clearTimeout(timeout);}
 }
