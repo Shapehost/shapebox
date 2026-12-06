@@ -244,6 +244,39 @@ func TestApplyForRuntimeReconcilesPrivileges(t *testing.T) {
 	if err := f.Admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace, aclexplode(c.relacl) a WHERE n.nspname=$1 AND a.grantee=0 AND a.privilege_type IN ('TRUNCATE','REFERENCES','TRIGGER')`, f.Schema).Scan(&public); err != nil || public != 0 {
 		t.Fatal("PUBLIC keeps a forbidden privilege", public, err)
 	}
+	// Sequences: USAGE and SELECT only; UPDATE (setval) refuses the start.
+	if _, err := f.Owner.ExecContext(ctx, "CREATE SEQUENCE review_seq"); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, CheckRuntimeRole(ctx, f.Runtime, f.RuntimeRole), "lacks privileges (review_seq USAGE)")
+	for _, c := range []struct{ grant, reason string }{
+		{"GRANT UPDATE ON SEQUENCE review_seq TO " + rt, "has UPDATE on sequence review_seq"},
+		{"GRANT UPDATE ON SEQUENCE review_seq TO PUBLIC", "has UPDATE on sequence review_seq"},
+		{"REVOKE USAGE ON SEQUENCE review_seq FROM " + rt, "lacks privileges (review_seq USAGE)"},
+	} {
+		if _, err := ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckRuntimeRole(ctx, f.Runtime, f.RuntimeRole); err != nil {
+			t.Fatal(c.grant, "before", err)
+		}
+		if _, err := f.Owner.ExecContext(ctx, c.grant); err != nil {
+			t.Fatal(c.grant, err)
+		}
+		refused(t, CheckRuntimeRole(ctx, f.Runtime, f.RuntimeRole), c.reason)
+	}
+	if _, err := f.Runtime.ExecContext(ctx, "SELECT nextval('review_seq')"); err == nil {
+		t.Fatal("nextval without USAGE")
+	}
+	if _, err := ApplyForRuntime(ctx, f.Owner, f.RuntimeRole, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Runtime.ExecContext(ctx, "SELECT nextval('review_seq')"); err != nil {
+		t.Fatal("nextval with USAGE", err)
+	}
+	if _, err := f.Runtime.ExecContext(ctx, "SELECT setval('review_seq', 1)"); sqlState(err) != "42501" {
+		t.Fatal("setval", err)
+	}
 }
 
 // TestRuntimeRoleRefusals: role attributes, memberships and schema objects
