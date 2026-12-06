@@ -287,3 +287,45 @@ func TestDamageReaderLeavesOrphanTemporaries(t *testing.T) {
 		t.Fatal("Verify no longer sweeps", e)
 	}
 }
+
+// Review rv988: a provenance record is intact only for the pinned manifest,
+// and without provenance the store's one-link rule stands in for identity.
+func TestDamageReaderProvenancePinAndLegacyLinks(t *testing.T) {
+	t.Run("provenance-of-another-pin", func(t *testing.T) {
+		s, _, m := publishedDamageFixture(t)
+		other := m
+		other.Artifacts.Root.SHA256 = strings.Repeat("e", 64)
+		if !other.Valid() || other.SHA256() == m.SHA256() {
+			t.Fatal("fixture manifest")
+		}
+		d := diagnose(t, s, other)
+		if o := d.Objects[5]; o.State != ObjectDigestMismatch {
+			t.Fatalf("a record for another manifest pin is %s", o.State)
+		}
+		for i := 0; i < 5; i++ {
+			if d.Objects[i].Expected.Inode != 0 {
+				t.Fatalf("%s took its expected identity from another pin's record", d.Objects[i].Name)
+			}
+		}
+	})
+	t.Run("legacy-extra-link", func(t *testing.T) {
+		s, root, m := publishedDamageFixture(t)
+		if e := os.Remove(objectPath(root, m, ProvenanceObjectName)); e != nil {
+			t.Fatal(e)
+		}
+		// The second link lives beside the store (same filesystem), in a
+		// directory of its own that the test removes.
+		dir, e := os.MkdirTemp(filepath.Dir(root), "damage-extra-link-")
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		if e := os.Link(objectPath(root, m, StateFileName), filepath.Join(dir, "state")); e != nil {
+			t.Fatal(e)
+		}
+		d := diagnose(t, s, m)
+		if o := d.Objects[3]; o.State != ObjectMetadataChanged || o.Observed == nil || o.Observed.Links != 2 {
+			t.Fatalf("a legacy object with a second link: %+v", o)
+		}
+	})
+}
