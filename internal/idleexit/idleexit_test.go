@@ -86,6 +86,21 @@ func TestVerdictRefusals(t *testing.T) {
 		"start without job":    func(o *Observation) { o.Journal[3].JobType = "" },
 		"start job not done":   func(o *Observation) { o.Journal[3].JobResult = "dependency" },
 		"start without id":     func(o *Observation) { o.Journal[3].InvocationID = "" },
+		// No invocation id anywhere after the start: an id-less run is not
+		// accepted just because its records agree with each other.
+		"run without ids": func(o *Observation) {
+			for i := 3; i < len(o.Journal); i++ {
+				o.Journal[i].InvocationID = ""
+			}
+		},
+		// Stop records refuse by their message id alone, even without the
+		// JOB_TYPE field.
+		"stop records without job type": func(o *Observation) {
+			o.Journal = append(o.Journal[:4],
+				Record{MessageID: MessageStopping, InvocationID: inv},
+				Record{MessageID: MessageSuccess, InvocationID: inv},
+				Record{MessageID: MessageStopped, InvocationID: inv})
+		},
 		"no deactivation":      func(o *Observation) { o.Journal = o.Journal[:4] },
 		"only resources":       func(o *Observation) { o.Journal = append(o.Journal[:4], o.Journal[5]) },
 		"stopped by a job":     stop,
