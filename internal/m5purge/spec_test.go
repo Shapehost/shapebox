@@ -648,6 +648,160 @@ func TestMDBindingIsTheReport(t *testing.T) {
 	}
 }
 
+// TestW6BindingIsTheReport: the W6 binding is the W6 resume's receipt (r4
+// ba8a55d6 with the staged vmctl 512132de, applied 2026-12-06 on the W2⁗
+// install, the success path): every value, the 21 targets (helper-console
+// included) and the two verified images pinned by digests computed by
+// script from the evidence's receipt.json, the nine removals, and the
+// coordinator's decision that the archived console tail is kept.
+func TestW6BindingIsTheReport(t *testing.T) {
+	defer m3teardown.Use(m3teardown.Current)
+	if err := W6.bind(); err != nil {
+		t.Fatal(err)
+	}
+	if W6.Install != m3teardown.InstallM520261204 || W6.Archive() != "m5-20261204" || W6.Abandon != "" || W6.Install.M5.Abandon != nil ||
+		W6.Loss != nil || acceptLoss(W6.Install) || W6.Report != "docs/reports/m5-lab02-w6-2026-12-04.md" || len(W6.Pending) != 0 {
+		t.Fatal("W6 is not r4's success-path binding of the W2⁗ install")
+	}
+	if m3teardown.InstallM520261204 != m3teardown.CurrentM5 || !W6.Install.M5.ConsoleTail || len(W6.Install.M5.Pending) != 0 {
+		t.Fatal("W6's installation is not r4's current, fully pinned REV_S5 binding with the console tail")
+	}
+	for got, want := range map[string]string{
+		W6.ManifestSHA256:      "c21545895c9e4cee1ba0fa082d8db2b7e75dc0dac5133657c528b916e24cff68",
+		W6.ReceiptSHA256:       "56f175338e2ac14410a40ba7cbf09cc5599fb817c259c27f132cc4b5aed91165",
+		W6.JournalSHA256:       "249399e5cf011803359b533486a23b522fe36034525a1c6833280c31a9edbff7",
+		W6.DumpSHA256:          "21228c53b35869f49ac109eed6247e8c03ae20877bcc699e5e1487f7dbdcb4cb",
+		W6.LabArchive.SHA256:   "4248cb6a4c2c78cdf26c73bbf7b5160bb79a5fcb4e34ea3ccf902f100f1762fe",
+		W6.TeardownState():     "/opt/agents-cloud-lab/m5-teardown-20261204/state",
+		W6.StateDir():          "/opt/agents-cloud-lab/m5-purge-m5-20261204/state",
+		m3teardown.RuntimeRoot: "/var/lib/agents-cloud/m5-desktop-runtime",
+	} {
+		if got != want {
+			t.Fatalf("binding %q, want %q", got, want)
+		}
+	}
+	if W6.LabArchive.Files != 419 || W6.LabArchive.Dirs != 35 || W6.LabArchive.Bytes != 6768068 {
+		t.Fatalf("lab archive %+v", W6.LabArchive)
+	}
+	anchors := AnchorsOf(W6.Archive())
+	if !reflect.DeepEqual(anchors, []string{"/etc/.agents-cloud-recovery-m5-20261204", "/opt/.agents-cloud-recovery-m5-20261204",
+		"/var/lib/.agents-cloud-recovery-m5-20261204", "/var/lib/agents-cloud/.recovery-m5-20261204"}) || !reflect.DeepEqual(m3teardown.Anchors, anchors) {
+		t.Fatal("anchors")
+	}
+	// The 21 targets are r4's allowlist for the installation, every one
+	// present and bound; none is in the data anchor.
+	targets := map[string]string{}
+	for _, s := range m3teardown.Allowlist() {
+		targets[s.Target] = s.Source
+		if filepathDir(s.Target) == anchors[3] {
+			t.Fatalf("an r4 entry is archived in the data anchor: %s", s.Target)
+		}
+	}
+	if len(targets) != 21 || len(W6.Archived) != 21 {
+		t.Fatalf("%d targets, %d bound", len(targets), len(W6.Archived))
+	}
+	for target := range targets {
+		if _, ok := W6.Archived[target]; !ok {
+			t.Fatalf("r4 target %s is not bound", target)
+		}
+	}
+	digestRows := func(m map[string]string) string {
+		var rows []string
+		for k, v := range m {
+			rows = append(rows, k+" "+v+"\n")
+		}
+		sort.Strings(rows)
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(rows, ""))))
+	}
+	if got := digestRows(W6.Archived); got != "50164df4baafeae24ea71972d78a2107866250cd0bec6890f7e02fd0b2ea1f64" {
+		t.Fatalf("archived rows digest %s", got)
+	}
+	// The W2⁗ install's three lab stages and the N1 console tail.
+	opt, varlib := anchors[1], anchors[2]
+	for target, src := range map[string]string{
+		opt + "/handoff-stage":     "/opt/agents-cloud-lab/m5-handoff-407fc408-20261204",
+		opt + "/delivery-stage":    "/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261204",
+		opt + "/g4-fault":          "/opt/agents-cloud-lab/m5-g4-fault",
+		varlib + "/helper-console": m3teardown.HelperConsoleRoot,
+	} {
+		if targets[target] != src {
+			t.Fatalf("W6 %s: %q", target, targets[target])
+		}
+	}
+	if W6.Archived[varlib+"/helper-console"] != "e988d9a45e144d22778bfbcd8304db5cf7f9a45c9801c446853ece59c7a82904" {
+		t.Fatal("helper-console inventory")
+	}
+	x := W6.Exact
+	if x == nil {
+		t.Fatal("W6 has no exact binding")
+	}
+	// verified_not_copied: the candidate's two images only (the success
+	// path copied the workspace, which held no guest image).
+	cand := "linux-images/" + W6.Install.M5.CandidateName
+	if W6.Install.M5.CandidateName != "candidate-aXSTmFd4" || !reflect.DeepEqual(x.VerifiedInPlace, map[string]string{
+		cand + "/data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+		cand + "/root.ext4": "5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521",
+	}) || digestRows(x.VerifiedInPlace) != "bc9de99e980645d69518c66fdd042dce3e6911e2664dddd12cd7f9c3e89853a4" {
+		t.Fatalf("verified in place %v", x.VerifiedInPlace)
+	}
+	if x.SpecialFiles != nil || x.RequiredLabFiles != nil || x.KeptSecretLike == nil || len(x.KeptSecretLike) != 0 {
+		t.Fatalf("special files %v, required %v, kept %v", x.SpecialFiles, x.RequiredLabFiles, x.KeptSecretLike)
+	}
+	// The removals: the nine required secrets at the W6 anchors (the only
+	// lab file a class names is identity.json).
+	etc, data := anchors[0], anchors[3]+"/"+labFS
+	want := map[string]string{
+		etc + "/services-configuration/ticket":                          "enrollment-ticket",
+		etc + "/input-configuration/ticket":                             "enrollment-ticket",
+		etc + "/control-plane-configuration/private/bootstrap.token":    "bootstrap-token",
+		etc + "/control-plane-configuration/private/database-url":       "database-url",
+		etc + "/control-plane-configuration/private/execution.key":      "execution-signing-key",
+		etc + "/control-plane-configuration/private/node-ca/ca-key.pem": "node-issuer-key",
+		etc + "/control-plane-configuration/private/server-key.pem":     "server-tls-key",
+		varlib + "/server-ca/ca-key.pem":                                "server-ca-key",
+		data + "/service-agent/identity.json":                           "node-identity",
+	}
+	if !reflect.DeepEqual(x.Removals, want) {
+		t.Fatalf("removals %v", x.Removals)
+	}
+	for _, s := range Secrets() {
+		if !s.Required {
+			continue
+		}
+		hit := false
+		for p, c := range x.Removals {
+			hit = hit || (c == s.Class && strings.HasSuffix(p, "/"+s.Rel))
+		}
+		if !hit {
+			t.Fatalf("required %s/%s not bound", s.Class, s.Rel)
+		}
+	}
+	// The coordinator's decision (step 15): the archived console tail is
+	// kept. No class names its tree (its source is not a class source), so
+	// nothing below it can be a removal, and its file names are not
+	// secret-like.
+	for p := range x.Removals {
+		if strings.HasPrefix(p, varlib+"/helper-console/") {
+			t.Fatalf("console tail removal %s", p)
+		}
+	}
+	for _, s := range Secrets() {
+		if s.Source == m3teardown.HelperConsoleRoot || strings.HasPrefix(s.Source, m3teardown.HelperConsoleRoot+"/") {
+			t.Fatalf("a secret class names the console tail: %+v", s)
+		}
+	}
+	for _, rel := range []string{"console/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210.log", "console/base/fedcba9876543210fedcba9876543210.log.1"} {
+		if secretLikeFile(rel) {
+			t.Fatalf("console tail name %s is secret-like", rel)
+		}
+	}
+	for _, o := range []*Teardown{MA, MB, MC, MD} {
+		if W6.Archive() == o.Archive() || W6.StateDir() == o.StateDir() || W6.TeardownState() == o.TeardownState() {
+			t.Fatalf("W6 binds %s's archive", o.Name)
+		}
+	}
+}
+
 // TestRequiredLabBindingChecks: the required lab rows are clean lab-fs
 // relative paths, sorted and distinct, never a verified image or a
 // removal, and never on the accept-loss route.
@@ -843,8 +997,11 @@ func TestTeardownsAndLookup(t *testing.T) {
 	if _, err := Lookup("m3"); err == nil {
 		t.Fatal("unknown teardown accepted")
 	}
-	if err := W6.check(); err == nil || !strings.Contains(err.Error(), "pending") {
+	if err := W6.check(); err != nil {
 		t.Fatalf("W6: %v", err)
+	}
+	if err := (&Teardown{Name: "p", Report: "r", Pending: []string{"x"}}).check(); err == nil || !strings.Contains(err.Error(), "pending") {
+		t.Fatalf("pending binding: %v", err)
 	}
 	if err := MA.check(); err != nil {
 		t.Fatal(err)
@@ -865,7 +1022,7 @@ func TestTeardownsAndLookup(t *testing.T) {
 		}
 	}
 	// Every filled binding after M-A carries its exact rows (M-A's part L ran
-	// before they existed); W6 must add them with its values.
+	// before they existed); W6 added them with its values.
 	for _, td := range Teardowns {
 		if len(td.Pending) == 0 && td != MA && td.Exact == nil {
 			t.Fatalf("teardown %s has no exact binding", td.Name)
@@ -882,8 +1039,7 @@ func TestTeardownsAndLookup(t *testing.T) {
 			t.Fatalf("abandon %q: %v", name, err)
 		}
 	}
-	td := *W6
-	td.Pending, td.Install, td.Abandon = nil, MA.Install, "w3c-f4"
+	td := Teardown{Name: "empty", Report: "r", Install: MA.Install, Abandon: "w3c-f4"}
 	if err := td.check(); err == nil {
 		t.Fatal("a binding without values accepted")
 	}
@@ -898,8 +1054,8 @@ func TestTeardownsAndLookup(t *testing.T) {
 	if W6.Install != nil && (W6.Archive() == MA.Archive() || W6.Archive() == MB.Archive() || W6.Archive() == MC.Archive() || W6.Archive() == MD.Archive()) {
 		t.Fatal("W6 binds M-A's, M-B's, M-C's or M-D's archive")
 	}
-	if !strings.Contains(W6.Report, "REV_S5") || !strings.Contains(W6.Pending[0], "REV_S5") {
-		t.Fatalf("W6 is not re-pointed to the REV_S5 reinstall: %q %q", W6.Report, W6.Pending[0])
+	if W6.Install != m3teardown.InstallM520261204 || W6.Report != "docs/reports/m5-lab02-w6-2026-12-04.md" || len(W6.Pending) != 0 {
+		t.Fatalf("W6 is not the REV_S5 reinstall's binding: %q %v", W6.Report, W6.Pending)
 	}
 	if got := AnchorsOf("x"); !reflect.DeepEqual(got, []string{"/etc/.agents-cloud-recovery-x", "/opt/.agents-cloud-recovery-x", "/var/lib/.agents-cloud-recovery-x", "/var/lib/agents-cloud/.recovery-x"}) {
 		t.Fatalf("anchors %v", got)
@@ -914,8 +1070,20 @@ func TestTeardownsAndLookup(t *testing.T) {
 
 func TestPrintAllowlistW6(t *testing.T) {
 	var b bytes.Buffer
+	defer m3teardown.Use(m3teardown.Current)
 	PrintAllowlist(&b, W6)
-	if !strings.Contains(b.String(), "pending") || strings.Contains(b.String(), "remove:") {
-		t.Fatal(b.String())
+	out := b.String()
+	for _, absent := range []string{"pending values", "binding:", "helper-console", "required: ", "accept-loss", "abandon w"} {
+		if strings.Contains(out, absent) {
+			t.Fatalf("W6 allowlist holds %q", absent)
+		}
+	}
+	for _, present := range []string{"input: r4 teardown (success path)", "remove: node-identity: ", "installation: m5-20261204"} {
+		if !strings.Contains(out, present) {
+			t.Fatalf("W6 allowlist omits %q", present)
+		}
+	}
+	if n := strings.Count(out, "exact removal: "); n != 9 {
+		t.Fatalf("W6 allowlist: %d exact removals", n)
 	}
 }

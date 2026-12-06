@@ -2,7 +2,7 @@
 # secrets of one completed r4 M5 teardown, before the M5-H9 purge plan and
 # after its apply (docs/runbooks/m5-lab02-installed-transition.md, "M5-H9:
 # purge of the archived secrets"). It does not use the purge tool. Prepend:
-#   TEARDOWN=m-a|m-b|m-c|m-d   (w6 is pending until its pin PR)
+#   TEARDOWN=m-a|m-b|m-c|m-d|w6
 #   WHEN=before|after
 # For every path in the teardown's four anchors (lab-fs included) it prints
 # kind, owner, mode, links, size (files only), inode and sha256 (an enrollment
@@ -20,7 +20,7 @@ m-a) ARCHIVE=m5-20261120; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261120/stat
 m-b) ARCHIVE=m5-20261122; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261122/state ;;
 m-c) ARCHIVE=m5-20261127; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261127/state ;;
 m-d) ARCHIVE=m5-20261130; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261130/state ;;
-w6) refuse 'the W6 teardown binding is pending (its pin PR fills it after M.6)' ;;
+w6) ARCHIVE=m5-20261204; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261204/state ;;
 *) refuse 'TEARDOWN must be prepended as m-a, m-b, m-c, m-d or w6' ;;
 esac
 case "${WHEN-}" in before|after) ;; *) refuse 'WHEN must be prepended as before or after' ;; esac
