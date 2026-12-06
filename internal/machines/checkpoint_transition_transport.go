@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"crypto/x509"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -134,7 +135,10 @@ func (s *Store) AdmitCheckpointTransition(ctx context.Context, actor, project, m
 	if err != nil {
 		return result, false, err
 	}
-	return result, replay, tx.Commit()
+	if replay {
+		return result, true, tx.Commit()
+	}
+	return result, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.transition", "machine.checkpoint-transition", project, machine, result.Command.OperationID))
 }
 
 func (s *Store) RequestCheckpointTransitionNoDelivery(ctx context.Context, actor, project, machine, key string, expected checkpoint.TransitionOwnership, authority hostruntime.TransitionExecutionAuthorization) (_ TransitionTerminalOperation, _ bool, err error) {

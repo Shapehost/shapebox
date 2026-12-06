@@ -67,6 +67,9 @@ contact the control plane. Configuration strings are redacted by allow-list:
 paths, origins, issuers, server URLs and any unknown field become `[redacted]`.
 Operation summaries carry only the ID, type, status, revision and creation time.
 Database errors are reported as fixed categories, never raw text or DSNs.
+The control-plane bundle's `release` object shows both REL-05 epochs:
+`security_epoch`, compiled into this `vmctl`, and `security_floor`, the
+control plane's floor (null offline or when the schema is not current).
 
 The bundles are designed to be shareable. **Still review a bundle before you
 send it outside the operator team.** The redaction tests cover known fields, not

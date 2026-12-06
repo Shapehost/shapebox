@@ -6,6 +6,8 @@ import (
 	"errors"
 	"regexp"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // Ticket cancellation reasons. The set is closed; the reason is the only
@@ -91,7 +93,7 @@ func (s *Store) CancelTicket(ctx context.Context, actor, ticketID, reason string
 		return TicketCancellation{}, err
 	}
 	out.Reason, out.CancelledBy = reason, actor
-	if err = tx.Commit(); err != nil {
+	if err = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "enrollment.ticket.cancel", audit.OutcomeSucceeded).Target("", ticketID).Reason(reason)); err != nil {
 		return TicketCancellation{}, err
 	}
 	return out, nil

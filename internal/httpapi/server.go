@@ -14,7 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/authpolicy"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
@@ -29,6 +31,7 @@ import (
 
 type Handler struct {
 	oidc                                        *oidcLogin
+	policy                                      *authpolicy.Policy
 	previewBroker                               *previewrelay.Broker
 	previewPolicy                               *previeworigin.Policy
 	previewContext                              context.Context
@@ -94,7 +97,7 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 	if err := limits.Validate(); err != nil {
 		return nil, err
 	}
-	h := &Handler{limits: newRequestLimiter(limits), forwarding: forwarding{trusted: proxies}, oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), shared: sharedlimit.New(service.Database()), sharedClasses: newSharedClasses(limits.Shared), readiness: &readinessState{}}
+	h := &Handler{limits: newRequestLimiter(limits), forwarding: forwarding{trusted: proxies}, oidc: oidc, policy: authpolicy.New(cfg.AuthenticationPolicy), service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), shared: sharedlimit.New(service.Database()), sharedClasses: newSharedClasses(limits.Shared), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -165,7 +168,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !nodeInventoryQuery(r) {
+	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !nodeInventoryQuery(r) && !publicationHolderQuery(r) {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
 	}
@@ -297,7 +300,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				failure(w, 400, "invalid_request")
 				return
 			}
-			result, err = h.service.Login(ctx, input.Email, input.Password)
+			// password_sessions=refuse answers every account identically,
+			// before any lookup; refuse_platform_admin only after the
+			// password is verified, so it discloses nothing to others.
+			if h.policy.RefusesAllPasswords() {
+				logPolicyRefusal("password_login", authpolicy.PasswordSessionRefused, "")
+				failure(w, 403, string(authpolicy.PasswordSessionRefused))
+				return
+			}
+			result, err = h.service.LoginWith(ctx, input.Email, input.Password, auth.PasswordLoginOptions{RefusePlatformAdmin: h.policy.RefusesPlatformAdminPasswords()})
+		}
+		if errors.Is(err, auth.ErrAuthenticationStrength) {
+			logPolicyRefusal("password_login", authpolicy.PasswordSessionRefused, "")
+			failure(w, 403, string(authpolicy.PasswordSessionRefused))
+			return
 		}
 		if err != nil {
 			authError(w, err)
@@ -336,10 +352,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !h.admitStepUp(w, r, principal) {
+		return
+	}
 	if !h.admitSharedUser(w, r, principal.User.ID) {
 		return
 	}
-	if h.rebootRequest(w, r, principal.User.ID, principal.User.PlatformAdmin) || h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.guestExecJobRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.nodeMaintenanceRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
+	// SEC-07: audit events of this user carry the authorizing session.
+	r = r.WithContext(audit.WithRequest(r.Context(), audit.Request{UserID: principal.User.ID, AuthSessionID: principal.SessionID, AuthnMethod: audit.AuthnSession}))
+	ctx = r.Context()
+	if h.rebootRequest(w, r, principal.User.ID, principal.User.PlatformAdmin) || h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token, principal.User.ID) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.guestExecJobRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.nodeMaintenanceRequest(w, r, principal.User.ID) || h.nodeCARotationRequest(w, r, principal.User.ID) || h.publicationHolderRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
 	switch {
@@ -411,7 +433,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // route of the authorization matrix is missing here. Node relay sockets are
 // isNodeSocketRoute.
 func isMachineRoute(path string) bool {
-	return isNodeRebootRoute(path) || path == qualificationProvenanceAuthorizePath || isNodeCheckpointRoute(path) || isNodePublicationRoute(path) || isNodeSnapshotRoute(path) || isNodeFileRoute(path) || isNodeExecRoute(path) || isNodeExecJobRoute(path) || path == "/v1/nodes/commands/lifecycle-priority" || path == "/v1/nodes/commands/desired" || path == "/v1/nodes/commands/authorize-stop" || path == "/v1/nodes/commands/stopped" || path == "/v1/nodes/commands/authorize-delete" || path == "/v1/nodes/commands/deleted" || path == "/v1/node-enrollments/redeem" || path == "/v1/node-certificate-recoveries/redeem" || path == "/v1/nodes/commands/observe" || path == "/v1/nodes/commands/next" || path == "/v1/nodes/commands/ack" || path == "/v1/nodes/commands/authorize-start" || path == "/v1/nodes/heartbeat" || path == "/v1/nodes/rotate" || path == "/v1/nodes/rotate/ack" || path == "/v1/nodes/qualification/challenge" || path == "/v1/nodes/qualification/result" || path == "/v1/nodes/qualification/status" || path == "/v1/nodes/qualification/retire"
+	return isNodeRebootRoute(path) || path == qualificationProvenanceAuthorizePath || isNodeCheckpointRoute(path) || isNodePublicationRoute(path) || isNodeSnapshotRoute(path) || isNodeFileRoute(path) || isNodeExecRoute(path) || isNodeExecJobRoute(path) || path == "/v1/nodes/commands/lifecycle-priority" || path == "/v1/nodes/commands/desired" || path == "/v1/nodes/commands/authorize-stop" || path == "/v1/nodes/commands/stopped" || path == "/v1/nodes/commands/authorize-delete" || path == "/v1/nodes/commands/deleted" || path == "/v1/node-enrollments/redeem" || path == "/v1/node-certificate-recoveries/redeem" || path == "/v1/nodes/commands/observe" || path == "/v1/nodes/commands/vmm-exit" || path == "/v1/nodes/commands/next" || path == "/v1/nodes/commands/ack" || path == "/v1/nodes/commands/authorize-start" || path == "/v1/nodes/heartbeat" || path == "/v1/nodes/rotate" || path == "/v1/nodes/rotate/ack" || path == "/v1/nodes/qualification/challenge" || path == "/v1/nodes/qualification/result" || path == "/v1/nodes/qualification/status" || path == "/v1/nodes/qualification/retire"
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {

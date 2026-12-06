@@ -66,7 +66,7 @@ func TestHistoricalHelperSocketKeepsOnlyRecoveryRoutes(t *testing.T) {
 		t.Fatal("operator socket created", e)
 	}
 	client := unixHTTP(socket)
-	for _, path := range []string{"/v1/probe", "/v1/generation", "/v1/smoke", generationMetricsPath, "/v1/operator/runtime-recover", "/v1/linux-runtime/start", checkpointPrefix + "resume", checkpointPrefix + "collect"} {
+	for _, path := range []string{"/v1/probe", "/v1/generation", "/v1/smoke", generationMetricsPath, ProcessMetricsPath, "/v1/operator/runtime-recover", "/v1/linux-runtime/start", checkpointPrefix + "resume", checkpointPrefix + "collect"} {
 		r, e := client.Post("http://helper"+path, "application/json", bytes.NewBufferString("{}"))
 		if e != nil {
 			t.Fatal(e)

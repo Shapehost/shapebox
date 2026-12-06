@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/vmm/firecracker"
 	"golang.org/x/sys/unix"
@@ -233,5 +234,101 @@ func TestCheckpointVersionDiagnosticIsFirecrackerOnly(t *testing.T) {
 	}
 	if v, e := checkpointVersionOutput("Jailer", "\nJailer v1.16.0\n"); e != nil || v != "Jailer v1.16.0" {
 		t.Fatal(v, e)
+	}
+}
+
+type checkpointPauserFake struct {
+	calls *[]string
+	fail  string
+	err   error
+}
+
+type checkpointCallerKey struct{}
+
+func (f checkpointPauserFake) Pause(ctx context.Context) error {
+	*f.calls = append(*f.calls, "pause")
+	if ctx.Value(checkpointCallerKey{}) == nil {
+		return ErrInvalid
+	}
+	if f.fail == "pause" {
+		return f.err
+	}
+	return nil
+}
+func (f checkpointPauserFake) CreateFullSnapshot(ctx context.Context, q firecracker.SnapshotPaths) error {
+	*f.calls = append(*f.calls, "snapshot")
+	if ctx.Value(checkpointCallerKey{}) == nil || q.MemoryPath != "/m.bin" || q.StatePath != "/s.bin" {
+		return ErrInvalid
+	}
+	if f.fail == "snapshot" {
+		return f.err
+	}
+	return nil
+}
+
+// The capture's post-Pause steps run once each, in order, under the caller's
+// context, and every failure stops there without a resume or retry. Pause,
+// the paused check and the snapshot create name themselves only through host
+// details (W3″: the snapshot create was cut after Pause and the helper held
+// no reason), never through error text.
+func TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed(t *testing.T) {
+	cut := fmt.Errorf("firecracker PUT /snapshot/create: %s: %w", failureSecret, context.DeadlineExceeded)
+	for _, tc := range []struct {
+		fail, message, class string
+		err                  error
+		calls                []string
+	}{
+		{"none", "", "", nil, []string{"pause", "paused", "absent", "snapshot"}},
+		{"pause", "checkpoint pause", "deadline_exceeded", fmt.Errorf("%s: %w", failureSecret, context.DeadlineExceeded), []string{"pause"}},
+		{"paused", "checkpoint paused check", "recovery_required", fmt.Errorf("%s: %w", failureSecret, ErrRecoveryRequired), []string{"pause", "paused"}},
+		{"absent", "", "recovery_required", ErrRecoveryRequired, []string{"pause", "paused", "absent"}},
+		{"snapshot", "checkpoint snapshot create", "deadline_exceeded", cut, []string{"pause", "paused", "absent", "snapshot"}},
+		{"snapshot-api", "checkpoint snapshot create: firecracker put snapshot create http 400", "unknown", &firecracker.APIError{Method: "PUT", Path: "/snapshot/create", StatusCode: 400, Fault: failureSecret}, []string{"pause", "paused", "absent", "snapshot"}},
+	} {
+		t.Run(tc.fail, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), checkpointCallerKey{}, true)
+			var calls []string
+			fail := tc.fail
+			if fail == "snapshot-api" {
+				fail = "snapshot"
+			}
+			step := func(name string) error {
+				calls = append(calls, name)
+				if fail == name {
+					return tc.err
+				}
+				return nil
+			}
+			e := pauseAndSnapshot(ctx, checkpointPauserFake{&calls, fail, tc.err}, func(c context.Context) error {
+				if c.Value(checkpointCallerKey{}) == nil {
+					return ErrInvalid
+				}
+				return step("paused")
+			}, func() error { return step("absent") }, firecracker.SnapshotPaths{MemoryPath: "/m.bin", StatePath: "/s.bin"})
+			if !reflect.DeepEqual(calls, tc.calls) {
+				t.Fatalf("calls %v, want %v", calls, tc.calls)
+			}
+			if tc.fail == "none" {
+				if e != nil {
+					t.Fatal(e)
+				}
+				return
+			}
+			if e == nil || !errors.Is(e, tc.err) {
+				t.Fatalf("error %v does not keep %v", e, tc.err)
+			}
+			c := CheckpointSuspendFailureCause(e)
+			if !c.Valid() || c.Message != tc.message || c.Class != tc.class {
+				t.Fatalf("cause %+v, want message %q class %q", c, tc.message, tc.class)
+			}
+			// CKP-105 follow-up S1: each step also names its stage.
+			stage := map[string]string{"pause": "pause", "paused": "paused_check", "absent": "outputs_absent", "snapshot": "snapshot_create", "snapshot-api": "snapshot_create"}[tc.fail]
+			if c.Stage != stage || !SuspendFailureCauseRetained(c) {
+				t.Fatalf("cause stage %q, want %q", c.Stage, stage)
+			}
+			if strings.Contains(c.Message, "GUEST_SECRET") || strings.Contains(c.Message, "/private") {
+				t.Fatal("error text leaked into the cause")
+			}
+		})
 	}
 }

@@ -152,6 +152,37 @@ already return.
 - The kernel needs `nft_limit` and `nft_connlimit` (Linux ≥ 4.19). If either is
   missing, loading the table fails and setup fails closed. The guest never runs
   unlimited.
+- Until the peer answers, every datagram of a UDP flow is `ct state new`. So
+  each one is charged to the new-flow rate and the `ct count` rule, not only
+  the first ([SEC-75](../security/findings-register.md#sec-75), open). One-way
+  UDP is therefore held to `new_connections_per_second` datagrams per second.
+  On kernel 6.8, a burst within one jiffy also adds one conncount entry per
+  datagram for the same flow. Those entries stay until the conntrack entry
+  expires (30 s while unreplied), so the guest's own new flows can be refused
+  below `max_connections`. Only the sending guest is affected.
+
+## Guest ARP guard, fragments and IPv4 options (SEC-06)
+
+From this change every new allocation's VM namespace holds two nft tables with
+the same name, loaded by one transaction: the inet table (now also dropping
+IPv4 that is still fragmented after defragmentation and any IPv4 header with
+options) and an `arp` table (`arp_guard`) that admits only ARP whose sender is
+the guest's own address and MAC. Counters: `arp_spoof_drops` and
+`arp_malformed_drops` in the `arp` table; the new inet drops use anonymous rule
+counters, so the named counter set of the inet tables, and with it the
+allow-retry record's 18 keys, is unchanged.
+
+- Allocations set up before this change keep only their inet table and their
+  recorded `namespace_policy_sha256`; the new helper reproduces that digest
+  and releases them with the same single `nft delete table inet` command. No
+  journal field changes. Stop and start a machine to give it the guard.
+- Rolling a helper back while allocations with the guard exist fails closed for
+  those allocations: the older helper computes an inet-only digest
+  (`ErrRecoveryRequired` on release) and its recovery refuses a namespace with
+  two tables. Release those allocations before rolling back.
+- The kernel needs nf_tables ARP family support (`CONFIG_NF_TABLES_ARP`, built
+  into `nf_tables` on current distribution kernels). Without it the namespace
+  transaction fails and setup fails closed; the guest never runs unguarded.
 
 ## What still needs lab evidence
 

@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -207,6 +209,11 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		if recoveryAnchor.ResumeCommand == nil || recoveryAnchor.ResumeCommand.CheckpointResume == nil || recoveryAnchor.SuspendReceipt == nil || len(disposals) == 0 {
 			return empty, false, ErrConflict
 		}
+		// Completion binds the machine through this anchor's failed attempt
+		// (checkpointCleanupMachineCommand), so the anchor must be the row.
+		if anchor.ID != recoveryAnchor.ID {
+			return empty, false, ErrConflict
+		}
 		source := recoveryAnchor.ResumeCommand.CheckpointResume.Manifest.Source
 		cleanup.StartOperationID = source.StartOperationID
 		cleanup.StartCommandSHA256 = source.StartCommandSHA256
@@ -242,7 +249,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	}
 	anchor.State = "cleaning"
 	anchor.CleanupCommand = &cleanup
-	return anchor, false, tx.Commit()
+	return anchor, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", anchor.ID))
 }
 func (s *Store) AuthorizeCheckpointCleanup(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant
@@ -338,11 +345,11 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if e != nil || n != 1 {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET state='retired' WHERE id=$1`, pin.CheckpointID); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machine_checkpoints SET state='retired' WHERE id=$1`, pin.CheckpointID); e != nil {
 			return empty, false, e
 		}
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoints SET cleanup_receipt=$2 WHERE id=$1`, id, string(raw)); e != nil {
+	if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machine_checkpoints SET cleanup_receipt=$2 WHERE id=$1 AND cleanup_receipt IS NULL`, id, string(raw)); e != nil {
 		return empty, false, e
 	}
 	if input.Command.ContainedRecovery != nil {
@@ -360,7 +367,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if current != cold.OperationID || desired != "deleted" || observed != "cold_contained_recovered" {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
 			return empty, false, e
 		}
 		released, e := tx.ExecContext(ctx, `UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1 AND released_at IS NULL AND compute_released_at IS NOT NULL AND disk_released_at IS NOT NULL`, r.MachineID)
@@ -371,7 +378,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if e != nil || count != 1 {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1`, r.MachineID); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1`, r.MachineID); e != nil {
 			return empty, false, e
 		}
 
@@ -390,7 +397,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if current != cold.OperationID || desired != "deleted" || observed != "cold_target_recovered" {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
 			return empty, false, e
 		}
 		released, e := tx.ExecContext(ctx, `UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1 AND released_at IS NULL AND compute_released_at IS NOT NULL AND disk_released_at IS NOT NULL`, r.MachineID)
@@ -401,7 +408,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if e != nil || count != 1 {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1`, r.MachineID); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1`, r.MachineID); e != nil {
 			return empty, false, e
 		}
 
@@ -420,7 +427,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if current != cold.OperationID || desired != "deleted" || observed != "cold_disposed" {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
 			return empty, false, e
 		}
 		released, e := tx.ExecContext(ctx, `UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1 AND released_at IS NULL AND compute_released_at IS NOT NULL AND disk_released_at IS NOT NULL`, r.MachineID)
@@ -431,7 +438,7 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if e != nil || count != 1 {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1`, r.MachineID); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1`, r.MachineID); e != nil {
 			return empty, false, e
 		}
 	} else if input.Command.Cold != nil {
@@ -449,14 +456,18 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 		if current != cold.OperationID || desired != "stopped" || observed != "stopped" {
 			return empty, false, ErrConflict
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machine_checkpoint_cold_recoveries SET source_cleanup_receipt=$2,source_disk_released_at=clock_timestamp() WHERE operation_id=$1`, cold.OperationID, string(raw)); e != nil {
 			return empty, false, e
 		}
 	} else {
-		if _, e = tx.ExecContext(ctx, `UPDATE machine_reservations SET compute_released_at=COALESCE(compute_released_at,clock_timestamp()),released_at=clock_timestamp() WHERE machine_id=$1 AND released_at IS NULL`, r.MachineID); e != nil {
+		// The machine row is bound by this cleanup: admission set it
+		// desired 'deleted', and its current operation is the one the anchor
+		// names. Exactly one reservation and one machine row, or nothing.
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machine_reservations SET compute_released_at=COALESCE(compute_released_at,clock_timestamp()),released_at=clock_timestamp() WHERE machine_id=$1 AND released_at IS NULL`, r.MachineID); e != nil {
 			return empty, false, e
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1 AND current_operation_id=$2`, r.MachineID, checkpointCleanupCurrentOperation(input.Command)); e != nil {
+		current, _ := checkpointCleanupMachineCommand(r, input.Command)
+		if e = checkpointCleanupExecOne(ctx, tx, `UPDATE machines SET observed_state='deleted',observed_at=clock_timestamp(),observed_revision=observed_revision+1 WHERE id=$1 AND current_operation_id=$2 AND desired_state='deleted'`, r.MachineID, current); e != nil {
 			return empty, false, e
 		}
 	}
@@ -471,6 +482,45 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 	r.State = "retired"
 	r.CleanupReceipt = &input
 	return r, false, tx.Commit()
+}
+
+// ErrCheckpointCleanupBinding refuses a checkpoint cleanup completion whose
+// machine, reservation or checkpoint write did not match exactly one row. The
+// transaction rolls back, so nothing is released or marked deleted.
+var ErrCheckpointCleanupBinding = fmt.Errorf("%w: checkpoint cleanup completion is not bound to exactly one row", ErrConflict)
+
+func checkpointCleanupExecOne(ctx context.Context, tx *sql.Tx, query string, args ...any) error {
+	result, e := tx.ExecContext(ctx, query, args...)
+	if e != nil {
+		return e
+	}
+	n, e := result.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n != 1 {
+		return ErrCheckpointCleanupBinding
+	}
+	return nil
+}
+
+// checkpointCleanupMachineCommand is the machine's current operation, and its
+// command digest, that the cleanup anchored by anchor completes. A retryable
+// delete (CKP-112) names the source start as StartOperationID, but its machine
+// is still on the consumed failed attempt: the anchor's resume, whose
+// retirement receipt names it and whose manifest source is the command's start.
+// Every other shape is checkpointCleanupCurrentOperation.
+func checkpointCleanupMachineCommand(anchor CheckpointOperation, c hostruntime.CheckpointCleanupCommand) (string, string) {
+	if c.Abort == nil && c.Cold == nil && c.Disposal == nil && c.LaunchRecovery == nil && c.ContainedRecovery == nil && c.Version == 2 && len(c.ResumeDisposals) > 0 &&
+		anchor.ResumeCommand != nil && anchor.ResumeCommand.CheckpointResume != nil && anchor.ResumeRetirementReceipt != nil &&
+		anchor.ResumeRetirementReceipt.Command.Resume.Identity.OperationID == anchor.ResumeCommand.OperationID &&
+		anchor.ResumeCommand.OperationID != c.StartOperationID {
+		source := anchor.ResumeCommand.CheckpointResume.Manifest.Source
+		if source.StartOperationID == c.StartOperationID && source.StartCommandSHA256 == c.StartCommandSHA256 {
+			return anchor.ResumeCommand.OperationID, anchor.ResumeCommand.SHA256()
+		}
+	}
+	return checkpointCleanupCurrentOperation(c), checkpointCleanupCurrentHash(c)
 }
 
 func checkpointCleanupCurrentOperation(c hostruntime.CheckpointCleanupCommand) string {

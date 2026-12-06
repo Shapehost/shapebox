@@ -45,7 +45,12 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintln(os.Stderr, "  continuing because -test.run or -test.list selects tests; a selected test that needs a missing precondition fails on its own")
 	}
-	os.Exit(m.Run())
+	installCheckpointColdFixtureFallback()
+	code := m.Run()
+	if n := checkpointColdCopyFallbacks.Load(); n > 0 {
+		fmt.Fprintf(os.Stderr, "hostruntime tests: FICLONE is unsupported in the test workspace; cold fixtures byte-copied %d disk(s) (see %s)\n", n, hostruntimeTestEnvironmentDoc)
+	}
+	os.Exit(code)
 }
 
 // selectsTests reports whether the run names its tests (-test.run) or only

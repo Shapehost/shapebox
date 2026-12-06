@@ -4,6 +4,10 @@ Status: DRAFT. **The product has no uninstall command.** Neither installer front
 end (`vmctl node service-apply`, `vmctl node install --apply-plan`) removes
 anything, on success or on failure. This page states what exists so an operator
 can take a node out of service without stranding tenant state.
+The read-only [node teardown plan](node-teardown-plan.md) lists what a teardown
+of one installation acts on. [Teardown apply](node-teardown-apply.md) archives a
+drained failed installation from a reviewed plan, but for **lab drills only** until
+human question Q4 is decided. It is not a production uninstall.
 
 ## Order: typed workload teardown first
 
@@ -23,6 +27,10 @@ an installation:
    (for example [ordinary recovery delivery](../runbooks/ordinary-recovery-delivery.md),
    [retained peer cleanup](../runbooks/retained-peer-cleanup.md)).
 3. Revoke the node identity if the node will not return ([nodes](nodes.md#revocation)).
+   The revoke is refused (`checkpoint_holds_remain`) while the node still holds
+   checkpoint storage: finish step 1 first. Pass `--accept-checkpoint-hold-leak`
+   only when the node can no longer deliver receipts; those holds then stay
+   charged ([checkpoint holds block the revoke](nodes.md#checkpoint-holds-block-the-revoke)).
    The agent then stops with exit status 77, writes `DATA/service-agent/revoked.json`
    and leaves the unit `inactive`. It will not start again until that state
    directory is removed. Re-using the host needs a new ticket and a new

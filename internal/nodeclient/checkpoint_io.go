@@ -18,27 +18,42 @@ import (
 const checkpointWireLimit = 512 << 10
 
 func readCheckpointState(path string) ([]byte, error) {
-	limit := checkpointWireLimit
-	if strings.HasPrefix(filepath.Base(path), "ordinary-resume-cleanup-") {
-		limit = ordinaryCleanupWireLimit
-	}
 	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, e
 	}
-	file := os.NewFile(uintptr(fd), path)
+	return readCheckpointRecord(os.NewFile(uintptr(fd), path))
+}
+
+// readCheckpointStateAt is readCheckpointState for the record name below the
+// journal directory descriptor (SEC-86).
+func readCheckpointStateAt(dir *os.File, name string) ([]byte, error) {
+	file, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	return readCheckpointRecord(file)
+}
+
+// readCheckpointRecord checks and reads an opened checkpoint record and
+// closes it. Its bound follows the record's name.
+func readCheckpointRecord(file *os.File) ([]byte, error) {
 	defer file.Close()
+	limit := checkpointWireLimit
+	if strings.HasPrefix(filepath.Base(file.Name()), "ordinary-resume-cleanup-") {
+		limit = ordinaryCleanupWireLimit
+	}
 	st, e := file.Stat()
 	if e != nil {
 		return nil, e
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > int64(limit) {
-		return nil, errors.New("unsafe file inbox record")
+		return nil, errUnsafeFileRecord
 	}
 	raw, e := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 	if e != nil || len(raw) > limit || int64(len(raw)) != st.Size() {
-		return nil, errors.New("invalid file inbox size")
+		return nil, errFileRecordSize
 	}
 	return raw, file.Sync()
 }

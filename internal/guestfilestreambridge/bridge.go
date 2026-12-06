@@ -2,6 +2,7 @@ package guestfilestreambridge
 
 import (
 	"context"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ type Engine interface {
 	Lookup(context.Context, guestfilestream.Command) (guestfilestream.Status, error)
 	Release(context.Context, guestfilestream.Command) (guestfilestream.Receipt, error)
 	Sweep(context.Context, time.Time) error
+	Repair(context.Context, guestfilestream.RepairRequest) (guestfilestream.RepairReport, error)
 	Close(context.Context) error
 }
 type EpochProvider func(context.Context) (string, string, error)
@@ -140,6 +142,14 @@ func (b *Bridge) ServeConn(ctx context.Context, c net.Conn) {
 	disconnected := make(chan struct{})
 	go func() { defer close(disconnected); var extra [1]byte; c.Read(extra[:]); cancel() }()
 	defer func() { c.Close(); <-disconnected }()
+	if q.Operation == "repair" {
+		report, e := b.engine.Repair(call, *q.Repair)
+		if e == nil && report.ValidFor(*q.Repair) {
+			h, _ := q.SHA256()
+			guestfilestream.WriteMetadata(c, Response{Version: guestfilestream.Version, RequestSHA256: h, Accepted: true, Repair: &report})
+		}
+		return
+	}
 	if q.Operation == "discover" {
 		boot, epoch, e := b.epochs(call)
 		if e != nil {
@@ -167,10 +177,16 @@ func (b *Bridge) ServeConn(ctx context.Context, c net.Conn) {
 		status = guestfilestream.Status{Command: command, State: state, Descriptor: &d}
 	case "commit":
 		r, e := b.engine.Commit(call, command, *q.Descriptor)
+		state := "committed"
+		if errors.Is(e, guestfilestream.ErrTargetExists) {
+			// A definitive publish refusal (BRW-83): the transfer is
+			// released, and its receipt carries the typed failure.
+			state, e = "released", nil
+		}
 		if e != nil {
 			return
 		}
-		status = guestfilestream.Status{Command: command, State: "committed", Descriptor: q.Descriptor, Receipt: &r}
+		status = guestfilestream.Status{Command: command, State: state, Descriptor: q.Descriptor, Receipt: &r}
 	case "lookup":
 		status, e = b.engine.Lookup(call, command)
 		if e != nil {

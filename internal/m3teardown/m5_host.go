@@ -2,6 +2,7 @@ package m3teardown
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -115,6 +116,8 @@ type LabFSState struct {
 	// the device has none: detached or never attached).
 	LoopBacking string `json:"loop_backing"`
 	LoopDiscard string `json:"loop_discard_max_bytes"`
+	// LoopReadOnly is that device's sysfs ro ("1": attached read-only).
+	LoopReadOnly string `json:"loop_read_only"`
 	// LoopsForImage is `losetup -j <image>`: every loop device backed by it.
 	LoopsForImage []string `json:"loops_for_image"`
 	// DataFree is statfs(DataRoot) f_bavail*f_frsize; DataMount the data
@@ -128,6 +131,20 @@ type LabFSState struct {
 	// Persistent are fstab lines or mount units naming the image or the
 	// lab mount point (G3 writes none).
 	Persistent []string `json:"persistent"`
+}
+
+// LabLog is xfs_logprint's summary of an XFS log: the tail and head block
+// numbers, the state (CLEAN with an unmount record, DIRTY without), and the
+// items of the transactions between the tail and the head: superblock
+// buffers (log covering and freeze records) and every other kind.
+type LabLog struct {
+	Tail            string `json:"tail"`
+	Head            string `json:"head"`
+	State           string `json:"state"`
+	Transactions    int    `json:"transactions"`
+	SuperblockItems int    `json:"superblock_items"`
+	OtherItems      int    `json:"other_items"`
+	FirstOther      string `json:"first_other_item,omitempty"`
 }
 
 // UnitDetail is the exit record of a unit (systemctl show).
@@ -159,8 +176,79 @@ type M5Host interface {
 	// (deadNodeQuery, read-only).
 	DeadNodeState(context.Context) (DeadNodeEvidence, error)
 	// WorkspaceDrainedExcept runs the workspace drain verifier without the
-	// exact fleet entries named (serviceinstall, read-only).
-	WorkspaceDrainedExcept(ctx context.Context, skip []string) error
+	// exact fleet entries named (serviceinstall, read-only); held, when not
+	// empty, is the one active pool allocation it may see (the w3pp-e4 live
+	// VMM's).
+	WorkspaceDrainedExcept(ctx context.Context, skip []string, held string) error
+	// ForwardingPreparedExceptHeld is ForwardingPrepared while the one pool
+	// allocation held is still live (the w3pp-e4 live VMM's, at plan and 00):
+	// it proves the host's pool network objects are exactly that
+	// allocation's as the product created them, and compares the forwarding
+	// state with the boot's record without exactly its host link
+	// (serviceinstall.VerifyIPv4ForwardingPreparedExceptHeld, read-only).
+	ForwardingPreparedExceptHeld(ctx context.Context, held string) (HeldNetwork, error)
+
+	// The post-reset shape (w3pp-e4-cold, m5_cold.go).
+	// AttachLabReadOnly runs losetup --find --show --read-only of the lab
+	// image and returns the device.
+	AttachLabReadOnly(context.Context) (string, error)
+	// MountLabReadOnly mounts that device at the lab mount point with
+	// coldMountOptions (read-only, no log recovery).
+	MountLabReadOnly(ctx context.Context, device string) error
+	// LabLog reads the XFS log's summary on that device (xfs_logprint -t,
+	// which only reads).
+	LabLog(ctx context.Context, device string) (LabLog, error)
+	// ForwardingNotPreparedAfterReboot is the post-reboot forwarding check
+	// (serviceinstall.VerifyIPv4ForwardingNotPreparedAfterReboot against the
+	// installation's BootID, read-only); it returns the live snapshot. On the
+	// accept-loss route, whose forwarding journal is in the unmounted image,
+	// it is serviceinstall.VerifyIPv4ForwardingNotPreparedAfterRebootFromPlan
+	// over the reviewed service plan's recorded pre-preparation state.
+	ForwardingNotPreparedAfterReboot(context.Context) (json.RawMessage, error)
+	// RuntimeDrainedExcept is RuntimeDrained over the workspace without the
+	// exact fleet entries named and with the one recorded pool claim held
+	// (serviceinstall.VerifyForwardingRuntimeDrainedExceptHeld, read-only).
+	RuntimeDrainedExcept(ctx context.Context, skip []string, held string) error
+	// The transitioning shape (w5ppp-i5, m5_abandon_staged.go).
+	// WorkspaceDrainedExceptStaged is WorkspaceDrainedExcept whose pool may
+	// hold exactly the one staged, never-activated allocation staged
+	// (serviceinstall.VerifyForwardingWorkspaceDrainedExceptStaged,
+	// read-only).
+	WorkspaceDrainedExceptStaged(ctx context.Context, skip []string, staged string) error
+	// ForwardingPreparedExceptStaged proves the staged allocation is exactly
+	// the product's closed stage and compares the forwarding state with the
+	// boot's record without its host end
+	// (serviceinstall.VerifyIPv4ForwardingPreparedExceptStaged, read-only).
+	ForwardingPreparedExceptStaged(ctx context.Context, staged string) (StagedNetwork, error)
+	// ReleaseStagedNetwork releases exactly that planned allocation with the
+	// product's Close and deletes its namespace
+	// (serviceinstall.ReleaseAbandonedStagedNetwork). 02n only.
+	ReleaseStagedNetwork(ctx context.Context, staged string, want StagedNetwork) error
+	// RuntimeCgroup observes one cgroup v2 directory below the helper's unit
+	// cgroup (exists, inode, process count, child directories; read-only).
+	RuntimeCgroup(ctx context.Context, path string) (CgroupState, error)
+
+	// RuntimeResidueAbsent is the runtime half of the drain verifier alone:
+	// no process in the runtime cgroups and no owned network namespace
+	// (serviceinstall.VerifyForwardingRuntimeResidueAbsent, read-only). The
+	// accept-loss route runs it at plan and 03: the workspace is in the lab
+	// image, which it never mounts.
+	RuntimeResidueAbsent(context.Context) error
+}
+
+// HeldNetwork is the held allocation's host network the forwarding check
+// exempted (hostruntime.HeldPersistentNetwork), bound in the manifest.
+type HeldNetwork struct {
+	ID                    string `json:"id"`
+	Namespace             string `json:"namespace"`
+	Slot                  int    `json:"slot"`
+	HostLink              string `json:"host_link"`
+	HostIfIndex           int    `json:"host_ifindex"`
+	HostAddress           string `json:"host_address"`
+	HostTable             string `json:"host_table"`
+	HostPolicySHA256      string `json:"host_policy_sha256"`
+	NamespacePolicySHA256 string `json:"namespace_policy_sha256"`
+	GuestRoute            string `json:"guest_route"`
 }
 
 func (e *Env) m5Host() (M5Host, error) {

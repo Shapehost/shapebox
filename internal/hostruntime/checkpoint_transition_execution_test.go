@@ -14,8 +14,18 @@ func transitionExecutionFixture(t *testing.T) TransitionResumeCommand {
 }
 func transitionExecutionAndRetirementFixture(t *testing.T) (TransitionResumeCommand, CheckpointResumeRetirementResult) {
 	t.Helper()
+	return transitionExecutionAndRetirementFixtureWith(t, nil)
+}
+
+// transitionExecutionAndRetirementFixtureWith lets a test change the source
+// manifest (for example its network) before every derived hash is bound.
+func transitionExecutionAndRetirementFixtureWith(t *testing.T, manifestChange func(*checkpoint.Manifest)) (TransitionResumeCommand, CheckpointResumeRetirementResult) {
+	t.Helper()
 	policy, evidence := transitionFixture()
 	_, manifest, resume := checkpointCommandFixture()
+	if manifestChange != nil {
+		manifestChange(&manifest)
+	}
 	manifest.Compatibility = evidence.Source.Compatibility
 	manifest.Source.NodeGenerationSHA256 = evidence.SourceNodeGenerationSHA256
 	manifest.Source.NodeID = evidence.NodeID

@@ -1,0 +1,142 @@
+# Node teardown plan (read-only)
+
+Status: DRAFT. CKP-02 slices T0–T2 of the
+[failed-installation teardown design](../design/failed-installation-teardown.md).
+**This command changes nothing on the host.** Slice T3 adds
+[teardown apply and verify](node-teardown-apply.md), which apply a reviewed plan
+**in lab drills only** until human question Q4 is decided. On production nodes, take
+a node out of service as [uninstall and teardown](uninstall.md) describes. The plan
+tells you which objects a teardown acts on and why.
+
+## What it does
+
+`vmctl node teardown-plan` reads one installation and writes one plan file. For
+every object the installer created, the plan names its **attribution**: the
+evidence that the object belongs to this installation (design §3.2):
+
+| Class | Objects | Evidence |
+| --- | --- | --- |
+| `J` | Files and directories recorded in `DATA/service-install/complete.json` | Device, inode, owner, mode and (where recorded) SHA-256 equal to the record |
+| `P` | Planned paths of an install whose journal holds only `intent.json`, enablement links, `/run/agents-cloud-helper`, the forwarding journal | The path is in the install plan's path set and its bytes equal the plan, the pin, or the bytes re-derived from the pinned source |
+| `D` | Content of `DATA/service-agent/` and `DATA/service-network/` | The directory itself is `J` or `P`. Content is listed by identity only, never hashed or followed |
+| `R` | The runtime workspace | The installer's drain verifier passes and every path is in a family the reboot inventory reader accepts, or the workspace is absent |
+
+The ticket and the publication credentials have no recorded hash. They are
+attributed by path, owner, mode and inode only. The plan marks them `secret` and
+never reads, hashes or prints them. The plan does not include the node key: only
+`node_id` is taken from `identity.json`.
+
+The planner never acts on a name pattern. It matches names by pattern only to
+**refuse** them, for example `ac-` network namespaces, other teardown tools'
+anchors, unknown `DATA/service-*` directories. Each object it cannot attribute is
+listed in `unattributed[]` with a reason, and the plan is then
+`"applicable": false`. There is no override flag.
+
+## Running it
+
+As root on the node, with the protected install plan the installation was applied
+from:
+
+```sh
+vmctl node teardown-plan \
+  --install-plan /root/service-plan.json \
+  --output /root/teardown-plan.json
+```
+
+- `--install-plan` must be a root-owned regular file, not group- or
+  world-writable, with no symlink on its path. Its digest must equal the one in
+  `intent.json`.
+- `--output` must be a new path with no symlink on any component. It is created
+  `0600` with `O_EXCL|O_NOFOLLOW` and must not lie inside `DATA`, `/etc/agents-cloud-services`,
+  `/opt/agents-cloud-services`, `/etc/systemd`, `/var/lib/agents-cloud-node` or
+  `/run/agents-cloud-helper`.
+- `--inventory-request FILE --inventory-request-sha256 SHA`: optional. Use it only
+  when the workspace still has owner directories under `fleet/`. It is the same
+  pinned request `reboot-inventory-inspect` takes (its owner claims come from the
+  control plane). Without it, such a workspace is `inventory_request_required`.
+
+While it observes, the command takes the installer's lock on `DATA`, so it
+excludes a running `service-apply`. It reads units with `systemctl show` only.
+
+stdout is one JSON report with digests and counts, never object contents:
+
+```json
+{"status": "planned", "output": "/root/teardown-plan.json",
+ "plan_sha256": "<sha256 of the file>", "digest": "<canonical digest>",
+ "applicable": true, "shape": "intent_only", "enrollment": "never_enrolled",
+ "objects": 31, "actions": 2, "unattributed": 0, "cp_binding": "unbound",
+ "scope": "drained_archive_t3_lab_only"}
+```
+
+| `status` | Meaning |
+| --- | --- |
+| `planned` | Every object is attributed. Review the file |
+| `planned_not_applicable` | The file was written for review, but `unattributed[]` is not empty |
+| `no_installation` | No `DATA/service-install`. Nothing is written. A host that a one-run tool already tore down answers this |
+| `refused` | Whole-plan refusal with `reason` (below). Nothing is written |
+
+The same observations always give byte-identical plans, so `plan_sha256` is
+stable. The volatile unit active state (for example a restart back-off) is
+observed but not bound.
+
+## Reading the plan
+
+- `host`: machine-id hash, boot ID, hostname, `DATA` device, inode and mount ID.
+- `install`: `complete` or `intent_only`, the install plan digest, the SHA-256 of
+  the install plan file, `intent.json` and `complete.json`.
+- `cp`: `enrolled` (with `node_id`) needs typed workload teardown first, then a
+  decision record. `never_enrolled` (no node identity) needs the unredeemed ticket
+  cancelled: `vmctl user enrollment-ticket-cancel --reason withdrawn`
+  ([nodes](nodes.md)). `binding` is `unbound` without `--decision`. With a reviewed
+  decision record (see [apply](node-teardown-apply.md#1-before-you-start)) it is
+  `decision_record` or `ticket_cancellation_record`. The record's SHA-256, the
+  cancelled ticket, `verification: cp_unverified` and `use: lab_drill` are then bound.
+  A record for another host, plan or enrollment shape refuses the plan
+  (`decision_mismatch`). A record for any use other than `lab_drill` is refused
+  (`decision_production_use_refused`).
+- `objects[]`: every classified object with class, evidence, `present` or
+  `not_created`, disposition and identity.
+- `actions[]`: the apply order of design §3.4. Node and helper stops come first,
+  then their `reset_failed`, then `verify_stopped` (the helper cgroup is unpopulated
+  and its runtime directory is gone), then the forwarding rollback, the network
+  oneshot stop and its `reset_failed`, then archives with the install journal last,
+  then `daemon_reload`. [`teardown-apply`](node-teardown-apply.md) executes them.
+- `retained[]`: kept on purpose. This is the `agents-cloud` account (the installer only
+  verifies it, Q3) and an attributed workspace (data retention, Q1).
+- `unattributed[]`: the objects that block the plan.
+
+## Refusals and reasons
+
+Whole-plan refusals: `no_installation`, `invalid_install_plan`,
+`install_plan_mismatch` (the journal names another plan), `journal_tampered` (a
+journal entry is extra, missing, a symlink or FIFO, the wrong owner or mode, or
+does not decode exactly), `upgrade_journal_unsupported` (`service-upgrade/` until
+INS-01 U3), `host_changed`, `unsafe_data_directory`, `installer_lock_busy`,
+`unit_state_unavailable`, `observation_failed`, `invalid_inventory_request`,
+`invalid_decision`, `decision_mismatch`, `decision_production_use_refused`.
+The command itself also refuses with `invalid_arguments`, `root_required`,
+`unsafe_install_plan` (the `--install-plan` file fails the protected-file rules
+above) and `unsafe_output` (the `--output` path fails its rules, or the file
+cannot be created).
+
+Unattributed reasons include `unplanned_path`, `recorded_object_missing`,
+`symlink`, `nonregular`, `hard_link`, `identity_mismatch`, `content_mismatch`,
+`derived_source_unavailable` (the pinned source of `node.json` or `preflight.json`
+is gone or changed), `unsafe_ancestor`, `foreign_enable_link`,
+`enable_link_unplanned`, `foreign_unit`, `foreign_drop_in`,
+`legacy_installation_path`, `foreign_anchor`, `teardown_journal_present`,
+`mount_inside_archived_tree`, `special_file_inside_archived_tree`, `archived_tree_bound`,
+`node_identity_unreadable`, `forwarding_outside_contract`,
+`kernel_object_requires_t4`, `unplanned_cgroup`, `workspace_profile_unavailable`,
+`workspace_overlaps_installation`, `runtime_not_drained`,
+`checkpoint_dependency`, `drain_unverified`, `inventory_request_required`,
+`inventory_request_mismatch`, `inventory_refused`, `reboot_registration_v3_unsupported` (a
+version 3 inventory request, refused by the reader before any root access; multi-generation
+reboot contract §7 step 2), `workspace_bound`, and the inventory reader's own
+family reasons (`unsupported_family`, `unsupported_root_context`,
+`deleted_owner_history`, …).
+
+What to do with an unattributed object is the design's answer: a typed workload
+action, a reviewed evidence record (§5, not implemented), or a follow-up slice.
+Never move or delete it by hand to make the plan applicable. The plan would then
+attribute a tree that someone else edited.

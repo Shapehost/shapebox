@@ -32,13 +32,13 @@ func (h *runtimeHandler) servePublicationRestoreAbort(w http.ResponseWriter, r *
 			Command machines.Command                   `json:"command"`
 			Abort   hostruntime.PublicationImportAbort `json:"abort"`
 		}
-		if !snapshotExportDecode(w, r, &in) {
+		if !publicationRestoreDecode(w, r, &in) {
 			return
 		}
 		command, abort = in.Command, in.Abort
 	} else {
 		var in RuntimePublicationRestoreAbortRequest
-		if !snapshotExportDecode(w, r, &in) {
+		if !publicationRestoreDecode(w, r, &in) {
 			return
 		}
 		command, abort, grant = in.Command, in.Abort, in.Grant

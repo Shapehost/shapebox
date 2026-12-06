@@ -358,6 +358,7 @@ func (f *authzFixture) seedRecords(t *testing.T, store *machines.Store, owner au
 		t.Fatal("checkpoint", e)
 	}
 	f.resources["checkpoint"] = checkpoint.ID
+	f.resources["checkpoint-machine"] = m.ID
 
 	// A ready snapshot of that machine and a pending publication of it on the
 	// handler's configured backend.
@@ -513,7 +514,7 @@ func authzReuseKey(q authzRequest) (authzRequest, bool) {
 type authzValues struct{ project, machine, id, op string }
 
 func (f *authzFixture) render(route authzRoute, v authzValues) (string, string) {
-	replacer := strings.NewReplacer("{project}", v.project, "{machine}", v.machine, "{id}", v.id, "{op}", v.op, "{user}", f.viewer.id, "{node}", "node-a", "{policy}", f.policy, "{template}", f.template, "{fingerprint}", f.fingerprint)
+	replacer := strings.NewReplacer("{project}", v.project, "{machine}", v.machine, "{id}", v.id, "{op}", v.op, "{user}", f.viewer.id, "{node}", "node-a", "{policy}", f.policy, "{template}", f.template, "{fingerprint}", f.fingerprint, "{checkpoint}", f.resources["checkpoint"])
 	return replacer.Replace(route.Path), replacer.Replace(route.Body)
 }
 
@@ -525,7 +526,14 @@ func (f *authzFixture) real(route authzRoute, ghost string) authzValues {
 			panic("missing fixture resource " + route.Resource)
 		}
 	}
-	return authzValues{f.projectA, f.machine, id, f.operation}
+	machine := f.machine
+	if route.Machine != "" {
+		var ok bool
+		if machine, ok = f.resources[route.Machine]; !ok {
+			panic("missing fixture machine " + route.Machine)
+		}
+	}
+	return authzValues{f.projectA, machine, id, f.operation}
 }
 
 // request builds a well-formed browser request for a session; mutations carry
@@ -724,16 +732,9 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			if route.Class != authzAdmin {
 				continue
 			}
-			var adminAnswer authzResult
-			if route.PreAuthInput != "" {
-				adminAnswer = f.do(t, f.request(route, f.real(route, ghostID), f.admin.token))
-			}
 			for _, s := range []authzSession{f.owner, f.viewer, f.foreign} {
 				got := f.do(t, f.request(route, f.real(route, ghostID), s.token))
 				counts["admin"]++
-				if route.PreAuthInput != "" && got.status == 400 && got == adminAnswer {
-					continue // input refused before authorization, identically for the admin
-				}
 				if got.status != 401 && got.status != 403 {
 					t.Errorf("%s by non-admin: %s", route.name(), got)
 				}
@@ -770,9 +771,6 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			want := authzUnknownAnswer(route)
 			check := func(actor, variant string, got authzResult) {
 				counts["isolation"]++
-				if got.status == 400 && route.PreAuthInput != "" {
-					return // input refused before authorization; compared below
-				}
 				if got == want {
 					return
 				}
@@ -816,7 +814,6 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 					"cross-ghost": {a.project, ghost.machine, ghost.id, ghost.op},
 					"own-ghost":   {a.project, ghost.machine, ghost.id, ghost.op},
 				}
-				results := map[string]authzResult{}
 				for _, name := range a.variants {
 					if strings.HasSuffix(name, "ghost") && name != "ghost" && !scoped {
 						continue
@@ -825,22 +822,9 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 						continue
 					}
 					q := f.request(route, byName[name], a.s.token)
-					got := f.do(t, q)
-					results[name] = got
-					check(a.name, name, got)
+					check(a.name, name, f.do(t, q))
 					if reused, ok := authzReuseKey(q); ok {
 						check(a.name, name+" reused-key", f.do(t, reused))
-					}
-				}
-				if route.PreAuthInput != "" {
-					var first authzResult
-					for _, got := range results {
-						if first.status == 0 {
-							first = got
-						} else if got != first {
-							t.Errorf("%s by %s: input refusal differs across ids: %v", route.name(), a.name, results)
-							break
-						}
 					}
 				}
 			}
@@ -855,15 +839,6 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			q := f.request(route, f.real(route, ghostID), f.viewer.token)
 			got := f.do(t, q)
 			counts["viewer"]++
-			if route.PreAuthInput != "" {
-				// Same body as the owner gets: the refusal must not depend on role.
-				owner := q
-				owner.session, owner.csrf = f.owner.token, auth.CSRF(f.owner.token)
-				if want := f.do(t, owner); got.status != 400 || got != want {
-					t.Errorf("%s by viewer: %s, owner %s", route.name(), got, want)
-				}
-				continue
-			}
 			if got.status != 403 {
 				t.Errorf("%s by viewer: %s", route.name(), got)
 			}
@@ -877,7 +852,7 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			}
 			got := f.do(t, f.request(route, f.real(route, ghostID), f.owner.token))
 			counts["admin-member"]++
-			if got.status != 403 && !(got.status == 400 && route.PreAuthInput != "") {
+			if got.status != 403 {
 				t.Errorf("%s by non-admin owner: %s", route.name(), got)
 			}
 		}
@@ -963,6 +938,11 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 	if _, e := f.svc.Provision(f.ctx, f.admin.token, authzHex(t), "member.set", auth.ProvisionSpec{ProjectID: f.projectA, UserID: f.admin.id, Role: "admin"}, ""); e != nil {
 		t.Fatal(e)
 	}
+	// Run with the platform admin a member of A, so an AdminMember route's
+	// unregistered method is probed by an actor its handler authorizes.
+	t.Run("methods-match-dispatcher", func(t *testing.T) { f.methodsMatchDispatcher(t, counts) })
+	t.Run("valid-body-decisions", func(t *testing.T) { f.validBodyDecisions(t, counts) })
+	t.Run("viewer-view-desktop", func(t *testing.T) { f.viewerViewDesktop(t, counts) })
 	t.Run("authorized-probes", func(t *testing.T) {
 		ordered := append([]authzRoute(nil), authzRoutes...)
 		// Reads first, then mutations, then the ones that retire the fixture
@@ -973,7 +953,7 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 				return 0
 			// Draining the node would answer every later admission
 			// no_capacity before it reached its handler.
-			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke" || r.Path == "/v1/nodes/{node}/maintenance-mode":
+			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke" || r.Path == "/v1/nodes/{node}/maintenance-mode" || r.Path == "/v1/admin/users/{user}/disable":
 				return 2
 			}
 			return 1

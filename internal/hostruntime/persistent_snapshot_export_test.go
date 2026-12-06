@@ -98,6 +98,92 @@ func TestSnapshotExportClosingRetainsFenceUntilLeaseDrains(t *testing.T) {
 		t.Fatal("lookup substitution")
 	}
 }
+
+// Only a prepared export leases a chunk. Every other state is refused as
+// recovery-required before the export lease, the role and the index are
+// looked at and before any source byte is read: a closing export whose last
+// reader still holds the lease is not "busy", and its source is not read again
+// (SEC-15 part 4 mutant R10 dropped the state check; the re-check after the
+// read still refused the chunk, so only these refusals tell them apart).
+func TestSnapshotExportChunkAcquireRefusesEveryStateButPrepared(t *testing.T) {
+	ctx := context.Background()
+	c := exportTestCommand()
+	f := &PersistentFleet{p: Profile{Workspace: t.TempDir()}}
+	refused := func(state string) {
+		t.Helper()
+		held := make(chan struct{})
+		saved := f.exportLease
+		f.exportLease = held
+		if _, e := f.AcquireSnapshotExportChunk(ctx, c, "root", 0); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatalf("%s export with a held lease: %v", state, e)
+		}
+		select {
+		case <-held:
+			t.Fatalf("%s export released another lease", state)
+		default:
+		}
+		if f.exportLease != held {
+			t.Fatalf("%s export replaced the held lease", state)
+		}
+		f.exportLease = nil
+		for _, q := range []struct {
+			role  string
+			index int64
+		}{{"root", 0}, {"data", 0}, {"swap", 0}, {"root", -1}, {"data", 1 << 40}} {
+			if _, e := f.AcquireSnapshotExportChunk(ctx, c, q.role, q.index); !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatalf("%s export chunk %s/%d: %v", state, q.role, q.index, e)
+			}
+			if f.exportLease != nil {
+				t.Fatalf("%s export kept a lease after %s/%d", state, q.role, q.index)
+			}
+		}
+		f.exportLease = saved
+	}
+	refused("absent")
+	s := ExportStatus{Version: 1, Command: c, CommandSHA256: c.SHA256(), State: "preparing"}
+	if e := writeExport(f.p.Workspace, s); e != nil {
+		t.Fatal(e)
+	}
+	refused("preparing")
+	seal := retainedDiskSeal{Bytes: 4096, SHA256: c.Source.Root.SHA256, Device: 1, Inode: 2}
+	if e := snapshotWrite(filepath.Join(f.p.Workspace, "snapshot-exports"), c.PublicationID+".seal.json", exportSeal{c.SHA256(), seal, seal}); e != nil {
+		t.Fatal(e)
+	}
+	refused("preparing with a seal")
+	s.State = "prepared"
+	if e := writeExport(f.p.Workspace, s); e != nil {
+		t.Fatal(e)
+	}
+	// Control: the prepared export reaches the lease and argument checks, so
+	// the refusals above came from the state.
+	f.exportLease = make(chan struct{})
+	if _, e := f.AcquireSnapshotExportChunk(ctx, c, "root", 0); !errors.Is(e, ErrExportBusy) {
+		t.Fatal("prepared export with a held lease", e)
+	}
+	close(f.exportLease)
+	f.exportLease = nil
+	if _, e := f.AcquireSnapshotExportChunk(ctx, c, "swap", 0); !errors.Is(e, ErrInvalid) {
+		t.Fatal("prepared export with another role", e)
+	}
+	// Release while a reader holds the lease leaves the export closing.
+	reader := make(chan struct{})
+	f.exportLease = reader
+	d := ExportDecision{Version: 1, PublicationID: c.PublicationID, OperationID: c.OperationID, CommandSHA256: c.SHA256(), Outcome: "canceled"}
+	if s, e := f.ReleaseSnapshotExport(ctx, c, d); !errors.Is(e, ErrExportBusy) || s.State != "closing" {
+		t.Fatal(s, e)
+	}
+	refused("closing")
+	if f.exportLease != reader {
+		t.Fatal("closing refusal dropped the reader's lease")
+	}
+	close(reader)
+	f.exportLease = nil
+	if s, e := f.ReleaseSnapshotExport(ctx, c, d); e != nil || s.State != "released" {
+		t.Fatal(s, e)
+	}
+	refused("released")
+}
+
 func TestSnapshotExportLookupAndMissingReleaseDoNotMutate(t *testing.T) {
 	f := &PersistentFleet{p: Profile{Workspace: t.TempDir()}}
 	c := exportTestCommand()

@@ -124,6 +124,13 @@ func TestCheckpointIntegrityRefusesDiskDamageAndLegacyAdoption(t *testing.T) {
 				m, c = integrityManagerFixture(t)
 			}
 			root := filepath.Join(m.p.Workspace, "checkpoint-artifacts", c.Resume.Manifest.CheckpointID)
+			if legacy {
+				// A checkpoint published before provenance existed has no
+				// record; the fixture models a published one, so drop it.
+				if e := os.Remove(root + ".provenance.json"); e != nil {
+					t.Fatal(e)
+				}
+			}
 			changeIntegrityByte(t, filepath.Join(root, checkpoint.MemoryFileName))
 			if !legacy {
 				changeIntegrityByte(t, filepath.Join(root, checkpoint.RootFileName))

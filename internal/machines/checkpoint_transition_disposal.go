@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
 )
@@ -154,5 +155,5 @@ func (s *Store) requestTransitionDisposal(ctx context.Context, actor, project, m
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return op, false, tx.Commit()
+	return op, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-disposal", project, machine, operation))
 }

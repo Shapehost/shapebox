@@ -26,7 +26,9 @@ const usage = `usage: control-plane-recovery <command> [flags]
 commands:
   generate-wrapping-key --output FILE
   export-keys   --config SERVER.json --wrapping-key FILE --output FILE
+                [--identity-output custody-identity.json]
   backup        --config SERVER.json --output NEW-DIR --postgres-bin DIR [--timeout 30m]
+  upgrade-check --config SERVER.json [--timeout 30s]   (read-only; run from the new release)
   verify-backup --backup DIR [--publication-backend FILE ...]
   verify-restore --backup DIR --scratch-database-url FILE --postgres-bin DIR [--timeout 30m]
   decrypt-backup --sealed FILE --encryption-key FILE --output NEW-DIR
@@ -73,11 +75,12 @@ func emit(v any) {
 
 func run(ctx context.Context, command string, args []string) (any, error) {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
-	var configPath, output, wrapping, postgres, backup, keys, target, mode, attestation, sourceExecutionKey, scratch, sealed, encryptionKey, schedule string
+	var configPath, output, identityOutput, wrapping, postgres, backup, keys, target, mode, attestation, sourceExecutionKey, scratch, sealed, encryptionKey, schedule string
 	var backends repeated
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "installed control-plane JSON configuration")
 	fs.StringVar(&output, "output", "", "new protected output path")
+	fs.StringVar(&identityOutput, "identity-output", "", "export-keys only: also write the bundle's public custody identity (new file, 0644) for the scheduled backup's custody_identity_file")
 	fs.StringVar(&wrapping, "wrapping-key", "", "protected key-bundle wrapping key file")
 	fs.StringVar(&postgres, "postgres-bin", "", "real directory containing pg_dump and pg_restore")
 	fs.StringVar(&backup, "backup", "", "protected backup directory")
@@ -94,6 +97,9 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	fs.DurationVar(&timeout, "timeout", 0, "overall deadline")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return nil, errors.New("invalid arguments")
+	}
+	if identityOutput != "" && command != "export-keys" {
+		return nil, errors.New("--identity-output is only for export-keys")
 	}
 	loadConfig := func() (config.Config, error) {
 		cfg, err := config.Load(configPath)
@@ -116,9 +122,12 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		id, err := cprecovery.ExportKeys(cfg, wrapping, output)
+		id, err := cprecovery.ExportKeysWithIdentity(cfg, wrapping, output, identityOutput)
 		if err != nil {
 			return nil, err
+		}
+		if identityOutput != "" {
+			return map[string]any{"exported": id, "custody_identity": "created"}, nil
 		}
 		return map[string]any{"exported": id}, nil
 	case "backup":
@@ -131,6 +140,16 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 			return nil, err
 		}
 		return m, nil
+	case "upgrade-check":
+		cfg, err := loadConfig()
+		if err != nil {
+			return nil, err
+		}
+		r, err := cprecovery.UpgradeCheck(ctx, cfg, timeout)
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
 	case "verify-backup":
 		v, err := cprecovery.VerifyBackup(backup)
 		if err != nil {

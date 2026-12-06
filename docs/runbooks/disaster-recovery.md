@@ -45,6 +45,21 @@ counted, not listed. The backup **references** object-store artifacts; it does
 not copy them. Durability of the object store itself (replication, versioning,
 retention) is outside this tool and is part of D-05.
 
+A backup lists at most 100,000 restorable publications. Every reader of `artifacts.json`
+(`verify-backup`, `restore`, the scheduled run and unseal) accepts the largest file that many
+references can produce with the longest identifiers, about 141 MB, so any backup `backup`
+completes can also be verified and restored ([OPS-40](../security/findings-register.md#ops-40));
+at that size `verify-backup` and `restore` hold about 620 MiB of heap for it (1 GiB allocated,
+measured), and `backup` as much again: it reads `artifacts.json` back with the same reader before
+it writes `manifest.json`. More than 100,000 restorable publications fail the backup at
+`artifact_manifest`; a file the reader would refuse fails it at `seal` with "backup wrote an
+artifacts.json that verify-backup and restore cannot read back"; a scheduled run reports either
+as a failure at stage `backup`. A refused file says `artifacts.json is too large: N bytes exceeds
+the M-byte limit` when only its size is wrong and `artifacts.json is malformed` otherwise. A
+release from before OPS-40 with the same migrations stops at 64 MiB: it reports a larger
+`artifacts.json` as malformed (unseal: "sealed backup members are malformed"), so verify and
+restore such a backup with the release that wrote it or a later one.
+
 Not exported, by design: dashboard TLS and preview TLS keys, the OIDC client
 secret and database credentials are installation-specific and are issued
 afresh for the target installation. The product has no snapshot/data
@@ -56,15 +71,32 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
-PostgreSQL client tools must be at least the server's major version and live
-in a real (non-symlink) directory owned by root or the operator that is not
-group/world writable.
+PostgreSQL client tools must live in a real (non-symlink) directory owned by
+root or the operator that is not group/world writable, and use the server's
+major version. Every command checks the majors before it writes anything
+([`internal/cprecovery/pgversion.go`](../../internal/cprecovery/pgversion.go)):
+
+| Command | Rule | Why (measured: PG 16.16 server, pgdg 16.16 and 17.12 tools) |
+|---|---|---|
+| `backup` | `pg_dump` major ≥ source server major | `pg_dump` refuses a newer server. A newer `pg_dump` dumps an older server, but its archive (format 1.16 from 17) is unreadable by an older `pg_restore` |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major = target (or scratch) server major | `pg_restore` 17 into a 16 server stops at `SET transaction_timeout` ([#710](https://github.com/ccycv/agents-cloud/pull/710) review) |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major ≥ the major of the `pg_dump` that wrote the backup (`pg_dump_version` in the manifest) | `pg_restore` 16 refuses a 17 archive ("unsupported version (1.16) in file header") |
+
+So use the source server's major for backups: a backup written by a newer
+`pg_dump` restores only into a server of at least that major. A refusal names
+both versions, for example `restore_check: pg_restore 17.12 (major 17) does not
+match the target server 16.16 (major 16); use PostgreSQL 16 client tools`.
+Manifests written before `pg_dump_version` was recorded have it empty; for
+those, restore first asks `pg_restore --list` to read the archive.
 
 ```sh
 # Once per key-custody rotation, by the custodian:
 control-plane-recovery generate-wrapping-key --output /CUSTODY/wrapping.key
 control-plane-recovery export-keys --config /etc/agents-cloud/server.json \
-  --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle
+  --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle \
+  --identity-output /CUSTODY/custody-identity-YYYYMMDD.json
+# (optional; the public identity lets scheduled backups report a stale bundle:
+# control-plane-backup-schedule.md#key-bundle-check)
 
 # Each metadata backup (new directory every time):
 control-plane-recovery backup --config /etc/agents-cloud/server.json \
@@ -104,8 +136,8 @@ writer), so its cost is linear in the referenced logical bytes.
 1. **Declare the disaster and record `t0`** (UTC) in the incident record.
 2. **Decide the identity mode** (next section). Default is `fenced`.
 3. Provision the target: a separate PostgreSQL database with the same
-   encoding and collation as the backup, a role able to create the schema, and
-   a target `server.json` with:
+   encoding and collation as the backup, owned by the restoring role (no
+   superuser needed: [managed role](#managed-postgresql-role)), a `server.json`:
    - its own `database_url_file` whose URL `search_path` selects the backed-up
      schema name (the schema must not exist; for `public` it must be empty);
    - a new `external_origin` (required for `fenced`);
@@ -189,7 +221,7 @@ identities and `source_keys` the source's (from `manifest.json`), with
 `source_execution_key` set to `retained` or `compromised`. The gate refuses a
 v2 receipt whose target keys share a key with `source_keys`, and refuses to
 start when the loaded CA certificate or execution key is the source's, even
-mixed with a target key. With `retained`, the control plane adds the source
+mixed with a target key. When `source_keys` records `node_ca_spki_sha256` (backups from this release on), any CA certificate for the source CA's key is refused too, active or verify-only; an older receipt compares the certificate hash only. The field is hashed from the parsed public key, and a release without it refuses such manifests, bundles and receipts as malformed, so roll back only to a release that has it. With `retained`, the control plane adds the source
 execution public key to `execution_retired_public_keys` itself (verify-only:
 retained records signed by the source still verify for inspection and
 cleanup; no new execution is authorized under it). With `compromised`, it is
@@ -203,6 +235,15 @@ starts as an ordinary installation. Removing the field does not undo
 fencing already committed in the database, but it disables the receipt,
 origin and key checks; never remove it, and treat a target whose receipt is
 incomplete as unusable.
+
+With a verify-only node CA configured (`node_ca_verify_cert_files`, OPS-05
+K2, [trust inputs](../operator/nodes.md#control-plane-trust-inputs)), the
+node CA check is rotation-aware: the receipt's node CA must be exactly one of
+the active CA and the verify-only CA, so a restored installation can move to
+a new active CA while it keeps the receipt's CA listed as verify-only
+(`internal/cprecovery/receipt_ca_set.go`). The execution key check is
+unchanged. A configuration that no longer lists the receipt's CA is still
+refused; dropping it needs the rotation state of K2's later part.
 
 ## Identity, fencing and nodes
 
@@ -325,8 +366,78 @@ Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
   and off-site copies of backup directories. Scheduling, a restore check and
   local retention are now the [scheduled backup job](control-plane-backup-schedule.md)
   (source only); its off-site step is an operator hook with no destination.
-- Restore with a non-superuser application role on a managed PostgreSQL
-  (`--no-owner` is used; the local drill used the server superuser).
+- A restore as the [managed role](#managed-postgresql-role) on an actual
+  managed PostgreSQL service (tested on PostgreSQL 16.16 only).
 - Artifact verification cost at scale (full re-read of every referenced
   logical byte); a sampled or parallel mode would be a separate, explicit
   decision.
+
+## Managed PostgreSQL role
+
+Restore, `verify-restore` and the scheduled restore check need **no
+superuser** (OPS-09, OPS-18; evidence:
+[non-superuser restore report](../reports/ops-09-nonsuperuser-restore-2026-11-27.md)).
+A backup archive holds one schema's tables, rows, `plpgsql` functions,
+ordinary table triggers, constraints, indexes and views. It holds no
+extension, event trigger, large object, grant, role or
+`session_replication_role` setting. `pg_restore --no-owner --no-privileges`
+makes the restoring role the owner of every restored object and gives no
+other role any grant.
+
+On the target server, as an administrator (on a managed service, the
+service's administrative role):
+
+```sql
+CREATE ROLE agents_cloud_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+CREATE DATABASE agents_cloud_restored TEMPLATE template0 ENCODING 'UTF8'
+  LC_COLLATE '<backup collation>' LC_CTYPE '<backup ctype>' OWNER agents_cloud_cp;
+```
+
+That is the whole model: the role owns the target database and nothing
+else. Owning the database gives it `CREATE` on the database (for `CREATE
+SCHEMA <name>`) and, on PostgreSQL 15 and later, ownership of its `public`
+schema through `pg_database_owner` (for a `public`-schema backup). `USAGE` on
+language `plpgsql` is granted to `PUBLIC` by default. The restored
+installation then runs as the same role, which owns its schema; no `GRANT`
+is needed. If the control plane must run as a different role than the
+restore, that is outside this model: grant it yourself afterwards.
+
+Before it writes anything, the restore checks these privileges as the
+role in `database_url_file`. A missing one is refused with a typed
+`PrivilegeError` (wrapping the usual refusal). The error names the role,
+the privilege and the statement to run:
+
+| Missing | Refusal names | Fix |
+| --- | --- | --- |
+| `CREATE` on the target database (named schema) | `CREATE on database "<db>"` | `ALTER DATABASE "<db>" OWNER TO "<role>"` |
+| Ownership of `public` (`public`-schema backup) | `OWNER on schema "public"` | the same `ALTER DATABASE … OWNER TO` (or `ALTER SCHEMA public OWNER TO` if `public` is not owned by `pg_database_owner`) |
+| `USAGE` on `plpgsql` | `USAGE on language plpgsql` | `GRANT USAGE ON LANGUAGE plpgsql TO "<role>"` |
+
+The restore check's role needs `CREATEDB` and nothing else. It is refused
+with `CREATEDB on role` before any scratch database is created; see the
+[backup-schedule runbook](control-plane-backup-schedule.md#1-scratch-server-role).
+
+A `public`-schema backup (an installation whose URL sets no `search_path`)
+used to fail for every role, the superuser included, at `CREATE SCHEMA
+public`, because every database already has `public` (OPS-38). The restore
+now skips that one table-of-contents entry (`pg_restore --use-list`) and
+keeps every other entry, including `COMMENT ON SCHEMA public`. Named-schema
+restores run exactly the `pg_restore` arguments they always did. A superuser
+restore is unchanged.
+
+Limits:
+
+- Tested with PostgreSQL 16.16 server and client tools on the lab host
+  (`TestManagedRoleRestore`). The test requires the managed-role restore to
+  equal the superuser restore: catalog definitions, per-table row digests
+  and sequences, for both a named-schema and a `public` backup. No actual
+  managed service (RDS, Cloud SQL, Azure) was used. Such a service may
+  revoke `PUBLIC`'s `plpgsql` usage or `CREATE` on `public`; the pre-flight
+  then names what is missing.
+- Ownership of `public` through `pg_database_owner` exists from PostgreSQL
+  15. On 14 and older, `public` belongs to the bootstrap superuser, so a
+  `public`-schema backup needs `ALTER SCHEMA public OWNER TO` the role first
+  (the refusal names that statement). The tool restores into the backed-up
+  schema name and cannot rename it.
+- Original object owners and grants are not reproduced (`--no-owner
+  --no-privileges`, as before). A superuser restore drops them too.

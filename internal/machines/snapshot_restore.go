@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/guestbootstrap"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -172,5 +173,5 @@ func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, k
 	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_restore_references(operation_id,snapshot_id,machine_id) VALUES($1,$2,$3)`, op, snapshot, machine); e != nil {
 		return empty, false, e
 	}
-	return m, false, tx.Commit()
+	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "snapshot.restore", audit.OutcomeAccepted).Target(project, snapshot).Operation(op).With("machine_id", machine))
 }

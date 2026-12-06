@@ -49,9 +49,19 @@ Member-set input: `{"role":"viewer"}`. Removal input: `{}`.
 Supported roles remain `owner`, `admin`, `operator`, `viewer`; role assignment
 never changes `platform_admin`. Creation requires an enabled existing owner.
 An enabled project owner must remain after any demotion/removal. Add another
-owner before removing the last owner. This API does not disable/delete accounts
-or delete projects, and existing memberships can be removed without deleting
-machines or transferring their ownership to the caller.
+owner before removing the last owner. Existing memberships can be removed without
+deleting machines or transferring their ownership to the caller. This API does
+not delete accounts or projects.
+
+Disable an ordinary account (input `{}`); every session of the account is revoked
+in the same transaction, and platform administrators and last enabled owners are
+refused. Details, audit receipt and limits: [authentication policy and account
+disable](../operator/authentication-policy.md#account-disable). There is no
+reactivation command.
+
+```sh
+vmctl user user-disable --request disable-user-v1 --user USER_ID --spec-stdin < /private/empty-object.json
+```
 
 Project/member mutations retain stable keys across client restart. Changed
 non-secret input under a key returns a conflict. An exact replay returns the
@@ -69,6 +79,7 @@ status. All inventory and changes require current platform-admin authority.
 - GET/POST `/v1/admin/users` and `/v1/admin/projects`.
 - GET `/v1/admin/projects/{project}/members`.
 - POST `/v1/admin/projects/{project}/members/{user}` and the `/remove` suffix.
+- POST `/v1/admin/users/{user}/disable` (spec `{}`; the user ID comes from the route).
 - Mutation envelopes are `{key,spec,password?}`. Only user creation accepts a
   password. Project/user IDs for membership come from the route, not `spec`.
 - Existing Origin/content-type/CSRF/session checks apply. Unknown fields are

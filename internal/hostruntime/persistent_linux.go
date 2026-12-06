@@ -101,6 +101,12 @@ type persistentSession struct {
 	exitClass     string
 	// checkpointExit is the exact runtime identity CheckpointExit proved gone.
 	checkpointExit *checkpoint.RuntimeIdentity
+	// unspawned: this guarded boot's unspawned record (CKP-108) may exist; the
+	// spawn commit clears it just before command.Start.
+	unspawned bool
+	// unspawnedRecord is the record recordUnspawned wrote, kept to re-record
+	// it, byte for byte, after a spawn that started no child.
+	unspawnedRecord *persistentUnspawned
 }
 
 func startPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {
@@ -122,7 +128,11 @@ func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, com
 	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, prepared, restore, containment, nil)
 }
 func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
-	stage := "runtime_cgroup"
+	launch := DefaultLaunchStageMetrics.begin(restore != nil, nil)
+	// Registered first, so it runs last and sees the error the other defers
+	// settle (OPS-10).
+	defer func() { launch.finish(err) }()
+	stage := launch.enter("runtime_cgroup")
 	defer func() {
 		if restore != nil {
 			err = checkpointResumeFailure(stage, err)
@@ -143,7 +153,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, errors.New("persistent cgroup delegation missing")
 		}
 	}
-	stage = "runtime_workspace"
+	stage = launch.enter("runtime_workspace")
 	parent := filepath.Dir(s.work)
 	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
 		return nil, e
@@ -179,19 +189,35 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			if beforeSpawn != nil {
 				_, preparedErr := os.Lstat(filepath.Join(p.Workspace, "persistent-ownership", id+".prepared.json"))
 				if !os.IsNotExist(preparedErr) {
+					// CKP-108: while the unspawned record exists no child
+					// ever existed (the guard or the call refused), so the
+					// preparation is drained to the state never_launched
+					// accepts. A failed settlement keeps the record and the
+					// pins; never_launched completes it.
+					if s.unspawned && s.command != nil && s.command.Process == nil {
+						settleErr := s.settleUnspawnedBoot(ctx)
+						if settleErr == nil {
+							result = nil
+							return
+						}
+						err = errors.Join(err, settleErr)
+					}
 					err = errors.Join(err, s.stopOwnedProcess())
 					result = s
 					return
 				}
 			}
 			stopErr := s.Stop()
+			if stopErr == nil {
+				stopErr = s.clearUnspawnedAfterStop()
+			}
 			err = errors.Join(err, stopErr)
 			if stopErr != nil {
 				result = s
 			}
 		}
 	}()
-	stage = "runtime_artifacts"
+	stage = launch.enter("runtime_artifacts")
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
 	for _, item := range []struct {
 		a    Artifact
@@ -229,8 +255,21 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		return nil, e
 	}
-	stage = "runtime_network"
-	if e = fixedCommand(ctx, "netns", "add", s.namespace); e != nil {
+	// N3, LNX-18 (a): only a fresh create's window (no prepared work, no
+	// checkpoint, no containment) is pinned, and only its kernel-object
+	// steps (the namespace and the network) run with the owner lock
+	// inherited by their children; nothing after them does.
+	windowLock := createWindowLock(ctx)
+	ctx = context.WithValue(ctx, createWindowLockKey{}, (*os.File)(nil))
+	window := ctx
+	if n3Rules.PinBeforeKernel && !prepared && restore == nil && !containment && beforeSpawn == nil {
+		if e = s.recordCreateKernelIntent(commandSHA); e != nil {
+			return nil, e
+		}
+		window = withCreateWindowLock(ctx, windowLock)
+	}
+	stage = launch.enter("runtime_network")
+	if e = fixedCommand(window, "netns", "add", s.namespace); e != nil {
 		return nil, e
 	}
 	s.netCreated = true
@@ -253,7 +292,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			if e = s.prepareCheckpointNetwork(ctx, *restore, commandSHA); e != nil {
 				return nil, e
 			}
-		} else if e = s.network.Setup(ctx, p.UID); e != nil {
+		} else if e = s.network.Setup(window, p.UID); e != nil {
 			return nil, fmt.Errorf("persistent network setup: %w", e)
 		}
 	}
@@ -265,7 +304,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
-	stage = "runtime_preparation"
+	stage = launch.enter("runtime_preparation")
 	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {
@@ -274,6 +313,14 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e = bindRuntimeCgroup(s.command, cgFile); e != nil {
 		cgFile.Close()
 		return nil, e
+	}
+	if beforeSpawn != nil {
+		// CKP-108: durable proof, until the spawn commit, that no child of
+		// this launch exists. It precedes the prepared record.
+		if e = s.recordUnspawned(commandSHA); e != nil {
+			cgFile.Close()
+			return nil, e
+		}
 	}
 	if e = s.prepareOwnership(ctx, commandSHA, cgFile); e != nil {
 		cgFile.Close()
@@ -286,13 +333,19 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 
-	stage = "runtime_spawn"
+	stage = launch.enter("runtime_spawn")
 	// CKP-12: keep a durable, bounded, escaped console tail of this runtime.
 	// Set before the spawn, so no copy goroutine observes the field change.
 	s.serial.tail = openConsoleTail(p.Workspace, id)
-	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn)
+	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)
 	cgFile.Close()
 	if e != nil {
+		// CKP-108: a failed spawn commit or command.Start left no child, so
+		// the launch is still unspawned; re-record that before the deferred
+		// settlement runs. A failure here leaves the ambiguous state.
+		if beforeSpawn != nil && !s.unspawned && s.unspawnedRecord != nil && s.command.Process == nil {
+			e = errors.Join(e, s.restoreUnspawnedAfterFailedStart())
+		}
 		return nil, e
 	}
 	s.done = make(chan error, 1)
@@ -307,7 +360,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e != nil {
 		return nil, e
 	}
-	stage = "runtime_api"
+	stage = launch.enter("runtime_api")
 	ready, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	for {
@@ -318,11 +371,11 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
-	stage = "runtime_launch_receipt"
+	stage = launch.enter("runtime_launch_receipt")
 	if e = s.recordLaunchedOwnership(); e != nil {
 		return nil, e
 	}
-	stage = "snapshot_load"
+	stage = launch.enter("snapshot_load")
 	if restore != nil {
 		verify := s.checkpointPaused
 		var overrides []firecracker.NetworkOverride
@@ -368,7 +421,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 
 	}
-	stage = "guest_ready"
+	stage = launch.enter("guest_ready")
 	guestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	var checkpointReady guestprotocol.Response
@@ -385,7 +438,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
-	stage = "clock_sync"
+	stage = launch.enter("clock_sync")
 	if restore != nil {
 		clockCtx, clockCancel := context.WithTimeout(ctx, 3*time.Second)
 		e = checkpointSyncClock(clockCtx, func(c context.Context, q guestprotocol.Request) (guestprotocol.Response, error) {
@@ -396,7 +449,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, fmt.Errorf("checkpoint guest clock synchronization: %w", e)
 		}
 	}
-	stage = "guest_identity"
+	stage = launch.enter("guest_identity")
 	boot, e := guestExec(ctx, s.vsock, "boot-id", []string{"/bin/busybox", "cat", "/proc/sys/kernel/random/boot_id"})
 	if e != nil {
 		return nil, e
@@ -407,19 +460,19 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if restore != nil && s.evidence.GuestBootID != restore.Source.GuestBootID {
 		return nil, ErrRecoveryRequired
 	}
-	stage = "network_rebind"
+	stage = launch.enter("network_rebind")
 	if restore != nil && restore.Network != nil {
 		if e = s.activateCheckpointNetwork(ctx, checkpointReady, *restore); e != nil {
 			return nil, e
 		}
 	}
-	stage = "block_probe"
+	stage = launch.enter("block_probe")
 	out, e := guestExec(ctx, s.vsock, "persistent-block", []string{"/bin/busybox", "sh", "-c", `set -eu; test -b /dev/vdb; /bin/busybox awk '$1=="/dev/vdb" && $2=="/data" {f=1} END {exit !f}' /proc/mounts; printf '%s\n' "$1" > /data/persistent-probe; /bin/busybox sync; /bin/busybox cat /data/persistent-probe`, "probe", id})
 	if e != nil || string(out) != id+"\n" {
 		return nil, errors.New("persistent block probe failed")
 	}
 	s.evidence.BlockProbeVerified = true
-	stage = "network_probe"
+	stage = launch.enter("network_probe")
 	if s.network != nil {
 		s.evidence.Network, e = s.network.Probe(ctx, s.vsock)
 		if e != nil || !persistentNetworkPassed(s.evidence.Network) {
@@ -434,7 +487,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, failure
 		}
 	}
-	stage = "runtime_inspect"
+	stage = launch.enter("runtime_inspect")
 	if _, e = s.Inspect(ctx); e != nil {
 		return nil, e
 	}
@@ -607,7 +660,9 @@ func syncPersistentDisk(path string, allowMissing bool, sizes ...int64) error {
 	return f.Sync()
 }
 
-func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error) error {
+// commit runs after every check, immediately before command.Start; a
+// failure leaves the child unstarted (CKP-108: the spawn commit).
+func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error, commit ...func() error) error {
 	if beforeSpawn != nil {
 		if err := beforeSpawn(ctx); err != nil {
 			return err
@@ -615,6 +670,11 @@ func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, befor
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	for _, step := range commit {
+		if err := step(); err != nil {
+			return err
+		}
 	}
 	return command.Start()
 }

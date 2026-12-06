@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,10 +12,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 )
 
 // authzClass describes who may reach a browser-facing route.
@@ -51,16 +57,16 @@ type authzRoute struct {
 	// AdminMember routes require platform_admin AND write membership of
 	// {project}; a project owner who is not a platform admin is refused.
 	AdminMember bool
-	// PreAuthInput documents routes whose structural input validation runs
-	// before authorization; the matrix body cannot satisfy it without a full
-	// host-evidence fixture, so refusals there are input refusals.
-	PreAuthInput string
 	// ProbeMayRefuse documents why the authorized probe may legitimately be
 	// answered 403 (the fixture holds no such record and absence is 403).
 	ProbeMayRefuse string
 	// NoOwnerProbe skips the final authorized probe for routes whose success
 	// would destroy the fixture session (logout, password change).
 	NoOwnerProbe bool
+	// Machine names the fixture resource whose machine id fills {machine}
+	// instead of the running fixture machine, for routes whose authorized
+	// answer needs that machine's records (SEC-19).
+	Machine string
 }
 
 func (r authzRoute) mutation() bool { return r.Method == "POST" || r.Method == "DELETE" }
@@ -162,6 +168,126 @@ func TestAuthzIdempotentActionsComplete(t *testing.T) {
 	}
 }
 
+// Structurally valid bodies of the four routes whose input validation runs
+// before authorization (findings register SEC-19). Built from the
+// transitiontest fixtures so that every actor's answer is the route's
+// authorization decision rather than an input refusal; none was observed on
+// a host. {policy} and {checkpoint} are filled by the integration fixture.
+var authzTransitionPolicyBody, authzTransitionPrepareBody = authzTransitionPreparationBodies()
+var authzTransitionAmbiguousBody = authzJSON(authzTransitionAmbiguousInput())
+var authzOrdinaryRecoverBody = authzJSON(authzOrdinaryRecoverInput())
+
+// authzSEC19Routes are the routes whose matrix bodies replaced an input
+// refusal (SEC-19), with the exact answer their authorized actor gets:
+// approval succeeds; the prepare, ambiguous and ordinary-recovery
+// admissions reach the state checks behind authorization (the fixture node
+// holds no target qualification capacity for the preparation, the checkpoint
+// is not transitioning, the fixture holds no such resume) and are refused
+// with a state answer, never the unknown answer.
+var authzSEC19Routes = map[string]string{
+	"POST /v1/checkpoint-transition-policies":                    "200",
+	"POST " + authzMachine("checkpoint-transition-prepare"):      `409 {"error":"no_capacity"}`,
+	"POST " + authzMachine("checkpoint-transition-ambiguous"):    `409 {"error":"conflict"}`,
+	"POST " + authzMachine("checkpoint-ordinary-resume-recover"): `409 {"error":"conflict"}`,
+}
+
+func authzJSON(v any) string {
+	raw, e := json.Marshal(v)
+	if e != nil {
+		panic(e)
+	}
+	return string(raw)
+}
+
+func authzTransitionPreparationBodies() (string, string) {
+	p, e := transitiontest.Preparation(time.Now())
+	policy := authzJSON(struct {
+		Key    string                                 `json:"key"`
+		Pool   string                                 `json:"pool"`
+		Policy hostruntime.CheckpointTransitionPolicy `json:"policy"`
+	}{"authz-matrix", "lab", p})
+	prepare := authzJSON(struct {
+		Key              string                                   `json:"key"`
+		PolicyID         string                                   `json:"policy_id"`
+		ArtifactPolicyID string                                   `json:"artifact_policy_id"`
+		Evidence         hostruntime.CheckpointTransitionEvidence `json:"evidence"`
+	}{"authz-matrix", p.PolicyID, "{policy}", e})
+	return policy, prepare
+}
+
+type authzAmbiguousInput struct {
+	Key       string                                       `json:"key"`
+	Expected  checkpoint.TransitionOwnership               `json:"expected_ownership"`
+	Authority hostruntime.TransitionExecutionAuthorization `json:"authority"`
+	Prepared  hostruntime.PersistentOwnership              `json:"prepared"`
+}
+
+// The fixture ambiguous retirement, naming the fixture checkpoint so the
+// authorized actor's admission reaches the checkpoint's state.
+func authzTransitionAmbiguousInput() authzAmbiguousInput {
+	x, _, _ := transitiontest.Ambiguous()
+	expected := x.Command.ExpectedOwnership
+	expected.CheckpointID = "{checkpoint}"
+	return authzAmbiguousInput{"authz-matrix", expected, hostruntime.TransitionExecutionAuthorization{Version: 1, Execution: x.Command.Execution}, x.Command.Prepared}
+}
+
+type authzOrdinaryInput struct {
+	Key string `json:"key"`
+	machines.OrdinaryResumeRecoveryAdmission
+}
+
+func authzOrdinaryRecoverInput() authzOrdinaryInput {
+	r := transitiontest.OrdinaryResume()
+	r.MachineCommandSHA256 = strings.Repeat("9", 64) // bound, as the CP issues it
+	c, _, _ := transitiontest.OrdinaryRecovery(r)
+	return authzOrdinaryInput{"authz-matrix", machines.OrdinaryResumeRecoveryAdmission{ResumeOperationID: r.Identity.OperationID, ResumeCommandSHA256: r.SHA256(), ExpectedOwnership: c.ExpectedOwnership, Prepared: c.Prepared, Launched: c.Launched, HistoricalHelperSHA256: c.HistoricalHelperSHA256, HistoricalProvenanceSHA256: c.HistoricalProvenanceSHA256, RecoveryHelperSHA256: c.RecoveryHelperSHA256}}
+}
+
+// TestAuthzSEC19BodiesPassInputValidation re-runs, natively, the structural
+// checks each SEC-19 route applies before authorization, so a matrix
+// refusal of these bodies is an authorization answer (SEC-19).
+func TestAuthzSEC19BodiesPassInputValidation(t *testing.T) {
+	var policy struct {
+		Key    string                                 `json:"key"`
+		Pool   string                                 `json:"pool"`
+		Policy hostruntime.CheckpointTransitionPolicy `json:"policy"`
+	}
+	if e := json.Unmarshal([]byte(authzTransitionPolicyBody), &policy); e != nil || !policy.Policy.ValidAt(time.Now()) || len(authzTransitionPolicyBody) > 16384 {
+		t.Fatal("policy body", e, len(authzTransitionPolicyBody))
+	}
+	var prepare struct {
+		PolicyID string                                   `json:"policy_id"`
+		Evidence hostruntime.CheckpointTransitionEvidence `json:"evidence"`
+	}
+	if e := json.Unmarshal([]byte(authzTransitionPrepareBody), &prepare); e != nil || !prepare.Evidence.Valid() || prepare.PolicyID != policy.Policy.PolicyID || hostruntime.ValidateCheckpointTransitionDiff(policy.Policy, prepare.Evidence) != nil || len(authzTransitionPrepareBody) > 1<<20 {
+		t.Fatal("prepare body", e)
+	}
+	a := authzTransitionAmbiguousInput()
+	if a.Prepared.Validate() != nil || !hexDigest(a.Authority.Execution.SHA256()) || len(authzTransitionAmbiguousBody) > 1<<20 {
+		t.Fatal("ambiguous body")
+	}
+	o := authzOrdinaryRecoverInput()
+	if o.Prepared.Validate() != nil || o.Launched.Validate(o.Prepared) != nil || !hexDigest(o.ResumeCommandSHA256) || len(authzOrdinaryRecoverBody) > 65536 {
+		t.Fatal("ordinary recovery body", len(authzOrdinaryRecoverBody))
+	}
+	seen := 0
+	for _, r := range authzRoutes {
+		want, ok := authzSEC19Routes[r.name()]
+		if !ok {
+			continue
+		}
+		seen++
+		if want == "" || r.ProbeMayRefuse != "" || (r.Class == authzProject) != r.AdminMember {
+			t.Errorf("%s: SEC-19 row must be admin-only with an exact authorized answer", r.name())
+		}
+	}
+	if seen != len(authzSEC19Routes) {
+		t.Fatalf("authzSEC19Routes names %d matrix routes, want %d", seen, len(authzSEC19Routes))
+	}
+}
+
+func hexDigest(s string) bool { return regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(s) }
+
 // authzMachine prefixes a project machine sub-route.
 func authzMachine(suffix string) string { return "/v1/projects/{project}/machines/{machine}/" + suffix }
 
@@ -186,13 +312,14 @@ var authzRoutes = []authzRoute{
 	// Platform administration (provisioning.go).
 	{Method: "GET", Path: "/v1/admin/users", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/admin/users", Class: authzAdmin, Body: `{"key":"11111111111111111111111111111111","spec":{"email":"matrix-created@example.test"},"password":"long matrix created password"}`},
+	{Method: "POST", Path: "/v1/admin/users/{user}/disable", Class: authzAdmin, Body: `{"key":"77777777777777777777777777777777","spec":{}}`},
 	{Method: "GET", Path: "/v1/admin/projects", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/admin/projects", Class: authzAdmin, Body: `{"key":"22222222222222222222222222222222","spec":{"name":"Matrix","owner_id":"{user}"}}`},
 	{Method: "GET", Path: "/v1/admin/projects/{project}/members", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/admin/projects/{project}/members/{user}", Class: authzAdmin, Body: `{"key":"33333333333333333333333333333333","spec":{"role":"viewer"}}`},
 	{Method: "POST", Path: "/v1/admin/projects/{project}/members/{user}/remove", Class: authzAdmin, Body: `{"key":"44444444444444444444444444444444","spec":{}}`},
 	// Platform administration (checkpoint_transition.go, publications.go, machines.go, artifact_policies.go, nodes.go).
-	{Method: "POST", Path: "/v1/checkpoint-transition-policies", Class: authzAdmin, PreAuthInput: "policy must satisfy hostruntime.CheckpointTransitionPolicy.Valid", Body: `{"key":"authz-matrix","pool":"lab","policy":{}}`},
+	{Method: "POST", Path: "/v1/checkpoint-transition-policies", Class: authzAdmin, Body: authzTransitionPolicyBody},
 	{Method: "POST", Path: "/v1/checkpoint-transition-policies/{policy}/revoke", Class: authzAdmin, Body: authzEmpty},
 	{Method: "POST", Path: "/v1/publication-quotas/{project}", Class: authzAdmin, Body: `{"remote_mib":1,"pending_limit":1}`},
 	{Method: "POST", Path: "/v1/node-capacities/{node}", Class: authzAdmin, Body: `{"vcpus":8,"memory_mib":4096,"disk_mib":8192}`},
@@ -214,7 +341,22 @@ var authzRoutes = []authzRoute{
 	// Probed after certificate recovery: revocation retires the fixture node.
 	{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: authzEmpty},
 	{Method: "GET", Path: "/v1/nodes/{node}/maintenance-plan", Class: authzAdmin},
+	// Node CA rotation (node_ca_rotation.go, OPS-05 K2b). The fixture loads
+	// no verify-only CA and no retirable CA, so stage and retire refuse with
+	// a typed 409 after the administrator check; cutover always refuses.
+	{Method: "GET", Path: "/v1/node-ca-rotation", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/node-ca-rotation/stage", Class: authzAdmin, Body: `{"verify_ca_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: "/v1/node-ca-rotation/retire", Class: authzAdmin, Body: `{"ca_pem":""}`},
+	{Method: "POST", Path: "/v1/node-ca-rotation/cutover", Class: authzAdmin, Body: authzEmpty},
 	{Method: "POST", Path: "/v1/nodes/{node}/maintenance-mode", Class: authzAdmin, Body: `{"from":"active","to":"draining"}`},
+	// Publication credential holders (publication_holders.go, SNP-06/SNP-13
+	// S1). The fixture configures no publication destination and holds no
+	// holder, so grant and revoke refuse with a typed 409 after the
+	// administrator check.
+	{Method: "GET", Path: "/v1/publication-credential-holders", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/publication-credential-holders", Class: authzAdmin, Body: `{"node_id":"{node}","role":"collector"}`},
+	{Method: "POST", Path: "/v1/publication-credential-holders/revoke", Class: authzAdmin, Body: `{"holder_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: "/v1/publication-credential-holders/rotated", Class: authzAdmin, Body: `{"holder_id":"` + hex32a + `"}`},
 	// Machine admission (machines.go).
 	{Method: "GET", Path: "/v1/projects/{project}/machine-templates", Class: authzProject},
 	{Method: "GET", Path: "/v1/projects/{project}/machines", Class: authzProject},
@@ -223,10 +365,10 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("stop"), Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: authzMachine("delete"), Class: authzProject, Body: authzKey},
 	// Checkpoint transition evidence and recovery (checkpoint_transition*.go).
-	{Method: "POST", Path: authzMachine("checkpoint-transition-prepare"), Class: authzProject, AdminMember: true, PreAuthInput: "evidence must satisfy hostruntime.CheckpointTransitionEvidence.Valid", Body: `{"key":"authz-matrix","policy_id":"` + hex32a + `","artifact_policy_id":"` + hex32a + `","evidence":{}}`},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-prepare"), Class: authzProject, AdminMember: true, Body: authzTransitionPrepareBody},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-resume"), Class: authzProject, Body: `{"key":"authz-matrix","preparation_id":"` + hex32a + `"}`},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-cleanup"), Class: authzProject, AdminMember: true, Body: authzKey},
-	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared ownership and authority digest must validate", Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous"), Class: authzProject, AdminMember: true, Body: authzTransitionAmbiguousBody, Machine: "checkpoint-machine"},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-cancel"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","checkpoint_id":"` + hex32a + `","command_sha256":"` + strings.Repeat("a", 64) + `","acknowledge_closed_unrun":true}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-terminal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","kind":"dead_exit"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-repair"), Class: authzProject, AdminMember: true, Body: authzKey, ProbeMayRefuse: authzNoCheckpointRecord},
@@ -249,7 +391,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","retirement_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "GET", Path: authzMachine("checkpoint-resume-disposals/{id}"), Class: authzProject, AdminMember: true, ProbeMayRefuse: authzGhostIDRoutes["GET "+authzMachine("checkpoint-resume-disposals/{id}")]},
 	{Method: "POST", Path: authzMachine("checkpoint-resume-retire"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","historical_helper_sha256":"` + hex64a + `","historical_provenance_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
-	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recover"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared/launched ownership must validate", Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recover"), Class: authzProject, AdminMember: true, Body: authzOrdinaryRecoverBody},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recovery-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","recovery_command_sha256":"` + hex64a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","cleanup_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
@@ -366,6 +508,8 @@ var authzNonRouteTokens = map[string]string{
 	"error": "OIDC callback query parameter (oidc.go), not a path segment",
 	"iss":   "OIDC callback query parameter (oidc.go), not a path segment",
 	"limit": "node inventory page query parameter (nodes.go), not a path segment",
+	"node":  "publication credential holder listing query parameter (publication_holders.go), not a path segment",
+	"true":  "value of the holder listing's rotation_due query parameter (publication_holders.go), not a path segment",
 	"state": "OIDC callback query parameter (oidc.go), not a path segment",
 	"write": "file stream relay attachment action (file_stream.go), not a path segment",
 }

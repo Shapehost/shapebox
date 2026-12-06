@@ -1,10 +1,13 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 )
@@ -100,17 +103,57 @@ func (p *transitionProvenancePins) revalidate(ctx context.Context, root, lane Pr
 	if err != nil {
 		return withHostDetail("lane host observation", err)
 	}
+	// CKP-108: a mismatch also names the fields that differ, so a refused
+	// launch says which part of the host moved.
 	switch {
 	case rg.hash() != p.target.Root.hash() || !p.root.matches(rg):
-		return withHostDetail("root host generation changed", ErrGenerationConflict)
+		return withHostDetail("root host generation changed", withHostDetail(transitionFieldDifference(p.target.Root, rg), ErrGenerationConflict))
 	case lg.hash() != p.target.Lane.hash() || !p.lane.matches(lg):
-		return withHostDetail("lane host generation changed", ErrGenerationConflict)
+		return withHostDetail("lane host generation changed", withHostDetail(transitionFieldDifference(p.target.Lane, lg), ErrGenerationConflict))
 	case rc != p.target.RootCompatibility:
-		return withHostDetail("root compatibility changed", ErrGenerationConflict)
+		return withHostDetail("root compatibility changed", withHostDetail(transitionFieldDifference(p.target.RootCompatibility, rc), ErrGenerationConflict))
 	case lc != p.target.LaneCompatibility:
-		return withHostDetail("lane compatibility changed", ErrGenerationConflict)
+		return withHostDetail("lane compatibility changed", withHostDetail(transitionFieldDifference(p.target.LaneCompatibility, lc), ErrGenerationConflict))
 	}
 	return ctx.Err()
+}
+
+// transitionFieldDifference names, by JSON field and in order, the top-level
+// fields that differ between a pinned observation and a fresh one, as a fixed
+// host detail ("differs cgroup_inode resource_envelope"). Equal encodings
+// (only the workspace pin moved) name the pin. Values are never copied.
+func transitionFieldDifference(pinned, current any) string {
+	var a, b map[string]json.RawMessage
+	ra, ea := json.Marshal(pinned)
+	rb, eb := json.Marshal(current)
+	if ea != nil || eb != nil || json.Unmarshal(ra, &a) != nil || json.Unmarshal(rb, &b) != nil {
+		return ""
+	}
+	keys := map[string]bool{}
+	for k := range a {
+		keys[k] = true
+	}
+	for k := range b {
+		keys[k] = true
+	}
+	var differ []string
+	for k := range keys {
+		if !bytes.Equal(a[k], b[k]) {
+			differ = append(differ, k)
+		}
+	}
+	if len(differ) == 0 {
+		return "workspace pin"
+	}
+	sort.Strings(differ)
+	out := "differs"
+	for _, k := range differ {
+		if len(out)+1+len(k) > 60 {
+			return out + " more"
+		}
+		out += " " + k
+	}
+	return out
 }
 
 // Resolve by the full immutable capture digest, not by a caller-selected path.

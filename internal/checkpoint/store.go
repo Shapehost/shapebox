@@ -368,6 +368,28 @@ func verifyLocked(ctx context.Context, rootFD int, id, pin string) (Manifest, er
 		return zero, e
 	}
 	defer unix.Close(dir)
+	// CKP-110: the provenance record must exist, be valid and name the exact
+	// directory and object identities read below. A content-identical
+	// substitution or an invalid record means something other than the store
+	// wrote under its directory. A missing record cannot be told apart from a
+	// deleted one, so a legacy checkpoint published before records existed is
+	// refused too (owner decision 2026-12-04). Refuse, write nothing, never
+	// backfill, and leave the evidence in place for a diagnosis
+	// (docs/design/checkpoint-damaged-recovery.md §6 Q9).
+	p, provenance, e := readProvenance(rootFD, id, pin)
+	if e != nil {
+		return zero, e
+	}
+	if !provenance {
+		return zero, ErrRecoveryRequired
+	}
+	sameObject := func(i int, fd int) bool {
+		st, e := collectionStat(fd)
+		return e == nil && st == p.Files[i]
+	}
+	if st, e := collectionStat(dir); e != nil || !samePublicationDirectory(st, p.Directory) {
+		return zero, ErrRecoveryRequired
+	}
 	names, e := inventory(dir, 5)
 	if e != nil || len(names) != 5 {
 		return zero, ErrStore
@@ -378,18 +400,31 @@ func verifyLocked(ctx context.Context, rootFD int, id, pin string) (Manifest, er
 			return zero, ErrStore
 		}
 	}
-	b, e := readStoreFile(dir, manifestFileName, 64<<10)
+	mf, e := openStoreFile(dir, manifestFileName, 64<<10)
 	if e != nil {
 		return zero, e
+	}
+	if !sameObject(4, int(mf.Fd())) {
+		mf.Close()
+		return zero, ErrRecoveryRequired
+	}
+	b, e := io.ReadAll(io.LimitReader(mf, 64<<10+1))
+	mf.Close()
+	if e != nil || len(b) > 64<<10 {
+		return zero, ErrStore
 	}
 	m, e := DecodeManifest(b)
 	if e != nil || m.CheckpointID != id || m.SHA256() != pin {
 		return zero, ErrStore
 	}
-	for _, item := range artifactList(m) {
+	for i, item := range artifactList(m) {
 		f, e := openStoreFile(dir, item.name, item.artifact.Bytes)
 		if e != nil {
 			return zero, e
+		}
+		if !sameObject(i, int(f.Fd())) {
+			f.Close()
+			return zero, ErrRecoveryRequired
 		}
 		h := sha256.New()
 		n, e := io.CopyBuffer(h, ctxReader{ctx, io.LimitReader(f, item.artifact.Bytes+1)}, make([]byte, 64<<10))

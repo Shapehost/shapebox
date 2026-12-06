@@ -30,6 +30,15 @@ func (c *Client) Provision(ctx context.Context, name, action, project, user stri
 	case "project-create":
 		path = "/v1/admin/projects"
 		serverAction = "project.create"
+	case "user-disable":
+		if !recoveryNode.MatchString(user) || project != "" {
+			return nil, errors.New("user ID required")
+		}
+		path = "/v1/admin/users/" + user + "/disable"
+		serverAction = "user.disable"
+		if input.Email != "" || input.Name != "" || input.OwnerID != "" || input.Role != "" {
+			return nil, errors.New("user-disable accepts an empty object")
+		}
 	case "member-set", "member-remove":
 		if !recoveryNode.MatchString(project) || !recoveryNode.MatchString(user) {
 			return nil, errors.New("project and user IDs required")
@@ -43,7 +52,7 @@ func (c *Client) Provision(ctx context.Context, name, action, project, user stri
 	default:
 		return nil, errors.New("unsupported provisioning command")
 	}
-	if action != "member-set" && action != "member-remove" && (project != "" || user != "") {
+	if action != "member-set" && action != "member-remove" && action != "user-disable" && (project != "" || user != "") {
 		return nil, errors.New("unexpected provisioning target")
 	}
 	if action != "user-create" && input.Password != "" {

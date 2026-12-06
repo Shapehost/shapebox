@@ -8,9 +8,11 @@ production restore is credited.
 
 - **Tool.** `control-plane-recovery` (`cmd/control-plane-recovery`), with the
   subcommands `generate-wrapping-key`, `export-keys`, `backup`, `verify-backup`,
-  `verify-restore`, `decrypt-backup`, `scheduled-backup` and `restore`. It ships in the signed release archive as
-  `bin/control-plane-recovery`; use the one from the same release as the
-  installed control plane.
+  `verify-restore`, `decrypt-backup`, `scheduled-backup` and `restore`, plus
+  the read-only `upgrade-check` ([upgrade](upgrade.md#control-plane)). It ships
+  in the signed release archive as `bin/control-plane-recovery`; use the one
+  from the same release as the installed control plane (for `upgrade-check`,
+  the newer release).
 - **Version match.** `backup` refuses when the release's embedded migrations
   differ from the database's `schema_migrations`. Take the backup *before* you
   start a newer control plane ([upgrade](upgrade.md#control-plane)).
@@ -39,3 +41,24 @@ production restore is credited.
 
 Retained-schema backups for lab recovery use a separate runbook
 ([retained-schema backup](../runbooks/retained-schema-backup.md)).
+
+## Deleted tenant payloads remain in WAL and backups
+
+The private inputs and outputs of `exec` commands and file transfers are
+deleted from the live database by bounded background purges after their
+retrieval window (command expiry plus 15 minutes)
+([BRW-30](../security/findings-register.md#brw-30), accepted for the beta on
+2026-12-05). A purge is a SQL deletion, so the bytes stay in:
+
+- PostgreSQL's data files until the space is reused or vacuumed and rewritten,
+  and in WAL segments until they are recycled, including any WAL archive;
+- every control-plane backup taken while the payload was live, for as long as
+  that backup is kept;
+- a node, helper or guest that was offline at purge time, until it comes back
+  and runs its own cleanup.
+
+So the backup retention you choose (the backup job has no default, D-06) is
+also how long deleted tenant payloads can be recovered from backups. Treat
+backups and WAL archives with the same confidentiality as the live database,
+and do not restore one to answer a tenant's request to see deleted data.
+Tenants are told this in [limitations for tenants](../tenant-limitations.md).

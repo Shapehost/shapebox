@@ -419,7 +419,9 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 		}
 	})
 	t.Run("victim-revoked", func(t *testing.T) {
-		revoke := authzRoute{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: authzEmpty}
+		// The fixture node holds checkpoint storage; accept leaving it
+		// charged (CKP-104 revoke gate).
+		revoke := authzRoute{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: `{"accept_checkpoint_hold_leak":true}`}
 		if got := f.do(t, f.request(revoke, f.real(revoke, ""), f.admin.token)); got.status/100 != 2 {
 			t.Fatal("revoke victim", got)
 		}

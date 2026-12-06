@@ -87,39 +87,8 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 		if !rebootPath(name, false) {
 			return inventoryFailure("path")
 		}
-		parts := strings.Split(name, "/")
-		if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && name != "runtime-base-profile.json" {
-			if reason, ok := inventoryRefusedRootContexts[parts[0]]; ok {
-				return &RecoveryInventoryRefusal{Reason: reason, Path: name}
-			}
-			return &RecoveryInventoryRefusal{Reason: "unsupported_root_context", Path: name}
-		}
-		if len(parts) > 1 && parts[0] == "fleet" {
-			ownerOrRoute := strings.TrimSuffix(parts[1], ".json")
-			if !operationPattern.MatchString(ownerOrRoute) {
-				return inventoryFailure("unknown fleet path")
-			}
-		}
-		if parts[0] == "persistent-network" && len(parts) > 2 {
-			return inventoryFailure("network nested namespace")
-		}
-		if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
-			if inventoryTransitionFamily(parts[2]) {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
-			}
-			if parts[2] == persistentDeletionFamily {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: name}
-			}
-			if parts[2] == checkpointCleanupFamily {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointCleanupHistory, Path: name}
-			}
-			if inventoryColdRecoveryFamily(parts[2]) {
-				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalColdRecoveryHistory, Path: name}
-			}
-			if reason, ok := inventoryRefusedOwnerFamilies[parts[2]]; ok {
-				return &RecoveryInventoryRefusal{Reason: reason, Path: name}
-			}
-			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
+		if e := inventoryPathRefusal(name); e != nil {
+			return e
 		}
 		var before unix.Stat_t
 		if unix.Fstatat(fd, entry.Name(), &before, unix.AT_SYMLINK_NOFOLLOW) != nil {
@@ -307,6 +276,9 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	if e := snapshot.validateQualification(q, &graph); e != nil {
 		return empty, e
 	}
+	if e := snapshot.validateRootArtifacts(q, root); e != nil {
+		return empty, e
+	}
 	claims := map[string]RecoveryOwnerClaim{}
 	for _, claim := range q.Owners {
 		if !operationPattern.MatchString(claim.OwnerOperationID) || !operationPattern.MatchString(claim.ProjectID) || !operationPattern.MatchString(claim.MachineID) || claims[claim.OwnerOperationID].OwnerOperationID != "" {
@@ -361,6 +333,10 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 			return empty, e
 		}
 	}
+	// A root restore reference no owner bound keeps its typed refusal.
+	if e := snapshot.refuseUnboundRestoreReferences(); e != nil {
+		return empty, e
+	}
 	// No unclassified file or empty foreign directory is silently omitted.
 	if e := snapshot.validateQualificationPool(q, routes); e != nil {
 		return empty, e
@@ -372,7 +348,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		graph.Nodes = append(graph.Nodes, file.node)
 	}
 	for name := range snapshot.dirs {
-		if name == "fleet" || name == "persistent-network" || name == "qualification" || name == "qualification/operations" || name == "qualification/runs" {
+		if name == "fleet" || name == "persistent-network" || name == "qualification" || name == "qualification/operations" || name == "qualification/runs" || name == qualificationProvenanceDirectory || inventoryNodeHeldDirectory(name) || name == snapshotRestoreDirectory {
 			continue
 		}
 		parts := strings.Split(name, "/")
@@ -468,11 +444,70 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 	}
 	return graph, nil
 }
+
+// inventoryPathRefusal is the walk's name-only verdict on one root-relative
+// path: the root-context, fleet-name and owner-family tables, in walk order.
+// nil means the name is admitted for content validation, not accepted.
+func inventoryPathRefusal(name string) error {
+	parts := strings.Split(name, "/")
+	if parts[0] != "fleet" && parts[0] != "persistent-network" && parts[0] != "qualification" && parts[0] != qualificationProvenanceDirectory && !inventoryNodeHeldRoot(parts[0]) && parts[0] != snapshotRestoreDirectory && name != "runtime-base-profile.json" {
+		if reason, ok := inventoryRefusedRootContexts[parts[0]]; ok {
+			return &RecoveryInventoryRefusal{Reason: reason, Path: name}
+		}
+		return &RecoveryInventoryRefusal{Reason: "unsupported_root_context", Path: name}
+	}
+	if len(parts) > 1 && parts[0] == "fleet" {
+		ownerOrRoute := strings.TrimSuffix(parts[1], ".json")
+		if !operationPattern.MatchString(ownerOrRoute) {
+			return inventoryFailure("unknown fleet path")
+		}
+	}
+	if parts[0] == "persistent-network" && len(parts) > 2 {
+		return inventoryFailure("network nested namespace")
+	}
+	if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
+		if inventoryTransitionFamily(parts[2]) {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
+		}
+		if parts[2] == checkpointCleanupFamily {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointCleanupHistory, Path: name}
+		}
+		if inventoryColdRecoveryFamily(parts[2]) {
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalColdRecoveryHistory, Path: name}
+		}
+		if reason, ok := inventoryRefusedOwnerFamilies[parts[2]]; ok {
+			return &RecoveryInventoryRefusal{Reason: reason, Path: name}
+		}
+		return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
+	}
+	return nil
+}
+
+// RecoveryInventoryPathVerdict exposes inventoryPathRefusal read-only for
+// the CKP-02 teardown planner (slice T2), so the planner and the reader
+// classify families from one table. A non-nil result is a
+// *RecoveryInventoryRefusal naming the typed or generic reason.
+func RecoveryInventoryPathVerdict(name string) error {
+	if !rebootPath(name, false) {
+		return inventoryFailure("path")
+	}
+	return inventoryPathRefusal(name)
+}
+
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, tenantNetworkReleasedFamily, fleetRetiredRouteFamily, execRetirementFamily, persistentRecoveryFamily,
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, tenantNetworkReleasedFamily, fleetRetiredRouteFamily, execRetirementFamily, persistentRecoveryFamily, guestFileFamily,
 		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily, resumeRetirementRefusalFamily,
-		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
+		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily,
+		// The owner-root restore and import markers and the import
+		// allocation journal (CKP-06 R1, reboot_inventory_restore_linux.go).
+		restoreMarkerName, restorePreparedMarkerName, importMarkerName, importPreparedMarkerName, importDisksMarkerName, importAllocationFamily,
+		// The restricted warm resume's rebind journal (CKP-06 N2,
+		// reboot_inventory_checkpoint_network_linux.go).
+		checkpointNetworkFamily,
+		// A completed machine delete (CKP-99, CKP-06 D1,
+		// reboot_inventory_deletions_linux.go).
+		persistentDeletionFamily:
 		return true
 	}
 	return false
@@ -665,6 +700,20 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
+	// A completed delete (CKP-99, CKP-06 D1), first: a deleted owner may
+	// hold only the allowlisted families, so any other history refuses
+	// deleted_owner_history before its own adapter runs. The guest file and
+	// exec retirement families are composed with the delete here (D2) and
+	// judged by their own adapters below.
+	deleted, e := s.inspectDeletion(owner, routes, stops, restarts)
+	if e != nil {
+		return e
+	}
+	// Restore and import records (CKP-06 R1), before the route closure, so
+	// an unfinished restore refuses with its typed reason.
+	if e := s.inspectRestore(q, owner, routes, prepared); e != nil {
+		return e
+	}
 	cleaned, e := s.parseOrdinaryCleanup(owner, routes)
 	if e != nil {
 		return e
@@ -694,6 +743,32 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	if e := s.inspectOrdinaryResumes(q, owner, routes, resumes, suspends, suspended, prepared, launched, resumed, exited, history, ordinary); e != nil {
 		return e
 	}
+	// N3, LNX-18 (a): a fresh create's kernel intent is history of exactly
+	// one start of this owner, bound to its prepared record or, for a start
+	// that failed cleanly before it, to that start's never-started terminal.
+	// An interrupted create's kernel intent stays unconsumed and refuses.
+	for name := range s.files {
+		leaf := strings.TrimPrefix(name, base+"persistent-ownership/")
+		if leaf == name || strings.Contains(leaf, "/") || !strings.HasSuffix(leaf, createKernelIntentSuffix) {
+			continue
+		}
+		var k CreateKernelIntent
+		if e := s.consume(name, "ownership", owner.OwnerOperationID, &k); e != nil {
+			return e
+		}
+		route, ok := routes[k.OperationID]
+		if !ok || route.Owner != owner.OwnerOperationID || leaf != k.OperationID+createKernelIntentSuffix || k.Validate() != nil || k.CommandSHA256 != route.CommandSHA256 || k.ProfileSHA256 != owner.ProfileSHA256 || k.NetworkMode != owner.NetworkMode || k.BootID != q.OldGeneration.BootID {
+			return inventoryFailure("kernel intent provenance")
+		}
+		if p, ok := prepared[k.OperationID]; ok {
+			if p.Helper != k.Helper || p.BootID != k.BootID || p.Work != k.Work || p.PreparedAtUTC.Before(k.IntendedAtUTC) {
+				return inventoryFailure("kernel intent identity")
+			}
+		} else if stopped, ok := stops[k.OperationID]; !ok || stopped.StartedSuccessfully() || stopped.StartedAt.After(k.IntendedAtUTC) {
+			return inventoryFailure("kernel intent without its start")
+		}
+		s.edge("command_parent", name, s.routePath(k.OperationID))
+	}
 	for id, value := range launched {
 		p, ok := prepared[id]
 		if !ok || value.Validate(p) != nil {
@@ -716,7 +791,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		}
 		// A collected runtime, a disposed ordinary failed copy or a runtime
 		// removed by a completed ordinary cleanup is absent.
-		retired := retiredResumes[id] || ordinary.runtimeRemoved(id) || cleaned.removed(id)
+		retired := retiredResumes[id] || ordinary.runtimeRemoved(id) || cleaned.removed(id) || deleted.removed(id)
 		for _, phases := range restarts {
 			record := phases[".intent.json"]
 			if record.Spec.PreviousOperationID == id && len(phases) == 5 {
@@ -1113,13 +1188,24 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	if e := s.inspectExecRetirement(q, owner); e != nil {
 		return e
 	}
-	if e := s.inspectRetainedNetwork(owner, prepared, routes); e != nil {
+	// The checkpoint-network journal (CKP-06 N2) binds the stage-shaped
+	// pool sets of completed restricted warm resumes, and (CKP-106) the
+	// partial journal and released set of a resume closed by its bound
+	// retirement or ordinary terminal receipt.
+	journal, e := s.inspectCheckpointNetwork(owner, resumes, resumed, inventoryResumeClosures(owner, history.retired, ordinary.terminals))
+	if e != nil {
+		return e
+	}
+	if e := s.inspectRetainedNetworkJournal(owner, prepared, routes, journal); e != nil {
 		return e
 	}
 	if e := s.inspectRuntimeContext(q, owner, prepared, launched); e != nil {
 		return e
 	}
 	if e := s.inspectGuestExec(owner, prepared, routes); e != nil {
+		return e
+	}
+	if e := s.inspectGuestFiles(owner, prepared, routes); e != nil {
 		return e
 	}
 	return s.inspectGuestExecJobs(owner, prepared, routes)

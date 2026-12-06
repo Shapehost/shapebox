@@ -82,7 +82,9 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	if err != nil {
 		return v, refuse("verify_backup", "manifest missing or unprotected; backup is incomplete")
 	}
-	if err = strictJSON(raw, &v.Manifest); err != nil || v.Manifest.Format != backupFormat || !schemaPattern.MatchString(v.Manifest.Source.Schema) {
+	// The CA key identity is checked as LoadReceipt checks it, so a fenced
+	// restore cannot complete into a receipt the control plane refuses.
+	if err = strictJSON(raw, &v.Manifest); err != nil || v.Manifest.Format != backupFormat || !schemaPattern.MatchString(v.Manifest.Source.Schema) || !v.Manifest.Keys.spkiWellFormed() {
 		return v, refuse("verify_backup", "manifest is malformed")
 	}
 	v.ManifestSHA256 = sha256Hex(raw)
@@ -102,13 +104,18 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	if err = exactMigrations(v.Manifest.Migrations.Rows); err != nil || !sameMigrations(migrationState(v.Manifest.Migrations.Rows), v.Manifest.Migrations) {
 		return v, refuse("verify_backup", "backup migrations do not match this release")
 	}
-	for name, dst := range map[string]any{inventoryFile: &v.Inventory, artifactsFile: &v.Artifacts} {
-		raw, err := readProtected(filepath.Join(dir, name), maxDocumentBytes)
-		if err != nil || strictJSON(raw, dst) != nil {
-			return v, refuse("verify_backup", name+" is malformed")
-		}
+	raw, err = readProtected(filepath.Join(dir, inventoryFile), maxDocumentBytes)
+	var tooLarge *DocumentTooLargeError
+	if errors.As(err, &tooLarge) {
+		return v, refuseErr("verify_backup", err)
 	}
-	if err = v.Artifacts.validate(); err != nil || len(v.Artifacts.References) != v.Manifest.Artifacts.References {
+	if err != nil || strictJSON(raw, &v.Inventory) != nil {
+		return v, refuse("verify_backup", inventoryFile+" is malformed")
+	}
+	if v.Artifacts, err = readArtifacts(filepath.Join(dir, artifactsFile)); err != nil {
+		return v, refuseErr("verify_backup", err)
+	}
+	if len(v.Artifacts.References) != v.Manifest.Artifacts.References {
 		return v, refuse("verify_backup", "artifact manifest is malformed")
 	}
 	return v, nil
@@ -390,6 +397,10 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	if err != nil {
 		return r, refuse("target_configuration", err.Error())
 	}
+	restoreVersion, err := restoreTool(ctx, "target_configuration", t, v)
+	if err != nil {
+		return r, err
+	}
 
 	clock.begin("keys")
 	var material keyMaterial
@@ -426,9 +437,24 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 		return r, refuse("target_preflight", err.Error())
 	}
 	defer db.Close()
+	server, err := serverVersion(ctx, db)
+	if err != nil {
+		return r, refuse("target_preflight", err.Error())
+	}
+	if err = checkRestoreServer("target_preflight", restoreVersion, server); err != nil {
+		return r, err
+	}
 	if err = targetPreflight(ctx, db, v); err != nil {
 		return r, refuse("target_preflight", err.Error())
 	}
+	if err = restorePrivileges(ctx, db, "target_preflight", v.Manifest.Source.Schema); err != nil {
+		return r, err
+	}
+	list, removeList, err := restoreList(ctx, t, v)
+	if err != nil {
+		return r, refuse("target_preflight", err.Error())
+	}
+	defer removeList()
 
 	// From here the target holds restored data: every failure must fence.
 	failed := func(stage, reason string) (Receipt, error) {
@@ -452,7 +478,7 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("pg_restore")
-	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(conn.database, filepath.Join(v.Dir, dumpFile)), conn.environment(), o.Timeout); err != nil {
+	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(conn.database, filepath.Join(v.Dir, dumpFile), list), conn.environment(), o.Timeout); err != nil {
 		return failed("pg_restore", "pg_restore failed")
 	}
 
@@ -518,7 +544,13 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 }
 
 // pgRestoreArgs is the one pg_restore invocation, shared by Restore and the
-// restore check so the check proves what a real restore would do.
-func pgRestoreArgs(database, dump string) []string {
-	return []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + database, dump}
+// restore check so the check proves what a real restore would do. list is
+// the --use-list of a public-schema backup (restoreList) and empty otherwise,
+// which leaves the invocation exactly as it was before OPS-38.
+func pgRestoreArgs(database, dump, list string) []string {
+	args := []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + database}
+	if list != "" {
+		args = append(args, "--use-list="+list)
+	}
+	return append(args, dump)
 }

@@ -43,6 +43,7 @@ func (c *Client) previewRelayOnce(parent context.Context, link relayLink) error 
 	if e != nil {
 		return previewrelay.ErrUnavailable
 	}
+	countRelayTraffic(transport, RelayPreview)
 	defer transport.CloseIdleConnections()
 	if helpers.Discover == nil || helpers.Open == nil || helpers.Renew == nil {
 		return previewrelay.ErrUnavailable

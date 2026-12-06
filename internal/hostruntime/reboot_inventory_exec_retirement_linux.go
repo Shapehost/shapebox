@@ -6,12 +6,6 @@ import (
 	"strings"
 )
 
-// execRetirementFamily is the owner's guest exec retention fence
-// (guest_exec_retirement.go). Its only writer, writeExecRetirementWithSync,
-// keeps one committed file, state.json, and one transient successor,
-// state.pending.json, which it renames over state.json.
-const execRetirementFamily = "exec-retirement"
-
 // inspectExecRetirement accepts the exec retention fence only as the closed
 // state RetireExec leaves after a completed batch: a committed state.json
 // whose command carries its receipt. That state is terminal for its batch:

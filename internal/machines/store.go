@@ -11,6 +11,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 func text(s string, n int) bool { return len(s) > 0 && len(s) <= n && !strings.ContainsRune(s, 0) }
@@ -145,7 +147,18 @@ func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Cap
 			return e
 		}
 	}
-	return tx.Commit()
+	// SEC-07: the capacity values had no actor and lost their previous value.
+	ev := audit.Admin(actor, "node.capacity.set", audit.OutcomeSucceeded).Target("", node).With("vcpus", c.VCPUs, "memory_mib", c.MemoryMiB, "disk_mib", c.DiskMiB, "maintenance", c.Maintenance)
+	if c.ResourcePolicySHA256 != nil {
+		ev = ev.With("resource_policy_sha256", *c.ResourcePolicySHA256)
+	}
+	if oldMode != nodeModeUnconfigured {
+		ev = ev.With("previous_vcpus", oldCapacity.VCPUs, "previous_memory_mib", oldCapacity.MemoryMiB, "previous_disk_mib", oldCapacity.DiskMiB, "previous_maintenance", oldCapacity.Maintenance)
+		if oldPin.Valid {
+			ev = ev.With("previous_resource_policy_sha256", oldPin.String)
+		}
+	}
+	return audit.RecordAndCommit(ctx, tx, ev)
 }
 func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quota) error {
 	if !text(actor, 128) || !text(project, 128) || !text(q.Pool, 128) || q.Machines < 1 || q.Machines > 1000000 || !capacityValid(Capacity{VCPUs: q.VCPUs, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB}) {
@@ -164,7 +177,9 @@ func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quo
 		return e
 	}
 	var existingPool string
-	e = tx.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&existingPool)
+	var previous Quota
+	e = tx.QueryRowContext(ctx, `SELECT pool,machines,vcpus,memory_mib,disk_mib FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&existingPool, &previous.Machines, &previous.VCPUs, &previous.MemoryMiB, &previous.DiskMiB)
+	existed := e == nil
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
@@ -182,7 +197,13 @@ func (s *Store) ConfigureQuota(ctx context.Context, actor, project string, q Quo
 	if e != nil {
 		return e
 	}
-	return tx.Commit()
+	// SEC-07: no actor and no previous value before. The pool is an
+	// operator-chosen name, not a token, so only whether it changed is kept.
+	ev := audit.Admin(actor, "quota.machine.set", audit.OutcomeSucceeded).Target(project, project).With("machines", q.Machines, "vcpus", q.VCPUs, "memory_mib", q.MemoryMiB, "disk_mib", q.DiskMiB, "pool_changed", !existed || existingPool != q.Pool)
+	if existed {
+		ev = ev.With("previous_machines", previous.Machines, "previous_vcpus", previous.VCPUs, "previous_memory_mib", previous.MemoryMiB, "previous_disk_mib", previous.DiskMiB)
+	}
+	return audit.RecordAndCommit(ctx, tx, ev)
 }
 
 const templateColumns = "id,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib,created_at,network_mode,runtime_profile,runtime_profile_sha256"
@@ -262,7 +283,27 @@ func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec Te
 	if e != nil {
 		return empty, false, e
 	}
-	return t, false, tx.Commit()
+	if e = audit.RecordAndCommit(ctx, tx, templateEvent(actor, t)); e != nil {
+		return empty, false, e
+	}
+	return t, false, nil
+}
+
+// templateEvent is the template.register event (SEC-07), recorded once, at
+// registration, after the request lock and the artifact policy lock; the
+// replay returned above records nothing. It holds the stored sizes, the
+// artifact policy, the network mode and the runtime profile digest; the
+// template name and pool are free text and are not recorded, and neither is
+// the request digest, which covers the name.
+func templateEvent(actor string, t Template) audit.Event {
+	e := audit.Admin(actor, "template.register", audit.OutcomeSucceeded).Target("", t.ID).With("artifact_policy_id", t.Spec.ArtifactPolicyID, "vcpus", t.Spec.VCPUs, "memory_mib", t.Spec.MemoryMiB, "overhead_mib", t.Spec.OverheadMiB, "disk_mib", t.Spec.DiskMiB, "snapshot_mib", t.Spec.SnapshotMiB)
+	if t.Spec.NetworkMode != "" {
+		e = e.With("network_mode", t.Spec.NetworkMode)
+	}
+	if t.Spec.RuntimeProfileSHA256 != "" {
+		e = e.With("runtime_profile_sha256", t.Spec.RuntimeProfileSHA256)
+	}
+	return e
 }
 
 func profileJSON(s TemplateSpec) any {

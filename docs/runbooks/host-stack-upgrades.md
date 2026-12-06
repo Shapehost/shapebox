@@ -156,9 +156,11 @@ held machines. Running machines are not affected. Choose one of these:
   the node reports `unbaselined` and the guard refuses nothing. Every
   resume, including one already admitted and held (`resuming`), is then
   decided by the generation binding and the helper's exact compatibility
-  check alone, exactly as on a node without the guard. A checkpoint that is
-  incompatible with the new stack ends `resume_refused` through the ordinary
-  refusal probe. Re-arming later is a first arming and needs the drain check
+  check alone, exactly as on a node without the guard. On the checkpoint's
+  boot, a checkpoint that is incompatible with the new stack ends
+  `resume_refused` through the ordinary refusal probe. After a reboot its
+  resume is refused (`409` `no_capacity`) and nothing is recorded (see the
+  next choice). Re-arming later is a first arming and needs the drain check
   (see "Arming a node").
 - `cold_restart_affected_machines` handles each affected machine with its
   explicit checkpoint recovery (the cold restart from the checkpoint's disks,
@@ -167,21 +169,51 @@ held machines. Running machines are not affected. Choose one of these:
   a refusal observation. While the guard holds, no resume is admitted or
   probed, so the explicit recovery is reachable only after
   `disarm_host_stack_guard` (or after the stack is restored, where the
-  checkpoint resumes normally). The order is: disarm; resume the machine,
-  which the helper refuses and records `resume_refused`; then
-  `vmctl user checkpoint-abort` and `checkpoint-cold-recover`. Deleting a
-  `suspended` machine needs no disarm. Admission rechecks every
+  checkpoint resumes normally). Which route exists depends on whether the
+  change kept the boot the checkpoint was captured on:
+  - **Same boot** (a late-loaded microcode revision, or another change of
+    the CPU identity without a reboot). The order is: disarm; wait until the
+    node has requalified on the new generation by itself (until then the
+    resume is refused `409` `no_capacity`, with nothing recorded); `vmctl
+    user resume` the machine; wait for `resume_refused`; then `vmctl user
+    checkpoint-abort` and `checkpoint-cold-recover`. The CP admits that
+    resume only for its refusal probe. The attempt still names the
+    checkpoint's source generation, so its launch authorization fails the
+    generation check and the RAM state is never restored. The node agent then asks for the
+    refusal probe, and the helper records `resume_refused` with the changed
+    CPU fingerprint. Cold recovery then boots the retained disks on the new
+    generation. The CP admits this probe-only resume only when the node's
+    current accepted qualification has the checkpoint's host boot, host
+    identity and architecture, a different CPU identity, and otherwise meets
+    every launch condition. Otherwise it refuses `409` `no_capacity` and
+    records nothing. An idle wake never takes this route, and neither does
+    a retry of a retired attempt (`resume_retryable`); both keep the
+    refusal.
+  - **After a reboot** (every kernel change; a firmware microcode update).
+    The boot binding strands the checkpoint. Its resume is refused `409`
+    `no_capacity` and nothing is recorded. No cold restart keeps its disks:
+    the helper's refusal probe and abort prove the source runtime's exit
+    only on the checkpoint's boot. The routes are deletion
+    (`vmctl user checkpoint-delete`) or the reboot retirement and typed
+    collection ([CKP-06](../checkpoint-reboot-retirement.md)), and both
+    discard the disks. Once the node has requalified on the new boot, the
+    maintenance plan offers such a machine `delete` alone.
+
+  Deleting a `suspended` machine needs no disarm. Admission rechecks every
   precondition. A machine whose resume was already admitted (`resuming`,
   plan choice `wait`) gets no launch authority and no refusal probe while
-  the guard holds; after a disarm it continues as an ordinary admitted
-  resume.
+  the guard holds. After a disarm on the same boot, it continues as an
+  ordinary admitted resume: if the generation changed, its authorization is
+  refused and its refusal probe records `resume_refused`.
 - `requalify_host_stack` applies once the node is drained and
   `upgrade.allowed` is `true`. Run `vmctl node host-stack-sanction` to accept
   the new stack, as in step 5 above. It is refused while a RAM checkpoint
   remains.
 
 No new destructive operation is introduced. The recovery choices are the
-existing typed operations, with their own safety rules. Re-qualification only
+existing typed operations, with their own safety rules. The only change to
+admission after a disarm is the probe-only resume above, which can record
+`resume_refused` but never launches. Re-qualification only
 writes the baseline, and only after the installer's own drain check. A
 disarm only removes it and returns the node to the behaviour it had before
 the guard was armed.

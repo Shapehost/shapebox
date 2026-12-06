@@ -20,6 +20,11 @@ type operatorRecoveryRuntime interface {
 	RecoverStopped(context.Context, hostruntime.RecoveryRequest) (hostruntime.RecoveryReceipt, error)
 }
 
+// OperatorRecoveryStartIntentDiscarded is the 409 body when recovery
+// discarded a zero-length start intent (N3, LNX-19) instead of retiring the
+// operation. Clients print it; it is not a receipt.
+const OperatorRecoveryStartIntentDiscarded = "zero-length start intent discarded (LNX-19); no receipt: the control plane retry recreates the create"
+
 // OperatorRecoverySocket is separate from the unprivileged agent's socket.
 func OperatorRecoverySocket(c Config) string {
 	return filepath.Join(filepath.Dir(c.SocketPath), "recovery.sock")
@@ -74,6 +79,11 @@ func startOperatorRecovery(ctx context.Context, c Config, manager operatorRecove
 			http.Error(w, "recovery busy", 503)
 			return
 		}
+		if r.URL.Path == OperatorFileStreamRepairPath {
+			repair, _ := manager.(operatorFileStreamRepairRuntime)
+			serveOperatorFileStreamRepair(w, r, repair)
+			return
+		}
 		serveOperatorRecovery(w, r, manager)
 	})
 	go func() { _ = server.Serve(credentialListener{listener, 0}) }()
@@ -97,6 +107,14 @@ func serveOperatorRecovery(w http.ResponseWriter, r *http.Request, manager opera
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	receipt, e := manager.RecoverStopped(ctx, input)
+	if errors.Is(e, hostruntime.ErrStartIntentDiscarded) {
+		// N3, LNX-19: no terminal and no receipt. The operation is
+		// back to its route alone, and the control plane's retry recreates
+		// the create. Same status as a refusal: nothing was retired.
+		log.Printf("explicit runtime recovery discarded a zero-length start intent: %v", e)
+		http.Error(w, OperatorRecoveryStartIntentDiscarded, 409)
+		return
+	}
 	if e != nil {
 		log.Printf("explicit runtime recovery refused: %v", e)
 		http.Error(w, "runtime recovery refused; inspect retained ownership journals", 409)

@@ -14,9 +14,11 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
@@ -32,9 +34,53 @@ type Issuer interface {
 type Store struct {
 	db     *sql.DB
 	issuer Issuer
+	// active is the SHA-256 of the DER of the issuer's CA certificate, when
+	// the issuer exposes it (nodepki.Issuer does). Every certificate the
+	// store records must then be signed by that CA (issuedBy).
+	active []byte
+	// trust is the loaded node CA trust set (SetNodeCATrust), for the
+	// rotation commands of node_ca_rotation.go; onPhase is the rotation-stage
+	// metric callback.
+	trust   *NodeCATrust
+	onPhase func(phase string)
 }
 
-func NewStore(db *sql.DB, issuer Issuer) *Store { return &Store{db: db, issuer: issuer} }
+// activeCA is implemented by nodepki.Issuer.
+type activeCA interface{ Certificate() *x509.Certificate }
+
+func NewStore(db *sql.DB, issuer Issuer) *Store {
+	s := &Store{db: db, issuer: issuer}
+	if a, ok := issuer.(activeCA); ok {
+		if ca := a.Certificate(); ca != nil {
+			sum := sha256.Sum256(ca.Raw)
+			s.active = sum[:]
+		}
+	}
+	return s
+}
+
+// issuedBy returns the issuer_sha256 of a certificate the issuer just
+// returned (OPS-05 K2, migration 0076): the SHA-256 of the DER of the one CA
+// certificate in caPEM, which must have signed the leaf. When the store knows
+// the active CA, a leaf signed by any other CA is refused, so a verify-only CA
+// (nodepki.TrustSet) can never authorize a new node certificate. caPEM is
+// what the node receives as ca_pem; it stays exactly one certificate, the
+// form a REV_S3 node compares with its pin.
+func (s *Store) issuedBy(leaf *x509.Certificate, caPEM []byte) ([]byte, error) {
+	block, rest := pem.Decode(caPEM)
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, ErrInvalid
+	}
+	ca, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.CheckSignatureFrom(ca) != nil {
+		return nil, ErrInvalid
+	}
+	sum := sha256.Sum256(ca.Raw)
+	if s.active != nil && !bytes.Equal(sum[:], s.active) {
+		return nil, ErrInvalid
+	}
+	return sum[:], nil
+}
 
 type Ticket struct {
 	ReservedNodeID string    `json:"reserved_node_id,omitempty"`
@@ -132,7 +178,9 @@ func (s *Store) Issue(ctx context.Context, actor, pool, key string, ttl time.Dur
 	if err != nil {
 		return Ticket{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	// The ticket ID and reserved node ID only: never the token or its hash,
+	// and not the pool name, which is free text.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "enrollment.ticket.issue", audit.OutcomeSucceeded).Target("", t.ID).With("reserved_node_id", t.ReservedNodeID, "ttl_seconds", int64(ttl/time.Second))); err != nil {
 		return Ticket{}, err
 	}
 	return t, nil
@@ -249,12 +297,16 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+newID {
 		return Identity{}, ErrInvalid
 	}
+	issuer, err := s.issuedBy(leaf, caPEM)
+	if err != nil {
+		return Identity{}, err
+	}
 	fingerprint := sha256.Sum256(leaf.Raw)
 	_, err = tx.ExecContext(ctx, `INSERT INTO nodes(id,pool,state,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES($1,$2,'Validating',$3,$4,$5,$6)`, newID, pool, leaf.SerialNumber.String(), fingerprint[:], leaf.NotBefore, leaf.NotAfter)
 	if err != nil {
 		return Identity{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, fingerprint[:], newID, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter)
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256) VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, fingerprint[:], newID, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter, issuer)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -266,7 +318,9 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if err != nil {
 		return Identity{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	// The new node is the actor, identified by the certificate just issued
+	// to it; it authenticated with the one-shot ticket.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Node(newID, fingerprint[:], "enrollment.redeem", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, "").Target("", newID).With("ticket_id", id, "csr_sha256", hex.EncodeToString(csrHash[:]))); err != nil {
 		return Identity{}, err
 	}
 	return Identity{newID, pool, certPEM, caPEM, leaf.NotAfter}, nil
@@ -294,6 +348,10 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 			return Node{}, ErrInvalid
 		}
 	}
+	// REL-05 A2: the optional security epoch report (securityepoch.CapabilityKey)
+	// is stored like any other capability and never refuses a heartbeat, so a newer
+	// agent's report form cannot cut a node off. Its readers use
+	// securityepoch.ParseReport and count a value they cannot read as unknown.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Node{}, err
@@ -346,24 +404,114 @@ func (s *Store) List(ctx context.Context, actor string) ([]Node, error) {
 	return nodes, nil
 }
 func (s *Store) Revoke(ctx context.Context, actor, nodeID string) error {
+	return s.RevokeWithReason(ctx, actor, nodeID, "")
+}
+
+// RevokeWithReason is RevokeNode without accepting a checkpoint hold leak.
+func (s *Store) RevokeWithReason(ctx context.Context, actor, nodeID, reason string) error {
+	_, err := s.RevokeNode(ctx, actor, nodeID, RevokeRequest{Reason: reason})
+	return err
+}
+
+// RevokeResult reports what a revoke recorded. Leak is set only when this
+// revoke left checkpoint holds charged on the node (CKP-104).
+type RevokeResult struct {
+	Leak *CheckpointHoldLeak `json:"checkpoint_hold_leak,omitempty"`
+}
+
+// CheckpointHoldLeak is the node_revoke_checkpoint_holds record of a revoke:
+// the basis (HoldLeakAccepted or HoldLeakCompromised) and the holds left.
+type CheckpointHoldLeak struct {
+	Basis   string                `json:"basis"`
+	Count   int64                 `json:"checkpoint_holds"`
+	DiskMiB int64                 `json:"checkpoint_hold_disk_mib"`
+	Holds   []CheckpointHoldCount `json:"holds"`
+}
+
+// RevokeNode revokes a node and records node.revoke (SEC-07) with the
+// administrator, the node's previous state and the optional reason code
+// (audit.NodeRevokeReasons), in the same transaction. Revoking a node that is
+// already revoked changes nothing and records nothing.
+//
+// A first revoke counts the node's checkpoint holds (CheckpointHoldQueries)
+// under the node row lock. While any remain it is refused with
+// CheckpointHoldsError, unless the request accepts the leak or the reason is
+// compromised (CKP-104, owner decision 2026-12-05: a compromised node is
+// never kept live for its holds). A revoke admitted with holds writes one
+// immutable node_revoke_checkpoint_holds row and names the basis and the
+// counts in node.revoke. The holds stay charged.
+func (s *Store) RevokeNode(ctx context.Context, actor, nodeID string, r RevokeRequest) (RevokeResult, error) {
+	if r.Reason != "" && !slices.Contains(audit.NodeRevokeReasons, r.Reason) {
+		return RevokeResult{}, ErrInvalid
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return RevokeResult{}, err
 	}
 	defer tx.Rollback()
 	if err = admin(ctx, tx, actor); err != nil {
-		return err
+		return RevokeResult{}, err
 	}
-	result, err := tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked',revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", nodeID)
+	var previous string
+	var revoked bool
+	err = tx.QueryRowContext(ctx, "SELECT state,revoked_at IS NOT NULL FROM nodes WHERE id=$1 FOR UPDATE", nodeID).Scan(&previous, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RevokeResult{}, ErrUnavailable
+	}
 	if err != nil {
-		return err
+		return RevokeResult{}, err
 	}
-	count, err := result.RowsAffected()
+	if revoked {
+		if _, err = tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked' WHERE id=$1", nodeID); err != nil {
+			return RevokeResult{}, err
+		}
+		return RevokeResult{}, tx.Commit()
+	}
+	holds, err := nodeCheckpointHolds(ctx, tx, nodeID)
 	if err != nil {
-		return err
+		return RevokeResult{}, err
 	}
-	if count != 1 {
-		return ErrUnavailable
+	var result RevokeResult
+	if count, disk := totalHolds(holds); count > 0 {
+		basis := HoldLeakAccepted
+		switch {
+		case r.Reason == audit.RevokeCompromised:
+			basis = HoldLeakCompromised
+		case !r.AcceptCheckpointHoldLeak:
+			return RevokeResult{}, &CheckpointHoldsError{NodeID: nodeID, Holds: holds}
+		}
+		result.Leak = &CheckpointHoldLeak{Basis: basis, Count: count, DiskMiB: disk, Holds: holds}
 	}
-	return tx.Commit()
+	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked',revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", nodeID); err != nil {
+		return RevokeResult{}, err
+	}
+	if l := result.Leak; l != nil {
+		by := map[string]CheckpointHoldCount{}
+		for _, h := range l.Holds {
+			by[h.Kind] = h
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO node_revoke_checkpoint_holds(node_id,basis,actor_id,checkpoint_holds,checkpoint_disk_mib,cold_source_holds,cold_source_disk_mib,resume_copy_holds,resume_copy_disk_mib) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			nodeID, l.Basis, actor, by["checkpoint"].Count, by["checkpoint"].DiskMiB, by["cold_source"].Count, by["cold_source"].DiskMiB, by["resume_copy"].Count, by["resume_copy"].DiskMiB); err != nil {
+			return RevokeResult{}, err
+		}
+	}
+	// Revoking a node withdraws its live publication credential holder rows
+	// in the same transaction (SNP-06/SNP-13 S1). The bucket credential itself
+	// stays valid at the provider until it is rotated.
+	withdrawn, err := tx.ExecContext(ctx, "UPDATE snapshot_publication_credential_holders SET revoked_by=$2,revoked_at=clock_timestamp() WHERE node_id=$1 AND revoked_at IS NULL", nodeID, actor)
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	holders, err := withdrawn.RowsAffected()
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	event := audit.Admin(actor, "node.revoke", audit.OutcomeSucceeded).Target("", nodeID).Reason(r.Reason).With("previous_state", previous)
+	if holders > 0 {
+		event = event.With("holders_withdrawn", holders)
+	}
+	if l := result.Leak; l != nil {
+		event = event.With("checkpoint_hold_leak", l.Basis, "checkpoint_holds", l.Count, "checkpoint_hold_disk_mib", l.DiskMiB)
+	}
+	return result, audit.RecordAndCommit(ctx, tx, event)
 }

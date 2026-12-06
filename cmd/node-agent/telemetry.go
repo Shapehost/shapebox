@@ -232,6 +232,9 @@ func registerNodeTelemetry(r *metrics.Registry, m *nodeMetrics) error {
 	if m.fsInodes, err = fs("agents_cloud_node_filesystem_free_inodes", "Free inodes on a monitored node filesystem."); err != nil {
 		return err
 	}
+	if err = registerHelperMetrics(r, m); err != nil {
+		return err
+	}
 	return registerCgroupMetrics(r, m)
 }
 

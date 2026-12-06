@@ -84,11 +84,22 @@ func networkPolicy(table, ingress, egress string, outer bool, limits runtimeprof
 		nat = fmt.Sprintf(`chain nat { type nat hook postrouting priority srcnat; policy accept; ip saddr 10.250.0.2 oifname "%s" masquerade; }`, egress)
 		limitCounters, limitGuard, limitEgress, limitInbound = "", "", "", ""
 	}
+	// SEC-06: the guard runs at prerouting -300, after conntrack's IPv4
+	// defragmentation (-400, registered because these tables use ct
+	// expressions), so the filter sees whole datagrams. A packet that still
+	// carries MF or a fragment offset here was not reassembled and is dropped,
+	// as is any IPv4 header with options (IHL != 5): no guest needs them, and
+	// source routing or other option processing must not be reachable.
+	// Their counters are anonymous on purpose: the allow-retry record pins
+	// the named counter set of both tables (AllowProbeRetryCounterKeys), and
+	// helpers and readers of earlier releases require exactly that set.
 	guard := fmt.Sprintf(`chain ingress_guard { type filter hook prerouting priority -300; policy accept;
  %s
  iifname "%s" meta nfproto ipv6 counter name ipv6_drops drop
- iifname "%s" ip saddr != 10.250.0.2 counter name ip_spoof_drops drop%s
- }`, spoof, ingress, ingress, limitGuard)
+ iifname "%s" ip saddr != 10.250.0.2 counter name ip_spoof_drops drop
+ iifname "%s" ip frag-off & 0x3fff != 0 counter drop
+ iifname "%s" ip hdrlength != 5 counter drop%s
+ }`, spoof, ingress, ingress, ingress, ingress, limitGuard)
 	spoof = ""
 	return fmt.Sprintf(`table inet %s {
  counter private_drops { }
@@ -118,4 +129,49 @@ func networkPolicy(table, ingress, egress string, outer bool, limits runtimeprof
  %s
 }
 `, table, limitCounters, strings.Join(deniedNetworks, ", "), guard, policy, ingress, policy, spoof, limitEgress, ingress, egress, ingress, limitInbound, ingress, ingress, nat)
+}
+
+// guestARPPolicy renders the VM-namespace ARP guard (SEC-06). The inet family
+// never sees ARP, so the guard is a separate arp-family table with the same
+// name as the namespace's inet table, installed in the same nft transaction
+// (guestNamespacePolicy) and bound by the same namespace policy digest.
+//
+// Only an Ethernet/IPv4 request or reply sent from the guest's own MAC, whose
+// sender is the guest's own assigned IPv4 address and MAC, is processed. Everything else from the TAP is
+// dropped before the VM namespace's ARP code runs: a hostile guest cannot
+// claim the gateway, another tenant or any other address, cannot announce a
+// different MAC for its own address, and cannot make the namespace create
+// neighbour entries for arbitrary sender addresses (the neighbour table's
+// garbage-collection thresholds are shared by every namespace on the host).
+// Gratuitous ARP for the guest's own address and MAC is still accepted.
+func guestARPPolicy(table, ingress, guestIP, mac string) string {
+	return fmt.Sprintf(`table arp %[1]s {
+ counter arp_spoof_drops { }
+ counter arp_malformed_drops { }
+ chain arp_guard { type filter hook input priority 0; policy accept;
+ iifname "%[2]s" ether saddr != %[4]s counter name arp_spoof_drops drop
+ iifname "%[2]s" arp htype != 1 counter name arp_malformed_drops drop
+ iifname "%[2]s" arp ptype != ip counter name arp_malformed_drops drop
+ iifname "%[2]s" arp hlen != 6 counter name arp_malformed_drops drop
+ iifname "%[2]s" arp plen != 4 counter name arp_malformed_drops drop
+ iifname "%[2]s" arp operation != { request, reply } counter name arp_malformed_drops drop
+ iifname "%[2]s" arp saddr ether != %[4]s counter name arp_spoof_drops drop
+ iifname "%[2]s" arp saddr ip != %[3]s counter name arp_spoof_drops drop
+ }
+}
+`, table, ingress, guestIP, mac)
+}
+
+// smokeNamespacePolicy is the complete VM-namespace ruleset of the smoke
+// network (smokeNetwork.setup): its inet table and the ARP guard bound to the
+// smoke guest's fixed address and MAC (runner_linux.go configures the same MAC
+// on the guest).
+func smokeNamespacePolicy(table, egress string, limits runtimeprofile.NetworkLimits) string {
+	return guestNamespacePolicy(networkPolicy(table, "tap0", egress, false, limits), table, "tap0", "10.250.0.2", "06:00:0a:fa:00:02")
+}
+
+// guestNamespacePolicy is the complete VM-namespace ruleset: the inet table
+// and its ARP guard, loaded by one nft -f transaction so neither exists alone.
+func guestNamespacePolicy(inet, table, ingress, guestIP, mac string) string {
+	return inet + guestARPPolicy(table, ingress, guestIP, mac)
 }

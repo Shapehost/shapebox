@@ -10,7 +10,7 @@ The following remain required work and currently refuse the entire inventory, in
 
 - Intent-only allocations without complete prepared-runtime provenance.
 - Qualification claims (`ac-qualification-*`) until the qualification adapter supplies exact ownership and phase bindings.
-- Staged restore and activation-intent pool phases, and per-owner `checkpoint-network` request/acknowledgement/activation records.
+- Staged restore and activation-intent pool phases, and per-owner `checkpoint-network` request/acknowledgement/activation records. Since CKP-06 N1 the stage-shaped set is classified and refused with a typed reason (`restore_network_record`, `unfinished_restore_network` or `unbound_restore_network`). Since CKP-06 N2 the journal of a completed warm resume is accepted and binds its stage-shaped set; a resume that did not complete refuses `unfinished_checkpoint_network`, and a set no journal binds keeps its N1 refusal. See [Restore network pool form](reboot-inventory-reader.md#restore-network-pool-form-ckp-06-n1-2026-11-27) and [Checkpoint-network journal](reboot-inventory-reader.md#checkpoint-network-journal-ckp-06-n2-2026-11-30).
 - Unknown phases, nested pool directories, inconsistent release records, missing route or preparation, malformed/canonical-byte drift, and unsupported retained families elsewhere in the root.
 
 Consequently this increment does not make the real retained quarantine eligible for retirement. Collection, qualification, interrupted lifecycle, warm-network and other unsupported families must all be represented and validated before complete inventory can be claimed. Existing process-loss fencing and typed retirement/execution/accounting remain separate work.

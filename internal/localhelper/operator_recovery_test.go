@@ -50,11 +50,28 @@ func TestOperatorRecoveryStrictInputAndNoRetry(t *testing.T) {
 		}
 	}
 }
+
+// operatorSocketDir returns a private directory with a short name for the
+// operator socket tests. startOperatorRecovery refuses a recovery.sock path
+// longer than 100 bytes (sun_path), and t.TempDir() names its directory after
+// the test: under TMPDIR=/root/tmp the 63-byte name of
+// TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission put the path
+// at up to 101 bytes, so the test failed on the runner's TMPDIR, not on the
+// code.
+func operatorSocketDir(t *testing.T) string {
+	t.Helper()
+	d, e := os.MkdirTemp("", "ors")
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
 func TestOperatorRecoverySocketPrivateAndReplacementPreserved(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root socket ownership")
 	}
-	config := Config{SocketPath: filepath.Join(t.TempDir(), "helper.sock")}
+	config := Config{SocketPath: filepath.Join(operatorSocketDir(t), "helper.sock")}
 	fake := &refusingRecovery{}
 	stop, e := startOperatorRecovery(context.Background(), config, fake, func() (func(), bool) { return func() {}, true })
 	if e != nil {
@@ -90,7 +107,7 @@ func TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission(t *testing.
 	if os.Geteuid() != 0 {
 		t.Skip("root socket ownership")
 	}
-	config := Config{SocketPath: filepath.Join(t.TempDir(), "helper.sock")}
+	config := Config{SocketPath: filepath.Join(operatorSocketDir(t), "helper.sock")}
 	path := OperatorRecoverySocket(config)
 	if e := os.WriteFile(path, []byte("foreign"), 0600); e != nil {
 		t.Fatal(e)
@@ -115,5 +132,35 @@ func TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission(t *testing.
 	response.Body.Close()
 	if response.StatusCode != 503 || fake.calls != 0 {
 		t.Fatal("closed recovery admitted")
+	}
+}
+
+type discardingRecovery struct{ calls int }
+
+func (f *discardingRecovery) RecoverStopped(context.Context, hostruntime.RecoveryRequest) (hostruntime.RecoveryReceipt, error) {
+	f.calls++
+	return hostruntime.RecoveryReceipt{}, hostruntime.ErrStartIntentDiscarded
+}
+
+// TestOperatorRecoveryStartIntentDiscarded: the N3 LNX-19 discard is a 409
+// with its own body, never a receipt, and other refusals keep theirs.
+func TestOperatorRecoveryStartIntentDiscarded(t *testing.T) {
+	fake := &discardingRecovery{}
+	request := httptest.NewRequest("POST", "/v1/operator/runtime-recover", strings.NewReader(recoveryBody()))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	serveOperatorRecovery(response, request, fake)
+	if response.Code != http.StatusConflict || fake.calls != 1 || strings.TrimSpace(response.Body.String()) != OperatorRecoveryStartIntentDiscarded {
+		t.Fatal(response.Code, fake.calls, response.Body.String())
+	}
+	if strings.Contains(response.Header().Get("Content-Type"), "json") {
+		t.Fatal("discard answered as a receipt")
+	}
+	refused := httptest.NewRecorder()
+	request = httptest.NewRequest("POST", "/v1/operator/runtime-recover", strings.NewReader(recoveryBody()))
+	request.Header.Set("Content-Type", "application/json")
+	serveOperatorRecovery(refused, request, &refusingRecovery{})
+	if strings.Contains(refused.Body.String(), "discarded") {
+		t.Fatal("a refusal reported as a discard")
 	}
 }

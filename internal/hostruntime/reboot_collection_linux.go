@@ -173,8 +173,9 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 	}
 	var proof error
 	if c.Version == 2 {
-		// A cleaned owner was never retired: its authority is the accepted
-		// cleanup, which the fresh inventory below binds record by record.
+		// A cleaned or deleted owner was never retired: its authority is
+		// the accepted cleanup or the completed deletion, which the fresh
+		// inventory below binds record by record.
 		// Without a published registry entry no retirement journal exists.
 		if registered && !publishRoot {
 			proof = rebootCollectionCleanedProof(dirfd, c)
@@ -349,6 +350,11 @@ func rebootCollectionJournalInventory(dirfd int, c RebootCollectionCommand) erro
 				if other.Command.CleanedOwner != nil && c.CleanedOwner != nil && (other.Command.CleanedOwner.OwnerOperationID == c.CleanedOwner.OwnerOperationID || other.Command.CleanedOwner.CleanupOperationID == c.CleanedOwner.CleanupOperationID) {
 					return ErrRecoveryRequired
 				}
+				// A second deleted-owner collection of the same owner or the
+				// same completed deletion (CKP-06 D1).
+				if other.Command.DeletedOwner != nil && c.DeletedOwner != nil && (other.Command.DeletedOwner.OwnerOperationID == c.DeletedOwner.OwnerOperationID || other.Command.DeletedOwner.DeleteOperationID == c.DeletedOwner.DeleteOperationID) {
+					return ErrRecoveryRequired
+				}
 			}
 			continue
 		}
@@ -374,11 +380,18 @@ func rebootCollectionRetirementProof(dirfd int, p RebootRecoveryPolicy, c Reboot
 }
 
 // rebootCollectionCleanedProof requires that this helper never retired the
-// cleaned machine: no retirement journal in the registry names it. Its
-// collection authority is the control plane's accepted cleanup, bound by the
-// command to the exact receipt the fresh inventory validates.
+// cleaned or deleted machine: no retirement journal in the registry names it.
+// Its collection authority is the control plane's accepted cleanup or
+// completed deletion, bound by the command to the exact receipt the fresh
+// inventory validates.
 func rebootCollectionCleanedProof(dirfd int, c RebootCollectionCommand) error {
-	if c.Version != 2 || c.CleanedOwner == nil {
+	var owner string
+	switch {
+	case c.Version == 2 && c.CleanedOwner != nil && c.DeletedOwner == nil:
+		owner = c.CleanedOwner.OwnerOperationID
+	case c.Version == 2 && c.DeletedOwner != nil && c.CleanedOwner == nil:
+		owner = c.DeletedOwner.OwnerOperationID
+	default:
 		return ErrRecoveryRequired
 	}
 	names, e := rebootCollectionNames(dirfd, 2049)
@@ -397,8 +410,8 @@ func rebootCollectionCleanedProof(dirfd int, c RebootCollectionCommand) error {
 		if intent.Command.MachineID == c.MachineID {
 			return ErrRecoveryRequired
 		}
-		for _, owner := range intent.Command.SelectedOwnerIDs {
-			if owner == c.CleanedOwner.OwnerOperationID {
+		for _, selected := range intent.Command.SelectedOwnerIDs {
+			if selected == owner {
 				return ErrRecoveryRequired
 			}
 		}

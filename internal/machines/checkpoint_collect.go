@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -64,7 +65,7 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	} else if e != nil {
 		return empty, false, e
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return empty, false, e
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR UPDATE`, machine))
@@ -89,7 +90,7 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 		return empty, false, e
 	}
 	var busy bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, machine).Scan(&busy); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, machine).Scan(&busy); e != nil {
 		return empty, false, e
 	}
 	if busy {
@@ -141,7 +142,7 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	}
 	r.State = "collecting"
 	r.CollectCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.dispose", "machine.checkpoint.collect", project, machine, operation))
 }
 
 func (s *Store) AuthorizeCheckpointCollect(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {

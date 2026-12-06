@@ -15,27 +15,35 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/ccycv/agents-cloud/internal/idleexit"
 )
 
 // ---------- fake host ----------
 
 type fakeHost struct {
-	env        *Env
-	cpAcct     AccountSpec
-	id         HostIdentity
-	units      map[string]UnitState
-	procs      map[int]Process
-	exeSHA     map[int]string
-	extra      []Process
-	residue    map[string]bool
-	netns      []string
-	mounts     []string
-	fw         FirewallState
-	fwd        string // prepared | rolled_back | interrupted
-	drainErr   error
-	wsErr      error
-	accounts   map[string]AccountState
-	running    []string
+	env      *Env
+	cpAcct   AccountSpec
+	id       HostIdentity
+	units    map[string]UnitState
+	procs    map[int]Process
+	exeSHA   map[int]string
+	extra    []Process
+	residue  map[string]bool
+	netns    []string
+	mounts   []string
+	fw       FirewallState
+	fwd      string // prepared | rolled_back | interrupted
+	drainErr error
+	wsErr    error
+	accounts map[string]AccountState
+	running  []string
+	// exits are the ServiceExit observations of unrelated services
+	// (none: the unit is unknown); exitReads records every read.
+	exits      map[string]idleexit.Observation
+	exitReads  []string
 	listening  bool
 	sshdErr    error
 	sshdDrift  bool // the fragment changes another account's settings
@@ -46,11 +54,31 @@ type fakeHost struct {
 	listDrop   int
 	stops      map[string]int
 	recovers   int
+	recoverBin []string // the vmctl paths step 03 executed, in order
+	// wsDrained, when set, is plan's workspace drain (the real verifier
+	// in TestR4DrainsPassOnPublishedREVS5Store); nil: wsErr.
+	wsDrained  func() error
 	reloads    int
 	sshReloads int
 	resets     map[string]int
 	drops      []string
 	lab        *fakeLab // M5 only
+	// fwdExtra are host interfaces not in the boot's forwarding record
+	// (the real check's first difference); fwdHeld is the live pool
+	// allocation the held-network variant may exempt (nil: none active).
+	fwdExtra   []string
+	fwdHeld    *HeldNetwork
+	heldChecks int
+
+	// privsep models OpenSSH 9.6p1's privilege-separation directory check,
+	// which sshd -t and -T run as root before they exit (fakeSSHDPrivsep).
+	// The post-reset fixture sets it: a reboot cleared /run/sshd. sshdRuns
+	// counts the sshd -t/-T calls that got past that check.
+	privsep  bool
+	sshdRuns int
+	// unitHook, if set, runs before each Unit read (a state change between
+	// two reads).
+	unitHook func(name string)
 }
 
 func forwardingBefore() json.RawMessage {
@@ -110,6 +138,9 @@ func newFakeHost(e *Env, cp AccountSpec) *fakeHost {
 
 func (h *fakeHost) Identity(context.Context) (HostIdentity, error) { return h.id, nil }
 func (h *fakeHost) Unit(_ context.Context, n string) (UnitState, error) {
+	if h.unitHook != nil {
+		h.unitHook(n)
+	}
 	u, ok := h.units[n]
 	if !ok {
 		return u, errors.New("unknown unit")
@@ -140,6 +171,11 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 		h.units[unit] = u
 		delete(h.procs, pid)
 		h.running = remove(h.running, unit)
+		if h.lab != nil && h.lab.onStop[unit] != nil {
+			// What the unit's own shutdown does (the w3pp-e4 helper fences
+			// its live VMM).
+			h.lab.onStop[unit]()
+		}
 		switch unit {
 		case HelperUnit:
 			os.RemoveAll(h.env.path(HelperRuntimeDir))
@@ -195,6 +231,13 @@ func (h *fakeHost) RunningServices(context.Context) ([]string, error) {
 	sort.Strings(out)
 	return out, nil
 }
+func (h *fakeHost) ServiceExit(_ context.Context, name string) (idleexit.Observation, error) {
+	h.exitReads = append(h.exitReads, name)
+	if o, ok := h.exits[name]; ok {
+		return o, nil
+	}
+	return idleexit.Observation{}, errors.New("systemctl show " + name + " failed: unit unknown")
+}
 func (h *fakeHost) Self() int { return 4000 }
 func (h *fakeHost) Processes() ([]Process, error) {
 	root := []uint32{0, 0, 0, 0}
@@ -243,7 +286,33 @@ func (h *fakeHost) ForwardingPrepared(context.Context) error {
 	if h.fwd != "prepared" {
 		return errors.New("not prepared")
 	}
+	if len(h.fwdExtra) > 0 {
+		return fmt.Errorf("live forwarding state differs from the boot's completion record, first at interface %s, which is not in the record", h.fwdExtra[0])
+	}
 	return nil
+}
+
+// ForwardingPreparedExceptHeld models the held-network variant: only the
+// active allocation held, and among the extra interfaces exactly its link.
+func (h *fakeHost) ForwardingPreparedExceptHeld(_ context.Context, held string) (HeldNetwork, error) {
+	h.heldChecks++
+	if h.fwd != "prepared" {
+		return HeldNetwork{}, errors.New("not prepared")
+	}
+	if h.fwdHeld == nil || h.fwdHeld.ID != held {
+		return HeldNetwork{}, fmt.Errorf("the held network allocation %s is not exactly the product's", held)
+	}
+	seen := false
+	for _, n := range h.fwdExtra {
+		if n != h.fwdHeld.HostLink {
+			return HeldNetwork{}, fmt.Errorf("first at interface %s, which is not in the record", n)
+		}
+		seen = true
+	}
+	if !seen {
+		return HeldNetwork{}, fmt.Errorf("the held allocation's host link %s is not on the host", h.fwdHeld.HostLink)
+	}
+	return *h.fwdHeld, nil
 }
 func (h *fakeHost) ForwardingRolledBack(context.Context) (json.RawMessage, error) {
 	if h.fwd != "rolled_back" {
@@ -252,6 +321,10 @@ func (h *fakeHost) ForwardingRolledBack(context.Context) (json.RawMessage, error
 	return forwardingBefore(), nil
 }
 func (h *fakeHost) ObserveForwarding(context.Context) (json.RawMessage, error) {
+	if h.fwd == "cold" {
+		// The post-reset fixture: the boot defaults (m5_cold.go).
+		return h.lab.coldFwd, nil
+	}
 	if h.fwd == "rolled_back" {
 		return forwardingBefore(), nil
 	}
@@ -263,9 +336,19 @@ func (h *fakeHost) RuntimeDrained(context.Context) error {
 	}
 	return h.drainErr
 }
-func (h *fakeHost) WorkspaceDrained(context.Context) error { return h.wsErr }
-func (h *fakeHost) NetworkRecover(context.Context) ([]byte, error) {
+func (h *fakeHost) WorkspaceDrained(context.Context) error {
+	if h.wsDrained != nil {
+		return h.wsDrained()
+	}
+	return h.wsErr
+}
+func (h *fakeHost) NetworkRecover(_ context.Context, exe string) ([]byte, error) {
 	h.recovers++
+	h.recoverBin = append(h.recoverBin, exe)
+	// The real host executes only these two paths (host_linux.go).
+	if exe != VMCTL && (StagedVMCTL == "" || exe != StagedVMCTL) {
+		return nil, errors.New("refusing to execute " + exe)
+	}
 	if h.units[NodeUnit].ActiveState != "inactive" || h.units[HelperUnit].ActiveState != "inactive" || h.fwd != "prepared" {
 		return nil, errors.New("network-recover refused")
 	}
@@ -323,8 +406,37 @@ func (h *fakeHost) RemoveAccount(_ context.Context, kind, name string) error {
 	h.accounts[name] = a
 	return nil
 }
-func (h *fakeHost) SSHDTest(context.Context) error { return h.sshdErr }
+
+// fakeSSHDPrivsep is sshd.c main()'s check (OpenSSH V_9_6_P1, lines
+// 1981-1997), which privsep_chroot (sshd run as root) makes it run in -t and
+// -T modes too: stat() (following a symlink) of /run/sshd must give a
+// directory owned by uid 0 and not group or world writable. The messages are
+// the ones lab02's sshd printed (MC-R r3 plan stderr) and the 30 November
+// probe of openssh-server 1:9.6p1-3ubuntu13.20 printed, exit status 255.
+func (h *fakeHost) fakeSSHDPrivsep() error {
+	if !h.privsep {
+		return nil
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(h.env.path(RunSSHD), &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return errors.New("sshd -t failed: exit status 255: Missing privilege separation directory: /run/sshd")
+	}
+	if st.Uid != 0 || st.Mode&0o022 != 0 {
+		return errors.New("sshd -t failed: exit status 255: /run/sshd must be owned by root and not group or world-writable.")
+	}
+	h.sshdRuns++
+	return nil
+}
+func (h *fakeHost) SSHDTest(context.Context) error {
+	if err := h.fakeSSHDPrivsep(); err != nil {
+		return err
+	}
+	return h.sshdErr
+}
 func (h *fakeHost) SSHDEffective(_ context.Context, user, addr string) ([]string, error) {
+	if err := h.fakeSSHDPrivsep(); err != nil {
+		return nil, err
+	}
 	lines := []string{"allowtcpforwarding yes", "permittty yes", "user " + user + "@" + addr}
 	if h.sshdDrift {
 		if ok, _ := exists(h.env.path(SSHDFragment)); ok && user == "ubuntu" {
@@ -395,6 +507,9 @@ type fixture struct {
 	ticket   string
 	pubB64   string
 	receipts map[string]map[string]any
+	// vmctlSHA is the staged step-03 vmctl's pin plan takes
+	// (TakesStagedVMCTL; "" otherwise).
+	vmctlSHA string
 }
 
 func (f *fixture) dir(p string, mode os.FileMode) {
@@ -715,7 +830,7 @@ func newFixtureCP(t *testing.T, cpID uint32) *fixture {
 		node["relay_project_percent"] = in.RelayProjectPercent
 	}
 	f.receipts = map[string]map[string]any{
-		"route-account": {"account": map[string]any{"name": ForwardUser, "uid": ForwardUID, "gid": ForwardGID, "home": ForwardHome, "shell": NoLogin}, "authorized_key_sha256": authSHA, "fragment": SSHDFragment, "fragment_sha256": FragmentSHA256, "run_sshd_created": !in.SSHActive, "ssh_service_was": sshWas, "reloaded": in.SSHActive},
+		"route-account": {"account": map[string]any{"name": ForwardUser, "uid": ForwardUID, "gid": ForwardGID, "home": ForwardHome, "shell": NoLogin}, "authorized_key_sha256": authSHA, "fragment": SSHDFragment, "fragment_sha256": FragmentSHA256, "run_sshd_created": in.runSSHDCreated(), "ssh_service_was": sshWas, "reloaded": in.SSHActive},
 		"cp-prepare":    {"account": map[string]any{"name": CPUser, "uid": cp.UID, "gid": cp.GID}, "binaries": map[string]string{ControlPlaneExe: ControlPlaneSHA256, VMCTL: VMCTLSHA256}, "config_sha256": configSHA, "unit_sha256": CPUnitSHA256, "database": map[string]any{"role": DatabaseRole, "name": DatabaseName}, "server_ca_sha256": caSHA, "server_cert_sha256": certSHA, "node_ca_sha256": nodeCASHA, "started": false},
 		"cp-start":      {"listener": "127.0.0.1:18443", "health": true},
 		"node-prepare":  node,
@@ -798,7 +913,7 @@ func (f *fixture) decision(nodeID string) {
 }
 
 func (f *fixture) plan(rev, db string) (string, *Manifest, error) {
-	return f.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: rev, Database: db})
+	return f.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: rev, Database: db, VMCTLSHA256: f.vmctlSHA})
 }
 
 func (f *fixture) mustPlan(rev, db string) string {

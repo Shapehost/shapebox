@@ -13,6 +13,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/diagnostics"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/migrations"
 )
 
@@ -25,6 +26,7 @@ type controlPlaneBundle struct {
 	Kernel           map[string]string             `json:"kernel"`
 	Config           any                           `json:"config"`
 	Database         databaseDiagnostics           `json:"database"`
+	Release          releaseDiagnostics            `json:"release"`
 	Aggregates       *machines.ObservabilityCounts `json:"aggregates"`
 	RecentOperations []machines.OperationSummary   `json:"recent_operations"`
 	Excluded         []string                      `json:"excluded"`
@@ -34,6 +36,14 @@ type databaseDiagnostics struct {
 	Status        string `json:"status"`
 	Schema        string `json:"schema"`
 	ServerVersion string `json:"server_version"`
+}
+
+// releaseDiagnostics shows both REL-05 epochs (A3): the security epoch compiled
+// into this vmctl, and the control plane's floor, null when the database is not
+// read or its schema is not current.
+type releaseDiagnostics struct {
+	SecurityEpoch int  `json:"security_epoch"`
+	SecurityFloor *int `json:"security_floor"`
 }
 
 var bundleExclusions = []string{
@@ -97,6 +107,7 @@ func buildControlPlaneBundle(ctx context.Context, c config.Config, db *sql.DB, s
 		Kernel:           diagnostics.KernelSettings(sysctlRoot),
 		Config:           diagnostics.Redact(c, diagnostics.ControlPlaneConfigAllow),
 		Database:         databaseDiagnostics{Status: status, Schema: "unknown", ServerVersion: "unknown"},
+		Release:          releaseDiagnostics{SecurityEpoch: securityepoch.Current},
 		RecentOperations: []machines.OperationSummary{},
 		Excluded:         bundleExclusions,
 	}
@@ -118,6 +129,9 @@ func buildControlPlaneBundle(ctx context.Context, c config.Config, db *sql.DB, s
 	if b.Database.Schema != "current" {
 		// Aggregate queries assume the current schema.
 		return b
+	}
+	if floor, err := migrations.ReadSecurityFloor(ctx, db); err == nil {
+		b.Release.SecurityFloor = &floor.Floor
 	}
 	store := machines.NewStore(db)
 	if counts, err := store.ObservabilitySnapshot(ctx); err == nil {

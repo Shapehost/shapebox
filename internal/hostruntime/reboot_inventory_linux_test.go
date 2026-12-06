@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"golang.org/x/sys/unix"
 	"io"
@@ -71,6 +72,23 @@ var inventoryFixtureCompatibility func(*checkpoint.Compatibility)
 // (fixture_pid_guard_test.go).
 var inventoryFixtureSourcePID = 2000000101
 
+// inventoryFixtureRestricted, when set, makes inventoryFixture's owners
+// restricted-network (CKP-06 N2): each owner route, preparation and status
+// carries restricted_ipv4_egress, and each owner's own start holds the
+// ordinary pool set its Setup leaves, released at its stop or suspend. The
+// checkpoint fixture then captures a network snapshot and resumes onto a
+// staged pool claim with the checkpoint-network journal its writers leave
+// (inventoryCheckpointNetworkResume). Fixtures set it with t.Cleanup.
+var inventoryFixtureRestricted bool
+
+// inventoryFixtureNetworkMode is the owners' network mode.
+func inventoryFixtureNetworkMode() string {
+	if inventoryFixtureRestricted {
+		return "restricted_ipv4_egress"
+	}
+	return "isolated_no_nic"
+}
+
 func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
 	if os.Geteuid() != 0 {
@@ -113,9 +131,9 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 		derived.Workspace = filepath.Join(root, "fleet", owner)
 		derived.UID = uid
 		derived.GID = uid
-		derived.PersistentNetworkMode = "isolated_no_nic"
+		derived.PersistentNetworkMode = inventoryFixtureNetworkMode()
 		hash := strings.Repeat("b", 64)
-		route := fleetEntry{RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Owner: owner, OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(profile), NetworkMode: "isolated_no_nic", RuntimeUID: uid, RuntimeGID: uid}
+		route := fleetEntry{RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), Version: 1, Owner: owner, OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(profile), NetworkMode: inventoryFixtureNetworkMode(), RuntimeUID: uid, RuntimeGID: uid}
 		inventoryJSON(t, root, "fleet/"+id+".json", route)
 		relative := "fleet/" + owner + "/persistent-disks/" + id
 		work := filepath.Join(root, relative)
@@ -152,7 +170,27 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 			t.Fatal(e)
 		}
 		at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
-		prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(derived), RuntimeProfileSHA256: derived.RuntimeShape().SHA256(), RuntimeUID: uid, RuntimeGID: uid, NetworkMode: "isolated_no_nic", BootID: old.BootID, Helper: ProcessIdentity{2000000100, 1000}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), RootSize: 13, DataSize: 13, Cgroup: ObjectIdentity{1, 900}, Namespace: ObjectIdentity{1, 901}, PreparedAtUTC: at}
+		prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(derived), RuntimeProfileSHA256: derived.RuntimeShape().SHA256(), RuntimeUID: uid, RuntimeGID: uid, NetworkMode: inventoryFixtureNetworkMode(), BootID: old.BootID, Helper: ProcessIdentity{2000000100, 1000}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), RootSize: 13, DataSize: 13, Cgroup: ObjectIdentity{1, 900}, Namespace: ObjectIdentity{1, 901}, PreparedAtUTC: at}
+		if inventoryFixtureRestricted && id == owner {
+			// The owner's own start: the ordinary set Setup leaves,
+			// released when the runtime stopped or was suspended. Other
+			// starts are resumes; their caller stages their claim.
+			claim := poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: 1, Owner: recoveryOwner(prepared), Uplink: "eth0", CreatedAt: at.Add(-time.Second), HostPolicySHA256: strings.Repeat("c", 64), NamespacePolicySHA256: strings.Repeat("d", 64), HostIfIndex: 12}
+			for _, phase := range []string{"intent", "active", "released"} {
+				v := claim
+				if phase == "intent" {
+					v = poolBase(claim)
+				}
+				if e := writePool(root, "."+phase+".json", v); e != nil {
+					t.Fatal(e)
+				}
+			}
+			raw, _ := json.Marshal(claim)
+			prepared.NetworkClaimSHA256 = generationDigest(raw)
+		} else if inventoryFixtureRestricted {
+			// Replaced with the staged claim's digest by the caller.
+			prepared.NetworkClaimSHA256 = strings.Repeat("0", 64)
+		}
 		preparedHash, e := prepared.SHA256()
 		if e != nil {
 			t.Fatal(e)
@@ -169,6 +207,10 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 		status.ProfileSHA256 = profileHash(derived)
 		status.Evidence.RuntimeUID = uid
 		status.StartedAt = at
+		status.NetworkMode = inventoryFixtureNetworkMode()
+		if inventoryFixtureRestricted {
+			status.Evidence.Network = networkPassedFixture()
+		}
 		inventoryJSON(t, root, base+"persistent/"+id+".started.json", status)
 		status.State = "starting"
 		status.Evidence = Evidence{}
@@ -196,7 +238,7 @@ func TestRebootInventoryReadsRealProtectedOldBootFiles(t *testing.T) {
 	if e != nil || second.SHA256() != graph.SHA256() {
 		t.Fatal("read-only replay differs", e)
 	}
-	for _, family := range []string{"checkpoint-cold-recovery", "publication-import-allocation", "guest-files", "snapshot-exports", "checkpoint-collections", "checkpoint-network"} {
+	for _, family := range []string{"checkpoint-cold-recovery", "publication-import-allocation", "snapshot-exports", "checkpoint-collections", "checkpoint-network"} {
 		t.Run(family, func(t *testing.T) {
 			dir := filepath.Join(q.FleetProfile.Workspace, "fleet", owner, family)
 			if e := os.Mkdir(dir, 0700); e != nil {
@@ -301,11 +343,18 @@ func inventoryCheckpointFixtureClaim(t *testing.T, configure func(*RecoveryInven
 	source.Source.DataDiskSHA256 = q.FleetProfile.DataDisk.SHA256
 	source.Source.InitrdSHA256 = q.FleetProfile.Initrd.SHA256
 	source.Compatibility.HostBootID = q.OldGeneration.BootID
+	if inventoryFixtureRestricted {
+		// CheckpointNetwork: the source guest's observed slot 1 NIC.
+		a := persistentPoolAddresses(1)
+		source.Source.NetworkMode = "restricted_ipv4_egress"
+		source.Network = &checkpoint.NetworkSnapshot{AgentEpoch: strings.Repeat("a", 32), IfIndex: 2, Config: guestprotocol.NetworkConfig{Slot: 1, GuestCIDR: a.GuestCIDR, Gateway: a.Gateway, MAC: a.MAC, GatewayMAC: "06:11:22:33:44:55"}}
+	}
 	if inventoryFixtureCompatibility != nil {
 		inventoryFixtureCompatibility(&source.Compatibility)
 	}
 	source.IssuedAt = sourcePrepared.PreparedAtUTC.Add(time.Second)
 	manifest.Source = source.ManifestSource()
+	manifest.Network = source.Network
 	manifest.Compatibility = source.Compatibility
 	manifest.CreatedAt = source.IssuedAt.Add(time.Second)
 	payload := func(relative string, size int64, mode os.FileMode) checkpoint.Artifact {
@@ -406,6 +455,10 @@ func inventoryCheckpointFixtureClaim(t *testing.T, configure func(*RecoveryInven
 	}
 	targetPrepared.CommandSHA256 = resume.SHA256()
 	targetPrepared.PreparedAtUTC = resume.IssuedAt
+	var networkProof *CheckpointNetworkEvidence
+	if inventoryFixtureRestricted {
+		networkProof = inventoryCheckpointNetworkResume(t, root, owner, resume, &targetPrepared)
+	}
 	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".prepared.json", targetPrepared)
 	preparedHash, _ := targetPrepared.SHA256()
 	targetJail := filepath.Join(root, base, "persistent-disks", resumeID, "jails/firecracker", resumeID, "root")
@@ -428,6 +481,12 @@ func inventoryCheckpointFixtureClaim(t *testing.T, configure func(*RecoveryInven
 	status.ProfileSHA256 = resume.ProfileSHA256
 	status.StartedAt = launch.LaunchedAt
 	status.Evidence.RuntimeUID = 65536
+	if networkProof != nil {
+		status.NetworkMode = "restricted_ipv4_egress"
+		status.Evidence.Network = networkPassedFixture()
+		status.Evidence.NetworkRebind = true
+		status.Evidence.CheckpointNetwork = networkProof
+	}
 	runtime := checkpointRuntimeFixture(resumeID, resume.SHA256(), q.OldGeneration.BootID)
 	runtime.PID = launch.Process.PID
 	runtime.StartTicks = launch.Process.StartTicks
@@ -567,5 +626,50 @@ func TestRebootInventoryCompletedRestartRetiredSource(t *testing.T) {
 	}
 	if _, e = InspectRecoveryInventory(context.Background(), q); e == nil {
 		t.Fatal("incomplete source retirement accepted")
+	}
+}
+
+// TestRebootInventoryKernelIntent (N3, LNX-18 (a)): a fresh create's
+// kernel intent is accepted only as history bound to its prepared record:
+// the same helper, boot and work directory, before preparation. Anything
+// else, and an interrupted create's intent with no prepared record, refuses.
+func TestRebootInventoryKernelIntent(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		mutate func(*CreateKernelIntent)
+		ok     bool
+	}{
+		{"bound", func(*CreateKernelIntent) {}, true},
+		{"other-helper", func(k *CreateKernelIntent) { k.Helper.StartTicks++ }, false},
+		{"other-boot", func(k *CreateKernelIntent) { k.BootID = "00000000-0000-4000-8000-000000000000" }, false},
+		{"other-work", func(k *CreateKernelIntent) { k.Work.Inode++ }, false},
+		{"other-command", func(k *CreateKernelIntent) { k.CommandSHA256 = strings.Repeat("9", 64) }, false},
+		{"other-profile", func(k *CreateKernelIntent) { k.ProfileSHA256 = strings.Repeat("9", 64) }, false},
+		{"after-preparation", func(k *CreateKernelIntent) { k.IntendedAtUTC = k.IntendedAtUTC.Add(time.Hour) }, false},
+		{"other-operation", func(k *CreateKernelIntent) { k.OperationID = strings.Repeat("7", 32) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			id := strings.Repeat("a", 32)
+			prepared := add(id, id, 65536)
+			q.Owners = []RecoveryOwnerClaim{{id, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+			before, e := InspectRecoveryInventory(context.Background(), q)
+			if e != nil {
+				t.Fatal(e)
+			}
+			k := CreateKernelIntent{Version: 1, Scope: "persistent_linux_kernel_intent", OperationID: id, CommandSHA256: prepared.CommandSHA256, ProfileSHA256: prepared.ProfileSHA256, NetworkMode: prepared.NetworkMode, BootID: prepared.BootID, Helper: prepared.Helper, Work: prepared.Work, IntendedAtUTC: prepared.PreparedAtUTC.Add(-time.Second)}
+			c.mutate(&k)
+			inventoryJSON(t, q.FleetProfile.Workspace, "fleet/"+id+"/persistent-ownership/"+id+createKernelIntentSuffix, k)
+			graph, e := InspectRecoveryInventory(context.Background(), q)
+			if c.ok {
+				if e != nil || len(graph.Nodes) != len(before.Nodes)+1 {
+					t.Fatal("bound kernel intent refused", e)
+				}
+				return
+			}
+			if e == nil {
+				t.Fatal("unbound kernel intent accepted")
+			}
+		})
 	}
 }

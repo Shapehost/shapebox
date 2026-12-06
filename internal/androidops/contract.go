@@ -10,6 +10,7 @@ import (
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"io"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -111,6 +112,12 @@ type Result struct {
 	InstalledSHA256 string                       `json:"installed_sha256,omitempty"`
 	Package         string                       `json:"package,omitempty"`
 	Activity        string                       `json:"activity,omitempty"`
+	// Refusal is set only on an install the guest refused before anything was
+	// sent to the package manager (RefusalNativeABI). Nothing was installed:
+	// InstalledSHA256 is empty, Package is the APK's declared package and
+	// APKNativeABIs lists the native-library ABIs the APK ships.
+	Refusal       string   `json:"refusal,omitempty"`
+	APKNativeABIs []string `json:"apk_native_abis,omitempty"`
 }
 
 func (r Result) ValidFor(q Request, operation string) bool {
@@ -124,6 +131,9 @@ func (r Result) ValidFor(q Request, operation string) bool {
 		return false
 	}
 	if len(r.Packages) > MaxPackages {
+		return false
+	}
+	if q.Action != "install" && (r.Refusal != "" || r.APKNativeABIs != nil) {
 		return false
 	}
 	for i, p := range r.Packages {
@@ -141,6 +151,9 @@ func (r Result) ValidFor(q Request, operation string) bool {
 	case "list":
 		return r.InstalledSHA256 == "" && r.Package == "" && r.Activity == ""
 	case "install":
+		if r.Refusal != "" || r.APKNativeABIs != nil {
+			return r.Refusal == RefusalNativeABI && ValidRefusedABIs(r.APKNativeABIs) && len(r.Packages) == 0 && r.InstalledSHA256 == "" && TenantPackage(r.Package) && r.Activity == ""
+		}
 		return len(r.Packages) == 0 && r.InstalledSHA256 == q.Upload.Descriptor.ContentSHA256 && ValidPackage(r.Package) && r.Activity == ""
 	case "uninstall":
 		return len(r.Packages) == 0 && r.InstalledSHA256 == "" && r.Package == q.Package && r.Activity == ""
@@ -156,6 +169,41 @@ func ValidActivity(component, p string) bool {
 	expression := regexp.MustCompile(`^` + regexp.QuoteMeta(p) + `/(?:\.[A-Za-z_][A-Za-z0-9_.$]*|` + regexp.QuoteMeta(p) + `\.[A-Za-z_][A-Za-z0-9_.$]*)$`)
 	return expression.MatchString(component)
 }
+
+// InstallRefusal is the typed pre-install refusal as the API, CLI and UI
+// present it. It is derived only from a validated Result.
+type InstallRefusal struct {
+	Code          string   `json:"code"`
+	Package       string   `json:"package"`
+	APKNativeABIs []string `json:"apk_native_abis"`
+	SupportedABIs []string `json:"supported_abis"`
+	Installed     bool     `json:"installed"`
+	Message       string   `json:"message"`
+}
+
+// RefusalOf returns the typed refusal carried by a validated install result,
+// or nil when the result is not a refusal.
+func RefusalOf(r Result) *InstallRefusal {
+	if r.Action != "install" || r.Refusal != RefusalNativeABI || !ValidRefusedABIs(r.APKNativeABIs) {
+		return nil
+	}
+	names := make([]string, len(r.APKNativeABIs))
+	for i, abi := range r.APKNativeABIs {
+		names[i] = abi
+		if abi == OtherABI {
+			names[i] = "an unrecognized ABI directory"
+		}
+	}
+	return &InstallRefusal{
+		Code:          r.Refusal,
+		Package:       r.Package,
+		APKNativeABIs: append([]string{}, r.APKNativeABIs...),
+		SupportedABIs: []string{SupportedNativeABI},
+		Installed:     false,
+		Message:       "APK refused before install: its native libraries are built only for " + strings.Join(names, ", ") + ". This Android template runs " + SupportedNativeABI + " native code only and has no ARM translation. Nothing was sent to the package manager and nothing was installed.",
+	}
+}
+
 func DecodeResult(raw []byte, q Request, operation string) (Result, error) {
 	var r Result
 	decoder := json.NewDecoder(bytes.NewReader(raw))

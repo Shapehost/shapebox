@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -50,6 +51,9 @@ func transitionRecoveryCurrent(ctx context.Context, tx *sql.Tx, cp CheckpointOpe
 		return zero, err
 	}
 	c := *cp.ResumeCommand
+	// n.revoked_at IS NULL is the CKP-104 refusal of the transition lifecycle
+	// admissions (ambiguous, disposals, observation): each caller reads it
+	// after taking the node row lock that Revoke takes.
 	var current bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machines m JOIN nodes n ON n.id=m.node_id JOIN project_quotas q ON q.project_id=m.project_id JOIN machine_reservations h ON h.machine_id=m.id WHERE m.id=$1 AND m.current_operation_id=$2 AND m.assignment_id=$3 AND m.generation=$4 AND m.node_id=$5 AND n.reported_generation=$6 AND m.node_generation_sha256=$6 AND n.pool=q.pool AND n.revoked_at IS NULL AND m.desired_state<>'reboot_fenced' AND h.released_at IS NULL AND h.disk_released_at IS NULL)`, cp.MachineID, c.OperationID, c.AssignmentID, c.Generation, cp.NodeID, c.NodeGeneration).Scan(&current)
 	if err != nil {
@@ -244,5 +248,5 @@ func (s *Store) requestTransitionTerminalRecovery(ctx context.Context, actor, pr
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, command); err != nil {
 		return zero, false, err
 	}
-	return TransitionTerminalOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, tx.Commit()
+	return TransitionTerminalOperation{CheckpointID: cp.ID, IssuerID: actor, Command: c}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-terminal", project, machine, operation))
 }

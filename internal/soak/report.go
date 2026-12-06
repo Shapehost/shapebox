@@ -87,6 +87,15 @@ type Report struct {
 	Trends        []Trend        `json:"trends"`
 	Checks        []Check        `json:"checks"`
 	Samples       map[string]int `json:"samples_by_phase"`
+	// Streams summarises stream sessions by kind (mix.stream).
+	Streams []StreamStats `json:"streams,omitempty"`
+	// StateLoss is the typed canary result; nil when canaries were off.
+	StateLoss *StateLossSummary `json:"state_loss,omitempty"`
+	// Kernel holds one typed inventory comparison per node whose baseline or
+	// final inventory the run directory holds (inventory.go).
+	Kernel []InventoryDiff `json:"kernel_objects,omitempty"`
+	// Runs lists the run IDs a combined report covers (combine.go).
+	Runs []string `json:"runs,omitempty"`
 }
 
 // BuildReport reads a run directory and evaluates it.
@@ -107,7 +116,18 @@ func BuildReport(dir string) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("events: %w", err)
 	}
-	return Evaluate(info, samples, events), nil
+	streams, err := ReadStreams(dir)
+	if err != nil {
+		return Report{}, fmt.Errorf("streams: %w", err)
+	}
+	inv, err := readInventories(dir)
+	if err != nil {
+		return Report{}, fmt.Errorf("inventory: %w", err)
+	}
+	rep := Evaluate(info, samples, events)
+	addKernel(&rep, inv)
+	addStreams(&rep, info, streams)
+	return rep, nil
 }
 
 func quantile(sorted []float64, q float64) float64 {
@@ -252,13 +272,19 @@ func byLabel(values map[string]float64, name, label string) map[string]float64 {
 
 // Evaluate computes the report from recorded data.
 func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
+	targets, phases := groupSamples(samples)
+	return evaluate(info, targets, phases, events)
+}
+
+// evaluate judges grouped samples. Leak checks compare each target's
+// lastBaseline with its lastFinal; Combine chooses those across runs.
+func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string]int, events []Event) Report {
 	tol := info.Tolerances
 	rep := Report{RunID: info.RunID, Started: info.Started, Finished: info.Finished}
 	if !info.SteadyStart.IsZero() && !info.DrainStart.IsZero() {
 		rep.SteadySeconds = info.DrainStart.Sub(info.SteadyStart).Seconds()
 	}
 	rep.Actions = actionStats(events)
-	targets, phases := groupSamples(samples)
 	rep.Samples = phases
 	names := make([]string, 0, len(targets))
 	for n := range targets {
@@ -290,6 +316,18 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 	if info.Interrupted {
 		add(Check{Name: "run_complete", Status: "fail", Detail: "steady phase interrupted before duration elapsed"})
 	}
+	if info.PreserveOnFailure {
+		c := Check{Name: "preserved_on_failure", Status: "pass", Detail: "no action failed; nothing kept"}
+		if info.PreservedFailure {
+			c.Status, c.Final = "fail", float64(len(info.Preserved))
+			c.Detail = "first failure ended the run; kept for recovery: " + strings.Join(info.Preserved, ", ") + " (see " + PreservedFile + ")"
+			if len(info.Preserved) == 0 {
+				c.Detail = "first failure ended the run; it involved no machine (see " + PreservedFile + ")"
+			}
+		}
+		add(c)
+	}
+	add(stateLossCheck(info, events, &rep))
 	add(Check{Name: "phases_recorded", Status: statusOf(phases[PhaseBaseline] > 0 && phases[PhaseSteady] > 0 && phases[PhaseFinal] > 0), Detail: fmt.Sprintf("baseline=%d steady=%d final=%d", phases[PhaseBaseline], phases[PhaseSteady], phases[PhaseFinal])})
 
 	accounting := false
@@ -367,13 +405,43 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 	// Reservation and hold leak checks exist only for a target exporting the
 	// control-plane aggregates; a run without one cannot pass silently.
 	add(Check{Name: "control_plane_accounting", Status: statusOf(accounting), Limit: "a target exports agents_cloud_capacity_reserved_machines at baseline and final"})
-	rep.Pass = true
-	for _, c := range rep.Checks {
+	rep.Pass = passOf(rep.Checks)
+	return rep
+}
+
+func passOf(checks []Check) bool {
+	for _, c := range checks {
 		if c.Status == "fail" {
-			rep.Pass = false
+			return false
 		}
 	}
-	return rep
+	return true
+}
+
+// stateLossCheck judges the canary events. It is skipped when canaries were
+// off and fails on any typed mismatch, or when no verification completed.
+func stateLossCheck(info RunInfo, events []Event, rep *Report) Check {
+	if !info.StateCanary {
+		return Check{Name: "state_loss", Status: "skipped", Detail: "state_canary not configured; state loss not checked"}
+	}
+	s := stateLossOf(events)
+	rep.StateLoss = &s
+	lost := len(s.Losses)
+	c := Check{Name: "state_loss", Status: statusOf(lost == 0 && s.Verified > 0), Final: float64(lost), Limit: "0 marker mismatches, at least 1 verification"}
+	var kinds []string
+	for _, k := range StateLossKinds {
+		if n := s.ByKind[k]; n > 0 {
+			kinds = append(kinds, fmt.Sprintf("%s=%d", k, n))
+		}
+	}
+	c.Detail = fmt.Sprintf("verified=%d lost=%d unverified=%d planted=%d plant_failures=%d rotated=%d rotate_failures=%d", s.Verified, lost, s.Unverified, s.Planted, s.PlantFailures, s.Rotated, s.RotateFailures)
+	if len(kinds) > 0 {
+		c.Detail += "; " + strings.Join(kinds, " ")
+	}
+	if lost == 0 && s.Verified == 0 {
+		c.Detail += "; no verification completed"
+	}
+	return c
 }
 
 func statusOf(ok bool) string {
@@ -635,6 +703,9 @@ func Markdown(r Report) string {
 		verdict = "PASS"
 	}
 	fmt.Fprintf(&b, "# Soak report %s: %s\n\n", r.RunID, verdict)
+	if len(r.Runs) > 0 {
+		fmt.Fprintf(&b, "Combined runs: %s\n\n", strings.Join(r.Runs, ", "))
+	}
 	fmt.Fprintf(&b, "- Started: %s\n- Finished: %s\n- Steady phase: %.0fs\n- Samples by phase: %v\n\n", r.Started.Format(time.RFC3339), r.Finished.Format(time.RFC3339), r.SteadySeconds, r.Samples)
 	b.WriteString("## Checks\n\n| Check | Target | Status | Baseline | Final | Limit | Detail |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, c := range r.Checks {
@@ -648,11 +719,35 @@ func Markdown(r Report) string {
 	for _, l := range r.Latencies {
 		fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %s | %s |\n", l.Target, l.Family, labelsKey(l.Labels, ""), l.Count, f3(l.Mean), f3(l.P50), f3(l.P90), f3(l.P99))
 	}
+	streamMarkdown(&b, r)
 	c := r.Capacity
 	fmt.Fprintf(&b, "\n## Capacity\n\n- Peak reserved machines: %.0f\n- Peak reserved: %v (allocatable at peak: %v)\n- Peak running machines: %.0f\n- Peak holds: %v\n- Peak active sessions: %v\n- Minimum filesystem free bytes: %v\n- Peak helper cgroup pids: %v\n- Peak helper cgroup memory bytes: %v\n- Artifact bytes produced: %v\n", c.PeakReservedMachines, c.PeakReserved, c.AllocatableAtPeak, c.PeakRunningMachines, c.PeakHolds, c.PeakActiveSessions, c.MinFilesystemFree, c.PeakHelperPids, c.PeakHelperMemory, c.ArtifactBytes)
 	b.WriteString("\n## Process trends (steady phase)\n\n| Target | Metric | Baseline | Max | Final | Slope/hour | Samples |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, t := range r.Trends {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d |\n", t.Target, t.Metric, f3(t.Baseline), f3(t.Max), f3(t.Final), f3(t.SlopePerHour), t.SteadySamples)
+	}
+	if sl := r.StateLoss; sl != nil {
+		fmt.Fprintf(&b, "\n## State-loss canaries\n\n- Verified: %d\n- Lost: %d\n- Unverified: %d\n- Planted: %d (failed: %d)\n- Rotated: %d (failed: %d)\n", sl.Verified, len(sl.Losses), sl.Unverified, sl.Planted, sl.PlantFailures, sl.Rotated, sl.RotateFailures)
+		if len(sl.Losses) > 0 {
+			b.WriteString("\n| Time | Machine | After | Kind |\n| --- | --- | --- | --- |\n")
+			for _, l := range sl.Losses {
+				fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", l.Time.Format(time.RFC3339), l.Machine, l.Step, l.Kind)
+			}
+		}
+	}
+	if len(r.Kernel) > 0 {
+		// Object names can carry platform identifiers; they are in
+		// report.json only.
+		b.WriteString("\n## Kernel objects (node inventories)\n\nObject names are in report.json.\n\n| Node | Status | Kind | Baseline | Final | Only in final | Only in baseline |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+		for _, d := range r.Kernel {
+			if d.Status == InventoryIncomplete {
+				fmt.Fprintf(&b, "| %s | %s | | | | | |\n", d.Node, d.Status)
+				continue
+			}
+			for _, k := range ObjectKinds {
+				fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d |\n", d.Node, d.Status, k, d.Baseline[k], d.Final[k], len(d.Leaked[k]), len(d.Released[k]))
+			}
+		}
 	}
 	return b.String()
 }

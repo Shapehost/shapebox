@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
 )
@@ -131,7 +132,7 @@ func (s *Store) requestTransitionCollect(ctx context.Context, actor, project, ch
 	if e = observationEvent(ctx, tx, operation, "operation.requested", 0, body); e != nil {
 		return empty, false, e
 	}
-	return TransitionCollectOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, tx.Commit()
+	return TransitionCollectOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.transition", "machine.checkpoint-transition-collect", project, machine, operation))
 }
 
 // transitionCollectEligible checks the durable facts that make a
@@ -163,7 +164,7 @@ func transitionCollectEligible(ctx context.Context, tx *sql.Tx, project, node st
 		return transitioned, successor, ErrConflict
 	}
 	var busy bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, m.ID).Scan(&busy); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','resuming','cleaning','aborting','collecting','resume_retiring','resume_retryable'))`, m.ID).Scan(&busy); e != nil {
 		return transitioned, successor, e
 	}
 	if busy {

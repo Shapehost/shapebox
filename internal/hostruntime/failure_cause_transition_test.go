@@ -178,6 +178,15 @@ func TestFailureCauseDetailsAreHostLiterals(t *testing.T) {
 				if bin, ok := arg.(*ast.BinaryExpr); ok && bin.Op == token.ADD && literal(bin.X) && stageIdent(bin.Y) {
 					return true
 				}
+				// CKP-108: the guard's mismatch detail names the differing
+				// top-level JSON fields of host structs (their tags, never
+				// values); TestTransitionProvenanceRefusalNamesTheDifference
+				// pins its form and bound. Only the provenance file may use it.
+				if inner, ok := arg.(*ast.CallExpr); ok && name == "checkpoint_transition_provenance.go" {
+					if fn, ok := inner.Fun.(*ast.Ident); ok && fn.Name == "transitionFieldDifference" {
+						return true
+					}
+				}
 				if !literal(arg) {
 					t.Errorf("%s: withHostDetail detail is not a host literal", fset.Position(call.Pos()))
 				}

@@ -59,7 +59,7 @@ must fail closed rather than silently evicting identities.
    cleanup on the isolated lab; retain exact source/binary and parent evidence.
 5. Qualify public DNS/certificate deployment separately. A local HTTPS hostname
    mapping is browser integration evidence, not a public deployment. Suspend/wake
-   and routing to suspended machines are separate lifecycle gates.
+   and routing to suspended machines are separate lifecycle gates. The operator checklist and source rules are in the [preview domain runbook](runbooks/preview-domain.md).
 
 Full M3-04/M0–M7 remains open. A contract test or loopback bridge test alone must
 never be described as a delivered private preview product.

@@ -50,6 +50,23 @@ type TeardownBinding struct {
 	LabSkipped map[string]string `json:"lab_verified_not_copied"`
 	// LabSpecials are the special files r4 recorded and did not copy.
 	LabSpecials []string `json:"lab_special_files_not_copied"`
+	// LabNotArchived and LossDecisionSHA256 are the accept-loss route's
+	// record (receipt m5.lab_fs_archive.not_archived and its decision
+	// digest): the lab image r4 removed unattached, whose contents are not
+	// archived. Empty for a teardown that copied its lab filesystem.
+	LabNotArchived     string `json:"lab_not_archived,omitempty"`
+	LossDecisionSHA256 string `json:"loss_decision_sha256,omitempty"`
+	// LabRequired are the binding's required lab files (Exact
+	// RequiredLabFiles, lab-fs relative), each a regular file of the copy
+	// in the teardown's records. Empty for every binding but m-d.
+	LabRequired []string `json:"lab_required_files,omitempty"`
+}
+
+// RequiredLabFile is one required lab file as plan observed it in the live
+// lab copy (its record with the copy's device and inode).
+type RequiredLabFile struct {
+	Path   string `json:"path"`
+	Record Record `json:"record"`
 }
 
 // Removal is one file the purge unlinks. For a renamed tree its Record is
@@ -123,6 +140,11 @@ type Plan struct {
 	// step records, database dump, receipt), kept as evidence and required
 	// unchanged before the first removal and after the last.
 	TeardownState Inventory `json:"teardown_state"`
+	// RequiredLabFiles are the binding's required lab files as plan found
+	// them in the live lab copy (absolute paths); apply requires each
+	// present and unchanged before its first removal and after its last.
+	// Omitted for every binding but m-d.
+	RequiredLabFiles []RequiredLabFile `json:"required_lab_files,omitempty"`
 }
 
 // RemovedFile is one completed removal.

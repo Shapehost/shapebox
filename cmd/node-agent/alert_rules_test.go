@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
+	"github.com/ccycv/agents-cloud/internal/snapshotstore"
 )
 
 // The checked-in alert rules may reference only metrics and labels the node
@@ -64,6 +65,8 @@ func exercisedNodeMetrics(t *testing.T) (*nodeMetrics, []byte) {
 		m.volumes[v] = t.TempDir()
 	}
 	m.observe(fakeNodeSource{notAfter: time.Now().Add(time.Hour), journalKnown: true})
+	// One bucket check (publication_bucket_check), so both controls are exported.
+	m.observeBucketProtection(snapshotstore.BucketProtection{Versioning: snapshotstore.ProtectionEnabled, ObjectLock: snapshotstore.ProtectionNotEnabled})
 	var b bytes.Buffer
 	if _, err := m.registry.WriteTo(&b); err != nil {
 		t.Fatal(err)

@@ -169,6 +169,13 @@ type Installation struct {
 	// SSHActive: ssh.service was active at route-account, so the tool
 	// reloaded it (journal "reload") instead of creating /run/sshd.
 	SSHActive bool
+	// RunSSHDFound: ssh.service was inactive at route-account, but /run/sshd
+	// was already there, so the tool neither created it (receipt
+	// run_sshd_created false, no "directory /run/sshd" journal line) nor
+	// reloaded ssh.service. It is only meaningful with SSHActive false (W2‴:
+	// MC-R r4's plan had made /run/sshd on that boot and left it in place).
+	// /run/sshd is left in place in both inactive shapes.
+	RunSSHDFound bool
 	// RelayProjectPercent is the node relay share the tool wrote into
 	// node.json and recorded in node-prepare (0: the tool wrote none).
 	RelayProjectPercent int
@@ -389,6 +396,10 @@ func init() { Use(Current) }
 // at start; package tests switch between the known installations.
 func Use(in *Installation) {
 	selected = in
+	coldLoop = ""
+	acceptedBoot, acceptedBootSHA256 = "", ""
+	lossDecisionSHA256 = ""
+	useStagedVMCTL(in)
 	ArchiveID = in.Name
 	BootID = in.BootID
 	ReservedNodeID = in.ReservedNodeID
@@ -430,10 +441,16 @@ func Use(in *Installation) {
 		DataRoot + "/.recovery-" + in.Name,
 	}
 	LeftInPlace = map[string]string{}
-	if !in.SSHActive {
+	if in.RunSSHDFound {
+		LeftInPlace[RunSSHD] = "tmpfs privilege-separation directory route-account found already present, adopted by ssh.service (RuntimeDirectory)"
+	} else if !in.SSHActive {
 		LeftInPlace[RunSSHD] = "tmpfs privilege-separation directory adopted by ssh.service (RuntimeDirectory)"
 	}
 }
+
+// runSSHDCreated is the route-account receipt's run_sshd_created for in:
+// true only when ssh.service was inactive and /run/sshd was absent.
+func (in *Installation) runSSHDCreated() bool { return !in.SSHActive && !in.RunSSHDFound }
 
 // Selected is the bound installation.
 func Selected() *Installation { return selected }
@@ -620,7 +637,11 @@ func PrintAllowlist(w io.Writer) {
 		journal += ", lines on " + in.Day
 	}
 	fmt.Fprintf(w, "installation: %s\n", in.Name)
-	fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s\n", in.layout().Label, Hostname, VMUUID, BootID)
+	if coldForm() != nil {
+		fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s (installed on boot %s; post-reset form)\n", in.layout().Label, Hostname, VMUUID, runBootLabel(), BootID)
+	} else {
+		fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s\n", in.layout().Label, Hostname, VMUUID, BootID)
+	}
 	if m5() != nil {
 		for _, p := range m5().Pending {
 			fmt.Fprintf(w, "PENDING %s: %s (%s); plan refuses until the r4 pin PR fills it\n", p.Window, p.Field, p.Source)
@@ -636,17 +657,37 @@ func PrintAllowlist(w io.Writer) {
 	fmt.Fprintf(w, "precondition: %s active and running its exact identity, or (revoked only) stopped with no process: inactive/dead, failed/failed or activating/auto-restart; %s active and running, or inactive/dead\n", NodeUnit, HelperUnit)
 	fmt.Fprintf(w, "step 01-node-stop: systemctl stop %s (exe %s/releases/%s/node-agent); reset-failed if it is failed with no process\n", NodeUnit, ReleaseRoot, NodeAgentSHA256)
 	fmt.Fprintf(w, "step 02-helper-stop: systemctl stop %s\n", HelperUnit)
-	fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (vmctl sha256 %s; boot %s only)\n", VMCTL, NetworkConfig, VMCTLSHA256, BootID)
+	if op := stagedClaim(); op != "" {
+		fmt.Fprintf(w, "step %s: after 01 and 02, release exactly the planned staged pool allocation %s with the product's Close (identity checks, the released record) and delete its namespace ac-persistent-%s; then no managed namespace or firewall rule, the runtime cgroup gone and the unmodified forwarding check; a partial state refuses\n", stepStagedRelease, op, op)
+	}
+	if coldLoss() {
+		fmt.Fprintf(w, "step 03-forwarding-rollback: no network-recover (nothing was prepared on boot %s): the post-reboot forwarding check against the service plan equal to the plan's snapshot, the runtime residue check (no runtime cgroup process, no owned namespace), no managed namespace or firewall rule (the workspace and the forwarding journal are in the unread lab image)\n", runBootLabel())
+	} else if coldForm() != nil {
+		fmt.Fprintf(w, "step 03-forwarding-rollback: no network-recover (nothing was prepared on boot %s): the post-reboot forwarding check equal to the plan's snapshot, the runtime drain without %v with the dead claim recorded, no managed namespace or firewall rule, the forwarding journal unchanged\n", runBootID(), abandonSkip(m5Abandon()))
+	} else if TakesStagedVMCTL() {
+		fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (the staged vmctl: root:root 0500 single-link, sha256 = plan's --vmctl-sha256, bound in the manifest and re-verified before it runs; the installed %s sha256 %s is verified and not executed; boot %s only)\n", StagedVMCTL, NetworkConfig, VMCTL, VMCTLSHA256, BootID)
+	} else {
+		fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (vmctl sha256 %s; boot %s only)\n", VMCTL, NetworkConfig, VMCTLSHA256, BootID)
+	}
 	fmt.Fprintf(w, "step 04-network-unit-stop: systemctl stop %s (no ExecStop)\n", NetworkUnit)
 	fmt.Fprintf(w, "step 05-cp-stop: systemctl stop %s (exe %s sha256 %s); 127.0.0.1:%d must stop listening\n", CPUnit, ControlPlaneExe, ControlPlaneSHA256, CPPort)
 	fmt.Fprintf(w, "step 06-paths-settled: read-only database snapshot must still equal the plan; every allowlisted tree re-inventoried; node state and runtime workspace recorded as settled, all others must equal the plan\n")
 	fmt.Fprintf(w, "step 07-database-dump: pg_dump --format=custom %s -> %s/%s (root 0400, pg_restore --list verified)\n", DatabaseName, StateDir, dumpName)
 	fmt.Fprintf(w, "step 08-database: keep (default) | drop: DROP DATABASE %q; DROP ROLE %q only after 07 and only when the reviewed plan says drop\n", DatabaseName, DatabaseRole)
 	fmt.Fprintf(w, "step 09-anchors: %s\n", strings.Join(Anchors, " "))
-	if m5() != nil {
+	if coldLoss() {
+		fmt.Fprintf(w, "step %s: NOT ARCHIVED (accept-loss route): record that the contents of %s are not archived, with the manifest's statement and the loss decision digest; copy nothing\n", stepLabArchive, m5().Image)
+		fmt.Fprintf(w, "step %s and %s: none (the accept-loss route never mounted or attached the image)\n", stepLabUnmount, stepLabDetach)
+		fmt.Fprintf(w, "step %s: after 08 and the dump re-verified on disk against 07's record, and only if no loop device holds the image and nothing is mounted: unlink %s (the planned inode, its stat identity re-checked); the data XFS free space must rise by %d bytes (less %d); the data XFS is never unmounted\n", stepLabImage, m5().Image, m5().ImageBytes, freedSlackBytes)
+		fmt.Fprintf(w, "step %s: rmdir %s %s\n", stepLabDirs, m5().ImageDir, labMount())
+	} else if m5() != nil {
 		fmt.Fprintf(w, "step %s: copy the settled lab filesystem %s into %s (owners and modes kept, every file hashed; the two pinned candidate images verified in place, not copied)\n", stepLabArchive, labMount(), labArchiveTarget())
 		fmt.Fprintf(w, "step %s: umount %s (never lazy or forced); the mount point must be the empty root 0700 directory on the data XFS\n", stepLabUnmount, labMount())
-		fmt.Fprintf(w, "step %s: losetup -d %s only if its backing_file is %s; then no loop device backed by the image (losetup -j)\n", stepLabDetach, m5().LoopDevice, m5().Image)
+		loop := m5().LoopDevice
+		if coldForm() != nil {
+			loop = "the read-only loop device plan attached (bound in the manifest)"
+		}
+		fmt.Fprintf(w, "step %s: losetup -d %s only if its backing_file is %s; then no loop device backed by the image (losetup -j)\n", stepLabDetach, loop, m5().Image)
 		fmt.Fprintf(w, "step %s: unlink %s (the planned inode); the data XFS free space must rise by %d bytes (less %d); the data XFS is never unmounted\n", stepLabImage, m5().Image, m5().ImageBytes, freedSlackBytes)
 		fmt.Fprintf(w, "step %s: rmdir %s %s\n", stepLabDirs, m5().ImageDir, labMount())
 	}
@@ -660,7 +701,12 @@ func PrintAllowlist(w io.Writer) {
 		}
 		fmt.Fprintf(w, "step %s: %s -> %s [%s]\n", archiveStep(i), e.Source, e.Target, strings.Join(flags, ","))
 	}
-	fmt.Fprintf(w, "  %s: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload %s only if active\n", archiveStep(0), SSHUnit)
+	if coldForm() != nil {
+		fmt.Fprintf(w, "  %s: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload %s only if active/running, none if inactive/dead (it never ran on this boot), any other state refuses\n", archiveStep(0), SSHUnit)
+		fmt.Fprintf(w, "  post-reset: before every sshd -t/-T (plan's check, %s before and after the move) %s is the root:root %04o directory, or, absent with %s loaded and inactive/dead, made so (mkdir as route-account and %s's RuntimeDirectory make it; journaled, recorded in m5.cold.run_sshd and the receipt's m5.run_sshd_recreated, left in place); any other form or unit state refuses\n", archiveStep(0), RunSSHD, runSSHDMode, SSHUnit, SSHUnit)
+	} else {
+		fmt.Fprintf(w, "  %s: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload %s only if active\n", archiveStep(0), SSHUnit)
+	}
 	fmt.Fprintf(w, "step 11-units-unloaded: systemctl daemon-reload; %s must be not-found\n", strings.Join(installUnits, " "))
 	for _, a := range Accounts(cpAccount(0, 0)) {
 		ids := fmt.Sprintf("uid %d gid %d", a.UID, a.GID)
@@ -682,6 +728,9 @@ func PrintAllowlist(w io.Writer) {
 func routeShape(in *Installation) string {
 	if in.SSHActive {
 		return "ssh.service was active and reloaded (journal reload ssh.service; no /run/sshd created)"
+	}
+	if in.RunSSHDFound {
+		return "ssh.service was inactive and /run/sshd already present (no journal directory /run/sshd; no reload)"
 	}
 	return "ssh.service was inactive (journal directory /run/sshd; no reload)"
 }

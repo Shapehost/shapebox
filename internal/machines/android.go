@@ -92,7 +92,23 @@ func (s *Store) GetAndroid(ctx context.Context, p auth.Principal, project, machi
 	if err != nil {
 		return empty, err
 	}
+	r.AndroidRefusal = androidRefusal(c, r)
 	return r, tx.Commit()
+}
+
+// androidRefusal presents a completed install that the guest refused before
+// the package manager ran. The result must validate against the exact typed
+// request, as the node and the result recorder already required.
+func androidRefusal(c guestexec.Command, r ExecRecord) *androidops.InstallRefusal {
+	x := r.Result
+	if c.Android == nil || c.Android.Action != "install" || r.Status != "completed" || x == nil || x.Status != "completed" || x.ExitCode == nil || *x.ExitCode != 0 || x.TimedOut || x.Canceled || x.Truncated {
+		return nil
+	}
+	decoded, e := androidops.DecodeResult(x.Stdout, *c.Android, c.ExecID)
+	if e != nil {
+		return nil
+	}
+	return androidops.RefusalOf(decoded)
 }
 
 // Recheck the upload record as well as session authority at private delivery and
@@ -164,9 +180,11 @@ func refuseRawAndroid(c Command) error {
 	return nil
 }
 
-// ForkDisclosure returns the Android fork disclosure for a machine's immutable
-// template, or nil for non-Android templates. Callers use it only after an
-// authorized restore admission has returned that machine.
+// ForkDisclosure returns the fork disclosure for a machine's immutable
+// template: the Android disclosure for Android templates and the Linux
+// disclosure for every other template. It never returns nil without an error.
+// Callers use it only after an authorized restore admission has returned that
+// machine.
 func (s *Store) ForkDisclosure(ctx context.Context, templateID string) (*androidruntime.ForkDisclosure, error) {
 	if !text(templateID, 128) {
 		return nil, ErrInvalid
@@ -178,9 +196,14 @@ func (s *Store) ForkDisclosure(ctx context.Context, templateID string) (*android
 	if e != nil {
 		return nil, e
 	}
-	if !androidSpec(t.Spec) {
-		return nil, nil
-	}
-	d := androidruntime.AndroidForkDisclosure()
+	d := templateForkDisclosure(t.Spec)
 	return &d, nil
+}
+
+// templateForkDisclosure selects the fixed disclosure for a template spec.
+func templateForkDisclosure(spec TemplateSpec) androidruntime.ForkDisclosure {
+	if androidSpec(spec) {
+		return androidruntime.AndroidForkDisclosure()
+	}
+	return LinuxForkDisclosure()
 }

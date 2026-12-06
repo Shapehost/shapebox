@@ -48,6 +48,11 @@ type PersistentManager struct {
 	closed         bool
 	closeErr       error
 	done           chan struct{}
+	// suspendFailure is the typed cause of this process's last suspend that
+	// failed after its intent (CKP-105 follow-up S1). It is diagnostic only:
+	// LookupSuspendUnsettled reports its stage and class, and nothing reads
+	// it as authority. A restarted helper has none.
+	suspendFailure *suspendFailureRecord
 }
 
 func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {
@@ -194,7 +199,8 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 	if restored {
 		session, e = startPreparedPersistentSession(startCtx, m.p, id, commandSHA256)
 	} else {
-		session, e = startPersistentSession(startCtx, m.p, id, commandSHA256)
+		// N3, LNX-18 (a): the window's children inherit the owner lock.
+		session, e = startPersistentSession(withCreateWindowLock(startCtx, m.lock), m.p, id, commandSHA256)
 	}
 	if e != nil {
 		if session != nil {

@@ -62,6 +62,10 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	if err != nil {
 		return r, refuse("restore_check", err.Error())
 	}
+	restoreVersion, err := restoreTool(ctx, "restore_check", t, v)
+	if err != nil {
+		return r, err
+	}
 	d := v.Inventory.Database
 	if !localeValue.MatchString(d.Encoding) || !localeValue.MatchString(d.Collation) || !localeValue.MatchString(d.Ctype) {
 		return r, refuse("restore_check", "backup encoding or collation is not a plain locale name")
@@ -84,6 +88,23 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	admin := stdlib.OpenDB(*base.Copy())
 	admin.SetMaxOpenConns(1)
 	defer admin.Close()
+	server, err := serverVersion(ctx, admin)
+	if err != nil {
+		return r, refuse("restore_check", "scratch "+err.Error())
+	}
+	if err = checkRestoreServer("restore_check", restoreVersion, server); err != nil {
+		return r, err
+	}
+
+	// A role without CREATEDB is named before anything is created.
+	if err = createDatabasePrivilege(ctx, admin, "restore_check"); err != nil {
+		return r, err
+	}
+	list, removeList, err := restoreList(ctx, t, v)
+	if err != nil {
+		return r, refuse("restore_check", err.Error())
+	}
+	defer removeList()
 
 	var random [16]byte
 	if _, err = rand.Read(random[:]); err != nil {
@@ -110,15 +131,21 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 		}
 	}()
 
-	target := conn
-	target.database = r.Database
-	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(r.Database, filepath.Join(v.Dir, dumpFile)), target.environment(), o.Timeout); err != nil {
-		return r, refuse("restore_check", "pg_restore into the scratch database failed")
-	}
 	scratchCfg := base.Copy()
 	scratchCfg.Database = r.Database
 	db := stdlib.OpenDB(*scratchCfg)
 	db.SetMaxOpenConns(1)
+	defer db.Close()
+	// The same privileges a real restore checks, so a check that passes
+	// with a managed role proves the restore's statements would apply.
+	if err = restorePrivileges(ctx, db, "restore_check", v.Manifest.Source.Schema); err != nil {
+		return r, err
+	}
+	target := conn
+	target.database = r.Database
+	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(r.Database, filepath.Join(v.Dir, dumpFile), list), target.environment(), o.Timeout); err != nil {
+		return r, refuse("restore_check", "pg_restore into the scratch database failed")
+	}
 	inv, err := restoredInventory(ctx, db, v)
 	db.Close()
 	if err != nil {

@@ -21,16 +21,16 @@ func TestBackupAlertRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 6 {
-		t.Fatalf("parsed %d backup alert rules, want 6", n)
+	if n != 7 {
+		t.Fatalf("parsed %d backup alert rules, want 7", n)
 	}
 	for _, p := range problems {
 		t.Error(p)
 	}
 	// Every gauge the job writes is alerted on or documented as context; a
 	// new gauge must be added here deliberately.
-	if got := len(families); got != 12 {
-		t.Fatalf("backup textfile has %d families, want 12", got)
+	if got := len(families); got != 14 {
+		t.Fatalf("backup textfile has %d families, want 14", got)
 	}
 }
 

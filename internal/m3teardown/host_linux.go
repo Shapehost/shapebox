@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/idleexit"
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 )
 
@@ -152,6 +153,14 @@ func (linuxHost) RunningServices(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// ServiceExit reads, read-only, an unrelated service's properties and PID
+// 1's journal records about it this boot (idleexit.Observe).
+func (linuxHost) ServiceExit(ctx context.Context, name string) (idleexit.Observation, error) {
+	return idleexit.Observe(name, func(bin string, args ...string) ([]byte, error) {
+		return run(ctx, 20*time.Second, 4<<20, bin, args...)
+	})
 }
 
 func (linuxHost) Self() int { return os.Getpid() }
@@ -409,8 +418,11 @@ func (linuxHost) WorkspaceDrained(ctx context.Context) error {
 	return serviceinstall.VerifyForwardingWorkspaceDrained(ctx)
 }
 
-func (linuxHost) NetworkRecover(ctx context.Context) ([]byte, error) {
-	return run(ctx, 4*time.Minute, 64<<10, VMCTL, "node", "network-recover", "--config", NetworkConfig)
+func (linuxHost) NetworkRecover(ctx context.Context, exe string) ([]byte, error) {
+	if exe != VMCTL && (StagedVMCTL == "" || exe != StagedVMCTL) {
+		return nil, fmt.Errorf("refusing to execute %s: neither the installed nor the staged vmctl", exe)
+	}
+	return run(ctx, 4*time.Minute, 64<<10, exe, "node", "network-recover", "--config", NetworkConfig)
 }
 
 func readOptional(path string) (string, error) {

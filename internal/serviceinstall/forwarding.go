@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -409,10 +410,123 @@ func verifyForwardingJournal(dir, sha string, now ForwardingSnapshot) error {
 
 	var intent networkIntent
 	var done networkCompletion
-	if read("intent.json", &intent) != nil || read("complete.json", &done) != nil || intent.Version != 1 || done.Version != 1 || intent.ConfigSHA256 != sha || done.ConfigSHA256 != sha || !validForwardingSnapshot(intent.Before) || !reflect.DeepEqual(done.After, forwardingTarget(intent.Before)) || !reflect.DeepEqual(now, done.After) {
-		return ErrRecoveryRequired
+	if read("intent.json", &intent) != nil || read("complete.json", &done) != nil || intent.Version != 1 || done.Version != 1 || intent.ConfigSHA256 != sha || done.ConfigSHA256 != sha || !validForwardingSnapshot(intent.Before) || !reflect.DeepEqual(done.After, forwardingTarget(intent.Before)) {
+		return fmt.Errorf("%w: the boot's forwarding journal %s is not one completed preparation of this configuration", ErrRecoveryRequired, dir)
+	}
+	if d := forwardingDifference(done.After, now); d != "" {
+		return fmt.Errorf("%w: the live forwarding state differs from the boot's completion record (%s/complete.json), first at %s", ErrRecoveryRequired, dir, d)
+	}
+	if !reflect.DeepEqual(now, done.After) {
+		return fmt.Errorf("%w: the live forwarding state differs from the boot's completion record (%s/complete.json)", ErrRecoveryRequired, dir)
 	}
 	return nil
+}
+
+// forwardingDifference names the first object (in a fixed order: boot,
+// kernel, namespace, then interfaces and IPv4 settings by name) where the
+// live snapshot got differs from the record want; "" when none does.
+func forwardingDifference(want, got ForwardingSnapshot) string {
+	switch {
+	case want.BootID != got.BootID:
+		return fmt.Sprintf("boot_id %q (record %q)", got.BootID, want.BootID)
+	case want.Kernel != got.Kernel:
+		return fmt.Sprintf("kernel %q (record %q)", got.Kernel, want.Kernel)
+	case want.Namespace != got.Namespace:
+		return fmt.Sprintf("network namespace %q (record %q)", got.Namespace, want.Namespace)
+	}
+	for _, name := range unionKeys(want.Interfaces, got.Interfaces) {
+		w, inRecord := want.Interfaces[name]
+		g, live := got.Interfaces[name]
+		switch {
+		case !inRecord:
+			return fmt.Sprintf("interface %s (ifindex %d), which is not in the record", name, g)
+		case !live:
+			return fmt.Sprintf("interface %s (ifindex %d in the record), which is gone", name, w)
+		case w != g:
+			return fmt.Sprintf("interface %s, ifindex %d (record %d)", name, g, w)
+		}
+	}
+	for _, key := range unionKeys(want.Values, got.Values) {
+		w, inRecord := want.Values[key]
+		g, live := got.Values[key]
+		switch {
+		case !inRecord:
+			return fmt.Sprintf("IPv4 setting %s=%d, which is not in the record", key, g)
+		case !live:
+			return fmt.Sprintf("IPv4 setting %s (%d in the record), which is gone", key, w)
+		case w != g:
+			return fmt.Sprintf("IPv4 setting %s=%d (record %d)", key, g, w)
+		}
+	}
+	return ""
+}
+
+func unionKeys(a, b map[string]int) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, m := range []map[string]int{a, b} {
+		for k := range m {
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, k)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// withoutHeldLink is the live snapshot now without exactly the one host
+// interface a live held pool allocation adds (HeldPersistentNetwork: the
+// veth host end link, at the claim's recorded ifindex, with the alias
+// "agents-cloud:<claim ID>"), and without that interface's IPv4 settings,
+// which must be the kernel's copy of the default/ settings (the product
+// writes none: network_pool_linux.go setup sets only the host end's IPv6
+// disable_ipv6, outside this snapshot). Anything else about the interface
+// refuses, naming it; every other difference is left for the unmodified
+// journal comparison.
+func withoutHeldLink(now ForwardingSnapshot, link string, index int, wantAlias, alias string) (ForwardingSnapshot, error) {
+	got, ok := now.Interfaces[link]
+	switch {
+	case link == "" || index <= 0:
+		return now, fmt.Errorf("%w: no held host link to exempt", ErrRecoveryRequired)
+	case !ok:
+		return now, fmt.Errorf("%w: the held allocation's host link %s (ifindex %d) is not on the host", ErrRecoveryRequired, link, index)
+	case got != index:
+		return now, fmt.Errorf("%w: interface %s has ifindex %d, not the held allocation's recorded %d", ErrRecoveryRequired, link, got, index)
+	case alias != wantAlias:
+		return now, fmt.Errorf("%w: interface %s has the alias %q, not the held allocation's %q", ErrRecoveryRequired, link, alias, wantAlias)
+	}
+	out := ForwardingSnapshot{BootID: now.BootID, Kernel: now.Kernel, Namespace: now.Namespace, Interfaces: map[string]int{}, Values: map[string]int{}}
+	for k, v := range now.Interfaces {
+		if k != link {
+			out.Interfaces[k] = v
+		}
+	}
+	defaults := 0
+	for k := range now.Values {
+		if strings.HasPrefix(k, "default/") {
+			defaults++
+		}
+	}
+	own := 0
+	for _, k := range unionKeys(now.Values, nil) {
+		v := now.Values[k]
+		suffix, held := strings.CutPrefix(k, link+"/")
+		if !held {
+			out.Values[k] = v
+			continue
+		}
+		d, ok := now.Values["default/"+suffix]
+		if !ok || d != v {
+			return now, fmt.Errorf("%w: the held host link's IPv4 setting %s=%d is not the default/%s copy (%d, present %t)", ErrRecoveryRequired, k, v, suffix, d, ok)
+		}
+		own++
+	}
+	if own != defaults {
+		return now, fmt.Errorf("%w: the held host link %s has %d IPv4 settings, not the %d default/ ones", ErrRecoveryRequired, link, own, defaults)
+	}
+	return out, nil
 }
 
 var confKeys = strings.Fields("forwarding mc_forwarding bc_forwarding accept_redirects secure_redirects shared_media rp_filter send_redirects accept_source_route accept_local src_valid_mark proxy_arp medium_id bootp_relay log_martians tag arp_filter arp_announce arp_ignore arp_accept arp_notify arp_evict_nocarrier proxy_arp_pvlan force_igmp_version igmpv2_unsolicited_report_interval igmpv3_unsolicited_report_interval ignore_routes_with_linkdown drop_gratuitous_arp disable_xfrm disable_policy promote_secondaries route_localnet drop_unicast_in_l2_multicast")

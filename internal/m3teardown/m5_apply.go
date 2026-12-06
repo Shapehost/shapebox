@@ -24,6 +24,53 @@ const (
 	stepLabDirs    = "09e-lab-dirs-remove"
 )
 
+// loopReleaseWait bounds how long a release check after losetup -d waits for
+// the kernel to finish detaching before it judges; loopReleasePoll is its
+// interval. Tests shorten both.
+//
+// Why a wait: LOOP_CLR_FD does not always detach synchronously. When the
+// device has another opener (udev's probe of the change event, a blkid, the
+// read-only mount's last reference being dropped), the loop driver only sets
+// LO_FLAGS_AUTOCLEAR and returns success, and the detach runs in the last
+// opener's close (drivers/block/loop.c v6.8: loop_clr_fd returns 0 when
+// disk_openers > 1; lo_release calls __loop_clr_fd, which removes the sysfs
+// loop attributes, when the last opener closes; mainline v6.8 has no
+// workqueue for it). The sysfs backing_file and losetup -j keep naming the
+// image until that close. This was re-read in the mainline v6.8 source
+// (lab02 runs Ubuntu's 6.8.0-151, not re-read), and the cause of MC-R r2's
+// observation is inferred: its release re-check right after
+// losetup -d saw /dev/loop0 still holding the image, and a disk survey 20 s
+// later showed no loop device and no mount. The check itself stays strict:
+// a device that is still there when the wait ends refuses, as before.
+var (
+	loopReleaseWait = 10 * time.Second
+	loopReleasePoll = 250 * time.Millisecond
+)
+
+// awaitLoopRelease re-reads the lab stack until released(state) holds or
+// loopReleaseWait has passed, and returns the last state read and whether it
+// was released. Every read is a fresh LabFS observation.
+func awaitLoopRelease(ctx context.Context, h M5Host, released func(LabFSState) bool) (LabFSState, bool, error) {
+	deadline := time.Now().Add(loopReleaseWait)
+	for {
+		st, err := h.LabFS(ctx)
+		if err != nil {
+			return st, false, err
+		}
+		if released(st) {
+			return st, true, nil
+		}
+		if !time.Now().Before(deadline) {
+			return st, false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return st, false, ctx.Err()
+		case <-time.After(loopReleasePoll):
+		}
+	}
+}
+
 // freedWait bounds how long the image removal waits for the data XFS to
 // report the freed blocks (XFS may inactivate a large unlinked inode in the
 // background); tests shorten it.
@@ -37,6 +84,12 @@ type LabArchive struct {
 	Bytes           int64             `json:"bytes"`
 	InventorySHA256 string            `json:"inventory_sha256"`
 	VerifiedInPlace map[string]string `json:"verified_not_copied"`
+	// NotArchived, NotArchivedWhy and LossDecisionSHA256 are the
+	// accept-loss route's record: the image whose contents are not
+	// archived, the manifest's statement and the decision digest.
+	NotArchived        string `json:"not_archived,omitempty"`
+	NotArchivedWhy     string `json:"not_archived_statement,omitempty"`
+	LossDecisionSHA256 string `json:"loss_decision_sha256,omitempty"`
 	// SpecialNotCopied are the abandon mode's admitted special files (a
 	// socket or device node has no content); none on the success path.
 	SpecialNotCopied []SpecialFile `json:"special_files_not_copied,omitempty"`
@@ -62,6 +115,13 @@ type M5Receipt struct {
 
 	// DeadNode is the plan's dead node binding (the w5-i2 dead form only).
 	DeadNode *DeadNodeManifest `json:"dead_node,omitempty"`
+	// LiveVMM is the plan's live VMM binding (w3pp-e4 only), fenced by 02.
+	LiveVMM *LiveVMMManifest `json:"live_vmm,omitempty"`
+	// Cold is the plan's post-reset binding (w3pp-e4-cold only).
+	Cold *ColdManifest `json:"cold,omitempty"`
+	// RunSSHDRecreated lists where this run made /run/sshd (w3pp-e4-cold
+	// only): "plan", "10-archive-00-sshd:before", "10-archive-00-sshd:after".
+	RunSSHDRecreated []string `json:"run_sshd_recreated,omitempty"`
 }
 
 // labNormal is an inventory record without its inode identity, so a copy
@@ -146,10 +206,19 @@ func (e *Env) m5Guard(ctx context.Context, m *Manifest, sha string) error {
 		return err
 	}
 	switch {
+	case m.M5.Cold != nil && m.M5.Cold.Loss != nil:
+		// The accept-loss route: nothing attached or mounted, ever; the
+		// image the planned inode until 09d removes it.
+		if err = m5CheckLossStack(st, m.M5.Cold); err != nil {
+			return err
+		}
+		return e.lossImageGuard(m, sha)
+	case !unmountIntent && m.M5.Cold != nil:
+		return m5CheckColdStack(st, m.M5.Cold)
 	case !unmountIntent:
 		return e.m5CheckLabStack(st, &m.M5.DataFS)
 	case !unmounted:
-		if len(st.Mounts) > 1 || (len(st.Mounts) == 1 && st.Mounts[0].MountID != m.M5.DataFS.MountID) {
+		if len(st.Mounts) > 1 || (len(st.Mounts) == 1 && st.Mounts[0].MountID != labMountID(m)) {
 			return errors.New("lab mount point changed during the unmount")
 		}
 	default:
@@ -178,6 +247,9 @@ func (e *Env) requireDone(sha string, steps ...string) error {
 // stepLabArchive copies the settled lab filesystem into the data anchor
 // (through an owned partial directory, verified, then renamed).
 func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd forwardingResult, settled map[string]Inventory) (LabArchive, error) {
+	if m.M5.Cold != nil && m.M5.Cold.Loss != nil {
+		return e.stepLabNotArchived(ctx, m, sha, fwd)
+	}
 	var rec LabArchive
 	target, partial := labArchiveTarget(), labArchivePartial()
 	inv := settled[labMount()]
@@ -284,6 +356,32 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 		return rec, err
 	}
 	return rec, e.writeStep(stepLabArchive, "done", sha, rec, false)
+}
+
+// stepLabNotArchived is 09a on the accept-loss route: it copies nothing and
+// records that the image's contents are not archived (the plan's
+// statement and decision digest), so the drop (08) still follows a 09a
+// record and the dump.
+func (e *Env) stepLabNotArchived(ctx context.Context, m *Manifest, sha string, fwd forwardingResult) (LabArchive, error) {
+	l := m.M5.Cold.Loss
+	want := LabArchive{NotArchived: l.Image, NotArchivedWhy: l.NotArchived, LossDecisionSHA256: l.DecisionSHA256, VerifiedInPlace: map[string]string{}}
+	if ok, detail, err := e.readStep(stepLabArchive, "done", sha); err != nil || ok {
+		var rec LabArchive
+		if err == nil && (json.Unmarshal(detail, &rec) != nil || !reflect.DeepEqual(rec, want)) {
+			err = errors.New("lab archive record differs from the accept-loss binding")
+		}
+		return rec, err
+	}
+	if err := e.requireDone(sha, m5BeforeLabArchive(), stepAnchors); err != nil {
+		return want, err
+	}
+	if err := e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
+		return want, err
+	}
+	if ok, err := exists(e.path(labArchiveTarget())); err != nil || ok {
+		return want, errors.New("a lab filesystem archive exists on the accept-loss route")
+	}
+	return want, e.writeStep(stepLabArchive, "done", sha, want, false)
 }
 
 // copyLab copies every settled path except the pinned images, with the
@@ -441,7 +539,7 @@ func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd f
 	if err = e.requireStoppedUnits(ctx); err != nil {
 		return err
 	}
-	if err = e.writeStep(stepLabUnmount, "intent", sha, map[string]string{"mount_point": labMount(), "mount_id": m.M5.DataFS.MountID}, true); err != nil {
+	if err = e.writeStep(stepLabUnmount, "intent", sha, map[string]string{"mount_point": labMount(), "mount_id": labMountID(m)}, true); err != nil {
 		return err
 	}
 	st, err := h.LabFS(ctx)
@@ -474,12 +572,14 @@ func (e *Env) stepLabDetach(ctx context.Context, m *Manifest, sha string, fwd fo
 		return err
 	}
 	gone := func() error {
-		st, err := h.LabFS(ctx)
+		// The kernel may finish the detach after losetup -d returns
+		// (loopReleaseWait): poll, then judge strictly.
+		st, ok, err := awaitLoopRelease(ctx, h, func(st LabFSState) bool { return st.LoopBacking == "" && len(st.LoopsForImage) == 0 })
 		if err != nil {
 			return err
 		}
-		if st.LoopBacking != "" || len(st.LoopsForImage) != 0 {
-			return fmt.Errorf("a loop device still holds the image: %v", st.LoopsForImage)
+		if !ok {
+			return fmt.Errorf("a loop device still holds the image %s after losetup -d: %v", loopReleaseWait, st.LoopsForImage)
 		}
 		return nil
 	}
@@ -500,13 +600,13 @@ func (e *Env) stepLabDetach(ctx context.Context, m *Manifest, sha string, fwd fo
 		return err
 	}
 	attached := st.LoopBacking != ""
-	if attached && (st.LoopBacking != m5().Image || !reflect.DeepEqual(st.LoopsForImage, []string{m5().LoopDevice})) {
+	if attached && (st.LoopBacking != m5().Image || !reflect.DeepEqual(st.LoopsForImage, []string{labLoopDevice()})) {
 		return errors.New("the recorded loop device is not backed by the lab image alone; refusing to detach")
 	}
 	if !attached && len(st.LoopsForImage) != 0 {
 		return fmt.Errorf("another loop device holds the image: %v", st.LoopsForImage)
 	}
-	if err = e.writeStep(stepLabDetach, "intent", sha, map[string]string{"device": m5().LoopDevice, "backing_file": m5().Image}, true); err != nil {
+	if err = e.writeStep(stepLabDetach, "intent", sha, map[string]string{"device": labLoopDevice(), "backing_file": m5().Image}, true); err != nil {
 		return err
 	}
 	if attached {
@@ -547,7 +647,16 @@ func (e *Env) stepLabImage(ctx context.Context, m *Manifest, sha string, fwd for
 		}
 		return rec, err
 	}
-	if err = e.requireDone(sha, stepLabDetach); err != nil {
+	if m.M5.Cold != nil && m.M5.Cold.Loss != nil {
+		// The accept-loss route: no 09c; the image goes only after the dump
+		// is re-verified on disk and the drop is journaled.
+		if err = e.fault("lab-image:before"); err != nil {
+			return rec, err
+		}
+		if err = e.lossDumpVerified(sha); err != nil {
+			return rec, err
+		}
+	} else if err = e.requireDone(sha, stepLabDetach); err != nil {
 		return rec, err
 	}
 	if err = e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
@@ -557,7 +666,7 @@ func (e *Env) stepLabImage(ctx context.Context, m *Manifest, sha string, fwd for
 	if err != nil {
 		return rec, err
 	}
-	if st.LoopBacking != "" || len(st.LoopsForImage) != 0 {
+	if len(st.LoopsForImage) != 0 || st.LoopBacking == m5().Image || (st.LoopBacking != "" && (m.M5.Cold == nil || m.M5.Cold.Loss == nil)) {
 		return rec, errors.New("a loop device holds the image; removing it would free nothing")
 	}
 	intent, detail, err := e.readStep(stepLabImage, "intent", sha)
@@ -580,6 +689,9 @@ func (e *Env) stepLabImage(ctx context.Context, m *Manifest, sha string, fwd for
 		if err = e.writeStep(stepLabImage, "intent", sha, rec, true); err != nil {
 			return rec, err
 		}
+		if err = e.fault("lab-image:after-intent"); err != nil {
+			return rec, err
+		}
 	}
 	if present {
 		img, _, err := e.stat(m5().Image)
@@ -588,6 +700,11 @@ func (e *Env) stepLabImage(ctx context.Context, m *Manifest, sha string, fwd for
 		}
 		if img != m.M5.Image {
 			return rec, errors.New("lab image is not the planned inode")
+		}
+		if m.M5.Cold != nil && m.M5.Cold.Loss != nil {
+			if err = e.lossImageIs(img, m.M5.Cold.Loss); err != nil {
+				return rec, err
+			}
 		}
 		if err = os.Remove(e.path(m5().Image)); err != nil {
 			return rec, err
@@ -717,7 +834,23 @@ func (e *Env) helperCloseForm(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if coldForm() != nil {
+		// The post-reset form: the helper never ran on this boot, and r4's
+		// stop of the inactive unit was a no-op.
+		if u.ActiveState == "inactive" && u.MainPID == 0 && neverStarted(d) {
+			return helperCloseCold, nil
+		}
+		b, _ := json.Marshal(d)
+		return "", fmt.Errorf("refusing: the helper is %s/%s %s, not never started on boot %s; stop and escalate", u.ActiveState, u.SubState, b, runBootID())
+	}
+	transitioning := m5Abandon() != nil && m5Abandon().Kind == AbandonTransitioning
 	if u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success" && d.ExecMainStatus == 0 && (d.ExecMainCode == 1 || d.ExecMainCode == 0) {
+		if transitioning {
+			// The w5ppp-i5 helper keeps the transition's manager registered
+			// with the attempt resuming, so its shutdown sees an unsettled
+			// projection: a clean close means another state.
+			return "", errors.New("refusing: the transitioning shape's helper closed cleanly, but its unsettled transition must close it with status 1 (recovery-required-abandon); a clean close means the helper's state differs from the bound shape: stop and escalate")
+		}
 		return "clean", nil
 	}
 	// Abandon: a status-1 exit (code 1 = exited, never a signal) is the
@@ -747,7 +880,10 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 	if err != nil {
 		return nil, err
 	}
-	if len(st.Mounts) != 0 || len(st.Nested) != 0 || st.LoopBacking != "" || len(st.LoopsForImage) != 0 || len(st.Persistent) != 0 {
+	// (The accept-loss route never attached the data-fs receipt's device:
+	// only a device backed by the image counts there.)
+	loss := m.M5.Cold != nil && m.M5.Cold.Loss != nil
+	if len(st.Mounts) != 0 || len(st.Nested) != 0 || (st.LoopBacking != "" && !loss) || st.LoopBacking == m5().Image || len(st.LoopsForImage) != 0 || len(st.Persistent) != 0 {
 		return nil, errors.New("lab filesystem, loop device or a persistent mount record remains")
 	}
 	if st.DataMounts != 1 || st.DataMount.Source != m5().SharedSource {
@@ -758,7 +894,9 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 			return nil, fmt.Errorf("lab path remains: %s", p)
 		}
 	}
-	r := &M5Receipt{Unmounted: true, LoopDetached: true, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen, DeadNode: m.M5.DeadNode,
+	// The accept-loss route mounted and attached nothing: nothing was
+	// unmounted or detached.
+	r := &M5Receipt{Unmounted: !loss, LoopDetached: !loss, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen, DeadNode: m.M5.DeadNode, LiveVMM: m.M5.LiveVMM, Cold: m.M5.Cold,
 		SecretPurge: "not an r4 input (M5-H9): r4 purges nothing; the archived secrets stay in the anchors until the separate reviewed purge after M.6", DataXFSMounted: true}
 	var detail json.RawMessage
 	var ok bool
@@ -778,6 +916,9 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 		return nil, errors.New("helper stop record missing")
 	}
 	r.HelperClose = stop["helper_close"]
+	if r.RunSSHDRecreated, err = e.runSSHDRecreatedBy(m, sha); err != nil {
+		return nil, err
+	}
 	if m.M5.Abandon != nil {
 		if r.Abandon, err = e.abandonReceipt(m, sha); err != nil {
 			return nil, err
@@ -800,5 +941,11 @@ func m5BeforeLabArchive() string {
 const helperCloseRecovery = "recovery-required-abandon"
 
 func helperCloseAccepted(form string) bool {
+	if coldForm() != nil {
+		return form == helperCloseCold
+	}
+	if a := m5Abandon(); a != nil && a.Kind == AbandonTransitioning {
+		return form == helperCloseRecovery
+	}
 	return form == "clean" || (m5Abandon() != nil && form == helperCloseRecovery)
 }

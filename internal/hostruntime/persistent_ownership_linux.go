@@ -197,6 +197,28 @@ func (s *persistentSession) prepareOwnership(ctx context.Context, commandSHA str
 	return nil
 }
 
+// recordCreateKernelIntent is N3, LNX-18 (a): before its first kernel
+// object, a fresh create pins the helper process, the boot and the retained
+// work directory it made (interrupted_create_n3.go).
+func (s *persistentSession) recordCreateKernelIntent(commandSHA string) error {
+	if os.Geteuid() != 0 || !digestPattern.MatchString(commandSHA) {
+		return ErrRecoveryRequired
+	}
+	work, e := ownershipDirectory(s.work, 0, uint32(os.Getegid()))
+	if e != nil {
+		return e
+	}
+	helper, e := ownershipProcess(os.Getpid())
+	if e != nil {
+		return e
+	}
+	boot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if e != nil {
+		return e
+	}
+	return writeCreateKernelIntent(s.p.Workspace, CreateKernelIntent{Version: 1, Scope: "persistent_linux_kernel_intent", OperationID: s.id, CommandSHA256: commandSHA, ProfileSHA256: profileHash(s.p), NetworkMode: persistentNetworkMode(s.p), BootID: strings.TrimSpace(string(boot)), Helper: helper, Work: work, IntendedAtUTC: time.Now().UTC()})
+}
+
 func (s *persistentSession) recordLaunchedOwnership() error {
 	if s.command == nil || s.command.Process == nil || s.ownership.Validate() != nil {
 		return ErrRecoveryRequired

@@ -30,8 +30,17 @@ import (
 // The product has no snapshot/data encryption key today (D-05 open); TLS
 // server, preview TLS and OIDC client secrets are installation-replaceable and
 // deliberately not exported.
+//
+// NodeCASPKISHA256 is the SHA-256 of the node CA certificate's
+// SubjectPublicKeyInfo, DER re-encoded from the parsed key (caKeyIdentity):
+// the identity of the CA key, which a certificate re-signed with that key
+// shares (OPS-05 K6, the public-key part of the
+// planned KeyIdentity v2, docs/design/authority-key-rotation.md §4.4). It is
+// optional: manifests, bundle headers and receipts written before it existed
+// omit it, and every comparison then falls back to the certificate hash.
 type KeyIdentity struct {
 	NodeCACertSHA256          string `json:"node_ca_cert_sha256,omitempty"`
+	NodeCASPKISHA256          string `json:"node_ca_spki_sha256,omitempty"`
 	NodeCANotAfter            string `json:"node_ca_not_after,omitempty"`
 	ExecutionSigningPublicKey string `json:"execution_signing_public_key,omitempty"`
 }
@@ -142,6 +151,9 @@ func (m keyMaterial) identity() (KeyIdentity, error) {
 			return id, err
 		}
 		id.NodeCACertSHA256 = sha256Hex(cert.Raw)
+		if id.NodeCASPKISHA256, err = caKeyIdentity(cert); err != nil {
+			return id, err
+		}
 		id.NodeCANotAfter = cert.NotAfter.UTC().Format(time.RFC3339)
 	}
 	if m.ExecutionSigningKeyPEM != "" {
@@ -159,6 +171,21 @@ func (m keyMaterial) identity() (KeyIdentity, error) {
 	return id, nil
 }
 
+// caKeyIdentity is the SHA-256 of the CA's SubjectPublicKeyInfo as
+// crypto/x509 encodes the parsed public key. The certificate's raw
+// SubjectPublicKeyInfo bytes are not used: crypto/x509 and nodepki accept a
+// certificate whose SubjectPublicKeyInfo (or, for P-256, its algorithm
+// identifier) carries trailing data, so the same key can appear under
+// different raw bytes. Re-encoding gives every certificate for one key the
+// same identity. For a certificate crypto/x509 wrote, the two are equal.
+func caKeyIdentity(cert *x509.Certificate) (string, error) {
+	der, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if err != nil {
+		return "", errors.New("node CA public key is unsupported")
+	}
+	return sha256Hex(der), nil
+}
+
 func caCertificate(raw []byte) (*x509.Certificate, error) {
 	block, rest := pem.Decode(raw)
 	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
@@ -171,8 +198,29 @@ func caCertificate(raw []byte) (*x509.Certificate, error) {
 // separately held wrapping key. The public header is authenticated data, so
 // any header change fails decryption. The output is created exclusively 0600.
 func ExportKeys(cfg config.Config, wrappingKeyPath, output string) (KeyIdentity, error) {
+	return ExportKeysWithIdentity(cfg, wrappingKeyPath, output, "")
+}
+
+// ExportKeysWithIdentity is ExportKeys that, when identityOutput is set, also
+// writes the bundle's public custody identity there (custody-identity.json,
+// OPS-05 K6, docs/design/authority-key-rotation.md §4.4). The identity file
+// is created exclusively, mode 0644, only after the bundle is durable, so an
+// identity file never names a bundle that was not written. Both paths are
+// checked before anything is written.
+func ExportKeysWithIdentity(cfg config.Config, wrappingKeyPath, output, identityOutput string) (KeyIdentity, error) {
 	if err := guardOutputParent(output); err != nil {
 		return KeyIdentity{}, refuse("export_keys", err.Error())
+	}
+	if identityOutput != "" {
+		if identityOutput == output {
+			return KeyIdentity{}, refuse("export_keys", "custody identity output must differ from the bundle output")
+		}
+		if err := guardOutputParent(identityOutput); err != nil {
+			return KeyIdentity{}, refuse("export_keys", "custody identity "+err.Error())
+		}
+		if _, err := os.Lstat(identityOutput); !errors.Is(err, os.ErrNotExist) {
+			return KeyIdentity{}, refuse("export_keys", "custody identity output already exists or cannot be checked")
+		}
 	}
 	key, keyID, err := readWrappingKey(wrappingKeyPath)
 	if err != nil {
@@ -208,10 +256,78 @@ func ExportKeys(cfg config.Config, wrappingKeyPath, output string) (KeyIdentity,
 	}
 	sealed := gcm.Seal(nil, nonce, plain, header)
 	clear(plain)
-	if err = createPrivateJSON(output, bundleFile{Header: base64.StdEncoding.EncodeToString(header), Public: publicHeader, Nonce: base64.StdEncoding.EncodeToString(nonce), Ciphertext: base64.StdEncoding.EncodeToString(sealed)}); err != nil {
+	raw, err := json.MarshalIndent(bundleFile{Header: base64.StdEncoding.EncodeToString(header), Public: publicHeader, Nonce: base64.StdEncoding.EncodeToString(nonce), Ciphertext: base64.StdEncoding.EncodeToString(sealed)}, "", "  ")
+	if err != nil {
+		return KeyIdentity{}, err
+	}
+	raw = append(raw, '\n')
+	if err = createPrivateFile(output, raw); err != nil {
 		return KeyIdentity{}, refuse("export_keys", err.Error())
 	}
+	if identityOutput != "" {
+		beforeIdentityWrite()
+		ci := CustodyIdentity{Format: custodyIdentityFormat, BundleCreatedAt: publicHeader.CreatedAt, SourceOrigin: publicHeader.SourceOrigin, WrappingKeyID: keyID, BundleSHA256: sha256Hex(raw), Keys: id}
+		out, err := json.MarshalIndent(ci, "", "  ")
+		if err != nil {
+			return KeyIdentity{}, err
+		}
+		if err = createFile(identityOutput, append(out, '\n'), 0o644); err != nil {
+			return id, refuse("export_keys", "the key bundle was written but its custody identity was not: "+err.Error())
+		}
+	}
 	return id, nil
+}
+
+// beforeIdentityWrite is a test hook between the durable bundle and the
+// custody identity write.
+var beforeIdentityWrite = func() {}
+
+const custodyIdentityFormat = "agents-cloud-control-plane-custody-identity-v1"
+
+// CustodyIdentity is the public description of one exported key bundle:
+// which authority keys it wraps, when, for which origin, under which
+// wrapping key, and the SHA-256 of the bundle file. It holds no key material
+// and is meant to be copied next to the scheduled backup, which compares the
+// installation's live key identity with it on every run (OPS-05 K6).
+type CustodyIdentity struct {
+	Format          string      `json:"format"`
+	BundleCreatedAt time.Time   `json:"bundle_created_at"`
+	SourceOrigin    string      `json:"source_external_origin"`
+	WrappingKeyID   string      `json:"wrapping_key_id"`
+	BundleSHA256    string      `json:"bundle_sha256"`
+	Keys            KeyIdentity `json:"keys"`
+}
+
+// LoadCustodyIdentity reads a custody identity written by export-keys. It is
+// public, but it decides whether the operator is told that the bundle no
+// longer matches, so it must not be writable by anyone but its owner.
+func LoadCustodyIdentity(path string) (CustodyIdentity, error) {
+	var c CustodyIdentity
+	raw, err := readTrustedFile(path, 64<<10)
+	if err != nil {
+		return c, errors.New("custody identity: " + err.Error())
+	}
+	if strictJSON(raw, &c) != nil || c.Format != custodyIdentityFormat {
+		return CustodyIdentity{}, errors.New("custody identity is malformed")
+	}
+	if c.Keys.empty() {
+		return CustodyIdentity{}, errors.New("custody identity names no authority keys")
+	}
+	return c, nil
+}
+
+// Covers reports whether the bundle this identity describes holds the keys a
+// backup records: the comparison a takeover restore makes when it opens the
+// bundle for that backup (openKeyBundle calls the same bundleHolds).
+func (c CustodyIdentity) Covers(backup KeyIdentity) bool { return bundleHolds(c.Keys, backup) }
+
+// bundleHolds is the one comparison deciding whether a bundle whose keys are
+// bundle can serve a takeover restore of a backup that records backup: the
+// node CA certificate hash and the execution public key. openKeyBundle and
+// the scheduled backup's custody identity check (Covers) both use it, so the
+// check cannot drift from what a takeover accepts.
+func bundleHolds(bundle, backup KeyIdentity) bool {
+	return bundle.NodeCACertSHA256 == backup.NodeCACertSHA256 && bundle.ExecutionSigningPublicKey == backup.ExecutionSigningPublicKey
 }
 
 // openKeyBundle authenticates and decrypts a bundle, then requires its
@@ -270,10 +386,15 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 	if err != nil {
 		return keyMaterial{}, h, err
 	}
+	if h.Keys.NodeCASPKISHA256 == "" {
+		// A bundle exported before the CA key identity existed. Its header
+		// is authenticated as written, so compare the rest of it.
+		got.NodeCASPKISHA256 = ""
+	}
 	if got != h.Keys || !f.Public.CreatedAt.Equal(h.CreatedAt) || f.Public.Keys != h.Keys || f.Public.SourceOrigin != h.SourceOrigin || f.Public.WrappingKeyID != h.WrappingKeyID {
 		return keyMaterial{}, h, errors.New("key bundle material does not match its header")
 	}
-	if got.NodeCACertSHA256 != want.NodeCACertSHA256 || got.ExecutionSigningPublicKey != want.ExecutionSigningPublicKey {
+	if !bundleHolds(got, want) {
 		return keyMaterial{}, h, errors.New("key bundle does not contain the keys recorded by the backup")
 	}
 	return m, h, nil

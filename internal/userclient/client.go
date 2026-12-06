@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"golang.org/x/sys/unix"
 	"io"
 	"net"
@@ -45,9 +46,17 @@ type APIError struct {
 	// Reason is the typed refusal reason some conflicts carry (for example a
 	// checkpoint transition cancellation refusal); empty otherwise.
 	Reason string
+	// CheckpointHolds and CheckpointHoldDiskMiB are the node's remaining
+	// checkpoint holds of a checkpoint_holds_remain node-revoke refusal
+	// (CKP-104); zero otherwise.
+	CheckpointHolds       int64
+	CheckpointHoldDiskMiB int64
 }
 
 func (e *APIError) Error() string {
+	if e.Code == "checkpoint_holds_remain" {
+		return fmt.Sprintf("API request rejected: checkpoint_holds_remain (%d checkpoint holds, %d MiB)", e.CheckpointHolds, e.CheckpointHoldDiskMiB)
+	}
 	if e.Reason != "" {
 		return "API request rejected: " + e.Code + " (reason: " + e.Reason + ")"
 	}
@@ -179,6 +188,8 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 			Reason          string `json:"reason"`
 			AdmissionStatus string `json:"admission_status"`
 			Retryable       bool   `json:"retryable"`
+			CheckpointHolds int64  `json:"checkpoint_holds"`
+			CheckpointMiB   int64  `json:"checkpoint_hold_disk_mib"`
 		}
 		decodeErr := json.Unmarshal(data, &result)
 		if decodeErr == nil && response.StatusCode == 409 && retirementNonAdmission(data) {
@@ -190,7 +201,11 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 		if !codePattern.MatchString(result.Reason) {
 			result.Reason = ""
 		}
-		return nil, nil, &APIError{Status: response.StatusCode, Code: result.Error, Reason: result.Reason}
+		out := &APIError{Status: response.StatusCode, Code: result.Error, Reason: result.Reason}
+		if out.Code == "checkpoint_holds_remain" && result.CheckpointHolds > 0 && result.CheckpointMiB >= 0 {
+			out.CheckpointHolds, out.CheckpointHoldDiskMiB = result.CheckpointHolds, result.CheckpointMiB
+		}
+		return nil, nil, out
 	}
 	if response.StatusCode == 204 {
 		data = []byte(`{}`)
@@ -532,3 +547,8 @@ func retirementNonAdmission(data []byte) bool {
 	var retry bool
 	return json.Unmarshal(fields["error"], &code) == nil && code == "exec_retirement_pending" && json.Unmarshal(fields["admission_status"], &status) == nil && status == "not_admitted" && json.Unmarshal(fields["retryable"], &retry) == nil && retry
 }
+
+// LoginExpiresAt is when the current login expires (zero without one). It is
+// not a secret; a caller uses it to start long work only on a login that
+// outlives it.
+func (c *Client) LoginExpiresAt() time.Time { return c.session.ExpiresAt }

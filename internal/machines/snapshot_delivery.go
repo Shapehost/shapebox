@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -119,7 +120,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 	if e != nil {
 		return empty, false, e
 	}
-	return result, false, tx.Commit()
+	return result, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "snapshot.delete", audit.OutcomeAccepted).Target(project, snapshot).Operation(op))
 }
 
 // Called with authenticated node and snapshot row locked. Capture never follows
@@ -350,7 +351,11 @@ func (s *Store) CompleteSnapshot(ctx context.Context, leaf *x509.Certificate, re
 	if e = snapshotCompleteOperation(ctx, tx, o.OperationID, raw, hash[:]); e != nil {
 		return empty, false, e
 	}
-	return empty, false, tx.Commit()
+	action := "snapshot.delete"
+	if o.Action == "create" {
+		action = "snapshot.create"
+	}
+	return empty, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, action, r.ProjectID, r.ID, o.OperationID, hash[:]))
 }
 func snapshotCompleteOperation(ctx context.Context, tx *sql.Tx, op string, raw, hash []byte) error {
 	var state string

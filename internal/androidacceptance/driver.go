@@ -43,6 +43,8 @@ type Driver struct {
 	admitted   time.Time
 	forkID     string
 	snapshotID string
+	// written holds the durable generation each M6-04 app wrote.
+	written map[string]int
 }
 
 var errStop = errors.New("dependent step failed")
@@ -135,7 +137,7 @@ func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time
 	return m, e
 }
 
-var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning"}
+var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning", "suspend_recovery_required"}
 
 func (d *Driver) waitCheckpoint(ctx context.Context, id, state string) (machines.CheckpointOperation, error) {
 	var c machines.CheckpointOperation
@@ -396,6 +398,9 @@ func (d *Driver) Run(ctx context.Context) *Report {
 	if d.Config.Cycles >= 100 {
 		tasks = append(tasks, "M0-10")
 	}
+	if d.Config.M604 != nil {
+		tasks = append(tasks, "M6-04")
+	}
 	d.r = &Report{Version: 1, Kind: "android-managed-acceptance", RunID: d.RunID, TrackerTasks: tasks, StartedAt: d.start, Identity: map[string]string{}, RequestedCycle: d.Config.Cycles, Failures: []string{}, Teardown: map[string]any{}}
 	for k, v := range d.Identity {
 		d.r.Identity[k] = v
@@ -406,11 +411,20 @@ func (d *Driver) Run(ctx context.Context) *Report {
 		d.r.finish(d.Now())
 		return d.r
 	}
+	if d.Config.M604 != nil {
+		if e := d.Config.M604.Validate(); e != nil {
+			d.check("config", "configuration", "a valid pinned M6-04 app set", false, e.Error())
+			d.r.finish(d.Now())
+			return d.r
+		}
+		d.m604Identity()
+	}
 	created := false
-	steps := []struct {
+	type step struct {
 		name string
 		fn   func(context.Context) error
-	}{
+	}
+	steps := []step{
 		{"template", d.stepTemplate},
 		{"create_and_cold_readiness", func(ctx context.Context) error { e := d.stepCreate(ctx); created = d.source.ID != ""; return e }},
 		{"describe_and_first_frame", d.stepDescribe},
@@ -418,9 +432,15 @@ func (d *Driver) Run(ctx context.Context) *Report {
 		{"orientation_logcat_text", d.stepDeviceOperations},
 		{"input_and_screenshot", d.stepInput},
 		{"negative_checks", d.stepNegatives},
-		{"stop_fork_start", d.stepStopForkStart},
-		{"checkpoint_cycles", d.stepCycles},
 	}
+	if d.Config.M604 != nil {
+		steps = append(steps, step{"app_set", d.stepAppSet})
+	}
+	steps = append(steps, step{"stop_fork_start", d.stepStopForkStart})
+	if d.Config.M604 != nil {
+		steps = append(steps, step{"graphics_profile", d.stepGraphicsProfile}, step{"concurrent_viewers", d.stepConcurrentViewers})
+	}
+	steps = append(steps, step{"checkpoint_cycles", d.stepCycles})
 	var stopped error
 	for _, s := range steps {
 		if stopped != nil {
@@ -543,7 +563,7 @@ func (d *Driver) stepDescribe(ctx context.Context) error {
 }
 
 func (d *Driver) stepAPK(ctx context.Context) error {
-	up, e := d.API.UploadAPK(ctx, d.name("apk"), d.source.ID, d.Config.APK, d.Config.APKSHA256)
+	up, e := d.API.UploadAPK(ctx, d.name("apk"), d.source.ID, uploadName("probe"), d.Config.APK, d.Config.APKSHA256)
 	if e != nil {
 		d.fail("M6-02.apk_upload", "APK upload", e)
 		return errStop
@@ -565,9 +585,13 @@ func (d *Driver) stepAPK(ctx context.Context) error {
 }
 
 func (d *Driver) packagePresent(ctx context.Context, machine, id, scenario string) bool {
+	return d.packagePresentAs(ctx, machine, ProbePackage, id, scenario)
+}
+
+func (d *Driver) packagePresentAs(ctx context.Context, machine, pkg, id, scenario string) bool {
 	b := d.binding
 	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
-	return d.check(id, scenario, "third-party package list contains "+ProbePackage, e == nil && slices.Contains(res.Packages, ProbePackage), errText(e, func() string {
+	return d.check(id, scenario, "third-party package list contains "+pkg, e == nil && slices.Contains(res.Packages, pkg), errText(e, func() string {
 		if res == nil {
 			return ""
 		}
@@ -576,9 +600,13 @@ func (d *Driver) packagePresent(ctx context.Context, machine, id, scenario strin
 }
 
 func (d *Driver) launch(ctx context.Context, machine, id string) error {
+	return d.launchAs(ctx, machine, ProbePackage, id)
+}
+
+func (d *Driver) launchAs(ctx context.Context, machine, pkg, id string) error {
 	b := d.binding
-	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "launch", Binding: &b, Package: ProbePackage})
-	if !d.check(id, "APK launch", "ordinary launcher activity of "+ProbePackage, e == nil && res.Package == ProbePackage, errText(e, func() string {
+	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "launch", Binding: &b, Package: pkg})
+	if !d.check(id, "APK launch", "ordinary launcher activity of "+pkg, e == nil && res.Package == pkg, errText(e, func() string {
 		if res == nil {
 			return ""
 		}
@@ -658,6 +686,18 @@ func (d *Driver) exposure(ctx context.Context, m machines.Machine, id string) bo
 	return d.check(id, "ADB exposure", "ADB only on guest 127.0.0.1, firewall drops present, no guest NIC, no host ADB listener", len(bad) == 0, strings.Join(bad, "; "))
 }
 
+// privilege checks the G6.4 boundary: the privileged Android container is
+// visible only through the guest, and the node runs it only as a jailed,
+// seccomp-filtered, capability-free VMM under its per-VM identity.
+func (d *Driver) privilege(ctx context.Context, m machines.Machine, id string) bool {
+	x, e := d.Observer.Privilege(ctx, refOf(m))
+	if e != nil {
+		return d.fail(id, "privilege boundary", e)
+	}
+	bad := PrivilegeVerdict(x)
+	return d.check(id, "privilege boundary", "VMM jailed as per-VM UID/GID with seccomp 2 and no capabilities, alone in its helper cgroup, no NIC; no host container runtime or host process for the Android container; guest reports the privileged container", len(bad) == 0, strings.Join(bad, "; "))
+}
+
 func (d *Driver) stepNegatives(ctx context.Context) error {
 	for _, kind := range []string{"exec", "files", "terminals", "previews"} {
 		rejected, e := d.API.RawAccess(ctx, d.source.ID, kind)
@@ -685,6 +725,7 @@ func (d *Driver) stepNegatives(ctx context.Context) error {
 		d.check("M6-05.other_project_denied", "other-project denial", "non-member read and typed Android action are refused (403/404)", ok, observed)
 	}
 	d.exposure(ctx, d.source, "M6-05.adb_loopback_only")
+	d.privilege(ctx, d.source, "M6-05.privilege_inside_microvm")
 	if len(d.Config.ExternalADBTargets) == 0 {
 		d.check("M6-05.no_public_adb", "public ADB reachability", "at least one external vantage target configured", false, "none configured")
 	}
@@ -737,6 +778,11 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	d.check("M0-10.cold_new_boot", "cold restart", "new guest boot identity after stop/start", res.Binding.GuestBootID != previous.GuestBootID, res.Binding.GuestBootID)
 	if !d.packagePresent(ctx, d.source.ID, "M0-10.cold_package_retained", "app persistence across stop/start") {
 		return errStop
+	}
+	if d.Config.M604 != nil {
+		// Findings are recorded; the probe relaunch below brings the device
+		// back to a known foreground either way.
+		d.verifyDurable(ctx, d.source.ID, "cold")
 	}
 	if d.launch(ctx, d.source.ID, "M0-10.cold_relaunch") != nil {
 		return errStop
@@ -800,6 +846,9 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 			saved := d.binding
 			d.binding = res.Binding
 			d.packagePresent(ctx, fm.ID, "M6-03.fork_app_copied", "fork app persistence")
+			if d.Config.M604 != nil {
+				d.verifyDurable(ctx, fm.ID, "fork")
+			}
 			d.binding = saved
 			d.check("M6-03.fork_new_boot", "fork identifiers", "fork boots with its own guest boot identity", res.Binding.GuestBootID != saved.GuestBootID, res.Binding.GuestBootID)
 			d.check("M6-03.fork_container_identity_copied", "fork identifiers", "container identity copied as disclosed", res.Binding.ContainerID == saved.ContainerID, res.Binding.ContainerID)

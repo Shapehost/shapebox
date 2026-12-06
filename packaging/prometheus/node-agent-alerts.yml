@@ -146,6 +146,19 @@ groups:
           description: "A helper, jailer or VMM in the helper cgroup, or another host process, was OOM-killed in the last 15 minutes."
           runbook_url: docs/runbooks/alerts.md#agentscloudnodeoomkill
 
+      # OPS-10: the helper's fd count against its own soft RLIMIT_NOFILE. NaN
+      # (no reply, or a helper without the metrics route) never fires.
+      - alert: AgentsCloudNodeHelperFDsNearLimit
+        expr: agents_cloud_node_helper_open_fds > 0.9 * agents_cloud_node_helper_max_fds
+        for: 10m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The privileged helper is close to its open-file limit"
+          description: "The helper has had more than 90 % of its RLIMIT_NOFILE open for 10 minutes; at the limit, launches, relays and guest calls fail to open files or sockets."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodehelperfdsnearlimit
+
       - alert: AgentsCloudNodePublicationJournalRetireRefused
         expr: agents_cloud_node_publication_journal_records{record="retire_refused"} > 0
         for: 1h
@@ -167,6 +180,41 @@ groups:
           summary: "The node publication journal is near its 1,024-record limit"
           description: "{{ $value }} records; at 1,024 the node cannot journal another publication or cancellation."
           runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationjournal
+
+      # SEC-04: exported only with publication_bucket_check or
+      # require_bucket_versioning. 1 enabled, 0 not enabled, -1 unknown.
+      - alert: AgentsCloudNodePublicationBucketVersioningNotEnabled
+        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",control="versioning"} == 0
+        for: 15m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The publication bucket does not have versioning enabled"
+          description: "The provider reports versioning suspended or never enabled, so any bucket writer can delete or overwrite publications with no recoverable version."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+
+      - alert: AgentsCloudNodePublicationBucketObjectLockAbsent
+        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",control="object_lock"} == 0
+        for: 15m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The publication bucket has no object lock default retention"
+          description: "Object lock is off or has no default retention rule; publication objects carry no per-object retention, so nothing stops a writer from deleting versions."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+
+      - alert: AgentsCloudNodePublicationBucketProtectionUnknown
+        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent"} == -1
+        for: 2h
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The publication bucket {{ $labels.control }} configuration is not readable"
+          description: "The node could not read the bucket's {{ $labels.control }} configuration for two hours (missing read permission, unsupported provider operation or outage)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
 
       - alert: AgentsCloudNodeMetricsRefused
         expr: increase(agents_cloud_metrics_series_refused_total{job="agents-cloud-node-agent"}[1h]) > 0

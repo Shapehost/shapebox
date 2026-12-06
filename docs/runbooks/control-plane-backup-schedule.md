@@ -58,14 +58,31 @@ no credentials, URLs, key material or row data.
 
 ### 1. Scratch server role
 
-The restore check needs a PostgreSQL role that may create databases. Do not
-use the application role and do not use a superuser:
+The restore check needs a PostgreSQL role that may create databases, and
+nothing else. Do not use the application role and do not use a superuser:
 
 ```sql
 -- On the scratch server (the control-plane server itself is acceptable;
 -- the check only ever creates and drops its own random databases).
-CREATE ROLE agents_cloud_backup_verify LOGIN CREATEDB PASSWORD '<generated>';
+CREATE ROLE agents_cloud_backup_verify LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
 ```
+
+That is enough on a managed PostgreSQL service too (OPS-09, OPS-18). The role
+owns each scratch database it creates, which gives it everything the restore
+needs there. It drops that database `WITH (FORCE)` as its owner. The check
+runs the same privilege pre-flight as a real restore (see
+[managed PostgreSQL role](disaster-recovery.md#managed-postgresql-role)), so
+a passing check also proves the restore's statements apply as a
+non-superuser owner. A role without `CREATEDB` is refused before anything is
+created, with a typed `PrivilegeError`:
+`role "<role>" lacks CREATEDB on role, …; as an administrator run: ALTER
+ROLE "<role>" CREATEDB`. Before OPS-09 this failed at `CREATE DATABASE` with
+a misleading encoding-and-collation message.
+
+Scratch databases are created from `template0`, whose default `USAGE` on
+`plpgsql` for `PUBLIC` a service cannot remove. Tested with PostgreSQL 16.16 on
+the lab host only
+(`TestManagedRoleRestore`).
 
 The server needs the locale of the backed-up database (for example
 `en_US.utf8`); the check refuses otherwise. Write the URL of a maintenance
@@ -106,6 +123,7 @@ and bounds only). Unknown fields are refused.
   "verify_database_url_file": "/etc/agents-cloud/backup-verify.url",
   "encryption_key_file": "/etc/agents-cloud/backup.key",
   "metrics_textfile": "/var/lib/agents-cloud-backup-metrics/agents_cloud_backup.prom",
+  "custody_identity_file": "/etc/agents-cloud/custody-identity.json",
   "timeout": "1h",
   "retention": {
     "daily": 7,
@@ -121,10 +139,11 @@ and bounds only). Unknown fields are refused.
 |---|---|---|
 | `server_config` | yes | The installed control-plane configuration; its database URL and authority key files are read as the control plane reads them |
 | `backup_root` | yes | Existing `0700` directory owned by the job's user, outside any Git work tree. The shipped unit creates `/var/lib/agents-cloud-backup` |
-| `postgres_bin` | yes | Real, root-owned directory with `pg_dump` and `pg_restore`, at least the server's major version |
+| `postgres_bin` | yes | Real, root-owned directory with `pg_dump` and `pg_restore`, the same major version as the source server and the scratch server. The job refuses before writing anything if `pg_dump` is older than the source server, and its restore check refuses if `pg_restore` differs from the scratch server's major or is older than the backup's `pg_dump` (a PG 17 dump fails to restore into PG 16; [#710](https://github.com/ccycv/agents-cloud/pull/710) review). Rule and measurements: [disaster-recovery.md](disaster-recovery.md#backup-procedure), [`pgversion.go`](../../internal/cprecovery/pgversion.go) |
 | `verify_database_url_file` | yes | Scratch server URL file (above) |
 | `encryption_key_file` | no | Seal every verified entry |
 | `metrics_textfile` | no | `.prom` file for a node_exporter textfile collector; its directory must not be group/world writable |
+| `custody_identity_file` | no | The public `custody-identity.json` that `export-keys --identity-output` wrote for the newest key bundle, copied here by the custodian (owned by root or the job user, not group/world writable). See [key bundle check](#key-bundle-check) |
 | `timeout` | no | Whole-run limit, 1m–24h, default 1h |
 | `retention.daily`, `retention.weekly` | yes | See [retention](#retention); `daily` 1–366, `weekly` 0–520 |
 | `retention.max_total_bytes` | yes | Bound on the bytes of all entries, at least 1 GiB |
@@ -134,6 +153,57 @@ and bounds only). Unknown fields are refused.
 
 The values above are an example, not a recommendation: the retention
 policy is decision D-06.
+
+### Key bundle check
+
+The key bundle is not scheduled (see the table above), so nothing tells
+the operator when it stops matching. That happens after any change of the
+authority keys: a fenced restore, which makes fresh keys (OPS-05 K1), or a
+CA or execution-key rotation. From then on a takeover restore of every new
+backup refuses the newest bundle, and nobody finds out until a takeover is
+needed (OPS-05 K6, [design §4.4](../design/authority-key-rotation.md#44-takeover-and-backups-across-rotations)).
+
+```sh
+# By the custodian, with every key export:
+control-plane-recovery export-keys --config /etc/agents-cloud/server.json \
+  --wrapping-key /CUSTODY/wrapping.key --output /CUSTODY/keys-YYYYMMDD.bundle \
+  --identity-output /CUSTODY/custody-identity-YYYYMMDD.json
+# Copy the public identity (not the bundle) to the control-plane host:
+install -o root -g root -m 0644 custody-identity-YYYYMMDD.json /etc/agents-cloud/custody-identity.json
+```
+
+The identity file holds no key material. It holds the bundle's public
+header (key fingerprints, source origin, wrapping-key ID, creation time) and
+the bundle file's SHA-256. With `custody_identity_file` set, every run that
+produces a verified entry compares the key identity recorded in that
+entry's manifest with the file. It uses the same comparison a takeover
+makes when it opens the bundle: the node CA certificate hash and the
+execution public key. The result goes into `status.json` as
+`key_identity.result`:
+
+| Result | Meaning | Run exit |
+|---|---|---|
+| `exported` | The bundle holds this entry's keys | 0 |
+| `unexported` | It does not (`key_identity_unexported`): export the keys again and replace the file | non-zero; the verified entry is kept and counted |
+| `unavailable` | The file could not be read or is malformed (`custody_identity_unavailable: …`) | non-zero; the verified entry is kept |
+| `skipped` | The run produced no verified entry, so nothing was compared | non-zero (the run itself failed) |
+
+An `unexported` or `unavailable` run is still a verified run for
+retention: it ranks its entry and deletes older entries on the usual
+schedule. Those older entries are the ones the existing bundle can still
+restore by takeover, so export the keys again before `retention.daily`
+days pass. Fenced restores never need a bundle.
+
+The textfile carries `agents_cloud_backup_key_identity_check_configured`
+and `agents_cloud_backup_key_identity_unexported`, and
+[`AgentsCloudBackupKeyIdentityUnexported`](alerts.md#agentscloudbackupkeyidentityunexported)
+fires on the second. Without the setting, `status.json` has no
+`key_identity` and both gauges read 0. A release without this setting refuses a schedule
+configuration that names it, because unknown fields are refused: that run
+takes no backup at all, writes no status or textfile, and
+`AgentsCloudBackupNotRunning` and `AgentsCloudBackupStale` fire after 26 hours. Update
+the release before you add the field, and remove the field before you roll
+the control-plane host back to a release without it.
 
 ### 4. Install the units
 

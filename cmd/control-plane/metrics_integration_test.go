@@ -140,6 +140,16 @@ func TestControlPlaneCollectorsAgainstPostgreSQL(t *testing.T) {
 			t.Fatalf("missing %q:\n%s", want, out)
 		}
 	}
+	// OPS-12 O1: both retention tables are sized from the catalog; neither
+	// has been analyzed, so there is no row estimate yet (not a 0).
+	for _, table := range machines.RetentionTables {
+		if !strings.Contains(out, `agents_cloud_database_table_bytes{table="`+table+`"} `) {
+			t.Fatalf("no size for %s:\n%s", table, out)
+		}
+	}
+	if strings.Contains(out, `agents_cloud_database_table_rows_estimated{`) || strings.Contains(out, `table="other"`) || !strings.Contains(out, "agents_cloud_outbox_alert_table_bytes NaN\n") {
+		t.Fatalf("retention gauges before ANALYZE:\n%s", out)
+	}
 	// The first refresh only initialises the transition cursor; a settled
 	// transition recorded after it becomes a step observation.
 	if _, err := db.ExecContext(ctx, `UPDATE operations SET created_at=clock_timestamp()-interval '90 seconds' WHERE id=repeat('2',32)`); err != nil {

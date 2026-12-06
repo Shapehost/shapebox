@@ -49,6 +49,12 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) > 0 && provisioningCommand(args[0]) {
 		return userProvisioningCommand(args, input, out)
 	}
+	if len(args) > 0 && args[0] == "node-ca-rotation" {
+		return userNodeCARotationCommand(args, out)
+	}
+	if len(args) > 0 && args[0] == "publication-holder" {
+		return userPublicationHolderCommand(args, out)
+	}
 	if len(args) > 0 && (args[0] == "node-revoke" || args[0] == "enrollment-ticket-cancel" || args[0] == "certificate-recovery-cancel") {
 		return userNodeAdminCommand(args, out)
 	}
@@ -62,7 +68,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userCertificateRecoveryCommand(args, out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: vmctl user checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|project-create|member-set|member-remove|nodes|node-maintenance-plan|node-maintenance-set|node-revoke|artifact-policies|enrollment-ticket|enrollment-ticket-cancel|certificate-recovery-ticket|certificate-recovery-cancel|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|exec-job-start|exec-job-status|exec-job-cancel|exec-job-wait|file-upload|file-download|file-transfer|file-cancel|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort|publication-delete|publication-delete-revoke|publication-retention|publication-collection-reassign [flags]")
+		return errors.New("usage: vmctl user checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|user-disable|project-create|member-set|member-remove|nodes|node-maintenance-plan|node-maintenance-set|node-revoke|node-ca-rotation|publication-holder|artifact-policies|enrollment-ticket|enrollment-ticket-cancel|certificate-recovery-ticket|certificate-recovery-cancel|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|exec-job-start|exec-job-status|exec-job-cancel|exec-job-wait|file-upload|file-download|file-transfer|file-cancel|android-install|android-operation|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort|publication-delete|publication-delete-revoke|publication-retention|publication-collection-reassign [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
@@ -70,6 +76,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	}
 	if action == "file-upload" || action == "file-download" || action == "file-transfer" || action == "file-cancel" {
 		return userFileStreamCommand(args, out)
+	}
+	if isAndroidUserAction(action) {
+		return userAndroidCommand(args, out)
 	}
 	if action == "file-put" || action == "file-get" || action == "file-result" {
 		return userFileCommand(args, out)
@@ -331,7 +340,11 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		if e != nil {
 			return e
 		}
-		return print(data)
+		if e = print(data); e != nil {
+			return e
+		}
+		printForkDisclosure(action, data)
+		return nil
 	}
 }
 

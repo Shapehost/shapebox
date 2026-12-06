@@ -241,6 +241,9 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 		if suspended, err := suspendedLookup(e, commands[id]); suspended {
 			continue
 		} else if err != nil {
+			// INS-40: a helper 409 with a typed VMM exit class is reported
+			// once to the CP as evidence; the failure stands either way.
+			c.reportVMMExit(ctx, commands[id], err)
 			failures = append(failures, err)
 			continue
 		}
@@ -252,5 +255,6 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 			continue
 		}
 	}
+	c.pruneVMMExits(commands)
 	return errors.Join(failures...)
 }

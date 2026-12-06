@@ -165,9 +165,15 @@ var alertExpr = regexp.MustCompile(`^([a-z_]+) (<|==) ([0-9]+(?: \* [0-9]+)*)$`)
 
 func authorityAlertsFiring(t *testing.T, rules []rulecheck.Rule, values map[string]float64) []string {
 	t.Helper()
+	return alertsFiring(t, rules, values, "AgentsCloudNodeCA")
+}
+
+// alertsFiring evaluates the rules whose name starts with prefix.
+func alertsFiring(t *testing.T, rules []rulecheck.Rule, values map[string]float64, prefix string) []string {
+	t.Helper()
 	var firing []string
 	for _, r := range rules {
-		if !strings.HasPrefix(r.Alert, "AgentsCloudNodeCA") {
+		if !strings.HasPrefix(r.Alert, prefix) {
 			continue
 		}
 		m := alertExpr.FindStringSubmatch(strings.TrimSpace(r.Expr))

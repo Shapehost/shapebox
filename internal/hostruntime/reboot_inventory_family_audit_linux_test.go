@@ -19,35 +19,38 @@ import (
 // means accepted by an adapter; any other value is the exact refusal reason
 // for that family directory.
 var rebootInventoryOwnerFamilyAudit = map[string]string{
-	"persistent":                    "",
-	"persistent-ownership":          "",
-	"persistent-lineage":            "",
-	"persistent-checkpoints":        "",
-	"persistent-disks":              "",
-	persistentShutdownFamily:        "",
-	tenantNetworkReleasedFamily:     "",
-	persistentRecoveryFamily:        "",
-	"checkpoint-artifacts":          "",
-	"checkpoint-captures":           "",
-	"checkpoint-collections":        "",
-	"checkpoint-cleanup-files":      "",
-	"guest-exec":                    "",
-	"guest-exec-jobs":               "",
-	execRetirementFamily:            "",
-	fleetRetiredRouteFamily:         "",
-	resumeRetirementFamily:          "",
-	resumeQuarantineFamily:          "",
-	resumeDisposalFamily:            "",
-	resumeRetirementRefusalFamily:   "",
-	ordinaryRecoveryFamily:          "",
-	ordinaryDisposalFamily:          "",
-	ordinaryQuarantineFamily:        "",
-	ordinaryCleanupFamily:           "",
-	persistentDeletionFamily:        RecoveryRefusalDeletedOwnerHistory,
-	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
-	"guest-files":                   RecoveryRefusalGuestFileHistory,
-	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
-	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	"persistent":                  "",
+	"persistent-ownership":        "",
+	"persistent-lineage":          "",
+	"persistent-checkpoints":      "",
+	"persistent-disks":            "",
+	persistentShutdownFamily:      "",
+	tenantNetworkReleasedFamily:   "",
+	persistentRecoveryFamily:      "",
+	"checkpoint-artifacts":        "",
+	"checkpoint-captures":         "",
+	"checkpoint-collections":      "",
+	"checkpoint-cleanup-files":    "",
+	"guest-exec":                  "",
+	"guest-exec-jobs":             "",
+	execRetirementFamily:          "",
+	guestFileFamily:               "",
+	fleetRetiredRouteFamily:       "",
+	resumeRetirementFamily:        "",
+	resumeQuarantineFamily:        "",
+	resumeDisposalFamily:          "",
+	resumeRetirementRefusalFamily: "",
+	ordinaryRecoveryFamily:        "",
+	ordinaryDisposalFamily:        "",
+	ordinaryQuarantineFamily:      "",
+	ordinaryCleanupFamily:         "",
+	// A completed machine delete (CKP-99, CKP-06 D1).
+	persistentDeletionFamily: "",
+	// The restricted warm resume's rebind journal (CKP-06 N2).
+	"checkpoint-network":  "",
+	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
+	// The per-owner import allocation journal (CKP-06 R1).
+	importAllocationFamily: "",
 	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery
 	// families wait for CKP-10 Q6, checkpoint-deletions for a
 	// checkpoint-deleted owner class.
@@ -56,6 +59,13 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"checkpoint-cold-disposal":           RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-contained-recovery": RecoveryRefusalColdRecoveryHistory,
+	// Owner-root record files (CKP-06 A0): the snapshot restore and
+	// publication import markers, accepted by slice R1.
+	restoreMarkerName:         "",
+	restorePreparedMarkerName: "",
+	importMarkerName:          "",
+	importPreparedMarkerName:  "",
+	importDisksMarkerName:     "",
 }
 
 // rebootInventoryOwnerFamilyRefusal is the reason the walker gives an owner
@@ -64,8 +74,6 @@ func rebootInventoryOwnerFamilyRefusal(family string) string {
 	switch {
 	case inventoryTransitionFamily(family):
 		return RecoveryRefusalTransitionHistory
-	case family == persistentDeletionFamily:
-		return RecoveryRefusalDeletedOwnerHistory
 	case family == checkpointCleanupFamily:
 		return RecoveryRefusalCheckpointCleanupHistory
 	case inventoryColdRecoveryFamily(family):
@@ -81,12 +89,16 @@ var rebootInventoryRootContextAudit = map[string]string{
 	"fleet":                         "",
 	"persistent-network":            "",
 	"qualification":                 "",
-	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
-	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
-	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
+	"runtime-base-profile.json":     "",
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
+	// The owner-bound restore references (CKP-06 R1).
+	snapshotRestoreDirectory: "",
+	// The node-held artifact class (CKP-06 S1).
+	"paired-snapshots":          "",
+	"snapshot-exports":          "",
+	"publication-import-aborts": "",
+	// Accepted as unbound root context (CKP-06 P1).
+	"qualification-provenance": "",
 	// The legacy single-manager smoke journal (fence.go, journal.go).
 	"operations": "unsupported_root_context",
 	"runs":       "unsupported_root_context",
@@ -96,6 +108,12 @@ var rebootInventoryRootContextAudit = map[string]string{
 // directories under an owner or the root.
 var rebootInventoryNonFamilyLiterals = map[string]string{
 	"quarantine-source": "durableSyncDir label of a quarantine source parent",
+	// A false match since #802: the scan resolves the identifier of
+	// Mkdirat(statefd, key, 0700) in reboot_collection_linux.go (a
+	// function-local key) through the unrelated route-kind assignment
+	// key = "guest" in network_pool_restore_linux.go (inspectHeldPersistentNetwork). It names
+	// no directory.
+	"guest": "route-kind key of the held network's route check, matched through an unrelated local identifier",
 }
 
 // TestRebootInventoryFamilyAuditCoversWriters scans the runtime sources for
@@ -108,6 +126,10 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := regexp.MustCompile(`(?:Workspace|workspace|target|source), "([a-z][a-z0-9-]*)"`)
+	// A record file written directly into a workspace (an owner's
+	// fleet/<owner>/ or the registered root) is a family of its own: the
+	// walk meets it at the same depth as a family directory (CKP-06 A0).
+	joinedFile := regexp.MustCompile(`(?:Workspace|workspace), "([a-z][a-z0-9-]*\.json)"`)
 	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+), "([a-z][a-z0-9-]*)"`)
 	// A family named by a constant (fleetRetiredRouteFamily,
 	// tenantNetworkReleasedFamily, ...) is joined by identifier, so the
@@ -128,7 +150,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, re := range []*regexp.Regexp{joined, made} {
+		for _, re := range []*regexp.Regexp{joined, joinedFile, made} {
 			for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
 				found[m[1]] = true
 			}
@@ -155,7 +177,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 
 		}
 	}
-	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily} {
+	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily, "restore-prepared.json", "publication-import-prepared.json"} {
 		if !found[family] {
 			t.Errorf("constant-named family %s not found by the source scan", family)
 		}
@@ -221,7 +243,13 @@ func TestRebootInventoryRefusesUnadaptedFamiliesByName(t *testing.T) {
 				t.Fatal("baseline refused", e)
 			}
 			relative := strings.ReplaceAll(p.relative, "%", owner)
-			if e := os.Mkdir(filepath.Join(q.FleetProfile.Workspace, relative), 0700); e != nil {
+			if strings.HasSuffix(relative, ".json") {
+				// A record-file family: a well-formed root-owned record,
+				// refused by name before it is read.
+				if e := os.WriteFile(filepath.Join(q.FleetProfile.Workspace, relative), []byte("{}"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			} else if e := os.Mkdir(filepath.Join(q.FleetProfile.Workspace, relative), 0700); e != nil {
 				t.Fatal(e)
 			}
 			_, e := InspectRecoveryInventory(context.Background(), q)

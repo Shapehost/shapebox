@@ -36,6 +36,7 @@ func TestClaimedResumeRetirementRetryAccounting(t *testing.T) {
 	if e != nil || !replayed || same.ResumeRetirementCommand.SHA256() != r.ResumeRetirementCommand.SHA256() {
 		t.Fatal("admission replay", e)
 	}
+	wantOperatorAdmissions(t, ctx, db, "machine.checkpoint.resume-retire", "admin", true)
 	if _, _, e = s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire", expected, strings.Repeat("f", 64), pin); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed provenance replay", e)
 	}

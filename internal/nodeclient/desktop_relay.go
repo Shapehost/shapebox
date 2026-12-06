@@ -43,6 +43,7 @@ func (c *Client) desktopRelayOnce(parent context.Context, link relayLink) error 
 	if e != nil {
 		return desktoprelay.ErrUnavailable
 	}
+	countRelayTraffic(transport, RelayDesktop)
 	defer transport.CloseIdleConnections()
 	if helpers.Discover == nil || helpers.Open == nil || helpers.Renew == nil {
 		return desktoprelay.ErrUnavailable

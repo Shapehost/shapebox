@@ -161,6 +161,10 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		h.serveCheckpointRecovery(w, r)
 		return
 	}
+	if r.URL.Path == checkpointPrefix+"suspend-recovery-probe" {
+		h.serveSuspendRecoveryProbe(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"cleanup" || r.URL.Path == checkpointPrefix+"cleanup-lookup" {
 		h.serveCheckpointCleanup(w, r)
 		return
@@ -216,11 +220,22 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		}
 		ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 		defer cancel()
+		var timing hostruntime.SuspendTiming
+		ctx = hostruntime.WithSuspendTimingObserver(ctx, func(t hostruntime.SuspendTiming) { timing = t })
 		result, err := manager.Suspend(ctx, c)
 		if err != nil || !result.ValidFor(c) {
+			// CKP-105 follow-up S1: the typed cause (its stage, or the
+			// intent_retained refusal) also rides on the 409 as the optional
+			// cause header, so the node can report it and stop retrying a
+			// suspend that cannot succeed. Status and body are unchanged.
+			cause := hostruntime.CheckpointSuspendFailureCause(err)
+			logCheckpointSuspendFailure(c, cause)
+			logCheckpointSuspendTiming(c, timing, false)
+			setFailureCause(w, cause)
 			unavailable()
 			return
 		}
+		logCheckpointSuspendTiming(c, timing, true)
 		write(result)
 	case "resume":
 		var in RuntimeCheckpointResumeRequest

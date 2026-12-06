@@ -390,3 +390,45 @@ func TestFamiliesListsEveryRegisteredFamily(t *testing.T) {
 		t.Fatal("Families exposed internal label storage")
 	}
 }
+
+// AddBucketed merges counts kept elsewhere into the same layout, and refuses
+// a different layout or an invalid sum without changing anything (OPS-10).
+func TestHistogramAddBucketed(t *testing.T) {
+	r := NewRegistry(8)
+	h := r.MustHistogram(Opts{Name: "test_stage_seconds", Help: "h"}, []float64{1, 2})
+	s := h.With()
+	s.Observe(0.5)
+	if !s.AddBucketed([]uint64{1, 2}, 3, 9.5) {
+		t.Fatal("matching layout refused")
+	}
+	for _, bad := range []struct {
+		counts []uint64
+		sum    float64
+	}{{[]uint64{1}, 1}, {[]uint64{1, 2, 3}, 1}, {[]uint64{1, 1}, math.NaN()}, {[]uint64{1, 1}, math.Inf(1)}, {[]uint64{1, 1}, -1}} {
+		if s.AddBucketed(bad.counts, 1, bad.sum) {
+			t.Fatalf("accepted %v %v", bad.counts, bad.sum)
+		}
+	}
+	var nilHist *Histogram
+	if nilHist.AddBucketed([]uint64{0, 0}, 0, 0) {
+		t.Fatal("nil histogram accepted")
+	}
+	out := render(t, r)
+	for _, want := range []string{
+		`test_stage_seconds_bucket{le="1"} 2`,
+		`test_stage_seconds_bucket{le="2"} 4`,
+		`test_stage_seconds_bucket{le="+Inf"} 7`,
+		`test_stage_seconds_sum 10`,
+		`test_stage_seconds_count 7`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	if got := h.Buckets(); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("buckets %v", got)
+	}
+	if v := OpenFDs(); !(v > 0) {
+		t.Fatalf("open fds %v", v)
+	}
+}

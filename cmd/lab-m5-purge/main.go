@@ -1,9 +1,10 @@
 // Command lab-m5-purge is the one-run, allowlisted purge of the secret files
 // that an M5 teardown (internal/m3teardown revision r4) archived on lab02
-// (M5-H9 = archive then purge): the M-A and M-B abandon teardowns ("m-a",
-// "m-b") and, once its values are pinned, the W6 teardown of the REV_S3
-// reinstall ("w6"). See internal/m5purge and
-// docs/runbooks/m5-lab02-installed-transition.md, section "M5-H9: purge of
+// (M5-H9 = archive then purge): the M-A, M-B, M-C and M-D abandon
+// teardowns ("m-a", "m-b", "m-c": M-C on r4's accept-loss route, with no
+// lab filesystem archive; "m-d", with two required lab files) and, once its
+// values are pinned, the W6 teardown of the REV_S5 reinstall ("w6"). See
+// internal/m5purge and docs/runbooks/m5-lab02-installed-transition.md, section "M5-H9: purge of
 // the archived secrets".
 package main
 
@@ -132,25 +133,7 @@ func run(args []string, out io.Writer, production func(*m5purge.Teardown) *m5pur
 		for _, r := range p.Removals {
 			rows = append(rows, row(r))
 		}
-		type anchorRow struct {
-			Path   string `json:"path"`
-			FS     string `json:"filesystem"`
-			Paths  int    `json:"paths"`
-			SHA256 string `json:"inventory_sha256"`
-		}
-		var as []anchorRow
-		for _, a := range p.Anchors {
-			fs := "ext4"
-			if a.FSType == m5purge.FSXFS {
-				fs = "xfs"
-			}
-			as = append(as, anchorRow{a.Path, fs, a.Paths, a.InventorySHA256})
-		}
-		return enc.Encode(map[string]any{
-			"installation": p.Installation, "plan": env.Teardown.StateDir() + "/plan.json", "plan_sha256": sha, "plan_boot_id": p.PlanBootID,
-			"teardown": p.Teardown, "removals": rows, "removal_count": len(rows), "kept_secret_like_names": p.KeptSecretLike,
-			"kept_guest_data": p.KeptGuestData, "anchors": as, "retained_anchors": p.Retained, "teardown_state_paths": len(p.TeardownState), "applied": false,
-		})
+		return enc.Encode(planSummary(env.Teardown, sha, p, rows))
 	case "apply":
 		if err := only("plan-sha256"); err != nil {
 			return err
@@ -190,6 +173,34 @@ func run(args []string, out io.Writer, production func(*m5purge.Teardown) *m5pur
 		})
 	}
 	return errors.New("unknown mode")
+}
+
+// planSummary is the JSON plan prints after the allowlist lines.
+func planSummary(t *m5purge.Teardown, sha string, p *m5purge.Plan, rows []removalRow) map[string]any {
+	type anchorRow struct {
+		Path   string `json:"path"`
+		FS     string `json:"filesystem"`
+		Paths  int    `json:"paths"`
+		SHA256 string `json:"inventory_sha256"`
+	}
+	var as []anchorRow
+	for _, a := range p.Anchors {
+		fs := "ext4"
+		if a.FSType == m5purge.FSXFS {
+			fs = "xfs"
+		}
+		as = append(as, anchorRow{a.Path, fs, a.Paths, a.InventorySHA256})
+	}
+	out := map[string]any{
+		"installation": p.Installation, "plan": t.StateDir() + "/plan.json", "plan_sha256": sha, "plan_boot_id": p.PlanBootID,
+		"teardown": p.Teardown, "removals": rows, "removal_count": len(rows), "kept_secret_like_names": p.KeptSecretLike,
+		"kept_guest_data": p.KeptGuestData, "anchors": as, "retained_anchors": p.Retained, "teardown_state_paths": len(p.TeardownState), "applied": false,
+	}
+	if len(p.RequiredLabFiles) != 0 {
+		// m-d: the required lab files, present as plan observed them.
+		out["required_lab_files"] = p.RequiredLabFiles
+	}
+	return out
 }
 
 func teardownNames() []string {

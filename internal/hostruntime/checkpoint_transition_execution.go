@@ -97,9 +97,22 @@ func transitionNetworkResumeValid(c TransitionResumeCommand, e Evidence) bool {
 	if p == nil || c.Manifest.Network == nil || !e.NetworkRebind || !persistentNetworkPassed(e.Network) {
 		return false
 	}
-	s, q, source := p.Stage, p.Request, c.Manifest.Network
+	return transitionNetworkProofValid(c, *p)
+}
+
+// transitionNetworkRequestValid is checkpointNetworkRequestValid for a
+// transition resume: the request the launch journals in checkpoint-network
+// before its spawn (prepareCheckpointNetwork).
+func transitionNetworkRequestValid(c TransitionResumeCommand, s PersistentNetworkStage, q guestprotocol.NetworkRebindRequest) bool {
+	source := c.Manifest.Network
+	if source == nil {
+		return false
+	}
 	target := guestprotocol.NetworkConfig{Slot: q.TargetConfig.Slot, GuestCIDR: s.Config.GuestCIDR, Gateway: s.Config.Gateway, MAC: s.Config.MAC, GatewayMAC: s.GatewayMAC}
-	return p.Version == 1 && s.Version == 1 && s.OperationID == c.Identity.OperationID && digestPattern.MatchString(s.ClaimSHA256) && q.Valid() && q.ResumeOperationID == c.Identity.OperationID && q.ResumeCommandSHA256 == c.SHA256() && q.RuntimeID == c.Identity.OperationID && q.GuestBootID == c.Manifest.Source.GuestBootID && q.AgentEpoch == source.AgentEpoch && q.Generation == source.RebindSequence+1 && q.SourceConfig == source.Config && q.TargetConfig == target && s.Config == persistentPoolAddresses(q.TargetConfig.Slot).PersistentNetworkConfig && q.ClaimSHA256 == s.ClaimSHA256 && p.Acknowledgement.ValidateFor(q) == nil && p.Acknowledgement.Observed.IfIndex == source.IfIndex && p.Activation.Version == 1 && p.Activation.Stage == s
+	return s.Version == 1 && s.OperationID == c.Identity.OperationID && digestPattern.MatchString(s.ClaimSHA256) && q.Valid() && q.ResumeOperationID == c.Identity.OperationID && q.ResumeCommandSHA256 == c.SHA256() && q.RuntimeID == c.Identity.OperationID && q.GuestBootID == c.Manifest.Source.GuestBootID && q.AgentEpoch == source.AgentEpoch && q.Generation == source.RebindSequence+1 && q.SourceConfig == source.Config && q.TargetConfig == target && s.Config == persistentPoolAddresses(q.TargetConfig.Slot).PersistentNetworkConfig && q.ClaimSHA256 == s.ClaimSHA256
+}
+func transitionNetworkProofValid(c TransitionResumeCommand, p CheckpointNetworkEvidence) bool {
+	return p.Version == 1 && transitionNetworkRequestValid(c, p.Stage, p.Request) && p.Acknowledgement.ValidateFor(p.Request) == nil && p.Acknowledgement.Observed.IfIndex == c.Manifest.Network.IfIndex && p.Activation.Version == 1 && p.Activation.Stage == p.Stage
 }
 
 func (r TransitionResumeResult) ValidForExecution(e TransitionResumeExecution) bool {

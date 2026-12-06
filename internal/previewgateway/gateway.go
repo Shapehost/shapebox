@@ -4,6 +4,7 @@ package previewgateway
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -79,12 +81,56 @@ func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *prev
 type busyError struct{ scope streamlimit.Scope }
 
 func (e busyError) Error() string { return "preview capacity: " + string(e.scope) }
-func security(w http.ResponseWriter) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+
+// hsts is host-only (no includeSubDomains, no preload): it pins HTTPS for the
+// one route host and says nothing about the preview base or its siblings.
+// Whether to preload the base is an operator decision (SEC-08,
+// docs/runbooks/preview-domain.md).
+const hsts = "max-age=31536000"
+
+// securityHeaders are the gateway's own answer headers. Every answer carries
+// exactly one value of each, and it is the gateway's: no guest value
+// survives, so a guest can neither widen nor remove them, and a doubled
+// Cross-Origin-Opener-Policy (which does not parse) cannot occur (BRW-82).
+var securityHeaders = [...][2]string{
+	{"Strict-Transport-Security", hsts},
+	{"Cache-Control", "no-store"},
+	{"Referrer-Policy", "no-referrer"},
+	{"X-Content-Type-Options", "nosniff"},
+	{"Cross-Origin-Opener-Policy", "same-origin"},
 }
+
+func security(w http.ResponseWriter) { securityHeader(w.Header()) }
+
+// ErrServerName refuses a TLS handshake whose server name is not a route host.
+var ErrServerName = errors.New("preview TLS server name is not a route host")
+
+// TLSConfig is the preview listener's TLS configuration. The certificate is
+// offered only to a ClientHello whose server name is exactly one route host
+// of the policy: a missing server name, an IP address, the bare preview base,
+// the dashboard host or any other name fails the handshake before any HTTP
+// request exists (SEC-08). A resumed TLS 1.3 handshake skips certificate
+// selection, so VerifyConnection checks the server name again for every
+// handshake, resumed or not. ServeHTTP checks the same binding again. Each
+// handshake takes the pair certs serves at that moment, so a reload reaches
+// new connections without a restart (SEC-74).
+func TLSConfig(p previeworigin.Policy, certs *Certificates) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if !p.IsRouteHost(hello.ServerName) {
+			return nil, ErrServerName
+		}
+		if cert := certs.Current(); cert != nil {
+			return cert, nil
+		}
+		return nil, errNoCertificate
+	}, VerifyConnection: func(state tls.ConnectionState) error {
+		if !p.IsRouteHost(state.ServerName) {
+			return ErrServerName
+		}
+		return nil
+	}}
+}
+
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	security(w)
 	host, err := g.policy.RequestHost(r.Host)
@@ -93,7 +139,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin, _ := g.policy.OriginForHost(host)
-	if r.TLS.ServerName != "" && r.TLS.ServerName != host {
+	// The TLS server name must be present and name exactly this route host.
+	// 421 (Misdirected Request) is also what a browser needs when it reuses
+	// an HTTP/2 connection for another route host covered by the wildcard
+	// certificate: it retries on a fresh connection with the right SNI.
+	if r.TLS.ServerName != host {
 		http.Error(w, "invalid preview host", 421)
 		return
 	}
@@ -203,19 +253,73 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := sanitizeResponse(response); err != nil {
 			return err
 		}
+		// Set replaces every guest value of these names.
 		securityHeader(response.Header)
+		// A trailer the guest announces is announced to the browser, and
+		// net/http then sends the header map's value of that name, the
+		// gateway's own, a second time as a trailer.
+		dropSecurityHeaders(response.Trailer)
+		if response.StatusCode != http.StatusSwitchingProtocols {
+			// An upgrade's body is the connection itself and has no trailers.
+			response.Body = scrubTrailers{response.Body, response}
+		}
 		return nil
 	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 		security(w)
 		http.Error(w, "preview upstream unavailable", 502)
 	}}
-	proxy.ServeHTTP(w, r)
+	// ReverseProxy adds the answer's headers to the writer's, so the copy set
+	// above would go out beside the one ModifyResponse sets on the answer
+	// (BRW-82). From here on, ModifyResponse (every proxied answer, 101
+	// included) and ErrorHandler (every proxy failure) set the only copy.
+	dropSecurityHeaders(w.Header())
+	proxy.ServeHTTP(noInformational{w}, r)
 }
+
+// scrubTrailers drops guest trailer fields named like a security header that
+// the guest did not announce. The transport fills Response.Trailer only once
+// the body has been read to its end, and ReverseProxy forwards the trailers
+// after closing the body, so Close is the last point before they reach the
+// writer.
+type scrubTrailers struct {
+	io.ReadCloser
+	response *http.Response
+}
+
+func (s scrubTrailers) Close() error {
+	err := s.ReadCloser.Close()
+	dropSecurityHeaders(s.response.Trailer)
+	return err
+}
+
+// noInformational drops the guest's informational (1xx) answers, such as 103
+// Early Hints. httputil.ReverseProxy copies a 1xx answer's headers to the
+// client before ModifyResponse runs, so a forwarded 1xx would carry a guest
+// Set-Cookie, Clear-Site-Data or Alt-Svc past sanitizeResponse. The headers
+// the proxy copied for the dropped answer are cleared, so none of them can
+// reach the final response either. 101 is not an informational answer here:
+// the proxy hands an upgrade over after ModifyResponse.
+type noInformational struct{ http.ResponseWriter }
+
+func (w noInformational) WriteHeader(code int) {
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		clear(w.ResponseWriter.Header())
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach Flush and Hijack.
+func (w noInformational) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func securityHeader(h http.Header) {
-	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	for _, kv := range securityHeaders {
+		h.Set(kv[0], kv[1])
+	}
+}
+func dropSecurityHeaders(h http.Header) {
+	for _, kv := range securityHeaders {
+		h.Del(kv[0])
+	}
 }
 func stripRequest(h http.Header) {
 	for k := range h {
@@ -236,7 +340,7 @@ func stripRequest(h http.Header) {
 func sanitizeResponse(r *http.Response) error {
 	for _, raw := range r.Header.Values("Set-Cookie") {
 		c, e := http.ParseSetCookie(raw)
-		if e != nil || c.Domain != "" || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
+		if e != nil || c.Domain != "" || setCookieDomain(raw) || strings.HasPrefix(strings.ToLower(c.Name), "__host-agents-") || strings.HasPrefix(strings.ToLower(c.Name), "agents-cloud") {
 			return errUnavailable
 		}
 	}
@@ -244,6 +348,22 @@ func sanitizeResponse(r *http.Response) error {
 		r.Header.Del(key)
 	}
 	return nil
+}
+
+// setCookieDomain reports whether a browser would read a Domain attribute
+// in a Set-Cookie value. Browsers trim whitespace around attribute names and
+// values (RFC 6265 section 5.2); http.ParseSetCookie does not, and files
+// "domain = x" as an unparsed attribute, so its Domain stays empty
+// (SEC-77, found by FuzzSanitizeResponse).
+func setCookieDomain(raw string) bool {
+	attributes := strings.Split(raw, ";")
+	for _, attribute := range attributes[1:] {
+		name, value, _ := strings.Cut(attribute, "=")
+		if strings.EqualFold(strings.TrimSpace(name), "domain") && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 func (g *Gateway) bootstrap(w http.ResponseWriter, r *http.Request, host string) {
 	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != g.policy.DashboardOrigin()) || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {

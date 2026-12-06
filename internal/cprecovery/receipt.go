@@ -106,6 +106,9 @@ func LoadReceipt(path string) (Receipt, error) {
 	if r.Fencing == nil || r.Artifacts == nil || len(r.Artifacts.Failures) != 0 || r.Artifacts.Verified != r.Artifacts.References {
 		return Receipt{}, errStartup
 	}
+	if !r.Keys.spkiWellFormed() || (r.SourceKeys != nil && !r.SourceKeys.spkiWellFormed()) {
+		return Receipt{}, errStartup
+	}
 	if r.Format == receiptFormat {
 		if r.SourceKeys != nil || r.SourceExecutionKey != "" {
 			return Receipt{}, errStartup
@@ -126,9 +129,34 @@ func (k KeyIdentity) sameComponents(o KeyIdentity) bool {
 	return (k.NodeCACertSHA256 != "") == (o.NodeCACertSHA256 != "") && (k.ExecutionSigningPublicKey != "") == (o.ExecutionSigningPublicKey != "")
 }
 
-// sharesKey reports whether any configured key of k is also a key of o.
+// sharesKey reports whether any configured key of k is also a key of o: the
+// same CA certificate, a CA certificate for the same key (when both record
+// the CA key identity), or the same execution key. An identity written
+// before node_ca_spki_sha256 existed is compared by certificate hash only, so
+// a CA re-signed with its key is not recognised (OPS-05 K6 residual).
 func (k KeyIdentity) sharesKey(o KeyIdentity) bool {
-	return (k.NodeCACertSHA256 != "" && k.NodeCACertSHA256 == o.NodeCACertSHA256) || (k.ExecutionSigningPublicKey != "" && k.ExecutionSigningPublicKey == o.ExecutionSigningPublicKey)
+	return (k.NodeCACertSHA256 != "" && k.NodeCACertSHA256 == o.NodeCACertSHA256) ||
+		(k.NodeCASPKISHA256 != "" && k.NodeCASPKISHA256 == o.NodeCASPKISHA256) ||
+		(k.ExecutionSigningPublicKey != "" && k.ExecutionSigningPublicKey == o.ExecutionSigningPublicKey)
+}
+
+// spkiWellFormed requires an optional CA key identity to be a SHA-256 and to
+// belong to a recorded CA certificate.
+func (k KeyIdentity) spkiWellFormed() bool {
+	return k.NodeCASPKISHA256 == "" || (hex64.MatchString(k.NodeCASPKISHA256) && k.NodeCACertSHA256 != "")
+}
+
+// loadedCA derives the public identity of a node CA the control plane loaded.
+func loadedCA(certPEM []byte) (KeyIdentity, error) {
+	cert, err := caCertificate(certPEM)
+	if err != nil {
+		return KeyIdentity{}, err
+	}
+	spki, err := caKeyIdentity(cert)
+	if err != nil {
+		return KeyIdentity{}, err
+	}
+	return KeyIdentity{NodeCACertSHA256: sha256Hex(cert.Raw), NodeCASPKISHA256: spki}, nil
 }
 
 // CheckConfig enforces identity separation: a fenced restore must serve a
@@ -166,18 +194,22 @@ func (r Receipt) CheckDatabase(ctx context.Context, db *sql.DB) error {
 // CheckKeys compares the keys the control plane actually loaded. After a
 // fenced restore (v2 receipt) it also refuses the source installation's keys,
 // even if they were named as target keys: the two installations must never
-// share an authority key.
+// share an authority key. A receipt that records the source CA's key
+// identity also refuses any CA certificate for that key.
 func (r Receipt) CheckKeys(nodeCACertPEM []byte, executionSigningPublicKey string) error {
 	var loaded KeyIdentity
 	if len(nodeCACertPEM) != 0 {
-		cert, err := caCertificate(nodeCACertPEM)
-		if err != nil {
+		var err error
+		if loaded, err = loadedCA(nodeCACertPEM); err != nil {
 			return errStartup
 		}
-		loaded.NodeCACertSHA256 = sha256Hex(cert.Raw)
 	}
 	loaded.ExecutionSigningPublicKey = executionSigningPublicKey
 	if loaded.NodeCACertSHA256 != r.Keys.NodeCACertSHA256 || loaded.ExecutionSigningPublicKey != r.Keys.ExecutionSigningPublicKey {
+		return errStartup
+	}
+	// A recorded CA key identity must be the loaded CA's.
+	if r.Keys.NodeCASPKISHA256 != "" && loaded.NodeCASPKISHA256 != r.Keys.NodeCASPKISHA256 {
 		return errStartup
 	}
 	if r.SourceKeys != nil && loaded.sharesKey(*r.SourceKeys) {

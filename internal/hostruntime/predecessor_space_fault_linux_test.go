@@ -340,6 +340,7 @@ func g4FleetFixture(t *testing.T, root string) (*PersistentFleet, ResumeCommand,
 	if e = os.WriteFile(filepath.Join(store, c.CheckpointID, "manifest.json"), raw, 0600); e != nil {
 		t.Fatal(e)
 	}
+	writeFixturePublicationProvenance(t, store, manifest)
 	raw, _ = json.Marshal(checkpoint.Ownership{Version: 1, CheckpointID: c.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 1, Phase: "source_exited", SourceExit: &receipt.SourceExit})
 	if e = os.WriteFile(filepath.Join(store, c.CheckpointID+".ownership.json"), append(raw, '\n'), 0600); e != nil {
 		t.Fatal(e)

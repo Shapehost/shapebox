@@ -9,6 +9,8 @@ import (
 	"errors"
 	"math/rand/v2"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at,observed_at,observed_revision,runtime_started_at,runtime_stopped_at,current_operation_id"
@@ -16,10 +18,15 @@ const machineColumns = "id,project_id,template_id,operation_id,assignment_id,nod
 func scanMachine(row scanner, current ...bool) (Machine, error) {
 	var m Machine
 	dest := []any{&m.ID, &m.ProjectID, &m.TemplateID, &m.OperationID, &m.AssignmentID, &m.NodeID, &m.NodeGenerationSHA256, &m.Generation, &m.AssignmentEpoch, &m.DesiredState, &m.ObservedState, &m.CreatedAt, &m.ObservedAt, &m.ObservedRevision, &m.RuntimeStartedAt, &m.RuntimeStoppedAt, &m.CurrentOperationID}
+	var exitClass sql.NullString
+	var exitAt sql.NullTime
 	if len(current) > 0 && current[0] {
-		dest = append(dest, &m.RuntimeCurrent, &m.LifecycleOperationID, &m.ColdRecovered, &m.ColdSourceHeld, &m.ColdPending, &m.CheckpointHeld)
+		dest = append(dest, &m.RuntimeCurrent, &m.LifecycleOperationID, &m.ColdRecovered, &m.ColdSourceHeld, &m.ColdPending, &m.CheckpointHeld, &exitClass, &exitAt)
 	}
 	e := row.Scan(dest...)
+	if e == nil && exitClass.Valid && exitAt.Valid {
+		m.VMMExit = &MachineVMMExit{Class: exitClass.String, ReportedAt: exitAt.Time.UTC()}
+	}
 	return m, e
 }
 
@@ -287,7 +294,8 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operationID, result); e != nil {
 		return empty, false, e
 	}
-	return m, false, tx.Commit()
+	// SEC-07: the operations row has no actor column; the admission event does.
+	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.create", audit.OutcomeAccepted).Target(project, machineID).Operation(operationID).With("template_id", templateID))
 }
 
 // admissionResult encodes the durable idempotent response and returns the
@@ -314,7 +322,7 @@ func (s *Store) List(ctx context.Context, actor, project string) ([]Machine, err
 	if e = member(ctx, tx, actor, project, false); e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+`,runtime_current,CASE WHEN desired_state='deleted' THEN COALESCE((SELECT d.operation_id FROM machine_deletions d WHERE d.machine_id=m.id AND d.create_operation_id=m.current_operation_id),(SELECT c.cleanup_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.cleanup_operation_id IS NOT NULL ORDER BY c.created_at DESC,c.id LIMIT 1),m.current_operation_id) WHEN desired_state='stopped' THEN COALESCE((SELECT s.operation_id FROM machine_stops s WHERE s.machine_id=m.id AND s.create_operation_id=m.current_operation_id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.contained_recovery_command IS NOT NULL AND (cold.launch_recovery_command IS NULL OR cold.contained_recovery_receipt IS NOT NULL) AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL) THEN (SELECT cold.contained_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.launch_recovery_command IS NOT NULL AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL) THEN (SELECT cold.launch_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.disposal_command IS NOT NULL AND cold.receipt IS NULL) THEN COALESCE((SELECT cold.disposal_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) THEN (SELECT rr.operation_id FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) WHEN observed_state='resume_refused' THEN COALESCE((SELECT c.abort_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.resume_operation_id=m.current_operation_id),m.current_operation_id) ELSE m.current_operation_id END AS lifecycle_operation_id,EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.source_disk_released_at IS NULL),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL AND cold.contained_recovery_receipt IS NULL) ,EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=m.id AND r.released_at IS NULL) FROM machine_runtime_inventory m WHERE project_id=$1 ORDER BY id LIMIT 1001`, project)
+	rows, e := tx.QueryContext(ctx, `SELECT `+machineColumns+`,runtime_current,CASE WHEN desired_state='deleted' THEN COALESCE((SELECT d.operation_id FROM machine_deletions d WHERE d.machine_id=m.id AND d.create_operation_id=m.current_operation_id),(SELECT c.cleanup_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.cleanup_operation_id IS NOT NULL ORDER BY c.created_at DESC,c.id LIMIT 1),m.current_operation_id) WHEN desired_state='stopped' THEN COALESCE((SELECT s.operation_id FROM machine_stops s WHERE s.machine_id=m.id AND s.create_operation_id=m.current_operation_id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.contained_recovery_command IS NOT NULL AND (cold.launch_recovery_command IS NULL OR cold.contained_recovery_receipt IS NOT NULL) AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL) THEN (SELECT cold.contained_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.launch_recovery_command IS NOT NULL AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL) THEN (SELECT cold.launch_recovery_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id) WHEN EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.disposal_command IS NOT NULL AND cold.receipt IS NULL) THEN COALESCE((SELECT cold.disposal_operation_id FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),m.current_operation_id) WHEN EXISTS(SELECT 1 FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) THEN (SELECT rr.operation_id FROM checkpoint_resume_retirements rr WHERE rr.resume_operation_id=m.current_operation_id AND rr.refusal IS NULL) WHEN observed_state='resume_refused' THEN COALESCE((SELECT c.abort_operation_id FROM machine_checkpoints c WHERE c.machine_id=m.id AND c.resume_operation_id=m.current_operation_id),m.current_operation_id) ELSE m.current_operation_id END AS lifecycle_operation_id,EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.source_disk_released_at IS NULL),EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries cold WHERE cold.machine_id=m.id AND cold.receipt IS NULL AND cold.disposal_receipt IS NULL AND cold.launch_recovery_receipt IS NULL AND cold.contained_recovery_receipt IS NULL) ,EXISTS(SELECT 1 FROM machine_checkpoint_reservations r JOIN machine_checkpoints c ON c.id=r.checkpoint_id WHERE c.machine_id=m.id AND r.released_at IS NULL),vx.vmm_exit_class,vx.vmm_exit_at FROM machine_runtime_inventory m LEFT JOIN LATERAL (SELECT x.class AS vmm_exit_class,x.recorded_at AS vmm_exit_at FROM machine_vmm_exits x WHERE x.operation_id=m.current_operation_id AND x.machine_id=m.id) vx ON true WHERE project_id=$1 ORDER BY id LIMIT 1001`, project)
 	if e != nil {
 		return nil, e
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 )
@@ -198,7 +199,7 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 	if e != nil {
 		return empty, false, e
 	}
-	return p, false, tx.Commit()
+	return p, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.create", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("snapshot_id", snapshot))
 }
 
 type publicationAdmissionRequest struct {

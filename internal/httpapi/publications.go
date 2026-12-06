@@ -138,7 +138,9 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		}
 		v, replay, e := h.machines.ReassignPublicationCollection(r.Context(), actor, p[0], p[2], in.Key, in.ToNodeID, in.Disposition, h.publicationBackend)
 		if e != nil {
-			machineError(w, e)
+			// Under publication_collector_holders "enforce", an ineligible
+			// target is a typed 409 naming why (SNP-06/SNP-13 S3).
+			publicationHolderError(w, e)
 		} else {
 			writeJSON(w, 202, map[string]any{"assignment": v, "replayed": replay})
 		}
@@ -186,7 +188,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 }
 func isNodePublicationRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/cancellation-refused", "/v1/nodes/publications/journal-retire", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress", "/v1/nodes/publications/collection-complete":
+	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publication-restores/failure", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/cancellation-refused", "/v1/nodes/publications/journal-retire", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress", "/v1/nodes/publications/collection-complete":
 		return true
 	}
 	return false
@@ -245,6 +247,17 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 			return true
 		}
 		v, e := h.machines.CompletePublicationRestoreAbort(r.Context(), leaf, in.Receipt)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, v)
+		}
+	case "/v1/nodes/publication-restores/failure":
+		var in machines.PublicationRestoreFailureReport
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.ReportPublicationRestoreFailure(r.Context(), leaf, in)
 		if e != nil {
 			machineError(w, e)
 		} else {
@@ -349,15 +362,24 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 		// contains no endpoint or secret. Older nodes send an empty body.
 		// Paged nodes receive the first bounded page of the plan; nodes that
 		// cannot fetch pages receive only plans that fit one page.
+		// CredentialRole is the role the node's own backend file names
+		// (SNP-06/SNP-13 S2). Nodes send it only when their file sets one, so
+		// a REV_S3 node's body is unchanged. It is recorded as evidence next
+		// to the administrator's holder record and grants nothing.
 		var in struct {
-			Backend *machines.PublicationBackend `json:"backend,omitempty"`
-			Paged   bool                         `json:"paged,omitempty"`
+			Backend        *machines.PublicationBackend `json:"backend,omitempty"`
+			Paged          bool                         `json:"paged,omitempty"`
+			CredentialRole string                       `json:"credential_role,omitempty"`
 		}
 		if !decodeFile(w, r, &in) {
 			return true
 		}
+		if in.CredentialRole != "" && (!machines.ValidPublicationCredentialRole(in.CredentialRole) || in.Backend == nil) {
+			failure(w, 400, "invalid_request")
+			return true
+		}
 		if in.Paged {
-			v, e := h.machines.NextPublicationCollectionPage(r.Context(), leaf, h.publicationBackend, in.Backend)
+			v, e := h.machines.NextPublicationCollectionPageWithRole(r.Context(), leaf, h.publicationBackend, in.Backend, in.CredentialRole)
 			if e != nil {
 				machineError(w, e)
 			} else {
@@ -365,7 +387,7 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 			}
 			return true
 		}
-		v, e := h.machines.NextPublicationCollectionSinglePage(r.Context(), leaf, h.publicationBackend, in.Backend)
+		v, e := h.machines.NextPublicationCollectionSinglePageWithRole(r.Context(), leaf, h.publicationBackend, in.Backend, in.CredentialRole)
 		if e != nil {
 			machineError(w, e)
 		} else {

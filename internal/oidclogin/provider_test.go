@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/authpolicy"
 	"github.com/ccycv/agents-cloud/internal/config"
 	jose "github.com/go-jose/go-jose/v4"
 )
@@ -131,6 +132,71 @@ func TestProviderTLSCodeAndClaims(t *testing.T) {
 		t.Fatal("verified cached key unavailable", err)
 	}
 
+	// Strength claims are reported, never used to reject the token: without a
+	// policy, verification accepts exactly what it accepted before (INS-02).
+	authTime := time.Now().Add(-10 * time.Minute).Unix()
+	for _, tc := range []struct {
+		name  string
+		extra map[string]any
+		check func(authpolicy.Claims) bool
+	}{
+		{"absent", map[string]any{}, func(c authpolicy.Claims) bool {
+			return !c.ACRPresent && !c.AMRPresent && !c.AuthTimePresent
+		}},
+		{"well formed", map[string]any{"acr": "urn:example:mfa", "amr": []string{"pwd", "mfa"}, "auth_time": authTime}, func(c authpolicy.Claims) bool {
+			return c.ACRPresent && c.ACRValid && c.ACR == "urn:example:mfa" && c.AMRPresent && c.AMRValid && len(c.AMR) == 2 && c.AMR[1] == "mfa" && c.AuthTimePresent && c.AuthTimeValid && c.AuthTime.Unix() == authTime
+		}},
+		{"json null is absent", map[string]any{"acr": nil, "amr": nil, "auth_time": nil}, func(c authpolicy.Claims) bool {
+			return !c.ACRPresent && !c.AMRPresent && !c.AuthTimePresent
+		}},
+		{"wrong types", map[string]any{"acr": 2, "amr": "mfa", "auth_time": "yesterday"}, func(c authpolicy.Claims) bool {
+			return c.ACRPresent && !c.ACRValid && c.ACR == "" && c.AMRPresent && !c.AMRValid && c.AMR == nil && c.AuthTimePresent && !c.AuthTimeValid
+		}},
+		{"empty acr and amr entry", map[string]any{"acr": "", "amr": []string{"mfa", ""}, "auth_time": 1.5}, func(c authpolicy.Claims) bool {
+			return c.ACRPresent && !c.ACRValid && c.AMRPresent && !c.AMRValid && c.AuthTimePresent && !c.AuthTimeValid
+		}},
+		{"negative auth_time", map[string]any{"auth_time": -1}, func(c authpolicy.Claims) bool {
+			return c.AuthTimePresent && !c.AuthTimeValid
+		}},
+		{"oversized amr", map[string]any{"amr": strings.Split(strings.Repeat("x,", 33), ",")}, func(c authpolicy.Claims) bool {
+			return c.AMRPresent && !c.AMRValid
+		}},
+	} {
+		t.Run("claims "+tc.name, func(t *testing.T) {
+			claims = valid()
+			for k, v := range tc.extra {
+				claims[k] = v
+			}
+			id, err := p.VerifyIdentity(context.Background(), "code", nonce, verifier)
+			if err != nil || id.Subject != "subject" || !tc.check(id.Claims) {
+				t.Fatalf("%+v %v", id, err)
+			}
+			if sub, err := p.VerifyCode(context.Background(), "code", nonce, verifier); err != nil || sub != "subject" {
+				t.Fatal("VerifyCode changed", err)
+			}
+		})
+	}
+
+	// max_age is sent only when configured, and only within bounds.
+	if strings.Contains(p.AuthURL(nonce, nonce, verifier), "max_age") {
+		t.Fatal("max_age sent without step-up")
+	}
+	cfg := config.OIDCConfig{Issuer: issuer, ClientID: "client", ClientSecretFile: "/secret"}
+	stepUp, err := newProviderOptions(context.Background(), cfg, "https://dashboard.example", []byte("secret"), srv.Client().Transport, Options{MaxAgeSeconds: 900})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := stepUp.AuthURL(nonce, nonce, verifier); !strings.Contains(u, "max_age=900") || !strings.Contains(u, "code_challenge_method=S256") {
+		t.Fatal("max_age missing", u)
+	}
+	for _, age := range []int64{-1, 43201} {
+		if _, err := newProviderOptions(context.Background(), cfg, "https://dashboard.example", []byte("secret"), srv.Client().Transport, Options{MaxAgeSeconds: age}); err != ErrProvider {
+			t.Fatal("out of range max_age accepted", age)
+		}
+	}
+	if zero, err := newProviderOptions(context.Background(), cfg, "https://dashboard.example", []byte("secret"), srv.Client().Transport, Options{}); err != nil || strings.Contains(zero.AuthURL(nonce, nonce, verifier), "max_age") {
+		t.Fatal("zero options changed the authorization request", err)
+	}
 }
 
 func TestDiscoveryNetworkBounds(t *testing.T) {

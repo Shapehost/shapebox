@@ -1,0 +1,90 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/ccycv/agents-cloud/internal/config"
+)
+
+const auditVerifyUsage = "usage: vmctl audit verify (--config FILE | --database-url-file FILE) [--from-seq N] [--allow-writer] [--timeout D]"
+
+// errAuditVerifyFailed is a verification that ran and found the chain
+// broken. vmctl exits 4 for it (design §3.6); usage and I/O errors exit 1.
+var errAuditVerifyFailed = errors.New("audit chain verification failed")
+
+// auditCommand runs `vmctl audit verify`: a hash-only check of the audit
+// chain in the database (SEC-07). It prints a JSON receipt with its SHA-256.
+// There is no MAC, checkpoint, signature or anchor check yet (design Q1, Q2,
+// Q4), and the receipt says so.
+func auditCommand(args []string, out io.Writer) error {
+	if len(args) == 0 || args[0] != "verify" {
+		return errors.New(auditVerifyUsage)
+	}
+	flags := flag.NewFlagSet("audit verify", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	settings := flags.String("config", "", "control-plane configuration file (its database_url_file is used)")
+	urlFile := flags.String("database-url-file", "", "private file holding a read-only database URL")
+	from := flags.Int64("from-seq", 1, "first seq to verify; its prev_hash is taken as given")
+	allowWriter := flags.Bool("allow-writer", false, "verify with a role that can write the audit tables")
+	timeout := flags.Duration("timeout", 10*time.Minute, "overall time limit")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || (*settings == "") == (*urlFile == "") || *from < 1 || *timeout <= 0 {
+		return errors.New(auditVerifyUsage)
+	}
+	path := *urlFile
+	if *settings != "" {
+		c, err := config.Load(*settings)
+		if err != nil {
+			return fmt.Errorf("invalid control-plane configuration: %w", err)
+		}
+		path = c.DatabaseURLFile
+	}
+	secret, err := config.ReadSecret(path)
+	if err != nil {
+		return errors.New("database URL file unreadable")
+	}
+	dsn := strings.TrimSpace(string(secret))
+	clear(secret)
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return errors.New("invalid database URL")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	receipt, err := audit.VerifyDatabase(ctx, db, *from, *allowWriter)
+	if errors.Is(err, audit.ErrWriterRole) {
+		return errors.New("refusing to verify with a role that can write audit tables; use a read-only role or --allow-writer")
+	}
+	var beyond *audit.FromSeqBeyondHeadError
+	if errors.As(err, &beyond) {
+		return fmt.Errorf("--from-seq %d is beyond the audit chain head (seq %d); nothing to verify. If %d is last_seq+1 of an earlier receipt, rows after seq %d are gone: keep the database as it is and treat it as a security incident", beyond.FromSeq, beyond.HeadSeq, beyond.FromSeq, beyond.HeadSeq)
+	}
+	if err != nil {
+		return errors.New("audit verification could not read the chain")
+	}
+	digest, err := audit.Digest(receipt)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(map[string]any{"receipt": receipt, "receipt_sha256": digest})
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintln(out, string(b)); err != nil {
+		return err
+	}
+	if receipt.Result == audit.ResultFail {
+		return errAuditVerifyFailed
+	}
+	return nil
+}

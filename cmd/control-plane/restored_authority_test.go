@@ -46,18 +46,18 @@ func TestRestoredAuthorityGate(t *testing.T) {
 	}
 	configured := []string{other.pub}
 
-	if got, err := restoredAuthority(nil, source.caPEM, source.pub, configured); err != nil || !reflect.DeepEqual(got, configured) {
+	if got, err := restoredAuthority(nil, source.caPEM, nil, source.pub, configured); err != nil || !reflect.DeepEqual(got, configured) {
 		t.Fatal("ordinary installation changed", got, err)
 	}
 	takeover := &cprecovery.Receipt{Mode: cprecovery.ModeTakeover, Keys: source.id}
-	if got, err := restoredAuthority(takeover, source.caPEM, source.pub, configured); err != nil || !reflect.DeepEqual(got, configured) {
+	if got, err := restoredAuthority(takeover, source.caPEM, nil, source.pub, configured); err != nil || !reflect.DeepEqual(got, configured) {
 		t.Fatal("takeover (v1) behaviour changed", got, err)
 	}
-	if _, err := restoredAuthority(takeover, target.caPEM, target.pub, configured); err == nil {
+	if _, err := restoredAuthority(takeover, target.caPEM, nil, target.pub, configured); err == nil {
 		t.Fatal("takeover accepted keys other than the receipt's")
 	}
 
-	got, err := restoredAuthority(fenced(cprecovery.SourceExecutionKeyRetained), target.caPEM, target.pub, configured)
+	got, err := restoredAuthority(fenced(cprecovery.SourceExecutionKeyRetained), target.caPEM, nil, target.pub, configured)
 	if err != nil || !reflect.DeepEqual(got, []string{other.pub, source.pub}) {
 		t.Fatal("retained source key not loaded as verification-only", got, err)
 	}
@@ -68,7 +68,7 @@ func TestRestoredAuthorityGate(t *testing.T) {
 		"other keys":           other,
 	} {
 		for _, d := range []string{cprecovery.SourceExecutionKeyRetained, cprecovery.SourceExecutionKeyCompromised} {
-			if _, err := restoredAuthority(fenced(d), loaded.caPEM, loaded.pub, nil); err == nil {
+			if _, err := restoredAuthority(fenced(d), loaded.caPEM, nil, loaded.pub, nil); err == nil {
 				t.Fatal(name, d, "accepted at startup")
 			}
 		}
@@ -76,15 +76,24 @@ func TestRestoredAuthorityGate(t *testing.T) {
 	// A receipt that names the source keys as the target's is refused too.
 	copied := fenced(cprecovery.SourceExecutionKeyRetained)
 	copied.Keys = source.id
-	if _, err := restoredAuthority(copied, source.caPEM, source.pub, nil); err == nil {
+	if _, err := restoredAuthority(copied, source.caPEM, nil, source.pub, nil); err == nil {
 		t.Fatal("source keys accepted through a receipt that names them")
 	}
 
+	// OPS-05 K2: a rotated node CA set starts when the receipt's (target)
+	// CA is one member, and never with the source CA in it.
+	if _, err := restoredAuthority(fenced(cprecovery.SourceExecutionKeyRetained), other.caPEM, [][]byte{target.caPEM}, target.pub, nil); err != nil {
+		t.Fatal("rotated CA set with the receipt's CA verify-only", err)
+	}
+	if _, err := restoredAuthority(fenced(cprecovery.SourceExecutionKeyRetained), target.caPEM, [][]byte{source.caPEM}, target.pub, nil); err == nil {
+		t.Fatal("source CA accepted as verify-only")
+	}
+
 	compromised := fenced(cprecovery.SourceExecutionKeyCompromised)
-	if got, err := restoredAuthority(compromised, target.caPEM, target.pub, configured); err != nil || !reflect.DeepEqual(got, configured) {
+	if got, err := restoredAuthority(compromised, target.caPEM, nil, target.pub, configured); err != nil || !reflect.DeepEqual(got, configured) {
 		t.Fatal("compromised source key added to the retired keys", got, err)
 	}
-	if _, err := restoredAuthority(compromised, target.caPEM, target.pub, []string{source.pub}); err == nil {
+	if _, err := restoredAuthority(compromised, target.caPEM, nil, target.pub, []string{source.pub}); err == nil {
 		t.Fatal("startup accepted the compromised source key as a retired key")
 	}
 }

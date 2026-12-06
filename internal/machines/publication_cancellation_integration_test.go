@@ -41,6 +41,9 @@ func TestPublicationCancellationDrainReleaseRetainsDebt(t *testing.T) {
 	if _, _, e = s.CancelPublication(ctx, "operator", "project", p.ID, "different-cancel"); !errors.Is(e, ErrConflict) {
 		t.Fatal("second cancellation", e)
 	}
+	if ev := wantAudit(t, ctx, db, "publication.cancel", "operator", "project", p.ID, canceled.CancelOperationID); ev.Outcome != "accepted" || detail(ev, "publication_operation_id") != p.OperationID {
+		t.Fatal("dispatched cancel event", ev)
+	}
 	if _, _, e = s.CreatePublication(ctx, "operator", "project", snap.ID, "blocked-node-slot", backend); !errors.Is(e, ErrNoCapacity) {
 		t.Fatal("canceling released node publication slot", e)
 	}
@@ -235,6 +238,9 @@ func TestPublicationCancellationOutboxFailuresRollbackEveryBoundary(t *testing.T
 		t.Fatal("request accepted")
 	}
 	allow()
+	if n := len(auditEvents(t, ctx, db, "publication.cancel", p.ID)); n != 0 {
+		t.Fatal("rolled-back cancel recorded an event", n)
+	}
 	var state string
 	var n int
 	if e = db.QueryRowContext(ctx, `SELECT state FROM snapshot_publications WHERE id=$1`, p.ID).Scan(&state); e != nil || state != "pending" {

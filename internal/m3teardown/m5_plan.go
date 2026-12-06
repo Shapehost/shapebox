@@ -35,8 +35,19 @@ type M5Manifest struct {
 	RevokedExit string `json:"revoked_node_exit,omitempty"`
 	// DeadNode is the dead node form's binding (nil otherwise).
 	DeadNode *DeadNodeManifest `json:"dead_node,omitempty"`
+	// LiveVMM is the live VMM form's binding (w3pp-e4; nil otherwise).
+	LiveVMM *LiveVMMManifest `json:"live_vmm,omitempty"`
+	// Cold is the post-reset form's binding (w3pp-e4-cold; nil otherwise):
+	// the read-only attach, the never-started units, the forwarding snapshot.
+	Cold *ColdManifest `json:"cold,omitempty"`
 	// Abandon is the abandon mode's binding (nil on the success path).
 	Abandon *AbandonManifest `json:"abandon,omitempty"`
+	// Transitioning is the w5ppp-i5 shape's runtime cgroup and staged
+	// allocation (nil otherwise; m5_abandon_staged.go).
+	Transitioning *TransitioningManifest `json:"transitioning,omitempty"`
+	// RecoverVMCTL is the staged step-03 vmctl (TakesStagedVMCTL; nil when
+	// step 03 runs the installed vmctl).
+	RecoverVMCTL *StagedVMCTLManifest `json:"network_recover_vmctl,omitempty"`
 }
 
 // faultID is a checkpoint or fleet owner ID as fault-quota-set.sh validates it.
@@ -55,6 +66,15 @@ func faultRecords(s *M5Spec) ([]FaultRecord, error) {
 		seen[r.Checkpoint] = true
 	}
 	return out, nil
+}
+
+// faultRecordPath is the proof's G4 record directory, "" when the
+// installation set no fault (the w3pp-e4 shape: F.2 never ran).
+func faultRecordPath(s *M5Spec) string {
+	if s.FaultCheckpoint == "" && s.FaultOwner == "" {
+		return ""
+	}
+	return s.FaultState + "/" + s.FaultCheckpoint
 }
 
 func faultSettledPaths(s *M5Spec) []string {
@@ -378,6 +398,9 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 		return errors.New("network configuration is not bound to this installation")
 	}
 	m.NetworkConfigSHA256 = r.SHA256
+	if coldLoss() {
+		return e.lossInstallBinding(m, net.PlanDigest)
+	}
 	cr, err := e.fileRecord(ServiceJournal+"/complete.json", e.rootOnly())
 	if err != nil {
 		return err
@@ -462,15 +485,38 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 			return fmt.Errorf("the handoff replaced a file the installer did not install: %s", p)
 		}
 	}
-	for _, u := range []string{NodeUnit, HelperUnit, NetworkUnit} {
-		if !seen[UnitDir+"/"+u] {
-			return fmt.Errorf("install journal does not record %s", u)
-		}
-	}
 	helperBound := false
 	for _, f := range done.Files {
 		if f.Path == HelperConfig && f.SHA256 == m.HelperConfigSHA256 {
 			helperBound = true
+		}
+	}
+	return e.m5InstallTail(m, seen, helperBound)
+}
+
+// lossInstallBinding is m5InstallBinding on the accept-loss route: the
+// installer's completion receipt is in the lab image, so every installed
+// file is bound to the bytes of the reviewed service plan instead
+// (lossInstallFiles); the rest is m5InstallBinding's (no handoff ran).
+func (e *Env) lossInstallBinding(m *Manifest, planDigest string) error {
+	if m5HandoffRan() {
+		return errors.New("refusing: the accept-loss route binds no handoff")
+	}
+	seen, helperSHA, err := e.lossInstallFiles(m, planDigest)
+	if err != nil {
+		return err
+	}
+	m.InstallPlanSHA256 = planDigest
+	m.M5.Handoff = nil
+	return e.m5InstallTail(m, seen, seen[HelperConfig] && helperSHA == m.HelperConfigSHA256)
+}
+
+// m5InstallTail is the end of the install binding: the three units
+// installed, the helper configuration the recorded one, the release root.
+func (e *Env) m5InstallTail(m *Manifest, seen map[string]bool, helperBound bool) error {
+	for _, u := range []string{NodeUnit, HelperUnit, NetworkUnit} {
+		if !seen[UnitDir+"/"+u] {
+			return fmt.Errorf("install journal does not record %s", u)
 		}
 	}
 	if !helperBound || !m.HelperDelegated || !seen[HelperSmokeProfile] {
@@ -668,27 +714,53 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if err != nil {
 		return err
 	}
-	if err = e.m5CheckLabStack(st, d); err != nil {
+	if coldForm() != nil {
+		err = m5CheckColdStack(st, m.M5.Cold)
+	} else {
+		err = e.m5CheckLabStack(st, d)
+	}
+	if err != nil {
 		return err
 	}
-	m.M5.LabMount, m.M5.DataMount, m.M5.DataFree = st.Mounts[0], st.DataMount, st.DataFree
+	loss := m.M5.Cold != nil && m.M5.Cold.Loss != nil
+	if !loss {
+		m.M5.LabMount = st.Mounts[0]
+	}
+	m.M5.DataMount, m.M5.DataFree = st.DataMount, st.DataFree
 	if m.M5.Image, m.M5.ImageDir, err = e.m5ImageRecords(); err != nil {
 		return err
+	}
+	if loss {
+		if err = e.lossImageIs(m.M5.Image, m.M5.Cold.Loss); err != nil {
+			return fmt.Errorf("refusing: the lab image changed during plan: %w", err)
+		}
 	}
 	if m.M5.LabRoot, err = e.inventoryRoot(labMount()); err != nil {
 		return err
 	}
 	// The mount itself is proven by mountinfo (m5CheckLabStack); the root of
-	// the fresh filesystem is root 0700 (data-fs chmod).
+	// the fresh filesystem is root 0700 (data-fs chmod). On the accept-loss
+	// route it is the empty mount point.
 	if m.M5.LabRoot.Kind != "dir" || m.M5.LabRoot.UID != e.RootUID || m.M5.LabRoot.Mode != 0o700 {
 		return errors.New("the lab filesystem root is not root 0700")
 	}
 	var specials []SpecialFile
-	if m.M5.LabFS, specials, err = e.labInventory(nil); err != nil {
-		return err
-	}
-	if err = e.m5CheckLabFS(m.M5.LabFS, m.M5.LabFS); err != nil {
-		return err
+	if loss {
+		// Nothing of the lab filesystem is visible or read: the binding is
+		// the empty mount point, re-checked at every later inventory.
+		if m.M5.LabFS, err = e.inventory(labMount(), e.labPolicy(), false); err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(m.M5.LabFS, Inventory{".": m.M5.Cold.MountPoint}) {
+			return errors.New("refusing: the lab mount point changed during plan")
+		}
+	} else {
+		if m.M5.LabFS, specials, err = e.labInventory(nil); err != nil {
+			return err
+		}
+		if err = e.m5CheckLabFS(m.M5.LabFS, m.M5.LabFS); err != nil {
+			return err
+		}
 	}
 	// The forwarding journal on the lab filesystem: the prepared same-boot
 	// journal and nothing else.
@@ -713,7 +785,24 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if m.M5.NodeDetail, err = h.UnitDetail(ctx, NodeUnit); err != nil {
 		return err
 	}
-	if f := deadNodeForm(); m.Revocation == RevocationRevoked && f != nil && m.Units[NodeUnit].ActiveState == "failed" {
+	if c := coldForm(); c != nil {
+		// The post-reset form: the revoked node's unit never started on this
+		// boot (its revoke, M5-H7 at M-C r2, reached the agent: #472's
+		// marker in the node state, read on the read-only mount).
+		if m.Revocation != RevocationRevoked || !cleanlyStopped(m.Units[NodeUnit]) || !neverStarted(m.M5.NodeDetail) {
+			b, _ := json.Marshal(m.M5.NodeDetail)
+			return fmt.Errorf("refusing: the revoked node unit is not inactive/dead with no exec record on boot %s: %s", runBootID(), b)
+		}
+		m.M5.RevokedExit = RevokedExitCold
+		if !loss {
+			if err = e.m5RevokedMarker(); err != nil {
+				return err
+			}
+			m.M5.RevokedSeen = true
+		}
+		// The accept-loss route: revoked.json is in the unread image; the
+		// CP's Revoked row (checkControlPlane) carries the revocation.
+	} else if f := deadNodeForm(); m.Revocation == RevocationRevoked && f != nil && m.Units[NodeUnit].ActiveState == "failed" {
 		// The w5-i2 dead node form (m5_dead_node.go): a CP-only revoke of
 		// an agent whose certificate expired; no exit 77, no marker.
 		if m.M5.DeadNode, err = e.deadNodePlan(ctx, m.Units[NodeUnit], m.M5.NodeDetail, f); err != nil {
@@ -743,9 +832,14 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 			}
 		}
 	}
-	m.M5.FaultRecord = m5().FaultState + "/" + m5().FaultCheckpoint
+	m.M5.FaultRecord = faultRecordPath(m5())
 	m.M5.FaultSettled = faultSettledPaths(m5())
-	if m5Abandon() != nil {
+	if a := m5Abandon(); a != nil {
+		if !a.stagesRan() {
+			if err = e.abandonNoStages(a); err != nil {
+				return err
+			}
+		}
 		return e.abandonPlan(ctx, m, specials)
 	}
 	return nil
@@ -807,28 +901,40 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if x.DataFS.LoopDevice != s.LoopDevice || x.DataFS.Image != s.Image || x.DataFS.ImageBytes != s.ImageBytes || x.DataFS.BootID != BootID || x.DataFS.MountID != s.LabMountID {
 		return false
 	}
-	if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {
+	if !coldConsistent(x) {
+		return false
+	}
+	if x.Cold != nil {
+		// The read-only attach of the post-reset form (coldConsistent).
+		if x.LabMount.Source != x.Cold.LoopDevice || x.DataMount.Source != s.SharedSource {
+			return false
+		}
+	} else if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {
 		return false
 	}
 	handoffs := 3
 	if !m5HandoffRan() {
 		handoffs = 0
 	}
-	if !abandonConsistent(x) {
+	if !abandonConsistent(x) || !liveVMMConsistent(x) || !transitioningConsistent(x) || !stagedVMCTLConsistent(x) {
 		return false
 	}
 	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || m5TransitionSettled(x.Transition) != nil || len(x.Handoff) != handoffs || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
 		return false
 	}
 	revoked := m.Revocation == RevocationRevoked
-	if x.DeadNode != nil {
+	if x.Cold != nil {
+		if !revoked || x.RevokedExit != RevokedExitCold || x.RevokedSeen != (x.Cold.Loss == nil) || !neverStarted(x.NodeDetail) || x.DeadNode != nil {
+			return false
+		}
+	} else if x.DeadNode != nil {
 		if !revoked || x.RevokedExit != RevokedExitDead || x.RevokedSeen || !deadNodeConsistent(m) {
 			return false
 		}
 	} else if (revoked && x.RevokedExit != revokedNodeExit(x.NodeDetail)) || (revoked && x.RevokedExit == "") || (!revoked && x.RevokedExit != "") || revoked != x.RevokedSeen {
 		return false
 	}
-	if x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {
+	if x.FaultRecord != faultRecordPath(s) || (x.FaultRecord == "" && (m5Abandon() == nil || m5Abandon().stagesRan())) || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {
 		return false
 	}
 	for _, c := range x.Handoff {
@@ -844,7 +950,8 @@ func m5ManifestConsistent(m *Manifest) bool {
 // input by name and digest, and every run by name with each of its files;
 // the receipt, the delivery config, the input copy, the original unit and
 // the CLI output pinned to the bytes deliver.sh printed, and each receipt a
-// restored run of its command whose CLI exited 1. Any other path refuses.
+// restored run of its command whose CLI exited 1, or, for a Passed run,
+// exited 0 with exactly its output. Any other path refuses.
 func (e *Env) abandonDeliveryStage(source string, inv Inventory, a *AbandonSpec) error {
 	s, d := m5(), a.Delivery
 	file := func(sha string) stageRule { return stageRule{"file", 0, sha} }
@@ -862,7 +969,14 @@ func (e *Env) abandonDeliveryStage(source string, inv Inventory, a *AbandonSpec)
 		want[w] = stageRule{"dir", 0, ""}
 		want[w+"/receipt.json"] = file(r.ReceiptSHA256)
 		want[w+"/original-unit"] = file(r.NodeUnitSHA256)
-		want[w+"/output.json"] = file(emptySHA256)
+		if r.Passed {
+			if r.ErrorSHA256 != emptySHA256 || !sha256Hex.MatchString(r.OutputSHA256) || r.OutputBytes <= 0 {
+				return fmt.Errorf("refusing: the passed delivery run %s binds no output or an error (abandon %s)", r.Name, a.Name)
+			}
+			want[w+"/output.json"] = file(r.OutputSHA256)
+		} else {
+			want[w+"/output.json"] = file(emptySHA256)
+		}
 		want[w+"/error.txt"] = file(r.ErrorSHA256)
 		if r.Input != "" {
 			sha, ok := d.Inputs[r.Input]
@@ -919,10 +1033,14 @@ func (e *Env) abandonDeliveryStage(source string, inv Inventory, a *AbandonSpec)
 			return fmt.Errorf("delivery receipt %s: %w", p, err)
 		}
 		out, errf := rc.Output["output.json"], rc.Output["error.txt"]
+		status, result, outSHA, outBytes, form := "1", "exit-code", emptySHA256, int64(0), "exited 1"
+		if r.Passed {
+			status, result, outSHA, outBytes, form = "0", "success", r.OutputSHA256, r.OutputBytes, "exited 0 with its output"
+		}
 		if rc.Version != 1 || rc.Command != r.Command || rc.Stage != "restored" || !rc.DaemonRestored || rc.NodeUnitSHA256 != r.NodeUnitSHA256 ||
-			rc.CLIExit.Code != "1" || rc.CLIExit.Status != "1" || rc.CLIExit.Result != "exit-code" || len(rc.Output) != 2 ||
-			out.SHA256 != emptySHA256 || out.Bytes != 0 || errf.SHA256 != r.ErrorSHA256 || errf.Bytes != inv["runs/"+r.Name+"/error.txt"].Size {
-			return fmt.Errorf("refusing: delivery receipt %s is not a restored %s run whose CLI exited 1 (abandon %s)", p, r.Command, a.Name)
+			rc.CLIExit.Code != "1" || rc.CLIExit.Status != status || rc.CLIExit.Result != result || len(rc.Output) != 2 ||
+			out.SHA256 != outSHA || out.Bytes != outBytes || out.Bytes != inv["runs/"+r.Name+"/output.json"].Size || errf.SHA256 != r.ErrorSHA256 || errf.Bytes != inv["runs/"+r.Name+"/error.txt"].Size {
+			return fmt.Errorf("refusing: delivery receipt %s is not a restored %s run whose CLI %s (abandon %s)", p, r.Command, form, a.Name)
 		}
 	}
 	return nil

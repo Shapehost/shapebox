@@ -4,43 +4,12 @@ package hostruntime
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
-	"golang.org/x/sys/unix"
 )
-
-// ckp100CopyWithoutReflink lets cold fixtures allocate their target disks
-// where the workspace has no FICLONE (tmpfs, ext4) by copying the bytes. Only
-// fixture preparation clones; no executor under test does. The tests that
-// use it are not parallel, so no parallel test observes the substitution.
-func ckp100CopyWithoutReflink(t *testing.T) {
-	t.Helper()
-	clone := checkpointColdDiskClone
-	checkpointColdDiskClone = func(dst, src int) error {
-		e := clone(dst, src)
-		if !errors.Is(e, unix.EOPNOTSUPP) && !errors.Is(e, unix.EXDEV) && !errors.Is(e, unix.EINVAL) {
-			return e
-		}
-		buf := make([]byte, 1<<20)
-		for off := int64(0); ; {
-			n, e := unix.Pread(src, buf, off)
-			if n > 0 {
-				if _, e := unix.Pwrite(dst, buf[:n], off); e != nil {
-					return e
-				}
-				off += int64(n)
-			}
-			if e != nil || n == 0 {
-				return e
-			}
-		}
-	}
-	t.Cleanup(func() { checkpointColdDiskClone = clone })
-}
 
 // ckp100ColdExecutor runs one cold or prelaunch-abort executor against a real
 // fixture. run executes with hook and returns the result digest, its replay
@@ -80,7 +49,6 @@ func ckp100RemoveSource(t *testing.T, f *PersistentFleet, c CheckpointColdRecove
 // receipt they replay from their own disk for the same command. A fresh
 // receipt carries no marker; a replay carries exactly its digest.
 func TestColdAndAbortExecutorsDecideDeadlineAtStampAndMarkReplays(t *testing.T) {
-	ckp100CopyWithoutReflink(t)
 	families := []ckp100ColdExecutor{
 		{name: "prelaunch_abort", run: func(t *testing.T, ctx context.Context, hook func(string) error) (string, string, error, func() (string, bool, error), func(context.Context) (string, string, error), func()) {
 			m, c := prelaunchManagerFixture(t)
@@ -197,7 +165,6 @@ func TestColdAndAbortExecutorsDecideDeadlineAtStampAndMarkReplays(t *testing.T) 
 // helper's own receipt for the same command; the fresh launch itself needs a
 // real VM and is bounded by receiptCompletionTime.
 func TestColdRecoveryReplayIsMarked(t *testing.T) {
-	ckp100CopyWithoutReflink(t)
 	f, c, p := coldAllocatedFixture(t)
 	result := ckp100CompletedColdWinner(t, p, c.Cold)
 	out, e := f.ColdRecoverCheckpointReceipt(context.Background(), c.Cold)

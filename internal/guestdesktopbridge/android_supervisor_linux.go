@@ -21,13 +21,9 @@ func RunAndroid(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	agent, e := epoch()
-	if e != nil {
-		return e
-	}
 	provider := func(ctx context.Context) (guestdesktop.Epochs, error) {
 		boot, displayEpoch, e := display.Binding(ctx)
-		return guestdesktop.Epochs{GuestBootID: boot, AgentEpoch: agent, DesktopEpoch: displayEpoch}, e
+		return guestdesktop.Epochs{GuestBootID: boot, DesktopEpoch: displayEpoch}, e
 	}
 	bridge, e := New(ctx, provider)
 	if e != nil {
@@ -41,7 +37,7 @@ func RunAndroid(ctx context.Context) error {
 		if !id.Policy.IsAndroid() {
 			return nil, guestdesktop.ErrInvalid
 		}
-		current, e := provider(run)
+		current, e := bridge.Epochs(run)
 		if e != nil || current != id.Epochs {
 			return nil, ErrUnavailable
 		}
@@ -66,7 +62,7 @@ func RunAndroid(ctx context.Context) error {
 				case <-done:
 					return
 				case <-ticker.C:
-					current, e := provider(stream)
+					current, e := bridge.Epochs(stream)
 					if e != nil || current != id.Epochs {
 						cancel()
 						return

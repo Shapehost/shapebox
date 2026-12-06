@@ -193,6 +193,27 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"receipt": receipt, "replayed": replayed})
 		return
 	}
+	if r.URL.Path == "/v1/nodes/commands/vmm-exit" {
+		// INS-40: the helper's typed exit class of the node's own machine's
+		// dead VMM. Recorded only; the answer carries no machine state, and
+		// nothing is restarted or released.
+		if h.machines == nil {
+			failure(w, 404, "not_found")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		var input machines.VMMExitReport
+		if !decode(w, r, &input) {
+			return
+		}
+		replayed, err := h.machines.RecordVMMExit(r.Context(), r.TLS.PeerCertificates[0], input)
+		if err != nil {
+			machineError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"recorded": true, "replayed": replayed})
+		return
+	}
 	if r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" {
 		if h.machines == nil {
 			failure(w, 404, "not_found")
@@ -456,11 +477,24 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			failure(w, 404, "not_found")
 			return true
 		}
-		var input struct{}
+		// The reason is optional (SEC-07): an empty body revokes as before.
+		// accept_checkpoint_hold_leak admits a revoke that leaves checkpoint
+		// holds charged (CKP-104); without it such a revoke is a typed 409.
+		var input struct {
+			Reason                   string `json:"reason,omitempty"`
+			AcceptCheckpointHoldLeak bool   `json:"accept_checkpoint_hold_leak,omitempty"`
+		}
 		if !decode(w, r, &input) {
 			return true
 		}
-		if err := h.enrollment.Revoke(r.Context(), actor, parts[0]); err != nil {
+		result, err := h.enrollment.RevokeNode(r.Context(), actor, parts[0], enrollment.RevokeRequest{Reason: input.Reason, AcceptCheckpointHoldLeak: input.AcceptCheckpointHoldLeak})
+		var holds *enrollment.CheckpointHoldsError
+		if errors.As(err, &holds) {
+			count, disk := holds.Total()
+			writeJSON(w, 409, map[string]any{"error": "checkpoint_holds_remain", "node_id": holds.NodeID, "checkpoint_holds": count, "checkpoint_hold_disk_mib": disk, "holds": holds.Holds})
+			return true
+		}
+		if err != nil {
 			nodeError(w, err)
 			return true
 		}
@@ -468,6 +502,12 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 		// processes converge within revocationRefresh.
 		if h.revocations != nil {
 			h.revocations.refresh(r.Context())
+		}
+		// A revoke that left checkpoint holds names the record it wrote; every
+		// other revoke answers 204 as before.
+		if result.Leak != nil {
+			writeJSON(w, 200, map[string]any{"node_id": parts[0], "revoked": true, "checkpoint_hold_leak": result.Leak})
+			return true
 		}
 		w.WriteHeader(204)
 	default:

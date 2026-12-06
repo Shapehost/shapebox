@@ -122,8 +122,8 @@ non-terminal checkpoint, the explicit choices that exist (for example
   (`ram_checkpoint_relocation_unsupported`). If the node is cordoned, the plan adds
   `resume_refused_while_cordoned`.
 - A checkpoint whose source generation differs from the node's reported
-  generation, or cannot be attributed, is marked `stranded`. Its only choices are
-  explicit recovery or delete.
+  generation, or cannot be attributed, is marked `stranded`: explicit recovery or
+  delete, or delete alone once the node's qualification shows another boot (CKP-109).
 - A machine believed running without a current observation is
   `runtime_ambiguous_requires_verified_fencing`.
 - Stopped machines do not block an upgrade, but their disks stay on the host
@@ -192,12 +192,39 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   know (`ErrUnknownVersion`), or whose recorded name or checksum differs
   (`ErrDrift`). So **starting a newer control plane upgrades the schema in place,
   and the older binary can no longer start against that database**. This is the
-  only downgrade protection that exists. Release verification has none.
+  only refusing downgrade protection that exists. Release verification refuses
+  an older release only when you assert `--min-security-epoch`.
+- In the same transaction, after the schema check, the binary compares its
+  compiled release security epoch with the database's floor (migration 0083,
+  [REL-05](../security/findings-register.md#rel-05)). It raises the floor to its
+  own epoch and never lowers it. A start below the floor is not refused yet: it
+  logs one line beginning `below_security_floor:` and continues. Restoring a
+  backup brings back the floor as of the backup.
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
 
-Before you start a newer control-plane binary against an existing database, take
-a backup with the **current** release. `control-plane-recovery backup` refuses
+Before you start a newer control-plane binary against an existing database, run
+the **newer** release's read-only preflight against it
+(`cmd/control-plane-recovery/main.go`, `migrations/upgrade_check.go`):
+
+```sh
+control-plane-recovery upgrade-check --config SERVER.json
+```
+
+It reads the migration ledger, table-size estimates (`pg_class.reltuples` and
+`pg_stat_user_tables.n_live_tup`, no table scan) and the index catalog in one
+read-only snapshot, and never applies, creates or repairs anything. Its JSON
+lists `pending_migrations`, and for each pending migration whose build time
+grows with table size (today only `0080`, below): `estimated_rows` and
+`row_threshold` per table, each index's `state` (`absent`, `prebuilt`, or
+`invalid_or_differs`, which the migration would refuse), `advice`, and the
+exact `statements` to run first. `prebuild_recommended: true` means: run those
+statements before you start the newer control plane. It refuses a database
+with an unknown or drifted migration, as the control plane would. It exits 0
+whenever it could read the database; the decision is in the JSON. A migration
+that has already been applied is not listed.
+
+Then take a backup with the **current** release. `control-plane-recovery backup` refuses
 when its embedded migrations differ from the database's
 ([backup and restore](backup-restore.md)). The only way back after a schema
 upgrade is a restore of that backup into a separate fresh installation. No
@@ -311,8 +338,259 @@ transition report is refused by a #663 control plane (`400`, strict decoding)
 or a REV_S3 one (`403 invalid_origin`) and dropped. Ordinary reports are
 unchanged.
 
+Migration `0077` (dead-VMM observation, register INS-40) adds the empty
+`machine_vmm_exits` table. It holds at most one row per reported machine
+incarnation: the helper's fixed VMM exit class (`oom_killed_own_limit`,
+`oom_killed_ancestor`, `requested_stop`, `signaled`, `exited`, `unknown`).
+Only the machine's own node writes it, through
+`/v1/nodes/commands/vmm-exit`, after the helper answers that incarnation's
+lookup with `409` and the `X-Agents-Cloud-VMM-Exit` header
+([INS-04 map](../ins-04-oom-capacity.md)). The machine list then shows an
+optional `vmm_exit` object (`class`, `reported_at`) while that incarnation is
+current. The migration changes no row. A report changes no machine, operation,
+reservation or capacity state, and nothing restarts the machine. Capacity is
+still released only by the stop, delete and recovery proofs. Rows of
+incarnations that are no longer current are deleted as new reports arrive.
+
+Nodes, helpers and control planes of either version interoperate:
+- an older helper sends no class, so the node reports nothing;
+- an older node never reports;
+- a newer node sends each operation and class once. An older control plane
+  refuses the unrouted path (`403 invalid_origin`); the node logs that once
+  and does not retry it.
+
+An older control plane cannot start against the upgraded database.
+
+Migration `0080` (operation scan indexes, register OPS-14 and OPS-17) adds
+three indexes for the metrics and diagnostics reads:
+`operations_action_status` and `operations_created` on `operations`, and
+`operation_transitions_created` on `operation_transitions`. It changes no row
+and removes nothing. Both tables still grow without bound, because
+operation-history retention is decision D-06.
+
+The runner applies every migration in one transaction, so these are plain
+`CREATE INDEX` builds, not `CONCURRENTLY`. From the first build until the
+migration commits, writes to `operations` and `operation_transitions` wait.
+Reads continue. Measured on the lab host (PostgreSQL 16, 8 CPUs,
+`maintenance_work_mem` 64 MB, 2 parallel maintenance workers): with 1M
+operations (347 MB) and 5M transitions (1.6 GB), the three builds took 0.9 s,
+0.3 s and 1.4 s, about 2.6 s together. Build time grows roughly with table
+size. All pending migrations share one 30-second ceiling. If they run past it,
+the transaction rolls back and records nothing, and no index is left behind.
+The newer control plane then logs `database migration timed out` and does not
+start (systemd restarts it, and each attempt runs the builds again), while the
+current release still can start. A write transaction
+left open on either table also makes the build wait; an open read does not.
+
+Check the table sizes before the upgrade:
+
+```sql
+SELECT relname, n_live_tup, pg_size_pretty(pg_total_relation_size(relid))
+FROM pg_stat_user_tables WHERE relname IN ('operations','operation_transitions');
+```
+
+With 5M operations (2.1 GB) and 25M transitions (8.6 GB) the same builds took
+24 s on a cold start and 18 s warm, most of it the `operation_transitions`
+index (13 s). Build time grows roughly linearly. If `operation_transitions`
+holds more than about 10M rows (3.5 GB), or the database host is slower than
+the lab host, build the indexes beforehand. `upgrade-check` reports this: it
+recommends pre-building above 10M estimated transitions or 2M operations (the
+same 1:5 ratio as the measurement) and prints the statements below. Build
+them outside a transaction, while the current release runs. Each takes seconds at these sizes and blocks no writes:
+
+```sql
+CREATE INDEX CONCURRENTLY operations_action_status ON operations(action, status);
+CREATE INDEX CONCURRENTLY operations_created ON operations(created_at, id);
+CREATE INDEX CONCURRENTLY operation_transitions_created ON operation_transitions(created_at, operation_id, transition_key);
+```
+
+Run these in the control plane's schema, as the role that owns the tables.
+The current release ignores extra indexes. Migration `0080` then skips each
+index that already exists, if it is valid and matches this definition exactly.
+If one differs or is invalid, `0080` refuses with SQLSTATE `42P07`,
+`index … is invalid or differs from migration 0080`, and records nothing. An
+interrupted concurrent build leaves an invalid index. Drop it
+(`DROP INDEX CONCURRENTLY <name>`) and build it again.
+
+Migration `0081` (publication credential holders, SNP-06/SNP-13 S1 and S2;
+[publications](publications.md#credential-holders)) adds the empty
+`snapshot_publication_credential_holders` table, its two indexes and guard
+triggers that refuse DELETE, TRUNCATE and changes to a grant, a nullable `credential_role` column on
+`snapshot_publication_collector_reports`, and replaces the unnamed
+`snapshot_publication_collection_assignments` disposition CHECK by a named one
+that also allows `source_not_collector`. It changes no row and backfills no
+holder. Older node agents send no role and are unaffected. Do not set `role`
+in a backend file until the control plane, `control-plane-recovery` and the
+node agent are upgraded.
+
+Migration `0082` (retained history TRUNCATE guard, register SEC-83) adds a
+`BEFORE TRUNCATE` trigger, `<table>_no_truncate`, to 33 tables whose row
+trigger refuses DELETE: the 0048–0068 checkpoint resume, transition and
+ordinary recovery history, the 0063 reboot collection history, the 0079
+`node_ca_rotation` and `node_ca_retired` tables, and the 0070
+`snapshot_publication_dispatch` and `snapshot_publication_cancellations`
+receipts (DELETE of those stays refused only after journal retirement). A
+`TRUNCATE` of any of them, or a `TRUNCATE … CASCADE` that reaches one, now
+fails with SQLSTATE `23514` (`… history is retained and cannot be truncated`).
+It changes no row, column or existing trigger. Nothing in the product
+truncates these tables, and restore (`pg_restore` into an empty database)
+does not truncate. A manual cleanup that relied on `TRUNCATE` must drop the
+schema instead. The tables' owner, which is the control plane role, can still
+disable the triggers; that boundary is the SEC-07 role split (Q12). An older
+control plane cannot start against the upgraded database.
+
+Migration `0084` (reboot fence for snapshot and publication holds, register
+CKP-06 slice F1′) adds a `BEFORE INSERT OR UPDATE OR DELETE` row trigger,
+`reboot_fence_<table>`, to eight tables of 0020–0025:
+`snapshot_reservations`, `snapshot_publication_reservations`,
+`snapshot_transfer_references`, `snapshot_publication_dispatch` and
+`snapshot_publication_cancellations` (by the snapshot's source machine), and
+`snapshot_restore_references`, `publication_restore_references` and
+`publication_restore_aborts` (by the restored machine). A write of a row whose
+machine has a reboot retirement, or whose lineage does not resolve, fails with
+SQLSTATE `23514` and constraint `machine_reboot_recovery_fence`, as the 0047
+and 0062 fences do. It changes no row, column or existing trigger, and no
+product path that reboot admission leaves open is refused. A manual SQL release
+of a fenced machine's snapshot or restore hold is now refused. An older control
+plane cannot start against the upgraded database.
+
+Migration `0085` (node-scoped reboot fence for node-held snapshots, register
+CKP-06 slice S1) adds a `BEFORE INSERT OR UPDATE OR DELETE` row trigger,
+`reboot_node_fence_<table>`, to `disk_snapshots` and `snapshot_reservations`.
+While a reboot registration on the row's node binds the snapshot in its
+ownership closure (`snapshots`, closure version 3), a write of that row fails
+with SQLSTATE `23514` and constraint `machine_reboot_recovery_fence`, until the
+registration's `expires_at` (at most 15 minutes after it was issued). A
+snapshot delete request on such a node during that window is refused and can
+be retried after it. It changes no row, column or existing trigger, and nothing
+outside a live registration is refused. An older control plane cannot start
+against the upgraded database.
+
+Migration `0086` (reboot collection of a deleted owner, register CKP-99 and
+CKP-06 slice D1) adds the column `machine_reboot_collections.deletion_operation_id`
+and widens the one-authority check to three columns. It also adds the insert
+trigger `reboot_deleted_collection_authority`: a row naming a deletion is
+admitted only for a completed deletion of a deleted, released, never fenced
+machine without checkpoint history. A completed `machine_deletions` row
+becomes immutable: an `UPDATE` or `DELETE` of it fails with SQLSTATE `23514`
+and constraint `machine_deletion_history`, and a `TRUNCATE` (also through
+`CASCADE` from `machines`) with constraint `retained_history_truncate`, as for
+the 0082 guards. `CompleteDelete` writes a
+row only once, while it is incomplete, so no product path is refused. The
+migration rewrites no row. An older control plane cannot start against the
+upgraded database.
+
+Reboot registration of a root holding a deleted machine (CKP-06 D1) needs both
+halves: the control plane with migration 0086 and the helper of the same
+release. Upgrade the control plane first; an older helper still refuses the
+`persistent-deletions` family by name. Before registering a root, complete
+every pending machine delete. A delete whose helper receipt is durable but
+whose completion the control plane never recorded refuses registration with
+`deletion_pending`, and the ordinary delete path can finish it only while the
+root is not yet fenced. Collect deleted owners in the first registration after
+a reboot.
+
+Migration `0087` (typed checkpoint suspend failure, register CKP-105 follow-up
+slice S1) adds two nullable columns to `machine_checkpoints`,
+`suspend_failure` (a `jsonb` object of at most 65,536 bytes) and
+`suspend_failure_recorded_at`, two CHECKs (the pair is set together, and only
+on a checkpoint with a suspend command) and a `BEFORE UPDATE` row trigger,
+`checkpoint_suspend_failure_once`, that refuses any change of a recorded
+failure with SQLSTATE `23514`. A node's `suspend-failure` report fills them
+once; nothing changes state, holds or reservations. It changes no existing
+row, column, constraint or trigger. An older control plane cannot start
+against the upgraded database. It was proposed as `0086` and renumbered
+after #821 took that number.
+
+Migration `0088` (session record retention, register BRW-05,
+[session record retention](../session-record-retention.md)) adds the table
+`session_record_tombstones`, the nullable column `file_transfers.ended_at` and
+nine indexes for live counts and the prune walk. On `terminal_sessions`,
+`desktop_sessions`, `file_transfers` and `preview_routes` it adds an insert and
+key-update trigger, `<surface>_tombstoned`, that refuses a pruned record's ID
+or request key (SQLSTATE `23505`, constraint `session_record_tombstoned`), and
+a deferred delete trigger, `<surface>_tombstone_required`, that refuses at
+commit the removal of a row that is live, ended less than 24 hours ago, or has
+no matching tombstone (SQLSTATE `23514`, constraint
+`session_record_tombstone_required`). On `preview_routes` the insert trigger
+and a `BEFORE DELETE` trigger, `preview_route_host_release`, take a per-host
+advisory lock, so a create racing a prune of its host waits and is refused.
+Tombstones refuse `UPDATE`, `DELETE` and `TRUNCATE` (constraint
+`session_record_tombstone_immutable`). The migration
+rewrites no row; rows that ended before it keep a NULL `ended_at` and age from
+their expiry. The upgraded control plane starts pruning on its first
+maintenance pass, 30 days after each record ended unless
+`session_record_retention_seconds` is set. An older control plane cannot start
+against the upgraded database. It was proposed as `0087` and renumbered after
+#850 took that number.
+
+Migration `0089` (typed terminal failure of a publication restore, register
+[SNP-56](../security/findings-register.md#snp-56) (a)) adds the table
+`publication_restore_failures`: per unstarted publication restore, the last
+reported failure class (the closed SNP-56 (b) set), the last attempt ID, the
+report count and the consecutive `integrity_mismatch`/`store_missing` count
+(0 to 5), and once terminal the class, time and the abort operation it
+requested. A `BEFORE UPDATE` row trigger,
+`publication_restore_terminal_failure_once`, refuses any change of a terminal
+row and of a row's identity or first report (SQLSTATE `23514`). It changes no
+existing table, row, constraint or trigger. An older control plane cannot
+start against the upgraded database. A node agent without this change sends
+no reports, so its restores behave as before (held until an operator abort);
+a new node agent against an older control plane gets 404 for its reports and
+drops them. Upgrade the control plane first.
+
+Migration `0090` (node revoke checkpoint holds, register CKP-104,
+[checkpoint holds block the revoke](nodes.md#checkpoint-holds-block-the-revoke))
+adds the table `node_revoke_checkpoint_holds`, one row per node revoked while it
+still held checkpoint storage (basis `accepted` or `compromised`, administrator,
+time and the counts by kind). A `BEFORE INSERT OR UPDATE OR DELETE` row trigger
+and a `BEFORE TRUNCATE` statement trigger, both
+`guard_node_revoke_checkpoint_holds()`, accept a row only while its node is
+revoked in the same transaction and refuse any change, deletion or truncation
+(SQLSTATE `23514`). It writes and rewrites no row. The upgraded control plane
+refuses `node-revoke` of a node that still holds checkpoint storage unless the
+administrator passes `--accept-checkpoint-hold-leak` or the reason is
+`compromised`; a script that revokes nodes through `POST /v1/nodes/{id}/revoke`
+must handle `409 checkpoint_holds_remain` and the `200` answer of an accepted
+leak. An older control plane cannot start against the upgraded database.
+
+Migration `0091` (read-only probe of a failed checkpoint suspend, register
+CKP-105 follow-up slice S2,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md)) adds the
+checkpoint state `suspend_recovery_required` to the `machine_checkpoints`
+state CHECK and to the unique `machine_checkpoint_active` index (it is
+rebuilt), two nullable `jsonb` columns of at most 65,536 bytes,
+`suspend_probe` and `suspend_observation`, three CHECKs (a probe needs a
+recorded suspend failure, an observation needs a probe, and the held state
+needs a held observation class) and a `BEFORE UPDATE` row trigger,
+`checkpoint_suspend_observation_guard`, that refuses clearing either column,
+any change of a held observation or its probe, and any change of an
+observation once the checkpoint left `suspending` (SQLSTATE `23514`). It
+rewrites no row. An older control plane cannot start against the upgraded
+database. Upgrade the control plane before the node agents: a node advertises
+the heartbeat capability `checkpoint_suspend_recovery` and the control plane
+issues a probe only to such a node; an older control plane answers the new
+node routes 404 and the node drops them. The helper route
+`checkpoints/suspend-recovery-probe` is new: an older helper answers 404 and
+the node logs `helper_unavailable`; nothing changes on the host either way.
+It was proposed as `0089` and renumbered after #963 took that number, then
+to `0091` after #957 took `0090`.
+
+Since CKP-06 D2 a deleted owner that also holds `guest-files` or
+`exec-retirement` registers too. No migration and no wire change. Upgrade the
+control plane first: a D1 control plane accepts such an owner without binding
+its exec retirement row to the host state. An older helper still refuses the
+families beside a delete (`deleted_owner_history`). A deleted machine with a
+`machine_files` row that is pending or unknown, or an open file transfer,
+refuses `deleted_owner_file_outcome`, as such a machine was already refused
+before.
+
 ## Rollback limits
 
+- Scheduled control-plane backup with `custody_identity_file`
+  ([key bundle check](../runbooks/control-plane-backup-schedule.md#key-bundle-check)):
+  an older release refuses the schedule configuration, so every run takes no
+  backup. Remove the field before you roll the control-plane host back.
 - Node services: no rollback or uninstall command. A failed apply keeps its
   intent and every owned file ([install](install.md#what-apply-does)).
 - Managed IPv4 forwarding is the only installer change with an explicit
@@ -357,6 +635,14 @@ unchanged.
   release. A `qualification_retention_pool_occupancy` event in the helper's
   journal means the pool held at least 768 of its 1,024 allocations after a
   renewal: launches are outpacing the 24-hour keep floor.
+- **Deleted-owner collection (CKP-06 D1).** An older helper refuses a version
+  2 collection command without `cleaned_owner`. So a deleted-owner collection
+  whose intent or quarantine the newer helper already published cannot be
+  resumed by the older one, and the root stays fenced until the newer helper
+  returns. An older control plane decodes a stored deleted-owner command
+  without `deleted_owner`, so the command hash no longer matches and its
+  grants and completion are refused. Such a collection stalls, closed, until
+  the control plane is upgraded again.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))

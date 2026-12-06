@@ -71,10 +71,25 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 	k.internet()
 	for _, slot := range slots {
 		a := persistentPoolAddresses(slot)
-		k.nft(k.vm(slot), poolPolicy("acpn_test", "tap0", k.inner(slot), false, a, testGuestLimits))
+		k.nft(k.vm(slot), poolNamespacePolicy("acpn_test", k.inner(slot), a, testGuestLimits))
 		k.nft("", poolPolicy(fmt.Sprintf("acph_%d", slot), k.outer(slot), "acupl", true, a, testGuestLimits))
 	}
 	g1, g2 := persistentPoolAddresses(1), persistentPoolAddresses(2)
+	// SEC-59: the deny-probe table loads beside the claim policy and lists
+	// in exactly the shape Close and recovery accept. A control flow to an
+	// allowed destination shows its "after" chain counts what gets through.
+	probeFlows := append(denyProbeFlows(poolDenyProbeAddresses(1)), denyProbeFlow{"allowed-control", "forward", -20, []denyProbeMatch{{"meta", "iifname", "tap0"}, {"ip", "saddr", g1.GuestIP}, {"ip", "daddr", "93.184.216.34"}, {"tcp", "dport", 443}}})
+	k.nft(k.vm(1), denyProbeTableText(probeFlows))
+	if listing := k.exec(k.vm(1), k.nftBin, "-j", "list", "table", "inet", denyProbeTable); validateDenyProbeTable([]byte(listing), probeFlows) != nil {
+		t.Fatalf("kernel listing of the deny-probe table differs from its expected shape:\n%s\nwant objects:\n%s", listing, strings.Join(denyProbeTableObjects(probeFlows), "\n"))
+	}
+	ownFlow := func(id string, passes bool) {
+		t.Helper()
+		before, after := k.probeCounter("V1", denyProbeCounter(id, "before")), k.probeCounter("V1", denyProbeCounter(id, "after"))
+		if before == 0 || (after > 0) != passes {
+			t.Fatalf("deny-probe flow %s: before=%d after=%d", id, before, after)
+		}
+	}
 	listen := map[string][]string{
 		"W":  {"1.1.1.1:53", "8.8.8.8:53", "93.184.216.34:80", "93.184.216.34:443", "93.184.216.34:22", "169.254.169.254:80", "100.100.100.200:80", "10.0.0.1:443"},
 		"H":  {g1.HostIP + ":443", "192.0.2.1:443"},
@@ -106,27 +121,57 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 		{"tcp", g1.Gateway + ":80"},   // own gateway (VM namespace)
 		{"udp", g1.Gateway + ":53"},   // own gateway DNS
 		{"tcp", g2.GuestIP + ":443"},  // another tenant
+		{"tcp", "1.1.1.1:22"},         // SEC-59 port-deny flow
+		{"tcp", g1.Gateway + ":22"},   // SEC-59 gateway-deny flow
 	} {
 		k.expect(t, "G1", c.network, "", c.addr, false)
 	}
+	for _, id := range []string{"private-deny", "metadata-deny", "gateway-deny", "port-deny", "inter-vm-deny"} {
+		ownFlow(id, false)
+	}
+	ownFlow("allowed-control", true)
 	if k.counter("V1", "host_drops") == 0 || k.counter("V1", "private_drops") == 0 || k.counter("V1", "other_drops") == 0 {
 		t.Fatal("destination refusals did not register policy counters")
 	}
+
+	// SEC-06 ARP guard: the intended egress above resolved the gateway through
+	// it; hostile ARP is dropped before the VM namespace learns anything.
+	k.expectARPGuard(t, g1, g2)
+	// Pin the gateway neighbour as the production spoof probes do
+	// (poolGatewayNeighbor): a guest using a forged source can no longer
+	// resolve the gateway, and the checks below concern the forged IPv4
+	// packet itself.
+	gatewayMAC := k.linkMAC("V1", "tap0")
+	pinGateway := func() {
+		k.run("G1", "ip", "neigh", "replace", g1.Gateway, "lladdr", gatewayMAC, "dev", "eth0", "nud", "permanent")
+	}
+	pinGateway()
 
 	// Source IP spoofing: G1 claims tenant 2's address and the host's address.
 	for _, spoof := range []string{g2.GuestIP, g1.HostIP} {
 		k.run("G1", "ip", "address", "add", spoof+"/32", "dev", "eth0")
 		k.expect(t, "G1", "tcp", spoof, "93.184.216.34:443", false)
+		if spoof == persistentSpoofIP(1) {
+			k.expect(t, "G1", "tcp", spoof, "1.1.1.1:443", false)
+		}
 		k.run("G1", "ip", "address", "del", spoof+"/32", "dev", "eth0")
 	}
+	ownFlow("spoof-ip-deny", false)
 	if k.counter("V1", "ip_spoof_drops") == 0 {
 		t.Fatal("IPv4 spoofing did not register ip_spoof_drops")
 	}
 
 	// MAC spoofing with the correct IPv4 address (tenant 2's MAC).
+	// A MAC change flushes every neighbour of the link, permanent ones
+	// included (neigh_changeaddr), so the gateway is pinned again after it, as
+	// poolSpoofMACConfiguration and smokeSpoofMACConfiguration do.
 	k.run("G1", "ip", "link", "set", "eth0", "address", g2.MAC)
-	k.run("G1", "ip", "neigh", "flush", "dev", "eth0")
+	pinGateway()
 	k.expect(t, "G1", "tcp", "", "93.184.216.34:443", false)
+	k.run("G1", "ip", "link", "set", "eth0", "address", poolSpoofMAC)
+	pinGateway()
+	k.expect(t, "G1", "tcp", "", "1.1.1.1:443", false)
+	ownFlow("spoof-mac-deny", false)
 	k.run("G1", "ip", "link", "set", "eth0", "address", g1.MAC)
 	k.run("V1", "ip", "neigh", "flush", "dev", "tap0")
 	if k.counter("V1", "mac_spoof_ipv4_drops") == 0 {
@@ -142,6 +187,7 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 	if k.counter("V1", "ipv6_drops") <= before {
 		t.Fatal("guest IPv6 did not register ipv6_drops")
 	}
+	ownFlow("ipv6-deny", false)
 
 	// Inbound: the host itself cannot open a new connection into a guest, and
 	// neither tenant can reach the other in the reverse direction.
@@ -439,7 +485,15 @@ func (k *kernelLab) expectLinkLocal(t *testing.T, guest, vm string) {
 
 func (k *kernelLab) counter(ns, name string) uint64 {
 	k.t.Helper()
-	out := k.exec(k.ns(ns), k.nftBin, "-j", "list", "counter", "inet", "acpn_test", name)
+	return k.tableCounter(ns, "acpn_test", name)
+}
+func (k *kernelLab) probeCounter(ns, name string) uint64 {
+	k.t.Helper()
+	return k.tableCounter(ns, denyProbeTable, name)
+}
+func (k *kernelLab) tableCounter(ns, table, name string) uint64 {
+	k.t.Helper()
+	out := k.exec(k.ns(ns), k.nftBin, "-j", "list", "counter", "inet", table, name)
 	var doc struct {
 		Nftables []struct {
 			Counter *struct {

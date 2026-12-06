@@ -49,6 +49,11 @@ type ordinaryInventoryOptions struct {
 	// its retained disks have the failed copy's sizes (the cleanup amounts
 	// require it) and its source exit PID cannot exist on this host.
 	cleanable bool
+	// network, with inventoryFixtureRestricted, stages the restricted
+	// resume's pool claim with these pool phases and writes only its
+	// checkpoint-network request before the runtime is prepared, as
+	// Resume does (inventoryCheckpointNetworkPartial).
+	network []string
 }
 
 func (f ordinaryResumeInventory) base() string {
@@ -132,6 +137,9 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 	launchPID := 2000999994
 	write(filepath.Join(jail, "firecracker.pid"), []byte(strconv.Itoa(launchPID)), 0600, 0)
 	prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: resume.SHA256(), ProfileSHA256: resume.ProfileSHA256, RuntimeProfileSHA256: m.Resources.SHA256(), NetworkMode: m.Source.NetworkMode, RuntimeUID: 65536, RuntimeGID: 65536, BootID: boot, Helper: ProcessIdentity{2000999991, 42}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), Cgroup: ObjectIdentity{28, 999992}, Namespace: ObjectIdentity{4, 999993}, RootSize: m.Artifacts.Root.Bytes, DataSize: m.Artifacts.Data.Bytes, PreparedAtUTC: resume.IssuedAt.Add(time.Second)}
+	if o.network != nil {
+		inventoryCheckpointNetworkPartial(t, root, owner, resume, &prepared, o.network...)
+	}
 	preparedHash, e := prepared.SHA256()
 	if e != nil || prepared.Validate() != nil {
 		t.Fatal("prepared fixture", e)

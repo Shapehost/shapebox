@@ -10,6 +10,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 	"net/netip"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +27,14 @@ type poolKernel struct {
 	nsRoutes map[string][]poolRoute
 	peers    map[string]string
 	index    int
+	// legacyARP models a helper from before the SEC-06 ARP guard: its nft -f
+	// transactions never carry an arp table, so only the inet table is set up.
+	legacyARP bool
+	// nftLog records every nft invocation as "<namespace>|<args>|<input>".
+	nftLog []string
+	// listings replaces the listing of one present table, keyed
+	// "<namespace>|<key>" (the deny-probe table's real shape).
+	listings map[string][]byte
 }
 
 func newPoolKernel() *poolKernel {
@@ -50,33 +59,63 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 		return nil, nil
 	}
 	if binary == "/usr/sbin/nft" {
-		if len(args) == 2 && args[0] == "-f" {
-			fields := strings.Fields(input)
-			if len(fields) < 4 {
-				return nil, errors.New("bad policy")
+		k.nftLog = append(k.nftLog, namespace+"|"+strings.Join(args, " ")+"|"+input)
+		if len(args) == 2 && args[0] == "-f" && k.legacyARP {
+			if i := strings.Index(input, "table arp "); i >= 0 {
+				input = input[:i]
 			}
-			k.tables[namespace][fields[2]] = input
+		}
+		if len(args) == 2 && args[0] == "-f" {
+			// One input is one transaction: every table block is added and
+			// every "delete table" applied, or nothing changes.
+			blocks, deletes, e := poolKernelTransaction(input)
+			if e != nil {
+				return nil, e
+			}
+			for _, key := range deletes {
+				if _, ok := k.tables[namespace][key]; !ok {
+					return nil, errors.New("No such file or directory")
+				}
+			}
+			for _, key := range deletes {
+				delete(k.tables[namespace], key)
+			}
+			for key, text := range blocks {
+				k.tables[namespace][key] = text
+			}
 			return nil, nil
 		}
-		if len(args) == 4 && args[0] == "delete" {
-			delete(k.tables[namespace], args[3])
+		if len(args) == 4 && args[0] == "delete" && args[1] == "table" {
+			delete(k.tables[namespace], poolKernelKey(args[2], args[3]))
 			return nil, nil
 		}
 		if len(args) < 3 || args[0] != "-j" {
 			return nil, fmt.Errorf("unexpected nft %v", args)
 		}
-		names := []string{}
-		for name := range k.tables[namespace] {
-			if len(args) < 5 || args[4] == name {
-				names = append(names, name)
+		if len(args) == 5 && args[2] == "table" {
+			key := poolKernelKey(args[3], args[4])
+			if _, present := k.tables[namespace][key]; present && k.listings[namespace+"|"+key] != nil {
+				return k.listings[namespace+"|"+key], nil
 			}
 		}
-		sort.Strings(names)
+		keys := []string{}
+		for key := range k.tables[namespace] {
+			family, name := poolKernelTable(key)
+			if len(args) < 5 || (args[3] == family && args[4] == name) {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
 		objects := []any{}
-		for _, name := range names {
-			objects = append(objects, map[string]any{"table": map[string]any{"family": "inet", "name": name}})
+		for _, key := range keys {
+			family, name := poolKernelTable(key)
+			objects = append(objects, map[string]any{"table": map[string]any{"family": family, "name": name}})
 			if args[2] != "tables" {
-				objects = append(objects, map[string]any{"chain": map[string]any{"family": "inet", "table": name, "name": "forward_guard", "hook": "forward", "policy": "accept"}}, map[string]any{"rule": map[string]any{"family": "inet", "table": name, "chain": "forward_guard", "expr": k.tables[namespace][name]}})
+				chain, hook := "forward_guard", "forward"
+				if family == "arp" {
+					chain, hook = "arp_guard", "input"
+				}
+				objects = append(objects, map[string]any{"chain": map[string]any{"family": family, "table": name, "name": chain, "hook": hook, "policy": "accept"}}, map[string]any{"rule": map[string]any{"family": family, "table": name, "chain": chain, "expr": k.tables[namespace][key]}})
 			}
 		}
 		return marshal(map[string]any{"nftables": objects})
@@ -91,6 +130,10 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 			if name != "" {
 				out = append(out, map[string]string{"name": name})
 			}
+		}
+		// iproute2 prints nothing, not "[]", without a named namespace.
+		if len(out) == 0 {
+			return nil, nil
 		}
 		return marshal(out)
 	}
@@ -212,6 +255,62 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unexpected ip %s", joined)
+}
+
+// The fake keys inet tables by name (as tests index them) and every other
+// family as family/name.
+func poolKernelKey(family, name string) string {
+	if family == "inet" {
+		return name
+	}
+	return family + "/" + name
+}
+func poolKernelTable(key string) (family, name string) {
+	if family, name, ok := strings.Cut(key, "/"); ok {
+		return family, name
+	}
+	return "inet", key
+}
+
+var poolKernelBlock = regexp.MustCompile(`(?m)^table ([a-z]+) ([A-Za-z0-9_]+) \{`)
+var poolKernelDelete = regexp.MustCompile(`^delete table ([a-z]+) ([A-Za-z0-9_]+)$`)
+
+// poolKernelTransaction splits an nft -f input into its table blocks and
+// "delete table" statements; anything else is refused like a syntax error.
+func poolKernelTransaction(input string) (map[string]string, []string, error) {
+	blocks := map[string]string{}
+	var deletes []string
+	starts := poolKernelBlock.FindAllStringSubmatchIndex(input, -1)
+	head := input
+	if len(starts) > 0 {
+		head = input[:starts[0][0]]
+	}
+	for _, line := range strings.Split(head, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		m := poolKernelDelete.FindStringSubmatch(line)
+		if m == nil {
+			return nil, nil, errors.New("bad policy")
+		}
+		deletes = append(deletes, poolKernelKey(m[1], m[2]))
+	}
+	for i, m := range starts {
+		end := len(input)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		key := poolKernelKey(input[m[2]:m[3]], input[m[4]:m[5]])
+		if _, dup := blocks[key]; dup {
+			return nil, nil, errors.New("bad policy")
+		}
+		blocks[key] = input[m[0]:end]
+	}
+	if len(blocks) == 0 && len(deletes) == 0 {
+		return nil, nil, errors.New("bad policy")
+	}
+	return blocks, deletes, nil
 }
 func poolFixture(t *testing.T, k *poolKernel, workspace, id string) *PersistentNetwork {
 	t.Helper()

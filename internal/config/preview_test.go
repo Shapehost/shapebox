@@ -19,7 +19,7 @@ func TestPreviewConfigurationExplicitIsolatedAndLegacyOmitted(t *testing.T) {
 	if e := c.Validate(); e != nil {
 		t.Fatal(e)
 	}
-	for name, mutate := range map[string]func(*Config){"dev": func(c *Config) { c.DevLoopback = true }, "signer": func(c *Config) { c.ExecutionSigningKeyFile = "" }, "sameport": func(c *Config) { c.Preview.Listen = "0.0.0.0:8443" }, "badport": func(c *Config) { c.Preview.Listen = "127.0.0.1:0" }, "samedomain": func(c *Config) { c.Preview.BaseOrigin = "https://apps.control.test" }, "http": func(c *Config) { c.Preview.BaseOrigin = "http://apps.preview.test" }, "tlsrelative": func(c *Config) { c.Preview.TLSKeyFile = "key" }, "authoritykey": func(c *Config) { c.Preview.TLSKeyFile = c.ExecutionSigningKeyFile }} {
+	for name, mutate := range map[string]func(*Config){"dev": func(c *Config) { c.DevLoopback = true }, "signer": func(c *Config) { c.ExecutionSigningKeyFile = "" }, "sameport": func(c *Config) { c.Preview.Listen = "0.0.0.0:8443" }, "badport": func(c *Config) { c.Preview.Listen = "127.0.0.1:0" }, "samedomain": func(c *Config) { c.Preview.BaseOrigin = "https://apps.control.test" }, "http": func(c *Config) { c.Preview.BaseOrigin = "http://apps.preview.test" }, "tlsrelative": func(c *Config) { c.Preview.TLSKeyFile = "key" }, "authoritykey": func(c *Config) { c.Preview.TLSKeyFile = c.ExecutionSigningKeyFile }, "dashboardkey": func(c *Config) { c.Preview.TLSKeyFile = c.TLSKeyFile }, "dashboardcert": func(c *Config) { c.Preview.TLSCertFile = c.TLSCertFile }, "dashboardunderbase": func(c *Config) { c.ExternalOrigin = "https://console.apps.preview.test" }} {
 		t.Run(name, func(t *testing.T) {
 			bad := c
 			p := *c.Preview

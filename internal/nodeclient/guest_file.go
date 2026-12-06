@@ -82,7 +82,21 @@ func readFileState(path string) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	file := os.NewFile(uintptr(fd), path)
+	return readFileRecord(os.NewFile(uintptr(fd), path))
+}
+
+// readFileStateAt is readFileState for the record name below the journal
+// directory descriptor (SEC-86).
+func readFileStateAt(dir *os.File, name string) ([]byte, error) {
+	file, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	return readFileRecord(file)
+}
+
+// readFileRecord checks and reads an opened file record and closes it.
+func readFileRecord(file *os.File) ([]byte, error) {
 	defer file.Close()
 	st, e := file.Stat()
 	if e != nil {
@@ -90,11 +104,11 @@ func readFileState(path string) ([]byte, error) {
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > 65536 {
-		return nil, errors.New("unsafe file inbox record")
+		return nil, errUnsafeFileRecord
 	}
 	raw, e := io.ReadAll(io.LimitReader(file, 65537))
 	if e != nil || len(raw) > 65536 || int64(len(raw)) != st.Size() {
-		return nil, errors.New("invalid file inbox size")
+		return nil, errFileRecordSize
 	}
 	return raw, file.Sync()
 }
@@ -112,7 +126,7 @@ func (c *Client) saveFile(s fileState) error {
 	}
 	raw, e := json.Marshal(s)
 	if e != nil || len(raw) > 65536 {
-		return errors.New("invalid file inbox size")
+		return errFileRecordSize
 	}
 	file, e := os.CreateTemp(dir, ".pending-")
 	if e != nil {
@@ -141,19 +155,17 @@ func (c *Client) saveFile(s fileState) error {
 	return syncQualificationDir(dir)
 }
 func (c *Client) readFiles(ctx context.Context) (map[string]fileState, error) {
-	dir := filepath.Join(c.cfg.StateDirectory, "guest-files")
 	out := map[string]fileState{}
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The inbox is read by descriptor beneath the pinned state directory
+	// (SEC-86).
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "guest-files"))
+	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
 		return nil, e
 	}
-	file, e := os.Open(dir)
-	if e != nil {
-		return nil, e
-	}
-	entries, e := file.ReadDir(fileInboxLimit*2 + 1)
-	file.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(fileInboxLimit*2 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
@@ -164,13 +176,12 @@ func (c *Client) readFiles(ctx context.Context) (map[string]fileState, error) {
 		if e := ctx.Err(); e != nil {
 			return nil, e
 		}
-		path := filepath.Join(dir, entry.Name())
-		raw, e := readFileState(path)
+		raw, e := readFileStateAt(dir, entry.Name())
 		if e != nil {
 			return nil, e
 		}
 		if strings.HasPrefix(entry.Name(), ".pending-") {
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
 			continue
@@ -193,7 +204,7 @@ func (c *Client) readFiles(ctx context.Context) (map[string]fileState, error) {
 	if len(out) > fileInboxLimit {
 		return nil, errors.New("file inbox identity retention required")
 	}
-	return out, syncQualificationDir(dir)
+	return out, dir.Sync()
 }
 
 // Reuse the bounded authenticated POST transport, which releases the identity

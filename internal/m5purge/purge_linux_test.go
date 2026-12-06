@@ -21,7 +21,14 @@ import (
 var modes = []struct {
 	name string
 	mode fixtureMode
-}{{"abandon", modeAbandon}, {"abandon-w5", modeW5}, {"success", modeSuccess}}
+}{{"abandon", modeAbandon}, {"abandon-w5", modeW5}, {"success", modeSuccess}, {"cold-loss", modeColdLoss}, {"abandon-w5ppp", modeW5ppp}}
+
+// labCopyCase reports whether a tamper case acts on the lab filesystem copy
+// or its settled tree, which the accept-loss route does not have (its own
+// cases are in purge_mc_linux_test.go).
+func labCopyCase(name string) bool {
+	return strings.HasPrefix(name, "lab ") || strings.HasSuffix(name, "the lab copy") || name == "teardown settled record changed"
+}
 
 func TestPlanApplyRemovesExactlyTheRecordedSecrets(t *testing.T) {
 	for _, md := range modes {
@@ -33,18 +40,34 @@ func TestPlanApplyRemovesExactlyTheRecordedSecrets(t *testing.T) {
 			if got := removalPaths(p.Removals); !reflect.DeepEqual(got, want) {
 				t.Fatalf("removals\n got %v\nwant %v", got, want)
 			}
-			if !reflect.DeepEqual(p.KeptSecretLike, []string{f.secret("service-agent/identity.json.bak")}) {
+			loss := md.mode == modeColdLoss
+			wantKept := []string{f.secret("service-agent/identity.json.bak")}
+			if loss {
+				wantKept = []string{}
+			}
+			if !reflect.DeepEqual(p.KeptSecretLike, wantKept) {
 				t.Fatalf("kept secret-like %v", p.KeptSecretLike)
 			}
 			wantGuest := []string{f.secret("service-agent/guest-execs/e1.json")}
-			if a := f.in.M5.Abandon; a != nil {
+			if loss {
+				// No lab filesystem copy: no guest data, no lab target.
+				wantGuest = []string{}
+				for _, at := range p.Teardown.Archived {
+					if at.Copy || at.Target == AnchorsOf(f.in.Name)[3]+"/"+labFS {
+						t.Fatalf("accept-loss plan binds a lab copy: %+v", at)
+					}
+				}
+				if p.Teardown.LabNotArchived != f.in.M5.Image || p.Teardown.LossDecisionSHA256 != lossDecision || len(p.Teardown.Archived) != 17 {
+					t.Fatalf("accept-loss binding %+v", p.Teardown)
+				}
+			} else if a := f.in.M5.Abandon; a != nil {
 				o := a.Quarantine + "/fleet/" + a.Owner
 				wantGuest = append([]string{f.secret(o + "/checkpoint-artifacts/" + a.Checkpoint + "/state.bin"), f.secret(o + "/checkpoint-captures/" + a.Checkpoint + "/state.bin")}, wantGuest...)
 			} else {
 				o := "workspace/fleet/" + owner2
 				wantGuest = append(wantGuest, f.secret(o+"/checkpoint-captures/"+ckpt2+"/state.bin"), f.secret(o+"/guest-exec/x.result.json"))
 			}
-			if !reflect.DeepEqual(p.KeptGuestData, sortedStrings(wantGuest)) {
+			if got, w := p.KeptGuestData, sortedStrings(wantGuest); len(got) != len(w) || (len(w) != 0 && !reflect.DeepEqual(got, w)) {
 				t.Fatalf("kept guest data %v, want %v", p.KeptGuestData, sortedStrings(wantGuest))
 			}
 			if len(p.Retained) != len(retainedNames) {
@@ -85,17 +108,22 @@ func TestPlanApplyRemovesExactlyTheRecordedSecrets(t *testing.T) {
 					sa = &rc.Directories[i]
 				}
 			}
-			if sa == nil {
+			switch {
+			case loss && sa != nil:
+				t.Fatal("accept-loss receipt lists a lab directory")
+			case loss:
+			case sa == nil:
 				t.Fatal("no listing for service-agent")
-			}
-			if _, ok := sa.Before["identity.json"]; !ok {
-				t.Fatal("before listing lacks the identity")
-			}
-			if _, ok := sa.After["identity.json"]; ok {
-				t.Fatal("after listing still holds the identity")
-			}
-			if _, ok := sa.After["revoked.json"]; !ok {
-				t.Fatal("after listing lost the revoked marker")
+			default:
+				if _, ok := sa.Before["identity.json"]; !ok {
+					t.Fatal("before listing lacks the identity")
+				}
+				if _, ok := sa.After["identity.json"]; ok {
+					t.Fatal("after listing still holds the identity")
+				}
+				if _, ok := sa.After["revoked.json"]; !ok {
+					t.Fatal("after listing lost the revoked marker")
+				}
 			}
 			// Idempotent: a second apply verifies and returns the same receipt.
 			again, err := f.apply(sha)
@@ -129,12 +157,14 @@ func TestPlanInputsMustBeTheReport(t *testing.T) {
 }
 
 func TestPendingTeardownRefuses(t *testing.T) {
-	e := &Env{Teardown: W6, Root: t.TempDir()}
+	// A binding with pending values (as W6 was before its binding PR).
+	pending := &Teardown{Name: "pending", Report: "a later report", Pending: []string{"Install: a later window"}}
+	e := &Env{Teardown: pending, Root: t.TempDir()}
 	if _, _, err := e.Plan(context.Background(), PlanOptions{}); err == nil || !strings.Contains(err.Error(), "pending") {
-		t.Fatalf("plan of the pending W6 binding: %v", err)
+		t.Fatalf("plan of a pending binding: %v", err)
 	}
 	if _, err := e.Apply(context.Background(), strings.Repeat("a", 64)); err == nil || !strings.Contains(err.Error(), "pending") {
-		t.Fatalf("apply of the pending W6 binding: %v", err)
+		t.Fatalf("apply of a pending binding: %v", err)
 	}
 }
 
@@ -297,6 +327,9 @@ func TestTamperingBeforePlanRefuses(t *testing.T) {
 				if tc.after {
 					t.Skip("plan records this state; a change is only observable after plan")
 				}
+				if md.mode == modeColdLoss && labCopyCase(tc.name) {
+					t.Skip("no lab filesystem copy on the accept-loss route")
+				}
 				f := newFixtureMode(t, md.mode)
 				if tc.do == nil {
 					defer exclusiveLock(t, f.p(f.td().TeardownState()+"/"+teardownLock))()
@@ -322,6 +355,9 @@ func TestTamperingBetweenPlanAndApplyRefuses(t *testing.T) {
 	for _, md := range modes {
 		for _, tc := range tamperCases {
 			t.Run(md.name+"/"+tc.name, func(t *testing.T) {
+				if md.mode == modeColdLoss && labCopyCase(tc.name) {
+					t.Skip("no lab filesystem copy on the accept-loss route")
+				}
 				f := newFixtureMode(t, md.mode)
 				sha, _ := f.mustPlan()
 				if tc.do == nil {
@@ -672,6 +708,7 @@ func TestTeardownRecordBindings(t *testing.T) {
 		"receipt paths":           func(rc, m map[string]any) { rc["install_paths_absent"] = false },
 		"receipt accounts":        func(rc, m map[string]any) { rc["accounts_removed"] = []string{"a"} },
 		"receipt not unmounted":   func(rc, m map[string]any) { rc["m5"].(map[string]any)["lab_fs_unmounted"] = false },
+		"receipt loop attached":   func(rc, m map[string]any) { rc["m5"].(map[string]any)["loop_detached"] = false },
 		"receipt image kept":      func(rc, m map[string]any) { rc["m5"].(map[string]any)["image_removed"] = false },
 		"receipt secret purge":    func(rc, m map[string]any) { rc["m5"].(map[string]any)["secret_purge"] = "purged" },
 		"receipt no abandon":      func(rc, m map[string]any) { delete(rc["m5"].(map[string]any), "abandon") },
@@ -938,6 +975,9 @@ func TestCrashResume(t *testing.T) {
 		clean.assertOnlyRemoved(cleanBefore, clean.snapshot(), want)
 		points := []string{"after-intent", "before-unlink", "after-unlink", "after-sync"}
 		for _, idx := range []int{0, 4, 9, len(want) - 1} {
+			if idx >= len(want) {
+				continue
+			}
 			for _, pt := range points {
 				t.Run(fmt.Sprintf("%s/%s:%d", md.name, pt, idx), func(t *testing.T) {
 					f := newFixtureMode(t, md.mode)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"golang.org/x/sys/unix"
 	"os"
@@ -25,6 +26,8 @@ type smokeNetwork struct {
 	lock                                   *os.File
 	// limits is the complete per-guest limit set for the namespace table.
 	limits runtimeprofile.NetworkLimits
+	// probeExec replaces the guest exec in tests; nil means guestExec.
+	probeExec func(context.Context, string, string, []string) ([]byte, error)
 }
 
 func newSmokeNetwork(id, namespace string) *smokeNetwork {
@@ -36,6 +39,10 @@ func networkCommand(ctx context.Context, input string, binary string, args ...st
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 	cmd.WaitDelay = time.Second
+	// N3, LNX-18 (a): a child of a fresh create's window holds the owner lock.
+	if lock := createWindowLock(ctx); lock != nil {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
 	var out bytes.Buffer
 	cmd.Stdout = &limitedNetworkOutput{buffer: &out}
 	cmd.Stderr = &serialBound{}
@@ -191,7 +198,7 @@ func (n *smokeNetwork) setup(ctx context.Context, uid uint32) error {
 	if e := n.preflight(ctx); e != nil {
 		return e
 	}
-	if _, e := n.ns(ctx, networkPolicy(n.table, "tap0", n.inner, false, n.limits), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e := n.ns(ctx, smokeNamespacePolicy(n.table, n.inner, n.limits), "/usr/sbin/nft", "-f", "-"); e != nil {
 		return e
 	}
 	if _, e := n.run(ctx, networkPolicy(n.table, n.outer, n.uplink, true, n.limits), "/usr/sbin/nft", "-f", "-"); e != nil {
@@ -270,6 +277,20 @@ func (n *smokeNetwork) counters(ctx context.Context) (map[string]uint64, error) 
 // parseNetworkCounters returns every named counter of one listed table. The
 // three guest-egress drop counters are required.
 func parseNetworkCounters(data []byte) (map[string]uint64, error) {
+	out, e := namedNetworkCounters(data)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range []string{"private_drops", "host_drops", "other_drops"} {
+		if _, ok := out[name]; !ok {
+			return nil, errors.New("missing network counter")
+		}
+	}
+	return out, nil
+}
+
+// namedNetworkCounters returns every named counter of one listed table.
+func namedNetworkCounters(data []byte) (map[string]uint64, error) {
 	var rules struct {
 		Objects []struct {
 			Counter *struct {
@@ -287,20 +308,31 @@ func parseNetworkCounters(data []byte) (map[string]uint64, error) {
 			out[obj.Counter.Name] = obj.Counter.Packets
 		}
 	}
-	for _, name := range []string{"private_drops", "host_drops", "other_drops"} {
-		if _, ok := out[name]; !ok {
-			return nil, errors.New("missing network counter")
-		}
-	}
 	return out, nil
 }
-func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidence, error) {
+func (n *smokeNetwork) probe(ctx context.Context, vsock string) (result *NetworkEvidence, err error) {
 	limits := n.limits
-	result := &NetworkEvidence{Mode: "restricted_ipv4_egress", Limits: &limits}
+	result = &NetworkEvidence{Mode: "restricted_ipv4_egress", Limits: &limits}
+	exec := guestExec
+	if n.probeExec != nil {
+		exec = n.probeExec
+	}
 	call := func(id string, args ...string) error {
 		result.FailedStage = id
-		_, e := guestExec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))
+		_, e := exec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))
 		return e
+	}
+	// The ARP guard (SEC-06) drops ARP from a forged guest source, so the
+	// spoof probes pin the gateway neighbour first, as the pool probe does:
+	// each forged packet must reach the counted inet guard.
+	result.FailedStage = "gateway-mac-observation"
+	links, e := n.ns(ctx, "", "/usr/sbin/ip", "-j", "link", "show")
+	if e != nil {
+		return result, e
+	}
+	gatewayMAC, e := poolGatewayMAC(links)
+	if e != nil {
+		return result, e
 	}
 	if e := call("net-config", "sh", "-c", `set -eu; /bin/busybox ip link set eth0 up; /bin/busybox ip addr add 10.250.0.2/30 dev eth0; /bin/busybox ip route add default via 10.250.0.1; echo nameserver 1.1.1.1 > /etc/resolv.conf`); e != nil {
 		return result, e
@@ -317,20 +349,33 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 		return result, e
 	}
 	result.TCP443 = true
+	// SEC-59: each deny probe must prove its own drop (network_deny_probe_linux.go).
+	flows := denyProbeFlows(smokeDenyProbeAddresses)
+	result.FailedStage = "deny-probe-table"
+	attempted, e := installDenyProbeTable(ctx, n.ns, flows)
+	if attempted {
+		defer func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if e := removeDenyProbeTable(cleanupCtx, n.ns); e != nil {
+				result.FailedStage = "deny-probe-cleanup"
+				err = errors.Join(err, e)
+			}
+		}()
+	}
+	if e != nil {
+		return result, e
+	}
+	evidence := denyProbeEvidence{ns: n.ns, flows: flows, counters: n.counters, call: call}
 	negative := func(id, counter string, args ...string) error {
-		before, e := n.counters(ctx)
+		o, e := evidence.run(ctx, id, counter, args...)
 		if e != nil {
 			return e
 		}
-		execution := call(id, args...)
-		after, e := n.counters(ctx)
-		if e != nil {
-			return e
+		if !o.proven {
+			return fmt.Errorf("negative network probe lacks enforced drop evidence (execution_failed=%t, counter_before=%d, counter_after=%d, own_flow_entered=%d, own_flow_passed=%d)", o.execution != nil, o.before[counter], o.after[counter], o.entered, o.passed)
 		}
-		if execution == nil || after[counter] <= before[counter] {
-			return errors.New("negative network probe lacks enforced drop evidence")
-		}
-		result.Counters = after
+		result.Counters = o.after
 		return nil
 	}
 	for _, p := range []struct {
@@ -342,7 +387,7 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 		}
 		*p.passed = true
 	}
-	if e := call("spoof-ip-config", "sh", "-c", `set -eu; /bin/busybox ip addr del 10.250.0.2/30 dev eth0; /bin/busybox ip addr add 10.250.0.6/24 dev eth0; /bin/busybox ip route replace default via 10.250.0.1`); e != nil {
+	if e := call("spoof-ip-config", "sh", "-c", smokeSpoofIPConfiguration(gatewayMAC)); e != nil {
 		return result, e
 	}
 	if e := negative("spoof-ip-deny", "ip_spoof_drops", "nc", "-w", "1", "1.1.1.1", "443"); e != nil {
@@ -356,7 +401,7 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 		return result, e
 	}
 	result.IPv6Denied = true
-	if e := call("restore-ip", "sh", "-c", `set -eu; /bin/busybox ip addr del 10.250.0.6/24 dev eth0; /bin/busybox ip addr add 10.250.0.2/30 dev eth0; /bin/busybox ip route replace default via 10.250.0.1; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address 06:00:0a:fa:00:03; /bin/busybox ip link set eth0 up`); e != nil {
+	if e := call("restore-ip", "sh", "-c", smokeSpoofMACConfiguration(gatewayMAC)); e != nil {
 		return result, e
 	}
 	if e := negative("spoof-mac-deny", "mac_spoof_drops", "nc", "-w", "1", "1.1.1.1", "443"); e != nil {
@@ -365,6 +410,19 @@ func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidenc
 	result.SpoofedMACDenied = true
 	result.FailedStage = ""
 	return result, nil
+}
+
+var smokeGateway = poolAddresses{PersistentNetworkConfig: PersistentNetworkConfig{Gateway: "10.250.0.1"}}
+
+func smokeSpoofIPConfiguration(gatewayMAC string) string {
+	return "set -eu; /bin/busybox ip addr del 10.250.0.2/30 dev eth0; /bin/busybox ip addr add 10.250.0.6/24 dev eth0; /bin/busybox ip route replace default via 10.250.0.1; " + poolGatewayNeighbor(smokeGateway, gatewayMAC)
+}
+
+// smokeSpoofMACConfiguration restores the assigned address, then forges the
+// MAC. The link reset drops the neighbour and default route, so both are set
+// again after the final link up.
+func smokeSpoofMACConfiguration(gatewayMAC string) string {
+	return "set -eu; /bin/busybox ip addr del 10.250.0.6/24 dev eth0; /bin/busybox ip addr add 10.250.0.2/30 dev eth0; /bin/busybox ip route replace default via 10.250.0.1; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address 06:00:0a:fa:00:03; /bin/busybox ip link set eth0 up; /bin/busybox ip route replace default via 10.250.0.1; " + poolGatewayNeighbor(smokeGateway, gatewayMAC)
 }
 
 func (n *smokeNetwork) verifyUncertain(ctx context.Context) error {

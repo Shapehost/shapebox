@@ -126,3 +126,151 @@ func TestRecoveryReceiptPathValidation(t *testing.T) {
 		}
 	}
 }
+
+// OPS-05 K2: at most one verify-only node CA, beside an issuer, at a clean
+// absolute path of its own.
+func TestNodeCAVerifyCertFilesValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key", NodeCACertFile: "/private/ca", NodeCAKeyFile: "/private/ca-key", ExecutionSigningKeyFile: "/private/execution", RecoveryReceiptFile: "/private/receipt.json", NodeCAVerifyCertFiles: []string{"/private/old-ca.pem"}}
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	none := c
+	none.NodeCAVerifyCertFiles = nil
+	if e := none.Validate(); e != nil {
+		t.Fatal("no verify-only CA", e)
+	}
+	for name, files := range map[string][]string{
+		"two":       {"/private/old-ca.pem", "/private/older-ca.pem"},
+		"relative":  {"old-ca.pem"},
+		"unclean":   {"/private/../private/old-ca.pem"},
+		"active":    {"/private/ca"},
+		"ca_key":    {"/private/ca-key"},
+		"execution": {"/private/execution"},
+		"receipt":   {"/private/receipt.json"},
+		"database":  {"/private/db"},
+		"tls_cert":  {"/private/cert"},
+		"tls_key":   {"/private/key"},
+	} {
+		bad := c
+		bad.NodeCAVerifyCertFiles = files
+		if bad.Validate() == nil {
+			t.Fatal(name)
+		}
+	}
+	noIssuer := c
+	noIssuer.NodeCACertFile, noIssuer.NodeCAKeyFile, noIssuer.ExecutionSigningKeyFile = "", "", ""
+	if noIssuer.Validate() == nil {
+		t.Fatal("verify-only CA without an issuer")
+	}
+}
+
+// SEC-07: the audit head lock timeout has no default (design Q11); an
+// explicit value must lie in 100..60000 ms.
+func TestAuditHeadLockTimeoutValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key"}
+	for _, ok := range []int64{0, 100, 2000, 60000} {
+		c.AuditHeadLockTimeoutMS = ok
+		if err := c.Validate(); err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, bad := range []int64{-1, 1, 99, 60001} {
+		c.AuditHeadLockTimeoutMS = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+// OPS-12 O2: outbox_alert_table_bytes has no default (design Q5); an
+// explicit value must lie in 1 MiB..64 TiB, and the key round-trips through
+// the strict loader.
+func TestOutboxAlertTableBytesValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key"}
+	if c.OutboxAlertTableBytes != 0 {
+		t.Fatal("default threshold")
+	}
+	for _, ok := range []int64{0, 1 << 20, 10 << 30, 1 << 46} {
+		c.OutboxAlertTableBytes = ok
+		if err := c.Validate(); err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, bad := range []int64{-1, 1, 1<<20 - 1, 1<<46 + 1} {
+		c.OutboxAlertTableBytes = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	dir := t.TempDir()
+	for value, want := range map[string]int64{"": 0, `,"outbox_alert_table_bytes":1073741824`: 1 << 30} {
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load(path)
+		if err != nil || loaded.OutboxAlertTableBytes != want {
+			t.Fatal(value, loaded.OutboxAlertTableBytes, err)
+		}
+	}
+}
+
+// BRW-05: session_record_retention_seconds is optional (zero keeps 30 days);
+// an explicit value must lie in one day..one year, and the key round-trips
+// through the strict loader.
+func TestSessionRecordRetentionValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key"}
+	for _, ok := range []int64{0, 86400, 30 * 86400, 365 * 86400} {
+		c.SessionRecordRetentionSeconds = ok
+		if err := c.Validate(); err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, bad := range []int64{-1, 1, 86399, 365*86400 + 1} {
+		c.SessionRecordRetentionSeconds = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	dir := t.TempDir()
+	for value, want := range map[string]int64{"": 0, `,"session_record_retention_seconds":604800`: 604800} {
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load(path)
+		if err != nil || loaded.SessionRecordRetentionSeconds != want {
+			t.Fatal(value, loaded.SessionRecordRetentionSeconds, err)
+		}
+	}
+}
+
+// SNP-06/SNP-13 S3: publication_collector_holders is optional and opt-in.
+// Only "off" (the default, also "") and "enforce" are accepted, and the key
+// round-trips through the strict loader.
+func TestPublicationCollectorHoldersValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key"}
+	for _, ok := range []string{"", "off", "enforce"} {
+		c.PublicationCollectorHolders = ok
+		if err := c.Validate(); err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, bad := range []string{"on", "Enforce", "enforce ", "true", "dry-run"} {
+		c.PublicationCollectorHolders = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	dir := t.TempDir()
+	for value, want := range map[string]string{"": "", `,"publication_collector_holders":"enforce"`: "enforce"} {
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"https://control.example","database_url_file":"/private/db","tls_cert_file":"/private/cert","tls_key_file":"/private/key"`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load(path)
+		if err != nil || loaded.PublicationCollectorHolders != want {
+			t.Fatal(value, loaded.PublicationCollectorHolders, err)
+		}
+	}
+}

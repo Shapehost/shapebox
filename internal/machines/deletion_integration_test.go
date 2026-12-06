@@ -72,9 +72,14 @@ func TestDeletionAuthorizationReceiptAndRelease(t *testing.T) {
 	if e != nil || replayed || !done.ResourcesReleased || done.ObservedState != "deleted" {
 		t.Fatal(done, e)
 	}
+	wantCompletion(t, ctx, db, "machine.delete", c.MachineID, d.OperationID, c.NodeID)
+	events := auditCount(t, ctx, db)
 	replay, replayed, e := s.CompleteDelete(ctx, cert, receipt)
 	if e != nil || !replayed || !reflect.DeepEqual(done, replay) {
 		t.Fatal("completion replay changed", e)
+	}
+	if auditCount(t, ctx, db) != events {
+		t.Fatal("replayed delete receipt recorded an event")
 	}
 	if _, e = s.AuthorizeDelete(ctx, cert, c.OperationID, c.SHA256()); e != nil {
 		t.Fatal("completed authorization replay failed", e)

@@ -105,6 +105,7 @@ func TestCheckpointCollectAuthorityLineageAndAccounting(t *testing.T) {
 	if e != nil || !replay || again.CollectCommand.SHA256() != collect.CollectCommand.SHA256() {
 		t.Fatal("admission replay", e)
 	}
+	wantOperatorAdmissions(t, ctx, db, "machine.checkpoint.collect", "operator", false)
 	if _, _, e = s.CollectCheckpoint(ctx, "operator", execProject, currentReceipt.Command.Manifest.CheckpointID, "collect"); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed idempotent body", e)
 	}
@@ -183,6 +184,7 @@ func TestCheckpointCollectAuthorityLineageAndAccounting(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, final); e != nil {
 		t.Fatal("final completion", e)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, cc.OperationID)
 	var release []byte
 	if e = db.QueryRowContext(ctx, `SELECT release_receipt FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, targetID).Scan(&release); e != nil {
 		t.Fatal(e)

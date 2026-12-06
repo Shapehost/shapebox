@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -17,6 +18,13 @@ import (
 
 func testClient(t *testing.T, handler http.HandlerFunc, timeout time.Duration) *Client {
 	t.Helper()
+	return testClientConns(t, handler, timeout, nil)
+}
+
+// testClientConns is testClient whose server reports each connection's
+// state changes to connState (nil: none).
+func testClientConns(t *testing.T, handler http.HandlerFunc, timeout time.Duration, connState func(net.Conn, http.ConnState)) *Client {
+	t.Helper()
 	// Keep paths below sockaddr_un's limit even on macOS's long test-temp paths.
 	dir, err := os.MkdirTemp("/tmp", "fc-test-")
 	if err != nil {
@@ -28,7 +36,7 @@ func testClient(t *testing.T, handler http.HandlerFunc, timeout time.Duration) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http.Server{Handler: handler}
+	server := &http.Server{Handler: handler, ConnState: connState}
 	go server.Serve(listener)
 	t.Cleanup(func() { server.Close() })
 	client, err := New(socket, timeout)
@@ -255,5 +263,232 @@ func TestSnapshotNetworkOverrideKeepsGuestPaused(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatal("rejected input reached API")
+	}
+}
+
+// A full snapshot is answered only after Firecracker wrote the guest memory
+// file, so it outlives the short per-call bound (W3″: 2 s per call left a
+// 512 MiB guest paused with a retained suspend intent). Every other request,
+// including Pause, keeps the per-call bound, and the caller's context still
+// bounds the snapshot.
+func TestSnapshotCreateOutlivesPerCallTimeout(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	var snapshots atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// Consume the body so the server notices the client hang up and the
+		// handlers below end with the request rather than outliving the test.
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			snapshots.Add(1)
+			select {
+			case <-time.After(6 * perCall):
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			<-r.Context().Done()
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}, perCall)
+	paths := SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"}
+	if err := c.CreateFullSnapshot(context.Background(), paths); err != nil {
+		t.Fatalf("snapshot within SnapshotCreateTimeout failed: %v", err)
+	}
+	started := time.Now()
+	var timeout net.Error
+	if err := c.Pause(context.Background()); !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("pause must keep the per-call bound; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("per-call bound not enforced for pause")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), perCall)
+	defer cancel()
+	started = time.Now()
+	if err := c.CreateFullSnapshot(ctx, paths); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("snapshot must honor the caller's deadline; got %v", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("caller deadline not enforced for snapshot")
+	}
+	if snapshots.Load() != 2 {
+		t.Fatalf("snapshot requests = %d, want 2 (never retried)", snapshots.Load())
+	}
+}
+
+func TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout(t *testing.T) {
+	c, err := New("/tmp/fc-unused.sock", 2*SnapshotCreateTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != 2*SnapshotCreateTimeout || c.http.Timeout != 2*SnapshotCreateTimeout {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+	c, err = New("/tmp/fc-unused.sock", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.snapshot.Timeout != SnapshotCreateTimeout || c.http.Timeout != 2*time.Second {
+		t.Fatalf("snapshot %v, per-call %v", c.snapshot.Timeout, c.http.Timeout)
+	}
+}
+
+// Cancelling the caller's context aborts an in-flight snapshot create at once,
+// even though SnapshotCreateTimeout is far longer, and the exchange is torn
+// down on the Firecracker side too: the API server observes the request end
+// rather than keeping a connection open behind the caller.
+func TestSnapshotCreateCancelAbortsExchange(t *testing.T) {
+	const perCall = 80 * time.Millisecond
+	started, ended := make(chan struct{}), make(chan struct{})
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/snapshot/create" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			return
+		}
+		// With the body consumed, the server observes the client hang up.
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(ended)
+		case <-time.After(10 * time.Second):
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}, perCall)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; time.Sleep(2 * perCall); cancel() }()
+	begun := time.Now()
+	err := c.CreateFullSnapshot(ctx, SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot must stop on cancel; got %v", err)
+	}
+	if time.Since(begun) > 2*time.Second {
+		t.Fatal("cancel did not abort the snapshot exchange")
+	}
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Firecracker side never observed the aborted exchange")
+	}
+}
+
+// connCounter records the server-side connections a test client opened and
+// how many of them the server has seen closed.
+type connCounter struct{ opened, closed atomic.Int32 }
+
+func (c *connCounter) state(_ net.Conn, s http.ConnState) {
+	switch s {
+	case http.StateNew:
+		c.opened.Add(1)
+	case http.StateClosed, http.StateHijacked:
+		c.closed.Add(1)
+	}
+}
+
+// The snapshot-create client shares the session's single connection slot: a
+// per-call request issued while PUT /snapshot/create is in flight waits for
+// it and then reuses the same connection, rather than reaching Firecracker
+// on a second one.
+func TestSnapshotCreateSharesTheSessionConnectionSlot(t *testing.T) {
+	var conns connCounter
+	var inFlight atomic.Bool
+	started, release := make(chan struct{}), make(chan struct{})
+	c := testClientConns(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/snapshot/create":
+			inFlight.Store(true)
+			close(started)
+			<-release
+			inFlight.Store(false)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPatch && r.URL.Path == "/vm":
+			if inFlight.Load() {
+				t.Error("a per-call request reached Firecracker while the snapshot create held the connection slot")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}, 2*time.Second, conns.state)
+	snapshot := make(chan error, 1)
+	go func() {
+		snapshot <- c.CreateFullSnapshot(context.Background(), SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+	}()
+	<-started
+	pause := make(chan error, 1)
+	go func() { pause <- c.Pause(context.Background()) }()
+	select {
+	case e := <-pause:
+		t.Fatalf("pause finished while the snapshot create held the slot: %v", e)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if e := <-snapshot; e != nil {
+		t.Fatal(e)
+	}
+	if e := <-pause; e != nil {
+		t.Fatal(e)
+	}
+	if n := conns.opened.Load(); n != 1 {
+		t.Fatalf("connections opened = %d, want 1 shared by both clients", n)
+	}
+}
+
+// One Close releases the connection the snapshot-create client used: both
+// clients share the transport Close drains.
+func TestCloseReleasesTheSnapshotCreateConnection(t *testing.T) {
+	var conns connCounter
+	c := testClientConns(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}, 2*time.Second, conns.state)
+	if e := c.CreateFullSnapshot(context.Background(), SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"}); e != nil {
+		t.Fatal(e)
+	}
+	if n := conns.opened.Load(); n != 1 {
+		t.Fatalf("connections opened = %d, want 1", n)
+	}
+	c.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for conns.closed.Load() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("Close left the snapshot create's connection open")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// PUT /snapshot/create never follows a redirect, even one back to the same
+// socket: the redirect is returned as an API error and the target is never
+// requested.
+func TestSnapshotCreateNoRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect, http.StatusFound, http.StatusSeeOther} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			var snapshots, followed atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if r.Method == http.MethodPut && r.URL.Path == "/snapshot/create" {
+					snapshots.Add(1)
+					w.Header().Set("Location", "/snapshot/redirected")
+					w.WriteHeader(status)
+					return
+				}
+				followed.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}, time.Second)
+			err := c.CreateFullSnapshot(context.Background(), SnapshotPaths{MemoryPath: "/memory.bin", StatePath: "/state.bin"})
+			var api *APIError
+			if !errors.As(err, &api) || api.StatusCode != status || api.Path != "/snapshot/create" {
+				t.Fatalf("want the %d as an API error, got %v", status, err)
+			}
+			if snapshots.Load() != 1 || followed.Load() != 0 {
+				t.Fatalf("snapshot requests %d, followed %d: the redirect was followed", snapshots.Load(), followed.Load())
+			}
+		})
 	}
 }

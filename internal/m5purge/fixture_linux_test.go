@@ -24,9 +24,11 @@ import (
 // abandon mode (the M-A shape: the quarantine below the lab root), the W5
 // abandon mode (the M-B shape: M-A's plus the W4 handoff stage, the exact
 // delivery stage, the stopped jail's six special files, and the exact
-// binding rows) or the success path (W6: the handoff stage, guest images
-// small enough to have been copied). Two other teardowns' anchors are
-// present and retained.
+// binding rows), the accept-loss mode (the M-C shape: r4's w3pp-e4-cold
+// allowlist of 17 trees, no lab filesystem copy, an empty settled record,
+// the not-archived 09a record and the receipt's accept-loss fields) or the
+// success path (W6: the handoff stage, guest images small enough to have
+// been copied). Two other teardowns' anchors are present and retained.
 
 const (
 	cpID    = 987
@@ -45,9 +47,19 @@ var errCrash = errors.New("simulated crash")
 type fixtureMode int
 
 const (
-	modeAbandon fixtureMode = iota // M-A: InstallM5W3cAbandon
-	modeSuccess                    // W6: the success path
-	modeW5                         // M-B: InstallM5W5Abandon, with the exact rows
+	modeAbandon  fixtureMode = iota // M-A: InstallM5W3cAbandon
+	modeSuccess                     // W6: the success path
+	modeW5                          // M-B: InstallM5W5Abandon, with the exact rows
+	modeColdLoss                    // M-C: InstallM5W3ppColdAbandon, accept-loss route, with the exact rows
+	modeW5ppp                       // M-D: InstallM5W5pppAbandon, with the exact rows and the required lab files
+)
+
+// The fixture's accept-loss values (the receipt's boot, decision digest and
+// post-reboot records; the image is r4's for the installation).
+const (
+	lossBoot     = "c1613882-bc6d-4db9-8b52-352ee9565fe3"
+	lossDecision = "689a63ccef878fecfcadfd6a852661efd22619483d953be7e062eb5d54808bf8"
+	lossWhy      = "the contents of the lab image are deliberately not archived (fixture statement)"
 )
 
 // fixtureOpts adds records to the archive before the teardown's records are
@@ -57,6 +69,9 @@ type fixtureOpts struct {
 	lab     []node            // extra lab-fs nodes
 	tree    map[string][]node // extra nodes by allowlisted source
 	noExact bool
+	// dropLab are lab-fs relative paths left out of the copy and of r4's
+	// records (the M-D shape's required lab files, one at a time).
+	dropLab []string
 }
 
 type node struct {
@@ -199,6 +214,30 @@ func labShape(in *m3teardown.Installation) (copied []node, skipped map[string]st
 		}
 		skipped[jail+"/root.ext4"] = digest([]byte("jail root"))
 		skipped[jail+"/data.ext4"] = digest([]byte("jail data"))
+		if l := a.Launch; l != nil {
+			// The W5‴ transition launch (the M-D shape): its prepared
+			// ownership record and route in the quarantine, the target jail
+			// with its payload copies verified in place (root, data,
+			// checkpoint-memory.bin) and its state copy archived, and the
+			// release record 02n writes in the workspace.
+			op := l.Op
+			work := o + "/persistent-disks/" + op
+			target := work + "/jails/firecracker/" + op + "/root"
+			copied = append(copied, d(o+"/persistent-ownership", 0, nodeID, 0o700),
+				fl(o+"/persistent-ownership/"+a.Owner+".prepared.json", 0, nodeID, 0o600, "{}"),
+				fl(o+"/persistent-ownership/"+op+".prepared.json", 0, nodeID, 0o600, `{"operation_id":"`+op+`"}`),
+				fl(q+"/"+op+".json", 0, nodeID, 0o600, "{}"),
+				d(work, 0, nodeID, 0o700), d(work+"/jails", 0, nodeID, 0o700), d(work+"/jails/firecracker", 0, nodeID, 0o700),
+				d(work+"/jails/firecracker/"+op, 0, nodeID, 0o700), d(target, 0, nodeID, 0o700),
+				fl(target+"/checkpoint-state.bin", 0, nodeID, 0o444, "checkpoint state"), fl(target+"/vmlinux", jailID, jailID, 0o600, "kernel"),
+				d("workspace/persistent-network", 0, nodeID, 0o700),
+				fl("workspace/persistent-network/"+op+".intent.json", 0, nodeID, 0o600, "{}"),
+				fl("workspace/persistent-network/"+op+".staged.json", 0, nodeID, 0o600, "{}"),
+				fl("workspace/persistent-network/"+op+".released.json", 0, nodeID, 0o600, `{"released":true}`))
+			skipped[target+"/root.ext4"] = a.Artifacts["root.ext4"].SHA256
+			skipped[target+"/data.ext4"] = a.Artifacts["data.ext4"].SHA256
+			skipped[target+"/checkpoint-memory.bin"] = a.Artifacts["memory.bin"].SHA256
+		}
 		return copied, skipped
 	}
 	// Success path: a checkpoint capture small enough to be copied (its
@@ -231,6 +270,10 @@ func expected(in *m3teardown.Installation) []string {
 		varlib + "/server-ca/ca-key.pem",
 		data + "/service-agent/.identity-4711",
 		data + "/service-agent/identity.json",
+	}
+	if acceptLoss(in) {
+		// Nothing of the lab filesystem was archived.
+		return out[:8]
 	}
 	if in.M5.Abandon == nil {
 		o := data + "/workspace/fleet/" + owner2
@@ -380,56 +423,91 @@ func (f *fixture) writeArchive(in *m3teardown.Installation) *Teardown {
 		rc.Archived = append(rc.Archived, m3teardown.ArchivedEntry{Source: s.Source, Target: s.Target, Present: true, InventorySHA256: inventoryDigest(inv)})
 		td.Archived[s.Target] = inventoryDigest(inv)
 	}
-	// The lab filesystem copy and its settled record (other inodes: the
-	// lab filesystem was another filesystem) with the skipped images.
-	copied, skipped := labShape(in)
-	copied = append(copied, f.opts.lab...)
-	target := anchors[3] + "/" + labFS
-	f.mkTree(copied, target)
-	live := f.inv(target)
-	settled := Inventory{}
-	la := m3teardown.LabArchive{Target: target, InventorySHA256: labDigest(live), VerifiedInPlace: skipped}
-	for k, r := range live {
-		r.Device, r.Inode = 4242, r.Inode+1000000
-		settled[k] = r
-		switch {
-		case k == ".":
-		case r.Kind == "dir":
-			la.Dirs++
-		default:
-			la.Files++
-			la.Bytes += r.Size
+	settledRaw := []byte("{}")
+	if acceptLoss(in) {
+		// The accept-loss route (r4 m5_cold_loss.go): nothing attached,
+		// settled or copied; 09a records the image as not archived; the
+		// data anchor holds its owner record only.
+		loss := &m3teardown.LossManifest{Image: in.M5.Image, Stat: Record{Kind: "file", Device: 64784, Inode: 4154469, Mode: 0o600, Size: 68719476736},
+			CtimeNs: 1795854863981407, MtimeNs: 1795854863981407, NotArchived: lossWhy, DecisionSHA256: lossDecision} // µs-scale: exact through rewrite's float64
+		cold := &m3teardown.ColdManifest{BootID: lossBoot, InstallBootID: in.BootID, Loss: loss, RunSSHD: "recreated"}
+		m.M5.Cold, m.BootID = cold, lossBoot
+		rcCold := *cold
+		rc.M5.Cold, rc.BootID = &rcCold, lossBoot
+		rc.M5.Unmounted, rc.M5.LoopDetached, rc.M5.HelperClose = false, false, "never-started-after-reboot"
+		rc.M5.RunSSHDRecreated, rc.RunningServicesAdded = []string{"plan"}, []string{"fwupd.service"}
+		rc.M5.Abandon.Quarantine = ""
+		rc.M5.LabArchive = m3teardown.LabArchive{NotArchived: loss.Image, NotArchivedWhy: lossWhy, LossDecisionSHA256: lossDecision, VerifiedInPlace: map[string]string{}}
+		td.Loss = &Loss{Image: loss.Image, DecisionSHA256: lossDecision, BootID: lossBoot, HelperClose: "never-started-after-reboot", RunSSHDRecreated: []string{"plan"},
+			RunningServicesAdded: []string{"fwupd.service"}}
+		if f.exact {
+			td.Exact = &Exact{VerifiedInPlace: map[string]string{}, Removals: expectedClasses(in), KeptSecretLike: []string{}}
 		}
-	}
-	for k, sha := range skipped {
-		settled[k] = Record{Kind: "file", Device: 4242, Inode: uint64(len(settled)) + 9000000, UID: 0, GID: nodeID, Mode: 0o600, Size: 1 << 30, SHA256: sha}
-	}
-	if a := in.M5.Abandon; a != nil {
-		jail := a.Quarantine + "/fleet/" + a.Owner + "/persistent-disks/" + a.Owner + "/jails/firecracker/" + a.Owner + "/root/"
-		la.SpecialNotCopied = []m3teardown.SpecialFile{{Path: jail + "api.socket", Kind: "unix_socket", Device: 4242, Inode: 77, UID: jailID, GID: jailID, Mode: 0o700, Links: 1}}
-		if a.Delivery != nil {
-			// The stopped jail's six entries as M-B's receipt lists them.
-			for i, sp := range []struct {
-				rel, kind    string
-				mode         uint32
-				major, minor uint32
-			}{{"dev/kvm", "char_device", 0o600, 10, 232}, {"dev/net/tun", "char_device", 0o600, 10, 200}, {"dev/urandom", "char_device", 0o600, 1, 9},
-				{"dev/userfaultfd", "char_device", 0o600, 10, 257}, {"vsock.sock", "unix_socket", 0o700, 0, 0}} {
-				la.SpecialNotCopied = append(la.SpecialNotCopied, m3teardown.SpecialFile{Path: jail + sp.rel, Kind: sp.kind, Device: 4242, Inode: uint64(78 + i),
-					UID: jailID, GID: jailID, Mode: sp.mode, Links: 1, Major: sp.major, Minor: sp.minor})
+	} else {
+		// The lab filesystem copy and its settled record (other inodes: the
+		// lab filesystem was another filesystem) with the skipped images.
+		copied, skipped := labShape(in)
+		copied = append(copied, f.opts.lab...)
+		if len(f.opts.dropLab) != 0 {
+			var kept []node
+			for _, n := range copied {
+				if !contains(f.opts.dropLab, n.rel) {
+					kept = append(kept, n)
+				}
+			}
+			copied = kept
+		}
+		target := anchors[3] + "/" + labFS
+		f.mkTree(copied, target)
+		live := f.inv(target)
+		settled := Inventory{}
+		la := m3teardown.LabArchive{Target: target, InventorySHA256: labDigest(live), VerifiedInPlace: skipped}
+		for k, r := range live {
+			r.Device, r.Inode = 4242, r.Inode+1000000
+			settled[k] = r
+			switch {
+			case k == ".":
+			case r.Kind == "dir":
+				la.Dirs++
+			default:
+				la.Files++
+				la.Bytes += r.Size
 			}
 		}
-	}
-	td.LabArchive = LabArchive{SHA256: la.InventorySHA256, Files: la.Files, Dirs: la.Dirs, Bytes: la.Bytes}
-	if f.exact {
-		x := &Exact{VerifiedInPlace: map[string]string{}, SpecialFiles: append([]m3teardown.SpecialFile(nil), la.SpecialNotCopied...),
-			Removals: expectedClasses(in), KeptSecretLike: []string{labPath(in, "service-agent/identity.json.bak")}}
-		for k, v := range skipped {
-			x.VerifiedInPlace[k] = v
+		for k, sha := range skipped {
+			settled[k] = Record{Kind: "file", Device: 4242, Inode: uint64(len(settled)) + 9000000, UID: 0, GID: nodeID, Mode: 0o600, Size: 1 << 30, SHA256: sha}
 		}
-		td.Exact = x
+		if a := in.M5.Abandon; a != nil {
+			jail := a.Quarantine + "/fleet/" + a.Owner + "/persistent-disks/" + a.Owner + "/jails/firecracker/" + a.Owner + "/root/"
+			la.SpecialNotCopied = []m3teardown.SpecialFile{{Path: jail + "api.socket", Kind: "unix_socket", Device: 4242, Inode: 77, UID: jailID, GID: jailID, Mode: 0o700, Links: 1}}
+			if a.Delivery != nil {
+				// The stopped jail's six entries as M-B's receipt lists them.
+				for i, sp := range []struct {
+					rel, kind    string
+					mode         uint32
+					major, minor uint32
+				}{{"dev/kvm", "char_device", 0o600, 10, 232}, {"dev/net/tun", "char_device", 0o600, 10, 200}, {"dev/urandom", "char_device", 0o600, 1, 9},
+					{"dev/userfaultfd", "char_device", 0o600, 10, 257}, {"vsock.sock", "unix_socket", 0o700, 0, 0}} {
+					la.SpecialNotCopied = append(la.SpecialNotCopied, m3teardown.SpecialFile{Path: jail + sp.rel, Kind: sp.kind, Device: 4242, Inode: uint64(78 + i),
+						UID: jailID, GID: jailID, Mode: sp.mode, Links: 1, Major: sp.major, Minor: sp.minor})
+				}
+			}
+		}
+		td.LabArchive = LabArchive{SHA256: la.InventorySHA256, Files: la.Files, Dirs: la.Dirs, Bytes: la.Bytes}
+		if f.exact {
+			x := &Exact{VerifiedInPlace: map[string]string{}, SpecialFiles: append([]m3teardown.SpecialFile(nil), la.SpecialNotCopied...),
+				Removals: expectedClasses(in), KeptSecretLike: []string{labPath(in, "service-agent/identity.json.bak")}}
+			for k, v := range skipped {
+				x.VerifiedInPlace[k] = v
+			}
+			if a := in.M5.Abandon; a != nil && a.Launch != nil {
+				x.RequiredLabFiles = requiredLabOf(in)
+			}
+			td.Exact = x
+		}
+		rc.M5.LabArchive = la
+		settledRaw, _ = json.Marshal(map[string]Inventory{m3teardown.RuntimeRoot: settled})
 	}
-	rc.M5.LabArchive = la
 	for _, p := range []string{m3teardown.LabRoot, in.Stage, state, state + "/steps"} {
 		f.mk(d(".", 0, 0, 0o700), p)
 	}
@@ -438,9 +516,8 @@ func (f *fixture) writeArchive(in *m3teardown.Installation) *Teardown {
 	td.ManifestSHA256 = f.writeRecord(state+"/"+teardownManifest, m)
 	rc.ManifestSHA256 = td.ManifestSHA256
 	td.ReceiptSHA256 = f.writeRecord(state+"/"+teardownReceipt, rc)
-	settledRaw, _ := json.Marshal(map[string]Inventory{m3teardown.RuntimeRoot: settled})
 	f.writeRecord(state+"/"+teardownSettledStep, teardownStep{td.ManifestSHA256, teardownStepSettled, settledRaw})
-	labRaw, _ := json.Marshal(la)
+	labRaw, _ := json.Marshal(rc.M5.LabArchive)
 	f.writeRecord(state+"/"+teardownLabStep, teardownStep{td.ManifestSHA256, teardownStepLab, labRaw})
 	f.writeRecord(state+"/steps/09d-image-remove.done.json", teardownStep{td.ManifestSHA256, "09d-image-remove", json.RawMessage(`{"data_free_bytes_before":1}`)})
 	owner := map[string]string{"archive_id": in.Name, "manifest_sha256": td.ManifestSHA256}
@@ -521,9 +598,14 @@ func newFixtureWith(t *testing.T, m fixtureMode, o fixtureOpts) *fixture {
 		f.in = m3teardown.InstallM5W3cAbandon
 	case modeW5:
 		f.in = m3teardown.InstallM5W5Abandon
+	case modeColdLoss:
+		f.in = m3teardown.InstallM5W3ppColdAbandon
+	case modeW5ppp:
+		f.in = m3teardown.InstallM5W5pppAbandon
 	}
 	f.opts = o
-	f.exact = m == modeW5 && !o.noExact
+	// The accept-loss binding always carries its exact rows (check).
+	f.exact = ((m == modeW5 || m == modeW5ppp) && !o.noExact) || m == modeColdLoss
 	f.env.Teardown = &Teardown{Install: f.in}
 	td := f.writeArchive(f.in)
 	f.env.Teardown = td
@@ -651,3 +733,12 @@ func labPath(in *m3teardown.Installation, rel string) string {
 }
 
 func (f *fixture) secret(rel string) string { return labPath(f.in, rel) }
+
+// requiredLabOf is the M-D shape's two required lab files (as MD binds
+// them): the transition's prepared ownership record in the quarantine and
+// the release record 02n writes.
+func requiredLabOf(in *m3teardown.Installation) []string {
+	a := in.M5.Abandon
+	return []string{a.Quarantine + "/fleet/" + a.Owner + "/persistent-ownership/" + a.Launch.Op + ".prepared.json",
+		"workspace/persistent-network/" + a.Launch.Op + ".released.json"}
+}

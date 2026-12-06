@@ -32,9 +32,13 @@ The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recover
 notices, and two reviewed text files under `share/`: the control-plane unit and
 its optional `sysusers.d` account file. Extraction installs nothing.
 
-The verifier has no freshness or anti-rollback check. It accepts any validly
-signed version that you name explicitly. Keep the manifest and verification
-output as provenance.
+The verifier has no freshness or automatic anti-rollback check. It accepts any
+validly signed version that you name explicitly. If you know the security epoch
+of the newest release that has run in this installation, add
+`--min-security-epoch N`: a release with a lower epoch is refused with
+`release_below_security_floor`, and one without `share/agents-cloud/compat.json`
+counts as epoch 0 ([REL-05](../security/findings-register.md#rel-05)). Keep the
+manifest and verification output as provenance.
 
 ## 2. Control plane
 
@@ -131,6 +135,19 @@ with a reviewed drop-in (`systemctl edit`); a port below 1024 needs both
 `AmbientCapabilities=CAP_NET_BIND_SERVICE` there. Do not loosen the sandbox in
 the shipped file. There is no upgrade procedure for the binary
 ([upgrade](upgrade.md#control-plane)).
+
+The unit orders only after `network-online.target`, not after PostgreSQL,
+because the database may be remote. At start the control plane waits up to 30 s
+for the database while the connection is refused, times out or the server
+answers "starting up" (SQLSTATE `57P03`), and logs `database not reachable yet`
+once. Any other server answer, such as a wrong password, a missing database or
+a server certificate that fails verification, fails at once with
+`database initialization failed`. A host name that does not resolve yet is
+retried. After the wait, systemd's
+`Restart=on-failure` retries every 10 s. With PostgreSQL on the same host you
+may add a reviewed drop-in with `After=postgresql.service` (and the cluster's
+own unit, such as `postgresql@16-main.service`), but it is not needed
+([INS-41](../security/findings-register.md#ins-41)).
 
 [Development Compose](../control-plane-compose.md) is an alternative for
 development only. Its initializer creates random credentials, the node CA, the

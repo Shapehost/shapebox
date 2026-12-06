@@ -77,7 +77,13 @@ func prepareTransitionAmbiguousFixture(t *testing.T, f *PersistentFleet, c Trans
 // must observe a refusal (the HJ fault matrices replay through it).
 func prepareTransitionAmbiguousWith(f *PersistentFleet, c TransitionAmbiguousCommand, public string) (TransitionAmbiguousExecution, error) {
 	now := time.Now().UTC()
-	q := TransitionAmbiguousPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	return prepareTransitionAmbiguousRequest(f, TransitionAmbiguousPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}, public)
+}
+
+// prepareTransitionAmbiguousRequest prepares one exact request (SEC-15 replays
+// the identical request and an expired one).
+func prepareTransitionAmbiguousRequest(f *PersistentFleet, q TransitionAmbiguousPreparationRequest, public string) (TransitionAmbiguousExecution, error) {
+	c := q.Command
 	audit := func(context.Context, TransitionResumeCommand) (transitionNeverExecutorEvidence, error) {
 		path := filepath.Join(f.p.Workspace, "terminal-test-executor")
 		var st unix.Stat_t

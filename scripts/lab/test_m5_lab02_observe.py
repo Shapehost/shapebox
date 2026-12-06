@@ -30,17 +30,24 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 M5 = LAB / 'm5_lab02'
 BASH = '/bin/bash'
-PAYLOADS = ('observe-qualification.sh', 'observe-ownership.sh', 'observe-runtime.sh', 'observe-holds.sh')
+# observe-suspend.sh's own fields, files and /proc sampling are tested in test_m5_lab02_observe_suspend.py,
+# observe-transition.sh's (M-D.1) in test_m5_lab02_observe_transition.py;
+# here it gets the common refusal, host-check and read-only tests.
+PAYLOADS = ('observe-qualification.sh', 'observe-ownership.sh', 'observe-runtime.sh', 'observe-holds.sh', 'observe-suspend.sh',
+            'observe-transition.sh')
 CP = 'c0' * 16
 MACHINE = 'aac5b946bdeb3406f10c5590e30fb93c'
 DBNAME = 'ac_m5_0123456789ab'
 REQUIRED = {'observe-ownership.sh': {'CHECKPOINT': CP}, 'observe-holds.sh': {'MACHINE': MACHINE},
-            'observe-qualification.sh': {}, 'observe-runtime.sh': {}}
+            'observe-qualification.sh': {}, 'observe-runtime.sh': {},
+            'observe-suspend.sh': {'OWNER': 'ab' * 16, 'CHECKPOINT': CP, 'SUSPEND_OP': 'cd' * 16},
+            'observe-transition.sh': {'OWNER': 'ab' * 16, 'CHECKPOINT': CP, 'OPERATION': 'cd' * 16}}
 STATE_M3 = '/var/lib/agents-cloud/service-agent'
 STATE_M5 = '/var/lib/agents-cloud/m5-desktop-runtime/service-agent'
 OWNER = 'ab' * 16
 OPTIONAL = {'observe-qualification.sh': {'DB': DBNAME, 'CHECKPOINT': CP, 'OWNER': OWNER, 'STATE': STATE_M5}, 'observe-holds.sh': {'DB': DBNAME},
-            'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {'OWNER': OWNER}}
+            'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {'OWNER': OWNER}, 'observe-suspend.sh': {},
+            'observe-transition.sh': {'DB': DBNAME}}
 BAD_ID = ['', 'X', CP[:31], CP + '0', CP.upper(), 'c0' * 15 + 'g0', CP + ' x', CP + '\nx', "c0c0'; id", '../' + CP[3:]]
 BAD_DB = ['', 'ac_m3_', 'ac_m4_0123456789ab', 'ac_m3_0123456789AB', 'ac_m3_0123456789a', 'ac_m3_0123456789abc', 'postgres',
           "ac_m3_0123456789ab' -c 'x", 'ac_m3_0123456789ab\nac_m5_0123456789ab']
@@ -1300,10 +1307,21 @@ class Retention(QualificationFixture):
         exec(text[start:text.index('\n\n', start)], ns)
         src = (ROOT / 'internal/hostruntime/qualification_retention_report.go').read_text()
         names = dict(re.findall(r'\t(retention[A-Za-z]+)\s+= "([a-z_]+)"', src))
-        self.assertEqual(ns['RETENTION']['prune'], {names['retentionProvenance'], names['retentionHistory']})
-        self.assertEqual(ns['RETENTION']['outcome'], set(names.values()) - {'provenance', 'history', 'completed'})
+        block = src[src.index('// Retention prune names.\nconst ('):]
+        prunes = set(re.findall(r'\tretention[A-Za-z]+\s+= "([a-z_]+)"', block[:block.index('\n)\n')]))
         classify = src[src.index('func classifyQualificationRetention'):src.index('// record counts')]
-        self.assertEqual(ns['RETENTION']['class'], set(re.findall(r', "([a-z_]+)"$', classify, re.M)))
+        classes = set(re.findall(r', "([a-z_]+)"$', classify, re.M))
+        # The payload prints exactly release A3's (REV_S3's) enums. After the freeze, #635
+        # (89f673dd) added the tenant network prune, which A3 does not run: its prune name
+        # tenant_network and its class owner_busy are the only values the working tree may add, both
+        # or neither (runbook REV_S3 step 6b, "Source drift after the freeze"; fixed in step 9).
+        self.assertEqual(ns['RETENTION']['prune'], {names['retentionProvenance'], names['retentionHistory']})
+        added = (prunes - ns['RETENTION']['prune'], classes - ns['RETENTION']['class'])
+        self.assertIn(added, ((set(), set()), ({'tenant_network'}, {'owner_busy'})))
+        if added[0]:
+            self.assertIn('case errors.Is(err, errTenantNetworkOwnerBusy):\n\t\treturn retentionBusy, "owner_busy"\n', classify)
+        self.assertEqual(ns['RETENTION']['outcome'], set(names.values()) - prunes - {'completed'})
+        self.assertEqual(ns['RETENTION']['class'], classes - added[1])
         self.assertIn('Event: "qualification_retention_incomplete"', src)
         self.assertIn('json:"consecutive_incomplete"', src)
         log = (ROOT / 'internal/localhelper/qualification_retention_log.go').read_text()
@@ -1943,10 +1961,27 @@ class Runtime(Relocated):
         ns = self.enums()
         diag = (ROOT / 'internal/hostruntime/checkpoint_resume_diagnostic.go').read_text()
         body = diag[diag.index('func CheckpointResumeDiagnostic'):]
-        stage_case = body[body.index('switch failure.Stage {'):body.index('stage = failure.Stage')]
-        probe_case = body[body.index('switch failure.Probe {'):body.index('probe = failure.Probe')]
+        # REV_S3 (release A3) lists both sets in switch cases. After the freeze, CKP-12 (f8275ee3)
+        # moved the same values into the enumSet vars resumeDiagnosticStages/Probes, which the
+        # function looks up. Either spelling binds the same sets (runbook REV_S3 step 6b, "Source
+        # drift after the freeze"; step 9).
+        inline = 'switch failure.Stage {' in body
+        table = ('if resumeDiagnosticStages[failure.Stage] {\n\t\t\tstage = failure.Stage\n' in body
+                 and 'if stage == "network_probe" && resumeDiagnosticProbes[failure.Probe] {\n\t\t\tprobe = failure.Probe\n' in body)
+        self.assertEqual([inline, table].count(True), 1)
+        if inline:
+            stage_case = body[body.index('switch failure.Stage {'):body.index('stage = failure.Stage')]
+            probe_case = body[body.index('switch failure.Probe {'):body.index('probe = failure.Probe')]
+        else:
+            var = lambda name: re.search(r'^var %s = enumSet\(([^)]*)\)$' % name, diag, re.M).group(1)
+            stage_case, probe_case = var('resumeDiagnosticStages'), var('resumeDiagnosticProbes')
+        # The helper's own invalid-result case: in localhelper at REV_S3; f8275ee3 moved it into
+        # hostruntime's typed FailureCause. Exactly one of the two spellings is present.
         local = (ROOT / 'internal/localhelper/checkpoint_resume_diagnostic.go').read_text()
-        self.assertIn('stage, class = "response_validation", "invalid_result"', local)
+        cause = (ROOT / 'internal/hostruntime/failure_cause.go')
+        cause = cause.read_text() if cause.exists() else ''
+        self.assertEqual(['stage, class = "response_validation", "invalid_result"' in local,
+                          'return FailureCause{Version: FailureCauseVersion, Stage: "response_validation", Class: "invalid_result"}' in cause].count(True), 1)
         self.assertIn('stage, class = "unknown", "unknown"', body)
         stages = set(re.findall(r'"([a-z_]+)"', stage_case)) | {'unknown', 'response_validation'}
         classes = set(re.findall(r'class = "([a-z_]+)"', body)) | {'invalid_result'}

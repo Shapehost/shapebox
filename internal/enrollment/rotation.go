@@ -6,9 +6,12 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // lockIdentity resolves the immutable fingerprint then locks its node before any
@@ -184,6 +187,10 @@ func (s *Store) Rotate(ctx context.Context, presented *x509.Certificate, key str
 	if err != nil {
 		return Identity{}, err
 	}
+	issuer, err := s.issuedBy(leaf, caPEM)
+	if err != nil {
+		return Identity{}, err
+	}
 	sum := sha256.Sum256(leaf.Raw)
 	// Fresh expiry predicate also covers time spent inside the signer.
 	var previous []byte
@@ -194,7 +201,7 @@ func (s *Store) Rotate(ctx context.Context, presented *x509.Certificate, key str
 	if err != nil {
 		return Identity{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, sum[:], id, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter)
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256) VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, sum[:], id, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter, issuer)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -206,7 +213,11 @@ func (s *Store) Rotate(ctx context.Context, presented *x509.Certificate, key str
 	if err != nil {
 		return Identity{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	// SEC-07: the first issuance of a rotation is recorded with the receipt;
+	// an exact replay returned above and records nothing. The rotation key is
+	// node-chosen text and is not recorded.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Node(id, fingerprint, "certificate.rotate", audit.OutcomeSucceeded).Target("", id).With(
+		"fingerprint", hex.EncodeToString(sum[:]), "csr_sha256", hex.EncodeToString(csrHash[:]), "issuer_sha256", hex.EncodeToString(issuer))); err != nil {
 		return Identity{}, err
 	}
 	return Identity{id, pool, certPEM, caPEM, leaf.NotAfter}, nil

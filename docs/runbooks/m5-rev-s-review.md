@@ -1652,3 +1652,382 @@ Conditions:
      flake.
 
 None of these conditions changes a release binary, so `REV_S3` stays frozen.
+
+## Addendum: REV_S4 delta review (2026-11-27)
+
+This is step 3 (G12 delta) of the runbook's REV_S4 re-freeze revision
+(PR #785, head `616aa766`, proposed), with the scope set by its section
+"What the G12 REV_S4 delta reviews". It extends the review and the REV_S2 and
+REV_S3 addenda above and replaces none of them. It covers only
+`REV_S3..REV_S4`. The builds and test runs used the lab host through the
+guarded runner (gate `open` since 18:22Z, 107 GB free at the start, kernel
+`7.0.0-44-generic`), 20:57Z–21:04Z, one container at a time. There was no
+lab02 or lab01 access, and no Mac or Colima build.
+
+Its sections F1–F8 follow the plan's E1–E8 form. Where the plan names
+"the delta's E4" (the REV_S4 value re-pins), it means F4 here.
+
+| | |
+| --- | --- |
+| **`REV_S4`** | **`1931f0d5bb5c7caeed8efe70b5a6de0a7a27c350`** (merge of PR #786 into `release/m5-rev-s4-base`), reviewed at that commit |
+| `REV_S3` | `3cadf7d139225b77975d1ff7a94beeb27099c567` |
+| Freeze checks | `git rev-parse 1931f0d5^1` = `3cadf7d1…c567`; `^2` = `312521b5` (#786's head). `git diff --name-only 3cadf7d1 1931f0d5` = `internal/vmm/firecracker/client.go` (numstat +35 −6) and `internal/vmm/firecracker/client_test.go` (+184). Nothing else |
+| Not in `REV_S4` | everything merged into `codex/network-retention-integration` after `3cadf7d1`, including #784's `failure_cause.go` logging, #635 and CKP-12 |
+| **Verdict** | **APPROVE WITH CONDITIONS** (see [Verdict for REV_S4](#verdict-for-rev_s4)) |
+
+No product safety defect was found in the delta. The fix gives
+`PUT /snapshot/create`, and only that request, its own `http.Client`. That
+client has a 60 s bound and runs on the same transport and connection slot.
+The caller's context still bounds it. Every other request keeps the 2 s
+per-call bound.
+
+### F1. Carry-over and scope
+
+- `3cadf7d1` is the first parent, so the REV_S review, the REV_S2 addendum
+  and the REV_S3 addendum (with its E7 note) carry over unchanged.
+- The diff adds no import and no file, and it changes no `go.mod`, `go.sum`,
+  migration, `scripts/` file or embedded file. `git diff --quiet 3cadf7d1
+  1931f0d5 -- internal/hostruntime internal/localhelper internal/nodeclient
+  internal/installer internal/serviceinstall cmd go.mod go.sum migrations
+  scripts` is true. Every "unchanged" below rests on this check and on the
+  freeze check above.
+
+### F2. Release-binary closure
+
+The release binaries are the five `names` of `internal/releasebuild/build.go:32`
+(`control-plane`, `control-plane-recovery`, `guest-agent`, `node-agent`,
+`vmctl`; the file is unchanged). `cmd/lab-runtime` is not one of them. The
+closures are `go list -mod=readonly -deps ./cmd/<name>` in the release
+environment (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`, `golang:1.27.3`),
+plus `vmctl` for `darwin/arm64`. They were taken at both commits and give
+the same counts. That follows from the diff, which changes no import.
+
+| Binary | In-repo packages | External | `internal/vmm/firecracker` in closure | Imported by | Firecracker symbols linked at `REV_S4` (`go tool nm`) |
+| --- | ---: | ---: | --- | --- | --- |
+| `control-plane` | 52 | 55 | yes | `internal/hostruntime` | 3: `init`, `..inittask`, `identifier` |
+| `control-plane-recovery` | 45 | 112 | yes | `internal/hostruntime` | the same 3 |
+| `guest-agent` | 20 | 1 | **no** | — | 0 |
+| `node-agent` | 54 | 108 | yes | `internal/hostruntime` | 23, including `New`, `(*Client).CreateFullSnapshot`, `(*Client).doWith` and `(*Client).Pause` |
+| `vmctl` (linux) | 59 | 116 | yes | `internal/hostruntime` | the same 3 as `control-plane` |
+| `vmctl` (darwin/arm64, `vmctl-darwin`) | 57 | 106 | yes | (`hostruntime`'s untagged `persistent_boot.go`, `persistent_snapshot_restore.go`) | not built here |
+| `cmd/lab-runtime` (not a release binary) | 2 | 0 | yes | `cmd/lab-runtime` | not built |
+
+`internal/vmm/firecracker` compiles one file, `client.go`, and embeds
+nothing. So the compiled change is `client.go` in four closures. Only
+`node-agent` links any of the changed functions. The other three link only
+the package's initialiser, which did not change. F4 shows what still changes
+in their bytes.
+
+**Who reaches the changed code** (re-read at `1931f0d5`; these files are
+unchanged since `3cadf7d1`):
+- Importers outside the package's own tests:
+  - `internal/hostruntime`: `checkpoint_backend_linux.go:15`,
+    `persistent_boot.go:3`, `persistent_linux.go:11`,
+    `persistent_snapshot_restore.go:8` and `runner_linux.go:10`;
+  - `cmd/lab-runtime/main.go:16`.
+- `CreateFullSnapshot` has two callers:
+  - `CaptureCheckpoint`, at `checkpoint_backend_linux.go:176`, after `Pause`
+    at `:163` and `checkpointPaused` at `:166`;
+  - `cmd/lab-runtime/main.go:94`, a lab tool with a caller-chosen timeout.
+- `firecracker.New` is called with 2 s at `persistent_linux.go:299` and
+  `runner_linux.go:252`, and with the flag value at `lab-runtime/main.go:65`.
+- The one-shot runner (`runner_linux.go`, the qualification smoke) never
+  snapshots. So the renewal cycle does not reach the changed call.
+- The path to `:176` is:
+  1. the helper's `checkpoint_suspend` handler, which runs under
+     `context.WithDeadline(r.Context(), grant.ExpiresAt)`
+     (`localhelper/runtime_checkpoint.go:210-212`);
+  2. `PersistentFleet.Suspend`;
+  3. `PersistentManager.suspend`, which holds `m.mu` for the whole call
+     (`persistent_checkpoint_manager.go:37-38`);
+  4. `CaptureCheckpoint(work, …)` (`:186`).
+- No test outside the package serves `/snapshot/create`:
+  `git grep -l snapshot/create 1931f0d5 -- '*.go'` lists only the package's
+  two files.
+
+### F3. The diff, line by line
+
+**`internal/vmm/firecracker/client.go`** (line numbers at `1931f0d5`):
+
+| Lines | Change | Assessment |
+| --- | --- | --- |
+| 39-47 | `Client` gains `snapshot *http.Client`, with a comment. `http` is realigned by gofmt (whitespace only) | Correct. The comment states the reason (the reply comes after the memory and state files are written) |
+| 49-55 | `const SnapshotCreateTimeout = 60 * time.Second`, with a comment | Its claims hold: the helper runs the suspend under the checkpoint grant, and `executiongrant.CheckpointMaxLifetime` is 30 s (`executiongrant/checkpoint.go:65`). The W3″ 2 s cut is the documented cause. It is an exported constant: this alone adds a DWARF entry to every binary that links the package (F4) |
+| 57-60 | `New`'s doc comment: the per-call timeout bounds every request except the snapshot create | Accurate |
+| 62-67 | The path and positive-timeout validation is unchanged and still runs first | — |
+| 68-71 | `snapshotTimeout = max(SnapshotCreateTimeout, timeout)` | Correct. A caller with a longer per-call bound is never shortened. With `>` and `>=` the result is the same (the equivalent mutant of #786) |
+| 72 | The dialer keeps `Timeout: timeout` (2 s) for both clients | Inert. The dial is to a local Unix socket, and after `Pause` the create normally reuses the idle connection (`MaxIdleConns: 1`, `IdleConnTimeout` 30 s) |
+| 73-77 | The transport is unchanged, except that `ResponseHeaderTimeout` goes from `timeout` to `snapshotTimeout`. `MaxConnsPerHost: 1`, the idle limits, the 16 KiB header limit and the 30 s idle timeout are kept | **Inert for every other request** (re-check 3). `http.Client.Timeout` starts at `Do` and covers dial, write, headers and body. The header timer starts only after the write. The per-call client's 2 s therefore fires first: 2 s is less than 60 s, and it started earlier. Before the change both bounds were 2 s, so the header timer, which starts later, could never win. So no error text changes either. `TestOtherRequestsKeepPerCallTimeout` withholds headers on the ten other requests and sees each one time out at the per-call bound |
+| 78 | `noRedirect` shared by both clients | Same policy as before (`http.ErrUseLastResponse`, so a 3xx becomes an `APIError`) |
+| 79-83 | Two `http.Client`s on the **same** transport: `http` (`Timeout: timeout`) and `snapshot` (`Timeout: snapshotTimeout`) | Correct. There is still one connection slot, one dialer, no new goroutine and no new connection. `Close` (`:85`, unchanged) closes the shared transport's idle connections for both |
+| 87-90 | `do` becomes a one-line wrapper over `doWith(ctx, c.http, …)` | All ten other methods still go through `do`, so through `c.http` |
+| 90-132 | `doWith`: the only edit is `client.Do(req)` at `:107` in place of `c.http.Do(req)` | The request is still `NewRequestWithContext(ctx, …)` (`:102`). The 64 KiB request and response limits, `APIError`, decoding and the body read are byte-identical. The body read stays under the client's `Timeout` |
+| 255 | `CreateFullSnapshot` calls `doWith(ctx, c.snapshot, …)` | The only use of `c.snapshot` (`git grep`). The path validation (`:247`) and the request body are unchanged |
+
+**The re-checks of the plan:**
+1. **Own client, own bound.** Only `CreateFullSnapshot` uses `c.snapshot`,
+   with 60 s, or the per-call bound if that is larger. Every other request
+   keeps 2 s (lines 79-90, 255).
+2. **The caller's context still bounds it.** The context reaches
+   `http.NewRequestWithContext`. The helper's deadline is the grant's
+   `ExpiresAt`, at most 30 s after issue. The node allows 95 s for the helper
+   call (`localhelper/runtime_checkpoint.go:289`), and the helper server's
+   `WriteTimeout` is 130 s (`localhelper/server.go:377`). So in production
+   the binding bound is the grant's remaining time, about 28 s once the
+   checks before `Pause` have run. The 60 s bound is a backstop. A create
+   that outruns the grant is cut after `Pause`, exactly as before but later.
+   The runbook's E.4 rule covers it (condition 3).
+3. **Shared transport.** The raised `ResponseHeaderTimeout` is inert for
+   every other request (row 73-77).
+4. **Single connection.** All uses of a session's client are
+   `persistentSession` methods called under the manager's `m.mu`:
+   - `persistent_linux.go:307-359` and `:445`;
+   - `checkpoint_backend_linux.go:95`, `:133`, `:163` and `:176`;
+   - the callers `persistent.go:223-259` and `fleet_checkpoint.go:68-76`.
+
+   `suspend` holds `m.mu` from start to end. The sequence `Inspect`, `Pause`,
+   `checkpointPaused`, `CreateFullSnapshot` is serial in one goroutine. So no
+   other request of that session waits on the slot during the create. After a
+   cancelled create the transport closes the connection and frees the slot
+   (`TestSnapshotCreateCancelFreesConnection`).
+5. **Nothing else moves.**
+   - The create is not retried by the code. `TestSnapshotCreateOutlivesPerCallTimeout`
+     counts exactly two requests for two calls. The transport's own replay,
+     only of a request that wrote nothing on a reused connection, is
+     unchanged and cannot reach Firecracker twice.
+   - `Pause`, `checkpointPaused`, `LoadSnapshot`, the helper's error mapping
+     (`unavailable()`) and every log line are unchanged. So A4's helper says
+     nothing about a failed suspend, exactly like A3's.
+   - The `Fstatat` ENOENT check before the create (`:170-175`) still makes
+     any second create in the same capture directory refuse.
+
+**`client_test.go`** (+184, tests only, adds `io`). There are five new tests:
+- `TestSnapshotCreateOutlivesPerCallTimeout`: a 480 ms create passes under an
+  80 ms per-call bound. `Pause` still times out. A caller deadline aborts the
+  create, which is never retried.
+- `TestSnapshotCreateTimeoutIsAtLeastPerCallTimeout`: pins 60 s and the max
+  rule.
+- `TestSnapshotCreateCancelAbortsExchange`: a cancel ends the exchange on
+  both sides.
+- `TestSnapshotCreateCancelFreesConnection`: the slot is free after a
+  cancel.
+- `TestOtherRequestsKeepPerCallTimeout`: all ten other requests keep the
+  per-call bound while headers are withheld.
+
+The handlers drain the request body, so the server sees the hang-up (Codex's
+P2 on #786, fixed in `42fc7b04`). The seven existing tests are unchanged.
+
+### F4. Release binaries (reproduced three times) and what changed
+
+Recipe: the release recipe (`internal/releasebuild/build.go:139,231`),
+unchanged since E4:
+- **Image:** `golang:1.27.3`,
+  `sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e`,
+  `go1.27.3 linux/amd64`.
+- **Build:** `env -i PATH=… GOENV=off GOWORK=off GOTOOLCHAIN=local GOOS=linux
+  GOARCH=amd64 CGO_ENABLED=0 SOURCE_DATE_EPOCH=0`, then `go build
+  -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid=`.
+- **Source.** The guarded runner `labci-run.sh` tars the tracked files of a
+  clean detached worktree at the full commit. A tree digest (SHA-256 over the
+  sorted per-file SHA-256 list) matches inside and outside the container:
+  `e8ceb8f7…f3b7` for `3cadf7d1` and `a878c9a9…4d5e` for `1931f0d5`.
+- **Cold.** Each build ran in its own fresh container (`g12-s3-b1..b3`,
+  `g12-s4-b1..b3`). `GOCACHE`, `GOMODCACHE`, `GOPATH`, `HOME` and `TMPDIR`
+  were in an empty directory on the container's tmpfs, checked at 0 entries,
+  and every module was downloaded (24 downloads in each build). The runner mounts the
+  shared cache volumes, but `env -i` points the build away from them, so no
+  build read them. This differs from E4's `git archive` and no-volume form.
+  `3cadf7d1` reproduces E4's five hashes and sizes exactly, so the recipe is
+  the same.
+- **Cleanup.** Every container and network was removed:
+  `docker ps -a --filter name=g12-` is empty.
+
+| Binary | `REV_S4` build 1 | `REV_S4` builds 2 and 3 | Size | `REV_S3` (rebuilt three times, `3cadf7d1`; all identical) | `REV_S3` size | Changed |
+| --- | --- | --- | ---: | --- | ---: | --- |
+| `control-plane` | `12c01bac218033515f555b5d279c54b62c41b8672bba163bbc67f68b67219256` | identical | 29167634 | `1df716aee489c20d9587e59c85d9e6f96cf174178c1974fbf8e6c6159c2d1e13` | 29167570 | **yes, DWARF only** |
+| `control-plane-recovery` | `96a9627dd09084f7fda721133ec197044f250a900116b2868bdca205ea868feb` | identical | 19981760 | `0b319a91233873d9018e332c306f02f726bb10a2b2b9453c465990d1586afa15` | 19981584 | **yes, DWARF only** |
+| `guest-agent` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | identical | 7685780 | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | 7685780 | **no** |
+| `node-agent` | `e126d95ea07d78147ed6d1f347b725a03aa1a0a4be8fea1dc24082a5c86b0c11` | identical | 29199666 | `6f5f440d0e42118dfc2aec1133aae92c6b4b8614ce205680cb56ffb7517abfa8` | 29197403 | **yes, code** (expected `HELPER_A4`; `REV_S3` is `HELPER_A3`) |
+| `vmctl` | `c511f9dc33d1da006ee65bef181e883821d18bb82c97608c749a5df9c7a17551` | identical | 22229976 | `8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8` | 22229960 | **yes, DWARF only** |
+
+The two warm diagnostic builds (`g12-s3-dw`, `g12-s4-dw`, with the same
+flags) gave the same `control-plane`, `control-plane-recovery` and `vmctl`
+hashes again.
+
+**`control-plane`, `control-plane-recovery` and `vmctl`: the code and data
+are byte-identical.** The binary hashes change only because of debug
+information:
+- Every loaded section with content has the same SHA-256 at both commits:
+  `.text`, `.rodata`, `.gopclntab`, `.go.type`, `.go.func`,
+  `.go.buildinfo`, `.go.fipsinfo`, `.go.module`, `.noptrdata` and `.data`.
+  The ELF header is identical too.
+- The symbol tables are identical by name, type and size (`go tool nm -size
+  -type`).
+- Of the non-loaded sections, after `objcopy --decompress-debug-sections`,
+  only `.debug_info` differs. `.debug_line`, `.debug_frame`,
+  `.debug_abbrev`, `.debug_loclists`, `.debug_rnglists`, `.debug_addr`,
+  `.symtab`, `.strtab` and `.shstrtab` are identical.
+- The `.debug_info` difference is one entry: the firecracker compile unit
+  gains `DW_AT_name: …/internal/vmm/firecracker.SnapshotCreateTimeout`
+  (4 lines more in `readelf --debug-dump=info`). The Go linker emits DWARF
+  for the package-level constants of every linked package. These binaries
+  link the package only for its initialiser (F2), so the new exported
+  constant is their whole change.
+
+So the plan's expectation, "the other four are expected to change", holds
+for the hashes. An expectation that `control-plane` and `vmctl` stay
+byte-identical does not. Their behaviour is unchanged, but their pins are
+new values (N5).
+
+**`node-agent`: the intended code change.**
+- `.text` grows by 352 bytes.
+- `(*Client).do` (2,522 bytes) becomes `(*Client).doWith` (2,522 bytes),
+  with `do` inlined into the request methods (each 2–27 bytes larger).
+  `New` grows from 657 to 805 bytes (the second client). `(*Client).Pause`
+  is now emitted out of line.
+- `CaptureCheckpoint` shrinks from 10,599 to 10,503 bytes (different
+  inlining of the create).
+- `.go.type` grows by 56 bytes: the `Client` struct has a third field.
+- Nothing outside these symbols and the tables that index them changes.
+
+`vmctl-darwin` was not built here: its closure has the package (F2), so W1‴
+B.2 builds a new one (new `RA`/`V`), as the plan says.
+
+### F5. Guest-agent reuse
+
+**Yes.**
+- **Early check (the plan's command).** The 20 release-environment package
+  directories of `./cmd/guest-agent` at `1931f0d5` are the same 20 as at
+  `3cadf7d1`. With `go.mod` and `go.sum` they give an empty `git diff
+  --name-only 3cadf7d1 1931f0d5 -- <dirs> go.mod go.sum` (test files
+  included). `internal/vmm/firecracker` is not in the closure.
+- **Bytes.** `guest-agent` is `656c6a33…f356`, 7685780 bytes, in all six
+  builds. That equals A3 and A2.
+
+So `candidate-aXSTmFd4` is reused and B.3 is skipped, subject to the W1‴
+binding check (condition 1).
+
+### F6. REV_S3 conditions against REV_S4
+
+| Condition | Against `1931f0d5` | Evidence |
+| --- | --- | --- |
+| REV_S3 1. W1″ release binding | **Replaced** by the W1‴ binding (condition 1 below), with F4's values. `bin/guest-agent` stays `656c6a33…` | F4, F5 |
+| REV_S3 2. Step 6b: value re-pins only | **Carries over.** No `scripts/` file, `internal/serviceinstall` file or embedded file changed, so no G3 or G5 payload, unit (`6178afe7…`) or sysusers (`648519ac…`) row changes bytes. The REV_S4 G3 re-pins are values: `RELEASE_VERSION`, `RELEASE_PINS` `bin/control-plane`, `bin/vmctl`/`RELEASE_COMPANION_SHA` and `bin/node-agent` (`HELPER_A4`), `HELPER_B4`, plus the W1‴ archive, manifest, key and directory values. `bin/control-plane-recovery` is not a G3 pin (`RELEASE_PINS` has no such key). It is bound only by the W1‴ manifest binding (condition 1), as `bin/guest-agent` is. `observe-suspend.sh` is a new file (#787, #789), not a re-pin | F1 |
+| REV_S3 3. N3, the retention observation rule | **Carries over unchanged.** `hostruntime/qualification_retention_report.go`, `localhelper/qualification_retention_log.go` and `hostruntime/qualification_provenance_retention.go` have no diff. The G5 observers are not in the delta | `git diff` empty |
+| REV_S3 4. N4, deferred renewal lines as a stop before a step that needs `Ready` | **Carries over unchanged.** `cmd/node-agent/main.go` and `internal/nodeclient` (incl. `qualification.go`) have no diff. The sibling stop row stays | `git diff` empty |
+| REV_S3 5. R6 in step 6b | **Done.** #623 merged at `e18e4755`. The install test is not in the delta | — |
+| REV_S3 6. Full `internal/hostruntime` run before M5-H2 | **Met for `REV_S3`** (E7 note; #641 merged `c846eb8c`). It carries over because `internal/hostruntime` is byte-identical. For `REV_S4`, F7's firecracker runs are the hard gate, and they are recorded complete here. As the plan says, no new full `hostruntime`, `localhelper` or `nodeclient` run is needed: no test of theirs serves `/snapshot/create` (F2). #786's own `Persistent\|Checkpoint` runs (`s4b-hr`/`s4b-hrbase`, `rv786-hr`/`rv786-hrbase`) found the identical 13 `TestCheckpointCold*` reflink failures on both trees | F2, F7 |
+| REV_S2 3. Node journal rule (#541) | **Carries over unchanged.** `persistent_suspended_lookup.go`, `nodeclient` and `localhelper` have no diff | `git diff` empty |
+| REV_S2 4. Capture-store check | **Carries over unchanged.** `localhelper/runtime.go` and the provenance and capture files have no diff | `git diff` empty |
+| The (b′) contract | **Carries over unchanged.** `checkpoint_transition.go`, `reboot_v3.go` and `installer/policy_digest.go` have no diff | `git diff` empty |
+| The handoff rewrite is the self pin (`HT` `407fc408…`) | **Carries over unchanged.** `scripts/lab/checkpoint_transition_handoff.py` has no diff | `git diff` empty |
+| The renewal fix (`QualificationDeferred`) | **Carries over unchanged.** `nodeclient` and `cmd/node-agent` have no diff | `git diff` empty |
+| The 9-day CP qualification-row bound | **Carries over unchanged.** The renewal does not reach the changed call (F2), and `internal/enrollment` and `internal/nodeclient/recovery.go` have no diff. The plan's re-derivation stands | F1, F2 |
+
+### F7. Tests
+
+| Run | Tree | Result |
+| --- | --- | --- |
+| Release builds ×3, cold (F4) | both | identical within each tree; `3cadf7d1` = E4 |
+| `go test -count=1 -v ./internal/vmm/firecracker/` (`g12-s3-t`) | `3cadf7d1` | `ok` 0.087 s: 7 top-level PASS, 0 FAIL, 0 SKIP |
+| the same (`g12-s4-t`) | `1931f0d5` | `ok` 1.695 s: the same 7 plus the 5 new, 12 PASS, 0 FAIL, 0 SKIP. **FAIL and SKIP lists identical by name (both empty)** |
+| `-count=5 -v -run '^(the five new tests)$'` | `1931f0d5` | `ok` 8.0 s, 25/25 PASS |
+| `CGO_ENABLED=1 go test -race -count=3 ./internal/vmm/firecracker/` | `1931f0d5` | `ok` 6.1 s |
+| `gofmt -l internal/vmm` | `1931f0d5` | empty |
+| `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...` | `1931f0d5` | clean, exit 0. It compiles every package and its tests against the changed client |
+
+All runs used `golang:1.27.3` through `labci-run.sh` (`--cpus 8 --memory
+12g`, 4 GiB tmpfs `/tmp`, owner-only `TMPDIR=/tmp/w`). Logs, scripts and the
+runner are kept on the Mac under
+`~/.local/share/agents-cloud-tools/rev-s4-g12-logs-20261127/`, in
+`wt-3cadf7d1/` and `wt-1931f0d5/`. SHA-256 prefixes:
+- `wt-3cadf7d1/`: `labci-g12-s3-b1.log` `45e5bf744985`,
+  `labci-g12-s3-b2.log` `c283f888e2d7`, `labci-g12-s3-b3.log`
+  `756e09db33f6`, `labci-g12-s3-dw.log` `541f45b07867`,
+  `labci-g12-s3-dw2.log` `d2f6a3d55c60`, `labci-g12-s3-t.log`
+  `44e231fd2e7a`;
+- `wt-1931f0d5/`: `labci-g12-s4-b1.log` `2eb6f2e34947`,
+  `labci-g12-s4-b2.log` `bebe7fce9ad5`, `labci-g12-s4-b3.log`
+  `f16f8719a473`, `labci-g12-s4-dw.log` `c0e89312e5ea`,
+  `labci-g12-s4-dw2.log` `30e06a450435`, `labci-g12-s4-t.log`
+  `118df4b3a9a2`;
+- scripts: `build.sh` `8c90088af196`, `test.sh` `b4c85b91ca90`,
+  `dwarf.sh` `5d44312756f7`, `dw2.sh` `c2dd7fdfef9d`, `labci-run.sh`
+  `b7cc56b2427b`.
+
+### F8. New findings
+
+| ID | Severity | Where | Evidence |
+| --- | --- | --- | --- |
+| N5 | note: new binding values, not a defect | `bin/control-plane`, `bin/control-plane-recovery`, `bin/vmctl` (= `RELEASE_COMPANION_SHA`) | F4: new hashes from one DWARF constant entry. Loaded sections and symbols are identical. The W1‴ binding (all three) and the G3 re-pins (`bin/control-plane`, `bin/vmctl`) take F4's values, never A3's |
+| N6 | note: test gap, follow-up on the base, not in `REV_S4` | `client_test.go` | No test asserts that `c.snapshot` shares `c.http`'s transport, or that the snapshot client keeps the no-redirect policy. These are #786's surviving mutants P and Q. The code does both (`client.go:78-81`, read directly). A test-only follow-up can assert `c.snapshot.Transport == c.http.Transport` and run the redirect case against `CreateFullSnapshot` |
+| N7 | note: residual, covered by the runbook | `checkpoint_backend_linux.go:162-178` | The fix moves the ceiling from 2 s to the grant's remaining time (about 28 s). A slower create still leaves the checkpoint `suspending` with a paused VMM, and A4's helper logs no reason. That is the E.4 rule's case (condition 3) and open follow-up D5 |
+
+No product defect.
+
+### Verdict for REV_S4
+
+**APPROVE WITH CONDITIONS.**
+
+`REV_S4 = 1931f0d5bb5c7caeed8efe70b5a6de0a7a27c350`:
+- is `REV_S3` plus only the snapshot-create bound in
+  `internal/vmm/firecracker/client.go` and its tests;
+- changes no CP database or wire contract, no migration, no serviceinstall,
+  helper, node or `scripts/` file;
+- reproduces its five release binaries bit for bit, three times, cold.
+
+No product safety defect was found. `guest-agent` is unchanged, so the
+minimal candidate is reused. `node-agent` changes in code.
+`control-plane`, `control-plane-recovery` and `vmctl` change in DWARF only.
+`vmctl-darwin` is rebuilt in B.2.
+
+Conditions:
+
+1. **W1‴ binding (B.2/C.2).** Release A4's signed manifest rows must equal
+   F4:
+   - `bin/control-plane` `12c01bac…9256`
+   - `bin/control-plane-recovery` `96a9627d…8feb`
+   - `bin/guest-agent` `656c6a33…f356`
+   - `bin/node-agent` `e126d95e…0c11`
+   - `bin/vmctl` `c511f9dc…7551`
+
+   C.2's extracted `bin/guest-agent` must also be `656c6a33…`. If a row
+   differs, stop; if the guest agent differs, B.3 runs only by the
+   coordinator's decision. B4 (`REV_T4`) may differ from A4 only in
+   `bin/node-agent`.
+2. **Step 4b.** The REV_S4 audit's A4.2 `HELPER_A4` must equal
+   `e126d95e…0c11`. `REV_T4` must have `1931f0d5` as its parent and pass the
+   plan's marker-diff check. K.1's suspend runs on helper B, so B4 must
+   carry the fix too.
+3. **The E.4 rule before W3‴ E.4.** The runbook's "E.4 under REV_S4" rule
+   (S0–S4) and its stop-table row must be approved before W3‴ E.4 and apply
+   at W5‴ K.1 (N7). The fix removes the 2 s cut, not the post-`Pause`
+   failure mode.
+4. **The REV_S3 conditions** stand as F6 records them. Condition 1 is
+   replaced by condition 1 here, conditions 5 and 6 are met, and the rest
+   carry over unchanged.
+
+The hard gate before step 5 (M5-H2) is F7's firecracker runs, now recorded
+complete. None of these conditions changes a release binary, so `REV_S4`
+stays frozen.
+
+**For the M5-H2 approver (A4.4 input).**
+- The source difference between A3 and A4 is one bounded change: snapshot
+  create gets 60 s, still capped by the 30 s checkpoint grant. Every other
+  Firecracker request keeps 2 s.
+- Only `node-agent`'s code changes. The other four binaries are
+  behaviourally identical to A3. `guest-agent` is byte-identical.
+  `control-plane`, `control-plane-recovery` and `vmctl` differ in debug
+  information only, so their hashes are new.
+- The hashes to approve are F4's (`HELPER_A4` `e126d95e…0c11`) and the
+  REV_S4 audit's `HELPER_B4`. They must match the audit's own cold
+  reproduction.
+- What the fix does not do: it gives no recovery after a failed post-`Pause`
+  suspend. A4's helper still logs no reason for a failed suspend; only the
+  node's `helper_call … call=checkpoint_suspend` outcome lines show one.
+  These stay with the E.4 rule and D5.
+- **The plan's "E.4 under REV_S4" rule (S0–S4 and its stop row) must be
+  approved before W3‴ E.4** (condition 3). It is approved with #785's merge.
+  The fix makes the 2 s cut-off go away, but a create that outruns the
+  grant still leaves the guest paused with a retained intent. Approving A4
+  is not a substitute for approving that rule.

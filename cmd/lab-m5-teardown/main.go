@@ -25,7 +25,17 @@ func main() {
 	}
 }
 
-const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME] | apply --manifest-sha256 SHA [--abandon NAME] | parent-compare --before FILE --after FILE"
+const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--vmctl-sha256 SHA] [--abandon NAME [--accepted-boot-id ID --boot-acceptance-sha256 SHA [--loss-decision-sha256 SHA]]] | apply --manifest-sha256 SHA [--abandon NAME [--accepted-boot-id ID --boot-acceptance-sha256 SHA [--loss-decision-sha256 SHA]]] | parent-compare --before FILE --after FILE (the accepted boot and the loss decision: a post-reset shape only; --vmctl-sha256: the staged step-03 vmctl of the W6 resume, plan only)"
+
+// newEnv binds the teardown to the real lab host; tests replace it with a
+// fake tree. Every argument check runs before it is called.
+var newEnv = func() (*m3teardown.Env, error) {
+	host, err := m3teardown.NewHost()
+	if err != nil {
+		return nil, err
+	}
+	return m3teardown.Production(host), nil
+}
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -40,7 +50,11 @@ func run(args []string, out io.Writer) error {
 	manifest := flags.String("manifest-sha256", "", "reviewed manifest sha256")
 	before := flags.String("before", "", "parent observation before teardown")
 	after := flags.String("after", "", "parent observation after teardown")
-	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-B: w5-i2; M-A's w3c-f4 is a record); binds m3teardown.CurrentM5Abandon")
+	acceptedBoot := flags.String("accepted-boot-id", "", "the post-reset shape's run boot, accepted in writing by the coordinator (runbook M-C post-reset route, MC-R.1); a post-reset abandon shape only")
+	acceptance := flags.String("boot-acceptance-sha256", "", "the SHA-256 of the coordinator's written acceptance of --accepted-boot-id; a post-reset abandon shape only")
+	lossDecision := flags.String("loss-decision-sha256", "", "the SHA-256 of the recorded user decision accepting the lab image's loss (runbook M-C post-reset route, accept-loss route); its accept-loss route only")
+	vmctl := flags.String("vmctl-sha256", "", "the SHA-256 of the step-03 vmctl staged beside r4 (teardown-run.sh VMCTL_SHA; runbook W6 resume after the M.3 drain refusal); plan of the success path only, the manifest binds it for apply")
+	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-D: w5ppp-i5; M-A's w3c-f4, M-B's w5-i2 and M-C's w3pp-e4 and w3pp-e4-cold are records); binds m3teardown.CurrentM5Abandon")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid arguments")
 	}
@@ -56,6 +70,46 @@ func run(args []string, out io.Writer) error {
 		m3teardown.Use(m3teardown.CurrentM5Abandon)
 	} else {
 		m3teardown.Use(m3teardown.CurrentM5)
+	}
+	// The post-reset shape's boot is a recorded runtime decision, not a pin:
+	// plan and apply of an abandon shape with a post-reset (cold) form take
+	// the accepted boot and its acceptance digest (both or neither);
+	// AcceptBoot refuses them for every shape that runs on its pinned boot.
+	if set["accepted-boot-id"] || set["boot-acceptance-sha256"] {
+		if !set["accepted-boot-id"] || !set["boot-acceptance-sha256"] {
+			return errors.New("--accepted-boot-id and --boot-acceptance-sha256 go together")
+		}
+		if mode != "plan" && mode != "apply" {
+			return fmt.Errorf("%s does not accept --accepted-boot-id", mode)
+		}
+		if err := m3teardown.AcceptBoot(*acceptedBoot, *acceptance); err != nil {
+			return err
+		}
+	}
+	// The accept-loss route's decision digest: plan and apply of the bound
+	// shape only; AcceptLoss refuses it for every shape without that route.
+	if set["loss-decision-sha256"] {
+		if mode != "plan" && mode != "apply" {
+			return fmt.Errorf("%s does not accept --loss-decision-sha256", mode)
+		}
+		if err := m3teardown.AcceptLoss(*lossDecision); err != nil {
+			return err
+		}
+	}
+	// The run inputs plan and apply require, from the same rule AcceptBoot
+	// and AcceptLoss refuse by (TakesAcceptedBoot, TakesLossDecision): the
+	// accepted-boot pair only for a shape with a post-reset form (M-C's
+	// w3pp-e4-cold), the loss decision only for its accept-loss route. Every
+	// other abandon shape (w3c-f4, w5-i2, w3pp-e4, M-D's w5ppp-i5) and the
+	// success path run on their pinned boot and take neither: M-D's r4
+	// (dd5c5150…) required the pair for every --abandon, so its w5ppp-i5
+	// plan could never parse.
+	boots := []string(nil)
+	if m3teardown.TakesAcceptedBoot() {
+		boots = append(boots, "accepted-boot-id", "boot-acceptance-sha256")
+	}
+	if m3teardown.TakesLossDecision() {
+		boots = append(boots, "loss-decision-sha256")
 	}
 	only := func(required []string, optional ...string) error {
 		want := map[string]bool{}
@@ -74,6 +128,13 @@ func run(args []string, out io.Writer) error {
 			}
 		}
 		return nil
+	}
+	// The staged step-03 vmctl's pin: plan of a binding whose step 03 runs
+	// it (TakesStagedVMCTL), and nothing else; apply reads it from the
+	// reviewed manifest.
+	plans := []string{"boot-id", "revocation", "database"}
+	if m3teardown.TakesStagedVMCTL() {
+		plans = append(plans, "vmctl-sha256")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
@@ -102,28 +163,31 @@ func run(args []string, out io.Writer) error {
 		}
 		return err
 	case "plan":
-		if err := only([]string{"boot-id", "revocation", "database"}, "abandon"); err != nil {
+		if err := only(append(plans, boots...), "abandon"); err != nil {
 			return err
 		}
 		// M5-H8: an explicit decision; `--database=` is not one.
 		if *database != m3teardown.DatabaseKeep && *database != m3teardown.DatabaseDrop {
 			return errors.New("--database must be keep or drop (M5-H8 has no default)")
 		}
+		// The staged vmctl's pin is checked before any host access.
+		if err := m3teardown.CheckStagedVMCTLPin(*vmctl); err != nil {
+			return err
+		}
 	case "apply":
-		if err := only([]string{"manifest-sha256"}, "abandon"); err != nil {
+		if err := only(append([]string{"manifest-sha256"}, boots...), "abandon"); err != nil {
 			return err
 		}
 	default:
 		return errors.New("unknown mode")
 	}
-	host, err := m3teardown.NewHost()
+	env, err := newEnv()
 	if err != nil {
 		return err
 	}
-	env := m3teardown.Production(host)
 	if mode == "plan" {
 		m3teardown.PrintAllowlist(out)
-		sha, m, err := env.Plan(ctx, m3teardown.PlanOptions{BootID: *boot, Revocation: *revocation, Database: *database})
+		sha, m, err := env.Plan(ctx, m3teardown.PlanOptions{BootID: *boot, Revocation: *revocation, Database: *database, VMCTLSHA256: *vmctl})
 		if err != nil {
 			return err
 		}

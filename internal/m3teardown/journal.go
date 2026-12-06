@@ -353,9 +353,12 @@ type Receipts struct {
 		AuthorizedKey string `json:"authorized_key_sha256"`
 		Fragment      string `json:"fragment"`
 		FragmentSHA   string `json:"fragment_sha256"`
-		RunSSHD       bool   `json:"run_sshd_created"`
-		SSHWas        string `json:"ssh_service_was"`
-		Reloaded      bool   `json:"reloaded"`
+		// RunSSHD and Reloaded are required (every tool version writes
+		// both): a missing key must not read as false, which is the W2‴
+		// found-/run/sshd shape's value.
+		RunSSHD  *bool  `json:"run_sshd_created"`
+		SSHWas   string `json:"ssh_service_was"`
+		Reloaded *bool  `json:"reloaded"`
 	}
 	CP struct {
 		Account struct {
@@ -420,8 +423,16 @@ func checkReceipts(r *Receipts, ticketSource string) error {
 	if ro.Fragment != SSHDFragment || ro.FragmentSHA != FragmentSHA256 || !strings.HasPrefix(ro.AuthorizedKey, AuthorizedKeyPrefix) || !hexPin.MatchString(ro.AuthorizedKey) {
 		return errors.New("route-account receipt differs from the recorded run")
 	}
-	// ssh.service inactive: /run/sshd created, no reload; active: reloaded.
-	if active := selected.SSHActive; ro.RunSSHD == active || ro.Reloaded != active || (active && ro.SSHWas != "active") || (!active && ro.SSHWas != "" && ro.SSHWas != "inactive") {
+	// ssh.service inactive: /run/sshd created (unless RunSSHDFound: it was
+	// already there), no reload; active: reloaded. RunSSHDFound with an
+	// active ssh.service is no recorded shape.
+	if selected.SSHActive && selected.RunSSHDFound {
+		return errors.New("route-account binding is both active and found-/run/sshd: no recorded shape")
+	}
+	if ro.RunSSHD == nil || ro.Reloaded == nil {
+		return errors.New("route-account receipt ssh handling is incomplete (run_sshd_created and reloaded are required)")
+	}
+	if active := selected.SSHActive; *ro.RunSSHD != selected.runSSHDCreated() || *ro.Reloaded != active || (active && ro.SSHWas != "active") || (!active && ro.SSHWas != "" && ro.SSHWas != "inactive") {
 		return errors.New("route-account receipt ssh handling differs from the recorded run")
 	}
 	cp := r.CP

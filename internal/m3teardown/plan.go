@@ -18,6 +18,9 @@ type PlanOptions struct {
 	BootID     string
 	Revocation string
 	Database   string
+	// VMCTLSHA256 is the staged step-03 vmctl's pin (TakesStagedVMCTL:
+	// required then, refused otherwise).
+	VMCTLSHA256 string
 }
 
 type installCompletion struct {
@@ -333,15 +336,29 @@ func (e *Env) checkRelayInput() error {
 
 // Plan verifies the exact current state and writes the private manifest. It
 // performs no service, network, database, account or archive action.
-func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error) {
+//
+// The post-reset shape's attach route (m5_cold.go) is the one exception: it
+// attaches the lab image read-only and mounts it before it reads the lab
+// filesystem, keeps that attach when it writes the manifest (bound there),
+// and releases it again on every refusal after it. Its accept-loss route
+// (m5_cold_loss.go, the shape w3pp-e4-cold binds) attaches nothing. Both
+// may create sshd's privilege-separation directory /run/sshd, root:root 0755,
+// when a reboot removed it and ssh.service is stopped, exactly as
+// route-account and ssh.service's RuntimeDirectory make it, and leave it
+// (m5_cold_sshd.go).
+func (e *Env) Plan(ctx context.Context, o PlanOptions) (_ string, _ *Manifest, retErr error) {
 	if selected == nil {
 		return "", nil, errors.New("no installation selected")
 	}
 	if err := m5Unpinned(); err != nil {
 		return "", nil, err
 	}
-	if o.BootID != BootID {
-		return "", nil, fmt.Errorf("plan is bound to boot %s", BootID)
+	coldLoop = ""
+	if err := coldBootAccepted(); err != nil {
+		return "", nil, err
+	}
+	if o.BootID != runBootID() {
+		return "", nil, fmt.Errorf("plan is bound to boot %s", runBootID())
 	}
 	if o.Database == "" {
 		if m5() != nil {
@@ -361,6 +378,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		// verified dump (and only after the lab filesystem archive).
 		return "", nil, errors.New("the abandon mode plans only --revocation revoked --database drop (runbook M-A decisions, kept for M-B)")
 	}
+	if err := CheckStagedVMCTLPin(o.VMCTLSHA256); err != nil {
+		return "", nil, err
+	}
 	if err := e.prepareState(); err != nil {
 		return "", nil, err
 	}
@@ -369,6 +389,14 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, err
 	}
 	defer l.Close()
+	// Runs before the lock is released: a refused post-reset plan leaves no
+	// loop device or mount of the lab image.
+	attached := false
+	defer func() {
+		if retErr != nil && attached {
+			retErr = e.coldRelease(ctx, retErr)
+		}
+	}()
 	for _, n := range []string{manifestName, stepsDirName, dumpName, dumpPartialName, receiptName} {
 		if ok, err := exists(e.path(StateDir + "/" + n)); err != nil || ok {
 			return "", nil, errors.New("teardown state already exists; this is a one-run tool")
@@ -382,7 +410,7 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 			return "", nil, err
 		}
 	}
-	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
+	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: runBootID(), Revocation: o.Revocation, Database: o.Database,
 		Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}
 
 	// Install tool journal and receipts first: the control-plane account's
@@ -394,6 +422,11 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	}
 	if m5() != nil {
 		m.M5 = &M5Manifest{}
+		// The staged step-03 vmctl, before anything reads the services or
+		// the lab filesystem: absent or other bytes refuse here.
+		if m.M5.RecoverVMCTL, err = e.planStagedVMCTL(o.VMCTLSHA256); err != nil {
+			return "", nil, err
+		}
 	}
 	cp := cpAccount(rc.CP.Account.UID, rc.CP.Account.GID)
 	e.cp, m.CPAccount, m.RelayProjectPercent = &cp, cp, selected.RelayProjectPercent
@@ -439,7 +472,12 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		}
 	}
 	if m.Units[NetworkUnit], err = e.unitIs(ctx, NetworkUnit, func(u UnitState) bool {
-		return loadedFrom(NetworkUnit)(u) && notEnabled(u) && u.ExecStop == "" && u.MainPID == 0 && u.ActiveState == "active" && u.SubState == "exited" && stopIsolated(u)
+		// After a reboot the unit never ran (coldUnitsNow binds it below).
+		ran := u.ActiveState == "active" && u.SubState == "exited"
+		if coldForm() != nil {
+			ran = cleanlyStopped(u)
+		}
+		return loadedFrom(NetworkUnit)(u) && notEnabled(u) && u.ExecStop == "" && u.MainPID == 0 && ran && stopIsolated(u)
 	}); err != nil {
 		return "", nil, err
 	}
@@ -451,6 +489,10 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	m.Services = serviceIdentities(cp, m.HelperDelegated)
 	allowed, err := e.liveServices(ctx, m.Services, nil, nil, revoked)
 	if err != nil {
+		return "", nil, err
+	}
+	// The w3pp-e4 abandon shape's live paused VMM (m5_abandon_live.go).
+	if err = e.liveVMMPlan(ctx, m, allowed); err != nil {
 		return "", nil, err
 	}
 	if err = e.processGuard(allowed); err != nil {
@@ -471,9 +513,35 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, err
 	}
 
-	// Forwarding and runtime drain.
-	if err = e.Host.ForwardingPrepared(ctx); err != nil {
-		return "", nil, fmt.Errorf("same-boot forwarding preparation not verified: %w", err)
+	// The post-reset shape: the units and the open rows first, then the
+	// read-only attach, before anything reads the lab filesystem.
+	if coldForm() != nil {
+		units, err := e.coldPreAttach(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		var att *ColdManifest
+		if coldLoss() {
+			// The accept-loss route attaches nothing (m5_cold_loss.go).
+			att, err = e.coldLossPlan(ctx)
+		} else {
+			att, err = e.coldAttach(ctx)
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		if att.Loss == nil {
+			attached, coldLoop = true, att.LoopDevice
+		}
+		att.Units = units
+		m.M5.Cold = att
+		if att.Forwarding, err = e.coldForwarding(ctx); err != nil {
+			return "", nil, err
+		}
+	} else if err = e.forwardingPreparedAtPlan(ctx, m); err != nil {
+		// Forwarding and runtime drain. The w3pp-e4 live VMM's held network
+		// is the one exemption, until 02.
+		return "", nil, err
 	}
 	if a := m5Abandon(); a != nil {
 		// Everything but the abandoned owner and its routes must be drained
@@ -482,13 +550,28 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		if err != nil {
 			return "", nil, err
 		}
-		if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a)); err != nil {
+		if coldLoss() {
+			// The workspace is in the lab image, which is not mounted: only
+			// the runtime half of the drain (m5_cold_loss.go).
+			if err = h.RuntimeResidueAbsent(ctx); err != nil {
+				return "", nil, fmt.Errorf("runtime residue verifier (the accept-loss route; the workspace is in the unread lab image) refused: %w", err)
+			}
+		} else if op := stagedClaim(); op != "" {
+			// The w5ppp-i5 shape: exactly its one staged pool entry.
+			if err = h.WorkspaceDrainedExceptStaged(ctx, abandonSkip(a), op); err != nil {
+				return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v, with exactly the staged allocation %s) refused: %w", abandonSkip(a), op, err)
+			}
+		} else if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a), drainClaim()); err != nil {
 			return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v) refused: %w", abandonSkip(a), err)
 		}
 	} else if err = e.Host.WorkspaceDrained(ctx); err != nil {
 		return "", nil, fmt.Errorf("runtime workspace drain verifier refused: %w", err)
 	}
-	if err = e.checkNetworkAbsence(ctx); err != nil {
+	var live *LiveVMMManifest
+	if m.M5 != nil {
+		live = m.M5.LiveVMM
+	}
+	if err = e.checkNetworkAbsenceFor(ctx, live); err != nil {
 		return "", nil, err
 	}
 	if err = e.checkMounts(); err != nil {
@@ -522,6 +605,15 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 				}
 			} else if rules, ok := shapes[s.Source]; ok {
 				if err = e.checkShape(s.Source, en.Inventory, rules); err != nil {
+					return "", nil, err
+				}
+			} else if s.Origin == OriginHelper {
+				// The REV_S5 helper's guest console tail (N1): only its own
+				// tree, and only for an installation whose helper keeps it.
+				if s.Source != HelperConsoleRoot {
+					return "", nil, fmt.Errorf("helper entry other than the console tail: %s", s.Source)
+				}
+				if err = e.checkConsoleTail(en.Inventory); err != nil {
 					return "", nil, err
 				}
 			} else if s.Origin == OriginTool {
@@ -573,7 +665,15 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, err
 	}
 
-	// sshd: the fragment is loaded and configuration is valid.
+	// sshd: the fragment is loaded and configuration is valid. After a
+	// reboot sshd -t and -T need /run/sshd, which only ssh.service's start
+	// (or route-account) makes: the post-reset shape re-creates it as they
+	// do (m5_cold_sshd.go).
+	if m.M5 != nil && m.M5.Cold != nil {
+		if m.M5.Cold.RunSSHD, err = e.ensureRunSSHD(ctx, nil); err != nil {
+			return "", nil, err
+		}
+	}
 	if err = e.Host.SSHDTest(ctx); err != nil {
 		return "", nil, fmt.Errorf("sshd -t: %w", err)
 	}

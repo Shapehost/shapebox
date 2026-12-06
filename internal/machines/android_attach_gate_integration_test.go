@@ -131,6 +131,10 @@ func TestAndroidGateRefusesPreexistingRawSessionsAtIssuanceAndAttach(t *testing.
 	if e != nil {
 		t.Fatal(e)
 	}
+	// SEC-07: preview attachments are deleted at detach; the event is kept.
+	if ev := wantAudit(t, ctx, db, "preview.attach", p.User.ID, execProject, m.ID, ""); ev.Authn != "ticket" || detail(ev, "preview_route_id") != route.ID || detail(ev, "attachment_id") != previewAttachment.Identity.AttachmentID || auditMentions(t, ctx, db, browser.Token) || auditMentions(t, ctx, db, used.Token) {
+		t.Fatal("preview attach event", ev)
+	}
 	rawAndroidGate = refuseRawAndroid // the gate is now deployed
 
 	refused := func(step string, e error) {

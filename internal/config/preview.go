@@ -41,5 +41,10 @@ func (c Config) validatePreview() error {
 	if p.TLSKeyFile == c.NodeCAKeyFile || p.TLSKeyFile == c.ExecutionSigningKeyFile {
 		return errors.New("preview TLS key must be separate from authority keys")
 	}
+	// The preview listener serves tenant-controlled content, so it must not
+	// hold the dashboard's TLS key or certificate file (SEC-08).
+	if p.TLSKeyFile == c.TLSKeyFile || p.TLSCertFile == c.TLSCertFile {
+		return errors.New("preview TLS key and certificate must be separate from the dashboard's")
+	}
 	return nil
 }

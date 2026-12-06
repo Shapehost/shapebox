@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/metrics"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
@@ -65,6 +66,8 @@ type authorityMetrics struct {
 	state atomic.Pointer[authorityState]
 	now   func() time.Time
 	info  *metrics.GaugeVec
+	// rotation is agents_cloud_node_ca_rotation_phase (OPS-05 K2b).
+	rotation *metrics.GaugeVec
 }
 
 func registerAuthorityMetrics(r *metrics.Registry, now func() time.Time) (*authorityMetrics, error) {
@@ -102,11 +105,28 @@ func registerAuthorityMetrics(r *metrics.Registry, now func() time.Time) (*autho
 	if a.info, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_authority_key_info", Help: "1 for each loaded authority (node_ca, execution_signing), labeled with the first 12 hex characters of its public SHA-256 (node CA PEM file hash as nodes pin it; execution key_id). The execution signing key has no expiry.", Labels: []string{"authority", "sha256_prefix"}, MaxSeries: len(authorityKinds)}); err != nil {
 		return nil, err
 	}
+	if a.rotation, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_ca_rotation_phase", Help: "1 for the current node CA rotation phase (steady, staged, cut_over) and 0 for the others; no series when no node CA is configured. Read at startup and after every rotation command or status read (OPS-05 K2b).", Labels: []string{"phase"}, MaxSeries: len(enrollment.NodeCAPhases)}); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
+// setRotationPhase sets the rotation-stage gauge to phase. An unknown phase
+// sets every series to 0.
+func (a *authorityMetrics) setRotationPhase(phase string) {
+	samples := make([]metrics.Sample, 0, len(enrollment.NodeCAPhases))
+	for _, p := range enrollment.NodeCAPhases {
+		v := 0.0
+		if p == phase {
+			v = 1
+		}
+		samples = append(samples, metrics.Sample{Labels: []string{p}, Value: v})
+	}
+	a.rotation.Replace(samples)
+}
+
 // set replaces the loaded material and its info series. It runs at startup;
-// the control plane has no in-process reload, so a changed CA or key takes
+// authority material has no in-process reload, so a changed CA or key takes
 // effect (and is measured) on the next start.
 func (a *authorityMetrics) set(s authorityState) {
 	state := s

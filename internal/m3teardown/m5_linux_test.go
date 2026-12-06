@@ -816,20 +816,178 @@ func TestM5LabStepsRefuse(t *testing.T) {
 func TestM5JournalIsTheG3Sequence(t *testing.T) {
 	useM5(t)
 	lines := ExpectedJournal()
-	if len(lines) != 70 {
-		t.Fatalf("%d lines", len(lines))
+	// route-account has a /run/sshd line only when it created the directory
+	// and a reload only when ssh.service was active: 6 lines in the W2‴
+	// shape (inactive, /run/sshd found), 7 in the other two (the W2⁗ install
+	// is the inactive, created shape: 70 lines).
+	route := 6
+	if selected.SSHActive || selected.runSSHDCreated() {
+		route = 7
+	}
+	if selected != CurrentM5 && selected.Name != CurrentM5.Name || route != 7 || len(lines) != 63+route {
+		t.Fatalf("%d lines (route-account %d)", len(lines), route)
 	}
 	counts := map[string]int{}
 	for _, l := range lines {
 		counts[l.Command]++
 	}
-	want := map[string]int{"data-fs": 15, "route-account": 7, "cp-prepare": 27, "cp-start": 4, "node-prepare": 17}
+	want := map[string]int{"data-fs": 15, "route-account": route, "cp-prepare": 27, "cp-start": 4, "node-prepare": 17}
 	for k, v := range want {
 		if counts[k] != v {
 			t.Fatalf("%s: %d lines, want %d", k, counts[k], v)
 		}
 	}
-	if lines[0].Target != InstallState || lines[5].Kind != "loop-device" || lines[5].Target != "/dev/loop1" || lines[8].Kind != "mount" {
+	if lines[0].Target != InstallState || lines[5].Kind != "loop-device" || lines[5].Target != selected.M5.LoopDevice || selected.M5.LoopDevice != CurrentM5.M5.LoopDevice || lines[8].Kind != "mount" {
 		t.Fatalf("data-fs order %+v", lines[:9])
+	}
+}
+
+// useM5Found is useM5 in the W2‴ install's found-/run/sshd route-account
+// shape: the shape stays r4's, although the bound W2⁗ install has the
+// created one.
+func useM5Found(t *testing.T) *M5Spec {
+	t.Helper()
+	s := useM5(t)
+	selected.RunSSHDFound = true // selected is useM5's own copy
+	Use(selected)
+	return s
+}
+
+// TestM5PlanBindsTheFoundRunSSHDShape: the W2‴ install's route-account
+// shape (ssh.service inactive, /run/sshd already present: run_sshd_created
+// false, no /run/sshd journal line, no reload) plans only with a receipt and
+// a journal that say exactly that. Each case changes one of them toward
+// another shape, and plan refuses before writing a manifest.
+func TestM5PlanBindsTheFoundRunSSHDShape(t *testing.T) {
+	useM5Found(t)
+	if selected.SSHActive || !selected.RunSSHDFound {
+		t.Fatal("the bound installation is not the found-/run/sshd shape")
+	}
+	routeLine := func(edit func(lines []JournalLine, at int) []JournalLine) func(mf *m5Fixture) {
+		return func(mf *m5Fixture) {
+			lines := ExpectedJournal()
+			at := -1
+			for i, l := range lines {
+				if l.Command == "route-account" {
+					at = i
+					break
+				}
+			}
+			mf.writeJournal(edit(lines, at))
+		}
+	}
+	insert := func(lines []JournalLine, i int, l JournalLine) []JournalLine {
+		return append(lines[:i:i], append([]JournalLine{l}, lines[i:]...)...)
+	}
+	receipt := func(k string, v any) func(mf *m5Fixture) {
+		return func(mf *m5Fixture) {
+			mf.receipts["route-account"][k] = v
+			mf.writeReceipt("route-account")
+		}
+	}
+	for _, c := range []struct {
+		name string
+		edit func(mf *m5Fixture)
+		want string
+	}{
+		{"receipt says run_sshd_created", receipt("run_sshd_created", true), "ssh handling"},
+		{"receipt says reloaded", receipt("reloaded", true), "ssh handling"},
+		{"receipt says ssh.service was active", receipt("ssh_service_was", "active"), "ssh handling"},
+		{"receipt without run_sshd_created", func(mf *m5Fixture) {
+			delete(mf.receipts["route-account"], "run_sshd_created")
+			mf.writeReceipt("route-account")
+		}, "ssh handling is incomplete"},
+		{"receipt without reloaded", func(mf *m5Fixture) {
+			delete(mf.receipts["route-account"], "reloaded")
+			mf.writeReceipt("route-account")
+		}, "ssh handling is incomplete"},
+		{"journal has a /run/sshd line", routeLine(func(lines []JournalLine, at int) []JournalLine {
+			return insert(lines, at, JournalLine{Command: "route-account", Kind: "directory", Target: RunSSHD})
+		}), "journal"},
+		{"journal has a reload", routeLine(func(lines []JournalLine, at int) []JournalLine {
+			return insert(lines, at+5, JournalLine{Command: "route-account", Kind: "reload", Target: SSHUnit})
+		}), "journal"},
+		{"journal is W2″'s route-account", func(mf *m5Fixture) {
+			orig := selected
+			other := *orig
+			other.RunSSHDFound = false
+			selected = &other
+			lines := ExpectedJournal()
+			selected = orig
+			mf.writeJournal(lines)
+		}, "journal"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mf := newM5FixtureWith(t, useM5Found)
+			c.edit(mf)
+			_, _, err := mf.planM5()
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("plan: %v (want %q)", err, c.want)
+			}
+			if ok, _ := exists(mf.env.path(StateDir + "/" + manifestName)); ok {
+				t.Fatal("a refused plan wrote a manifest")
+			}
+		})
+	}
+	// The exact shape plans.
+	mf := newM5FixtureWith(t, useM5Found)
+	if r := mf.receipts["route-account"]; r["run_sshd_created"] != false || r["reloaded"] != false || r["ssh_service_was"] != "inactive" {
+		t.Fatalf("fixture route-account receipt %v", r)
+	}
+	if _, _, err := mf.planM5(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestM5PlanBindsTheW2ppppRouteShape: the bound W2⁗ install's route-account
+// shape is r4's inactive, created one (W2″'s: run_sshd_created true, a
+// route-account "directory /run/sshd" journal line, no reload). It plans
+// only with that receipt and journal; W2‴'s found-/run/sshd receipt or
+// journal refuses before a manifest is written.
+func TestM5PlanBindsTheW2ppppRouteShape(t *testing.T) {
+	useM5(t)
+	if selected.SSHActive || selected.RunSSHDFound || !selected.runSSHDCreated() {
+		t.Fatal("the bound installation is not the inactive, created route-account shape")
+	}
+	for _, c := range []struct {
+		name string
+		edit func(mf *m5Fixture)
+		want string
+	}{
+		{"receipt says run_sshd_created false (W2‴)", func(mf *m5Fixture) {
+			mf.receipts["route-account"]["run_sshd_created"] = false
+			mf.writeReceipt("route-account")
+		}, "ssh handling"},
+		{"receipt says reloaded", func(mf *m5Fixture) {
+			mf.receipts["route-account"]["reloaded"] = true
+			mf.writeReceipt("route-account")
+		}, "ssh handling"},
+		{"journal is W2‴'s route-account", func(mf *m5Fixture) {
+			orig := selected
+			other := *orig
+			other.RunSSHDFound = true
+			selected = &other
+			lines := ExpectedJournal()
+			selected = orig
+			mf.writeJournal(lines)
+		}, "journal"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mf := newM5Fixture(t)
+			c.edit(mf)
+			if _, _, err := mf.planM5(); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("plan: %v (want %q)", err, c.want)
+			}
+			if ok, _ := exists(mf.env.path(StateDir + "/" + manifestName)); ok {
+				t.Fatal("a refused plan wrote a manifest")
+			}
+		})
+	}
+	mf := newM5Fixture(t)
+	if r := mf.receipts["route-account"]; r["run_sshd_created"] != true || r["reloaded"] != false || r["ssh_service_was"] != "inactive" {
+		t.Fatalf("fixture route-account receipt %v", r)
+	}
+	if _, _, err := mf.planM5(); err != nil {
+		t.Fatal(err)
 	}
 }

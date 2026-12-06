@@ -145,6 +145,9 @@ func run(args []string) error {
 		return err
 	}
 	defer client.Close()
+	if args[0] == "run" {
+		logSecurityFloor(client, os.Stderr)
+	}
 	// observability is assigned before any worker starts; helper wrappers read
 	// it at call time and every nodeMetrics method is nil-safe.
 	var observability *nodeMetrics
@@ -218,6 +221,7 @@ func run(args []string) error {
 	})
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
+	client.SetSuspendRecoveryObserver(localhelper.RuntimeSuspendRecoveryProbe)
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
 		TransitionResumePrepare: localhelper.PrepareTransitionResume, TransitionResumeExecute: localhelper.ExecuteTransitionResume, TransitionResumeLookup: localhelper.LookupTransitionResume,
@@ -266,9 +270,14 @@ func run(args []string) error {
 		SuspendLookup: localhelper.RuntimeCheckpointSuspendLookup, ResumeLookup: localhelper.RuntimeCheckpointResumeLookup,
 	})
 
+	var publicationIdentity machines.PublicationBackend
 	if cfg.PublicationReconciliation {
-		identity, e := publicationconfig.ReadIdentity(cfg.PublicationBackendFile)
+		identity, role, e := publicationconfig.ReadIdentityAndRole(cfg.PublicationBackendFile)
 		if e != nil {
+			return e
+		}
+		publicationIdentity = identity
+		if e = client.SetPublicationCredentialRole(role); e != nil {
 			return e
 		}
 		if e = client.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
@@ -379,6 +388,14 @@ func run(args []string) error {
 		defer stopMetrics()
 		nodeclient.SetRelayObserver(observability.relay)
 		defer nodeclient.SetRelayObserver(nil)
+		nodeclient.SetRelayTrafficObserver(observability.relayTraffic())
+		defer nodeclient.SetRelayTrafficObserver(nodeclient.RelayTrafficObserver{})
+		if cfg.HelperSocket != "" {
+			socket := cfg.HelperSocket
+			go observability.pollHelper(ctx, helperPollInterval, func(ctx context.Context) (localhelper.ProcessMetrics, error) {
+				return localhelper.ProcessMetricsOf(ctx, socket)
+			})
+		}
 	}
 	if args[0] == "runtime-delete" {
 		receipt, e := client.DeleteRuntime(ctx, *operation)
@@ -425,6 +442,21 @@ func run(args []string) error {
 	if args[0] == "rotate" {
 		return client.Rotate(ctx)
 	}
+	if args[0] == "run" && (cfg.PublicationBucketCheck || cfg.RequireBucketVersioning) {
+		// SEC-04: report (and optionally require) bucket versioning and object
+		// lock before any publication worker can write or delete.
+		read := bucketProtectionFromFile(cfg.PublicationBackendFile, publicationIdentity)
+		if _, e := checkBucketProtection(ctx, read, cfg.RequireBucketVersioning, observability); e != nil {
+			return e
+		}
+		checkCtx, cancelCheck := context.WithCancel(ctx)
+		checkDone := make(chan struct{})
+		go func() {
+			defer close(checkDone)
+			runBucketProtectionChecks(checkCtx, read, cfg.RequireBucketVersioning, observability, bucketCheckInterval)
+		}()
+		defer func() { cancelCheck(); <-checkDone }()
+	}
 	if args[0] == "run" && cfg.PublicationReconciliation {
 		workerCtx, cancelWorker := context.WithCancel(ctx)
 		workerDone := make(chan struct{})
@@ -442,9 +474,11 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunPublicationRestoreWorker(workerCtx, observability.onWorkerError("publication_restore", func() {
-				fmt.Fprintln(os.Stderr, "Publication restore incomplete; retaining exact import identity and reservations")
-			}))
+			report := observability.onWorkerError("publication_restore", func() {})
+			client.RunPublicationRestoreWorker(workerCtx, func(failures []nodeclient.PublicationRestoreFailure) {
+				report()
+				reportPublicationRestoreFailures(os.Stderr, failures)
+			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"time"
 )
@@ -209,7 +210,9 @@ func (s *Store) consumeTerminalTicket(ctx context.Context, p auth.Principal, exp
 	if e != nil {
 		return out, e
 	}
-	if e = tx.Commit(); e != nil {
+	// SEC-07: the attachment column is overwritten by the next attach; the
+	// event keeps every attach. Never the ticket or its hash.
+	if e = audit.RecordAndCommit(ctx, tx, audit.User(p.User.ID, "terminal.attach", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, p.SessionID).Target(project, machine).With("terminal_session_id", r.ID, "attachment_id", attachment)); e != nil {
 		return out, e
 	}
 	return TerminalAttachment{ID: attachment, TerminalID: r.ID, Mode: "control", ExpiresAt: expires}, nil

@@ -39,12 +39,17 @@ func testBridge(t *testing.T) (*Bridge, guestfilestream.Command) {
 	})
 	return b, c
 }
+
+// watchdog bounds waits that only a hung bridge exceeds; it is not a budget
+// the property under test depends on, so a loaded host cannot trip it.
+const watchdog = 30 * time.Second
+
 func exchange(t *testing.T, b *Bridge, q Request) (net.Conn, Response, <-chan struct{}) {
 	t.Helper()
 	client, server := net.Pipe()
 	done := make(chan struct{})
 	go func() { defer close(done); b.ServeConn(context.Background(), server) }()
-	client.SetDeadline(time.Now().Add(2 * time.Second))
+	client.SetDeadline(time.Now().Add(watchdog))
 	if e := guestfilestream.WriteMetadata(client, q); e != nil {
 		t.Fatal(e)
 	}
@@ -61,7 +66,7 @@ func control(t *testing.T, b *Bridge, q Request) Response {
 	client.Close()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(watchdog):
 		t.Fatal("control did not join")
 	}
 	return r
@@ -133,7 +138,7 @@ func TestFileStreamBridgeRenewalExactBindingAndNoReplay(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	q := Request{Version: 2, Operation: "write", Command: &c, Descriptor: &d, ExpiresAt: time.Now().UTC().Add(time.Second)}
+	q := Request{Version: 2, Operation: "write", Command: &c, Descriptor: &d, ExpiresAt: time.Now().UTC().Add(MaxLease)}
 	client, _, done := exchange(t, b, q)
 	defer client.Close()
 	renew := q
@@ -155,8 +160,13 @@ func TestFileStreamBridgeRenewalExactBindingAndNoReplay(t *testing.T) {
 	client.Close()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(watchdog):
 		t.Fatal("disconnected transfer did not join")
+	}
+	// The watchdog outlasts the lease, so a transfer that only ends at its
+	// deadline must not pass as joined on disconnect.
+	if !time.Now().Before(q.ExpiresAt) {
+		t.Fatal("transfer joined only at its deadline, not on disconnect")
 	}
 	b.mu.Lock()
 	held := b.active != nil
@@ -191,7 +201,66 @@ func TestFileStreamControlDisconnectCancelsAndJoins(t *testing.T) {
 	client.Close()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(watchdog):
 		t.Fatal("disconnect did not cancel disk work")
+	}
+	// The watchdog outlasts the lease: work that ends only at its deadline
+	// was not canceled by the disconnect.
+	if !time.Now().Before(q.ExpiresAt) {
+		t.Fatal("disk work ended only at its deadline, not on disconnect")
+	}
+}
+
+// BRW-83: a commit the guest definitively refused because the name exists in
+// the workspace answers a released status whose receipt carries the typed
+// failure, and the existing file is untouched.
+func TestFileStreamBridgeCommitRefusedTargetExists(t *testing.T) {
+	data := []byte("refused upload")
+	c := command(data)
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	provider := func(context.Context) (string, string, error) { return c.GuestBootID, c.AgentEpoch, nil }
+	engine, e := guestfilestream.NewEngine(root, provider)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := New(engine, provider)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { b.Close(context.Background()) })
+	q := Request{Version: 2, Operation: "prepare", Command: &c, ExpiresAt: time.Now().UTC().Add(20 * time.Second)}
+	r := control(t, b, q)
+	d := r.Status.Descriptor
+	q.Operation = "write"
+	q.Descriptor = d
+	client, _, done := exchange(t, b, q)
+	if e := guestfilestream.SendPayload(client, bytes.NewReader(data), *d); e != nil {
+		t.Fatal(e)
+	}
+	var state guestfilestream.Status
+	if e := guestfilestream.ReadMetadata(client, &state); e != nil || state.State != "prepared" {
+		t.Fatal("write result", e)
+	}
+	client.Close()
+	<-done
+	target := root + "/workspace/" + c.Name
+	if e := os.WriteFile(target, []byte("tenant"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	q.Operation = "commit"
+	for i := 0; i < 2; i++ {
+		r = control(t, b, q)
+		if r.Status == nil || r.Status.State != "released" || r.Status.Receipt == nil || r.Status.Receipt.Failure != guestfilestream.FailureTargetExists || *r.Status.Descriptor != *d {
+			t.Fatal("refused commit status", i, r.Status)
+		}
+	}
+	if got, _ := os.ReadFile(target); string(got) != "tenant" {
+		t.Fatal("existing file changed")
+	}
+	q.Operation = "lookup"
+	q.Descriptor = nil
+	if r = control(t, b, q); r.Status.State != "released" || r.Status.Receipt.Failure != guestfilestream.FailureTargetExists {
+		t.Fatal("lookup", r.Status)
 	}
 }

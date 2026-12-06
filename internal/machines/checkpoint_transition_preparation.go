@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -65,7 +66,10 @@ func (s *Store) ApproveCheckpointTransitionPolicy(ctx context.Context, actor, po
 	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_policies(id,issuer_id,request_key,pool,policy,policy_sha256) VALUES($1,$2,$3,$4,$5,$6)`, p.PolicyID, actor, key, pool, string(raw), p.SHA256()); e != nil {
 		return e
 	}
-	return tx.Commit()
+	// SEC-07: the approval is recorded once, at creation, after the request
+	// lock; the replay returned above records nothing. The pool name is free
+	// text and is not recorded.
+	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "transition_policy.create", audit.OutcomeSucceeded).Target("", p.PolicyID).With("policy_sha256", p.SHA256(), "source_helper_sha256", p.SourceHelperSHA256, "target_helper_sha256", p.TargetHelperSHA256))
 }
 func (s *Store) RevokeCheckpointTransitionPolicy(ctx context.Context, actor, id string) error {
 	if !commandID.MatchString(id) {
@@ -83,10 +87,20 @@ func (s *Store) RevokeCheckpointTransitionPolicy(ctx context.Context, actor, id 
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM checkpoint_transition_policies WHERE id=$1 FOR UPDATE`, id).Scan(&found); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_policy_revocations(policy_id,issuer_id) VALUES($1,$2) ON CONFLICT(policy_id) DO NOTHING`, id, actor); e != nil {
+	inserted, e := tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_policy_revocations(policy_id,issuer_id) VALUES($1,$2) ON CONFLICT(policy_id) DO NOTHING`, id, actor)
+	if e != nil {
 		return e
 	}
-	return tx.Commit()
+	n, e := inserted.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n == 0 {
+		// Already revoked: the first revocation stands and nothing is recorded.
+		return tx.Commit()
+	}
+	// SEC-07: the first revocation is recorded after the policy lock.
+	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "transition_policy.revoke", audit.OutcomeSucceeded).Target("", id))
 }
 
 // transitionPreparationFresh must run again at future admission/signing. Merely
@@ -255,7 +269,12 @@ func (s *Store) PrepareCheckpointTransition(ctx context.Context, actor, project,
 	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_preparations(id,issuer_id,request_key,project_id,machine_id,checkpoint_id,node_id,policy_id,artifact_policy_id,evidence,evidence_sha256,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, id, actor, key, project, machine, evidence.CheckpointID, evidence.NodeID, policyID, artifactPolicyID, string(raw), evidence.SHA256(), r.ExpiresAt); e != nil {
 		return zero, false, e
 	}
-	return r, false, tx.Commit()
+	// SEC-07 (audit design §2.2, checkpoint.transition.*): the administrator's
+	// attestation, as the last step; a keyed replay returns above.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "checkpoint.transition.prepare", audit.OutcomeSucceeded).Target(project, machine).With("preparation_id", id, "checkpoint_id", evidence.CheckpointID, "policy_id", policyID, "artifact_policy_id", artifactPolicyID, "evidence_sha256", evidence.SHA256())); e != nil {
+		return zero, false, e
+	}
+	return r, false, nil
 }
 func readTransitionPreparation(ctx context.Context, tx *sql.Tx, id string) (TransitionPreparation, error) {
 	var r TransitionPreparation

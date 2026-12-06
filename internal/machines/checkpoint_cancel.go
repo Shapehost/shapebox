@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // CancelCheckpointDiscovery retires only an unmaterialized discovery. No helper
@@ -116,7 +118,7 @@ func (s *Store) CancelCheckpointDiscovery(ctx context.Context, actor, project, c
 	if err = observationEvent(ctx, tx, operation, "operation.transitioned", 1, proof); err != nil {
 		return zero, false, err
 	}
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.discovery.cancel", audit.OutcomeSucceeded).Target(project, r.ID).Operation(operation).With("machine_id", machine, "suspend_operation_id", r.Discovery.Source.SuspendOperationID))
 }
 
 // CheckpointDiscoveryCancellation covers all read-only challenges of this exact

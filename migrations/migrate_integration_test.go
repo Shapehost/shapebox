@@ -367,7 +367,7 @@ func TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes(t
 	snapshot := func() [3]string {
 		t.Helper()
 		var rows [3]string
-		for i, query := range []string{`SELECT to_jsonb(n)::text FROM nodes n WHERE id='upgrade-node'`, `SELECT to_jsonb(c)::text FROM node_certificates c WHERE node_id='upgrade-node'`, `SELECT (to_jsonb(q)-'retired_at'-'retirement_key')::text FROM node_qualifications q WHERE node_id='upgrade-node'`} {
+		for i, query := range []string{`SELECT to_jsonb(n)::text FROM nodes n WHERE id='upgrade-node'`, `SELECT (to_jsonb(c)-'issuer_sha256')::text FROM node_certificates c WHERE node_id='upgrade-node'`, `SELECT (to_jsonb(q)-'retired_at'-'retirement_key')::text FROM node_qualifications q WHERE node_id='upgrade-node'`} {
 			if err := db.QueryRowContext(ctx, query).Scan(&rows[i]); err != nil {
 				t.Fatal(err)
 			}

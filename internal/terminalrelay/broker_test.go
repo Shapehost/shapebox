@@ -17,7 +17,13 @@ import (
 
 func fixtureRequest(t *testing.T) Request {
 	t.Helper()
-	c := guestpty.Discovery{Version: 1, ProjectID: strings.Repeat("1", 32), MachineID: strings.Repeat("2", 32), AssignmentID: strings.Repeat("3", 32), StartOperationID: strings.Repeat("4", 32), StartCommandSHA256: strings.Repeat("a", 64), NodeID: "node-a", NodeGenerationSHA256: strings.Repeat("b", 64), MachineGeneration: 1, AssignmentEpoch: 1}
+	return projectRequest(t, strings.Repeat("1", 32))
+}
+
+// projectRequest is a signed discovery request of project on node-a.
+func projectRequest(t *testing.T, project string) Request {
+	t.Helper()
+	c := guestpty.Discovery{Version: 1, ProjectID: project, MachineID: strings.Repeat("2", 32), AssignmentID: strings.Repeat("3", 32), StartOperationID: strings.Repeat("4", 32), StartCommandSHA256: strings.Repeat("a", 64), NodeID: "node-a", NodeGenerationSHA256: strings.Repeat("b", 64), MachineGeneration: 1, AssignmentEpoch: 1}
 	h, _ := c.SHA256()
 	key, e := executiongrant.GenerateKey()
 	if e != nil {
@@ -37,9 +43,16 @@ func response(q Request) Response {
 	h, _ := q.Discovery.SHA256()
 	return Response{Version: 1, ID: q.ID, Discovery: &guestpty.DiscoveryResult{Version: 1, RequestSHA256: h, AgentEpoch: strings.Repeat("e", 32), Capability: guestpty.Capability}}
 }
+
+// fixtureBroker serves one node. Every fixture request is of one project, so
+// the broker gives one project the whole window (as with project_percent
+// 100); the fair-share tests (fairshare_test.go) use the default share.
 func fixtureBroker(t *testing.T) (*Broker, func() *websocket.Conn) {
 	t.Helper()
 	b := New(context.Background())
+	if e := b.SetProjectPercent(100); e != nil {
+		t.Fatal(e)
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{Subprotocol}, CompressionMode: websocket.CompressionDisabled})
 		if e != nil {
@@ -145,7 +158,11 @@ func TestBrokerPendingLimitAndCanceledLateResult(t *testing.T) {
 	if one.Sequence != 1 || two.Sequence != 2 {
 		t.Fatal("concurrent wire order", one.Sequence, two.Sequence)
 	}
-	if _, e = b.Call(ctx, "node-a", q); !errors.Is(e, ErrBusy) {
+	// A third call waits, unsent, for a free slot and fails at its bound.
+	short, done3 := context.WithTimeout(ctx, 100*time.Millisecond)
+	_, e = b.Call(short, "node-a", q)
+	done3()
+	if !errors.Is(e, ErrWaitTimeout) || !errors.Is(e, ErrUnavailable) || !errors.Is(e, noderelay.ErrAnswerTimeout) || errors.Is(e, ErrBusy) {
 		t.Fatal(e)
 	}
 	stop()
@@ -267,7 +284,10 @@ func TestBrokerWriterWaitIsBoundedAndCancelable(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if _, e := b.Call(ctx, "node-a", q); !errors.Is(e, ErrBusy) {
+	short, shortStop := context.WithTimeout(ctx, 100*time.Millisecond)
+	_, e := b.Call(short, "node-a", q)
+	shortStop()
+	if !errors.Is(e, ErrWaitTimeout) {
 		t.Fatal("unbounded writer queue", e)
 	}
 	stop()

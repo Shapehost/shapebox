@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -122,7 +123,7 @@ func (s *Store) RepairOrdinaryResumeDisposal(ctx context.Context, actor, project
 	if err = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); err != nil {
 		return zero, false, ErrUnauthorized
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); err != nil {
+	if err = lockAdmissionNode(ctx, tx, node); err != nil {
 		return zero, false, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
@@ -196,7 +197,7 @@ func (s *Store) RepairOrdinaryResumeDisposal(ctx context.Context, actor, project
 	if err = observationEvent(ctx, tx, repairID, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-disposal-repair", project, machine, repairID))
 }
 
 func ordinaryDisposalRepairNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, repairID string) (OrdinaryDisposalRepairOperation, OrdinaryResumeDisposalOperation, CheckpointOperation, error) {

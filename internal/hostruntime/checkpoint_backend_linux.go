@@ -120,6 +120,15 @@ func checkpointSpace(p Profile, capture bool) error {
 	return nil
 }
 func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, expected checkpoint.Compatibility) (out *checkpointCapture, err error) {
+	// The manager calls this after the durable suspend intent: every return
+	// names its step for the typed suspend cause (CKP-105 follow-up S1). A
+	// step that tagged itself (pauseAndSnapshot) keeps its own name.
+	stage := "pre_pause"
+	defer func() {
+		if err != nil {
+			err = checkpointSuspendFailure(stage, err)
+		}
+	}()
 	if !operationPattern.MatchString(id) || !expected.Valid() {
 		return nil, ErrInvalid
 	}
@@ -160,22 +169,20 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 		return nil, e
 	}
 	// From this point every failure retains the intent/capture and never resumes.
-	if e = s.client.Pause(ctx); e != nil {
-		return nil, e
-	}
-	if e = s.checkpointPaused(ctx); e != nil {
-		return nil, e
-	}
 	memName, stateName := "checkpoint-"+id+"-memory.bin", "checkpoint-"+id+"-state.bin"
-	for _, n := range []string{memName, stateName} {
-		var st unix.Stat_t
-		if e = unix.Fstatat(s.jailfd, n, &st, unix.AT_SYMLINK_NOFOLLOW); e != unix.ENOENT {
-			return nil, ErrRecoveryRequired
+	outputsAbsent := func() error {
+		for _, n := range []string{memName, stateName} {
+			var st unix.Stat_t
+			if unix.Fstatat(s.jailfd, n, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+				return ErrRecoveryRequired
+			}
 		}
+		return nil
 	}
-	if e = s.client.CreateFullSnapshot(ctx, firecracker.SnapshotPaths{MemoryPath: "/" + memName, StatePath: "/" + stateName}); e != nil {
+	if e = pauseAndSnapshot(ctx, s.client, s.checkpointPaused, outputsAbsent, firecracker.SnapshotPaths{MemoryPath: "/" + memName, StatePath: "/" + stateName}); e != nil {
 		return nil, e
 	}
+	stage = "copy"
 	out = &checkpointCapture{Network: networkState}
 	capture := out
 	defer func() {
@@ -263,9 +270,11 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 			}
 		}
 	}
+	stage = "final_paused"
 	if e = s.checkpointPaused(ctx); e != nil {
 		return nil, e
 	}
+	stage = "copy"
 	if e = syncDir(dir); e != nil {
 		return nil, e
 	}
@@ -439,13 +448,18 @@ func startCheckpointPersistentSession(ctx context.Context, p Profile, id, comman
 	return copyCheckpointPayloadAndBoot(ctx, p, id, commandSHA, m, files, nil)
 }
 
+// transitionLaunchCompatibility is CurrentCheckpointCompatibility in the
+// product. Only package tests replace it, to drive the real guarded boot on a
+// host whose Firecracker binaries are fixtures (CKP-108 D3).
+var transitionLaunchCompatibility = CurrentCheckpointCompatibility
+
 // The retained descriptors are supplied by the verified preparation session.
 // There is no path reopen or caller-controlled artifact root on this entry.
 func startTransitionCheckpointPinned(ctx context.Context, p Profile, c TransitionResumeCommand, pins *transitionPayloadPins, beforeSpawn func(context.Context) error) (persistentBackend, error) {
 	if !c.Valid() || pins == nil || beforeSpawn == nil || c.ProfileSHA256 != profileHash(p) || c.Manifest.Resources != p.RuntimeShape() || !checkpointProfileMatches(p, c.Manifest) {
 		return nil, ErrInvalid
 	}
-	current, err := CurrentCheckpointCompatibility(ctx, p)
+	current, err := transitionLaunchCompatibility(ctx, p)
 	if err != nil || current != c.CurrentCompatibility {
 		return nil, ErrRecoveryRequired
 	}
@@ -558,6 +572,41 @@ func checkpointProfileMatches(p Profile, m checkpoint.Manifest) bool {
 		return m.Source.InitrdSHA256 == ""
 	}
 	return m.Source.InitrdSHA256 == p.Initrd.SHA256
+}
+
+// checkpointPauser is the part of the Firecracker client a capture uses after
+// its last guest request. It has no Resume: a capture never resumes the guest.
+type checkpointPauser interface {
+	Pause(context.Context) error
+	CreateFullSnapshot(context.Context, firecracker.SnapshotPaths) error
+}
+
+// pauseAndSnapshot pauses the guest, proves it paused, checks that the output
+// names are absent and writes one full snapshot. Each failure is final: the
+// caller retains the intent and never resumes. Pause, the paused check and the
+// snapshot create carry host-authored details for the helper's suspend
+// failure event (W3″: a cut snapshot create left no helper reason).
+//
+// Each step also names itself (CheckpointSuspendFailure): pause, paused_check,
+// outputs_absent or snapshot_create.
+func pauseAndSnapshot(ctx context.Context, client checkpointPauser, paused func(context.Context) error, outputsAbsent func() error, paths firecracker.SnapshotPaths) error {
+	timer := suspendTimerFrom(ctx)
+	timer.enter(SuspendStagePause)
+	if e := client.Pause(ctx); e != nil {
+		return checkpointSuspendFailure("pause", withHostDetail("checkpoint pause", e))
+	}
+	if e := paused(ctx); e != nil {
+		return checkpointSuspendFailure("paused_check", withHostDetail("checkpoint paused check", e))
+	}
+	if e := outputsAbsent(); e != nil {
+		return checkpointSuspendFailure("outputs_absent", e)
+	}
+	timer.enter(SuspendStageSnapshotCreate)
+	if e := client.CreateFullSnapshot(ctx, paths); e != nil {
+		return checkpointSuspendFailure("snapshot_create", withHostDetail("checkpoint snapshot create", e))
+	}
+	timer.enter(SuspendStageCaptureCopy)
+	return nil
 }
 
 type checkpointLoader interface {

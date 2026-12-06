@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -405,6 +406,9 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal("backup", err)
 	}
+	if !strings.HasPrefix(manifest.PgDump, "pg_dump (PostgreSQL) ") {
+		t.Fatal("manifest does not record the pg_dump version", manifest.PgDump)
+	}
 	if manifest.Artifacts.References != 1 || manifest.Inventory.Tables < 70 || manifest.Migrations.Version != migrations.Version || manifest.Keys.NodeCACertSHA256 == "" {
 		t.Fatal("backup manifest", manifest.Artifacts, manifest.Inventory, manifest.Migrations.Version)
 	}
@@ -516,6 +520,26 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 				}
 			}
 		}
+		// pg_restore of another major than the target server is refused
+		// before pg_restore runs (#710 review: 17 into 16 fails part-way).
+		var server int
+		if err := tdb.QueryRow(`SELECT current_setting('server_version_num')::int/10000`).Scan(&server); err != nil {
+			t.Fatal(err)
+		}
+		o := opts(target)
+		o.PostgresBin = otherMajorTools(t, server+1)
+		_, err := cprecovery.Restore(ctx, o)
+		var mismatch *cprecovery.VersionMismatchError
+		if !errors.As(err, &mismatch) || !errors.Is(err, cprecovery.ErrRefused) || mismatch.Stage != "target_preflight" || mismatch.ToolMajor != server+1 || mismatch.AgainstMajor != server ||
+			!strings.Contains(err.Error(), fmt.Sprintf("use PostgreSQL %d client tools", server)) {
+			t.Fatal("other-major pg_restore not refused", err)
+		}
+		if schemaExists(t, tdb, schema) {
+			t.Fatal("other-major pg_restore modified the target")
+		}
+		if _, err := os.Lstat(target.cfg.RecoveryReceiptFile); err == nil {
+			t.Fatal("other-major refusal wrote a receipt")
+		}
 		if _, err := tdb.Exec(`CREATE SCHEMA ` + pgx.Identifier{schema}.Sanitize()); err != nil {
 			t.Fatal(err)
 		}
@@ -566,7 +590,9 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		if bytes.Equal(installedCA, caCert) || bytes.Equal(installedCAKey, srcCAKey) || installedSigner.PublicKey() == srcSigner.PublicKey() {
 			t.Fatal("fenced restore installed the source authority keys")
 		}
-		if loaded.SourceKeys == nil || *loaded.SourceKeys != manifest.Keys || loaded.Keys == manifest.Keys || loaded.Keys.NodeCACertSHA256 == manifest.Keys.NodeCACertSHA256 || loaded.Keys.ExecutionSigningPublicKey == manifest.Keys.ExecutionSigningPublicKey || loaded.SourceExecutionKey != cprecovery.SourceExecutionKeyRetained {
+		// The source CA's key identity travels from the manifest into the
+		// receipt, so the gate also refuses a CA re-signed with that key.
+		if loaded.SourceKeys == nil || *loaded.SourceKeys != manifest.Keys || manifest.Keys.NodeCASPKISHA256 == "" || loaded.Keys.NodeCASPKISHA256 == "" || loaded.Keys.NodeCASPKISHA256 == manifest.Keys.NodeCASPKISHA256 || loaded.Keys == manifest.Keys || loaded.Keys.NodeCACertSHA256 == manifest.Keys.NodeCACertSHA256 || loaded.Keys.ExecutionSigningPublicKey == manifest.Keys.ExecutionSigningPublicKey || loaded.SourceExecutionKey != cprecovery.SourceExecutionKeyRetained {
 			t.Fatal("receipt key history", loaded.Keys, loaded.SourceKeys, loaded.SourceExecutionKey)
 		}
 		assertNoKeyMaterial(t, target.dir, srcCAKey, srcExecKey)
@@ -879,4 +905,22 @@ func TestControlPlaneDisasterRecoveryDrillSeed(t *testing.T) {
 	timings["schema"] = src.schema
 	raw, _ = json.MarshalIndent(timings, "", "  ")
 	writePrivate(t, filepath.Join(root, "seed.json"), raw)
+}
+
+// otherMajorTools is a trusted directory whose pg_dump and pg_restore report
+// the given major and fail if asked to do anything else.
+func otherMajorTools(t *testing.T, major int) string {
+	t.Helper()
+	dir := recoveryDir(t)
+	for _, name := range []string{"pg_dump", "pg_restore"} {
+		body := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = --version ] && echo '%s (PostgreSQL) %d.1' && exit 0\nexit 99\n", name, major)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
 }

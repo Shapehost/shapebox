@@ -124,6 +124,124 @@ tests:
         alertname: AgentsCloudCheckpointRetirementStuck
         exp_alerts: []
 
+  # A suspend stuck past five minutes fires (CKP-105); a short one or none
+  # (0) never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_suspending_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 30+30x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AgentsCloudCheckpointSuspendUnsettled
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AgentsCloudCheckpointSuspendUnsettled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A checkpoint has been suspending for over five minutes"
+              description: "The oldest suspending checkpoint is 10m 0s old; a suspend grant lasts 30 s. Its suspend failed after the helper's intent, so the guest may be paused and every hold stays charged (CKP-105)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendunsettled"
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoint_suspending_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AgentsCloudCheckpointSuspendUnsettled
+        exp_alerts: []
+
+  # A held suspend recovery fires while one exists (CKP-105 S2); none (0)
+  # never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspend_recovery_required"}'
+        values: '0x4 1x20 0x20'
+      - series: 'agents_cloud_checkpoints{job="agents-cloud-control-plane",instance="cp",state="suspending"}'
+        values: '1x44'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A failed checkpoint suspend is held for recovery"
+              description: "1 checkpoint(s) are suspend_recovery_required: the helper's probe found a residue class that cannot be aborted back to running. Every hold stays charged until an operator settles it (CKP-105)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired"
+      - eval_time: 20m
+        alertname: AgentsCloudCheckpointSuspendRecoveryRequired
+        exp_alerts: []
+
+  # A restore turns terminal (SNP-56): the hour-window gauge fires after one
+  # minute and resolves once the window passes; zero never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_publication_restore_failures_terminal_recent{job="agents-cloud-control-plane",instance="cp",class="integrity_mismatch"}'
+        values: '0x4 1x20 0x20'
+      - series: 'agents_cloud_publication_restore_failures_terminal_recent{job="agents-cloud-control-plane",instance="cp",class="store_missing"}'
+        values: '0x45'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "1 publication restore(s) failed terminally in the last hour"
+              description: "A publication's bytes failed their digest or pin, or its objects are missing, on 5 imports (SNP-56). The restore is released through the abort path and its operation fails with the class; the publication itself needs an operator's look."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpublicationrestorefailedterminally"
+      - eval_time: 20m
+        alertname: AgentsCloudPublicationRestoreFailedTerminally
+        exp_alerts: []
+
+  # The automatic release waits on the node: quiet while it is under 30
+  # minutes old, firing five minutes after; a prompt release never fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 30+30x80'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        exp_alerts: []
+      - eval_time: 38m
+        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "A terminally failed publication restore has waited over 30 minutes for its release"
+              description: "The oldest terminal restore's automatic abort is 36m 0s old and not released; its node has not drained and removed the import, so its reservation, staging and publication reference stay held (SNP-56)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpublicationrestorereleasestuck"
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x4 30+30x10 0x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AgentsCloudPublicationRestoreReleaseStuck
+        exp_alerts: []
+
   # A revocation fires once and resolves by itself: a node revoked on purpose
   # does not page forever.
   - interval: 30s
@@ -415,3 +533,191 @@ tests:
               summary: "The node CA can no longer issue node certificates: fleet outage within an hour"
               description: "The loaded node CA is not valid for a full one-hour node certificate from now (it expires within the hour, has expired, or is not yet valid). Enrollment, certificate rotation and expired-certificate recovery all fail; each node is refused when its current certificate expires."
               runbook_url: "docs/runbooks/alerts.md#agentscloudnodecacannotissue"
+
+  # Preview certificate (SEC-74). Without the preview gateway every preview
+  # certificate gauge is NaN, which never fires; a certificate with 80 days
+  # left and a reload that is not failing are quiet too.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '6912000-30x60'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp2"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts: []
+
+  # The thresholds are strict and in days: exactly 21 days (and exactly 7
+  # days) left stays quiet; one second less fires.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at21d"}'
+        values: '1814400x60'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="at7d"}'
+        values: '604800x60'
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="under7d"}'
+        values: '604799x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: at7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 7d 0h 0m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: under7d
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 7 days"
+              description: "The certificate the preview gateway serves expires in 6d 23h 59m 59s. Every preview stops when it does. Renew it now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+
+  # A certificate running down in real time through 21 days: pending for 10
+  # minutes after it crosses (at 10m30s), then a warning only.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '1815000-30x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 21 days"
+              description: "The certificate the preview gateway serves expires in 20d 23h 49m 0s. When it does, browsers refuse every preview. Renew it; the gateway loads the renewed files within a minute."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+
+  # A renewal reloaded: the remaining time steps up from 6 days to 89 days
+  # and both expiry alerts resolve.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_remaining_seconds{job="agents-cloud-control-plane",instance="cp"}'
+        values: '518400x40 7689600x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview TLS certificate expires in under 7 days"
+              description: "The certificate the preview gateway serves expires in 6d 0h 0m 0s. Every preview stops when it does. Renew it now."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificateexpiring"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiryCritical
+        exp_alerts: []
+
+  # Refused changed files: pending for 15 minutes, then a warning. A refusal
+  # that clears within 15 minutes (a renewal written in two steps) is quiet.
+  - interval: 30s
+    input_series:
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="cp"}'
+        values: '0x10 1x40'
+      - series: 'agents_cloud_preview_certificate_reload_failing{job="agents-cloud-control-plane",instance="brief"}'
+        values: '0x10 1x20 0x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: AgentsCloudPreviewCertificateReloadFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: cp
+            exp_annotations:
+              summary: "The preview gateway refuses its changed TLS files"
+              description: "The preview certificate or key on disk changed but fails a startup check, so the gateway still serves the previous certificate. The control-plane log names the check."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing"
+      - eval_time: 25m
+        alertname: AgentsCloudPreviewCertificateExpiring
+        exp_alerts: []
+
+  # OPS-12 O2. Unset threshold (NaN): a very large outbox never fires.
+  # A threshold set to 1 GiB: a smaller outbox and a larger twin table stay
+  # quiet; an outbox above it is pending for an hour, then a warning.
+  # ignoring(table) drops the table label from the result.
+  - interval: 5m
+    input_series:
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="unset",table="outbox_events"}'
+        values: '1e15x30'
+      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="unset"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="outbox_events"}'
+        values: '1073741824x30'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="below",table="machine_runtime_observations"}'
+        values: '1e15x30'
+      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="below"}'
+        values: '1073741824x30'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="above",table="outbox_events"}'
+        values: '2147483648x30'
+      - series: 'agents_cloud_database_table_bytes{job="agents-cloud-control-plane",instance="above",table="machine_runtime_observations"}'
+        values: '1x30'
+      - series: 'agents_cloud_outbox_alert_table_bytes{job="agents-cloud-control-plane",instance="above"}'
+        values: '1073741824x30'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: AgentsCloudOutboxTableLarge
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: AgentsCloudOutboxTableLarge
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane
+              job: agents-cloud-control-plane
+              instance: above
+            exp_annotations:
+              summary: "The outbox table is larger than the configured threshold"
+              description: "outbox_events holds 2GiB with indexes, above outbox_alert_table_bytes for an hour. Nothing prunes it yet; plan database space or retention (OPS-12)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudoutboxtablelarge"

@@ -168,6 +168,7 @@ var authzNodeReceipts = map[string]string{
 	"cleanup-result":                 "the checkpoint's source cleanup receipt",
 	"resume-result":                  "the launched receipt of the checkpoint's bound ordinary resume",
 	"recovery-observation":           "a dead-resume observation of that resume",
+	"suspend-recovery-observation":   "an owner-lost suspend recovery observation of the variant's checkpoint",
 	"cold-result":                    "the cold recovery's fresh-boot receipt",
 	"cold-disposal-result":           "the cold attempt's disposal receipt",
 	"cold-launch-recovery-result":    "the cold executor collection receipt",
@@ -202,6 +203,9 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/commands/authorize-delete", Body: bodyOp, Resource: "start"},
 	{Path: "/v1/nodes/commands/deleted", Body: `{"receipt":{"version":1,"scope":"persistent_linux_delete","original_operation_id":"{id}","command_sha256":"{sha}","delete_operation_id":"{key}","profile_sha256":"{gen}","deleted_at":"2026-01-01T00:00:00Z","runtime_stopped":true,"disks_removed":true}}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/observe", Body: `{observation}`, Resource: "start"},
+	// INS-40: the victim records a dead-VMM class for its running machine;
+	// the other node gets loadCommand's unknown-operation refusal.
+	{Path: "/v1/nodes/commands/vmm-exit", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","class":"oom_killed_own_limit"}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/lifecycle-priority", Body: `{"after":""}`, Reach: reachIdle},
 	// Heartbeat, rotation and qualification (nodes.go, qualification_provenance.go).
 	// The heartbeat reports the generation both nodes already hold ({gen}): a
@@ -270,6 +274,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/publications/collection-complete", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","report":{}}`, Resource: "publication-tombstoned"},
 	{Path: "/v1/nodes/publication-restores/authorize", Body: `{"operation_id":"{id}","command_sha256":"{sha}","scope":"linux_publication_restore_begin"}`, Resource: "start"},
 	{Path: "/v1/nodes/publication-restores/abort-get", Body: bodyOp, Resource: "start"},
+	{Path: "/v1/nodes/publication-restores/failure", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","attempt_id":"{key}","class":"integrity_mismatch"}`, Resource: "start"},
 	{Path: "/v1/nodes/publication-restores/abort-drain", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort"},
 	{Path: "/v1/nodes/publication-restores/abort-authorize", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort"},
 	{Path: "/v1/nodes/publication-restores/abort-complete", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort-result"},
@@ -311,6 +316,19 @@ var authzNodeRoutes = []authzNodeRoute{
 	// report takes the same checkpointNode binding first
 	// (TestCheckpointResumeFailureCauseRecord covers it on PostgreSQL).
 	{Path: "/v1/nodes/checkpoints/resume-failure", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "transition-resume-failure"},
+	// CKP-105 follow-up S1: a valid suspend failure report naming the
+	// victim's suspending checkpoint. The other node is refused at
+	// checkpointNode before any lock (403, the unknown answer); the victim's
+	// own node reaches the record and is refused there, because the report
+	// does not carry the stored suspend command (409).
+	{Path: "/v1/nodes/checkpoints/suspend-failure", Body: `{"version":1,"checkpoint_id":"{id}","operation_id":"{id}","command_sha256":"{sha}","cause":{"version":1,"stage":"snapshot_create","class":"deadline_exceeded"}}`, Resource: "checkpoint"},
+	// CKP-105 follow-up S2: the suspend recovery probe and its observation
+	// of the victim's checkpoint. The other node is refused at
+	// checkpointNode (403, the unknown answer); the victim's own node
+	// reaches the record and is refused there: no suspend failure is
+	// recorded on the fixture checkpoint (409).
+	{Path: "/v1/nodes/checkpoints/suspend-recovery-probe", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/suspend-recovery-observed", Body: `{receipt}`, Resource: "checkpoint", Receipt: "suspend-recovery-observation"},
 	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "recovery-observation"},
 	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "transition-preparation"},

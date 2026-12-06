@@ -48,7 +48,20 @@ type Manifest struct {
 	Archive      Archive `json:"archive"`
 	Files        []Entry `json:"files"`
 }
-type Expectation struct{ Version, OS, Arch string }
+
+// Expectation is what the operator names independently of the archive. The verifier
+// refuses a manifest for another version, OS or arch.
+//
+// MinSecurityEpoch is an optional floor the operator asserts (`--min-security-epoch`,
+// docs/design/release-anti-rollback.md §3.6). A release whose security epoch is below
+// it is refused with a *SecurityFloorError after every other check passed, and
+// extraction then publishes nothing. A release without compat.json, or with a version
+// 1 record, has epoch 0. The verifier reads no installed state: 0 (the default) checks
+// nothing.
+type Expectation struct {
+	Version, OS, Arch string
+	MinSecurityEpoch  int
+}
 
 func KeyID(pub ed25519.PublicKey) string {
 	if len(pub) != ed25519.PublicKeySize {
@@ -98,7 +111,7 @@ func validVersion(v string) bool {
 	return true
 }
 func Canonical(m Manifest) ([]byte, error) {
-	if m.Format != 1 || m.Product != "agents-cloud" || !validVersion(m.Version) || !commitPattern.MatchString(m.SourceCommit) || m.GoVersion != "go1.27.3" || m.OS != "linux" || m.Arch != "amd64" || !digestPattern.MatchString(m.KeyID) || !validPath(m.Archive.Name) || strings.Contains(m.Archive.Name, "/") || !strings.HasSuffix(m.Archive.Name, ".tar.gz") || m.Archive.Size <= 0 || m.Archive.Size > MaxArchiveBytes || !digestPattern.MatchString(m.Archive.SHA256) || len(m.Files) == 0 || len(m.Files) > 64 {
+	if (m.Format != 1 && m.Format != FormatSBOM && m.Format != FormatLicense) || m.Product != "agents-cloud" || !validVersion(m.Version) || !commitPattern.MatchString(m.SourceCommit) || m.GoVersion != "go1.27.3" || m.OS != "linux" || m.Arch != "amd64" || !digestPattern.MatchString(m.KeyID) || !validPath(m.Archive.Name) || strings.Contains(m.Archive.Name, "/") || !strings.HasSuffix(m.Archive.Name, ".tar.gz") || m.Archive.Size <= 0 || m.Archive.Size > MaxArchiveBytes || !digestPattern.MatchString(m.Archive.SHA256) || len(m.Files) == 0 || len(m.Files) > 64 {
 		return nil, ErrInvalid
 	}
 	var total int64
@@ -117,6 +130,14 @@ func Canonical(m Manifest) ([]byte, error) {
 			return nil, ErrInvalid
 		}
 		prior = f.Path
+	}
+	if requiresSBOM(m) {
+		if _, ok := sbomEntries(m); !ok {
+			return nil, ErrInvalid
+		}
+	}
+	if requiresLicense(m) && !licenseEntries(m) {
+		return nil, ErrInvalid
 	}
 	b, e := json.Marshal(m)
 	if e != nil {

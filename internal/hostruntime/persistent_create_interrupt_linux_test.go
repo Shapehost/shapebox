@@ -255,12 +255,27 @@ func createInterruptStart(in createInterruptInput, m *PersistentManager, k creat
 			break
 		}
 	}
+	// persistent_linux.go recordCreateKernelIntent (N3, LNX-18 (a)).
+	if n3Rules.PinBeforeKernel {
+		kernel, e := createInterruptKernelIntent(in, p, id, hash, work)
+		if e != nil {
+			return status, e
+		}
+		if e = writeCreateKernelIntent(p.Workspace, kernel); e != nil {
+			return status, e
+		}
+	}
 	if e = kernelStep("netns-add", func() error { return createWrite(k.netns(id), []byte("netns"), 0600, 0, 0) }); e != nil {
 		return status, e
 	}
 	var claim []byte
 	if in.restricted() {
-		claim = []byte(`{"version":1,"id":"` + id + `","namespace":"ac-persistent-` + id + `"}`)
+		// The pool claim names its writer (poolOwner), the creating helper.
+		owner, e := createInterruptHelperOwner(in)
+		if e != nil {
+			return status, e
+		}
+		claim = []byte(`{"version":1,"id":"` + id + `","namespace":"ac-persistent-` + id + `","owner":"` + owner + `"}`)
 		for _, s := range []struct {
 			label, path string
 			data        []byte
@@ -334,6 +349,44 @@ func createInterruptStart(in createInterruptInput, m *PersistentManager, k creat
 	return running, nil
 }
 
+// createInterruptHelper is the creating helper: the stand-in, or this
+// process for a death child.
+func createInterruptHelper(in createInterruptInput) (ProcessIdentity, string, error) {
+	helper := in.Helper
+	if helper == 0 {
+		helper = os.Getpid()
+	}
+	identity, e := ownershipProcess(helper)
+	if e != nil {
+		return identity, "", e
+	}
+	boot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if e != nil {
+		return identity, "", e
+	}
+	return identity, strings.TrimSpace(string(boot)), nil
+}
+
+func createInterruptHelperOwner(in createInterruptInput) (string, error) {
+	helper, boot, e := createInterruptHelper(in)
+	if e != nil {
+		return "", e
+	}
+	return helperPoolOwner(boot, helper), nil
+}
+
+func createInterruptKernelIntent(in createInterruptInput, p Profile, id, hash, work string) (CreateKernelIntent, error) {
+	helper, boot, e := createInterruptHelper(in)
+	if e != nil {
+		return CreateKernelIntent{}, e
+	}
+	identity, e := createObject(work)
+	if e != nil {
+		return CreateKernelIntent{}, e
+	}
+	return CreateKernelIntent{Version: 1, Scope: "persistent_linux_kernel_intent", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(p), NetworkMode: persistentNetworkMode(p), BootID: boot, Helper: helper, Work: identity, IntendedAtUTC: time.Now().UTC()}, nil
+}
+
 func createInterruptPrepared(in createInterruptInput, p Profile, k createKernel, id, hash, work, jail string, claim []byte) (PersistentOwnership, error) {
 	r := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(p), RuntimeProfileSHA256: p.RuntimeShape().SHA256(), NetworkMode: persistentNetworkMode(p), RuntimeUID: p.UID, RuntimeGID: p.GID, PreparedAtUTC: time.Now().UTC()}
 	if claim != nil {
@@ -388,6 +441,7 @@ func (k createKernel) proofs() (persistentRecoveryProof, persistentRecoveryProof
 			return nil
 		},
 		validate: k.validate,
+		unpinned: k.unpinned,
 		cleanup: func(ctx context.Context, p Profile, prepared PersistentOwnership, launched *LaunchedOwnership) error {
 			if e := k.validate(ctx, p, prepared, launched); e != nil {
 				return e
@@ -421,6 +475,112 @@ func (k createKernel) proofs() (persistentRecoveryProof, persistentRecoveryProof
 		return interrupted.cleanup(ctx, p, prepared, &launched)
 	}
 	return validate, cleanup, interrupted
+}
+
+// unpinned mirrors unpinnedKernel.run (persistent_recovery_unpinned_linux.go)
+// on the fake kernel: the same boot; under (a) a dead creating helper and a
+// claim written by it, under (b) a claim whose writer is no live process and
+// the evidence's recorded identities; no task in the cgroup; no host network
+// object without a claim. drain removes each object through the durable seam
+// (so the matrices kill between removals), then releases the claim.
+func (k createKernel) unpinned(ctx context.Context, p Profile, id string, a unpinnedAttribution, drain bool) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	boot, e := n3BootID()
+	if e != nil || boot != a.BootID {
+		return ErrRecoveryRequired
+	}
+	switch a.Kind {
+	case AttributionKernelIntent:
+		if e = recoveryDead(a.Helper); e != nil {
+			return e
+		}
+	case AttributionOperatorEvidence:
+		if a.Evidence == nil {
+			return ErrRecoveryRequired
+		}
+	default:
+		return ErrRecoveryRequired
+	}
+	claim, e := os.ReadFile(k.claim(id))
+	if e == nil {
+		var c struct{ Owner string }
+		if json.Unmarshal(claim, &c) != nil {
+			return ErrRecoveryRequired
+		}
+		switch a.Kind {
+		case AttributionKernelIntent:
+			if c.Owner != helperPoolOwner(a.BootID, a.Helper) {
+				return ErrRecoveryRequired
+			}
+		case AttributionOperatorEvidence:
+			if live, e := (unpinnedKernel{}).withDefaults().poolOwnerLive(ctx, boot, c.Owner); e != nil || live {
+				return ErrRecoveryRequired
+			}
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	} else {
+		for _, path := range []string{k.tap(id), k.veth(id), k.table(id)} {
+			if _, e := os.Lstat(path); !os.IsNotExist(e) {
+				return ErrRecoveryRequired
+			}
+		}
+	}
+	if len(k.procs(id)) != 0 {
+		return ErrRecoveryRequired
+	}
+	if v := a.Evidence; v != nil {
+		for _, item := range []struct {
+			path   string
+			expect *ObjectIdentity
+		}{{k.netns(id), v.Namespace}, {k.cgroup(id), v.Cgroup}} {
+			got, e := createObject(item.path)
+			if os.IsNotExist(e) {
+				// Approved and since removed (a replay after a partial drain).
+				continue
+			}
+			if e != nil || item.expect == nil || *item.expect != got {
+				return ErrRecoveryRequired
+			}
+		}
+	}
+	if !drain {
+		return nil
+	}
+	for _, step := range []struct {
+		label string
+		paths []string
+	}{{"unpinned-veth", []string{k.veth(id)}}, {"unpinned-host-table", []string{k.table(id)}}, {"unpinned-netns", []string{k.tap(id), filepath.Dir(k.tap(id)), k.netns(id)}}, {"unpinned-cgroup", []string{filepath.Join(k.cgroup(id), "cgroup.procs"), k.cgroup(id)}}} {
+		present := false
+		for _, path := range step.paths {
+			if _, e := os.Lstat(path); e == nil {
+				present = true
+			}
+		}
+		if !present {
+			continue
+		}
+		paths := step.paths
+		if e := kernelStep(step.label, func() error {
+			for _, path := range paths {
+				if e := os.Remove(path); e != nil && !os.IsNotExist(e) {
+					return e
+				}
+			}
+			return nil
+		}); e != nil {
+			return e
+		}
+	}
+	if left := k.objects(id); len(left) != 0 && !(len(left) == 1 && left[0] == strings.TrimPrefix(k.claim(id), string(k)+"/")) {
+		return fmt.Errorf("%w: kernel objects remain %v", ErrRecoveryRequired, left)
+	}
+	if _, e := os.Lstat(k.claim(id)); e == nil {
+		return kernelStep("unpinned-release", func() error { return os.Rename(k.claim(id), k.released(id)) })
+	}
+	return nil
 }
 
 // validate mirrors inspectRecoveryResourcesLocation: a dead preparing helper
@@ -484,6 +644,46 @@ type createInterrupt struct {
 	refused map[string]int
 	extra   *[]string
 	direct  bool
+	// N3: evidence writes an operator evidence record (LNX-18 (b)) of the
+	// observed window before recovery; attributed counts receipts by their
+	// attribution, discarded the LNX-19 discards.
+	evidence   bool
+	attributed map[string]int
+	discarded  int
+}
+
+// writeEvidence is the reviewer's record (LNX-18 (b)) of the window as it
+// stands: this host and boot, and the live identities of the namespace and
+// the cgroup.
+func (x *createInterrupt) writeEvidence() error {
+	id := x.in.Entry.OperationID
+	k := createKernel(x.in.Kernel)
+	boot, e := n3BootID()
+	if e != nil {
+		return e
+	}
+	host, e := n3Hostname()
+	if e != nil {
+		return e
+	}
+	v := UnpinnedCreateEvidence{Version: 1, Scope: "lnx18_unpinned_create_evidence", OperationID: id, CommandSHA256: x.in.Entry.CommandSHA256, Hostname: host, BootID: boot, NoForeignObjects: true, Reviewer: "reviewer@example.invalid", Ticket: "LNX-18-T1"}
+	if got, e := createObject(k.netns(id)); e == nil {
+		v.Namespace = &got
+	}
+	if got, e := createObject(k.cgroup(id)); e == nil {
+		v.Cgroup = &got
+	}
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	// One reviewed record per window: a replay after a partial removal uses
+	// the record the recovery intent bound.
+	path := filepath.Join(unpinnedEvidenceDir, id+".json")
+	if _, e = os.Lstat(path); e == nil {
+		return nil
+	}
+	return os.WriteFile(path, raw, 0600)
 }
 
 func createInterruptSleeper(t testing.TB) *exec.Cmd {
@@ -531,7 +731,7 @@ func newCreateInterrupt(t *testing.T, restricted, helperStandIn bool) *createInt
 		mode = "restricted_ipv4_egress"
 	}
 	v := fleetEntry{Version: 1, Owner: id, OperationID: id, CommandSHA256: strings.Repeat("d", 64), NetworkMode: mode, ProfileSHA256: profileHash(p), RuntimeUID: 61001, RuntimeGID: 61001}
-	x := &createInterrupt{t: t, in: createInterruptInput{Base: base, Kernel: kernel, Profile: p, Entry: v}, refused: map[string]int{}}
+	x := &createInterrupt{t: t, in: createInterruptInput{Base: base, Kernel: kernel, Profile: p, Entry: v}, refused: map[string]int{}, attributed: map[string]int{}}
 	x.vmm = createInterruptSleeper(t)
 	x.in.VMM = x.vmm.Process.Pid
 	if helperStandIn {
@@ -543,6 +743,13 @@ func newCreateInterrupt(t *testing.T, restricted, helperStandIn bool) *createInt
 			x.lock.Close()
 		}
 	})
+	evidence := t.TempDir()
+	if e := os.Chmod(evidence, 0700); e != nil {
+		t.Fatal(e)
+	}
+	saved := unpinnedEvidenceDir
+	unpinnedEvidenceDir = evidence
+	t.Cleanup(func() { unpinnedEvidenceDir = saved })
 	return x
 }
 
@@ -596,18 +803,33 @@ func (x *createInterrupt) attempt(first bool) (string, error) {
 }
 
 // window names the documented refusal window of the state left, or "".
+// Under N3 (interrupted_create_n3.go) the poisoned start intent (LNX-19) and
+// the unpinned kernel objects (LNX-18) converge; a refusal there is a
+// violation unless the rule is off.
 func (x *createInterrupt) window(m *PersistentManager) string {
 	id := x.in.Entry.OperationID
-	for _, path := range []string{filepath.Join(x.in.Base, "fleet", id+".json"), filepath.Join(m.p.Workspace, "persistent", id+".intent.json"), filepath.Join(m.p.Workspace, "persistent", id+".started.json")} {
+	for _, path := range []string{filepath.Join(x.in.Base, "fleet", id+".json"), filepath.Join(m.p.Workspace, "persistent", id+".started.json")} {
 		if st, e := os.Lstat(path); e == nil && st.Size() == 0 {
 			return "poisoned-lifecycle-record"
 		}
+	}
+	if st, e := os.Lstat(filepath.Join(m.p.Workspace, "persistent", id+".intent.json")); e == nil && st.Size() == 0 {
+		if n3Rules.DiscardEmptyStartIntent {
+			return ""
+		}
+		return "poisoned-start-intent"
 	}
 	committed := false
 	if st, e := os.Lstat(filepath.Join(m.p.Workspace, "persistent-ownership", id+".prepared.json")); e == nil && st.Size() > 0 {
 		committed = true
 	}
 	if !committed && len(createKernel(x.in.Kernel).objects(id)) != 0 {
+		if st, e := os.Lstat(filepath.Join(m.p.Workspace, "persistent-ownership", id+createKernelIntentSuffix)); e == nil && st.Size() > 0 && n3Rules.PinBeforeKernel {
+			return ""
+		}
+		if x.evidence {
+			return ""
+		}
 		return "unpinned-kernel-objects"
 	}
 	return ""
@@ -683,7 +905,32 @@ func (x *createInterrupt) restart() (string, error) {
 		for _, pid := range k.procs(id) {
 			recorded = recorded || pid == x.in.VMM
 		}
+		if x.evidence && n3Rules.OperatorEvidence {
+			if e := x.writeEvidence(); e != nil {
+				x.violation("evidence record: %v", e)
+				return "", e
+			}
+		}
 		receipt, e := m.recoverStoppedWith(ctx, r, validate, cleanup, interrupted)
+		if errors.Is(e, ErrStartIntentDiscarded) {
+			// LNX-19: back to "route without intent"; the retry completes.
+			x.discarded++
+			if active, retained, e := f.usage(entries); e != nil || active != 1 || retained != 1 {
+				x.violation("discarded start intent: active=%d retained=%d err=%v, want 1 reserved", active, retained, e)
+			}
+			if x.helper != nil {
+				// The retry runs in the restarted helper.
+				x.helper = createInterruptSleeper(x.t)
+				x.in.Helper = x.helper.Process.Pid
+			}
+			status, lock, e := createInterruptRun(x.in)
+			if e != nil {
+				x.violation("retry after a discarded start intent failed: %v", e)
+				return "", e
+			}
+			x.lock, x.live = lock, true
+			return snapshotHash(status), nil
+		}
 		if recorded {
 			if e == nil {
 				x.violation("recovery retired a create whose VMM is alive")
@@ -702,6 +949,9 @@ func (x *createInterrupt) restart() (string, error) {
 		}
 		if !receipt.Valid() {
 			x.violation("invalid recovery receipt")
+		}
+		if receipt.Attribution != "" {
+			x.attributed[receipt.Attribution]++
 		}
 		s = receipt.Status
 	}
@@ -780,6 +1030,12 @@ func (x *createInterrupt) state(list func(string) []string) string {
 		return "prepared ownership without a start intent"
 	case has(own, id+".launched.json") && !has(own, id+".prepared.json"):
 		return "launch record without prepared ownership"
+	case has(own, id+createKernelIntentSuffix) && !has(filepath.Join(ws, "persistent-disks"), id) && !has(persistent, id+".stopped.json"):
+		// Ordinary deletion removes the work directory after the terminal;
+		// the kernel intent stays as history.
+		return "kernel intent without its work directory"
+	case has(own, id+".prepared.json") && n3Rules.PinBeforeKernel && !has(own, id+createKernelIntentSuffix):
+		return "prepared ownership without its kernel intent"
 	case has(persistent, id+".started.json") && !has(own, id+".launched.json"):
 		return "started record without a launch record"
 	}
@@ -892,7 +1148,8 @@ func TestCreateInterruptEveryStepConverges(t *testing.T) {
 				}
 			}
 			windows := map[string]int{}
-			converged := 0
+			attributed := map[string]int{}
+			converged, discarded := 0, 0
 			for i := range ops {
 				y := newCreateInterrupt(t, restricted, true)
 				var extra []string
@@ -919,14 +1176,25 @@ func TestCreateInterruptEveryStepConverges(t *testing.T) {
 				for w, c := range y.refused {
 					windows[w] += c
 				}
+				for a, c := range y.attributed {
+					attributed[a] += c
+				}
+				discarded += y.discarded
 				if len(extra) != 0 {
 					t.Errorf("kill before #%d %s %s: %v", i, ops[i].Kind, ops[i].Label, extra)
 				}
 			}
-			t.Logf("%d kill points: %d converged, refused by window %v", len(ops), converged, windows)
-			if windows["unpinned-kernel-objects"] == 0 {
+			t.Logf("%d kill points: %d converged, refused by window %v, N3 attributions %v", len(ops), converged, windows, attributed)
+			// N3: the LNX-18 window and the zero-length start intent
+			// converge; only a zero-length route or started record, which N3
+			// keeps refused, may still refuse.
+			if converged+windows["poisoned-lifecycle-record"] != len(ops) || len(windows) > 1 || (len(windows) == 1 && windows["poisoned-lifecycle-record"] == 0) {
+				t.Fatalf("N3: %d of %d kill points converged, refusals %v", converged, len(ops), windows)
+			}
+			if attributed[AttributionKernelIntent] == 0 {
 				t.Fatal("the unpinned kernel-object window was never reached")
 			}
+			_ = discarded
 		})
 	}
 }
@@ -1125,8 +1393,8 @@ func TestCreateInterruptReceiptCauseBindsStartProof(t *testing.T) {
 func TestCreateInterruptDriverMirrorsProductionOrder(t *testing.T) {
 	for file, needles := range map[string][]string{
 		"fleet.go":            {`writeExclusive(f.dir, id+".json", v)`, `m, e := f.manager(v)`, `return m.Start(ctx, id, hash)`},
-		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `history, e := m.history()`, `m.checkRetained(history)`, `dir := filepath.Join(m.p.Workspace, "persistent")`, `if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {`, `if e = syncDir(m.p.Workspace); e != nil {`, `writeExclusive(dir, id+".intent.json", status)`, `startPersistentSession(startCtx, m.p, id, commandSHA256)`, `writeExclusive(dir, id+".started.json", m.active)`},
-		"persistent_linux.go": {`os.Mkdir(parent, 0700)`, `os.Mkdir(s.work, 0700)`, `copyPinned(ctx, item.a, item.path, 0555, 0, 0)`, `os.MkdirAll(s.jail, 0700)`, `reflinkPinned(ctx, item.a, dest`, `if e = syncDir(dir); e != nil`, `fixedCommand(ctx, "netns", "add", s.namespace)`, `s.network.Setup(ctx, p.UID)`, `createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())`, `s.prepareOwnership(ctx, commandSHA, cgFile)`, `startGuardedPersistentCommand(ctx, s.command, beforeSpawn)`, `s.recordLaunchedOwnership()`},
+		"persistent.go":       {`lock, e := persistentProfileLock(m.p)`, `history, e := m.history()`, `m.checkRetained(history)`, `dir := filepath.Join(m.p.Workspace, "persistent")`, `if e = os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {`, `if e = syncDir(m.p.Workspace); e != nil {`, `writeExclusive(dir, id+".intent.json", status)`, `startPersistentSession(withCreateWindowLock(startCtx, m.lock), m.p, id, commandSHA256)`, `writeExclusive(dir, id+".started.json", m.active)`},
+		"persistent_linux.go": {`os.Mkdir(parent, 0700)`, `os.Mkdir(s.work, 0700)`, `copyPinned(ctx, item.a, item.path, 0555, 0, 0)`, `os.MkdirAll(s.jail, 0700)`, `reflinkPinned(ctx, item.a, dest`, `if e = syncDir(dir); e != nil`, `s.recordCreateKernelIntent(commandSHA)`, `window = withCreateWindowLock(ctx, windowLock)`, `fixedCommand(window, "netns", "add", s.namespace)`, `s.network.Setup(window, p.UID)`, `createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())`, `s.prepareOwnership(ctx, commandSHA, cgFile)`, `startGuardedPersistentCommand(ctx, s.command, beforeSpawn, s.releaseUnspawned)`, `s.recordLaunchedOwnership()`},
 		"network_pool_linux.go": {`writePool(n.workspace, ".intent.json", n.claim)`, `"/usr/sbin/nft", "-f", "-"); e != nil {
 		n.net.tableUncertain = true`, `ip("link", "add", n.net.outer, "type", "veth"`, `nsip("tuntap", "add", "tap0"`},
 	} {
@@ -1145,6 +1413,18 @@ func TestCreateInterruptDriverMirrorsProductionOrder(t *testing.T) {
 	}
 	if fmt.Sprint(createInterruptSteps) != "[netns-add network-claim host-table veth tap cgroup-create spawn]" {
 		t.Fatal("kernel step order changed")
+	}
+	// N3 (a): every child the window starts inherits the owner lock, and
+	// nothing after the window does.
+	for file, needle := range map[string]string{
+		"runner_support_linux.go": "if lock := createWindowLock(ctx); lock != nil {\n\t\tcmd.ExtraFiles = []*os.File{lock}\n\t}",
+		"network_linux.go":        "if lock := createWindowLock(ctx); lock != nil {\n\t\tcmd.ExtraFiles = []*os.File{lock}\n\t}",
+		"persistent_linux.go":     "ctx = context.WithValue(ctx, createWindowLockKey{}, (*os.File)(nil))",
+	} {
+		raw, e := os.ReadFile(file)
+		if e != nil || !strings.Contains(string(raw), needle) {
+			t.Fatalf("%s: the create window's owner-lock inheritance changed", file)
+		}
 	}
 }
 
@@ -1395,6 +1675,13 @@ func TestCreateInterruptRestartLaunchIsNotACreate(t *testing.T) {
 	calls := 0
 	absent := interrupted.absent
 	interrupted.absent = func(ctx context.Context, p Profile, op string) error { calls++; return absent(ctx, p, op) }
+	// With N3 (a) the create left a kernel intent, so its proof is the
+	// attributed one; it counts the same.
+	unpinned := interrupted.unpinned
+	interrupted.unpinned = func(ctx context.Context, p Profile, op string, a unpinnedAttribution, drain bool) error {
+		calls++
+		return unpinned(ctx, p, op, a, drain)
+	}
 	req := RecoveryRequest{OperationID: id, CommandSHA256: hash, RecoveryID: strings.Repeat("e", 32)}
 	if _, err = m.recoverStoppedWith(context.Background(), req, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) || calls != 0 {
 		t.Fatal("an interrupted restart launch was retired as a create", err, calls)

@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"strconv"
@@ -26,16 +28,26 @@ const MaxTransitionFrom = 64
 
 var snapshotFormatPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// Compat is version 1 of the compatibility record. Field order is the canonical
-// encoding order. Every field is required and none has a default: the strict reader
-// refuses a missing field, an unknown field and a null (in particular for
-// helper_start_writes_state).
+// MaxSecurityEpoch is the largest security_epoch a version 2 record may carry.
+const MaxSecurityEpoch = 65535
+
+// Compat is the compatibility record, version 1 or 2. Field order is the canonical
+// encoding order. Every field of its version is required and none has a default: the
+// strict reader refuses a missing field, an unknown field and a null (in particular
+// for helper_start_writes_state).
+//
+// Version 2 (docs/design/release-anti-rollback.md §3.1, REL-05) is version 1 plus
+// security_epoch after node_rollback_floor. A version 2 record always carries it, even
+// at 0, and a version 1 record never does, so a version 1 record keeps its exact
+// bytes. A version 1 record, and a release without a record, have epoch 0.
 type Compat struct {
-	Version                int    `json:"version"`
-	Release                string `json:"release"`
-	SourceCommit           string `json:"source_commit"`
-	CPMinSchemaVersion     int    `json:"cp_min_schema_version"`
-	NodeRollbackFloor      string `json:"node_rollback_floor"`
+	Version            int    `json:"version"`
+	Release            string `json:"release"`
+	SourceCommit       string `json:"source_commit"`
+	CPMinSchemaVersion int    `json:"cp_min_schema_version"`
+	NodeRollbackFloor  string `json:"node_rollback_floor"`
+	// SecurityEpoch is set exactly when Version is 2.
+	SecurityEpoch          *int   `json:"security_epoch,omitempty"`
 	HelperStartWritesState bool   `json:"helper_start_writes_state"`
 	PreflightDigestVersion int    `json:"preflight_digest_version"`
 	SnapshotFormat         string `json:"snapshot_format"`
@@ -50,8 +62,30 @@ type CompatRecord struct {
 	Record Compat `json:"record"`
 }
 
+// Epoch is the record's security epoch: 0 for a version 1 record.
+func (c Compat) Epoch() int {
+	if c.SecurityEpoch == nil {
+		return 0
+	}
+	return *c.SecurityEpoch
+}
+
+// Epoch is the security epoch of a verified release: 0 without a record.
+func (r *CompatRecord) Epoch() int {
+	if r == nil {
+		return 0
+	}
+	return r.Record.Epoch()
+}
+
 func (c Compat) valid() bool {
-	if c.Version != 1 || !validVersion(c.Release) || !commitPattern.MatchString(c.SourceCommit) || c.CPMinSchemaVersion < 1 || c.CPMinSchemaVersion > 9999 || !validVersion(c.NodeRollbackFloor) || (c.PreflightDigestVersion != 1 && c.PreflightDigestVersion != 2) || !snapshotFormatPattern.MatchString(c.SnapshotFormat) || c.TransitionFrom == nil || len(c.TransitionFrom) > MaxTransitionFrom {
+	switch {
+	case c.Version == 1 && c.SecurityEpoch == nil:
+	case c.Version == 2 && c.SecurityEpoch != nil && *c.SecurityEpoch >= 0 && *c.SecurityEpoch <= MaxSecurityEpoch:
+	default:
+		return false
+	}
+	if !validVersion(c.Release) || !commitPattern.MatchString(c.SourceCommit) || c.CPMinSchemaVersion < 1 || c.CPMinSchemaVersion > 9999 || !validVersion(c.NodeRollbackFloor) || (c.PreflightDigestVersion != 1 && c.PreflightDigestVersion != 2) || !snapshotFormatPattern.MatchString(c.SnapshotFormat) || c.TransitionFrom == nil || len(c.TransitionFrom) > MaxTransitionFrom {
 		return false
 	}
 	// A release's own node agent and helper read every byte it writes, so its
@@ -106,6 +140,26 @@ func DecodeCompat(b []byte, m Manifest) (Compat, error) {
 	return c, nil
 }
 
+// ErrBelowSecurityFloor is the class of a *SecurityFloorError.
+var ErrBelowSecurityFloor = errors.New("release_below_security_floor")
+
+// SecurityFloorError refuses an authentic release whose security epoch is below the
+// floor the operator asserted. It is not ErrInvalid: the release itself is valid.
+type SecurityFloorError struct{ Epoch, Floor int }
+
+func (e *SecurityFloorError) Error() string {
+	return fmt.Sprintf("release_below_security_floor: release security epoch %d is below the required minimum %d", e.Epoch, e.Floor)
+}
+func (e *SecurityFloorError) Is(target error) bool { return target == ErrBelowSecurityFloor }
+
+// checkSecurityFloor applies Expectation.MinSecurityEpoch to a fully verified release.
+func checkSecurityFloor(record *CompatRecord, want Expectation) error {
+	if epoch := record.Epoch(); epoch < want.MinSecurityEpoch {
+		return &SecurityFloorError{Epoch: epoch, Floor: want.MinSecurityEpoch}
+	}
+	return nil
+}
+
 // compatEntry returns the manifest's compatibility entry, if any. The entry must be
 // an ordinary non-executable file within the record's size bound.
 func compatEntry(m Manifest) (*Entry, error) {
@@ -121,15 +175,15 @@ func compatEntry(m Manifest) (*Entry, error) {
 	return nil, nil
 }
 
-// captureCompat wraps an unpack callback so the compatibility entry's bytes are kept
+// captureFiles wraps an unpack callback so the bytes of the entries in paths are kept
 // for decoding. unpack checks every entry's size and hash after the callback, so the
 // captured bytes are trusted only once unpack has returned successfully.
-func captureCompat(put func(Entry, io.Reader) error, captured *[]byte) func(Entry, io.Reader) error {
+func captureFiles(put func(Entry, io.Reader) error, paths map[string]bool, captured map[string][]byte) func(Entry, io.Reader) error {
 	return func(entry Entry, r io.Reader) error {
-		if entry.Path == CompatPath {
+		if paths[entry.Path] {
 			var buf bytes.Buffer
 			r = io.TeeReader(r, &buf)
-			defer func() { *captured = buf.Bytes() }()
+			defer func() { captured[entry.Path] = buf.Bytes() }()
 		}
 		if put != nil {
 			return put(entry, r)

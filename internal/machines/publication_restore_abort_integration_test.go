@@ -225,9 +225,15 @@ func TestPublicationRestoreAbortTransactionRollbackAndStartRace(t *testing.T) {
 	if got, e := s.GetPublicationRestoreAbort(ctx, cert, c.OperationID, c.SHA256()); e != nil || got != nil {
 		t.Fatal("partial abort", e)
 	}
+	if n := len(auditEvents(t, ctx, db, "publication.restore.abort", m.ID)); n != 0 {
+		t.Fatal("rolled-back abort recorded an event", n)
+	}
 	a, _, e := s.AbortPublicationRestore(ctx, "operator", "project", m.ID, "abort")
 	if e != nil {
 		t.Fatal(e)
+	}
+	if ev := wantAudit(t, ctx, db, "publication.restore.abort", "operator", "project", m.ID, a.Abort.AbortOperationID); ev.Outcome != "accepted" || detail(ev, "restore_operation_id") != c.OperationID {
+		t.Fatal("restore abort event", ev)
 	}
 	drained, e := s.DrainPublicationRestoreAbort(ctx, cert, a.Abort)
 	if e != nil || drained.DrainedAt == nil {

@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/execidentity"
 	"sort"
 	"time"
@@ -35,6 +37,9 @@ type ExecRecord struct {
 	ExpiresAt        time.Time         `json:"expires_at"`
 	PrivateUntil     time.Time         `json:"private_until"`
 	Result           *guestexec.Result `json:"result,omitempty"`
+	// AndroidRefusal is set only on a typed Android operation whose install
+	// the guest refused before the package manager ran (GetAndroid).
+	AndroidRefusal *androidops.InstallRefusal `json:"android_refusal,omitempty"`
 }
 type ExecCompletion struct {
 	ExecID        string    `json:"exec_id"`
@@ -287,7 +292,9 @@ func (s *Store) admitExec(ctx context.Context, actor, project, machine, key stri
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET last_activity_at=clock_timestamp(),activity_generation=$2 WHERE machine_id=$1`, machine, c.Generation); e != nil {
 		return empty, false, e
 	}
-	return r, false, tx.Commit()
+	// SEC-07: the exec row is pruned by exec retention; the event keeps who
+	// ran which command digest. Never argv, environment or output.
+	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "exec.start", audit.OutcomeAccepted).Target(project, machine).With("exec_id", identifier, "command_sha256", hash))
 }
 func (s *Store) GetExec(ctx context.Context, actor, project, machine, identifier string) (ExecRecord, error) {
 	var empty ExecRecord

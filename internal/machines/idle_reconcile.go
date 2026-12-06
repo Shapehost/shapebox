@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // ReconcileIdle evaluates a bounded candidate page. Eligibility is rechecked in
@@ -87,7 +89,8 @@ func (s *Store) reconcileIdleMachine(ctx context.Context, project, machine strin
 		return tx.Commit()
 	}
 	var stack *HostStackRefusal
-	if _, _, e = s.suspendTx(ctx, tx, actor, project, machine, "idle-suspend:"+m.CurrentOperationID); errors.Is(e, ErrExecJobActive) || errors.As(e, &stack) {
+	r, replayed, e := s.suspendTx(ctx, tx, actor, project, machine, "idle-suspend:"+m.CurrentOperationID)
+	if errors.Is(e, ErrExecJobActive) || errors.As(e, &stack) {
 		// A running guest exec job defers idle and max-runtime suspension
 		// until it ends; its own runtime is bounded. An unsanctioned host
 		// stack (CKP-22) defers it until the stack is restored or
@@ -99,5 +102,16 @@ func (s *Store) reconcileIdleMachine(ctx context.Context, project, machine strin
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET suspension_reason=$2 WHERE machine_id=$1`, machine, reason); e != nil {
 		return e
 	}
-	return tx.Commit()
+	if replayed {
+		return tx.Commit()
+	}
+	// SEC-07: the controller suspends on the policy issuer's behalf, so the
+	// actor is the controller and the issuer is named in the details. A held
+	// chain head fails this machine's decision with nothing committed; the
+	// next pass retries it.
+	return audit.RecordAndCommit(ctx, tx, suspendEvent(audit.System(IdleController, "machine.suspend", audit.OutcomeAccepted).Reason(reason), project, machine, r).With("issuer_id", actor))
 }
+
+// IdleController is the system actor of the idle and maximum-runtime
+// suspensions in the audit log.
+const IdleController = "idle_controller"

@@ -47,7 +47,14 @@ class HistoricalLoopTests(unittest.TestCase):
                     return 202,dict(checkpoint=dict(collect_command=command))
                 if body is None:return 200,rows[route.split('/')[-1]]
                 return 202,{}
+            journal_calls=[]
             def cli(args,**kwargs):
+                if args[0]=='journalctl':
+                    journal_calls.append(args)
+                    lines=[]
+                    for cid in sorted(rows):
+                        lines.append('2026/11/30 12:00:00 '+json.dumps(dict(version=1,event='checkpoint_suspend_timing',checkpoint_id=cid,operation_id='9'*32,command_sha256='8'*64,outcome='completed',stage='receipt',grant_budget_ms=29000,total_ms=1500+int(cid[0]),stages_ms=dict(pause=10,snapshot_create=900+int(cid[0]),receipt=5)),separators=(',',':')))
+                    return SimpleNamespace(returncode=0,stdout=('\n'.join(lines)+'\n').encode(),stderr=b'')
                 action=args[2]
                 if action=='checkpoint':result=rows[args[args.index('--checkpoint')+1]]
                 elif action=='checkpoint-delete':
@@ -69,6 +76,7 @@ class HistoricalLoopTests(unittest.TestCase):
                 return original_lstat(path,*args,**kwargs)
             with patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path),patch.object(Path,'lstat',lstat):
                 fixture.run(execute=execute,request=request,wait=lambda fn,*args,**kwargs:fn(),state=state,roots=base,endpoint='/machines',project='f'*32,first=first,peer={'id':'d'*32},vmctl='/owned/vmctl',common=[],sql=queries.append,progress=progress,cycle_strategy=strategy)
+            self.journal_calls=journal_calls
             return progress,requests,queries,json.loads(strategy.progress_path.read_text())
     def test_collects_previous_only_and_persists_final_completion(self):
         progress,requests,queries,saved=self.run_loop()
@@ -80,6 +88,15 @@ class HistoricalLoopTests(unittest.TestCase):
         self.assertEqual(progress['cycles'][1]['runtime_memory']['cgroup_inode'],789)
         self.assertIn('collection',progress['cycles'][1]['timing_seconds'])
         self.assertTrue(any("checkpoint_id='"+'2'*32+"' AND released_at IS NULL" in query for query in queries))
+    def test_records_helper_suspend_timing_per_cycle_and_summary(self):
+        progress,requests,queries,saved=self.run_loop()
+        # One read-only journal read per cycle, from one second before the cycle began.
+        self.assertEqual(self.journal_calls,[['journalctl','-u','agents-cloud-helper.service','-o','cat','--no-pager','-q','--since','@999']]*2)
+        first,second=(c['suspend_timing'] for c in progress['cycles'])
+        self.assertEqual((first['available'],first['snapshot_create_ms'],first['total_ms'],first['grant_headroom_ms']),(True,901,1501,27499))
+        self.assertEqual(second['snapshot_create_ms'],902)
+        self.assertEqual(progress['suspend_timing_summary'],dict(cycles=2,timed_cycles=2,snapshot_create_ms=dict(min=901,median=901,max=902),max_total_ms=1502,min_grant_headroom_ms=27498))
+        self.assertEqual(saved['managed_checkpoint']['suspend_timing_summary'],progress['suspend_timing_summary'])
     def test_missing_removal_proof_rejected(self):
         with self.assertRaisesRegex(RuntimeError,'typed removal proof'):self.run_loop('missing_backing')
     def test_changed_replay_rejected(self):

@@ -46,6 +46,10 @@ func TestCheckpointDiscoveryCancellationAuthorityAndHolds(t *testing.T) {
 	if e != nil || replay || done.State != "retired" {
 		t.Fatal(done, e)
 	}
+	canceled := wantAudit(t, ctx, db, "checkpoint.discovery.cancel", "operator", execProject, r.ID, "")
+	if canceled.Outcome != "succeeded" || canceled.Operation == "" || detail(canceled, "machine_id") != current.MachineID || detail(canceled, "suspend_operation_id") != r.Discovery.Source.SuspendOperationID {
+		t.Fatal("discovery cancel event", canceled)
+	}
 	proof, err := s.CheckpointDiscoveryCancellation(ctx, cert, r.ID, oldHash)
 	if err != nil || !proof.Canceled || proof.SourceOperationID != current.OperationID || proof.DiscoverySHA256 != oldHash {
 		t.Fatal("historical challenge cancellation proof", proof, err)
@@ -89,6 +93,9 @@ func TestCheckpointDiscoveryCancellationAuthorityAndHolds(t *testing.T) {
 	}
 	if _, _, e = s.CancelCheckpointDiscovery(ctx, "operator", execProject, newer.ID, "cancel"); !errors.Is(e, ErrConflict) {
 		t.Fatal("key rebound", e)
+	}
+	if n := len(auditEvents(t, ctx, db, "checkpoint.discovery.cancel", r.ID)) + len(auditEvents(t, ctx, db, "checkpoint.discovery.cancel", newer.ID)); n != 1 {
+		t.Fatal("replayed or refused cancel recorded an event", n)
 	}
 	if e = db.QueryRowContext(ctx, `SELECT released_at IS NULL FROM machine_checkpoint_reservations WHERE checkpoint_id=$1`, newer.ID).Scan(&held); e != nil || !held {
 		t.Fatal("newer hold released", e)
@@ -153,6 +160,16 @@ func TestCheckpointDiscoveryCancellationRaces(t *testing.T) {
 			} else if state != "suspending" || !issued || !held {
 				t.Fatal("issued mutation not held")
 			}
+			// Exactly the winning cancel is recorded, and the concurrent
+			// writers leave a verifiable chain.
+			want := 0
+			if state == "retired" {
+				want = 1
+			}
+			if n := len(auditEvents(t, ctx, db, "checkpoint.discovery.cancel", r.ID)); n != want {
+				t.Fatal("cancel events", n, want)
+			}
+			auditChainVerifies(t, ctx, db)
 		})
 	}
 }

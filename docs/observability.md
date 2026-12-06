@@ -80,45 +80,81 @@ read-only.
 | `agents_cloud_capacity_allocatable` | gauge | `resource` (vcpu, memory_mib, disk_mib); summed over non-revoked nodes that are not in maintenance |
 | `agents_cloud_capacity_reserved` | gauge | `resource`; uses the same accounting as admission (`usageWhere`), summed over all nodes |
 | `agents_cloud_capacity_reserved_machines` | gauge | — |
-| `agents_cloud_outbox_pending_events` | gauge | — |
-| `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | — |
-| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, metrics_snapshot) |
+| `agents_cloud_outbox_pending_events` | gauge | —: rows with `delivered_at` unset, which is almost every row ever written (see below) |
+| `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | —: age of the oldest such row, about the age of the installation |
+| `agents_cloud_database_table_bytes` | gauge | `table` (outbox_events, machine_runtime_observations, other): `pg_total_relation_size` of the table, with its indexes and TOAST (OPS-12) |
+| `agents_cloud_database_table_rows_estimated` | gauge | `table`: planner row estimate `pg_class.reltuples`; absent before the table's first `ANALYZE` |
+| `agents_cloud_database_table_stats_age_seconds` | gauge | `table`: seconds since the last `ANALYZE` or autoanalyze, so the age of the estimate; absent when never analyzed |
+| `agents_cloud_outbox_alert_table_bytes` | gauge | —: the configured `outbox_alert_table_bytes`; NaN while unset, so `AgentsCloudOutboxTableLarge` is off |
+| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, session_record_retention, metrics_snapshot) |
 | `agents_cloud_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
 | `agents_cloud_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
 | `agents_cloud_build_info` | gauge | `component`, `version`, `revision`, `go_version` |
 | `agents_cloud_http_streams_active` | gauge | `route_class` (events, websocket): open SSE/WebSocket sessions |
 | `agents_cloud_operation_step_duration_seconds` | histogram | `op_class` (create, start, stop, delete, suspend, resume, restore, checkpoint_transition, checkpoint_maintenance, snapshot_create, snapshot_delete, publication, admin, other), `step` (queue, progress, execute, direct, total), `outcome` (running, succeeded, failed, canceled) |
 | `agents_cloud_machines` | gauge | `state`: closed list of observed states (`machines.MachineStates`) plus `other` |
-| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states |
+| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0091) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `AgentsCloudCheckpointSuspendRecoveryRequired`) |
 | `agents_cloud_snapshots` | gauge | `state`: capturing, ready, deleting, deleted |
 | `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
 | `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
 | `agents_cloud_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
-| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch; with `publication_collector_holders` "enforce" also no_collector_holder, collector_not_holder, collector_role_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `agents_cloud_publication_credential_rotation_due` | gauge | —: publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated ([rotation report](operator/publications.md#credential-rotation-report)); report only, no alert |
 | `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
+| `agents_cloud_publication_restore_failures_terminal_recent` | gauge | `class` (integrity_mismatch, store_missing, other): publication restores that turned terminal in the last hour, at the fifth counted import failure ([SNP-56](security/findings-register.md#snp-56), migration 0089) |
+| `agents_cloud_publication_restore_terminal_unreleased` | gauge | —: terminal publication restores whose automatic abort is neither released nor superseded |
+| `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` | gauge | —: age of the oldest of those, from its terminal report; 0 when none |
 | `agents_cloud_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
 | `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
 | `agents_cloud_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
 | `agents_cloud_node_ca_remaining_seconds` | gauge | —: seconds until the loaded node CA expires, computed at scrape time, negative once expired; NaN without a node CA. Node certificate issuance stops one hour (one node-certificate lifetime) before 0 |
 | `agents_cloud_node_ca_can_issue_node_certificate` | gauge | —: 1 when the loaded node CA can cover a full one-hour node certificate issued now (the issuer's own rule, `nodepki.Issuer.CanCover`), else 0; NaN without a node CA. At 0 enrollment, certificate rotation and expired-certificate recovery all fail |
-| `agents_cloud_authority_key_info` | gauge | `authority` (node_ca, execution_signing), `sha256_prefix` (first 12 hex characters of a public SHA-256: the node CA PEM file hash nodes pin as `node_ca_sha256` in `identity.json`, and the execution `key_id`): 1 per loaded authority. The execution signing key is a bare Ed25519 key with no validity period, so it has no expiry gauge. Read once at startup: the control plane has no in-process reload |
+| `agents_cloud_node_ca_rotation_phase` | gauge | `phase` (`steady`, `staged`, `cut_over`): 1 for the control plane's current node CA rotation phase, 0 for the others; no series without a node CA. Read at startup and after every `vmctl user node-ca-rotation` command or status read (OPS-05 K2b, [nodes](operator/nodes.md#node-ca-rotation)). No alert yet: the stall threshold is open (Q3) |
+| `agents_cloud_authority_key_info` | gauge | `authority` (node_ca, execution_signing), `sha256_prefix` (first 12 hex characters of a public SHA-256: the node CA PEM file hash nodes pin as `node_ca_sha256` in `identity.json`, and the execution `key_id`): 1 per loaded authority. The execution signing key is a bare Ed25519 key with no validity period, so it has no expiry gauge. Read once at startup: authority material has no in-process reload (only the preview certificate reloads, SEC-74) |
+| `agents_cloud_preview_certificate_not_after_timestamp_seconds` | gauge | —: Unix time at which the preview gateway's served TLS certificate expires; NaN when the preview gateway is disabled (SEC-74) |
+| `agents_cloud_preview_certificate_remaining_seconds` | gauge | —: seconds until the served preview certificate expires, computed at scrape time, negative once expired; NaN without the preview gateway |
+| `agents_cloud_preview_certificate_last_reload_success_timestamp_seconds` | gauge | —: Unix time the served preview certificate and key were loaded, at startup or by the one-minute reload; NaN without the preview gateway |
+| `agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds` | gauge | —: Unix time changed preview TLS files were last refused (the previous pair stays served); 0 when none since startup, NaN without the preview gateway |
+| `agents_cloud_preview_certificate_reload_failing` | gauge | —: 1 while the preview TLS files on disk differ from the served pair and fail a startup check, else 0; NaN without the preview gateway |
 | `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
+| `agents_cloud_release_security_epoch` | gauge | —: the release security epoch compiled into this control plane (REL-05, `internal/securityepoch`) |
+| `agents_cloud_release_security_floor` | gauge | —: the control plane's release security floor (migration 0083) as of the last snapshot; it rises at start to the compiled epoch and never falls (REL-05 A3, report only) |
+| `agents_cloud_nodes_security_epoch` | gauge | `state` (at_or_above_floor, below_floor, unknown): non-revoked nodes by the epoch in their optional `security_epoch` heartbeat report against the control-plane floor; no report (a REV_S3-era agent) or one that does not parse is `unknown` |
+| `agents_cloud_nodes_below_security_floor` | gauge | —: non-revoked nodes below the control-plane floor, counting `unknown` as epoch 0 (so below any floor of 1 or more). Report only: nothing refuses such a node (REL-05 design §6 Q3) |
 | `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
 | `agents_cloud_database_read_only` | gauge | —: 1 when the snapshot session found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails; the `/readyz` condition), else 0; 0 before the first snapshot. The snapshot itself is read-only and keeps succeeding then |
 | `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
 | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
+| `agents_cloud_checkpoint_suspending_oldest_age_seconds` | gauge | —: age of the oldest checkpoint still `suspending`, from its admission; 0 when none. A suspend grant lasts at most 30 s (CKP-105) |
+| `agents_cloud_checkpoint_suspend_failures_recorded` | gauge | —: `suspending` checkpoints with a recorded typed suspend failure (`suspend-failure`, migration 0087): the suspend can no longer succeed and stays held (CKP-105) |
 | `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 How to read some of these:
 
 - **Operation counts** cover the whole `operations` table. The query is one
-  `GROUP BY` without an index, so its cost grows with table size. That is
-  acceptable at 30s intervals for current volumes; revisit it when
-  operation-history retention is defined.
-- **Outbox backlog:** no outbox dispatcher runs in the shipped binaries yet,
-  so this backlog grows over time. That is the backlog metric working, not a
-  fault in it.
+  `GROUP BY`, read from the `operations_action_status` index (migration
+  `0080`) as an index-only scan. It still reads every row, so its cost grows
+  with table size: about 49 ms at 1M operations on the lab host (84 ms
+  without the index). That is acceptable at 30s intervals; operation-history
+  retention is decision D-06 (OPS-14).
+- **Outbox "pending" is not a queue backlog.** `outbox_events` is the
+  operation event history the events API replays, the store of each
+  operation's original node command, and a log of `machine.runtime_observed`
+  rows that nothing reads ([OPS-12 design](design/outbox-retention.md) §1).
+  No production code claims or acknowledges rows, so almost every row ever
+  written counts as pending, and the oldest pending age is about the age of
+  the installation. Rising values are expected and are not a fault. A row's
+  `delivered_at` does not mean it can be pruned. The count visits every
+  pending row, so its cost grows with the table. For size, use
+  `agents_cloud_database_table_bytes` (below).
+- **Table size** (`agents_cloud_database_table_*`) is read from the
+  PostgreSQL catalog at constant cost for the two tables that grow without
+  bound: `outbox_events` and `machine_runtime_observations` (one row per
+  runtime report, at most about 2,880 rows a day per running machine). The
+  row count is the planner estimate (`pg_class.reltuples`), absent before the
+  first `ANALYZE`, and `..._stats_age_seconds` says how old that estimate is.
+  Nothing prunes either table yet (OPS-12, OPS-14).
 - **Reserved vs. allocatable:** reserved capacity on maintenance or revoked
   nodes still counts as reserved, so reserved can exceed allocatable.
 - **Holds** follow admission accounting (`usageWhere`) table by table. The
@@ -184,9 +220,11 @@ Limits:
 - Rows are read once they are 10s old (`machines.StepSettle`). A transaction
   that commits more than 10s after its rows' `created_at` can be missed, so
   the histograms are approximate, not an audit record.
-- The read scans `operation_transitions` without a `created_at` index. Like
-  the operation counts, its cost grows with table size; revisit it together
-  with operation-history retention.
+- The read follows the `operation_transitions_created` index (migration
+  `0080`) from the cursor, so a 30s step reads only the new rows: 0.3 ms at
+  5M transitions on the lab host, against 137 ms for a full scan without the
+  index. The table itself still grows without bound; retention is decision
+  D-06 (OPS-17).
 - Some paths bump an operation's revision without a transition row. In that
   case the step falls back to admission time and overstates the step.
 
@@ -208,6 +246,7 @@ override. If the listener stops later, node work continues.
 | `agents_cloud_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, exec_job, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
 | `agents_cloud_node_command_inbox_records` | gauge | `record` (command, receipt); counted from file names only, never opened |
 | `agents_cloud_node_publication_journal_records` | gauge | `record` (journal: publication journal records; retire_refused: records whose retirement the control plane refused within the last hour), as of the last publication poll; absent before it. A `retire_refused` above 0 for more than an hour, or `journal` near 1,024, needs an operator ([journal retention](operator/publications.md#node-publication-journal-retention)) |
+| `agents_cloud_node_publication_bucket_protection` | gauge | `control` (versioning; object_lock = object lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only with `publication_bucket_check` or `require_bucket_versioning`, after the first check at start; refreshed hourly ([bucket protection](operator/bucket-protection.md), SEC-04) |
 | `agents_cloud_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
 | `agents_cloud_node_certificate_not_after_timestamp_seconds` | gauge | — |
 | `agents_cloud_build_info` | gauge | `component="node-agent"`, … |
@@ -221,6 +260,14 @@ override. If the listener stops later, node work continues.
 | `agents_cloud_node_helper_cgroup_{oom_events_total,oom_kills_total}` | counter | helper service cgroup subtree `memory.events` (includes every VMM) |
 | `agents_cloud_node_helper_cgroup_pids`, `agents_cloud_node_helper_cgroup_memory_bytes` | gauge | `pids.current` / `memory.current` of the helper service cgroup subtree |
 | `agents_cloud_node_host_oom_kills_total` | counter | kernel-wide `oom_kill` from `/proc/vmstat` |
+| `agents_cloud_node_helper_open_fds`, `agents_cloud_node_helper_max_fds` | gauge | open fds and soft `RLIMIT_NOFILE` of the helper process, from the [helper poll](#helper-side-metrics) (NaN when unknown) |
+| `agents_cloud_node_helper_goroutines` | gauge | goroutines of the helper process, from the helper poll (NaN when unknown) |
+| `agents_cloud_node_helper_process_metrics_up` | gauge | 1 when the last helper poll succeeded, 0 when it failed or the helper predates the route (REV_S3); NaN before the first poll or without `helper_socket`. While it is 0 the helper gauges are NaN and `AgentsCloudNodeHelperFDsNearLimit` cannot fire |
+| `agents_cloud_node_helper_launch_stage_seconds` | histogram | `path` (start, resume), `stage` (runtime_cgroup, runtime_workspace, runtime_artifacts, runtime_network, runtime_preparation, runtime_spawn, runtime_api, runtime_launch_receipt, snapshot_load, guest_ready, clock_sync, guest_identity, network_rebind, block_probe, network_probe, runtime_inspect): completed host-observed launch stages, timed by the helper |
+| `agents_cloud_node_helper_launch_stage_failures_total` | counter | `path`, `stage` (as above): launches that failed in that stage (cancellations excluded) |
+| `agents_cloud_node_helper_launches_total` | counter | `path`, `outcome` (success, failure, canceled) |
+| `agents_cloud_node_relay_bytes_total` | counter | `relay` (terminal, desktop, preview, file_stream), `direction` (received, sent): bytes on the relay connections to the control plane, TLS and WebSocket framing included |
+| `agents_cloud_node_relay_connections` | gauge | `relay`: open relay connections to the control plane, control tunnels and data streams |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 The inbox count, certificate expiry, filesystem headroom and cgroup counters
@@ -239,8 +286,10 @@ Notes on the node metrics:
   `boot_to_ready` (start path) and `restore_to_running` (resume path) run from
   helper start to the receipt. Replayed receipts are ignored: if the helper's
   start time is before the call began, the call is a replay, not a launch.
-  Terminal and desktop readiness need guest-side stages and are not measured
-  yet.
+  The helper also times each host-side launch stage
+  ([helper-side metrics](#helper-side-metrics)). Terminal and desktop session
+  readiness inside the guest is not measured: that needs a guest agent change
+  and a desktop image rebuild.
 - **VMM exits** count helper stop receipts with `process_exited`, deduped by
   operation and stop ID in a bounded 4096-entry set. Unexpected VMM deaths
   between stops are not counted; that needs a helper-side process-exit hook.
@@ -257,6 +306,45 @@ Notes on the node metrics:
 `metrics_filesystems` requires `metrics_listen`. Keys must be one of
 `runtime`, `checkpoint`, `snapshot`, `publication` or `scratch`, and values
 must be absolute clean paths.
+
+### Helper-side metrics
+
+[OPS-10](security/findings-register.md#ops-10). The privileged helper has no
+metrics listener. It serves its own counts on its UID-checked socket instead
+(`GET /v1/helper/process-metrics`): open fds, its soft `RLIMIT_NOFILE`,
+goroutines and cumulative launch stage counts since the helper started. When
+`metrics_listen` and `helper_socket` are both set, `node-agent run` polls the
+route at start and then every 30 s (5 s timeout) and re-exports the values
+with the `agents_cloud_node_helper_*` families above. No new configuration
+field is needed. The reply carries only counts: no path, machine, operation,
+project or other identifier.
+
+- **Launch stages** are the host-side stages of the boot sequence that fresh
+  starts and checkpoint restores share. They are the same stage names
+  `CheckpointResumeFailure` already reports. A stage is timed from entering
+  it until entering the next one; the last one (`runtime_inspect`) ends when
+  the launch succeeds. A failed launch counts one
+  `…_launch_stage_failures_total` in the stage it failed in, and that partial
+  stage is not added to the histogram. A canceled launch counts only
+  `outcome="canceled"`. On the start path, `snapshot_load` covers VM
+  configuration and `InstanceStart`, and `clock_sync` and `network_rebind`
+  are no-ops. `guest_ready` is the host waiting for the guest agent's ready
+  reply over vsock; nothing is measured inside the guest.
+- **Deltas.** The node keeps the last helper reply. The first reply after the
+  node agent starts only sets the baseline, so the helper's history does not
+  show up as one burst. When the helper's start time changes (a helper
+  restart), all of the new helper's counts are added. A reply whose counts
+  went down without a restart is ignored. Launches that finish between a
+  helper start and the node's first poll after its own start are not counted.
+- **Unknown values.** If a poll fails or the reply is invalid, the three
+  process gauges become NaN and the counters keep their values. A helper
+  without the route (REV_S3 or any older release) answers 400, so on such a
+  node these families stay NaN or at 0. A REV_S3 node agent never calls the
+  route.
+- **Relay traffic** is counted in the node agent itself, on the connections
+  each relay dials to the control plane (control tunnel and per-stream data
+  connections). The counts are wire bytes below TLS, and the only label is
+  the relay kind. Per-session counts are deliberately not kept.
 
 ## Process metrics
 
@@ -432,6 +520,7 @@ not tuned on an installed system.
 | Control plane down; migration drift (refused start) | [`AgentsCloudControlPlaneDown`](runbooks/alerts.md#agentscloudcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
 | PostgreSQL unreachable | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
 | PostgreSQL read-only (OPS-07 condition) | [`AgentsCloudDatabaseReadOnly`](runbooks/alerts.md#agentsclouddatabasereadonly) | `agents_cloud_database_read_only` (CP) | = 1 for 2m | critical |
+| Outbox table size (OPS-12, opt-in) | [`AgentsCloudOutboxTableLarge`](runbooks/alerts.md#agentscloudoutboxtablelarge) | `agents_cloud_database_table_bytes{table="outbox_events"}` vs `agents_cloud_outbox_alert_table_bytes` (CP) | above the configured `outbox_alert_table_bytes` for 1h; never while unset (no default) | warning |
 | | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | > 2 in 15m (30 s loops), for 5m | warning |
 | API 5xx rate | [`AgentsCloudAPIErrorRateHigh`](runbooks/alerts.md#agentscloudapierrorratehigh) | `agents_cloud_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
 | | `AgentsCloudAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
@@ -445,6 +534,9 @@ not tuned on an installed system.
 | Node CA expiry (OPS-05 K0: the one-year CA cliff) | [`AgentsCloudNodeCAExpiring`](runbooks/alerts.md#agentscloudnodecaexpiring) | `agents_cloud_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
 | | `AgentsCloudNodeCAExpiryCritical` (same section) | same | < 14 days for 10m | critical |
 | | [`AgentsCloudNodeCACannotIssue`](runbooks/alerts.md#agentscloudnodecacannotissue) | `agents_cloud_node_ca_can_issue_node_certificate` (CP) | = 0 for 1m | critical |
+| Preview certificate expiry (SEC-74) | [`AgentsCloudPreviewCertificateExpiring`](runbooks/alerts.md#agentscloudpreviewcertificateexpiring) | `agents_cloud_preview_certificate_remaining_seconds` (CP) | < 21 days for 10m | warning |
+| | `AgentsCloudPreviewCertificateExpiryCritical` (same section) | same | < 7 days for 10m | critical |
+| | [`AgentsCloudPreviewCertificateReloadFailing`](runbooks/alerts.md#agentscloudpreviewcertificatereloadfailing) | `agents_cloud_preview_certificate_reload_failing` (CP) | = 1 for 15m | warning |
 | Qualification failures | [`AgentsCloudFleetNodeNotReady`](runbooks/alerts.md#agentscloudfleetnodenotready) | `agents_cloud_nodes{state="Validating"}` − stale (CP) | > 0 for 30m | warning |
 | | [`AgentsCloudNodeQualificationDegraded`](runbooks/alerts.md#agentscloudnodequalificationdegraded) | `agents_cloud_node_heartbeats_total{result="degraded"}` (node) | any for 30m | warning |
 | | [`AgentsCloudNodeQualificationAllowRetryFailed`](runbooks/alerts.md#agentscloudnodequalificationallowretryfailed) | `agents_cloud_node_qualification_allow_retries_total{result="failed"}` (node) | any in 1h | warning |
@@ -452,6 +544,8 @@ not tuned on an installed system.
 | Helper probe rejections, resume failures (CKP-12) | [`AgentsCloudCheckpointResumeFailed`](runbooks/alerts.md#agentscloudcheckpointresumefailed) | `agents_cloud_checkpoint_resume_failures_recent` (CP) | > 0 | warning |
 | | `AgentsCloudNodeCheckpointResumeFailed` (same section) | `agents_cloud_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}` (node) | any in 1h | warning |
 | | [`AgentsCloudMachinesNeedRecovery`](runbooks/alerts.md#agentscloudmachinesneedrecovery) | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` (CP) | > 0 for 10m | warning |
+| Stuck suspend (CKP-105) | [`AgentsCloudCheckpointSuspendUnsettled`](runbooks/alerts.md#agentscloudcheckpointsuspendunsettled) | `agents_cloud_checkpoint_suspending_oldest_age_seconds` (CP) | > 5 min | warning |
+| | [`AgentsCloudCheckpointSuspendRecoveryRequired`](runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired) | `agents_cloud_checkpoints{state="suspend_recovery_required"}` (CP) | > 0 for 1m | warning |
 | Stuck retirement (CKP-103) | [`AgentsCloudCheckpointRetirementStuck`](runbooks/alerts.md#agentscloudcheckpointretirementstuck) | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
 | Holds on revoked nodes (CKP-104) | [`AgentsCloudRevokedNodeHoldsCharged`](runbooks/alerts.md#agentscloudrevokednodeholdscharged) | `agents_cloud_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
 | Reservations near capacity | [`AgentsCloudCapacityDiskNearlyFull`](runbooks/alerts.md#agentscloudcapacitydisknearlyfull) | `agents_cloud_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |
@@ -459,9 +553,13 @@ not tuned on an installed system.
 | | `AgentsCloudNodeFilesystemCritical` (same section) | same | < 5 % for 5m | critical |
 | | `AgentsCloudNodeFilesystemInodesLow` (same section) | `agents_cloud_node_filesystem_free_inodes` (node) | < 10,000 for 10m | warning |
 | Host memory | [`AgentsCloudNodeOOMKill`](runbooks/alerts.md#agentscloudnodeoomkill) | `agents_cloud_node_helper_cgroup_oom_kills_total`, `agents_cloud_node_host_oom_kills_total` (node) | any in 15m | warning |
+| Helper fd leak (OPS-10) | [`AgentsCloudNodeHelperFDsNearLimit`](runbooks/alerts.md#agentscloudnodehelperfdsnearlimit) | `agents_cloud_node_helper_open_fds` / `_max_fds` (node, from the helper poll) | > 90 % for 10m | warning |
 | Worker failures | [`AgentsCloudNodeWorkerErrors`](runbooks/alerts.md#agentscloudnodeworkererrors) | `agents_cloud_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
 | Publications | [`AgentsCloudPublicationTombstonesStranded`](runbooks/alerts.md#agentscloudpublicationtombstonesstranded), [`AgentsCloudPublicationCancellationsRefused`](runbooks/alerts.md#agentscloudpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
+| | [`AgentsCloudPublicationRestoreFailedTerminally`](runbooks/alerts.md#agentscloudpublicationrestorefailedterminally) | `agents_cloud_publication_restore_failures_terminal_recent` (CP) | > 0 for 1m | warning |
+| | [`AgentsCloudPublicationRestoreReleaseStuck`](runbooks/alerts.md#agentscloudpublicationrestorereleasestuck) | `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` (CP) | > 30 min for 5m | warning |
 | | [`AgentsCloudNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#agentscloudnodepublicationjournal) | `agents_cloud_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
+| | [`AgentsCloudNodePublicationBucketVersioningNotEnabled`, `…ObjectLockAbsent`, `…ProtectionUnknown`](runbooks/alerts.md#agentscloudnodepublicationbucketprotection) | `agents_cloud_node_publication_bucket_protection` (node, opt-in) | `versioning` or `object_lock` = 0 for 15m; -1 for 2h | warning |
 | Metrics bug | [`AgentsCloudControlPlaneMetricsRefused`, `AgentsCloudNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `agents_cloud_metrics_series_refused_total` (both) | any in 1h | warning |
 | Scheduled backup (OPS-03) | [`AgentsCloudBackupFailed`](runbooks/alerts.md#agentscloudbackupfailed), [`…NotRunning`](runbooks/alerts.md#agentscloudbackupnotrunning), [`…Stale`](runbooks/alerts.md#agentscloudbackupstale), [`…StatusMissing`](runbooks/alerts.md#agentscloudbackupstatusmissing) | `agents_cloud_backup_last_run_success`, `_last_run_timestamp_seconds`, `_last_verified_snapshot_timestamp_seconds` (backup textfile) | failed 5m; no run or no verified snapshot for 26 h; no series for 1h | warning |
 | | [`AgentsCloudBackupRetentionIncomplete`](runbooks/alerts.md#agentscloudbackupretentionincomplete), [`AgentsCloudBackupOffsiteStale`](runbooks/alerts.md#agentscloudbackupoffsitestale) | `agents_cloud_backup_retention_incomplete`, `_stored_bytes` / `_max_stored_bytes`, `_offsite_*` (backup textfile) | 15m; off-site 26 h | warning |
@@ -503,7 +601,7 @@ reset, a revocation resolving by itself, a counter first scraped at 1).
 | File | Scrape job | Rows |
 | --- | --- | --- |
 | [`control-plane.json`](../packaging/grafana/control-plane.json) | `agents-cloud-control-plane` | availability, API, operations, fleet (with node CA validity and authority keys), machines and storage, process |
-| [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), filesystems, process |
+| [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), helper launch stages, process and relay traffic (OPS-10), filesystems, process |
 | [`backup.json`](../packaging/grafana/backup.json) | any (backup textfile through node_exporter) | last run, retention, off-site copy |
 
 Every dashboard has a `datasource` variable (type Prometheus) and an
@@ -563,6 +661,14 @@ Unit tests cover:
   trace ID being the operation ID, `helper_call` → helper parentage, log
   fields, no response echo, and REV_S3 interoperation in both directions;
 - the dashboard checker (each refusal above, and every family charted);
+- helper-side metrics (OPS-10): a fake launch through every stage (bucket
+  placement, failure in a stage, timeout, cancellation), a source check that
+  every boot stage goes through the timer in order, the helper reply (exact
+  GET only, strict decoding, the largest reply within the 64 KiB bound), and
+  node deltas (baseline, delta, helper restart, decrease, a failed or REV_S3
+  poll giving NaN). Relay traffic is checked on a real HTTP transport (bytes,
+  open and closed connections, kind-only labels), and every new series fits
+  the node series cap;
 - soak runs against fakes: a clean run passes and drains; injected fd, hold
   and reservation leaks and failing actions fail the run; the report can be
   regenerated from the recorded files.
@@ -601,12 +707,15 @@ These parts of M7-04 are still open:
   carry none. Choosing an exporter and a backend (and an OpenTelemetry
   dependency, which would be optional and off by default) is a human
   decision.
-- Helper-side instrumentation:
-  - an unexpected-VMM-exit hook;
-  - guest-side terminal and desktop readiness stages;
-  - per-session traffic byte counters for relays;
-  - helper process fd/goroutine metrics. Today, helper leaks are visible only
-    through cgroup pids and memory.
+- Helper-side instrumentation ([OPS-10](security/findings-register.md#ops-10)):
+  - an unexpected-VMM-exit hook (INS-40);
+  - a check on a real node that the helper poll, launch stage, relay and
+    cgroup/filesystem values are right (all checks so far use fakes);
+  - guest-side terminal and desktop readiness stages, which need a guest
+    agent change and a desktop image rebuild;
+  - per-session relay byte counters (only per relay kind is counted);
+  - alert thresholds for launch stage failures and latency, which need
+    measurements from a real node.
 - Alert delivery: the [alert rules](#alerting-minimum) exist, but routing
   them to people (Alertmanager receivers, a pager or chat channel, on-call
   hours) needs an operator decision on the notification channel. No
@@ -616,5 +725,7 @@ These parts of M7-04 are still open:
   installed Grafana has rendered them against a live Prometheus.
 - Authenticated or TLS scraping for multi-host deployments, and a diagnostics
   option to include tenant payloads on explicit request.
-- An index or retention policy for `operations` and `operation_transitions`
-  before their background scans become expensive.
+- A retention policy for `operations` and `operation_transitions` (decision
+  D-06). Migration `0080` indexes their background reads, but both tables
+  still grow without bound, and the operation counts still read the whole
+  `operations_action_status` index.

@@ -9,8 +9,8 @@ Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
 Every command below that takes `--origin --ca-file --state-dir` uses an
 authenticated administrator CLI profile (`vmctl user login`). Most mutations take
 a stable `--request NAME`. Keep it so you can replay the same request exactly.
-`node-revoke`, `enrollment-ticket-cancel` and `certificate-recovery-cancel` are
-idempotent on the server and take no `--request`.
+`node-revoke`, `enrollment-ticket-cancel`, `certificate-recovery-cancel` and
+`node-ca-rotation` are idempotent on the server and take no `--request`.
 
 ## Enrollment
 
@@ -113,7 +113,8 @@ dashboard pages the same way.
 
 ```sh
 vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
-  --node NODE_ID --confirm NODE_ID
+  --node NODE_ID --confirm NODE_ID [--reason compromised|decommission|other] \
+  [--accept-checkpoint-hold-leak]
 ```
 
 The command wraps `POST /v1/nodes/{id}/revoke` (administrator, exact Origin and
@@ -122,12 +123,61 @@ CSRF), the same call as the **Revoke** control in the administrator dashboard.
 heartbeats and redemptions fail. Expired-certificate recovery refuses a revoked
 node. Revoking a revoked node succeeds again without change. **There is no
 un-revoke.** A revoked host must be re-enrolled with a new ticket and a new
-identity. Revocation does not stop runtimes on the host and does not release
+identity. The first revocation records a `node.revoke` [audit event](audit.md) with the administrator, the node's previous state and the optional reason (the route's optional `{"reason": ...}` body field); a repeated revoke records nothing. Revocation does not stop runtimes on the host and does not release
 control-plane reservations. Do the typed workload teardown first
 ([uninstall](uninstall.md#order-typed-workload-teardown-first)).
 
-A fenced control-plane restore revokes **every** node
-([backup and restore](backup-restore.md)).
+### Checkpoint holds block the revoke
+
+Every checkpoint hold is released only by a receipt the node delivers: the
+checkpoint reservation, the source disk a cold recovery keeps, and the extra copy
+a resume retry charged. A revoked node delivers none, so a revoke leaves these
+holds charged to their projects for as long as the control plane runs. There is
+no control-plane-only release for beta
+([CKP-104](../security/findings-register.md#ckp-104), owner decision of
+2026-12-05, [design](../design/checkpoint-revoked-node-release.md) §6). Machine
+deletion on a revoked node stays admitted.
+
+So a revoke of a node that still holds any of them is refused, and the node is
+not revoked:
+
+```text
+409 {"error":"checkpoint_holds_remain","node_id":"<id>","checkpoint_holds":N,
+     "checkpoint_hold_disk_mib":M,"holds":[{"kind":"checkpoint","count":…,"disk_mib":…},
+     {"kind":"cold_source",…},{"kind":"resume_copy",…}]}
+```
+
+`vmctl` prints `checkpoint_holds_remain (N checkpoint holds, M MiB)` and exits
+non-zero. Then either:
+
+1. **Settle them (preferred).** Finish the typed workload teardown of the
+   node's machines and checkpoints
+   ([uninstall](uninstall.md#order-typed-workload-teardown-first)) while the
+   node can still deliver receipts, and revoke again.
+2. **Accept the leak.** Repeat the revoke with `--accept-checkpoint-hold-leak`
+   (API: `"accept_checkpoint_hold_leak": true`). Use it when the node cannot
+   deliver receipts any more (it died, or its agent cannot restart). The holds
+   stay charged and `AgentsCloudRevokedNodeHoldsCharged` fires
+   ([alert](../runbooks/alerts.md#agentscloudrevokednodeholdscharged)); only an
+   installation teardown of the control plane removes them.
+
+A revoke with `--reason compromised` is never refused for checkpoint holds: a
+compromised node must not stay live for them. It leaves them charged like an
+accepted leak.
+
+A revoke that leaves holds answers `200` with what it recorded,
+`{"node_id":…,"revoked":true,"checkpoint_hold_leak":{"basis":"accepted"|"compromised","checkpoint_holds":N,"checkpoint_hold_disk_mib":M,"holds":[…]}}`,
+which `vmctl` prints. In the same transaction it writes one immutable row of
+`node_revoke_checkpoint_holds` (administrator, time, basis and the counts by kind,
+taken under the node row lock) and adds `checkpoint_hold_leak`,
+`checkpoint_holds` and `checkpoint_hold_disk_mib` to the `node.revoke` audit
+event. Every other revoke answers `204` as before. The count is exact: every
+admission that creates a checkpoint hold takes the same node row lock and is
+refused once the node is revoked. The dashboard's **Revoke** control has no
+override: it shows the refusal; use `vmctl` to accept a leak.
+
+A fenced control-plane restore revokes **every** node, without this gate and
+without a hold record ([backup and restore](backup-restore.md)).
 
 ### What the node agent does after revocation
 
@@ -210,7 +260,7 @@ service:
    another identity still stops the agent, with `revocation marker names node
    …, not the installed identity`.
 3. Issue a new enrollment ticket and install again with a fresh service plan.
-   The node gets a **new** node ID.
+   The node gets a **new** node ID. To move every node to a new node CA this way, see [node CA replacement](../runbooks/node-ca-replacement.md) (drilled in a container only, not on installed hosts).
 
 ## Certificate rotation (renewal)
 
@@ -490,8 +540,11 @@ traffic during probes that should send only allowed traffic: a policy fault
 or unexplained guest traffic, not an internet blip. **Inspect the host first**
 (the helper's network policy, the guest image, what the counters named), and
 run `qualification-recover` only once you know the cause. The stray-drop
-residual this retry makes more likely is
-[SEC-59](../security/findings-register.md#sec-59).
+residual this retry made more likely is
+[SEC-59](../security/findings-register.md#sec-59), fixed in releases built
+from the integration branch after [#894](https://github.com/ccycv/agents-cloud/pull/894)
+(each deny probe proves its own drop); REV_S5 still has it, so keep the
+opt-in off there.
 
 These still need explicit recovery, as before: two allow failures in one
 smoke, an outage longer than about 4.5 s, any refused retry, and any
@@ -1024,10 +1077,115 @@ cordoned and what still blocks a drain ([maintenance plan](upgrade.md#maintenanc
 Disks move between nodes only through an explicit snapshot publication and
 restore. RAM checkpoints never move. No live migration exists.
 
+## Node CA rotation
+
+OPS-05 K2b ([design](../design/authority-key-rotation.md) §2.2, §2.7) keeps
+the control plane's node CA rotation state in its database (migration 0079):
+a phase, the two CA identities, who staged it and when, and the list of
+retired node CAs. A CA identity is two public SHA-256 values: `ca_sha256`, of
+the CA certificate's DER (the value `node_certificates.issuer_sha256` holds),
+and `spki_sha256`, of its public key (the `node_ca_spki_sha256` of
+[disaster recovery](../runbooks/disaster-recovery.md)). No key bytes are
+stored or returned.
+
+**This is the control-plane half only. Rotation is not rolling yet.** Nodes
+still pin one CA, and `cutover` is refused until K3 (the node trust set and
+its `node_ca_trust` report) and the laggard policy (Q7) are built. Until then,
+moving to a new CA is still the [node CA replacement](../runbooks/node-ca-replacement.md),
+and capacity reaches zero at its switch.
+
+| Phase | Meaning | Entered by |
+|---|---|---|
+| `steady` | No rotation in progress (design R0, and R4 after retire) | the migration; `retire` |
+| `staged` | The loaded verify-only CA is recorded as the active CA's successor (R1) | `stage` |
+| `cut_over` | The successor issues (R2). Not reachable in K2b | `cutover` (K3) |
+
+All four commands are administrator-only and step-up sensitive
+(`/v1/node-ca-rotation…`). Each mutation is a compare-and-set on the rotation
+row. Repeating one that succeeded returns the current state.
+
+```sh
+vmctl user node-ca-rotation status  --origin ORIGIN --ca-file CA --state-dir PROFILE
+vmctl user node-ca-rotation stage   --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --verify-ca-sha256 C2_DER_SHA256
+vmctl user node-ca-rotation retire  --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --ca-cert OLD_CA.pem --confirm OLD_CA_DER_SHA256
+vmctl user node-ca-rotation cutover --origin ORIGIN --ca-file CA --state-dir PROFILE   # refused (K3)
+```
+
+`C2_DER_SHA256` is `openssl x509 -in ca.pem -outform DER | sha256sum`.
+
+- **`status`** prints the phase, generation, both identities, the loaded active
+  and verify-only CAs, and the usable certificates of non-revoked nodes by
+  `issuer_sha256` (`by_issuer`, with `loaded` = `active`, `verify_only`,
+  `none`, or `unknown` for a certificate with no issuer). A certificate is
+  usable while it authenticates: `active`, or `overlap` before its
+  `overlap_until`, and not expired. It also lists the newest 32 retired CAs.
+  `cutover_available` is `false`.
+- **`stage`** (`steady` → `staged`) names the CA loaded in
+  `node_ca_verify_cert_files`. Restart the control plane with it first. It
+  refuses with:
+  `verify_ca_not_loaded` (not the loaded verify-only CA);
+  `verify_ca_has_certificates` (it already signed a node certificate, usable
+  or not, so it is a predecessor, for example the old CA after the interim
+  replacement, even once every certificate under it has expired);
+  `unattributed_certificates` (a usable certificate predates migration 0076;
+  this clears within an hour as nodes rotate);
+  `ca_retired`; `rotation_phase_conflict`.
+- **`retire`** records a CA's key as retired. Startup then refuses any
+  configuration that loads a CA with that key, active or verify-only, even
+  under a re-signed certificate. It takes the CA's public certificate, and
+  `--confirm` must repeat its DER SHA-256. In `steady` it retires any CA that
+  is not loaded, for example the old CA after the [node CA replacement](../runbooks/node-ca-replacement.md#6-after-the-last-host).
+  In `staged` it retires only the staged successor, which abandons the
+  rotation. (In `cut_over` it would retire the old CA, which finishes the
+  rotation.) It refuses with:
+  `ca_still_loaded` (restart without it first; this includes a CA that has
+  the key of a loaded one);
+  `ca_not_drained` (a non-revoked node still has a usable certificate under it);
+  `unattributed_certificates`; `ca_retired`; `rotation_phase_conflict`.
+  **There is no un-retire.**
+- **`cutover`** always answers `cutover_unavailable` (vmctl: "not available
+  until OPS-05 K3 …").
+
+A fenced restore copies the rotation row. If the source was `staged`, the
+target shows the source's identities: `retire --ca-cert` the staged CA to
+return to `steady`.
+
+Startup refusals: `node CA configuration names a retired node CA as the
+active CA (node_ca_cert_file)` or `… as verify-only (node_ca_verify_cert_files)`.
+Restore the previous configuration and restart.
+
+The gauge `agents_cloud_node_ca_rotation_phase{phase}` is 1 for the current
+phase ([observability](../observability.md)). No alert uses it yet: the
+stall threshold is an open question (Q3).
+
+Audit: a successful `stage` records `authority.node_ca.stage`, and a
+successful `retire` records `authority.node_ca.retire`. Each event is written
+in the command's transaction, with the generation and public CA identities
+only ([audit](audit.md)). A replay or a refusal records nothing. `cutover`
+records nothing because it is not built.
+
 ## Control-plane trust inputs
 
 - Node issuer: `vmctl node-ca-init --directory NEW_DIR` creates `ca.pem` and
   `ca-key.pem`. Only `ca.pem` goes to nodes.
+- Verify-only node CA (OPS-05 K2, [design](../design/authority-key-rotation.md)
+  §2.3): the optional control-plane field `node_ca_verify_cert_files` lists at
+  most one more CA certificate, as a clean absolute path, with no key. Node
+  client certificates that chain to it pass TLS. The control plane never signs
+  with it: `node_ca_cert_file` and `node_ca_key_file` stay the only issuer,
+  and every certificate the control plane records names the CA that signed it
+  (`node_certificates.issuer_sha256`, migration 0076, never backfilled). The
+  database check of each certificate is unchanged. Startup refuses a
+  verify-only CA equal to the active CA or sharing its key, one with the
+  execution signing key, and a non-CA certificate. An empty list (the
+  default) keeps one trusted CA. This is only the control-plane half of a
+  rotation. Nodes still pin one CA ([REV_S3 nodes cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)).
+  The [rotation commands](#node-ca-rotation) record the rotation state but
+  cannot cut over. On a restored installation, the
+  recovery receipt's CA must be either the active CA or the verify-only CA
+  (`cprecovery.Receipt.CheckKeySet`).
 - Execution signing key: the control plane signs runtime grants with
   `execution_signing_key_file`. Each node's runtime trust document pins one
   current public key and, since
@@ -1042,3 +1200,38 @@ restore. RAM checkpoints never move. No live migration exists.
   the helper restart, is only a drill specification
   ([resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)).
   No product command rotates the key ([known gaps](known-gaps.md#trust-and-keys)).
+- Node CA replacement before the CA expires
+  ([OPS-36](../security/findings-register.md#ops-36)): until the rotation of
+  OPS-05 K2b and K3 reaches every node, the only path is to re-enroll every
+  node under a new CA. The written procedure is
+  [node CA replacement](../runbooks/node-ca-replacement.md). Its control-plane
+  and node-identity half has been drilled in a container
+  ([report](../reports/ops36-node-ca-replacement-container-drill-2026-12-04.md));
+  its host half (machines, installer, units) has **not been drilled**.
+
+## Security floor (report only)
+
+The node agent keeps `security-floor.json` (mode `0600`) in its state directory:
+the highest release security epoch that has run on the node
+([REL-05](../security/findings-register.md#rel-05), design
+[`release-anti-rollback.md`](../design/release-anti-rollback.md) §3.2). At
+`run` start and at every heartbeat the agent compares its compiled epoch with
+the file. It raises the file to its own epoch and never lowers it, except while
+`service-upgrade-pending.json` exists without the outcome `completed`, so an
+automatic rollback of a node-service upgrade never meets a raised floor. A file
+that is not the canonical record is kept, not replaced.
+
+The agent does not refuse to start yet. A start an enforcing agent would refuse
+logs one line, `security floor: node agent security epoch E is below this
+node's floor F; …` (or `… is unreadable; …`), and the agent keeps running.
+Every heartbeat sends the optional capability `security_epoch`
+(`{"version":1,"epoch":E,"floor":F}`, `floor` null when the file is
+unreadable). The control plane stores it like any other capability and never
+refuses a heartbeat for it. Tearing the host down removes the file with the
+rest of the state directory, so a re-enrolled node starts at floor 0.
+
+The floor is an interlock against mistakes, not a boundary (design §3.5). The
+state directory belongs to the agent user (UID 61002, mode `0700`), so a
+compromised agent can rewrite the file: raise it to deny later releases on
+this node until host root repairs it, or lower or delete it. Installing an
+older binary still needs host root.

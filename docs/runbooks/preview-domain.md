@@ -1,0 +1,139 @@
+# Preview domain, DNS and certificate qualification (SEC-08)
+
+Status: **checklist, nothing decided.** The source rules below are enforced
+and tested locally ([SEC-08](../security/findings-register.md#sec-08), partial).
+Every item under [Operator and human decisions](#operator-and-human-decisions)
+is still open: the preview domain (D-04), public DNS, Public Suffix List
+registration, CAA, certificate issuance and rotation. No public preview
+deployment has been qualified. A local HTTPS hostname mapping is browser
+integration evidence, not a public deployment
+([private preview implementation](../private-preview-implementation.md), step 5).
+
+The preview gateway serves tenant-controlled web content. Its origin is the
+cookie boundary between that content and the dashboard, and between the
+previews of different tenants. The gateway is opt-in (`--preview` with a
+`preview` configuration block).
+
+## What the source enforces
+
+| Concern | Rule in source | Where | Tests |
+|---|---|---|---|
+| Hostname format and entropy | A route host is one label under the preview base: the first 128 bits of SHA-256 over `["agents-cloud-preview-origin-v1", project, machine, request key]`, as 32 lowercase hex characters. It is derived and stable, not secret: authorization comes from the bootstrap ticket and the preview cookie, never from knowing the name. The project and machine IDs are random 128-bit IDs, so another project cannot derive a colliding host | `internal/previeworigin/policy.go` (`RouteHost`, `IsRouteHost`) | `TestSeparateRegistrableOriginsAndCanonicalHosts`, `TestSEC08IsRouteHost` |
+| Separate site | The dashboard and preview base must have different registrable domains, and neither host may be equal to or under the other. A preview base listed in the **private** section of the Public Suffix List is accepted; an ICANN suffix is refused | `internal/previeworigin/policy.go` (`New`, `previewSite`); `internal/config/preview.go` | `TestSEC08PublicSuffixBaseAndNesting`, `TestPreviewConfigurationExplicitIsolatedAndLegacyOmitted` |
+| Lifecycle: create, rebind, release, reuse | A route row binds the host to one project, machine, incarnation and request key. `preview_routes.expected_host` is `UNIQUE` and no source deletes, truncates or rewrites a route's host, project or machine. A revoked or expired route keeps its row until session record retention prunes it ([BRW-05](../session-record-retention.md)); the database removes a route row only with a tombstone that holds its host in `session_record_tombstones.preview_host` (`UNIQUE`) and refuses any later insert of that host. So a host can never be issued again, to the same or another tenant. Replaying a request key with another host or port is a conflict | `migrations/0031_preview_authority.sql`, `migrations/0088_session_record_retention.sql`; `internal/machines/preview.go` (`CreatePreview`, `RevokePreview`) | `TestSEC08PreviewHostnamesAreNeverReleased` (source guard), `TestSEC08RevokedPreviewHostIsNeverReissued` and `TestPrunedPreviewHostIsNeverReissued` (PostgreSQL), `TestPreviewAuthorityBootstrapAttachmentsAndRevocation` |
+| Unknown hosts | The listener has exactly one handler, the gateway. A host that is not exactly one route host (bare base, dashboard, nested or uppercase label, trailing dot, wrong port, IP literal, absolute-form request, plaintext) gets a fixed `421 invalid preview host` before any request limit, database lookup, slot or node contact. A well-formed host with no route reaches only the host-bound ticket or cookie lookup and is refused | `internal/previewgateway/gateway.go` (`ServeHTTP`) | `TestSEC08UnknownHostsGetFixedRefusalWithoutBackend`, `TestIngressRejectsBeforeAttachment` |
+| SNI and Host | The TLS handshake offers the certificate only when the server name is exactly one route host. A missing server name (also an IP connection), the bare base, the dashboard and any other name fail the handshake, including a resumed TLS 1.3 handshake (`VerifyConnection`). Each request's `Host` must then equal the server name, otherwise `421` | `internal/previewgateway/gateway.go` (`TLSConfig`, `ServeHTTP`); `cmd/control-plane/main.go` | `TestSEC08TLSConfigRefusesNonRouteServerNames`, `TestSEC08ResumedHandshakeStillNeedsRouteServerName`, `TestSEC08ServerNameMustNameTheRouteHost`, `FuzzSEC08RouteHostNormalization` |
+| Cookies | The gateway cookie is `__Host-agents-cloud-preview`: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`, so it is host-only and no other route host can set or read it. A guest `Set-Cookie` with any non-empty `Domain` attribute, in any spelling a browser reads (names and values trimmed, names in any case, any position; [SEC-77](../security/findings-register.md#sec-77)), or a gateway-reserved name (`__host-agents-*`, `agents-cloud*`, any case) fails the response. A guest's informational (1xx) answers, such as `103 Early Hints`, are dropped, because the proxy would forward their headers unfiltered ([SEC-78](../security/findings-register.md#sec-78)). Gateway cookies are stripped before the request reaches the guest | `internal/previewgateway/gateway.go` (`bootstrap`, `sanitizeResponse`, `stripRequest`) | `TestBootstrapStrictCookieLandingNoURLSecret`, `TestHeadersAndHostileCookiePolicy`, `TestSEC08GuestCookiesStayHostOnly`, `TestBrokerBackedHTTPAndWebSocket` |
+| Origin and CORS | Only same-origin (`Sec-Fetch-Site` `same-origin` or `none`, or an exact `Origin`) requests reach the guest. `same-site` requests from another route host are refused, so one tenant's preview cannot make credentialed requests to another. WebSocket upgrades need the exact `Origin`. The bootstrap accepts only a POST from the dashboard origin | `internal/previewgateway/gateway.go` (`ServeHTTP`, `bootstrap`) | `TestIngressRejectsBeforeAttachment` |
+| HSTS | Every answer carries host-only `Strict-Transport-Security: max-age=31536000`; the guest cannot widen it. It and the gateway's other security headers (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`) appear exactly once on every answer, proxied or not; a guest value never survives ([BRW-82](../security/findings-register.md#brw-82)) | `internal/previewgateway/gateway.go` (`security`, `securityHeader`, `dropSecurityHeaders`, `scrubTrailers`) | `TestSEC08HostOnlyHSTS`, `TestBRW82SecurityHeadersOncePerAnswer` |
+| Certificate and key | The key is read as a protected secret (regular file, mode `0600` or tighter, owned by the service user, no symlink). The certificate must list the exact `*.<base>` wildcard and must not cover the dashboard host or any name in the dashboard's registrable domain. The preview key and certificate files must differ from the dashboard's and from the node CA and execution-signing keys, and the preview certificate's public key must not be the dashboard's | `cmd/control-plane/main.go` (`loadPreviewTLS`, `previewKeySeparate`); `internal/previeworigin/policy.go` (`CheckCertificateNames`); `internal/config/preview.go` | `TestPreviewTLSRequiresRouteWildcardAndProtectedKey`, `TestSEC08CertificateNamesStayOutOfDashboardSite`, `TestSEC08PreviewKeyIsNotTheDashboardKey` |
+
+The unknown-host answer is `421 Misdirected Request`, not `404`. Browsers reuse
+an HTTP/2 connection for any host the wildcard certificate covers, so a request
+for route host B can arrive on a connection opened for route host A. `421` is
+the status that makes the browser retry on a fresh connection with the right
+server name. A `404` would show the user an error instead.
+
+## Upgrade impact
+
+The preview gateway is opt-in and has no qualified deployment, so these changes
+affect only test and lab installations that set `--preview`:
+
+- **TLS clients must send SNI with a route host.** Handshakes without SNI,
+  including connections by IP address and TLS health checks without a server
+  name, now fail. Browsers always send SNI for DNS names. A TCP (layer 4) load
+  balancer is unaffected. A proxy that terminates TLS and re-encrypts must
+  send the requested route host as its server name.
+- **A preview certificate that also covers the dashboard host or any name in
+  the dashboard's registrable domain is refused at startup**, as are preview
+  key or certificate files that are the dashboard's own and a preview
+  certificate with the dashboard's public key. Issue a certificate
+  for `*.<preview base>` only, with its own key.
+- **A preview base on the Public Suffix List is now accepted.** It used to be
+  refused at startup. No configuration that was accepted before is refused by
+  this change.
+- Responses now carry host-only HSTS.
+
+There is no new configuration field. Each change refuses only something unsafe
+or adds a header, so it has no opt-out.
+
+## Operator and human decisions
+
+None of these items is decided here. Record each decision, who made it and when
+in the [implementation tracker](../implementation-tracker.md) (D-04) and in the
+SEC-08 row.
+
+1. **Preview domain (D-04).** Choose a registrable domain used for nothing but
+   previews, not a subdomain of the dashboard's domain. Register it for a long
+   term with auto-renew and a registrar lock. If the domain lapses, whoever
+   re-registers it controls every preview hostname.
+2. **Public Suffix List.** Decide whether to register the preview base in the
+   private section of the [Public Suffix List](https://publicsuffix.org/). Until
+   then all route hosts share one site, which has these consequences:
+   - A tenant's script can set cookies with `Domain=<base>` from the browser.
+     The gateway cannot stop this, and those cookies are sent to every other
+     tenant's preview (cookie tossing or fixation against the guest
+     application). The gateway's own `__Host-` cookie cannot be set or read
+     this way.
+   - Browsers cap the number of cookies per site (about 180), so one tenant
+     can evict another preview's cookies, including the gateway session
+     cookie, which forces a new bootstrap.
+   - Browser features that are scoped by site rather than by origin, such as
+     some storage partitioning and `SameSite` decisions, treat all previews as
+     one site.
+
+   After registration, PSL changes take time to reach browsers. The control
+   plane compiles its list from `golang.org/x/net/publicsuffix`, so the gateway
+   only treats the base as a suffix once that module is updated to a version
+   that includes the entry (`Policy.BaseIsPublicSuffix`).
+3. **DNS.** Publish one wildcard record, `*.<base>`, as A or AAAA records
+   pointing at the gateway's own addresses. Do not publish other records under
+   the base:
+   - no `CNAME` to third-party or cloud services whose names can be released
+     and claimed by someone else (the usual subdomain takeover);
+   - no delegated sub-zones;
+   - no record for a retired gateway address that can be reassigned.
+
+   Decide who holds the DNS provider credentials, and whether to use DNSSEC.
+   Monitor the zone for unexpected records.
+4. **CAA.** Decide whether to publish `CAA` records on the base, with
+   `issuewild` and `issue` restricted to the chosen certificate authority and
+   `iodef` set to a monitored contact. Monitor Certificate Transparency logs
+   for certificates issued under the base.
+5. **Certificate issuance.** A wildcard certificate needs DNS validation (for
+   ACME, DNS-01). Decide which system holds the DNS API credential and how
+   narrowly it is scoped. The preview key must stay on the control-plane host
+   in a protected file. Do not reuse the dashboard's key or certificate.
+6. **Rotation.** The gateway re-reads its certificate and key files every
+   minute and serves a changed pair once it passes every startup check; no
+   restart is needed ([SEC-74](../security/findings-register.md#sec-74),
+   [reload](alerts.md#agentscloudpreviewcertificatereloadfailing)). Replace
+   each file atomically: write a temporary file in the same directory and
+   rename it over the configured path. The key stays a protected regular
+   file, not a symlink, so a certbot `live/` path (a symlink) is refused;
+   copy it from a deploy hook (`install -m 0600`). A pair that fails a check
+   is refused and the old one stays served. `AgentsCloudPreviewCertificateExpiring` warns at 21
+   days left and `AgentsCloudPreviewCertificateExpiryCritical` at 7 days
+   ([expiry](alerts.md#agentscloudpreviewcertificateexpiring)). Decide the
+   renewal interval, which system writes the files, and who receives the
+   alerts.
+7. **HSTS preload.** The gateway sends host-only HSTS. Decide whether to
+   preload the base with `includeSubDomains`. This only matters if something
+   other than the gateway ever serves under the base.
+8. **Backup restore.** A control plane restored from an older backup loses the
+   route rows created after that backup. Their hosts are derived from the same
+   project, machine and request key, so they can only be issued again to the
+   same project. Decide whether this is acceptable or whether restored
+   installations need a new preview base.
+
+## Qualification evidence still required
+
+- An installed control plane with a real public wildcard record and a
+  certificate issued by the chosen CA. Check that a browser bootstrap works,
+  and that a non-route name, an IP address and the bare base all fail the TLS
+  handshake.
+- Two tenants' previews open in one browser. Check that cookies stay separate
+  before and after PSL registration, and that cookie tossing and eviction
+  behave as described above.
+- A DNS zone audit showing no dangling records under the base.
+- A renewal drill under the chosen rotation procedure.

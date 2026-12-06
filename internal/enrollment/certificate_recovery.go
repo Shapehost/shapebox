@@ -12,6 +12,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 type RecoveryTicket struct {
@@ -123,7 +125,14 @@ func (s *Store) IssueCertificateRecovery(ctx context.Context, actor, node, key, 
 	if e != nil {
 		return RecoveryTicket{}, e
 	}
-	return out, tx.Commit()
+	// SEC-07: the issuing administrator is recorded with the ticket; an
+	// issuance replay returned above and records nothing. Never the token or
+	// its hash.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "certificate.recovery.issue", audit.OutcomeSucceeded).Target("", node).With(
+		"recovery_id", out.ID, "prior_fingerprint", prior, "csr_sha256", csr, "ttl_seconds", int64(ttl/time.Second))); e != nil {
+		return RecoveryTicket{}, e
+	}
+	return out, nil
 }
 
 // RedeemCertificateRecovery is authorized by a one-use administrator ticket,
@@ -223,11 +232,15 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if e != nil {
 		return out, e
 	}
+	issuer, e := s.issuedBy(leaf, ca)
+	if e != nil {
+		return out, e
+	}
 	nf := sha256.Sum256(leaf.Raw)
 	if _, e = tx.ExecContext(ctx, `UPDATE node_certificates SET status='retired',overlap_until=NULL WHERE node_id=$1 AND status IN ('active','overlap')`, node); e != nil {
 		return out, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, nf[:], node, leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256) VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, nf[:], node, leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter, issuer); e != nil {
 		return out, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE node_rotation_receipts SET superseded_at=clock_timestamp() WHERE node_id=$1 AND acknowledged_at IS NULL AND superseded_at IS NULL`, node); e != nil {
@@ -244,5 +257,11 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if e != nil {
 		return out, e
 	}
-	return Identity{node, pool, cert, ca, leaf.NotAfter}, tx.Commit()
+	// SEC-07: the consuming redeem is recorded with the replacement; the
+	// consumed replay returned above and records nothing.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Node(node, nf[:], "certificate.recovery.redeem", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, "").Target("", node).With(
+		"recovery_id", consumedID, "prior_fingerprint", hex.EncodeToString(prior), "fingerprint", hex.EncodeToString(nf[:]), "csr_sha256", hex.EncodeToString(ch[:]), "issuer_sha256", hex.EncodeToString(issuer))); e != nil {
+		return out, e
+	}
+	return Identity{node, pool, cert, ca, leaf.NotAfter}, nil
 }

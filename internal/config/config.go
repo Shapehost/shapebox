@@ -17,22 +17,50 @@ import (
 )
 
 type Config struct {
-	OIDC                     *OIDCConfig          `json:"oidc,omitempty"`
-	Preview                  *PreviewConfig       `json:"preview,omitempty"`
-	Metrics                  *MetricsConfig       `json:"metrics,omitempty"`
-	Streams                  *StreamSharesConfig  `json:"stream_shares,omitempty"`
-	Limits                   *RequestLimitsConfig `json:"request_limits,omitempty"`
-	PublicationBackendID     string               `json:"publication_backend_id,omitempty"`
-	PublicationBackendSHA256 string               `json:"publication_backend_sha256,omitempty"`
-	PublicationBackendScope  string               `json:"publication_backend_scope,omitempty"`
+	OIDC *OIDCConfig `json:"oidc,omitempty"`
+	// AuthenticationPolicy is the optional MFA/step-up policy (INS-02);
+	// nil keeps authentication unchanged.
+	AuthenticationPolicy     *AuthenticationPolicyConfig `json:"authentication_policy,omitempty"`
+	Preview                  *PreviewConfig              `json:"preview,omitempty"`
+	Metrics                  *MetricsConfig              `json:"metrics,omitempty"`
+	Streams                  *StreamSharesConfig         `json:"stream_shares,omitempty"`
+	Limits                   *RequestLimitsConfig        `json:"request_limits,omitempty"`
+	PublicationBackendID     string                      `json:"publication_backend_id,omitempty"`
+	PublicationBackendSHA256 string                      `json:"publication_backend_sha256,omitempty"`
+	PublicationBackendScope  string                      `json:"publication_backend_scope,omitempty"`
 	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
 	// Zero selects the default; explicit values must stay within store bounds.
 	PublicationRetentionGraceSeconds int64 `json:"publication_retention_grace_seconds,omitempty"`
+	// PublicationCollectorHolders is the collector holder mode (SNP-06/SNP-13
+	// S3, docs/design/publication-credential-holders.md §3.2): "off" (the
+	// default, also selected by "") records holders and reports but changes
+	// no selection; "enforce" hands out, keeps and reassigns collection only
+	// to an eligible collector holder and never falls back to another node.
+	PublicationCollectorHolders string `json:"publication_collector_holders,omitempty"`
 	// ExecJobMaxRuntimeSeconds caps the max_runtime_ms a long-running guest
 	// exec job may request. Zero selects one hour; explicit values must lie in
 	// 60..21600 (the guest protocol ceiling is six hours).
-	ExecJobMaxRuntimeSeconds int64  `json:"exec_job_max_runtime_seconds,omitempty"`
-	ExecutionSigningKeyFile  string `json:"execution_signing_key_file,omitempty"`
+	ExecJobMaxRuntimeSeconds int64 `json:"exec_job_max_runtime_seconds,omitempty"`
+	// SessionRecordRetentionSeconds is how long an ended terminal, desktop,
+	// file-transfer or preview record is kept before it is pruned into a
+	// tombstone (BRW-05, docs/session-record-retention.md). Zero selects 30
+	// days; explicit values must lie in 86400..31536000 (one day to one year).
+	SessionRecordRetentionSeconds int64  `json:"session_record_retention_seconds,omitempty"`
+	ExecutionSigningKeyFile       string `json:"execution_signing_key_file,omitempty"`
+	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
+	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
+	// the action fails with a retryable 503 and rolls back. Zero (the
+	// default) sets no timeout: the wait is bounded only by the request
+	// deadline. The design proposes 2000, but the value belongs to the open
+	// fail-closed question Q11, so there is no default. Explicit values must
+	// lie in 100..60000.
+	AuditHeadLockTimeoutMS int64 `json:"audit_head_lock_timeout_ms,omitempty"`
+	// OutboxAlertTableBytes is the outbox_events size above which
+	// AgentsCloudOutboxTableLarge fires (OPS-12 O2,
+	// docs/design/outbox-retention.md §4.2). Zero (the default) sets no
+	// threshold and the alert stays off: the right size depends on the
+	// installation (design Q5). Explicit values must lie in 1 MiB..64 TiB.
+	OutboxAlertTableBytes int64 `json:"outbox_alert_table_bytes,omitempty"`
 	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
 	// (base64url, unpadded) of execution signing keys replaced by a scheduled
 	// rotation. They re-verify CP-retained grant records only.
@@ -45,6 +73,13 @@ type Config struct {
 	DevLoopback                bool     `json:"dev_loopback"`
 	NodeCACertFile             string   `json:"node_ca_cert_file"`
 	NodeCAKeyFile              string   `json:"node_ca_key_file"`
+	// NodeCAVerifyCertFiles are verify-only node CA certificates (OPS-05 K2,
+	// docs/design/authority-key-rotation.md §2.3): node client certificates
+	// may chain to them, but the control plane never signs with them and
+	// holds no key for them. node_ca_cert_file stays the only issuer. At most
+	// one entry, because two live predecessors would mean a rotation started
+	// before the last one finished. Empty (the default) keeps one trusted CA.
+	NodeCAVerifyCertFiles []string `json:"node_ca_verify_cert_files,omitempty"`
 	// RecoveryReceiptFile marks an installation created by a control-plane
 	// restore. Startup refuses unless the protected receipt is complete and
 	// matches the database, configuration and loaded authority keys.
@@ -53,6 +88,12 @@ type Config struct {
 	// X-Forwarded-For (see TrustedProxies). Empty trusts no proxy.
 	TrustedProxyCIDRs []string `json:"trusted_proxies,omitempty"`
 }
+
+// Bounds of an explicit outbox_alert_table_bytes.
+const (
+	MinOutboxAlertTableBytes int64 = 1 << 20
+	MaxOutboxAlertTableBytes int64 = 1 << 46
+)
 
 func Load(path string) (Config, error) {
 	var c Config
@@ -81,6 +122,9 @@ func Load(path string) (Config, error) {
 }
 func (c Config) Validate() error {
 	if e := c.validateOIDC(); e != nil {
+		return e
+	}
+	if e := c.validateAuthenticationPolicy(); e != nil {
 		return e
 	}
 	if e := c.validatePreview(); e != nil {
@@ -113,8 +157,20 @@ func (c Config) Validate() error {
 	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
 		return errors.New("publication retention grace must be between one hour and one year")
 	}
+	if c.PublicationCollectorHolders != "" && c.PublicationCollectorHolders != "off" && c.PublicationCollectorHolders != "enforce" {
+		return errors.New(`publication collector holders must be "off" or "enforce"`)
+	}
+	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
+		return errors.New("audit head lock timeout must be between 100 and 60000 ms")
+	}
+	if c.OutboxAlertTableBytes != 0 && (c.OutboxAlertTableBytes < MinOutboxAlertTableBytes || c.OutboxAlertTableBytes > MaxOutboxAlertTableBytes) {
+		return errors.New("outbox alert table bytes must be between 1 MiB and 64 TiB")
+	}
 	if c.ExecJobMaxRuntimeSeconds != 0 && (c.ExecJobMaxRuntimeSeconds < 60 || c.ExecJobMaxRuntimeSeconds > 21600) {
 		return errors.New("exec job maximum runtime must be between 60 and 21600 seconds")
+	}
+	if c.SessionRecordRetentionSeconds != 0 && (c.SessionRecordRetentionSeconds < 86400 || c.SessionRecordRetentionSeconds > 365*86400) {
+		return errors.New("session record retention must be between 86400 and 31536000 seconds")
 	}
 
 	if len(c.ExecutionRetiredPublicKeys) > 0 {
@@ -136,6 +192,21 @@ func (c Config) Validate() error {
 	if c.NodeCACertFile != "" || c.NodeCAKeyFile != "" {
 		if c.DevLoopback || !filepath.IsAbs(c.NodeCACertFile) || !filepath.IsAbs(c.NodeCAKeyFile) {
 			return errors.New("node enrollment requires TLS and both absolute issuer paths")
+		}
+	}
+	if len(c.NodeCAVerifyCertFiles) > 0 {
+		if c.NodeCACertFile == "" || len(c.NodeCAVerifyCertFiles) > 1 {
+			return errors.New("verify-only node CAs require a node issuer and at most one entry")
+		}
+		for _, p := range c.NodeCAVerifyCertFiles {
+			if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+				return errors.New("verify-only node CA paths must be clean absolute paths")
+			}
+			for _, other := range []string{c.DatabaseURLFile, c.TLSCertFile, c.TLSKeyFile, c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile, c.RecoveryReceiptFile} {
+				if other == p {
+					return errors.New("verify-only node CA paths must be separate from other installation files")
+				}
+			}
 		}
 	}
 	host, port, err := net.SplitHostPort(c.Listen)

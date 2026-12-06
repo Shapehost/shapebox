@@ -266,6 +266,12 @@ func TestSnapshotRestoreFreshIdentityReferenceAndColdStart(t *testing.T) {
 	if e != nil || !replay || again.ID != m.ID {
 		t.Fatal("restore retry", e)
 	}
+	// SEC-07: snapshot create and restore name their actor; the replay adds
+	// no event.
+	wantAudit(t, ctx, db, "snapshot.create", "operator", "project", r.ID, r.CreateOperationID)
+	if ev := wantAudit(t, ctx, db, "snapshot.restore", "operator", "project", r.ID, m.CurrentOperationID); detail(ev, "machine_id") != m.ID {
+		t.Fatal("restore event", ev)
+	}
 	if _, _, e = s.DeleteSnapshot(ctx, "operator", "project", r.ID, "inflight-delete"); !errors.Is(e, ErrConflict) {
 		t.Fatal("deleted referenced snapshot", e)
 	}

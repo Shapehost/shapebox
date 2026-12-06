@@ -79,7 +79,7 @@ func retirementAbsent(workspace, id string) error {
 		dir    string
 		suffix []string
 	}{
-		{"persistent-ownership", []string{".prepared.json", ".launched.json"}},
+		{"persistent-ownership", []string{".prepared.json", ".launched.json", createKernelIntentSuffix}},
 		{"persistent", []string{".intent.json", ".started.json", ".stop-intent.json", ".stopped.json"}},
 		{"persistent-shutdown", []string{".intent.json", ".request.json", ".complete.json", ".fallback.json"}},
 		{"persistent-checkpoints", []string{".resumed.json", ".resume-exited.json", ".resume-recovery.json", ".abort-intent.json"}},
@@ -250,16 +250,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirementHooked(ctx context.Co
 		return z, e
 	}
 	id := q.Command.Resume.Identity.OperationID
-	planDir := filepath.Join(m.p.Workspace, "checkpoint-resume-retirements")
-	if _, err := os.Lstat(planDir); err == nil {
-		if err = trusted(planDir, true); err != nil {
-			return z, err
-		}
-	} else if !os.IsNotExist(err) {
-		return z, err
-	}
-	stage = "prior_plan"
-	raw, readErr := readJournalMode(filepath.Join(planDir, id+".json"), true)
+	raw, readErr := readResumeRetirementPlan(m.p.Workspace, id, &stage)
 	if readErr == nil {
 		if decode(raw, &s.plan) != nil || s.plan.Version != 1 || s.plan.Command.SHA256() != q.Command.SHA256() {
 			return z, ErrProfileConflict
@@ -802,4 +793,55 @@ func retirementNetworkAbsent(ctx context.Context, p Profile, c ResumeCommand) er
 		return e
 	}
 	return network.VerifyGone(ctx)
+}
+
+// readResumeRetirementPlan reads a prior resume retirement plan: the plan
+// directory, when present, must be a trusted namespace, and the plan is a
+// private journal record. stage names the step for the caller's refusal.
+//
+// The directory is opened by descriptor beneath the pinned workspace and
+// checked again on it, and the plan is read and made durable relative to it
+// (SEC-86): an exchange of the workspace or the directory after the check
+// cannot redirect the read.
+func readResumeRetirementPlan(workspace, id string, stage *string) ([]byte, error) {
+	planDir := filepath.Join(workspace, "checkpoint-resume-retirements")
+	if _, err := os.Lstat(planDir); err == nil {
+		if err = trusted(planDir, true); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	*stage = "prior_plan"
+	root, err := openJournalRoot(workspace)
+	if journalLinkRefused(err) {
+		return nil, errUntrustedNamespace
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := openJournalBeneath(root, "checkpoint-resume-retirements")
+	if journalLinkRefused(err) {
+		return nil, errUntrustedNamespace
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	for _, f := range []*os.File{root, dir} {
+		if st, err := journalStat(f); err != nil {
+			return nil, err
+		} else if !journalTrustedDirectory(st) {
+			return nil, errUntrustedNamespace
+		}
+	}
+	raw, err := readJournalAt(dir, id+".json", true)
+	if err != nil {
+		return nil, err
+	}
+	if err = syncJournalDir(dir); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }

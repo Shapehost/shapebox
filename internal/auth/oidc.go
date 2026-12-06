@@ -7,8 +7,11 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 const oidcFlowLock int64 = 4703805602101185878
@@ -68,7 +71,7 @@ func (s *Service) BindOIDC(ctx context.Context, issuer, subject, email string) e
 		return ErrUnauthorized
 	}
 	if n == 1 {
-		if e = oidcAudit(ctx, tx, user, "bind", issuer, subject); e != nil {
+		if _, e = oidcAudit(ctx, tx, user, "bind", issuer, subject); e != nil {
 			return e
 		}
 	}
@@ -101,18 +104,46 @@ func (s *Service) UnbindOIDC(ctx context.Context, issuer, subject string) error 
 	if _, e = tx.ExecContext(ctx, `DELETE FROM auth_oidc_identities WHERE issuer=$1 AND subject=$2 AND user_id=$3`, issuer, subject, user.ID); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1`, user.ID); e != nil {
+	revoked, e := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND revoked_at IS NULL`, user.ID)
+	if e != nil {
 		return e
 	}
-	if e = oidcAudit(ctx, tx, user.ID, "unbind", issuer, subject); e != nil {
+	sessions, e := revoked.RowsAffected()
+	if e != nil {
 		return e
 	}
-	return tx.Commit()
+	change, e := oidcAudit(ctx, tx, user.ID, "unbind", issuer, subject)
+	if e != nil {
+		return e
+	}
+	// SEC-07: the removal and its session revocation are recorded as the
+	// last step, after the user and mapping locks, by the host CLI actor. The
+	// event names the auth_oidc_changes row, never the issuer or subject. The
+	// replay after a completed removal returned above and records nothing.
+	return audit.RecordAndCommit(ctx, tx,
+		audit.OperatorCLI("auth.oidc.unbind", audit.OutcomeSucceeded).Target("", user.ID).With("change_id", change),
+		audit.OperatorCLI("auth.session.revoke_all", audit.OutcomeSucceeded).Target("", user.ID).With("sessions_revoked", sessions))
 }
 
 // LoginOIDC accepts only a subject already authenticated by the configured
 // provider verifier. It does not validate remote tokens itself.
 func (s *Service) LoginOIDC(ctx context.Context, issuer, subject string) (LoginResult, error) {
+	return s.LoginOIDCWith(ctx, issuer, subject, OIDCLoginOptions{})
+}
+
+// OIDCLoginOptions carry the authentication_policy decision for one verified
+// OIDC login. The zero value is the unrestricted login of LoginOIDC.
+type OIDCLoginOptions struct {
+	// RefusePlatformAdmin refuses the login (ErrAuthenticationStrength) when
+	// the mapped account is a platform administrator: the token failed the
+	// stricter platform_admin requirement.
+	RefusePlatformAdmin bool
+	// AuthenticatedAt is the token's auth_time; when set it becomes the
+	// session's created_at (capped at now) for max_auth_age step-up.
+	AuthenticatedAt time.Time
+}
+
+func (s *Service) LoginOIDCWith(ctx context.Context, issuer, subject string, o OIDCLoginOptions) (LoginResult, error) {
 	if !validOIDCIdentity(issuer, subject) {
 		return LoginResult{}, ErrUnauthorized
 	}
@@ -125,11 +156,14 @@ func (s *Service) LoginOIDC(ctx context.Context, issuer, subject string) (LoginR
 	if e != nil {
 		return LoginResult{}, e
 	}
-	result, e := s.newSession(ctx, tx, user)
+	if o.RefusePlatformAdmin && user.PlatformAdmin {
+		return LoginResult{}, ErrAuthenticationStrength
+	}
+	result, e := s.newSessionAt(ctx, tx, user, o.AuthenticatedAt)
 	if e != nil {
 		return LoginResult{}, e
 	}
-	if e = tx.Commit(); e != nil {
+	if e = audit.RecordAndCommit(ctx, tx, loginEvent(user, audit.AuthnOIDC, result.SessionID)); e != nil {
 		return LoginResult{}, e
 	}
 	return result, nil
@@ -162,15 +196,15 @@ func lockOIDCUser(ctx context.Context, tx *sql.Tx, issuer, subject string, enabl
 	}
 	return user, e
 }
-func oidcAudit(ctx context.Context, tx *sql.Tx, user, action, issuer, subject string) error {
+func oidcAudit(ctx context.Context, tx *sql.Tx, user, action, issuer, subject string) (string, error) {
 	id, e := identifier()
 	if e != nil {
-		return e
+		return "", e
 	}
 	// Subject/issuer are mapping metadata, not bearer credentials. No flow tokens,
 	// authorization codes, verifier, ID token, or access token enter the audit.
 	_, e = tx.ExecContext(ctx, `INSERT INTO auth_oidc_changes(id,user_id,action,issuer,subject) VALUES($1,$2,$3,$4,$5)`, id, user, action, issuer, subject)
-	return e
+	return id, e
 }
 
 func (s *Service) CreateOIDCFlow(ctx context.Context, providerKey, state, browser, nonce, verifier string) error {

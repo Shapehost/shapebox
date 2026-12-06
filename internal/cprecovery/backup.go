@@ -188,7 +188,8 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 	if err != nil {
 		return m, refuse("preflight", err.Error())
 	}
-	if m.PgDump, err = toolVersion(ctx, t.dump); err != nil {
+	pgDump, dumpVersion, err := toolMajor(ctx, t.dump)
+	if err != nil {
 		return m, refuse("preflight", err.Error())
 	}
 	secret, err := config.ReadSecret(o.Config.DatabaseURLFile)
@@ -201,10 +202,17 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 		return m, refuse("preflight", err.Error())
 	}
 	defer db.Close()
+	server, err := serverVersion(ctx, db)
+	if err != nil {
+		return m, refuse("preflight", err.Error())
+	}
+	if err = checkDump("preflight", dumpVersion, server); err != nil {
+		return m, err
+	}
 	if err = createPrivateDir(o.Output); err != nil {
 		return m, refuse("preflight", err.Error())
 	}
-	m = BackupManifest{Format: backupFormat, CreatedAt: time.Now().UTC(), Keys: keys, Files: map[string]FileDigest{}}
+	m = BackupManifest{Format: backupFormat, CreatedAt: time.Now().UTC(), Keys: keys, PgDump: pgDump, Files: map[string]FileDigest{}}
 	m.Source.ExternalOrigin = o.Config.ExternalOrigin
 
 	clock.begin("snapshot")
@@ -245,6 +253,12 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 		return m, refuse("artifact_manifest", err.Error())
 	}
 	m.Artifacts = ArtifactSummary{References: len(artifacts.References), Excluded: artifacts.Excluded}
+	// Refuse before the dump a manifest that verify-backup and restore would
+	// refuse for its size (OPS-40).
+	artifactsRaw, err := encodeArtifacts(artifacts)
+	if err != nil {
+		return m, refuseErr("artifact_manifest", err)
+	}
 
 	clock.begin("inventory")
 	inv, err := collectInventory(ctx, tx, schema.String)
@@ -279,10 +293,13 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 	if err = chmodPrivate(dump); err != nil {
 		return m, refuse("seal", err.Error())
 	}
-	for name, v := range map[string]any{inventoryFile: inv, artifactsFile: artifacts} {
-		if err = createPrivateJSON(filepath.Join(o.Output, name), v); err != nil {
-			return m, refuse("seal", err.Error())
-		}
+	if err = createPrivateJSON(filepath.Join(o.Output, inventoryFile), inv); err != nil {
+		return m, refuse("seal", err.Error())
+	}
+	// Read artifacts.json back with the verify and restore reader before
+	// manifest.json marks the backup complete.
+	if err = writeArtifacts(filepath.Join(o.Output, artifactsFile), artifactsRaw, artifacts); err != nil {
+		return m, refuseErr("seal", err)
 	}
 	for _, name := range []string{dumpFile, inventoryFile, artifactsFile} {
 		sum, n, err := hashProtected(filepath.Join(o.Output, name))

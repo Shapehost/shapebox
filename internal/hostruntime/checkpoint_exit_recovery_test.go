@@ -58,6 +58,7 @@ func deadResumeFixture(t *testing.T, requested ...string) (*PersistentManager, C
 	if e := os.WriteFile(filepath.Join(artifactDir, "manifest.json"), manifestRaw, 0600); e != nil {
 		t.Fatal(e)
 	}
+	writeFixturePublicationProvenance(t, filepath.Dir(artifactDir), s.Manifest)
 	suspendedRaw, _ := json.Marshal(s)
 	if e := os.WriteFile(filepath.Join(p.Workspace, "persistent-checkpoints", s.Command.Source.SuspendOperationID+".suspended.json"), suspendedRaw, 0600); e != nil {
 		t.Fatal(e)

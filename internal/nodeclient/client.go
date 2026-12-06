@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/hoststack"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"math"
@@ -55,6 +56,16 @@ type Config struct {
 	NodeCAFile                string `json:"node_ca_file"`
 	TicketFile                string `json:"ticket_file"`
 	StateDirectory            string `json:"state_directory"`
+	// PublicationBucketCheck reads the destination bucket's versioning and
+	// object-lock configuration at start and hourly, exporting the result as
+	// agents_cloud_node_publication_bucket_protection (SEC-04). Off by default:
+	// it needs s3:GetBucketVersioning and s3:GetBucketObjectLockConfiguration.
+	PublicationBucketCheck bool `json:"publication_bucket_check,omitempty"`
+	// RequireBucketVersioning refuses to start `run` unless the provider
+	// confirms versioning is enabled on the destination bucket (implies
+	// PublicationBucketCheck). Off by default: whether versioning is required
+	// is a human decision about the object-store provider (D-05).
+	RequireBucketVersioning bool `json:"require_bucket_versioning,omitempty"`
 	// MetricsListen optionally enables a loopback-only, unauthenticated
 	// Prometheus listener for `run`. Non-loopback addresses are rejected.
 	MetricsListen string `json:"metrics_listen,omitempty"`
@@ -92,13 +103,22 @@ type Client struct {
 	publicationTransfer       publicationTransferGate
 	publicationRestoreMu      sync.Mutex
 	publicationRestoreRuntime PublicationRestoreRuntime
-	publicationMu             sync.Mutex
-	publicationBackend        publicationBackendSettings
-	publicationMultipartSweep time.Time // guarded by publicationMu
+	// publicationRestoreFailures and publicationRestoreClock are guarded by
+	// publicationRestoreMu; the clock is a test seam (nil in production).
+	publicationRestoreFailures map[string]*publicationRestoreFailureRecord
+	publicationRestoreClock    func() time.Time
+	publicationMu              sync.Mutex
+	publicationBackend         publicationBackendSettings
+	publicationMultipartSweep  time.Time // guarded by publicationMu
 	// publicationRetireRefused remembers, per publication, when the control
 	// plane last refused to retire its journal record (guarded by
 	// publicationMu). It only spaces out retries; it is never authority.
 	publicationRetireRefused map[string]time.Time
+	// publicationPublishFailures spaces out byte publication retries per
+	// publication (SNP-57); publicationPublishClock is a test seam (nil in
+	// production). Both are guarded by publicationMu and never authority.
+	publicationPublishFailures map[string]*publicationPublishFailureRecord
+	publicationPublishClock    func() time.Time
 	// publicationJournalObserved is the journal size and the number of
 	// records whose retirement the control plane refused within the retry
 	// interval, as of the last publication poll (nil before it). It is read
@@ -142,6 +162,13 @@ type Client struct {
 	qualificationFence      QualificationFence
 	qualificationAllowRetry QualificationAllowRetryObserver
 	helperProbe             HelperProbe
+
+	// vmmExits remembers each operation's last dead-VMM report (INS-40),
+	// guarded by lifecycleMu; it only suppresses repeats.
+	vmmExits map[string]vmmExitAttempt
+	// desiredSuspendedRunning rate-limits the CKP-111 log of a runtime still
+	// running under desired 'suspended', guarded by mu.
+	desiredSuspendedRunning map[string]desiredSuspendedRunning
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
 	// holding one listed below it. The worker locks above (publicationRestoreMu,
@@ -188,6 +215,9 @@ type Client struct {
 	heartbeatMu     sync.Mutex
 	qualificationMu sync.Mutex
 	mu              sync.Mutex
+	// epochOverride replaces securityepoch.Current in tests only. It is set before
+	// any work starts and never changes.
+	epochOverride *int
 	// qualificationEpoch counts commits to state.Qualification (guarded by mu).
 	qualificationEpoch uint64
 	// qualificationUnusable remembers, for this process only, the challenge
@@ -204,6 +234,10 @@ type Client struct {
 	checkpointRefusalObserver  CheckpointRefusalObserver
 	checkpointRecoveryObserver CheckpointRecoveryObserver
 	checkpointRecoveryCursor   string
+	// suspendRecoveryObserver is the CKP-105 S2 helper probe;
+	// suspendRecoveryProbedAt (checkpointMu) spaces its CP requests.
+	suspendRecoveryObserver SuspendRecoveryObserver
+	suspendRecoveryProbedAt map[string]time.Time
 
 	relays relayHandoff
 
@@ -245,6 +279,9 @@ func (c Config) Validate() error {
 	}
 	if c.PublicationReconciliation && (c.PublicationBackendFile == "" || !c.LifecycleReconciliation) {
 		return errors.New("publication reconciliation requires explicit backend and lifecycle configuration")
+	}
+	if (c.PublicationBucketCheck || c.RequireBucketVersioning) && !c.PublicationReconciliation {
+		return errors.New("publication_bucket_check and require_bucket_versioning require publication reconciliation")
 	}
 	if (c.AutoQualification || c.RuntimeReconciliation || c.LifecycleReconciliation || c.ExecReconciliation || c.FileReconciliation || c.TerminalRelay || c.DesktopRelay || c.PreviewRelay || c.FileStreamRelay || c.PublicationReconciliation) && c.HelperSocket == "" {
 		return errors.New("automatic qualification or reconciliation requires helper socket")
@@ -305,7 +342,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return nil, errors.New("state directory must be private and owned")
+		return nil, errUnsafeStateDirectory
 	}
 	fd, err := syscall.Open(filepath.Join(c.StateDirectory, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
@@ -761,6 +798,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	}
 	sequence, node := c.state.Sequence, c.state.NodeID
 	probe, generationProbe, smoke := c.helperProbe, c.generationProbe, c.qualificationSmoke
+	suspendRecovery := c.suspendRecoveryAdvertised()
 	c.mu.Unlock()
 	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
 	if info, err := os.Stat("/dev/kvm"); err == nil {
@@ -771,6 +809,16 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	if c.cfg.HelperSocket != "" {
 		caps["helper_observation"] = observeHelper(ctx, c.cfg.HelperSocket, probe)
 	}
+	// CKP-105 follow-up S2: the CP issues a suspend recovery probe only to a
+	// node that advertises it.
+	if suspendRecovery {
+		caps[machines.SuspendRecoveryCapability] = 1
+	}
+	// REL-05 A2: report the compiled epoch and the node floor, raising the floor
+	// first when that is due. A failed raise is retried at the next heartbeat; the
+	// report then still carries the floor as it is on disk.
+	floor, _ := observeSecurityFloor(c.cfg.StateDirectory, c.securityEpoch())
+	caps[SecurityFloorCapability] = floor.capability()
 	var generation string
 	var generationErr error
 	var observed *hostruntime.GenerationObservation

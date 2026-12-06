@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/cprecovery"
@@ -33,6 +35,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previewgateway"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/ccycv/agents-cloud/migrations"
@@ -89,25 +92,45 @@ func run() error {
 		}
 		restored = &receipt
 	}
+	// INS-41: wait a bounded time for a database that is still starting (for
+	// example a co-located PostgreSQL after a host reset) before migrating.
+	err = newDatabaseWaiter(db.PingContext, os.Stderr).wait(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if err = db.PingContext(ctx); err == nil && restored != nil {
+	if err == nil && restored != nil {
 		if restored.CheckDatabase(ctx, db) != nil {
 			cancel()
 			return errors.New("restored installation database does not match its receipt")
 		}
 	}
+	var floor migrations.SecurityFloorObservation
 	if err == nil {
-		err = migrations.Apply(ctx, db)
+		// REL-05 A3: the floor check runs in the migration transaction. A start
+		// below the floor is logged, not refused (report only).
+		floor, err = migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// OPS-14/17: a migration that builds indexes on large tables can
+			// pass the deadline; its transaction rolls back.
+			cancel()
+			return errors.New("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
+		}
 	}
 	cancel()
 	if err != nil {
 		return errors.New("database initialization failed")
 	}
+	if m := floor.Message(); m != "" {
+		fmt.Fprintln(os.Stderr, m)
+	}
+	// SEC-07: the audit chain head lock timeout; zero sets none (Q11).
+	audit.Configure(audit.Recorder{LockTimeout: time.Duration(cfg.AuditHeadLockTimeoutMS) * time.Millisecond})
 	var nodeStore *enrollment.Store
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string
 	var nodeCAPEM []byte
 	var nodeIssuer *nodepki.Issuer
+	var nodeTrust *nodepki.TrustSet
+	var nodeVerifyOnlyPEMs [][]byte
+	var nodeCAPhase string
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -126,11 +149,19 @@ func run() error {
 			nodeSigningPublic = nodeSigner.PublicKey()
 		}
 		nodeIssuer = issuer
-		nodeStore = enrollment.NewStore(db, issuer)
-		nodeRoots = x509.NewCertPool()
-		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
-			return errors.New("invalid node trust root")
+		if nodeTrust, nodeVerifyOnlyPEMs, err = loadNodeCATrust(issuer, cfg.NodeCAVerifyCertFiles); err != nil {
+			return err
 		}
+		nodeStore = enrollment.NewStore(db, nodeTrust.Issuer())
+		nodeRoots = nodeTrust.Pool()
+		rotationCtx, cancelRotation := context.WithTimeout(context.Background(), 30*time.Second)
+		rotationTrust, phase, e := nodeCARotationStartup(rotationCtx, db, nodeTrust)
+		cancelRotation()
+		if e != nil {
+			return e
+		}
+		nodeStore.SetNodeCATrust(rotationTrust)
+		nodeCAPhase = phase
 	}
 	var executionSigner *executiongrant.Signer
 	if cfg.ExecutionSigningKeyFile != "" {
@@ -138,7 +169,7 @@ func run() error {
 		if err != nil {
 			return errors.New("invalid protected execution signing key")
 		}
-		if executionSigner.PublicKey() == nodeSigningPublic {
+		if executionSigner.PublicKey() == nodeSigningPublic || verifyOnlyCASharesKey(nodeTrust, executionSigner.PublicKey()) {
 			return errors.New("execution signing key must not reuse node CA key")
 		}
 	}
@@ -146,7 +177,7 @@ func run() error {
 	if executionSigner != nil {
 		signerPublic = executionSigner.PublicKey()
 	}
-	retiredExecutionKeys, err := restoredAuthority(restored, nodeCAPEM, signerPublic, cfg.ExecutionRetiredPublicKeys)
+	retiredExecutionKeys, err := restoredAuthority(restored, nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic, cfg.ExecutionRetiredPublicKeys)
 	if err != nil {
 		return err
 	}
@@ -165,6 +196,12 @@ func run() error {
 	machineStore, err := machines.NewStoreWithExecutionKeys(db, executionSigner, retiredExecutionKeys)
 	if err != nil {
 		return errors.New("invalid retired execution verification keys")
+	}
+	if err = machineStore.SetSessionRecordRetention(time.Duration(cfg.SessionRecordRetentionSeconds) * time.Second); err != nil {
+		return errors.New("session record retention is invalid")
+	}
+	if err = machineStore.SetPublicationCollectorHolders(cfg.PublicationCollectorHolders); err != nil {
+		return errors.New("invalid publication collector holders mode")
 	}
 	if err = machineStore.SetExecJobMaxRuntime(time.Duration(cfg.ExecJobMaxRuntimeSeconds) * time.Second); err != nil {
 		return errors.New("invalid exec job maximum runtime")
@@ -194,6 +231,7 @@ func run() error {
 		return errors.New("invalid HTTP configuration")
 	}
 	var previewServer *http.Server
+	var previewPolicy previeworigin.Policy
 	if *previewEnabled {
 		if cfg.Preview == nil || executionSigner == nil || nodeStore == nil || nodeRoots == nil || cfg.DevLoopback {
 			return errors.New("preview requires explicit isolated TLS configuration and node authority")
@@ -210,11 +248,9 @@ func run() error {
 		if e != nil {
 			return errors.New("preview gateway initialization failed")
 		}
-		cert, e := loadPreviewTLS(*cfg.Preview)
-		if e != nil {
-			return e
-		}
-		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
+		previewPolicy = policy
+		// TLSConfig is set once the dashboard certificate is loaded.
+		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	}
 	if *historicalRecovery {
 		handler = historicalRecoveryHandler(handler)
@@ -225,8 +261,13 @@ func run() error {
 			return errors.New("metrics initialization failed")
 		}
 		handler = observability.http.Wrap(handler)
+		observability.setOutboxAlertTableBytes(cfg.OutboxAlertTableBytes)
 	}
 	reportAuthority(os.Stderr, observability, authority, time.Now())
+	if observability != nil && nodeStore != nil {
+		observability.authority.setRotationPhase(nodeCAPhase)
+		nodeStore.OnNodeCARotationPhase(observability.authority.setRotationPhase)
+	}
 	handler = correlate(handler)
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
@@ -234,6 +275,7 @@ func run() error {
 		server.TLSConfig.ClientAuth = tls.VerifyClientCertIfGiven
 	}
 	// Load certificates before opening a listener; never downgrade TLS on error.
+	var dashboardCert *tls.Certificate
 	if !cfg.DevLoopback {
 		key, err := config.ReadSecret(cfg.TLSKeyFile)
 		if err != nil {
@@ -253,7 +295,16 @@ func run() error {
 			return errors.New("TLS initialization failed")
 		}
 		server.TLSConfig.Certificates = []tls.Certificate{cert}
+		dashboardCert = &cert
 	}
+	var previewCerts *previewgateway.Certificates
+	if previewServer != nil {
+		if previewCerts, err = newPreviewCertificates(*cfg.Preview, previewPolicy, dashboardCert, time.Now, os.Stderr); err != nil {
+			return err
+		}
+		previewServer.TLSConfig = previewgateway.TLSConfig(previewPolicy, previewCerts)
+	}
+	reportPreviewCertificate(os.Stderr, observability, previewCerts, time.Now())
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return errors.New("listener initialization failed")
@@ -288,6 +339,12 @@ func run() error {
 		maintainExecPrivacy(ctx, machineStore, observability.observeLoop)
 	})
 	defer stopMaintenance()
+	if previewCerts != nil {
+		// The preview certificate is re-read every minute (SEC-74), also in
+		// historical recovery mode: it changes no state.
+		stopReload := startControlPlaneMaintenance(stopCtx, false, func(ctx context.Context) { previewCerts.Run(ctx, previewgateway.CertificateReloadInterval) })
+		defer stopReload()
+	}
 	if observability != nil {
 		// Read-only aggregate refresh also runs in historical recovery mode.
 		stopRefresh := startControlPlaneMaintenance(stopCtx, false, func(ctx context.Context) { observability.refresh(ctx, machineStore) })
@@ -388,6 +445,16 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 		if idleErr != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Idle reconciliation deferred")
 		}
+		// BRW-05: end deleted machines' records and prune ended ones past
+		// the retention window into tombstones.
+		start = time.Now()
+		retainBatch, retainCancel := context.WithTimeout(ctx, 5*time.Second)
+		_, retainErr := store.RetainSessionRecords(retainBatch, 256)
+		retainCancel()
+		observe("session_record_retention", start, retainErr != nil && ctx.Err() == nil)
+		if retainErr != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Session record retention deferred")
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -402,11 +469,11 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 // returns the verification-only execution keys to load: after a fenced
 // restore the source execution key is added, unless the restore was made
 // because of its compromise, when listing it refuses startup.
-func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPublic string, configured []string) ([]string, error) {
+func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, nodeVerifyOnlyPEMs [][]byte, signerPublic string, configured []string) ([]string, error) {
 	if restored == nil {
 		return configured, nil
 	}
-	if restored.CheckKeys(nodeCAPEM, signerPublic) != nil {
+	if restored.CheckKeySet(nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic) != nil {
 		return nil, errors.New("restored installation keys are missing, do not match the restored metadata, or are the source installation's keys")
 	}
 	retired, err := restored.ExecutionRetiredKeys(configured)
@@ -417,21 +484,56 @@ func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPub
 }
 
 // Both TLS configurations are loaded before either listener is opened.
-func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
-	var empty tls.Certificate
+// loadPreviewTLS is the startup load; the reload (SEC-74) runs the same
+// readPreviewTLS and checkPreviewTLS, so a renewed pair passes every check a
+// startup would apply.
+func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate) (tls.Certificate, error) {
+	raw, key, e := readPreviewTLS(p)
+	if e != nil {
+		return tls.Certificate{}, e
+	}
+	return checkPreviewTLS(p, policy, dashboard, raw, key)
+}
+
+// newPreviewCertificates loads the preview pair and reloads it through the
+// same read and check as startup (SEC-74).
+func newPreviewCertificates(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate, now func() time.Time, log io.Writer) (*previewgateway.Certificates, error) {
+	return previewgateway.NewCertificates(func() ([]byte, []byte, error) { return readPreviewTLS(p) }, func(certPEM, key []byte) (tls.Certificate, error) {
+		return checkPreviewTLS(p, policy, dashboard, certPEM, key)
+	}, now, log)
+}
+
+// readPreviewTLS reads the protected key and the bounded certificate file.
+func readPreviewTLS(p config.PreviewConfig) (certPEM, key []byte, err error) {
 	key, e := config.ReadSecret(p.TLSKeyFile)
 	if e != nil {
-		return empty, errors.New("cannot read protected preview TLS key")
+		return nil, nil, errors.New("cannot read protected preview TLS key")
 	}
-	f, e := os.Open(p.TLSCertFile)
+	// O_NONBLOCK and a regular-file check on the opened descriptor: a FIFO
+	// or device at the path must not block the read. At startup that hung
+	// before the listener opened; on reload it would wedge the reload loop
+	// silently, with reload_failing still 0, and hold up shutdown (SEC-74).
+	f, e := os.OpenFile(p.TLSCertFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
-		return empty, errors.New("cannot read preview TLS certificate")
+		return nil, nil, errors.New("cannot read preview TLS certificate")
 	}
 	defer f.Close()
+	if st, e := f.Stat(); e != nil || !st.Mode().IsRegular() {
+		return nil, nil, errors.New("cannot read preview TLS certificate")
+	}
 	raw, e := io.ReadAll(io.LimitReader(f, 65537))
 	if e != nil || len(raw) > 65536 {
-		return empty, errors.New("invalid preview TLS certificate")
+		return nil, nil, errors.New("invalid preview TLS certificate")
 	}
+	return raw, key, nil
+}
+
+// checkPreviewTLS applies every preview certificate check: the key matches
+// the certificate, the certificate carries the route wildcard, it does not
+// reach the dashboard's site, and its key is not the dashboard's (SEC-08).
+// dashboard is the dashboard's certificate, nil when none.
+func checkPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate, raw, key []byte) (tls.Certificate, error) {
+	var empty tls.Certificate
 	cert, e := tls.X509KeyPair(raw, key)
 	if e != nil {
 		return empty, errors.New("preview TLS initialization failed")
@@ -453,5 +555,39 @@ func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
 	if !covered {
 		return empty, errors.New("preview certificate does not cover route hosts")
 	}
+	// The preview key serves tenant-controlled content; its certificate must
+	// not also authenticate the dashboard or its registrable domain (SEC-08).
+	if policy.CheckCertificateNames(leaf.DNSNames, leaf.VerifyHostname) != nil {
+		return empty, errors.New("preview certificate also covers the dashboard site")
+	}
+	// Configuration refuses the dashboard's key path; the files behind the
+	// preview paths can change on reload, so the key itself must differ too.
+	if dashboard != nil {
+		if e := previewKeySeparate(cert, *dashboard); e != nil {
+			return empty, e
+		}
+	}
+	cert.Leaf = leaf
 	return cert, nil
+}
+
+// previewKeySeparate refuses a preview certificate whose key is the
+// dashboard's, whatever the file paths: a copy, hard link or other path to
+// the dashboard key passes the configuration's path comparison (SEC-08,
+// SEC-72).
+func previewKeySeparate(preview, dashboard tls.Certificate) error {
+	refused := errors.New("preview TLS key must be separate from the dashboard's")
+	if len(preview.Certificate) == 0 || len(dashboard.Certificate) == 0 {
+		return refused
+	}
+	p, pe := x509.ParseCertificate(preview.Certificate[0])
+	d, de := x509.ParseCertificate(dashboard.Certificate[0])
+	if pe != nil || de != nil {
+		return refused
+	}
+	key, ok := p.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || key.Equal(d.PublicKey) {
+		return refused
+	}
+	return nil
 }

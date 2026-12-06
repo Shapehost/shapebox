@@ -3,13 +3,21 @@
 package machines
 
 import (
+	"context"
+	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/qualificationtest"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,7 +70,10 @@ func TestAndroidAuthorityRejectsRevokedCrossProjectAndViewer(t *testing.T) {
 	}
 }
 
-func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
+// androidMachineFixture registers the Android runtime template on a
+// requalified node and brings one Android machine to running.
+func androidMachineFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Machine, Template, Template) {
+	t.Helper()
 	s, db, ctx, cert, _, legacy := execStoreFixture(t)
 	shape := hostruntime.AndroidRuntimeShape()
 	raw, _ := json.Marshal(shape)
@@ -100,6 +111,11 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	if _, _, e = s.ObserveRuntime(ctx, cert, report); e != nil {
 		t.Fatal(e)
 	}
+	return s, db, ctx, cert, m, template, legacy
+}
+
+func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
+	s, db, ctx, cert, m, template, legacy := androidMachineFixture(t)
 	viewer := terminalTestPrincipal(t, db, ctx, "viewer")
 	desktop, _, e := s.CreateDesktop(ctx, viewer, execProject, m.ID, "android-native-view", "view")
 	if e != nil || desktop.Discovery.Policy != guestdesktop.AndroidPolicy() {
@@ -143,8 +159,13 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	for _, d := range discovery.Templates {
 		if d.ID == template.ID {
 			foundAndroid = d.Android != nil && !d.Android.Limitations.ARMTranslation && !d.Android.Limitations.GooglePlayServices && d.Android.Limitations.Rendering == "software" && len(d.Android.ForkDisclosure.Copied) > 0
+			if d.ForkDisclosure == nil || !reflect.DeepEqual(*d.ForkDisclosure, androidruntime.AndroidForkDisclosure()) {
+				t.Fatal("Android template discovery lacks the top-level Android fork disclosure", d.ForkDisclosure)
+			}
 		} else if d.Android != nil {
 			t.Fatal("non-Android template carries Android block", d.ID)
+		} else if d.ForkDisclosure == nil || !reflect.DeepEqual(*d.ForkDisclosure, LinuxForkDisclosure()) {
+			t.Fatal("Linux template discovery lacks the Linux fork disclosure", d.ID, d.ForkDisclosure)
 		}
 	}
 	if !foundAndroid {
@@ -153,7 +174,7 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	if d, e := s.ForkDisclosure(ctx, template.ID); e != nil || d == nil || d.Summary == "" {
 		t.Fatal("Android fork disclosure", d, e)
 	}
-	if d, e := s.ForkDisclosure(ctx, legacy.ID); e != nil || d != nil {
+	if d, e := s.ForkDisclosure(ctx, legacy.ID); e != nil || d == nil || !reflect.DeepEqual(*d, LinuxForkDisclosure()) {
 		t.Fatal("Linux template fork disclosure", d, e)
 	}
 	key := "exec-v2-" + strconv.FormatInt(time.Now().Unix(), 10) + "-" + strings.Repeat("6", 32)
@@ -185,5 +206,126 @@ func TestAndroidQueueSessionBindingAndLateRevocation(t *testing.T) {
 	}
 	if _, e = s.AuthorizeExec(ctx, cert, record.ID, hash); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("revoked grant", e)
+	}
+}
+
+// committedAndroidUpload drives one file-stream upload on the Android machine
+// to committed, as `vmctl user file-upload` does before android-install.
+func committedAndroidUpload(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, p auth.Principal, machine, bootID string) FileTransfer {
+	t.Helper()
+	r, _, e := s.CreateFileTransfer(ctx, p, execProject, machine, "apk-upload", FileTransferInput{Action: "put", Name: "app.apk", Size: 4096, ContentSHA256: strings.Repeat("a", 64)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	d, _, e := s.FileTransferDiscovery(ctx, p, execProject, machine, r.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	hash, _ := d.SHA256()
+	if r, e = s.CompleteFileTransferDiscovery(ctx, cert, fs.DiscoveryResult{Version: 2, Discovery: d, RequestSHA256: hash, GuestBootID: bootID, AgentEpoch: strings.Repeat("b", 32)}); e != nil {
+		t.Fatal(e)
+	}
+	c := *r.Command
+	hash, _ = c.SHA256()
+	descriptor := fs.Descriptor{Version: 2, TransferID: r.ID, CommandSHA256: hash, Size: c.Size, ContentSHA256: c.ContentSHA256}
+	if _, _, e = s.AuthorizeFileTransfer(ctx, p, execProject, machine, r.ID, executiongrant.FileStreamPrepareScope, ""); e != nil {
+		t.Fatal(e)
+	}
+	status := fs.Status{Command: c, State: "reserved", Descriptor: &descriptor}
+	if _, e = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamPrepareScope, status); e != nil {
+		t.Fatal(e)
+	}
+	ticket, e := s.IssueFileTransferTicket(ctx, p, execProject, machine, r.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, attachment, e := s.ConsumeFileTransferTicket(ctx, p, execProject, machine, r.ID, ticket.Ticket)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.AuthorizeFileTransfer(ctx, p, execProject, machine, r.ID, executiongrant.FileStreamWriteScope, attachment); e != nil {
+		t.Fatal(e)
+	}
+	status.State = "prepared"
+	if _, e = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamWriteScope, status); e != nil {
+		t.Fatal(e)
+	}
+	_, g, e := s.AuthorizeFileTransfer(ctx, p, execProject, machine, r.ID, executiongrant.FileStreamCommitScope, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	dh, _ := descriptor.SHA256()
+	status.State = "committed"
+	status.Receipt = &fs.Receipt{Version: 2, TransferID: r.ID, CommandSHA256: hash, DescriptorSHA256: dh, State: "committed", CompletedAt: g.Payload.IssuedAt}
+	if r, e = s.CompleteFileTransferStatus(ctx, cert, executiongrant.FileStreamCommitScope, status); e != nil || r.Phase != "committed" {
+		t.Fatal("commit", r.Phase, e)
+	}
+	return r
+}
+
+// The operation read (GetAndroid) presents android_refusal only once the
+// node has recorded the guest's typed refusal for this exact install, which
+// needs a committed upload; the stable vmctl install key replays the one
+// admission and a changed incarnation under it is a conflict (#852 review).
+func TestAndroidInstallRefusalOnOperationRead(t *testing.T) {
+	s, db, ctx, cert, m, _, _ := androidMachineFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	boot := "01234567-89ab-cdef-0123-456789abcdef"
+	upload := committedAndroidUpload(t, s, ctx, cert, p, m.ID, boot)
+	binding := androidops.Binding{Version: 2, GuestBootID: boot, AgentEpoch: strings.Repeat("a", 32), ProfileSHA256: strings.Repeat("b", 64), ContainerID: strings.Repeat("c", 64), ContainerEpoch: strings.Repeat("d", 64)}
+	key := "vmctl-android-install-" + strings.Repeat("e", 32)
+	in := AndroidInput{Action: "install", Binding: &binding, TransferID: upload.ID}
+	record, replayed, e := s.AdmitAndroid(ctx, p, execProject, m.ID, key, in)
+	if e != nil || replayed || record.AndroidRefusal != nil {
+		t.Fatal(record, replayed, e)
+	}
+	again, replayed, e := s.AdmitAndroid(ctx, p, execProject, m.ID, key, in)
+	if e != nil || !replayed || again.ID != record.ID {
+		t.Fatal("stable install key did not replay the admission", again, e)
+	}
+	changed := binding
+	changed.ContainerEpoch = strings.Repeat("f", 64)
+	if _, _, e = s.AdmitAndroid(ctx, p, execProject, m.ID, key, AndroidInput{Action: "install", Binding: &changed, TransferID: upload.ID}); !errors.Is(e, ErrConflict) {
+		t.Fatal("changed incarnation under the same install key", e)
+	}
+	delivered, e := s.NextExec(ctx, cert)
+	if e != nil || delivered == nil || delivered.ExecID != record.ID || delivered.Android == nil || delivered.Android.Upload == nil || delivered.Android.Upload.Command.TransferID != upload.ID {
+		t.Fatal(delivered, e)
+	}
+	hash, _ := delivered.SHA256()
+	if _, e = s.AuthorizeExec(ctx, cert, record.ID, hash); e != nil {
+		t.Fatal(e)
+	}
+	if r, e := s.GetAndroid(ctx, p, execProject, m.ID, record.ID); e != nil || r.Status != "pending" || r.AndroidRefusal != nil {
+		t.Fatal("pending install presented a refusal", r, e)
+	}
+	refused := androidops.Result{Version: 1, OperationID: record.ID, DeviceID: m.ID, Action: "install", Binding: binding, Package: "org.example.arm", Refusal: androidops.RefusalNativeABI, APKNativeABIs: []string{"arm64-v8a", "armeabi-v7a"}}
+	result := execResult(*delivered)
+	if result.Stdout, e = json.Marshal(refused); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.CompleteExec(ctx, cert, *delivered, result); e != nil {
+		t.Fatal(e)
+	}
+	r, e := s.GetAndroid(ctx, p, execProject, m.ID, record.ID)
+	if e != nil || r.Status != "completed" || r.AndroidRefusal == nil {
+		t.Fatal("recorded refusal not presented", r, e)
+	}
+	got := *r.AndroidRefusal
+	if got.Code != "apk_native_abi_unsupported" || got.Package != "org.example.arm" || got.Installed || !slices.Equal(got.APKNativeABIs, []string{"arm64-v8a", "armeabi-v7a"}) || !slices.Equal(got.SupportedABIs, []string{"x86_64"}) || got.Message == "" {
+		t.Fatalf("refusal %+v", got)
+	}
+	raw, _ := json.Marshal(r)
+	if !strings.Contains(string(raw), `"android_refusal":{"code":"apk_native_abi_unsupported"`) {
+		t.Fatal("API record lacks android_refusal", string(raw))
+	}
+	if replay, replayed, e := s.AdmitAndroid(ctx, p, execProject, m.ID, key, in); e != nil || !replayed || replay.ID != record.ID || replay.AndroidRefusal != nil {
+		t.Fatal("admission replay after completion", replay, e)
+	}
+	if _, e = s.GetAndroid(ctx, terminalTestPrincipal(t, db, ctx, "operator"), execProject, m.ID, record.ID); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("other session read the refusal", e)
+	}
+	if _, e = s.GetExec(ctx, "operator", execProject, m.ID, record.ID); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("raw exec read the typed install", e)
 	}
 }

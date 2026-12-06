@@ -194,3 +194,7 @@ func residentBytes() float64 {
 	}
 	return float64(pages) * float64(os.Getpagesize())
 }
+
+// OpenFDs counts this process's open file descriptors from a bounded listing
+// of /proc/self/fd (/dev/fd on darwin); NaN when the directory is unreadable.
+func OpenFDs() float64 { return openFDs() }

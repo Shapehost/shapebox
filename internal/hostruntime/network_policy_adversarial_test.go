@@ -28,6 +28,13 @@ type nftPacket struct {
 	dport    int
 	state    string // new, established
 
+	// IPv4 header as the guard sees it after conntrack defragmentation:
+	// fragOff is the 16-bit flags/offset field (0x4000 DF, 0x2000 MF, low 13
+	// bits the offset); ihl is the header length in 32-bit words, zero
+	// meaning 5 (no options).
+	fragOff uint16
+	ihl     int
+
 	// Offered load of the guest aggregate this packet belongs to, in the
 	// direction of the packet (a steady-state model of nftables limiters: a
 	// "limit rate over N" matches when the offered rate exceeds N, and
@@ -45,10 +52,12 @@ type nftFailer interface {
 
 type nftChain struct {
 	name, hook string
+	priority   int
 	policy     string
 	rules      [][]string
 }
 type nftTable struct {
+	family string
 	name   string
 	sets   map[string][]netip.Prefix
 	chains map[string]*nftChain
@@ -60,11 +69,11 @@ var nftBracePattern = regexp.MustCompile(`\{\s*([^{}]*?)\s*\}`)
 
 func parseNftTable(t nftFailer, text string) nftTable {
 	t.Helper()
-	header := regexp.MustCompile(`^table inet ([a-z0-9_]+) \{`).FindStringSubmatch(text)
+	header := regexp.MustCompile(`^table (inet|arp) ([a-z0-9_]+) \{`).FindStringSubmatch(text)
 	if header == nil {
 		t.Fatalf("unrecognized table header: %q", text[:min(len(text), 80)])
 	}
-	table := nftTable{name: header[1], sets: map[string][]netip.Prefix{}, chains: map[string]*nftChain{}}
+	table := nftTable{family: header[1], name: header[2], sets: map[string][]netip.Prefix{}, chains: map[string]*nftChain{}}
 	for _, m := range nftSetPattern.FindAllStringSubmatch(text, -1) {
 		for _, element := range strings.Split(m[2], ",") {
 			p, e := netip.ParsePrefix(strings.TrimSpace(element))
@@ -89,6 +98,14 @@ func parseNftTable(t nftFailer, text string) nftTable {
 					t.Fatalf("chain %s: unrecognized base chain header %q", c.name, statement)
 				}
 				c.hook = fields[3]
+				priority, e := strconv.Atoi(fields[5])
+				if named, ok := map[string]int{"raw": -300, "mangle": -150, "dstnat": -100, "filter": 0, "security": 50, "srcnat": 100}[fields[5]]; ok {
+					priority, e = named, nil
+				}
+				if e != nil {
+					t.Fatalf("chain %s: unrecognized priority %q", c.name, statement)
+				}
+				c.priority = priority
 			case fields[0] == "policy":
 				c.policy = fields[1]
 			default:
@@ -212,6 +229,39 @@ func (tb nftTable) evalRule(t nftFailer, chain string, rule []string, p nftPacke
 			// Any ip header match implies an IPv4 packet in the inet family.
 			if p.family != 4 {
 				return ""
+			}
+			if rule[i+1] == "frag-off" || rule[i+1] == "hdrlength" {
+				// ip frag-off & <mask> != 0 | ip hdrlength != <n>
+				value := int64(p.fragOff)
+				j := i + 2
+				if rule[i+1] == "frag-off" {
+					if j+1 >= len(rule) || rule[j] != "&" {
+						t.Fatalf("%s: unsupported frag-off match %v", chain, rule)
+					}
+					mask, e := strconv.ParseUint(rule[j+1], 0, 16)
+					if e != nil {
+						t.Fatalf("%s: unparsable mask in %v", chain, rule)
+					}
+					value &= int64(mask)
+					j += 2
+				} else {
+					value = int64(p.ihl)
+					if value == 0 {
+						value = 5
+					}
+				}
+				if j+1 >= len(rule) || rule[j] != "!=" {
+					t.Fatalf("%s: unsupported %s match %v", chain, rule[i+1], rule)
+				}
+				want, e := strconv.ParseInt(rule[j+1], 0, 64)
+				if e != nil {
+					t.Fatalf("%s: unparsable value in %v", chain, rule)
+				}
+				if value == want {
+					return ""
+				}
+				i = j + 2
+				continue
 			}
 			field := p.src
 			switch rule[i+1] {

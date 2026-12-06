@@ -62,10 +62,17 @@ type ScheduleConfig struct {
 	EncryptionKeyFile string `json:"encryption_key_file,omitempty"`
 	// MetricsTextfile, when set, is a .prom file rewritten after every run
 	// for a node_exporter textfile collector.
-	MetricsTextfile string          `json:"metrics_textfile,omitempty"`
-	Timeout         string          `json:"timeout,omitempty"`
-	Retention       RetentionPolicy `json:"retention"`
-	Offsite         *OffsiteHook    `json:"offsite,omitempty"`
+	MetricsTextfile string `json:"metrics_textfile,omitempty"`
+	// CustodyIdentityFile, when set, is the custody-identity.json that
+	// export-keys wrote for the newest key bundle (OPS-05 K6). Every run that
+	// produces a verified entry compares the entry's recorded key identity
+	// with it and reports, and exits non-zero, when the bundle no longer
+	// matches, so a takeover of today's backups would refuse that bundle.
+	// The verified entry is kept either way.
+	CustodyIdentityFile string          `json:"custody_identity_file,omitempty"`
+	Timeout             string          `json:"timeout,omitempty"`
+	Retention           RetentionPolicy `json:"retention"`
+	Offsite             *OffsiteHook    `json:"offsite,omitempty"`
 
 	timeout time.Duration
 }
@@ -162,6 +169,9 @@ func (c *ScheduleConfig) validate() error {
 	if c.EncryptionKeyFile != "" && !cleanAbs(c.EncryptionKeyFile) {
 		return bad("encryption_key_file", "must be a clean absolute path")
 	}
+	if c.CustodyIdentityFile != "" && !cleanAbs(c.CustodyIdentityFile) {
+		return bad("custody_identity_file", "must be a clean absolute path")
+	}
 	if c.MetricsTextfile != "" && (!cleanAbs(c.MetricsTextfile) || !strings.HasSuffix(c.MetricsTextfile, ".prom") || strings.HasPrefix(filepath.Base(c.MetricsTextfile), ".")) {
 		return bad("metrics_textfile", "must be a clean absolute path to a .prom file")
 	}
@@ -236,6 +246,48 @@ type ScheduleStatus struct {
 	Offsite        OffsiteStatus   `json:"offsite"`
 	Retention      RetentionStatus `json:"retention"`
 	Stages         []Stage         `json:"stages"`
+	// KeyIdentity is present only when custody_identity_file is configured.
+	KeyIdentity *KeyIdentityStatus `json:"key_identity,omitempty"`
+}
+
+// Key identity check results (OPS-05 K6).
+const (
+	// KeyIdentityExported: the custody identity's bundle holds the keys the
+	// new entry records.
+	KeyIdentityExported = "exported"
+	// KeyIdentityUnexported: it does not; the newest bundle cannot serve a
+	// takeover restore of this entry. Export the keys again.
+	KeyIdentityUnexported = "unexported"
+	// KeyIdentityUnavailable: the custody identity could not be read.
+	KeyIdentityUnavailable = "unavailable"
+	// KeyIdentitySkipped: the run produced no verified entry to compare.
+	KeyIdentitySkipped = "skipped"
+)
+
+// KeyIdentityStatus is the result of comparing a run's verified entry with
+// the configured custody identity.
+type KeyIdentityStatus struct {
+	Result string `json:"result"`
+	Reason string `json:"reason,omitempty"`
+	// BundleCreatedAt and BundleSHA256 name the bundle the custody identity
+	// describes, when it could be read.
+	BundleCreatedAt *time.Time `json:"bundle_created_at,omitempty"`
+	BundleSHA256    string     `json:"bundle_sha256,omitempty"`
+}
+
+// checkKeyIdentity compares the key identity a verified entry records with
+// the custody identity file.
+func checkKeyIdentity(path string, recorded KeyIdentity) KeyIdentityStatus {
+	ci, err := LoadCustodyIdentity(path)
+	if err != nil {
+		return KeyIdentityStatus{Result: KeyIdentityUnavailable, Reason: "custody_identity_unavailable: " + sanitizeReason(err)}
+	}
+	created := ci.BundleCreatedAt
+	st := KeyIdentityStatus{Result: KeyIdentityExported, BundleCreatedAt: &created, BundleSHA256: ci.BundleSHA256}
+	if !ci.Covers(recorded) {
+		st.Result, st.Reason = KeyIdentityUnexported, "key_identity_unexported: the live authority keys differ from the newest exported key bundle; run export-keys"
+	}
+	return st
 }
 
 type OffsiteStatus struct {
@@ -352,6 +404,7 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	st.Backup = "cp-" + st.StartedAt.Format("20060102T150405Z")
 	entry := filepath.Join(c.BackupRoot, st.Backup)
 	var record BackupRecord
+	var recorded KeyIdentity
 	ok := func() bool {
 		clock.begin("configuration")
 		cfg, err := config.Load(c.ServerConfig)
@@ -374,6 +427,7 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 			return false
 		}
 		st.ManifestSHA256 = v.ManifestSHA256
+		recorded = v.Manifest.Keys
 		clock.begin("verify_restore")
 		rc, err := VerifyRestore(ctx, RestoreCheckOptions{Backup: entry, DatabaseURLFile: c.VerifyDatabaseURLFile, PostgresBin: c.PostgresBin, Timeout: c.timeout})
 		st.RestoreCheck = &rc
@@ -421,6 +475,14 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		return true
 	}()
 	st.Success = ok
+	if c.CustodyIdentityFile != "" {
+		ki := KeyIdentityStatus{Result: KeyIdentitySkipped}
+		if ok {
+			clock.begin("key_identity")
+			ki = checkKeyIdentity(c.CustodyIdentityFile, recorded)
+		}
+		st.KeyIdentity = &ki
+	}
 	if c.Offsite != nil {
 		if ok {
 			clock.begin("offsite")
@@ -450,6 +512,9 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	}
 	if !ok {
 		return st, refuse("schedule", "run failed at "+st.FailedStage+": "+st.Reason)
+	}
+	if ki := st.KeyIdentity; ki != nil && ki.Result != KeyIdentityExported {
+		errs = append(errs, "verified backup "+st.Backup+" kept, but its key identity check is "+ki.Result+": "+ki.Reason)
 	}
 	if len(errs) > 0 {
 		return st, refuse("schedule", strings.Join(errs, "; "))
@@ -855,6 +920,8 @@ func BackupMetrics(st ScheduleStatus) *metrics.Registry {
 		{"agents_cloud_backup_retention_incomplete", "1 when retention deferred or refused a deletion or found a foreign or future-dated entry.", b(st.Retention.Deferred > 0 || st.Retention.Refused > 0 || st.Retention.Foreign > 0 || st.Retention.FutureDated > 0)},
 		{"agents_cloud_backup_offsite_configured", "1 when an off-site copy hook is configured.", b(st.Offsite.Configured)},
 		{"agents_cloud_backup_offsite_last_success_timestamp_seconds", "Time of the last successful off-site copy (0 when none).", ts(st.Offsite.LastSuccessAt)},
+		{"agents_cloud_backup_key_identity_check_configured", "1 when a custody identity file is configured for the key identity check.", b(st.KeyIdentity != nil)},
+		{"agents_cloud_backup_key_identity_unexported", "1 when the last run's verified backup records authority keys the newest exported key bundle does not hold, or the custody identity could not be read.", b(st.KeyIdentity != nil && (st.KeyIdentity.Result == KeyIdentityUnexported || st.KeyIdentity.Result == KeyIdentityUnavailable))},
 	} {
 		r.MustGauge(metrics.Opts{Name: g.name, Help: g.help}).With().Set(g.v)
 	}
