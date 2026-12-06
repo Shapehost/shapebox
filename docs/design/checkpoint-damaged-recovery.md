@@ -580,9 +580,10 @@ periods are control-plane configuration with the decided values as defaults
    queue. No billing exists; the charge is the project quota
    (`internal/machines/store.go` `usageWhere`, which counts unreleased
    `machine_checkpoint_reservations`). The state `awaiting_operator_disposal` does not
-   exist before S2, so the attribution (counted against the node, not the project, with
-   the reservation row left unreleased, §4.2) is S5's accounting split, built with the
-   operator disposal that first reaches that state.
+   exist before S2, so the attribution (charged to a platform account instead of the
+   project's quota, with the reservation row left unreleased, §4.2) is S5's accounting
+   split, built with the operator disposal that first reaches that state; S5 designs
+   how the platform account is represented.
 8. **Source owner pair as a recovery source.** Is a content match against the manifest
    (§2.3) sufficient authentication for the source owner's disks, given that their only
    other binding is the sealed inode identity from launch time? The alternative is to
