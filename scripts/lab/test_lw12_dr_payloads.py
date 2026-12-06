@@ -207,6 +207,8 @@ elif cmd == 'verify-restore':
                       'scratch_database_dropped': st.get('dropped', True)}))
 elif cmd == 'restore':
     assert arg('--mode') == 'fenced' and '--keys' not in a and '--wrapping-key' not in a
+    if '--source-execution-key' not in a or arg('--source-execution-key') not in ('retained', 'compromised'):
+        sys.stderr.write('control-plane-recovery: control-plane recovery refused: fenced restore requires --source-execution-key\n'); sys.exit(1)
     cfg = json.load(open(arg('--target-config')))
     for k in ('node_ca_cert_file', 'node_ca_key_file', 'execution_signing_key_file'):
         fd = os.open(cfg[k], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, b'fresh'); os.close(fd)
@@ -219,7 +221,7 @@ elif cmd == 'restore':
                'backup_manifest_sha256': st['manifest_sha256'], 'source_snapshot_at': '2026-12-13T02:45:01.123456Z',
                'source_external_origin': 'https://127.0.0.1:18443', 'target_external_origin': cfg['external_origin'], 'schema': 'public',
                'migrations': {'version': 78, 'plan_sha256': 'p' * 64}, 'keys': keys, 'source_keys': src,
-               'source_execution_key': 'retained',
+               'source_execution_key': st.get('receipt_source_execution_key', arg('--source-execution-key')),
                'artifacts': {'references': 0, 'verified': 0, 'logical_mib': 0, 'duration_ms': 1},
                'fencing': {'revoked_nodes': 1, 'revoked_auth_sessions': 3}, 'stages': [{'name': 'pg_restore', 'duration_ms': 900}],
                'total_ms': 1500}
@@ -451,6 +453,8 @@ class Text(unittest.TestCase):
         self.assertNotIn('keys.bundle', restore)
         self.assertNotIn('wrapping', restore)
         self.assertIn("'--mode', 'fenced'", restore)
+        self.assertIn("'--source-execution-key', 'retained'", restore)
+        self.assertNotIn('compromised', restore)
 
     def test_original_database_is_only_read(self):
         body = text('lw12-dr-restore.sh')
@@ -768,6 +772,8 @@ class Restore(unittest.TestCase):
         self.assertEqual(len(restore), 1)
         self.assertNotIn('keys.bundle', restore[0])
         self.assertNotIn('--publication-backend', restore[0])
+        self.assertIn(' --mode fenced --source-execution-key retained ', restore[0])
+        self.assertEqual(d['receipt']['source_execution_key'], 'retained')
         self.assertTrue(any(c.startswith('recovery verify-key-bundle') for c in calls))
         order = [c.split()[1] for c in calls if c.startswith('recovery ')]
         self.assertEqual(order, ['verify-key-bundle', 'verify-restore', 'restore'])
@@ -830,6 +836,7 @@ class Restore(unittest.TestCase):
     def test_receipt_and_probe_failures_fail_the_run(self):
         for cli, check in (({'same_keys': True}, 'fresh_keys'), ({'same_exec_key': True}, 'fresh_keys'),
                            ({'dropped': False}, 'verify_restore_dropped'),
+                           ({'receipt_source_execution_key': 'compromised'}, 'receipt_complete_fenced'),
                            ({'serve_probe': 'probe-source_keys'}, 'startup_refusals_all_refused'),
                            ({'serve_probe': 'probe-missing_receipt'}, 'startup_refusals_all_refused')):
             with self.subTest(cli=cli):
