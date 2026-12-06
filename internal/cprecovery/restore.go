@@ -442,7 +442,15 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("target_preflight")
-	secret, err := config.ReadSecret(cfg.DatabaseURLFile)
+	// With the SEC-07 role split the restore runs as the owner (migration)
+	// role: pg_restore --no-owner makes the restoring role the owner of
+	// every object, and the runtime role must own nothing. Its grants are
+	// written by the next `vmctl db migrate`.
+	urlFile := cfg.DatabaseURLFile
+	if cfg.RoleSplit() {
+		urlFile = cfg.MigrationDatabaseURLFile
+	}
+	secret, err := config.ReadSecret(urlFile)
 	if err != nil {
 		return r, refuse("target_preflight", "target database URL must be a protected private file")
 	}

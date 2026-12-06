@@ -81,7 +81,128 @@ off-host anchor yet (design questions Q1, Q2 and Q4), so the receipt reports
 - deleting the newest rows and resetting `audit_chain_head` to match is not detected.
 
 The triggers on the audit tables stop application bugs. They do not stop the database role
-that owns the tables (design Q12).
+that owns the tables, which can switch them off. Without the
+[database role split](#database-role-split) the control plane logs in as that role. With the
+split, the control plane's own credential can no longer change or remove an audit row; the
+owner role and a database superuser still can, and a writer who has either is what the MAC,
+checkpoints and anchors above are for.
+
+## Database role split
+
+Source: `migrations/runtime_role.go`, migration `0092`, `cmd/vmctl/db.go`,
+`cmd/control-plane/database_role.go`. Design: [audit log §3.5](../design/audit-log.md)
+(question Q12, decided yes by the owner, K8, 2026-12-05).
+
+With the split, two PostgreSQL roles share the control plane's database:
+
+| Role | Logs in from | Owns | May do |
+| --- | --- | --- | --- |
+| owner (migration) role, for example `agents_cloud_owner` | `migration_database_url_file`, read only by `vmctl db migrate` and `control-plane-recovery restore` | the database, its schema, every table, trigger and function | everything; applies the migrations |
+| runtime role, for example `agents_cloud_cp` | `database_url_file`, the control plane | nothing | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every other table and view; `SELECT, INSERT` on `audit_events`; `SELECT, UPDATE` on `audit_chain_head` (its trigger lets the head only move forward); `SELECT` on `schema_migrations` and `release_security_floor`; `USAGE` on the schema |
+
+The runtime role holds no `TRUNCATE`, `REFERENCES` or `TRIGGER` on any table and no `CREATE`
+on the schema. So the control plane's own credential, for example through SQL injection,
+cannot update, delete or truncate an audit row, cannot disable, drop or replace the audit
+triggers or their functions, cannot take ownership, and cannot set
+`session_replication_role` (a superuser setting that turns triggers off). It is not a
+superuser, so it also loses the file-read and program paths of design §3.1. There is no
+separate checkpoint or anchor writer yet: when signed checkpoints are built (design §3.1),
+the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. Until then
+`vmctl db migrate` refuses any `audit_*` table it has no rule for.
+
+### Set up
+
+1. As a database administrator (on a managed service, its administrative role), create the
+   two roles and a database the owner role owns. `<generated>` are two different
+   passwords; neither belongs in a shell history or a log:
+
+   ```sql
+   CREATE ROLE agents_cloud_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+   CREATE ROLE agents_cloud_cp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<generated>';
+   CREATE DATABASE agents_cloud TEMPLATE template0 ENCODING 'UTF8' OWNER agents_cloud_owner;
+   ```
+
+   The runtime role must not be a member of the owner role (even `WITH INHERIT FALSE`, since
+   `SET ROLE` would reach it), of `pg_read_server_files`, `pg_write_server_files` or
+   `pg_execute_server_program`, or of any superuser or `CREATEROLE` role, must not own the
+   database or hold `CREATE` on it, and must own no function in the schema. On PostgreSQL 15
+   or later it must not have `SET` on `session_replication_role`.
+2. Write the two URL files. `database_url_file` holds the runtime role's URL and is owned by
+   the control-plane account (`agents-cloud-cp`), mode `0600`, as before.
+   `migration_database_url_file` holds the owner role's URL and is owned by the account that
+   runs migrations, normally `root`, mode `0600`, in a directory the control-plane account
+   cannot enter. The control plane refuses to start if it can open that file.
+3. Add both keys to the control-plane configuration:
+
+   ```json
+   "database_runtime_role": "agents_cloud_cp",
+   "migration_database_url_file": "/root/agents-cloud/migration-database-url"
+   ```
+
+   Both or neither. The role name is a lower-case unquoted identifier.
+4. As the account that owns `migration_database_url_file`, run:
+
+   ```sh
+   vmctl db migrate --config /etc/agents-cloud/control-plane.json
+   ```
+
+   It applies every pending migration and the security-floor check
+   ([upgrade](upgrade.md#control-plane)) in one transaction as the owner role, and in the
+   same transaction grants and revokes the runtime role's privileges so that they equal the
+   table above. It prints one JSON line (`migrated_version`, `runtime_role`,
+   `security_floor`, `security_floor_raised`) and never a URL. Every statement is idempotent:
+   run it after every install, upgrade and restore. A refused role (a superuser, a member of
+   the owner or of a superuser role, a role that may create roles, `CREATE` on the database, a
+   function the runtime role owns, an audit trigger function without a pinned `search_path`
+   (migration `0092` pins it), a view over an audit table, a `SECURITY DEFINER`
+   function, an `audit_*` table without a rule, a relation the owner role does not own)
+   fails with `database runtime role refused: <reason>` and applies nothing.
+5. Start the control plane. With the split it **does not migrate**. In one read-only
+   transaction it checks that `database_url_file` logs in as `database_runtime_role`, that
+   the role passes the checks of step 1, and that it holds exactly the privileges above:
+   any extra privilege on an audit table, any `TRUNCATE`, `REFERENCES` or `TRIGGER`, or
+   `CREATE` on the schema (held directly or through `PUBLIC`) refuses the start with
+   `database runtime role refused: runtime role … holds …`, and a missing one with
+   `… lacks privileges (…); run vmctl db migrate`. It then requires the schema to be at
+   this release (`database schema is not current for this release; run vmctl db migrate`).
+   `vmctl bootstrap` with the split checks the schema the same way and never migrates.
+
+Without the split, nothing changes: the control plane and `vmctl bootstrap` migrate at start
+as before, and every control-plane start logs one line beginning `audit_role_split: off:`.
+
+`vmctl audit verify --config` uses `database_url_file`. The runtime role can append, so the
+verifier refuses it without `--allow-writer`; use the read-only role of
+[verifying the chain](#verifying-the-chain). Backups (`control-plane-recovery backup` and the
+scheduled job) read through `database_url_file`, which the runtime role can do. A restore
+logs in as the owner role; see
+[disaster recovery](../runbooks/disaster-recovery.md#managed-postgresql-role).
+
+### Moving an existing installation to the split
+
+Plan a short stop of the control plane. Take a backup first.
+
+1. Stop the control plane.
+2. As an administrator, create `agents_cloud_owner` as above and hand it everything the
+   current role owns in the control plane's database, including the database itself:
+
+   ```sql
+   -- connected to the control plane's database
+   REASSIGN OWNED BY <current_role> TO agents_cloud_owner;
+   ```
+
+   If `<current_role>` is the server's bootstrap superuser (for example `postgres` in
+   development Compose), do not reassign: create a new database as in step 1 of
+   [set up](#set-up) and move the data with a backup and restore
+   ([disaster recovery](../runbooks/disaster-recovery.md)) instead.
+3. If the current role is to become the runtime role, take away what it must not have:
+   `ALTER ROLE <current_role> NOSUPERUSER NOCREATEDB NOCREATEROLE;` and revoke any membership
+   listed in step 1. Otherwise create `agents_cloud_cp` and write its URL into
+   `database_url_file`.
+4. Write `migration_database_url_file` and the two configuration keys, run
+   `vmctl db migrate --config …` as its owner, and start the control plane.
+
+An older release refuses the two configuration keys (unknown fields). To roll back, remove
+them, point `database_url_file` at the owner role, and start the older control plane.
 
 ## Configuration
 
