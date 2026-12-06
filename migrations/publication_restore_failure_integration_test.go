@@ -22,7 +22,7 @@ func TestPublicationRestoreFailureMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := publicationRestoreFailureVersion
-	if int64(len(plan)) != Version || plan[v-1].version != int64(v) || plan[v-1].name != "publication_restore_failure" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(publicationRestoreFailureSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "publication_restore_failure" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(publicationRestoreFailureSQL))) || Version89SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version88SHA256 || Version88SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(sessionRecordRetentionSQL))) {

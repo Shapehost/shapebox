@@ -99,7 +99,7 @@ var Actions = map[string]Spec{
 	"template.register": {TargetKind: "template", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"artifact_policy_id": String, "vcpus": Int, "memory_mib": Int, "overhead_mib": Int, "disk_mib": Int, "snapshot_mib": Int, "network_mode": String, "runtime_profile_sha256": String}},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
-	"node.revoke": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int}},
+	"node.revoke": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String, "holders_withdrawn": Int, "checkpoint_hold_leak": String, "checkpoint_holds": Int, "checkpoint_hold_disk_mib": Int}},
 	// A typed maintenance-mode transition (design §2.2 node.maintenance.set):
 	// the platform administrator, both modes and the transition's sequence in
 	// node_maintenance_transitions. Leaving maintenance is a capacity change
