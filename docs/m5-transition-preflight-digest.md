@@ -19,7 +19,7 @@ plain regression test, not a known-defect test (review of PR #583). The re-run
 path is §5's `REV_S3` row.
 
 Review finding (test gap, no product defect): `TestCheckpointTransitionEveryGenerationField`
-(`checkpoint_transition_test.go:96`) does not pin a *valid* digest drift. It
+(`internal/hostruntime/checkpoint_transition_test.go:96`) does not pin a *valid* digest drift. It
 appends `x`, which makes the digest invalid, so `e.Valid()` rejects the
 evidence before the diff rule runs. A mutant that clears
 `PreflightPolicySHA256` in `ValidateCheckpointTransitionDiff` still passes
@@ -40,7 +40,7 @@ between `49a1a075` and `105693a6`. No lab access was used.
 **Confirmed.** The W5 author's hypothesis is right, with three additions:
 
 1. The same rule refuses at **I.3 and I.4 too**, not only at I.2. The CP
-   (`internal/machines/checkpoint_transition_preparation.go:115`), the node
+   (`internal/machines/checkpoint_transition_preparation.go:129`), the node
    CLI (`internal/nodeclient/checkpoint_transition_evidence.go:24`), and the
    signed launch command (`internal/hostruntime/checkpoint_transition_execution.go:31`)
    all call `ValidateCheckpointTransitionDiff`. A fix that ships only in a new
@@ -66,23 +66,23 @@ between `49a1a075` and `105693a6`. No lab access was used.
 | Step | Code | What happens |
 | --- | --- | --- |
 | Node CLI | `cmd/node-agent/checkpoint_transition_evidence.go:68` → `nodeclient/checkpoint_transition_evidence.go:14-27` → `localhelper/checkpoint_transition_evidence.go:68-82` | POSTs the selectors to `/v1/linux-runtime/transition-evidence` |
-| Client | `localhelper/client.go:88-89` | **Any** non-200 → `helper probe rejected`. `cmd/node-agent/main.go:56` prints `node agent failed: helper probe rejected` (= W5 `error.txt`) |
+| Client | `localhelper/client.go:88-89` | **Any** non-200 → `helper probe rejected`. `cmd/node-agent/main.go:64` prints `node agent failed: helper probe rejected` (= W5 `error.txt`) |
 | Handler | `localhelper/checkpoint_transition_evidence.go:19-67` | 404 if the helper is historical or has no policy observer (it has one, `server.go:70-79,122/129`); 400 bad request; 403 foreign node; **409 for every assembly error or `!q.Matches(e)`** (`:61-62`). Nothing is logged |
 | Assembly | `hostruntime/checkpoint_transition_evidence.go:47-141` | Lookup of the source and target captures (`:57-64`), signed acceptances, epochs, source time window (`:76-91`), environments (`:92-99`), then **`q.Matches(e)` (`:101`) → `ErrRecoveryRequired`** |
-| `Matches` | `checkpoint_transition_evidence.go:25-27` | `… && ValidateCheckpointTransitionDiff(q.Policy, e) == nil` |
-| Diff | `hostruntime/checkpoint_transition.go:95-126` | Requires the policy's helper pair (`:101`). Clears `HelperSHA256`, the cgroup device/inode (with `allow_cgroup_recreation`), `Artifacts.Helper` and `ResourceEnvelope.NodeExecutableSHA256` (`:110-120`). Then **`reflect.DeepEqual` of everything else (`:121`)**. `PreflightPolicySHA256` is not cleared. `checkpoint_transition_test.go:96` was meant to pin that its drift is rejected, but it tests only an invalid digest (see the review finding above) |
+| `Matches` | `internal/hostruntime/checkpoint_transition_evidence.go:25-27` | `… && ValidateCheckpointTransitionDiff(q.Policy, e) == nil` |
+| Diff | `hostruntime/checkpoint_transition.go:95-126` | Requires the policy's helper pair (`:101`). Clears `HelperSHA256`, the cgroup device/inode (with `allow_cgroup_recreation`), `Artifacts.Helper` and `ResourceEnvelope.NodeExecutableSHA256` (`:110-120`). Then **`reflect.DeepEqual` of everything else (`:121`)**. `PreflightPolicySHA256` is not cleared. `internal/hostruntime/checkpoint_transition_test.go:96` was meant to pin that its drift is rejected, but it tests only an invalid digest (see the review finding above) |
 
 The digest's origin:
 
 - `localhelper/server.go:48` loads `preflight.json` once, at helper start.
 - `:70-78` is the policy observer.
-- `localhelper/policy.go:32-54` hashes `{version 1, the whole installer.Config
+- `localhelper/policy.go:32-54` at `b9b748aa` hashes `{version 1, the whole installer.Config
   (Artifacts included), machine_id_hash, os, arch, kernel, filesystem,
   mount_id, data_device, data_inode, controllers}`.
-- `hostruntime/policy.go:12-27` stores that hash as
+- `hostruntime/policy.go:16-40` stores that hash as
   `HostGeneration.PreflightPolicySHA256` in every capture's root and lane
   generation, and in the fresh observations of `pins.revalidate`
-  (`checkpoint_transition_provenance.go:79-99`).
+  (`checkpoint_transition_provenance.go:84-119`).
 
 The handoff's rewrite: `scripts/lab/checkpoint_transition_handoff.py:4,181-189`
 (the path and the sha256 of the node-agent artifact), and the W4 seal payload
@@ -91,7 +91,7 @@ The handoff's rewrite: `scripts/lab/checkpoint_transition_handoff.py:4,181-189`
 ### 2.2 The W4 preflight bytes, reconstructed exactly
 
 The W4 report prints only file hashes. The installed file is serviceinstall's
-rewrite (`internal/serviceinstall/apply.go:382-400`: node-agent path → the
+rewrite (`internal/serviceinstall/apply.go:436-447`: node-agent path → the
 content-addressed release, `node_config_file` → the installed `node.json`,
 `MarshalIndent`) of the G3 tool's `installer_config`
 (`internal/m3teardown/testdata/install-m5-20261122/m5_lab02_install.py:1113-1116`).
@@ -119,7 +119,7 @@ not in the non-private evidence.
 | `ResourceEnvelope.NodeExecutableSHA256` | = `HelperSHA256` (`:146`), checked against the node process (`resource_envelope_linux.go:95`) | yes | cleared |
 | `CgroupDevice`/`CgroupInode` | the delegated helper cgroup | inode 90129 → 102477 | allowed (`allow_cgroup_recreation=true`) |
 | **`PreflightPolicySHA256`** | §2.1 | **yes** (the node-agent pin) | **must be equal → refusal** |
-| `ProfileSHA256`, `RuntimeProfile*` | `smoke-profile.json` + `helper.json`'s recovery state (`reboot_fence.go:10-15`, `profile.go:187`) | no (both are pinned and unchanged by the handoff) | equal |
+| `ProfileSHA256`, `RuntimeProfile*` | `smoke-profile.json` + `helper.json`'s recovery state (`reboot_fence.go:10-15`, `profile.go:196`) | no (both are pinned and unchanged by the handoff) | equal |
 | other `Artifacts` (firecracker, jailer, kernel, rootfs, data disk, initrd) | the profile | no | equal |
 | other `ResourceEnvelope` fields (policy, host bytes, fleet, reserve, cgroup limits) | `helper.json` + the unit `MemoryMax` values | no (the unit changes only `ExecStart`) | equal |
 | boot, machine, arch, kernel, CPU, workspace device/inode, filesystem | host | no | equal |
@@ -211,9 +211,9 @@ shape.
     capture. That is the same code and config, so it is equal. It also needs
     the 15-minute acceptance, which the driver already gates.
 - **I.3 (CP).**
-  - `transitionPolicyFresh` repeats the diff (`preparation.go:115`), so the
+  - `transitionPolicyFresh` repeats the diff (`machines/checkpoint_transition_preparation.go:115` at `b9b748aa`), so the
     **CP needs the fix**.
-  - `transitionQualificationsFresh` (`:133-160`) needs two things:
+  - `transitionQualificationsFresh` (`:134-159` at `b9b748aa`) needs two things:
     - the source qualification row with the exact source `host_generation`.
       No code deletes `node_qualifications` rows;
     - the Ready target row, with `POLICY_B`'s manifest equal to the target
@@ -221,12 +221,12 @@ shape.
   - The remaining checks are machine, checkpoint, ownership and retirement
     rows. W5 A.4 showed each one.
 - **I.4/I.5.**
-  - `TransitionResumeCommand` validity repeats the diff (`execution.go:31`),
-    and the proof binds the evidence hash (`:42`).
-  - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:154,213`).
+  - `TransitionResumeCommand` validity repeats the diff (`hostruntime/checkpoint_transition_execution.go:31` at `b9b748aa`),
+    and the proof binds the evidence hash (`:42` at `b9b748aa`).
+  - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:188,247`).
   - None of these compares any other field across the pair.
 - **Not on M5's path but the same rule.** `rebootGenerationComparable`
-  (`reboot_v3.go:124-140`) "clears exactly the fields that
+  (`internal/hostruntime/reboot_v3.go:124-140`) "clears exactly the fields that
   ValidateCheckpointTransitionDiff clears". A v3 reboot set that holds A2 and
   B2 generations is therefore `divergent` for the same reason. Any fix must
   move it in step.
@@ -257,7 +257,7 @@ What is not covered: a lab-observed digest. The capture files hold
   JSON may change only the node-agent artifact path/hash". The M5 runbook
   (H.1) and G7 then carried that over. The handoff's tests (Python, systemd)
   never run the validator. The validator's tests use one shared
-  `PreflightPolicySHA256` (`checkpoint_transition_test.go:26`). No report
+  `PreflightPolicySHA256` (`internal/hostruntime/checkpoint_transition_test.go:26`). No report
   before W5 shows transition evidence assembled in a lab.
 
 So full-digest equality was intended only as "the rest of the preflight is
@@ -394,7 +394,7 @@ literally, so it still changes the digest relative to the self pin.
 ### 6.2 What does not change
 
 `ValidateCheckpointTransitionDiff` (and its strict-equality test
-`checkpoint_transition_test.go:96`), the CP (I.3), the node CLI, the launch
+`internal/hostruntime/checkpoint_transition_test.go:96`), the CP (I.3), the node CLI, the launch
 check and `reboot_v3`'s `rebootGenerationComparable` are unchanged. A self
 re-pin A→B is invisible to the digest, but `HelperSHA256`, `Artifacts.Helper`
 and the envelope's node executable still change A→B, and the diff still

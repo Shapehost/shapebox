@@ -19,6 +19,8 @@ None of the node-agent or helper files cited below changed between
 `internal/hostruntime/network_pool_linux.go` (#557). Its lines are cited at
 `a10be53c`. No lab access was used.
 
+<!-- citations pinned at 49a1a075 -->
+
 ## 1. What was observed
 
 - **W5 close (08:32Z):** the node unit was active (PID 239980, `NRestarts=0`).
@@ -45,25 +47,25 @@ None of the node-agent or helper files cited below changed between
 3. `Heartbeat` (`:553`), which posts the heartbeat (`internal/nodeclient/client.go:710`)
    and only then runs `qualify` (`:715`).
 
-The process exits with status 1 (`exitStatus`, `main.go:43-57`) when that
+The process exits with status 1 (`exitStatus`, `cmd/node-agent/main.go:43-57`) when that
 iteration's error is neither:
 - a `QualificationDeferred` (`:556`; `qualificationHeartbeatError`,
-  `qualification.go:31-36`, which wraps every retryable error and only
+  `internal/nodeclient/qualification.go:31-36`, which wraps every retryable error and only
   `errQualificationExpired`), nor
-- `Retryable` (`:587`).
+- `Retryable` (`cmd/node-agent/main.go:587`).
 
 The exits that can fire during a renewal are below. The ones from the task
 brief that the code rules out are marked.
 
 | # | Path | Error printed (`node agent failed: …`) | Survives a restart? |
 | --- | --- | --- | --- |
-| H1 | the smoke returns a **clean but failed receipt**; `qualify` keeps it (`qualification.go:219-222`) and refuses it (`:224-225`) | `qualification smoke failed; retained receipt requires recovery` | **no**: every restart heartbeats, finds the retained receipt and exits the same way, until the challenge expires (the expiry check `:204` comes before the receipt check) |
-| H2 | the CP refuses `/v1/nodes/qualification/result` with a 4xx other than 429 (`client.go:564`, `qualification.go:228-229`) | `control-plane request failed` | no: each restart re-posts the retained receipt |
-| H3 | the generation changes between the node's probe and the smoke: the receipt commit's validation fails (`qualification.go:166`, receipt checks `:119-123`), then `prepareQualificationLocked` refuses (`:250-253`) | `invalid persisted qualification progress`, then `unresolved qualification on previous generation; recovery required` | no |
+| H1 | the smoke returns a **clean but failed receipt**; `qualify` keeps it (`internal/nodeclient/qualification.go:219-222`) and refuses it (`:224-225`) | `qualification smoke failed; retained receipt requires recovery` | **no**: every restart heartbeats, finds the retained receipt and exits the same way, until the challenge expires (the expiry check `:204` comes before the receipt check) |
+| H2 | the CP refuses `/v1/nodes/qualification/result` with a 4xx other than 429 (`internal/nodeclient/client.go:564`, `internal/nodeclient/qualification.go:228-229`) | `control-plane request failed` | no: each restart re-posts the retained receipt |
+| H3 | the generation changes between the node's probe and the smoke: the receipt commit's validation fails (`internal/nodeclient/qualification.go:166`, receipt checks `:119-123`), then `prepareQualificationLocked` refuses (`:250-253`) | `invalid persisted qualification progress`, then `unresolved qualification on previous generation; recovery required` | no |
 | H4 | a Go panic in any goroutine | `panic: …` / `fatal error: …`, exit status 2 | depends |
-| H5 | OOM kill under the node unit's `MemoryMax` (256 MiB, `MemorySwapMax=0`, `internal/serviceinstall/units.go:81-83`; `m5_lab02_install.py:230`) | none; systemd `killed by the OOM killer`, result `oom-kill` | depends |
+| H5 | OOM kill under the node unit's `MemoryMax` (256 MiB, `MemorySwapMax=0`, `internal/serviceinstall/units.go:81-83`; `scripts/lab/m5_lab02_install.py:230`) | none; systemd `killed by the OOM killer`, result `oom-kill` | depends |
 | — | revocation (#472): `node_revoked` → exit 77, `RestartPreventExitStatus` | `node revoked by control plane; stopping` | **ruled out**: CP `revoked_at` empty; 77 neither restarts nor fails the unit |
-| — | helper probe/relay errors, generation-probe errors (#471 coalescing), a smoke helper error (409, `localhelper/smoke.go:54-56`), an expired challenge | — | **never exit**: all are `Retryable` or `errQualificationExpired`, so `QualificationDeferred` (`client.go:686-692,714`; `qualification.go:205,209,217`) |
+| — | helper probe/relay errors, generation-probe errors (#471 coalescing), a smoke helper error (409, `localhelper/smoke.go:54-56`), an expired challenge | — | **never exit**: all are `Retryable` or `errQualificationExpired`, so `QualificationDeferred` (`internal/nodeclient/client.go:686-692,714`; `internal/nodeclient/qualification.go:205,209,217`) |
 | — | lane-journal ceiling, disk space, capture-retention prune (#554, `qualification_lane.go:216`) | — | **never exit** by themselves: a helper-side refusal is a 409, so retryable. A full or failing workspace can only reach the node as a failed storage or network probe inside a clean receipt, which is H1 |
 | — | the expired W5 transition policy `b48da138…` | — | **ruled out**: it expired at 12:56:04Z, after the crash, and no node path reads it |
 | — | rotation or enrollment failure, a start failure (credentials, `216/GROUP`) | — | **ruled out**: those come before the heartbeat, but the restart started at 10:13:52Z heartbeated at 10:13:53.87Z |
@@ -123,12 +125,12 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
    that pair:
    - The node keeps a receipt only from a 200 reply. Every helper error is a
      409 (`smoke.go:54-56`), which the node treats as retryable and does not
-     store (`qualification.go:215-218`).
+     store (`internal/nodeclient/qualification.go:215-218`).
    - The helper returns 200 with a receipt in two cases. One: the receipt is
      clean but `!ValidQualificationEvidence()`. Then it skips the capture
-     (`qualification_provenance.go:103-106`), and `run` has already written the
-     receipt (`journal.go:110-120`). Two: the receipt is valid **and** the
-     capture was written (`qualification_provenance.go:125-128`). The second
+     (`hostruntime/qualification_provenance.go:103-106`), and `run` has already written the
+     receipt (`hostruntime/journal.go:110-120`). Two: the receipt is valid **and** the
+     capture was written (`hostruntime/qualification_provenance.go:125-128`). The second
      case would have left a capture.
    - The generation is unchanged. The node's progress and the CP's
      `reported_generation` at 10:13:53Z are both `9d7c6363…`, the same as every
@@ -141,9 +143,9 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
    - `wget -T 2 http://example.com`;
    - `nc -w 1 1.1.1.1 443`
 
-   (`network_pool_linux.go:1177`, the same in `network_linux.go:316-324`). Any
+   (`network_pool_linux.go:1177` at `a10be53c`, the same in `hostruntime/network_linux.go:316-324`). Any
    one failure sets `network.failed_stage` and `success=false`
-   (`journal.go:110`). The whole smoke took 16.6 s at 09:58. A probe that fails
+   (`hostruntime/journal.go:110`). The whole smoke took 16.6 s at 09:58. A probe that fails
    early fits the shorter run that the 10:13:52Z start implies (about 10 s).
 
    **Follow-up (the release after REV_S3):** a smoke profile with
@@ -154,7 +156,7 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
 
    **Other sub-causes**, told apart by the receipt's fields:
    - `ErrGenerationConflict` folded into `runErr`
-     (`journal.go:104-106`): every evidence flag passes but `success=no`;
+     (`hostruntime/journal.go:104-106`): every evidence flag passes but `success=no`;
    - guest boot or VM state;
    - the storage probe;
    - a cgroup-limit mismatch.
@@ -181,7 +183,7 @@ handoff effect**:
   the node" (`internal/nodeclient/qualification_test.go:186-198`).
 - **Untested.** No test drives `run` or `Heartbeat` with a failed receipt.
 - **Same pattern elsewhere.** The other "explicit recovery" refusals,
-  `qualification.go:247,252`, and an invalid persisted progress, are fatal in
+  `internal/nodeclient/qualification.go:247,252`, and an invalid persisted progress, are fatal in
   the same way.
 
 **Consequences:**
@@ -195,7 +197,7 @@ handoff effect**:
 - **For M-B route 2.** This is a code-derived prediction; confirm the
   journal first.
   - Since 10:17:44Z the challenge is expired, and `qualify` checks the expiry
-    before the retained receipt (`qualification.go:204` before `:224`).
+    before the retained receipt (`internal/nodeclient/qualification.go:204` before `:224`).
   - So after `systemctl reset-failed` and `start`, the agent should stay up,
     deferred ("Heartbeat accepted; qualification unavailable or awaiting
     recovery …" every 30 s), rather than crash again.

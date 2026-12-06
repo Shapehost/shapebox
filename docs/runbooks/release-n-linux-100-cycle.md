@@ -29,7 +29,7 @@ cleanup priority (#161, `4288d6d4`).
 | Register row | Result on a pass | Evidence that closes it |
 | --- | --- | --- |
 | [CKP-30](../security/findings-register.md#ckp-30) | **closes**: retention qualified in a fresh 100-cycle run | 100 verified cycles; `linux_product_candidate.helper_exec_budget` with remaining capacity > 0 for each owner at the end; the CLI request-file count below 1,024 throughout ([E.2](#e2-progress-observation-read-only)) |
-| [CKP-31](../security/findings-register.md#ckp-31) | **closes**: installed acceptance of #161 cleanup priority | `passed: true`, `cleanup_verified: true`, and `managed_checkpoint.reservations_released: true`, which the fixture sets only after it asserted, **inside the fixture schema before teardown**, that no machine or checkpoint hold is unreleased (`scripts/lab/managed_checkpoint_fixture.py:250`, `:257`, `:259`) |
+| [CKP-31](../security/findings-register.md#ckp-31) | **closes**: installed acceptance of #161 cleanup priority | `passed: true`, `cleanup_verified: true`, and `managed_checkpoint.reservations_released: true`, which the fixture sets only after it asserted, **inside the fixture schema before teardown**, that no machine or checkpoint hold is unreleased (`scripts/lab/managed_checkpoint_fixture.py:342`, `:349`, `:351`) |
 | M0-09 (tracker, not a register row) | **part** only: nested-host Linux lifecycle cycles with persistent data and process assertions on release N | dedicated-host cycles stay with LW18 |
 | CKP-34 | nothing | network half (H-WIT) |
 
@@ -208,7 +208,7 @@ The launcher returns when the QGA handle exits. Pass, all of:
 - `/var/lib/agents-cloud/reports/<id>/result.json` (`scripts/lab/service_split_smoke.py:597`, `:2075`):
   `linux_product_candidate.managed_checkpoint.completed: true`, `cycles` a list of
   exactly 100, `same_ram_process_all_resumes: true`, `reservations_released: true`,
-  `artifacts_removed: true` (`scripts/lab/managed_checkpoint_fixture.py:259`);
+  `artifacts_removed: true` (`scripts/lab/managed_checkpoint_fixture.py:351`);
 - `binary_sha256` equal to release N's manifest values;
 - the bundle re-hashed unchanged after the run (the launcher does this);
 - `observe-state.sh` after: no installation path, no account, forwarding `0`,
