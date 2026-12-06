@@ -471,7 +471,7 @@ under conditions the planner can check:
 
 Together these make an **E** attribution. That is the by-name removal rule LNX-18 leaves to
 a human ("by-name removal rule under the owner lock with the dead-helper proof and no
-surviving helper child"). So T7 implements it only after Q2. The better fix is LNX-18
+surviving helper child"). So T7 implements it only after Q2 (decided 2026-12-05, §8). The better fix is LNX-18
 option (a): record an identity intent before `netns add`. New creates would then carry **K**
 attribution, and §5 would apply only to hosts that already have the window. The interrupted
 intent stays the only record of the operation, and the teardown archives it with the
@@ -518,6 +518,13 @@ Items marked **[security design]** decide security properties. The others are op
 2. **[security design] LNX-18 by-name rule.** Accept the §5 conditions with an operator
    evidence record for hosts that already have the window? Or require LNX-18 option (a)
    first and leave such hosts fenced? Is condition 5 acceptable as an attestation?
+   **Decided 2026-12-05 (decisions brief N3): both.** Option (a) for new creates, and the
+   §5 conditions with an operator evidence record for hosts that already have the window;
+   condition 5 is accepted as an attestation. The helper's explicit recovery implements the
+   rule in [#865](https://github.com/ccycv/agents-cloud/pull/865)
+   ([LNX-01 doc](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)): the
+   record is `UnpinnedCreateEvidence`, drafted read-only by
+   `vmctl node runtime-recover-evidence`. T7 can bind the same record into a plan.
 3. **The account.** The installer never creates `agents-cloud` 61002, yet d03 and m3 removed
    it. Should teardown retain it (proposed), remove it behind a flag, or never touch it?
 4. **[security design] CP reachability.** Must `teardown-plan` bind a CP readiness statement

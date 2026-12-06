@@ -37,6 +37,12 @@ type RecoveryReceipt struct {
 	CleanupVerified bool             `json:"cleanup_verified"`
 	DisksPreserved  bool             `json:"disks_preserved"`
 	Status          PersistentStatus `json:"status"`
+	// Attribution and AttributionSHA256 name the N3 rule (LNX-18 option (a)
+	// or (b)) under which an interrupted create's unpinned kernel objects
+	// were removed, and the record it rests on. Absent on every other
+	// receipt, so older receipts keep their exact bytes.
+	Attribution       string `json:"attribution,omitempty"`
+	AttributionSHA256 string `json:"attribution_sha256,omitempty"`
 }
 
 // RecoveryCauseInterruptedCreate is the cause of a receipt that retired a
@@ -49,11 +55,20 @@ func (r RecoveryReceipt) Valid() bool {
 	base := r.Version == 1 && r.Scope == "persistent_linux_recovery" && r.RecoveryRequest.Valid() && digestPattern.MatchString(r.ProfileSHA256) && ownershipTime(r.RecoveredAtUTC) && r.CleanupVerified && r.DisksPreserved && r.Status.ValidObservation() && r.Status.State == "stopped" && r.Status.OperationID == r.OperationID && r.Status.CommandSHA256 == r.CommandSHA256 && r.Status.ProfileSHA256 == r.ProfileSHA256 && r.Status.StoppedAt != nil && r.Status.StoppedAt.Equal(r.RecoveredAtUTC)
 	switch r.Cause {
 	case "helper_owner_lost":
-		return base && digestPattern.MatchString(r.PreparedSHA256) && r.Status.StartedSuccessfully()
+		return base && r.Attribution == "" && r.AttributionSHA256 == "" && digestPattern.MatchString(r.PreparedSHA256) && r.Status.StartedSuccessfully()
 	case RecoveryCauseInterruptedCreate:
-		return base && (r.PreparedSHA256 == "" || digestPattern.MatchString(r.PreparedSHA256)) && !r.Status.StartedSuccessfully()
+		return base && validInterruptedAttribution(r.PreparedSHA256, r.Attribution, r.AttributionSHA256) && (r.PreparedSHA256 == "" || digestPattern.MatchString(r.PreparedSHA256)) && !r.Status.StartedSuccessfully()
 	}
 	return false
+}
+
+// validInterruptedAttribution: an N3 attribution exists only for a create
+// that died before its prepared record (LNX-18), and names its record.
+func validInterruptedAttribution(prepared, kind, digest string) bool {
+	if kind == "" {
+		return digest == ""
+	}
+	return prepared == "" && (kind == AttributionKernelIntent || kind == AttributionOperatorEvidence) && digestPattern.MatchString(digest)
 }
 
 type persistentRecoveryIntent struct {
@@ -62,6 +77,9 @@ type persistentRecoveryIntent struct {
 	RecoveryRequest
 	ProfileSHA256  string `json:"profile_sha256"`
 	PreparedSHA256 string `json:"prepared_sha256"`
+	// As in RecoveryReceipt: the N3 attribution an LNX-18 recovery binds.
+	Attribution       string `json:"attribution,omitempty"`
+	AttributionSHA256 string `json:"attribution_sha256,omitempty"`
 }
 type persistentRecoveryProof func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error
 
@@ -73,13 +91,20 @@ type persistentRecoveryProof func(context.Context, Profile, PersistentOwnership,
 // proofs of recoverStopped for a prepared start, with launched nil when the
 // start died before its launched record: the pinned cgroup must then be empty
 // or gone, which proves that no spawned process survives.
+//
+// unpinned is the N3 proof of the LNX-18 window (a create that died between
+// its network namespace and its prepared record): under an attribution
+// (interrupted_create_n3.go) it validates every object of the window by its
+// derived name (drain false) or removes them and releases the network claim
+// (drain true). nil refuses every attributed recovery.
 type interruptedStartProofs struct {
 	absent            func(context.Context, Profile, string) error
 	validate, cleanup func(context.Context, Profile, PersistentOwnership, *LaunchedOwnership) error
+	unpinned          func(context.Context, Profile, string, unpinnedAttribution, bool) error
 }
 
 func (m *PersistentManager) RecoverStopped(ctx context.Context, r RecoveryRequest) (RecoveryReceipt, error) {
-	return m.recoverStoppedWith(ctx, r, validatePersistentRecoveryResources, recoverPersistentResources, &interruptedStartProofs{interruptedStartAbsent, validateInterruptedStartResources, recoverInterruptedStartResources})
+	return m.recoverStoppedWith(ctx, r, validatePersistentRecoveryResources, recoverPersistentResources, &interruptedStartProofs{absent: interruptedStartAbsent, validate: validateInterruptedStartResources, cleanup: recoverInterruptedStartResources, unpinned: interruptedUnpinnedResources})
 }
 
 // recoverStopped retires only a start that published its started record; an
@@ -108,6 +133,16 @@ func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRe
 		return zero, e
 	}
 	defer lock.Close()
+	// N3, LNX-19: a zero-length start intent fences history for every owner
+	// on the host; the rule discards it before history is read.
+	if interrupted != nil {
+		if handled, e := m.discardEmptyStartIntent(ctx, r, interrupted.absent); handled {
+			return zero, e
+		}
+	}
+	if e = discardUnpublishedRecoveredStop(m.p.Workspace, r); e != nil {
+		return zero, e
+	}
 	history, e := m.historyForRecovery(r.OperationID)
 	if e != nil {
 		return zero, e
@@ -171,6 +206,9 @@ func (m *PersistentManager) recoverStoppedWith(ctx context.Context, r RecoveryRe
 	}
 	defer work.Close()
 	defer journal.Close()
+	if e = discardUncommittedRecovery(journal, r.OperationID); e != nil {
+		return zero, e
+	}
 	expected := persistentRecoveryIntent{Version: 1, Scope: "persistent_linux_recovery_intent", RecoveryRequest: r, ProfileSHA256: started.ProfileSHA256, PreparedSHA256: hash}
 	name := r.OperationID + ".intent.json"
 	var existing persistentRecoveryIntent
@@ -272,6 +310,110 @@ func publishRecoveredStopped(dir, id string, status PersistentStatus) error {
 	return writeExclusive(dir, id+".stopped.json", status)
 }
 
+// recoveryUncommitted reports a zero-length record in its only safe form.
+// Any other unsafe inode is refused; a missing one is not zero-length.
+func recoveryUncommitted(dir *os.File, name string) (bool, error) {
+	var st unix.Stat_t
+	e := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if e == unix.ENOENT {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	if st.Size != 0 {
+		return false, nil
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != 0 || st.Nlink != 1 {
+		return false, ErrRecoveryRequired
+	}
+	return true, nil
+}
+
+// discardUncommittedRecovery unlinks the operation's zero-length recovery
+// intent or receipt before a replay reads them. Neither committed: the
+// intent precedes every mutation of its recovery, and the receipt precedes
+// the stopped publication, so a replay that writes them again repeats only
+// idempotent proofs and drains. Found by the N3 crash-at-each-step tests:
+// before this, a kill inside either write fenced the owner for good. Called
+// with the manager mutex and the owner lock held.
+func discardUncommittedRecovery(journal *os.File, id string) error {
+	for _, name := range []string{id + ".intent.json", id + ".receipt.json"} {
+		zero, e := recoveryUncommitted(journal, name)
+		if e != nil {
+			return e
+		}
+		if !zero {
+			continue
+		}
+		if e = durableNamespace("unlink", "recovery-uncommitted:"+name, func() error { return unix.Unlinkat(int(journal.Fd()), name, 0) }); e != nil {
+			return e
+		}
+		if e = durableSyncDirFile(journal, "recovery-uncommitted:"+name); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// discardUnpublishedRecoveredStop: a kill inside publishRecoveredStopped's
+// write leaves persistent/<id>.stopped.json zero-length, which fences history.
+// When this request's receipt is committed, that record's exact bytes are the
+// receipt's status, so nothing was lost: the zero-length record is unlinked
+// under the owner lock and the replay below proves the resources gone again
+// and publishes it (the receipt-gap path). Without a committed receipt of this
+// request (for example failedCleanStart's own terminal) it stays refused.
+// Found by the N3 crash-at-each-step tests; it applies to every recovery.
+func discardUnpublishedRecoveredStop(workspace string, r RecoveryRequest) error {
+	// The record is inspected and unlinked through one descriptor of the
+	// lifecycle directory (SEC-86), and its inode is re-checked before the
+	// unlink.
+	fd, e := unix.Open(filepath.Join(workspace, "persistent"), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e == unix.ENOENT {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	defer unix.Close(fd)
+	name := r.OperationID + ".stopped.json"
+	var st unix.Stat_t
+	e = unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if e == unix.ENOENT {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if st.Size != 0 {
+		return nil
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 {
+		return ErrRecoveryRequired
+	}
+	if _, e = os.Lstat(filepath.Join(workspace, "persistent-recovery")); e != nil {
+		return ErrRecoveryRequired
+	}
+	work, journal, e := recoveryDir(workspace)
+	if e != nil {
+		return e
+	}
+	defer work.Close()
+	defer journal.Close()
+	var receipt RecoveryReceipt
+	if e = ownershipRead(journal, r.OperationID+".receipt.json", &receipt); e != nil || !receipt.Valid() || receipt.RecoveryRequest != r {
+		return ErrRecoveryRequired
+	}
+	var again unix.Stat_t
+	if e = unix.Fstatat(fd, name, &again, unix.AT_SYMLINK_NOFOLLOW); e != nil || again.Dev != st.Dev || again.Ino != st.Ino || again.Size != 0 || again.Nlink != 1 {
+		return ErrRecoveryRequired
+	}
+	if e = durableNamespace("unlink", "recovery-unpublished:"+name, func() error { return unix.Unlinkat(fd, name, 0) }); e != nil {
+		return e
+	}
+	return durableSyncDir(fd, "recovery-unpublished:persistent")
+}
+
 // Separate namespace keeps existing lifecycle/history grammars unchanged.
 func recoveryDir(workspace string) (*os.File, *os.File, error) {
 	fd, e := unix.Open(workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -316,6 +458,14 @@ func recoveryDir(workspace string) (*os.File, *os.File, error) {
 			return bad(ErrRecoveryRequired)
 		}
 		// Validate every sibling's safe inode and canonical JSON, even on replay.
+		// A zero-length record never committed (ownershipWrite's poisoned
+		// form, or a kill inside it): recoveryUncommitted discards it on its
+		// own operation's replay.
+		if zero, e := recoveryUncommitted(dir, n); e != nil {
+			return bad(e)
+		} else if zero {
+			continue
+		}
 		var raw json.RawMessage
 		if e = ownershipRead(dir, n, &raw); e != nil {
 			return bad(e)

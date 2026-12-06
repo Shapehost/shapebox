@@ -628,3 +628,48 @@ func TestRebootInventoryCompletedRestartRetiredSource(t *testing.T) {
 		t.Fatal("incomplete source retirement accepted")
 	}
 }
+
+// TestRebootInventoryKernelIntent (N3, LNX-18 (a)): a fresh create's
+// kernel intent is accepted only as history bound to its prepared record:
+// the same helper, boot and work directory, before preparation. Anything
+// else, and an interrupted create's intent with no prepared record, refuses.
+func TestRebootInventoryKernelIntent(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		mutate func(*CreateKernelIntent)
+		ok     bool
+	}{
+		{"bound", func(*CreateKernelIntent) {}, true},
+		{"other-helper", func(k *CreateKernelIntent) { k.Helper.StartTicks++ }, false},
+		{"other-boot", func(k *CreateKernelIntent) { k.BootID = "00000000-0000-4000-8000-000000000000" }, false},
+		{"other-work", func(k *CreateKernelIntent) { k.Work.Inode++ }, false},
+		{"other-command", func(k *CreateKernelIntent) { k.CommandSHA256 = strings.Repeat("9", 64) }, false},
+		{"other-profile", func(k *CreateKernelIntent) { k.ProfileSHA256 = strings.Repeat("9", 64) }, false},
+		{"after-preparation", func(k *CreateKernelIntent) { k.IntendedAtUTC = k.IntendedAtUTC.Add(time.Hour) }, false},
+		{"other-operation", func(k *CreateKernelIntent) { k.OperationID = strings.Repeat("7", 32) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			id := strings.Repeat("a", 32)
+			prepared := add(id, id, 65536)
+			q.Owners = []RecoveryOwnerClaim{{id, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+			before, e := InspectRecoveryInventory(context.Background(), q)
+			if e != nil {
+				t.Fatal(e)
+			}
+			k := CreateKernelIntent{Version: 1, Scope: "persistent_linux_kernel_intent", OperationID: id, CommandSHA256: prepared.CommandSHA256, ProfileSHA256: prepared.ProfileSHA256, NetworkMode: prepared.NetworkMode, BootID: prepared.BootID, Helper: prepared.Helper, Work: prepared.Work, IntendedAtUTC: prepared.PreparedAtUTC.Add(-time.Second)}
+			c.mutate(&k)
+			inventoryJSON(t, q.FleetProfile.Workspace, "fleet/"+id+"/persistent-ownership/"+id+createKernelIntentSuffix, k)
+			graph, e := InspectRecoveryInventory(context.Background(), q)
+			if c.ok {
+				if e != nil || len(graph.Nodes) != len(before.Nodes)+1 {
+					t.Fatal("bound kernel intent refused", e)
+				}
+				return
+			}
+			if e == nil {
+				t.Fatal("unbound kernel intent accepted")
+			}
+		})
+	}
+}

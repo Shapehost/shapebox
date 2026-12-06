@@ -743,6 +743,32 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	if e := s.inspectOrdinaryResumes(q, owner, routes, resumes, suspends, suspended, prepared, launched, resumed, exited, history, ordinary); e != nil {
 		return e
 	}
+	// N3, LNX-18 (a): a fresh create's kernel intent is history of exactly
+	// one start of this owner, bound to its prepared record or, for a start
+	// that failed cleanly before it, to that start's never-started terminal.
+	// An interrupted create's kernel intent stays unconsumed and refuses.
+	for name := range s.files {
+		leaf := strings.TrimPrefix(name, base+"persistent-ownership/")
+		if leaf == name || strings.Contains(leaf, "/") || !strings.HasSuffix(leaf, createKernelIntentSuffix) {
+			continue
+		}
+		var k CreateKernelIntent
+		if e := s.consume(name, "ownership", owner.OwnerOperationID, &k); e != nil {
+			return e
+		}
+		route, ok := routes[k.OperationID]
+		if !ok || route.Owner != owner.OwnerOperationID || leaf != k.OperationID+createKernelIntentSuffix || k.Validate() != nil || k.CommandSHA256 != route.CommandSHA256 || k.ProfileSHA256 != owner.ProfileSHA256 || k.NetworkMode != owner.NetworkMode || k.BootID != q.OldGeneration.BootID {
+			return inventoryFailure("kernel intent provenance")
+		}
+		if p, ok := prepared[k.OperationID]; ok {
+			if p.Helper != k.Helper || p.BootID != k.BootID || p.Work != k.Work || p.PreparedAtUTC.Before(k.IntendedAtUTC) {
+				return inventoryFailure("kernel intent identity")
+			}
+		} else if stopped, ok := stops[k.OperationID]; !ok || stopped.StartedSuccessfully() || stopped.StartedAt.After(k.IntendedAtUTC) {
+			return inventoryFailure("kernel intent without its start")
+		}
+		s.edge("command_parent", name, s.routePath(k.OperationID))
+	}
 	for id, value := range launched {
 		p, ok := prepared[id]
 		if !ok || value.Validate(p) != nil {

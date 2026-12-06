@@ -85,7 +85,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 ### 1.1 What `service-apply` does and why it refuses existing paths
 
 `vmctl node service-plan --config C --output P` builds a plan, and `vmctl node service-apply
---plan P` applies it (`cmd/vmctl/main.go:52`, `cmd/vmctl/services.go:38-70`). `BuildPlan`
+--plan P` applies it (`cmd/vmctl/main.go:55`, `cmd/vmctl/services.go:38-70`). `BuildPlan`
 pins every input by SHA-256, observes the host and runs the upgrade preflight
 (`internal/serviceinstall/plan.go:116-226`). The digest covers the whole plan
 (`internal/serviceinstall/plan.go:227`). The single executable is installed content-addressed at
@@ -1190,7 +1190,7 @@ nor a new release.
 | `ServeHistoricalRecovery` loads its own copy once | `internal/localhelper/historical_recovery.go:51` |
 | Runtime trust is decoded strictly: an unknown field, trailing bytes or an invalid key refuses | `internal/localhelper/runtime.go:104-121`; `:53-68` |
 | The verifier is chosen by the grant's `key_id`; an unknown `key_id` falls back to the current key, which then refuses | `internal/localhelper/runtime.go:44-51` |
-| The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:427`; `internal/localhelper/operator_recovery.go:52`, `:56`, `:84` |
+| The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:427`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
 | The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:64`, `:73-74`; `internal/serviceinstall/apply.go:365-366`, `:375-376`, `:484`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
 | The CP strictly checks only `host_generation_sha256` and `host_stack` and stores the rest raw, within 16 KiB. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:325`, `:333-339`, `:342-346`, `:370` |
@@ -1384,7 +1384,7 @@ with an empty list. Anything else needs the class (ii) restart path.
 
 **Root-only reload path.** The K4 helper opens a second root socket beside the
 operator-recovery socket, built the same way: owned by root, mode 0600, and served only to
-UID 0 (`internal/localhelper/operator_recovery.go:52`, `:56`, `:84`). It has three typed requests,
+UID 0 (`internal/localhelper/operator_recovery.go:57`, `:61`, `:89`). It has three typed requests,
 each decoded strictly:
 
 - `trust-check {path, sha256, from_sha256}`: the helper reads the candidate through

@@ -20,7 +20,7 @@ Base: `codex/network-retention-integration` at `65500b6f`. Sources:
   expiry (`internal/localhelper/runtime_checkpoint.go`, case `"suspend"`).
 - **The snapshot create.** Since #784, `PUT /snapshot/create` has its own bound,
   `SnapshotCreateTimeout` (60 s, `internal/vmm/firecracker/client.go:55`). Before #784 it shared the
-  2 s per-call bound of every persistent session (`internal/hostruntime/persistent_linux.go:310`,
+  2 s per-call bound of every persistent session (`internal/hostruntime/persistent_linux.go:323`,
   in place since `44513466`, 7 November). The caller's context still applies, so the 30 s grant is
   the bound that binds.
 - **Everything else in the grant.** The same 30 s also covers:
