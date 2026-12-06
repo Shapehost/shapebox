@@ -420,3 +420,106 @@ func TestSEC90HelperWritersCloseDescriptors(t *testing.T) {
 		})
 	}
 }
+
+// sec90ReplayWriter is a guest exec or guest file whose intent is durable
+// and whose result is missing: every call takes the replay branch, which
+// publishes the "intent_without_result" result below the journal
+// descriptor. The fixture removes that result (through the genuine
+// directory) before and after each call, so every call publishes it again.
+func sec90ReplayWriter(t *testing.T, root, journal, intent, result string, control func() error, replay func() (string, string, error)) hostpathtest.Record {
+	t.Helper()
+	if err := control(); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, journal)
+	genuine := sec90Genuine(t, dir)
+	sec90Collect(genuine, result, strings.TrimSuffix(result, ".result.json")+".terminal.json")
+	if _, err := os.Lstat(filepath.Join(dir, intent)); err != nil {
+		t.Fatalf("control intent: %v", err)
+	}
+	return hostpathtest.Record{Root: root, Target: filepath.Join(dir, intent), Refused: sec65Recovery, Writes: true, Read: func() error {
+		sec90Collect(genuine, result)
+		defer sec90Collect(genuine, result)
+		status, code, err := replay()
+		if err == nil && (status != "unknown" || code != "intent_without_result") {
+			return fmt.Errorf("replay %s %s", status, code)
+		}
+		return err
+	}}
+}
+
+func sec90GuestExecReplayWriter(t *testing.T) hostpathtest.Record {
+	root := hostpathtest.NewRoot(t)
+	_, _, c, exec := sec90ExecManager(t, root)
+	return sec90ReplayWriter(t, root, "guest-exec", c.ExecID+".intent.json", c.ExecID+".result.json", func() error {
+		r, err := exec(c)
+		if err == nil && r.Status != "completed" {
+			err = fmt.Errorf("control exec %s", r.Status)
+		}
+		return err
+	}, func() (string, string, error) {
+		r, err := exec(c)
+		return r.Status, r.ErrorCode, err
+	})
+}
+
+func sec90GuestFileReplayWriter(t *testing.T) hostpathtest.Record {
+	root := hostpathtest.NewRoot(t)
+	m, _, c, s := fileFixture(t)
+	m.p.Workspace = root
+	lock, err := persistentLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.lock = lock
+	t.Cleanup(func() { lock.Close() })
+	file := func() (string, string, error) {
+		r, err := m.File(context.Background(), c, fileGrant(t, c, s), s.PublicKey())
+		return r.Status, r.ErrorCode, err
+	}
+	return sec90ReplayWriter(t, root, "guest-files", c.FileID+".intent.json", c.FileID+".result.json", func() error {
+		status, _, err := file()
+		if err == nil && status != "completed" {
+			err = fmt.Errorf("control file %s", status)
+		}
+		return err
+	}, file)
+}
+
+// SEC-90 review (rv979): the replay branch of Exec and File publishes its
+// "intent_without_result" result below the journal descriptor too; a
+// result written there by path lands in the copy when the workspace or the
+// journal is exchanged.
+func TestSEC90AncestorAndRootRacesAgainstHelperReplayWriters(t *testing.T) {
+	hostpathtest.RunAncestorRaces(t, []hostpathtest.Reader{
+		{Name: "guest-exec-replay", NeedsRoot: true, Build: sec90GuestExecReplayWriter},
+		{Name: "guest-file-replay", NeedsRoot: true, Build: sec90GuestFileReplayWriter},
+	}, nil)
+}
+
+// SEC-90 review (rv979): writeExclusiveAt, the create of every helper
+// record below a journal descriptor, never replaces a record or follows a
+// symlink planted at the record's name: it refuses with EEXIST and the
+// existing record keeps its bytes.
+func TestSEC90WriteExclusiveAtNeverReplaces(t *testing.T) {
+	path := t.TempDir()
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err = writeExclusiveAt(dir, "r.json", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink("r.json", filepath.Join(path, "s.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"r.json", "s.json"} {
+		if err = writeExclusiveAt(dir, name, 2); !errors.Is(err, unix.EEXIST) {
+			t.Errorf("%s: %v, want EEXIST", name, err)
+		}
+		if raw, err := os.ReadFile(filepath.Join(path, "r.json")); err != nil || string(raw) != "1" {
+			t.Errorf("%s: the record became %q (%v)", name, raw, err)
+		}
+	}
+}
