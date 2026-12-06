@@ -822,3 +822,41 @@ func TestPTYCrashingAgentHelper(t *testing.T) {
 	}
 	select {} // until SIGKILL
 }
+
+// Drain never claims a live scope is empty, and the freeze fallback always
+// thaws what it froze (a cgroup left frozen would hold any later member).
+func TestPTYScopeDrainReportsLiveScopeAndFreezeThaws(t *testing.T) {
+	m := ptyScopedManager(t)
+	c := ptyTestOpen(t, m, ptySpec())
+	s := m.sessions[c.identity.SessionID]
+	start := time.Now()
+	if err := s.scope.drain(start.Add(50 * time.Millisecond)); err == nil {
+		t.Fatal("drain reported a scope with a live shell as empty")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("drain not bounded by its deadline: %v", took)
+	}
+	nested := filepath.Join(ptyParentDir(m), s.scope.name, "thaw-check")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(nested)
+	fd, err := unix.Open(nested, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = freezeKill(fd, time.Now().Add(time.Second))
+	unix.Close(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(nested, "cgroup.freeze")); err != nil || strings.TrimSpace(string(raw)) != "0" {
+		t.Fatalf("freeze fallback left the cgroup frozen: %q %v", raw, err)
+	}
+	if !ptyAlive(s.cmd.Process.Pid) {
+		t.Fatal("drain or a sibling freeze touched the live shell")
+	}
+	if err := os.Remove(nested); err != nil {
+		t.Fatal(err)
+	}
+}
