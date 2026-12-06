@@ -6974,8 +6974,12 @@ checked against the W6 report's step-15 table:
   (every value; the 21 targets and the two verified images pinned by
   digests computed by script from `receipt.json`; the exact rows; the
   console tail a target and no removal), `TestTeardownsAndLookup` (W6 now
-  filled, with its exact rows), the payload tests (`test_m5_lab02_purge.py`:
-  W6's values, anchors, bound command and observation with the kept tail).
+  filled, with its exact rows), the end-to-end on the archive r4's own
+  success-path code wrote (`success`: r4's success fixture is the
+  `m5-20261204` install with the console tail), bound with `W6`'s removal
+  set and kept names verbatim (the nine removed, the tail kept unchanged),
+  and the payload tests (`test_m5_lab02_purge.py`: W6's values, anchors,
+  bound command and observation with the kept tail).
 - **Pins PR after merge:** rebuild `lab-m5-purge` twice from the merge
   (L.2), fill `PURGE_SHA` and the six rows, set `AWAITING` false, as #892
   did for `m-d`. Then part L (`T9=w6`), one run.

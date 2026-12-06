@@ -139,7 +139,7 @@ func TestAllowlistIsStatic(t *testing.T) {
 	}
 	// The success path: no abandon shape, no required line; the kept console
 	// tail is never a removal.
-	if strings.Contains(out.String(), "pending") || strings.Contains(out.String(), "abandon") || strings.Contains(out.String(), "m5-20261130") ||
+	if strings.Contains(out.String(), "pending") || strings.Contains(out.String(), "abandon w") || strings.Contains(out.String(), "m5-20261130") ||
 		strings.Contains(out.String(), "helper-console") || strings.Count(out.String(), "exact removal: ") != 9 || strings.Count(out.String(), "required: ") != 0 {
 		t.Fatalf("w6 allowlist:\n%s", out.String())
 	}

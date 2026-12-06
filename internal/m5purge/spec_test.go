@@ -1073,9 +1073,17 @@ func TestPrintAllowlistW6(t *testing.T) {
 	defer m3teardown.Use(m3teardown.Current)
 	PrintAllowlist(&b, W6)
 	out := b.String()
-	if strings.Contains(out, "pending") || strings.Contains(out, "binding:") || !strings.Contains(out, "input: r4 teardown (success path)") ||
-		!strings.Contains(out, "remove: node-identity: ") || strings.Count(out, "exact removal: ") != 9 || strings.Contains(out, "helper-console") ||
-		strings.Contains(out, "required: ") || strings.Contains(out, "accept-loss") {
-		t.Fatal(out)
+	for _, absent := range []string{"pending", "binding:", "helper-console", "required: ", "accept-loss", "abandon w"} {
+		if strings.Contains(out, absent) {
+			t.Fatalf("W6 allowlist holds %q", absent)
+		}
+	}
+	for _, present := range []string{"input: r4 teardown (success path)", "remove: node-identity: ", "installation: m5-20261204"} {
+		if !strings.Contains(out, present) {
+			t.Fatalf("W6 allowlist omits %q", present)
+		}
+	}
+	if n := strings.Count(out, "exact removal: "); n != 9 {
+		t.Fatalf("W6 allowlist: %d exact removals", n)
 	}
 }
