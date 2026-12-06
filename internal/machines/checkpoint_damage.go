@@ -249,7 +249,8 @@ func (s *Store) CheckpointDamageDiagnoses(ctx context.Context, actor, machine st
 	if !text(actor, 128) || !commandID.MatchString(machine) {
 		return out, ErrInvalid
 	}
-	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	// Not read-only: admin() locks the administrator's row FOR SHARE.
+	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return out, e
 	}

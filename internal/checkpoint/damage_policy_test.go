@@ -19,18 +19,18 @@ func TestDamagePolicyDefaultsAreTheDecidedPeriods(t *testing.T) {
 		t.Fatal("a set field was overwritten")
 	}
 	for name, change := range map[string]func(*DamagePolicy){
-		"disposal under a day":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 86399 },
-		"disposal over 90 days":    func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 90*86400 + 1 },
-		"hold under a day":         func(p *DamagePolicy) { p.ForensicHoldSeconds = 86399 },
-		"hold over a year":         func(p *DamagePolicy) { p.ForensicHoldSeconds = 365*86400 + 1 },
-		"plan under a minute":      func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 59 },
-		"plan over an hour":        func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 3601 },
-		"records under a year":     func(p *DamagePolicy) { p.RecordRetentionSeconds = 365*86400 - 1 },
-		"records over ten years":   func(p *DamagePolicy) { p.RecordRetentionSeconds = 3650*86400 + 1 },
-		"one diagnosis":            func(p *DamagePolicy) { p.D5Diagnoses = 1 },
-		"eleven diagnoses":         func(p *DamagePolicy) { p.D5Diagnoses = 11 },
-		"spacing under a minute":   func(p *DamagePolicy) { p.D5SpacingSeconds = 59 },
-		"spacing over a day":       func(p *DamagePolicy) { p.D5SpacingSeconds = 86401 },
+		"disposal under a day":      func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 86399 },
+		"disposal over 90 days":     func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = 90*86400 + 1 },
+		"hold under a day":          func(p *DamagePolicy) { p.ForensicHoldSeconds = 86399 },
+		"hold over a year":          func(p *DamagePolicy) { p.ForensicHoldSeconds = 365*86400 + 1 },
+		"plan under a minute":       func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 59 },
+		"plan over an hour":         func(p *DamagePolicy) { p.OperatorPlanExpirySeconds = 3601 },
+		"records under a year":      func(p *DamagePolicy) { p.RecordRetentionSeconds = 365*86400 - 1 },
+		"records over ten years":    func(p *DamagePolicy) { p.RecordRetentionSeconds = 3650*86400 + 1 },
+		"one diagnosis":             func(p *DamagePolicy) { p.D5Diagnoses = 1 },
+		"eleven diagnoses":          func(p *DamagePolicy) { p.D5Diagnoses = 11 },
+		"spacing under a minute":    func(p *DamagePolicy) { p.D5SpacingSeconds = 59 },
+		"spacing over a day":        func(p *DamagePolicy) { p.D5SpacingSeconds = 86401 },
 		"negative disposal minimum": func(p *DamagePolicy) { p.OperatorDisposalMinAgeSeconds = -1 },
 	} {
 		p := DefaultDamagePolicy()
