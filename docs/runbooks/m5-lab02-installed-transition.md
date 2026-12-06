@@ -2777,9 +2777,9 @@ the apply go-ahead after the plan review.
 Not covered by tests here: a real `umount`/`losetup`/XFS free-space return
 (the host adapter is fake in the package tests; #496 reproduced the
 nested-mount and free-on-detach behaviour on real XFS), and the staged vmctl
-binary's own `network-recover` run (in a container on the lab host it stops
-at `validForwardingSnapshot`, which accepts only `6.8.` kernels, before its
-drain). The transition drain on a workspace that went through K.2 then K.3
+binary's own `network-recover` run (on the lab host, kernel 7.0, it refuses
+before its drain: `procForwarding.Observe` accepts only `6.8.` kernels, as
+`validForwardingSnapshot` does). The transition drain on a workspace that went through K.2 then K.3
 is covered over a store REV_S5's own code wrote (one typed published pin,
 K.3's shutdown pair): #940's `TestPublishedTransitionDrainVerify` and
 `TestPublishedTransitionDrainFixture`, and `TestR4DrainsPassOnPublishedREVS5Store`
