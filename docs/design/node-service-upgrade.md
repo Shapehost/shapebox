@@ -179,7 +179,7 @@ one same-boot transition on installed lab02 services:
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
 | Release verification | `vmctl release verify\|extract` (`cmd/vmctl/release.go:18-60`); `internal/release/archive.go:77`, `:188` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
-| Trust bootstrap | `scripts/release/verify-bootstrap.py`; `docs/signed-release-archives.md:75` | Authenticates the `vmctl` companion before it runs |
+| Trust bootstrap | `scripts/release/verify-bootstrap-v3.py` (formats 1–3; `verify-bootstrap.py`, format 1 only, is kept for the historical M5 runbook); `docs/signed-release-archives.md:99` | Authenticates the `vmctl` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:49-60` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
 | Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:527` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
