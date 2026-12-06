@@ -189,6 +189,7 @@ func poolLock(ctx context.Context) (*os.File, error) {
 		}
 	}
 }
+
 // createPoolJournal is the pool directory step of the claim writer
 // (SEC-90): the workspace pinned and checked on its descriptor (a private
 // directory of the current user), the pool directory created below it and
@@ -443,6 +444,7 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 	}
 	return out, present, raws, nil
 }
+
 // writePool publishes the claim record c.ID+suffix, or replays an identical
 // one, below the pool directory descriptor (SEC-90): createPoolJournal
 // creates and checks the directory beneath the pinned workspace, and the
