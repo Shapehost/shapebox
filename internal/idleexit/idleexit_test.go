@@ -101,9 +101,9 @@ func TestVerdictRefusals(t *testing.T) {
 				Record{MessageID: MessageSuccess, InvocationID: inv},
 				Record{MessageID: MessageStopped, InvocationID: inv})
 		},
-		"no deactivation":      func(o *Observation) { o.Journal = o.Journal[:4] },
-		"only resources":       func(o *Observation) { o.Journal = append(o.Journal[:4], o.Journal[5]) },
-		"stopped by a job":     stop,
+		"no deactivation":  func(o *Observation) { o.Journal = o.Journal[:4] },
+		"only resources":   func(o *Observation) { o.Journal = append(o.Journal[:4], o.Journal[5]) },
+		"stopped by a job": stop,
 		"failure result logged": func(o *Observation) {
 			o.Journal = append(o.Journal, Record{MessageID: MessageFailureResult, InvocationID: inv})
 		},
