@@ -7,7 +7,7 @@ and the owner's D-06 answers can go straight in. Until they do, **this release
 documents no supported capacity.** Do not size a deployment from this page.
 OPS-02 (a proposed beta blocker) stays open
 ([register](../security/findings-register.md#ops-02),
-`docs/security/findings-register.md:1031`).
+`docs/security/findings-register.md:1033`).
 
 It answers the M7 exit-gate clause "documented supported capacity"
 (`docs/implementation-tracker.md:558`) once it is filled in. The
