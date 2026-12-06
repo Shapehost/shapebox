@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -278,13 +279,16 @@ func TestAuditCheckpointTransitionPrepareAndObserve(t *testing.T) {
 			t.Fatal("operator observation", e)
 		}
 		var q hostruntime.TransitionOwnershipObservationRequest
+		var grant executiongrant.Grant
 		e := withHeldHead(t, ctx, db, func() error {
 			var e error
-			q, _, e = s.RequestCheckpointTransitionOwnershipObservation(ctx, "admin", execProject, r.CheckpointID)
+			q, grant, e = s.RequestCheckpointTransitionOwnershipObservation(ctx, "admin", execProject, r.CheckpointID)
 			return e
 		})
-		if !errors.Is(e, audit.ErrHeadBusy) || q.ChallengeID != "" {
-			t.Fatal("held head observation", q.ChallengeID, e)
+		// A grant whose event cannot be written is never returned: neither
+		// the challenge nor the signature leaves the store.
+		if !errors.Is(e, audit.ErrHeadBusy) || q.ChallengeID != "" || grant.Signature != "" {
+			t.Fatal("held head observation", q.ChallengeID, grant.Signature != "", e)
 		}
 		var stored int
 		if e = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_transition_owner_observations WHERE resume_operation_id=$1`, r.Command.OperationID).Scan(&stored); e != nil || stored != 0 {
