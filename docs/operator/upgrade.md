@@ -236,6 +236,17 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   control plane refuses to start against a schema that is not current
   (`database schema is not current for this release`) or a runtime role with a
   missing or extra privilege (`database runtime role refused: …`).
+  Since [SEC-91](../security/findings-register.md#sec-91) the run also revokes
+  `TEMPORARY` on the database from `PUBLIC` and the runtime role, and the
+  control plane refuses a runtime role that can create temporary tables
+  (`… may create temporary tables …`). This is not a migration and needs no
+  stop beyond the usual one. Only the database owner can revoke what `PUBLIC`
+  holds: if the owner role does not own the database the run refuses and
+  applies nothing; make it the owner, or have an administrator revoke
+  `TEMPORARY` from `PUBLIC`, and run it again. Other roles of the same
+  database that need temporary tables must then be granted `TEMPORARY` by
+  name. Without the split nothing changes. A rollback needs nothing: an older
+  control plane does not need `TEMPORARY`.
 
 Before you start a newer control-plane binary against an existing database, run
 the **newer** release's read-only preflight against it
@@ -666,8 +677,8 @@ commands changed. No migration and no wire change.
   `scripts/lab/ops36_node_ca_drill.sh` pass `retained` now. The LW12a payload
   `scripts/lab/lw12_dr/lw12-dr-restore.sh` is pinned
   ([pins](../runbooks/control-plane-dr-drill.md#pins-of-the-lw12a-payloads))
-  and still omits the flag: it fails at its restore stage until it is changed
-  and re-pinned. The pinned M5 records are historical and are not run again.
+  and passes `retained` too since it was re-pinned (gap G-DR4, closed). The
+  pinned M5 records are historical and are not run again.
 - `vmctl node-ca-init` makes a node CA valid **three years** (it was one).
   `--validity-years 1|2|3` chooses another length; any other value refuses
   before the directory is created. A fenced restore's fresh node CA and the

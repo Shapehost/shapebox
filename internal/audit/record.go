@@ -23,6 +23,14 @@ type Recorder struct {
 	// LockTimeout bounds the wait for the chain head. On timeout the
 	// action's transaction rolls back and ErrHeadBusy is returned.
 	LockTimeout time.Duration
+	// Schema holds audit_events and audit_chain_head. Every statement names
+	// them qualified by it, so neither a temporary table of the same name
+	// nor a search_path set later in a pooled session can take the writes
+	// (SEC-91). The control plane sets it from SessionSchema at start. When
+	// empty, each transaction uses its own current schema and refuses a
+	// temporary one (ErrSchema); that suits a fresh, single-purpose
+	// connection, not a long-lived pool.
+	Schema string
 }
 
 var configured atomic.Pointer[Recorder]
@@ -85,7 +93,7 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 		rows[i] = Row{EventID: hex.EncodeToString(id[:]), Schema: Schema, ActorKind: string(e.ActorKind), ActorID: e.ActorID, AuthnMethod: string(e.AuthnMethod), AuthSessionID: e.AuthSessionID, NodeCertFingerprint: fp, PlatformAdmin: e.PlatformAdmin, Action: e.Action, Outcome: string(e.Outcome), ReasonCode: e.ReasonCode, ProjectID: e.ProjectID, TargetKind: spec.TargetKind, TargetID: e.TargetID, OperationID: e.OperationID, RequestID: e.RequestID, Details: details}
 	}
 	var isolation, held string
-	if err = tx.QueryRowContext(ctx, `SELECT current_setting('transaction_isolation'),coalesce(current_setting('agents_cloud.audit_head',true),'')`).Scan(&isolation, &held); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('transaction_isolation'),coalesce(pg_catalog.current_setting('agents_cloud.audit_head',true),'')`).Scan(&isolation, &held); err != nil {
 		return err
 	}
 	if isolation != "read committed" {
@@ -94,13 +102,28 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 	if held != "" {
 		return ErrHeadHeld
 	}
+	// Every function this writer calls is named in pg_catalog, so an
+	// injected search_path that lists a schema the session may create in
+	// before pg_catalog cannot put its own clock_timestamp, set_config or
+	// current_setting in their place (SEC-91).
+	schema := r.Schema
+	if schema == "" {
+		var temp bool
+		switch err = tx.QueryRowContext(ctx, schemaQuery).Scan(&schema, &temp); {
+		case errors.Is(err, sql.ErrNoRows), err == nil && temp:
+			return ErrSchema
+		case err != nil:
+			return err
+		}
+	}
+	t := tablesIn(schema)
 	if _, err = tx.ExecContext(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
 		return err
 	}
 	if r.LockTimeout > 0 {
-		_, err = tx.ExecContext(ctx, `SELECT set_config('agents_cloud.audit_head','held',true),set_config('lock_timeout',$1,true)`, strconv.FormatInt(max(r.LockTimeout.Milliseconds(), 1), 10)+"ms")
+		_, err = tx.ExecContext(ctx, `SELECT pg_catalog.set_config('agents_cloud.audit_head','held',true),pg_catalog.set_config('lock_timeout',$1,true)`, strconv.FormatInt(max(r.LockTimeout.Milliseconds(), 1), 10)+"ms")
 	} else {
-		_, err = tx.ExecContext(ctx, `SELECT set_config('agents_cloud.audit_head','held',true)`)
+		_, err = tx.ExecContext(ctx, `SELECT pg_catalog.set_config('agents_cloud.audit_head','held',true)`)
 	}
 	if err != nil {
 		return err
@@ -108,7 +131,7 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 	var seq int64
 	var prev []byte
 	var now time.Time
-	if err = tx.QueryRowContext(ctx, `SELECT seq,row_hash,clock_timestamp() FROM audit_chain_head FOR UPDATE`).Scan(&seq, &prev, &now); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT seq,row_hash,pg_catalog.clock_timestamp() FROM `+t.head+` FOR UPDATE`).Scan(&seq, &prev, &now); err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "55P03" {
 			return ErrHeadBusy
@@ -121,13 +144,13 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 		rows[i].Seq, rows[i].OccurredAt, rows[i].PrevHash = seq, now, prev
 		rows[i].RowHash = Hash(rows[i], prev)
 		x := rows[i]
-		if _, err = tx.ExecContext(ctx, `INSERT INTO audit_events(seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details,prev_hash,row_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21)`,
+		if _, err = tx.ExecContext(ctx, t.insert,
 			x.Seq, x.EventID, x.Schema, x.OccurredAt, x.ActorKind, x.ActorID, x.AuthnMethod, x.AuthSessionID, x.NodeCertFingerprint, x.PlatformAdmin, x.Action, x.Outcome, x.ReasonCode, x.ProjectID, x.TargetKind, x.TargetID, x.OperationID, x.RequestID, string(x.Details), x.PrevHash, x.RowHash); err != nil {
 			return err
 		}
 		prev = x.RowHash
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE audit_chain_head SET seq=$1,row_hash=$2`, seq, prev); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE `+t.head+` SET seq=$1,row_hash=$2`, seq, prev); err != nil {
 		return err
 	}
 	return tx.Commit()
