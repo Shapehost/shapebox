@@ -8,24 +8,24 @@ needs its own authorization.
 ## 1. Verify the signed release
 
 Source: [signed release archives](../signed-release-archives.md),
-`scripts/release/verify-bootstrap.py`, `cmd/vmctl/release.go`, `internal/release`.
+`scripts/release/verify-bootstrap-v3.py`, `cmd/vmctl/release.go`, `internal/release`.
 
 1. Get the publisher's Ed25519 public key (PEM) through a separate authenticated
    channel. A key downloaded next to the archive cannot establish its own trust.
    **The only signing key used so far is a disposable test key.** Production key
    custody and distribution are open (D-03/D-04).
 2. Authenticate the standalone `vmctl` companion **before you run it**. Use
-   `verify-bootstrap.py` from an independently trusted checkout and a trusted
+   `verify-bootstrap-v3.py` from an independently trusted checkout and a trusted
    OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper checks the signature
-   over the domain-prefixed manifest, then checks the size and hash of
-   `bin/vmctl` against the companion. It never runs the companion.
+   over the domain-prefixed manifest (formats 1, 2 and 3), then checks the size and hash of
+   `bin/vmctl` against the companion. It never runs the companion. The older `verify-bootstrap.py` accepts only format 1 and refuses current default (format 3) releases.
 3. Run the authenticated companion:
    `vmctl release verify` and then `vmctl release extract … --destination NEW_DIRECTORY`.
    Both require `--manifest --signature --archive --trusted-key --version --os linux --arch amd64`.
    The destination must not exist.
 4. Review `THIRD_PARTY_NOTICES` and `sbom/*.spdx.json`. Both are signed-manifest
-   entries. The verifier does not *require* them to be present, so check the
-   authenticated manifest for them if your policy needs them.
+   entries. The verifier requires them (and `LICENSE`, `NOTICE`) for a format-3 manifest, the default, and the SBOMs for format 2;
+   for a format-1 release it does not, so check the authenticated manifest for them if your policy needs them.
 
 The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recovery`,
 `bin/guest-agent`, `bin/node-agent`, `bin/vmctl`), one SBOM per binary, the

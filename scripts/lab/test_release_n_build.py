@@ -52,7 +52,7 @@ def release_files(cfg, **tweak):
     files += [{'path': p, 'sha256': s} for p, s in tool.UNIT_PINS.items()]
     for f in files:
         f['sha256'] = tweak.get('pins', {}).get(f['path'], f['sha256'])
-    manifest = {'version': tweak.get('version', cfg.version), 'source_commit': tweak.get('source_commit', cfg.rev),
+    manifest = {'format': tweak.get('format', 1), 'version': tweak.get('version', cfg.version), 'source_commit': tweak.get('source_commit', cfg.rev),
                 'go_version': 'go1.27.3', 'archive': {'sha256': sha(archive)}, 'files': files}
     return {base + '.tar.gz': archive, base + '.manifest.json': json.dumps(manifest).encode(),
             base + '.manifest.sig': b'sig', base + '.vmctl': companion}
@@ -177,6 +177,9 @@ class KeyTests(unittest.TestCase):
         s = tool.BUILD_SH
         self.assertIn('openssl genpkey -algorithm ed25519 -out /k/release-signing-test.key', s)
         self.assertEqual(s.count('--signing-key-file /k/release-signing-test.key'), 1)
+        # Release N stays manifest format 1: the M5 payload's pinned bootstrap helper accepts only that.
+        self.assertEqual(tool.MANIFEST_FORMAT, 1)
+        self.assertEqual(s.count('--go /usr/local/go/bin/go --manifest-format 1 > /out/build-$b.result.json'), 1)
         self.assertNotIn('@KEY@', s)
         self.assertIn('tar -C /out -cf - .', s)
         self.assertIn('diff -r /out/build-a /out/build-b', s)
@@ -273,6 +276,11 @@ class BuildTests(unittest.TestCase):
                  (dict(extra={'./build-a/x.bin': b'\0' * 100 + bytes.fromhex('302e020100300506032b657004220420') + b'\1' * 32}), 'private key material'),
                  (dict(source_commit='f' * 40), 'source_commit'),
                  (dict(version='v0.0.0-lab+m5.ffffffff'), 'manifest version'),
+                 # release-build's default since 2026-12-06; the pinned bootstrap helper refuses it
+                 (dict(format=3), 'manifest format is not 1'),
+                 (dict(format=2), 'manifest format is not 1'),
+                 (dict(format='1'), 'manifest format is not 1'),
+                 (dict(format=True), 'manifest format is not 1'),
                  (dict(drop=('bin/control-plane-recovery',)), 'lacks bin/control-plane-recovery'),
                  (dict(pins={'share/systemd/agents-cloud-control-plane.service': '0' * 64}), 'stop B'),
                  (dict(upgrade='control-plane-recovery: unknown command'), 'upgrade-check dry step'),
