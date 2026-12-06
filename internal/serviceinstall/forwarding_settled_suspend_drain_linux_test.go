@@ -96,4 +96,33 @@ func TestSettledSuspendDrainFixture(t *testing.T) {
 	if err = drainedWorkspace(ctx, root); err != nil {
 		t.Fatal("drain walk refused the restored receipt", err)
 	}
+	// Without graceful-shutdown records VerifyCompletedShutdownHistory never
+	// runs, so the walk's own settled verifier is the only gate: the same
+	// unsettled abort must still refuse.
+	shutdown := filepath.Join(workspace, "persistent-shutdown")
+	if _, err = os.Lstat(shutdown); err != nil {
+		t.Fatal("fixture has no persistent-shutdown records", err)
+	}
+	aside := filepath.Join(filepath.Dir(root), filepath.Base(root)+".shutdown-aside")
+	if err = os.Rename(shutdown, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err = drainedWorkspace(ctx, root); err != nil {
+		t.Fatal("drain walk refused the settled owner without shutdown records", err)
+	}
+	if err = os.Remove(receipt); err != nil {
+		t.Fatal(err)
+	}
+	if err = drainedWorkspace(ctx, root); err == nil {
+		t.Error("drain walk accepted an unsettled abort without shutdown records")
+	}
+	if err = os.WriteFile(receipt, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(aside, shutdown); err != nil {
+		t.Fatal(err)
+	}
+	if err = drainedWorkspace(ctx, root); err != nil {
+		t.Fatal("drain walk refused the restored owner", err)
+	}
 }

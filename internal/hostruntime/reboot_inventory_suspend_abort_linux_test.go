@@ -216,6 +216,20 @@ func TestRebootInventoryRefusesUnsettledSuspend(t *testing.T) {
 			r.Command, r.CommandSHA256 = c, c.SHA256()
 			inventoryJSON(t, f.q.FleetProfile.Workspace, f.journal(suspendAbortReceiptSuffix), r)
 		}, RecoveryRefusalSuspendAbortBinding, nil},
+		// A record filed under another suspend's name is not that
+		// suspend's record.
+		"receipt under another suspend's name": {func(t *testing.T, f inventorySettledOwner) {
+			from := filepath.Join(f.q.FleetProfile.Workspace, f.journal(suspendAbortReceiptSuffix))
+			if e := os.Rename(from, filepath.Join(filepath.Dir(from), strings.Repeat("6", 32)+suspendAbortReceiptSuffix)); e != nil {
+				t.Fatal(e)
+			}
+		}, RecoveryRefusalSuspendAbortRecord, nil},
+		"abort under another suspend's name": {func(t *testing.T, f inventorySettledOwner) {
+			from := filepath.Join(f.q.FleetProfile.Workspace, f.journal(suspendAbortIntentSuffix))
+			if e := os.Rename(from, filepath.Join(filepath.Dir(from), strings.Repeat("6", 32)+suspendAbortIntentSuffix)); e != nil {
+				t.Fatal(e)
+			}
+		}, RecoveryRefusalSuspendAbortRecord, nil},
 		"tampered receipt": {write(func(f inventorySettledOwner) string { return f.journal(suspendAbortReceiptSuffix) }, func(f inventorySettledOwner) any {
 			r := f.receipt
 			r.ClockSync = SuspendAbortClockNotNeeded
