@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
@@ -142,6 +143,8 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	out[ckp+"suspend-residue-dispose"] = RuntimeSuspendResidueDisposalRequest{Command: sd, Grant: ck(executiongrant.CheckpointSuspendResidueDisposalScope, sd.SHA256())}
 	out[ckp+"suspend-residue-dispose-lookup"] = RuntimeSuspendResidueDisposalRequest{Command: sd}
 	out[ckp+"refusal-probe"] = checkpointRefusalRequest{Probe: refusal, Grant: ck(executiongrant.CheckpointResumeRefusalProbeScope, refusal.SHA256())}
+	damageQ := hostruntime.CheckpointDamageProbe{Version: 1, ChallengeID: id("6"), Trigger: checkpoint.DamageTriggerResumePreclaim, Resume: refusal.Resume, IssuedAt: now, ExpiresAt: until}
+	out[ckp+"damage-probe"] = RuntimeCheckpointDamageProbeRequest{Probe: damageQ, Grant: ck(executiongrant.CheckpointDamageProbeScope, damageQ.SHA256())}
 
 	out[ckp+"resume-disposal-lookup"] = checkpointResumeDisposalLookupRequest{Command: dc}
 	dprep := hostruntime.CheckpointResumeDisposalPreparationRequest{Version: 1, Command: dc, IssuedAt: now, ExpiresAt: until}

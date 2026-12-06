@@ -332,6 +332,8 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: "/v1/node-enrollments/{id}/cancel", Class: authzAdmin, Body: `{"reason":"withdrawn"}`, Resource: "ticket"},
 	{Method: "GET", Path: "/v1/nodes", Class: authzAdmin},
 	// Reboot retirement (reboot_retirement.go).
+	// CKP-10 S1: the operator read of a machine's recorded damage diagnoses.
+	{Method: "GET", Path: "/v1/recovery/checkpoint-damage/{machine}", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/recovery/roots", Class: authzAdmin, Body: authzEmpty}, // non-admins are refused before the body is read (CKP-19)
 	{Method: "POST", Path: "/v1/recovery/collections/repair", Class: authzAdmin, Body: `{"operation_id":"` + hex32a + `","generation":1}`, ProbeMayRefuse: "the fixture holds no reboot collection; an unknown operation is 400"},
 	{Method: "POST", Path: "/v1/nodes/{node}/certificate-recovery", Class: authzAdmin, Body: `{"key":"66666666666666666666666666666666","prior_fingerprint":"{fingerprint}","csr_sha256":"` + hex64a + `","ttl_seconds":300}`},

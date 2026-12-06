@@ -21,7 +21,8 @@ package localhelper
 // observe an owner that a helper restart or a reboot lost. The suspend abort
 // (S3) binds the current generation: it acts on a live paused guest. The R4
 // residue disposal (S5b) is historical: no guest is involved, and its owner is
-// the one a helper restart or a reboot lost.
+// the one a helper restart or a reboot lost. The read-only checkpoint damage
+// probe (CKP-10 S1) is historical, like the refusal probe.
 
 import (
 	"bytes"
@@ -61,7 +62,7 @@ var sec15P4Scopes = []string{
 	executiongrant.CheckpointTransitionOwnershipObservationScope, executiongrant.CheckpointTransitionCleanupScope, executiongrant.CheckpointTransitionCollectScope,
 	executiongrant.CheckpointTransitionTerminalPrepareScope, executiongrant.CheckpointTransitionTerminalScope, executiongrant.CheckpointTransitionResumeScope, executiongrant.CheckpointTransitionPrepareScope,
 	executiongrant.CheckpointDiscoveryScope, executiongrant.CheckpointSuspendScope, executiongrant.CheckpointResumeScope, executiongrant.CheckpointCollectScope, executiongrant.CheckpointCleanupScope,
-	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointSuspendResidueDisposalScope, executiongrant.CheckpointAbortScope,
+	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointDamageProbeScope, executiongrant.CheckpointSuspendAbortScope, executiongrant.CheckpointSuspendResidueDisposalScope, executiongrant.CheckpointAbortScope,
 	executiongrant.CheckpointResumeDisposalScope, executiongrant.CheckpointResumeDisposalPrepareScope, executiongrant.CheckpointResumeRetirementScope, executiongrant.CheckpointResumeRetirementPrepareScope,
 	executiongrant.CheckpointColdRecoveryScope, executiongrant.CheckpointColdDisposalScope, executiongrant.CheckpointColdLaunchRecoveryScope, executiongrant.CheckpointColdContainedRecoveryScope,
 }
@@ -157,6 +158,21 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
 			},
 			post: sec15P4Post(checkpointPrefix + "suspend-recovery-probe"), calls: func() int { return f.calls }})
+	}
+	{
+		// CKP-10 S1: the damage probe is historical authority over the
+		// resume operation, like the refusal probe; a replayed refusal-probe
+		// or resume grant (same operation) is one of the families refused.
+		s := sec15Signer(t)
+		q := helperDamageProbe()
+		c := q.Resume
+		f := &checkpointDamageObserverFake{}
+		out = append(out, sec15P4Route{name: "checkpoint-damage-probe", scope: executiongrant.CheckpointDamageProbeScope, hash: q.SHA256(), node: c.Manifest.Source.NodeID, generation: c.Identity.NodeGenerationSHA256, operation: c.Identity.OperationID, signer: s,
+			body: func(g executiongrant.Grant) any { return RuntimeCheckpointDamageProbeRequest{Probe: q, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.Manifest.Source.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "damage-probe"), calls: func() int { return f.calls }})
 	}
 	{
 		// CKP-105 follow-up S3: the suspend abort binds the abort operation
@@ -336,7 +352,7 @@ func sec15P4StrictBodies(t *testing.T, raw []byte) (roundTrip []byte, refused ma
 
 func TestSEC15Part4HelperRoutesBindExactlyTheirFamily(t *testing.T) {
 	routes := sec15P4Routes(t)
-	if len(routes) != 11 {
+	if len(routes) != 12 {
 		t.Fatal("routes", len(routes))
 	}
 	for _, r := range routes {

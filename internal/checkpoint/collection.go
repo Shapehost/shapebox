@@ -91,16 +91,25 @@ func readCollectionJSON(root int, name string, out any) (bool, error) {
 	if e != nil {
 		return false, e
 	}
+	if e = decodeCollectionJSON(b, out); e != nil {
+		return false, e
+	}
+	return true, nil
+}
+
+// decodeCollectionJSON accepts exactly the bytes writeCollectionJSON wrote:
+// no unknown fields, canonical encoding, one trailing newline.
+func decodeCollectionJSON(b []byte, out any) error {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if d.Decode(out) != nil {
-		return false, ErrRecoveryRequired
+		return ErrRecoveryRequired
 	}
 	want, e := json.Marshal(out)
 	if e != nil || !bytes.Equal(b, append(want, '\n')) {
-		return false, ErrRecoveryRequired
+		return ErrRecoveryRequired
 	}
-	return true, nil
+	return nil
 }
 
 // Publish immutable metadata by link, never overwrite an existing intent/receipt.

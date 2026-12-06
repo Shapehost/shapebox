@@ -26,7 +26,7 @@ func TestAuditRoleSplitMigration(t *testing.T) {
 	db, ctx := testDatabase(t)
 	plan := migrationPlan()
 	v := auditRoleSplitVersion
-	if int64(len(plan)) != Version || Version != int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "audit_role_split" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(auditRoleSplitSQL))) || SHA256 != plan[v-1].checksum {
+	if int64(len(plan)) < int64(v) || plan[v-1].version != int64(v) || plan[v-1].name != "audit_role_split" || plan[v-1].checksum != fmt.Sprintf("%x", sha256.Sum256([]byte(auditRoleSplitSQL))) || Version92SHA256 != plan[v-1].checksum {
 		t.Fatalf("migration %d is %q", v, plan[v-1].name)
 	}
 	if plan[v-2].checksum != Version91SHA256 || Version91SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointSuspendRecoveryProbeSQL))) {
