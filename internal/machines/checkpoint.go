@@ -50,19 +50,23 @@ type CheckpointOperation struct {
 	// its intent or was refused because the intent is retained (CKP-105
 	// follow-up S1). Optional; omitted when none was reported.
 	SuspendFailure *CheckpointSuspendFailureSummary `json:"suspend_failure,omitempty"`
+	// SuspendObservation is the class of the last recorded suspend recovery
+	// observation (CKP-105 follow-up S2). Optional; omitted when none.
+	SuspendObservation *CheckpointSuspendObservationSummary `json:"suspend_observation,omitempty"`
 }
 
-const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),suspend_failure,suspend_failure_recorded_at`
+const checkpointColumns = `id,project_id,machine_id,node_id,issuer_id,state,discovery,suspend_command,suspend_receipt,resume_command,resume_receipt,cleanup_command,cleanup_receipt,created_at,recovery_probe,recovery_observation,refusal_probe,refusal_observation,abort_command,abort_receipt,collect_command,collect_receipt,(SELECT command FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT result FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),(SELECT retry_ownership FROM checkpoint_resume_retirements WHERE resume_operation_id=machine_checkpoints.resume_operation_id AND refusal IS NULL),suspend_failure,suspend_failure_recorded_at,suspend_observation`
 
 func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 	var r CheckpointOperation
-	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto, sf []byte
+	var d, sc, sr, rc, rr, cc, cr, rp, ro, fp, fo, ac, ar, gc, gr, rtc, rtr, rto, sf, so []byte
 	var sfAt sql.NullTime
-	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto, &sf, &sfAt)
+	e := row.Scan(&r.ID, &r.ProjectID, &r.MachineID, &r.NodeID, &r.IssuerID, &r.State, &d, &sc, &sr, &rc, &rr, &cc, &cr, &r.CreatedAt, &rp, &ro, &fp, &fo, &ac, &ar, &gc, &gr, &rtc, &rtr, &rto, &sf, &sfAt, &so)
 	if e != nil {
 		return r, e
 	}
 	r.SuspendFailure = suspendFailureSummary(sf, sfAt)
+	r.SuspendObservation = suspendObservationSummary(so)
 	if json.Unmarshal(d, &r.Discovery) != nil || !r.Discovery.Valid() {
 		return r, ErrConflict
 	}
@@ -185,7 +189,7 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 		return empty, false, e
 	}
 	var active bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspend_recovery_required','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
 		return empty, false, e
 	}
 	if active {

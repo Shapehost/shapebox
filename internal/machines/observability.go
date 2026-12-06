@@ -297,8 +297,8 @@ type HoldCount struct {
 var MachineStates = []string{"pending", "running", "stopped", "deleted", "suspended", "resuming", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "reboot_fenced", "reboot_retired"}
 
 // CheckpointStates mirrors the machine_checkpoints.state CHECK constraint
-// (migration 0052).
-var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning", "aborting", "aborted", "collecting", "resume_retiring", "resume_retryable", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "resume_recovering"}
+// (migration 0091).
+var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning", "aborting", "aborted", "collecting", "resume_retiring", "resume_retryable", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "resume_recovering", "suspend_recovery_required"}
 
 // SnapshotStates mirrors the disk_snapshots.state CHECK constraint.
 var SnapshotStates = []string{"capturing", "ready", "deleting", "deleted"}
