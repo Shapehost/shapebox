@@ -689,49 +689,114 @@ func TestPTYScopeNamesAndSystemdRunArgv(t *testing.T) {
 	}
 }
 
-// Only tests may build an uncontained manager.
+// Only tests may build an uncontained manager. Every non-test Go file in the
+// repository is checked (not only internal/ and cmd/), and inside the package
+// newPTYManager may only be called by the two constructors, with the product
+// placement for NewPTYManager and nil only for the test constructor.
 func TestUncontainedPTYManagerHasNoProductCaller(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var callers []string
-	for _, top := range []string{"internal", "cmd"} {
-		err = filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			src, err := os.ReadFile(path)
-			if err != nil || !strings.Contains(string(src), "NewUncontainedPTYManagerForTests") {
-				return err
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == "NewUncontainedPTYManagerForTests" {
-					callers = append(callers, path)
-				}
-				return true
-			})
-			return nil
-		})
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
+		if d.IsDir() {
+			if path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		// Like the go tool, ignore files whose names start with "." or "_".
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(src), "NewUncontainedPTYManagerForTests") {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == "NewUncontainedPTYManagerForTests" {
+				callers = append(callers, path)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	want := filepath.Join(root, "internal", "guestprotocol", "pty_linux.go")
 	if len(callers) != 1 || callers[0] != want {
 		t.Fatalf("NewUncontainedPTYManagerForTests outside its definition: %v", callers)
 	}
-	// The product constructors use the scoped placement.
-	product, err := os.ReadFile(filepath.Join(root, "internal", "guestprotocol", "pty_linux.go"))
+	// Inside the package: who calls newPTYManager, and with which placement.
+	pkg, err := filepath.Glob(filepath.Join(root, "internal", "guestprotocol", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(product), "return newPTYManager(parent, productPTYCgroups)") {
-		t.Fatal("NewPTYManager no longer uses the product scope placement")
+	got := map[string][]string{}
+	for _, path := range pkg {
+		if name := filepath.Base(path); strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		uses := 0
+		ast.Inspect(file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == "newPTYManager" {
+				uses++
+			}
+			return true
+		})
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if fn.Name.Name == "newPTYManager" {
+				uses--
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "newPTYManager" && len(call.Args) == 2 {
+					arg := "?"
+					if a, ok := call.Args[1].(*ast.Ident); ok {
+						arg = a.Name
+					}
+					got[fn.Name.Name] = append(got[fn.Name.Name], arg)
+					uses--
+				}
+				return true
+			})
+		}
+		if uses != 0 {
+			t.Fatalf("%s refers to newPTYManager other than by a direct call", path)
+		}
+	}
+	if !reflect.DeepEqual(got, map[string][]string{"NewPTYManager": {"productPTYCgroups"}, "NewUncontainedPTYManagerForTests": {"nil"}}) {
+		t.Fatalf("newPTYManager callers and placements: %v", got)
+	}
+	// The product placement is the systemd scope in the fixed slice.
+	product, err := os.ReadFile(filepath.Join(root, "internal", "guestprotocol", "pty_cgroup_linux.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(product), "func productPTYCgroups() (*ptyCgroups, error) { return openPTYCgroups(ptySliceDir, ptyPlaceSystemd) }") {
+		t.Fatal("productPTYCgroups no longer opens the systemd scope placement")
 	}
 }
 
