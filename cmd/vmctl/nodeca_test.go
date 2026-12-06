@@ -106,8 +106,8 @@ func TestNodeCAExistingIssuerNotRewritten(t *testing.T) {
 	issuer, cert, key := issuerIn(t, dir)
 	notAfter := issuer.NotAfter()
 	for _, args := range [][]string{nil, {"--validity-years", "3"}} {
-		if err := nodeCA(append([]string{"--directory", dir}, args...), io.Discard); err == nil {
-			t.Fatal(args, "replaced an existing issuer")
+		if err := nodeCA(append([]string{"--directory", dir}, args...), io.Discard); err == nil || err.Error() != "issuer directory must not already exist" {
+			t.Fatal(args, "existing issuer not refused at the directory", err)
 		}
 		again, c2, k2 := issuerIn(t, dir)
 		if !bytes.Equal(cert, c2) || !bytes.Equal(key, k2) || !again.NotAfter().Equal(notAfter) {
