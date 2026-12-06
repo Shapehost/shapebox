@@ -4,7 +4,7 @@ Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 a
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
 implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
 [#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3); S5 split, its first part S5a (host
-recognition of a settled abort) implemented in PR_S5A (§10.4).** S4, S5b and S6 are not implemented.
+recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4).** S4, S5b and S6 are not implemented.
 #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
 (§8). Sections that said **HUMAN** now cite the decision. §7 is adjusted to the answers. §10
@@ -936,7 +936,7 @@ acceptance of settled records. That is more than one reviewable PR, and only the
 blocks S4: until it lands, the reboot inventory, the teardown tools and older helpers all refuse an
 owner with a completed abort (§10.3). So S5 is split:
 
-- **S5a** (PR_S5A, this section): host recognition of a **settled abort** (intent, abort intent,
+- **S5a** ([#986](https://github.com/ccycv/agents-cloud/pull/986), this section): host recognition of a **settled abort** (intent, abort intent,
   abort receipt) and the typed refusal of every unsettled suspend. It must land before or with S4.
 - **S5b** (not built): the R4 disposal `suspend-residue-dispose` and `.suspend-failed.json`, its
   platform-operator admission, audit, grant scope, migration and node delivery; delete accepting a
