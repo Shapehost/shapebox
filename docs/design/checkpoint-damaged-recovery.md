@@ -704,7 +704,7 @@ The corpus found two gaps in §1.2, now Q9 and Q10:
 - The class function gives no class to a damaged `.ownership.json`. It returns `unclassified`,
   which stays held with no path.
 
-**S1 status (2026-12-06).** S1 is built, with migration `0093` and two new node routes and
+**S1 status (2026-12-06).** S1 is built by [#988](https://github.com/ccycv/agents-cloud/pull/988), with migration `0093` and two new node routes and
 one new helper route:
 - **Reader.** `checkpoint.Reader.DiagnoseDamage` (`internal/checkpoint/damage_reader.go`)
   observes the seven objects and the directory under the store lock, opening every name
