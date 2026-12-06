@@ -61,7 +61,7 @@ type Names struct {
 }
 
 // ClaimSuffixes are the network claim records in their lifecycle order
-// (internal/hostruntime/network_pool_linux.go:314).
+// (internal/hostruntime/network_pool_linux.go:324).
 var ClaimSuffixes = []string{".intent.json", ".staged.json", ".activation-intent.json", ".active.json", ".released.json"}
 
 var errNames = errors.New("invalid create identity")

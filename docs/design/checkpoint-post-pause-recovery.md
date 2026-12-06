@@ -142,7 +142,7 @@ disk, and it is already treated as a fence.
 | Stop, delete, start | `checkpointLifecycleFence` refuses while `persistent-checkpoints/` holds records | `internal/hostruntime/checkpoint_lifecycle_fence.go:12-27`; `internal/hostruntime/persistent.go:94`, `:273` |
 | Helper shutdown | an uncertain suspend reports `ErrRecoveryRequired`. The deferred fence kills the live child and keeps the intent | `internal/hostruntime/persistent_checkpoint_shutdown.go:53-58`, `:17-25` |
 | Reboot inventory | an intent without a receipt fails the owner as "incomplete checkpoint" | `internal/hostruntime/reboot_inventory_linux.go:964-966` (the suspend records are read at `:633-648`; the neighbouring `:874-878` is the started-record closure). At REV_S3 `3cadf7d1`, the release W3″ ran, the same check is at `:874` |
-| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:716-718`, `:905`; `internal/machines/checkpoint_delivery.go:405` |
+| Node delivery | the node keeps re-requesting `suspend-authorize` every 2 s and never succeeds | `internal/nodeclient/checkpoint.go:698-700`, `:887`; `internal/machines/checkpoint_delivery.go:405` |
 
 ### 1.4 Facts the design relies on
 
@@ -310,7 +310,7 @@ admission, authorize, helper action, complete.
   The abort command embeds the observation digest. If the residue changed between the probe and
   the abort, the abort refuses and needs a new probe. A replay inside the window returns the
   receipt, or an `intent_without_result` answer (the SEC-15 journal rule: the tombstone as in
-  `internal/hostruntime/guest_exec.go:247`, durable by `writeExclusive`,
+  `internal/hostruntime/guest_exec.go:255`, durable by `writeExclusive`,
   `internal/hostruntime/journal.go:190`).
 - *Exactly once.* Admission takes an advisory lock on the idempotency key, as
   `checkpoint_prelaunch.go:167` does. The CP accepts exactly one receipt; a different one is a
@@ -318,7 +318,7 @@ admission, authorize, helper action, complete.
 
 **Crash consistency.** The CP rows commit in single transactions. The node keeps `Intent=true`
 before the helper call, then uses one lookup after a lost response. This is the CKP-18/CKP-100
-pattern (`internal/nodeclient/checkpoint.go:931-939`). See §4.5.
+pattern (`internal/nodeclient/checkpoint.go:913-921`). See §4.5.
 
 **Wire and migration.** These are listed in §4.6. Every addition is optional. Old peers either never
 see it (gated by a capability) or refuse it, which fails closed.
@@ -597,7 +597,7 @@ header.
 
 | Combination | Behaviour |
 | --- | --- |
-| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:790-803`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:722-723`) |
+| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:790-803`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:704-705`) |
 | Old CP, new node | `suspend-failure` and the probe answer 404. The node logs `unsupported` and drops them, as the CKP-12 report does (`internal/nodeclient/checkpoint_resume_failure.go:76-90`). Suspend retries stop on `intent_retained` either way, because they cannot succeed |
 | New node, old helper | the helper routes answer 404. The node logs it, and the checkpoint stays held |
 | Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:369-370`), and REV_S3's reboot inventory refuses too. Fail closed |

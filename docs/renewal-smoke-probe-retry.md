@@ -37,7 +37,7 @@ On lab02 (release B2, helper `cc3de14f…`, node generation `9d7c6363…`):
   `/bin/busybox nslookup example.com 1.1.1.1`, run in the guest through the
   vsock exec with a 3,000 ms bound. Every flag after it is `no` only because
   the probe loop returns at the first failure
-  (`internal/hostruntime/network_pool_linux.go:1236-1244`). The same probe had
+  (`internal/hostruntime/network_pool_linux.go:1257-1265`). The same probe had
   passed 14.5 minutes earlier.
 - On B2 the node agent then exited 1
   (`qualification smoke failed; retained receipt requires recovery`) six
