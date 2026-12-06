@@ -107,6 +107,13 @@ class InnerCollationTest(unittest.TestCase):
     def test_no_hard_coded_locale_left(self):
         self.assertNotIn("LC_COLLATE 'en_US.utf8'", INNER.read_text())
 
+    def test_fenced_restore_names_the_source_execution_key(self):
+        # OPS-05 K5 Q5a: restore --mode fenced has no default disposition.
+        text = INNER.read_text()
+        restore = text[text.index('control-plane-recovery restore'):]
+        restore = restore[:restore.index('> $d/restore.json')]
+        self.assertIn('--mode fenced --source-execution-key retained', restore)
+
 
 if __name__ == '__main__':
     unittest.main()

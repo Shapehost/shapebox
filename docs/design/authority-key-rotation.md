@@ -80,8 +80,10 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   whose grants the node's root helper requires for every mutating action
   (`docs/security/threat-model.md:24-25`). Node *leaf* rotation exists and is automatic. The
   two authority keys themselves have no rotation path in the product.
-- **A hard deadline nobody alerts on.** `vmctl node-ca-init` creates a CA valid for **one
-  year** (`internal/nodepki/pki.go:104`). The issuer refuses once the CA cannot cover a
+- **A hard deadline nobody alerts on.** `vmctl node-ca-init` created a CA valid for **one
+  year**. (Since the K3 lifetime decision of 2026-12-05 a new CA lasts three years by
+  default, `internal/nodepki/pki.go:128`; an existing CA keeps its own date, so the cliff
+  below still applies to it, only later for new CAs.) The issuer refuses once the CA cannot cover a
   one-hour leaf (`internal/nodepki/pki.go:186-188`). About one year after an installation's CA was made,
   enrollment, rotation and certificate recovery all stop, and every node's certificate
   expires within the following hour. No metric or alert covers the CA's own expiry
@@ -130,8 +132,8 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 
 | Fact | Evidence |
 |---|---|
-| `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:23`, `:30`; `docs/operator/nodes.md:1032-1033` |
-| The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid one year | `internal/nodepki/pki.go:95-104` |
+| `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1032-1033` |
+| The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `vmctl node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:110-128`, `cmd/vmctl/nodeca.go:18-28` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:44-52`, `:133` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:193-194` |
 | The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:186-188` |
@@ -797,7 +799,9 @@ Items marked **[security design]** decide security properties.
    Ed25519 only. Is changing the grant algorithm acceptable? It is a wire change for every
    helper.
 3. **[security design] Lifetimes and overlap.**
-   - The CA lifetime: one year today, hard-coded.
+   - The CA lifetime: one year, hard-coded, until the owner's decision of 2026-12-05
+     (K3): new CAs now last three years by default (`--validity-years` 1 to 3), existing
+     CAs keep their date, and the 60/14-day alert thresholds stay. Built.
    - The rotation cadence for each key.
    - The maximum R1→R4 and E1→E4 windows.
    - The CA-expiry alert thresholds.
@@ -824,7 +828,9 @@ Items marked **[security design]** decide security properties.
    keeps the source key as a verify-only retired key. (b) The CP derives that retired key from
    the receipt, so a later suspicion of the source key cannot be acted on by editing
    `execution_retired_public_keys`; today only a hand edit of the protected receipt drops it.
-   Is a supported way to change the disposition needed?
+   Is a supported way to change the disposition needed? **Decided 2026-12-05 (K5):** (a) the
+   flag is required, with no default (built: a fenced restore without it refuses before it
+   reads anything, and the refusal lists both choices); (b) yes, as a later slice.
 6. **[security design] Takeover follow-up.** Must a takeover be followed by a rotation of both
    keys, and within what deadline? Is it enforced (the CP refuses new enrollments after the
    deadline) or alerted only (proposed)?

@@ -35,7 +35,7 @@ commands:
   scheduled-backup --schedule FILE
   verify-key-bundle --backup DIR --keys FILE --wrapping-key FILE
   restore       --backup DIR --target-config SERVER.json --postgres-bin DIR
-                --mode fenced [--source-execution-key retained|compromised]
+                --mode fenced --source-execution-key retained|compromised
                 [--publication-backend FILE ...] [--timeout 2h]
   restore       --backup DIR --keys FILE --wrapping-key FILE --target-config SERVER.json
                 --postgres-bin DIR --mode takeover --attestation FILE
@@ -88,7 +88,7 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	fs.StringVar(&target, "target-config", "", "target installation control-plane JSON configuration")
 	fs.StringVar(&mode, "mode", "", "fenced or takeover")
 	fs.StringVar(&attestation, "attestation", "", "protected takeover attestation")
-	fs.StringVar(&sourceExecutionKey, "source-execution-key", "", "fenced only: retained (default) keeps the source execution public key as a verification-only retired key; compromised never lists it")
+	fs.StringVar(&sourceExecutionKey, "source-execution-key", "", "fenced only, required (no default): retained keeps the source execution public key as a verification-only retired key; compromised never lists it")
 	fs.StringVar(&scratch, "scratch-database-url", "", "protected URL file of a scratch server maintenance database (role may create databases)")
 	fs.StringVar(&sealed, "sealed", "", "sealed backup file (backup.sealed)")
 	fs.StringVar(&encryptionKey, "encryption-key", "", "protected backup encryption key file")
@@ -198,12 +198,19 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		st, err := cprecovery.ScheduleRun{Config: sc, Log: os.Stderr}.Run(ctx)
 		return st, err
 	case "restore":
+		opts := cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, SourceExecutionKey: sourceExecutionKey, Timeout: timeout}
+		// Key inputs first (a fenced restore needs --source-execution-key),
+		// before any backend configuration is opened.
+		if err := opts.CheckKeyInputs(); err != nil {
+			return nil, err
+		}
 		stores, closeAll, err := loadBackends(backends)
 		if err != nil {
 			return nil, err
 		}
 		defer closeAll()
-		r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, SourceExecutionKey: sourceExecutionKey, Backends: stores, Timeout: timeout})
+		opts.Backends = stores
+		r, err := cprecovery.Restore(ctx, opts)
 		if err != nil {
 			return r, err
 		}

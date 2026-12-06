@@ -1,6 +1,7 @@
 package nodepki
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -9,6 +10,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -111,12 +114,92 @@ func TestRejectBadCSRAndCAKeys(t *testing.T) {
 	}
 }
 
-// The node CA lasts one calendar year from creation (OPS-05 §1.1: the cliff
-// the K0 expiry metric and alerts watch).
-func TestCreateCAValidOneYear(t *testing.T) {
+// A new node CA lasts three calendar years from creation by default (OPS-05
+// K3, owner decision 2026-12-05; it was one year before, the OPS-36 cliff the
+// K0 expiry metric and alerts watch).
+func TestCreateCAValidThreeYears(t *testing.T) {
 	issuer, now := testIssuer(t)
-	if !issuer.NotAfter().Equal(now.AddDate(1, 0, 0)) || !issuer.NotBefore().Equal(now.Add(-time.Minute)) {
-		t.Fatalf("CA validity %s..%s, want %s..%s", issuer.NotBefore(), issuer.NotAfter(), now.Add(-time.Minute), now.AddDate(1, 0, 0))
+	if DefaultCAValidityYears != 3 || !issuer.NotAfter().Equal(now.AddDate(3, 0, 0)) || !issuer.NotBefore().Equal(now.Add(-time.Minute)) {
+		t.Fatalf("CA validity %s..%s, want %s..%s", issuer.NotBefore(), issuer.NotAfter(), now.Add(-time.Minute), now.AddDate(3, 0, 0))
+	}
+}
+
+// An explicit validity is one to three whole years; anything else makes no CA.
+func TestCreateCAValidForBounds(t *testing.T) {
+	now := time.Date(2026, 2, 28, 12, 0, 0, 0, time.UTC)
+	for _, years := range []int{1, 2, 3} {
+		cert, key, err := CreateCAValidFor(now, years)
+		if err != nil {
+			t.Fatal(years, err)
+		}
+		issuer, err := NewIssuer(cert, key)
+		if err != nil {
+			t.Fatal(years, err)
+		}
+		if !issuer.NotAfter().Equal(now.AddDate(years, 0, 0)) || !issuer.NotBefore().Equal(now.Add(-time.Minute)) {
+			t.Fatalf("%d years: %s..%s", years, issuer.NotBefore(), issuer.NotAfter())
+		}
+	}
+	for _, years := range []int{-1, 0, 4, 10} {
+		if cert, key, err := CreateCAValidFor(now, years); err == nil || cert != nil || key != nil {
+			t.Fatal(years, "years accepted")
+		}
+	}
+}
+
+// The new default does not touch an existing CA: a one-year CA file loads
+// with its own NotAfter, issuance stops at its own cliff, and loading and
+// issuing never rewrite the certificate or key file.
+func TestExistingOneYearCAKeepsItsValidity(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	cert, key, err := CreateCAValidFor(now, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca-key.pem")
+	if err = os.WriteFile(certPath, cert, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(keyPath, key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, p := range []string{certPath, keyPath} {
+		if err = os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issuer, err := Load(certPath, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !issuer.NotAfter().Equal(now.AddDate(1, 0, 0)) {
+		t.Fatalf("existing CA NotAfter %s, want %s", issuer.NotAfter(), now.AddDate(1, 0, 0))
+	}
+	_, csrPEM, err := GenerateAgentCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := ParseCSR(csrPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = issuer.Issue(csr, "node", "pool"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = issuer.issueAt(csr, "node", "pool", now.AddDate(1, 0, 0).Add(-30*time.Minute)); err == nil {
+		t.Fatal("existing one-year CA issued past its own cliff")
+	}
+	for p, want := range map[string][]byte{certPath: cert, keyPath: key} {
+		got, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatal(p, "rewritten", err)
+		}
+		info, err := os.Stat(p)
+		if err != nil || !info.ModTime().Equal(old) {
+			t.Fatal(p, "modified", err)
+		}
 	}
 }
 

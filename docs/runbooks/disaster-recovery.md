@@ -157,12 +157,26 @@ writer), so its cost is linear in the referenced logical bytes.
    control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
      --target-config /etc/agents-cloud-restored/server.json \
      --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
-     [--source-execution-key compromised] \
+     --source-execution-key retained|compromised \
      --publication-backend /CUSTODY/publication-backend.json
    ```
 
-   Use `--source-execution-key compromised` when the restore is made because
-   the source's execution key (or the source CP host) may be compromised. A
+   `--source-execution-key` is **required** for a fenced restore and has no
+   default (OPS-05 K5 Q5a, decided 2026-12-05). Decide it before you run the
+   restore:
+
+   - `compromised` when the restore is made because the source's execution
+     key, or the source CP host, may be compromised. The target never lists
+     the source key, so no grant the source signed verifies on the target.
+   - `retained` only when the source key is not suspected. The target keeps
+     the source public key as a verification-only retired key, so grants the
+     source signed still verify until they expire.
+
+   Without the flag, or with any other value, the restore refuses at once,
+   before it opens a backend or reads the backup, with
+   `fenced restore requires --source-execution-key: retained (…) or
+   compromised (…)`. Changing the disposition after the restore still needs
+   a hand edit of the protected receipt (K5 Q5b, a later slice). A
    takeover adds `--keys /CUSTODY/keys-....bundle --wrapping-key
    /CUSTODY/wrapping.key --attestation FILE` and takes no
    `--source-execution-key`.
@@ -182,8 +196,8 @@ any check fails:
 - target configuration: receipt and key paths new, origin separation, the
   same set of authority keys as the backup; for fenced, the retired execution
   keys follow the source-key disposition (below);
-- **fenced:** a fresh node CA (`nodepki.CreateCA`, one year, the same as
-  `vmctl node-ca-init`) and a fresh execution signing key are generated in
+- **fenced:** a fresh node CA (`nodepki.CreateCA`, three years, the same as
+  the `vmctl node-ca-init` default; the source CA's date does not carry over) and a fresh execution signing key are generated in
   memory, one for each key the backup records, and each must differ from the
   source's. The source's private keys are never read, decrypted or written;
 - **takeover:** the key bundle decrypts with the wrapping key, its
