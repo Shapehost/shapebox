@@ -57,9 +57,9 @@ it.
 
 | Figure | Value | Source |
 | --- | --- | --- |
-| Free on 27 Nov (the low point) | about 109 GB (101.5 GiB), held there by other tenants | decisions brief **M3** at `65500b6f` (`docs/decisions-brief.md:313-315` there); [M6/M7 audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md) `:85-87` |
+| Free on 27 Nov (the low point) | about 109 GB (101.5 GiB), held there by other tenants | decisions brief **M3** at `65500b6f` (`docs/decisions-brief.md:301-303` there); [M6/M7 audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md) `:85-87` |
 | A.P pass line | about 108.43 GB (101 GiB) | the same. It is the 30 GiB floor plus lab02's remaining thin-disk growth, 76.19 GB (71 GiB) on 28 Nov ([M0/M2/M4 audit](../reports/m0-m2-m4-exit-gate-audit-2026-11-30.md) `:46-48`) |
-| Free on 30 Nov | 289,520,857,088 B (269.6 GiB) available. W2‴'s A.P read `avail_gib=269.5`. Brief **M3** is now "Resolved, not decided" at about 265 GiB. The figure is volatile and not reserved | M6/M7 audit `:88-90` (`m5-lab02-purge-l-mc-2026-11-30.md:146`); `docs/decisions-brief.md:84-90,329-332` |
+| Free on 30 Nov | 289,520,857,088 B (269.6 GiB) available. W2‴'s A.P read `avail_gib=269.5`. Brief **M3** is now "Resolved, not decided" at about 265 GiB. The figure is volatile and not reserved | M6/M7 audit `:88-90` (`m5-lab02-purge-l-mc-2026-11-30.md:146`); `docs/decisions-brief.md:124-129,378-381` |
 | lab02 `vdb` | 96 GiB sparse raw. 39.6 GiB was allocated on 19 Nov | survey `:275` |
 | labci guard | refuses below 95 GiB free | `labci-README.md` (the coordinator lowered it on 28 Nov) |
 | Second NVMe `nvme0n1` | 931.5 GiB, **unmounted**, NTFS (looks like a Windows install). Its contents and free space were not measured | survey `:53` |
