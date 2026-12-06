@@ -38,6 +38,8 @@ Use the [lab harness documentation](../scripts/lab/README.md), [Android candidat
 
 For each increment, record the exact reviewed revision, relevant command results, runtime fingerprints and remaining gates. Root creates a focused PR and merges only after final-source review and required checks. No production deployment, release signing, host purchase or new hosted CI is implied by development work.
 
+Hosted source checks (gofmt, vet, unit, PostgreSQL 16 integration suites, hostruntime source guards, promtool) are in `.github/workflows/ci.yml`; [CI](ci.md) lists what runs, what is excluded and why, and the owner step that makes them required checks (GOV-01).
+
 For the current foundation, root passed the combined lab run `go test -p 2 ./...`, `go test -p 2 -race -tags integration -count=1 ./...` and `go vet -tags integration ./...` after tidy/gofmt. [Recorded results and remaining review gate](reports/m1-operations-2026-11-06.md). Parallelism2 bounds this shared lab workload; no production or host-enrollment claim follows.
 
 The operation-transition/migration2 increment also passed those combined commands after gofmt on Go1.27.3/PostgreSQL16.15: operation race4.587s, migration race2.915s, with existing guest/VMM/CLI suites included. [Transition coverage and pending exact-revision review](reports/m1-operation-transitions-2026-11-06.md).
