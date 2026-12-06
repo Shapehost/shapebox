@@ -57,7 +57,9 @@ func TestPrepareDatabaseRoleSplit(t *testing.T) {
 	if err = start(); !errors.Is(err, errSchemaNotCurrent) {
 		t.Fatal("start one migration behind", err)
 	}
-	if _, err = f.Owner.ExecContext(ctx, `INSERT INTO schema_migrations(version,name,sha256) VALUES($1,'audit_role_split',$2)`, migrations.Version, migrations.SHA256); err != nil {
+	embedded := migrations.Embedded()
+	newest := embedded[len(embedded)-1]
+	if _, err = f.Owner.ExecContext(ctx, `INSERT INTO schema_migrations(version,name,sha256) VALUES($1,$2,$3)`, newest.Version, newest.Name, newest.SHA256); err != nil {
 		t.Fatal(err)
 	}
 	log.Reset()

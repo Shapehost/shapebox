@@ -1006,8 +1006,9 @@ abort beside a collected history accepted by the collected verifier and refused 
 
 ### 10.5 S5b
 
-S5b (this section) builds the second half of S5 as §10.4 split it, on #986's branch (S5a) with #988
-merged for the contiguous migration number: the R4 residue disposal end to end, its
+S5b ([#989](https://github.com/ccycv/agents-cloud/pull/989), this section) builds the second half of S5 as §10.4
+split it, on `codex/network-retention-integration` after S5a ([#986](https://github.com/ccycv/agents-cloud/pull/986)) and CKP-10 S1
+([#988](https://github.com/ccycv/agents-cloud/pull/988), migration `0093`) merged: the R4 residue disposal end to end, its
 platform-operator admission (Q6), and the recognition of a **settled failure** by the three
 consumers S5a taught the settled abort. Nothing returns the machine to service: it leaves by delete
 only.

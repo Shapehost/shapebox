@@ -60,6 +60,7 @@ var adminSites = map[string]string{
 	"internal/machines/checkpoint_resume_retirement.go RetireCheckpointResume":                             "checkpoint.retire",
 	"internal/machines/checkpoint_resume_disposal.go DisposeCheckpointResume":                              "checkpoint.dispose",
 	"internal/machines/checkpoint_resume_disposal.go GetCheckpointResumeDisposal":                          "read: the disposal record",
+	"internal/machines/checkpoint_damage.go CheckpointDamageDiagnoses":                                     "read: the recorded damage diagnoses (CKP-10 S1; K9, no read auditing)",
 	"internal/machines/checkpoint_ordinary_resume_cleanup.go CleanupOrdinaryResume":                        "checkpoint.dispose",
 	"internal/machines/checkpoint_ordinary_resume_disposal.go DisposeOrdinaryResume":                       "checkpoint.dispose",
 	"internal/machines/checkpoint_ordinary_recovery.go requestOrdinaryResumeRecovery":                      "checkpoint.repair",
