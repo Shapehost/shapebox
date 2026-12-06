@@ -202,6 +202,16 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   backup brings back the floor as of the backup.
 - `vmctl diagnostics` and `vmctl auth recover` only verify the schema
   (`migrations.Verify`). They never migrate.
+- With the SEC-07 **database role split** (`database_runtime_role` and
+  `migration_database_url_file`, [audit log](audit.md#database-role-split)),
+  neither `control-plane` nor `vmctl bootstrap` migrates. Upgrade with the new
+  release's `vmctl db migrate --config FILE`, run as the account that owns
+  `migration_database_url_file`, **before** you start the new control plane.
+  It applies the pending migrations and the floor check as the owner role and
+  reconciles the runtime role's privileges in the same transaction. The new
+  control plane refuses to start against a schema that is not current
+  (`database schema is not current for this release`) or a runtime role with a
+  missing or extra privilege (`database runtime role refused: …`).
 
 Before you start a newer control-plane binary against an existing database, run
 the **newer** release's read-only preflight against it
@@ -575,6 +585,20 @@ node routes 404 and the node drops them. The helper route
 the node logs `helper_unavailable`; nothing changes on the host either way.
 It was proposed as `0089` and renumbered after #963 took that number, then
 to `0091` after #957 took `0090`.
+
+Migration `0092` (database role split for the audit log, register
+[SEC-07](../security/findings-register.md#sec-07), design question Q12,
+[audit log](audit.md#database-role-split)) revokes every privilege `PUBLIC`
+holds on `audit_events` and `audit_chain_head`. PostgreSQL grants `PUBLIC`
+nothing on a new table, so it changes nothing unless an operator added such a
+grant by hand. It grants nothing to a named role and rewrites no row. An older
+control plane cannot start against the upgraded database. The role split
+itself is configuration, not a migration: an existing installation keeps
+running as one role, and every start logs `audit_role_split: off:` until the
+two keys are set (see
+[moving an existing installation to the split](audit.md#moving-an-existing-installation-to-the-split)).
+An older release refuses those keys as unknown fields; remove them before a
+rollback.
 
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
