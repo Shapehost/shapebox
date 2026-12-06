@@ -6,7 +6,7 @@ section that depends on one says so with **HUMAN**. None of them is decided. The
 [decisions brief](../decisions-brief.md) (S6) carries the same questions.
 
 Base: `codex/network-retention-integration` at `ad7f4000`. Every `path:line` citation is
-against that commit.
+against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-103](../security/findings-register.md#ckp-103) (medium), "An admitted resume
 retirement that never completes has no cancel". [#674](https://github.com/ccycv/agents-cloud/pull/674)

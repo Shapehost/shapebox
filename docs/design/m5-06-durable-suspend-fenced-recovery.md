@@ -6,7 +6,7 @@ depends on one is marked **HUMAN**.
 
 Base: `codex/network-retention-integration` at `b70c904d` (#831 merged), re-checked at `4e7d8ff5`
 and again at `7d61354a` for the second revision. Every `path:line` citation is against
-`7d61354a`, and every citation added by the rv842b review against `4f24e6c7`.
+`7d61354a`, and every citation added by the rv842b review against `4f24e6c7`. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Gap: the M5 exit gate asks for "fenced same-class host recovery. Ambiguous runtime ownership
 blocks recovery; database epochs alone are not fencing" (`docs/implementation-tracker.md:496`).
@@ -43,7 +43,7 @@ ever changes node, and the local checkpoint format is untouched.
    immutable, read-back-verified objects under a per-checkpoint prefix, and publishes a
    **durable checkpoint manifest** (DCM) last. The CP pins the DCM digest and only then reports
    `durable`. This reuses the M4 engine's write-once, manifest-last pattern
-   (`internal/snapshotpublication/engine.go:71-119`). The DCM reserves an encryption envelope
+   (`internal/snapshotpublication/engine.go:71-130`). The DCM reserves an encryption envelope
    for D-05, but v1 ships only `protection: none` behind an explicit operator acknowledgement
    (**HUMAN**, Q3). The acknowledgement says plainly that every holder of the shared bucket
    credential can read every tenant's memory. Every consumption of a checkpoint that was ever
@@ -117,7 +117,7 @@ the independent-host proof.
 
 - **Write-once objects and manifest last.** `Publish` uploads each chunk with `PutIfAbsent`,
   verifies it by exact read-back, publishes the canonical manifest only after both disks verify,
-  and reads it back (`internal/snapshotpublication/engine.go:71-119`). The S3 adapter sends
+  and reads it back (`internal/snapshotpublication/engine.go:71-130`). The S3 adapter sends
   `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:192-196`). Object
   keys are a closed set of patterns (`internal/snapshotstore/s3.go:152-160`).
 - **Pinned restore.** The node authenticates the manifest against the CP pin before it creates

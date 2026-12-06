@@ -27,7 +27,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
 
 ## (b) The helper itself is OOM-killed
 
-1. The helper's main process dies. Since there is no `KillMode`, systemd kills every process in the unit cgroup, so every VMM dies too. `Restart=on-failure` then restarts the helper. The node unit `Requires=` the helper, so it restarts as well (`internal/serviceinstall/node_upgrade_facts_test.go:10-20`).
+1. The helper's main process dies. Since there is no `KillMode`, systemd kills every process in the unit cgroup, so every VMM dies too. `Restart=on-failure` then restarts the helper. The node unit `Requires=` the helper, so it restarts as well (`internal/serviceinstall/node_upgrade_facts_test.go:10-23`).
 2. **Surviving records.** Every owner's `.started.json`, prepared/launched ownership, disks, network claims and empty leaf cgroups survive. The new helper does not adopt them. Admission is fenced until each one is retired.
 3. **Recovery.** Recovery is only the explicit operator `RecoverStopped` on the root recovery socket (`internal/localhelper/operator_recovery.go:93-129`). It requires an exactly identified dead owner and no live session (`internal/hostruntime/persistent_recovery.go:128`). For a started owner it records the fixed cause `helper_owner_lost`; `create_interrupted` is the [LNX-01](security/findings-register.md#lnx-01) case for an interrupted create (`internal/hostruntime/persistent_recovery.go:273`), retains the disks, and releases compute only after it succeeds (`internal/hostruntime/fleet_recovery.go:24-29`). The cause does not say whether the VMM itself was OOM-killed first. The VM leaf's own counters are what tell you that.
 4. **CP.** The CP sees `running` (or nothing, while the node restarts) until the owner is recovered and reported stopped. Reservations stay held.
@@ -42,14 +42,14 @@ Line references are to this branch. Quantities follow [resource envelope](resour
 
 ## What this slice changes
 
-1. **Ancestor fence at every fresh admission** (`internal/hostruntime/ancestor_capacity.go:43-55`). The helper re-reads `memory.max` of the `persistent` and `smoke` parents, the helper unit and `system.slice` (`internal/hostruntime/ancestor_capacity_linux.go:14-34`) before the host check in `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:155-158`). Every fresh start, restart, checkpoint resume, snapshot restore and transition launch goes through that function. With tenant memory T' (the admitted persistent runtimes) and the qualification reserve Q' (only when the lane is enabled; its runtimes live under `smoke`), it requires:
+1. **Ancestor fence at every fresh admission** (`internal/hostruntime/ancestor_capacity.go:43-55`). The helper re-reads `memory.max` of the `persistent` and `smoke` parents, the helper unit and `system.slice` (`internal/hostruntime/ancestor_capacity_linux.go:14-41`) before the host check in `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:155-158`). Every fresh start, restart, checkpoint resume, snapshot restore and transition launch goes through that function. With tenant memory T' (the admitted persistent runtimes) and the qualification reserve Q' (only when the lane is enabled; its runtimes live under `smoke`), it requires:
    - persistent ≥ T'
    - smoke ≥ Q'
    - helper ≥ H + T' + Q'
    - system.slice ≥ H + N + T' + Q'
 
    This matches the envelope, which allows `persistent` to equal T alone. A review on PR #701 caught the first version charging Q' to `persistent` as well.
-   H and N come from the installed policy (`internal/localhelper/server.go:94-100`). Legacy installations use H = N = 0. A shortfall returns `ErrBusy` joined with `ErrAncestorCapacity`. A read failure refuses. The fence runs only on the explicit delegated cgroup root (`internal/hostruntime/ancestor_capacity.go:59-64`). It never writes a limit. Historical stop, drain, recovery and release are not gated.
+   H and N come from the installed policy (`internal/localhelper/server.go:94-98`). Legacy installations use H = N = 0. A shortfall returns `ErrBusy` joined with `ErrAncestorCapacity`. A read failure refuses. The fence runs only on the explicit delegated cgroup root (`internal/hostruntime/ancestor_capacity.go:59-64`). It never writes a limit. Historical stop, drain, recovery and release are not gated.
 2. **Typed VMM exit class** (`internal/hostruntime/vmm_exit.go:14-29`). When the owner is gone, the session reads its own leaf's `memory.events`, combines it with the reaped status, and applies one fixed rule (`internal/hostruntime/vmm_exit.go:96-111`):
 
    | Evidence | Class |

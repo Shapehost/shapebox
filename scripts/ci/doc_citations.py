@@ -6,9 +6,11 @@ known extension and a line spec, such as `internal/x/y.go:123`,
 `y.go:12-30` or `docs/a.md:4,9-11`. Only this form counts, so IP:port pairs
 (`127.0.0.1:18443`), URLs, times, ratios and hostnames are never read as
 citations: their "extension" is not a source or document type, and a
-citation must fill its code span. A bare `:N` span continues the file cited
-last in the same paragraph or table row; such continuations are reported but
-marked uncertain, because prose does not always mean that file.
+citation must fill its code span. A bare `:N` span continues a file cited
+earlier in the same paragraph or table row: the nearest one in which those
+lines exist and are not blank (when the citation was written), else the
+nearest. Such continuations are reported but marked uncertain, because prose
+does not always say which file it means.
 
 Scanned: every Markdown file under docs/ except dated reports
 (docs/reports/**/*-YYYY-MM-DD.md, which keep their historical citations), the
@@ -42,13 +44,23 @@ Each citation is checked two ways:
   none is there but some are elsewhere in the file (candidate lines are
   listed), "absent" that none is in the file, and "unchecked" that the text
   names nothing to look for. "base=" gives the same verdict for the cited
-  lines at C, so "content=stale base=stale" usually means the heuristic, not
-  the citation, is wrong.
+  lines at C. When that is "stale" or "absent", the line may have been edited
+  long after the citation was written: history then starts instead from the
+  first commit whose document holds the exact citation ("origin="), if the
+  named text was on the cited lines there. Otherwise "content=stale
+  base=stale" means the heuristic, or the citation since it was written, is
+  wrong.
 
 `--fix` rewrites moved and relocated citations in place, and with
 `--fix-fuzzy` fuzzy ones too (review that diff line by line). Everything else
 is left for a manual check; the report lists it (`--all` lists every
-citation). The exit status is 1 while any full citation is structurally
+citation).
+
+A citation written "`path:N` at `<commit>`" is pinned: it records the line
+at that commit (a table of old and new line numbers, a quote from a frozen
+release). It is checked against that commit and never re-mapped; docscheck
+skips it. A document holding `<!-- citations pinned at <commit> -->` pins every
+citation in it that has no commit of its own. The exit status is 1 while any full citation is structurally
 broken (missing file, past the end, blank end line), as docscheck would say.
 
 Usage:
@@ -81,6 +93,14 @@ CITATION_RE = re.compile(
     r"`(?P<path>[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:" + _EXT + r")):(?P<specs>" + _SPECS + r")`"
 )
 CONTINUATION_RE = re.compile(r"`:(?P<specs>" + _SPECS + r")`")
+# A citation directly followed by "at `<commit>`" is pinned to that commit:
+# it records what the line was then, so it is checked against that commit
+# and never re-mapped.
+PINNED_RE = re.compile(r" at `(?P<commit>[0-9a-f]{7,40})`")
+# A document holding this comment is a record of the code at one commit (a
+# diagnosis of a frozen release, say): every citation in it without its own
+# "at `<commit>`" is pinned to that commit.
+DOC_PINNED_RE = re.compile(r"<!-- citations pinned at (?P<commit>[0-9a-f]{7,40}) -->")
 # A code span naming a repo directory, such as `internal/machines/`.
 DIR_SPAN_RE = re.compile(r"`(?P<dir>[a-z][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+)/?`")
 DATED_REPORT_RE = re.compile(r"^docs/reports/(?:.*/)?[^/]*-\d{4}-\d{2}-\d{2}\.md$")
@@ -115,6 +135,8 @@ class Citation:
     cited: str         # path as written (for a continuation: the file it continues)
     specs: str         # "12", "12-30", "4,9-11"
     continuation: bool = False
+    pinned: str = ""             # commit the citation is pinned to, if any
+    alts: List[str] = field(default_factory=list)  # continuation: files cited before it in its block
     path: Optional[str] = None   # resolved repo-relative path
     names: List[str] = field(default_factory=list)
 
@@ -128,6 +150,7 @@ class Result:
     candidates: List[int] = field(default_factory=list)
     history: str = "unknown"     # same | moved | relocated | changed | unknown
     mapped: str = ""             # new specs when history is moved or relocated
+    origin: str = ""             # commit that first wrote the citation, when history follows it
     fixed: str = ""              # specs written by --fix
 
 
@@ -207,7 +230,8 @@ def names_before(text: str, start: int, floor: int) -> List[str]:
     for m in CODE_SPAN_RE.finditer(window):
         inner = m.group(1).strip()
         span = "`" + inner + "`"
-        if CITATION_RE.fullmatch(span) or CONTINUATION_RE.fullmatch(span) or FILE_NAME_RE.search(inner):
+        if (CITATION_RE.fullmatch(span) or CONTINUATION_RE.fullmatch(span) or FILE_NAME_RE.search(inner)
+                or re.fullmatch(r"[0-9a-f]{7,40}", inner)):
             continue
         names.append((m.start(), inner))
     prose = CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), window)
@@ -245,19 +269,32 @@ def extract(doc: str, text: str) -> List[Citation]:
     for m in CONTINUATION_RE.finditer(text):
         found.append((m.start(), m.end(), None, m.group("specs")))
     found.sort()
+    doc_pin = DOC_PINNED_RE.search(text)
     out: List[Citation] = []
-    last: Optional[Tuple[int, str]] = None
+    block_files: List[Tuple[int, int, str]] = []  # (block, start, cited) of full citations
     for start, end, cited, specs in found:
         block = _block_start(text, start)
         line = 1 + text.count("\n", 0, start)
         if cited is None:
-            if last is None or last[0] != block:
+            alts: List[str] = []
+            for b, _, f in reversed(block_files):
+                if b != block:
+                    break
+                if f not in alts:
+                    alts.append(f)
+            if not alts:
                 continue
-            c = Citation(doc, line, start, end, last[1], specs, continuation=True)
+            c = Citation(doc, line, start, end, alts[0], specs, continuation=True)
+            c.alts = alts
         else:
             c = Citation(doc, line, start, end, cited, specs)
-            last = (block, cited)
+            block_files.append((block, start, cited))
         c.names = names_before(text, start, block)
+        pin = PINNED_RE.match(text, end)
+        if pin:
+            c.pinned = pin.group("commit")
+        elif doc_pin:
+            c.pinned = doc_pin.group("commit")
         out.append(c)
     return out
 
@@ -294,6 +331,8 @@ class Repo:
         self._text: Dict[str, Optional[List[str]]] = {}
         self._blame: Dict[str, List[str]] = {}
         self._shown: Dict[Tuple[str, str], Optional[List[str]]] = {}
+        self._trees: Dict[str, Tuple[set, Dict[str, List[str]]]] = {}
+        self._origins: Dict[Tuple[str, str], str] = {}
         self._maps: Dict[Tuple[str, str], Optional[Callable[[int], Optional[int]]]] = {}
 
     def _git(self, *args: str) -> str:
@@ -322,16 +361,36 @@ class Repo:
                 self._text[rel] = None
         return self._text[rel]
 
-    def resolve(self, doc: str, cited: str, hints: Sequence[str] = ()) -> Optional[str]:
-        """Repo path for a cited path (see the module doc for the rule)."""
+    def tree(self, commit: str) -> Tuple[set, Dict[str, List[str]]]:
+        """Files of commit, and the same indexed by base name."""
+        if commit not in self._trees:
+            try:
+                out = self._run("ls-tree", "-r", "-z", "--name-only", commit)
+            except subprocess.CalledProcessError:
+                out = ""
+            files = {f for f in out.split("\0") if f and "/private/" not in "/" + f}
+            by_base: Dict[str, List[str]] = {}
+            for f in sorted(files):
+                by_base.setdefault(os.path.basename(f), []).append(f)
+            self._trees[commit] = (files, by_base)
+        return self._trees[commit]
+
+    def resolve(self, doc: str, cited: str, hints: Sequence[str] = (), commit: str = "") -> Optional[str]:
+        """Repo path for a cited path (see the module doc for the rule), in
+        the working tree or, given a commit, in that commit's tree."""
+        if commit:
+            files, by_base = self.tree(commit)
+            exists = files.__contains__
+        else:
+            self.files()
+            by_base = self._by_base
+            exists = lambda p: os.path.isfile(os.path.join(self.root, p))  # noqa: E731
         for p in (cited, os.path.join(os.path.dirname(doc), cited),
                   os.path.join("docs", cited), os.path.join("docs/security", cited)):
             p = os.path.normpath(p).replace(os.sep, "/")
-            if not p.startswith("../") and os.path.isfile(os.path.join(self.root, p)):
+            if not p.startswith("../") and exists(p):
                 return p
-        self.files()
-        matches = [f for f in self._by_base.get(os.path.basename(cited), [])
-                   if f.endswith("/" + cited)]
+        matches = [f for f in by_base.get(os.path.basename(cited), []) if f.endswith("/" + cited)]
         if len(matches) == 1:
             return matches[0]
         for d in hints:
@@ -358,6 +417,17 @@ class Repo:
                     commits[final - 1] = "" if set(m.group(1)) == {"0"} else m.group(1)
             self._blame[doc] = commits
         return self._blame[doc]
+
+    def origin(self, doc: str, span: str) -> str:
+        """The first commit whose doc contains span, or ""."""
+        key = (doc, span)
+        if key not in self._origins:
+            try:
+                out = self._run("log", "--format=%H", "--reverse", "-S" + span, "--", doc)
+            except subprocess.CalledProcessError:
+                out = ""
+            self._origins[key] = out.split("\n")[0].strip()
+        return self._origins[key]
 
     def show(self, commit: str, path: str) -> Optional[List[str]]:
         key = (commit, path)
@@ -530,19 +600,53 @@ def check(repo: Repo, citations: List[Citation], texts: Dict[str, str]) -> List[
     for c in citations:
         r = Result(c)
         results.append(r)
-        c.path = repo.resolve(c.doc, c.cited, nearest_dirs(hints.get(c.doc, []), c.start))
+        near = nearest_dirs(hints.get(c.doc, []), c.start)
+        blame = repo.blame(c.doc)
+        commit = blame[c.line - 1] if c.line - 1 < len(blame) else ""
+        if c.continuation:
+            # Prose does not say which earlier file a bare `:N` continues:
+            # take the nearest one where the lines exist and are not blank
+            # (when the citation was written, or now), else the nearest.
+            for alt in c.alts:
+                p = repo.resolve(c.doc, alt, near, c.pinned)
+                if p is None:
+                    continue
+                then = repo.show(c.pinned or commit, p) if (c.pinned or commit) else None
+                if not range_problem(then if then is not None else (repo.lines(p) or []), c.specs):
+                    c.cited = alt
+                    break
+        c.path = repo.resolve(c.doc, c.cited, near, c.pinned)
         if c.path is None:
             r.problem = "file does not exist" if "/" in c.cited else "file does not exist or is ambiguous"
+            continue
+        if c.pinned:
+            then = repo.show(c.pinned, c.path)
+            r.history = "pinned"
+            if then is None:
+                r.problem = "file does not exist at %s" % c.pinned
+            else:
+                r.problem = range_problem(then, c.specs)
+                r.content, r.candidates = content_verdict(then, c.specs, c.names)
+                r.candidates = r.candidates[:8]
             continue
         lines = repo.lines(c.path) or []
         r.problem = range_problem(lines, c.specs)
         r.content, r.candidates = content_verdict(lines, c.specs, c.names)
         r.candidates = r.candidates[:8]
-        blame = repo.blame(c.doc)
-        commit = blame[c.line - 1] if c.line - 1 < len(blame) else ""
         r.history, r.mapped, old = remap(repo, commit, c.path, c.specs)
         if old is not None and not range_problem(old, c.specs):
             r.base = content_verdict(old, c.specs, c.names)[0]
+        if r.base in ("stale", "absent") and not c.continuation:
+            # The blamed commit may have edited the line for another reason,
+            # long after this citation was written. Follow it from the
+            # commit that first wrote this exact citation instead, if the
+            # named text was on the cited lines there.
+            first = repo.origin(c.doc, texts[c.doc][c.start:c.end])
+            if first and first != commit:
+                h, m, then = remap(repo, first, c.path, c.specs)
+                if then is not None and not range_problem(then, c.specs) \
+                        and content_verdict(then, c.specs, c.names)[0] == "ok":
+                    r.history, r.mapped, r.base, r.origin = h, m, "ok", first[:8]
     return results
 
 
@@ -585,6 +689,8 @@ def describe(r: Result) -> str:
     bits = [r.problem or "-", "content=" + r.content, "base=" + r.base, "history=" + r.history]
     if r.mapped:
         bits.append(("fixed=" if r.fixed else "mapped=") + r.mapped)
+    if r.origin:
+        bits.append("origin=" + r.origin)
     if c.continuation:
         bits.append("continuation(uncertain)")
     if r.candidates:

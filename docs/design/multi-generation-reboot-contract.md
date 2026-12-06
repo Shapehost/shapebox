@@ -31,7 +31,7 @@ Background reading:
 [reboot-inventory-transition-group-2026-11-19.md](../reports/reboot-inventory-transition-group-2026-11-19.md)
 and the review of PR #445 ("Remaining gaps").
 
-Citations use `path:line` against `a0002635`.
+Citations use `path:line` against `a0002635`. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 ---
 
@@ -53,7 +53,7 @@ Citations use `path:line` against `a0002635`.
   (`internal/machines/checkpoint_transition_admission.go:182`). It moves the machine onto
   that operation and generation (`:185`), and un-releases compute (`:188`). It marks the
   checkpoint `transitioning` (`:192`) and records the attempt, including the target-copy
-  disk debt (`:195`, `:184`). All of this happens at admission, before anything is sent to
+  disk debt (`:195`, `:198`). All of this happens at admission, before anything is sent to
   the host.
 - That "current operation" is never a suspend. A transition is admitted only from a
   `resume_retryable` checkpoint (`internal/machines/checkpoint_transition_admission.go:98`),
@@ -72,14 +72,14 @@ digests. #445 pinned this premise on the real admission transaction
 
 | # | Binding point | Single-generation rule today |
 |---|---|---|
-| B1 | Registration envelope | `RecoveryRootRegistration` has one `OldGeneration`/`OldGenerationSHA256` (`internal/hostruntime/reboot_retirement.go:322-336`). `valid()` hashes and ties it to the root (`:339`, `:343`). `generationGraphMatches` ties a v2 graph's `QualifiedGeneration` to it (`internal/hostruntime/reboot_generation_role.go:34-42`). |
-| B2 | Qualification of the old generation | One accepted `node_qualifications` row for `OldGenerationSHA256` (`internal/machines/reboot_ownership.go:41-47`). |
+| B1 | Registration envelope | `RecoveryRootRegistration` has one `OldGeneration`/`OldGenerationSHA256` (`internal/hostruntime/reboot_retirement.go:396-416`). `valid()` hashes and ties it to the root (`:339`, `:442`). `generationGraphMatches` ties a v2 graph's `QualifiedGeneration` to it (`internal/hostruntime/reboot_generation_role.go:44-56`). |
+| B2 | Qualification of the old generation | One accepted `node_qualifications` row for `OldGenerationSHA256` (`internal/machines/reboot_ownership.go:55-62`). |
 | B3 | Held-owner scope | Held = open reservation on the node **and** some incarnation on `OldGenerationSHA256` (`internal/machines/reboot_ownership.go:100-102`). Every held machine must be a graph owner (`:115-119`). |
 | B4 | Per-incarnation generation | Every incarnation of every graph owner on the node must be on `OldGenerationSHA256` and must have a route in the graph (`internal/machines/reboot_ownership.go:166-186`). The routed operation count must equal the route count (`:193-195`). |
 | B5 | Per-command generation | Each routed command must have `c.NodeGeneration == OldGenerationSHA256` (`internal/machines/reboot_ownership.go:207`). |
-| B6 | Closure, progress, supersede, collection scope | `RebootOwnershipClosure.OldGenerationSHA256` (`internal/machines/reboot_ownership.go:23-31`, `:106`). Progress equality (`:280`). The retirement predecessor (`internal/machines/reboot_retirement.go:247`) and `RebootRetirementCommand.Supersedes` (`internal/hostruntime/reboot_retirement.go:482`). The collection's registration match on the CP (`internal/machines/reboot_collection.go:278`) and on the host (`internal/hostruntime/reboot_collection.go:292`). |
+| B6 | Closure, progress, supersede, collection scope | `RebootOwnershipClosure.OldGenerationSHA256` (`internal/machines/reboot_ownership.go:23-44`, `:106`). Progress equality (`:280`). The retirement predecessor (`internal/machines/reboot_retirement.go:247`) and `RebootRetirementCommand.Supersedes` (`internal/hostruntime/reboot_retirement.go:482`). The collection's registration match on the CP (`internal/machines/reboot_collection.go:278`) and on the host (`internal/hostruntime/reboot_collection.go:292`). |
 | B7 | Cleaned owners | `rebootCleanedOwner` requires an incarnation on `OldGenerationSHA256` (`internal/machines/reboot_cleaned_owner.go:41`). It requires the accepted *ordinary* cleanup's source and resume identity to name it (`:63`). |
-| B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:38-47`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:427`). |
+| B8 | Host inventory request | `RecoveryInventoryRequest.OldGeneration` (`internal/hostruntime/reboot_inventory.go:233-247`). The retirement executor rebuilds it from the command (`internal/hostruntime/reboot_retirement_authority.go:118`), and so does the collection executor (`internal/hostruntime/reboot_collection_linux.go:427`). |
 | B9 | Host record generation checks | Suspend intent `Source.NodeGenerationSHA256 != q.OldGeneration.hash()` (`internal/hostruntime/reboot_inventory_linux.go:651`). The collection family (`internal/hostruntime/reboot_inventory_collections_linux.go:69`). The resume retirement source (`internal/hostruntime/reboot_inventory_resume_retirement_linux.go:150`). The ordinary resume source (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:236`). Qualification receipts on the root (`internal/hostruntime/reboot_inventory_qualification_linux.go:30-37`, `:77-80`). |
 | B10 | Host boot and root checks | Prepared `BootID` (`internal/hostruntime/reboot_inventory_linux.go:591`). Ordinary prepared `BootID` (`internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:252`). Pool prepared `BootID` (`internal/hostruntime/reboot_inventory_qualification_pool_linux.go:22`). Manifest `HostBootID` (`internal/hostruntime/reboot_retirement.go:496`). Root identity (`internal/hostruntime/reboot_inventory_linux.go:214-219`). Workspace device in plans (`internal/hostruntime/reboot_inventory_collections_linux.go:108`, `:114`; `internal/hostruntime/reboot_inventory_resume_retirement_linux.go:170`; `internal/hostruntime/reboot_inventory_ordinary_resume_linux.go:286`, `:484`). Lane binding (`internal/hostruntime/reboot_inventory_linux.go:255-265`). |
 | B11 | Transition history | Refused before any owner record is bound. Families are refused during the walk (`internal/hostruntime/reboot_inventory_linux.go:95-98`). Phases and v3 metadata are refused right after it (`:248`, `internal/hostruntime/reboot_inventory_transition_linux.go:50-66`), with reason `transition_history_cross_generation` (`internal/hostruntime/reboot_inventory.go:15-29`). |
@@ -125,7 +125,7 @@ contract proves the same equalities for every generation it binds.
 - The two lane preimages are not taken on trust. `transitionQualificationsFresh` requires an
   accepted `node_qualifications` row whose `receipt->'host_generation'` equals each preimage
   exactly. For the target, that row must also be the node's current Ready qualification
-  (`internal/machines/checkpoint_transition_preparation.go:134-158`).
+  (`internal/machines/checkpoint_transition_preparation.go:148-174`).
 - The command's `NodeGeneration` and the resume identity are taken only from
   `prep.Evidence.TargetNodeGenerationSHA256` (`internal/machines/checkpoint_transition_admission.go:245`, `:248`).
 - The evidence's source generation must equal the checkpoint manifest's source generation (`internal/machines/checkpoint_transition_preparation.go:198`).
@@ -149,7 +149,7 @@ binding checks the lane directory identity, the profile hash and the per-generat
 qualification-lane role. Version 1 (fleet base) stays single-generation.
 
 **F3. The fleet profile does not contain the helper.** `Profile` lists Firecracker,
-jailer, kernel, rootfs and data disk, but no helper (`internal/hostruntime/types.go:14-38`).
+jailer, kernel, rootfs and data disk, but no helper (`internal/hostruntime/types.go:14-45`).
 So one `FleetProfile` and one base-profile binding (`internal/hostruntime/reboot_inventory_linux.go:269-275`)
 serve every generation of a lineage. This holds only while F1 does.
 
@@ -246,7 +246,7 @@ This argument rests on Go code, the handler included, not on the database. The g
 stores `preparation_request` on `checkpoint_transition_attempts` (`:116-125`). On the host, prepare pins the payload
 read-only (`O_RDONLY`, `internal/hostruntime/checkpoint_transition_payload_linux.go:56`)
 and keeps the session in memory. An attempt can therefore be prepared, and its command
-read through `SelectCheckpointTransition` (`internal/machines/checkpoint_transition_selection.go:16-38`,
+read through `SelectCheckpointTransition` (`internal/machines/checkpoint_transition_selection.go:16-41`,
 which signs nothing), while it is still "undelivered" in the sense of this design: it was
 **never execution-authorized**.
 
@@ -262,7 +262,7 @@ handed out.
 
 **F6. Executor journal writes are create-write-fsync, not rename.** `writeExclusive` does
 `O_CREATE|O_EXCL`, write, `fsync`, then fsyncs the directory
-(`internal/hostruntime/journal.go:162-183`). The executor's first record is written this way
+(`internal/hostruntime/journal.go:215-251`). The executor's first record is written this way
 (`internal/hostruntime/checkpoint_transition_launch_linux.go:296`). A crash can leave an
 empty or truncated record under the final name. **A partial record is a present record,
 never absence.**
@@ -720,7 +720,7 @@ typed reason.
   cleanup executor's own validator (`transitionCleanupCompleted`,
   `internal/hostruntime/checkpoint_transition_cleanup_manager.go:257`). The step-6 PR must
   derive the exact surviving record set from `CleanupTransitionCheckpoint`
-  (`:12-241`). This document does not claim it.
+  (`:12-255`). This document does not claim it.
 - **`undelivered` (G3).** No record at all (§4.5 step 4).
 
 **Typed graph binding.** A new optional graph node field `Transition
@@ -847,11 +847,11 @@ it cannot classify.
 | Artifact | Today | Version 3 / next | Rule |
 |---|---|---|---|
 | `RecoveryRootRegistration` | v1 fleet base, v2 lane (`internal/hostruntime/reboot_retirement.go:339`) | **v3**: lane plus `OldGenerations`, `OldGenerationsSHA256` | v3 requires ≥ 2 members, and every set-validity rule holds |
-| `RecoveryGraph` | v1, v2 with `QualifiedGeneration` (type `internal/hostruntime/reboot_retirement.go:213`; role check `internal/hostruntime/reboot_generation_role.go:13-18`) | **v3**: `QualifiedGenerations` replaces `QualifiedGeneration`; nodes may carry `Transition`; `UndeliveredTransitions` | `generationGraphMatches` compares the set digest |
-| `RecoveryInventoryRequest` | `Version` 0/1/2 (`internal/hostruntime/reboot_generation_role.go:43-48`) | **v3**: `OldGenerations`, `UndeliveredTransitions` | the executors rebuild it from the command (B8) |
+| `RecoveryGraph` | v1, v2 with `QualifiedGeneration` (type `internal/hostruntime/reboot_retirement.go:213`; role check `internal/hostruntime/reboot_generation_role.go:15-28`) | **v3**: `QualifiedGenerations` replaces `QualifiedGeneration`; nodes may carry `Transition`; `UndeliveredTransitions` | `generationGraphMatches` compares the set digest |
+| `RecoveryInventoryRequest` | `Version` 0/1/2 (`internal/hostruntime/reboot_generation_role.go:57-65`) | **v3**: `OldGenerations`, `UndeliveredTransitions` | the executors rebuild it from the command (B8) |
 | `RebootRetirementCommand` / `Result` | `Version == Registration.Version` (`internal/hostruntime/reboot_retirement.go:538`, `:650`) | v3 follows automatically; adds `UndeliveredOperationIDs` | `Supersedes` compares `OldGenerationsSHA256` |
-| `RebootFence` | v1, domain `agents-cloud-reboot-fence-v1` (`internal/machines/reboot_retirement.go:23-38`) | **v2**, domain `…-v2`: adds `OldGenerationsSHA256`, the owner lineage, and undelivered bindings | v1 fences keep the v1 hash |
-| `RebootOwnershipClosure` | v1 (`internal/machines/reboot_ownership.go:23-31`) | **v2**: `OldGenerationsSHA256`, `Lineages`, `Transitions`, `CleanedTransitions` | progress equality compares v2 fields; v1 is unchanged |
+| `RebootFence` | v1, domain `agents-cloud-reboot-fence-v1` (`internal/machines/reboot_retirement.go:24-50`) | **v2**, domain `…-v2`: adds `OldGenerationsSHA256`, the owner lineage, and undelivered bindings | v1 fences keep the v1 hash |
+| `RebootOwnershipClosure` | v1 (`internal/machines/reboot_ownership.go:23-44`) | **v2**: `OldGenerationsSHA256`, `Lineages`, `Transitions`, `CleanedTransitions` | progress equality compares v2 fields; v1 is unchanged |
 | `RebootCollectionCommand` | v1 retirement, v2 cleaned ordinary | **v3**: v3 registrations only, with retirement, cleaned-ordinary and cleaned-transition variants | v1/v2 bytes unchanged |
 | Retirement and collection journals | names fixed | names unchanged; intent bytes carry the command version | replay is version-exact |
 

@@ -41,7 +41,7 @@ The delegate records each answer verbatim and stops if one is missing.
   (`internal/publicationconfig/config.go:69`; the endpoint rule is
   `internal/snapshotstore/s3.go:108-113`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
-  which replaces the system roots (`internal/publicationconfig/config.go:37-45`).
+  which replaces the system roots (`internal/publicationconfig/config.go:37-53`).
 - **The contract tests** accept only an `http://127.0.0.1:` endpoint
   (`internal/snapshotstore/contract_integration_test.go:35-41` and
   `internal/snapshotstore/protection_integration_test.go:34-39`). They cannot
@@ -53,7 +53,7 @@ The delegate records each answer verbatim and stops if one is missing.
   the contract run.
 - The protection tests **create and delete their own buckets**, including
   object-lock buckets, and delete versions with `BypassGovernanceRetention`
-  (`internal/snapshotstore/protection_integration_test.go:56`, `:66`, `:72`).
+  (`internal/snapshotstore/protection_integration_test.go:55`, `:66`, `:72`).
   They need the test-administrator credential, never a node credential. The
   bucket-policy guard (below) must not cover the test buckets.
 

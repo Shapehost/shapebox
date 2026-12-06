@@ -6,7 +6,7 @@ section that depends on one marks it **HUMAN**. §7 (2026-11-27, Proposed) amend
 §7.9 (2026-11-27) records that no substantive part of slice U3a is decision-free yet.
 
 Base: `codex/network-retention-integration` at `ab472fdb` (after #678). Every `path:line`
-citation is against that commit. Review re-checked them at `4b974971`, which changes only
+citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit. Review re-checked them at `4b974971`, which changes only
 `docs/implementation-tracker.md` after `ab472fdb`, so they are unchanged.
 
 Finding: [INS-01](../security/findings-register.md#ins-01), "No node-service upgrade;
@@ -93,7 +93,7 @@ pins every input by SHA-256, observes the host and runs the upgrade preflight
 (`internal/serviceinstall/units.go:11`, `:23`, `:73`). The forwarding unit names it too
 (`internal/serviceinstall/forwarding.go:111`).
 
-`Apply` (`internal/serviceinstall/apply.go:108-294`):
+`Apply` (`internal/serviceinstall/apply.go:108-285`):
 
 1. requires Linux root, a valid plan, the reboot-recovery directories and the account
    (`:110-132`);
@@ -178,7 +178,7 @@ one same-boot transition on installed lab02 services:
 
 | Piece | Where | What it gives an upgrade |
 |---|---|---|
-| Release verification | `vmctl release verify\|extract` (`cmd/vmctl/release.go:18-60`); `internal/release/archive.go:80`, `:223` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
+| Release verification | `vmctl release verify\|extract` (`cmd/vmctl/release.go:22-89`); `internal/release/archive.go:80`, `:223` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
 | Trust bootstrap | `scripts/release/verify-bootstrap-v3.py` (formats 1–3; `verify-bootstrap.py`, format 1 only, is kept for the historical M5 runbook); `docs/signed-release-archives.md:99` | Authenticates the `vmctl` companion before it runs |
 | Installer lock | `internal/serviceinstall/platform_linux.go:53-64` | Excludes a concurrent install, sanction or disarm |
 | Drain verifier | `internal/serviceinstall/forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |

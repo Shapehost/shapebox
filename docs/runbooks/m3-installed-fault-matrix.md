@@ -77,7 +77,7 @@ claim of ten rows needs the missing drivers first.
 
 | ID | Human decision | Needed by |
 | --- | --- | --- |
-| **FM-H1** | Whether to restart the helper while a VMM runs. The default helper unit (`internal/serviceinstall/units.go:54-72`) keeps the default `KillMode=control-group`, so a helper restart kills every live VMM. The M3 node-restart payload therefore restarts the helper only when no VMM runs (`scripts/lab/m3_lab02_qga/m1-restart-node.sh:2-6`, `:10-12`). | H1 |
+| **FM-H1** | Whether to restart the helper while a VMM runs. The default helper unit (`internal/serviceinstall/units.go:62-81`) keeps the default `KillMode=control-group`, so a helper restart kills every live VMM. The M3 node-restart payload therefore restarts the helper only when no VMM runs (`scripts/lab/m3_lab02_qga/m1-restart-node.sh:2-6`, `:10-12`). | H1 |
 
 ## Conventions
 

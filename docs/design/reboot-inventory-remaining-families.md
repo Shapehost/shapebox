@@ -5,7 +5,7 @@ layout changes here. Decisions that belong to the human owner are in §6. Every 
 waits on one is marked **HUMAN**.
 
 Base: `codex/network-retention-integration` at `bc62c4f7` (after #748). Every `path:line`
-citation is against that commit.
+citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Findings: [CKP-06](../security/findings-register.md#ckp-06) (the families) and
 [CKP-07](../security/findings-register.md#ckp-07) (CP fence coverage). Also read:
@@ -51,8 +51,8 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 
 | # | Fact | Where |
 | --- | --- | --- |
-| F1 | The typed reasons and their tables. Owner families: `checkpoint-network`, `persistent-restarts`, `publication-import-allocation`. Root children: `paired-snapshots`, `snapshot-exports`, `snapshot-restores`, `publication-import-aborts`, `publication-import-allocation`, `qualification-provenance`. | `internal/hostruntime/reboot_inventory.go:159-181`, `:186-190`, `:194-201` |
-| F2 | The walk refuses by name. Transition, `persistent-deletions`, `checkpoint-deletions` and the cold families come first, then the typed tables. Anything else is generic: `unsupported_family` for an owner family, `unsupported_root_context` for a root child. | `internal/hostruntime/reboot_inventory_linux.go:91-95`, `:106-122` |
+| F1 | The typed reasons and their tables. Owner families: `checkpoint-network`, `persistent-restarts`, `publication-import-allocation`. Root children: `paired-snapshots`, `snapshot-exports`, `snapshot-restores`, `publication-import-aborts`, `publication-import-allocation`, `qualification-provenance`. | `internal/hostruntime/reboot_inventory.go:159-181`, `:177-185`, `:189-196` |
+| F2 | The walk refuses by name. Transition, `persistent-deletions`, `checkpoint-deletions` and the cold families come first, then the typed tables. Anything else is generic: `unsupported_family` for an owner family, `unsupported_root_context` for a root child. | `internal/hostruntime/reboot_inventory_linux.go:91-95`, `:468-481` |
 | F3 | **Provenance is written in the registered root.** Every successful renewal writes `<challenge>.capture.json`, and after CP acceptance `<challenge>.accepted.json`. The prune removes the capture before the acceptance, so an orphan acceptance is a legal state until the next prune. The capture is skipped only for a legacy profile (no resource envelope or runtime profile) or an incomplete transition generation. | `docs/qualification-provenance-retention.md:9-15`, `internal/hostruntime/qualification_lane.go:172-176`, `internal/hostruntime/qualification_provenance.go:100-102`, `internal/hostruntime/qualification_provenance_files.go:113`, `internal/hostruntime/qualification_provenance_binding.go:62`, `internal/hostruntime/qualification_provenance_retention.go:287-296` |
 | F4 | **A capture holds no process identity.** It holds root and lane `HostGeneration` (boot ID, `HelperSHA256`, profile, workspace inode and so on), compatibility values, the smoke receipt and its hash. The PID linkage the reader refuses to assert comes from the pool owner hash `SHA256(boot:helper-PID:start-ticks)`, not from the capture. | `internal/hostruntime/qualification_provenance.go:13-23`, `internal/hostruntime/generation.go:23-33`, `docs/reboot-inventory-reader.md:333-335` |
 | F5 | Graph kind `qualification` is valid only for paths under `qualification/operations`. A REV_S3 CP therefore refuses a graph with a provenance node of that kind. That fails closed. | `internal/hostruntime/reboot_retirement.go:124`, `:128`, `:686-696` |

@@ -21,7 +21,10 @@ import (
 //
 // scripts/ci/doc_citations.py does the content check and re-maps stale
 // citations through git history; this guard only keeps every citation
-// pointing at a real file and inside it, on non-blank lines.
+// pointing at a real file and inside it, on non-blank lines. A citation
+// followed by "at `<commit>`" is pinned to that commit and not checked here,
+// and so is every citation in a document holding
+// "<!-- citations pinned at <commit> -->".
 
 const docCitationExts = `md|go|py|sh|sql|yaml|yml|json|toml|txt|mjs|js|c|h|service|proto|rs`
 
@@ -37,6 +40,13 @@ var (
 	// the M5 lab track closed on 2026-12-06: like dated reports, their text
 	// is not edited, so their citations are not checked.
 	historicalDocRE = regexp.MustCompile(`^docs/runbooks/m5-[^/]*\.md$`)
+	// pinnedRE follows a citation pinned to a commit ("`a.go:12` at
+	// `3cadf7d1`"): it records that commit's line, so the working tree
+	// cannot check it. scripts/ci/doc_citations.py checks it with git.
+	pinnedRE = regexp.MustCompile("^ at `[0-9a-f]{7,40}`")
+	// docPinnedRE marks a document that records the code at one commit: all
+	// its citations are pinned to it.
+	docPinnedRE = regexp.MustCompile(`<!-- citations pinned at [0-9a-f]{7,40} -->`)
 )
 
 const docSpecs = `\d+(?:[-–]\d+)?(?:,\d+(?:[-–]\d+)?)*`
@@ -155,8 +165,14 @@ func checkDocCitations(docs []doc, read func(string) (string, bool), idx repoFil
 	}
 	exists := func(p string) bool { _, ok := load(p); return ok }
 	for _, d := range docs {
+		if docPinnedRE.MatchString(d.text) {
+			continue
+		}
 		hints := docDirHints(d.text)
 		for _, m := range docCitationRE.FindAllStringSubmatchIndex(d.text, -1) {
+			if pinnedRE.MatchString(d.text[m[1]:]) {
+				continue
+			}
 			at := 1 + strings.Count(d.text[:m[0]], "\n")
 			cited := d.text[m[2]:m[3]]
 			specs := strings.Split(d.text[m[4]:m[5]], ",")
@@ -252,14 +268,15 @@ func TestCheckDocCitations(t *testing.T) {
 		"  `:2`; a later bare `:9` is not checked",
 		"bare ambiguous after a hint: `plan.go:4` (hint is internal/a)",
 		"past `internal/c/only.go:4`, blank `internal/c/only.go:2`, bad `internal/c/only.go:3-1`",
-		"missing `internal/c/gone.go:1`; not citations: `127.0.0.1:18443`, `https://x.test:8443`, `12:30`, `3:1`, `1.1.1.1:53`, `fleet/X.json`, `a.go:12 x`",
+		"missing `internal/c/gone.go:1`; pinned `internal/c/gone.go:9` at `3cadf7d1`; not citations: `127.0.0.1:18443`, `https://x.test:8443`, `12:30`, `3:1`, `1.1.1.1:53`, `fleet/X.json`, `a.go:12 x`",
 		"",
 		"`internal/b/` named here, so `plan.go:3` is internal/b's; `plan.go:4` past its end",
 	}, "\n")
 	other := strings.Join([]string{
 		"no hint: `plan.go:3`",
 	}, "\n")
-	docs := []doc{{"docs/design/x.md", text}, {"docs/y.md", other}}
+	pinnedDoc := "<!-- citations pinned at 49a1a075 -->\n`internal/c/gone.go:1`"
+	docs := []doc{{"docs/design/x.md", text}, {"docs/y.md", other}, {"docs/z.md", pinnedDoc}}
 	problems, n := checkDocCitations(docs, read, idx)
 	if n != 17 {
 		t.Fatalf("saw %d citations, want 17", n)

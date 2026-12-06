@@ -9,7 +9,7 @@ records how S0, S1 and S2 were built.
 
 Base: `codex/network-retention-integration` at `6a969415` (#784 merged as `ff9f4ad5`). Every
 `path:line` citation is against that commit, and still holds at `c4dbe458` (#790 changed only
-`docs/decisions-brief.md`).
+`docs/decisions-brief.md`). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [CKP-105](../security/findings-register.md#ckp-105) (high), "A slow full snapshot left a
 suspending guest paused for good". #784 fixed the cause: `PUT /snapshot/create` now has its own
@@ -68,7 +68,7 @@ R3 roll-forward is allowed and R2 goes to the CKP-10 operator disposal (Q4); bot
 
 ### 1.1 The suspend sequence and where it stops being retryable
 
-`PersistentManager.suspend` (`internal/hostruntime/persistent_checkpoint_manager.go:36-250`) runs
+`PersistentManager.suspend` (`internal/hostruntime/persistent_checkpoint_manager.go:36-281`) runs
 in this order:
 
 1. **Receipt replay.** If `<suspend_op>.suspended.json` exists, the helper returns it after checking
@@ -94,7 +94,7 @@ a failed compatibility re-check, space check, clock capability or network observ
 "after Pause". It is **every failure after the intent**. In some of these cases the guest is
 running, not paused.
 
-`CaptureCheckpoint` (`internal/hostruntime/checkpoint_backend_linux.go:122-270`) does these steps
+`CaptureCheckpoint` (`internal/hostruntime/checkpoint_backend_linux.go:122-282`) does these steps
 after its pre-checks:
 
 - `:162`: "From this point every failure retains the intent/capture and never resumes."
@@ -161,8 +161,8 @@ disk, and it is already treated as a fence.
   Up to `CheckpointExit` the source VMM is the one live execution.
 - **The capture is never adopted silently** (`internal/hostruntime/checkpoint_backend.go:16-18`).
 - **Suspend failures are already logged**, as one bounded `checkpoint_suspend_failure` event
-  (`internal/localhelper/runtime_checkpoint.go:219-224`). The class comes from the resume
-  diagnostic, and the stage is always `unknown` (`internal/hostruntime/failure_cause.go:104-110`).
+  (`internal/localhelper/runtime_checkpoint.go:225-237`). The class comes from the resume
+  diagnostic, and the stage is always `unknown` (`internal/hostruntime/failure_cause.go:114-128`).
   The 409 response carries no cause header. Resume does carry one
   (`internal/localhelper/runtime_checkpoint.go:255-258`).
 - **Grants** bind scope, command digest, node, node generation and operation
@@ -597,7 +597,7 @@ header.
 
 | Combination | Behaviour |
 | --- | --- |
-| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:790-803`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:719-720`) |
+| New CP, old node (REV_S3/S4) | The CP hands the new phases only to a node whose heartbeat advertises the capability `checkpoint_suspend_recovery: 1` (the capability map at `internal/nodeclient/client.go:795-809`). Otherwise the CP behaves as today. An old node would refuse an unknown state anyway (`internal/nodeclient/checkpoint.go:719-720`) |
 | Old CP, new node | `suspend-failure` and the probe answer 404. The node logs `unsupported` and drops them, as the CKP-12 report does (`internal/nodeclient/checkpoint_resume_failure.go:76-90`). Suspend retries stop on `intent_retained` either way, because they cannot succeed |
 | New node, old helper | the helper routes answer 404. The node logs it, and the checkpoint stays held |
 | Old helper on new on-disk records (downgrade) | unknown suffixes make the projection refuse (`internal/hostruntime/checkpoint_projection.go:369-370`), and REV_S3's reboot inventory refuses too. Fail closed |

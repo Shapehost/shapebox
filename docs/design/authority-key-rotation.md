@@ -59,7 +59,7 @@ K4 depend on is proposed as a dated addendum, `docs/design/node-service-upgrade.
 point to it.
 
 Base: `codex/network-retention-integration` at `9da8dd7f` (after #692). Every `path:line`
-citation is against that commit.
+citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [OPS-05](../security/findings-register.md#ops-05), "No node CA rotation; restored
 installations share CA and execution keys" (high). Sources: `docs/operator/known-gaps.md:55-56`,
@@ -93,7 +93,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   [OPS-36](../security/findings-register.md#ops-36) (high, open).
 - **Restored installations.** A fenced restore installs the **source's private keys** on the
   target (`internal/cprecovery/restore.go:419-427`), and the startup gate requires the loaded
-  keys to equal them (`internal/cprecovery/receipt.go:121-133`). The two installations then
+  keys to equal them (`internal/cprecovery/receipt.go:199-218`). The two installations then
   share both authorities for as long as both exist. The node CA copy is the lesser risk: the
   CP also requires each certificate's fingerprint and serial in its own database
   (`internal/enrollment/rotation.go:31`). The execution key copy is the sharper one: a helper
@@ -135,9 +135,9 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 | `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1032-1033` |
 | The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `vmctl node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/vmctl/nodeca.go:18-28` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
-| Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:193-194` |
-| The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:186-188` |
-| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:116-137`, `:227-229` |
+| Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:218-219` |
+| The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:211-213`, `:230-232` |
+| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:107-133`, `:227-229` |
 | A presented certificate is accepted only if its fingerprint **and** serial are in `node_certificates`, its node is `Validating` and not revoked, and its row is `active` or inside `overlap` | `internal/enrollment/rotation.go:31`, `:50` |
 | The CP re-checks every leaf it issues against the CA PEM it returns | `internal/enrollment/rotation.go:103-108` |
 | Rotation and recovery receipts store the returned `ca_pem` | `internal/enrollment/rotation.go:212`; `migrations/0005_node_rotation.sql:30` |
@@ -159,12 +159,12 @@ row: "mTLS client certificate verified against node CA and current DB identity"
 | Expired-certificate recovery requires the pinned CA to be currently valid, and a completed recovery's CA to equal the pin | `internal/nodeclient/certificate_recovery.go:80-81`, `:199-200` |
 | The agent rotates within 15 minutes of expiry. The old leaf overlaps for at most five minutes | `internal/nodeclient/rotation.go:287`; `internal/enrollment/rotation.go:197`; `docs/operator/nodes.md:267-271` |
 | The installer pins `node-ca.pem` and `server-ca.pem` in the plan, passes them as systemd credentials, and replay compares their hashes | `internal/serviceinstall/apply.go:419`, `:338-339`; `internal/serviceinstall/units.go:26-27`; `internal/serviceinstall/replay.go:289-291` |
-| `service-apply` refuses a host with any existing installation path, so no product command changes an installed node's inputs | `internal/serviceinstall/apply.go:181-185` |
+| `service-apply` refuses a host with any existing installation path, so no product command changes an installed node's inputs | `internal/serviceinstall/apply.go:181-185`, `:301-304` |
 
 The node's node-CA pin is a **self-check** on what the CP hands it. It is not the boundary
 that protects the node from a false CP; the server CA and the execution key are. Changing the
 pinned file today has exactly one outcome: the agent refuses to start. The only way forward
-is re-enrollment with a new node ID (`docs/operator/nodes.md:199-213`). For a whole fleet, that
+is re-enrollment with a new node ID (`docs/operator/nodes.md:249-263`). For a whole fleet, that
 is written up, not drilled, as the interim
 [node CA replacement](../runbooks/node-ca-replacement.md) runbook (OPS-36).
 
@@ -196,7 +196,7 @@ What is still manual (`docs/operator/known-gaps.md:55`;
 
 The helper restart is not cheap. Stopping the helper ends every running microVM in its cgroup.
 Any restart moves the host generation (the cgroup inode changes), and a RAM checkpoint binds
-the exact generation (`docs/design/node-service-upgrade.md:203-218`). Runtime trust is **not**
+the exact generation (`docs/design/node-service-upgrade.md:204-219`). Runtime trust is **not**
 part of `HostGeneration` (`internal/hostruntime/generation.go:15-34`). A trust change made
 without a restart would therefore keep the generation, the checkpoints and the qualification.
 
@@ -204,10 +204,10 @@ without a restart would therefore keep the generation, the checkpoints and the q
 
 | Fact | Evidence |
 |---|---|
-| `KeyIdentity` holds one node CA certificate SHA-256, its `NotAfter`, and one execution public key | `internal/cprecovery/keys.go:33-37` |
-| The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:51-55`, `:173-215` |
-| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:176`, `:207`; `docs/runbooks/control-plane-backup-schedule.md:22` |
-| Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:276-278` |
+| `KeyIdentity` holds one node CA certificate SHA-256, its `NotAfter`, and one execution public key | `internal/cprecovery/keys.go:41-46` |
+| The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:51-55`, `:200-279` |
+| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:176`, `:215`; `docs/runbooks/control-plane-backup-schedule.md:22` |
+| Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:397-399` |
 | A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:182-183` |
 | Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:239-265` |
 | After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:419-427` |
@@ -402,7 +402,7 @@ Proposal: (a). (b) is **HUMAN** (Q7) if operators need it.
 ### 2.7 Commands
 
 All CP commands are administrator-only, CSRF-protected API routes wrapped by `vmctl user`,
-like `node-revoke` (`docs/operator/nodes.md:112-117`).
+like `node-revoke` (`docs/operator/nodes.md:112-118`).
 
 - `vmctl user node-ca-rotation plan`: phase, both CA identities and expiries, and per-node
   trust-set reports and issuer of the active certificate. Read-only.

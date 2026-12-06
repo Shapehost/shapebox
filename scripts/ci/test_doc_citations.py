@@ -154,6 +154,11 @@ class RepoTest(unittest.TestCase):
         self.write("docs/reports/r-2026-11-30.md", "`internal/x/x.go:5`\n")
         self.write("docs/runbooks/m5-x.md", "`internal/x/x.go:5`\n")
         self.commit("one")
+        one = subprocess.run(("git", "-C", self.root, "rev-parse", "HEAD"), check=True,
+                             capture_output=True, text=True).stdout.strip()
+        with open(os.path.join(self.root, "docs/d.md"), "a") as f:
+            f.write("Pinned `internal/x/x.go:5` at `%s`; pinned past end `internal/x/x.go:30` at `%s`.\n"
+                    % (one[:8], one[:8]))
         lines = code.splitlines()
         lines[11] = "func F12(a int) {}"
         del lines[14]
@@ -162,8 +167,12 @@ class RepoTest(unittest.TestCase):
         self.commit("two")
 
         rc, out, err = self.run_main()
-        self.assertEqual(rc, 0, err)
-        report = {ln.split("\t")[1]: ln for ln in out.splitlines()}
+        self.assertEqual(rc, 1, err)
+        self.assertIn("1 structurally broken", err)
+        pinned = [ln for ln in out.splitlines() if "history=pinned" in ln]
+        self.assertEqual(len(pinned), 1, out)
+        self.assertIn("internal/x/x.go:30\tpast the end of the file (20 lines)", pinned[0])
+        report = {ln.split("\t")[1]: ln for ln in out.splitlines() if "pinned" not in ln}
         self.assertIn("history=moved\tmapped=7", report["internal/x/x.go:5"])
         self.assertIn("history=fuzzy\tmapped=14", report["internal/x/x.go:12"])
         self.assertIn("history=changed", report["internal/x/x.go:15"])
@@ -177,12 +186,38 @@ class RepoTest(unittest.TestCase):
         self.assertIn("`internal/x/x.go:7` and F7-F8 at `x.go:9-10`, `:11`.", doc)
         self.assertIn("(`internal/x/x.go:12`); gone", doc)  # fuzzy: not without --fix-fuzzy
         self.assertIn("(`internal/x/x.go:2`)", doc)
+        self.assertIn("Pinned `internal/x/x.go:5` at", doc)
         self.assertEqual(self.read("docs/reports/r-2026-11-30.md"), "`internal/x/x.go:5`\n")
         self.assertEqual(self.read("docs/runbooks/m5-x.md"), "`internal/x/x.go:5`\n")
 
         git(self.root, "checkout", "-q", "--", "docs")
         rc, out, err = self.run_main("--fix", "--fix-fuzzy")
         self.assertIn("(`internal/x/x.go:14`); gone", self.read("docs/d.md"))
+
+    def test_origin_when_line_edited_later(self):
+        self.write("internal/x/x.go", "package x\n\nfunc Gee() {}\n")
+        self.write("docs/d.md", "`Gee` is at `internal/x/x.go:3`.\n")
+        self.commit("one")
+        self.write("internal/x/x.go", "package x\n\n" + "//\n" * 6 + "func Gee() {}\n")
+        self.write("docs/d.md", "`Gee` is at `internal/x/x.go:3`, still.\n")  # edited, not re-mapped
+        self.commit("two")
+        rc, out, err = self.run_main("--fix")
+        self.assertIn("history=moved\tfixed=9\torigin=", out)
+        self.assertEqual(self.read("docs/d.md"), "`Gee` is at `internal/x/x.go:9`, still.\n")
+
+    def test_document_pin(self):
+        self.write("internal/x/x.go", "package x\n\nfunc F() {}\n")
+        self.commit("one")
+        one = subprocess.run(("git", "-C", self.root, "rev-parse", "HEAD"), check=True,
+                             capture_output=True, text=True).stdout.strip()[:8]
+        self.write("internal/x/x.go", "package x\n")
+        self.write("docs/d.md", "<!-- citations pinned at %s -->\n`F` is at `internal/x/x.go:3`;"
+                   " own pin `internal/x/x.go:1` at `%s`.\n" % (one, one))
+        self.commit("two")
+        rc, out, err = self.run_main("--all")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(out.count("history=pinned"), 2, out)
+        self.assertIn("internal/x/x.go:3\t-\tcontent=unchecked", out)
 
     def test_broken_citation_fails(self):
         self.write("internal/x/x.go", "package x\n\nfunc F() {}\n")

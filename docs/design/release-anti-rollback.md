@@ -11,7 +11,7 @@ start raise, the gauges and the diagnostics field (A3). No start refuses yet: th
 which needs Q2. The `path:line` citations below still refer to the base commit named here.
 
 Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
-citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744).
+citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [REL-05](../security/findings-register.md#rel-05) (medium), "Release verification
 has no freshness or anti-rollback check". Sources: `docs/operator/known-gaps.md:18`,
@@ -44,15 +44,15 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | # | Fact | Where |
 | --- | --- | --- |
 | F1 | The signature authenticates bytes to a pinned key. It does not establish that a release is current. | `docs/signed-release-archives.md:7` |
-| F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a format-2 manifest as format 1 under the same signature. | `internal/release/manifest.go:51`, `internal/release/archive.go:52`, `internal/release/sbom_test.go:295` |
+| F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a format-2 manifest as format 1 under the same signature. | `internal/release/manifest.go:61`, `internal/release/archive.go:52`, `internal/release/sbom_test.go:295` |
 | F3 | An older signed release verifies when it is named explicitly. There is no freshness or anti-rollback guarantee. | `docs/signed-release-archives.md:19`, `docs/supported-versions.md:27` |
-| F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:33-45`, `:54`, `:126-140` |
+| F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:43-57`, `:54`, `:126-140` |
 | F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:703-708` |
 | F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:422-428`, `:704-709` |
 | F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:720-725` |
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
-| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:101` |
+| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
 | F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:464-468`, `docs/operator/upgrade.md:214-219` |
 | F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:240-245` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |

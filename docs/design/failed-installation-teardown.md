@@ -52,7 +52,7 @@ the code cited below.
   What changes from run to run is the **inventory**, and a person typed it in by hand each
   time.
 - **Where attribution is weak.** The install journal writes `intent.json` before any file
-  (`internal/serviceinstall/apply.go:216`). It records each file's identity only in
+  (`internal/serviceinstall/apply.go:210`). It records each file's identity only in
   `complete.json`, after the health check (`internal/serviceinstall/apply.go:281`). So a
   *failed* install, the case CKP-02 is about, has an intent and no file records. The runtime
   workspace has a typed read-only reader, the reboot inventory
@@ -100,10 +100,10 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Units `agents-cloud-{helper,node}.service`, optional `agents-cloud-network.service`, enablement links | Installer, exclusive writes (`internal/serviceinstall/apply.go:506`, `internal/serviceinstall/apply.go:502-504`; enable `:264-268`) | Plan bytes (`Plan.NodeUnit`, `Plan.HelperUnit`); per-file record in `complete.json` only on success | d03, m3, r4, e604 (archive); OPS-36 (`mv`) |
 | `/etc/agents-cloud-services/` (`node.json`, `ticket`, `helper.json`, `preflight.json`, trust, optional `network.json` and publication credentials) | Installer (`internal/serviceinstall/plan.go:26`, `internal/serviceinstall/apply.go:221-235`) | Same | d03, m3, r4, e604, OPS-36 |
 | `/opt/agents-cloud-services/releases/<sha256>/node-agent` | Installer (`internal/serviceinstall/plan.go:27`, `internal/serviceinstall/units.go:11`) | Same, plus the agent pin in the plan | d03, m3, r4, e604, OPS-36 |
-| `DATA/service-install/` (`intent.json`, `complete.json`) | Installer (`internal/serviceinstall/apply.go:148`, `:216`, `:281`) | Is itself the ownership proof; replay accepts exactly two files (`internal/serviceinstall/replay.go:68-76`) | d03, m3, r4, e604, OPS-36 |
+| `DATA/service-install/` (`intent.json`, `complete.json`) | Installer (`internal/serviceinstall/apply.go:148`, `:210`, `:281`) | Is itself the ownership proof; replay accepts exactly two files (`internal/serviceinstall/replay.go:68-76`) | d03, m3, r4, e604, OPS-36 |
 | `DATA/service-agent/` (identity and private key, certificate, sequence, command inbox, journals, `revoked.json`) | Installer creates the directory (`internal/serviceinstall/apply.go:149`, `:221-240`); node agent fills it | Directory record in `complete.json` (`internal/serviceinstall/apply.go:239`); contents are node-agent records | d03, m3, r4 (archive), purge (secrets); OPS-36 |
 | `DATA/service-network/` and the forwarding sysctls | Installer forwarding transaction (`internal/serviceinstall/forwarding.go:173`) | Journal per boot; rollback is a product command (`internal/serviceinstall/forwarding.go:138`, `cmd/vmctl/services.go:28-35`), same boot only | d03, m3, r4 run `network-recover`, then archive; OPS-36 runs it by hand |
-| `/var/lib/agents-cloud-node` bind target | Installer (`internal/serviceinstall/apply.go:224`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
+| `/var/lib/agents-cloud-node` bind target | Installer (`internal/serviceinstall/apply.go:315`, `:243`) | Record in `complete.json` | d03 (optional entry), OPS-36 (`rmdir`) |
 | `/run/agents-cloud-helper/` | systemd `RuntimeDirectory=` of the helper unit (`internal/serviceinstall/units.go:74`) | Removed by systemd at stop | none needed; d03 checks absence |
 | Account `agents-cloud` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:21-30`, `docs/operator/uninstall.md:54`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1803`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
@@ -155,7 +155,7 @@ Both are recorded with `noHash`, so `complete.json` has no `sha256` for them eit
 its plan listed the ticket as `install_file_drift`
 (`docs/reports/retained-d03-installation-teardown-2026-11-17.md:274-293`). The node
 configuration and preflight file are derived from pinned *source* files
-(`internal/serviceinstall/apply.go:382-401`), so the planner can only re-derive their bytes
+(`internal/serviceinstall/apply.go:436-448`), so the planner can only re-derive their bytes
 while those sources still exist with their pinned hashes. Enablement links are made by
 `systemctl enable` and are never recorded, not even in `complete.json`
 (`internal/serviceinstall/apply.go:264-268`). That is the basis of "plan attribution" (§3.2).
@@ -184,7 +184,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 ### 1.4 Control-plane side
 
 - `node-revoke` requires `--confirm` with the same node ID and takes an optional reason
-  (`cmd/vmctl/user_node_admin.go:41-42`). `RevokeWithReason` sets `Revoked` and records
+  (`cmd/vmctl/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
   `node.revoke` with the reason in the same transaction
   (`internal/enrollment/store.go:406-434`, `internal/audit/actions.go:56`, `:232-233`).
 - Revocation does not stop runtimes and does not release reservations
@@ -192,7 +192,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
   separately, and "no receipt can release them" (`internal/machines/observability.go:228-230`,
   `:279-281`; CKP-104).
 - The supported order is typed workload teardown first, then revoke
-  (`docs/operator/uninstall.md:8-29`). The OPS-36 runbook follows it: evacuate or accept the
+  (`docs/operator/uninstall.md:12-37`). The OPS-36 runbook follows it: evacuate or accept the
   loss, cordon, verify empty, revoke (§3.2–§3.4), and only then the host teardown (§5.1).
 - A node agent that is down past its one-hour certificate can never acknowledge a revoke.
   r4 has a CP-only "dead node" form for exactly this case
@@ -211,7 +211,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 | `renameat2(RENAME_NOREPLACE)`, never unlink | `internal/d03teardown/rename_linux.go:13` |
 | Refuse every symlink except a reviewed fixture list; the first d03 run refused a busybox link before writing anything | `internal/d03teardown/spec.go:157-164`; `docs/reports/retained-d03-installation-teardown-2026-11-17.md:9-12` |
 | A secret input with no recorded hash (the ticket) shows up as drift; drift outside the runbook stops the operator | `docs/reports/retained-d03-installation-teardown-2026-11-17.md:22-25`, `:274-293` |
-| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:483-506` |
+| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:491-504` |
 | A revocation that cannot be reached needs a reviewed decision record | `internal/m3teardown/teardown.go:180-197` |
 | Secret purge is a later, separate step, derived from the teardown's own records | `internal/m5purge/spec.go:1-20`, `internal/m3purge/spec.go:1-10` |
 | String-replacing a one-run tool for another run is unsafe | `docs/reports/network-741-terminal-failure-2026-11-16.md:23` |
@@ -261,7 +261,7 @@ vmctl user node-decommission-status --node ID           (CP side, slice T5)
 - `teardown-plan` is read-only. It writes only `--output`, exclusively.
 - `teardown-apply` refuses unless the plan file hashes to `--plan-sha256` and `--confirm`
   repeats the hostname in the plan, the same idea as `node-revoke --confirm`
-  (`cmd/vmctl/user_node_admin.go:41-42`). The confirmation UX is **HUMAN** (Q5).
+  (`cmd/vmctl/user_node_admin.go:48-49`). The confirmation UX is **HUMAN** (Q5).
 - `teardown-verify` repeats every absence and archive check from the receipt. It writes
   nothing, so an independent observer can run it.
 
@@ -325,7 +325,7 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
    `populated 0` on `DelegatedCgroupRoot`, which covers the delegated children,
    `internal/hostruntime/cgroup.go:3`) and `/run/agents-cloud-helper` is absent. Then roll back
    forwarding through `RecoverIPv4Forwarding` and stop the network oneshot
-   (`docs/runbooks/node-ca-replacement.md:483-506`).
+   (`docs/runbooks/node-ca-replacement.md:491-504`).
 5. Kernel actions (K, and E under §5) go through the existing typed removers. Apply has no
    new removal code for kernel objects.
 6. Archive with `renameat2(RENAME_NOREPLACE)` into one anchor per filesystem that holds a
@@ -438,7 +438,7 @@ e. **Report** (T5). The CP records the receipt digest against the node row in a 
 
 ## 5. LNX-18 orphan network objects
 
-LNX-18: a create killed between `netns add` (`internal/hostruntime/persistent_linux.go:233`)
+LNX-18: a create killed between `netns add` (`internal/hostruntime/persistent_linux.go:272`)
 and its prepared ownership record (`internal/hostruntime/persistent_linux.go:325`) leaves a
 netns, a claim, a veth, an nft table, a TAP or a cgroup, and none of them has a pinned
 identity. Names come from the operation ID (`internal/hostruntime/persistent_linux.go:141`,

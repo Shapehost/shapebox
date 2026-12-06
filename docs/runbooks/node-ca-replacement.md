@@ -579,7 +579,7 @@ workspace. This is read from the source and not yet observed on a host (the
   node's commands name, so no command to the new node selects them.
 - They still count toward the fleet directory's bound of 2,048 entries, above
   which the helper refuses to open the fleet with `smoke recovery required`
-  (`internal/hostruntime/fleet.go:152-164`, `internal/hostruntime/journal.go:17`).
+  (`internal/hostruntime/fleet.go:154-168`, `internal/hostruntime/journal.go:17`).
 
 ### 5.2 New ticket, new inputs with the new `ca.pem`
 

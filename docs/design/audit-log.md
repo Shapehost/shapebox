@@ -5,7 +5,7 @@ Everything else is still design only. Several decisions belong to the human owne
 section that depends on one marks it **HUMAN**.
 
 Base: `codex/network-retention-integration` at `0e94fbd9` (after #676 and #635). Every `path:line`
-citation is against that commit.
+citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
 (high). Sources: `docs/security/threat-model.md:120` (B3 node row: "Repudiation of node
@@ -66,13 +66,13 @@ stop application bugs, not the role that owns the table.
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
 | Password login, success | `internal/httpapi/server.go:267`, `internal/auth/auth.go:330` | `auth_sessions` insert (`internal/auth/auth.go:249`) | user | **pruned**: each new login deletes the user's revoked and expired sessions (`:238`) and keeps only the newest 10 (`:242`), so the record of an old login disappears |
-| Password login, failure | `internal/httpapi/server.go:264-305` | none. Failures are only charged to the in-process and shared rate limiters (`server.go:285`, `:291`); the refusal is answered at `:319` | — | **none**: no failed-login record |
-| OIDC login | `internal/auth/oidc.go:130` | `auth_sessions` via `newSession` (`oidc.go:128`) | user | **pruned**, as for password login. The issuer and subject are not on the session row |
-| Logout | `internal/httpapi/server.go:400`, `internal/auth/auth.go:422` | `auth_sessions.revoked_at` (`auth.go:372`) | user | **state, then pruned** at the next login (`auth.go:238`) |
+| Password login, failure | `internal/httpapi/server.go:267-321` | none. Failures are only charged to the in-process and shared rate limiters (`server.go:285`, `:291`); the refusal is answered at `:319` | — | **none**: no failed-login record |
+| OIDC login | `internal/auth/oidc.go:130` | `auth_sessions` via `newSession` (`oidc.go:162`) | user | **pruned**, as for password login. The issuer and subject are not on the session row |
+| Logout | `internal/httpapi/server.go:400`, `internal/auth/auth.go:422` | `auth_sessions.revoked_at` (`auth.go:436`) | user | **state, then pruned** at the next login (`auth.go:238`) |
 | Password change (self-service) | `server.go:377`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
 | Local administrator recovery | `cmd/vmctl/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
 | OIDC bind and unbind | `cmd/vmctl/auth_oidc.go:80`, `:83`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/vmctl/main.go:152`, `:150`; `auth.go:171`, `:416` | `auth_bootstrap` singleton row (`auth.go:207`, `:437`) | — | **state**: a single row is overwritten; no actor |
+| Bootstrap token issue and renew | `cmd/vmctl/main.go:152`, `:150`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
 | Bootstrap redeem (first admin) | `server.go:296`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:121`, `desktop_ticket.go:83`, `preview_session.go:124` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:54`, `desktop_ticket.go:63`, `preview_session.go:106`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
@@ -123,7 +123,7 @@ stop application bugs, not the role that owns the table.
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:17`, `:177`, `:181` | `operations`, `snapshot_publications` | **none** | no actor |
 | Publication restore | `internal/machines/publication_restore.go:24`, `:303` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
-| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:213`, `:295` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
+| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:222`, `:318` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
 | Checkpoint suspend and resume | `internal/machines/checkpoint.go:236-239`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
 ### 1.5 Checkpoint and host operator actions: disposal, sanction, disarm, abandon
@@ -144,7 +144,7 @@ stop application bugs, not the role that owns the table.
 | Enrollment ticket issue | `internal/enrollment/store.go:134` | `enrollment_tickets.issuer_user_id` (`migrations/0004_node_enrollment.sql:16`, `:19`) | admin | state (consumed in place) |
 | Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:52` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
 | Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:206` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
-| Node revoke | `internal/enrollment/store.go:406`, `:357` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
+| Node revoke | `internal/enrollment/store.go:406`, `:485` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
 | Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:249-261` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:119`, `:227` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:67`, `:141`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
@@ -157,8 +157,8 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:380-386`). By design these lines carry **no user or project ID**
-(`docs/observability.md:363-365`). They go to stdout and the container log driver, so they
+(`docs/observability.md:387-391`). By design these lines carry **no user or project ID**
+(`docs/observability.md:390-393`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 
@@ -583,7 +583,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:385`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:521`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
@@ -592,7 +592,7 @@ adds these rules:
   `NOWAIT`. On contention they are dropped and counted, so unauthenticated traffic never
   queues ahead of lifecycle transactions.
 - **Autocommit actions get a transaction.** A few actions are one autocommit statement
-  today, for example logout (`internal/auth/auth.go:372`) and preview detach
+  today, for example logout (`internal/auth/auth.go:436`) and preview detach
   (`internal/machines/preview_session.go:389`). S3 and S4 wrap each one in a transaction.
 - **CLI writers need the MAC secret.** `vmctl` paths that write directly to the database
   (bootstrap, OIDC bind and unbind, local recovery, user provisioning) call the same
@@ -728,7 +728,7 @@ them.
     `actor_id`, `project_id`, `action`, `target_id`, `outcome`;
   - keyset pagination on `seq`, 200 events per page at most, and a `next_after_seq` cursor;
   - the route uses the same query-string exception mechanism as the node inventory
-    (`internal/httpapi/server.go:168`), or a JSON body on `POST …/query` to keep the
+    (`internal/httpapi/server.go:171`), or a JSON body on `POST …/query` to keep the
     no-query rule. The JSON body is the proposal.
 
   Every read records `audit.read`, with the filter digest in `details`. The route is

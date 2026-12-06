@@ -76,13 +76,13 @@ The digest's origin:
 
 - `localhelper/server.go:48` loads `preflight.json` once, at helper start.
 - `:70-78` is the policy observer.
-- `localhelper/policy.go:32-54` hashes `{version 1, the whole installer.Config
+- `localhelper/policy.go:32-54` at `b9b748aa` hashes `{version 1, the whole installer.Config
   (Artifacts included), machine_id_hash, os, arch, kernel, filesystem,
   mount_id, data_device, data_inode, controllers}`.
-- `hostruntime/policy.go:12-27` stores that hash as
+- `hostruntime/policy.go:16-40` stores that hash as
   `HostGeneration.PreflightPolicySHA256` in every capture's root and lane
   generation, and in the fresh observations of `pins.revalidate`
-  (`checkpoint_transition_provenance.go:79-99`).
+  (`checkpoint_transition_provenance.go:84-119`).
 
 The handoff's rewrite: `scripts/lab/checkpoint_transition_handoff.py:4,181-189`
 (the path and the sha256 of the node-agent artifact), and the W4 seal payload
@@ -91,7 +91,7 @@ The handoff's rewrite: `scripts/lab/checkpoint_transition_handoff.py:4,181-189`
 ### 2.2 The W4 preflight bytes, reconstructed exactly
 
 The W4 report prints only file hashes. The installed file is serviceinstall's
-rewrite (`internal/serviceinstall/apply.go:382-400`: node-agent path → the
+rewrite (`internal/serviceinstall/apply.go:436-447`: node-agent path → the
 content-addressed release, `node_config_file` → the installed `node.json`,
 `MarshalIndent`) of the G3 tool's `installer_config`
 (`internal/m3teardown/testdata/install-m5-20261122/m5_lab02_install.py:1113-1116`).
@@ -211,9 +211,9 @@ shape.
     capture. That is the same code and config, so it is equal. It also needs
     the 15-minute acceptance, which the driver already gates.
 - **I.3 (CP).**
-  - `transitionPolicyFresh` repeats the diff (`preparation.go:115`), so the
+  - `transitionPolicyFresh` repeats the diff (`machines/checkpoint_transition_preparation.go:115` at `b9b748aa`), so the
     **CP needs the fix**.
-  - `transitionQualificationsFresh` (`:133-160`) needs two things:
+  - `transitionQualificationsFresh` (`:134-159` at `b9b748aa`) needs two things:
     - the source qualification row with the exact source `host_generation`.
       No code deletes `node_qualifications` rows;
     - the Ready target row, with `POLICY_B`'s manifest equal to the target
@@ -221,9 +221,9 @@ shape.
   - The remaining checks are machine, checkpoint, ownership and retirement
     rows. W5 A.4 showed each one.
 - **I.4/I.5.**
-  - `TransitionResumeCommand` validity repeats the diff (`execution.go:31`),
-    and the proof binds the evidence hash (`:42`).
-  - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:154,213`).
+  - `TransitionResumeCommand` validity repeats the diff (`hostruntime/checkpoint_transition_execution.go:31` at `b9b748aa`),
+    and the proof binds the evidence hash (`:42` at `b9b748aa`).
+  - The launch revalidates against the target (`checkpoint_transition_launch_linux.go:188,247`).
   - None of these compares any other field across the pair.
 - **Not on M5's path but the same rule.** `rebootGenerationComparable`
   (`reboot_v3.go:124-140`) "clears exactly the fields that

@@ -50,7 +50,7 @@ counts live tombstones of every project, a coarse cross-project signal. Recorded
 
 Base: `codex/network-retention-integration` at `b1fe4124`. Every `path:line` citation is
 against that commit, and was re-checked unchanged at `41da46d4` (the base when this note was
-reviewed).
+reviewed). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Findings:
 
@@ -94,12 +94,12 @@ Findings:
 
 | # | Fact | Where |
 | --- | --- | --- |
-| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-45`, `:68-74` |
+| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-53`, `:68-74` |
 | F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:273-279`, `internal/publicationconfig/config.go:140` |
 | F3 | The CP's own identity comes from its config. A publication row records it at admission. | `internal/httpapi/server.go:128`, `internal/machines/publication_admission.go:181` |
 | F4 | A tombstone's first collector is the source node (`collector_node_id = node_id`). | `internal/machines/publication_retention.go:286` |
 | F5 | Hand-out: a node that reports no identity gets only tombstones where it is still the source. A node that reports one gets only tombstones with the same identity. | `internal/machines/publication_collection_scale.go:290-292`, `:322` |
-| F6 | Each collection request records the reported identity (at most one write a minute, no secret). Retention derives `stranded_reason` from that record. | `internal/machines/publication_journal_retention.go:280-293`, `:264-270`, `migrations/0070_publication_journal_retention.sql:105-112` |
+| F6 | Each collection request records the reported identity (at most one write a minute, no secret). Retention derives `stranded_reason` from that record. | `internal/machines/publication_journal_retention.go:309-325`, `:274-279`, `migrations/0070_publication_journal_retention.sql:105-112` |
 | F7 | Reassignment (platform admin) accepts `source_revoked` (checked against node state) or `source_declared_lost` (not verified). The target must be enrolled, not revoked, in the project's pool and certified, and the CP must have the publication's identity. Nothing checks whether the target can delete. | `internal/machines/publication_collection_reassign.go:131`, `:139-141`, `:147-153`, `:159`, `internal/httpapi/publications.go:139` |
 | F8 | The `transfer_reference` deferral is waived only when the collector is not the source and the source is revoked. A declared-lost source keeps the wait. | `internal/machines/publication_retention.go:472`, `docs/operator/publications.md:154-160` |
 | F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:411`, `docs/operator/bucket-protection.md:24` |
@@ -176,7 +176,7 @@ With `publication_collector_holders: "enforce"` in CP config (default `"off"`):
 - **Reassignment** (F7): a target that is not eligible gets `409`. `source_declared_lost`
   stays allowed, but now only toward an eligible target.
 - **Runs in flight**: `collection-page`, `-progress` and `-complete` check only that the caller
-  is the current collector (`lockCollection`, `internal/machines/publication_retention.go:521`).
+  is the current collector (`lockCollection`, `internal/machines/publication_retention.go:565`).
   Under `"enforce"`, `lockCollection` also requires a live collector holder row (conditions 1
   and 3; the report in 2 was checked at hand-out). A holder withdrawn mid-run then stops at the
   node's next request, with progress recorded and the tombstone kept, as a 403 would. Without
@@ -314,7 +314,7 @@ PostgreSQL integration test (vmctl PG tests run with `--network container:<PG>`)
   with `role` is refused by an old node. That is the point: an old binary cannot misread a
   narrowed credential as full. `control-plane-recovery` reads the same backend files today
   (`docs/operator/bucket-protection.md:23`), so it is upgraded before any file gets `role`.
-- **Fenced restore**: a restore revokes every node (`docs/runbooks/disaster-recovery.md:321`),
+- **Fenced restore**: a restore revokes every node (`docs/runbooks/disaster-recovery.md:324`),
   so no node is eligible and `"enforce"` strands every due tombstone until holders are granted
   to the re-enrolled nodes. That retains, and the stranded alert says what to do.
 - **Identity digest**: unchanged (F1). No publication row and no CP config value changes.

@@ -7,10 +7,10 @@ implemented, and nothing prunes the outbox. Decisions that belong to the human o
 as implemented; they differ from this note's first version (see "Implemented as").
 
 Base: `codex/network-retention-integration` at `7c494421` (after #745). Every `path:line`
-citation is against that commit.
+citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
 
 Finding: [OPS-12](../security/findings-register.md#ops-12) (medium), "No outbox dispatcher;
-outbox backlog grows unbounded". Source: `docs/observability.md:130-132`. Also read: every
+outbox backlog grows unbounded". Source: `docs/observability.md:125-127` at `7c494421`. Also read: every
 `outbox_events` writer and reader in the CP, the SEC-07 audit log (#715,
 `docs/design/audit-log.md`), CKP-29 (#737), the sibling finding
 [OPS-14](../security/findings-register.md#ops-14) (operation-history retention) and D-06.
@@ -228,7 +228,7 @@ writers.
 
 | Slice | Content | Decision needed |
 | --- | --- | --- |
-| O0 (done, #752) | Docs and tests only. Correct `docs/observability.md:130-132` (it says what the backlog is, not that a dispatcher is missing). Pin F4 (no production `Claim` caller), F6 (a gap gives 409), F7 (a missing revision-0 row stops delivery and recovery) and F9 (no reader of runtime events) | none |
+| O0 (done, #752) | Docs and tests only. Correct `docs/observability.md:125-127` at `7c494421` (it says what the backlog is, not that a dispatcher is missing). Pin F4 (no production `Claim` caller), F6 (a gap gives 409), F7 (a missing revision-0 row stops delivery and recovery) and F9 (no reader of runtime events) | none |
 | O1 (done, #752) | Size metrics (§4.1) | none |
 | O2 (done, #752) | Opt-in size alert and runbook (§4.2) | none to ship; the operator picks the threshold (Q5) |
 | O3 | Opt-in runtime event prune, its index migration and counter (§4.3) | none to ship; enabling it needs a window (Q2, D-06) |
