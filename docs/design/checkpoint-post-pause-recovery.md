@@ -1007,7 +1007,7 @@ abort beside a collected history accepted by the collected verifier and refused 
 
 ### 10.5 S4
 
-S4 builds the control-plane abort of §4.1 and §4.3 on `codex/network-retention-integration` at
+S4 ([#990](https://github.com/ccycv/agents-cloud/pull/990)) builds the control-plane abort of §4.1 and §4.3 on `codex/network-retention-integration` at
 `e4043325` (#986 merged), merged with the base at `e65da236` (#988). The owner decisions apply as worded: a project writer admits it (Q1);
 the failed suspend operation carries the tenant-visible reason (Q2); the tenant re-issues the
 suspend (Q5).
