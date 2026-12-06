@@ -3,6 +3,7 @@ package userclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -270,5 +271,58 @@ func TestLostCertificateRecoveryReplyNamesTicketForCancellation(t *testing.T) {
 	_, e := c.IssueCertificateRecovery(context.Background(), "lost", node, strings.Repeat("2", 64), strings.Repeat("3", 64), 60, filepath.Join(privateDir(t), "ticket.json"))
 	if e == nil || !strings.Contains(e.Error(), ticket) || !strings.Contains(e.Error(), "certificate-recovery-cancel --node "+node) {
 		t.Fatal("lost reply does not name the ticket", e)
+	}
+}
+
+// CKP-104: node-revoke sends the hold-leak acceptance only when asked, names
+// the remaining holds of a checkpoint_holds_remain refusal, and passes the
+// recorded leak of an accepted revoke through.
+func TestRevokeNodeCheckpointHoldGate(t *testing.T) {
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		var in map[string]any
+		json.Unmarshal(body, &in)
+		switch {
+		case in["accept_checkpoint_hold_leak"] == true || in["reason"] == "compromised":
+			w.Write([]byte(`{"node_id":"x","revoked":true,"checkpoint_hold_leak":{"basis":"accepted","checkpoint_holds":3,"checkpoint_hold_disk_mib":2048,"holds":[]}}`))
+		case in["reason"] == "other":
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(409)
+			w.Write([]byte(`{"error":"checkpoint_holds_remain","node_id":"x","checkpoint_holds":3,"checkpoint_hold_disk_mib":2048,"holds":[]}`))
+		}
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	node := strings.Repeat("a", 32)
+	_, e := c.RevokeNodeWithReason(context.Background(), node, "decommission")
+	var api *APIError
+	if !errors.As(e, &api) || api.Status != 409 || api.Code != "checkpoint_holds_remain" || api.CheckpointHolds != 3 || api.CheckpointHoldDiskMiB != 2048 || !strings.Contains(e.Error(), "3 checkpoint holds, 2048 MiB") {
+		t.Fatal("refusal", e)
+	}
+	raw, e := c.RevokeNodeAcceptingHoldLeak(context.Background(), node, "decommission", true)
+	if e != nil || !strings.Contains(string(raw), `"checkpoint_hold_leak":{"basis":"accepted","checkpoint_holds":3`) || !strings.Contains(string(raw), `"reason":"decommission"`) {
+		t.Fatal("accepted", string(raw), e)
+	}
+	raw, e = c.RevokeNodeAcceptingHoldLeak(context.Background(), node, "other", false)
+	if e != nil || string(raw) != `{"node_id":"`+node+`","reason":"other","revoked":true}` {
+		t.Fatal("no holds", string(raw), e)
+	}
+	want := []string{`{"reason":"decommission"}`, `{"accept_checkpoint_hold_leak":true,"reason":"decommission"}`, `{"reason":"other"}`}
+	if fmt.Sprint(bodies) != fmt.Sprint(want) {
+		t.Fatalf("bodies %q", bodies)
+	}
+	if _, e = c.RevokeNodeAcceptingHoldLeak(context.Background(), node, "because", true); e == nil || len(bodies) != 3 {
+		t.Fatal("invalid reason sent", e)
 	}
 }

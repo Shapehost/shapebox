@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
 )
 
@@ -39,6 +40,43 @@ func TestNodeRevokeRouteRecordsAuditEvent(t *testing.T) {
 		t.Fatal("invalid reason", got)
 	}
 
+	// The fixture's node holds checkpoint storage (its checkpoint machine is
+	// suspending), so a plain revoke is refused with the typed 409 naming the
+	// count, and changes nothing (CKP-104).
+	var holds, disk int64
+	for _, h := range enrollment.CheckpointHoldQueries(`n.id='node-a'`) {
+		var n, d int64
+		if e := f.db.QueryRowContext(f.ctx, h.Query).Scan(&n, &d); e != nil {
+			t.Fatal(e)
+		}
+		holds, disk = holds+n, disk+d
+	}
+	if holds == 0 {
+		t.Fatal("fixture node holds no checkpoint storage")
+	}
+	events := func() int {
+		var n int
+		if e := f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM audit_events WHERE action='node.revoke'`).Scan(&n); e != nil {
+			t.Fatal(e)
+		}
+		return n
+	}
+	refused := q
+	refused.body = `{"reason":"decommission"}`
+	got := f.do(t, refused)
+	var typed struct {
+		Error   string `json:"error"`
+		NodeID  string `json:"node_id"`
+		Holds   int64  `json:"checkpoint_holds"`
+		DiskMiB int64  `json:"checkpoint_hold_disk_mib"`
+		Kinds   []struct {
+			Kind string `json:"kind"`
+		} `json:"holds"`
+	}
+	if got.status != 409 || json.Unmarshal([]byte(got.body), &typed) != nil || typed.Error != "checkpoint_holds_remain" || typed.NodeID != "node-a" || typed.Holds != holds || typed.DiskMiB != disk || len(typed.Kinds) != len(enrollment.CheckpointHoldKinds) || state() != previous || events() != 0 {
+		t.Fatal("revoke with checkpoint holds", got, state())
+	}
+
 	holder, e := f.db.BeginTx(f.ctx, nil)
 	if e != nil {
 		t.Fatal(e)
@@ -48,21 +86,41 @@ func TestNodeRevokeRouteRecordsAuditEvent(t *testing.T) {
 	}
 	audit.Configure(audit.Recorder{LockTimeout: 200 * time.Millisecond})
 	busy := q
-	busy.body = `{"reason":"decommission"}`
-	got := f.do(t, busy)
+	busy.body = `{"reason":"decommission","accept_checkpoint_hold_leak":true}`
+	got = f.do(t, busy)
 	audit.Configure(audit.Recorder{})
 	_ = holder.Rollback()
 	if got.status != 503 || got.body != `{"error":"temporarily_unavailable"}` || state() != previous {
 		t.Fatal("revoke without its event", got, state())
 	}
 
-	if got = f.do(t, busy); got.status != 204 || state() != "Revoked" {
+	if got = f.do(t, busy); got.status != 200 || state() != "Revoked" {
 		t.Fatal("revoke", got)
 	}
-	var actor, session, reason, request, details string
+	var accepted struct {
+		NodeID  string `json:"node_id"`
+		Revoked bool   `json:"revoked"`
+		Leak    struct {
+			Basis   string `json:"basis"`
+			Holds   int64  `json:"checkpoint_holds"`
+			DiskMiB int64  `json:"checkpoint_hold_disk_mib"`
+		} `json:"checkpoint_hold_leak"`
+	}
+	if json.Unmarshal([]byte(got.body), &accepted) != nil || accepted.NodeID != "node-a" || !accepted.Revoked || accepted.Leak.Basis != "accepted" || accepted.Leak.Holds != holds || accepted.Leak.DiskMiB != disk {
+		t.Fatal("accepted revoke body", got)
+	}
+	var recorded int64
+	if e = f.db.QueryRowContext(f.ctx, `SELECT checkpoint_holds+cold_source_holds+resume_copy_holds FROM node_revoke_checkpoint_holds WHERE node_id='node-a' AND basis='accepted' AND actor_id=$1`, f.admin.id).Scan(&recorded); e != nil || recorded != holds {
+		t.Fatal("hold record", recorded, e)
+	}
+	// A repeated revoke changes nothing and answers 204 as before.
+	if again := f.do(t, refused); again.status != 204 || events() != 1 {
+		t.Fatal("repeated revoke", again)
+	}
+	var actor, session, reason, request, details, leak string
 	var admin bool
-	if e = f.db.QueryRowContext(f.ctx, `SELECT actor_id,auth_session_id,reason_code,request_id,platform_admin,details->>'previous_state' FROM audit_events WHERE action='node.revoke' AND target_id='node-a'`).Scan(&actor, &session, &reason, &request, &admin, &details); e != nil {
-		t.Fatal(e)
+	if e = f.db.QueryRowContext(f.ctx, `SELECT actor_id,auth_session_id,reason_code,request_id,platform_admin,details->>'previous_state',details->>'checkpoint_hold_leak' FROM audit_events WHERE action='node.revoke' AND target_id='node-a'`).Scan(&actor, &session, &reason, &request, &admin, &details, &leak); e != nil || leak != "accepted" {
+		t.Fatal(leak, e)
 	}
 	principal, e := f.svc.Authenticate(f.ctx, f.admin.token)
 	if e != nil {

@@ -119,6 +119,9 @@ func TestPublicationRestorePinnedImportRecoveryAndStartGate(t *testing.T) {
 			signer, _ := executiongrant.NewSigner(raw)
 			var grants, begins, seals, writes, opens atomic.Int32
 			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if publicationRestoreReportAsOldControlPlane(w, r) {
+					return
+				}
 				if r.URL.Path == "/v1/nodes/publication-restores/abort-get" {
 					json.NewEncoder(w).Encode(map[string]any{"abort": nil})
 					return
@@ -267,6 +270,9 @@ func (*publicationRestoreBlockedBackend) PutIfAbsent(context.Context, string, io
 func TestPublicationRestoreWorkerDoesNotHoldClientMutexAndJoinsCancellation(t *testing.T) {
 	command, _ := publicationRestoreFixture(t)
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if publicationRestoreReportAsOldControlPlane(w, r) {
+			return
+		}
 		if r.URL.Path == "/v1/nodes/publication-restores/abort-get" {
 			json.NewEncoder(w).Encode(map[string]any{"abort": nil})
 			return
@@ -358,6 +364,9 @@ func TestPublicationRestoreColdRestartNeverImports(t *testing.T) {
 		t.Fatal("invalid cold restart fixture")
 	}
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if publicationRestoreReportAsOldControlPlane(w, r) {
+			return
+		}
 		t.Error("cold restart imported publication")
 		http.Error(w, "bad", 400)
 	}))
@@ -390,6 +399,9 @@ func TestPublicationRestoreColdRestartV2NeverImports(t *testing.T) {
 		t.Fatal("invalid cold restart fixture")
 	}
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if publicationRestoreReportAsOldControlPlane(w, r) {
+			return
+		}
 		t.Error("cold restart imported publication")
 		http.Error(w, "bad", 400)
 	}))

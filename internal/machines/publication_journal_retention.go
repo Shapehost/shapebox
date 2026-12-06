@@ -247,8 +247,17 @@ func publicationCancellationRefusal(ctx context.Context, q interface {
 // agents_cloud_publication_tombstones_stranded gauge derive the reason from
 // the collector's last report (snapshot_publication_collector_reports).
 
+// Stranded reasons derived from the collector's credential holder record
+// under publication_collector_holders "enforce" (SNP-06/SNP-13 S3, design
+// §3.2). They follow the report reasons, in this order.
+const (
+	StrandedNoCollectorHolder     = "no_collector_holder"
+	StrandedCollectorNotHolder    = "collector_not_holder"
+	StrandedCollectorRoleMismatch = "collector_role_mismatch"
+)
+
 // PublicationStrandedReasons is the closed set of derived reasons.
-var PublicationStrandedReasons = []string{"collector_revoked", "collector_not_reporting", "collector_identity_unreported", "collector_identity_mismatch"}
+var PublicationStrandedReasons = []string{"collector_revoked", "collector_not_reporting", "collector_identity_unreported", "collector_identity_mismatch", StrandedNoCollectorHolder, StrandedCollectorNotHolder, StrandedCollectorRoleMismatch}
 
 // PublicationCollectorReportStale is how old a collector's last collection
 // request may be before its due tombstones count as not reporting. A node
@@ -259,20 +268,38 @@ const PublicationCollectorReportStale = time.Hour
 // publicationCollectorReportRefresh bounds report writes per node.
 const publicationCollectorReportRefresh = time.Minute
 
-// tombstoneStrandedReasonSQL is evaluated over a tombstone t, its publication
-// p, the collector node cn and the collector's report cr (LEFT JOINed).
-const tombstoneStrandedReasonSQL = `CASE
+// tombstoneStrandedReportSQL is evaluated over a tombstone t, its publication
+// p, the collector node cn and the collector's report cr (LEFT JOINed). It is
+// the WHEN arms of a CASE: the report reasons.
+const tombstoneStrandedReportSQL = `
  WHEN t.revoked_at IS NOT NULL OR t.collected_at IS NOT NULL OR t.grace_until>clock_timestamp() THEN NULL
  WHEN cn.revoked_at IS NOT NULL THEN 'collector_revoked'
  WHEN cr.node_id IS NULL OR cr.reported_at<clock_timestamp()-$STALE*interval '1 second' THEN 'collector_not_reporting'
  WHEN cr.backend_id IS NULL AND t.collector_node_id<>t.node_id THEN 'collector_identity_unreported'
- WHEN cr.backend_id IS NOT NULL AND (cr.backend_id<>p.backend_id OR cr.backend_config_sha256<>p.backend_config_sha256 OR cr.backend_scope<>p.backend_scope) THEN 'collector_identity_mismatch'
- END`
+ WHEN cr.backend_id IS NOT NULL AND (cr.backend_id<>p.backend_id OR cr.backend_config_sha256<>p.backend_config_sha256 OR cr.backend_scope<>p.backend_scope) THEN 'collector_identity_mismatch'`
 
 const tombstoneStrandedJoinSQL = ` JOIN snapshot_publications p ON p.id=t.publication_id JOIN nodes cn ON cn.id=t.collector_node_id LEFT JOIN snapshot_publication_collector_reports cr ON cr.node_id=t.collector_node_id`
 
-// tombstoneStrandedReason is the expression with the staleness bound inlined.
-var tombstoneStrandedReason = strings.ReplaceAll(tombstoneStrandedReasonSQL, "$STALE", strconv.FormatInt(int64(PublicationCollectorReportStale/time.Second), 10))
+// tombstoneStrandedReason is the expression under "off": the report reasons
+// with the staleness bound inlined.
+var tombstoneStrandedReason = strings.ReplaceAll(`CASE`+tombstoneStrandedReportSQL+`
+ END`, "$STALE", strconv.FormatInt(int64(PublicationCollectorReportStale/time.Second), 10))
+
+// tombstoneStrandedReasonEnforced is the expression under "enforce": the
+// report reasons, then no_collector_holder, collector_not_holder and
+// collector_role_mismatch (design §3.2). A collector that reports no identity
+// records no role, so its tombstones show collector_role_mismatch (design §6).
+var tombstoneStrandedReasonEnforced = strings.ReplaceAll(`CASE`+tombstoneStrandedReportSQL+collectorHolderWhensSQL("t.collector_node_id", "t.project_id")+`
+ END`, "$STALE", strconv.FormatInt(int64(PublicationCollectorReportStale/time.Second), 10))
+
+// strandedReasonSQL is the stranded reason expression of the configured
+// collector holder mode.
+func (s *Store) strandedReasonSQL() string {
+	if s.collectorHoldersEnforce {
+		return tombstoneStrandedReasonEnforced
+	}
+	return tombstoneStrandedReason
+}
 
 // recordCollectorReport stores the identity an authenticated collector
 // reported, and the credential role its own backend file names (empty: none,

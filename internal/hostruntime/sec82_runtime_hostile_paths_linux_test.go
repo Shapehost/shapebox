@@ -129,20 +129,10 @@ func TestSEC82HostileRecordsRefusedByMoreHelperReaders(t *testing.T) {
 	hostpathtest.RunRecords(t, sec82Readers())
 }
 
-// sec82AncestorRaceDefects lists the helper readers known to lose the
-// ancestor or root exchange race: they check a directory and then open below
-// it by path.
-var sec82AncestorRaceDefects = map[string]string{
-	"network-pool-claims":            "SEC-86: checks the directory, then opens the record below it by path",
-	"guest-exec-intents":             "SEC-86: checks the directory, then opens the record below it by path",
-	"guest-file-intents":             "SEC-86: checks the directory, then opens the record below it by path",
-	"resume-retirement-plan":         "SEC-86: checks the directory, then opens the record below it by path",
-	"fleet-route-records":            "SEC-86: checks the directory, then opens the record below it by path",
-	"workspace-base-profile-binding": "SEC-86: checks the directory, then opens the record below it by path",
-}
-
+// No helper reader is a known loser: SEC-86 opens each journal directory by
+// descriptor beneath a pinned root and reads its records relative to it.
 func TestSEC82AncestorAndRootRacesAgainstHelperReaders(t *testing.T) {
-	hostpathtest.RunAncestorRaces(t, append(sec65Readers(), sec82Readers()...), sec82AncestorRaceDefects)
+	hostpathtest.RunAncestorRaces(t, append(sec65Readers(), sec82Readers()...), nil)
 }
 
 // SEC-85: entries() refuses a fleet directory or workspace that is no longer

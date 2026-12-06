@@ -1617,7 +1617,7 @@
     {
       "id": 37,
       "type": "timeseries",
-      "title": "Publication tombstones and refused cancellations",
+      "title": "Publication tombstones, refused cancellations and credential rotation due",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1652,6 +1652,15 @@
           },
           "expr": "sum by (reason) (agents_cloud_publication_cancellations_refused{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "refused {{reason}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(agents_cloud_publication_credential_rotation_due{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "credential rotation due"
         }
       ],
       "options": {
@@ -2510,6 +2519,68 @@
         }
       ],
       "description": "AgentsCloudCheckpointSuspendUnsettled",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 59,
+      "type": "timeseries",
+      "title": "Publication restores failed terminally",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 152
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (class) (agents_cloud_publication_restore_failures_terminal_recent{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "terminal {{class}} (last hour)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_publication_restore_terminal_unreleased{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "terminal, release pending"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} / 60",
+          "legendFormat": "oldest release pending (minutes)"
+        }
+      ],
+      "description": "AgentsCloudPublicationRestoreFailedTerminally, AgentsCloudPublicationRestoreReleaseStuck",
       "options": {
         "legend": {
           "displayMode": "list",

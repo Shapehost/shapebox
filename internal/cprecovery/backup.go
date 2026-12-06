@@ -253,6 +253,12 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 		return m, refuse("artifact_manifest", err.Error())
 	}
 	m.Artifacts = ArtifactSummary{References: len(artifacts.References), Excluded: artifacts.Excluded}
+	// Refuse before the dump a manifest that verify-backup and restore would
+	// refuse for its size (OPS-40).
+	artifactsRaw, err := encodeArtifacts(artifacts)
+	if err != nil {
+		return m, refuseErr("artifact_manifest", err)
+	}
 
 	clock.begin("inventory")
 	inv, err := collectInventory(ctx, tx, schema.String)
@@ -287,10 +293,13 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 	if err = chmodPrivate(dump); err != nil {
 		return m, refuse("seal", err.Error())
 	}
-	for name, v := range map[string]any{inventoryFile: inv, artifactsFile: artifacts} {
-		if err = createPrivateJSON(filepath.Join(o.Output, name), v); err != nil {
-			return m, refuse("seal", err.Error())
-		}
+	if err = createPrivateJSON(filepath.Join(o.Output, inventoryFile), inv); err != nil {
+		return m, refuse("seal", err.Error())
+	}
+	// Read artifacts.json back with the verify and restore reader before
+	// manifest.json marks the backup complete.
+	if err = writeArtifacts(filepath.Join(o.Output, artifactsFile), artifactsRaw, artifacts); err != nil {
+		return m, refuseErr("seal", err)
 	}
 	for _, name := range []string{dumpFile, inventoryFile, artifactsFile} {
 		sum, n, err := hashProtected(filepath.Join(o.Output, name))

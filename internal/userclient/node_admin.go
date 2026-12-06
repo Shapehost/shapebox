@@ -82,23 +82,51 @@ func (c *Client) RevokeNode(ctx context.Context, node string) (json.RawMessage, 
 // reason code: compromised, decommission or other. An empty reason sends the
 // same body as RevokeNode always did.
 func (c *Client) RevokeNodeWithReason(ctx context.Context, node, reason string) (json.RawMessage, error) {
+	return c.RevokeNodeAcceptingHoldLeak(ctx, node, reason, false)
+}
+
+// RevokeNodeAcceptingHoldLeak is RevokeNodeWithReason that can accept leaving
+// the node's checkpoint holds charged (CKP-104). Without acceptHoldLeak the
+// control plane refuses a revoke of a node that still holds checkpoint
+// storage with checkpoint_holds_remain (an *APIError naming the count),
+// unless the reason is compromised. A revoke that left holds returns the
+// record the control plane wrote as "checkpoint_hold_leak".
+func (c *Client) RevokeNodeAcceptingHoldLeak(ctx context.Context, node, reason string, acceptHoldLeak bool) (json.RawMessage, error) {
 	if !recoveryNode.MatchString(node) {
 		return nil, errors.New("invalid node ID")
 	}
-	body := []byte(`{}`)
 	switch reason {
-	case "":
-	case "compromised", "decommission", "other":
-		body = []byte(`{"reason":"` + reason + `"}`)
+	case "", "compromised", "decommission", "other":
 	default:
 		return nil, errors.New("invalid revoke reason")
 	}
-	if _, _, e := c.request(ctx, "/v1/nodes/"+node+"/revoke", "POST", body, true); e != nil {
+	input := map[string]any{}
+	if reason != "" {
+		input["reason"] = reason
+	}
+	if acceptHoldLeak {
+		input["accept_checkpoint_hold_leak"] = true
+	}
+	body, e := json.Marshal(input)
+	if e != nil {
 		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/nodes/"+node+"/revoke", "POST", body, true)
+	if e != nil {
+		return nil, e
+	}
+	var recorded struct {
+		Leak json.RawMessage `json:"checkpoint_hold_leak"`
+	}
+	if json.Unmarshal(data, &recorded) != nil {
+		return nil, errors.New("invalid node revoke response")
 	}
 	out := map[string]any{"node_id": node, "revoked": true}
 	if reason != "" {
 		out["reason"] = reason
+	}
+	if len(recorded.Leak) > 0 {
+		out["checkpoint_hold_leak"] = recorded.Leak
 	}
 	return json.Marshal(out)
 }
@@ -196,11 +224,19 @@ func (c *Client) CutOverNodeCA(ctx context.Context) (json.RawMessage, error) {
 }
 
 // PublicationHolders lists publication credential holder rows (SNP-06/SNP-13
-// S1), optionally of one node, with each node's last reported role.
-func (c *Client) PublicationHolders(ctx context.Context, node string) (json.RawMessage, error) {
-	path := "/v1/publication-credential-holders"
+// S1), optionally of one node and optionally only the rows whose credential
+// rotation is due (S5), with each node's last reported role.
+func (c *Client) PublicationHolders(ctx context.Context, node string, rotationDue bool) (json.RawMessage, error) {
+	q := url.Values{}
 	if node != "" {
-		path += "?node=" + url.QueryEscape(node)
+		q.Set("node", node)
+	}
+	if rotationDue {
+		q.Set("rotation_due", "true")
+	}
+	path := "/v1/publication-credential-holders"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
 	}
 	data, _, e := c.request(ctx, path, "GET", nil, true)
 	return data, e
@@ -229,5 +265,16 @@ func (c *Client) RevokePublicationHolder(ctx context.Context, holder string) (js
 		return nil, e
 	}
 	data, _, e := c.request(ctx, "/v1/publication-credential-holders/revoke", "POST", body, true)
+	return data, e
+}
+
+// RotatedPublicationHolder records that the bucket credential behind one
+// holder row of a revoked node has been rotated (S5).
+func (c *Client) RotatedPublicationHolder(ctx context.Context, holder string) (json.RawMessage, error) {
+	body, e := json.Marshal(map[string]string{"holder_id": holder})
+	if e != nil {
+		return nil, e
+	}
+	data, _, e := c.request(ctx, "/v1/publication-credential-holders/rotated", "POST", body, true)
 	return data, e
 }

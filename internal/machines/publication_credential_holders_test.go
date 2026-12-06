@@ -69,3 +69,44 @@ func TestValidPublicationCredentialRole(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+// S3: the collector holder mode is opt-in. "" and "off" leave the stranded
+// reasons of S1/S2; only "enforce" adds the holder reasons, after the report
+// reasons, in the design's order (§3.2). An unknown mode is refused and
+// changes nothing.
+func TestPublicationCollectorHoldersMode(t *testing.T) {
+	s := NewStore(nil)
+	if s.collectorHoldersEnforce || s.strandedReasonSQL() != tombstoneStrandedReason {
+		t.Fatal("default is not off")
+	}
+	if e := s.SetPublicationCollectorHolders(PublicationCollectorHoldersEnforce); e != nil || !s.collectorHoldersEnforce || s.strandedReasonSQL() != tombstoneStrandedReasonEnforced {
+		t.Fatal("enforce", e)
+	}
+	for _, bad := range []string{"on", "ENFORCE", " enforce", "dry-run"} {
+		if e := s.SetPublicationCollectorHolders(bad); e != ErrInvalid || !s.collectorHoldersEnforce {
+			t.Fatal("unknown mode", bad, e)
+		}
+	}
+	for _, off := range []string{"", PublicationCollectorHoldersOff} {
+		s.collectorHoldersEnforce = true
+		if e := s.SetPublicationCollectorHolders(off); e != nil || s.collectorHoldersEnforce {
+			t.Fatal("off", off, e)
+		}
+	}
+	for _, reason := range []string{StrandedNoCollectorHolder, StrandedCollectorNotHolder, StrandedCollectorRoleMismatch} {
+		if strings.Contains(tombstoneStrandedReason, reason) {
+			t.Error("off derives", reason)
+		}
+	}
+	last := strings.Index(tombstoneStrandedReasonEnforced, "collector_identity_mismatch")
+	for _, reason := range []string{StrandedNoCollectorHolder, StrandedCollectorNotHolder, StrandedCollectorRoleMismatch} {
+		at := strings.Index(tombstoneStrandedReasonEnforced, "'"+reason+"'")
+		if at < last {
+			t.Fatal("holder reason out of order", reason)
+		}
+		last = at
+	}
+	if strings.Contains(tombstoneStrandedReasonEnforced, "$STALE") || len(PublicationStrandedReasons) != 7 {
+		t.Fatal("stranded reason set", PublicationStrandedReasons)
+	}
+}

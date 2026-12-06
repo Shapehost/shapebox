@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -110,7 +111,9 @@ func (s *Store) RegisterRebootRoot(ctx context.Context, actor string, input Rebo
 	if _, e = tx.ExecContext(ctx, `INSERT INTO node_recovery_registrations(id,node_id,issuer_id,registration_sha256,registration,graph,ownership_closure) VALUES($1,$2,$3,$4,$5,$6,$7)`, r.RegistrationID, r.NodeID, actor, r.SHA256(), string(rr), string(gg), string(cc)); e != nil {
 		return e
 	}
-	return tx.Commit()
+	// SEC-07 (audit design §2.2, reboot.*): the administrator who registered
+	// the root, as the last step; an exact replay above records nothing.
+	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "reboot.root.register", audit.OutcomeSucceeded).Target("", r.NodeID).With("registration_id", r.RegistrationID, "registration_sha256", r.SHA256(), "graph_sha256", g.SHA256()))
 }
 func loadRebootRegistration(ctx context.Context, tx *sql.Tx, id string) (RebootRegistration, RebootOwnershipClosure, error) {
 	var in RebootRegistration
@@ -300,7 +303,14 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 			return empty, e
 		}
 	}
-	if e = tx.Commit(); e != nil {
+	// SEC-07 (audit design §2.2, reboot.*): the project writer who
+	// acknowledged the process-state loss, as the last step. A superseding
+	// retirement names the one it replaced; a keyed replay records nothing.
+	ev := audit.User(actor, "reboot.retire", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("registration_id", registrationID, "fence_epoch", epoch)
+	if predecessor != nil {
+		ev = ev.With("superseded_operation_id", predecessor.OperationID)
+	}
+	if e = audit.RecordAndCommit(ctx, tx, ev); e != nil {
 		return empty, e
 	}
 	return c, nil

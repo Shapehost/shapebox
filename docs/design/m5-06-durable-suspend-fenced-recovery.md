@@ -118,11 +118,11 @@ the independent-host proof.
 - **Write-once objects and manifest last.** `Publish` uploads each chunk with `PutIfAbsent`,
   verifies it by exact read-back, publishes the canonical manifest only after both disks verify,
   and reads it back (`internal/snapshotpublication/engine.go:71-119`). The S3 adapter sends
-  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:168-172`). Object
-  keys are a closed set of patterns (`internal/snapshotstore/s3.go:128-136`).
+  `If-None-Match: *` with no overwrite fallback (`internal/snapshotstore/s3.go:178-182`). Object
+  keys are a closed set of patterns (`internal/snapshotstore/s3.go:138-146`).
 - **Pinned restore.** The node authenticates the manifest against the CP pin before it creates
   scratch files (`internal/nodeclient/publication_restore.go:247-255`). The engine restores from
-  that single verified read (`internal/snapshotpublication/engine.go:202-205`).
+  that single verified read (`internal/snapshotpublication/engine.go:213-216`).
 - **Helper-owned import.** Managed restore writes disks through `begin`/`write`/`seal` grants
   (`internal/executiongrant/publication_restore.go:9-11`), with a durable prepared record and
   source-node readiness that is not an admission dependency
@@ -166,7 +166,7 @@ the independent-host proof.
   owner gates (`docs/lab-evidence-plan.md:59`, `:69`). LW18 needs H-HOST and has no runbook
   (`docs/lab-evidence-plan.md:117`).
 - The 23 Nov owner answer to D-01 is "VMs only". The brief recommends renting a host only when
-  the two-host gates are the last beta blockers (`docs/decisions-brief.md:373`).
+  the two-host gates are the last beta blockers (`docs/decisions-brief.md:416`).
 
 ## 2. Durable checkpoint upload
 
@@ -184,7 +184,7 @@ This design keeps that order:
 - Durability is a **separate CP column**, `machine_checkpoints.durability`, with values
   `local_only` (the default for every existing row), `uploading`, `durable` and `upload_failed`.
   It is not a new value of `state`. Durability leaves the 17 states
-  (`internal/machines/observability.go:279`) and every transition rule as they are. The only new
+  (`internal/machines/observability.go:289`) and every transition rule as they are. The only new
   checkpoint states are the cross-host restore's `transfer_fenced` and terminal `transferred`
   (§5.1). S7a adds them to `CheckpointStates` and to the node maintenance plan's terminal set
   (`internal/machines/node_maintenance.go:259`), so that a `transferred` K does not count as an
@@ -220,7 +220,7 @@ The export path mirrors snapshot export. Three new grant scopes,
   `internal/checkpoint/store.go:465`);
 - `begin` writes an **export reference** in the checkpoint directory. Collection, integrity
   recovery and disposal refuse while it exists. This is a new hold kind, `checkpoint_export`,
-  beside `HoldKinds` (`internal/machines/observability.go:286`);
+  beside `HoldKinds` (`internal/machines/observability.go:296`);
 - `read` returns bounded byte ranges of a named role, re-hashed by the node;
 - `release` removes the reference by identity.
 
@@ -238,7 +238,7 @@ projects/<project>/checkpoints/<checkpoint-id>/durable-v1.json        (DCM, writ
 projects/<project>/checkpoints/<checkpoint-id>/consumed.json          (mandatory consumption marker, §4.6)
 ```
 
-Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:128-136`). The
+Each is a new closed key pattern in `objectLimit` (`internal/snapshotstore/s3.go:138-146`). The
 choice of prefix is deliberate:
 
 - **No cross-checkpoint deduplication.** Memory chunks do not join the shared
@@ -288,7 +288,7 @@ extents, far under the bound.
 - The CP records `durable_manifest_sha256` once (immutable, as other receipts are). Every restore
   command carries it. The target authenticates the DCM bytes against it **before** it allocates
   or writes anything, then reconstructs from that single read, as
-  `RestorePinnedToScratch` does (`internal/snapshotpublication/engine.go:202-205`).
+  `RestorePinnedToScratch` does (`internal/snapshotpublication/engine.go:213-216`).
 - The target re-verifies the local manifest bytes against `local_manifest_sha256`, decodes them
   with the strict decoder, and checks that the decoded manifest equals the CP's stored manifest.
 
@@ -298,7 +298,7 @@ Plan §14 asks for snapshot authentication and encryption, or an explicit trust 
 notes that "memory snapshots can contain application secrets"
 (`firecracker-orchestrator-implementation-plan.md:446`). SEC-03 is a proposed beta blocker
 (`docs/security/findings-register.md:131`). The brief recommends a trust statement for beta and
-encryption before GA (`docs/decisions-brief.md:194-199`). This design therefore:
+encryption before GA (`docs/decisions-brief.md:226-231`). This design therefore:
 
 - **ships v1 with `protection.mode = "none"` only**. Durable admission refuses with
   `durable_protection_unconfigured` unless the operator has recorded an acknowledgement of the
@@ -310,7 +310,7 @@ encryption before GA (`docs/decisions-brief.md:194-199`). This design therefore:
     cannot be swapped, reordered or truncated;
   - object digests over ciphertext, so integrity still holds before decryption;
   - the data key wrapped by a CP-held key-encryption key (D-04 wrapping keys,
-    `docs/decisions-brief.md:101`) and handed to the target inside its import command, wrapped to
+    `docs/decisions-brief.md:133`) and handed to the target inside its import command, wrapped to
     the target node. Custody, rotation and backup of that key (plan §13: back up "the key
     material needed to decrypt snapshots", `firecracker-orchestrator-implementation-plan.md:435`)
     are Q4;
@@ -343,7 +343,7 @@ read key for every tenant.
 | Interruption | State left | Next step |
 | --- | --- | --- |
 | Node or helper crash before any object | export reference may exist | the node retries `begin` with a fresh grant; `begin` is idempotent on the same operation |
-| Crash during chunk upload | some immutable chunks; no DCM | a retry of the same operation re-scans. `PutIfAbsent` plus read-back makes each chunk idempotent, and an ambiguous PUT is resolved by read-back (`internal/snapshotpublication/engine.go:89-94`) |
+| Crash during chunk upload | some immutable chunks; no DCM | a retry of the same operation re-scans. `PutIfAbsent` plus read-back makes each chunk idempotent, and an ambiguous PUT is resolved by read-back (`internal/snapshotpublication/engine.go:100-105`) |
 | DCM PUT ambiguous | DCM present or absent | lookup by key: exact canonical bytes mean success; different bytes mean `ErrConflict`, and the CP marks `upload_failed` (never `durable`) |
 | CP completion lost | DCM present, CP `uploading` | the node re-posts the same completion. The CP accepts identical bytes and refuses others |
 | Local resume admitted mid-upload | upload cancelled | the node writes the consumption marker before the claim (§4.6). The CP marks `upload_failed` with reason `consumed`. The objects other than the marker become remote debt |
@@ -417,7 +417,7 @@ A mismatch found only at load time is found **after** the claim, so K is already
 
 The class therefore adds a **KVM platform** component. The helper observes it as root. No
 collector exists today: the tree reads none of these values, and the node reports only that
-`/dev/kvm` is present (`internal/nodeclient/client.go:786`). S2 writes the collector
+`/dev/kvm` is present (`internal/nodeclient/client.go:791`). S2 writes the collector
 (`KVM_CREATE_VM` and one scratch vCPU for `KVM_GET_TSC_KHZ`, closed again before it returns).
 
 | Sub-component | Observation | Why |
@@ -520,7 +520,7 @@ admission transaction **and again by T's helper** against its own observation:
    recovery for a planned move whose target failed. It is also the one-host path of S7a and S8
    (§8).
 6. **Capability.** T advertises `checkpoint_import: 1` in its heartbeat capabilities (the map at
-   `internal/nodeclient/client.go:785-818`).
+   `internal/nodeclient/client.go:790-823`).
 
 The CP shows the eligible targets per suspended durable checkpoint in `vmctl user checkpoint` and
 the node maintenance plan. This is the "suspend and move to a compatible host" choice of plan §13
@@ -723,7 +723,7 @@ long one.
 holds bucket credentials (§2.2). The CP signs the claim grant (cross-host) or the resume grant
 (local) first. Then, before the helper's claim, the node:
 
-1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:168-172`);
+1. PUTs the marker with `If-None-Match: *` (`internal/snapshotstore/s3.go:178-182`);
 2. whatever the PUT returned (created, 412 or ambiguous), lists the key's versions and reads the
    **oldest** version that is not a delete marker, by its version ID;
 3. goes on to the claim if that version names this consumer. If it names another consumer, the
@@ -747,7 +747,7 @@ the CP records them.
 | Marker written, node crashes before the claim | the retry finds its own marker and claims. Until then K is consumed for every other consumer. A crash here can strand K (§7.1) but never run it twice |
 | Versioning or object lock turned off later | the SEC-04 metrics report it. The CP refuses new durable admissions and every consumption of a durable K (`durable_bucket_unprotected`) until it is back |
 | Marker retention shorter than the CP backup retention plus the grace | refused at durable admission (`durable_bucket_unprotected`). The CP compares the marker retention it will request with the configured D-06 retention |
-| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:534`) |
+| A bucket administrator who can bypass the lock, or the provider | out of scope, as SEC-04 states for bucket administrators (`docs/security/findings-register.md:538`) |
 | A node too old to write markers | a K whose durability left `local_only` is never resumed or claimed on a node without the capability `checkpoint_consumption_marker: 1` (§7.2). Upload admission already requires that capability on the source |
 | A root-compromised consumer node skips the marker | out of scope, like every host-root threat (§6.1) |
 
@@ -1150,7 +1150,7 @@ suspend creates an ordinary `machine_checkpoints` row for M′ on T.
   - CKP-02 teardown of S's install.
 
   A revoked S never gets authority again (`internal/enrollment/store.go:435`). Its holds are
-  counted as holds on a revoked node (CKP-104, `internal/machines/observability.go:259`).
+  counted as holds on a revoked node (CKP-104, `internal/machines/observability.go:269`).
 
 **Refusals on ambiguous ownership.** Every R-step refuses, and never "repairs", on:
 
@@ -1221,7 +1221,7 @@ the new families, as #791 notes for its suffixes
 
 **Interrupted import.** An import abort (scope `linux_checkpoint_import_abort`) removes an
 unsealed staging by identity under its intent. This is the M4 import-abort pattern
-(`docs/publication-managed-restore.md:29-33`). The CP then releases M′'s reservation and
+(`docs/publication-managed-restore.md:29-35`). The CP then releases M′'s reservation and
 staging, and M′ becomes `transfer_aborted` (§5.1). M stays `transfer_fenced` with K still
 durable, and a new attempt can be admitted.
 
@@ -1375,7 +1375,7 @@ took `migrations/0088_session_record_retention.sql`. Each slice that needs schem
 - S2: `machine_checkpoints.durability` with CHECK and default `local_only`, plus
   `durable_manifest_sha256` and `kvm_platform` (both immutable once set);
   `checkpoint_durable_uploads`; the hold kind `checkpoint_export`, added to `HoldKinds`
-  (`internal/machines/observability.go:286`);
+  (`internal/machines/observability.go:296`);
 - S3: `checkpoint_class_qualifications`;
 - S4: `node_fence_targets`, `machine_source_fences`;
 - S7a: the `machines_node_write_once` trigger; the new `transfer_fenced`, `transferred` and

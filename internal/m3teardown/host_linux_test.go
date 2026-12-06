@@ -141,3 +141,27 @@ func TestRealAccountRemoval(t *testing.T) {
 		t.Fatal("passwd names", names, err)
 	}
 }
+
+// TestNetworkRecoverExecutesOnlyTheBoundVMCTL: the real adapter executes
+// network-recover only from the installed VMCTL or the selected binding's
+// staged StagedVMCTL; any other path refuses before anything is executed.
+func TestNetworkRecoverExecutesOnlyTheBoundVMCTL(t *testing.T) {
+	prev := selected
+	t.Cleanup(func() { Use(prev) })
+	h := linuxHost{}
+	ctx := context.Background()
+	for _, in := range []*Installation{CurrentM5, InstallM5W5pppAbandon} {
+		Use(in)
+		for _, exe := range []string{"/bin/true", "/usr/bin/env", Stage + "/teardown-r4/lab-m5-teardown", Stage + "/vmctl", ""} {
+			if _, err := h.NetworkRecover(ctx, exe); err == nil || err.Error() != "refusing to execute "+exe+": neither the installed nor the staged vmctl" {
+				t.Fatalf("%s: NetworkRecover(%q): %v", in.Name, exe, err)
+			}
+		}
+	}
+	// A record binding has no staged vmctl: the W2⁗ stage's path refuses.
+	Use(InstallM5W5pppAbandon)
+	staged := CurrentM5.Stage + "/teardown-r4/vmctl"
+	if _, err := h.NetworkRecover(ctx, staged); err == nil || err.Error() != "refusing to execute "+staged+": neither the installed nor the staged vmctl" {
+		t.Fatalf("record binding executed the W6 staged vmctl: %v", err)
+	}
+}

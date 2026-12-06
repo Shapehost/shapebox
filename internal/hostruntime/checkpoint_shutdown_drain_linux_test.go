@@ -14,7 +14,7 @@ import (
 )
 
 func TestCollectedCheckpointGracefulShutdownDrain(t *testing.T) {
-	for _, kind := range []string{"valid", "missing-stopped", "changed-request", "missing-request", "changed-terminal", "uncollected", "reintroduced-disk"} {
+	for _, kind := range []string{"valid", "missing-stopped", "changed-request", "missing-request", "changed-terminal", "uncollected", "reintroduced-disk", "planted-transition-deletions"} {
 		t.Run(kind, func(t *testing.T) {
 			p, s := checkpointDrainFixture(t)
 			entries, err := os.ReadDir(filepath.Join(p.Workspace, "persistent-checkpoints"))
@@ -78,6 +78,15 @@ func TestCollectedCheckpointGracefulShutdownDrain(t *testing.T) {
 			}
 			if kind == "uncollected" {
 				if err = os.Remove(filepath.Join(p.Workspace, "checkpoint-artifacts", s.Manifest.CheckpointID+".collected.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "planted-transition-deletions" {
+				// CKP-115: the transition-cleanup directory selects the
+				// transition verifier. Planted on an ordinary collected owner
+				// (or left by a crash before completed.json), it must refuse,
+				// never fall back to the collected history.
+				if err = os.Mkdir(filepath.Join(p.Workspace, "checkpoint-transition-deletions"), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}

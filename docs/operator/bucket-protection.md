@@ -32,7 +32,7 @@ credential must be allowed to delete.
 
 | Call | Object | Where |
 | --- | --- | --- |
-| `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:238`; callers `internal/snapshotpublication/engine.go:86`, `:107`, `versioned.go:54`, `:85` |
+| `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:248`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:54`, `:85` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:289`, `:325` |
 | `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; every node, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:220`; caller `internal/nodeclient/publication_collection.go:246`, cadence and age `:21-24`, `:226` |
 
@@ -48,11 +48,11 @@ are their content digests.
 | Action by a writer | Detected? | Where |
 | --- | --- | --- |
 | Overwrite a chunk | Yes, refused on every read: chunk hash and full disk hash (`ErrIntegrity`) | `internal/snapshotexport/stream.go:148` (`Reconstruct`), `compressed.go:397` |
-| Overwrite a manifest, even with another canonical manifest bound to the same source | Yes, refused before any output write: the digest differs from the control-plane pin (`ErrConflict`) | `internal/snapshotpublication/versioned.go:186`, `internal/nodeclient/publication_restore.go:253`, `:288`, `internal/cprecovery/artifacts.go:201` |
+| Overwrite a manifest, even with another canonical manifest bound to the same source | Yes, refused before any output write: the digest differs from the control-plane pin (`ErrConflict`) | `internal/snapshotpublication/versioned.go:204`, `internal/nodeclient/publication_restore.go:253`, `:288`, `internal/cprecovery/artifacts.go:201` |
 | Roll an object back to an older version (versioned bucket: delete the newest version) | Same as overwrite: the older bytes are refused | as above |
 | Delete a chunk or manifest | Reported missing (`ErrNotFound`) **only when read**: at restore, at control-plane recovery verification, or at collection. Without versioning, the data cannot be recovered. | as above |
 | Roll back a manifest that collection reads | Collection stops before its first deletion (`ErrRetained`), so a rollback cannot turn into deletion of chunks other publications still need. Not pinned, because the control plane has no digest for them yet: a protector still being published, and a foreign manifest. Those are checked only for canonical form and source binding, so a replacement is used as found; the publish step then verifies every byte it references before the control plane records it | `internal/snapshotpublication/collect.go:232`, `:252`, `sweep.go:340` |
-| Delete or overwrite during a first publish | A conflicting existing object fails readback verification, so the publication is not completed | `internal/nodeclient/publication.go:215-223` |
+| Delete or overwrite during a first publish | A conflicting existing object fails readback verification, so the publication is not completed | `internal/nodeclient/publication.go:224-232` |
 
 Tests: `TestBucketWriterTamperAndRollbackRefusedOnPinnedRead` and
 `TestBucketWriterRollbackRetainsCollection` (`internal/snapshotstore`), run
@@ -142,13 +142,35 @@ The grant already allowed an unprefixed listing, so the fallback needs no
 extra permission. It can show the sweeping node the key names of other
 prefixes' in-flight uploads in the same bucket.
 
-**This needs a product change before it can be deployed.** The control plane
-must hand collections only to nodes that hold the collector credential (there
-is no such record today). Until then, a node without delete permission that is
-given a collection fails safely: collection stops with the tombstone retained
-(`ErrRetained`/`ErrUnavailable`, never a partial unpinned deletion). The
-failure shows up as `agents_cloud_node_worker_errors_total{worker="publication"}`
-and eventually `AgentsCloudPublicationTombstonesStranded`.
+**Deploy it in this order.** The control plane hands collections only to
+nodes recorded as holding the collector credential once
+`publication_collector_holders` is `"enforce"`
+([credential holders](publications.md#credential-holders),
+[enforcement](publications.md#enforcement)):
+
+1. Upgrade the control plane, `control-plane-recovery` and every node agent.
+2. In each collector node's backend file set `"role": "collector"`, and in
+   every other node's `"role": "publisher"`. A publisher then skips the stale
+   multipart sweep, so its credential may omit the multipart permissions.
+3. Grant the holder rows
+   (`vmctl user publication-holder grant --node NODE --role collector|publisher`)
+   and wait until `vmctl user publication-holder list` shows each live row
+   `consistent`.
+4. Set `"publication_collector_holders": "enforce"` and restart the control
+   plane. Check `agents_cloud_publication_tombstones_stranded`: a holder reason
+   names a node to fix. Tombstones that existed before the switch keep their
+   collector (their source node): reassign those whose source is a publisher.
+   New tombstones of a publisher source get an eligible collector holder as
+   their first collector.
+5. Only then narrow the credentials to the policies below.
+
+If a node without delete permission is still given a collection (with
+`"off"`, or a wrong holder row), it fails safely: collection stops with the
+tombstone retained (`ErrRetained`/`ErrUnavailable`, never a partial unpinned
+deletion). The failure shows up as
+`agents_cloud_node_worker_errors_total{worker="publication"}` and eventually
+`AgentsCloudPublicationTombstonesStranded`. Going back to `"off"` needs the
+full credential on every node that may be handed a collection.
 
 The examples below use AWS IAM syntax with placeholders `BUCKET`, `PREFIX`
 (the destination `prefix`) and `ACCOUNT`. Other providers differ; qualifying

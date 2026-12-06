@@ -36,6 +36,8 @@ var readerMethods = []string{
 	"PublicationTrace",
 	"ReadCollectionMetadata", "ReadOrdinaryTerminalCollectionMetadata", "ReadOwnershipMetadata",
 	"ReadPublicationMetadata", "ReadTransitionCollectionMetadata", "ReadTransitionOwnershipMetadata",
+	// ReadTransitionPublicationMetadata (CKP-114) reads under withLocked only.
+	"ReadTransitionPublicationMetadata",
 	"ValidateOrdinaryTerminalPublicationStage", "Verify", "VerifyDiskRecovery",
 }
 

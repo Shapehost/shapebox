@@ -138,7 +138,9 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		}
 		v, replay, e := h.machines.ReassignPublicationCollection(r.Context(), actor, p[0], p[2], in.Key, in.ToNodeID, in.Disposition, h.publicationBackend)
 		if e != nil {
-			machineError(w, e)
+			// Under publication_collector_holders "enforce", an ineligible
+			// target is a typed 409 naming why (SNP-06/SNP-13 S3).
+			publicationHolderError(w, e)
 		} else {
 			writeJSON(w, 202, map[string]any{"assignment": v, "replayed": replay})
 		}
@@ -186,7 +188,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 }
 func isNodePublicationRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/cancellation-refused", "/v1/nodes/publications/journal-retire", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress", "/v1/nodes/publications/collection-complete":
+	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publication-restores/failure", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/cancellation-refused", "/v1/nodes/publications/journal-retire", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress", "/v1/nodes/publications/collection-complete":
 		return true
 	}
 	return false
@@ -245,6 +247,17 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 			return true
 		}
 		v, e := h.machines.CompletePublicationRestoreAbort(r.Context(), leaf, in.Receipt)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, v)
+		}
+	case "/v1/nodes/publication-restores/failure":
+		var in machines.PublicationRestoreFailureReport
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.ReportPublicationRestoreFailure(r.Context(), leaf, in)
 		if e != nil {
 			machineError(w, e)
 		} else {

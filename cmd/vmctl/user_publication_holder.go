@@ -25,15 +25,19 @@ var (
 // Administrators only. The records are the authority for which node holds
 // which bucket credential; in this slice they change no collector selection.
 //
-//	vmctl user publication-holder list [--node ID]
+//	vmctl user publication-holder list [--node ID] [--rotation-due]
 //	vmctl user publication-holder grant --node ID --role publisher|collector
 //	    [--backend-id ID --backend-config-sha256 H --backend-scope local|independent_unqualified]
 //	vmctl user publication-holder revoke --holder ID --confirm ID
+//	vmctl user publication-holder rotated --holder ID --confirm ID
 //
-// grant and revoke repeat safely: a repeat reports "replayed": true.
+// grant, revoke and rotated repeat safely: a repeat reports "replayed": true.
+// rotated (S5) records that the bucket credential behind a revoked node's row
+// was rotated at the provider; it refuses a node that is not revoked
+// (409 node_not_revoked). list --rotation-due shows the rows still due.
 func userPublicationHolderCommand(args []string, out io.Writer) error {
 	if len(args) < 2 {
-		return errors.New("usage: vmctl user publication-holder list|grant|revoke [flags]")
+		return errors.New("usage: vmctl user publication-holder list|grant|revoke|rotated [flags]")
 	}
 	action := args[1]
 	f := flag.NewFlagSet("user publication-holder "+action, flag.ContinueOnError)
@@ -48,8 +52,9 @@ func userPublicationHolderCommand(args []string, out io.Writer) error {
 	backendID := f.String("backend-id", "", "destination ID (grant; default: the control plane's destination)")
 	backendConfig := f.String("backend-config-sha256", "", "destination config SHA-256 (grant, with --backend-id)")
 	backendScope := f.String("backend-scope", "", "local or independent_unqualified (grant, with --backend-id)")
-	holder := f.String("holder", "", "holder ID to withdraw (revoke)")
-	confirm := f.String("confirm", "", "the same holder ID again (revoke)")
+	holder := f.String("holder", "", "holder ID to withdraw (revoke) or mark rotated (rotated)")
+	confirm := f.String("confirm", "", "the same holder ID again (revoke, rotated)")
+	rotationDue := f.Bool("rotation-due", false, "only rows of revoked nodes whose credential is not recorded as rotated (list)")
 	if f.Parse(args[2:]) != nil || f.NArg() != 0 {
 		return errors.New("invalid publication-holder " + action + " flags")
 	}
@@ -58,10 +63,10 @@ func userPublicationHolderCommand(args []string, out io.Writer) error {
 	switch action {
 	case "list":
 		if *role != "" || backendFlags || *holder != "" || *confirm != "" {
-			return errors.New("publication-holder list takes only --node")
+			return errors.New("publication-holder list takes only --node and --rotation-due")
 		}
 	case "grant":
-		if *node == "" || (*role != machines.PublicationRolePublisher && *role != machines.PublicationRoleCollector) || *holder != "" || *confirm != "" {
+		if *node == "" || (*role != machines.PublicationRolePublisher && *role != machines.PublicationRoleCollector) || *holder != "" || *confirm != "" || *rotationDue {
 			return errors.New("publication-holder grant requires --node ID and --role publisher|collector")
 		}
 		if backendFlags {
@@ -70,9 +75,9 @@ func userPublicationHolderCommand(args []string, out io.Writer) error {
 			}
 			backend = &machines.PublicationBackend{ID: *backendID, ConfigSHA256: *backendConfig, Scope: *backendScope}
 		}
-	case "revoke":
-		if !holderIDPattern.MatchString(*holder) || *confirm != *holder || *node != "" || *role != "" || backendFlags {
-			return errors.New("publication-holder revoke requires --holder ID and --confirm with the same ID")
+	case "revoke", "rotated":
+		if !holderIDPattern.MatchString(*holder) || *confirm != *holder || *node != "" || *role != "" || backendFlags || *rotationDue {
+			return errors.New("publication-holder " + action + " requires --holder ID and --confirm with the same ID")
 		}
 	default:
 		return errors.New("unsupported publication-holder command")
@@ -87,9 +92,11 @@ func userPublicationHolderCommand(args []string, out io.Writer) error {
 	var result json.RawMessage
 	switch action {
 	case "list":
-		result, e = c.PublicationHolders(ctx, *node)
+		result, e = c.PublicationHolders(ctx, *node, *rotationDue)
 	case "grant":
 		result, e = c.GrantPublicationHolder(ctx, *node, *role, backend)
+	case "rotated":
+		result, e = c.RotatedPublicationHolder(ctx, *holder)
 	default:
 		result, e = c.RevokePublicationHolder(ctx, *holder)
 	}

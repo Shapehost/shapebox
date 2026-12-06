@@ -146,7 +146,8 @@ func transitionCleanedStoreTerminal(ctx context.Context, workspace string, c Tra
 		// (the store requires exact protected artifacts), so no look-alike
 		// reaches this check alone; it stays so the drain never depends on
 		// how accounting reads the store.
-		if _, typed := g.transitionOwners[s.Command.Source.SuspendOperationID]; typed {
+		owner, typed := g.transitionOwners[s.Command.Source.SuspendOperationID]
+		if typed {
 			receipt, collected, e := store.ReadTransitionCollectionMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
 			if e != nil || !collected || !receipt.Valid() {
 				return ErrRecoveryRequired
@@ -160,7 +161,16 @@ func transitionCleanedStoreTerminal(ctx context.Context, workspace string, c Tra
 				return ErrRecoveryRequired
 			}
 		}
-		published, e := store.ReadPublicationMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
+		// The publication record of a typed pin sits beside the typed v3
+		// receipt, which the ordinary publication reader refuses (CKP-114: it
+		// refused every published transition-cleaned workspace, M5 W6 M.3).
+		var published bool
+		var e error
+		if typed {
+			published, e = store.ReadTransitionPublicationMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256, owner.SHA256())
+		} else {
+			published, e = store.ReadPublicationMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
+		}
 		if e != nil {
 			return e
 		}

@@ -201,31 +201,47 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 	if e = publicationRestoreAbortAbsent(ctx, tx, c); e != nil {
 		return z, false, e
 	}
-	op, e := id()
+	v, e := requestPublicationRestoreAbort(ctx, tx, project, machine, key, raw, hash, c, spec)
 	if e != nil {
 		return z, false, e
 	}
+	return v, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.restore.abort", audit.OutcomeAccepted).Target(project, machine).Operation(v.Abort.AbortOperationID).With("restore_operation_id", c.OperationID))
+}
+
+// requestPublicationRestoreAbort records an abort of the unstarted restore c
+// as the operation project/key with the request raw/hash: the abort intent,
+// its operations row and its delivery event. The caller has locked the
+// machine, checked publicationAbortUnstarted and publicationRestoreAbortAbsent,
+// and records the audit event. The terminal failure of SNP-56 (a) requests
+// its abort through this same function, so the drain, helper receipt and
+// completion that release the holds are the user abort's.
+func requestPublicationRestoreAbort(ctx context.Context, tx *sql.Tx, project, machine, key string, raw, hash []byte, c Command, spec hostruntime.PublicationRestoreSpec) (PublicationRestoreAbort, error) {
+	var z PublicationRestoreAbort
+	op, e := id()
+	if e != nil {
+		return z, e
+	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
-		return z, false, e
+		return z, e
 	}
 	abort := hostruntime.PublicationImportAbort{Spec: spec, AbortOperationID: op, RequestedAt: now.UTC()}
 	encoded, _ := json.Marshal(abort)
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.restore.abort',$3,$4,$5)`, op, project, key, hash, string(raw)); e != nil {
-		return z, false, e
+		return z, e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_aborts(operation_id,abort_operation_id,machine_id,abort,abort_sha256,requested_at) VALUES($1,$2,$3,$4,$5,$6)`, c.OperationID, op, machine, string(encoded), abort.SHA256(), abort.RequestedAt); e != nil {
-		return z, false, e
+		return z, e
 	}
 	event, e := id()
 	if e != nil {
-		return z, false, e
+		return z, e
 	}
 	payload, _ := json.Marshal(map[string]string{"operation_id": op, "machine_id": machine})
 	if _, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,payload) VALUES($1,$2,'operation.requested',$3)`, event, op, string(payload)); e != nil {
-		return z, false, e
+		return z, e
 	}
-	return PublicationRestoreAbort{Command: c, Abort: abort, State: "requested"}, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.restore.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("restore_operation_id", c.OperationID))
+	return PublicationRestoreAbort{Command: c, Abort: abort, State: "requested"}, nil
 }
 func (s *Store) GetPublicationRestoreAbort(ctx context.Context, leaf *x509.Certificate, operation, hash string) (*PublicationRestoreAbort, error) {
 	if !commandID.MatchString(operation) || !commandHash.MatchString(hash) {
@@ -392,9 +408,21 @@ func (s *Store) CompletePublicationRestoreAbort(ctx context.Context, leaf *x509.
 	v.State = "released"
 	v.ReleasedAt = &now
 	v.Receipt = &receipt
+	// An abort requested by a terminal restore failure (SNP-56 (a)) settles
+	// the restore as failed with its class; any other abort as canceled.
+	// The release below is the same either way.
+	failure, e := publicationRestoreTerminalFailureOf(ctx, tx, c.OperationID, abort.AbortOperationID)
+	if e != nil {
+		return z, e
+	}
+	status, reason := "canceled", "publication_import_aborted"
 	completion, _ := json.Marshal(v)
+	if failure != nil {
+		status, reason = "failed", "publication_import_failed"
+		completion, _ = json.Marshal(publicationRestoreFailedCompletion{PublicationRestoreAbort: v, Failure: *failure})
+	}
 	hash := sha256.Sum256(completion)
-	if e = publicationTransition(ctx, tx, c.OperationID, "canceled", 0, completion); e != nil {
+	if e = publicationTransition(ctx, tx, c.OperationID, status, 0, completion); e != nil {
 		return z, e
 	}
 	if e = snapshotCompleteOperation(ctx, tx, abort.AbortOperationID, completion, hash[:]); e != nil {
@@ -419,7 +447,11 @@ func (s *Store) CompletePublicationRestoreAbort(ctx context.Context, leaf *x509.
 	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='deleted',desired_revision=desired_revision+1,observed_state='deleted',observed_at=$2,observed_revision=observed_revision+1 WHERE id=$1`, c.MachineID, receipt.RemovedAt); e != nil {
 		return z, e
 	}
-	payload, _ := json.Marshal(map[string]any{"machine_id": m.ID, "operation_id": abort.AbortOperationID, "observed_state": "deleted", "observed_revision": m.ObservedRevision + 1, "reservations_held": false, "reason": "publication_import_aborted"})
+	observation := map[string]any{"machine_id": m.ID, "operation_id": abort.AbortOperationID, "observed_state": "deleted", "observed_revision": m.ObservedRevision + 1, "reservations_held": false, "reason": reason}
+	if failure != nil {
+		observation["failure_class"] = failure.Class
+	}
+	payload, _ := json.Marshal(observation)
 	if e = observationEvent(ctx, tx, abort.AbortOperationID, "machine.runtime_observed", m.ObservedRevision+1, payload); e != nil {
 		return z, e
 	}

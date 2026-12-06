@@ -14,7 +14,7 @@ no event.
 
 | Action | Actor | Notes |
 | --- | --- | --- |
-| `node.revoke` | administrator | previous state; optional reason `compromised`, `decommission` or `other` ([nodes](nodes.md#revocation)); `holders_withdrawn`, the number of live publication credential holder rows the revocation withdrew, when there were any |
+| `node.revoke` | administrator | previous state; optional reason `compromised`, `decommission` or `other` ([nodes](nodes.md#revocation)); `holders_withdrawn`, the number of live publication credential holder rows the revocation withdrew, when there were any; `checkpoint_hold_leak` (`accepted` or `compromised`), `checkpoint_holds` and `checkpoint_hold_disk_mib` when the revoke left checkpoint holds charged ([checkpoint holds block the revoke](nodes.md#checkpoint-holds-block-the-revoke)) |
 | `artifact_policy.revoke` | administrator | |
 | `quota.machine.set`, `quota.publication.set`, `node.capacity.set` | administrator | new and previous values; for the machine quota pool, only whether it changed |
 | `machine.create`, `machine.stop`, `machine.start`, `machine.delete` | user | outcome `accepted` and the operation ID; a delete names the stop it implies |
@@ -24,7 +24,7 @@ no event.
 | `terminal.attach`, `preview.attach` | user | method `ticket`; IDs only, never the ticket |
 | `qualification.accept` | node | the SHA-256 of the node's certificate |
 | `authority.node_ca.stage`, `authority.node_ca.retire` | administrator | the rotation generation and public CA identities only (SHA-256 of the certificate DER and of its key); retire also records the phase it left ([nodes](nodes.md#node-ca-rotation)) |
-| `publication.holder.grant`, `publication.holder.revoke` | administrator | the holder ID, node, public destination identity (ID, config SHA-256, scope) and role; never a credential, and never the node's reported role ([publications](publications.md#credential-holders)) |
+| `publication.holder.grant`, `publication.holder.revoke`, `publication.holder.rotated` | administrator | the holder ID, node, public destination identity (ID, config SHA-256, scope) and role; never a credential, and never the node's reported role ([publications](publications.md#credential-holders)) |
 
 An HTTP event also carries the request's `X-Agents-Cloud-Request` ID and, for the user's own
 actions, the auth session that authorized it. Actions taken before migration 0078 are

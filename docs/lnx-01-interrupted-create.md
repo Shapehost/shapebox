@@ -58,7 +58,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
 inbox. `runtimeLookup` then finds no owned runtime (`internal/nodeclient/runtime.go:69`),
 so the agent asks for a fresh grant and calls `StartProfile` again. That call
 replays the existing route. "Recovery" means explicit operator recovery
-(`vmctl` → `internal/localhelper/operator_recovery.go:99` → `RecoverStopped`,
+(`vmctl` → `internal/localhelper/operator_recovery.go:104` → `RecoverStopped`,
 `persistent_recovery.go:81`), followed by ordinary deletion.
 
 | # | Durable step | Code | Marker / record | Helper crash | Node-agent crash | Host power loss |

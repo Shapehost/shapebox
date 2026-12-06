@@ -9,6 +9,18 @@
 // files. It does not compare the cited text with the row: when a target file
 // shifts, re-map each citation by content, not by line offset.
 //
+// TestDocRegisterCitations checks citations into the register from every
+// other document under docs/, except dated reports (docs/reports/*-DATE.md,
+// which keep their historical citations). Each `findings-register.md:N` or
+// `:N-M` must point inside the register and not start or end on a blank
+// line. For a single-line citation, if its table row or prose sentence names
+// register row IDs (SEC-01, CKP-114, D-06; in text, link text or a #sec-01
+// anchor), one of them must be the ID the cited row defines (or, on a line
+// that is not a finding or decision row, appear anywhere on it); a row that
+// only links to the ID does not count. Register rows are added above old
+// ones all the time, and this catches a citation that shifted onto a
+// neighbouring row. Register citations in any other form are reported.
+//
 // TestRegisterCounters recounts every finding row of the register (status,
 // group from the ID prefix, severity, category and the "· review" marker)
 // and checks each hand-kept counter against the rows: the Summary Severity,

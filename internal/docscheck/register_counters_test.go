@@ -15,7 +15,7 @@ import (
 
 var (
 	severities = []string{"blocker", "high", "medium", "low"}
-	statuses   = []string{"open", "needs-lab-evidence", "accepted-risk-proposed", "fixed"}
+	statuses   = []string{"open", "needs-lab-evidence", "accepted-risk-proposed", "accepted-risk", "fixed"}
 
 	findingRowRE    = regexp.MustCompile(`^\| *<a name="[^"]*"></a>\*\*([A-Z]+)-\d+\*\*`)
 	groupHeaderRE   = regexp.MustCompile(`^### ([A-Z]+) — .*?(?:\((\d+) findings?\))?$`)

@@ -34,7 +34,7 @@ What it costs, in short:
 
 - **The whole fleet is out of service for the window.** No rolling path
   exists. A node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
-  `internal/nodeclient/client.go:710-713`), and only the active CA issues
+  `internal/nodeclient/client.go:715-718`), and only the active CA issues
   (`cmd/control-plane/main.go:141`), and enrollment, rotation and recovery all
   return that one CA as `ca_pem` (`internal/enrollment/store.go:55-77`). So no
   node can work under the old CA and the new CA at the same time. A host cannot
@@ -349,8 +349,14 @@ vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
   --node NODE --confirm NODE
 ```
 
-`--confirm` must repeat the node ID (`cmd/vmctl/user_node_admin.go:41-42`).
+`--confirm` must repeat the node ID (`cmd/vmctl/user_node_admin.go:48-49`).
 **There is no un-revoke** ([revocation](../operator/nodes.md#revocation)).
+
+If the revoke answers `checkpoint_holds_remain (N checkpoint holds, M MiB)`,
+the node is **not** revoked: a checkpoint hold survived §3.3. Go back and settle
+it while the node still delivers receipts. Do not pass
+`--accept-checkpoint-hold-leak` in this procedure: the node is alive, so the
+leak is avoidable ([checkpoint holds block the revoke](../operator/nodes.md#checkpoint-holds-block-the-revoke)).
 
 **Check on the host:** the journal shows `node revoked by control plane; stopping`,
 `DATA/service-agent/revoked.json` exists, and `NRestarts=0`. Do not use
@@ -528,7 +534,7 @@ agent (`revocation marker names node …`,
 [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
 A kept `identity.json` stops it earlier, with `node state trust mismatch`,
 because the identity binds the old CA file's hash
-(`internal/nodeclient/client.go:394-395`). The container drill saw both
+(`internal/nodeclient/client.go:399-400`). The container drill saw both
 refusals before it moved the directory.
 `DATA/service-install` must go too: while it exists, apply replays the old
 plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
@@ -608,7 +614,7 @@ file by the SHA-256 of its bytes (`internal/serviceinstall/plan.go:74`,
 `internal/installer/applyplan.go:74`). **Check that hash before you apply.** A
 plan that still carries the old CA enrolls a node that pins the old CA. Its
 enrollment fails with `node issuer pin mismatch`
-(`internal/nodeclient/client.go:710-713`) after the ticket has been redeemed,
+(`internal/nodeclient/client.go:715-718`) after the ticket has been redeemed,
 and then needs another revoke, teardown and ticket. In the container drill the
 refused enrollment left the reserved node in the inventory, not revoked, with
 one certificate under the new CA. A second `enroll` from the same state
@@ -627,7 +633,7 @@ Review the rest of the plan as for a first install
 - On the host, the node's pin is the new CA. `identity.json` also holds the
   node's private key, so print only this field:
   `jq -r .node_ca_sha256 DATA/service-agent/identity.json` must equal
-  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:96`, `:372`).
+  `sha256sum NEW_DIR/ca.pem` (`internal/nodeclient/client.go:96`, `:377`).
 - On the control-plane database, the new node's certificates name the new CA:
   `SELECT encode(issuer_sha256,'hex'), status, not_after FROM node_certificates WHERE node_id = 'NEW_NODE_ID';`
   shows the new CA's DER hash.
