@@ -19,9 +19,23 @@ func preserveExecTerminal(dir string, in guestExecIntent) error {
 	if in.Version != 2 {
 		return nil
 	}
-	path := filepath.Join(dir, in.ExecID+".terminal.json")
+	journal, err := openExecJournal(dir)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	return preserveExecTerminalAt(journal, in)
+}
+
+// preserveExecTerminalAt is preserveExecTerminal below the journal directory
+// descriptor (SEC-86).
+func preserveExecTerminalAt(journal *os.File, in guestExecIntent) error {
+	if in.Version != 2 {
+		return nil
+	}
+	terminal := in.ExecID + ".terminal.json"
 	var existing guestexec.RetirementEntry
-	err := execRead(path, &existing)
+	err := execReadAt(journal, terminal, &existing)
 	if err == nil {
 		if !execTerminalMatches(in, existing) {
 			return ErrRecoveryRequired
@@ -32,7 +46,7 @@ func preserveExecTerminal(dir string, in guestExecIntent) error {
 		return err
 	}
 	var r guestexec.Result
-	err = execRead(filepath.Join(dir, in.ExecID+".result.json"), &r)
+	err = execReadAt(journal, in.ExecID+".result.json", &r)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -50,7 +64,7 @@ func preserveExecTerminal(dir string, in guestExecIntent) error {
 		return err
 	}
 	e := guestexec.RetirementEntry{ExecID: in.ExecID, CommandSHA256: in.CommandSHA256, StartOperationID: in.StartOperationID, RequestWindowUnix: in.RequestWindowUnix, ExpiresAt: in.RetainUntil.Add(-guestexec.ResultLifetime), ResultSHA256: hash, Status: r.Status}
-	return writeExclusive(dir, filepath.Base(path), e)
+	return writeExclusiveAt(journal, terminal, e)
 }
 
 // execRetirementFamily is the owner's guest exec retention fence. Its only

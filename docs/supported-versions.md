@@ -33,9 +33,9 @@ These pins describe what was qualified, in isolated labs, for bounded capabiliti
 2. **Backport policy.** Whether fixes are backported to older minors or only shipped on the newest line: `<OWNER TO FILL IN>`.
 3. **End-of-life notice period** before a release line or a host OS/Firecracker pin stops being supported: `<OWNER TO FILL IN>`.
 4. **Production signing key custody** and the public-key distribution channel (D-03/D-04). Until decided, no release is production-supported.
-5. **Project license** (D-03 records an Apache-2.0 decision as open). The repository has no license file; release notices state this.
+5. **Project license**: decided 2026-12-05 (D-03, brief G4): Apache-2.0, see [LICENSE](../LICENSE) and [NOTICE](../NOTICE). Release archives built from current source ship both files, and their SBOMs and `THIRD_PARTY_NOTICES` name Apache-2.0 ([#959](https://github.com/ccycv/agents-cloud/pull/959)); releases built earlier, including the M5 lab releases, do not.
 6. Which host kernels beyond the observed 6.8.0-147-generic and 6.8.0-149-generic are accepted for Ubuntu 24.04.
 
-Vulnerability reporting: see [SECURITY.md](../SECURITY.md) (also an owner decision).
+Vulnerability reporting: see [SECURITY.md](../SECURITY.md) (decided 2026-12-05, brief G5).
 
 Operator install, upgrade, uninstall and recovery boundaries: see [operator documentation](operator/README.md) and its [known gaps](operator/known-gaps.md).
