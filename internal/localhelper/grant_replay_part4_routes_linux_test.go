@@ -16,7 +16,9 @@ package localhelper
 // export read) bind the current generation and refuse a replay after a
 // reboot; historical cleanup routes (checkpoint cleanup and collect, cold
 // disposal, publication-restore abort, warm file stream) do not consult the
-// current generation by design and rely on their journals.
+// current generation by design and rely on their journals. The read-only
+// suspend recovery probe (CKP-105 follow-up S2) is historical too: it must
+// observe an owner that a helper restart or a reboot lost.
 
 import (
 	"bytes"
@@ -56,7 +58,7 @@ var sec15P4Scopes = []string{
 	executiongrant.CheckpointTransitionOwnershipObservationScope, executiongrant.CheckpointTransitionCleanupScope, executiongrant.CheckpointTransitionCollectScope,
 	executiongrant.CheckpointTransitionTerminalPrepareScope, executiongrant.CheckpointTransitionTerminalScope, executiongrant.CheckpointTransitionResumeScope, executiongrant.CheckpointTransitionPrepareScope,
 	executiongrant.CheckpointDiscoveryScope, executiongrant.CheckpointSuspendScope, executiongrant.CheckpointResumeScope, executiongrant.CheckpointCollectScope, executiongrant.CheckpointCleanupScope,
-	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointAbortScope,
+	executiongrant.CheckpointRecoveryProbeScope, executiongrant.CheckpointResumeRefusalProbeScope, executiongrant.CheckpointSuspendRecoveryProbeScope, executiongrant.CheckpointAbortScope,
 	executiongrant.CheckpointResumeDisposalScope, executiongrant.CheckpointResumeDisposalPrepareScope, executiongrant.CheckpointResumeRetirementScope, executiongrant.CheckpointResumeRetirementPrepareScope,
 	executiongrant.CheckpointColdRecoveryScope, executiongrant.CheckpointColdDisposalScope, executiongrant.CheckpointColdLaunchRecoveryScope, executiongrant.CheckpointColdContainedRecoveryScope,
 }
@@ -137,6 +139,21 @@ func sec15P4Routes(t *testing.T) []sec15P4Route {
 				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: c.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
 			},
 			post: sec15P4Post(checkpointPrefix + "collect"), calls: func() int { return f.calls }})
+	}
+	{
+		// CKP-105 follow-up S2: the suspend recovery probe is historical
+		// authority over the suspend operation; a replayed suspend grant
+		// (same operation) is one of the families refused below.
+		s := sec15Signer(t)
+		q := helperSuspendRecoveryProbe()
+		src := q.Suspend.Source
+		f := &suspendRecoveryObserverFake{}
+		out = append(out, sec15P4Route{name: "checkpoint-suspend-recovery-probe", scope: executiongrant.CheckpointSuspendRecoveryProbeScope, hash: q.SHA256(), node: src.NodeID, generation: src.NodeGenerationSHA256, operation: src.SuspendOperationID, signer: s,
+			body: func(g executiongrant.Grant) any { return RuntimeSuspendRecoveryProbeRequest{Probe: q, Grant: g} },
+			handler: func() *runtimeHandler {
+				return &runtimeHandler{manager: f, trust: RuntimeTrust{NodeID: src.NodeID, PublicKey: s.PublicKey()}, generation: noGeneration}
+			},
+			post: sec15P4Post(checkpointPrefix + "suspend-recovery-probe"), calls: func() int { return f.calls }})
 	}
 	{
 		s := sec15Signer(t)
@@ -286,7 +303,7 @@ func sec15P4StrictBodies(t *testing.T, raw []byte) (roundTrip []byte, refused ma
 
 func TestSEC15Part4HelperRoutesBindExactlyTheirFamily(t *testing.T) {
 	routes := sec15P4Routes(t)
-	if len(routes) != 8 {
+	if len(routes) != 9 {
 		t.Fatal("routes", len(routes))
 	}
 	for _, r := range routes {

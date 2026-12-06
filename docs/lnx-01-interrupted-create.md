@@ -13,7 +13,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   died after its start intent and before its started record had no recovery
   path. `RecoverStopped` refused it for good, the owner stayed fenced and its
   capacity stayed charged. Explicit operator recovery
-  (`internal/hostruntime/persistent_recovery.go:143` →
+  (`internal/hostruntime/persistent_recovery.go:178` →
   `recoverInterruptedStart`, `persistent_recovery_interrupted.go:36`) now
   retires it under the started-owner rules:
   - the identity matches exactly and the preparing helper is dead;
@@ -58,7 +58,7 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
 inbox. `runtimeLookup` then finds no owned runtime (`internal/nodeclient/runtime.go:69`),
 so the agent asks for a fresh grant and calls `StartProfile` again. That call
 replays the existing route. "Recovery" means explicit operator recovery
-(`vmctl` → `internal/localhelper/operator_recovery.go:104` → `RecoverStopped`,
+(`vmctl` → `internal/localhelper/operator_recovery.go:109` → `RecoverStopped`,
 `persistent_recovery.go:81`), followed by ordinary deletion.
 
 | # | Durable step | Code | Marker / record | Helper crash | Node-agent crash | Host power loss |
@@ -83,45 +83,160 @@ A zero-length route, intent or started record is the poisoned form that
 never committed, so recovery treats it as absent
 (`persistent_recovery_interrupted.go:225`).
 
-## Windows that need a human decision
+## Windows W1 and W2: owner decision N3
 
-Recovery refuses both windows, so the host stays fail-closed. Each fix would be
-a new destructive cleanup with no defined safety rule, so neither is
-implemented here.
+Owner decision N3, 5 December 2026 ([decisions brief](decisions-brief.md),
+N3): both LNX-18 options, and the LNX-19 candidate rule. The code is
+[PR #865](https://github.com/ccycv/agents-cloud/pull/865); every rule is one
+field of `interruptedCreateRules` in
+`internal/hostruntime/interrupted_create_n3.go`, and `n3Rules` holds the
+decided set.
 
-The interrupted create's start intent has no terminal, so `history` refuses
-the owner. Through fleet resource usage, that refuses helper admission for
-every owner on the host. No supported operator action clears either window
-today. `vmctl` recovery refuses, and ordinary deletion needs a terminal. The
-host stays fenced until the decision below is made and implemented. Any
-manual removal of the objects or records is outside the safety rules.
+Before N3, recovery refused both windows. The interrupted create's start
+intent has no terminal, so `history` refuses the owner, and through fleet
+resource usage that refuses helper admission for every owner on the host.
+`vmctl` recovery refused and ordinary deletion needs a terminal, so the host
+stayed fenced with no supported action. Any manual removal of the objects or
+records is still outside the safety rules.
 
 - **W1, unpinned kernel objects** ([LNX-18](security/findings-register.md#lnx-18)).
   A kill after `netns add` and before the prepared record leaves a network
   namespace, a network claim, a veth, an nft table, a TAP or a cgroup with no
-  recorded identity (device/inode). Their names come from the operation id,
-  and the host veth uses only the first 10 characters of the id. Nothing proves
-  that an object of that name is the one this create made, so removing it by
-  name could remove another start's object. A decision is
-  needed on either recording an identity before the first kernel object, or
-  defining a by-name removal rule (for example under the held owner lock,
-  with the dead-helper proof).
-  The same window has a narrow race. The helper's `ip netns add` child
-  (`fixedCommand`) does not die with the helper, and the owner lock is
-  close-on-exec, so the child does not hold it. A recovery that runs while
-  such an orphan still runs can prove the namespace absent before the child
-  creates it. The namespace then appears after the terminal, and ordinary
-  deletion refuses it (fail-closed, nothing removed). The decision must cover
-  this too, for example by recording an identity before `netns add`, or by
-  requiring that no child of the dead helper is left.
+  recorded identity. Their names come from the operation id (the host veth
+  from its first 10 characters), so nothing proved that an object of that
+  name is this create's. The same window had a race: the helper's
+  `ip netns add` child does not die with the helper and did not hold the
+  close-on-exec owner lock, so a recovery could prove the namespace absent
+  before the orphan created it.
 - **W2, poisoned lifecycle records** ([LNX-19](security/findings-register.md#lnx-19)).
-  A zero-length route, intent or started record after an I/O failure or a kill
-  inside `writeExclusive`. Nothing distinguishes "never committed" from "lost
-  committed data" for these records, so a rule is needed before any repair.
-  One candidate rule: a zero-length start intent always precedes every
-  resource, because `Start` returns as soon as its write fails. So it could be
-  unlinked under the owner lock when no other record of the operation exists.
-  A zero-length started record follows a live VMM and must stay refused.
+  A zero-length route, start intent or started record after an I/O failure
+  or a kill inside `writeExclusive`. Nothing tells "never committed" from
+  "committed data lost" for these records.
+
+### LNX-18 (a): pin an identity before the first kernel object (new creates)
+
+- After its retained work directory and before `ip netns add`, a fresh
+  create writes `persistent-ownership/<id>.kernel-intent.json`
+  (`CreateKernelIntent`). It pins the helper process (PID and start ticks),
+  the boot and the work directory. Restarts, restores, checkpoint resumes
+  and contained starts keep their own contracts and write none.
+- The window's children (`ip netns add` and the whole network setup)
+  inherit the owner lock (`withCreateWindowLock`, `ExtraFiles` in
+  `fixedCommand` and `networkCommand`). Recovery takes that lock without
+  blocking, so it cannot run while any child of the window lives: this is
+  the no-surviving-child proof, and it closes the race above.
+- Recovery (`unpinnedKernel`, `persistent_recovery_unpinned_linux.go`)
+  removes the window's objects by their exact derived names. Before it
+  removes anything it requires the same boot, the pinned helper dead
+  (`recoveryDead`, the dead-helper proof), a pool claim written by that
+  helper and never staged or tombstoned, an empty cgroup no one else can
+  write, a namespace with only `lo`, the veth peer, `tap0` and the claim's
+  own table, unused and with no alias, and a host veth with the create's
+  alias or none (for an active claim, the recorded ifindex and policy
+  digests). The pool refuses two unreleased claims with the same veth
+  prefix, so a name collision refuses. Each identity is re-checked just
+  before its removal; the claim is released last, after the window is
+  verified empty.
+- The kernel intent is permanent history, like `prepared.json`. The reboot
+  inventory accepts it only bound to its prepared record (same helper, boot
+  and work directory, written before preparation) or to the never-started
+  terminal of a cleanly failed start.
+
+### LNX-18 (b): by-name removal on an operator evidence record (existing hosts)
+
+This applies only to a create with no kernel intent, which is a create
+started by a helper from before N3. It is the CKP-02 §5 rule
+([design](design/failed-installation-teardown.md) §5, Q2), run by the same
+engine with these differences:
+
+- **Owner lock.** Recovery holds the owner lock throughout, as for every
+  explicit recovery. A live creating helper holds that lock, so taking it
+  also proves the creating helper is gone.
+- **Dead-helper proof.** If a pool claim exists, its writer must be no live
+  process (`poolOwnerLive`, a `/proc` scan for the claim's owner hash).
+- **No surviving helper child.** Every process in the helper's own cgroup
+  must be this helper or its own child (`noOrphanHelperChildren`). A child
+  of a dead helper is reparented, so it refuses while it lives.
+- **Operator evidence record.** `UnpinnedCreateEvidence` at
+  `/run/agents-cloud-lnx18-evidence/<operation>.json`. It holds the host,
+  the boot, the operation and command, the condition-5 attestation that no
+  qualification, lab-network fixture or other tool made `ac`-prefixed
+  objects on this host since boot, the reviewer, the ticket, and the
+  identity of each object approved for removal (namespace and cgroup
+  inode, host ifindex, nft table handle). Recovery refuses a present object
+  that was not approved or whose identity differs. An approved object
+  already gone is accepted, so a replay after a partial removal uses the
+  same record. The receipt binds the record's SHA-256.
+
+#### Operator procedure for LNX-18 (b)
+
+1. Confirm the refusal: `vmctl node runtime-recover` for the exact
+   operation, command hash and a stable recovery id refuses, and the
+   operation has a start intent and no `prepared.json` or
+   `kernel-intent.json` in `persistent-ownership/`.
+2. Draft the record (read-only):
+   `vmctl node runtime-recover-evidence --operation OPERATION --command-sha COMMAND_SHA256 > draft.json`.
+   The draft carries this host, this boot and the identity of each live
+   object of the window, and it is not yet a valid record.
+3. Review. Check each listed object by its derived name
+   (`ac-persistent-OPERATION`, `acpo` and `acpn_` with the id prefix, the
+   runtime cgroup `persistent/OPERATION`), check that no qualification or
+   lab-network fixture ran on this host since boot, and record the review
+   in a ticket. Remove from the draft any object that must not be removed;
+   recovery then refuses while it is present.
+4. Complete the record: set `no_foreign_ac_objects_since_boot` to `true`,
+   and set `reviewer` and `ticket` (printable ASCII, at most 128
+   characters). Change nothing else.
+5. Install it as root, on the same boot:
+   `install -d -m 0700 /run/agents-cloud-lnx18-evidence` and
+   `install -m 0600 draft.json /run/agents-cloud-lnx18-evidence/OPERATION.json`.
+   The record lives under `/run`, so it never outlives the boot. A reboot
+   makes the record and the window moot (kernel objects do not survive it;
+   cross-boot retirement is [LNX-02](security/findings-register.md#lnx-02)).
+6. Rerun `vmctl node runtime-recover` with the same identity. The receipt
+   names `attribution: lnx18b_operator_evidence` and the record's SHA-256.
+   Keep the record, the ticket and the receipt together as the evidence of
+   the removal. The control plane then releases only compute, and ordinary
+   deletion removes the rest, as for every LNX-01 recovery.
+
+### LNX-19: discard a zero-length start intent
+
+- `discardEmptyStartIntent` runs under the manager mutex and the owner
+  lock, before history is read. It acts only on the exact form
+  `writeExclusive` leaves (the helper's own regular file, mode 0600, one
+  link, zero length).
+- It requires that nothing else of the operation exists: no entry naming
+  the operation in the workspace root or in any directory under it (every
+  record family, including the kernel intent, the CKP-108 unspawned record
+  and retained disks), no restore or import marker naming it, no restart
+  lineage, and the LNX-01 absence proof (no kernel object, no claim). Then
+  the intent never committed: `Start` returns as soon as its write fails,
+  so no resource follows it.
+- It re-checks the same inode before the unlink. The unlink and the
+  directory barrier go through the durable seam. The call returns
+  `ErrStartIntentDiscarded`; the operator socket answers 409 with a
+  distinct body, which `vmctl` prints. There is no receipt. The operation
+  is back to its route alone, which keeps its capacity reserved, and the
+  control plane's retry of the same command completes the create.
+- A zero-length started record (it follows a live VMM) and a zero-length
+  route stay refused.
+
+### Repairs found by the N3 crash-at-each-step tests
+
+These apply to every explicit recovery, not only N3's:
+
+1. A zero-length recovery intent or receipt never committed (the intent
+   precedes every mutation, the receipt precedes the publication); a
+   replay unlinks and rewrites it (`discardUncommittedRecovery`).
+2. A zero-length recovered `stopped.json` is unlinked and republished only
+   when this exact request's committed receipt binds its bytes
+   (`discardUnpublishedRecoveredStop`). Without that receipt it stays
+   refused. N3's text does not name this record; the owner accepted this
+   rule on 2026-12-06 (register row
+   [LNX-21](security/findings-register.md#lnx-21)).
+3. `readInterruptedOwnership` syncs the ownership directory before a
+   recovery reports success, so a failed kernel-intent write's name is
+   durable.
 
 ## Tests
 
@@ -132,8 +247,8 @@ manual removal of the objects or records is outside the safety rules.
   kernel step is reported through the durable seam, so the matrices also kill
   and fail there. After every kill (process death, and errHJAbort in the I/O
   matrix) and every injected I/O error, restart recovery must end with either
-  a fully created machine or every resource gone, and may refuse only in W1
-  and W2. "Every resource" covers the fake netns, TAP, veth, nft table, claim
+  a fully created machine or every resource gone. Under N3 the W1 and W2
+  windows also converge. "Every resource" covers the fake netns, TAP, veth, nft table, claim
   and cgroup, the disks and jail, the helper capacity reservation and open
   recovery intents (`persistent_create_interrupt_linux_test.go`,
   `requireGone`). The fake kernel objects and the stand-in VMM survive the
@@ -175,7 +290,10 @@ manual removal of the objects or records is outside the safety rules.
 
 - Two-host scheduling ([LNX-17](security/findings-register.md#lnx-17); D-01,
   second compute host).
-- W1 and W2 (above).
+- An installed-host run of the N3 paths on real nsfs, cgroupfs and
+  `ip`/`nft` (the namespace, live-user and cgroup `rmdir` seams of
+  `unpinnedKernel`), for example an LW4 extension that opens W1 and W2 on
+  purpose.
 - An installed-host run of the create family on real XFS, cgroups, netns and
   Firecracker.
 - Cross-boot recovery of an interrupted create ([LNX-02](security/findings-register.md#lnx-02)).

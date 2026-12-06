@@ -111,6 +111,7 @@ func helperRoutes() []helperRoute {
 	add(transient, newOf[checkpointRefusalRequest](), ckp+"refusal-probe")
 	add(transient, newOf[checkpointAbortRequest](), ckp+"abort", ckp+"abort-lookup")
 	add(envelope, newOf[RuntimeCheckpointRecoveryRequest](), ckp+"recovery-probe")
+	add(envelope, newOf[RuntimeSuspendRecoveryProbeRequest](), ckp+"suspend-recovery-probe")
 	add(transient, newOf[checkpointResumeDisposalLookupRequest](), ckp+"resume-disposal-lookup")
 	add(transient, newOf[checkpointResumeDisposalPrepareRequest](), ckp+"resume-disposal-prepare")
 	add(transient, newOf[checkpointResumeDisposalExecuteRequest](), ckp+"resume-disposal")

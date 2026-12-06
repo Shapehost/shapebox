@@ -316,7 +316,7 @@ For every VMM killed in B, C or F:
 
 1. `vmctl user stop --project "$P" --machine <M>`. The session sees the exit,
    classifies it once more before it removes the leaf
-   (`internal/hostruntime/persistent_linux.go:503-506`) and writes an ordinary
+   (`internal/hostruntime/persistent_linux.go:516-519`) and writes an ordinary
    stopped record ([INS-04 map (a) 6](../ins-04-oom-capacity.md#a-a-guests-firecracker-process-is-oom-killed)).
 2. Expect the CP to release compute on the stop proof
    (`internal/machines/stop.go:286`). `agents_cloud_capacity_reserved` falls by
@@ -364,7 +364,7 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
      --operation "$OP" --command-sha "$CMD_SHA" --recovery-id "$REC_ID"
    ```
 
-   The flags and the root check are in `cmd/vmctl/runtime_recovery.go:20-32`,
+   The flags and the root check are in `cmd/vmctl/runtime_recovery.go:21-33`,
    and the dispatch is at `cmd/vmctl/main.go:39-41`. Expect a receipt with
    cause `helper_owner_lost` and retained disks. Then expect compute released
    and the machine `stopped` in the CP. A lost response is retried only with

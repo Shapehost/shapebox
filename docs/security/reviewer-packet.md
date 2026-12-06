@@ -13,15 +13,15 @@ outcomes in the [findings register](findings-register.md), the
 - Why a review: the M7 exit gate requires a "reviewed threat model"
   (`docs/implementation-tracker.md:558`). Proposed beta blocker 1 is
   [SEC-01](findings-register.md#sec-01), "Human security review of threat
-  model not done" (`docs/security/findings-register.md:536`). The threat model
+  model not done" (`docs/security/findings-register.md:539`). The threat model
   says it "must not be cited as a completed security review"
   (`docs/security/threat-model.md:3-7`).
 - Who: the owner. On 2026-12-05 the owner answered G3 with "I review it
   myself": the owner is reviewer and signer for beta. This is recorded as a
   limitation, a self-review rather than an independent one. Decisions brief
   item 8 had recommended "Name a reviewer and a date; give them the threat
-  model §8 checklist and the two designs" (`docs/decisions-brief.md:139`), and
-  G3 "one external or second reviewer" (`docs/decisions-brief.md:434-435`).
+  model §8 checklist and the two designs" (`docs/decisions-brief.md:140`), and
+  G3 "one external or second reviewer" (`docs/decisions-brief.md:435-436`).
 
 ## 1. What the review is asked to produce
 
@@ -34,7 +34,7 @@ outcomes in the [findings register](findings-register.md), the
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
      (`docs/design/checkpoint-damaged-recovery.md:514-555`; brief S5);
-   - the audit log's security questions (brief K8, `docs/decisions-brief.md:211`;
+   - the audit log's security questions (brief K8, `docs/decisions-brief.md:212`;
      [design](../design/audit-log.md)).
 3. A second look at the 49 risks the owner accepted on 2026-12-05 (§6 below),
    reopening any that the review does not support (M7-06).
@@ -67,7 +67,7 @@ which the review gives input but does not decide.
 | Surface | Where it starts | Tests that cover it |
 | --- | --- | --- |
 | Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:136` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:631`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:647`, PostgreSQL) |
-| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:403`) |
+| Node mTLS routes | `internal/httpapi/nodes.go:20` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:411`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
 | Preview origin | `internal/previewgateway/gateway.go:134` (`ServeHTTP`) | B8 rows of the threat model |
@@ -167,7 +167,7 @@ this review; A1 still needs the IdP name and N4 the domain name.
 
 | Brief entry | IDs | Line |
 | --- | --- | --- |
-| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:154` |
+| K1 Release signing-key custody | REL-02, D-03/D-04, INS-01 Q7, REL-05 Q1 | `docs/decisions-brief.md:155` |
 | K2 Authority key custody | D-04, OPS-05 Q1/Q2, SEC-07 Q1, OPS-03, CKP-02 Q1 | `:162` |
 | K3 Node CA lifetime and the OPS-36 interim path | OPS-05 Q3, OPS-36 | `:173` |
 | K4 Rotation mechanics | OPS-05 Q4, Q6, Q7 | `:183` |
@@ -206,13 +206,13 @@ On 2026-12-05 the owner accepted 49 of the 51 `accepted-risk-proposed` rows
 (one CP process in beta; revisit with HA), so the register counts 51
 `accepted-risk` rows. The history of the count before that: the register summary
 (`docs/security/findings-register.md:92`), its human-decision table
-(`docs/security/findings-register.md:206`) and the decisions brief
-(`docs/decisions-brief.md:443`) all counted 51 proposals. The brief's table used to list
+(`docs/security/findings-register.md:208`) and the decisions brief
+(`docs/decisions-brief.md:444`) all counted 51 proposals. The brief's table used to list
 51 rows and the human-decision table said 50: BRW-34 and BRW-40 were fixed
 ([#761](https://github.com/ccycv/agents-cloud/pull/761),
 [#762](https://github.com/ccycv/agents-cloud/pull/762)) instead of accepted,
 and this PR corrected both figures from the rows. The groups and
-recommendations below are the brief's (`docs/decisions-brief.md:441-458`).
+recommendations below are the brief's (`docs/decisions-brief.md:442-459`).
 
 | Group (brief) | Rows | Brief recommendation (accepted 2026-12-05 unless noted) |
 | --- | --- | --- |

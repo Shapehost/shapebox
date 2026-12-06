@@ -428,7 +428,7 @@ func checkpointUnlaunchedAbsent(workspace, id string) error {
 		dir      string
 		suffixes []string
 	}{
-		{"persistent-ownership", []string{".prepared.json", ".launched.json"}},
+		{"persistent-ownership", []string{".prepared.json", ".launched.json", createKernelIntentSuffix}},
 		{"persistent", []string{".intent.json", ".started.json", ".stop-intent.json", ".stopped.json"}},
 		{"persistent-shutdown", []string{".intent.json", ".request.json", ".complete.json", ".fallback.json"}},
 		{"persistent-disks", []string{""}},

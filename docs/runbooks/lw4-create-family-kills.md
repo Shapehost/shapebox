@@ -22,7 +22,7 @@ proof is the fault matrices with a fake kernel side
 (`internal/hostruntime/persistent_create_interrupt_linux_test.go`). This
 window runs the same kill points against the production proofs that the
 matrices do not reach: `inspectRecoveryResourcesLocation`, `recoveryDead`
-and `recoveryEmptyCgroup` (`docs/lnx-01-interrupted-create.md:149-152`).
+and `recoveryEmptyCgroup` (`docs/lnx-01-interrupted-create.md:263-266`).
 
 Do not edit the frozen `m5-*.md` runbooks. Never reboot lab02 in this window.
 
@@ -39,8 +39,12 @@ From the [plan, LW4 row](../lab-evidence-plan.md#group-a-release-n-on-lab02):
 ### What this window must not do
 
 **Do not open the LNX-18 or LNX-19 windows** (plan, LW4 prerequisites).
-Recovery refuses both, and the host then stays fenced until a human decision
-([LNX-01, windows that need a human decision](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision)).
+A release without the N3 rules (owner decision 5 December 2026,
+[PR #865](https://github.com/ccycv/agents-cloud/pull/865)) refuses both, and
+the host then stays fenced
+([LNX-01, windows W1 and W2](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)).
+Opening them on purpose on a release with N3 is a separate, later LW4
+extension.
 A refusal ends install A early and moves LW14 forward:
 
 - **LNX-18 (W1):** a kill after the network namespace exists and before
@@ -51,7 +55,7 @@ A refusal ends install A early and moves LW14 forward:
 The second matters for timing. `writeExclusive` creates the record's final
 name with `O_EXCL` first, then writes, fsyncs and closes it
 (`internal/hostruntime/journal.go:190-225`). Ownership records do the same
-(`internal/hostruntime/persistent_ownership.go:212-236`). So a record exists
+(`internal/hostruntime/persistent_ownership.go:215-239`). So a record exists
 **empty** for a moment. A kill timed to the record's appearance would often
 open W2. The trigger below therefore waits for the record to be closed after
 its write, and checks that it is non-empty, before it kills.
@@ -73,7 +77,7 @@ lists the power-loss kill points for LW13 and runs none of them.
 | P-2 | Only fixture machines exist on lab02 | delegate | a helper kill kills every VMM in the unit (no `KillMode`; [INS-04 map (b) 1](../ins-04-oom-capacity.md#b-the-helper-itself-is-oom-killed)) |
 | P-3 | **Gap G1 closed**: the trigger payload, committed, tested and pinned | delegate drafts, independent review | see [Gaps](#gaps-before-this-window-can-run) |
 | P-4 | **Gap G2 closed**: the absence-observation payload, committed, tested and pinned | delegate drafts, independent review | read-only |
-| P-5 | One fixture project `P` with a template for each network mode: `isolated_no_nic` and `restricted_ipv4_egress` | delegate | the matrices cover `create-isolated` and `create-restricted` (`docs/lnx-01-interrupted-create.md:128-129`) |
+| P-5 | One fixture project `P` with a template for each network mode: `isolated_no_nic` and `restricted_ipv4_egress` | delegate | the matrices cover `create-isolated` and `create-restricted` (`docs/lnx-01-interrupted-create.md:242-243`) |
 | P-6 | §L and §O payloads committed, tested and pinned ([Pins of the LW4 payloads](#pins-of-the-lw4-payloads)) | delegate drafts, independent review | `lw4-mem-balloon.sh` (mutating), `lw4-ops10-observe.sh` (read-only); unit tests on a fake tree only, not run on any host |
 | P-7 | The node's `metrics_listen` is set (for §O) | delegate | if not, §O is "not configured"; §L still runs |
 
@@ -104,7 +108,7 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
        `ac-persistent-<OP>` exists and `prepared.json` is absent or
        zero-length (W1), or if `$H/supervisor/cgroup.procs` holds any PID
        besides the helper's `MainPID`. The last rule closes the race in
-       [LNX-01 W1](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision):
+       [LNX-01 W1](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3):
        an in-flight `ip netns add` child (`fixedCommand`) is frozen with the
        helper, does not die with it, and could create the namespace after
        this check. Record the case as `missed:<window>` (`missed:child` for
@@ -241,12 +245,12 @@ which is LNX-02). None runs here.
      --recovery-id "$REC_ID"
    ```
 
-   (`cmd/vmctl/runtime_recovery.go:20-32`; the dispatch is at
+   (`cmd/vmctl/runtime_recovery.go:21-33`; the dispatch is at
    `cmd/vmctl/main.go:39-41`; the request shape is
    `internal/hostruntime/persistent_recovery.go:25-27`.) Expected receipt:
    `scope` `persistent_linux_recovery`, `cause` `create_interrupted`
-   (K5–K9, `internal/hostruntime/persistent_recovery.go:46`) or
-   `helper_owner_lost` (K10, `internal/hostruntime/persistent_recovery.go:235`),
+   (K5–K9, `internal/hostruntime/persistent_recovery.go:52`) or
+   `helper_owner_lost` (K10, `internal/hostruntime/persistent_recovery.go:273`),
    `cleanup_verified: true`, `disks_preserved: true`. Expect the CP to release
    compute only (`docs/lnx-01-interrupted-create.md:24-27`). Then delete the
    machine through the CP. Retry a lost response only with the same
@@ -376,7 +380,7 @@ apply. In addition, stop, keep every file and report when:
 - the trigger killed in W1 or W2 (its own check failed), the restarted node
   agent refuses its command inbox, or recovery refuses
   an owner: the host is fenced. Do not remove anything by hand
-  ([LNX-01](../lnx-01-interrupted-create.md#windows-that-need-a-human-decision):
+  ([LNX-01](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3):
   "Any manual removal of the objects or records is outside the safety
   rules"). Report; LW14 moves forward;
 - a full-create row ends with an extra record or a missing resource, or a

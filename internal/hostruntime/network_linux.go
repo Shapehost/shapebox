@@ -39,6 +39,10 @@ func networkCommand(ctx context.Context, input string, binary string, args ...st
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 	cmd.WaitDelay = time.Second
+	// N3, LNX-18 (a): a child of a fresh create's window holds the owner lock.
+	if lock := createWindowLock(ctx); lock != nil {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
 	var out bytes.Buffer
 	cmd.Stdout = &limitedNetworkOutput{buffer: &out}
 	cmd.Stderr = &serialBound{}

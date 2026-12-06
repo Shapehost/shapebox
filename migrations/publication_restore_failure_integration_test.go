@@ -39,7 +39,7 @@ func TestPublicationRestoreFailureMigration(t *testing.T) {
 		return out
 	}
 	before := abortColumns()
-	if e := Apply(ctx, db); e != nil {
+	if e := apply(ctx, db, plan[:v]); e != nil {
 		t.Fatal(e)
 	}
 	if after := abortColumns(); after != before {
