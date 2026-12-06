@@ -82,8 +82,9 @@ func suspendProbeOf(x *retainedSourceChain) SuspendRecoveryProbe {
 	return SuspendRecoveryProbe{Version: 1, ChallengeID: strings.Repeat("7", 32), Suspend: x.suspend, IssuedAt: now, ExpiresAt: now.Add(SuspendRecoveryProbeWindow)}
 }
 
-// workspaceTree lists every object under dir with its type, mode, size and
-// modification time: the probe must leave it byte-for-byte as it found it.
+// workspaceTree lists every object under dir with its type, mode, size,
+// modification and change times, inode and owner: the probe must leave it
+// byte-for-byte as it found it.
 func workspaceTree(t *testing.T, dirs ...string) string {
 	t.Helper()
 	var out []string
@@ -100,7 +101,7 @@ func workspaceTree(t *testing.T, dirs ...string) string {
 			if err = unix.Lstat(path, &sys); err != nil {
 				return err
 			}
-			out = append(out, fmt.Sprintf("%s %v %d %d %d.%d %d", path, st.Mode(), st.Size(), sys.Nlink, sys.Mtim.Sec, sys.Mtim.Nsec, sys.Ino))
+			out = append(out, fmt.Sprintf("%s %v %d %d %d.%d %d.%d %d %d:%d", path, st.Mode(), st.Size(), sys.Nlink, sys.Mtim.Sec, sys.Mtim.Nsec, sys.Ctim.Sec, sys.Ctim.Nsec, sys.Ino, sys.Uid, sys.Gid))
 			return nil
 		})
 		if err != nil {
