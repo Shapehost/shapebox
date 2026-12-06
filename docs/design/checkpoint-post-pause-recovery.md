@@ -1104,3 +1104,13 @@ only.
 - **The node's retained-suspend records stay.** The S1 record of the suspend and its checkpoint
   journal record are not pruned by the disposal (as after S2).
 - **Lab evidence:** none (no lab02 window).
+- **A held observation that no longer matches has no exit (review of #989).** The CP probes a
+  checkpoint only while it is `suspending` (S2), so a held `owner_lost` observation is final, and
+  the disposal needs the residue to equal it. If the residue changed after the observation was
+  recorded, every disposal refuses `observation stale` and the machine stays `recovery_required`
+  with both holds. Known causes: an observation recorded by an S2 helper, which named no jail
+  outputs of a lost owner, while those outputs are still on disk; a device number of the jail or
+  capture filesystem that changed across a reboot; anyone removing a residue file by hand. This is
+  the same gap as S4's refused abort: a re-probe of a held checkpoint, or an operator path out of
+  it, is left to S6 or a later slice. Nothing runs in production yet, so no checkpoint is in
+  this state.

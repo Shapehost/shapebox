@@ -689,7 +689,7 @@ retained suspend intent, `<suspend>.suspend-dispose-intent.json` and
 of a lost owner. Downgrade: once a helper has written either record, an older
 helper, reboot inventory or drain verifier refuses that owner's journal (they
 know neither name). The node agent's delivery journal is the new directory
-`checkpoint-suspend-disposals/` under its state directory.
+`checkpoint-suspend-disposals/` under its state directory. An `owner_lost` observation that an older (S2) helper recorded names no jail outputs; if the lost owner's jail outputs are still on disk, the disposal of that checkpoint refuses `observation stale`, and a held observation is never probed again ([post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.5).
 
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
