@@ -104,7 +104,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 116 | 0 | 26 | 63 | 27 | 23 | 7 | 1 | 4 | 81 |
 | [AND](#and--m6-android) M6 Android | 9 | 0 | 3 | 2 | 4 | 2 | 2 | 0 | 1 | 4 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 40 | 3 | 11 | 18 | 8 | 14 | 3 | 0 | 3 | 20 |
-| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 16 | 4 | 0 | 4 | 31 |
+| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 56 | 0 | 0 | 22 | 34 | 16 | 4 | 0 | 4 | 32 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 140 | 0 | 0 | 19 | 121 | 11 | 1 | 0 | 0 | 128 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
 | **Total** | **673** | **11** | **72** | **274** | **316** | **140** | **50** | **2** | **54** | **427** |
