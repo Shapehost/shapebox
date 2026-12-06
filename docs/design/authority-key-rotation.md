@@ -82,7 +82,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   two authority keys themselves have no rotation path in the product.
 - **A hard deadline nobody alerts on.** `vmctl node-ca-init` created a CA valid for **one
   year**. (Since the K3 lifetime decision of 2026-12-05 a new CA lasts three years by
-  default, `internal/nodepki/pki.go:128`; an existing CA keeps its own date, so the cliff
+  default, `internal/nodepki/pki.go:129`; an existing CA keeps its own date, so the cliff
   below still applies to it, only later for new CAs.) The issuer refuses once the CA cannot cover a
   one-hour leaf (`internal/nodepki/pki.go:186-188`). About one year after an installation's CA was made,
   enrollment, rotation and certificate recovery all stop, and every node's certificate
@@ -133,7 +133,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 | Fact | Evidence |
 |---|---|
 | `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1032-1033` |
-| The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `vmctl node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:110-128`, `cmd/vmctl/nodeca.go:18-28` |
+| The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `vmctl node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/vmctl/nodeca.go:18-28` |
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:44-52`, `:133` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:193-194` |
 | The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:186-188` |

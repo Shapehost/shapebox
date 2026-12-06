@@ -92,7 +92,7 @@ choose new numbers.
 
 **The hard deadline is earlier than the CA's expiry.** The issuer refuses as
 soon as the CA cannot cover a one-hour certificate (`Issuer.CanCover`,
-`internal/nodepki/pki.go:229-230`; refusal at `:211`). From then on, each node
+`internal/nodepki/pki.go:230-231`; refusal at `:212`). From then on, each node
 drops off as its certificate expires, within the hour. The typed teardown in
 [§3](#3-per-node-before-the-switch) needs nodes that still reach the control
 plane. So every node's teardown and revocation must finish, and the switch
@@ -182,7 +182,7 @@ the directory is created). It writes `ca.pem` and `ca-key.pem` (mode `0600`)
 into a new `0700` directory (`cmd/vmctl/nodeca.go:17-35`). The control plane reads the key with
 `config.ReadSecret`, which requires the file to be owned by its effective user
 (`internal/config/config.go:230-233`), hence the `chown`. The new CA is valid
-three years (or `--validity-years`) **from now** (`internal/nodepki/pki.go:128`),
+three years (or `--validity-years`) **from now** (`internal/nodepki/pki.go:129`),
 so creating it days early costs those days.
 
 Record both identities. They are two different hashes, and both are used

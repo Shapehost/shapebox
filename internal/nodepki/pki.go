@@ -106,6 +106,7 @@ func serial() (*big.Int, error) {
 	}
 	return n, err
 }
+
 // CreateCA makes a node CA valid DefaultCAValidityYears from now.
 func CreateCA(now time.Time) (certPEM, keyPEM []byte, err error) {
 	return CreateCAValidFor(now, DefaultCAValidityYears)
