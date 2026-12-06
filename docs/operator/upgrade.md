@@ -654,8 +654,8 @@ commands changed. No migration and no wire change.
   `scripts/lab/ops36_node_ca_drill.sh` pass `retained` now. The LW12a payload
   `scripts/lab/lw12_dr/lw12-dr-restore.sh` is pinned
   ([pins](../runbooks/control-plane-dr-drill.md#pins-of-the-lw12a-payloads))
-  and still omits the flag: it fails at its restore stage until it is changed
-  and re-pinned. The pinned M5 records are historical and are not run again.
+  and passes `retained` too since it was re-pinned (gap G-DR4, closed). The
+  pinned M5 records are historical and are not run again.
 - `vmctl node-ca-init` makes a node CA valid **three years** (it was one).
   `--validity-years 1|2|3` chooses another length; any other value refuses
   before the directory is created. A fenced restore's fresh node CA and the
