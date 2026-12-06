@@ -1063,8 +1063,11 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   K8 decision of 2026-12-05). Every platform-administrator path in the CP now records its
   event, as the last step of its transaction, or is listed as a read. Each event below is
   written by `RecordAndCommit` after the action's own locks. Replays, refusals and
-  conflicts record nothing, and with the head held each path fails with `ErrHeadBusy` and
-  commits nothing.
+  conflicts record nothing in the action's transaction, and with the head held each path
+  fails with `ErrHeadBusy` and commits nothing. Refusals of these administrator mutations
+  are on the §4.2 refusal list (K9 accepted it with 60-second suppression), so the
+  refusal-event slice (Q7 below), which is not built for any producer yet, must cover them
+  too, in its own transaction.
   - `node.maintenance.set`: the platform administrator's typed maintenance transition
     (`POST /v1/nodes/{node}/maintenance-mode`), targeting the node, `succeeded`, with
     `from_mode`, `to_mode` and the `sequence` of its `node_maintenance_transitions` row. The
@@ -1104,8 +1107,12 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     names SQL that writes; or `recheck: <why>`, and then it takes no actor (it re-checks the
     stored issuer of an admitted command on a node path). A new administrator path, a
     stale entry, a read that writes or a recheck that takes an actor fails it; a self-test
-    pins each. A second test fails when a file other than the four known helpers
-    authorizes a platform administrator in SQL (`platform_admin AND`). The node CA
+    pins each. A second test fails when a product file outside its known list names the
+    administrator flag at all (`platform_admin` in SQL, or `PlatformAdmin` in Go, in any
+    spelling), so an administrator check in a new file, in any clause order or on the
+    session principal, cannot bypass the `admin` helpers; its self-test pins those shapes.
+    The review of #961 widened it from the `platform_admin AND` SQL pattern, which missed
+    `... AND platform_admin` and Go checks. The node CA
     cut-over is listed as a read: it is refused until K3 builds it.
 
   No wire, route or migration change. A held head answers `503 temporarily_unavailable`
@@ -1122,7 +1129,9 @@ deleted tail with a reset head is not detected at all; a test pins this. Remaini
 blocker:
 
 - **Q1, Q2, Q4:** the per-row MAC, signed checkpoints, off-host anchors and key custody.
-- **Q1, Q3, Q7:** the subject side table, refused logins and refusal events.
+- **Q1, Q3, Q7:** the subject side table, refused logins and refusal events (§4.2; K9
+  decided Q7: the refusal list with 60-second suppression, which includes the refused
+  administrator mutations of every S3/S4 producer above).
 - **Q1:** the other CLI writers (bootstrap issue and renew, OIDC bind, local recovery,
   provisioning). §4.1 makes them need the MAC secret. OIDC unbind is recorded now, like
   every API producer, without a MAC; once S2 adds the MAC it must refuse without the
