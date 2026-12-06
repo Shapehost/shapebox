@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **72** · medium: **274** · low: **316**
-- Status: open: **140** · needs-lab-evidence: **50** · accepted-risk-proposed: **2** · accepted-risk: **54** · fixed: **427**
-- Category: security: **158** · reliability: **265** · operability: **100** · test-infra: **150**
+- Severity (proposed): blocker: **11** · high: **72** · medium: **274** · low: **317**
+- Status: open: **140** · needs-lab-evidence: **50** · accepted-risk-proposed: **2** · accepted-risk: **54** · fixed: **428**
+- Category: security: **158** · reliability: **266** · operability: **100** · test-infra: **150**
 - Found by review and fixed: **167**. Found by review and not yet fixed: **14**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | accepted-risk | fixed |
@@ -104,10 +104,10 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 116 | 0 | 26 | 63 | 27 | 23 | 7 | 1 | 4 | 81 |
 | [AND](#and--m6-android) M6 Android | 9 | 0 | 3 | 2 | 4 | 2 | 2 | 0 | 1 | 4 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 40 | 3 | 11 | 18 | 8 | 14 | 3 | 0 | 3 | 20 |
-| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 16 | 4 | 0 | 4 | 31 |
+| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 56 | 0 | 0 | 22 | 34 | 16 | 4 | 0 | 4 | 32 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 141 | 0 | 0 | 19 | 122 | 11 | 1 | 0 | 0 | 129 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
-| **Total** | **673** | **11** | **72** | **274** | **316** | **140** | **50** | **2** | **54** | **427** |
+| **Total** | **674** | **11** | **72** | **274** | **317** | **140** | **50** | **2** | **54** | **428** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -1069,7 +1069,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### LAB — Lab runs and one-run lab tooling
 
-55 findings.
+56 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -1128,6 +1128,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="lab-53"></a>**LAB-53** | Unhashed installer secret ticket would be reported as install drift — Fixture hashed the ticket, hiding the defect in tests. | operability | low — One-shot plan would have produced unapplicable output; stopped by survey | fixed ([#341](https://github.com/ccycv/agents-cloud/pull/341) ddb2bd5b) | [#340](https://github.com/ccycv/agents-cloud/pull/340) body (Stopping finding); [#341](https://github.com/ccycv/agents-cloud/pull/341) body | None |
 | <a name="lab-54"></a>**LAB-54** | Upload harness discarded CLI diagnostics; failure unrecoverable — Bounded sanitized diagnostics added; raw stderr intentionally still not retained, so second failure was only inferred. | operability | low — Exact CLI exit/category of the failed upload could not be recovered | fixed | `docs/reports/network-upload-failure-2026-11-15.md:13`; `docs/reports/network-upload-failure-2026-11-15.md:15-17`; `docs/reports/network-upload-failure-2026-11-15.md:31` | none |
 | <a name="lab-55"></a>**LAB-55** | Witness transition failed: credential parent was service-owned | operability | low — Attempt failed after archiving; rolled back | fixed (revised driver with root-owned credential tree) | `docs/runbooks/network-endpoint-transition.md:79-83` | None |
+| <a name="lab-56"></a>**LAB-56** | A teardown's finish refused an unrelated on-demand service that had idle-exited after the plan — found by the M5 W6 window (the resumed W6, 6 December; report [#935](https://github.com/ccycv/agents-cloud/pull/935)). r4's `finish()` compares `systemctl list-units --type=service --state=running` with the plan's `running_services`. After steps 00–12 had all passed, it refused with `unrelated running service stopped: fwupd.service`, before the receipt. fwupd is a `Type=dbus` daemon that `fwupd-refresh.timer` starts and that exits by itself about 5 minutes later. It ran at plan (07:36Z, inside its 07:32:56Z run) and was idle at finish. The teardown never touched it. The receipt was written only by rerunning the same apply inside a later fwupd run. d03teardown had the same check. Fixed by [#966](https://github.com/ccycv/agents-cloud/pull/966) with a new package, `internal/idleexit`, shared by both tools. A plan-time service that is not the teardown's own and is not running at finish is accepted only on positive evidence of a clean self-exit. (1) `systemctl show` gives: loaded, `inactive/dead`, `Result=success`, no queued job, `Type=dbus` or a `TriggeredBy` unit, and a normal exit with status 0 while systemd still holds the exit status. (2) PID 1's journal records for the unit in this boot end with a completed start job, followed only by `Deactivated successfully` and `Consumed` records of that same invocation, and no job record. Everything else still refuses, with the W6 line plus the reason: a stop or restart job, a failure result, a signal death, an OOM kill, an unknown or id-less record, or a failed query. The accepted services are recorded in a new receipt field, `unrelated_running_services_idle_exited`. It is omitted when empty, so a receipt without one is in the old format (the W6 receipt parses unchanged). The rerun comparison ignores the field, as it ignores `unrelated_running_services_added`. m5purge's and m3purge's strict decoding accept it, because they decode into the same struct; any other unknown key still refuses. Residuals: a signal sent outside a job (`kill`, `systemctl kill`) to a daemon that exits 0 on it looks like its idle exit, whether or not systemd still holds the exit status. An inactive unit that nothing references is garbage-collected, and systemd then holds no exit status, so a plain SIGTERM death (systemd counts it as success and logs the exit only at debug level) looks like one too. Only the unit's last run is checked: a stop of the plan-time run followed by a new activation that exits idle before finish is accepted. Neither teardown runs a job on such a unit or signals its processes. Review rv966 checked the record shapes (`Starting`/`Started` with `JOB_TYPE` and an invocation id, `Deactivated successfully`, `Consumed`) against the lab host's systemd 259 journal. Tests: fake systemd properties and journal records for the idle exit (accepted and recorded, also on replay), and for each refusal (refused with no receipt, then a rerun with the service running completes); the receipt field without and with the value through m5purge plan and apply in every mode. m3teardown ran with `-tags integration` and PostgreSQL. Mutation pass: 28 mutants, 28 killed (one first-pass survivor, the `ExecMainCode` check, killed by an added case). | reliability | low — Fail-closed: the false refusal only held back the teardown receipt until a rerun; nothing unsafe was accepted | fixed ([#966](https://github.com/ccycv/agents-cloud/pull/966)) | `internal/idleexit/idleexit.go:214`; `internal/idleexit/idleexit.go:277`; `internal/m3teardown/apply.go:1750`; `internal/d03teardown/teardown.go:1899`; `internal/m3teardown/apply.go:346`; `internal/d03teardown/teardown.go:1120`; `internal/idleexit/idleexit_test.go:58`; `internal/m3teardown/idle_exit_linux_test.go:59`; `internal/m3teardown/idle_exit_linux_test.go:127`; `internal/d03teardown/idle_exit_linux_test.go:83`; `internal/m5purge/idle_exit_receipt_linux_test.go:13`; [#935](https://github.com/ccycv/agents-cloud/pull/935) | r4 and the d03 tool get this at their next rebuild. The pinned W6 binaries (`bb364532`) are not rebuilt. |
 
 ### TST — Test infrastructure
 

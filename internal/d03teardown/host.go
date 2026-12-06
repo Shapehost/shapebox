@@ -3,6 +3,8 @@ package d03teardown
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/ccycv/agents-cloud/internal/idleexit"
 )
 
 type HostIdentity struct {
@@ -78,6 +80,9 @@ type Host interface {
 	// Systemctl accepts only stop/reset-failed of fixed units and daemon-reload.
 	Systemctl(ctx context.Context, action, unit string) error
 	RunningServices(context.Context) ([]string, error)
+	// ServiceExit observes an unrelated service that was running at plan and
+	// is not running at finish (idleexit.Verdict decides on it).
+	ServiceExit(ctx context.Context, service string) (idleexit.Observation, error)
 	Self() int
 	Processes() ([]Process, error)
 	ExeSHA256(pid int) (string, error)
