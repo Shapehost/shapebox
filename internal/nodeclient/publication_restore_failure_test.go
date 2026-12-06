@@ -92,6 +92,7 @@ type publicationRestorePairHarness struct {
 	// cp simulates the control plane's failure count (SNP-56 (a)); off, the
 	// failure route answers 404 like a control plane without it.
 	cp          bool
+	refused     int
 	reports     []machines.PublicationRestoreFailureReport
 	counted     map[string]int
 	lastAttempt map[string]string
@@ -112,6 +113,7 @@ func (h *publicationRestorePairHarness) failureReport(w http.ResponseWriter, r *
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.cp {
+		h.refused++
 		http.Error(w, "not found", 404)
 		return
 	}
@@ -695,7 +697,35 @@ func TestPublicationRestoreFailureReportRetriedIdempotently(t *testing.T) {
 	h.cp = false
 	h.mu.Unlock()
 	h.passUntilImport(c, low.OperationID)
-	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reports) != 4 {
-		t.Fatal("refused report resent", err, len(h.reports))
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reports) != 4 || h.refused != 1 {
+		t.Fatal("refused report resent", err, len(h.reports), h.refused)
+	}
+}
+
+// A newer failed import replaces a report the control plane has not
+// acknowledged, so the control plane sees the latest attempt and its class,
+// never a stale one resent in its place.
+func TestPublicationRestoreFailureReportReplacedByNewerFailure(t *testing.T) {
+	low, high, backend := publicationRestorePairFixture(t)
+	corruptPublicationChunk(t, backend, "rooA")
+	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.cp = true
+	h.reportFails[low.OperationID] = 3
+	h.passUntilImport(c, low.OperationID)
+	// Past the backoff: the pending report is resent (503), the import fails
+	// again and its new report replaces the pending one (503).
+	h.advance(publicationRestoreBackoffMax)
+	c.ReconcilePublicationRestores(context.Background())
+	// Inside the backoff: only the newer pending report is resent, and
+	// acknowledged.
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := h.reports
+	if len(r) != 4 || r[0].AttemptID != r[1].AttemptID || r[2].AttemptID != r[3].AttemptID || r[2].AttemptID == r[0].AttemptID {
+		t.Fatal("newer failure did not replace the pending report", r)
+	}
+	if h.lastAttempt[low.OperationID] != r[2].AttemptID || h.counted[low.OperationID] != 1 {
+		t.Fatal("acknowledged attempt", h.lastAttempt, h.counted)
 	}
 }
