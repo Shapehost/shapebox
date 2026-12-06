@@ -1121,7 +1121,9 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   further retry replays. The observation has no key: its retry issues a new challenge.
   Tests ran on lab PostgreSQL 16 (one test per producer with exact fields, refusals and
   replays recording nothing and held-head rollback; the maintenance route's HTTP 503 and
-  retry). A mutation pass killed 16 of 16 mutants, each by a test failure.
+  retry). A mutation pass killed 16 of 16 mutants, each by a test failure. The review killed
+  15 of 15 more, including a held-head observation that returns its signed grant (now
+  asserted) and the flag guard narrowed back to `platform_admin AND`.
 
 **Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
