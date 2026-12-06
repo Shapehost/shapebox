@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **72** · medium: **274** · low: **315**
-- Status: open: **140** · needs-lab-evidence: **50** · accepted-risk-proposed: **2** · accepted-risk: **54** · fixed: **426**
-- Category: security: **158** · reliability: **265** · operability: **100** · test-infra: **149**
+- Severity (proposed): blocker: **11** · high: **72** · medium: **274** · low: **316**
+- Status: open: **140** · needs-lab-evidence: **50** · accepted-risk-proposed: **2** · accepted-risk: **54** · fixed: **427**
+- Category: security: **158** · reliability: **265** · operability: **100** · test-infra: **150**
 - Found by review and fixed: **167**. Found by review and not yet fixed: **14**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | accepted-risk | fixed |
@@ -105,9 +105,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [AND](#and--m6-android) M6 Android | 9 | 0 | 3 | 2 | 4 | 2 | 2 | 0 | 1 | 4 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 40 | 3 | 11 | 18 | 8 | 14 | 3 | 0 | 3 | 20 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 16 | 4 | 0 | 4 | 31 |
-| [TST](#tst--test-infrastructure) Test infrastructure | 140 | 0 | 0 | 19 | 121 | 11 | 1 | 0 | 0 | 128 |
+| [TST](#tst--test-infrastructure) Test infrastructure | 141 | 0 | 0 | 19 | 122 | 11 | 1 | 0 | 0 | 129 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 1 | 0 | 0 | 0 | 2 |
-| **Total** | **672** | **11** | **72** | **274** | **315** | **140** | **50** | **2** | **54** | **426** |
+| **Total** | **673** | **11** | **72** | **274** | **316** | **140** | **50** | **2** | **54** | **427** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -1131,7 +1131,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### TST — Test infrastructure
 
-140 findings.
+141 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -1275,6 +1275,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="tst-138"></a>**TST-138** | `GOOS=darwin go vet ./internal/localhelper/` fails: `operator_file_stream_repair_test.go` has no build tag but embeds `refusingRecovery`, which only the Linux-only `operator_recovery_test.go` defines — found by the rv964 review of [#964](https://github.com/ccycv/agents-cloud/pull/964); present at `d175a179` (base) since BRW-80 (`8cde6c24`). `GOOS=darwin go build ./internal/localhelper/` still passes; only the test build breaks, so a darwin vet of the package (as PR checklists use) fails on code no PR touched. | test-infra | low — Test-only; darwin test build of one package | open · review | `internal/localhelper/operator_file_stream_repair_test.go:100`; `internal/localhelper/operator_recovery_test.go:18` | Add `//go:build linux` to `operator_file_stream_repair_test.go`, or move `refusingRecovery` to an untagged test file |
 | <a name="tst-139"></a>**TST-139** | `TestSessionRecordRetentionMigration` failed when other packages migrated the same test database at the same time — found by the rv964 review of [#964](https://github.com/ccycv/agents-cloud/pull/964): it failed once in a combined `-tags integration ./internal/machines/ ./migrations/ ./internal/httpapi/` run and passed alone on base and head. Its trigger counts read `pg_trigger` without a schema filter, so the same-named triggers of schemas that `go test` was migrating in parallel packages raised them past 11 and 4. Pre-existing since [#877](https://github.com/ccycv/agents-cloud/pull/877). Fixed in #964 (test only): both counts are limited to the test's own schema; the combined run then passed. | test-infra | low — Test-only; intermittent CI failure | fixed ([#964](https://github.com/ccycv/agents-cloud/pull/964)) · review | `migrations/session_record_retention_integration_test.go:45`; `migrations/session_record_retention_integration_test.go:52` | none |
 | <a name="tst-140"></a>**TST-140** | `Kill.test_prepared_alone_is_not_mid_upload` (LW9 A7 driver tests, `scripts/lab/test_lw9_lab02.py`) flaky under load — seen by the author of [#965](https://github.com/ccycv/agents-cloud/pull/965) (2 of 4 parallel runs) and reproduced in its independent review on the base `14071c5d`: 1 of 16 runs of the test alone with the Mac's 18 CPUs saturated (36 busy loops), `AssertionError: 3 not greater than 3`; 16 of 16 parallel full-suite runs without the busy loops passed. Cause, read from the code: the test writes chunk 2 from a thread 1.0 s after it starts the payload and asserts that the payload polled more than 3 times first, but the payload polls every 0.2 s (`POLL_S`) only after its bash and Python start-up, so a start-up delay above about 0.4 s leaves 3 polls. A test-timing margin, not a driver defect: the verdict, attempt and chunk count were right in every failed run. `test_lw9_lab02.py` is pinned in the LW9 runbook's pins table, so the fix (for example asserting the polls against the time the chunk appeared, or a later chunk) needs a re-pin; no CI runs these tests | test-infra | low — Test-only; an intermittent local failure, the A7 driver is unaffected | open | `scripts/lab/test_lw9_lab02.py:836-845`; `scripts/lab/lw9_lab02/lw9-upload-kill.sh:67`; `scripts/lab/lw9_lab02/lw9-upload-kill.sh:460-478`; `docs/runbooks/object-store-provider-acceptance.md` (pins of the LW9 drivers) | widen the margin in a test-only change and re-pin `test_lw9_lab02.py` |
+| <a name="tst-141"></a>**TST-141** | `TestSEC86HelperReadersCloseDescriptors/ordinary-cleanup-shard-tree` (SEC-86, added by the review of [#951](https://github.com/ccycv/agents-cloud/pull/951)) flaky — reported by the author of [#936](https://github.com/ccycv/agents-cloud/pull/936) (about 7 of 30 runs). Reproduced on labci on the base `3f2a78a4` (`-count=30`, root container): 4 of 30, and 10 of 30 in a second run, each `read control: smoke recovery required`; the descriptor count itself never failed. Cause: the test ran its `read` and `refused` phases from a map, so their order was random, against one fixture. The `refused` phase renames the record away and back, which changes `root.ext4`'s ctime and the shard directory's mtime; the shard-tree reader compares the walk with the inventory pinned when the fixture was built (`disposalMetadataMatches`, which ignores only the top directory's ctime), so a later `read` control rightly refused it. With the order forced to `refused` first, the base failed 30 of 30. Not a descriptor leak and not a product defect: the refusal of changed metadata is the intended behaviour. Fixed by this PR (test only): each phase builds its own fixture, in a fixed order (`read`, then `refused`). On labci the fixed test passes 100 of 100 (`-count=100`); the descriptor-leak mutants still fail it: dropping `defer dir.Close()` in `readResumeRetirementPlan` (the rv951b mutant) 5 of 5, and dropping `defer unix.Close(parent)` in `ordinaryCleanupShardTree` 5 of 5 (+20 descriptors per 20 reads in both phases). | test-infra | low — Test-only; an intermittent failure, the reader's refusal is correct | fixed (this PR) | `internal/hostruntime/sec86_journal_beneath_linux_test.go:71`; `internal/hostruntime/sec86_journal_beneath_linux_test.go:72`; `internal/hostruntime/sec86_journal_beneath_linux_test.go:109`; `internal/hostruntime/sec82_runtime_hostile_paths_linux_test.go:65`; `internal/hostruntime/checkpoint_resume_disposal_linux.go:74`; `internal/hostruntime/checkpoint_resume_retirement_linux.go:831`; `internal/hostruntime/ordinary_resume_cleanup_plan_linux.go:82` | none |
 
 ### GOV — Process, governance and decisions
 
