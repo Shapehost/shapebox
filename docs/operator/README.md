@@ -24,9 +24,11 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | [Nodes](nodes.md) | Enrollment tickets and their cancellation, paged inventory, node revocation, qualification awaiting explicit recovery (and refused, unretained, or malformed challenge or acceptance, a generation change during a smoke, control-plane replies over 64 KiB, recovery status replies that cannot be retained), certificate rotation and expired-certificate recovery, cordon |
 | [Snapshot publications](publications.md) | Publication delete/undo and retention status, canceled-upload debt collection, moving collection off a lost node, credential holders and the opt-in `publication_collector_holders` enforcement |
 | [Publication bucket protection](bucket-protection.md) | Who can write/delete the bucket, what readers detect, the optional versioning/object-lock check (`publication_bucket_check`, `require_bucket_versioning`), proposed least-privilege policies (SEC-04) |
+| [Snapshot storage trust statement](snapshot-storage-trust-statement.md) | The beta's trust statement in place of snapshot encryption (S1, SEC-03): what is stored where, who can read it, required bucket versioning, encryption before GA |
 | [Request limits and reverse proxies](request-limits.md) | `request_limits` and `trusted_proxies` configuration, typed 429 refusals, per-node limits and relay shares, client-address resolution |
 | [Long-running guest exec jobs](guest-exec-jobs.md) | `vmctl user exec-job-*`, job API, states, limits, stop/delete/suspend/checkpoint semantics, compatibility and the rootfs rebuilds it needs |
 | [Guest network limits](guest-network-limits.md) | Per-guest bandwidth, packet-rate, new-connection and concurrent-connection limits: profile fields, defaults and bounds, mechanism, where effective limits are shown, upgrade/rollback |
+| [Guest egress abuse procedure](guest-egress-abuse-procedure.md) | Capped-beta egress (N1): detection signals from the per-guest nft counters, tracing a report to a guest, containment by stop, contacts (owner to fill in) |
 | [Browser stream close reasons](stream-close-reasons.md) | Typed WebSocket close codes and reasons of the desktop, terminal and file stream gateways, the HTTP refusals before the upgrade, dashboard reconnect rules, troubleshooting `attachment_busy` |
 | [Audit log](audit.md) | What the SEC-07 audit chain records, `vmctl audit verify` and its receipt, `audit_head_lock_timeout_ms`, and what the chain cannot detect yet |
 | [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
@@ -48,6 +50,7 @@ product procedure.
 ## Related reference
 
 - [Supported versions (draft)](../supported-versions.md) and [SECURITY.md](../../SECURITY.md)
+- [Limitations for tenants](../tenant-limitations.md), the tenant-facing page of accepted beta residuals
 - [Signed release archives](../signed-release-archives.md)
 - [Persistent Linux operator setup and user workflow](../runbooks/linux-user-workflow.md), the end-to-end path these pages break down
 - [Threat model (draft)](../security/threat-model.md)

@@ -21,6 +21,7 @@ import (
 // and every reader must accept each T0-T4 state the tenant prune leaves.
 var tenantPoolReaders = map[string]string{
 	"internal/hostruntime/network_pool_linux.go:poolDirectory":                                                              "R1 pool directory primitive (readPool, writePool)",
+	"internal/hostruntime/network_pool_linux.go:openPoolJournal":                                                            "R1 pool directory primitive for readers (readPoolRecordBytes): opened by descriptor beneath the pinned workspace (SEC-86)",
 	"internal/hostruntime/network_pool_linux.go:readPool":                                                                   "R1 readPool: midpoints through poolRetiring",
 	"internal/hostruntime/network_pool_linux.go:readPoolRecords":                                                            "R1 readPoolRecords: wrapper of readPoolRecordBytes",
 	"internal/hostruntime/network_pool_linux.go:PersistentNetwork.setup":                                                    "R2 setup reuse/capacity guard, plus the tombstone guard (pool lock)",

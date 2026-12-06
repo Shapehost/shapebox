@@ -24,6 +24,17 @@ func historyDir(cfg Config) string { return filepath.Join(cfg.StateDirectory, "q
 
 func historyKey(i int) string { return fmt.Sprintf("%032x", 0xa000000+i) }
 
+// pruneQualificationHistory runs the prune over the history directory at dir
+// (pruneQualificationHistoryAt through a descriptor of it).
+func pruneQualificationHistory(dir string, now time.Time, archiving, current string) (int, error) {
+	f, e := os.Open(dir)
+	if e != nil {
+		return 0, e
+	}
+	defer f.Close()
+	return pruneQualificationHistoryAt(f, now, archiving, current)
+}
+
 // writeHistoryRecord writes one record file as the agent would (0600) with
 // the given modification time.
 func writeHistoryRecord(t *testing.T, dir, name string, body []byte, at time.Time) {

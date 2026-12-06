@@ -60,11 +60,11 @@ Determinism: documents are rendered from sorted inputs with fixed field order. T
 
 Known limits:
 
-- The agents-cloud project has no license file in the repository (D-03 lists the license decision as open), so its own license is `NOASSERTION`, and the notices say so.
-- noVNC's `LICENSE.txt` mixes MPL-2.0 (core JS, which is what is embedded) with other licenses for assets that are not shipped; it is carried verbatim. MPL-2.0 source availability for the (locally patched) `core/rfb.js` is met only by publishing the source commit named in the manifest; **where that source is published is not decided** (owner decision with the repository/release hosting choice). No source archive is produced by `release-build` yet.
+- The project is licensed Apache-2.0 ([LICENSE](../LICENSE), [NOTICE](../NOTICE); owner decision G4, 2026-12-05), but `release-build` does not use that yet: it hardcodes the project's SBOM licence as `NOASSERTION` (`internal/releasebuild/sbom.go`), `THIRD_PARTY_NOTICES` still says the project has no licence file (`internal/releasebuild/notices.go`), and the archive includes neither `LICENSE` nor `NOTICE`. Changing that is a release-tooling change, not made yet.
+- noVNC's `LICENSE.txt` mixes MPL-2.0 (core JS, which is what is embedded) with other licenses for assets that are not shipped; it is carried verbatim. MPL-2.0 source availability for the (locally patched) `core/rfb.js` is met by publishing the source commit named in the manifest on public GitHub (owner decision G4, 2026-12-05; [NOTICE](../NOTICE) records the obligation). **The repository is still private**, so the obligation is not met until it is published. No source archive is produced by `release-build` yet.
 - SBOMs describe what the binaries link, not the guest images, Compose images, PostgreSQL, Firecracker or kernel artifacts; those are out of scope here.
 - SBOMs and notices are unsigned beyond the manifest: they are authenticated only as archive entries after verification, and there is no standalone detached SBOM signature or attestation format (REL-02/REL-11 remainder). Format 2 binds each SBOM to its binary, but it does not check that the listed components are complete or true.
-- Vulnerability reporting ([SECURITY.md](../SECURITY.md)) and the [supported-versions policy](supported-versions.md) are drafts with owner-decision placeholders.
+- Vulnerability reporting ([SECURITY.md](../SECURITY.md): GitHub private vulnerability reporting, live once the repository is public and reporting is enabled) is decided; the [supported-versions policy](supported-versions.md) is still a draft with owner-decision placeholders.
 
 ## Operator sequence
 

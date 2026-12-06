@@ -20,10 +20,22 @@ type Request struct {
 	Descriptor *guestfilestream.Descriptor `json:"descriptor,omitempty"`
 	ExpiresAt  time.Time                   `json:"expires_at"`
 	Renew      bool                        `json:"renew,omitempty"`
+	// Repair is set only by the "repair" operation: a local root operator's
+	// journal diagnosis or repair (BRW-80), carrying no command or grant.
+	Repair *guestfilestream.RepairRequest `json:"repair,omitempty"`
 }
 
 func (q Request) Validate() error {
 	if q.Version != guestfilestream.Version || q.ExpiresAt.IsZero() || q.ExpiresAt.Location() != time.UTC {
+		return guestfilestream.ErrInvalid
+	}
+	if q.Operation == "repair" {
+		if q.Repair == nil || q.Repair.Validate() != nil || q.Discovery != nil || q.Command != nil || q.Descriptor != nil || q.Renew {
+			return guestfilestream.ErrInvalid
+		}
+		return nil
+	}
+	if q.Repair != nil {
 		return guestfilestream.ErrInvalid
 	}
 	if q.Operation == "discover" {
@@ -74,11 +86,18 @@ type Response struct {
 	Accepted      bool                             `json:"accepted"`
 	Discovery     *guestfilestream.DiscoveryResult `json:"discovery,omitempty"`
 	Status        *guestfilestream.Status          `json:"status,omitempty"`
+	Repair        *guestfilestream.RepairReport    `json:"repair,omitempty"`
 }
 
 func (r Response) ValidFor(q Request) bool {
 	h, e := q.SHA256()
 	if e != nil || r.Version != guestfilestream.Version || r.RequestSHA256 != h || !r.Accepted {
+		return false
+	}
+	if q.Operation == "repair" {
+		return r.Repair != nil && r.Repair.ValidFor(*q.Repair) && r.Discovery == nil && r.Status == nil
+	}
+	if r.Repair != nil {
 		return false
 	}
 	if q.Operation == "discover" {
