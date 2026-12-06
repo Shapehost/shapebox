@@ -74,7 +74,11 @@ func executeLocalOIDC(ctx context.Context, c config.Config, action, issuer, subj
 	// An unbind records its audit event (SEC-07) under the control plane's
 	// head lock timeout, so a held chain head fails the command with nothing
 	// committed, as it fails the API; an exact retry is safe.
-	audit.Configure(audit.Recorder{LockTimeout: time.Duration(c.AuditHeadLockTimeoutMS) * time.Millisecond})
+	schema, err := audit.SessionSchema(ctx, db)
+	if err != nil {
+		return err
+	}
+	audit.Configure(audit.Recorder{LockTimeout: time.Duration(c.AuditHeadLockTimeoutMS) * time.Millisecond, Schema: schema})
 	s := auth.NewService(db)
 	if action == "bind" {
 		return s.BindOIDC(ctx, issuer, subject, email)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/rolesplittest"
@@ -86,6 +87,25 @@ func TestPrepareDatabaseRoleSplit(t *testing.T) {
 	}
 	if err = start(); err != nil {
 		t.Fatal(err, raw)
+	}
+	// SEC-91: a runtime role that may create temporary tables is refused.
+	if _, err = f.Owner.ExecContext(ctx, "GRANT TEMPORARY ON DATABASE "+f.Database+" TO PUBLIC"); err != nil {
+		t.Fatal(err)
+	}
+	if err = start(); !errors.Is(err, migrations.ErrRuntimeRole) || !strings.Contains(err.Error(), "may create temporary tables") {
+		t.Fatal("runtime role with TEMPORARY", err)
+	}
+	if _, err = f.Owner.ExecContext(ctx, "REVOKE TEMPORARY ON DATABASE "+f.Database+" FROM PUBLIC"); err != nil {
+		t.Fatal(err)
+	}
+	if err = start(); err != nil {
+		t.Fatal(err, raw)
+	}
+	// The audit writer is fixed to the schema seen at start.
+	cfg.AuditHeadLockTimeoutMS = 1500
+	rec, err := auditRecorder(ctx, cfg, f.Runtime)
+	if err != nil || rec.Schema != f.Schema || rec.LockTimeout != 1500*time.Millisecond {
+		t.Fatalf("audit recorder %+v %v", rec, err)
 	}
 	// The configured role must be the one database_url_file logs in as.
 	cfg.DatabaseRuntimeRole = f.OwnerRole
