@@ -99,7 +99,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	if err := os.WriteFile(target.configPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, Timeout: 5 * time.Minute})
+	r, err := Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
 	if err != nil || !r.Completed {
 		t.Fatal("restore as the target's owner role", err)
 	}
@@ -145,7 +145,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	t.Run("runtime role cannot restore", func(t *testing.T) {
 		db2, _, _, rt2, rt2PW := splitRoles(s)
 		other := newRestoreTarget(t, db2, s.url(db2, rt2, rt2PW, "public"))
-		_, err := Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: other.configPath, PostgresBin: pgBin, Mode: ModeFenced, Timeout: 5 * time.Minute})
+		_, err := Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: other.configPath, PostgresBin: pgBin, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
 		if p := privilegeError(t, err, "OWNER"); p.Stage != "target_preflight" {
 			t.Fatalf("%+v", *p)
 		}

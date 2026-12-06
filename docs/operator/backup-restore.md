@@ -27,7 +27,9 @@ production restore is credited.
   None of them belongs in Git, tickets or logs.
 - **Restore goes into a separate, fresh installation.** There is no in-place
   restore. The default `fenced` mode revokes every node identity and session, and
-  requires a new `external_origin`. Hosts are then re-enrolled with new
+  requires a new `external_origin` and `--source-execution-key retained|compromised`
+  (no default: `compromised` when the source execution key may be compromised;
+  [disaster recovery](../runbooks/disaster-recovery.md)). Hosts are then re-enrolled with new
   identities. `takeover` keeps node identities and needs a protected attestation
   that the original is fenced and accepted no writes after the backup.
 - **Startup gate.** Keep `recovery_receipt_file` in the restored configuration

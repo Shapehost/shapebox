@@ -244,7 +244,7 @@ func TestCertificateRecoveryRejectsChangedCSRForeignNodeAndRevokedTicket(t *test
 }
 
 func TestCertificateRecoveryRejectsExpiredIssuerWithoutNetwork(t *testing.T) {
-	ca, key, e := nodepki.CreateCA(time.Now().AddDate(-2, 0, 0))
+	ca, key, e := nodepki.CreateCAValidFor(time.Now().AddDate(-2, 0, 0), 1) // a one-year CA made two years ago
 	if e != nil {
 		t.Fatal(e)
 	}

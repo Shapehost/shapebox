@@ -15,8 +15,9 @@
 > as a reviewed plan, and stop at the first result that differs from what this
 > page says.
 
-The node CA that `vmctl node-ca-init` creates is valid for one year, and
-nothing renews it ([OPS-36](../security/findings-register.md#ops-36)). A
+The node CA that `vmctl node-ca-init` creates is valid for three years by
+default (one year for a CA created before the OPS-05 K3 lifetime decision of
+2026-12-05; an existing CA keeps its own date), and nothing renews it ([OPS-36](../security/findings-register.md#ops-36)). A
 rotation that keeps nodes enrolled is designed but only partly built
 ([OPS-05](../security/findings-register.md#ops-05),
 [design](../design/authority-key-rotation.md) §2). K2b, the control plane's
@@ -91,7 +92,7 @@ choose new numbers.
 
 **The hard deadline is earlier than the CA's expiry.** The issuer refuses as
 soon as the CA cannot cover a one-hour certificate (`Issuer.CanCover`,
-`internal/nodepki/pki.go:209-210`; refusal at `:191`). From then on, each node
+`internal/nodepki/pki.go:230-231`; refusal at `:212`). From then on, each node
 drops off as its certificate expires, within the hour. The typed teardown in
 [§3](#3-per-node-before-the-switch) needs nodes that still reach the control
 plane. So every node's teardown and revocation must finish, and the switch
@@ -175,13 +176,14 @@ vmctl node-ca-init --directory NEW_DIR
 chown -R agents-cloud-cp:agents-cloud-cp NEW_DIR
 ```
 
-`node-ca-init` takes only `--directory`, an absolute path that must not exist.
-It writes `ca.pem` and `ca-key.pem` (mode `0600`) into a new `0700` directory
-(`cmd/vmctl/nodeca.go:16-30`). The control plane reads the key with
+`node-ca-init` takes `--directory`, an absolute path that must not exist, and
+optionally `--validity-years 1|2|3` (default 3; any other value refuses before
+the directory is created). It writes `ca.pem` and `ca-key.pem` (mode `0600`)
+into a new `0700` directory (`cmd/vmctl/nodeca.go:17-35`). The control plane reads the key with
 `config.ReadSecret`, which requires the file to be owned by its effective user
 (`internal/config/config.go:230-233`), hence the `chown`. The new CA is valid
-one year **from now** (`internal/nodepki/pki.go:108`), so creating it days
-early costs those days.
+three years (or `--validity-years`) **from now** (`internal/nodepki/pki.go:129`),
+so creating it days early costs those days.
 
 Record both identities. They are two different hashes, and both are used
 below:
@@ -393,7 +395,8 @@ recorded, for each one that has not, that you accept what happens to it below.
 2. **Check the switch:**
    - `agents_cloud_authority_key_info{authority="node_ca"}` carries the new
      CA's 12-character PEM hash prefix.
-   - `agents_cloud_node_ca_remaining_seconds` is about one year, and
+   - `agents_cloud_node_ca_remaining_seconds` is about the new CA's lifetime
+     (three years by default), and
      `agents_cloud_node_ca_can_issue_node_certificate` is `1`. The CA alerts
      clear, because they read the CA the control plane loaded.
    - The startup log has no `Warning: node CA` line.
@@ -703,7 +706,8 @@ flags at `cmd/vmctl/user.go:105-106`.)
    [§8](#8-abort-and-rollback-points-what-is-irreversible), then destroy them by
    your custody rules.
 6. Record the new CA's `NotAfter` in the installation record. This procedure
-   comes back one year after [§2.4](#24-create-the-new-ca) unless the rotation
+   comes back when that CA expires (three years after [§2.4](#24-create-the-new-ca)
+   by default) unless the rotation
    (OPS-05 K2b and K3) has reached every node by then.
 
 ## 7. Restored installations
@@ -714,8 +718,9 @@ A control plane that `CONFIG` names a `recovery_receipt_file` for was created by
 `mode`, `keys.node_ca_cert_sha256` and whether `source_keys` is present (a v2
 receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:47`).
 
-- **Which date applies.** A fenced restore made a new one-year CA on the target
-  (K1). A takeover kept the source's CA, and with it the source's date. Check
+- **Which date applies.** A fenced restore made a new CA on the target (K1):
+  three years from the restore, or one year if the restore ran a release from
+  before the K3 lifetime change. A takeover kept the source's CA, and with it the source's date. Check
   with `openssl` either way.
 - **The receipt's CA must stay loaded.** With a verify-only CA configured, the
   receipt's CA must be exactly one of the two loaded CAs, and startup refuses

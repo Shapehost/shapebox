@@ -56,7 +56,7 @@ Legend for the **Record** column:
 
 **Actor** says whether the record names the authenticated user or node. A durable
 row is still not tamper-evident: the CP database role owns every table. The CP applies its
-own migrations at startup (`docs/operator/install.md:61`), and the Compose database user is
+own migrations at startup (`docs/operator/install.md:63`), and the Compose database user is
 the PostgreSQL superuser (`packaging/compose.yaml:28`). Insert-only triggers such as
 `checkpoint_transition_policy_immutable` (`migrations/0050_checkpoint_transition_preparation.sql:12`)
 stop application bugs, not the role that owns the table.
@@ -145,7 +145,7 @@ stop application bugs, not the role that owns the table.
 | Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:50` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
 | Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:158` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
 | Node revoke | `internal/enrollment/store.go:348`, `:357` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
-| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:234-246` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
+| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:249-261` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:116`, `:216` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:65`, `:132`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
 | Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:110`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
@@ -583,7 +583,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:370`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:385`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
