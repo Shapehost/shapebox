@@ -15,20 +15,8 @@ import (
 func execTerminalMatches(in guestExecIntent, e guestexec.RetirementEntry) bool {
 	return in.Version == 2 && e.ExecID == in.ExecID && e.CommandSHA256 == in.CommandSHA256 && e.StartOperationID == in.StartOperationID && e.RequestWindowUnix == in.RequestWindowUnix && e.ExpiresAt.Equal(in.RetainUntil.Add(-guestexec.ResultLifetime)) && e.Status == "completed" && digestPattern.MatchString(e.ResultSHA256)
 }
-func preserveExecTerminal(dir string, in guestExecIntent) error {
-	if in.Version != 2 {
-		return nil
-	}
-	journal, err := openExecJournal(dir)
-	if err != nil {
-		return err
-	}
-	defer journal.Close()
-	return preserveExecTerminalAt(journal, in)
-}
-
-// preserveExecTerminalAt is preserveExecTerminal below the journal directory
-// descriptor (SEC-86).
+// preserveExecTerminalAt publishes the retirement terminal of a completed
+// version 2 exec below the journal directory descriptor (SEC-86, SEC-90).
 func preserveExecTerminalAt(journal *os.File, in guestExecIntent) error {
 	if in.Version != 2 {
 		return nil

@@ -66,16 +66,9 @@ func fileDecode(file *os.File, out any) error {
 	return file.Sync()
 }
 
-// fileDirectory creates the guest file journal directory and checks it
-// beneath the pinned workspace (createTrustedJournal). The returned path is
-// for the journal's writers; its readers reopen it by descriptor
-// (openFileJournal).
-func fileDirectory(workspace string) (string, error) {
-	return createTrustedJournal(workspace, "guest-files")
-}
-
-// openFileJournal opens the guest file journal directory that fileDirectory
-// returned beneath its pinned workspace (SEC-86).
+// openFileJournal opens the guest file journal directory dir beneath its
+// pinned workspace (SEC-86). File creates the journal and writes it below
+// the descriptor createTrustedJournalAt returns (SEC-90).
 func openFileJournal(dir string) (*os.File, error) {
 	return openTrustedJournal(filepath.Dir(dir), filepath.Base(dir))
 }

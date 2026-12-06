@@ -115,8 +115,8 @@ func openTrustedRoot(root string) (*os.File, error) {
 }
 
 // openTrustedBeneath opens the journal directory name below the pinned root
-// and checks it as trusted does, and its mode as execDirectory and
-// fileDirectory do.
+// and checks it as trusted does, and its mode (0700) as the guest exec and
+// guest file journals require.
 func openTrustedBeneath(root *os.File, name string) (*os.File, error) {
 	d, e := openJournalBeneath(root, name)
 	if journalLinkRefused(e) {
@@ -149,8 +149,8 @@ func openTrustedJournal(root, name string) (*os.File, error) {
 	return openTrustedBeneath(r, name)
 }
 
-// createTrustedJournal is the directory step of execDirectory and
-// fileDirectory: createTrustedJournalAt, returning the directory's path.
+// createTrustedJournal is the directory step of execDirectory (and the test
+// fixtures' fileDirectory): createTrustedJournalAt, returning the path.
 func createTrustedJournal(workspace, name string) (string, error) {
 	dir, e := createTrustedJournalAt(workspace, name)
 	if e != nil {
