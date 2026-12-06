@@ -1,11 +1,17 @@
 // Package nodeteardown is the typed teardown model for failed node
 // installations (CKP-02, docs/design/failed-installation-teardown.md).
 //
-// This revision implements slices T0–T2 only: a read-only planner. It
-// classifies every object of one installation by attribution (§3.2), refuses
-// by name anything it cannot attribute, and emits a canonical plan with a
-// SHA-256. It has no apply, no deletion and no control-plane call. It never
-// acts on a pattern: names are matched by pattern only to refuse them.
+// Slices T0–T2 are the read-only planner: it classifies every object of one
+// installation by attribution (§3.2), refuses by name anything it cannot
+// attribute, and emits a canonical plan with a SHA-256. Slice T3 adds Apply
+// and Verify for a drained installation: units are stopped, every attributed
+// object is archived by one renameat2(RENAME_NOREPLACE) into a root-only
+// anchor per filesystem, and a receipt is written. Nothing is ever deleted,
+// no kernel object is touched (T4/T7), and the account is retained (Q3). The
+// control-plane step is a reviewed decision record that is accepted only for
+// lab use until human question Q4 is decided; the receipt reports
+// cp_unverified. It never acts on a pattern: names are matched by pattern
+// only to refuse them.
 //
 // It does not import the one-run tools (d03teardown, m3teardown, m3purge,
 // m5purge), and they do not import it (TestImportIsolation).
@@ -23,8 +29,9 @@ import (
 const (
 	PlanVersion = 1
 	PlanKind    = "agents-cloud-node-teardown-plan"
-	// PlanScope says what this plan can be used for in this revision.
-	PlanScope = "read_only_plan_t1_t2"
+	// PlanScope says what this plan can be used for in this revision: the T3
+	// apply of a drained installation, archive only, lab use only (Q4).
+	PlanScope = "drained_archive_t3_lab_only"
 	// MaxPlanBytes bounds a plan file (decoder and writer).
 	MaxPlanBytes = 8 << 20
 )
@@ -53,6 +60,7 @@ const (
 	ActionForwardingRollback = "forwarding_rollback"
 	ActionUnitStopOneshot    = "unit_stop_oneshot"
 	ActionResetFailed        = "reset_failed"
+	ActionVerifyStopped      = "verify_stopped"
 	ActionArchive            = "archive"
 	ActionDaemonReload       = "daemon_reload"
 )
@@ -84,6 +92,9 @@ const (
 	RefusalObservationFailed     = "observation_failed"
 	RefusalUnsupportedPlatform   = "unsupported_platform"
 	RefusalInventoryRequestShape = "invalid_inventory_request"
+	RefusalInvalidDecision       = "invalid_decision"
+	RefusalDecisionMismatch      = "decision_mismatch"
+	RefusalDecisionProductionUse = "decision_production_use_refused"
 )
 
 // Reasons an object is unattributed (the plan is then not applicable).
@@ -171,16 +182,32 @@ type Install struct {
 	CompleteSHA256        string `json:"complete_sha256,omitempty"`
 }
 
-// CP is the control-plane shape. This revision binds nothing: T3 binds a
-// reviewed decision record (cp_unverified) or, for a never-enrolled install,
-// the ticket cancellation (§3.6). Until then Binding is "unbound".
+// CP is the control-plane shape (§3.6). Without --decision, Binding is
+// "unbound" and Apply refuses. With a reviewed decision record it is
+// "decision_record" (enrolled) or "ticket_cancellation_record" (never
+// enrolled, with the cancelled ticket bound), Verification is always
+// "cp_unverified" (T5 is not implemented) and Use is "lab_drill" (Q4).
 type CP struct {
-	Enrollment   string `json:"enrollment"`
-	NodeID       string `json:"node_id,omitempty"`
-	Revoked      bool   `json:"revocation_marker,omitempty"`
-	RequiredStep string `json:"required_step"`
-	Binding      string `json:"binding"`
+	Enrollment     string `json:"enrollment"`
+	NodeID         string `json:"node_id,omitempty"`
+	Revoked        bool   `json:"revocation_marker,omitempty"`
+	RequiredStep   string `json:"required_step"`
+	Binding        string `json:"binding"`
+	DecisionSHA256 string `json:"decision_sha256,omitempty"`
+	TicketID       string `json:"ticket_id,omitempty"`
+	ReservedNodeID string `json:"reserved_node_id,omitempty"`
+	Verification   string `json:"verification,omitempty"`
+	Use            string `json:"use,omitempty"`
 }
+
+// CP bindings and the only verification and use T3 can report.
+const (
+	BindingUnbound            = "unbound"
+	BindingDecisionRecord     = "decision_record"
+	BindingTicketCancellation = "ticket_cancellation_record"
+	VerificationCPUnverified  = "cp_unverified"
+	UseLabDrill               = "lab_drill"
+)
 
 // Unit is the stable part of an observed unit (load state and files, not the
 // volatile active state, so a unit in restart back-off yields one digest).

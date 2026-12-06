@@ -1,16 +1,21 @@
 // Command soak-harness drives a mixed workload against a control-plane API,
-// records metrics over time, checks for leaks after a drain, and renders
-// capacity/latency reports. See docs/runbooks/soak.md.
+// records metrics over time, checks for leaks and state loss after a drain,
+// and renders capacity/latency reports. It also combines concurrent runs
+// into one leak judgment and takes read-only kernel-object inventories on a
+// node. See docs/runbooks/soak.md.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/ccycv/agents-cloud/internal/soak"
@@ -28,17 +33,91 @@ func main() {
 // 2 for usage or execution errors.
 func run(args []string, out io.Writer) (int, error) {
 	if len(args) == 0 {
-		return 2, errors.New("use: run --config FILE | report --run DIR [--format md|json] | check-config --config FILE")
+		return 2, errors.New(usage)
 	}
 	flags := flag.NewFlagSet("soak-harness "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	config := flags.String("config", "", "soak configuration JSON")
-	runDir := flags.String("run", "", "recorded run directory")
+	var runs multi
+	flags.Var(&runs, "run", "recorded run directory (repeat for combine)")
 	format := flags.String("format", "md", "report output format: md or json")
+	outDir := flags.String("out", "", "combine: directory for the combined report; inventory: output file")
+	node := flags.String("node", "", "inventory: node label")
+	root := flags.String("root", "/", "inventory: filesystem root to read")
+	baseline := flags.String("baseline", "", "inventory-compare: baseline inventory file")
+	final := flags.String("final", "", "inventory-compare: final inventory file")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return 2, errors.New("invalid arguments")
 	}
+	runDir := ""
+	if len(runs) == 1 {
+		runDir = runs[0]
+	}
 	switch args[0] {
+	case "combine":
+		if len(runs) < 2 || (*format != "md" && *format != "json") {
+			return 2, errors.New("combine requires --run DIR at least twice and --format md|json")
+		}
+		r, err := soak.Combine(runs)
+		if err != nil {
+			return 2, err
+		}
+		if *outDir != "" {
+			for _, d := range runs {
+				if filepath.Clean(d) == filepath.Clean(*outDir) {
+					return 2, errors.New("--out must not be one of the run directories")
+				}
+			}
+			if err = os.MkdirAll(*outDir, 0o700); err != nil {
+				return 2, err
+			}
+			if err = soak.WriteReport(*outDir, r); err != nil {
+				return 2, err
+			}
+		}
+		if err = printReport(out, r, *format); err != nil {
+			return 2, err
+		}
+		return verdict(r), nil
+	case "inventory":
+		// Without root, other users' /proc/PID/ns/net links are unreadable
+		// and silently skipped: a node inventory would miss the network
+		// namespaces the platform's (root) processes hold.
+		if filepath.Clean(*root) == "/" && geteuid() != 0 {
+			return 2, errors.New("inventory of a node (--root /) must run as root")
+		}
+		inv, err := soak.CollectInventory(*root, *node)
+		if err != nil {
+			return 2, err
+		}
+		if *outDir != "" {
+			if err = soak.WriteInventory(*outDir, inv); err != nil {
+				return 2, err
+			}
+			return 0, nil
+		}
+		b, _ := json.MarshalIndent(inv, "", "  ")
+		out.Write(append(b, '\n'))
+		return 0, nil
+	case "inventory-compare":
+		if *baseline == "" || *final == "" {
+			return 2, errors.New("inventory-compare requires --baseline FILE and --final FILE")
+		}
+		var invs [2]soak.Inventory
+		for i, p := range []string{*baseline, *final} {
+			inv, err := soak.ReadInventoryFile(p)
+			if err != nil {
+				return 2, err
+			}
+			invs[i] = inv
+		}
+		d := soak.CompareInventories(invs[0], invs[1])
+		b, _ := json.MarshalIndent(d, "", "  ")
+		out.Write(append(b, '\n'))
+		if d.Status != soak.InventoryPass {
+			return 1, nil
+		}
+		return 0, nil
 	case "check-config":
 		if _, err := soak.LoadConfig(*config); err != nil {
 			return 2, err
@@ -46,21 +125,18 @@ func run(args []string, out io.Writer) (int, error) {
 		fmt.Fprintln(out, "configuration valid")
 		return 0, nil
 	case "report":
-		if *runDir == "" || (*format != "md" && *format != "json") {
-			return 2, errors.New("report requires --run DIR and --format md|json")
+		if runDir == "" || (*format != "md" && *format != "json") {
+			return 2, errors.New("report requires one --run DIR and --format md|json")
 		}
-		r, err := soak.BuildReport(*runDir)
+		r, err := soak.BuildReport(runDir)
 		if err != nil {
 			return 2, err
 		}
-		if err = soak.WriteReport(*runDir, r); err != nil {
+		if err = soak.WriteReport(runDir, r); err != nil {
 			return 2, err
 		}
-		if *format == "json" {
-			b, _ := os.ReadFile(*runDir + "/" + soak.ReportJSON)
-			out.Write(b)
-		} else {
-			fmt.Fprint(out, soak.Markdown(r))
+		if err = printReport(out, r, *format); err != nil {
+			return 2, err
 		}
 		return verdict(r), nil
 	case "run":
@@ -97,6 +173,37 @@ func run(args []string, out io.Writer) (int, error) {
 		return verdict(r), nil
 	}
 	return 2, errors.New("unknown subcommand")
+}
+
+const usage = "use: run --config FILE | report --run DIR [--format md|json] | combine --run DIR --run DIR... [--out DIR] [--format md|json] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE"
+
+// geteuid is os.Geteuid; tests replace it.
+var geteuid = os.Geteuid
+
+// multi is a repeatable string flag.
+type multi []string
+
+func (m *multi) String() string { return strings.Join(*m, ",") }
+
+func (m *multi) Set(v string) error {
+	if v == "" {
+		return errors.New("empty value")
+	}
+	*m = append(*m, v)
+	return nil
+}
+
+func printReport(out io.Writer, r soak.Report, format string) error {
+	if format == "json" {
+		b, err := json.MarshalIndent(r, "", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(append(b, '\n'))
+		return err
+	}
+	_, err := fmt.Fprint(out, soak.Markdown(r))
+	return err
 }
 
 func verdict(r soak.Report) int {

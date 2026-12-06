@@ -16,6 +16,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type rebootCollectionCP struct {
@@ -141,6 +142,28 @@ func newRebootCollectionCP(t *testing.T, withCheckpoint, secondOwner bool) *rebo
 	if withCheckpoint {
 		f.cpID, f.copyOp = rebootSuspendIntoGraph(t, s, db, ctx, cert, start, &f.input)
 	}
+	f.register(t, f.input)
+	return f
+}
+
+// newRebootRestoredCollectionCP is newRebootCollectionCP (no checkpoint, one
+// owner) whose owner is a snapshot-restored (version 3) or imported (version
+// 4) machine, as newRebootRestoreCP builds it. released releases the
+// machine's restore reference first, as ObserveRuntime of the started
+// restore does.
+func newRebootRestoredCollectionCP(t *testing.T, version int, released bool) *rebootCollectionCP {
+	t.Helper()
+	r := newRebootRestoreCP(t, version)
+	if released {
+		table := "snapshot_restore_references"
+		if version == 4 {
+			table = "publication_restore_references"
+		}
+		if _, e := r.db.ExecContext(r.ctx, `UPDATE `+table+` SET released_at=clock_timestamp() WHERE machine_id=$1`, r.start.MachineID); e != nil {
+			t.Fatal(e)
+		}
+	}
+	f := &rebootCollectionCP{s: r.s, db: r.db, ctx: r.ctx, cert: r.cert, start: r.start, input: r.registration(t, r.g)}
 	f.register(t, f.input)
 	return f
 }
@@ -423,34 +446,57 @@ func TestRebootCollectionRefusesBusyChangedOrDriftedState(t *testing.T) {
 			t.Fatal("busy machine admitted", e)
 		}
 	})
-	t.Run("unreleased-snapshot-restore-reference", func(t *testing.T) {
-		f := newRebootCollectionCP(t, false, false)
-		machine := f.start.MachineID
-		// A deleted snapshot of this machine, and the machine's own restore
-		// reference to it, recorded before the fence (the fence forbids it after).
-		snapshot, create, restore := strings.Repeat("5", 32), strings.Repeat("6", 32), strings.Repeat("7", 32)
-		for _, op := range []string{create, restore} {
-			if _, e := f.db.ExecContext(f.ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES($1,$2,'snapshot.fixture',$1,decode(repeat('cd',32),'hex'),'{}','succeeded')`, op, execProject); e != nil {
-				t.Fatal(e)
-			}
+	t.Run("unreleased-restore-reference", func(t *testing.T) {
+		// The machine's own restore reference, unreleased before the fence
+		// (the fence forbids releasing it after), keeps every hold.
+		//
+		// This subtest used to seed a snapshot_restore_references row for the
+		// fixture's ordinary version 1 machine. No product path makes that
+		// state: RestoreSnapshot and the publication restore admission insert
+		// the reference row in the same transaction as the restored machine,
+		// whose owner operation is the version 3 or 4 restore command. Since
+		// CKP-06 R1 the ownership check (rebootRestoreBound) refuses a
+		// reference row on an ordinary owner, so that fixture is now refused
+		// at retirement admission, before collection is reached. The subtest
+		// is therefore built on an imported owner (newRebootRestoreCP, version
+		// 4): its start command, publication restore reference and owner
+		// records are the ones the admission and the helper leave. An import,
+		// not a snapshot restore, because a snapshot-restored owner keeps its
+		// root reference outside fleet/<owner>/ and so is never collectable
+		// (checked below); the collection busy-set reference check
+		// (rebootCollectionPreconditions) is only reachable through an import.
+		imported := func(released bool) (*rebootCollectionCP, string) {
+			f := newRebootRestoredCollectionCP(t, 4, released)
+			f.retire(t, f.start.MachineID, true)
+			return f, f.start.MachineID
 		}
-		if _, e := f.db.ExecContext(f.ctx, `INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at,deleted_at) SELECT $1,project_id,id,node_id,template_id,$2,'deleted','{}','{}',repeat('a',64),clock_timestamp(),clock_timestamp() FROM machines WHERE id=$3`, snapshot, create, machine); e != nil {
-			t.Fatal(e)
-		}
-		if _, e := f.db.ExecContext(f.ctx, `INSERT INTO snapshot_restore_references(operation_id,snapshot_id,machine_id) VALUES($1,$2,$3)`, restore, snapshot, machine); e != nil {
-			t.Fatal(e)
-		}
-		f.retire(t, machine, true)
+		f, machine := imported(false)
 		next := f.fresh(t, strings.Repeat("c", 32), f.input.Graph, 10*time.Minute)
 		if _, e := f.s.AdmitRebootCollection(f.ctx, "operator", execProject, machine, next.Registration.RegistrationID, "collect", true); !errors.Is(e, ErrConflict) {
-			t.Fatal("machine holding a snapshot restore reference admitted", e)
+			t.Fatal("machine holding an import restore reference admitted", e)
 		}
-		// The refusal is exactly the reference: released, collection is admitted.
-		if _, e := f.db.ExecContext(f.ctx, `UPDATE snapshot_restore_references SET released_at=clock_timestamp() WHERE machine_id=$1`, machine); e != nil {
-			t.Fatal(e)
+		// The 0084 fence keeps the reference of the fenced machine as it is.
+		var pg *pgconn.PgError
+		if _, e := f.db.ExecContext(f.ctx, `UPDATE publication_restore_references SET released_at=clock_timestamp() WHERE machine_id=$1`, machine); !errors.As(e, &pg) || pg.Code != "23514" || pg.ConstraintName != "machine_reboot_recovery_fence" {
+			t.Fatal("fenced restore reference released", e)
 		}
+		// The refusal is exactly the reference: released before the fence
+		// (ObserveRuntime of the started import), collection is admitted.
+		f, machine = imported(true)
+		next = f.fresh(t, strings.Repeat("c", 32), f.input.Graph, 10*time.Minute)
 		if _, e := f.s.AdmitRebootCollection(f.ctx, "operator", execProject, machine, next.Registration.RegistrationID, "collect", true); e != nil {
 			t.Fatal("released reference still refused", e)
+		}
+		// A snapshot-restored owner registers and retires, but its root
+		// reference record (snapshot-restores/<op>.json) is outside its owner
+		// subgraph, so collection fails closed even with the reference
+		// released.
+		f = newRebootRestoredCollectionCP(t, 3, true)
+		machine = f.start.MachineID
+		f.retire(t, machine, true)
+		next = f.fresh(t, strings.Repeat("c", 32), f.input.Graph, 10*time.Minute)
+		if _, e := f.s.AdmitRebootCollection(f.ctx, "operator", execProject, machine, next.Registration.RegistrationID, "collect", true); !errors.Is(e, ErrConflict) {
+			t.Fatal("snapshot-restored owner admitted for collection", e)
 		}
 	})
 	t.Run("changed-owner-storage", func(t *testing.T) {

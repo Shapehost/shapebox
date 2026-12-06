@@ -28,6 +28,13 @@ func refuse(stage, reason string) error {
 	return fmt.Errorf("%w: %s: %s", ErrRefused, stage, reason)
 }
 
+// refuseErr is refuse for a typed cause that callers may match with errors.As.
+func refuseErr(stage string, cause error) error {
+	return fmt.Errorf("%w: %s: %w", ErrRefused, stage, cause)
+}
+
+// maxDocumentBytes bounds inventory.json and the sealed manifest member.
+// artifacts.json has its own derived bound, maxArtifactsDocumentBytes.
 const maxDocumentBytes = 64 << 20
 
 // guardOutputParent refuses output locations that would expose or version
@@ -87,15 +94,19 @@ func CreatePrivateFile(path string, data []byte) error { return createPrivateFil
 
 // createPrivateFile exclusively creates a 0600 file, writes data, fsyncs the
 // file and its directory. It never replaces an existing path.
-func createPrivateFile(path string, data []byte) error {
+func createPrivateFile(path string, data []byte) error { return createFile(path, data, 0o600) }
+
+// createFile is createPrivateFile with an explicit mode, for public outputs
+// (a custody identity is 0644) that keep every other output rule.
+func createFile(path string, data []byte, mode os.FileMode) error {
 	if err := guardOutputParent(path); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
 	if err != nil {
 		return errors.New("output already exists or cannot be created")
 	}
-	if err = f.Chmod(0o600); err == nil {
+	if err = f.Chmod(mode); err == nil {
 		_, err = f.Write(data)
 	}
 	if err == nil {
@@ -176,7 +187,7 @@ func readProtected(path string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	if st.Size() > limit {
-		return nil, errors.New("protected input exceeds bound")
+		return nil, &DocumentTooLargeError{Name: filepath.Base(path), Bytes: st.Size(), Limit: limit}
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(raw)) != st.Size() {

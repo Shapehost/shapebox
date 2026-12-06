@@ -31,6 +31,7 @@ type teardownPlanReport struct {
 	Objects      int    `json:"objects,omitempty"`
 	Actions      int    `json:"actions,omitempty"`
 	Unattributed int    `json:"unattributed"`
+	CPBinding    string `json:"cp_binding,omitempty"`
 	Scope        string `json:"scope"`
 }
 
@@ -56,50 +57,23 @@ func runTeardownPlan(args []string, report *teardownPlanReport, env nodeteardown
 	output := flags.String("output", "", "new teardown plan file")
 	requestPath := flags.String("inventory-request", "", "optional protected reboot inventory request for a workspace with owners")
 	requestPin := flags.String("inventory-request-sha256", "", "exact SHA-256 of --inventory-request")
+	decisionPath := flags.String("decision", "", "optional protected CP decision record (lab drill only until Q4)")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *planPath == "" || *output == "" || (*requestPath == "") != (*requestPin == "") {
 		report.Reason = "invalid_arguments"
-		return errors.New("teardown-plan requires --install-plan FILE --output NEWFILE [--inventory-request FILE --inventory-request-sha256 SHA]")
+		return errors.New("teardown-plan requires --install-plan FILE --output NEWFILE [--decision FILE] [--inventory-request FILE --inventory-request-sha256 SHA]")
 	}
 	if os.Geteuid() != 0 {
 		report.Reason = "root_required"
 		return errors.New("teardown-plan requires root")
 	}
-	raw, err := nodeteardown.ReadProtectedFile(*planPath, 1<<20)
+	in, err := teardownInputs(*planPath, *requestPath, *requestPin, *decisionPath, &env, &report.Reason, &report.Path)
 	if err != nil {
-		report.Reason = "unsafe_install_plan"
-		report.Path = *planPath
 		return err
-	}
-	ip, err := serviceinstall.ParsePlan(raw)
-	if err != nil {
-		report.Reason = nodeteardown.RefusalInvalidInstallPlan
-		report.Path = *planPath
-		return err
-	}
-	if *requestPath != "" {
-		if !sha256Text.MatchString(*requestPin) {
-			report.Reason = "invalid_arguments"
-			return errors.New("inventory request pin must be 64 lowercase hex characters")
-		}
-		b, err := nodeteardown.ReadProtectedFile(*requestPath, 4<<20)
-		if err != nil || nodeteardown.FileSHA256(b) != *requestPin {
-			report.Reason = nodeteardown.RefusalInventoryRequestShape
-			report.Path = *requestPath
-			return errors.New("inventory request unreadable or pin mismatch")
-		}
-		var q hostruntime.RecoveryInventoryRequest
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.DisallowUnknownFields()
-		if d.Decode(&q) != nil || d.Decode(&struct{}{}) != io.EOF {
-			report.Reason = nodeteardown.RefusalInventoryRequestShape
-			report.Path = *requestPath
-			return errors.New("invalid inventory request")
-		}
-		env.InventoryRequest, env.InventoryRequestSHA256 = &q, *requestPin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	plan, err := nodeteardown.Build(ctx, env, nodeteardown.Input{InstallPlan: ip, InstallPlanFileSHA256: nodeteardown.FileSHA256(raw)})
+	ip := in.InstallPlan
+	plan, err := nodeteardown.Build(ctx, env, in)
 	if err != nil {
 		var refusal *nodeteardown.Refusal
 		if errors.As(err, &refusal) {
@@ -128,7 +102,179 @@ func runTeardownPlan(args []string, report *teardownPlanReport, env nodeteardown
 		report.Status = "planned_not_applicable"
 	}
 	report.Output, report.PlanSHA256, report.Digest, report.Applicable = *output, nodeteardown.FileSHA256(b), plan.Digest, plan.Applicable
-	report.Shape, report.Enrollment = plan.Install.Shape, plan.CP.Enrollment
+	report.Shape, report.Enrollment, report.CPBinding = plan.Install.Shape, plan.CP.Enrollment, plan.CP.Binding
 	report.Objects, report.Actions, report.Unattributed = len(plan.Objects), len(plan.Actions), len(plan.Unattributed)
 	return nil
+}
+
+// teardownInputs reads the protected inputs teardown-plan and teardown-apply
+// share: the install plan, the optional pinned inventory request and the
+// optional CP decision record (whose file SHA-256 the plan binds).
+func teardownInputs(planPath, requestPath, requestPin, decisionPath string, env *nodeteardown.Environment, reason, path *string) (nodeteardown.Input, error) {
+	var in nodeteardown.Input
+	raw, err := nodeteardown.ReadProtectedFile(planPath, 1<<20)
+	if err != nil {
+		*reason, *path = "unsafe_install_plan", planPath
+		return in, err
+	}
+	ip, err := serviceinstall.ParsePlan(raw)
+	if err != nil {
+		*reason, *path = nodeteardown.RefusalInvalidInstallPlan, planPath
+		return in, err
+	}
+	in.InstallPlan, in.InstallPlanFileSHA256 = ip, nodeteardown.FileSHA256(raw)
+	if requestPath != "" {
+		if !sha256Text.MatchString(requestPin) {
+			*reason = "invalid_arguments"
+			return in, errors.New("inventory request pin must be 64 lowercase hex characters")
+		}
+		b, err := nodeteardown.ReadProtectedFile(requestPath, 4<<20)
+		if err != nil || nodeteardown.FileSHA256(b) != requestPin {
+			*reason, *path = nodeteardown.RefusalInventoryRequestShape, requestPath
+			return in, errors.New("inventory request unreadable or pin mismatch")
+		}
+		var q hostruntime.RecoveryInventoryRequest
+		d := json.NewDecoder(bytes.NewReader(b))
+		d.DisallowUnknownFields()
+		if d.Decode(&q) != nil || d.Decode(&struct{}{}) != io.EOF {
+			*reason, *path = nodeteardown.RefusalInventoryRequestShape, requestPath
+			return in, errors.New("invalid inventory request")
+		}
+		env.InventoryRequest, env.InventoryRequestSHA256 = &q, requestPin
+	}
+	if decisionPath != "" {
+		b, err := nodeteardown.ReadProtectedFile(decisionPath, nodeteardown.MaxDecisionBytes)
+		if err != nil {
+			*reason, *path = nodeteardown.RefusalInvalidDecision, decisionPath
+			return in, err
+		}
+		d, err := nodeteardown.DecodeDecision(b)
+		if err != nil {
+			var r *nodeteardown.Refusal
+			*reason, *path = nodeteardown.RefusalInvalidDecision, decisionPath
+			if errors.As(err, &r) {
+				*reason = r.Reason
+			}
+			return in, err
+		}
+		in.Decision, in.DecisionSHA256 = &d, nodeteardown.FileSHA256(b)
+	}
+	return in, nil
+}
+
+// teardownApplyReport is teardown-apply's only stdout output.
+type teardownApplyReport struct {
+	Status     string `json:"status"`
+	Reason     string `json:"reason,omitempty"`
+	Path       string `json:"path,omitempty"`
+	PlanSHA256 string `json:"plan_sha256,omitempty"`
+	Receipt    string `json:"receipt,omitempty"`
+	Digest     string `json:"receipt_digest,omitempty"`
+	Archived   int    `json:"archived,omitempty"`
+	Steps      int    `json:"steps,omitempty"`
+	Forwarding string `json:"forwarding,omitempty"`
+	CP         string `json:"cp"`
+	Use        string `json:"use"`
+	Scope      string `json:"scope"`
+}
+
+// nodeTeardownApply is `vmctl node teardown-apply` (CKP-02 T3). LAB ONLY
+// until human question Q4: the plan must bind a reviewed decision record
+// with use "lab_drill", and the receipt reports cp_unverified.
+func nodeTeardownApply(args []string, out io.Writer) error {
+	report := teardownApplyReport{Status: "refused", Scope: nodeteardown.PlanScope, CP: nodeteardown.VerificationCPUnverified, Use: nodeteardown.UseLabDrill}
+	err := runTeardownApply(args, &report, nodeteardown.ProductionEnvironment())
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	if e := encoder.Encode(report); e != nil && err == nil {
+		err = e
+	}
+	return err
+}
+
+func runTeardownApply(args []string, report *teardownApplyReport, env nodeteardown.Environment) error {
+	flags := flag.NewFlagSet("teardown-apply", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	planFile := flags.String("plan", "", "reviewed teardown plan file")
+	planPin := flags.String("plan-sha256", "", "exact SHA-256 of --plan")
+	confirm := flags.String("confirm", "", "the hostname the plan names")
+	installPlan := flags.String("install-plan", "", "protected install plan the teardown plan was built from")
+	decisionPath := flags.String("decision", "", "the CP decision record the plan binds")
+	requestPath := flags.String("inventory-request", "", "the inventory request the plan binds, if any")
+	requestPin := flags.String("inventory-request-sha256", "", "exact SHA-256 of --inventory-request")
+	check := flags.Bool("check", false, "run every identity check under the lock and change nothing")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *planFile == "" || *installPlan == "" || *decisionPath == "" || *confirm == "" || !sha256Text.MatchString(*planPin) || (*requestPath == "") != (*requestPin == "") {
+		report.Reason = "invalid_arguments"
+		return errors.New("teardown-apply requires --plan FILE --plan-sha256 SHA --confirm HOSTNAME --install-plan FILE --decision FILE [--inventory-request FILE --inventory-request-sha256 SHA] [--check]")
+	}
+	report.PlanSHA256 = *planPin
+	if os.Geteuid() != 0 {
+		report.Reason = "root_required"
+		return errors.New("teardown-apply requires root")
+	}
+	planBytes, err := nodeteardown.ReadProtectedFile(*planFile, nodeteardown.MaxPlanBytes)
+	if err != nil {
+		report.Reason, report.Path = "unsafe_plan", *planFile
+		return err
+	}
+	in, err := teardownInputs(*installPlan, *requestPath, *requestPin, *decisionPath, &env, &report.Reason, &report.Path)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	res, err := nodeteardown.Apply(ctx, env, nodeteardown.ApplyInput{Input: in, PlanBytes: planBytes, PlanSHA256: *planPin, Confirm: *confirm, Check: *check})
+	if err != nil {
+		var refusal *nodeteardown.Refusal
+		report.Reason = nodeteardown.RefusalObservationFailed
+		if errors.As(err, &refusal) {
+			report.Reason, report.Path = refusal.Reason, refusal.Path
+		}
+		return err
+	}
+	report.Status = res.Status
+	if r := res.Receipt; r != nil {
+		report.Receipt, report.Digest, report.Archived, report.Steps, report.Forwarding = res.ReceiptPath, r.Digest, len(r.Archived), len(r.Steps), r.Forwarding
+	}
+	return nil
+}
+
+// nodeTeardownVerify is `vmctl node teardown-verify --receipt FILE`. It
+// writes nothing.
+func nodeTeardownVerify(args []string, out io.Writer) error {
+	report := nodeteardown.VerifyReport{Status: "refused", Problems: []string{}}
+	err := runTeardownVerify(args, &report, nodeteardown.ProductionEnvironment())
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	if e := encoder.Encode(report); e != nil && err == nil {
+		err = e
+	}
+	return err
+}
+
+func runTeardownVerify(args []string, report *nodeteardown.VerifyReport, env nodeteardown.Environment) error {
+	flags := flag.NewFlagSet("teardown-verify", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	receipt := flags.String("receipt", "", "teardown receipt")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *receipt == "" {
+		report.Problems = []string{"invalid_arguments"}
+		return errors.New("teardown-verify requires --receipt FILE")
+	}
+	if os.Geteuid() != 0 {
+		report.Problems = []string{"root_required"}
+		return errors.New("teardown-verify requires root")
+	}
+	b, err := nodeteardown.ReadProtectedFile(*receipt, nodeteardown.MaxReceiptBytes)
+	if err != nil {
+		report.Problems = []string{"unsafe_receipt"}
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	r, err := nodeteardown.Verify(ctx, env, b)
+	*report = r
+	if report.Problems == nil {
+		report.Problems = []string{}
+	}
+	return err
 }

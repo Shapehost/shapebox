@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/execidentity"
 	"sort"
@@ -36,6 +37,9 @@ type ExecRecord struct {
 	ExpiresAt        time.Time         `json:"expires_at"`
 	PrivateUntil     time.Time         `json:"private_until"`
 	Result           *guestexec.Result `json:"result,omitempty"`
+	// AndroidRefusal is set only on a typed Android operation whose install
+	// the guest refused before the package manager ran (GetAndroid).
+	AndroidRefusal *androidops.InstallRefusal `json:"android_refusal,omitempty"`
 }
 type ExecCompletion struct {
 	ExecID        string    `json:"exec_id"`

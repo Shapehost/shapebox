@@ -79,13 +79,13 @@ means it must be added by a reviewed PR before the step that needs it.
 
 | ID | Item | State |
 | --- | --- | --- |
-| S-1 | `release-build` with `--signing-key-file` ("protected external PKCS8 PEM") | exists: `cmd/release-build/main.go:31` |
+| S-1 | `release-build` with `--signing-key-file` ("protected external PKCS8 PEM") | exists: `cmd/release-build/main.go:34` |
 | S-2 | The release ships `control-plane`, `control-plane-recovery`, `guest-agent`, `node-agent`, `vmctl` | exists: `internal/releasebuild/build.go:32` |
 | S-3 | `vmctl release verify\|extract --manifest --signature --archive --trusted-key --version --os --arch [--destination]` | exists: `cmd/vmctl/release.go:19-33` |
 | S-4 | M5 release verify payload, any `v0.0.0-lab+m5.<REL>` version | exists: `scripts/lab/m5_lab02/release-verify.sh:1-6` (pinned in the [M5 pin table](m5-lab02-installed-transition.md#pins-of-the-committed-m5-files)) |
 | S-5 | Candidate payloads taking `AGENT_SHA`: desktop (`scripts/lab/m3_lab02_fresh/desktop-admission.sh:15`) and minimal (`scripts/lab/m5_lab02/minimal-build.sh:17`, `scripts/lab/m5_lab02/minimal-verify.sh:22`) | exists |
-| S-6 | `control-plane-recovery upgrade-check --config SERVER.json [--timeout 30s]`, read-only, "run from the new release" (#755, `78a9fc05`) | exists: `cmd/control-plane-recovery/main.go:30`, `:135-144`; `internal/cprecovery/upgradecheck.go:12-17` |
-| S-7 | `upgrade-check` reads the database URL file only when it is owned by the effective user, so it must run as the CP account | exists: `internal/config/config.go:230-236` |
+| S-6 | `control-plane-recovery upgrade-check --config SERVER.json [--timeout 30s]`, read-only, "run from the new release" (#755, `78a9fc05`) | exists: `cmd/control-plane-recovery/main.go:30`, `:144-153`; `internal/cprecovery/upgradecheck.go:12-17` |
+| S-7 | `upgrade-check` reads the database URL file only when it is owned by the effective user, so it must run as the CP account | exists: `internal/config/config.go:247-253` |
 | S-8 | The service-install apply result `SplitServicesRunning` | exists: `internal/serviceinstall/replay.go:219` |
 | S-9 | `vmctl user nodes` prints `certificate_expires_at` per node | exists: `internal/enrollment/store.go:109` |
 | S-10 | `vmctl user enrollment-ticket --ttl-seconds` (60..3600) and the onboarding commands of [M3 D.5–D.7](m3-lab02-fresh-cycle.md#d5-enrollment-ticket-and-node-inputs-complete-d5d7-within-the-10-minute-ticket-ttl) | exists: `cmd/vmctl/user_onboarding.go:18`, `:37` |
@@ -229,8 +229,8 @@ and the branches involved (see the 0081 table above). Record `Version` and the
 full list in the report; D.3b compares with it.
 
 Then the M3 C.1 module, pack and `build.sh` blocks, with `VER` as above and the
-`release-build` call unchanged:
-`--repository /src --output /out/build-$b --version "$VER" --signing-key-file /k/release-signing-test.key --go /usr/local/go/bin/go`.
+`release-build` call plus `--manifest-format 1` (the default is format 3 since 2026-12-06; the M5 payload's pinned `verify-bootstrap.py` accepts only format 1; `scripts/lab/release_n_build.py` checks it):
+`--repository /src --output /out/build-$b --version "$VER" --signing-key-file /k/release-signing-test.key --go /usr/local/go/bin/go --manifest-format 1`.
 With `KEY_MODE=disposable-lab` the key is generated in the container by
 `openssl genpkey -algorithm ed25519`, exactly as M3 C.1 does, and is discarded
 with it. The delegate never writes a private key to the Mac, a volume or the
@@ -393,7 +393,7 @@ What differs:
 **Upgrade-check before the first start (D.3b).** `cp-prepare` creates an empty
 database (`scripts/lab/m5_lab02_install.py:787-788`). In the G3 tool the first
 apply is `vmctl bootstrap` inside `cp-start` (`scripts/lab/m5_lab02_install.py:843`,
-`cmd/vmctl/main.go:102`), before the unit starts; the control plane also
+`cmd/vmctl/main.go:117`), before the unit starts; the control plane also
 applies at its own start (`cmd/control-plane/main.go:102`). So D.3b must run
 after `cp-prepare` and before `cp-start`. Expected JSON on a fresh database:
 

@@ -51,6 +51,14 @@ AmbientCapabilities=
 [Install]
 WantedBy=multi-user.target
 `
+	// OOMPolicy=continue (INS-37, owner decision U4): every microVM runs in
+	// a leaf below this unit, and systemd counts the unit cgroup's
+	// hierarchical memory.events oom_kill. With stop, one guest's OOM kill
+	// would stop the unit and, with the default KillMode, every co-tenant.
+	// systemd 243+ already defaults a Delegate= unit to continue; the
+	// explicit line keeps that independent of Delegate= and of the host's
+	// DefaultOOMPolicy=. It does not cover an OOM kill of the helper's main
+	// process: that exit is still a failure, stops the unit and restarts it.
 	helper := `[Unit]
 Description=Agents Cloud privileged local helper
 After=local-fs.target
@@ -69,6 +77,7 @@ UMask=0077
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=40s
+OOMPolicy=continue
 [Install]
 WantedBy=multi-user.target
 `
@@ -79,7 +88,9 @@ WantedBy=multi-user.target
 		node = strings.Replace(node, "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem", "LoadCredential=node-ca.pem:/etc/agents-cloud-services/node-ca.pem\nLoadCredential=publication-backend.json:/etc/agents-cloud-services/publication-backend.json\nLoadCredential=publication-credentials.json:/etc/agents-cloud-services/publication-credentials.json", 1)
 	}
 	if limit, ok := helperMemoryLimit(p); ok {
-		helper = strings.Replace(helper, "TimeoutStopSec=40s", "TimeoutStopSec=40s\nMemoryMax="+strconv.FormatUint(limit, 10)+"\nOOMPolicy=continue", 1)
+		// Same bytes as before OOMPolicy=continue became the default, so
+		// opted-in plans made earlier still validate.
+		helper = strings.Replace(helper, "TimeoutStopSec=40s\n", "TimeoutStopSec=40s\nMemoryMax="+strconv.FormatUint(limit, 10)+"\n", 1)
 	}
 	if p.Config.ResourcePolicy != nil {
 		node = strings.Replace(node, "MemoryDenyWriteExecute=yes", "MemoryDenyWriteExecute=yes\nMemoryMax="+strconv.FormatUint(p.Config.ResourcePolicy.Node.MemoryMaxBytes, 10)+"\nMemorySwapMax=0", 1)

@@ -85,7 +85,7 @@ func TestManagedRolePublicSchemaVariants(t *testing.T) {
 	}
 
 	fenced := func(target restoreTarget) (Receipt, error) {
-		return Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, Timeout: 5 * time.Minute})
+		return Restore(ctx, RestoreOptions{Backup: backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
 	}
 	comment := func(database string) string {
 		var c string
@@ -170,7 +170,7 @@ func TestManagedRolePublicSchemaVariants(t *testing.T) {
 				c.setup(role, database)
 			}
 			target := newRestoreTarget(t, database, s.url(database, role, pw, c.schema))
-			_, err := Restore(ctx, RestoreOptions{Backup: c.backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, Timeout: 5 * time.Minute})
+			_, err := Restore(ctx, RestoreOptions{Backup: c.backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
 			p := privilegeError(t, err, c.privilege)
 			target.untouched(t, s, c.schema)
 			t.Logf("%s: %v", c.name, err)
@@ -178,7 +178,7 @@ func TestManagedRolePublicSchemaVariants(t *testing.T) {
 			if _, err := s.open(s.url(database, "", "", "")).Exec(p.Grant); err != nil {
 				t.Fatal(c.name, p.Grant, err)
 			}
-			if r, err := Restore(ctx, RestoreOptions{Backup: c.backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, Timeout: 5 * time.Minute}); err != nil || !r.Completed {
+			if r, err := Restore(ctx, RestoreOptions{Backup: c.backup, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute}); err != nil || !r.Completed {
 				t.Fatal(c.name, "after", p.Grant, err)
 			}
 		}

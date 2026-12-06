@@ -1,0 +1,35 @@
+import com.agentscloud.kotlindurable.DurableRecord
+
+private fun check(value: Boolean, what: String) { if (!value) throw AssertionError(what) }
+
+fun main() {
+    val pkg = "com.agentscloud.kotlindurable"
+    // Golden vectors shared with internal/androidacceptance durable tests.
+    check(DurableRecord.content(pkg, 1).toString(Charsets.US_ASCII) == "AC_DURABLE_V1 com.agentscloud.kotlindurable 1\n", "content")
+    check(DurableRecord.fnv1a(ByteArray(0)) == 0x811c9dc5.toInt(), "fnv empty")
+    check(DurableRecord.fnv1a("a".toByteArray()) == 0xe40c292c.toInt(), "fnv a")
+    check(DurableRecord.check(pkg, 1) == GOLDEN_CHECK_1, "golden check 1")
+    check(DurableRecord.check(pkg, 2) == GOLDEN_CHECK_2, "golden check 2")
+    val none = DurableRecord.evaluate(pkg, null, null)
+    check(none.state == DurableRecord.NONE && none.bits() == 0, "none")
+    val ok = DurableRecord.evaluate(pkg, DurableRecord.content(pkg, 1), 1)
+    check(ok.state == DurableRecord.OK && ok.generation == 1 && ok.bits() == (1 shl 8) or GOLDEN_CHECK_1, "ok")
+    check(DurableRecord.evaluate(pkg, DurableRecord.content(pkg, 1), null).state == DurableRecord.BAD, "file only")
+    check(DurableRecord.evaluate(pkg, null, 1).state == DurableRecord.BAD, "prefs only")
+    check(DurableRecord.evaluate(pkg, DurableRecord.content(pkg, 1), 2).state == DurableRecord.BAD, "generation mismatch")
+    check(DurableRecord.evaluate("other", DurableRecord.content(pkg, 1), 1).state == DurableRecord.BAD, "foreign package")
+    check(DurableRecord.evaluate(pkg, ByteArray(0), 1).state == DurableRecord.BAD, "empty file")
+    check(DurableRecord.evaluate(pkg, DurableRecord.content(pkg, 1) + byteArrayOf(10), 1).state == DurableRecord.BAD, "trailing byte")
+    check(DurableRecord.evaluate(pkg, DurableRecord.content(pkg, 1), 0).state == DurableRecord.BAD, "generation zero")
+    check(DurableRecord.evaluate(pkg, DurableRecord.content(pkg, 1), 256).state == DurableRecord.BAD, "generation above bound")
+    check(DurableRecord.next(none) == 1 && DurableRecord.next(ok) == 2, "next")
+    check(DurableRecord.next(DurableRecord.Model(DurableRecord.BAD, 0, 0)) == -1, "no write over BAD")
+    check(DurableRecord.next(DurableRecord.evaluate(pkg, DurableRecord.content(pkg, 255), 255)) == -1, "saturates")
+    var threw = false
+    try { DurableRecord.content(pkg, 0) } catch (e: IllegalArgumentException) { threw = true }
+    check(threw, "content bounds")
+    println("DurableRecord golden vectors, states and bounds PASS")
+}
+
+private const val GOLDEN_CHECK_1 = 32
+private const val GOLDEN_CHECK_2 = 231

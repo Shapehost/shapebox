@@ -58,7 +58,7 @@ func TestTransitionStateClassification(t *testing.T) {
 	}
 	// The spec r4 is built from must itself be settled and free of
 	// cancellations (the pin PR replaces its counts from W5).
-	for _, in := range []*Installation{CurrentM5, InstallM520261120} {
+	for _, in := range []*Installation{CurrentM5, InstallM520261130, InstallM520261127, InstallM520261122, InstallM520261120} {
 		if err := transitionSettled(in.M5.Transition); err != nil {
 			t.Fatal(in.Name, err)
 		}

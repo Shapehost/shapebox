@@ -45,7 +45,7 @@ func TestPlanFreshFailedInstall(t *testing.T) {
 	if strings.Join(archives, ",") != fxData+"/service-install" {
 		t.Fatalf("archives %q", archives)
 	}
-	if p.CP.Enrollment != EnrollmentNeverEnrolled || p.CP.RequiredStep != "enrollment_ticket_cancel" || p.CP.Binding != "unbound" {
+	if p.CP.Enrollment != EnrollmentNeverEnrolled || p.CP.RequiredStep != "enrollment_ticket_cancel" || p.CP.Binding != BindingUnbound {
 		t.Fatalf("cp %+v", p.CP)
 	}
 }
@@ -149,6 +149,7 @@ func TestPlanCompletedInstall(t *testing.T) {
 	want := []string{
 		"unit_stop:unit:" + serviceinstall.NodeUnitName, "unit_stop:unit:" + serviceinstall.HelperUnitName,
 		"reset_failed:unit:" + serviceinstall.NodeUnitName, "reset_failed:unit:" + serviceinstall.HelperUnitName,
+		"verify_stopped:cgroup:" + serviceinstall.HelperUnitName,
 		"archive:" + cfg, "archive:" + serviceinstall.TeardownUnitDir + "/" + serviceinstall.HelperUnitName,
 		"archive:" + serviceinstall.TeardownWantsDir + "/" + serviceinstall.HelperUnitName,
 		"archive:" + serviceinstall.TeardownWantsDir + "/" + serviceinstall.NodeUnitName,
@@ -156,7 +157,7 @@ func TestPlanCompletedInstall(t *testing.T) {
 		"archive:" + serviceinstall.TeardownReleaseRoot, "archive:" + fxData + "/service-agent",
 		"archive:" + serviceinstall.TeardownMountTarget, "archive:" + fxData + "/service-install", "daemon_reload:systemd",
 	}
-	sort.Strings(want[4:12])
+	sort.Strings(want[5:13])
 	if strings.Join(kinds, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("actions:\n%s\nwant:\n%s", strings.Join(kinds, "\n"), strings.Join(want, "\n"))
 	}
@@ -525,17 +526,45 @@ func TestPlanWorkspaceAttribution(t *testing.T) {
 			f.env.Drain = func(context.Context, hostruntime.Profile) error { return serviceinstall.ErrUpgradeCheckpointDependency }
 		}, ws, ReasonCheckpointDependency, true},
 		"generic root context": {func(f *fixture) { f.mkdir(ws+"/mystery", 0700, 0, 0) }, ws + "/mystery", "unsupported_root_context", true},
-		"typed root context":   {func(f *fixture) { f.mkdir(ws+"/snapshot-exports", 0700, 0, 0) }, ws + "/snapshot-exports", hostruntime.RecoveryRefusalSnapshotPublicationHistory, true},
+		"typed root context":   {func(f *fixture) { f.mkdir(ws+"/publication-import-allocation", 0700, 0, 0) }, ws + "/publication-import-allocation", hostruntime.RecoveryRefusalSnapshotPublicationHistory, true},
+		// The owner-bound restore references (CKP-06 R1) are admitted by
+		// name, as the node-held class is.
+		"restore reference root context": {func(f *fixture) { f.mkdir(ws+"/snapshot-restores", 0700, 0, 0) }, ws + "/snapshot-restores", ReasonInventoryRequired, true},
+		// The node-held class (CKP-06 S1) is admitted by name to the
+		// inventory's content checks, as qualification-provenance is: a
+		// root without owners still needs the inventory.
+		"node-held root context": {func(f *fixture) { f.mkdir(ws+"/snapshot-exports", 0700, 0, 0) }, ws + "/snapshot-exports", ReasonInventoryRequired, true},
 		"typed owner family": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-deletions", 0700, 0, 0)
+		}, ws + "/fleet/" + owner + "/checkpoint-deletions", hostruntime.RecoveryRefusalCheckpointCleanupHistory, true},
+		// A completed machine delete (CKP-99, CKP-06 D1) is admitted by
+		// name to the inventory's content checks; before D1 it was typed
+		// deleted_owner_history.
+		"deleted owner needs request": {func(f *fixture) {
+			f.mkdir(ws+"/fleet", 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/persistent-deletions", 0700, 0, 0)
-		}, ws + "/fleet/" + owner + "/persistent-deletions", hostruntime.RecoveryRefusalDeletedOwnerHistory, true},
+		}, ws, ReasonInventoryRequired, true},
 		"generic owner family": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner+"/bogus", 0700, 0, 0)
 		}, ws + "/fleet/" + owner + "/bogus", "unsupported_family", true},
+		"restore marker needs request": {func(f *fixture) {
+			f.mkdir(ws+"/fleet", 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
+			f.write(ws+"/fleet/"+owner+"/restore.json", []byte("{}"), 0600, 0, 0)
+		}, ws, ReasonInventoryRequired, true},
+		// The checkpoint-network journal (CKP-06 N2) is admitted by name
+		// to the inventory's content checks; before N2 it was typed
+		// restricted_checkpoint_network_history.
+		"checkpoint network journal needs request": {func(f *fixture) {
+			f.mkdir(ws+"/fleet", 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)
+			f.mkdir(ws+"/fleet/"+owner+"/checkpoint-network", 0700, 0, 0)
+		}, ws, ReasonInventoryRequired, true},
 		"accepted family needs request": {func(f *fixture) {
 			f.mkdir(ws+"/fleet", 0700, 0, 0)
 			f.mkdir(ws+"/fleet/"+owner, 0700, 0, 0)

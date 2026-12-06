@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -70,7 +71,7 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
 		return zero, false, ErrUnauthorized
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return zero, false, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); e != nil {
@@ -130,7 +131,7 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 	}
 	r.State = "resume_retiring"
 	r.ResumeRetirementCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.retire", "machine.checkpoint.resume-retire", project, machine, operation))
 }
 
 // Historical replay returns the exact attempt, even after the current pointer

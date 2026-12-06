@@ -35,8 +35,8 @@ type Attestation struct {
 // described by its own control-plane configuration. Takeover also needs the
 // separately wrapped source keys. A fenced restore generates fresh authority
 // keys and refuses a key bundle, so the source's private keys never reach a
-// fenced target. SourceExecutionKey (fenced only) is retained (default) or
-// compromised.
+// fenced target. SourceExecutionKey is required for a fenced restore and has
+// no default (OPS-05 K5 Q5a): retained or compromised. Takeover refuses it.
 type RestoreOptions struct {
 	Backup             string
 	KeyBundle          string
@@ -47,7 +47,10 @@ type RestoreOptions struct {
 	AttestationPath    string
 	SourceExecutionKey string
 	Backends           map[BackendKey]snapshotpublication.Backend
-	Timeout            time.Duration
+	// ArtifactVerify bounds artifact verification; the zero value means
+	// --artifact-concurrency DefaultArtifactVerifyConcurrency.
+	ArtifactVerify ArtifactVerifyOptions
+	Timeout        time.Duration
 }
 
 // VerifiedBackup is a backup whose files match its sealed manifest.
@@ -104,13 +107,18 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	if err = exactMigrations(v.Manifest.Migrations.Rows); err != nil || !sameMigrations(migrationState(v.Manifest.Migrations.Rows), v.Manifest.Migrations) {
 		return v, refuse("verify_backup", "backup migrations do not match this release")
 	}
-	for name, dst := range map[string]any{inventoryFile: &v.Inventory, artifactsFile: &v.Artifacts} {
-		raw, err := readProtected(filepath.Join(dir, name), maxDocumentBytes)
-		if err != nil || strictJSON(raw, dst) != nil {
-			return v, refuse("verify_backup", name+" is malformed")
-		}
+	raw, err = readProtected(filepath.Join(dir, inventoryFile), maxDocumentBytes)
+	var tooLarge *DocumentTooLargeError
+	if errors.As(err, &tooLarge) {
+		return v, refuseErr("verify_backup", err)
 	}
-	if err = v.Artifacts.validate(); err != nil || len(v.Artifacts.References) != v.Manifest.Artifacts.References {
+	if err != nil || strictJSON(raw, &v.Inventory) != nil {
+		return v, refuse("verify_backup", inventoryFile+" is malformed")
+	}
+	if v.Artifacts, err = readArtifacts(filepath.Join(dir, artifactsFile)); err != nil {
+		return v, refuseErr("verify_backup", err)
+	}
+	if len(v.Artifacts.References) != v.Manifest.Artifacts.References {
 		return v, refuse("verify_backup", "artifact manifest is malformed")
 	}
 	return v, nil
@@ -124,13 +132,17 @@ func (o RestoreOptions) keyOptions() (string, error) {
 		if o.KeyBundle != "" || o.WrappingKey != "" {
 			return "", errors.New("fenced restore generates fresh authority keys and never opens the source key bundle; omit --keys and --wrapping-key (check the bundle in custody with verify-key-bundle)")
 		}
+		// No default (OPS-05 K5 Q5a): a restore after a compromise that forgot
+		// the choice would otherwise keep the old key as verify-only.
 		switch o.SourceExecutionKey {
-		case "", SourceExecutionKeyRetained:
+		case SourceExecutionKeyRetained:
 			return SourceExecutionKeyRetained, nil
 		case SourceExecutionKeyCompromised:
 			return SourceExecutionKeyCompromised, nil
+		case "":
+			return "", errors.New(SourceExecutionKeyChoices)
 		}
-		return "", errors.New("source execution key must be retained or compromised")
+		return "", errors.New("unknown --source-execution-key value; " + SourceExecutionKeyChoices)
 	case ModeTakeover:
 		if o.SourceExecutionKey != "" {
 			return "", errors.New("source execution key disposition applies only to fenced restore; takeover keeps the source keys")
@@ -141,6 +153,17 @@ func (o RestoreOptions) keyOptions() (string, error) {
 		return "", nil
 	}
 	return "", errors.New("mode must be fenced, or takeover with an attestation")
+}
+
+// SourceExecutionKeyChoices is the refusal a fenced restore gives without a
+// valid source execution key disposition. It lists both choices.
+const SourceExecutionKeyChoices = "fenced restore requires --source-execution-key: retained (the source execution key is not known to be compromised; its public key stays a verification-only retired key) or compromised (it is never listed)"
+
+// CheckKeyInputs applies the key-input rules Restore checks first, so a
+// caller can refuse before it opens anything else.
+func (o RestoreOptions) CheckKeyInputs() error {
+	_, err := o.keyOptions()
+	return err
 }
 
 func (o RestoreOptions) attestation(v VerifiedBackup) (string, error) {
@@ -412,7 +435,11 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("artifacts")
-	verification, err := VerifyArtifacts(ctx, v.Artifacts, o.Backends)
+	verifyOptions := o.ArtifactVerify
+	if verifyOptions == (ArtifactVerifyOptions{}) {
+		verifyOptions, _ = ArtifactVerifyConcurrency(DefaultArtifactVerifyConcurrency)
+	}
+	verification, err := VerifyArtifactsWith(ctx, v.Artifacts, o.Backends, verifyOptions)
 	if err != nil {
 		return r, refuse("artifacts", err.Error())
 	}
@@ -422,7 +449,15 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("target_preflight")
-	secret, err := config.ReadSecret(cfg.DatabaseURLFile)
+	// With the SEC-07 role split the restore runs as the owner (migration)
+	// role: pg_restore --no-owner makes the restoring role the owner of
+	// every object, and the runtime role must own nothing. Its grants are
+	// written by the next `vmctl db migrate`.
+	urlFile := cfg.DatabaseURLFile
+	if cfg.RoleSplit() {
+		urlFile = cfg.MigrationDatabaseURLFile
+	}
+	secret, err := config.ReadSecret(urlFile)
 	if err != nil {
 		return r, refuse("target_preflight", "target database URL must be a protected private file")
 	}

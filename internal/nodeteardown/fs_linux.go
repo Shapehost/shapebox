@@ -174,6 +174,29 @@ func (f *fsys) lookup(abs string) (*observed, error) {
 	return o, nil
 }
 
+// stat observes abs by fstatat(AT_SYMLINK_NOFOLLOW) alone: the ancestors
+// are checked as in lookup, but the object itself is never opened. It is
+// used for secrets and for identity-only checks of archived objects.
+func (f *fsys) stat(abs string) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	parts, err := components(abs)
+	if err != nil || len(parts) == 0 {
+		return st, errors.New("object path required")
+	}
+	parent, err := f.openDir("/" + strings.Join(parts[:len(parts)-1], "/"))
+	if err != nil {
+		return st, err
+	}
+	defer unix.Close(parent)
+	if err = unix.Fstatat(parent, parts[len(parts)-1], &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return st, errAbsent
+		}
+		return st, err
+	}
+	return st, nil
+}
+
 func (o *observed) kind() string { return kindOf(o.st.Mode) }
 
 func kindOf(mode uint32) string {

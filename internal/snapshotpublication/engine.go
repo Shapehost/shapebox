@@ -68,7 +68,8 @@ func matches(m snapshotexport.Manifest, s snapshotexport.SourceSpec) bool {
 	return m.ProjectID == s.ProjectID && m.SnapshotID == s.SnapshotID && m.SourceManifestSHA256 == s.SourceManifestSHA256 && m.Root.Bytes == s.Root.Bytes && m.Root.SHA256 == s.Root.SHA256 && m.Data.Bytes == s.Data.Bytes && m.Data.SHA256 == s.Data.SHA256
 }
 
-// Publish verifies every emitted raw object by bounded byte readback. Only after
+// Publish verifies every emitted raw object by bounded byte readback, and
+// uploads only objects that do not already read back exactly. Only after
 // both complete source disks verify does it conditionally publish the canonical
 // manifest and read it back exactly. Errors leave only immutable staging objects
 // or an uncertain final manifest; retry the SAME publication ID and source spec.
@@ -83,6 +84,16 @@ func (e *Engine) Publish(ctx context.Context, spec snapshotexport.SourceSpec, id
 	}
 	m, err := snapshotexport.Scan(ctx, spec, root, data, func(ctx context.Context, c snapshotexport.Chunk, raw []byte) error {
 		key := chunkKey(spec.ProjectID, c.Extent.SHA256)
+		// Chunk keys are content-addressed and objects immutable, so a chunk
+		// whose exact bytes already read back needs no PUT (SNP-57: a retried
+		// publication must not re-send every stored chunk). Only that exact
+		// readback skips the upload; absence or any other result uploads.
+		if e.verifyObject(ctx, key, c.Extent.Length, c.Extent.SHA256) == nil {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		putErr := e.backend.PutIfAbsent(ctx, key, bytes.NewReader(raw), int64(len(raw)))
 		if err := ctx.Err(); err != nil {
 			return err

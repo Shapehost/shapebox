@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -113,7 +114,7 @@ func (s *Store) requestOrdinaryResumeRecovery(ctx context.Context, actor, projec
 	if err = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); err != nil {
 		return zero, false, ErrUnauthorized
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); err != nil {
+	if err = lockAdmissionNode(ctx, tx, node); err != nil {
 		return zero, false, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
@@ -169,7 +170,7 @@ func (s *Store) requestOrdinaryResumeRecovery(ctx context.Context, actor, projec
 	if err = observationEvent(ctx, tx, operation, "operation.requested", 0, body); err != nil {
 		return zero, false, err
 	}
-	return OrdinaryResumeRecoveryOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, tx.Commit()
+	return OrdinaryResumeRecoveryOperation{CheckpointID: r.ID, IssuerID: actor, Command: command}, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, true, "checkpoint.repair", "machine.checkpoint.ordinary-resume-recovery", project, machine, operation))
 }
 
 // RequestOrdinaryResumeRecovery admits only a fenced recovery operation; the

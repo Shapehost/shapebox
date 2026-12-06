@@ -36,7 +36,7 @@ func TestCheckpointColdContainedRecoveryUpgradePreservesVersion41(t *testing.T) 
 	snapshot := func() [7]string {
 		var out [7]string
 		for i, table := range []string{"machines", "operations", "machine_incarnations", "machine_reservations", "machine_checkpoints", "machine_checkpoint_reservations", "machine_checkpoint_cold_recoveries"} {
-			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r)-'collect_operation_id'-'collect_command'-'collect_receipt'-'disk_released_at'-'reboot_compute_release_receipt'-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'disposal_operation_id'-'disposal_command'-'disposal_receipt'-'launch_recovery_operation_id'-'launch_recovery_command'-'launch_recovery_receipt'-'contained_recovery_operation_id'-'contained_recovery_command'-'contained_recovery_receipt' ORDER BY to_jsonb(r)::text)::text FROM `+table+` r`).Scan(&out[i]); e != nil {
+			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r)-'collect_operation_id'-'collect_command'-'collect_receipt'-'disk_released_at'-'reboot_compute_release_receipt'-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'disposal_operation_id'-'disposal_command'-'disposal_receipt'-'launch_recovery_operation_id'-'launch_recovery_command'-'launch_recovery_receipt'-'contained_recovery_operation_id'-'contained_recovery_command'-'contained_recovery_receipt'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation' ORDER BY to_jsonb(r)::text)::text FROM `+table+` r`).Scan(&out[i]); e != nil {
 				t.Fatal(e)
 			}
 		}

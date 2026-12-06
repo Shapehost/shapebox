@@ -61,7 +61,7 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
 		return empty, false, e
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return empty, false, e
 	}
 	// CKP-22: a transition resume restores a RAM checkpoint too.

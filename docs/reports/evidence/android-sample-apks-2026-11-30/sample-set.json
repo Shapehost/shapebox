@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "kind": "android-sample-apk-set",
+  "status": "proposed; the supported set is an owner decision",
+  "builder_sha256": "006f293c0d98195a8a7f2e65b19ee78a9764576417b58f9d112ff4073e07d037",
+  "apks": {
+    "kotlin-durable": {
+      "package": "com.agentscloud.kotlindurable",
+      "kind": "durable",
+      "native_abis": [],
+      "apk_sha256": "3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d",
+      "apk_bytes": 671948,
+      "payload_sha256": "65d0ee232d26b6126ece7715da52e52791a1696e2895d19f5cd251632b34c9aa"
+    },
+    "jni-durable": {
+      "package": "com.agentscloud.jnidurable",
+      "kind": "durable",
+      "native_abis": [
+        "x86_64"
+      ],
+      "apk_sha256": "0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e",
+      "apk_bytes": 12565,
+      "payload_sha256": "b66e66425ef31d982eac08212320159d391332c5e6871b7e69442ab92e8d09e1"
+    },
+    "arm-only": {
+      "package": "com.agentscloud.armonly",
+      "kind": "abi_refused",
+      "native_abis": [
+        "arm64-v8a",
+        "armeabi-v7a"
+      ],
+      "apk_sha256": "b8d5b2c5b4b23ea301ad25ce5297cef757dc5ceff76583e91ebde1b332e17056",
+      "apk_bytes": 8544,
+      "payload_sha256": "3b5f3197565111b355ab4d30831e9930fb64ccf9606b52edf1c7233364b8a0fd"
+    }
+  }
+}

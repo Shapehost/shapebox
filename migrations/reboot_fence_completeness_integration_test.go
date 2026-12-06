@@ -39,7 +39,9 @@ var rebootFenceExemptTables = map[string]string{
 	// 0067 adds no table: a row may instead name the accepted ordinary
 	// cleanup of a deleted, fully released machine that was never fenced
 	// (a cleaned owner), which owns no reservation and no runtime to fence.
-	"machine_reboot_collections":              "typed collection of a reboot-retired machine (requires the fence) or of a cleaned ordinary owner (0067: accepted cleanup, machine deleted and released, never fenced)",
+	// 0086 adds no table either: a row may name the completed deletion of
+	// a deleted, released machine that was never fenced (a deleted owner).
+	"machine_reboot_collections":              "typed collection of a reboot-retired machine (requires the fence), of a cleaned ordinary owner (0067: accepted cleanup, machine deleted and released, never fenced) or of a deleted owner (0086: completed deletion, machine deleted and released, never fenced)",
 	"machine_reboot_collection_repairs":       "administrator repair of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_grants":        "helper grants of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_copy_releases": "resume copies released by a typed reboot collection; requires the fence",
@@ -88,6 +90,26 @@ var rebootFenceExemptTables = map[string]string{
 	// control plane's rotation phase and the node CAs it retired.
 	"node_ca_rotation": "installation-scoped node CA rotation phase; no machine lineage",
 	"node_ca_retired":  "retired node CA identities; installation scoped, no machine lineage",
+	// Publication credential holders (0081, SNP-06/SNP-13 S1) are an
+	// administrator's record of which node holds which bucket credential:
+	// node scoped, no machine lineage, and in S1 they grant nothing.
+	"snapshot_publication_credential_holders": "administrator record of a node's bucket credential role; node scoped, no machine lineage",
+	// The release security floor (0083, REL-05 A3) is installation scoped.
+	"release_security_floor": "installation-scoped release security floor; no machine lineage",
+	// Session record tombstones (0088, BRW-05) are body-less, immutable
+	// records of pruned terminal, desktop, file-transfer and preview rows.
+	// The prune only removes rows that ended at least a day ago and never
+	// writes a fenced record; machine_id is kept as text, not as lineage.
+	"session_record_tombstones": "pruned session records; immutable, no machine lineage foreign key",
+	// Publication restore failure counts (0089, SNP-56 (a)) are a node's
+	// typed diagnostic of its own failed import. The only writer calls
+	// rebootUnfenced, and the abort a terminal count requests is a
+	// publication_restore_aborts row, which 0084 fences.
+	"publication_restore_failures": "typed failure count of an unstarted publication restore; the abort it requests is fenced by 0084",
+	// Revoke checkpoint hold records (0090, CKP-104) count, at a node's
+	// revoke, the holds that revoke leaves charged: node scoped, immutable,
+	// and they release nothing.
+	"node_revoke_checkpoint_holds": "checkpoint holds left charged by a node revoke; node scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
@@ -192,7 +214,7 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal'-'suspend_failure'-'suspend_failure_recorded_at'-'suspend_probe'-'suspend_observation')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw

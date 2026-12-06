@@ -2,10 +2,11 @@
 
 Status: DRAFT. CKP-02 slices T0–T2 of the
 [failed-installation teardown design](../design/failed-installation-teardown.md).
-**This command changes nothing on the host.** No product command applies a teardown
-plan yet. Apply and verify are slice T3. Until then, take a node out of service as
-[uninstall and teardown](uninstall.md) describes. The plan only tells you which
-objects a teardown would act on and why.
+**This command changes nothing on the host.** Slice T3 adds
+[teardown apply and verify](node-teardown-apply.md), which apply a reviewed plan
+**in lab drills only** until human question Q4 is decided. On production nodes, take
+a node out of service as [uninstall and teardown](uninstall.md) describes. The plan
+tells you which objects a teardown acts on and why.
 
 ## What it does
 
@@ -63,7 +64,8 @@ stdout is one JSON report with digests and counts, never object contents:
 {"status": "planned", "output": "/root/teardown-plan.json",
  "plan_sha256": "<sha256 of the file>", "digest": "<canonical digest>",
  "applicable": true, "shape": "intent_only", "enrollment": "never_enrolled",
- "objects": 31, "actions": 2, "unattributed": 0, "scope": "read_only_plan_t1_t2"}
+ "objects": 31, "actions": 2, "unattributed": 0, "cp_binding": "unbound",
+ "scope": "drained_archive_t3_lab_only"}
 ```
 
 | `status` | Meaning |
@@ -85,12 +87,20 @@ observed but not bound.
 - `cp`: `enrolled` (with `node_id`) needs typed workload teardown first, then a
   decision record. `never_enrolled` (no node identity) needs the unredeemed ticket
   cancelled: `vmctl user enrollment-ticket-cancel --reason withdrawn`
-  ([nodes](nodes.md)). `binding` is always `unbound` in this revision.
+  ([nodes](nodes.md)). `binding` is `unbound` without `--decision`. With a reviewed
+  decision record (see [apply](node-teardown-apply.md#1-before-you-start)) it is
+  `decision_record` or `ticket_cancellation_record`. The record's SHA-256, the
+  cancelled ticket, `verification: cp_unverified` and `use: lab_drill` are then bound.
+  A record for another host, plan or enrollment shape refuses the plan
+  (`decision_mismatch`). A record for any use other than `lab_drill` is refused
+  (`decision_production_use_refused`).
 - `objects[]`: every classified object with class, evidence, `present` or
   `not_created`, disposition and identity.
-- `actions[]`: the apply order of design §3.4. Unit stops come first, then the
-  forwarding rollback, then `reset_failed`, then archives with the install journal
-  last, then `daemon_reload`. **Nothing executes them yet.**
+- `actions[]`: the apply order of design §3.4. Node and helper stops come first,
+  then their `reset_failed`, then `verify_stopped` (the helper cgroup is unpopulated
+  and its runtime directory is gone), then the forwarding rollback, the network
+  oneshot stop and its `reset_failed`, then archives with the install journal last,
+  then `daemon_reload`. [`teardown-apply`](node-teardown-apply.md) executes them.
 - `retained[]`: kept on purpose. This is the `agents-cloud` account (the installer only
   verifies it, Q3) and an attributed workspace (data retention, Q1).
 - `unattributed[]`: the objects that block the plan.
@@ -102,7 +112,8 @@ Whole-plan refusals: `no_installation`, `invalid_install_plan`,
 journal entry is extra, missing, a symlink or FIFO, the wrong owner or mode, or
 does not decode exactly), `upgrade_journal_unsupported` (`service-upgrade/` until
 INS-01 U3), `host_changed`, `unsafe_data_directory`, `installer_lock_busy`,
-`unit_state_unavailable`, `observation_failed`, `invalid_inventory_request`.
+`unit_state_unavailable`, `observation_failed`, `invalid_inventory_request`,
+`invalid_decision`, `decision_mismatch`, `decision_production_use_refused`.
 The command itself also refuses with `invalid_arguments`, `root_required`,
 `unsafe_install_plan` (the `--install-plan` file fails the protected-file rules
 above) and `unsafe_output` (the `--output` path fails its rules, or the file
@@ -119,7 +130,9 @@ is gone or changed), `unsafe_ancestor`, `foreign_enable_link`,
 `kernel_object_requires_t4`, `unplanned_cgroup`, `workspace_profile_unavailable`,
 `workspace_overlaps_installation`, `runtime_not_drained`,
 `checkpoint_dependency`, `drain_unverified`, `inventory_request_required`,
-`inventory_request_mismatch`, `inventory_refused`, `workspace_bound`, and the inventory reader's own
+`inventory_request_mismatch`, `inventory_refused`, `reboot_registration_v3_unsupported` (a
+version 3 inventory request, refused by the reader before any root access; multi-generation
+reboot contract §7 step 2), `workspace_bound`, and the inventory reader's own
 family reasons (`unsupported_family`, `unsupported_root_context`,
 `deleted_owner_history`, …).
 

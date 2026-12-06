@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 var ErrProvisionConflict = errors.New("provisioning request conflicts with current state")
@@ -151,6 +153,8 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 		return zero, e
 	}
 	result := ProvisionReceipt{ID: id, Action: action, UserID: p.UserID, ProjectID: p.ProjectID, Role: p.Role}
+	var previousRole string
+	var sessions int64
 	switch action {
 	case "user.create":
 		result.UserID, e = identifier()
@@ -185,7 +189,7 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 			return zero, e
 		}
 	case "user.disable":
-		if e = disableProvisionUser(ctx, tx, p.UserID); e != nil {
+		if sessions, e = disableProvisionUser(ctx, tx, p.UserID); e != nil {
 			return zero, e
 		}
 	default:
@@ -221,6 +225,11 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 				return zero, ErrProvisionConflict
 			}
 		}
+		// The previous role is read under the project lock taken above,
+		// which every membership mutation takes first.
+		if e = tx.QueryRowContext(ctx, `SELECT role FROM project_memberships WHERE project_id=$1 AND user_id=$2 FOR UPDATE`, p.ProjectID, p.UserID).Scan(&previousRole); e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return zero, e
+		}
 		if action == "member.set" {
 			_, e = tx.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, p.ProjectID, p.UserID, p.Role)
 		} else {
@@ -238,7 +247,36 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 	if e != nil {
 		return zero, e
 	}
-	return result, tx.Commit()
+	events := []audit.Event{provisionEvent(actor, id, action, result, previousRole)}
+	if action == "user.disable" {
+		// The disable revokes every session of the account (SEC-07,
+		// design §2.2): a second event in the same call, with the number of
+		// sessions this disable revoked.
+		events = append(events, audit.Admin(actor, "auth.session.revoke_all", audit.OutcomeSucceeded).Operation(id).Target("", result.UserID).With("sessions_revoked", sessions))
+	}
+	return result, audit.RecordAndCommit(ctx, tx, events...)
+}
+
+// provisionEvent is the audit event of one committed provisioning change
+// (audit design §2.2). It names IDs only: the email of user.create and the
+// project name are tenant strings that wait for the subject side table
+// (§2.3 rule 3, §4.4). The operation is the provisioning receipt.
+func provisionEvent(actor, operation, action string, r ProvisionReceipt, previousRole string) audit.Event {
+	e := audit.Admin(actor, action, audit.OutcomeSucceeded).Operation(operation)
+	switch action {
+	case "user.create", "user.disable":
+		return e.Target("", r.UserID)
+	case "project.create":
+		return e.Target(r.ProjectID, r.ProjectID).With("owner_id", r.UserID)
+	case "member.set":
+		e = e.Target(r.ProjectID, r.ProjectID+"/"+r.UserID).With("role", r.Role)
+	default:
+		e = e.Target(r.ProjectID, r.ProjectID+"/"+r.UserID)
+	}
+	if previousRole != "" {
+		e = e.With("previous_role", previousRole)
+	}
+	return e
 }
 
 // disableProvisionUser disables an ordinary account and revokes every one of
@@ -250,31 +288,34 @@ func (s *Service) Provision(ctx context.Context, token, key, action string, p Pr
 // last-owner removal. Disabling an already-disabled account still revokes any
 // remaining session and records a receipt. Memberships and OIDC mappings are
 // kept so the change is auditable; disabled accounts cannot log in.
-func disableProvisionUser(ctx context.Context, tx *sql.Tx, id string) error {
+func disableProvisionUser(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
 	var admin bool
 	e := tx.QueryRowContext(ctx, `SELECT platform_admin FROM auth_users WHERE id=$1 FOR UPDATE`, id).Scan(&admin)
 	if errors.Is(e, sql.ErrNoRows) {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	if e != nil {
-		return e
+		return 0, e
 	}
 	if admin {
-		return ErrProvisionConflict
+		return 0, ErrProvisionConflict
 	}
 	var sole bool
 	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_memberships m WHERE m.user_id=$1 AND m.role='owner' AND NOT EXISTS(SELECT 1 FROM project_memberships o JOIN auth_users u ON u.id=o.user_id WHERE o.project_id=m.project_id AND o.role='owner' AND o.user_id<>$1 AND u.disabled_at IS NULL))`, id).Scan(&sole)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	if sole {
-		return ErrProvisionConflict
+		return 0, ErrProvisionConflict
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE auth_users SET disabled_at=COALESCE(disabled_at,clock_timestamp()) WHERE id=$1`, id); e != nil {
-		return e
+		return 0, e
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1`, id)
-	return e
+	revoked, e := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND revoked_at IS NULL`, id)
+	if e != nil {
+		return 0, e
+	}
+	return revoked.RowsAffected()
 }
 func enabledProvisionUser(ctx context.Context, tx *sql.Tx, id string) error {
 	var found string

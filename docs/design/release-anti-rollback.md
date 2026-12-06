@@ -1,8 +1,14 @@
 # Release anti-rollback (design, REL-05)
 
-Status: **Proposed.** This is a design only. No code, migration, wire format, record or
-on-disk format has changed. Decisions that belong to the human owner are in §6, and every
+Status: **Proposed.** Decisions that belong to the human owner are in §6, and every
 section that depends on one is marked **HUMAN**.
+
+Implementation: slices A0–A3 (§4), which need no decision, are implemented in
+[#751](https://github.com/ccycv/agents-cloud/pull/751), report only. `compat.json` version
+2, `internal/securityepoch`, the build epoch check and `--min-security-epoch` (A1); the node
+`security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0083, the
+start raise, the gauges and the diagnostics field (A3). No start refuses yet: that is A4,
+which needs Q2. The `path:line` citations below still refer to the base commit named here.
 
 Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
 citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744).
@@ -41,18 +47,18 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F2 | The verifier requires the operator's expected version, OS and arch, and refuses a manifest that names another. A mirror cannot swap v1.2 in for a requested v1.4. It also cannot relabel a format-2 manifest as format 1 under the same signature. | `internal/release/manifest.go:51`, `internal/release/archive.go:52`, `internal/release/sbom_test.go:295` |
 | F3 | An older signed release verifies when it is named explicitly. There is no freshness or anti-rollback guarantee. | `docs/signed-release-archives.md:19`, `docs/supported-versions.md:27` |
 | F4 | `compat.json` version 1 is a signed manifest entry with no epoch field. The strict reader accepts only version 1 and the canonical bytes, and refuses any unknown field. | `internal/release/compat.go:33-45`, `:54`, `:92-106` |
-| F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:57-61`, `docs/design/node-service-upgrade.md:703-708` |
+| F5 | `node_rollback_floor` is a data-compatibility floor ("reads every byte this release writes"). It may not be newer than the release itself. | `internal/release/compat.go:91-95`, `docs/design/node-service-upgrade.md:703-708` |
 | F6 | The INS-01 floor rule: a downgrade target must be at or above the floor of every release that has run since the target last ran. The floors come from the installed chain's receipts, never from the target. Only the node enforces it. | `docs/design/node-service-upgrade.md:421-427`, `:703-708` |
 | F7 | INS-01's anti-rollback is node-local in `upgrade-plan`, and leaves `release verify` unchanged. | `docs/design/node-service-upgrade.md:719-724` |
-| F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:57-65`, `docs/design/node-service-upgrade.md:716-717` |
+| F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/vmctl/release.go:80-88`, `docs/design/node-service-upgrade.md:716-717` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:769-775` |
-| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:249`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:92` |
-| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:102`, `migrations/migrate.go:409-413`, `docs/operator/upgrade.md:190-195` |
-| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:199-204` |
+| F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:101` |
+| F11 | The CP applies migrations at start, and a binary refuses a database with a migration it does not know. That is the only downgrade guard today. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:460-464`, `docs/operator/upgrade.md:190-195` |
+| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:206-211` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:61-71`, `:290` |
-| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:424`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:369` |
+| F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:424`, `internal/nodeclient/revocation.go:37-41`, `internal/nodeclient/client.go:374` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/hostruntime/artifacts.go:8`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:146-152` |
-| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:635` |
+| F16 | INS-01 slices U2 (CP authorization) and U3 (`upgrade-plan`, `upgrade-apply`) are not built. | `docs/security/findings-register.md:661` |
 
 ## 2. Threat and constraints
 
@@ -99,7 +105,7 @@ interlock against mistakes and misdirection, not a boundary against root.
   canonical bytes of version 1 or 2. A version 1 record and a release without a record both mean
   epoch 0. An older verifier refuses a version 2 record (F4). That does no harm, because each
   release is verified with its own authenticated `vmctl` companion
-  (`docs/signed-release-archives.md:69-71`).
+  (`docs/signed-release-archives.md:74-76`).
 - **Why an integer and not a version.** A fix backported to an older line (v1.3.5 and v1.4.1)
   carries the same epoch. A version floor would wrongly refuse v1.3.5.
 - **Meaning.** Epoch 0 until the first security bump, so introducing the mechanism changes
@@ -155,7 +161,7 @@ The floor is the highest epoch that has run.
   lowering function (§3.3).
 - In the `migrations.Apply` transaction, after the schema check, the CP refuses to start if
   its compiled epoch is below the row (`below_security_floor`). If its epoch is higher, it
-  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:99`), so it
+  raises the row. `vmctl bootstrap` applies migrations too (`cmd/vmctl/main.go:117`), so it
   makes the same check.
 - Every CP binary older than this migration already refuses the database by F11. That covers
   C4 for pre-mechanism releases.
@@ -208,7 +214,7 @@ Nothing lowers the floor implicitly. The proposed override:
   (#682, #726). The floor row is ordinary data in the backup, so a restore brings back the
   floor at backup time. A `pg_dump` archive loads table data before it creates
   triggers, so the "only rises" trigger does not block the restore. A backup taken with the
-  current release before an upgrade (`docs/operator/upgrade.md:199-203`) therefore holds
+  current release before an upgrade (`docs/operator/upgrade.md:206-210`) therefore holds
   the lower floor, and a DR restore of it runs the older CP, as today. Starting a newer CP on the
   restored database raises the row again. A fenced restore also revokes every node and
   writes fresh authority keys (K1, #698), so every node re-enrolls and starts at floor 0
@@ -279,7 +285,7 @@ Each slice is its own reviewed PR. A0–A3 need no human decision.
 - **REV_S3 (`internal/revs3frozen`).** No change. A REV_S3 node reports no epoch, and a
   REV_S3 CP ignores the new capability.
 - **Older verifiers.** They refuse a version 2 record, which is acceptable (§3.1). The pinned
-  `scripts/release/verify-bootstrap.py` does not parse `compat.json`, so it is unaffected.
+  `scripts/release/verify-bootstrap.py` and its successor `verify-bootstrap-v3.py` do not parse `compat.json`, so they are unaffected.
 - **Fresh install.** Byte-identical without the new pin (F13).
 - **Migrations.** Next free number at implementation time. Nothing is reserved here.
 

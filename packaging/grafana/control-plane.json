@@ -1617,7 +1617,7 @@
     {
       "id": 37,
       "type": "timeseries",
-      "title": "Publication tombstones and refused cancellations",
+      "title": "Publication tombstones, refused cancellations and credential rotation due",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1652,6 +1652,15 @@
           },
           "expr": "sum by (reason) (agents_cloud_publication_cancellations_refused{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
           "legendFormat": "refused {{reason}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(agents_cloud_publication_credential_rotation_due{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "credential rotation due"
         }
       ],
       "options": {
@@ -2207,6 +2216,381 @@
       "description": "reload failing: AgentsCloudPreviewCertificateReloadFailing at 1 (changed files refused, the old pair is still served). not after: the served certificate's expiry. last load: startup or the last accepted reload. last refusal: 1970 when nothing was refused since startup.",
       "options": {
         "showHeader": true
+      }
+    },
+    {
+      "id": 56,
+      "type": "timeseries",
+      "title": "Release security floor",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 135
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(agents_cloud_release_security_floor{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "floor"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(agents_cloud_release_security_epoch{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "compiled epoch {{instance}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max(agents_cloud_nodes_below_security_floor{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "nodes below floor"
+        }
+      ],
+      "description": "REL-05, report only: the control plane's release security floor, the epoch compiled into each control plane, and non-revoked nodes below the floor (an unknown epoch counts as 0). Nothing refuses yet.",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 57,
+      "type": "timeseries",
+      "title": "Nodes by security epoch",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 135
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (state) (agents_cloud_nodes_security_epoch{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "{{state}}"
+        }
+      ],
+      "description": "REL-05: non-revoked nodes by their reported security epoch against the control-plane floor; unknown is no report (REV_S3-era agent) or one that does not parse.",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 52,
+      "type": "row",
+      "title": "Database retention (OPS-12)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 143
+      },
+      "panels": []
+    },
+    {
+      "id": 53,
+      "type": "timeseries",
+      "title": "Unpruned table size",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 144
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_database_table_bytes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{table}} {{instance}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_outbox_alert_table_bytes{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "outbox alert threshold {{instance}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "pg_total_relation_size (heap, indexes, TOAST) of outbox_events and machine_runtime_observations, which nothing prunes yet. The threshold line is outbox_alert_table_bytes (AgentsCloudOutboxTableLarge); it is absent while unset, and so is the alert."
+    },
+    {
+      "id": 54,
+      "type": "timeseries",
+      "title": "Unpruned table rows (planner estimate)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 144
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_database_table_rows_estimated{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{table}} {{instance}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "pg_class.reltuples, updated by ANALYZE and autoanalyze, not a count. Absent before a table's first ANALYZE. The growth rate is about one row per running machine per runtime report in each table."
+    },
+    {
+      "id": 55,
+      "type": "timeseries",
+      "title": "Row estimate age",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 144
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_database_table_stats_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "{{table}} {{instance}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Seconds since the last ANALYZE or autoanalyze of the table: how old the row estimate is. Absent when never analyzed."
+    },
+    {
+      "id": 58,
+      "type": "timeseries",
+      "title": "Suspends unsettled",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 152
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_checkpoint_suspending_oldest_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} / 60",
+          "legendFormat": "oldest suspending (minutes)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_checkpoint_suspend_failures_recorded{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "typed suspend failures"
+        }
+      ],
+      "description": "AgentsCloudCheckpointSuspendUnsettled",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 59,
+      "type": "timeseries",
+      "title": "Publication restores failed terminally",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 152
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (class) (agents_cloud_publication_restore_failures_terminal_recent{job=\"agents-cloud-control-plane\", instance=~\"$instance\"})",
+          "legendFormat": "terminal {{class}} (last hour)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_publication_restore_terminal_unreleased{job=\"agents-cloud-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "terminal, release pending"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds{job=\"agents-cloud-control-plane\", instance=~\"$instance\"} / 60",
+          "legendFormat": "oldest release pending (minutes)"
+        }
+      ],
+      "description": "AgentsCloudPublicationRestoreFailedTerminally, AgentsCloudPublicationRestoreReleaseStuck",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     }
   ]

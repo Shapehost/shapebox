@@ -275,56 +275,17 @@ func copyInstallation(in *Installation) *Installation {
 	return &out
 }
 
-// TestM5CurrentIsTheW2pInstallation: the r4 command binds the W2′
-// reinstall, and --abandon binds its W5 shape (runbook M-B). The first
-// install and its abandon derivation stay the records M-A ran with: same
-// name, stage, database, node and pending set as before.
-func TestM5CurrentIsTheW2pInstallation(t *testing.T) {
-	if CurrentM5 != InstallM520261122 || CurrentM5Abandon != InstallM5W5Abandon {
-		t.Fatal("r4 binds the W2′ reinstall, and --abandon binds its W5 shape")
-	}
-	if w := InstallM5W5Abandon; w.Name != CurrentM5.Name || w.Stage != CurrentM5.Stage || w.DatabaseName != CurrentM5.DatabaseName || w.ReservedNodeID != CurrentM5.ReservedNodeID ||
-		w.M5.Abandon == nil || w.M5.Abandon.Name != "w5-i2" || w.M5.HandoffReceiptSHA256 != CurrentM5.M5.HandoffReceiptSHA256 {
-		t.Fatal("the W5 abandon binding is not the W2′ installation")
-	}
-	in := CurrentM5
-	if in.Name != "m5-20261122" || in.Stage != "/opt/agents-cloud-lab/m5-teardown-20261122" || in.ReservedNodeID != "4f11d9de8b85b2f0cf620a6014facd66" ||
-		in.DatabaseName != "ac_m5_77b353e6872a" || in.DatabaseRole != "ac_m5_0e7cff70c615" || in.M5.Abandon != nil {
-		t.Fatalf("current M5 installation %+v", in)
-	}
-	useInstall(t, in)
-	for i, want := range []string{"/etc/.agents-cloud-recovery-m5-20261122", "/opt/.agents-cloud-recovery-m5-20261122",
-		"/var/lib/.agents-cloud-recovery-m5-20261122", "/var/lib/agents-cloud/.recovery-m5-20261122"} {
-		if Anchors[i] != want {
-			t.Fatalf("anchor %d: %s", i, Anchors[i])
-		}
-	}
-	// The records M-A ran with are unchanged (their r4 bindings and the
-	// purge's part L read them).
-	old := InstallM520261120
-	if old.Name != "m5-20261120" || old.Stage != "/opt/agents-cloud-lab/m5-teardown-20261120" || old.ReservedNodeID != "d4d897aca240313ebe2c3c7a0cba4947" ||
-		old.DatabaseName != "ac_m5_bb603515607b" || old.ToolSHA256 != "273c19d54d901aacd29976558852251e2fbe75d37c37bad07a6d04bdaaa604a3" ||
-		len(old.M5.Pending) != 10 || old.M5.Transition != m5SuccessTransition {
-		t.Fatalf("the first install's record changed: %+v", old)
-	}
-	a := InstallM5W3cAbandon
-	if a.Name != old.Name || a.Stage != old.Stage || a.DatabaseName != old.DatabaseName || a.M5.Abandon == nil || a.M5.Abandon.Name != "w3c-f4" {
-		t.Fatal("the abandon record is not the first install's")
-	}
-	for _, other := range []*Installation{old, a} {
-		if in.Name == other.Name || in.Stage == other.Stage || in.DatabaseName == other.DatabaseName || in.ReservedNodeID == other.ReservedNodeID || in.ToolDir == other.ToolDir {
-			t.Fatal("the W2′ installation shares an identity with the first install")
-		}
-	}
-}
-
 // TestM5PayloadsNameTheStageOnlyOncePinned: the G10 payloads (pinned bytes)
-// name one stage and one set of anchors. The W2′ installation's are new
-// (m5-20261122), and the first install's (m5-20261120) were M-A's. While
-// both CurrentM5 and its abandon binding are pending the payloads stay on
-// the M-A stage; once either has nothing pending (the M-B abandon binding
-// since the M-B PR) they must name CurrentM5's stage and anchors and no
-// longer the first install's.
+// name one stage, one set of anchors and one boot: those of the binding a
+// reviewed pin last staged r4 for. Each installation's are its own (M-A's
+// m5-20261120, M-B's m5-20261122, the W2″ install's m5-20261127, the W2‴
+// install's m5-20261130, the W2⁗ install's m5-20261204). While CurrentM5 has
+// values pending, the payloads stay on the abandon binding the last abandon
+// teardown ran with (CurrentM5Abandon, M-D's since its pins; it has nothing
+// pending); once CurrentM5 has
+// nothing pending, the r4 pin PR has moved them to CurrentM5's names and boot
+// (runbook M.0, r4 pin PR checklist): since the W6 r4 pin PR (REV_S5 step 13)
+// the W2⁗ install's m5-20261204 and boot 629495c4….
 func TestM5PayloadsNameTheStageOnlyOncePinned(t *testing.T) {
 	read := func(n string) string {
 		b, err := os.ReadFile("../../scripts/lab/m5_lab02/" + n)
@@ -350,20 +311,19 @@ func TestM5PayloadsNameTheStageOnlyOncePinned(t *testing.T) {
 		}
 		return true
 	}
-	cur, old := names(CurrentM5), names(InstallM520261120)
-	// The M-B abandon binding of the W2′ install has nothing pending, so the
-	// payloads already name the W2′ stage and anchors (M-B runs with them),
-	// although CurrentM5's own W5 counts stay pending for good.
-	if len(CurrentM5.M5.Pending) != 0 && len(CurrentM5Abandon.M5.Pending) != 0 {
-		if !all(old, true) || !all(cur, false) {
-			t.Fatalf("while CurrentM5 is pending the payloads stay as pinned (M-A's stage): first install %v, W2′ %v", old, cur)
+	pinned := CurrentM5
+	if len(CurrentM5.M5.Pending) != 0 {
+		if len(CurrentM5Abandon.M5.Pending) != 0 {
+			t.Fatal("while CurrentM5 is pending the payloads name the abandon binding, which must have nothing pending")
 		}
-		return
+		pinned = CurrentM5Abandon
 	}
-	if CurrentM5Abandon.Stage != CurrentM5.Stage || CurrentM5Abandon.Name != CurrentM5.Name {
-		t.Fatal("the abandon binding and CurrentM5 name different stages")
+	for _, in := range []*Installation{InstallM520261120, InstallM520261122, InstallM520261127, InstallM520261130, InstallM520261204} {
+		if want := in.Stage == pinned.Stage; !all(names(in), want) {
+			t.Fatalf("the payloads must name exactly %s (%s): %s %v", pinned.Stage, pinned.Name, in.Name, names(in))
+		}
 	}
-	if !all(cur, true) || !all(old, false) {
-		t.Fatalf("the payloads must name %s and %s: W2′ %v, first install %v", CurrentM5.Stage, CurrentM5.Name, cur, old)
+	if !strings.Contains(run, "\nBOOT="+pinned.BootID+"\n") {
+		t.Fatalf("teardown-run.sh must bind the boot of %s (%s)", pinned.Name, pinned.BootID)
 	}
 }

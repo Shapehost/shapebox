@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // CancelPublication releases undispatched admissions synchronously. Dispatched
@@ -92,7 +94,9 @@ func (s *Store) CancelPublication(ctx context.Context, actor, project, publicati
 		if e != nil {
 			return empty, false, e
 		}
-		return p, false, tx.Commit()
+		// Dispatched: the node drains the export, so the cancel is admitted
+		// here and completes on its receipt.
+		return p, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.cancel", audit.OutcomeAccepted).Target(project, publication).Operation(op).With("publication_operation_id", p.OperationID))
 	}
 	p.State = "canceled"
 	p.CanceledAt = &now
@@ -150,5 +154,5 @@ func (s *Store) CancelPublication(ctx context.Context, actor, project, publicati
 	if e = snapshotCompleteOperation(ctx, tx, op, result, resultHash[:]); e != nil {
 		return empty, false, e
 	}
-	return p, false, tx.Commit()
+	return p, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "publication.cancel", audit.OutcomeSucceeded).Target(project, publication).Operation(op).With("publication_operation_id", p.OperationID))
 }

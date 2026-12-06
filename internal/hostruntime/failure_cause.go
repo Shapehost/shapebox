@@ -20,7 +20,9 @@ const MaxFailureCauseMessage = 96
 // (CKP-12). It crosses the helper → node-agent → control-plane path, so every
 // field is built from host code only:
 //
-//   - Stage, Class and Probe are the fixed enums of CheckpointResumeDiagnostic.
+//   - Stage, Class and Probe are the fixed enums of CheckpointResumeDiagnostic,
+//     plus the transition stages, the suspend stages (suspendFailureStages)
+//     and the suspend class "intent_retained" (CKP-105 follow-up S1).
 //   - Errno is a kernel error number found in the error chain, ErrnoName its
 //     symbolic name from the x/sys table.
 //   - Message joins host-authored detail strings (withHostDetail), the program
@@ -52,10 +54,14 @@ func (c FailureCause) Valid() bool {
 	if c.Version != FailureCauseVersion {
 		return false
 	}
-	if !resumeDiagnosticStages[c.Stage] && !transitionResumeStages[c.Stage] && c.Stage != "unknown" && c.Stage != "response_validation" {
+	if !resumeDiagnosticStages[c.Stage] && !transitionResumeStages[c.Stage] && !suspendFailureStages[c.Stage] && c.Stage != "unknown" && c.Stage != "response_validation" {
 		return false
 	}
-	if !resumeDiagnosticClasses[c.Class] && c.Class != "invalid_result" {
+	if !resumeDiagnosticClasses[c.Class] && c.Class != "invalid_result" && c.Class != SuspendIntentRetainedClass {
+		return false
+	}
+	// The intent_retained refusal happens before any suspend step runs.
+	if c.Class == SuspendIntentRetainedClass && c.Stage != "unknown" {
 		return false
 	}
 	if c.Probe != "" && (c.Stage != "network_probe" || !resumeDiagnosticProbes[c.Probe]) {
@@ -94,6 +100,31 @@ func CheckpointResumeFailureCause(err error) FailureCause {
 	}
 	stage, class, probe := CheckpointResumeDiagnostic(err)
 	return failureCauseDetails(err, FailureCause{Version: FailureCauseVersion, Stage: stage, Class: class, Probe: probe})
+}
+
+// CheckpointSuspendFailureCause projects a failed Suspend onto a
+// FailureCause for the helper's diagnostic log and the suspend 409's cause
+// header. Stage is the suspend step after the intent that failed
+// (suspendFailureStages, from CheckpointSuspendFailure), or "unknown" for a
+// refusal before the intent. Class is ErrSuspendIntentRetained's
+// "intent_retained" or the resume diagnostic class; Errno and the
+// host-authored Message (for example "checkpoint snapshot create") add
+// detail. err == nil with an invalid result is the helper's
+// response_validation case.
+func CheckpointSuspendFailureCause(err error) FailureCause {
+	if err == nil {
+		return FailureCause{Version: FailureCauseVersion, Stage: "response_validation", Class: "invalid_result"}
+	}
+	_, class, _ := CheckpointResumeDiagnostic(err)
+	stage := "unknown"
+	var failure *CheckpointSuspendFailure
+	if errors.As(err, &failure) && failure != nil && suspendFailureStages[failure.Stage] {
+		stage = failure.Stage
+	}
+	if errors.Is(err, ErrSuspendIntentRetained) {
+		stage, class = "unknown", SuspendIntentRetainedClass
+	}
+	return failureCauseDetails(err, FailureCause{Version: FailureCauseVersion, Stage: stage, Class: class})
 }
 
 // TransitionResumeFailureCause projects a failed transition resume

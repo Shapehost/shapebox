@@ -45,6 +45,10 @@ rendered them.
    `packaging/grafana/` (file provisioning or import) and pick the
    Prometheus data source in each dashboard's `datasource` variable. They pin
    the same job names as the rules.
+6. Optionally set `outbox_alert_table_bytes` in the control-plane
+   configuration to turn on
+   [AgentsCloudOutboxTableLarge](#agentscloudoutboxtablelarge). It has no
+   default, and the rule stays silent while it is unset.
 
 ```yaml
 # prometheus.yml (central server)
@@ -217,14 +221,18 @@ snapshot keep working; every API mutation and node receipt fails, and
 
 A control-plane background loop (`exec_private_purge`,
 `exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
-`metrics_snapshot`) keeps failing. Errors are never logged verbatim; the
-journal shows the fixed line for the loop (for example `Metrics snapshot
-deferred`).
+`session_record_retention`, `metrics_snapshot`) keeps failing. Errors are
+never logged verbatim; the journal shows the fixed line for the loop (for
+example `Metrics snapshot deferred`).
 
 1. If `loop="metrics_snapshot"`, treat it as
    [AgentsCloudDatabaseSnapshotStale](#agentsclouddatabasesnapshotstale).
 2. Otherwise check the database the same way. A purge loop that keeps
    failing leaves expired private exec or file payloads in place longer.
+3. If `loop="session_record_retention"` (journal line `Session record
+   retention deferred`), deleted machines' open file transfers keep counting
+   against their project and node, and ended records are not pruned. See
+   [session record retention](../session-record-retention.md#troubleshooting).
 
 ### AgentsCloudAPIErrorRateHigh
 
@@ -240,6 +248,37 @@ class, status and correlation fields
 3. If the database is the cause, `AgentsCloudDatabaseSnapshotStale` usually
    fires too. Otherwise keep a diagnostics bundle and the journal range for
    the report.
+
+### AgentsCloudOutboxTableLarge
+
+**Opt-in.** This alert fires only after you set `outbox_alert_table_bytes`
+(bytes, 1 MiB to 64 TiB) in the control-plane configuration and restart the
+control plane. Without it the threshold gauge
+`agents_cloud_outbox_alert_table_bytes` is NaN and the rule never fires. The
+product sets no default: the right size depends on the database host and
+the number of running machines
+([OPS-12](../security/findings-register.md#ops-12), design Q5).
+
+`outbox_events` (with its indexes and TOAST) has been larger than that
+threshold for an hour. The table grows on every operation and on every
+runtime report of a running machine, and nothing prunes it yet. A large
+table is not a fault in itself: the
+[outbox design](../design/outbox-retention.md) explains what the rows are
+and why none is deleted today.
+
+1. Look at the **Database retention** row of the control-plane dashboard:
+   `agents_cloud_database_table_bytes` for both `outbox_events` and
+   `machine_runtime_observations`, which grows at least as fast, and the
+   free space of the PostgreSQL volume.
+2. Plan space for both tables, or raise the threshold to a size you have
+   planned for. **Do not delete rows by hand.** The `operation.requested` and
+   `operation.transitioned` rows are the operation event history and the
+   stored node commands, so deleting them breaks event replay (409
+   `event_history_unavailable`) and refuses node delivery and checkpoint
+   recovery. Runtime observation rows are read by replay and recovery too.
+3. `VACUUM` does not shrink the table, because no rows are deleted.
+   Retention of the runtime rows is a decision that is still open (OPS-12
+   slice O3, D-06).
 
 ### Metrics series refused
 
@@ -377,14 +416,16 @@ slice K0 of the [authority-key rotation design](../design/authority-key-rotation
 The control plane also logs `Warning: node CA … expires in N days` at startup
 when under 60 days remain.
 
-Why it matters: `vmctl node-ca-init` makes the node CA valid for **one year**,
-and nothing renews it. One hour before it expires the issuer refuses every
+Why it matters: `vmctl node-ca-init` makes the node CA valid for **three
+years** by default (`--validity-years` 1 to 3; a CA made before the OPS-05 K3
+lifetime change of 2026-12-05 lasts **one year** and keeps that date), and
+nothing renews it. One hour before it expires the issuer refuses every
 node certificate (see
 [AgentsCloudNodeCACannotIssue](#agentscloudnodecacannotissue)). From then on
 enrollment, certificate rotation and expired-certificate recovery fail, and
 every node is refused as its one-hour certificate runs out. A takeover
 restore keeps the source's CA, and with it the source's expiry date. A fenced
-restore gives the target a new one-year CA (OPS-05 K1).
+restore gives the target a new CA (OPS-05 K1), three years by default.
 
 1. Confirm the date on the control-plane host:
    `openssl x509 -noout -enddate -in NODE_CA_CERT_FILE` (the
@@ -400,9 +441,9 @@ restore gives the target a new one-year CA (OPS-05 K1).
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:387-388`). A node that keeps the old file
+   (`internal/nodeclient/client.go:392-393`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:710-713`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:715-718`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
@@ -459,7 +500,8 @@ node CA … cannot cover a node certificate` at startup in this state.
    extends it. Expired-certificate recovery needs a valid CA too
    ([expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery)).
    The way back is the re-enrollment of every node under a new CA
-   ([node CA replacement](node-ca-replacement.md), not drilled). Once
+   ([node CA replacement](node-ca-replacement.md); drilled in a container, not on
+   installed hosts). Once
    a node's certificate has expired it cannot receive the typed teardown.
    Revoking it still works (a control-plane action), but its machines,
    checkpoints and holds then stay on the control plane with no typed way to
@@ -636,6 +678,71 @@ corrected retirement can be admitted.
    and escalate: the only exit is the installation teardown (CKP-103
    remainder); silence the alert with an expiry once escalated.
 
+### AgentsCloudCheckpointSuspendUnsettled
+
+A checkpoint has stayed `suspending` for over five minutes
+([CKP-105](../security/findings-register.md#ckp-105)). A suspend grant lasts
+at most 30 seconds, so the suspend has failed: every failure after the
+helper's durable suspend intent keeps the intent, the guest may be **paused**,
+and every retry refuses with the cause class `intent_retained`. The product
+has no recovery for this yet
+([post-Pause recovery design](../design/checkpoint-post-pause-recovery.md),
+slices S2–S5). Nothing retries it and every hold stays charged.
+
+1. Read the typed failure: `suspend_failure` (stage and class) in
+   `vmctl user checkpoint --checkpoint <id>`; the full cause (errno and
+   bounded message) in the control plane's `machine_checkpoints.suspend_failure`
+   record; the node journal's `checkpoint_suspend_failure_cause` event; and
+   the helper journal's `checkpoint_suspend_failure` event, whose `stage` is
+   one of `pre_pause`, `pause`, `paused_check`, `outputs_absent`,
+   `snapshot_create`, `copy`, `final_paused`, `network`, `publish`, `exit` or
+   `receipt`. The node's runtime lookup now names the state
+   (`runtime suspend unsettled: checkpoint … stage … class …`) instead of
+   `helper probe rejected`.
+2. Do not restart the helper to "unstick" it: the VMM dies with the helper
+   (the guest's RAM is lost) and the case becomes owner-lost.
+3. Since slice S2 a node that advertises `checkpoint_suspend_recovery` asks
+   for a read-only probe once the failure is recorded. Its class shows as
+   `suspend_observation` in `vmctl user checkpoint`; the node journal logs
+   `checkpoint_suspend_recovery_probe` with the outcome and class, and the
+   helper journal the same event. `running_unpublished` and
+   `paused_unpublished` stay `suspending` (the abort, slices S3–S4, is not
+   built yet); every other class moves the checkpoint to
+   `suspend_recovery_required` (see below).
+4. Record the evidence and escalate. Until the abort ships, the only exits
+   are the ones the [design](../design/checkpoint-post-pause-recovery.md)
+   lists for W3″ (installation teardown); silence the alert with an expiry
+   once escalated.
+
+### AgentsCloudCheckpointSuspendRecoveryRequired
+
+A checkpoint is `suspend_recovery_required`
+([CKP-105](../security/findings-register.md#ckp-105), slice S2): the helper's
+read-only probe of a suspend that failed after its durable intent found a
+residue class that can never be aborted back to running. The machine is
+observed `recovery_required`; every hold, reservation and the suspend
+operation stay as they were, and the node stops delivering the checkpoint.
+
+1. Read the class: `suspend_observation.class` in
+   `vmctl user checkpoint --checkpoint <id>`. The full observation (residue by
+   name, device and inode; store trace; runtime identity) is the control
+   plane's `machine_checkpoints.suspend_observation` record.
+2. By class (owner decisions of 2026-12-05, design §8):
+   - `owner_lost` (R4): the guest's RAM is gone. The residue disposal is a
+     platform-operator action (slice S5, not built yet); afterwards the
+     machine leaves service only by delete, and the tenant recreates it.
+   - `publication_traced` (R2): a partial publication exists. It goes to the
+     CKP-10 operator disposal
+     ([damaged recovery](../design/checkpoint-damaged-recovery.md)).
+   - `source_exited` (R3): the capture was published and the source exited,
+     but the receipt was lost. A later slice lets the helper roll forward and
+     rebuild the receipt from the store's ownership proof.
+   - `unclassifiable`: the helper found a record or object it cannot account
+     for. Inspect the owner's `persistent-checkpoints/` journal and the jail
+     before anything else.
+3. Do not restart the helper or delete files by hand. Record the evidence and
+   escalate; silence the alert with an expiry once escalated.
+
 ### AgentsCloudRevokedNodeHoldsCharged
 
 Checkpoint reservations or retry resume copies (attempts that charged an
@@ -646,16 +753,27 @@ documented order does not fire this alert. Every checkpoint
 release needs a receipt from the node, and a revoked node can send none, so
 these holds stay charged to their projects.
 
+Since the revoke gate, `node-revoke` refuses a node that still holds
+checkpoint storage (`checkpoint_holds_remain`), so this fires only after a
+revoke that accepted the leak (`--accept-checkpoint-hold-leak`), a
+`--reason compromised` revoke, a fenced restore, or a revoke by a control plane
+older than the gate ([checkpoint holds block the revoke](../operator/nodes.md#checkpoint-holds-block-the-revoke)).
+
 1. The documented order avoids this for a live node: do the typed workload
    teardown **before** revoking
    ([revocation](../operator/nodes.md#revocation),
    [uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)).
-2. For a node already revoked (or one that died first), there is no
-   control-plane-only release today. Record the counts
-   (`agents_cloud_storage_holds_revoked_node_disk_mib`) and escalate; the
-   release needs a human decision (CKP-104). The alert keeps firing until the
-   holds settle (today only by installation teardown); silence it with an
-   expiry once escalated.
+2. For a revoked node, find who accepted the leak and what it counted:
+   `SELECT node_id,basis,actor_id,recorded_at,checkpoint_holds,cold_source_holds,resume_copy_holds FROM node_revoke_checkpoint_holds`,
+   or the `node.revoke` audit event's `checkpoint_hold_leak` detail. No row
+   means the revoke did not go through the gate (fenced restore, older
+   control plane); record that.
+3. There is no control-plane-only release: for beta the owner accepted these
+   holds as charged (CKP-104 option B, 2026-12-05). Record the counts
+   (`agents_cloud_storage_holds_revoked_node_disk_mib`); they settle only with an
+   installation teardown of the control plane. Silence the alert with an
+   expiry once recorded. The gauge counts checkpoint reservations and retry
+   copies; the gate and the record also count cold recovery source disks.
 
 ### AgentsCloudCapacityDiskNearlyFull
 
@@ -751,6 +869,24 @@ hand-out will not give their collector. Follow
 reason in the `reason` label: reassign the collection for a revoked or lost
 collector, or fix the collector's backend file.
 
+With `publication_collector_holders` `"enforce"`
+([enforcement](../operator/publications.md#enforcement)) three more reasons
+appear. Collection never falls back to a node that is not a holder, so the
+remote charge stays held until you act:
+
+- `no_collector_holder`: no node in the project's pool is a collector holder
+  for the publication's destination. Grant one
+  (`vmctl user publication-holder grant --node NODE --role collector`) to a
+  node that holds the collector credential, then reassign the collection to it.
+- `collector_not_holder`: reassign the collection to a collector holder, or
+  grant the current collector one if it holds the collector credential.
+- `collector_role_mismatch`: the collector does not report
+  `credential_role` `collector`. Upgrade its node agent and set
+  `"role": "collector"` in its backend file, or reassign.
+
+After a fenced restore every node is revoked, so every due tombstone strands
+until holders are granted to the re-enrolled nodes.
+
 ### AgentsCloudPublicationCancellationsRefused
 
 A node refused to journal a cancellation because its publication journal is
@@ -758,6 +894,35 @@ full (`node_journal_full`). The publication stays `canceling` with its holds.
 Follow [a cancellation the node cannot journal](../operator/publications.md#a-cancellation-the-node-cannot-journal)
 and, on the node,
 [AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
+
+### AgentsCloudPublicationRestoreFailedTerminally
+
+A publication restore failed terminally ([SNP-56](../security/findings-register.md#snp-56)):
+its node reported five import failures of the classes `integrity_mismatch`
+(a chunk or the manifest fails its digest or pin) or `store_missing` (an
+object of the publication is gone). Failures of other classes in between
+(an outage, a timeout) neither count nor reset the count. The control plane
+then requested the ordinary publication restore abort; the node drains and
+removes the import, and the reservation, staging and publication reference
+are released as for a user abort. The restore operation ends `failed` with
+`failure.class`; the project's snapshot recovery view shows the import as
+`failed_releasing`, then `failed`.
+
+The restore needs nothing more. The publication does: every later restore of
+it will fail the same way. Compare its stored objects with the manifest from
+a test-administrator listing (the [A6 observe step](object-store-provider-acceptance.md)
+shows how) and tombstone it if it cannot be repaired. If releases do not
+follow, see [AgentsCloudPublicationRestoreReleaseStuck](#agentscloudpublicationrestorereleasestuck).
+
+### AgentsCloudPublicationRestoreReleaseStuck
+
+A terminal publication restore's abort has not been released for 30
+minutes. The release needs the restore's node: it drains the import, gets a
+helper grant and reports the helper's removal receipt. Check that the node is
+`Ready`, that its agent runs with publication reconciliation, and its journal
+for `Publication restore incomplete` lines with `class=abort` or
+`class=control_plane`. A revoked node cannot release; the holds then stay
+charged as for any unstarted restore on a revoked node.
 
 ### AgentsCloudNodePublicationJournal
 
@@ -872,6 +1037,27 @@ the job's clock; it is kept but not ranked), or the stored bytes exceed
 3. Over the bound with nothing left to delete means the newest verified
    backup alone is larger than the bound (it is never deleted to meet it):
    raise `max_total_bytes` or add space.
+
+### AgentsCloudBackupKeyIdentityUnexported
+
+The last verified backup records authority keys (node CA certificate,
+execution public key) that the bundle named by `custody_identity_file` does
+not hold, or that custody identity could not be read. A **takeover**
+restore of today's backups would refuse that bundle. A fenced restore never
+opens a bundle and is unaffected. The backups themselves are verified and
+kept ([key bundle check](control-plane-backup-schedule.md#key-bundle-check)).
+
+1. Read `key_identity` in `status.json`: `unexported` means the keys
+   changed since the last export, for example after a fenced restore or a
+   rotation. `unavailable` gives the reason the file could not be read
+   (missing, writable by others, malformed).
+2. For `unexported`, the custodian runs `export-keys … --identity-output`
+   inside custody and copies the new public identity to
+   `custody_identity_file`. Keep the old bundle as long as the backups that
+   name its keys (`verify-key-bundle` tells which backup a bundle serves).
+   Retention keeps running, so do it before `retention.daily` days pass:
+   the older backups that the old bundle can restore by takeover age out.
+3. The alert clears after the next run that reports `exported`.
 
 ### AgentsCloudBackupOffsiteStale
 

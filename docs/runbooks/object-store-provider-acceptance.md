@@ -20,6 +20,7 @@ and collection commands follow [snapshot publications](../operator/publications.
 | SNP-29 (mid-drain and import OOM) | not here: LW7 helper side first, then a separate LW9 case | — |
 | SNP-27 (collection after source-node loss) | A5 | needs lab03 (H-VM2) |
 | OPS-20 part (object-store outage drill) | O1 (LW10) | the other drills of LW10 |
+| M4 exit gate: detect corruption, survive interrupted upload, survive concurrent delete/restore (installed part) | A6, A7, A8 | the second-host restore without the source (M4-02, LW18); a store off the source host (D-05) |
 
 ## Human inputs (H-OBJ and its parts)
 
@@ -27,7 +28,7 @@ The delegate records each answer verbatim and stops if one is missing.
 
 | ID | Decision | Brief recommendation | Form |
 | --- | --- | --- | --- |
-| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:31`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
+| OBJ-1 | Provider and version | MinIO in a VM now; Hetzner Object Storage later (`docs/decisions-brief.md:239`) | product, exact release, VM name, and that the VM is on the same LAN parent (so this is **not** off-host durability) |
 | OBJ-2 | TLS: server certificate and CA for the provider endpoint | a lab CA whose certificate the node pins with `ca_file` | the public CA PEM's SHA-256 |
 | OBJ-3 | Versioning required, object lock for the publication bucket, noncurrent-version retention | versioning required; object lock only for the audit-anchor bucket | yes/no for each; retention days |
 | OBJ-4 | Credentials | three roles plus a separate test administrator, never shown in chat or Git | entered through the secret prompt into root-only files |
@@ -38,7 +39,7 @@ The delegate records each answer verbatim and stops if one is missing.
 - **Node destinations** must be HTTPS unless they are loopback HTTP with
   `allow_loopback_http`, and only `scope: "local"` may use loopback HTTP
   (`internal/publicationconfig/config.go:61`; the endpoint rule is
-  `internal/snapshotstore/s3.go:95-100`). A provider VM is therefore
+  `internal/snapshotstore/s3.go:108-113`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
   which replaces the system roots (`internal/publicationconfig/config.go:37-45`).
 - **The contract tests** accept only an `http://127.0.0.1:` endpoint
@@ -102,7 +103,7 @@ loopback next to its TLS listener, P1 waits for the source change.
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
    (`internal/nodeclient/client.go:62`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:264`). This is
+   `publication_reconciliation` (`internal/nodeclient/client.go:269`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
@@ -159,6 +160,369 @@ Use fresh fixture machines and the `vmctl user` publication commands of
 | A4 | SNP-31 | the listings before and after A2 and A3 | every deleted key was unreferenced; shared chunks remain |
 | A5 | SNP-27 (H-VM2) | revoke the source node; `publication-collection-reassign --to-node <lab03> --source-disposition source_revoked` | collection completes on lab03; the reassignment is audited |
 
+## A6–A8: installed integrity, interruption and deletion cases (LW9)
+
+These cases add installed-node evidence for three clauses of the M4 exit gate
+(`docs/implementation-tracker.md:481`). Until now these clauses had only
+contract, local-container or older-source evidence (the
+[M0/M2/M4 exit-gate audit](../reports/m0-m2-m4-exit-gate-audit-2026-11-30.md#m4-b-single-host-work-to-start-now),
+M4 (b)): detect corruption (A6), survive an interrupted upload (A7) and
+survive a concurrent delete and restore (A8). They run on install A against
+the provider, after A1–A4 and before A5, with release N. They close no row on
+their own. They are single-host evidence, and the provider VM shares the LAN
+parent with lab02.
+
+Drivers, committed and pinned ([Pins of the LW9 drivers](#pins-of-the-lw9-drivers),
+[`scripts/lab/lw9_lab02`](../../scripts/lab/lw9_lab02/README.md)), with unit
+tests on a fake tree only; none has run on any host:
+
+| Driver | Where | Does |
+| --- | --- | --- |
+| `lw9-store.sh` `MODE=observe` | lab02, QGA | read-only listing of every object version and delete marker under the project prefix; the target manifest's state, pin check and referenced chunks; with `NODE_STATE`, the pin the node journal holds |
+| `lw9-store.sh` `MODE=tamper` / `repair` | lab02, QGA | A6: overwrite one chunk with one byte inverted, then put the saved original back. Only `PUT`; never a delete |
+| `lw9-upload-kill.sh` | lab02, QGA | A7: one `SIGKILL` of the node agent while one upload is mid-way, judged with the node cgroup frozen |
+| `lw9_restore_race.py` | the Mac | A8: restore, delete, second restore and the tombstone checks, all through `vmctl user` |
+| `lw9-store-partition.sh` `MODE=drop` / `remove` | lab02, QGA | A8b (F-6): one owned `inet agents_cloud_drill` table that resets the node unit's UID's TCP to the store's addresses and port, until `MODE=remove` or its dead-man timer |
+
+### What the source predicts
+
+- **A6.** Restore admission is a control-plane transaction that never reads
+  the store. It inserts a `pending` machine, its reservation and the restore
+  reference (`internal/machines/publication_restore.go:283-304`). The node
+  then authenticates the manifest pin before it creates scratch files, and
+  checks every chunk digest while it writes scratch, before the helper seals
+  the import (`internal/nodeclient/publication_restore.go:247-293`). A digest
+  mismatch is `snapshot publication integrity mismatch`
+  (`internal/snapshotexport/stream.go:12`). It is not a terminal state: the
+  restore worker records the failure and retries
+  (`internal/nodeclient/publication_restore.go:462-478`). So "refused before a
+  machine is admitted" holds here only as "no import is sealed and no VMM is
+  launched". On a node and control plane with SNP-56 (a) (owner answer to
+  Q4) the restore then fails on its own: see the fourth consequence below.
+  Before (a), the machine stays `pending` until `publication-restore-abort`.
+  See owner question Q4 and [SNP-56](../security/findings-register.md#snp-56).
+  Four consequences shape A6 and A8b. Each names the node agent's behaviour
+  since [#932](https://github.com/ccycv/agents-cloud/pull/932) (SNP-56 (b)
+  and (c)) or since SNP-56 (a); a node built before it behaves as the
+  "Before" note says:
+  - The cause is logged once, typed and without error text. Each failed pass
+    still prints `Publication restore incomplete; retaining exact import
+    identity and reservations` and counts a `worker="publication_restore"`
+    error. The first failure of an operation with a given class also prints
+    `Publication restore failed: operation=<operation ID>
+    class=integrity_mismatch attempt=1 retry_after=15s`
+    (`cmd/node-agent/publication_restore_report.go:17-27`,
+    `internal/nodeclient/publication_restore_failure.go:20-35`). The line
+    holds no key, digest, backend setting or error text. Before: only the
+    `Publication restore incomplete` line, and the cause was shown by the A6
+    control (step 9) alone.
+  - Each import retry reads the publication again from its first chunk, root
+    disk first (`internal/snapshotexport/pipeline.go:282-310`), but a failed
+    import of one operation is retried only after a backoff of 15 s that
+    doubles up to 10 min (`internal/nodeclient/publication_restore_failure.go:85-95`).
+    So in A6 step 6's 10 minutes the line repeats about six times, not every
+    2 s. Before: every 2 s. `lw9-store.sh` tampers the first stored chunk of
+    the root disk, so a retry stops at its first chunk read.
+  - The worker handles the node's restores in operation-ID order, runs at
+    most one import per pass, and goes on past a failing restore
+    (`internal/nodeclient/publication_restore.go:371-458`). A held `M6` (A6)
+    or A8b R1 no longer stops a later-sorted restore on lab02; an abort of the
+    held restore is handled at the next pass, inside its backoff. Before: the
+    worker returned at the first failure, so start no other publication
+    restore on lab02 until the held one is aborted.
+  - SNP-56 (a): the node reports every failed import, with its class, to the
+    control plane (`/v1/nodes/publication-restores/failure`). The control
+    plane counts the classes `integrity_mismatch` and `store_missing`; other
+    classes neither count nor reset the count. At the fifth counted failure
+    it requests the ordinary publication restore abort itself
+    (`internal/machines/publication_restore_failure.go`), and the node drains
+    and removes the import at its next pass, as for an operator's abort. With
+    the import backoff the fifth import runs about 4 minutes after the first
+    (0, 15, 45, 105, 225 s). The node prints `Publication restore failed
+    terminally; releasing through abort: operation=… class=integrity_mismatch
+    … counted=5` once; the restore operation ends `failed` with
+    `failure.class` `integrity_mismatch`, the machine `deleted`, and the
+    reservation, staging and publication reference are released. The control
+    plane's `agents_cloud_publication_restore_failures_terminal_recent`
+    rises and `AgentsCloudPublicationRestoreFailedTerminally` fires. Before:
+    `pending` until an operator abort.
+- **A7.** Chunks are created with `If-None-Match: *`
+  (`internal/snapshotstore/s3.go:262`). The publication journal is written by
+  temp file and rename, and a leftover `.pending-*` file is removed on read
+  (`internal/nodeclient/publication_journal.go:95-176`). A restarted agent
+  resumes the same publication ID. The command inbox is the one record family
+  that is created empty first (`internal/nodeclient/commands.go:257-295`), so
+  the kill is judged with the node cgroup frozen, as in the
+  [LW4 create-kill tool](lw4-create-kill-tool.md).
+- **A8.** A tombstone refuses new restores (`publicationNotTombstoned`,
+  `internal/machines/publication_retention.go:149-158`, 409 `conflict`). A
+  restore admitted before the tombstone keeps its reference until its runtime
+  starts (`internal/machines/observations.go:206-210`), or until the machine
+  is deleted or the restore aborted. `deferred_reason` is computed only when a
+  due tombstone is handed out after grace
+  (`internal/machines/publication_retention.go:448-473`). A restore that
+  completes in seconds has therefore released its reference long before
+  grace ends. To see `deferred_reason=restore_reference`, the restore must be
+  held past grace. A8b holds it with a failure class that never counts
+  toward SNP-56 (a) (owner decision 2026-12-06): the node agent alone cannot
+  reach the store, so the restore stays `pending` for as long as that lasts.
+  The A6 tamper no longer can: it makes the restore terminal after about
+  4 minutes.
+
+### Prerequisites of A6–A8
+
+| ID | Prerequisite |
+| --- | --- |
+| Q-1 | Grace: `publication_retention_grace_seconds` for this window (owner question Q1). A2 needs the same answer |
+| Q-2 | The test-administrator credential may `PUT` under `PUB`'s product prefix for A6 (owner question Q2) |
+| F-1 | Four fresh fixture projects, `P6`, `P7`, `P8a` and `P8b`, each with one publication only. Chunks are shared within a project, so the A6 tamper refuses a project with any other manifest, and A7 needs an empty project |
+| F-2 | A fixture snapshot per project whose data disk holds at least 256 MiB of incompressible data (about 32 chunks), written by guest exec, e.g. `dd if=/dev/urandom of=/data/lw9-fill bs=1M count=256` and `sync`. It lengthens the upload for A7 and the restore for A8a |
+| F-3 | On lab02, root-owned: the OBJ-2 CA PEM (`CA_FILE`) and the test-administrator credential file (`CRED_FILE`: mode `0600`, line 1 key ID, line 2 secret), entered through the secret prompt, never shown |
+| F-4 | `ENDPOINT`, `REGION`, `BUCKET`, `PREFIX` copied from the node's publication backend configuration; `NODE_STATE` from LW4 gap G3 |
+| F-5 | Each case uses its own run ID, `RUN=lw9-<DAY>-a6`, `…-a7`, `…-a8a`, `…-a8b`. A driver records its claim per `RUN`, and a second claim is refused |
+| F-6 | For A8b: the store-partition driver `scripts/lab/lw9_lab02/lw9-store-partition.sh`, built like [N1](m3-fault-drivers-p1-s1-v1-n1.md#n1-nodecp-partition) but aimed at the store (N1 itself cannot serve: its hold stops at 300 s and it accepts only the CP's address). One owned table `inet agents_cloud_drill`, chain `node_to_store` on the output hook (policy accept), one rule per address family: `meta skuid <NODE_UID> ip\|ip6 daddr <STORE_ADDRS> tcp dport <port> counter reject with tcp reset`, commented with the `RUN`. Only the node unit's UID (61002) and only the store's addresses and port match: the control plane path, SSH, the helper, `lw9-store.sh` (root) and every other host keep their traffic. It refuses unless the node unit is active, every process with that UID runs in it, `ENDPOINT` equals the running node's publication destination endpoint (read from its credential directory; never a credential), `STORE_ADDRS` are canonical unicast addresses (no wildcard) and exactly what the endpoint's host resolves to, none of them with the port is the control plane's (`server_url`), the table does not exist (another driver's rule) and no other `agents-cloud-drill-*` unit is loaded. It arms the dead-man timer `agents-cloud-drill-f6-<RUN>.timer` (`HOLD_S`, at most 10,800 s) before it adds the table, and returns once the table is listed back. `MODE=remove` deletes only this `RUN`'s table, verifies it absent, then disarms the timer. Drop is idempotent per `RUN` (`already_held`), remove is repeatable (`already_removed`), a lifted `RUN` is never applied again; `DRY_RUN=1` checks and prints the plan only. Receipts: the payload's JSON and `/run/agents-cloud-lab/lw9/<RUN>/f6-{drop,held,remove}.json` (start, rule handles, targets, timer due time, lift time and how). Pinned in the table at the end of this runbook. Unit tests on fakes; in the review of #965 the driver's own ruleset and ownership check also ran against real nftables 1.0.9 (Ubuntu 24.04) and 1.1.3 (Debian trixie) in a throwaway container network namespace: `nft -c` and `nft -f` accept it, the real JSON listing is accepted as owned, a second `create table` and an existing foreign table are refused, and uid 61002 gets a reset (new and established, IPv4 and IPv6) only to the listed addresses and port, root and uid 61003 do not. Never run on lab02 |
+
+Shell set-up on the Mac (values only, no secret):
+
+```bash
+STORE=(ENDPOINT=https://<provider>:<port> REGION=<region> BUCKET=<PUB> PREFIX=<prefix> CA_FILE=<lab02 CA path> CRED_FILE=<lab02 credential path>)
+X="$K/scripts/lab/lw9_lab02"
+obs() { compose "$E/$1.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$2 MODE=observe "${STORE[@]}" PROJECT=$3 PUBLICATION=$4 MANIFEST_SHA256=${5:-none} NODE_STATE=$NODE_STATE; send "$E/$1" "$E/$1.sh"; }
+# pass for every observe: qga exit 0, "observation":"complete"
+```
+
+### A6: a tampered chunk is refused before any import
+
+1. In `P6`, publish the fixture snapshot (`vmctl user snapshot-publish
+   --project $P6 --snapshot $S6 --request a6-pub`). Wait for `verified`.
+2. `obs a6-observe-0 $RUN6 $P6 $PUB6`. Read the pin from
+   `node_journal.decision_manifest_sha256`. It must equal
+   `node_journal.result_manifest_sha256` and `target.manifest_sha256`, and
+   `target.referenced_current` must equal `target.referenced_chunks`. Set
+   `PIN6` to it.
+3. Tamper:
+
+   ```bash
+   compose "$E/a6-tamper.sh" "$X/lw9-store.sh" BOOT_ID=$BOOT RUN=$RUN6 MODE=tamper "${STORE[@]}" PROJECT=$P6 PUBLICATION=$PUB6 \
+     MANIFEST_SHA256=$PIN6 NODE_STATE=none LAB_CONFIRM=--lab-confirm=a6:$PUB6:$RUN6
+   send "$E/a6-tamper" "$E/a6-tamper.sh"   # pass: exit 0, "verdict":"tampered"
+   ```
+
+   Record `tamper.key`, both version IDs and both digests.
+4. `obs a6-observe-1 …` with `PIN6`. Expected: `target.pin` `match`, since
+   the manifest is untouched; `chunks.noncurrent_versions` one higher.
+5. Restore: `vmctl user publication-restore --project $P6 --publication $PUB6
+   --request a6-r1`. Record the machine `M6`, which is `pending`.
+6. For 10 minutes, every minute: `vmctl user machines --project $P6`. Read
+   the node and helper journals once at the end, as the M3 fresh cycle reads
+   them. On a node and control plane with SNP-56 (a) the pass is different:
+   `M6` is `pending` for about 4 minutes and then `deleted`; the restore
+   operation (`vmctl user operation …`) is `failed` with `failure.class`
+   `integrity_mismatch` and `failure.attempts` 5; the node journal shows the
+   terminal line once; the step 7 release checks hold without step 7, whose
+   abort is then refused with `conflict` (record it and go on to step 8).
+   Every other check of this step stays. Before (a): pass when `M6` stays
+   `pending`. The node journal repeats `Publication
+   restore incomplete; retaining exact import identity and reservations`
+   (at the import backoff, see above). A node with SNP-56 (b) also prints
+   `Publication restore failed: operation=<M6's restore operation>
+   class=integrity_mismatch attempt=1 …` exactly once; the integrity error
+   text itself is never logged. And
+   `agents_cloud_node_worker_errors_total{worker="publication_restore"}`
+   rises. The node's `agents_cloud_node_helper_call_duration_seconds` shows no
+   new `publication_restore_seal` call, and the helper journal no runtime start
+   for `M6`'s operation. Run the LW4 read set
+   ([LW4 §B](lw4-create-family-kills.md#b-names-and-reads)): no VMM, no
+   namespace and no cgroup leaf exist for it.
+7. Abort: `vmctl user publication-restore-abort --project $P6 --machine $M6
+   --request a6-abort`. Pass: the abort completes. The machine's compute and
+   the restore staging are released: `agents_cloud_capacity_reserved` and
+   `agents_cloud_storage_holds{kind="restore_staging"}` return to their values
+   from before step 5. The publication stays `verified` with its remote
+   charge (A1's rule).
+8. Repair (`MODE=repair`, same values and confirmation). Pass: exit 0,
+   `"verdict":"repaired"`. Then `obs a6-observe-2 …`: `target.pin` `match`,
+   all referenced chunks current.
+9. Control: `publication-restore` again (`--request a6-r2`). It must reach
+   `running`, which shows the refusal in step 6 came from the tamper. Delete
+   that machine.
+
+Stop: `M6` reaches `running`, or the helper seals an import while the chunk is
+tampered (a finding: corrupt bytes accepted). A pending `M6` without the
+repeated `Publication restore incomplete` line and a rising
+`worker="publication_restore"` error count is not a pass. Record it and stop.
+If the control in step 9 does not reach `running`, the hold in step 6 is not
+attributed to the tamper: record it and stop.
+
+### A7: node-agent kill in the middle of an upload on release N
+
+1. `obs a7-observe-0 $RUN7 $P7 00000000000000000000000000000000` (a placeholder
+   publication ID; the listing covers the whole project). Expected: no key
+   under the project, and `target.manifest` `absent`.
+2. Start the upload: `vmctl user snapshot-publish --project $P7 --snapshot
+   $S7 --request a7-pub`. Record `PUB7`. At once, send the trigger:
+
+   ```bash
+   compose "$E/a7-kill.sh" "$X/lw9-upload-kill.sh" BOOT_ID=$BOOT RUN=$RUN7 "${STORE[@]}" PROJECT=$P7 PUBLICATION=$PUB7 \
+     NODE_STATE=$NODE_STATE WAIT_S=600 LAB_CONFIRM=--lab-confirm=a7:$PUB7:$RUN7
+   send "$E/a7-kill" "$E/a7-kill.sh"
+   ```
+
+   Pass: exit 0, `"verdict":"killed"`, `kill_proof` with `ExecMainCode` 2
+   and `ExecMainStatus` 9, `unit_after` active with a new `MainPID`,
+   `chunks_before_freeze` ≥ 1 and `after.manifest_present` false.
+   `missed:passed` means the upload finished first. Use a larger F-2 disk,
+   a fresh project and a new `RUN` suffix. Any other `missed:*` changed
+   nothing: rerun once with a new `RUN`.
+3. Wait for `PUB7` to be `verified` (`vmctl user publication --project $P7
+   --publication $PUB7`, at most 30 minutes). Pass: the same publication ID
+   is verified exactly once, and no new publication appears for the snapshot.
+4. `obs a7-observe-1 $RUN7 $P7 $PUB7 <pin from node_journal>`. Pass: the
+   manifest has one version and no delete marker (written once, last);
+   `target.pin` `match`; every referenced chunk current;
+   `chunks.noncurrent_versions` and `chunks.delete_markers` 0 (no chunk
+   rewritten after the restart).
+5. Restore `PUB7` (`--request a7-r1`), wait for `running`, then delete the
+   machine.
+
+Stop: a second manifest version; a verified publication with a referenced
+chunk missing; a second publication ID; the node agent not active again
+within 60 s, or refusing its command inbox (the journal shows `invalid
+persisted command`). The [worker-crash run](../reports/m4-publication-worker-crash-2026-11-13.md)
+of 13 Nov is the older-source counterpart.
+
+### A8: a delete during an admitted restore
+
+Mac environment for the driver (no secret; vmctl reads its own session):
+
+```bash
+A8=(VMCTL=<release N vmctl> VMCTL_STATE=<vmctl state dir> EVIDENCE=$E)
+```
+
+**A8a, the restore keeps its authority** (`P8a`, a verified `PUB8a` from F-2):
+
+1. `obs a8a-observe-0 $RUN8A $P8a $PUB8a <pin>`.
+2. `env "${A8[@]}" RUN=$RUN8A PROJECT=$P8a PUBLICATION=$PUB8a VARIANT=complete
+   PHASE=start WAIT_S=900 LAB_CONFIRM=--lab-confirm=a8:$PUB8a:$RUN8A
+   /usr/bin/python3 -I "$X/lw9_restore_race.py"`. Pass: exit 0. In the
+   receipt: R1 `pending` after the delete returned, R2 refused with
+   `conflict` and no machine added, R1 `running` within `WAIT_S`, and the
+   tombstone not started. `missed:restore_finished` means the restore
+   finished before the delete. The tombstone then stands: leave it, and
+   repeat with a new project, a larger disk and a new `RUN` suffix.
+3. After `grace_until`: the same command with `PHASE=after-grace WAIT_S=3600`.
+   Pass: `collected_at` set. Then `obs a8a-observe-1 …`. The manifest and
+   every chunk show a delete marker as current. Every version listed in
+   step 1 is still listed: delete markers, not removed versions (A2's rule).
+4. R1's machine still runs from its private disks. Delete it at teardown.
+
+**A8b, a held restore defers collection** (`P8b`, a verified `PUB8b`):
+
+The hold is a store partition of the node agent alone (owner decision
+2026-12-06, F-6), not a tamper. Every import of R1 then fails with
+`store_unreadable`, `backend_unavailable` or `timeout`. SNP-56 (a) counts
+none of these, so R1 never becomes terminal. `PUB8b` is not tampered with.
+`lw9-store.sh` runs as root, not as the node unit's UID, so its observations
+still reach the store. The node agent is also the collector, so nothing on
+lab02 may need the store during the hold. Run A8b after A8a step 3 has passed,
+and start no other publication, restore or collection on lab02 until step 5
+removes the partition.
+
+1. `obs a8b-observe-0 $RUN8B $P8b $PUB8b <pin>`.
+2. Partition with the F-6 driver. `STORE_ADDRS` is every address the
+   `ENDPOINT` host resolves to on lab02, comma-separated (`getent ahosts
+   <host>`; the driver refuses any other set), and `<port>` is `ENDPOINT`'s:
+
+   ```bash
+   F6=(BOOT_ID=$BOOT RUN=$RUN8B NODE_UID=61002 ENDPOINT=https://<provider>:<port> STORE_ADDRS=<addresses> \
+     LAB_CONFIRM=--lab-confirm=f6:61002:<addresses>:<port>:$RUN8B)
+   compose "$E/a8b-f6-dry.sh" "$X/lw9-store-partition.sh" "${F6[@]}" MODE=drop HOLD_S=7200 DRY_RUN=1
+   send "$E/a8b-f6-dry" "$E/a8b-f6-dry.sh"     # pass: exit 0, "verdict":"dry_run"; nothing written
+   compose "$E/a8b-f6-drop.sh" "$X/lw9-store-partition.sh" "${F6[@]}" MODE=drop HOLD_S=7200
+   send "$E/a8b-f6-drop" "$E/a8b-f6-drop.sh"   # pass: exit 0, "verdict":"held"
+   ```
+
+   Pass: `rule_handles` set, `table_listed_after` true and
+   `store_connections_after` 0: the node agent holds no established
+   connection to the store's addresses and port. Record `deadman.due_utc`:
+   step 5 must finish before it. A repeat of the same command answers
+   `already_held` and changes nothing. A refusal changed nothing.
+3. `… VARIANT=held PHASE=start WAIT_S=300 …`. Pass: R1 is admitted and
+   stays `pending`. R2 is refused with `conflict`. Record `r1_machine`. Then
+   `vmctl user snapshot-recovery --project $P8b --json`: R1's restore has
+   `failure.last_class` one of the three classes above,
+   `failure.terminal_failures` 0 and `failure.terminal` false. The node
+   journal shows `Publication restore failed: … class=<that class>
+   attempt=1 …` once, and no `failed terminally` line.
+4. After `grace_until`, and once a collection pass has run (the collector
+   polls; allow 15 minutes): `… PHASE=after-grace WAIT_S=60 …`. Pass:
+   `deferred_reason` `restore_reference` and no `collection_started_at`.
+   `missed:not_deferred_yet`: wait 15 minutes, then repeat with a new
+   evidence name. `obs a8b-observe-1 …`: nothing deleted. The recovery view
+   still shows `failure.terminal_failures` 0.
+5. Release in this order. The abort does not read the store, but
+   collection does.
+   1. Start `… PHASE=release MACHINE=<r1_machine> WAIT_S=3600 …`.
+   2. From a second shell, wait until `vmctl user machines --project $P8b`
+      shows R1's machine `deleted`. The abort has then released it.
+   3. Remove the partition: `compose "$E/a8b-f6-remove.sh"
+      "$X/lw9-store-partition.sh" "${F6[@]}" MODE=remove`, then `send`. Pass:
+      exit 0, `"verdict":"removed"`, `removed` `verified` and
+      `deadman_after_disarm` `inactive`. `removed` `already_absent` with
+      `deadman_ran_utc` set means the dead-man timer ended the hold: compare
+      it with the time R1's machine read `deleted` (see Stop below).
+
+   Pass: the abort is accepted and the tombstone is collected. R1's restore
+   operation is `canceled`: an operator abort, not a terminal failure.
+   `obs a8b-observe-2 …`: delete markers as current, no version removed.
+
+Stop: R2 admitted (a finding: a tombstone did not fence a new restore);
+collection started while R1's reference was held (a finding); R1 `running`
+in A8b; any version removed by a product credential. A
+`failure.terminal_failures` above 0, a `failed terminally` line or a `failed`
+restore operation in A8b is a finding: the hold class counted against
+SNP-56 (a)'s rule. If the partition ended before R1's machine read `deleted`
+(the dead-man timer fired, or the table was removed early), R1 can import and
+start. Record that as missed, not as a finding: abort R1 if it is still
+`pending`, and repeat with a new project and a new `RUN` suffix (the driver
+never applies a lifted `RUN` again). An F-6 exit 4 (the timer could not be
+armed, the table was not exactly this `RUN`'s after the add, a removal failed,
+or `deadman_MISSING`: a held table without its timer) is a stop: run
+`MODE=remove` until it answers `removed` or `already_removed`; a removal that
+keeps failing leaves the timer armed, which deletes the table at
+`deadman.due_utc`.
+
+### Owner questions for A6–A8
+
+The drivers and steps above work for any answer. Each answer is recorded
+verbatim in the report.
+
+- **Q1 (grace).** A2 and A8 wait for collection, and the default grace is
+  7 days. Lower `publication_retention_grace_seconds` to its minimum,
+  3,600 s, on install A's control plane for LW9? That is a reviewed
+  configuration change and a CP restart before the window, restored after it.
+- **Q2 (H-OBJ, OBJ-4).** A6 writes a chunk object under `PUB`'s product
+  prefix with the test-administrator credential. If the P3 bucket guard
+  denies `PutObject` there to everyone but break-glass, A6 needs either the
+  break-glass principal or an exemption for the test administrator. Which?
+- **Q3 (H-OBJ, OBJ-3).** With versioning, A6 leaves the tampered
+  bytes as a noncurrent version. With object lock they cannot be removed
+  before retention ends. The repair puts the original bytes back as a new
+  version, and never uses `DeleteObjectVersion`. Acceptable?
+- **Q4 (product). Answered 2026-12-05** (decisions brief batch C, S8): a
+  typed terminal failure only for `integrity_mismatch` and `store_missing`,
+  after about 5 attempts, with automatic release through the abort path.
+  Built as SNP-56 (a) (see A6 above and register row
+  [SNP-56](../security/findings-register.md#snp-56)). The question was: an
+  integrity mismatch on restore has no terminal state; the machine stays
+  `pending`, the node retries with a backoff, and only
+  `publication-restore-abort` releases it. Is "never sealed, never launched,
+  released by abort" enough for the gate's "detect corruption", or should a
+  restore fail on its own with a typed reason?
+
+Not covered here: the same-node restore regression of `c61e0da5391d` with
+the source machine and local snapshot deleted, which the audit also lists.
+
 ## O1: object-store outage during publication (LW10)
 
 Drill `m7-object-store-outage` (`internal/resiliencedrill/catalog.go:185`;
@@ -189,9 +553,17 @@ procedure in [resilience drills](resilience-drills.md#m7-object-store-outage--ob
 - A publication marked verified while the provider is down, or a manifest
   object present before every chunk.
 - Any deletion of an object version by a product credential.
+- The stop conditions of A6, A7 and A8 above, and any driver exit 4.
 - The general M3 stop conditions for every lab02 step.
 
 ## Teardown
+
+First, for A6–A8: run the A6 repair if A6 ended before step 8; run the
+A8b store partition's `MODE=remove` (F-6 driver, A8b's `RUN`; it is
+repeatable) unless step 5 already answered `removed`; abort any restore still `pending`; delete the machines A6–A8 created. Then check that
+no A6–A8 machine, restore staging or reservation is left (A1's rules). Remove
+`/run/agents-cloud-lab/lw9/` on lab02 after the evidence is copied: it
+holds a copy of one chunk.
 
 Delete every fixture publication through the typed path. The test
 administrator removes `lw9-test-plain`, `lw9-test-ver` and any bucket the protection
@@ -206,6 +578,23 @@ credential file from lab02 and the provider VM.
 to OBJ-4 verbatim (with no secret values); provider version and TLS CA hash;
 P1 output per bucket and the multipart behaviour found; P2 gauge values and
 times; the P3 call matrix with each answer; the A1–A5 receipts and
-listings; the validated O1 record. It states that the provider VM shares the
+listings; the A6–A8 driver receipts (each payload's JSON, the A8 receipts
+from `$E`), every `lw9-store.sh` observation, the restore and machine
+outputs, and the answers to Q1–Q4; the validated O1 record. It states that the provider VM shares the
 LAN parent with lab02, so nothing here is off-host durability, and that
 without the contract-suite source change TLS was not part of P1.
+
+## Pins of the LW9 drivers
+
+Checked by `scripts/lab/test_lw9_lab02_pins.py`: each row equals the SHA-256
+of the file in this checkout. A changed file needs review and a new row before
+it is sent or run.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/lw9_lab02/lw9-store.sh` (observe read-only; tamper and repair mutating) | `dd7345c4f4e2d0e1f38a255aa59f752bdba7394fb00b52561a61c3ceaa8485d5` |
+| `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
+| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `d96a056473ffe7fe3d2a20f3fb97c149a939f6375e259c3e09aedbb0adde2cea` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `255f8d827dd700940f747a8a70d4de9c165a668eb81545a2f3b6baf862a7be79` |
+| `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
+| `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `28770d6007893b9e3bc405650bd5c96a4517509b79261c13e43d5804970a8312` |

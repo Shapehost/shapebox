@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -189,7 +190,7 @@ func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machi
 	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); e != nil {
 		return zero, false, ErrUnauthorized
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return zero, false, e
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); e != nil {
@@ -233,7 +234,7 @@ func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machi
 	}
 	r.State = "aborting"
 	r.AbortCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.resume.abort", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID))
 }
 func (s *Store) AuthorizeCheckpointAbort(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var zero executiongrant.Grant

@@ -80,6 +80,19 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 				return e
 			}
 			defer unix.Close(dir)
+			// CKP-110: as verifyLocked, the provenance record must exist and
+			// bind the exact directory and object identities; a missing one
+			// (deleted, or legacy) is refused.
+			pub, provenance, e := readProvenance(root, m.CheckpointID, m.SHA256())
+			if e != nil {
+				return e
+			}
+			if !provenance {
+				return ErrRecoveryRequired
+			}
+			if st, e := collectionStat(dir); e != nil || !samePublicationDirectory(st, pub.Directory) {
+				return ErrRecoveryRequired
+			}
 			files := []preparedOwnershipFile{}
 			defer func() {
 				for _, f := range files {
@@ -90,7 +103,7 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 			if e != nil || len(names) != 5 {
 				return ErrStore
 			}
-			for _, item := range append(artifactList(m), artifactItem{manifestFileName, Artifact{}}) {
+			for i, item := range append(artifactList(m), artifactItem{manifestFileName, Artifact{}}) {
 				fd, e := unix.Openat(dir, item.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 				if e != nil {
 					return e
@@ -101,12 +114,31 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 					return ErrStore
 				}
 				files = append(files, preparedOwnershipFile{item.name, fd, before})
+				if st, e := collectionStat(fd); e != nil || st != pub.Files[i] {
+					return ErrRecoveryRequired
+				}
 				if item.name == manifestFileName {
-					raw, e := readStoreFile(dir, manifestFileName, MaxManifestBytes)
-					if e != nil {
-						return e
+					// Read the held descriptor, not the name: its identity is
+					// the one checked above (CKP-110).
+					raw := make([]byte, MaxManifestBytes+1)
+					n := 0
+					for n < len(raw) {
+						k, e := unix.Pread(fd, raw[n:], int64(n))
+						if e == unix.EINTR {
+							continue
+						}
+						if e != nil {
+							return e
+						}
+						if k == 0 {
+							break
+						}
+						n += k
 					}
-					actual, e := DecodeManifest(raw)
+					if n > MaxManifestBytes || int64(n) != before.Size {
+						return ErrStore
+					}
+					actual, e := DecodeManifest(raw[:n])
 					if e != nil || actual.SHA256() != m.SHA256() {
 						return ErrStore
 					}

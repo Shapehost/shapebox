@@ -1,6 +1,6 @@
 # Tamper-evident audit log (design, SEC-07)
 
-Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify` and the first S3/S4 producers are built (§8).
+Status: **Proposed; partly implemented.** Slice S1 (without partitions), a hash-only `vmctl audit verify`, the S3/S4 producers of every platform-administrator path and the database role split (Q12) are built (§8). The owner decided K8 on 2026-12-05: implement S1–S4, fail closed, with the database role split (§7, §8).
 Everything else is still design only. Several decisions belong to the human owner. §7 lists them, and every
 section that depends on one marks it **HUMAN**.
 
@@ -9,7 +9,7 @@ citation is against that commit.
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
 (high). Sources: `docs/security/threat-model.md:120` (B3 node row: "Repudiation of node
-actions … no tamper-evident audit log") and `docs/security/threat-model.md:210` (§5 item 11:
+actions … no tamper-evident audit log") and `docs/security/threat-model.md:211` (§5 item 11:
 "no tamper-evident audit log for permission changes, exec/session creation or snapshot
 access (plan §14)"). The requirement itself is
 `firecracker-orchestrator-implementation-plan.md:449`: "Audit enrollment, permission
@@ -56,7 +56,7 @@ Legend for the **Record** column:
 
 **Actor** says whether the record names the authenticated user or node. A durable
 row is still not tamper-evident: the CP database role owns every table. The CP applies its
-own migrations at startup (`docs/operator/install.md:61`), and the Compose database user is
+own migrations at startup (`docs/operator/install.md:63`), and the Compose database user is
 the PostgreSQL superuser (`packaging/compose.yaml:28`). Insert-only triggers such as
 `checkpoint_transition_policy_immutable` (`migrations/0050_checkpoint_transition_preparation.sql:12`)
 stop application bugs, not the role that owns the table.
@@ -72,7 +72,7 @@ stop application bugs, not the role that owns the table.
 | Password change (self-service) | `server.go:355`, `internal/auth/password.go:21` | `auth_password_changes` (`password.go:136`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
 | Local administrator recovery | `cmd/vmctl/auth_recovery.go:112`, `password.go:90` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
 | OIDC bind and unbind | `cmd/vmctl/auth_oidc.go:75`, `:78`; `internal/auth/oidc.go:37`, `:77` | `auth_oidc_changes` (`oidc.go:172`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
-| Bootstrap token issue and renew | `cmd/vmctl/main.go:114`, `:114`; `auth.go:171`, `:416` | `auth_bootstrap` singleton row (`auth.go:207`, `:437`) | — | **state**: a single row is overwritten; no actor |
+| Bootstrap token issue and renew | `cmd/vmctl/main.go:141`, `:139`; `auth.go:171`, `:416` | `auth_bootstrap` singleton row (`auth.go:207`, `:437`) | — | **state**: a single row is overwritten; no actor |
 | Bootstrap redeem (first admin) | `server.go:293`, `auth.go:235` | `auth_bootstrap.consumed_at` (`auth.go:271`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:120`, `desktop_ticket.go:83`, `preview_session.go:123` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:53`, `desktop_ticket.go:63`, `preview_session.go:105`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
@@ -88,10 +88,10 @@ stop application bugs, not the role that owns the table.
 | Machine quota change | `internal/machines/store.go:150` (`ConfigureQuota`) | `project_quotas` upsert in place (`:181`) | — | **none**: no actor, previous value lost |
 | Node capacity change | `internal/machines/store.go:88` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:139`); a maintenance transition with actor only when the mode changes (`:144`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
 | Template registration | `internal/machines/store.go:216` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:261`) | admin | durable, not chained |
-| Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable, not chained |
+| Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable; now chained as `publication.collection.reassign` (§8) |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
-| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:262` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
+| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:269` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
 
 ### 1.3 Machine lifecycle and guest access: exec, terminal, files, desktop, preview
 
@@ -100,15 +100,15 @@ stop application bugs, not the role that owns the table.
 | Machine create | `internal/machines/admission.go:263`, `:267` | `operations` row `machine.create` (desired state is only the template ID, `:80-82`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
 | Machine stop, start, delete | stop `internal/machines/stop.go:43` (operation `machine.stop`, `:108`); start `restart.go:13` (`Start`, operation `machine.start`, `:167`; there is no separate restart action); delete `deletion.go:48` (operation `machine.delete`, `:120`; a running machine also gets a `machine.stop` at `:135`; `machine_deletions` at `:150`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
 | User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:16` (operation `machine.checkpoint.cancel`, `:113`); resume abort `checkpoint_prelaunch.go:147` (`machine.checkpoint.abort`, `:224`); checkpoint machine delete `checkpoint_cleanup.go:17` (`machine.checkpoint.delete`, `:228`); publication-restore abort `publication_restore_abort.go:133` (`machine.restore.abort`, `:213`); exec job cancel `guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
-| Exec (one-shot) | `internal/machines/guest_exec.go:283` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
+| Exec (one-shot) | `internal/machines/guest_exec.go:287` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
-| Terminal session open | `internal/machines/terminal_session.go:217` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
+| Terminal session open | `internal/machines/terminal_session.go:221` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
 | Terminal attach and detach | `internal/machines/terminal_ticket.go:208`, `:267` | `terminal_sessions.attachment_id` overwritten | user | **state**: only the current attachment is kept |
-| Desktop session create and revoke | `internal/machines/desktop.go:228`, `:313` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
+| Desktop session create and revoke | `internal/machines/desktop.go:232`, `:317` | `desktop_sessions` (`migrations/0029_desktop_authority.sql:5`) | user and session | state |
 | Desktop attach | `internal/machines/desktop_ticket.go:143` | `desktop_attachments` insert | user | state |
 | Guest file read and write (bounded API) | `internal/machines/guest_file.go:163` | `machine_files.requester_user_id` (`migrations/0018_guest_files.sql:5`) | user | state |
-| File stream transfer | `internal/machines/file_stream.go:203` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
-| Preview route create and revoke | `internal/machines/preview.go:195`, `:280` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
+| File stream transfer | `internal/machines/file_stream.go:211` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
+| Preview route create and revoke | `internal/machines/preview.go:213`, `:298` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
 | Preview browser session and attach | `internal/machines/preview_session.go:175`, `:309` | `preview_browser_sessions`, `preview_attachments` | user | **pruned**: attachments are deleted at detach (`:385`) |
 | Operation events read (SSE) | `internal/auth/operation_events.go:33` | none | — | not an access to guest data; not audited (§2.5) |
 
@@ -122,9 +122,9 @@ stop application bugs, not the role that owns the table.
 | Snapshot read (get and list) | `internal/machines/snapshot.go:61`, `:80` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:16`, `:176`, `:180` | `operations`, `snapshot_publications` | **none** | no actor |
-| Publication restore | `internal/machines/publication_restore.go:24`, `:303` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`) |
-| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:213`, `:295` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately |
-| Checkpoint suspend and resume | `internal/machines/checkpoint.go:223-226`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
+| Publication restore | `internal/machines/publication_restore.go:24`, `:303` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
+| Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:14`, `publication_retention.go:213`, `:295` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
+| Checkpoint suspend and resume | `internal/machines/checkpoint.go:232-235`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 
 ### 1.5 Checkpoint and host operator actions: disposal, sanction, disarm, abandon
 
@@ -133,7 +133,7 @@ stop application bugs, not the role that owns the table.
 | Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:71` (admin check `:85`, insert `:192`), `checkpoint_cold_disposal.go:16`, `checkpoint_resume_retirement.go:20` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline. Transition cancel (`checkpoint_transition_cancel.go:152`, admin) is in this group |
 | Resume retirement refusal settle (CKP-103, node receipt) | `POST /v1/nodes/checkpoints/resume-retirement-refuse` (`internal/httpapi/checkpoint_resume_retirement.go:77`); `internal/machines/checkpoint_resume_retirement_refusal.go:33` | `checkpoint_resume_retirements.refusal`, immutable once set (`migrations/0075_checkpoint_resume_retirement_refusal.sql:12`, preserve function `:31`); the checkpoint returns to `resuming` | node | durable, not chained. A node-actor completion event (§4.1) |
 | Host-stack sanction | root `vmctl node host-stack-sanction` on the host; `internal/hoststack/hoststack.go:214` | host-local baseline file with `source` and `sanctioned_at` (`hoststack.go:143`, `:147`) | **none** | CP-invisible; the baseline is overwritten on the next sanction |
-| Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:95-101`) |
+| Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:96-102`) |
 | r4 / M-x teardown abandon | lab tool `internal/m3teardown/m5_abandon.go` | plan, receipt and journal files written by the tool | operator, out of band | lab tooling, not a product path; out of scope except as an import (§2.5) |
 | Helper and node journals | `internal/hostruntime` journals | host-local journals | node | node evidence, not an audit trail; out of scope (§2.5) |
 
@@ -145,7 +145,7 @@ stop application bugs, not the role that owns the table.
 | Enrollment ticket cancel | `internal/enrollment/ticket_cancellation.go:50` | `enrollment_ticket_cancellations` (`migrations/0060_enrollment_ticket_cancellation.sql:9`) | admin and reason | durable |
 | Enrollment redeem (node created, first certificate issued) | `internal/enrollment/store.go:158` | `enrollment_tickets.consumed_at`, `node_id`, `certificate_der`; `nodes` row | ticket, so issuer transitively | state |
 | Node revoke | `internal/enrollment/store.go:348`, `:357` | `nodes.state='Revoked'`, `revoked_at` | **none** | **none**: no actor and no reason. Highest-value single gap |
-| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:226-238` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
+| Fenced DR restore (revokes every node, session and ticket) | `internal/cprecovery/restore.go:249-261` | restore receipt (counts) | operator, out of band | not in the restored installation's history |
 | Certificate rotation | `internal/enrollment/rotation.go:116`, `:216` | `node_rotation_receipts` (`migrations/0005_node_rotation.sql:23`); `node_certificates` (never deleted) | node | durable; `superseded_at` is updated in place (`migrations/0041_node_certificate_recovery.sql:19`) |
 | Certificate recovery issue, redeem and cancel | `internal/enrollment/certificate_recovery.go:65`, `:132`; cancellations `migrations/0073_node_certificate_recovery_cancellation.sql:25` | `node_certificate_recoveries.issuer_user_id` (`migrations/0041_node_certificate_recovery.sql:4`) | admin | state plus a durable cancellation |
 | Execution-grant signing (CP to node or helper) | `internal/executiongrant/checkpoint.go:110`, `snapshot_export.go:29` | per-family grant tables | — | grants are authority, not actions. Audit the action that caused each grant, not the grant |
@@ -157,8 +157,8 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:359-365`). By design these lines carry **no user or project ID**
-(`docs/observability.md:342-344`). They go to stdout and the container log driver, so they
+(`docs/observability.md:380-386`). By design these lines carry **no user or project ID**
+(`docs/observability.md:363-365`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 
@@ -169,7 +169,8 @@ event reuses (§2.1).
   revoke, machine create/stop/start/delete with the user cancels and aborts of §1.3,
   snapshot create/delete/restore, publication create, node revoke, host-stack sanction and
   disarm.
-  OIDC bind and unbind and local recovery name the target user, not the operator.
+  OIDC bind and local recovery name the target user, not the operator. OIDC unbind
+  now records an `operator_cli` event (§8).
 - **Record lost later (8):** sessions (pruned at login), logout (pruned), tickets (pruned),
   terminal attach (overwritten), preview attach (deleted at detach), exec rows (retention),
   qualification rows (retention), bootstrap row (overwritten).
@@ -246,6 +247,20 @@ for the first release, keyed to §1:
   `certificate.recovery.redeem`, `certificate.recovery.cancel`,
   `qualification.accept`, `qualification.retire`, and `node.host_stack.changed` (an
   observation; §2.5).
+  - **Proposed, not built (needs design review):** `certificate.rotate.acknowledge`, the
+    acknowledgement that retires the predecessor certificate after a rotation
+    (`POST /v1/nodes/rotate/ack`, `internal/enrollment/rotation.go`
+    `AcknowledgeRotation`). The actor is the node under the **new** certificate it
+    presents, with `node_mtls`, because the acknowledgement requires that certificate. The
+    target is the node, like the other certificate events. The details are
+    `retired_fingerprint` and `fingerprint` (hex SHA-256 of the predecessor and the new
+    certificate). The rotation key is node-chosen text and is not recorded; the
+    `certificate.rotate` event that the acknowledgement completes is found by
+    `fingerprint`. Only the first acknowledgement records an event; a repeat finds
+    `acknowledged_at` set and records nothing. Questions for the review: whether this
+    should instead be a completion event of `certificate.rotate` (§4.1) linked by an
+    operation ID, which rotations do not have today; and whether the retirement of an
+    overlap certificate that is never acknowledged (it expires) needs a `system` event.
 - **audit itself:** `audit.read`, `audit.export`, `audit.checkpoint`, `audit.prune`.
 
 A registry test (§6, slice S1) fails when an `INSERT INTO operations` call site, or an admin
@@ -439,7 +454,7 @@ anchor target.
   key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:106`). A leak of one
   key must not forge another key's artifacts, and the audit key's verifiers (operators and
   auditors) are not the grant key's verifiers (helpers). It must never be the release
-  signing key (REL-02, `SECURITY.md:30`).
+  signing key (REL-02, `SECURITY.md:37`).
 - **MAC secret, `audit_mac_key_file`.** A 32-byte symmetric secret on the CP host, mode
   0600, in the same custody class as the checkpoint key. It is symmetric, so whoever verifies
   MACs could also forge them. Operators run the full verifier on a trusted host that holds
@@ -475,13 +490,18 @@ anchor target.
   exported before it. The operator rotates the secret and treats the unanchored range as
   untrusted.
 - **Database role.** The CP role is the PostgreSQL superuser in Compose and owns every
-  table (§1). S1 adds the option of a split. A separate migration role owns the `audit_*`
-  tables, and the CP runtime role gets only `INSERT` on `audit_events` and
-  `audit_checkpoints`, `SELECT`, and `UPDATE` on `audit_chain_head`. The S1 triggers are
+  table (§1). The split is built (Q12 decided yes, K8; §8 "Database role split"). A
+  separate owner (migration) role owns every table, trigger and function and applies the
+  migrations (`vmctl db migrate`). The CP runtime role gets only `INSERT` and `SELECT` on
+  `audit_events`, `SELECT` and `UPDATE` on `audit_chain_head`, and, when §3.1's
+  checkpoints are built, `INSERT` and `SELECT` on `audit_checkpoints`; no `TRUNCATE`,
+  `REFERENCES` or `TRIGGER` anywhere and no `CREATE` on the schema. There is no separate
+  checkpoint or anchor writer role: the checkpoint job runs in the CP. The S1 triggers are
   then a real control against SQL injection through the CP: the CP's own credential can
-  neither change nor delete audit rows. Taking superuser away from the CP role also removes
-  the file-read and command paths of §3.1. **HUMAN** (Q12). It changes the installer and the
-  migration runner (`docs/operator/install.md:61`), so it is its own slice.
+  neither change nor delete audit rows, nor switch the triggers off. Taking superuser away
+  from the CP role also removes the file-read and command paths of §3.1. The split is
+  configuration (`database_runtime_role`, `migration_database_url_file`); an installation
+  without it keeps one role and logs `audit_role_split: off` at every start.
 - **Disaster recovery.** A restored installation must **not** continue the source chain with
   the source key, because that is the same shared-authority problem as OPS-05. On restore,
   the CP starts a new **epoch**: the first row of the new chain has `prev_hash` set to the
@@ -563,7 +583,7 @@ adds these rules:
   on a head row that another transaction changed fails with `40001`. Every audited action
   would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
   READ COMMITTED (it reads `transaction_isolation`). Today the only writing
-  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:362`).
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:385`).
   It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
 - **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
   action fails with a retryable `503` and its effects roll back, so the design is fail
@@ -575,9 +595,11 @@ adds these rules:
   today, for example logout (`internal/auth/auth.go:372`) and preview detach
   (`internal/machines/preview_session.go:385`). S3 and S4 wrap each one in a transaction.
 - **CLI writers need the MAC secret.** `vmctl` paths that write directly to the database
-  (bootstrap, OIDC bind, local recovery, user provisioning) call the same `RecordAndCommit`.
-  They therefore need `audit_mac_key_file`, and they run where that file is readable. When
-  the secret is missing, a CLI refuses the action. It never writes an un-MACed row.
+  (bootstrap, OIDC bind and unbind, local recovery, user provisioning) call the same
+  `RecordAndCommit`. They therefore need `audit_mac_key_file`, and they run where that file
+  is readable. When the secret is missing, a CLI refuses the action. It never writes an
+  un-MACed row. Until S2 adds the MAC no writer has one, so OIDC unbind records its events
+  without it, like the API producers (§8).
 
 **Actions that complete on a node receipt** have no single CP transaction. Machine
 create, stop, delete, snapshot, publication and checkpoint actions are admitted in a user
@@ -748,7 +770,7 @@ in a later release.
 | **S6** retention and subjects | Partition management, `audit.prune`, side-table expiry, capacity line | PG: prune keeps the chain verifiable from the checkpoint at `B-1` when `B` is the first row of a partition; prune refuses with a failed last export; side-table expiry keeps `pass`; a tampered side-table value gives `fail` `commitment_mismatch` |
 | **S7** (optional) external sink | Outbox-style shipper from `audit_events` in `seq` order to the chosen sink, at-least-once, dedupe by `seq` | Shipper crash and restart produces no gap and no reorder in the sink; verifier `--anchor-url` against the sink copy |
 
-The threat model (`docs/security/threat-model.md:120`, `:210`) and the register row are
+The threat model (`docs/security/threat-model.md:120`, `:211`) and the register row are
 updated by the slice that closes each part, not by this design.
 
 ## 7. Open HUMAN questions
@@ -798,6 +820,7 @@ operational.
     superuser and table owner, with a separate migration role owning `audit_*` and the CP
     granted append-only privileges (§3.5)? Without it, A1 through the CP's own credential can
     run code as the database server's OS account, and the S1 triggers stop only bugs.
+    **Decided yes (K8, 2026-12-05); built (§8, "Database role split").**
 
 ## 8. Implementation status
 
@@ -866,23 +889,383 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
   when a file outside `internal/audit` names an audit table, or when code calls `Commit`
   after `RecordAndCommit`.
 
-**Until S2 the chain is not tamper-evident against a database writer.** It shows an edit,
+- **S1b producers**, built by
+  [#750](https://github.com/ccycv/agents-cloud/pull/750). Each is written in its action's
+  transaction by `RecordAndCommit`, after the action's own locks. Replays and refusals
+  record nothing.
+  - **The user cancels and aborts.** `checkpoint.discovery.cancel` is synchronous, so its
+    outcome is `succeeded`. `checkpoint.resume.abort`, `checkpoint.machine.delete` and
+    `publication.restore.abort` are `accepted`, with the operation ID.
+    `publication.cancel` is `succeeded` when the publication was not yet dispatched, and
+    `accepted` when the node must drain it.
+  - **The checkpoint operator routes.** There is one action per route family:
+    `checkpoint.dispose`, `checkpoint.repair`, `checkpoint.retire`,
+    `checkpoint.cold_recover`, `checkpoint.transition` and `reboot.collect`. The exact
+    operations action goes in `details.family`. The outcome is `accepted`, the target is
+    the machine, and `platform_admin` is set when the route requires an administrator.
+  - **Node-receipt completion events** (§4.1). The registry marks an action
+    completion-audited with `Spec.Completion`. A node-actor event for such an action
+    takes its outcomes and details from that entry only, and it must name an operation.
+    `machine.stop`, `machine.delete`, `snapshot.create`, `snapshot.delete` and
+    `publication.create` record a second event in the receipt transaction. That event
+    has the node actor, the certificate fingerprint, `succeeded` and the receipt's
+    SHA-256, and it is linked to the admission by `operation_id`. The stop implied by a
+    delete has no `machine.stop` admission: its completion links to the
+    `machine.delete` admission through `details.stop_operation_id`. A receipt whose
+    completion event cannot be written does not settle the operation (the test
+    `TestAuditCompletionRollsBackWithItsReceipt`): the node gets the retryable
+    `503 temporarily_unavailable` of any store failure, keeps its receipt and posts it
+    again, and the operation settles once the event can be written. A test races
+    concurrent quota changes against copies of one delete receipt: one copy settles,
+    the others replay without an event, and the chain verifies
+    (`TestAuditMixedProducersConcurrently`).
+  - **Provisioning** through the admin API: `user.create`, `user.disable`,
+    `project.create`, `member.set` and `member.remove`. The operation is the
+    provisioning receipt. `member.set` and `member.remove` carry `previous_role`, read
+    under the project lock. The email and the project name are not recorded; they wait
+    for the side table (§2.3 rule 3).
+  - **Enrollment:** `enrollment.ticket.issue` (ticket ID, reserved node ID and TTL) and
+    `enrollment.ticket.cancel` (typed reason). `enrollment.redeem` has the new node as
+    actor, with its certificate fingerprint, the `ticket` authentication method, the
+    ticket ID and the CSR digest. Tokens, their hashes and pool names are never recorded.
+  - **The guard** now reads an operations insert in any letter case and spacing, quoted
+    or prefixed with `public.`. Spacing includes SQL comments and the escaped `\n` and
+    `\t` of a Go string, and a quote may be escaped. It fails on any spelling whose
+    action key it cannot read, and on any insert whose table is built by concatenation,
+    a format verb or a template.
+    A test pins the spelling variants. An insert inside a helper that does not commit
+    maps to `<action> via <file> <helper>`, the caller that records it. A site whose
+    action is a variable maps to `a|b|…`.
+
+- **S3 node-identity producers**, built by
+  [#807](https://github.com/ccycv/agents-cloud/pull/807). Each is written in its action's
+  transaction by `RecordAndCommit`; replays and refusals record nothing.
+  - `certificate.rotate`: the node is the actor under the certificate it presented. The
+    details are the new certificate's fingerprint, the CSR digest and the SHA-256 of the
+    issuing CA certificate. The rotation key is node-chosen text and is not recorded.
+  - `certificate.recovery.issue`: the administrator, with the ticket ID, the prior
+    fingerprint, the CSR digest and the TTL. Never the token or its hash.
+  - `certificate.recovery.redeem`: authorized by the administrator's one-use ticket, so,
+    like `enrollment.redeem`, the actor is the node under its replacement certificate,
+    with the `ticket` method. The details are the ticket ID, the prior and new
+    fingerprints, the CSR digest and the issuing CA digest.
+  - `certificate.recovery.cancel`: the administrator, the typed reason and the ticket
+    state (`pending` or `expired`).
+  - `artifact_policy.create`: the administrator and the manifest digest. The pool name is
+    free text and is not recorded.
+
+  The certificate events target the node (`target_kind` `node`), so a node's identity
+  history reads from one index range. The acknowledgement that retires the predecessor
+  after a rotation is not recorded yet; §2.2 proposes `certificate.rotate.acknowledge`
+  for design review.
+
+- **S3 account and registration producers**, built by
+  [#811](https://github.com/ccycv/agents-cloud/pull/811). Each is written by
+  `RecordAndCommit` as the last step of its action's transaction, after the action's own
+  locks. Replays, refusals and no-op repeats record nothing.
+  - `auth.password.change`: the user, under the auth session that authorized the
+    self-service change, naming the `auth_password_changes` row. Never a password, a
+    password hash, a token or the email. The change is not idempotent by design
+    (`internal/auth/password.go`): a repeat is refused, because the session is revoked
+    and the old password no longer matches, so it records nothing.
+  - `auth.oidc.unbind`: the first `operator_cli` producer. The actor is the literal
+    `local` with the `local_cli` method, because `vmctl auth oidc unbind` writes to the
+    database directly and the host operator is not known to it. The event names the
+    `auth_oidc_changes` row; the issuer and subject stay in that table and wait for the
+    side table (§2.3 rule 3). The exact retry after a completed removal records nothing.
+    `vmctl` applies the configured `audit_head_lock_timeout_ms`. A held head fails the
+    command with nothing committed, and the command already says that exact retries are
+    safe. The command reads the database secret, so it has the same access as the other
+    CLI writers. It does not yet read a MAC secret, because the MAC does not exist yet (S2,
+    Q1).
+  - `auth.session.revoke_all`: the second event of a password change, an unbind and a
+    user disable, written in the same `RecordAndCommit` call as the first, so the two
+    events have adjacent `seq` and one `occurred_at`. `details.sessions_revoked` counts
+    only the sessions that the action revoked. A session already logged out keeps its
+    first `revoked_at`, as before.
+  - `transition_policy.create`: the administrator, with the policy digest and the source
+    and target helper digests. `transition_policy.revoke`: the administrator, recorded
+    only by the first revocation. The pool name is free text and is not recorded.
+  - `template.register`: the administrator, with the stored sizes, the artifact policy,
+    and, when set, the network mode and the runtime profile digest. The template name and
+    pool are free text and are not recorded. The request digest is not recorded either,
+    because it covers the name.
+  - The local administrator recovery (`auth.password.recover_local`), OIDC bind, the
+    bootstrap issue and renew and CLI provisioning still record nothing. They wait for
+    the CLI MAC secret (Q1).
+
+  No wire, route or migration change. Every path answers a held head as before: the
+  browser and `vmctl user` routes give `503 temporarily_unavailable`, and `vmctl auth oidc
+  unbind` gives its "outcome unknown; exact retries are safe" error. Retrying is safe on
+  every path. Template registration and policy approval are keyed, and the `vmctl user`
+  client keeps the key. A policy revocation is idempotent. A 503 password change commits
+  nothing, so the browser's "try the new password, then the previous one" message still
+  holds, and the change can be repeated.
+
+- **S4 suspend, resume and completions**, built by
+  [#836](https://github.com/ccycv/agents-cloud/pull/836). Each event is written by
+  `RecordAndCommit` as the last step of its action's transaction, after the action's
+  own locks: idle lock, membership, request lock, quota, node capacity, then the
+  head. Replays, refusals and conflicts record nothing.
+  - `machine.suspend`: the admission, `accepted`, targeting the machine, with the
+    suspend operation and `details.checkpoint_id`. On the browser route the actor is
+    the user under their session. The idle controller suspends on the policy
+    issuer's behalf, so its actor is the `system` component `idle_controller` (method
+    `none`), the reason is `idle` or `max_runtime`, and `details.issuer_id` names the
+    issuer. A later pass over the suspended machine records nothing.
+  - `machine.resume`: the admission, `accepted`, with the resume operation,
+    `details.checkpoint_id` and `details.retry` (whether it retries a retired
+    attempt). A wake from the idle, terminal or preview route is a resume by the user
+    whose access triggered it, under that session, with reason `wake`. A wake refused
+    for capacity records nothing, and concurrent wakes admit one resume with one
+    event.
+  - **Completion events** (§4.1). The node's suspend receipt and resume receipt
+    each record the node-actor `succeeded` event, with the certificate fingerprint
+    and the receipt's SHA-256, linked by operation ID. So does the release receipt
+    of a dispatched `publication.cancel`, which settles the cancel operation after
+    the drain. The drain itself records nothing.
+
+  No wire, route or migration change. A held head fails each path with
+  `ErrHeadBusy`, and nothing commits. Every client retries safely. The browser
+  answers `503 temporarily_unavailable` and the idle UI keeps its suspend or resume
+  key until a success, so the retry commits once and a further retry is a replay.
+  A wake carries no key: its retry re-reads the state. The node client
+  (`checkpointPost`, `execPost`; the same at `REV_S3` `3cadf7d1` and `REV_S4`
+  `1931f0d5`) marks a 5xx retryable. It keeps the journaled receipt and posts the
+  same bytes again, without running the helper again. The idle controller's
+  pass returns the error, logs "Idle reconciliation deferred" and retries on its
+  next tick. The candidate has already been rotated to the back of the page.
+
+- **S4 publication retention and restore**, built by
+  [#931](https://github.com/ccycv/agents-cloud/pull/931). Each event is written by
+  `RecordAndCommit` as the last step of its action's transaction, after the action's own
+  locks (membership, the publication project lock, node rows, publication and tombstone
+  rows), then the head. Every event
+  targets the publication. Replays, refusals and conflicts record nothing.
+  - `publication.tombstone`: the user who requested the deletion, under their session,
+    `succeeded` (the tombstone operation settles in the same transaction; remote
+    collection is later node work), with the operation, `details.grace_seconds` and
+    `details.publication_state` (`verified`, `released` or `canceled_dispatched`; the last
+    is collected as a sweep).
+  - `publication.tombstone_revoke`: the user, `succeeded`, with the revoke operation and
+    `details.tombstone_operation_id`, the tombstone it ended. This is the record of the
+    revoker that §1.4 found missing.
+  - `publication.collection.reassign`: the platform administrator (`platform_admin`),
+    `succeeded`, with the operation. The disposition the administrator asserted is the
+    reason code, `source_revoked` or `source_declared_lost`. The details are
+    `tombstone_operation_id`, `from_node_id`, `to_node_id` and `collection_started`.
+  - `publication.restore`: the admission, `accepted`, with the restore operation and
+    `details.machine_id`, the new machine, like `snapshot.restore`. Its completion is in
+    the remainder below.
+
+  Both `pending:` sites of the operations guard are now actions. The tombstone, its revoke
+  and the reassignment share the insert helper `syncOperation`; the guard maps it to one
+  clause per calling file and fails when another file calls the helper without a clause.
+  No wire, route or migration change. A held head fails each path with `ErrHeadBusy`, and
+  nothing commits: the routes answer `503 temporarily_unavailable`, and the browser's retry
+  with the same key commits once.
+
+- **S4 administrator paths, fail closed**, built by [#961](https://github.com/ccycv/agents-cloud/pull/961) (SEC-07, after the owner's
+  K8 decision of 2026-12-05). Every platform-administrator path in the CP now records its
+  event, as the last step of its transaction, or is listed as a read. Each event below is
+  written by `RecordAndCommit` after the action's own locks. Replays, refusals and
+  conflicts record nothing in the action's transaction, and with the head held each path
+  fails with `ErrHeadBusy` and commits nothing. Refusals of these administrator mutations
+  are on the §4.2 refusal list (K9 accepted it with 60-second suppression), so the
+  refusal-event slice (Q7 below), which is not built for any producer yet, must cover them
+  too, in its own transaction.
+  - `node.maintenance.set`: the platform administrator's typed maintenance transition
+    (`POST /v1/nodes/{node}/maintenance-mode`), targeting the node, `succeeded`, with
+    `from_mode`, `to_mode` and the `sequence` of its `node_maintenance_transitions` row. The
+    exact retry replays and records nothing. Leaving maintenance is a capacity change and
+    records `node.capacity.set` as before.
+  - `reboot.root.register`: the administrator's recovery root registration
+    (`POST /v1/recovery/roots`), targeting the node, `succeeded`, with the registration ID
+    and the SHA-256 of the registration and of its graph. It is an observation, not
+    execution authority; the node confirms it later.
+  - `reboot.retire`: the project writer's reboot retirement
+    (`POST .../machines/{m}/reboot-retire`), which fences the machine after the writer
+    acknowledges the loss of process state. `accepted`, with the operation, the
+    registration ID, the fence epoch and, when it replaces a pending retirement after a
+    later boot, `superseded_operation_id`. Platform-admin rights are not needed, but the
+    route had no event and fences a machine, so it is recorded here.
+  - `reboot.collect.repair`: the administrator's collection repair window
+    (`POST /v1/recovery/collections/repair`), `accepted`, linked to the `reboot.collect`
+    admission by its operation ID, with the window's generation and SHA-256.
+  - `checkpoint.transition.prepare`: the administrator's attestation of transition
+    evidence (`POST .../checkpoint-transition-prepare`), `succeeded` (the preparation is
+    stored; the node accepts it later), with the preparation, checkpoint, policy and
+    artifact policy IDs and the evidence SHA-256. No operation exists yet; the admission
+    that follows (`checkpoint.transition`, `details.family`
+    `machine.checkpoint-transition`) names it.
+  - `checkpoint.transition.observe`: the administrator's ownership observation
+    (`POST .../checkpoints/{id}/transition-ownership-observation`). The read changes no
+    machine state, but it issues a signed grant for a helper read on the host, so each
+    grant is recorded, `accepted`, with the resume operation it observes, the checkpoint
+    and the challenge ID. Each request issues a new challenge, so each records one event.
+    A grant whose event cannot be written is not returned.
+  - **The administrator guard** (`internal/audit/guard_admin_test.go`). The operations guard
+    above sees only `INSERT INTO operations`; these paths write other tables. The new guard
+    parses every function of `internal/machines` and `internal/enrollment` that calls the
+    package's `admin` helper and requires an `adminSites` entry for it: an action that the
+    function, or a function of the package it calls or that calls it, names and records
+    with `RecordAndCommit`; or `read: <why>`, and then neither it nor any function it calls
+    names SQL that writes; or `recheck: <why>`, and then it takes no actor (it re-checks the
+    stored issuer of an admitted command on a node path). A new administrator path, a
+    stale entry, a read that writes or a recheck that takes an actor fails it; a self-test
+    pins each. A second test fails when a product file outside its known list names the
+    administrator flag at all (`platform_admin` in SQL, or `PlatformAdmin` in Go, in any
+    spelling), so an administrator check in a new file, in any clause order or on the
+    session principal, cannot bypass the `admin` helpers; its self-test pins those shapes.
+    The review of #961 widened it from the `platform_admin AND` SQL pattern, which missed
+    `... AND platform_admin` and Go checks. The node CA
+    cut-over is listed as a read: it is refused until K3 builds it.
+
+  No wire, route or migration change. A held head answers `503 temporarily_unavailable`
+  on each route; the maintenance transition, the preparation, the registration, the
+  retirement and the repair are compare-and-set or keyed, so the retry commits once and a
+  further retry replays. The observation has no key: its retry issues a new challenge.
+  Tests ran on lab PostgreSQL 16 (one test per producer with exact fields, refusals and
+  replays recording nothing and held-head rollback; the maintenance route's HTTP 503 and
+  retry). A mutation pass killed 16 of 16 mutants, each by a test failure. The review killed
+  15 of 15 more, including a held-head observation that returns its signed grant (now
+  asserted) and the flag guard narrowed back to `platform_admin AND`.
+
+- **Database role split** (Q12, K8), built by [#980](https://github.com/ccycv/agents-cloud/pull/980) (migration `0092`,
+  `migrations/runtime_role.go`, `vmctl db migrate`, `cmd/control-plane/database_role.go`;
+  operator page [audit log](../operator/audit.md#database-role-split)).
+  - **Roles.** The owner (migration) role owns the schema and every object in it and
+    applies the migrations. The CP logs in as the runtime role, named by
+    `database_runtime_role`. `migration_database_url_file` holds the owner's URL for
+    `vmctl db migrate` and `control-plane-recovery restore`; it belongs to another OS
+    account, and the CP refuses to start if it can open it, so code running as the CP
+    account cannot reach the owner credential either.
+  - **Grants.** `migrations.ApplyForRuntime` runs the migrations and the REL-05 floor check
+    as the owner and then, in the same transaction and under the same advisory lock,
+    reconciles the runtime role: `REVOKE ALL` and the listed `GRANT` on every relation of
+    the schema (a restore carries no grant, and a hand-made grant is removed); `SELECT,
+    INSERT, UPDATE, DELETE` on ordinary tables and views; `SELECT, INSERT` on
+    `audit_events`; `SELECT, UPDATE` on `audit_chain_head`; `SELECT` on `schema_migrations`
+    and `release_security_floor`; `USAGE, SELECT` on sequences; `USAGE` on the schema. It
+    also revokes from `PUBLIC` what the start check refuses (`CREATE` on the schema,
+    `TRUNCATE`, `REFERENCES` and `TRIGGER`, and everything on the audit and read-only
+    tables). Migration `0092` revokes `PUBLIC`'s privileges on the two audit tables and pins
+    the `search_path` of the audit trigger functions (schema, then `pg_temp`): they run as
+    the caller and name `audit_events` unqualified, and a temporary table of that name, which
+    `TEMP` on the database (granted to `PUBLIC` by default) lets the runtime role create,
+    would otherwise answer their link and head checks. Role names differ per installation,
+    so no migration grants to a named role.
+  - **Refusals.** Both the run and the CP start refuse a runtime role that is a superuser,
+    has `CREATEROLE`, is a member of the owner of the schema or of any relation (even
+    without `INHERIT`), is a member of `pg_read_server_files`, `pg_write_server_files` or
+    `pg_execute_server_program` or of any superuser or `CREATEROLE` role, holds `CREATE` on
+    the database, owns a function in the schema, or may set `session_replication_role`; an
+    audit trigger function without that pinned `search_path`; an `audit_*` table
+    without a rule (so `audit_checkpoints` must be given its privileges when it is built); a
+    view over an audit table (DML through a view runs as its owner); and a `SECURITY
+    DEFINER` function. The run also refuses a relation the owner cannot grant on, instead
+    of letting PostgreSQL skip it with a warning, and the whole transaction rolls back.
+  - **Start.** With the split the CP and `vmctl bootstrap` never migrate. The CP checks, in
+    one read-only transaction, that `database_url_file` logs in as the configured role and
+    that its privileges equal the grants above (an extra one, at table or column level, held
+    directly or through `PUBLIC`, refuses; a missing one refuses with "run vmctl db
+    migrate"), then that the schema is current, then reads the floor. Without the split
+    nothing changes except one start-up line, `audit_role_split: off: …`.
+  - **Restore.** With the split the restore logs in as the owner, so every restored object
+    belongs to it. The archive holds no grant; `vmctl db migrate` writes them before the
+    restored CP starts. Backups run as the runtime role, which reads every table.
+  - **Tests** (lab PostgreSQL 16.16): the runtime role appends and advances the head, and
+    PostgreSQL refuses it (SQLSTATE 42501, not the triggers) every `UPDATE`, `DELETE` and
+    `TRUNCATE` of either audit table, every `DISABLE TRIGGER`, `DROP TRIGGER`, function
+    replacement, new trigger, ownership change, `SET session_replication_role` and `SET
+    ROLE` to the owner, with 24 concurrent producer events still verifying; each forbidden
+    grant and each lost grant refuses the start and is reconciled by the next run; each
+    unsafe role or schema object is refused by both; the browser and node authorization
+    matrix, the node revoke route and five machines audit producer tests run as the runtime
+    role; a backup through the runtime role restores as the target's owner role, the
+    restored chain verifies, and after `ApplyForRuntime` the restored runtime role appends
+    and cannot change it; `vmctl db migrate` and the CP start are tested end to end.
+    A mutation pass killed 20 of 20 mutants, each by a test failure (one first failed to
+    compile and was rewritten; one first survived, because other checks also refuse a
+    one-key configuration, and is killed now that the test pins the "set together" message).
+  - **Temporary tables** ([SEC-91](../security/findings-register.md#sec-91), follow-up of
+    the #980 review). With SQL injection the runtime role could create a temporary
+    `audit_events` in its own pooled session; PostgreSQL searches the session's `pg_temp`
+    first for unqualified names, so later CP appends on that connection would have gone to
+    it (no stored row changes, but new events hidden until the connection was recycled).
+    Three layers now stop it. (a) `ApplyForRuntime` revokes `TEMPORARY` on the database
+    from `PUBLIC` and the runtime role (only the database owner can, so the owner role
+    must own the database, as the set-up already says), and both the run and the CP
+    start refuse a runtime role that may create temporary tables, itself or through any
+    role it can `SET ROLE` to (a temporary table outlives `RESET ROLE`). (b) The writer
+    (`audit.RecordAndCommit`) names `audit_events` and `audit_chain_head` qualified by a
+    schema in every statement: the CP fixes it at start, before it serves, from a fresh
+    connection (`audit.SessionSchema`, `Recorder.Schema`); a recorder without one uses the
+    transaction's own current schema and refuses a temporary one (`audit.ErrSchema`). The
+    verifier does the same and casts through `pg_catalog` types (a temporary table also
+    makes a type of its name, and `pg_temp` is searched for types before `pg_catalog`).
+    The writer also calls only `pg_catalog` functions (`clock_timestamp`, `set_config`,
+    `current_setting`): an injected `search_path` that lists a schema the role may create
+    in before `pg_catalog` cannot back-date events or fake the isolation, held-head or
+    lock-timeout checks (found by the independent review of #983). This holds with or
+    without the split, and even where `TEMPORARY` is granted. (c) No connection-level
+    `search_path` is set: an injected `SET search_path` overrides it, and with (a) no
+    temporary object can exist while (b) does not depend on the path, so it would add
+    nothing and could break an operator's own `search_path`. The CP uses no temporary
+    table (no `CREATE TEMP` outside tests). Tests: the runtime role's `CREATE TEMP` of
+    tables, views, sequences and `pg_temp.` names is refused (42501) after the run;
+    `TEMPORARY` granted to the role or `PUBLIC` refuses the start and is revoked by the
+    next run; membership of a role with `TEMPORARY` (without `INHERIT`) and a database
+    the owner role does not own are refused by both; and with `TEMPORARY` granted back
+    and temporary `audit_events` and `audit_chain_head` in the only pooled session, the
+    configured writer, the schema-less writer and the verifier use the real tables, and
+    an injected `search_path` with `pg_temp` first is refused without a configured
+    schema and ignored with one. The fixture (`internal/rolesplittest`) now gives each
+    split its own database owned by the owner role, as the set-up does, and both the run
+    and the start name a runtime role that is a member of the database owner before its
+    privileges. A mutation pass killed 17 of 17 mutants, each by a test failure (the
+    control-plane recorder mutant first failed to build and was rewritten). The review's
+    own pass (unqualified writer functions and casts, the insert placeholder, the
+    temporary-schema test, database-owner membership) is in the register row.
+
+**Until S2 the chain is not tamper-evident against a database writer.** With the role
+split the CP's own credential is no longer such a writer; the owner role and a superuser
+still are. The chain shows an edit,
 deletion, insertion or reorder only when the writer does not re-hash every later row. A
 deleted tail with a reset head is not detected at all; a test pins this. Remaining, by
 blocker:
 
 - **Q1, Q2, Q4:** the per-row MAC, signed checkpoints, off-host anchors and key custody.
-- **Q1, Q3, Q7:** the subject side table, refused logins and refusal events.
-- **Q1:** CLI writers (bootstrap issue and renew, OIDC bind, local recovery, provisioning).
-  §4.1 makes them need the MAC secret.
-- **S3/S4 remainder, no human answer needed:**
-  - node-receipt completion events (§4.1, the second of two linked events);
-  - provisioning with `previous_role`;
-  - the user cancels and aborts;
-  - the checkpoint operator families and `reboot.*`;
-  - the other S3 producers;
-  - `node.host_stack.changed`.
+- **Q1, Q3, Q7:** the subject side table, refused logins and refusal events (§4.2; K9
+  decided Q7: the refusal list with 60-second suppression, which includes the refused
+  administrator mutations of every S3/S4 producer above).
+- **Q1:** the other CLI writers (bootstrap issue and renew, OIDC bind, local recovery,
+  provisioning). §4.1 makes them need the MAC secret. OIDC unbind is recorded now, like
+  every API producer, without a MAC; once S2 adds the MAC it must refuse without the
+  secret, like the others.
+- **S3/S4 remainder.** No §7 question blocks these, but each needs a written rule
+  before it is built. Project-writer guest-access mutations without an event (idle policy,
+  keepalive leases, desktop and file-transfer sessions, preview create and revoke, exec
+  jobs) are the §2.2 guest-access list and wait for the same kind of rule (which session
+  events count):
+  - completion events of machine create, start, snapshot restore and publication
+    restore. These settle through runtime observations, which also settle other command
+    versions. They need a rule for which report counts, and for whether a `failed` boot
+    records a completion;
+  - completion events of the checkpoint operator families (about 20 receipt handlers)
+    and the `failed` outcomes (a resume failure, a refused retirement, a discovery cancel
+    that ends a suspend). The registry has no failed-completion shape (`Completion`
+    allows `succeeded` only), and which receipt results map to `failed` is not written
+    down;
+  - `node.host_stack.changed` (§2.5): an observation whose actor (the reporting node or
+    a `system` component) and trigger (which reported baseline digest change counts) are
+    only sketched;
+  - the rotation acknowledgement: `certificate.rotate.acknowledge` is proposed in §2.2 and
+    needs design review before it is built;
+  - the cross-node matrix assertion for node routes that write events (§6, S3).
 - **S5 (Q5):** the read API and export.
 - **S6 (Q3):** retention and partitions.
-- **Q12:** the role split.
-- **Q11:** fail closed or open.
+- **Q12 (decided yes, K8):** built (the role split above). Development Compose still runs
+  the CP as the server superuser without the split and logs `audit_role_split: off`.
+- **Q11 (decided closed, K8):** fail closed is the only mode built; no fail-open mode will
+  be added.

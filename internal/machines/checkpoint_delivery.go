@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -236,7 +237,9 @@ func (s *Store) CompleteSuspend(ctx context.Context, leaf *x509.Certificate, inp
 	}
 	r.State = "suspended"
 	r.SuspendReceipt = &input
-	return r, false, tx.Commit()
+	// SEC-07 completion (design §4.1): the node's receipt settles the suspend.
+	hash := sha256.Sum256(raw)
+	return r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "machine.suspend", r.ProjectID, r.MachineID, r.Discovery.Source.SuspendOperationID, hash[:]))
 }
 
 func (s *Store) AuthorizeResume(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
@@ -383,7 +386,9 @@ func (s *Store) CompleteResume(ctx context.Context, leaf *x509.Certificate, inpu
 	}
 	r.State = "running"
 	r.ResumeReceipt = &input
-	return r, false, tx.Commit()
+	// SEC-07 completion (design §4.1): the node's receipt settles the resume.
+	hash := sha256.Sum256(raw)
+	return r, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, r.NodeID, "machine.resume", r.ProjectID, r.MachineID, r.ResumeCommand.OperationID, hash[:]))
 }
 
 // NextCheckpoint returns durable work only. Each execution still needs its fresh

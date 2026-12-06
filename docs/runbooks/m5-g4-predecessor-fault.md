@@ -24,9 +24,9 @@ stages in order:
 
 | Stage | Where | Free-space requirement on the workspace filesystem |
 | --- | --- | --- |
-| `fleet_capacity` (pre-claim) | `fleet_checkpoint.go:211-225` → `qualificationResourceCapacity` (`qualification_lane.go:131-155`) → `fleetHostResourceCapacity` (`fleet_linux.go:33-38`) | `Bavail × Bsize ≥ (D + R + 768)` MiB. `statfs` is called on the **workspace**. `D` is every fleet reservation, and includes this attempt's own `memory_mib + disk_mib + 64` (`fleet_checkpoint.go:218`) and the source checkpoint's equal share (`fleet.go:353`). `R` is the qualification reserve. Refusal: `ErrBusy`. |
+| `fleet_capacity` (pre-claim) | `fleet_checkpoint.go:211-225` → `qualificationResourceCapacity` (`qualification_lane.go:131-155`) → `fleetHostResourceCapacity` (`fleet_linux.go:33-38`) | `Bavail × Bsize ≥ (D + R + 768)` MiB. `statfs` is called on the **workspace**. `D` is every fleet reservation, and includes this attempt's own `memory_mib + disk_mib + 64` (`fleet_checkpoint.go:218`) and the source checkpoint's equal share (`fleet.go:361`). `R` is the qualification reserve. Refusal: `ErrBusy`. |
 | `manager_claim`, `manager_intent` | `persistent_checkpoint_manager.go:352-363` | none (small records) |
-| `checkpointSpace(p, false)` (post-claim) | `checkpoint_backend_linux.go:107-121`, called at `:380` | `Bavail ≥ (memory_mib + disk_mib + 64) MiB / Bsize + 1`. `statfs` is called on the **fleet owner directory** `<workspace>/fleet/<owner>` (`fleet.go:207`). |
+| `checkpointSpace(p, false)` (post-claim) | `checkpoint_backend_linux.go:107-121`, called at `:380` | `Bavail ≥ (memory_mib + disk_mib + 64) MiB / Bsize + 1`. `statfs` is called on the **fleet owner directory** `<workspace>/fleet/<owner>` (`fleet.go:215`). |
 
 The two checks read the same filesystem. Between them the helper writes only a
 few KiB (the fleet alias, the ownership claim and the intent). The first check
@@ -190,7 +190,7 @@ runbook, [F.3 clear gate](m5-lab02-installed-transition.md#f3-clear-gate)):
 
 1. **The helper's refusal of the claiming call: authoritative.** The helper's
    resume handler logs one `checkpoint_resume_failure` event after
-   `manager.Resume` returned (`internal/localhelper/runtime_checkpoint.go:231-233`),
+   `manager.Resume` returned (`internal/localhelper/runtime_checkpoint.go:235-233`),
    after the fleet released the owner's activity (`fleet_checkpoint.go:249-250`).
    Stage `backend_start` with class `recovery_required` is the refusal inside
    `startCheckpointPersistentSession`, whose `checkpointSpace` runs before the

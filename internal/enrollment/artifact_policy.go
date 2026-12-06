@@ -87,7 +87,13 @@ func (s *Store) ApproveArtifacts(ctx context.Context, actor, pool, key string, a
 	if err != nil {
 		return ArtifactPolicy{}, err
 	}
-	return p, tx.Commit()
+	// SEC-07: the approval is recorded once, at creation; a replay of the
+	// same request returned above and records nothing. The pool name is free
+	// text and is not recorded.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "artifact_policy.create", audit.OutcomeSucceeded).Target("", p.ID).With("manifest_sha256", digest)); err != nil {
+		return ArtifactPolicy{}, err
+	}
+	return p, nil
 }
 func (s *Store) ListArtifactPolicies(ctx context.Context, actor string) ([]ArtifactPolicy, error) {
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,13 +51,25 @@ func auditEvents(t *testing.T, ctx context.Context, db *sql.DB, action, target s
 	return out
 }
 
-// wantAudit requires exactly one action event on target, by a user actor,
+// userEvents drops node completion events (design §4.1), keeping the
+// admissions.
+func userEvents(rows []auditRow) []auditRow {
+	var out []auditRow
+	for _, r := range rows {
+		if r.ActorKind != "node" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// wantAudit requires exactly one admission event of action on target, by a user actor,
 // in project, admitting operation (when not empty), and a verifiable chain.
 func wantAudit(t *testing.T, ctx context.Context, db *sql.DB, action, actor, project, target, operation string) auditRow {
 	t.Helper()
-	events := auditEvents(t, ctx, db, action, target)
+	events := userEvents(auditEvents(t, ctx, db, action, target))
 	if len(events) != 1 {
-		t.Fatalf("%s on %s: %d events, want 1", action, target, len(events))
+		t.Fatalf("%s on %s: %d admission events, want 1", action, target, len(events))
 	}
 	r := events[0]
 	if r.ActorKind != "user" || r.ActorID != actor || r.Project != project || (operation != "" && r.Operation != operation) || r.TargetKind != audit.Actions[action].TargetKind {
@@ -64,6 +77,38 @@ func wantAudit(t *testing.T, ctx context.Context, db *sql.DB, action, actor, pro
 	}
 	auditChainVerifies(t, ctx, db)
 	return r
+}
+
+// wantCompletion requires that operation's action has exactly two events on
+// target: the user's admission and then the node's succeeded completion,
+// signed by the certificate fingerprint of node, linked by operation ID
+// and naming the receipt.
+func wantCompletion(t *testing.T, ctx context.Context, db *sql.DB, action, target, operation, node string) {
+	t.Helper()
+	rows, e := db.QueryContext(ctx, `SELECT actor_kind,actor_id,outcome,authn_method,CASE WHEN EXISTS(SELECT 1 FROM node_certificates c WHERE c.node_id=a.actor_id AND c.fingerprint=a.node_cert_fingerprint) THEN 32 ELSE -1 END,coalesce(details->>'receipt_sha256','') FROM audit_events a WHERE action=$1 AND target_id=$2 AND operation_id=$3 ORDER BY seq`, action, target, operation)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var kind, actor, outcome, authn, receipt string
+		var fp int
+		if e = rows.Scan(&kind, &actor, &outcome, &authn, &fp, &receipt); e != nil {
+			t.Fatal(e)
+		}
+		got = append(got, kind+"/"+outcome)
+		if kind == "node" && (actor != node || authn != "node_mtls" || fp != 32 || len(receipt) != 64) {
+			t.Fatalf("%s completion: %s %s %d %q", action, actor, authn, fp, receipt)
+		}
+	}
+	if e = rows.Err(); e != nil {
+		t.Fatal(e)
+	}
+	if len(got) != 2 || got[0] != "user/accepted" || got[1] != "node/succeeded" {
+		t.Fatalf("%s on %s (%s): %v, want admission then completion", action, target, operation, got)
+	}
+	auditChainVerifies(t, ctx, db)
 }
 
 func auditChainVerifies(t *testing.T, ctx context.Context, db *sql.DB) {
@@ -202,6 +247,14 @@ func TestAuditActorlessAdministrationAndLifecycle(t *testing.T) {
 	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}); e != nil {
 		t.Fatal(e)
 	}
+	wantCompletion(t, ctx, db, "machine.stop", c.MachineID, stop.OperationID, "node-a")
+	before = auditCount(t, ctx, db)
+	if _, replay, e := s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}); e != nil || !replay {
+		t.Fatal("stop receipt replay", e)
+	}
+	if auditCount(t, ctx, db) != before {
+		t.Fatal("replayed stop receipt recorded an event")
+	}
 	started, _, e := s.Start(ctx, "operator", "project", c.MachineID, "start-key")
 	if e != nil {
 		t.Fatal(e)
@@ -234,7 +287,7 @@ func TestAuditActorlessAdministrationAndLifecycle(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT operation_id FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2`, c.MachineID, next.OperationID).Scan(&implied); e != nil {
 		t.Fatal(e)
 	}
-	if deleted.Outcome != "accepted" || detail(deleted, "stop_operation_id") != implied || len(auditEvents(t, ctx, db, "machine.stop", c.MachineID)) != 1 {
+	if deleted.Outcome != "accepted" || detail(deleted, "stop_operation_id") != implied || len(userEvents(auditEvents(t, ctx, db, "machine.stop", c.MachineID))) != 1 {
 		t.Fatal("delete event", deleted)
 	}
 	before = auditCount(t, ctx, db)
@@ -283,4 +336,191 @@ func TestAuditHeadBusyRollsBackAction(t *testing.T) {
 	if n := len(auditEvents(t, ctx, db, "quota.machine.set", "project")); n != 1 {
 		t.Fatal(n)
 	}
+}
+
+// operatorFamilies maps each checkpoint operator operations action to the
+// audit action that records its admission (design §2.2).
+var operatorFamilies = map[string]string{
+	"machine.checkpoint.collect":                         "checkpoint.dispose",
+	"machine.checkpoint.cold-recover":                    "checkpoint.cold_recover",
+	"machine.checkpoint.cold-dispose":                    "checkpoint.dispose",
+	"machine.checkpoint.cold-recover-uncertain":          "checkpoint.cold_recover",
+	"machine.checkpoint.cold-recover-contained":          "checkpoint.cold_recover",
+	"machine.checkpoint.resume-retire":                   "checkpoint.retire",
+	"machine.checkpoint.resume-dispose":                  "checkpoint.dispose",
+	"machine.checkpoint.ordinary-resume-recovery":        "checkpoint.repair",
+	"machine.checkpoint.ordinary-resume-recovery-repair": "checkpoint.repair",
+	"machine.checkpoint.ordinary-resume-cleanup":         "checkpoint.dispose",
+	"machine.checkpoint.ordinary-resume-dispose":         "checkpoint.dispose",
+	"machine.checkpoint.ordinary-disposal-repair":        "checkpoint.repair",
+	"machine.checkpoint.ordinary-cleanup-repair":         "checkpoint.repair",
+	"machine.checkpoint-transition":                      "checkpoint.transition",
+	"machine.checkpoint-transition-cancel":               "checkpoint.transition",
+	"machine.checkpoint-transition-terminal":             "checkpoint.transition",
+	"machine.checkpoint-transition-ambiguous":            "checkpoint.transition",
+	"machine.checkpoint-transition-ambiguous-disposal":   "checkpoint.transition",
+	"machine.checkpoint-transition-predecessor-disposal": "checkpoint.transition",
+	"machine.checkpoint-transition-collect":              "checkpoint.transition",
+	"machine.checkpoint-transition-cleanup":              "checkpoint.transition",
+	"machine.checkpoint-transition-disposal":             "checkpoint.transition",
+	"machine.reboot.collect":                             "reboot.collect",
+}
+
+// wantOperatorAdmissions requires that every committed operator operation
+// has exactly one admission event naming it, with its family, project and
+// accepted outcome, that operation family has at least one, the actor is
+// actor, platform_admin is admin, and the chain verifies.
+func wantOperatorAdmissions(t *testing.T, ctx context.Context, db *sql.DB, family, actor string, admin bool) {
+	t.Helper()
+	rows, e := db.QueryContext(ctx, `SELECT o.id,o.project_id,o.action,a.action,a.details->>'family',a.project_id,a.outcome,a.actor_id,a.platform_admin,a.target_kind,(SELECT count(*) FROM audit_events x WHERE x.operation_id=o.id) FROM operations o LEFT JOIN audit_events a ON a.operation_id=o.id WHERE o.action=ANY($1)`, operatorFamilyKeys())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var id, project, opAction string
+		var action, got, eventProject, outcome, eventActor, kind sql.NullString
+		var platformAdmin sql.NullBool
+		var n int
+		if e = rows.Scan(&id, &project, &opAction, &action, &got, &eventProject, &outcome, &eventActor, &platformAdmin, &kind, &n); e != nil {
+			t.Fatal(e)
+		}
+		if n != 1 || action.String != operatorFamilies[opAction] || got.String != opAction || eventProject.String != project || outcome.String != "accepted" || kind.String != "machine" {
+			t.Fatalf("operation %s %s: %d events, %s %s %s %s %s", id, opAction, n, action.String, got.String, eventProject.String, outcome.String, kind.String)
+		}
+		if opAction == family {
+			seen++
+			if eventActor.String != actor || platformAdmin.Bool != admin {
+				t.Fatalf("operation %s %s: actor %s admin %v", id, opAction, eventActor.String, platformAdmin.Bool)
+			}
+		}
+	}
+	if e = rows.Err(); e != nil {
+		t.Fatal(e)
+	}
+	if seen == 0 {
+		t.Fatalf("no %s operation", family)
+	}
+	auditChainVerifies(t, ctx, db)
+}
+
+func operatorFamilyKeys() []string {
+	out := make([]string, 0, len(operatorFamilies))
+	for k := range operatorFamilies {
+		out = append(out, k)
+	}
+	return out
+}
+
+// A node receipt whose completion event cannot be written does not settle
+// the operation: with the head held, CompleteDelete fails with ErrHeadBusy,
+// the deletion stays incomplete and only the admission event exists. The
+// retried receipt then records the completion with the settlement.
+func TestAuditCompletionRollsBackWithItsReceipt(t *testing.T) {
+	s, db, ctx, cert, c, prior := deletionFixture(t)
+	d, _, e := s.Delete(ctx, "operator", "project", c.MachineID, "delete-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeDelete(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	holder, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = holder.ExecContext(ctx, `SELECT 1 FROM audit_chain_head FOR UPDATE`); e != nil {
+		t.Fatal(e)
+	}
+	audit.Configure(audit.Recorder{LockTimeout: 200 * time.Millisecond})
+	defer audit.Configure(audit.Recorder{})
+	receipt := deleteReceipt(c, d, prior)
+	if _, _, e = s.CompleteDelete(ctx, cert, receipt); !errors.Is(e, audit.ErrHeadBusy) {
+		t.Fatal(e)
+	}
+	_ = holder.Rollback()
+	var completed bool
+	var status string
+	if e = db.QueryRowContext(ctx, `SELECT completed_at IS NOT NULL,(SELECT status FROM operations WHERE id=$2) FROM machine_deletions WHERE machine_id=$1`, c.MachineID, d.OperationID).Scan(&completed, &status); e != nil || completed || status != "pending" {
+		t.Fatal("receipt settled without its completion event", completed, status, e)
+	}
+	if n := len(auditEvents(t, ctx, db, "machine.delete", c.MachineID)); n != 1 {
+		t.Fatal("events after the rolled-back receipt", n)
+	}
+	if _, replay, e := s.CompleteDelete(ctx, cert, receipt); e != nil || replay {
+		t.Fatal("retried receipt", replay, e)
+	}
+	wantCompletion(t, ctx, db, "machine.delete", c.MachineID, d.OperationID, c.NodeID)
+}
+
+// Producers of different families append concurrently without a deadlock:
+// each takes its own locks and then the chain head last (#678 lock order).
+// Concurrent quota changes (project lock, then head) race four copies of one
+// delete receipt (machine and reservation locks, then head). Every quota
+// change records its event, exactly one receipt settles and records the
+// completion, the other copies replay and record nothing, and the chain
+// verifies.
+func TestAuditMixedProducersConcurrently(t *testing.T) {
+	s, db, ctx, cert, c, prior := deletionFixture(t)
+	d, _, e := s.Delete(ctx, "operator", "project", c.MachineID, "delete-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeDelete(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	var q Quota
+	if e = db.QueryRowContext(ctx, `SELECT pool,machines,vcpus,memory_mib,disk_mib FROM project_quotas WHERE project_id='project'`).Scan(&q.Pool, &q.Machines, &q.VCPUs, &q.MemoryMiB, &q.DiskMiB); e != nil {
+		t.Fatal(e)
+	}
+	before := auditCount(t, ctx, db)
+	receipt := deleteReceipt(c, d, prior)
+	const quotas, receipts = 8, 4
+	var wg sync.WaitGroup
+	quotaErrs := make(chan error, quotas)
+	receiptErrs := make(chan error, receipts)
+	replays := make(chan bool, receipts)
+	for i := range quotas {
+		next := q
+		next.Machines += int64(i + 1)
+		wg.Go(func() { quotaErrs <- s.ConfigureQuota(ctx, "admin", "project", next) })
+	}
+	for range receipts {
+		wg.Go(func() {
+			_, replay, e := s.CompleteDelete(ctx, cert, receipt)
+			receiptErrs <- e
+			replays <- replay
+		})
+	}
+	wg.Wait()
+	close(quotaErrs)
+	close(receiptErrs)
+	close(replays)
+	for e := range quotaErrs {
+		if e != nil {
+			t.Fatal("quota", e)
+		}
+	}
+	for e := range receiptErrs {
+		if e != nil {
+			t.Fatal("receipt", e)
+		}
+	}
+	settled := 0
+	for replay := range replays {
+		if !replay {
+			settled++
+		}
+	}
+	if settled != 1 {
+		t.Fatal("receipts settled", settled)
+	}
+	if n := auditCount(t, ctx, db); n != before+quotas+1 {
+		t.Fatal("events", n-before)
+	}
+	if n := len(auditEvents(t, ctx, db, "quota.machine.set", "project")); n < quotas {
+		t.Fatal("quota events", n)
+	}
+	wantCompletion(t, ctx, db, "machine.delete", c.MachineID, d.OperationID, c.NodeID)
 }

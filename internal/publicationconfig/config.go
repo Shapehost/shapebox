@@ -38,10 +38,18 @@ type Destination struct {
 // credentials, it is trust material rather than destination identity: rotating a
 // CA bundle preserves the canonical destination digest. It is refused for
 // plaintext loopback destinations and replaces, never extends, system roots.
+//
+// Role optionally names the credential role ("publisher" or "collector",
+// SNP-06/SNP-13 S2, docs/design/publication-credential-holders.md §3.1). It
+// sits outside Destination, so it does not change the destination identity.
+// It is evidence for the control plane, never a grant. Files are decoded
+// strictly, so a binary older than this field refuses a file that sets it:
+// upgrade control-plane-recovery and the node agent before setting it.
 type File struct {
 	Destination     Destination `json:"destination"`
 	CredentialsFile string      `json:"credentials_file"`
 	CAFile          string      `json:"ca_file,omitempty"`
+	Role            string      `json:"role,omitempty"`
 }
 type credentials struct {
 	AccessKeyID     string `json:"access_key_id"`
@@ -102,7 +110,7 @@ func ParseFile(raw []byte) (File, machines.PublicationBackend, error) {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	identity, err := f.Destination.Identity()
-	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || !validCAFile(f, "") {
+	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || !validCAFile(f, "") || (f.Role != "" && !machines.ValidPublicationCredentialRole(f.Role)) {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -122,7 +130,25 @@ func ReadIdentity(path string) (machines.PublicationBackend, error) {
 	return identity, err
 }
 
+// ReadIdentityAndRole is ReadIdentity that also returns the optional
+// credential role the file names ("" for none).
+func ReadIdentityAndRole(path string) (machines.PublicationBackend, string, error) {
+	f, identity, err := readDestination(path)
+	return identity, f.Role, err
+}
+
 func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error) {
+	return LoadWith(path, LoadOptions{})
+}
+
+// LoadOptions tunes the client, never the destination identity.
+type LoadOptions struct {
+	// MaxConnections is snapshotstore.Config.MaxConns (0: the default 2).
+	MaxConnections int
+}
+
+// LoadWith is Load with client options.
+func LoadWith(path string, o LoadOptions) (machines.PublicationBackend, *snapshotstore.Store, error) {
 	fail := func() (machines.PublicationBackend, *snapshotstore.Store, error) {
 		return machines.PublicationBackend{}, nil, errUnavailable
 	}
@@ -145,6 +171,7 @@ func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error
 		return aws.Credentials{AccessKeyID: secret.AccessKeyID, SecretAccessKey: secret.SecretAccessKey, SessionToken: secret.SessionToken, Source: "protected-publication-file"}, nil
 	})
 	c := storeConfig(f.Destination)
+	c.MaxConns = o.MaxConnections
 	if f.CAFile != "" {
 		if c.RootCAPEM, e = config.ReadSecret(f.CAFile); e != nil {
 			return fail()

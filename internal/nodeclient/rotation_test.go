@@ -88,6 +88,14 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 				http.Error(w, "conflict", 409)
 				return
 			}
+			if rotationRequests == 2 {
+				// SEC-07 S3: the audit chain head was busy (audit.ErrHeadBusy);
+				// the control plane committed nothing.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(503)
+				fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
+				return
+			}
 			reply(newCert)
 		case "/v1/nodes/rotate/ack":
 			ackRequests++
@@ -161,6 +169,12 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 		t.Fatal("staged key changed after restart")
 	}
 	if err = c.Rotate(context.Background()); !Retryable(err) {
+		t.Fatalf("want retryable busy audit head: %v", err)
+	}
+	if c.state.Pending == nil || c.state.Pending.Installed || !bytes.Equal(c.state.Pending.KeyPEM, staged) {
+		t.Fatal("pending request not retained after 503")
+	}
+	if err = c.Rotate(context.Background()); !Retryable(err) {
 		t.Fatalf("want retryable lost ack: %v", err)
 	}
 	if !c.state.Pending.Installed || bytes.Equal(c.state.KeyPEM, original) {
@@ -183,7 +197,7 @@ func TestRotationSurvivesLostResponsesAndRestarts(t *testing.T) {
 	if enrollmentRequests != 1 {
 		t.Fatal("ensure enrollment issued duplicate identity")
 	}
-	if rotationRequests != 2 || ackRequests != 2 {
+	if rotationRequests != 3 || ackRequests != 2 {
 		t.Fatalf("unexpected retries %d %d", rotationRequests, ackRequests)
 	}
 }

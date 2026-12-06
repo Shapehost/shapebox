@@ -145,6 +145,9 @@ func run(args []string) error {
 		return err
 	}
 	defer client.Close()
+	if args[0] == "run" {
+		logSecurityFloor(client, os.Stderr)
+	}
 	// observability is assigned before any worker starts; helper wrappers read
 	// it at call time and every nodeMetrics method is nil-safe.
 	var observability *nodeMetrics
@@ -218,6 +221,7 @@ func run(args []string) error {
 	})
 	client.SetRuntimeSnapshotLookup(localhelper.RuntimeSnapshotLookup)
 	client.SetCheckpointRecoveryObserver(localhelper.RuntimeCheckpointRecoveryProbe)
+	client.SetSuspendRecoveryObserver(localhelper.RuntimeSuspendRecoveryProbe)
 	client.SetCheckpointRefusalObserver(localhelper.RuntimeCheckpointRefusalProbe)
 	client.SetCheckpointRuntime(nodeclient.CheckpointRuntime{
 		TransitionResumePrepare: localhelper.PrepareTransitionResume, TransitionResumeExecute: localhelper.ExecuteTransitionResume, TransitionResumeLookup: localhelper.LookupTransitionResume,
@@ -268,11 +272,14 @@ func run(args []string) error {
 
 	var publicationIdentity machines.PublicationBackend
 	if cfg.PublicationReconciliation {
-		identity, e := publicationconfig.ReadIdentity(cfg.PublicationBackendFile)
+		identity, role, e := publicationconfig.ReadIdentityAndRole(cfg.PublicationBackendFile)
 		if e != nil {
 			return e
 		}
 		publicationIdentity = identity
+		if e = client.SetPublicationCredentialRole(role); e != nil {
+			return e
+		}
 		if e = client.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
 			actual, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
 			if err != nil {
@@ -467,9 +474,11 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunPublicationRestoreWorker(workerCtx, observability.onWorkerError("publication_restore", func() {
-				fmt.Fprintln(os.Stderr, "Publication restore incomplete; retaining exact import identity and reservations")
-			}))
+			report := observability.onWorkerError("publication_restore", func() {})
+			client.RunPublicationRestoreWorker(workerCtx, func(failures []nodeclient.PublicationRestoreFailure) {
+				report()
+				reportPublicationRestoreFailures(os.Stderr, failures)
+			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}

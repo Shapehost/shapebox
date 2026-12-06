@@ -8,33 +8,37 @@ needs its own authorization.
 ## 1. Verify the signed release
 
 Source: [signed release archives](../signed-release-archives.md),
-`scripts/release/verify-bootstrap.py`, `cmd/vmctl/release.go`, `internal/release`.
+`scripts/release/verify-bootstrap-v3.py`, `cmd/vmctl/release.go`, `internal/release`.
 
 1. Get the publisher's Ed25519 public key (PEM) through a separate authenticated
    channel. A key downloaded next to the archive cannot establish its own trust.
    **The only signing key used so far is a disposable test key.** Production key
    custody and distribution are open (D-03/D-04).
 2. Authenticate the standalone `vmctl` companion **before you run it**. Use
-   `verify-bootstrap.py` from an independently trusted checkout and a trusted
+   `verify-bootstrap-v3.py` from an independently trusted checkout and a trusted
    OpenSSL that supports Ed25519 `pkeyutl -rawin`. The helper checks the signature
-   over the domain-prefixed manifest, then checks the size and hash of
-   `bin/vmctl` against the companion. It never runs the companion.
+   over the domain-prefixed manifest (formats 1, 2 and 3), then checks the size and hash of
+   `bin/vmctl` against the companion. It never runs the companion. The older `verify-bootstrap.py` accepts only format 1 and refuses current default (format 3) releases.
 3. Run the authenticated companion:
    `vmctl release verify` and then `vmctl release extract … --destination NEW_DIRECTORY`.
    Both require `--manifest --signature --archive --trusted-key --version --os linux --arch amd64`.
    The destination must not exist.
 4. Review `THIRD_PARTY_NOTICES` and `sbom/*.spdx.json`. Both are signed-manifest
-   entries. The verifier does not *require* them to be present, so check the
-   authenticated manifest for them if your policy needs them.
+   entries. The verifier requires them (and `LICENSE`, `NOTICE`) for a format-3 manifest, the default, and the SBOMs for format 2;
+   for a format-1 release it does not, so check the authenticated manifest for them if your policy needs them.
 
 The archive holds five binaries (`bin/control-plane`, `bin/control-plane-recovery`,
 `bin/guest-agent`, `bin/node-agent`, `bin/vmctl`), one SBOM per binary, the
 notices, and two reviewed text files under `share/`: the control-plane unit and
 its optional `sysusers.d` account file. Extraction installs nothing.
 
-The verifier has no freshness or anti-rollback check. It accepts any validly
-signed version that you name explicitly. Keep the manifest and verification
-output as provenance.
+The verifier has no freshness or automatic anti-rollback check. It accepts any
+validly signed version that you name explicitly. If you know the security epoch
+of the newest release that has run in this installation, add
+`--min-security-epoch N`: a release with a lower epoch is refused with
+`release_below_security_floor`, and one without `share/agents-cloud/compat.json`
+counts as epoch 0 ([REL-05](../security/findings-register.md#rel-05)). Keep the
+manifest and verification output as provenance.
 
 ## 2. Control plane
 
@@ -50,6 +54,8 @@ Source: [control-plane setup](../control-plane-local-setup.md),
   `trusted_proxies`, otherwise forwarded requests are refused
   ([request limits](request-limits.md)).
 - Create the node issuer with `vmctl node-ca-init --directory NEW_PRIVATE_DIR`.
+  The CA is valid three years (`--validity-years 1|2|3` to choose); record its
+  `NotAfter` and watch the [expiry alerts](../runbooks/alerts.md#agentscloudnodecaexpiring).
   Configure `node_ca_cert_file` and `node_ca_key_file`. Runtime-enabled
   installations also need `execution_signing_key_file`: a distinct Ed25519 PKCS8
   PEM private key ([M3 preparation](../runbooks/m3-persistent-workflow-preparation.md)).
@@ -61,6 +67,18 @@ Source: [control-plane setup](../control-plane-local-setup.md),
 - The control plane applies the embedded, checksum-verified migrations at startup
   (`migrations.Apply`). See [upgrade](upgrade.md#control-plane) for what that
   means for later releases.
+- Recommended: the **database role split** (SEC-07,
+  [audit log](audit.md#database-role-split)). An owner role owns the database
+  and applies the migrations with `vmctl db migrate --config FILE`, run as
+  `root` (or another account the control plane is not) with the owner's URL in
+  a root-owned `migration_database_url_file`. The control plane logs in as a
+  separate runtime role (`database_runtime_role`) that can only append audit
+  events; with the split it does not migrate at start, and `vmctl bootstrap`
+  does not either, so run `vmctl db migrate` before both. The run also revokes
+  `TEMPORARY` on the database from `PUBLIC`
+  ([SEC-91](../security/findings-register.md#sec-91)), which needs the owner
+  role to own the database. Without the split
+  every control-plane start logs `audit_role_split: off:`.
 
 ### Execution signing key
 
@@ -131,6 +149,19 @@ with a reviewed drop-in (`systemctl edit`); a port below 1024 needs both
 `AmbientCapabilities=CAP_NET_BIND_SERVICE` there. Do not loosen the sandbox in
 the shipped file. There is no upgrade procedure for the binary
 ([upgrade](upgrade.md#control-plane)).
+
+The unit orders only after `network-online.target`, not after PostgreSQL,
+because the database may be remote. At start the control plane waits up to 30 s
+for the database while the connection is refused, times out or the server
+answers "starting up" (SQLSTATE `57P03`), and logs `database not reachable yet`
+once. Any other server answer, such as a wrong password, a missing database or
+a server certificate that fails verification, fails at once with
+`database initialization failed`. A host name that does not resolve yet is
+retried. After the wait, systemd's
+`Restart=on-failure` retries every 10 s. With PostgreSQL on the same host you
+may add a reviewed drop-in with `After=postgresql.service` (and the cluster's
+own unit, such as `postgresql@16-main.service`), but it is not needed
+([INS-41](../security/findings-register.md#ins-41)).
 
 [Development Compose](../control-plane-compose.md) is an alternative for
 development only. Its initializer creates random credentials, the node CA, the

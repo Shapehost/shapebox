@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/migrations"
@@ -70,6 +71,14 @@ func executeLocalOIDC(ctx context.Context, c config.Config, action, issuer, subj
 	if err = migrations.Verify(ctx, db); err != nil {
 		return err
 	}
+	// An unbind records its audit event (SEC-07) under the control plane's
+	// head lock timeout, so a held chain head fails the command with nothing
+	// committed, as it fails the API; an exact retry is safe.
+	schema, err := audit.SessionSchema(ctx, db)
+	if err != nil {
+		return err
+	}
+	audit.Configure(audit.Recorder{LockTimeout: time.Duration(c.AuditHeadLockTimeoutMS) * time.Millisecond, Schema: schema})
 	s := auth.NewService(db)
 	if action == "bind" {
 		return s.BindOIDC(ctx, issuer, subject, email)

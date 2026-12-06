@@ -54,6 +54,60 @@ type Mix struct {
 	Snapshot        int `json:"snapshot"`
 	CheckpointCycle int `json:"checkpoint_cycle"`
 	StoragePressure int `json:"storage_pressure"`
+	// Stream drives one browser stream session (see Config.Stream).
+	Stream int `json:"stream,omitempty"`
+	// SnapshotRestore stops a machine if needed, snapshots it, restores the
+	// snapshot into a new machine and deletes the snapshot. Omitted (0) by
+	// default, so earlier configurations run unchanged.
+	SnapshotRestore int `json:"snapshot_restore,omitempty"`
+}
+
+// StateCanary configures the state-loss canaries (see canary.go). Present,
+// even as {}, turns them on; absent leaves them off as in earlier runs.
+type StateCanary struct {
+	// DiskPaths are guest files that receive a random marker at create.
+	// Default: one on the writable root and one on /data.
+	DiskPaths []string `json:"disk_paths,omitempty"`
+	// RAMDirectory must be on tmpfs in the guest. Default /run/agents-cloud-soak.
+	RAMDirectory string `json:"ram_directory,omitempty"`
+	// DisableRAM turns the RAM canary off (disk markers only).
+	DisableRAM bool `json:"disable_ram,omitempty"`
+}
+
+// DefaultCanaryDiskPaths are the default disk marker paths.
+var DefaultCanaryDiskPaths = []string{"/var/lib/agents-cloud-soak/marker", "/data/agents-cloud-soak/marker"}
+
+// DefaultCanaryRAMDirectory is the default tmpfs canary directory.
+const DefaultCanaryRAMDirectory = "/run/agents-cloud-soak"
+
+// guestPath is a conservative absolute guest path for canary files.
+var guestPath = regexp.MustCompile(`^(/[A-Za-z0-9_.-]+){2,16}$`)
+
+func validGuestPath(p string) bool {
+	return len(p) <= 255 && guestPath.MatchString(p) && filepath.Clean(p) == p
+}
+
+func (s *StateCanary) validate() error {
+	if len(s.DiskPaths) == 0 {
+		s.DiskPaths = append([]string(nil), DefaultCanaryDiskPaths...)
+	}
+	if s.RAMDirectory == "" {
+		s.RAMDirectory = DefaultCanaryRAMDirectory
+	}
+	if len(s.DiskPaths) > 8 {
+		return errors.New("state_canary.disk_paths holds at most 8 paths")
+	}
+	seen := map[string]bool{}
+	for _, p := range s.DiskPaths {
+		if !validGuestPath(p) || seen[p] {
+			return errors.New("state_canary.disk_paths need unique absolute guest file paths below a directory")
+		}
+		seen[p] = true
+	}
+	if !validGuestPath(s.RAMDirectory) || seen[s.RAMDirectory] {
+		return errors.New("state_canary.ram_directory needs an absolute guest directory below /")
+	}
+	return nil
 }
 
 // Tolerances bound acceptable growth between the drained baseline and the
@@ -93,6 +147,9 @@ type Config struct {
 	// lifecycle workload against running machines.
 	SessionWorkers int      `json:"session_workers"`
 	SessionArgv    []string `json:"session_argv,omitempty"`
+	// Stream configures the optional stream action (mix.stream). Omitted
+	// with mix.stream > 0, it takes the defaults in StreamConfig.
+	Stream *StreamConfig `json:"stream,omitempty"`
 	// StoragePressureArgv writes guest data; the default overwrites one fixed
 	// file so repeated pressure is bounded per machine.
 	StoragePressureArgv []string `json:"storage_pressure_argv,omitempty"`
@@ -103,6 +160,15 @@ type Config struct {
 	Settle         Duration   `json:"settle"`
 	DrainTimeout   Duration   `json:"drain_timeout"`
 	Tolerances     Tolerances `json:"tolerances"`
+	// PreserveOnFailure keeps the machine of the run's first failed action
+	// untouched for typed recovery: the steady phase ends, that machine and
+	// its snapshots get no further action and no drain (no resume, stop or
+	// delete), every other harness machine and snapshot is still drained, and
+	// preserved.json records the failure. Off by default; a signal does not
+	// override it.
+	PreserveOnFailure bool `json:"preserve_on_failure,omitempty"`
+	// StateCanary turns on state-loss canaries; nil (absent) leaves them off.
+	StateCanary *StateCanary `json:"state_canary,omitempty"`
 	// KeepBucketsFor lists histogram families whose buckets are recorded in
 	// samples; other families keep only _sum/_count to bound sample size.
 	KeepBucketsFor []string `json:"keep_buckets_for,omitempty"`
@@ -175,13 +241,18 @@ func (c *Config) Validate() error {
 		return errors.New("workers 1..64, max_machines 1..1024 and session_workers 0..256 required")
 	}
 	m := c.Mix
-	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure} {
+	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure, m.SnapshotRestore, m.Stream} {
 		if w < 0 {
 			return errors.New("mix weights must be non-negative")
 		}
 	}
 	if m.Create <= 0 {
 		return errors.New("mix.create must be positive")
+	}
+	if c.StateCanary != nil {
+		if err := c.StateCanary.validate(); err != nil {
+			return err
+		}
 	}
 	if len(c.Targets) == 0 {
 		return errors.New("at least one metrics target required")
@@ -208,6 +279,14 @@ func (c *Config) Validate() error {
 	}
 	if c.PollInterval.Duration < time.Second || c.SampleInterval.Duration < time.Second {
 		return errors.New("poll_interval and sample_interval must be at least 1s")
+	}
+	if m.Stream > 0 && c.Stream == nil {
+		c.Stream = &StreamConfig{}
+	}
+	if c.Stream != nil {
+		if err := c.Stream.validate(c.Project, c.ActionTimeout.Duration); err != nil {
+			return err
+		}
 	}
 	if len(c.SessionArgv) == 0 {
 		c.SessionArgv = []string{"/bin/sh", "-c", "true"}

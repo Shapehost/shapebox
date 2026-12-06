@@ -16,7 +16,7 @@ func fixture() guestdesktop.Identity {
 }
 func TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen(t *testing.T) {
 	i := fixture()
-	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, e := testBridge(&i)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -65,7 +65,7 @@ func TestBridgeCancellationJoinsBeforeSlotReleaseAndNoReopen(t *testing.T) {
 }
 func TestBridgeLeaseExpiryRejectsRenewAndCloses(t *testing.T) {
 	i := fixture()
-	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, _ := testBridge(&i)
 	server, display := net.Pipe()
 	defer display.Close()
 	dialed := make(chan struct{})
@@ -92,7 +92,7 @@ func TestBridgeLeaseExpiryRejectsRenewAndCloses(t *testing.T) {
 }
 func TestBridgeCloseCancelsBlockedDialAndRetainsSlotUntilJoin(t *testing.T) {
 	i := fixture()
-	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, _ := testBridge(&i)
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	b.dial = func(ctx context.Context) (net.Conn, error) {
@@ -131,7 +131,7 @@ func TestBridgeCloseCancelsBlockedDialAndRetainsSlotUntilJoin(t *testing.T) {
 }
 func TestBridgeRenewExactLeaseAndRejectReplay(t *testing.T) {
 	i := fixture()
-	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, _ := testBridge(&i)
 	server, display := net.Pipe()
 	defer display.Close()
 	dialed := make(chan struct{})
@@ -178,7 +178,7 @@ func TestBridgeRenewExactLeaseAndRejectReplay(t *testing.T) {
 
 func TestBridgeSlowEpochProviderCannotReviveExpiredLease(t *testing.T) {
 	i := fixture()
-	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, _ := testBridge(&i)
 	entered, release := make(chan struct{}), make(chan struct{})
 	b.epochs = func(context.Context) (guestdesktop.Epochs, error) { close(entered); <-release; return i.Epochs, nil }
 	client, peer := net.Pipe()
@@ -203,7 +203,7 @@ func TestBridgeSlowEpochProviderCannotReviveExpiredLease(t *testing.T) {
 }
 func TestBridgeSlowOpenProviderRejectsExpiryBeforeDialOrTombstone(t *testing.T) {
 	i := fixture()
-	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, _ := testBridge(&i)
 	entered, release := make(chan struct{}), make(chan struct{})
 	b.epochs = func(context.Context) (guestdesktop.Epochs, error) { close(entered); <-release; return i.Epochs, nil }
 	b.dial = func(context.Context) (net.Conn, error) { t.Error("expired open dialed"); return nil, ErrUnavailable }
@@ -252,7 +252,7 @@ func TestGuestLeaseClockLagIsBoundedAndAheadFailsClosed(t *testing.T) {
 
 func TestGuestCappedRenewalRetainsSourceExpiryAndHardLimit(t *testing.T) {
 	i := fixture()
-	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, _ := testBridge(&i)
 	client, peer := net.Pipe()
 	defer client.Close()
 	defer peer.Close()
@@ -283,7 +283,7 @@ func TestGuestCappedRenewalRetainsSourceExpiryAndHardLimit(t *testing.T) {
 
 func TestBridgeRejectsForeignDisplayPolicyBeforeDial(t *testing.T) {
 	i := fixture()
-	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, e := testBridge(&i)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -312,7 +312,7 @@ func TestBridgeRejectsForeignDisplayPolicyBeforeDial(t *testing.T) {
 func TestDynamicAndroidPolicyRejectsOldGeometryBeforeDial(t *testing.T) {
 	i := fixture()
 	current := guestdesktop.AndroidLandscapePolicy()
-	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, e := testBridge(&i)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -332,5 +332,150 @@ func TestDynamicAndroidPolicyRejectsOldGeometryBeforeDial(t *testing.T) {
 	defer peer.Close()
 	if e := b.Open(context.Background(), guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(time.Second)}, client); !errors.Is(e, guestdesktop.ErrInvalid) || dialed {
 		t.Fatal("old geometry dialed", e)
+	}
+}
+
+// testBridge binds i to the agent epoch minted by the new bridge.
+func testBridge(i *guestdesktop.Identity) (*Bridge, error) {
+	boot, display := i.Epochs.GuestBootID, i.Epochs.DesktopEpoch
+	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) {
+		return guestdesktop.Epochs{GuestBootID: boot, DesktopEpoch: display}, nil
+	})
+	if e == nil {
+		i.Epochs.AgentEpoch = b.agentEpoch
+	}
+	return b, e
+}
+
+// BRW-34: retired attachment IDs live only as long as one bridge. A recreated
+// bridge with the same boot and display must still present a new authority
+// epoch, so an attachment bound to the old bridge cannot be replayed.
+func TestRecreatedBridgeRotatesAgentEpochAndRejectsRetiredAttachment(t *testing.T) {
+	i := fixture()
+	stale := strings.Repeat("9", 32)
+	provider := func(context.Context) (guestdesktop.Epochs, error) {
+		// A provider-supplied agent epoch is never trusted or reused.
+		return guestdesktop.Epochs{GuestBootID: i.Epochs.GuestBootID, AgentEpoch: stale, DesktopEpoch: i.Epochs.DesktopEpoch}, nil
+	}
+	first, e := New(context.Background(), provider)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d := guestdesktop.Discovery{Version: 1, Runtime: i.Runtime, Policy: i.Policy, SessionID: i.SessionID, ChallengeID: strings.Repeat("5", 32), Mode: i.Mode}
+	r1, e := first.Discover(context.Background(), d)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if r1.AgentEpoch == stale || r1.Epochs.Validate() != nil {
+		t.Fatalf("bridge reused provider agent epoch: %+v", r1.Epochs)
+	}
+	i.Epochs = r1.Epochs
+	server, display := net.Pipe()
+	defer display.Close()
+	first.dial = func(context.Context) (net.Conn, error) { return server, nil }
+	client, browser := net.Pipe()
+	browser.Close()
+	_ = first.Open(context.Background(), guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(5 * time.Second)}, client)
+	if !first.seen[i.AttachmentID] {
+		t.Fatal("first bridge did not retire attachment")
+	}
+	if e = first.Close(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+
+	second, e := New(context.Background(), provider)
+	if e != nil {
+		t.Fatal(e)
+	}
+	r2, e := second.Discover(context.Background(), d)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if r2.AgentEpoch == r1.AgentEpoch || r2.AgentEpoch == stale {
+		t.Fatal("recreated bridge did not rotate agent epoch")
+	}
+	if r2.GuestBootID != r1.GuestBootID || r2.DesktopEpoch != r1.DesktopEpoch {
+		t.Fatal("rotation changed boot or display epoch")
+	}
+	second.dial = func(context.Context) (net.Conn, error) {
+		t.Error("retired attachment dialed after recreation")
+		return nil, ErrUnavailable
+	}
+	replay, peer := net.Pipe()
+	defer peer.Close()
+	if e = second.Open(context.Background(), guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(5 * time.Second)}, replay); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("retired attachment replay after recreation: %v", e)
+	}
+	renew := guestdesktop.Renew{Version: 1, Identity: i, ExpiresAt: time.Now().UTC().Add(5 * time.Second)}
+	if e = second.Renew(context.Background(), renew); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("retired attachment renewal after recreation: %v", e)
+	}
+}
+
+func TestBridgeMintsAgentEpochWhenProviderOmitsIt(t *testing.T) {
+	i := fixture()
+	b, e := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) {
+		return guestdesktop.Epochs{GuestBootID: i.Epochs.GuestBootID, DesktopEpoch: i.Epochs.DesktopEpoch}, nil
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	current, e := b.Epochs(context.Background())
+	if e != nil || current.Validate() != nil || current.AgentEpoch != b.agentEpoch {
+		t.Fatalf("bridge epochs: %+v %v", current, e)
+	}
+}
+
+// Every construction draws a full 128-bit epoch; a short or reused draw would
+// let a recreated bridge collide with an earlier one and revive its attachments.
+func TestBridgeAgentEpochsAreDistinctPerConstruction(t *testing.T) {
+	i := fixture()
+	provider := func(context.Context) (guestdesktop.Epochs, error) {
+		return guestdesktop.Epochs{GuestBootID: i.Epochs.GuestBootID, DesktopEpoch: i.Epochs.DesktopEpoch}, nil
+	}
+	seen := map[string]bool{}
+	for n := 0; n < 64; n++ {
+		b, e := New(context.Background(), provider)
+		if e != nil {
+			t.Fatal(e)
+		}
+		current, e := b.Epochs(context.Background())
+		if e != nil || len(current.AgentEpoch) != 32 || current.AgentEpoch == strings.Repeat("0", 32) || seen[current.AgentEpoch] {
+			t.Fatalf("construction %d: agent epoch %q reused or malformed (%v)", n, current.AgentEpoch, e)
+		}
+		seen[current.AgentEpoch] = true
+	}
+}
+
+// A live stream cannot be renewed once the authority epochs move under it.
+func TestBridgeRenewRejectsAfterEpochChange(t *testing.T) {
+	i := fixture()
+	b, _ := testBridge(&i)
+	server, display := net.Pipe()
+	defer display.Close()
+	b.dial = func(context.Context) (net.Conn, error) { return server, nil }
+	client, browser := net.Pipe()
+	defer browser.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	first := time.Now().UTC().Add(5 * time.Second)
+	go func() { done <- b.Open(ctx, guestdesktop.Open{Version: 1, Identity: i, ExpiresAt: first}, client) }()
+	go func() { _, _ = browser.Write([]byte("x")) }()
+	var one [1]byte
+	if _, e := io.ReadFull(display, one[:]); e != nil {
+		t.Fatal(e)
+	}
+	moved := i.Epochs
+	moved.DesktopEpoch = strings.Repeat("7", 32)
+	b.epochs = func(context.Context) (guestdesktop.Epochs, error) { return moved, nil }
+	if e := b.Renew(context.Background(), guestdesktop.Renew{Version: 1, Identity: i, ExpiresAt: first.Add(time.Second)}); !errors.Is(e, ErrUnavailable) {
+		t.Fatalf("renewal after epoch change: %v", e)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stream failed to close")
 	}
 }

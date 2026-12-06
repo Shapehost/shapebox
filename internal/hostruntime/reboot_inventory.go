@@ -156,49 +156,57 @@ const (
 // audit). Transition families, persistent-deletions and the families the
 // CKP-102 adapter (#675) types are handled before these tables.
 const (
-	// RecoveryRefusalRestrictedCheckpointNetwork: checkpoint-network, the
-	// network rebind journal of a restricted-network warm checkpoint. Its
-	// records bind tenant pool claims across suspend and resume; no adapter
-	// composes them with the persistent-network pool yet (CKP-06 remainder).
-	RecoveryRefusalRestrictedCheckpointNetwork = "restricted_checkpoint_network_history"
 	// RecoveryRefusalRestartOwnershipHistory: persistent-restarts. No writer
 	// exists in this tree; live readers (cold launch, cold contained, cold
 	// disposal, forwarding teardown) refuse any entry, so a present one is
 	// pre-lineage restart ownership needing explicit reconciliation.
 	RecoveryRefusalRestartOwnershipHistory = "restart_ownership_history"
-	// RecoveryRefusalSnapshotPublicationHistory: paired-snapshots,
-	// snapshot-exports, snapshot-restores, publication-import-aborts and
-	// publication-import-allocation. These records bind fleet-wide paired
-	// snapshot and publication state that the control plane tracks per
-	// publication; reboot registration has no class for it (CKP-06
-	// remainder).
+	// RecoveryRefusalSnapshotPublicationHistory: restore and import records
+	// no adapter binds. Since CKP-06 R1 these are a root
+	// publication-import-allocation directory (no writer names one: the
+	// journal is per owner), a root restore reference
+	// snapshot-restores/<op>.json whose operation is no graph owner's restore
+	// route (for example, its machine was deleted), and an import without its
+	// allocation journal (the pre-journal import form, which the live reader
+	// still reads but R1 does not accept; an open question for review).
 	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
-	// RecoveryRefusalQualificationProvenance: the root
-	// qualification-provenance directory. Accepting it means asserting the
-	// helper PID-to-binary linkage this reader explicitly does not assert
-	// (docs/reboot-inventory-reader.md, released qualification network-pool
-	// context); CKP-06 remainder.
-	RecoveryRefusalQualificationProvenance = "qualification_provenance_history"
 )
 
-// inventoryRefusedOwnerFamilies maps an owner-directory family with no
-// adapter to its typed refusal.
+// inventoryRefusedOwnerFamilies maps an owner-directory family, or an
+// owner-root record file, with no adapter to its typed refusal.
 var inventoryRefusedOwnerFamilies = map[string]string{
-	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
-	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
-	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
+	// checkpoint-network, the network rebind journal of a restricted warm
+	// resume, is accepted by slice N2
+	// (reboot_inventory_checkpoint_network_linux.go).
+	// The owner-root restore and import markers and the per-owner
+	// publication-import-allocation journal, typed by CKP-06 A0, are
+	// accepted by slice R1 (reboot_inventory_restore_linux.go).
 }
 
 // inventoryRefusedRootContexts maps a registered-root child with no adapter
 // to its typed refusal. Other unknown names refuse as unsupported_root_context.
 var inventoryRefusedRootContexts = map[string]string{
-	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
-	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
-	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
-	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
 	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
-	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
+	// snapshot-restores is the owner-bound restore reference directory
+	// since CKP-06 R1 (reboot_inventory_restore_linux.go).
+	// paired-snapshots, snapshot-exports and publication-import-aborts are
+	// the node-held artifact class since CKP-06 S1
+	// (reboot_inventory_node_held_linux.go).
 }
+
+// Refusal reasons of the qualification provenance adapter
+// (reboot_inventory_qualification_provenance_linux.go, CKP-06 P1).
+const (
+	// RecoveryRefusalQualificationProvenanceRecord: a name, object or record
+	// in qualification-provenance/ that is not exactly what
+	// writeQualificationProvenance or AcceptQualificationProvenance writes.
+	RecoveryRefusalQualificationProvenanceRecord = "qualification_provenance_record"
+	// RecoveryRefusalUnfinishedQualificationProvenance: an empty record or
+	// one that is not complete JSON. Both writers create the name before
+	// they write its bytes, and empty a record whose write or fsync failed.
+	RecoveryRefusalUnfinishedQualificationProvenance = "unfinished_qualification_provenance"
+)
 
 // Refusal reasons of the persistent-shutdown adapter
 // (reboot_inventory_shutdown_linux.go).
@@ -243,3 +251,102 @@ type RecoveryInventoryRequest struct {
 func InspectRecoveryInventory(ctx context.Context, request RecoveryInventoryRequest) (RecoveryGraph, error) {
 	return inspectRecoveryInventory(ctx, request)
 }
+
+// Refusal reasons of the restore network pool form
+// (reboot_inventory_restore_network_linux.go, CKP-06 N1). A restore stages a
+// fresh pool claim (SetupForRestore) and activates it only after the guest
+// acknowledged the rebind (ActivateForRestore), so its pool set carries
+// staged and activation-intent records that an ordinary allocation never
+// writes.
+const (
+	// RecoveryRefusalRestoreNetworkRecord: a pool set with a staged or
+	// activation-intent record that is not exactly what the restore writer
+	// leaves: a missing intent or staged record, a staged claim without
+	// the kernel identities its writer records, an activation intent or
+	// active record without its predecessor, a record that differs from
+	// the staged claim, or a qualification namespace (qualification
+	// claims never stage).
+	RecoveryRefusalRestoreNetworkRecord = "restore_network_record"
+	// RecoveryRefusalUnfinishedRestoreNetwork: a restore pool set without
+	// its active record. The activation never completed, so no resume ran
+	// on this claim: the stage is still pending or its activation outcome
+	// is unknown, or the restore was abandoned and the claim released.
+	RecoveryRefusalUnfinishedRestoreNetwork = "unfinished_restore_network"
+	// RecoveryRefusalUnboundRestoreNetwork: a complete restore pool set
+	// (active, and possibly released), bound to its owner's prepared
+	// runtime by the staged claim digest, that no provenance binds. Design
+	// §3.2 accepts it only with the checkpoint-network journal of a
+	// completed warm resume (slice N2); a restore marker (R1) never binds
+	// one, because a snapshot restore or import never stages a claim.
+	RecoveryRefusalUnboundRestoreNetwork = "unbound_restore_network"
+)
+
+// Refusal reasons of the checkpoint-network journal adapter
+// (reboot_inventory_checkpoint_network_linux.go, CKP-06 N2).
+const (
+	// RecoveryRefusalCheckpointNetworkRecord: a name, object or record in
+	// checkpoint-network/ that is not exactly what prepareCheckpointNetwork
+	// and checkpointRebindAndActivate leave for a claimed warm resume of a
+	// restricted checkpoint of this owner: a record that does not bind its
+	// resume command, manifest or predecessor, a completed restricted
+	// resume without its whole journal or with a proof that differs from
+	// its result's evidence, or a completed journal whose stage-shaped
+	// pool set is absent, incomplete or stages another claim.
+	RecoveryRefusalCheckpointNetworkRecord = "checkpoint_network_record"
+	// RecoveryRefusalUnfinishedCheckpointNetwork: a journal entry of a
+	// resume that did not complete (request alone, request and ack, or an
+	// active proof without its resumed result), an empty journal
+	// directory, or a record an interrupted exclusive write left empty or
+	// torn. The live verifier treats it as retained uncertainty.
+	RecoveryRefusalUnfinishedCheckpointNetwork = "unfinished_checkpoint_network"
+)
+
+// Refusal reasons of the node-held artifact class
+// (reboot_inventory_node_held_linux.go, CKP-06 S1): paired-snapshots,
+// snapshot-exports and publication-import-aborts in the registered root.
+const (
+	// RecoveryRefusalSnapshotRecord: a name, object or record in
+	// paired-snapshots/ that is not exactly what the snapshot writer
+	// (Snapshot, publishSnapshotPair, deleteSnapshotPair) leaves.
+	RecoveryRefusalSnapshotRecord = "snapshot_record"
+	// RecoveryRefusalUnfinishedSnapshot: a capture intent without its ready
+	// record, a delete intent without its deleted record, or a record an
+	// interrupted exclusive write left empty or torn. The control plane
+	// refuses a capturing or deleting row the same way.
+	RecoveryRefusalUnfinishedSnapshot = "unfinished_snapshot"
+	// RecoveryRefusalSnapshotExportRecord: a name, object or record in
+	// snapshot-exports/ that is not exactly what BeginSnapshotExport and
+	// ReleaseSnapshotExport leave, or an export not bound to a snapshot set
+	// of the root and its seals.
+	RecoveryRefusalSnapshotExportRecord = "snapshot_export_record"
+	// RecoveryRefusalUnfinishedPublication: an export reference without its
+	// released record (preparing, prepared or closing), or a record an
+	// interrupted write left empty or torn.
+	RecoveryRefusalUnfinishedPublication = "unfinished_publication"
+	// RecoveryRefusalImportAbortRecord: a name, object or record in
+	// publication-import-aborts/ that is not exactly what
+	// AbortPublicationRestore leaves.
+	RecoveryRefusalImportAbortRecord = "publication_import_abort_record"
+	// RecoveryRefusalUnfinishedPublicationImport: an abort's closing record
+	// without its receipt, or a record an interrupted write left empty or
+	// torn. Only a live AbortPublicationRestore replay finishes it.
+	RecoveryRefusalUnfinishedPublicationImport = "unfinished_publication_import"
+)
+
+// Refusal reasons of the owner-bound restore and import adapter
+// (reboot_inventory_restore_linux.go, CKP-06 R1): the owner-root restore and
+// import markers, the per-owner publication-import-allocation journal and
+// the root snapshot-restores references.
+const (
+	// RecoveryRefusalRestoreRecord: a name, object or record that is not
+	// exactly what RestoreSnapshot, BeginPublicationRestore,
+	// allocatePublicationPair or SealPublicationRestore leaves, or a record
+	// not bound to its owner's restore route, spec and prepared disks.
+	RecoveryRefusalRestoreRecord = "restore_record"
+	// RecoveryRefusalUnfinishedRestore: a restore or import the writer did
+	// not finish: a restore route without restore.json, a marker without its
+	// prepared marker, an allocation attempt that is not complete, a prepared
+	// marker without the owner's prepared runtime, or a record an interrupted
+	// exclusive write left empty or torn.
+	RecoveryRefusalUnfinishedRestore = "unfinished_restore"
+)

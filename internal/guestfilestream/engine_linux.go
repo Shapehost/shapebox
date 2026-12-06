@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -20,6 +21,10 @@ import (
 // Engine uses only guest-owned /data-like storage. No caller supplies a path,
 // UID or mode. One unresolved transfer holds the entire staging allowance until
 // publication or explicit release; completed GET spools also retain that hold.
+// An uncertain PUT whose payload has left staging holds only its own transfer
+// (BRW-80): it refuses every operation on itself but no longer the allowance.
+// A PUT whose publish was definitively refused is not uncertain: it is
+// released with a typed failure (BRW-83, see refusePublish).
 // Context cancellation interrupts owned stream endpoints and joins their I/O.
 // A kernel filesystem operation already in progress may delay that join.
 type EpochProvider func(context.Context) (guestBootID, agentEpoch string, err error)
@@ -113,6 +118,32 @@ func (e *Engine) enter(parent context.Context, c Command) (*session, error) {
 	if parent == nil || c.Validate() != nil {
 		return nil, ErrInvalid
 	}
+	s, err := e.open(parent)
+	if err != nil {
+		return nil, err
+	}
+	s.command = c
+	s.transfer, err = openat(s.journal, c.TransferID, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		s.transfer = -1
+		if err != unix.ENOENT {
+			s.finish()
+			return nil, err
+		}
+	} else {
+		if err = privateDir(s.transfer); err != nil {
+			s.finish()
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+// open takes the operation slot and the journal lock, with no transfer open.
+func (e *Engine) open(parent context.Context) (*session, error) {
+	if parent == nil {
+		return nil, ErrInvalid
+	}
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(e.ctx, cancel)
 	select {
@@ -122,7 +153,7 @@ func (e *Engine) enter(parent context.Context, c Command) (*session, error) {
 		cancel()
 		return nil, ctx.Err()
 	}
-	s := &session{e: e, root: -1, journal: -1, workspace: -1, transfer: -1, ctx: ctx, command: c}
+	s := &session{e: e, root: -1, journal: -1, workspace: -1, transfer: -1, ctx: ctx}
 	s.finish = func() {
 		for _, fd := range []int{s.transfer, s.workspace, s.journal, s.root} {
 			if fd >= 0 {
@@ -172,15 +203,6 @@ func (e *Engine) enter(parent context.Context, c Command) (*session, error) {
 	if err != nil {
 		return fail(err)
 	}
-	s.transfer, err = openat(s.journal, c.TransferID, unix.O_RDONLY|unix.O_DIRECTORY, 0)
-	if err != nil && err != unix.ENOENT {
-		return fail(err)
-	}
-	if err == nil {
-		if err = privateDir(s.transfer); err != nil {
-			return fail(err)
-		}
-	}
 	return s, nil
 }
 func readRecord(fd int, name string) (diskRecord, error) {
@@ -211,20 +233,66 @@ func writeRecord(fd int, name string, r diskRecord) error {
 	if e != nil || len(b) > MaxMetadataBytes {
 		return ErrInvalid
 	}
-	raw, e := openat(fd, name+".pending", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0600)
-	if e != nil {
-		return e
+	return writeFile(fd, name, b)
+}
+
+// writeFile publishes b as name through name.pending. A record never takes
+// effect before its rename and directory fsync, so on any earlier failure
+// (ENOSPC, EIO) the scratch file is removed at once. If that removal fails, or
+// the process dies first, the next session's repair classifies the residue.
+func writeFile(fd int, name string, b []byte) (err error) {
+	if _, err = step(name + ":create"); err != nil {
+		return err
+	}
+	raw, err := openat(fd, name+".pending", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0600)
+	if err != nil {
+		return err
 	}
 	f := os.NewFile(uintptr(raw), name)
-	defer f.Close()
-	if _, e = f.Write(b); e != nil {
-		return e
+	renamed := false
+	defer func() {
+		f.Close()
+		if err == nil || renamed || errors.Is(err, errStop) {
+			return
+		}
+		if _, x := step(name + ":cleanup"); x == nil && unix.Unlinkat(fd, name+".pending", 0) == nil {
+			unix.Fsync(fd)
+		}
+	}()
+	keep, err := sizedStep(name+":write", len(b))
+	if keep >= 0 && keep < len(b) {
+		if _, x := f.Write(b[:keep]); x != nil {
+			return x
+		}
+		if errors.Is(err, errStopZeroed) {
+			f.Truncate(int64(len(b)))
+		}
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		return err
 	}
-	if e = f.Sync(); e != nil {
-		return e
+	if err != nil {
+		return err
 	}
-	if e = unix.Renameat2(fd, name+".pending", fd, name, unix.RENAME_NOREPLACE); e != nil {
-		return e
+	if _, err = f.Write(b); err != nil {
+		return err
+	}
+	if _, err = step(name + ":sync"); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if _, err = step(name + ":rename"); err != nil {
+		return err
+	}
+	if err = unix.Renameat2(fd, name+".pending", fd, name, unix.RENAME_NOREPLACE); err != nil {
+		return err
+	}
+	renamed = true
+	if _, err = step(name + ":dirsync"); err != nil {
+		return err
 	}
 	return unix.Fsync(fd)
 }
@@ -258,6 +326,51 @@ func entries(fd int, max int) ([]os.DirEntry, error) {
 	}
 	return v, nil
 }
+
+// inspect repairs this transfer's directory (see repair), then reads its
+// status and whether a final record of it was quarantined.
+func (s *session) inspect(abandon func(*Command) bool) (Status, bool, error) {
+	if s.transfer >= 0 {
+		if _, e := repair(s.root, s.journal, &s.transfer, s.command.TransferID, abandon); e != nil {
+			return Status{Command: s.command, State: "absent"}, false, e
+		}
+	}
+	out, e := s.status()
+	if e == nil && out.State == "refused" {
+		// Journal replay of a definitive publish refusal (see refusePublish).
+		if e = settleRefused(s.transfer, s.command); e == nil {
+			out, e = s.status()
+		}
+	}
+	if e == nil && out.State == "absent" {
+		// A transfer an operator moved whole to the quarantine never comes
+		// back under the same ID (see Engine.Repair).
+		m, x := quarantineMarks(s.root, s.command.TransferID)
+		if x != nil {
+			return out, false, x
+		}
+		if m.repaired {
+			return out, false, &JournalError{s.command.TransferID, "", JournalRepaired}
+		}
+	}
+	if e != nil || out.State == "absent" {
+		return out, false, explain(s.root, s.command.TransferID, e)
+	}
+	hurt, e := damaged(s.root, s.command.TransferID)
+	return out, hurt, e
+}
+
+// journalOr keeps a JournalError and replaces any other error with fallback.
+func journalOr(err, fallback error) error {
+	var j *JournalError
+	if errors.As(err, &j) {
+		return err
+	}
+	return fallback
+}
+func (s *session) refuseDamaged() error {
+	return &JournalError{s.command.TransferID, "", JournalDamaged}
+}
 func (s *session) status() (Status, error) {
 	out := Status{Command: s.command, State: "absent"}
 	if s.transfer < 0 {
@@ -267,7 +380,7 @@ func (s *session) status() (Status, error) {
 	if e != nil {
 		return out, e
 	}
-	allowed := map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "release.json": true, "released.json": true, "payload": true}
+	allowed := map[string]bool{"intent.json": true, "allocated.json": true, "prepared.json": true, "commit.json": true, "committed.json": true, "refused.json": true, "release.json": true, "released.json": true, "payload": true}
 	records := map[string]diskRecord{}
 	payload := false
 	for _, v := range list {
@@ -323,16 +436,35 @@ func (s *session) status() (Status, error) {
 		out.State = "committed"
 		out.Receipt = committed.Receipt
 	}
+	// refused.json records a definitive publish refusal (see refusePublish).
+	// "refused" is internal: inspect and holds settle it before any caller
+	// sees the transfer, which then reads as released with the failure.
+	refused, hasRefused := records["refused.json"]
+	if hasRefused {
+		if !hasCommit || hasCommitted || refused.Identity == nil || *refused.Identity != *allocated.Identity || refused.Descriptor == nil || *refused.Descriptor != *prepared.Descriptor || refused.Receipt == nil || !refused.Receipt.ValidFor(s.command) || refused.Receipt.State != "released" || refused.Receipt.Failure != FailureTargetExists {
+			return out, ErrUncertain
+		}
+		h, _ := prepared.Descriptor.SHA256()
+		if refused.Receipt.DescriptorSHA256 != h {
+			return out, ErrUncertain
+		}
+		out.State = "refused"
+	}
 	release, hasRelease := records["release.json"]
 	if hasRelease {
-		if hasCommit && !hasCommitted || release.Identity != nil || release.Descriptor != nil || release.Receipt != nil {
+		if hasCommit && !hasCommitted || hasRefused || release.Identity != nil || release.Descriptor != nil || release.Receipt != nil {
 			return out, ErrUncertain
 		}
 		out.State = "releasing"
 	}
 	released, hasReleased := records["released.json"]
 	if hasReleased {
-		if released.Identity != nil || !hasRelease || released.Receipt == nil || !released.Receipt.ValidFor(s.command) || released.Receipt.State != "released" {
+		if released.Identity != nil || !hasRelease && !hasRefused || released.Receipt == nil || !released.Receipt.ValidFor(s.command) || released.Receipt.State != "released" {
+			return out, ErrUncertain
+		}
+		// Only a refused publish releases with a failure, and with exactly
+		// the receipt its refusal recorded.
+		if hasRefused != (released.Receipt.Failure != "") || hasRefused && *released.Receipt != *refused.Receipt {
 			return out, ErrUncertain
 		}
 		if hasPrepared {
@@ -391,7 +523,7 @@ func receipt(c Command, d *Descriptor, state string) Receipt {
 	if d != nil {
 		dh, _ = d.SHA256()
 	}
-	return Receipt{Version, c.TransferID, h, dh, state, time.Now().UTC()}
+	return Receipt{Version, c.TransferID, h, dh, state, time.Now().UTC(), ""}
 }
 func (s *session) capacity() error {
 	list, e := entries(s.journal, MaxTransfers)
@@ -403,7 +535,7 @@ func (s *session) capacity() error {
 	}
 	for _, v := range list {
 		if !idPattern.MatchString(v.Name()) || !v.IsDir() {
-			return ErrUncertain
+			return &JournalError{"", v.Name(), JournalUnknownEntry}
 		}
 		fd, e := openat(s.journal, v.Name(), unix.O_RDONLY|unix.O_DIRECTORY, 0)
 		if e != nil {
@@ -411,26 +543,92 @@ func (s *session) capacity() error {
 		}
 		if e = privateDir(fd); e != nil {
 			unix.Close(fd)
-			return e
+			return &JournalError{v.Name(), "", JournalUnsafeEntry}
 		}
-		intent, e := readRecord(fd, "intent.json")
-		if e != nil || intent.Command.Validate() != nil || intent.Command.TransferID != v.Name() {
-			unix.Close(fd)
-			return ErrUncertain
-		}
-		other := &session{transfer: fd, command: intent.Command}
-		state, e := other.status()
-		unix.Close(fd)
+		held, e := s.holds(fd, v.Name())
 		if e != nil {
 			return e
 		}
-		if state.State != "released" && state.State != "committed" {
+		if held {
 			return ErrCapacity
 		}
 	}
 	return nil
 }
+
+// holds reports whether another transfer, open on fd (which holds closes),
+// keeps the staging allowance. Its provably incomplete entries are
+// quarantined first; anything it still holds keeps the allowance, except an
+// uncertain PUT whose payload has left staging (see unstaged).
+func (s *session) holds(fd int, id string) (bool, error) {
+	defer func() {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+	}()
+	removed, e := repair(s.root, s.journal, &fd, id, never)
+	if e != nil {
+		var j *JournalError
+		if errors.As(e, &j) && j.Held() {
+			return !unstaged(s.root, fd, id), nil
+		}
+		return false, e
+	}
+	if removed {
+		return false, nil
+	}
+	intent, e := readRecord(fd, "intent.json")
+	if e != nil || intent.Command.Validate() != nil || intent.Command.TransferID != id {
+		return false, &JournalError{id, "intent.json", JournalUnreadable}
+	}
+	state, e := (&session{transfer: fd, command: intent.Command}).status()
+	if e != nil {
+		e = explain(s.root, id, e)
+		var j *JournalError
+		if errors.As(e, &j) && j.Kind == JournalInconsistent && j.Entry == "commit.json" && unstaged(s.root, fd, id) {
+			return false, nil
+		}
+		return false, e
+	}
+	switch state.State {
+	case "released", "committed":
+		return false, nil
+	case "refused":
+		// Journal replay: finish the settle of a definitive refusal. A
+		// settle that cannot finish is typed like any other refusal.
+		if e = settleRefused(fd, intent.Command); e != nil {
+			return false, explain(s.root, id, e)
+		}
+		return false, nil
+	case "uncertain":
+		return !unstaged(s.root, fd, id), nil
+	}
+	return true, nil
+}
+
+// unstaged reports a PUT whose commit was attempted (commit.json is in the
+// journal, or left it) and whose payload is no longer in the transfer: its
+// bytes have left staging, published or not, so it holds only itself (owner
+// decision 2026-12-05, BRW-80). Any doubt keeps the allowance.
+func unstaged(root, fd int, id string) bool {
+	if fd < 0 {
+		return false
+	}
+	var st unix.Stat_t
+	if unix.Fstatat(fd, "payload", &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+		return false
+	}
+	if e := unix.Fstatat(fd, "commit.json", &st, unix.AT_SYMLINK_NOFOLLOW); e != unix.ENOENT {
+		r, x := readRecord(fd, "commit.json")
+		return e == nil && x == nil && r.Command.Action == ActionPut && r.Command.TransferID == id && r.Identity != nil && r.Descriptor != nil
+	}
+	m, e := quarantineMarks(root, id)
+	return e == nil && m.commit
+}
 func (s *session) allocate() (*os.File, inode, error) {
+	if _, e := step("allocate:create"); e != nil {
+		return nil, inode{}, e
+	}
 	fd, e := openat(s.transfer, "payload", unix.O_RDWR|unix.O_CREAT|unix.O_EXCL, 0600)
 	if e != nil {
 		return nil, inode{}, e
@@ -442,6 +640,12 @@ func (s *session) allocate() (*os.File, inode, error) {
 	}
 	if e != nil {
 		f.Close()
+		// No allocated record names this payload: remove it now (repair
+		// handles it if this fails or the process dies first).
+		var st unix.Stat_t
+		if !errors.Is(e, errStop) && unix.Fstatat(s.transfer, "allocated.json", &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT && unix.Unlinkat(s.transfer, "payload", 0) == nil {
+			unix.Fsync(s.transfer)
+		}
 		return nil, inode{}, e
 	}
 	return f, identity, nil
@@ -473,11 +677,14 @@ func (e *Engine) Prepare(ctx context.Context, c Command) (Descriptor, error) {
 		return Descriptor{}, err
 	}
 	defer func() { s.finish() }()
-	status, err := s.status()
+	status, hurt, err := s.inspect(never)
 	if err != nil {
 		return Descriptor{}, err
 	}
 	if status.State != "absent" {
+		if hurt {
+			return Descriptor{}, s.refuseDamaged()
+		}
 		if status.Descriptor != nil && (status.State == "prepared" || status.State == "committed") {
 			return *status.Descriptor, nil
 		}
@@ -492,11 +699,20 @@ func (e *Engine) Prepare(ctx context.Context, c Command) (Descriptor, error) {
 	if err = s.capacity(); err != nil {
 		return Descriptor{}, err
 	}
+	if _, err = step("prepare:mkdir"); err != nil {
+		return Descriptor{}, err
+	}
 	s.transfer, err = makeDir(s.journal, c.TransferID, 0700)
 	if err != nil {
+		s.transfer = -1
 		return Descriptor{}, err
 	}
 	if err = s.write("intent.json", diskRecord{}); err != nil {
+		// Without an intent the directory never held a transfer.
+		var st unix.Stat_t
+		if !errors.Is(err, errStop) && unix.Fstatat(s.transfer, "intent.json", &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT && unix.Unlinkat(s.journal, c.TransferID, unix.AT_REMOVEDIR) == nil {
+			unix.Fsync(s.journal)
+		}
 		return Descriptor{}, err
 	}
 	if c.Action == ActionPut {
@@ -607,8 +823,14 @@ func (e *Engine) Write(ctx context.Context, c Command, src io.ReadCloser) (Descr
 	if c.Action != ActionPut {
 		return Descriptor{}, ErrInvalid
 	}
-	status, err := s.status()
-	if err != nil || status.State != "intent" {
+	status, hurt, err := s.inspect(never)
+	if err != nil {
+		return Descriptor{}, journalOr(err, ErrUncertain)
+	}
+	if hurt {
+		return Descriptor{}, s.refuseDamaged()
+	}
+	if status.State != "intent" {
 		return Descriptor{}, ErrUncertain
 	}
 	if err = s.fresh(); err != nil {
@@ -645,7 +867,8 @@ func (e *Engine) Lookup(ctx context.Context, c Command) (Status, error) {
 		return Status{}, err
 	}
 	defer func() { s.finish() }()
-	return s.status()
+	status, _, err := s.inspect(never)
+	return status, err
 }
 func (e *Engine) Commit(ctx context.Context, c Command, d Descriptor) (Receipt, error) {
 	s, err := e.enter(ctx, c)
@@ -656,12 +879,18 @@ func (e *Engine) Commit(ctx context.Context, c Command, d Descriptor) (Receipt, 
 	if c.Action != ActionPut || !d.ValidFor(c) {
 		return Receipt{}, ErrInvalid
 	}
-	status, err := s.status()
+	status, hurt, err := s.inspect(never)
 	if err != nil {
 		return Receipt{}, err
 	}
+	if hurt {
+		return Receipt{}, s.refuseDamaged()
+	}
 	if status.State == "committed" && status.Receipt != nil && status.Descriptor != nil && *status.Descriptor == d {
 		return *status.Receipt, nil
+	}
+	if status.State == "released" && status.Receipt != nil && status.Receipt.Failure == FailureTargetExists && status.Descriptor != nil && *status.Descriptor == d {
+		return *status.Receipt, ErrTargetExists
 	}
 	if status.State != "prepared" || status.Descriptor == nil || *status.Descriptor != d {
 		return Receipt{}, ErrUncertain
@@ -693,7 +922,13 @@ func (e *Engine) Commit(ctx context.Context, c Command, d Descriptor) (Receipt, 
 	if err = matchName(s.transfer, "payload", identity); err != nil {
 		return Receipt{}, err
 	}
+	if _, err = step("commit:publish"); err != nil {
+		return Receipt{}, err
+	}
 	if err = unix.Renameat2(s.transfer, "payload", s.workspace, c.Name, unix.RENAME_NOREPLACE); err != nil {
+		if err == unix.EEXIST {
+			return s.refusePublish(identity, d)
+		}
 		return Receipt{}, err
 	}
 	if err = matchName(s.workspace, c.Name, identity); err != nil {
@@ -707,6 +942,77 @@ func (e *Engine) Commit(ctx context.Context, c Command, d Descriptor) (Receipt, 
 		return Receipt{}, ErrUncertain
 	}
 	return r, nil
+}
+
+// refusePublish settles a PUT whose publish definitively did not happen
+// (BRW-83). It is called only when renameat2(RENAME_NOREPLACE) of the staged
+// payload to its workspace name returned EEXIST. Why that is definitive:
+//
+//   - The workspace is untouched. With RENAME_NOREPLACE the kernel looks up
+//     the new name under the locked directories and fails with EEXIST when it
+//     names anything (file, directory, symlink, FIFO, socket, dangling link),
+//     before vfs_rename, the only step that changes a directory
+//     (do_renameat2 in fs/namei.c). A filesystem that checks the flag itself
+//     does so before it changes anything too. NOREPLACE never unlinks a target,
+//     and the last component is never followed, so no other path is affected.
+//   - The payload did not move. matchName below requires that the staging
+//     name still opens the very inode commit.json recorded, a regular 0600
+//     file with exactly one link. An inode with one link has one name, so it
+//     is in staging and not in the workspace, whatever the errno claimed.
+//
+// Both hold, so nothing was published and no workspace entry changed. Every
+// other failure (EIO, ENOSPC, EDQUOT, ENOENT for a vanished payload, a
+// context end, a crash before refused.json is durable) is not proved and
+// stays uncertain, holding the machine as before.
+//
+// The decision is journaled first: refused.json (the payload identity, the
+// descriptor and the final released receipt with Failure target_exists). Its
+// write ignores the context, since the refusal already happened. Then
+// settleRefused removes the payload and writes released.json with that
+// receipt. A crash after refused.json is durable is finished by the next
+// session that reads the transfer (inspect, or the capacity check of any
+// Prepare), so the machine's allowance is freed on replay.
+func (s *session) refusePublish(identity inode, d Descriptor) (Receipt, error) {
+	if matchName(s.transfer, "payload", identity) != nil {
+		return Receipt{}, ErrUncertain
+	}
+	r := receipt(s.command, &d, "released")
+	r.Failure = FailureTargetExists
+	if writeRecord(s.transfer, "refused.json", diskRecord{Command: s.command, Identity: &identity, Descriptor: &d, Receipt: &r}) != nil {
+		return Receipt{}, ErrUncertain
+	}
+	if settleRefused(s.transfer, s.command) != nil {
+		return Receipt{}, ErrUncertain
+	}
+	return r, ErrTargetExists
+}
+
+// settleRefused finishes a durable publish refusal (see refusePublish): it
+// removes the staged payload, if it is still the recorded inode, and records
+// released.json with the refusal's receipt. Each step can be repeated, so a
+// crash anywhere is finished by the next call. The caller has validated the
+// record chain (status state "refused").
+func settleRefused(transfer int, c Command) error {
+	refused, e := readRecord(transfer, "refused.json")
+	if e != nil || !reflect.DeepEqual(refused.Command, c) || refused.Identity == nil || refused.Descriptor == nil || refused.Receipt == nil {
+		return ErrUncertain
+	}
+	switch e = matchName(transfer, "payload", *refused.Identity); e {
+	case nil:
+		if _, e = step("refused:unlink"); e != nil {
+			return e
+		}
+		if e = unix.Unlinkat(transfer, "payload", 0); e != nil {
+			return e
+		}
+		if e = unix.Fsync(transfer); e != nil {
+			return e
+		}
+	case unix.ENOENT:
+	default:
+		return ErrUncertain
+	}
+	return writeRecord(transfer, "released.json", diskRecord{Command: c, Descriptor: refused.Descriptor, Receipt: refused.Receipt})
 }
 func matchName(dir int, name string, want inode) error {
 	fd, e := openat(dir, name, unix.O_RDONLY|unix.O_NONBLOCK, 0)
@@ -734,8 +1040,14 @@ func (e *Engine) Read(ctx context.Context, c Command, d Descriptor, dst io.Write
 	if c.Action != ActionGet || !d.ValidFor(c) {
 		return Receipt{}, ErrInvalid
 	}
-	status, err := s.status()
-	if err != nil || status.State != "prepared" || status.Descriptor == nil || *status.Descriptor != d {
+	status, hurt, err := s.inspect(never)
+	if err != nil {
+		return Receipt{}, journalOr(err, ErrUncertain)
+	}
+	if hurt {
+		return Receipt{}, s.refuseDamaged()
+	}
+	if status.State != "prepared" || status.Descriptor == nil || *status.Descriptor != d {
 		return Receipt{}, ErrUncertain
 	}
 	if err = s.fresh(); err != nil {
@@ -759,7 +1071,9 @@ func (e *Engine) Release(ctx context.Context, c Command) (Receipt, error) {
 		return Receipt{}, err
 	}
 	defer func() { s.finish() }()
-	status, err := s.status()
+	// Release abandons the transfer: entries that never took effect are moved
+	// aside, but only for the exact command the journal holds.
+	status, _, err := s.inspect(func(on *Command) bool { return on != nil && reflect.DeepEqual(*on, c) })
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -782,6 +1096,9 @@ func (e *Engine) Release(ctx context.Context, c Command) (Receipt, error) {
 			return Receipt{}, ErrUncertain
 		}
 		if err = matchName(s.transfer, "payload", *allocated.Identity); err == nil {
+			if _, err = step("release:unlink"); err != nil {
+				return Receipt{}, err
+			}
 			if err = unix.Unlinkat(s.transfer, "payload", 0); err != nil {
 				return Receipt{}, err
 			}
@@ -807,6 +1124,11 @@ func (e *Engine) Release(ctx context.Context, c Command) (Receipt, error) {
 
 // Sweep releases expired spool ownership only after the command's retention
 // deadline. An ambiguous commit or replaced inode remains held for recovery.
+// A transfer directory without a readable intent is repaired instead (see
+// repair): never-effective entries are moved aside once no command or an
+// expired one claims them. Then it prunes the quarantine (see
+// pruneQuarantine). One transfer's failure does not stop the others; Sweep
+// returns every failure joined.
 func (e *Engine) Sweep(ctx context.Context, now time.Time) error {
 	if ctx == nil || now.IsZero() {
 		return ErrInvalid
@@ -818,78 +1140,125 @@ func (e *Engine) Sweep(ctx context.Context, now time.Time) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	commands, err := e.expiredCommands(ctx, now)
+	found, failures, err := e.expiredCommands(ctx, now)
 	<-e.slot
 	if err != nil {
 		return err
 	}
-	for _, c := range commands {
-		if _, err = e.Release(ctx, c); err != nil {
+	for _, x := range found {
+		if err = ctx.Err(); err != nil {
 			return err
 		}
+		if x.command != nil {
+			_, err = e.Release(ctx, *x.command)
+		} else {
+			err = e.sweepRepair(ctx, x.id, now)
+		}
+		if err != nil {
+			failures = append(failures, err)
+		}
 	}
-	return nil
+	if err = e.pruneQuarantine(ctx, now); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }
-func (e *Engine) expiredCommands(ctx context.Context, now time.Time) ([]Command, error) {
+
+type sweepItem struct {
+	id      string
+	command *Command
+}
+
+func (e *Engine) sweepRepair(ctx context.Context, id string, now time.Time) error {
+	s, err := e.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { s.finish() }()
+	s.transfer, err = openat(s.journal, id, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		s.transfer = -1
+		if err == unix.ENOENT {
+			return nil
+		}
+		return err
+	}
+	if err = privateDir(s.transfer); err != nil {
+		return err
+	}
+	_, err = repair(s.root, s.journal, &s.transfer, id, func(c *Command) bool { return c != nil && !now.Before(c.ExpiresAt.Add(Retention)) })
+	var j *JournalError
+	if errors.As(err, &j) && j.Held() {
+		return nil
+	}
+	return err
+}
+func (e *Engine) expiredCommands(ctx context.Context, now time.Time) ([]sweepItem, []error, error) {
 	if e.ctx.Err() != nil {
-		return nil, context.Canceled
+		return nil, nil, context.Canceled
 	}
 	anchor, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer unix.Close(anchor)
 	root, err := unix.Openat2(anchor, e.root[1:], &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer unix.Close(root)
 	var st unix.Stat_t
 	if err = unix.Fstat(root, &st); err != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
-		return nil, ErrUncertain
+		return nil, nil, ErrUncertain
 	}
 	journal, err := openat(root, ".agents-cloud-file-stream", unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err == unix.ENOENT {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer unix.Close(journal)
 	if err = privateDir(journal); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	list, err := entries(journal, MaxTransfers)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	commands := []Command{}
+	found := []sweepItem{}
+	var failures []error
 	for _, v := range list {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		if !idPattern.MatchString(v.Name()) || !v.IsDir() {
-			return nil, ErrUncertain
+			failures = append(failures, &JournalError{"", v.Name(), JournalUnknownEntry})
+			continue
 		}
 		fd, err := openat(journal, v.Name(), unix.O_RDONLY|unix.O_DIRECTORY, 0)
 		if err != nil {
-			return nil, err
+			failures = append(failures, err)
+			continue
 		}
 		if err = privateDir(fd); err != nil {
 			unix.Close(fd)
-			return nil, err
+			failures = append(failures, err)
+			continue
 		}
 		r, err := readRecord(fd, "intent.json")
 		unix.Close(fd)
 		if err != nil {
-			return nil, err
+			found = append(found, sweepItem{id: v.Name()})
+			continue
 		}
 		if r.Command.Validate() != nil || r.Command.TransferID != v.Name() {
-			return nil, ErrUncertain
+			failures = append(failures, &JournalError{v.Name(), "intent.json", JournalForeignRecord})
+			continue
 		}
 		if !now.Before(r.Command.ExpiresAt.Add(Retention)) {
-			commands = append(commands, r.Command)
+			found = append(found, sweepItem{id: v.Name(), command: &r.Command})
 		}
 	}
-	return commands, nil
+	return found, failures, nil
 }

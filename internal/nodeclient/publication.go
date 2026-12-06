@@ -27,6 +27,10 @@ type PublicationBackendFactory func(context.Context) (snapshotpublication.Backen
 type publicationBackendSettings struct {
 	Identity machines.PublicationBackend
 	Open     PublicationBackendFactory
+	// Role is the credential role the node's backend file names ("" for
+	// none). It is reported as evidence and decides only whether this node
+	// sweeps stale multipart uploads (SNP-06/SNP-13 S2).
+	Role string
 }
 
 var publicationBackendID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -39,7 +43,26 @@ func (c *Client) SetPublicationBackend(identity machines.PublicationBackend, ope
 	defer c.publicationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.publicationBackend = publicationBackendSettings{identity, open}
+	c.publicationBackend = publicationBackendSettings{Identity: identity, Open: open, Role: c.publicationBackend.Role}
+	return nil
+}
+
+// SetPublicationCredentialRole records the credential role the node's own
+// backend file names: "" (none, the REV_S3 behaviour), "publisher" or
+// "collector". A named role is sent with collection-next as credential_role;
+// with none the request is byte-for-byte unchanged, so an older control plane
+// that decodes strictly still accepts it. A publisher skips the stale
+// multipart sweep, which its narrowed credential cannot do. The control plane
+// treats the role as evidence only.
+func (c *Client) SetPublicationCredentialRole(role string) error {
+	if role != "" && !machines.ValidPublicationCredentialRole(role) {
+		return errors.New("invalid publication credential role")
+	}
+	c.publicationMu.Lock()
+	defer c.publicationMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.publicationBackend.Role = role
 	return nil
 }
 func (c *Client) SetPublicationRuntime(runtime PublicationRuntime) error {
@@ -124,9 +147,18 @@ func (c *Client) flushPublicationSuccess(ctx context.Context, s publicationState
 					return e
 				}
 			}
+			if c.publicationPublishDeferred(command.PublicationID) {
+				return errPublicationPublishDeferred
+			}
 			if e = c.publishBytes(ctx, &s, settings, runtime, socket); e != nil {
+				// A canceled or expired pass (cancellation observed, worker
+				// stopping) is not a publication failure and is not deferred.
+				if ctx.Err() == nil {
+					c.publicationPublishFailed(command.PublicationID)
+				}
 				return e
 			}
+			delete(c.publicationPublishFailures, command.PublicationID)
 		}
 	}
 	if s.Completion == nil {
@@ -294,6 +326,7 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	c.prunePublicationPublishFailures(records)
 	// Retirement runs first, so a full journal of settled records frees space
 	// before a cancellation it could not otherwise record is refused. Its
 	// failure never blocks the rest of the poll.

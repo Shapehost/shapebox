@@ -92,8 +92,9 @@ The install tool pins the same value as `MIGRATION_LIST_SHA256`.
 The tool is derived from G3 and changes only what LW1 C.2 lists:
 
 - the release, candidate and migration pins of release N (all `<pinned at merge>`
-  until the C pin PR). G3's releases A and A2, and every M3 and M5 candidate, are
-  refused;
+  until the C pin PR). Every M5 release (G3's A, A2, A3, A4, A5 and the H.1
+  targets B, B2, B3, B4, B5; all are still on lab02), and every M3 and M5
+  candidate, are refused;
 - `cp-prepare` also installs `bin/control-plane-recovery` (pinned, 0755);
 - a new read-only `upgrade-check` step. It runs
   `/opt/agents-cloud/bin/control-plane-recovery upgrade-check --config /etc/agents-cloud/control-plane.json --timeout 30s`
@@ -162,29 +163,115 @@ The pin test also checks consistency with the existing pins, without changing th
 - the unit and sysusers pins of the new tool, G3 and `release_n_build.py` are
   equal;
 - G3 and its five payloads still equal their M5 pin rows;
-- the forbidden lists cover G3's release and candidates;
+- the forbidden lists cover G3's release and candidates, and every M5 release
+  dir (`release-m3-<rev8>-<day>`) that the M5 runbook names;
 - the payload directory holds exactly the listed payloads;
 - G3's own test stays at its M5 pin, and fails only on the allow-listed source
-  drift (next section).
+  drift, which is empty today (next section).
 
 ### G3's own test on this base
 
-`scripts/lab/test_m5_lab02_install.py` (G3, pinned `43dc5494…` in the M5 runbook
-and `internal/m3teardown`) reads Go source text from the tree it runs in. On the
-base it runs 71 tests and fails exactly 2. Both are spellings that later merges
-changed without changing behaviour:
+`scripts/lab/test_m5_lab02_install.py` (G3) is pinned at `dfa26a42…` in the M5
+runbook's pins table. REV_S4 step 6b (#799, merged `254175f3`) re-pinned it for
+release A4, together with the tool (`784d3044…`). The test reads Go source text
+from the tree it runs in. On the base it runs 74 tests and none fail.
+`test_release_n_install_pins.py` pins both values, so each M5 re-pin of G3 shows
+up here and needs a release-N follow-up. That follow-up adds the new M5 pair (for
+REV_S5: A5 and B5) to `FORBIDDEN_RELEASE_VERSIONS`, takes the new pins, and
+re-checks the allow-list. The pin test fails until it does: on G3's new
+`RELEASE_VERSION`, and on any new release dir in the M5 runbook.
 
-| G3 test | Source | Frozen spelling | Now | Since |
+The allow-list `G3_SOURCE_DRIFT` covers a source spelling that a later merge
+changed without changing behaviour, while the test file stays at its pin.
+Changing the file would move a frozen M5 row. The pin test checks that the test
+file is still at its pin, that each frozen spelling is gone and the new one is
+present. Under Python 3.11 or later, it also checks that the G3 suite fails on
+exactly the allow-listed names. A new failure, or a source that moves again,
+stops the pin test.
+
+The allow-list is empty today. The A2 pin (`43dc5494…`, under which #771 added
+this check) failed two tests. #587 renamed the observer argument in
+`internal/localhelper/server.go` (R6, [REV_S review](m5-rev-s-review.md) E8).
+#657 (`67abea4d`) moved `!evidence.NetworkRebind` in
+`internal/machines/checkpoint_network.go` into
+`qualificationRebindProof`/`sessionRebindProof`. Since REV_S3 step 6b (#623:
+`22e108b2` for the observer, `9869f64f` for the rebind guard), G3's test binds
+both spellings.
+
+## Opt-in Android steps (M6-S5)
+
+`scripts/lab/release_n_android.py` adds the Android candidate and Android template
+that the [M6/M7 exit-gate audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md)
+(M6-S5, remaining item 2) found missing from the release-N tooling. The steps are
+**opt-in**. LW1 runs without them, and nothing in B, C, D or E calls them.
+`release_n_build.py`, the G-N1 install tool, its payloads and tests, the Linux
+candidate, `CP_TEMPLATE` and every M5 pin are unchanged. The Android tool reads the
+install tool's release pins (`RELEASE_PINS['bin/node-agent']`, the Firecracker pins
+and `FORBIDDEN_RELEASE_VERSIONS`) by importing them, and keeps its own Android pins.
+
+The steps need a host that meets the managed contract
+(`scripts/lab/android_managed_contract.py`: 6 vCPU, 20.5 GiB available RAM and
+196.4 GiB free). lab02 as sized does not meet it. The host choice is the owner's
+([Android host capacity plan](../design/android-host-capacity-plan.md)). Until then
+these steps are tooling only.
+
+| Step | Where | Subcommand | Writes | Refuses |
 | --- | --- | --- | --- | --- |
-| `ConfigTests.test_installer_data_dir_is_the_lab_mount_and_runtime_lives_on_it` | `internal/localhelper/server.go` | `installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)` | the same call inside the observer closure, argument `s` | #587; already failing at `REV_S3` `3cadf7d1` (R6, [REV_S review](m5-rev-s-review.md) E8) |
-| `CapacityTests.test_image_sizes_and_manifest_are_the_minimal_builders` | `internal/machines/checkpoint_network.go` | `!evidence.NetworkRebind` | `qualificationRebindProof`/`sessionRebindProof`, each still requiring `evidence.NetworkRebind` | #657 (`67abea4d`, allow-probe retry) |
+| B.3a plan | Mac | `plan --release-dir R --host H --guest-agent P --archive P --text-ime P` | nothing | a build host the builder does not admit (`agents-cloud-m0-01`, `agents-cloud-m0-02`); a non-canonical path; `R/release-n-build.json` without release N's `bin/guest-agent` and `bin/node-agent` pins, or naming a G3 release |
+| B.3a build | build VM, root | the printed commands: hostname, then six `sha256sum` checks (builder `9373ab7b…`, kernel `19d685f5…`, release N's guest agent, ReDroid archive `caf4bce4…`, text IME `4fea37d5…`, BusyBox `dbac288c…`), then `build-android-rootfs.sh --persistent-android` | a new `/var/lib/agents-cloud/android-images/candidate-*` | (the builder's own checks: 24 GiB free, 6 GiB available RAM, lab identity) |
+| B.3a verify | build VM, root | `candidate-verify --image-dir D --guest-agent-sha256 AGENT` | nothing | everything `android_persistent_acceptance.validate_candidate` refuses; a candidate outside the image base or one built before release N (`candidate-328cMHLe`); no BusyBox row (managed Android needs the eleven-file candidate); a guest agent other than release N's |
+| Android pin PR | no lab | fills `ANDROID_CANDIDATE_NAME`, `ANDROID_CANDIDATE_PINS` (`root.ext4`, `data.ext4`, `SHA256SUMS`, `android-profile.json`) and `ANDROID_INITRD_SHA` (a SHA-256, or `''` for no initrd) from the verify output, then the rows below | — | — |
+| E.3a specs | Mac | `specs --out DIR --cycles 2\|100 --day DAY --android-node N --android-project P --nodes F` (`F`: the complete `vmctl user nodes` output of the same CP, after the Android node enrolls), then either `--linux-node L --linux-project Q` (the CP also serves install A's Linux node) or `--standalone-install` (a separate release-N install for Android only) | a new 0700 `DIR` with `artifact-policy.json`, `node-capacity.json`, `project-quota.json` (0600), and the three `vmctl user …` commands | any release-N or Android pin unfilled; neither or both of the two forms; the Android node equal to the Linux node, or the Android project equal to the LW project; a node listing that is paged, or where the Android node is not in `lab-android`, or (shared CP) the Linux node is absent or in `lab-android`, or (`--standalone-install`) any node is outside `lab-android`; cycles other than 2 or 100; an existing or relative `DIR` |
+| E.3a template | Mac | `template --policy-receipt F --out DIR` | `DIR/android-template.json` | unfilled pins; a receipt whose pool, artifacts, `manifest_sha256` (recomputed in Go field order), ID or revocation differ from the pinned Android policy |
+| E.3a check | Mac | `check-templates --templates F --policy-id ID` | nothing | operator discovery without exactly one `release-n-android` template bound to that policy in pool `lab-android`; another shape; any `network_mode`; no Android block; `raw_adb` true; ADB exposure other than guest loopback; `runtime_acceptance` other than `pending` |
 
-The test file is not changed, because that would move a frozen M5 pin. Instead,
-`test_release_n_install_pins.py` holds these two as `G3_SOURCE_DRIFT`. It checks
-that the test file is still at its pin, that each frozen spelling is gone and the
-new one is present, and (under Python 3.11 or later) that the G3 suite fails on
-exactly these two names. A third failure, or a source that moves again, stops
-the pin test.
+The specifications are the M3 D.7 four, sized from the managed contract:
+
+- **Artifact policy.** Pool `lab-android`. Release N's `bin/node-agent` is the
+  helper. Firecracker and jailer use the G-N1 pins. The kernel is the Android
+  kernel `19d685f5…` (`hostruntime.AndroidKernelSHA256`). The root and data disks
+  are the Android candidate's. The initrd field is included only when pinned.
+- **Node capacity.** `runtime_capacity` of the contract for the chosen cycle
+  count (4 vCPU, 12,288 MiB), with `maintenance: false`.
+- **Project quota.** Pool `lab-android`, with the contract's `project_quota`
+  (2 machines).
+- **Template.** `release-n-android`, with the Android runtime shape
+  (`7043f47f…`) and **no `network_mode`**. The template is therefore
+  `isolated_no_nic`, which `bind_profile` and the observer require.
+
+Two rules keep the Linux path intact:
+
+- **Separate node and project.** The CP stores one capacity row per node and one
+  quota row (one pool) per project. Android values written to lab02's node or to
+  the LW project would replace the Linux values (`internal/machines/store.go`
+  upserts both). `specs` refuses either. It also checks the node IDs against the
+  CP's own `vmctl user nodes` listing, not only the typed IDs. The Android node
+  must be in `lab-android`. On a shared CP, the Linux node must be on it and
+  outside `lab-android`. With `--standalone-install`, no node may be outside
+  `lab-android`, which shows that the CP is not install A's. On a shared CP, the
+  project rule still rests on the typed LW project ID.
+- **Separate pool.** The Android node enrolls with
+  `vmctl user enrollment-ticket --pool lab-android`. Discovery then never shows
+  the Linux template in the Android project, or the Android template in the LW
+  project. A node serves only templates whose policy equals its qualified
+  artifacts, so the Linux node can never be placed for Android.
+
+Promotion is not part of these steps. `check-templates` requires
+`runtime_acceptance: "pending"`. The reviewed path that changes it is proposed in
+the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-design).
+
+### Pins of the release-N Android files (M6-S5)
+
+These rows are filled by the Android pin PR, from that PR's merge. While
+`ANDROID_AWAITING` in `scripts/lab/test_release_n_install_pins.py` is true, every
+row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`
+and `template` refuse. `plan`, `candidate-verify` and `check-templates` are
+read-only and still run.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/release_n_android.py` (M6-S5) | `<pinned at merge>` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `<pinned at merge>` |
 
 ## Tests
 
@@ -196,4 +283,5 @@ From `scripts/lab`:
   and a throwaway key, and compares every SHA-256;
 - `python3.11 -I -B test_release_n_lab02_install.py` (`hashlib.file_digest`, as G3);
 - `/usr/bin/python3 -I -B test_release_n_install_pins.py`; under `python3.11 -I -B`
-  it also runs G3's suite against the allow-list.
+  it also runs G3's suite against the allow-list. It also checks the M6-S5 Android rows;
+- `/usr/bin/python3 -I -B test_release_n_android.py` (M6-S5, Python 3.9; no lab).

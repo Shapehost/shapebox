@@ -12,7 +12,10 @@ this page adds what to prepare, what to measure and when the drill passes.
 lab window of its own (the lab gate and run order apply), and its report is
 the evidence that closes the installed-drill part of
 [OPS-03](../security/findings-register.md#ops-03) and
-[OPS-19](../security/findings-register.md#ops-19).
+[OPS-19](../security/findings-register.md#ops-19). The release-N tooling for
+that window is in [LW12a on release N](#lw12a-on-release-n) below
+(**NOT DRILLED**: no payload there has run on any host), and the proposed
+split of plan window LW12 is in [Proposal: split LW12](#proposal-split-lw12-into-lw12a-and-lw12b).
 
 ## Rules
 
@@ -67,8 +70,10 @@ Record every time in UTC from a clock, not an estimate.
 6. **Restore**: inside custody, `control-plane-recovery verify-key-bundle`
    with the entry, the key bundle and the wrapping key, to prove the bundle
    could still serve a takeover. Then, on the recovery host,
-   `control-plane-recovery restore --mode fenced` with the publication
-   backend and **no** key bundle or wrapping key (the restore refuses them).
+   `control-plane-recovery restore --mode fenced --source-execution-key
+   retained` (required since OPS-05 K5; a drill's source key is not
+   compromised) with the publication backend and **no** key bundle or
+   wrapping key (the restore refuses them).
    Keep the receipt; record its per-stage `duration_ms` and `total_ms`, and
    that its `keys` differ from its `source_keys`.
 7. **Start** the target control plane with the target configuration and
@@ -100,7 +105,9 @@ report every run.
 ## Pass criteria
 
 - Every run restores, the marker is absent and older data is present,
-  fencing is complete and all four startup refusals hold.
+  fencing is complete and all five startup refusals of step 9 hold
+  (impersonating origin, wrong execution key, the original's keys, tampered
+  receipt, missing receipt).
 - No credential, key or row data appears in the drill record.
 - The original installation's backup alerts stayed quiet and its schedule
   kept running during the drill.
@@ -114,3 +121,171 @@ report every run.
    keep the receipt digest and the drill record.
 4. Revoke the scratch host's identity on the target before destroying it,
    if step 10 ran.
+
+## Proposal: split LW12 into LW12a and LW12b
+
+**Proposal for the coordinator; it changes no plan row by itself.** The
+[lab plan](../lab-evidence-plan.md) has one window, LW12, for two drills:
+this DR drill and the
+[node CA replacement drill](node-ca-replacement.md#lab-drill-checklist). The
+CA drill needs at least two nodes (H-VM2) because every node is re-enrolled
+under the new CA. The DR drill does not: it restores into a separate target
+and never re-enrolls the original's nodes (see [Rules](#rules)). In one window, the DR
+drill waits for a second VM it does not use. Proposed split:
+
+| Window | Scope | Rows | Needs | Hosts | Duration | Destructive |
+|---|---|---|---|---|---|---|
+| **LW12a** DR drill only | This page: three fenced restores from at least two scheduled entries, the RPO and RTO split, restored-state checks, the five startup refusals, cleanup | OPS-19 part (installed drill), OPS-03 part (installed drill), OPS-09 (non-superuser restore on a separate PostgreSQL server) | LW11 (the backup job healthy for days, at least two verified entries); H-KEY (KEY_CUSTODY and CUSTODY_DIR below); the scheduled job configured on install A (gap G-DR1) | lab02 only; the scratch PostgreSQL is a second cluster on lab02 | 1 day | No for install A: the target is a separate cluster and is destroyed at the end |
+| **LW12b** CA replacement drill | The [node CA replacement lab checklist](node-ca-replacement.md#lab-drill-checklist) | OPS-36 part (interim procedure) | LW12a not needed; H-KEY; H-VM2 (≥2 nodes) | lab02 + lab03 | 0.5–1 day | **Yes**: every node is re-enrolled under the new CA |
+
+What changes: LW12a no longer waits for H-VM2, so the M7 path becomes
+LW11 → LW12a → LW13 without a second VM. The DR objectives (D-05/D-06) are
+still proposed from LW12a's measurements. LW12b stays on M1's path (LW1 →
+LW12b → LW14) and keeps its H-VM2 dependency. Optional re-enrollment (drill
+step 10) needs a scratch node and moves to LW12b, or is left out.
+
+What LW12a gives up: the scratch PostgreSQL is on lab02, the same host as the
+original. It is a separate server (its own cluster, port, data directory and
+non-superuser role), but not a separate host or a managed service. The
+managed-service remainder of OPS-19 stays open either way.
+
+## LW12a on release N
+
+Status: **NOT DRILLED.** Source-reviewed tooling only. No payload here has
+run on any host. This section credits no register row.
+
+The payloads are in [`scripts/lab/lw12_dr/`](../../scripts/lab/lw12_dr/README.md).
+Each is sent once through the UUID-pinned QGA runner (`compose`, then `send`,
+as in the [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)),
+and only while its bytes equal the [pin rows](#pins-of-the-lw12a-payloads).
+Save each payload's JSON output in the evidence directory under the name
+given below; `lw12_dr_record.py evaluate` reads them and scans every file
+under that directory, subdirectories included, for credential-like text.
+
+### Named inputs (no defaults)
+
+| Input | Decision | Used as | Effect |
+|---|---|---|---|
+| `KEY_CUSTODY` | **H-KEY** (brief #2; K2, D-04): where the key bundle and wrapping key live | `onhost` or `offhost` on every restore run; `--key-custody` on `evaluate` | `onhost`: the restore payload runs `verify-key-bundle` on lab02 with `CUSTODY_DIR/keys.bundle` and `wrapping.key`. `offhost`: the check runs wherever custody is, and its JSON output is saved as `key-bundle-r<N>.json`. The fenced restore never receives either file |
+| `CUSTODY_DIR` | **H-KEY**: the directory on lab02 that holds what the restore needs from custody for this window | `CUSTODY_DIR=` on every restore run | A real `agents-cloud-cp` `0700` directory with `backup.key` (sealed entries), `publication-backend.json` (if publications exist) and, for `onhost`, `keys.bundle` and `wrapping.key`; each file `agents-cloud-cp` `0600`. How the material reaches lab02 and when it leaves is the H-KEY answer |
+| RPO and RTO objectives | **D-05/D-06** (brief #3 and #7) | `--objectives FILE` (`{"rpo_s", "rto_s", "decided_by"}`) or `--objectives-undecided` on `evaluate` | Undecided objectives are reported as "not judged"; the drill result does not depend on them. Retention is not measured here |
+
+The tooling has no value for any of them; every payload and `evaluate` refuse
+without them.
+
+### Prerequisites
+
+| ID | Prerequisite | Who |
+|---|---|---|
+| P-1 | LW1 passed: release N on lab02 as install A, and the release-N pins PR merged (`lw12_dr_record.py pins` prints both hashes instead of refusing) | delegate |
+| P-2 | **Gap G-DR1:** the scheduled job is configured on install A ([backup schedule](control-plane-backup-schedule.md#configure): scratch role, optional encryption key, `/etc/agents-cloud/backup.json`, units) and has produced **at least two verified entries** on different runs. No pinned payload installs it yet; it needs its own reviewed payload and pins | delegate drafts, independent review |
+| P-3 | LW11 passed (the job ran for days and its alerts stayed quiet), or the coordinator accepts fewer days for LW12a | coordinator |
+| P-4 | H-KEY answered: `KEY_CUSTODY` and `CUSTODY_DIR` | owner |
+| P-5 | The lab gate is open, the Mac is on AC power with the lid open, and no other lab02 window runs | operator |
+
+### Steps
+
+`RUN` is `lw12-<YYYYMMDD>-<suffix>`, one per window. `E` is the evidence
+directory. Every step with a `LAB_CONFIRM` names exactly what it changes.
+
+1. **O.1 Read before.** `lw12-dr-observe.sh RUN=…` → `observe-before.json`.
+   Check: the release hashes equal `pins`; the timer and the control plane are
+   active; `status.json` reports `success: true`; at least two entries are
+   `verified`. Pick the entries: `ENTRY_A` (newest verified) and `ENTRY_B` (an
+   older verified one). Record each entry's `snapshot_at`.
+2. **P.1 Scratch server.** `lw12-dr-scratch-pg.sh MODE=provision
+   LAB_CONFIRM=--lab-confirm=scratch-pg:provision:<RUN>` →
+   `scratch-provision.json`. Check `role_attributes`: `super` false, `createdb`
+   true.
+3. For each run `N` = 1, 2, 3, with entries `ENTRY_A`, `ENTRY_B`, `ENTRY_A`
+   (three runs from two entries; more runs are allowed):
+   1. **R.1 Marker.** Through the product (the window's lab user, as LW1's
+      smoke does), create a project named `dr-drill-marker-<YYYYMMDD>-r<N>`
+      on the original. It is created after both entries' `snapshot_at`, so
+      no entry can contain it.
+   2. **R.2 Restore run.** `lw12-dr-restore.sh` with `N`, `ENTRY`,
+      `MARKER=dr-drill-marker-<YYYYMMDD>-r<N>`, `CUSTODY_DIR`, `KEY_CUSTODY`,
+      the two hashes from `pins`, and
+      `LAB_CONFIRM=--lab-confirm=restore:<RUN>:<N>:<ENTRY>` → `r<N>.json`.
+      `offhost`: also save the custody-side `verify-key-bundle` output for
+      that entry as `key-bundle-r<N>.json`.
+      Exit 0 is a passing run; 5 is a run whose checks failed; 4 is a stop
+      condition (a step failed or a signal came; the target is stopped).
+   3. **R.3 Read after.** `lw12-dr-observe.sh` → `observe-after-r<N>.json`:
+      the original's control plane and timer are still active and its last
+      scheduled run succeeded. `evaluate` requires this file for every run, so
+      a failure during a run cannot be hidden by a recovery before O.3.
+   4. **C.1 Clean the run.** `lw12-dr-cleanup.sh N=<N>
+      LAB_CONFIRM=--lab-confirm=cleanup:<RUN>:<N>` → `cleanup-r<N>.json`. Run it
+      after every run, including a failed one, before the next run.
+4. **C.3 Scratch server.** `lw12-dr-scratch-pg.sh MODE=destroy
+   LAB_CONFIRM=--lab-confirm=scratch-pg:destroy:<RUN>` → `scratch-destroy.json`.
+5. **O.3 Read final.** `lw12-dr-observe.sh` → `observe-final.json`. No scratch
+   cluster is listed, and the schedule's last run succeeded.
+6. **E.1 Record.** On the Mac:
+   `python3 -I scripts/lab/lw12_dr/lw12_dr_record.py evaluate "$E" --key-custody <KEY_CUSTODY> (--objectives FILE | --objectives-undecided) --markdown "$E/lw12a.md"`.
+   Exit 0 means every [pass criterion](#pass-criteria) holds; 1 lists what
+   failed. The JSON summary and the markdown table are the report's
+   measurements.
+
+What `lw12-dr-restore.sh` does, in order, with every change journalled first
+in `/var/lib/agents-cloud-lab-dr/<RUN>/journal.jsonl`:
+
+| Stage | Timed (in RTO) | What |
+|---|---|---|
+| `t0` | — | the declared disaster; the drill RPO is `t0 − snapshot_at` |
+| `copy` | yes | `cp -a` of the entry as `agents-cloud-cp` into `r<N>/copy`, as an off-site copy would arrive |
+| `unseal` | yes | sealed entries: `decrypt-backup` with `CUSTODY_DIR/backup.key`; the manifest digest must equal `verification.json` |
+| `key_bundle_check` | yes (`onhost`) | `verify-key-bundle` with `keys.bundle` and `wrapping.key` |
+| `verify_restore` | yes | `verify-restore` against the scratch cluster as `ac_dr_restore` |
+| `provision_target` | yes | `CREATE DATABASE ac_dr_<date>_<suffix>_r<N> OWNER ac_dr_restore` with the backup's encoding and collation; TLS; `server.json` (listen `127.0.0.1:18544`, origin `https://lw12-dr-target.invalid:18544`) |
+| `restore` | yes | `restore --mode fenced`, with `publication-backend.json` if present and never a key bundle |
+| `startup` | yes | the target control plane as `agents-cloud-cp`, until "is serving" (`t_serving`); RTO is `t_serving − t0` |
+| restored state | no | counts only, `READ ONLY`: marker rows (target 0; original 1, created after `snapshot_at`), projects at `snapshot_at` missing in the target (0), nodes not `Revoked` (0), unrevoked sessions (0), restorable publications (= the manifest's references, counted with the manifest's own predicate: verified or released, dispatched, reservation held, not cancelled, not tombstoned) |
+| stop, refusals | no | the target is stopped; then the five step-9 probes each must exit without serving within 20 s |
+
+The original's database is read in one `READ ONLY` transaction and its
+project IDs are compared in memory only. The output carries counts, times,
+digests and the receipt's public key identities, never a URL, password, key
+or row.
+
+### Measurements this produces
+
+| Value | Field |
+|---|---|
+| Drill RPO | `rpo_s` per run (`t0 − snapshot_at`) |
+| Worst-case schedule RPO | `measured.schedule_worst_case_rpo_s` = timer interval (24 h for the shipped daily calendar) + `RandomizedDelaySec` + the last backup's stage durations; `null` for any other calendar (state it by hand) |
+| RTO and its split | `durations_s.rto_total` and `copy`, `unseal`, `key_bundle_check`, `verify_restore`, `provision_target`, `restore`, `startup`; the receipt's own `stages` and `total_ms` |
+| Data volume | `volume` (tables, rows, dump bytes, sealed bytes, artifact references) and the receipt's `logical_mib` |
+| Environment | release hashes, `source.server_version`, `pg_dump_version`, the scratch cluster's `server_version` |
+
+### Gaps before LW12a can run
+
+- **G-DR1** (P-2): no pinned payload configures the scheduled job on install A.
+- **G-DR2**: the marker (R.1) is created through the product by hand; no
+  payload writes to the original.
+- **G-DR3** (`offhost` only): no tool runs `verify-key-bundle` at the
+  custody location; its output is attached by hand.
+- The release-N pins (P-1) are `<pinned at merge>` today, so
+  `lw12_dr_record.py pins` refuses and the mutating payloads cannot be
+  composed.
+- **G-DR4** (closed): `lw12-dr-restore.sh` runs `restore --mode fenced
+  --source-execution-key retained`, which a fenced restore requires since
+  OPS-05 K5 Q5a ([upgrade note](../operator/upgrade.md)): the drill is planned
+  and models no compromise (step 6). Its `receipt_complete_fenced` check also
+  needs the receipt to record `retained`; its pin row below is renewed.
+
+### Pins of the LW12a payloads
+
+Checked by `scripts/lab/test_lw12_dr_pins.py`: each row equals the SHA-256
+of the file in this checkout. A changed file needs review and a new row before
+it is sent or run.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `0e9f5540b28f925286680912d26daa83b6d15cf77bf5468516af5d78aa505b8c` |
+| `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
+| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `b896fad36940a6b4a984eda42271714b36ccbeee8637cc47bfef5730003ebd29` |
+| `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `bb955a4d15a8784c6fea2f3f0d90a0b26bf63207a2707b4062bc2276616aeec7` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `9ab1136125372dcfc2fd9829cae08ecd5230040c7aff47036503b6861bdf2ab2` |

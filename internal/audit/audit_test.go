@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,6 +174,44 @@ func TestRegistryWellFormed(t *testing.T) {
 				t.Fatal(action, r)
 			}
 		}
+		if c := spec.Completion; c != nil {
+			if len(c.Outcomes) == 0 || slices.Contains(spec.Actors, ActorNode) || slices.Contains(c.Outcomes, OutcomeAccepted) || slices.Contains(c.Outcomes, OutcomeRefused) {
+				t.Fatal(action, "completion")
+			}
+			for k, kind := range c.Details {
+				if !keyPattern.MatchString(k) || kind < String || kind > Bool {
+					t.Fatal(action, k)
+				}
+			}
+		}
+	}
+}
+
+// A completion-audited action takes a node event only as its terminal
+// outcome, linked to an operation, with the completion details; the user
+// admission keeps its own outcomes and details (design §4.1).
+func TestCompletionEvents(t *testing.T) {
+	ctx := context.Background()
+	fp := make([]byte, 32)
+	done := Node("node-1", fp, "machine.stop", OutcomeSucceeded).Target("p", "m").Operation("op").With("receipt_sha256", "ab")
+	if _, err := validate(done.fill(ctx)); err != nil {
+		t.Fatal("completion", err)
+	}
+	for name, e := range map[string]Event{
+		"no operation":         Node("node-1", fp, "machine.stop", OutcomeSucceeded).Target("p", "m").With("receipt_sha256", "ab"),
+		"accepted by node":     Node("node-1", fp, "machine.stop", OutcomeAccepted).Target("p", "m").Operation("op"),
+		"admission details":    Node("node-1", fp, "machine.delete", OutcomeSucceeded).Target("p", "m").Operation("op").With("stop_operation_id", "x"),
+		"user completion":      User("u", "machine.stop", OutcomeSucceeded).Target("p", "m").Operation("op"),
+		"user receipt details": User("u", "machine.stop", OutcomeAccepted).Target("p", "m").Operation("op").With("receipt_sha256", "ab"),
+		"node, not completion": Node("node-1", fp, "machine.start", OutcomeSucceeded).Target("p", "m").Operation("op"),
+		"no fingerprint":       Node("node-1", nil, "machine.stop", OutcomeSucceeded).Target("p", "m").Operation("op"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Error(name, err)
+		}
+	}
+	if _, err := validate(User("u", "machine.delete", OutcomeAccepted).Target("p", "m").Operation("op").With("stop_operation_id", "x").fill(ctx)); err != nil {
+		t.Fatal("admission", err)
 	}
 }
 
@@ -307,5 +346,129 @@ func TestVerifierDetectsTampering(t *testing.T) {
 	spaced[0].Details = []byte(`{"b": "x", "a": 1}`)
 	if r := verifyRows(spaced, 1, 6, head); r.Result != ResultPassUnanchoredTail {
 		t.Fatal("jsonb spacing", r)
+	}
+}
+
+// The host CLI actor is the literal "local" with the local_cli method
+// (design §2.1). auth.oidc.unbind takes only that actor; the session
+// revocation that goes with it takes the CLI or a user.
+func TestOperatorCLIEvents(t *testing.T) {
+	ctx := context.Background()
+	unbind := OperatorCLI("auth.oidc.unbind", OutcomeSucceeded).Target("", "user-1").With("change_id", "c1")
+	if unbind.ActorKind != ActorOperatorCLI || unbind.ActorID != "local" || unbind.AuthnMethod != AuthnLocalCLI {
+		t.Fatal("operator CLI event", unbind)
+	}
+	if _, err := validate(unbind.fill(ctx)); err != nil {
+		t.Fatal("unbind", err)
+	}
+	if e := unbind.fill(WithRequest(ctx, Request{UserID: "local", AuthSessionID: "s", AuthnMethod: AuthnSession})); e.AuthnMethod != AuthnLocalCLI || e.AuthSessionID != "" {
+		t.Fatal("a request context changed the CLI event", e)
+	}
+	for _, e := range []Event{
+		User("user-1", "auth.oidc.unbind", OutcomeSucceeded).Target("", "user-1").With("change_id", "c1"),
+		OperatorCLI("auth.password.change", OutcomeSucceeded).Target("", "user-1"),
+		OperatorCLI("auth.session.revoke_all", OutcomeSucceeded).Target("", "user-1").With("sessions_revoked", "2"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Fatal("accepted", e, err)
+		}
+	}
+	for _, e := range []Event{
+		OperatorCLI("auth.session.revoke_all", OutcomeSucceeded).Target("", "user-1").With("sessions_revoked", int64(2)),
+		User("user-1", "auth.session.revoke_all", OutcomeSucceeded).Target("", "user-1").With("sessions_revoked", 0),
+	} {
+		if _, err := validate(e.fill(ctx)); err != nil {
+			t.Fatal("refused", e, err)
+		}
+	}
+}
+
+// SEC-07 S4: suspend and resume are completion-audited, and the idle
+// controller suspends as a system actor (design §2.1) with a closed reason
+// and the issuer in details. A system actor never takes a request's session,
+// and is refused for an action that does not name it.
+func TestSuspendResumeEvents(t *testing.T) {
+	ctx := WithRequest(context.Background(), Request{UserID: "idle_controller", AuthSessionID: "sess-1", AuthnMethod: AuthnSession})
+	idle := System("idle_controller", "machine.suspend", OutcomeAccepted).Reason("idle").Target("p", "m").Operation("op").With("checkpoint_id", "c", "issuer_id", "u")
+	got := idle.fill(ctx)
+	if got.ActorKind != ActorSystem || got.ActorID != "idle_controller" || got.AuthnMethod != AuthnNone || got.AuthSessionID != "" {
+		t.Fatal("system actor", got)
+	}
+	fp := make([]byte, 32)
+	for name, e := range map[string]Event{
+		"idle suspend":        idle,
+		"max runtime suspend": idle.Reason("max_runtime"),
+		"user suspend":        User("u", "machine.suspend", OutcomeAccepted).Target("p", "m").Operation("op").With("checkpoint_id", "c"),
+		"user resume":         User("u", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op").With("checkpoint_id", "c", "retry", false),
+		"wake":                User("u", "machine.resume", OutcomeAccepted).Reason("wake").Target("p", "m").Operation("op").With("checkpoint_id", "c", "retry", true),
+		"suspend completion":  Node("n", fp, "machine.suspend", OutcomeSucceeded).Target("p", "m").Operation("op").With("receipt_sha256", "ab"),
+		"resume completion":   Node("n", fp, "machine.resume", OutcomeSucceeded).Target("p", "m").Operation("op").With("receipt_sha256", "ab"),
+		"cancel completion":   Node("n", fp, "publication.cancel", OutcomeSucceeded).Target("p", "x").Operation("op").With("receipt_sha256", "ab"),
+	} {
+		if _, err := validate(e.fill(ctx)); err != nil {
+			t.Error(name, err)
+		}
+	}
+	for name, e := range map[string]Event{
+		"system stop":            System("idle_controller", "machine.stop", OutcomeAccepted).Target("p", "m").Operation("op"),
+		"system resume":          System("idle_controller", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op"),
+		"unknown reason":         idle.Reason("bored"),
+		"wake reason on suspend": idle.Reason("wake"),
+		"suspend succeeded":      User("u", "machine.suspend", OutcomeSucceeded).Target("p", "m").Operation("op"),
+		"retry as text":          User("u", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op").With("retry", "false"),
+		"free text detail":       User("u", "machine.resume", OutcomeAccepted).Target("p", "m").Operation("op").With("checkpoint_id", "a b"),
+		"suspend node detail":    Node("n", fp, "machine.suspend", OutcomeSucceeded).Target("p", "m").Operation("op").With("checkpoint_id", "c"),
+		"resume no operation":    Node("n", fp, "machine.resume", OutcomeSucceeded).Target("p", "m").With("receipt_sha256", "ab"),
+		"cancel no operation":    Node("n", fp, "publication.cancel", OutcomeSucceeded).Target("p", "x").With("receipt_sha256", "ab"),
+		"system no actor":        System("", "machine.suspend", OutcomeAccepted).Target("p", "m").Operation("op"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Error(name, err)
+		}
+	}
+}
+
+// SEC-07 S4 publication retention and restore (design §1.4): the tombstone,
+// its revoke and the collection reassignment settle in their transaction
+// (succeeded), the restore is admitted (accepted). A reassignment's reason
+// is one of the two source dispositions, and no node completes any of them.
+func TestPublicationRetentionEvents(t *testing.T) {
+	ctx := context.Background()
+	fp := make([]byte, 32)
+	tomb := User("u", "publication.tombstone", OutcomeSucceeded).Target("p", "x").Operation("op").With("grace_seconds", int64(3600), "publication_state", "canceled_dispatched")
+	move := Admin("a", "publication.collection.reassign", OutcomeSucceeded).Reason("source_declared_lost").Target("p", "x").Operation("op").With("tombstone_operation_id", "t", "from_node_id", "n1", "to_node_id", "n2", "collection_started", true)
+	for name, e := range map[string]Event{
+		"tombstone":        tomb,
+		"tombstone revoke": User("u", "publication.tombstone_revoke", OutcomeSucceeded).Target("p", "x").Operation("op").With("tombstone_operation_id", "t"),
+		"reassign lost":    move,
+		"reassign revoked": move.Reason("source_revoked"),
+		"restore":          User("u", "publication.restore", OutcomeAccepted).Target("p", "x").Operation("op").With("machine_id", "m"),
+	} {
+		if _, err := validate(e.fill(ctx)); err != nil {
+			t.Error(name, err)
+		}
+	}
+	for name, e := range map[string]Event{
+		"tombstone accepted":   User("u", "publication.tombstone", OutcomeAccepted).Target("p", "x").Operation("op"),
+		"grace as text":        tomb.With("grace_seconds", "3600"),
+		"tombstone machine":    tomb.With("machine_id", "m"),
+		"revoke accepted":      User("u", "publication.tombstone_revoke", OutcomeAccepted).Target("p", "x").Operation("op"),
+		"reassign no reason":   move.Reason("bored"),
+		"reassign node reason": move.Reason("compromised"),
+		"started as text":      move.With("collection_started", "true"),
+		"restore succeeded":    User("u", "publication.restore", OutcomeSucceeded).Target("p", "x").Operation("op"),
+		"restore snapshot":     User("u", "publication.restore", OutcomeAccepted).Target("p", "x").Operation("op").With("snapshot_id", "s"),
+		"restore completion":   Node("n", fp, "publication.restore", OutcomeSucceeded).Target("p", "x").Operation("op").With("receipt_sha256", "ab"),
+		"tombstone completion": Node("n", fp, "publication.tombstone", OutcomeSucceeded).Target("p", "x").Operation("op").With("receipt_sha256", "ab"),
+		"system tombstone":     System("retention", "publication.tombstone", OutcomeSucceeded).Target("p", "x").Operation("op"),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Error(name, err)
+		}
+	}
+	for _, action := range []string{"publication.tombstone", "publication.tombstone_revoke", "publication.collection.reassign", "publication.restore"} {
+		if spec := Actions[action]; spec.TargetKind != "publication" || spec.Completion != nil {
+			t.Error(action, spec)
+		}
 	}
 }

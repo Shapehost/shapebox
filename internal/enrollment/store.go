@@ -178,7 +178,9 @@ func (s *Store) Issue(ctx context.Context, actor, pool, key string, ttl time.Dur
 	if err != nil {
 		return Ticket{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	// The ticket ID and reserved node ID only: never the token or its hash,
+	// and not the pool name, which is free text.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "enrollment.ticket.issue", audit.OutcomeSucceeded).Target("", t.ID).With("reserved_node_id", t.ReservedNodeID, "ttl_seconds", int64(ttl/time.Second))); err != nil {
 		return Ticket{}, err
 	}
 	return t, nil
@@ -316,7 +318,9 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if err != nil {
 		return Identity{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	// The new node is the actor, identified by the certificate just issued
+	// to it; it authenticated with the one-shot ticket.
+	if err = audit.RecordAndCommit(ctx, tx, audit.Node(newID, fingerprint[:], "enrollment.redeem", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, "").Target("", newID).With("ticket_id", id, "csr_sha256", hex.EncodeToString(csrHash[:]))); err != nil {
 		return Identity{}, err
 	}
 	return Identity{newID, pool, certPEM, caPEM, leaf.NotAfter}, nil
@@ -344,6 +348,10 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 			return Node{}, ErrInvalid
 		}
 	}
+	// REL-05 A2: the optional security epoch report (securityepoch.CapabilityKey)
+	// is stored like any other capability and never refuses a heartbeat, so a newer
+	// agent's report form cannot cut a node off. Its readers use
+	// securityepoch.ParseReport and count a value they cannot read as unknown.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Node{}, err
@@ -399,36 +407,111 @@ func (s *Store) Revoke(ctx context.Context, actor, nodeID string) error {
 	return s.RevokeWithReason(ctx, actor, nodeID, "")
 }
 
-// RevokeWithReason revokes a node and records node.revoke (SEC-07) with the
+// RevokeWithReason is RevokeNode without accepting a checkpoint hold leak.
+func (s *Store) RevokeWithReason(ctx context.Context, actor, nodeID, reason string) error {
+	_, err := s.RevokeNode(ctx, actor, nodeID, RevokeRequest{Reason: reason})
+	return err
+}
+
+// RevokeResult reports what a revoke recorded. Leak is set only when this
+// revoke left checkpoint holds charged on the node (CKP-104).
+type RevokeResult struct {
+	Leak *CheckpointHoldLeak `json:"checkpoint_hold_leak,omitempty"`
+}
+
+// CheckpointHoldLeak is the node_revoke_checkpoint_holds record of a revoke:
+// the basis (HoldLeakAccepted or HoldLeakCompromised) and the holds left.
+type CheckpointHoldLeak struct {
+	Basis   string                `json:"basis"`
+	Count   int64                 `json:"checkpoint_holds"`
+	DiskMiB int64                 `json:"checkpoint_hold_disk_mib"`
+	Holds   []CheckpointHoldCount `json:"holds"`
+}
+
+// RevokeNode revokes a node and records node.revoke (SEC-07) with the
 // administrator, the node's previous state and the optional reason code
 // (audit.NodeRevokeReasons), in the same transaction. Revoking a node that is
 // already revoked changes nothing and records nothing.
-func (s *Store) RevokeWithReason(ctx context.Context, actor, nodeID, reason string) error {
-	if reason != "" && !slices.Contains(audit.NodeRevokeReasons, reason) {
-		return ErrInvalid
+//
+// A first revoke counts the node's checkpoint holds (CheckpointHoldQueries)
+// under the node row lock. While any remain it is refused with
+// CheckpointHoldsError, unless the request accepts the leak or the reason is
+// compromised (CKP-104, owner decision 2026-12-05: a compromised node is
+// never kept live for its holds). A revoke admitted with holds writes one
+// immutable node_revoke_checkpoint_holds row and names the basis and the
+// counts in node.revoke. The holds stay charged.
+func (s *Store) RevokeNode(ctx context.Context, actor, nodeID string, r RevokeRequest) (RevokeResult, error) {
+	if r.Reason != "" && !slices.Contains(audit.NodeRevokeReasons, r.Reason) {
+		return RevokeResult{}, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return RevokeResult{}, err
 	}
 	defer tx.Rollback()
 	if err = admin(ctx, tx, actor); err != nil {
-		return err
+		return RevokeResult{}, err
 	}
 	var previous string
 	var revoked bool
 	err = tx.QueryRowContext(ctx, "SELECT state,revoked_at IS NOT NULL FROM nodes WHERE id=$1 FOR UPDATE", nodeID).Scan(&previous, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrUnavailable
+		return RevokeResult{}, ErrUnavailable
 	}
 	if err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked',revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", nodeID); err != nil {
-		return err
+		return RevokeResult{}, err
 	}
 	if revoked {
-		return tx.Commit()
+		if _, err = tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked' WHERE id=$1", nodeID); err != nil {
+			return RevokeResult{}, err
+		}
+		return RevokeResult{}, tx.Commit()
 	}
-	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "node.revoke", audit.OutcomeSucceeded).Target("", nodeID).Reason(reason).With("previous_state", previous))
+	holds, err := nodeCheckpointHolds(ctx, tx, nodeID)
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	var result RevokeResult
+	if count, disk := totalHolds(holds); count > 0 {
+		basis := HoldLeakAccepted
+		switch {
+		case r.Reason == audit.RevokeCompromised:
+			basis = HoldLeakCompromised
+		case !r.AcceptCheckpointHoldLeak:
+			return RevokeResult{}, &CheckpointHoldsError{NodeID: nodeID, Holds: holds}
+		}
+		result.Leak = &CheckpointHoldLeak{Basis: basis, Count: count, DiskMiB: disk, Holds: holds}
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET state='Revoked',revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", nodeID); err != nil {
+		return RevokeResult{}, err
+	}
+	if l := result.Leak; l != nil {
+		by := map[string]CheckpointHoldCount{}
+		for _, h := range l.Holds {
+			by[h.Kind] = h
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO node_revoke_checkpoint_holds(node_id,basis,actor_id,checkpoint_holds,checkpoint_disk_mib,cold_source_holds,cold_source_disk_mib,resume_copy_holds,resume_copy_disk_mib) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			nodeID, l.Basis, actor, by["checkpoint"].Count, by["checkpoint"].DiskMiB, by["cold_source"].Count, by["cold_source"].DiskMiB, by["resume_copy"].Count, by["resume_copy"].DiskMiB); err != nil {
+			return RevokeResult{}, err
+		}
+	}
+	// Revoking a node withdraws its live publication credential holder rows
+	// in the same transaction (SNP-06/SNP-13 S1). The bucket credential itself
+	// stays valid at the provider until it is rotated.
+	withdrawn, err := tx.ExecContext(ctx, "UPDATE snapshot_publication_credential_holders SET revoked_by=$2,revoked_at=clock_timestamp() WHERE node_id=$1 AND revoked_at IS NULL", nodeID, actor)
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	holders, err := withdrawn.RowsAffected()
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	event := audit.Admin(actor, "node.revoke", audit.OutcomeSucceeded).Target("", nodeID).Reason(r.Reason).With("previous_state", previous)
+	if holders > 0 {
+		event = event.With("holders_withdrawn", holders)
+	}
+	if l := result.Leak; l != nil {
+		event = event.With("checkpoint_hold_leak", l.Basis, "checkpoint_holds", l.Count, "checkpoint_hold_disk_mib", l.DiskMiB)
+	}
+	return result, audit.RecordAndCommit(ctx, tx, event)
 }

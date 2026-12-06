@@ -133,6 +133,11 @@ func helperRouteRequests(tb testing.TB, node string) map[string]any {
 	tc := collect.Resume.Command
 	out[transitionEvidencePath] = hostruntime.TransitionEvidenceRequest{Version: 1, NodeID: tc.Evidence.NodeID, Manifest: tc.Manifest, PriorOwnership: tc.PriorOwnership, Policy: tc.Policy, SourceChallengeID: id("a"), TargetChallengeID: id("b")}
 	out[ckp+"recovery-probe"] = RuntimeCheckpointRecoveryRequest{Probe: probe, Grant: ck(executiongrant.CheckpointRecoveryProbeScope, probe.SHA256())}
+	sq := helperSuspendRecoveryProbe()
+	out[ckp+"suspend-recovery-probe"] = RuntimeSuspendRecoveryProbeRequest{Probe: sq, Grant: ck(executiongrant.CheckpointSuspendRecoveryProbeScope, sq.SHA256())}
+	sa := helperSuspendAbortCommand()
+	out[ckp+"suspend-abort"] = RuntimeSuspendAbortRequest{Command: sa, Grant: ck(executiongrant.CheckpointSuspendAbortScope, sa.SHA256())}
+	out[ckp+"suspend-abort-lookup"] = RuntimeSuspendAbortRequest{Command: sa}
 	out[ckp+"refusal-probe"] = checkpointRefusalRequest{Probe: refusal, Grant: ck(executiongrant.CheckpointResumeRefusalProbeScope, refusal.SHA256())}
 
 	out[ckp+"resume-disposal-lookup"] = checkpointResumeDisposalLookupRequest{Command: dc}

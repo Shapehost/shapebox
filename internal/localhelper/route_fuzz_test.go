@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
@@ -110,6 +111,8 @@ func helperRoutes() []helperRoute {
 	add(transient, newOf[checkpointRefusalRequest](), ckp+"refusal-probe")
 	add(transient, newOf[checkpointAbortRequest](), ckp+"abort", ckp+"abort-lookup")
 	add(envelope, newOf[RuntimeCheckpointRecoveryRequest](), ckp+"recovery-probe")
+	add(envelope, newOf[RuntimeSuspendRecoveryProbeRequest](), ckp+"suspend-recovery-probe")
+	add(transient, newOf[RuntimeSuspendAbortRequest](), ckp+"suspend-abort", ckp+"suspend-abort-lookup")
 	add(transient, newOf[checkpointResumeDisposalLookupRequest](), ckp+"resume-disposal-lookup")
 	add(transient, newOf[checkpointResumeDisposalPrepareRequest](), ckp+"resume-disposal-prepare")
 	add(transient, newOf[checkpointResumeDisposalExecuteRequest](), ckp+"resume-disposal")
@@ -174,8 +177,20 @@ func helperRoutes() []helperRoute {
 				return hostruntime.RecoveryReceipt{}, errFuzzRuntime
 			}))
 		}},
+		helperRoute{path: OperatorFileStreamRepairPath, limit: 4 * kib, in: newOf[hostruntime.FileStreamRepairRequest](), serve: func(h *runtimeHandler, w http.ResponseWriter, r *http.Request) {
+			serveOperatorFileStreamRepair(w, r, operatorFileStreamRepairFunc(func(context.Context, hostruntime.FileStreamRepairRequest) (guestfilestream.RepairReport, error) {
+				reach(h, "FileStreamRepair")
+				return guestfilestream.RepairReport{}, errFuzzRuntime
+			}))
+		}},
 	)
 	return routes
+}
+
+type operatorFileStreamRepairFunc func(context.Context, hostruntime.FileStreamRepairRequest) (guestfilestream.RepairReport, error)
+
+func (f operatorFileStreamRepairFunc) FileStreamRepair(ctx context.Context, q hostruntime.FileStreamRepairRequest) (guestfilestream.RepairReport, error) {
+	return f(ctx, q)
 }
 
 type operatorRecoveryFunc func(context.Context, hostruntime.RecoveryRequest) (hostruntime.RecoveryReceipt, error)
@@ -198,6 +213,7 @@ var designUngranted = map[string]string{
 	"/v1/linux-smoke":              "RunQualification",
 	"/v1/linux-smoke/fence":        "FenceQualification",
 	"/v1/operator/runtime-recover": "RecoverStopped",
+	OperatorFileStreamRepairPath:   "FileStreamRepair",
 }
 
 // ungrantedCall lists the manager methods a route may reach without a valid
@@ -295,6 +311,10 @@ func helperSeeds(rt helperRoute, requests map[string]any) [][]byte {
 	}
 	if _, ok := rt.in().(*hostruntime.RecoveryRequest); ok {
 		seeds = append(seeds, []byte(`{"operation_id":"`+strings.Repeat("0a", 16)+`","command_sha256":"`+strings.Repeat("ab", 32)+`","recovery_id":"`+strings.Repeat("0b", 16)+`"}`))
+	}
+	if _, ok := rt.in().(*hostruntime.FileStreamRepairRequest); ok {
+		seeds = append(seeds, []byte(`{"operation_id":"`+strings.Repeat("0a", 16)+`","command_sha256":"`+strings.Repeat("ab", 32)+`","repair":{"version":1}}`))
+		seeds = append(seeds, []byte(`{"operation_id":"`+strings.Repeat("0a", 16)+`","command_sha256":"`+strings.Repeat("ab", 32)+`","repair":{"version":1,"repair_id":"`+strings.Repeat("0c", 16)+`","target":{"transfer_id":"`+strings.Repeat("0d", 16)+`","entry":"stray","kind":"unknown_entry"},"dry_run":true}}`))
 	}
 	if v := rt.in(); transitiontest.FillSeed(v) {
 		if raw, e := json.Marshal(v); e == nil && int64(len(raw)) <= rt.limit {

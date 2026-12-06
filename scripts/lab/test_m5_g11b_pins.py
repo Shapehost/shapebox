@@ -11,7 +11,7 @@ Mac, against their pins (the runbook's D.1 `TOOL_SHA`, `DT`, `HT` and every
   its files (the reviewed bytes), as the G11a, G16 and G19 gap rows do;
 - the only placeholders left in the table are the AWAITING_PINS rows of a
   merged fix whose pins PR has not merged yet (no window starts until it has).
-  The five G10 rows belong to test_m5_g10_pins.py: they may be placeholders
+  The six G10 rows belong to test_m5_g10_pins.py: they may be placeholders
   only while its AWAITING is true (read from that file, which -I cannot
   import).
 
@@ -39,8 +39,12 @@ G11B_FILES = {
     'scripts/lab/m5_lab02/observe-ownership.sh': ('G5', '09428a5a'),         # #487
     'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '86812892'),
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
-    'scripts/lab/m5_lab02/README.md': ('G5', '86812892'),
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', '86812892'),
+    'scripts/lab/m5_lab02/README.md': ('G5', '7ae4f376'),                    # #787 (W3″ E.4 suspend observer)
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', '81e50b69'),              # #875 (M-D; earlier #783, REV_S3 step 9)
+    'scripts/lab/m5_lab02/observe-suspend.sh': ('G5', '7ae4f376'),
+    'scripts/lab/test_m5_lab02_observe_suspend.py': ('G5', '7ae4f376'),
+    'scripts/lab/m5_lab02/observe-transition.sh': ('G5', '81e50b69'),         # #875 (M-D)
+    'scripts/lab/test_m5_lab02_observe_transition.py': ('G5', '81e50b69'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
@@ -51,8 +55,8 @@ G11B_FILES = {
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '86812892'),
-    'scripts/lab/m5_lab02_install.py': ('G3', 'd88f2923'),                    # #567 (REV_S2 step 7, release A2)
-    'scripts/lab/test_m5_lab02_install.py': ('G3', 'd88f2923'),
+    'scripts/lab/m5_lab02_install.py': ('G3', '160d0404'),                    # #909 (REV_S5 step 6b, release A5)
+    'scripts/lab/test_m5_lab02_install.py': ('G3', '160d0404'),
     'scripts/lab/m5_lab02_install/install-seal.sh': ('G3', '343c0bc5'),       # #489
     'scripts/lab/m5_lab02_install/install-stage.sh': ('G3', '343c0bc5'),
     'scripts/lab/m5_lab02_install/install-tool.sh': ('G3', '343c0bc5'),
@@ -69,7 +73,9 @@ G11B_FILES = {
 DIRECTORIES = {'scripts/lab/m5_lab02_install': '*.sh', 'scripts/lab/testdata/m5_chain_fakes': '*'}
 # Filled by the M-A pins PR (test_m5_g10_pins.py checks them); a placeholder in
 # any of them fails here too.
-G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teardown-stage.sh`',
+# The staged step-03 vmctl row is the sixth (the W6 resume after the M.3
+# drain refusal).
+G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', 'staged step-03 vmctl `vmctl`', '`scripts/lab/m5_lab02/teardown-stage.sh`',
             '`scripts/lab/m5_lab02/teardown-run.sh`', '`scripts/lab/m5_lab02/teardown-observe.sh`',
             '`scripts/lab/test_m5_lab02_teardown.py`')
 
@@ -87,6 +93,26 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # REV_S3 step 1b (the preflight digest print, the retention line, the 320-line cap, and the fold-ins: the
 # per-event enums and '\n'-only journal entries of observe-runtime.sh, the driver's W3 F.4/F.5 binding)
 # changes these eight files; its pins PR filled them at #611's merge 86812892, so the set is empty again.
+# REV_S3 step 6b (#623) re-pinned the G3 tool and its test for release A3 (and binds the R6 workspace
+# check and the rebind refusal in either spelling); its pins PR filled those two rows at #623's merge
+# e18e4755 (the new TOOL_SHA), so the set is empty again.
+# The W3″ E.4 suspend observer (observe-suspend.sh, 27 November) added two files and changed the G5
+# README and tests (the new payload's row and the common G5 tests); its pins PR filled the four rows at
+# #787's merge 7ae4f376 and named that merge in the G5 gap row and here, so the set is empty again.
+# REV_S3 step 9 fixes the G5 observe test's source drift after the freeze (the tenant network prune
+# of #635, CKP-12's enum tables and typed cause of f8275ee3; runbook step 6b, "Source drift after the
+# freeze"): it binds both spellings (set back after #787's pins). Its pins PR (the M-C pins PR, which
+# also filled the G10 rows) filled the row at #783's merge e7abe3ec and named that merge in the G5 gap
+# row and here, so the set is empty again.
+# REV_S4 step 6b (#799) re-pinned the G3 tool and its test for release A4 (values in the release block
+# and the test's pins section only); its pins PR filled those two rows at #799's merge 254175f3 (the new
+# TOOL_SHA), so the set is empty again.
+# M-D (#875, 30 November) adds the M-D.1 transition-launch observer (observe-transition.sh) and its
+# tests, two new G5 files, and adds it to the common G5 tests (test_m5_lab02_observe.py); the combined pins PR after M-D's merge filled the three rows
+# at #875's merge 81e50b69, named that merge here and in the G5 gap row, so the set is empty again.
+# REV_S5 step 6b (#909) re-pinned the G3 tool and its test for release A5 (values in the release block
+# and the test's pins section only); its pins PR filled those two rows at #909's merge 160d0404 (the new
+# TOOL_SHA), so the set is empty again.
 AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
@@ -205,7 +231,7 @@ class G11bPins(unittest.TestCase):
         survey = rows['scripts/lab/m5_lab02/disk-survey.sh']
         with self.assertRaisesRegex(AssertionError, 'placeholders outside AWAITING_PINS'):
             check(self.text.replace('`%s`' % survey, '`%s`' % PLACEHOLDER), ROOT)
-        # And so is any G10 row set back to the placeholder (all five are filled).
+        # And so is any G10 row set back to the placeholder (all six are filled).
         for name in G10_ROWS if not G10_AWAITING else ():
             start = self.text.index('| %s (G10' % name)
             end = self.text.index('\n', start)

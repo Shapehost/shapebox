@@ -3,6 +3,7 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -210,6 +211,32 @@ func poolDirectory(workspace string, create bool) (string, error) {
 	}
 	return dir, nil
 }
+
+// openPoolJournal is poolDirectory for a reader (SEC-86): the pool directory
+// opened beneath the pinned workspace, with poolDirectory's checks on both
+// descriptors. A missing pool directory is returned as is.
+func openPoolJournal(workspace string) (*os.File, error) {
+	root, e := openJournalRoot(workspace)
+	if e != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer root.Close()
+	if st, e := journalStat(root); e != nil || !journalPrivateDirectory(st) {
+		return nil, ErrRecoveryRequired
+	}
+	dir, e := openJournalBeneath(root, "persistent-network")
+	if journalLinkRefused(e) {
+		return nil, ErrRecoveryRequired
+	}
+	if e != nil {
+		return nil, e
+	}
+	if st, e := journalStat(dir); e != nil || !journalPrivateDirectory(st) {
+		dir.Close()
+		return nil, ErrRecoveryRequired
+	}
+	return dir, nil
+}
 func poolBase(c poolClaim) poolClaim {
 	c.HostPolicySHA256 = ""
 	c.NamespacePolicySHA256 = ""
@@ -288,19 +315,15 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 	out := map[string]poolEntry{}
 	present := map[string][]string{}
 	raws := map[string]map[string][]byte{}
-	dir, e := poolDirectory(workspace, false)
+	dir, e := openPoolJournal(workspace)
 	if os.IsNotExist(e) {
 		return out, present, raws, nil
 	}
 	if e != nil {
 		return nil, nil, nil, e
 	}
-	f, e := os.Open(dir)
-	if e != nil {
-		return nil, nil, nil, e
-	}
-	entries, e := f.ReadDir(persistentNetworkRecords*5 + 1)
-	f.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(persistentNetworkRecords*5 + 1)
 	if e != nil && e != io.EOF {
 		return nil, nil, nil, e
 	}
@@ -321,7 +344,7 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 		if kind == "" || !operationPattern.MatchString(id) {
 			return nil, nil, nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalFile(filepath.Join(dir, name), true)
+		raw, e := readJournalAt(dir, name, true)
 		if e != nil {
 			return nil, nil, nil, e
 		}
@@ -406,7 +429,7 @@ func readPoolRecordBytes(workspace string) (map[string]poolEntry, map[string][]s
 	for id := range present {
 		sort.Strings(present[id])
 	}
-	if e = syncDir(dir); e != nil {
+	if e = syncJournalDir(dir); e != nil {
 		return nil, nil, nil, e
 	}
 	return out, present, raws, nil
@@ -582,6 +605,14 @@ type poolRoute struct {
 	Destination string `json:"dst"`
 	Dev         string `json:"dev"`
 	Gateway     string `json:"gateway"`
+	// Type, Table and Nexthops are read by InspectHeldPersistentNetwork
+	// only (iproute2 omits a unicast type and the main table).
+	Type     string        `json:"type,omitempty"`
+	Table    string        `json:"table,omitempty"`
+	Nexthops []poolNexthop `json:"nexthops,omitempty"`
+}
+type poolNexthop struct {
+	Dev string `json:"dev"`
 }
 
 func poolPrefix(destination string) (netip.Prefix, error) {
@@ -1067,11 +1098,9 @@ func (n *PersistentNetwork) namespacePresent(ctx context.Context) (bool, error) 
 	if e != nil {
 		return false, e
 	}
-	var entries []struct {
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(raw, &entries) != nil {
-		return false, ErrRecoveryRequired
+	entries, e := parseNetnsList(raw)
+	if e != nil {
+		return false, e
 	}
 	for _, entry := range entries {
 		if entry.Name == n.claim.Namespace {
@@ -1079,6 +1108,25 @@ func (n *PersistentNetwork) namespacePresent(ctx context.Context) (bool, error) 
 		}
 	}
 	return false, nil
+}
+
+type netnsEntry struct {
+	Name string `json:"name"`
+}
+
+// parseNetnsList reads "ip -j netns list". iproute2 prints nothing at all (no
+// "[]") when the host has no named network namespace, so output that is empty
+// after trimming whitespace is the empty list. Any other output must be a JSON
+// array; anything else fails closed.
+func parseNetnsList(raw []byte) ([]netnsEntry, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
+	}
+	var entries []netnsEntry
+	if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return nil, ErrRecoveryRequired
+	}
+	return entries, nil
 }
 func tablePresent(data []byte, name string) (bool, error) {
 	return familyTablePresent(data, "inet", name)
@@ -1176,6 +1224,10 @@ func (n *PersistentNetwork) verifyGoneLocked(ctx context.Context) error {
 	if e != nil || present {
 		return ErrRecoveryRequired
 	}
+	present, e = tablePresent(raw, denyProbeTable)
+	if e != nil || present {
+		return ErrRecoveryRequired
+	}
 	return nil
 }
 func (n *PersistentNetwork) VerifyGone(ctx context.Context) error {
@@ -1252,6 +1304,11 @@ func (n *PersistentNetwork) Close(ctx context.Context) error {
 		n.tapOwned = false
 	}
 	if namespace && n.namespaceTableOwned {
+		// A deny-probe table left by a failed removal is removed only if it
+		// is exactly the table this claim's probe installs (SEC-59).
+		if e = releaseDenyProbeTable(ctx, n.net.ns, denyProbeFlows(poolDenyProbeAddresses(n.claim.Slot))); e != nil {
+			return e
+		}
 		digest, e := n.policyDigest(ctx, true)
 		if e != nil || digest != n.claim.NamespacePolicySHA256 {
 			return ErrRecoveryRequired
@@ -1362,24 +1419,38 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	}); e != nil {
 		return result, e
 	}
+	// SEC-59: each deny probe must prove its own drop, counted by a table
+	// that exists for the deny phase only (network_deny_probe_linux.go).
+	flows := denyProbeFlows(poolDenyProbeAddresses(n.claim.Slot))
+	result.FailedStage = "deny-probe-table"
+	attempted, e := installDenyProbeTable(ctx, n.net.ns, flows)
+	if attempted {
+		defer func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if e := removeDenyProbeTable(cleanupCtx, n.net.ns); e != nil {
+				result.FailedStage = "deny-probe-cleanup"
+				err = errors.Join(err, e)
+			}
+		}()
+	}
+	if e != nil {
+		return result, e
+	}
+	evidence := denyProbeEvidence{ns: n.net.ns, flows: flows, counters: n.net.counters, call: call}
 	negative := func(id, counter string, args ...string) error {
-		before, e := n.net.counters(ctx)
+		o, e := evidence.run(ctx, id, counter, args...)
 		if e != nil {
 			return e
 		}
-		execution := call(id, args...)
-		after, e := n.net.counters(ctx)
-		if e != nil {
-			return e
-		}
-		if execution == nil || after[counter] <= before[counter] {
+		if !o.proven {
 			remaining := int64(-1)
 			if deadline, ok := ctx.Deadline(); ok {
 				remaining = time.Until(deadline).Milliseconds()
 			}
-			return fmt.Errorf("negative network probe lacks enforced drop evidence (execution_failed=%t, counter_before=%d, counter_after=%d, deadline_remaining_ms=%d, execution=%v, snapshot=%s)", execution != nil, before[counter], after[counter], remaining, execution, poolProbeSnapshot(vsock))
+			return fmt.Errorf("negative network probe lacks enforced drop evidence (execution_failed=%t, counter_before=%d, counter_after=%d, own_flow_entered=%d, own_flow_passed=%d, deadline_remaining_ms=%d, execution=%v, snapshot=%s)", o.execution != nil, o.before[counter], o.after[counter], o.entered, o.passed, remaining, o.execution, poolProbeSnapshot(vsock))
 		}
-		result.Counters = after
+		result.Counters = o.after
 		return nil
 	}
 	for _, probe := range []struct {
@@ -1490,7 +1561,7 @@ func poolGuestConfiguration(a poolAddresses, gatewayMAC string) string {
 	return fmt.Sprintf("set -eu; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address %s; /bin/busybox ip -4 addr flush dev eth0; /bin/busybox ip link set eth0 up; /bin/busybox ip addr add %s dev eth0; /bin/busybox ip route replace default via %s; %s; echo nameserver 1.1.1.1 > /etc/resolv.conf", a.MAC, a.GuestCIDR, a.Gateway, poolGatewayNeighbor(a, gatewayMAC))
 }
 func poolSpoofMACConfiguration(a poolAddresses, gatewayMAC string) string {
-	return poolGuestConfiguration(a, gatewayMAC) + "; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address 06:ff:ff:ff:ff:ff; /bin/busybox ip link set eth0 up; /bin/busybox ip route replace default via " + a.Gateway + "; " + poolGatewayNeighbor(a, gatewayMAC)
+	return poolGuestConfiguration(a, gatewayMAC) + "; /bin/busybox ip link set eth0 down; /bin/busybox ip link set eth0 address " + poolSpoofMAC + "; /bin/busybox ip link set eth0 up; /bin/busybox ip route replace default via " + a.Gateway + "; " + poolGatewayNeighbor(a, gatewayMAC)
 }
 
 func poolDiagnosticText(raw []byte, limit int) string {

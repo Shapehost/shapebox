@@ -31,11 +31,22 @@ type Config struct {
 	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
 	// Zero selects the default; explicit values must stay within store bounds.
 	PublicationRetentionGraceSeconds int64 `json:"publication_retention_grace_seconds,omitempty"`
+	// PublicationCollectorHolders is the collector holder mode (SNP-06/SNP-13
+	// S3, docs/design/publication-credential-holders.md §3.2): "off" (the
+	// default, also selected by "") records holders and reports but changes
+	// no selection; "enforce" hands out, keeps and reassigns collection only
+	// to an eligible collector holder and never falls back to another node.
+	PublicationCollectorHolders string `json:"publication_collector_holders,omitempty"`
 	// ExecJobMaxRuntimeSeconds caps the max_runtime_ms a long-running guest
 	// exec job may request. Zero selects one hour; explicit values must lie in
 	// 60..21600 (the guest protocol ceiling is six hours).
-	ExecJobMaxRuntimeSeconds int64  `json:"exec_job_max_runtime_seconds,omitempty"`
-	ExecutionSigningKeyFile  string `json:"execution_signing_key_file,omitempty"`
+	ExecJobMaxRuntimeSeconds int64 `json:"exec_job_max_runtime_seconds,omitempty"`
+	// SessionRecordRetentionSeconds is how long an ended terminal, desktop,
+	// file-transfer or preview record is kept before it is pruned into a
+	// tombstone (BRW-05, docs/session-record-retention.md). Zero selects 30
+	// days; explicit values must lie in 86400..31536000 (one day to one year).
+	SessionRecordRetentionSeconds int64  `json:"session_record_retention_seconds,omitempty"`
+	ExecutionSigningKeyFile       string `json:"execution_signing_key_file,omitempty"`
 	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
 	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
 	// the action fails with a retryable 503 and rolls back. Zero (the
@@ -44,6 +55,12 @@ type Config struct {
 	// fail-closed question Q11, so there is no default. Explicit values must
 	// lie in 100..60000.
 	AuditHeadLockTimeoutMS int64 `json:"audit_head_lock_timeout_ms,omitempty"`
+	// OutboxAlertTableBytes is the outbox_events size above which
+	// AgentsCloudOutboxTableLarge fires (OPS-12 O2,
+	// docs/design/outbox-retention.md §4.2). Zero (the default) sets no
+	// threshold and the alert stays off: the right size depends on the
+	// installation (design Q5). Explicit values must lie in 1 MiB..64 TiB.
+	OutboxAlertTableBytes int64 `json:"outbox_alert_table_bytes,omitempty"`
 	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
 	// (base64url, unpadded) of execution signing keys replaced by a scheduled
 	// rotation. They re-verify CP-retained grant records only.
@@ -51,11 +68,22 @@ type Config struct {
 	Listen                     string   `json:"listen"`
 	ExternalOrigin             string   `json:"external_origin"`
 	DatabaseURLFile            string   `json:"database_url_file"`
-	TLSCertFile                string   `json:"tls_cert_file"`
-	TLSKeyFile                 string   `json:"tls_key_file"`
-	DevLoopback                bool     `json:"dev_loopback"`
-	NodeCACertFile             string   `json:"node_ca_cert_file"`
-	NodeCAKeyFile              string   `json:"node_ca_key_file"`
+	// DatabaseRuntimeRole and MigrationDatabaseURLFile turn on the database
+	// role split (SEC-07, docs/operator/audit.md#database-role-split). Both
+	// or neither. With the split, database_url_file logs in as
+	// DatabaseRuntimeRole, which may only append audit events; the control
+	// plane does not migrate, and refuses to start unless the schema is
+	// current and the role is safe. MigrationDatabaseURLFile holds the owner
+	// (migration) role's URL for `vmctl db migrate` and
+	// `control-plane-recovery restore`; it must be owned by another account,
+	// and the control plane refuses to start if it can read it.
+	DatabaseRuntimeRole      string `json:"database_runtime_role,omitempty"`
+	MigrationDatabaseURLFile string `json:"migration_database_url_file,omitempty"`
+	TLSCertFile              string `json:"tls_cert_file"`
+	TLSKeyFile               string `json:"tls_key_file"`
+	DevLoopback              bool   `json:"dev_loopback"`
+	NodeCACertFile           string `json:"node_ca_cert_file"`
+	NodeCAKeyFile            string `json:"node_ca_key_file"`
 	// NodeCAVerifyCertFiles are verify-only node CA certificates (OPS-05 K2,
 	// docs/design/authority-key-rotation.md §2.3): node client certificates
 	// may chain to them, but the control plane never signs with them and
@@ -71,6 +99,12 @@ type Config struct {
 	// X-Forwarded-For (see TrustedProxies). Empty trusts no proxy.
 	TrustedProxyCIDRs []string `json:"trusted_proxies,omitempty"`
 }
+
+// Bounds of an explicit outbox_alert_table_bytes.
+const (
+	MinOutboxAlertTableBytes int64 = 1 << 20
+	MaxOutboxAlertTableBytes int64 = 1 << 46
+)
 
 func Load(path string) (Config, error) {
 	var c Config
@@ -134,11 +168,20 @@ func (c Config) Validate() error {
 	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
 		return errors.New("publication retention grace must be between one hour and one year")
 	}
+	if c.PublicationCollectorHolders != "" && c.PublicationCollectorHolders != "off" && c.PublicationCollectorHolders != "enforce" {
+		return errors.New(`publication collector holders must be "off" or "enforce"`)
+	}
 	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
 		return errors.New("audit head lock timeout must be between 100 and 60000 ms")
 	}
+	if c.OutboxAlertTableBytes != 0 && (c.OutboxAlertTableBytes < MinOutboxAlertTableBytes || c.OutboxAlertTableBytes > MaxOutboxAlertTableBytes) {
+		return errors.New("outbox alert table bytes must be between 1 MiB and 64 TiB")
+	}
 	if c.ExecJobMaxRuntimeSeconds != 0 && (c.ExecJobMaxRuntimeSeconds < 60 || c.ExecJobMaxRuntimeSeconds > 21600) {
 		return errors.New("exec job maximum runtime must be between 60 and 21600 seconds")
+	}
+	if c.SessionRecordRetentionSeconds != 0 && (c.SessionRecordRetentionSeconds < 86400 || c.SessionRecordRetentionSeconds > 365*86400) {
+		return errors.New("session record retention must be between 86400 and 31536000 seconds")
 	}
 
 	if len(c.ExecutionRetiredPublicKeys) > 0 {
@@ -203,6 +246,9 @@ func (c Config) Validate() error {
 	if !filepath.IsAbs(c.DatabaseURLFile) {
 		return errors.New("database_url_file must be absolute")
 	}
+	if e := c.validateRoleSplit(); e != nil {
+		return e
+	}
 	if c.DevLoopback {
 		ip := net.ParseIP(host)
 		remote := net.ParseIP(origin.Hostname())
@@ -212,6 +258,32 @@ func (c Config) Validate() error {
 	} else {
 		if origin.Scheme != "https" || !filepath.IsAbs(c.TLSCertFile) || !filepath.IsAbs(c.TLSKeyFile) {
 			return errors.New("TLS files and HTTPS origin required")
+		}
+	}
+	return nil
+}
+
+// RoleSplit reports whether the database role split is configured.
+func (c Config) RoleSplit() bool { return c.DatabaseRuntimeRole != "" }
+
+var runtimeRoleName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+func (c Config) validateRoleSplit() error {
+	if c.DatabaseRuntimeRole == "" && c.MigrationDatabaseURLFile == "" {
+		return nil
+	}
+	if c.DatabaseRuntimeRole == "" || c.MigrationDatabaseURLFile == "" {
+		return errors.New("database_runtime_role and migration_database_url_file must be set together")
+	}
+	if !runtimeRoleName.MatchString(c.DatabaseRuntimeRole) {
+		return errors.New("database_runtime_role must be a lower-case unquoted PostgreSQL identifier")
+	}
+	if !filepath.IsAbs(c.MigrationDatabaseURLFile) || filepath.Clean(c.MigrationDatabaseURLFile) != c.MigrationDatabaseURLFile {
+		return errors.New("migration_database_url_file must be a clean absolute path")
+	}
+	for _, other := range []string{c.DatabaseURLFile, c.TLSCertFile, c.TLSKeyFile, c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile, c.RecoveryReceiptFile} {
+		if other == c.MigrationDatabaseURLFile {
+			return errors.New("migration_database_url_file must be separate from other installation files")
 		}
 	}
 	return nil

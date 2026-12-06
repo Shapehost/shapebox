@@ -361,5 +361,5 @@ func (s *Store) CompleteDelete(ctx context.Context, leaf *x509.Certificate, r ho
 	if e = observationEvent(ctx, tx, d.OperationID, "machine.runtime_observed", m.ObservedRevision+1, payload); e != nil {
 		return empty, false, e
 	}
-	return result, false, tx.Commit()
+	return result, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.delete", m.ProjectID, m.ID, d.OperationID, hash[:]))
 }

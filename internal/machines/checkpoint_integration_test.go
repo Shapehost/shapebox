@@ -249,6 +249,9 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if e != nil || !replay || same.CleanupCommand.SHA256() != r.CleanupCommand.SHA256() {
 		t.Fatal("delete admission replay", e)
 	}
+	if ev := wantAudit(t, ctx, db, "checkpoint.machine.delete", "operator", execProject, c.MachineID, r.CleanupCommand.OperationID); ev.Outcome != "accepted" || detail(ev, "checkpoint_id") != r.ID {
+		t.Fatal("checkpoint delete event", ev)
+	}
 	if _, e = db.ExecContext(ctx, `UPDATE node_artifact_policies SET revoked_at=clock_timestamp()`); e != nil {
 		t.Fatal(e)
 	}
@@ -270,6 +273,7 @@ func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
 	if _, _, e = s.CompleteCheckpointCleanup(ctx, cert, receipt); e != nil {
 		t.Fatal(e)
 	}
+	checkpointDeletedMachine(t, ctx, db, c.MachineID, c.OperationID, cc.OperationID)
 	desired, e := s.Desired(ctx, cert, c.OperationID, c.SHA256())
 	if e != nil || desired.DesiredState != "superseded" || desired.DeleteOperationID != "" {
 		t.Fatal("completed checkpoint cleanup still requests ordinary delete", desired, e)

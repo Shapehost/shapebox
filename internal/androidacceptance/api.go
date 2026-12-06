@@ -223,9 +223,8 @@ func (a ClientAPI) outcome(o AndroidOutcome, r machines.ExecRecord, machine stri
 
 // UploadAPK streams the pinned APK through the file-stream channel and
 // returns the committed receipt required by typed install.
-func (a ClientAPI) UploadAPK(ctx context.Context, name, machine string, apk []byte, sum string) (Upload, error) {
+func (a ClientAPI) UploadAPK(ctx context.Context, name, machine, fileName string, apk []byte, sum string) (Upload, error) {
 	var u Upload
-	const fileName = "agents-cloud-acceptance-probe.apk"
 	if !guestfile.ValidName(fileName) {
 		return u, errors.New("invalid upload name")
 	}

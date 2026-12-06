@@ -297,6 +297,10 @@ func TestInstallationSpecificBindings(t *testing.T) {
 			r["run_sshd_created"], r["reloaded"] = !f.in.SSHActive, !f.in.SSHActive
 			f.writeReceipt("route-account")
 		},
+		"route receipt run_sshd_created flipped": func(f *fixture) {
+			f.receipts["route-account"]["run_sshd_created"] = !f.in.runSSHDCreated()
+			f.writeReceipt("route-account")
+		},
 		"route receipt ssh state word": func(f *fixture) {
 			f.receipts["route-account"]["ssh_service_was"] = "activating"
 			f.writeReceipt("route-account")

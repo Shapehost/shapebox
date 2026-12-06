@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
@@ -165,6 +166,27 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 	if status != 401 {
 		t.Fatal("rotation without mTLS accepted")
 	}
+	// SEC-07 S3: with the audit chain head held past the lock timeout, the
+	// rotation answers the retryable 503 and commits nothing, so the node's
+	// retry with the same rotation key and CSR rotates exactly once.
+	holder, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = holder.ExecContext(ctx, `SELECT 1 FROM audit_chain_head FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	audit.Configure(audit.Recorder{LockTimeout: 200 * time.Millisecond})
+	status, busy := request(nodeClient, "/v1/nodes/rotate", rotation, false)
+	audit.Configure(audit.Recorder{})
+	_ = holder.Rollback()
+	var receipts int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM node_rotation_receipts`).Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if status != 503 || len(busy) != 1 || busy["error"] != "temporarily_unavailable" || receipts != 0 {
+		t.Fatal("rotation without its audit event", status, busy, receipts)
+	}
 	status, rotated := request(nodeClient, "/v1/nodes/rotate", rotation, false)
 	if status != 200 || rotated["node_id"] != identity["node_id"] {
 		t.Fatalf("rotation: %d %v", status, rotated)
@@ -172,6 +194,10 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 	status, replayed := request(nodeClient, "/v1/nodes/rotate", rotation, false)
 	if status != 200 || replayed["certificate_pem"] != rotated["certificate_pem"] {
 		t.Fatal("rotation replay changed identity")
+	}
+	var rotations int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action='certificate.rotate' AND target_id=$1`, identity["node_id"]).Scan(&rotations); err != nil || rotations != 1 {
+		t.Fatal("rotation events", rotations, err)
 	}
 	newPair, err := tls.X509KeyPair([]byte(rotated["certificate_pem"].(string)), newKey)
 	if err != nil {

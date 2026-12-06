@@ -1,14 +1,16 @@
 # Outbox growth: dispatcher or retention (design, OPS-12)
 
-Status: **Proposed.** This is a design only. No code, migration, metric, alert, config key or
-wire format has changed. Decisions that belong to the human owner are in §7, and every
-section that depends on one is marked **HUMAN**.
+Status: **Proposed; O0–O2 implemented** (#752: fact tests and guards, catalog size metrics,
+the opt-in size alert, with no migration and no wire change). O3 and later are not
+implemented, and nothing prunes the outbox. Decisions that belong to the human owner are in
+§7, and every section that depends on one is marked **HUMAN**. §4.1 and §4.2 give the names
+as implemented; they differ from this note's first version (see "Implemented as").
 
 Base: `codex/network-retention-integration` at `7c494421` (after #745). Every `path:line`
 citation is against that commit.
 
 Finding: [OPS-12](../security/findings-register.md#ops-12) (medium), "No outbox dispatcher;
-outbox backlog grows unbounded". Source: `docs/observability.md:127-129`. Also read: every
+outbox backlog grows unbounded". Source: `docs/observability.md:130-132`. Also read: every
 `outbox_events` writer and reader in the CP, the SEC-07 audit log (#715,
 `docs/design/audit-log.md`), CKP-29 (#737), the sibling finding
 [OPS-14](../security/findings-register.md#ops-14) (operation-history retention) and D-06.
@@ -50,19 +52,19 @@ outbox backlog grows unbounded". Source: `docs/observability.md:127-129`. Also r
 | F6 | **Reader (a), the operation event history.** The event API reads every `requested` and `transitioned` row of an operation. It requires them to be contiguous from revision 0 to the operation head, and it refuses a gap with 409 `event_history_unavailable`. It never returns the payload. It deliberately does not read runtime events, which have a separate counter. | `internal/auth/operation_events.go:13-14`, `:29-30`, `:44-55`, `:72-78`, `:87-89`, `internal/httpapi/operation_events.go:93-94` |
 | F7 | **Reader (b), the command store.** `loadCommand` reads the payload of the revision-0 `operation.requested` row and decodes it as the node command. About 40 call sites in `internal/machines` use it. Node delivery and node authorization use it for the current operation, and so do resume, stop, restart, deletion and snapshot admission. Many callers load a **historical** operation instead: checkpoint recovery and file-stream cleanup load a manifest's start operation and compare its hash with the hash recorded in the manifest. Snapshot and publication delivery, publication admission and snapshot restore load a source start operation. Checkpoint transition lineage loads the previous operation, exec retirement loads an entry's start operation, and reboot ownership loads every operation of a registration. If the row is missing, the operation fails (unauthorized or conflict). | `internal/machines/delivery.go:62-80`, `:165`, `:192`, `internal/machines/authorization.go:31`, `internal/machines/checkpoint_resume.go:167`, `internal/machines/checkpoint_ordinary_recovery_accounting.go:122-125`, `internal/machines/file_stream_warm_cleanup.go:48-49`, `internal/machines/snapshot_delivery.go:156`, `internal/machines/publication_admission.go:109`, `internal/machines/snapshot_restore.go:96`, `internal/machines/checkpoint_transition_policy_lineage.go:51`, `internal/machines/exec_retirement.go:138`, `internal/machines/reboot_ownership.go:164` |
 | F8 | Node delivery is pull-based, and it gets at-least-once delivery from `machine_command_receipts`, not from the outbox lease. `NextCommand` selects machines that have no receipt yet. | `internal/machines/delivery.go:182`, `:220` |
-| F9 | **Role (c) has no reader.** Apart from tests and the pending gauge, no code reads `machine.runtime_observed` rows. The search covered the event API, delivery, recovery, metrics, the backup inventory, the restore checks, the audit log and the reboot fence. The backup inventory digests every table generically and reads no outbox row by type. The same observation is stored in full, with the report and the receipt, in `machine_runtime_observations`. That table's primary key `(operation_id, report_key)` makes a replayed report idempotent without the outbox row. The revision of a runtime row is the machine's `observed_revision`, which only ever increases. A pruned revision is therefore never written again, and the unique key of F2 cannot collide after a prune. | `internal/machines/observations.go:178-188`, `:262`, `:266-270`, `migrations/0011_runtime_observations.sql:8-9`, `internal/cprecovery/inventory.go:18` |
-| F9b | **The twin table grows at least as fast, and it is read.** `machine_runtime_observations` gets one row for every new report key, whether or not the report is applied. So it grows at least as fast as role (c). Unlike role (c), it is load-bearing: the replay check, the first report of an operation, the boot ID check, the previous applied report, stop, deletion and checkpoint admission all read it. Neither O3 nor O3b bounds this table. Its retention belongs with OPS-14 (Q2). | `internal/machines/observations.go:59`, `:132`, `:146`, `:166`, `:262`, `internal/machines/stop.go:240`, `internal/machines/deletion.go:300`, `internal/machines/checkpoint.go:189` |
+| F9 | **Role (c) has no reader.** Apart from tests and the pending gauge, no code reads `machine.runtime_observed` rows. The search covered the event API, delivery, recovery, metrics, the backup inventory, the restore checks, the audit log and the reboot fence. The backup inventory digests every table generically and reads no outbox row by type. Apart from migrations, the only non-Go file that names `outbox_events` is the lab SSE proof fixture `scripts/lab/operation_events_smoke.py`. It inserts synthetic requested and transitioned rows and reads the lease columns of every row, to show that the stream never leases. It is not product code, and the O0 guard allows it by name (found by that guard). The same observation is stored in full, with the report and the receipt, in `machine_runtime_observations`. That table's primary key `(operation_id, report_key)` makes a replayed report idempotent without the outbox row. The revision of a runtime row is the machine's `observed_revision`, which only ever increases. A pruned revision is therefore never written again, and the unique key of F2 cannot collide after a prune. | `internal/machines/observations.go:178-188`, `:262`, `:266-270`, `migrations/0011_runtime_observations.sql:8-9`, `internal/cprecovery/inventory.go:18` |
+| F9b | **The twin table grows at least as fast, and it is read.** `machine_runtime_observations` gets one row for every new report key, whether or not the report is applied. So it grows at least as fast as role (c). Unlike role (c), it is load-bearing: the replay check, the first report of an operation, the boot ID check, the previous applied report, stop, deletion and checkpoint admission all read it. Neither O3 nor O3b bounds this table. Its retention belongs with OPS-14 (Q2). | `internal/machines/observations.go:59`, `:132`, `:146`, `:166`, `:262`, `internal/machines/stop.go:240`, `internal/machines/deletion.go:300`, `internal/machines/checkpoint.go:202` |
 | F10 | **Growth of (c).** Each node-agent loop iteration (30 s after an accepted heartbeat) looks up every assigned machine and re-reports an unchanged running status once 15 s have passed since the last report. The CP applies every report whose `observed_at` is newer and writes one outbox row for it. The 30 s pause starts after the heartbeat and the reconcile pass, so 2,880 rows a day is an upper bound for one assigned running machine. Derived from the code, not measured: a lab measurement needs an enrolled node with mTLS, which this note did not set up. | `cmd/node-agent/main.go:30`, `:655-660`, `internal/nodeclient/runtime_reports.go:174`, `:236-256`, `internal/machines/observations.go:176`, `:266-270` |
 | F11 | **Growth of (a) and (b).** Each operation writes one `requested` row, plus one `transitioned` row per revision. The event reader accepts at most 64 revisions. | `internal/auth/operation_events.go:54`, `:76` |
-| F12 | No code deletes from `outbox_events`, `operations`, `operation_transitions` or `machine_runtime_observations` (a search for `DELETE FROM` finds none). Operation history has no retention at all (OPS-14). | `docs/security/findings-register.md:995`, `docs/observability.md:121-126` |
-| F13 | The pending gauges count rows with `delivered_at IS NULL` in every 30 s snapshot, which is almost every row ever written (F4, F5). The count visits every pending row, so its cost grows with the table. A Grafana panel shows the gauges. No alert rule uses them. | `internal/machines/observability.go:455`, `cmd/control-plane/metrics.go:133-136`, `packaging/grafana/control-plane.json:646`, `:689` |
+| F12 | No code deletes from `outbox_events`, `operations`, `operation_transitions` or `machine_runtime_observations` (a search for `DELETE FROM` finds none). Operation history has no retention at all (OPS-14). | `docs/security/findings-register.md:1043`, `docs/observability.md:124-129` |
+| F13 | The pending gauges count rows with `delivered_at IS NULL` in every 30 s snapshot, which is almost every row ever written (F4, F5). The count visits every pending row, so its cost grows with the table. A Grafana panel shows the gauges. No alert rule uses them. | `internal/machines/observability.go:465`, `cmd/control-plane/metrics.go:137-140`, `packaging/grafana/control-plane.json:646`, `:689` |
 | F14 | The `requested` payload holds privileged command and artifact information, which is why the event API leaves it out. | `internal/auth/operation_events.go:13-14` |
 | F15 | **SEC-07.** `audit_events` is a separate append-only, hash-chained table, written in the action's transaction. It records the actor of admissions and of some completions. Outbox rows have no actor column, so they do not duplicate the audit log. Audit retention and `audit.prune` are the audit design's own question (its Q3). | `migrations/0078_audit_events.sql:1-8`, `migrations/0001_operations.sql:15-28`, `docs/design/audit-log.md:249`, `:656-657` |
 | F16 | **CKP-29.** Its ack-loss test uses the outbox row count of an operation as evidence that a retry has "no double effect". Pruning old role (c) rows does not change what that test checks, which is the count at one point in time for one live operation. | `internal/machines/checkpoint_refusal_ack_loss_integration_test.go:17`, `:56`, `docs/checkpoint-prelaunch-refusal.md:34` |
-| F17 | The existing CP background loops (the private purges, idle reconcile, metrics snapshot) run every 30 s, report failures as `agents_cloud_background_loop_failures_total{loop}`, and `AgentsCloudBackgroundLoopFailing` alerts on those failures. | `cmd/control-plane/metrics.go:23`, `:102`, `packaging/prometheus/control-plane-alerts.yml:46-55` |
-| F18 | Retention values are operator decisions (D-06), and the product ships without a default for them. The CP config refuses unknown keys. A new optional key has no default, and it is range-checked only when set. | `docs/security/findings-register.md:198`, `docs/runbooks/control-plane-backup-schedule.md:13-14`, `internal/config/config.go:39-46`, `:90`, `:137` |
-| F19 | Migrations run in one transaction at CP start, and a binary refuses a database with a migration it does not know. The only way back after a schema upgrade is to restore a backup into a fresh installation. | `cmd/control-plane/main.go:102`, `migrations/migrate.go:371`, `:409-413`, `docs/operator/upgrade.md:199-204` |
-| F20 | The migration transaction has a 30 s ceiling. If a migration runs past it, it rolls back and the CP does not start. The OPS-14 index change (#733, migration 0080) handles this ceiling with `CREATE INDEX IF NOT EXISTS`, an operator `CONCURRENTLY` pre-build for large tables, and a check that refuses a pre-built index that is invalid or defined differently. | `migrations/migrate.go:337`, `:369` |
+| F17 | The existing CP background loops (the private purges, idle reconcile, metrics snapshot) run every 30 s, report failures as `agents_cloud_background_loop_failures_total{loop}`, and `AgentsCloudBackgroundLoopFailing` alerts on those failures. | `cmd/control-plane/metrics.go:23`, `:106`, `packaging/prometheus/control-plane-alerts.yml:46-55` |
+| F18 | Retention values are operator decisions (D-06), and the product ships without a default for them. The CP config refuses unknown keys. A new optional key has no default, and it is range-checked only when set. | `docs/security/findings-register.md:198`, `docs/runbooks/control-plane-backup-schedule.md:13-14`, `internal/config/config.go:44-51`, `:95`, `:142` |
+| F19 | Migrations run in one transaction at CP start, and a binary refuses a database with a migration it does not know. The only way back after a schema upgrade is to restore a backup into a fresh installation. | `cmd/control-plane/main.go:109`, `migrations/migrate.go:422`, `:460-464`, `docs/operator/upgrade.md:227-231` |
+| F20 | The migration transaction has a 30 s ceiling. If a migration runs past it, it rolls back and the CP does not start. The OPS-14 index change (#733, migration 0080) handles this ceiling with `CREATE INDEX IF NOT EXISTS`, an operator `CONCURRENTLY` pre-build for large tables, and a check that refuses a pre-built index that is invalid or defined differently. | `migrations/migrate.go:381`, `:420` |
 | F21 | No trigger is defined on `outbox_events`. The reboot-fence and retention triggers are on other tables. A delete from the outbox is not fenced, and it cascades nowhere (F1). | `migrations/0001_operations.sql:15-29`, `migrations/0062_reboot_fence_completeness.sql` |
 
 ## 2. Constraints
@@ -127,14 +129,36 @@ The existing pending gauges keep their name and meaning. The docs say what they 
 today (F13). Counting rows per event type would scan the table, so it is left out, as in
 OPS-14.
 
+**Implemented as** (O1, #752). The twin table grows at least as fast (F9b), so both
+tables are measured, under one family with the bounded label
+`table` (`outbox_events`, `machine_runtime_observations`, `other`):
+
+- `agents_cloud_database_table_bytes{table}`: `pg_total_relation_size`;
+- `agents_cloud_database_table_rows_estimated{table}`: `pg_class.reltuples`. It is absent
+  (not NaN) before the first analyze, because the registry drops NaN samples;
+- `agents_cloud_database_table_stats_age_seconds{table}`: the time since the last
+  `ANALYZE` or autoanalyze, so the age of the estimate. It is absent when the table was
+  never analyzed.
+
+An oldest-row age is not exported. For the outbox, the existing oldest-pending gauge
+already gives it (F13). For `machine_runtime_observations` no index on `received_at`
+exists, so it would need a scan. The query reads only `pg_class` and
+`pg_stat_user_tables`, and a test pins that the estimate does not move without an
+`ANALYZE`. `pg_total_relation_size` opens each table with `AccessShareLock`, the lock
+the pending-count query already takes on `outbox_events`. Behind a migration's
+`ACCESS EXCLUSIVE` lock it waits, and the 5 s snapshot timeout cancels it. That
+snapshot fails and the metrics go stale. It never takes a lock that conflicts with
+writers.
+
 ### 4.2 Opt-in alert (O2)
 
 - New config key `outbox_alert_table_bytes`, with no default and a range check when set.
 - It is exported as the gauge `agents_cloud_outbox_alert_table_bytes`, which is NaN when
   the key is unset.
 - New rule `AgentsCloudOutboxTableLarge`:
-  `agents_cloud_outbox_table_bytes > agents_cloud_outbox_alert_table_bytes`, for 1h, at
-  warning level.
+  `agents_cloud_database_table_bytes{table="outbox_events"} > ignoring(table) agents_cloud_outbox_alert_table_bytes`,
+  for 1h, at warning level. The key is a top-level config key and takes values from 1 MiB
+  to 64 TiB.
 - A comparison with NaN yields no series, so the rule never fires until the operator sets
   a threshold.
 - The slice adds a runbook entry and promtool cases for unset, below and above.
@@ -204,9 +228,9 @@ OPS-14.
 
 | Slice | Content | Decision needed |
 | --- | --- | --- |
-| O0 | Docs and tests only. Correct `docs/observability.md:127-129` (it says what the backlog is, not that a dispatcher is missing). Pin F4 (no production `Claim` caller), F6 (a gap gives 409), F7 (a missing revision-0 row stops delivery and recovery) and F9 (no reader of runtime events) | none |
-| O1 | Size metrics (§4.1) | none |
-| O2 | Opt-in size alert and runbook (§4.2) | none to ship; the operator picks the threshold (Q5) |
+| O0 (done, #752) | Docs and tests only. Correct `docs/observability.md:130-132` (it says what the backlog is, not that a dispatcher is missing). Pin F4 (no production `Claim` caller), F6 (a gap gives 409), F7 (a missing revision-0 row stops delivery and recovery) and F9 (no reader of runtime events) | none |
+| O1 (done, #752) | Size metrics (§4.1) | none |
+| O2 (done, #752) | Opt-in size alert and runbook (§4.2) | none to ship; the operator picks the threshold (Q5) |
 | O3 | Opt-in runtime event prune, its index migration and counter (§4.3) | none to ship; enabling it needs a window (Q2, D-06) |
 | O3b | Stop writing `machine.runtime_observed` rows, or write them only when the state changes | **HUMAN** (Q2) |
 | O4 | Operation history retention, together with OPS-14 | **HUMAN** (Q3, D-06) |

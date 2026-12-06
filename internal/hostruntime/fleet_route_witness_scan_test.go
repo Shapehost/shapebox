@@ -49,6 +49,7 @@ var fleetRouteIndexSites = map[string]string{
 	"checkpoint_cold_launch_manager.go recoverCheckpointColdLaunchReceipt id":                                        "C",
 	"checkpoint_cold_manager.go LookupCheckpointColdRecovery c.Identity.OperationID":                                 "C",
 	"checkpoint_recovery_probe_manager.go ProbeCheckpointRecovery c.Identity.OperationID":                            "C",
+	"checkpoint_suspend_abort.go suspendRecoveryManager src.StartOperationID":                                        "C", // CKP-105 S2/S3 probe, abort and lookup: absence is ErrProfileConflict
 	"checkpoint_transition_evidence.go assembleTransitionEvidenceObserved q.Manifest.Source.StartOperationID":        "C",
 	"checkpoint_transition_launch_linux.go prepareTransitionResumeObserved source.StartOperationID":                  "C",
 	"checkpoint_transition_never.go transitionTerminalManagerForRepair c.Identity.OperationID":                       "C",

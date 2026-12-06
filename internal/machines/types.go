@@ -4,6 +4,7 @@ package machines
 import (
 	"database/sql"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"time"
@@ -24,6 +25,13 @@ type Store struct {
 	retiredExecutionKeys []string
 	// execJobMaxRuntime is the configured job runtime maximum (0: default).
 	execJobMaxRuntime time.Duration
+	// sessionRetention keeps ended session records (0: default); see
+	// session_retention.go.
+	sessionRetention time.Duration
+	// collectorHoldersEnforce is publication_collector_holders: "enforce"
+	// (SNP-06/SNP-13 S3); false is "off", the default. See
+	// publication_credential_holders.go.
+	collectorHoldersEnforce bool
 }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
@@ -58,9 +66,13 @@ type TemplateSpec struct {
 type Template struct {
 	AndroidActions bool             `json:"android_actions,omitempty"`
 	Android        *AndroidTemplate `json:"android,omitempty"`
-	ID             string           `json:"id"`
-	Spec           TemplateSpec     `json:"spec"`
-	CreatedAt      time.Time        `json:"created_at"`
+	// ForkDisclosure is derived in template discovery (never stored or
+	// hashed): what a restore (fork) of this template's machines copies and
+	// resets. Optional and additive; older servers omit it.
+	ForkDisclosure *androidruntime.ForkDisclosure `json:"fork_disclosure,omitempty"`
+	ID             string                         `json:"id"`
+	Spec           TemplateSpec                   `json:"spec"`
+	CreatedAt      time.Time                      `json:"created_at"`
 	// EffectiveNetworkLimits is derived (never stored or hashed): the per-guest
 	// limits a restricted-network machine of this template receives, with
 	// defaults filled in. Absent for templates without a guest NIC.

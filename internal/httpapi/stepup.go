@@ -22,6 +22,7 @@ var sensitiveAdminPrefixes = []string{
 	"/v1/machine-templates",
 	"/v1/node-artifact-policies",
 	"/v1/node-ca-rotation",
+	"/v1/publication-credential-holders",
 	"/v1/node-enrollments",
 	"/v1/nodes",
 	"/v1/recovery/",

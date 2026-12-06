@@ -1,11 +1,19 @@
 # Typed teardown of failed node installations (design, CKP-02)
 
-Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/ccycv/agents-cloud/pull/746)).
+Status: **Proposed; slices T0–T2 implemented** ([#746](https://github.com/ccycv/agents-cloud/pull/746));
+**slice T3 code and local tests implemented ([#760](https://github.com/ccycv/agents-cloud/pull/760)), lab drill pending.**
 The design was merged as Proposed in #741 and the text below is unchanged. #746 adds the
 T0 fact tests, the read-only planner `internal/nodeteardown` and
-`vmctl node teardown-plan` (J, P, D and R attribution). Apply, verify, the CP binding and K/E
-attribution (T3–T8) are not implemented, and no human decision was taken. The operator page
-is [node teardown plan](../operator/node-teardown-plan.md). Several decisions belong to the
+`vmctl node teardown-plan` (J, P, D and R attribution). #760 adds `teardown-apply` and
+`teardown-verify` (§3.4). They stop, `reset-failed` and check the helper cgroup, roll back
+forwarding, archive by `renameat2(RENAME_NOREPLACE)` into one anchor per root (`/etc`,
+`/opt`, `/var/lib`, `DATA`), keep a step journal that resumes, and write a receipt. The CP
+step is the §3.6 b decision record (or, for a never-enrolled install, the ticket
+cancellation record). It is accepted **only with `use: lab_drill`**, and the receipt reports
+`cp_unverified`: production use waits on Q4. K/E attribution, the CP half and purge
+(T4–T8) are not implemented, and no human decision was taken. The operator pages are
+[node teardown plan](../operator/node-teardown-plan.md) and
+[node teardown apply](../operator/node-teardown-apply.md). Several decisions belong to the
 human owner. §8 lists them, and every section that depends on one marks it **HUMAN**.
 
 Base: `codex/network-retention-integration` at `c8c1e6b9` (after #723 and #739). Every
@@ -100,9 +108,9 @@ M5 revision; **purge** = `internal/m3purge`/`internal/m5purge`; **e604** =
 | Account `agents-cloud` 61002 | **Pre-provisioned**; the installer only verifies it (`internal/serviceinstall/account.go:21-30`, `docs/operator/uninstall.md:46`) | None: not the installer's | d03 and m3 run `userdel`/`groupdel` (`internal/d03teardown/teardown.go:1796`) |
 | Reboot-recovery state directory and parents | **Pre-provisioned**; verified by record (`internal/serviceinstall/reboot_recovery.go:104-119`) | Plan records | none |
 | Runtime workspace (`fleet/`, `persistent*`, `checkpoint-*`, `guest-*`, `persistent-network`, disks under `persistent-disks/`) | Helper (`internal/hostruntime/fleet.go:94`) | Typed records per family; reader `InspectRecoveryInventory` (`internal/hostruntime/reboot_inventory.go:243`) | d03 archives the managed run (`internal/d03teardown/spec.go:153`); r4 copies the lab filesystem; otherwise only typed deletion and recovery |
-| Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:207`) | Range in the fleet limits | archived with the workspace |
+| Runtime UID/GID range (base + 1024) | Helper, as file ownership only (`internal/hostruntime/fleet.go:215`) | Range in the fleet limits | archived with the workspace |
 | Delegated cgroups `…/agents-cloud-helper.service/{smoke,persistent}/<id>` | Helper (`internal/hostruntime/cgroup.go:3-8`) | Inode pinned in the prepared ownership record | systemd stop kills the unit's processes; typed deletion removes the directory (`internal/hostruntime/persistent_delete_linux.go:15`) |
-| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:131`, `:233`; `internal/hostruntime/network_linux.go:31`; `internal/hostruntime/network_pool_linux.go:81`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:278`) | typed deletion and recovery; **nothing** in the LNX-18 window |
+| netns `ac-persistent-<id>`, veths `aco`/`aci`+10 characters, nft `acsm_`+10, pool `acpo`/`acpi`/`acpn_`, TAP | Helper (`internal/hostruntime/persistent_linux.go:131`, `:233`; `internal/hostruntime/network_linux.go:34`; `internal/hostruntime/network_pool_linux.go:81`) | Pinned only after the prepared record (`internal/hostruntime/persistent_linux.go:278`) | typed deletion and recovery; **nothing** in the LNX-18 window |
 | Lab only: loop-mounted XFS data filesystem, sshd fragment, extra service accounts, CP database and role | Lab installers | Lab install journal | m3, r4 (`internal/m3teardown/spec.go:1-16`, `internal/m3teardown/m5.go:3-20`, `internal/m3teardown/sql.go:1-20`) |
 | CP: `nodes` row, node certificates, enrollment ticket, capacities, machines, reservations, checkpoint holds, artifact policies | CP | CP rows | **none on the CP**: revoke sets state only (`internal/enrollment/store.go:406-434`); d03 never issues SQL (`internal/d03teardown/spec.go:1-6`); m3/r4 dump and may drop a lab database |
 | Certificates: node leaf (one hour), server and node CA pins in the config root | CP issues the leaf; installer pins the CAs | Leaf in `service-agent`; pins in the plan | archived with their directories; purge removes the private key |
@@ -166,9 +174,9 @@ while those sources still exist with their pinned hashes. Enablement links are m
   (`docs/reboot-inventory-reader.md:9-30`). `TestRebootInventoryFamilyAuditCoversWriters`
   (`internal/hostruntime/reboot_inventory_family_audit_linux_test.go:105`) keeps that table
   complete. It is read-only. It was built for reboot retirement and authorizes nothing.
-- The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:155`).
+- The fleet directory is bounded at 2,048 entries (`internal/hostruntime/fleet.go:163`).
   Terminal records of an old identity are never selected by the new one
-  (`docs/runbooks/node-ca-replacement.md:498-514`).
+  (`docs/runbooks/node-ca-replacement.md:558-574`).
 - Interrupted-create recovery refuses the LNX-18 window
   (`internal/hostruntime/persistent_recovery_interrupted.go:25-35`), and no operator action
   clears it (`docs/lnx-01-interrupted-create.md:86-97`).
@@ -203,7 +211,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 | `renameat2(RENAME_NOREPLACE)`, never unlink | `internal/d03teardown/rename_linux.go:13` |
 | Refuse every symlink except a reviewed fixture list; the first d03 run refused a busybox link before writing anything | `internal/d03teardown/spec.go:157-164`; `docs/reports/retained-d03-installation-teardown-2026-11-17.md:9-12` |
 | A secret input with no recorded hash (the ticket) shows up as drift; drift outside the runbook stops the operator | `docs/reports/retained-d03-installation-teardown-2026-11-17.md:22-25`, `:274-293` |
-| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:427-450` |
+| Forwarding rollback only through the product command, same boot, then stop the oneshot unit | `docs/runbooks/node-ca-replacement.md:483-506` |
 | A revocation that cannot be reached needs a reviewed decision record | `internal/m3teardown/teardown.go:167-184` |
 | Secret purge is a later, separate step, derived from the teardown's own records | `internal/m5purge/spec.go:1-20`, `internal/m3purge/spec.go:1-10` |
 | String-replacing a one-run tool for another run is unsafe | `docs/reports/network-741-terminal-failure-2026-11-16.md:23` |
@@ -317,7 +325,7 @@ Canonical JSON, version 1, strict decoder (unknown fields refused, as in
    `populated 0` on `DelegatedCgroupRoot`, which covers the delegated children,
    `internal/hostruntime/cgroup.go:3`) and `/run/agents-cloud-helper` is absent. Then roll back
    forwarding through `RecoverIPv4Forwarding` and stop the network oneshot
-   (`docs/runbooks/node-ca-replacement.md:427-450`).
+   (`docs/runbooks/node-ca-replacement.md:483-506`).
 5. Kernel actions (K, and E under §5) go through the existing typed removers. Apply has no
    new removal code for kernel objects.
 6. Archive with `renameat2(RENAME_NOREPLACE)` into one anchor per filesystem that holds a
@@ -402,7 +410,7 @@ e. **Report** (T5). The CP records the receipt digest against the node row in a 
   `internal/m5purge`, their `cmd/lab-*` binaries, `scripts/lab/recover_retained_e604.py`
   and every pin, report and runbook section stay byte-identical. They are the reviewed tools
   for their own runs, and r4's `TEARDOWN_SHA` pins one binary
-  (`docs/runbooks/m5-lab02-installed-transition.md:2589`).
+  (`docs/runbooks/m5-lab02-installed-transition.md:2737`).
 - The new code lives in a new package (working name `internal/nodeteardown`). A T1 test
   fails if it imports any of them, or if any of them imports it.
 - A run those tools already tore down has no `service-install/` left. `teardown-plan`
@@ -434,7 +442,7 @@ LNX-18: a create killed between `netns add` (`internal/hostruntime/persistent_li
 and its prepared ownership record (`internal/hostruntime/persistent_linux.go:278`) leaves a
 netns, a claim, a veth, an nft table, a TAP or a cgroup, and none of them has a pinned
 identity. Names come from the operation ID (`internal/hostruntime/persistent_linux.go:131`,
-`internal/hostruntime/network_linux.go:31`, `internal/hostruntime/network_pool_linux.go:81`).
+`internal/hostruntime/network_linux.go:34`, `internal/hostruntime/network_pool_linux.go:81`).
 The race: the `ip` child (`internal/hostruntime/runner_support_linux.go:54`) outlives the
 helper.
 
@@ -463,7 +471,7 @@ under conditions the planner can check:
 
 Together these make an **E** attribution. That is the by-name removal rule LNX-18 leaves to
 a human ("by-name removal rule under the owner lock with the dead-helper proof and no
-surviving helper child"). So T7 implements it only after Q2. The better fix is LNX-18
+surviving helper child"). So T7 implements it only after Q2 (decided 2026-12-05, §8). The better fix is LNX-18
 option (a): record an identity intent before `netns add`. New creates would then carry **K**
 attribution, and §5 would apply only to hosts that already have the window. The interrupted
 intent stays the only record of the operation, and the teardown archives it with the
@@ -506,10 +514,17 @@ Items marked **[security design]** decide security properties. The others are op
    bytes in the workspace archived (proposed: yes, always, in T3) and purged only by T6
    under an explicit retention period? Or may an "accept the loss" machine's disks be
    removed in apply? Who holds the archived private key and the ticket until purge, and for
-   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:477-479`)?
+   how long (the OPS-36 runbook says custody rules, `docs/runbooks/node-ca-replacement.md:537-539`)?
 2. **[security design] LNX-18 by-name rule.** Accept the §5 conditions with an operator
    evidence record for hosts that already have the window? Or require LNX-18 option (a)
    first and leave such hosts fenced? Is condition 5 acceptable as an attestation?
+   **Decided 2026-12-05 (decisions brief N3): both.** Option (a) for new creates, and the
+   §5 conditions with an operator evidence record for hosts that already have the window;
+   condition 5 is accepted as an attestation. The helper's explicit recovery implements the
+   rule in [#865](https://github.com/ccycv/agents-cloud/pull/865)
+   ([LNX-01 doc](../lnx-01-interrupted-create.md#windows-w1-and-w2-owner-decision-n3)): the
+   record is `UnpinnedCreateEvidence`, drafted read-only by
+   `vmctl node runtime-recover-evidence`. T7 can bind the same record into a plan.
 3. **The account.** The installer never creates `agents-cloud` 61002, yet d03 and m3 removed
    it. Should teardown retain it (proposed), remove it behind a flag, or never touch it?
 4. **[security design] CP reachability.** Must `teardown-plan` bind a CP readiness statement

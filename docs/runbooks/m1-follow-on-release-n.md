@@ -1,0 +1,327 @@
+# M1 follow-on on release N: restart, installer negatives, revocation reads, node overview
+
+Status: **NOT DRILLED.** Tools and procedure only. Nothing here has run on
+lab02 or on any installed host, and this page credits no register row, tracker
+row or milestone. It is the runbook for runs R2–R5 of the
+[M1 exit-gate audit](../reports/m1-exit-gate-audit-2026-11-30.md) (§7 (a)),
+on release N, install A ([LW1](release-n-lab02-install.md)). It adapts the
+19 November [follow-on B and step C](m3-lab02-fresh-cycle.md#f-persistent-m1-follow-on-b-and-step-c)
+(`m1_live.py`, `m1-restart-cp.sh`, `m1-restart-node.sh`, `observe-revoked.sh`,
+`node_revoke.py`). Those files stay pinned history and are not sent again.
+
+| Run | Audit gap | What it shows | When |
+| --- | --- | --- | --- |
+| **R2** | G4 on a current release | one live machine across a CP restart and then a node-agent restart: `rediscovered cp` and `rediscovered node` with no mismatch. Optionally, after the delete, a helper restart (helper and agent together) on a drained node, and the node Ready again | right after LW1 E–F, before LW2 changes install A; about 1–2 h |
+| **R3** | G2 negative; optionally G5 negative | `service-apply` with a plan whose digest differs from the completed one is refused, and nothing changes; the completed plan still replays. Optionally, preflight on an unmounted empty directory is refused, and nothing is formatted or mounted | with R2, after its delete and settle; under 1 h |
+| **R4** | G3 residual | at revocation: `ExecMainStatus`, `Result` and `NRestarts` read before systemd collects the unit; `revoked.json` exists (owner, mode and node ID only); one `systemctl start` exits 77 at once with no restart loop | at the end of install A (LW14, or a dedicated short M1 step per decision D4); about 30 min |
+| **R5** | M1-06 host overview UI | the node overview checks of 6 November, once, against install A | with R2; about 1 h |
+
+R1 (G1, G2 and G6 on the sign-off commit) is LW1 D–E as written and needs
+nothing from this page.
+
+## What this does not show
+
+- No upgrade, rollback or uninstall (INS-01; decision D1 of the audit).
+- The helper restart with a **live** machine. By design a helper restart ends
+  every running microVM (`docs/design/node-service-upgrade.md` §1.4.2), and the
+  restart payload refuses it (decision D6).
+- One host, one release, one machine; a lab test key. A pass here is evidence
+  for the named reviewer, not a sign-off.
+- A physical-device negative. R3's preflight negative uses an empty directory
+  on the root filesystem. It does not try a raw block device, and nothing here
+  ever names one.
+
+## Prerequisites
+
+| ID | Prerequisite | Check |
+| --- | --- | --- |
+| P-LW1 | LW1 D–E passed on install A, report merged; LW1 F done or running | the LW1 report; `BOOT_A` recorded |
+| P-LW2 | LW2 has **not** started (R2, R3, R5 only) | coordinator's window record |
+| P-PINS | the pin rows below are filled (pins PR merged) and equal the files | `python3 -I scripts/lab/test_m1_followon_pins.py` |
+| P-TOOL | `m1f_live.py` runs under the Mac's `/usr/bin/python3 -I` from the clean checkout `K` | `git -C "$K" status --porcelain --ignored` is empty |
+| P-R4 | (R4 only) the coordinator wrote the D4 answer and the R4 slot; nothing after R4 needs install A's node | task brief |
+| P-OWN | the coordinator holds lab02 and writes this window's scope | task brief |
+
+Stop before starting if any one fails.
+
+## Conventions
+
+The [LW1 conventions](release-n-lab02-install.md#conventions) apply unchanged:
+`compose`/`send`, pin checks of `qga.py` and every payload before first use, the
+fresh-cycle stop conditions, and the boot-ID stop against `BOOT_A`. In addition:
+
+```bash
+M=$K/scripts/lab/m1_followon
+RUN=m1f-<YYYYMMDD>-<1..12 [a-z0-9]>     # one per follow-on; never reused
+E=$TOOLS/release-n-m1f-$DAY             # new evidence directory per sitting, 0700
+NODE=<install A's node ID>              # from the LW1 report
+CFG=$E/m1f.conf                          # owner-only, see below
+L() { /usr/bin/python3 -I "$M/m1f_live.py" "$CFG" "$@"; echo "m1f_exit=$?"; }
+```
+
+`m1f.conf` (mode `0600`, one `KEY=VALUE` per line, every key once; the tool
+refuses any unknown, missing or duplicate key):
+
+```text
+VMCTL=<release N's Mac vmctl, $R/tools/vmctl-darwin>
+VMCTL_SHA=<its SHA-256 from the B.1 report>
+ORIGIN=https://127.0.0.1:18443
+CA_FILE=<$P/server-ca.pem>
+ADMIN_STATE=<$P/state-admin>
+USER_STATE=<$P/state-operator, the M1 role's private vmctl state>
+PROJECT=<the M1 role's project>
+TEMPLATE=<a Linux template the role may manage>
+NODE=<install A's node ID>
+RUN=<RUN>
+LOG_DIR=<$E>
+```
+
+Every payload refuses with `refused: …` (exit 2) before it touches anything,
+unless every prepended value matches its form, the host is lab02 (hostname and
+SMBIOS UUID), `BOOT_ID` is the current boot and, for a mutating send,
+`LAB_CONFIRM` is the exact string given below. Each mutating payload records
+its one action under `/run/agents-cloud-lab/m1f/<RUN>/` (root `0700`, `O_EXCL`)
+**before** it acts. So a second send of the same step is refused, even after a
+lost QGA reply. Never re-send a mutating payload under another `RUN`. Each
+payload prints one JSON document: keep the QGA output as the evidence.
+
+A QGA timeout or a lost reply leaves the outcome uncertain. Do not re-send. Read
+`/run/agents-cloud-lab/m1f/<RUN>/` with `observe-state.sh` and stop. (The record
+files hold no secret.)
+
+## R2. Live machine across restarts (G4)
+
+Tunnel open (LW1 F conventions), `m1f.conf` written. Each restart payload is
+sent once.
+
+1. `L precheck`. Pass: exit 0. It refuses unless `vmctl` is the pinned binary,
+   NODE is Ready, its maintenance plan is empty, drained and without retained
+   disks, PROJECT has no live machine, TEMPLATE is manageable, and vmctl holds
+   no request record for `$RUN-create` or `$RUN-delete`.
+2. `L create`, then `L running --wait 600`. Pass: the create operation
+   `succeeded`, and the machine is `running`/`running` with `runtime_current:
+   true` on NODE.
+3. CP restart:
+
+   ```bash
+   compose "$E/restart-cp.sh" "$M/m1f-restart.sh" BOOT_ID=$BOOT_A RUN=$RUN SIDE=cp NODE=$NODE \
+     "LAB_CONFIRM=--lab-confirm=restart:cp:$NODE:$RUN"
+   send "$E/restart-cp" "$E/restart-cp.sh"
+   ```
+
+   Pass: `"verdict":"pass"`. That means: one `systemctl restart` of
+   `agents-cloud-control-plane.service`; `/healthz` 200; a new CP main PID;
+   `NRestarts=0`; node and helper kept their main PID and invocation; the same
+   machine VMM processes (PID and start time, in the helper's `persistent`
+   cgroup; a qualification smoke microVM may come and go); a node heartbeat line after the restart;
+   no failure, revocation or restart-counter line. Copy `restart_at`.
+4. `L rediscovered cp --restarted-at <restart_at> --wait 300`. Pass: exit 0, no
+   `mismatch`.
+5. Node-agent restart: the same as 3 with `SIDE=node` (it refuses without step
+   3's passing record). Pass: `verdict` `pass`, with a new agent main PID and a
+   heartbeat line **of that PID** after the restart, the helper unchanged, the
+   same machine VMM processes.
+6. `L rediscovered node --restarted-at <restart_at> --wait 300`. Pass: exit 0.
+7. `L delete`, `L settled --wait 600`. Cleanup is never skipped: run `delete`
+   after any failure of 2–6 once the machine exists.
+8. *Optional, drained node (D6 (a)).* Helper restart: the same as 3 with
+   `SIDE=helper` (it refuses while any VMM, persistent leaf, smoke leaf or
+   smoke process exists; the helper does not start with a smoke leaf left). systemd also restarts the agent (`Requires=`). Pass: `verdict`
+   `pass`, with new helper and agent main PIDs, no machine VMM and no persistent leaf
+   (a qualification smoke microVM may run), and a heartbeat of the
+   new agent. Then `L rediscovered helper --restarted-at <restart_at> --wait
+   900`. Pass: NODE Ready, `linux_smoke_current: true`, a heartbeat after the
+   restart, the plan still settled. The record keeps the reported generation
+   before and after. A changed generation is recorded, not failed. The report
+   says whether re-qualification ran.
+9. `L result`. `$E/m1f/r2.result` is `pass` only if 1–7 (and 8, if run)
+   passed.
+
+## R3. Installer negatives (G2, G5)
+
+After R2 step 7 (the payload refuses while any VMM, persistent leaf or smoke
+process exists). `VMCTL_SHA` is release N's `bin/vmctl`, and `PLAN_SHA` is the
+service-plan hash reviewed in LW1 D.
+
+1. **Changed plan digest.**
+
+   ```bash
+   compose "$E/neg-apply.sh" "$M/m1f-installer-negative.sh" BOOT_ID=$BOOT_A RUN=$RUN CASE=apply-digest \
+     VMCTL_SHA=<…> PLAN_SHA=<…> "LAB_CONFIRM=--lab-confirm=apply-digest:$RUN"
+   send "$E/neg-apply" "$E/neg-apply.sh"
+   ```
+
+   The payload first recomputes the installed plan's digest the way Go's
+   `planHash` does, and checks it against the plan and the completion receipt.
+   It sends nothing if either differs. It then writes the same plan with only
+   `created_at` one second later and a recomputed digest (what any re-plan of
+   the same configuration produces). It sends that plan once, and then the
+   installed plan as the control.
+
+   Pass: `"verdict":"pass"`:
+   - the changed plan is refused with `split service installation requires
+     explicit recovery` (the replay's digest check in
+     `internal/serviceinstall/replay.go`);
+   - the control replays (`replayed: true`, `SplitServicesRunning`, the
+     recorded digest);
+   - the before and after snapshots are equal (`files_changed: []`,
+     `units_changed: []`): the units, the service-install journal, the
+     service-network and services directories, and the unit files and
+     drop-ins;
+   - the changed plan file is removed.
+
+   `inconclusive`: a refusal for another reason, or a failed control. Record it
+   and stop R3. `fail` (any acceptance or any change) is a stop for install A:
+   keep everything, report, and wait for the coordinator.
+2. *Optional.* **Preflight on an unmounted directory.** As 1, with
+   `CASE=preflight-unmounted` and `LAB_CONFIRM=--lab-confirm=preflight-unmounted:$RUN`.
+   The payload copies the installed preflight configuration. It points
+   `data_dir` at a new empty directory under `/run/agents-cloud-lab/m1f/<RUN>/`
+   (tmpfs, no XFS mount) and runs `vmctl node install --preflight` once. Pass:
+   - a non-zero exit with the finding `storage.filesystem` `Blocked` ("no
+     format or mount attempted");
+   - `lsblk` and the mount table unchanged;
+   - nothing mounted at the directory, and the directory still empty;
+   - the snapshots equal, and the directory and its configuration copy removed.
+
+## R4. Revocation reads (G3 residual), irreversible
+
+Only in the slot that the coordinator wrote (P-R4). After R4, install A has no
+usable node. Its teardown is LW14 (or the reviewed teardown of that sitting).
+Never re-enroll the same identity.
+
+1. Precondition reads: `L status` (if R2 ran here, `settled` passed), and NODE
+   Ready with an empty plan (the `revoke` step checks both again).
+2. Start the watch **first**, in the background, so that it is polling when the
+   agent exits:
+
+   ```bash
+   compose "$E/revoked-watch.sh" "$M/m1f-revoked.sh" BOOT_ID=$BOOT_A RUN=$RUN NODE=$NODE MODE=watch WAIT_S=600
+   send "$E/revoked-watch" "$E/revoked-watch.sh" &    # run_in_background
+   ```
+
+   Wait until `systemctl show` polling has begun (10 s), then:
+3. `L revoke --node $NODE --confirm $NODE --acknowledge-irreversible`. This
+   runs `vmctl user node-revoke --reason decommission` once. Pass needs the
+   answer `{"node_id": NODE, "revoked": true}`. An error or any other answer
+   is recorded as `uncertain` and is **never** retried. The tool writes
+   `m1f/revoke.sent` before the send, so if a run dies mid-call, a rerun
+   records `uncertain` and sends nothing. Go to 4 either way.
+4. Wait for the watch to finish. Pass: `"verdict":"pass"`:
+   - `exit_sample`, taken within 0.25 s of the exit, before systemd can
+     collect the unit: `ExecMainCode=1`, `ExecMainStatus=77`,
+     `Result=success`, `NRestarts=0`, `ActiveState=inactive`;
+   - no restart in the 30 s after;
+   - at least one `node revoked by control plane; stopping` line, and no `node
+     agent failed`, restart-counter or start-limit line;
+   - `marker`: `exists: true`, `uid: 61002`, `mode: "0600"`, `node_id` equal
+     to NODE.
+
+   If the watch reports `initial=already_stopped` with `show=collected`, the
+   exit status was lost (the watch started late). Record it as **not read**:
+   it is not a failure of the product, and not evidence either.
+5. `L revoked --wait 120`. Pass: NODE `Revoked` in both reads, and its
+   `last_heartbeat` unchanged across 120 s.
+6. One start of the revoked agent:
+
+   ```bash
+   compose "$E/revoked-start.sh" "$M/m1f-revoked.sh" BOOT_ID=$BOOT_A RUN=$RUN NODE=$NODE MODE=start \
+     "LAB_CONFIRM=--lab-confirm=start-revoked:$NODE:$RUN"
+   send "$E/revoked-start" "$E/revoked-start.sh"
+   ```
+
+   It refuses unless the marker names NODE, the node unit is inactive or
+   failed, and the helper is active/running. Pass: `"verdict":"pass"`:
+   - `systemctl start` returned 0;
+   - the exit sample is as in 4, with the main process alive at most 10 s
+     (`run_ms`);
+   - no restart in 30 s;
+   - exactly one revocation line and one `status=77` exit line, and no
+     heartbeat, `node agent failed`, restart-counter or start-limit line;
+   - the marker unchanged.
+
+Only these marker facts leave the host: existence, owner, group, mode, inode and
+`node_id`. The payload never prints the marker's other fields, a journal line,
+a key or a token.
+
+## R5. Node overview checklist (M1-06), on the installed release
+
+Against install A in a browser through the tunnel (`https://127.0.0.1:18443/`,
+with the install's `server-ca.pem` trusted only by a dedicated browser profile;
+the OS trust store is not changed). Use the administrator and one viewer
+account from LW1. Take each screenshot with no secret visible (no enrollment
+token, password or session). Record the CP binary SHA-256 (release N's
+`bin/control-plane`) next to the screenshots.
+
+| # | Check (the 6 November [node overview report](../reports/m1-node-overview-2026-11-06.md) cases) | Pass |
+| --- | --- | --- |
+| U1 | Hosts section (`Hosts`, `#admin-nodes`) as administrator | NODE listed with pool `lab`, state `Ready — Linux microVM checks passed`, last heartbeat, sequence and certificate expiry. The expiry is not marked `(expired)`, and the heartbeat is within 2 minutes of the CP's `vmctl user nodes` |
+| U2 | `Refresh hosts` twice, about 60 s apart | `Inventory refreshed.`, and the last heartbeat and sequence advance. Nothing else changes |
+| U3 | `Agent-reported capabilities (not verified)` | expands to JSON as text, labelled as unverified |
+| U4 | Enrollment ticket: create one (pool `lab`, lifetime 60 s), then `Dismiss ticket`, then reload | the token is shown once in `One-time enrollment token`, never in the URL or browser storage; after dismiss and reload it is gone. Then cancel it: `vmctl user enrollment-ticket-cancel --ticket <id> --reason withdrawn`. No screenshot shows the token |
+| U5 | `Revoke host access` on NODE, then **Cancel** | `Revoke host access?` names NODE and pool `lab`. Cancel sends no request: `vmctl user nodes` still shows NODE Ready. **Never press confirm here**: revocation is R4, once, at the end of install A |
+| U6 | Viewer account | no Hosts controls; `GET /v1/nodes`, the ticket issue and the revoke API each return 403 |
+| U7 | Desktop width and a 390×844 viewport | no horizontal overflow; screenshots of both |
+
+Pass: U1–U7 all pass. U5's confirm is not exercised here. The 6 November run
+showed it on a test VM, and R4 shows its effect on install A (through `vmctl`,
+the same API). The report says so.
+
+## Stop table
+
+| Where | State | Settlement |
+| --- | --- | --- |
+| R2 1 refused | nothing changed | fix the input; same `RUN` |
+| R2 2–6 failed | a machine may exist | `L delete`, `L settled`, report; do not start R3; the coordinator decides on LW2 |
+| a restart `fail` | units may be restarting | read-only `observe-state.sh`; no second restart; report |
+| a lost QGA reply on a mutating send | uncertain | never re-send; read the receipt directory; stop |
+| R3 `fail` | an apply was accepted or changed state | **stop install A**: keep everything; a teardown decision |
+| R3 `inconclusive` | nothing changed | record; skip the rest of R3 |
+| R4 `revoke` `uncertain` | unknown | `L revoked`; never a second revoke |
+| R4 watch `not-observed` | the agent still runs after `WAIT_S` | `L revoked`; read-only `node-journal.sh`; report; the start step is not run |
+| R5 a check fails | read-only (U4 leaves a ticket until cancelled) | cancel the ticket; screenshots; report |
+
+General stops: any change of boot ID, any `4429 capacity`, a node that leaves
+Ready outside R4, or a stop row of the LW1 conventions.
+
+## Evidence and report
+
+One report, `docs/reports/m1-follow-on-release-n-<date>.md`, against
+integration, with:
+
+- `REV_N`, `BOOT_A`, NODE, `RUN`, the composed payload hashes next to each pin
+  row, and the Mac tool hash;
+- R2: each step's record outcome, both `restart_at` values, the before and
+  after machine snapshots, `r2.result`, and the helper case (or why it was
+  skipped);
+- R3: both JSON documents, their `checks`, and the changed and recorded
+  digests;
+- R4: the watch's `exit_sample`, `settle` and `marker`, the `revoked` record,
+  and the start's JSON;
+- R5: U1–U7 with the screenshots (sanitized) and the CP binary hash;
+- what it does not show (above), and that it updates no tracker or register row.
+
+Private files (sessions, CA, passwords, tickets, vmctl state) stay in
+`$TOOLS/…/private/` and are never committed or quoted.
+
+## Pins of the M1 follow-on files
+
+Each row is the SHA-256 of the committed file. The rows are filled by the pins
+PR after this page's PR merges, and checked by
+`scripts/lab/test_m1_followon_pins.py`. Until then they read
+`<pinned at merge>`, and nothing here may be sent.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m1_followon/m1f-restart.sh` (R2, mutating) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-installer-negative.sh` (R3, refused mutation) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f-revoked.sh` (R4 watch read-only; start mutating) | `<pinned at merge>` |
+| `scripts/lab/m1_followon/m1f_live.py` (Mac, vmctl) | `<pinned at merge>` |
+| `scripts/lab/test_m1_followon.py` (fake-tree tests) | `<pinned at merge>` |
+
+## Validation of this page
+
+Checked without lab access. Each payload and the Mac tool ran on a fake tree
+(`scripts/lab/test_m1_followon.py`). The R3 digest code was checked against
+Go's `planHash` (`internal/serviceinstall/m1f_plan_digest_test.go`). The tools
+were mutation-tested (see the PR). Not drilled.

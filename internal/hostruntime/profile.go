@@ -28,6 +28,11 @@ func decode(b []byte, out any) error {
 	}
 	return nil
 }
+
+// errUntrustedNamespace is trusted's refusal of a component that is not a
+// root-owned, unwritable non-symlink (a planted link or a foreign root).
+var errUntrustedNamespace = errors.New("root-owned protected namespace required")
+
 func trusted(path string, dir bool) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("absolute clean path required")
@@ -39,7 +44,7 @@ func trusted(path string, dir bool) error {
 		}
 		st, ok := s.Sys().(*syscall.Stat_t)
 		if !ok || st.Uid != 0 || s.Mode()&os.ModeSymlink != 0 || s.Mode().Perm()&0022 != 0 {
-			return errors.New("root-owned protected namespace required")
+			return errUntrustedNamespace
 		}
 		if p != path || dir {
 			if !s.IsDir() {

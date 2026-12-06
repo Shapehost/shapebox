@@ -1,0 +1,414 @@
+# Source checks for the Go orchestrator (GOV-01). What runs, what is excluded
+# and why, and how an owner turns these into required checks: docs/ci.md.
+#
+# Every Go job runs in the same golang:1.27.3 image the lab-host runner uses,
+# as root without --privileged, with a tmpfs /tmp, so a lab-host run of the
+# same commands is a faithful local reproduction. No secrets, no deploy steps,
+# no self-hosted runners. Actions and images are pinned by digest.
+name: ci
+
+on:
+  pull_request:
+    branches: [main, codex/network-retention-integration]
+  push:
+    branches: [main, codex/network-retention-integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run. Pushes and manual runs
+# get a group of their own (the run id): GitHub replaces a *pending* run in a
+# shared group even without cancel-in-progress, so a per-branch group would
+# silently drop the run of a commit pushed while another was still running.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+
+defaults:
+  run:
+    # bash --noprofile --norc -eo pipefail
+    shell: bash
+
+jobs:
+  lint:
+    name: gofmt, vet, docscheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      # GitHub sets HOME=/github/home, a bind mount owned by the runner's uid
+      # 1001. Checkpoint and hostruntime fixtures create stores under $HOME
+      # and refuse a foreign-owned ancestor ("checkpoint store requires exact
+      # protected artifacts"); root's own /root (0700) is what the lab uses.
+      HOME: /root
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-lint-${{ hashFiles('go.sum') }}
+          restore-keys: go-lint-
+      - name: gofmt -l (must be empty)
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            printf 'gofmt -l lists files that need formatting:\n%s\n' "$out"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: go vet -tags integration
+        run: go vet -tags integration ./...
+      # artifactscale is the opt-in OPS-18 measurement harness
+      # (internal/cprecovery/artifact_scale_test.go): compiled and vetted here,
+      # never run (it needs a loopback S3 store and a tier plan).
+      - name: go vet -tags artifactscale (packages that use the tag)
+        run: |
+          mapfile -t pkgs < <(grep -rlE --include='*.go' '^//go:build .*\bartifactscale\b' . | xargs -rn1 dirname | sort -u)
+          if [ "${#pkgs[@]}" -eq 0 ]; then echo "no artifactscale files"; exit 0; fi
+          printf 'vetting %s\n' "${pkgs[@]}"
+          go vet -tags artifactscale "${pkgs[@]}"
+      - name: docscheck (register citations)
+        run: go test -count=1 ./internal/docscheck
+
+  unit:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      HOME: /root # see the lint job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-unit-${{ hashFiles('go.sum') }}
+          restore-keys: go-unit-
+      # internal/hostruntime runs for more than 100 minutes and needs a
+      # prepared, partly privileged environment: only its source guards run
+      # (hostruntime-guards). internal/checkpoint and internal/nodeclient have
+      # their own (optional, long) jobs for wall time. Skipped: m3purge
+      # TestInventoryRefuses/nested_mount calls mount(2), which needs
+      # CAP_SYS_ADMIN (EPERM without --privileged).
+      - name: go test (all packages but hostruntime, checkpoint and nodeclient)
+        run: |
+          # go list on its own line so that its failure stops the step
+          # (process substitution would hide it from -e and pipefail).
+          all=$(go list ./...)
+          mapfile -t pkgs < <(grep -vE '/internal/(hostruntime|checkpoint|nodeclient)$' <<< "$all")
+          if [ "${#pkgs[@]}" -eq 0 ]; then echo "::error::go list found no packages"; exit 1; fi
+          go test -count=1 -timeout 45m \
+            -skip '^TestInventoryRefuses$/^nested_mount$' \
+            "${pkgs[@]}"
+
+  checkpoint:
+    name: unit tests (internal/checkpoint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      HOME: /root # see the lint job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-checkpoint-${{ hashFiles('go.sum') }}
+          restore-keys: go-checkpoint-
+      - name: go test ./internal/checkpoint
+        run: go test -count=1 -timeout 50m ./internal/checkpoint
+
+  # About 29 minutes on the shared 4-CPU lab-host runner (TST-137), 174 s on
+  # a hosted runner (run 47680906258): its own job, optional (owner decision
+  # G1), with a generous timeout in case TST-137's load sensitivity shows. With
+  # -tags integration its only tagged test (the S3 storage-full contract)
+  # skips: it needs AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1 and a loopback store.
+  nodeclient:
+    name: unit tests (internal/nodeclient)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      HOME: /root # see the lint job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-nodeclient-${{ hashFiles('go.sum') }}
+          restore-keys: go-nodeclient-
+      - name: go test ./internal/nodeclient
+        run: go test -count=1 -timeout 110m ./internal/nodeclient
+
+  postgres:
+    name: PostgreSQL 16 integration (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: machines
+            packages: ./internal/machines
+          - suite: httpapi
+            packages: ./internal/httpapi
+          - suite: migrations
+            packages: ./migrations
+          - suite: enrollment
+            packages: ./internal/enrollment
+          # Every other package with an integration-tagged test file or a
+          # test that reads AGENTS_CLOUD_TEST_DATABASE_URL, found at run time
+          # so a new one is never left out. Not here: the suites
+          # above; cmd/vmctl, which has its own job (postgres-vmctl: its CLI
+          # tests refuse a database that is not on a literal loopback
+          # address, and here the service is reached as postgres:5432); and
+          # internal/nodeclient, whose only tagged test is the S3 storage-full
+          # contract (it skips without a loopback store) and which runs in
+          # the nodeclient job.
+          - suite: other
+            packages: OTHER
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    services:
+      postgres:
+        image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        # A throwaway server that lives only for this job; the password is a
+        # fixed test value, not a secret.
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agents_cloud_test
+          # Service containers take no command line, so the lab runner's
+          # `-c max_wal_size=96MB -c fsync=off` goes in through initdb -c
+          # (PostgreSQL 16+), which writes it to postgresql.conf. Without it
+          # the default 1 GB of WAL fills the 900m tmpfs and the server
+          # PANICs ("could not write to file pg_wal/...: No space left").
+          POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
+        options: >-
+          --tmpfs /var/lib/postgresql/data:size=900m
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      HOME: /root # see the lint job
+      AGENTS_CLOUD_TEST_DATABASE_URL: postgres://postgres:postgres@postgres:5432/agents_cloud_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-pg-${{ matrix.suite }}-
+      # Not set, so these skip (docs/ci.md): AGENTS_CLOUD_TEST_POSTGRES_BIN and
+      # AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
+      # second server, needs PostgreSQL client tools in the image).
+      - name: go test -tags integration (${{ matrix.suite }})
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          if [ "$PACKAGES" = OTHER ]; then
+            # Packages with an integration-tagged test file or a test that
+            # reads the database URL (some PostgreSQL tests are untagged).
+            mapfile -t pkgs < <(
+              { grep -rlE --include='*_test.go' '^//go:build .*\bintegration\b' .
+                grep -rlE --include='*_test.go' 'AGENTS_CLOUD_TEST_DATABASE_URL' .; } |
+                xargs -rn1 dirname | sed 's#^\./##' | sort -u |
+                grep -vxE 'internal/(machines|httpapi|enrollment|nodeclient)|migrations|cmd/vmctl' |
+                sed 's#^#./#')
+            # Process substitution hides a failed grep from pipefail, and
+            # `go test` with no package would test the repository root: an
+            # empty list must fail, never pass as "nothing to test".
+            if [ "${#pkgs[@]}" -eq 0 ]; then
+              echo "::error::package discovery for the other suite found no packages"
+              exit 1
+            fi
+            printf 'other PostgreSQL / integration packages (%d):\n' "${#pkgs[@]}"; printf '  %s\n' "${pkgs[@]}"
+          else
+            read -ra pkgs <<< "$PACKAGES"
+          fi
+          go test -tags integration -count=1 -timeout 50m "${pkgs[@]}"
+
+  # cmd/vmctl's PostgreSQL tests require AGENTS_CLOUD_TEST_DATABASE_URL to name
+  # agents_cloud_test on a literal loopback address (guardedRecoveryTestDSN),
+  # which a container job cannot give: its 127.0.0.1 is the job container's
+  # own. So this job runs on the runner, publishes the service on the runner's
+  # loopback only, and runs the same golang image with --network host, as root
+  # without --privileged and with the same tmpfs /tmp. The guard stays as it is.
+  postgres-vmctl:
+    name: PostgreSQL 16 integration (cmd/vmctl, loopback)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        env:
+          POSTGRES_PASSWORD: postgres # fixed test value, see the postgres job
+          POSTGRES_DB: agents_cloud_test
+          POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data:size=900m
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/go-mod
+            ${{ runner.temp }}/go-build
+          key: go-pg-vmctl-${{ hashFiles('go.sum') }}
+          restore-keys: go-pg-vmctl-
+      - name: go test -tags integration ./cmd/vmctl (database on 127.0.0.1)
+        run: |
+          mkdir -p "$RUNNER_TEMP/go-mod" "$RUNNER_TEMP/go-build"
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -v "$RUNNER_TEMP/go-mod:/go/pkg/mod" \
+            -v "$RUNNER_TEMP/go-build:/root/.cache/go-build" \
+            --tmpfs /tmp:exec,size=4g \
+            -e HOME=/root -e GOTOOLCHAIN -e GOFLAGS \
+            -e AGENTS_CLOUD_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/agents_cloud_test?sslmode=disable' \
+            golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /src
+              go test -tags integration -count=1 -timeout 20m -v ./cmd/vmctl 2>&1 | tee /tmp/vmctl.log
+              # The guard turns a wrong URL into a failure, but make sure the
+              # four database tests really ran instead of skipping.
+              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL; do
+                grep -q "^--- PASS: $t " /tmp/vmctl.log || { echo "$t did not pass"; exit 1; }
+              done'
+          # The container wrote the caches as root; let the runner user save them.
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/go-mod" "$RUNNER_TEMP/go-build"
+
+  hostruntime-guards:
+    name: hostruntime source guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      HOME: /root # see the lint job
+      # Source guards only (go/ast scans of the package and a few refusal
+      # checks). The whole package takes more than 100 minutes and its root
+      # fixtures need --privileged; see docs/ci.md.
+      GUARD_PATTERN: Guard|LockSources$|SeamIsOnlyInstalledByTests$|SeamIsReflinkInProduct$|Classified$|AreListed$|HasNoProductCaller$|ArePinned$|OnlyThroughTheSeam$|RoutedThroughTheSeam$|AreHostLiterals$|CannotBeLive$|ApplyRebootRecoveryFence$|WritersCheckWitnessAndBudget$|ScanReadersBarrierTheirDirectory$|^TestFirecrackerAPISerializationPin$|^TestPersistentBootEntersEveryLaunchStage$|^TestRebootInventoryFamilyAuditCoversWriters$|^TestUpgradeFactEnvelopeRefusesForeignNodeExecutable$
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The checkout belongs to the runner user, not the container's root, so
+      # git refuses it ("dubious ownership") and Go's VCS stamping fails. The
+      # hostpath inventory analyzer runs its own `go list` with GOFLAGS
+      # cleared, so -buildvcs=false would not be enough.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-hostruntime-${{ hashFiles('go.sum') }}
+          restore-keys: go-hostruntime-
+      # docs/testing/hostruntime-test-environment.md, "Lab-host runner": a
+      # machine-id, GOTMPDIR unset and an owner-only TMPDIR on the tmpfs.
+      - name: Prepare the hostruntime test environment
+        run: |
+          head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/machine-id
+          chmod 755 /tmp
+          mkdir -m 700 /tmp/w
+      - name: go test -run "$GUARD_PATTERN" ./internal/hostruntime
+        env:
+          TMPDIR: /tmp/w
+        run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
+      - name: TestHostPathInventoryGuard
+        run: go test -count=1 -run '^TestHostPathInventoryGuard$' -v ./internal/hostpath
+
+  promtool:
+    name: promtool check/test rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Both Prometheus lines the rules are kept valid for
+      # (docs/observability.md, M7-04): v2.55.1 and v3.7.3.
+      - name: promtool check rules and test rules (Prometheus v2.55.1 and v3.7.3)
+        run: |
+          for image in \
+            prom/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3 \
+            prom/prometheus:v3.7.3@sha256:49214755b6153f90a597adcbff0252cc61069f8ab69ce8411285cd4a560e8038; do
+            echo "== ${image%@*}"
+            docker run --rm --network none \
+              -v "$PWD/packaging/prometheus:/p:ro" -w /p \
+              --entrypoint /bin/sh "$image" \
+              -c 'set -e; promtool --version | head -1; promtool check rules *.yml; promtool test rules tests/*.test.yml'
+          done

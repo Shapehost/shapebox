@@ -175,6 +175,29 @@ func TestOrdinaryCleanupProtectedRemoval(t *testing.T) {
 	if _, err = VerifyOrdinaryCleanedCheckpointHistory(context.Background(), installedPath); err != nil {
 		t.Fatal("restored exact parents", err)
 	}
+	// CKP-110 follow-up (coordinator 2026-12-06: drains unchanged): the drain
+	// still reads a collected pin without its publication record as
+	// unpublished, and never writes the record back. Only the strict store
+	// paths refuse a missing record.
+	aside := t.TempDir()
+	for _, pin := range c.Checkpoints {
+		record := filepath.Join(installedPath, "checkpoint-artifacts", pin.CheckpointID+".provenance.json")
+		if err = os.Rename(record, filepath.Join(aside, pin.CheckpointID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = VerifyOrdinaryCleanedCheckpointHistory(context.Background(), installedPath); err != nil {
+			t.Fatal("collected pin without its record refused", pin.CheckpointID, err)
+		}
+		if _, err = os.Lstat(record); !os.IsNotExist(err) {
+			t.Fatal("drain wrote back the record", pin.CheckpointID, err)
+		}
+		if err = os.Rename(filepath.Join(aside, pin.CheckpointID), record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = VerifyOrdinaryCleanedCheckpointHistory(context.Background(), installedPath); err != nil {
+		t.Fatal("restored records", err)
+	}
 	if binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY"); binary != "" {
 		if !filepath.IsAbs(binary) {
 			t.Fatal("absolute drain test binary required")

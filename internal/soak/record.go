@@ -47,13 +47,18 @@ type Event struct {
 	Error     string    `json:"error,omitempty"`
 	Seconds   float64   `json:"seconds"`
 	Operation string    `json:"operation_id,omitempty"` // opaque, for log correlation
+	// Step is the lifecycle step a canary event follows (create, stop_start,
+	// checkpoint_cycle, snapshot_restore); empty for other events.
+	Step string `json:"step,omitempty"`
 }
 
 // Recorder appends JSON lines to samples.jsonl and events.jsonl.
 type Recorder struct {
 	mu      sync.Mutex
+	dir     string
 	samples *os.File
 	events  *os.File
+	streams *os.File // created by the first stream session
 }
 
 // File names inside a run directory.
@@ -82,7 +87,7 @@ func OpenRecorder(dir string) (*Recorder, error) {
 		s.Close()
 		return nil, errors.New("output directory already holds a run; choose a new one")
 	}
-	return &Recorder{samples: s, events: e}, nil
+	return &Recorder{dir: dir, samples: s, events: e}, nil
 }
 
 func (r *Recorder) write(f *os.File, v any) error {
@@ -107,7 +112,11 @@ func (r *Recorder) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var errs []error
-	for _, f := range []*os.File{r.samples, r.events} {
+	files := []*os.File{r.samples, r.events}
+	if r.streams != nil {
+		files = append(files, r.streams)
+	}
+	for _, f := range files {
 		errs = append(errs, f.Sync(), f.Close())
 	}
 	return errors.Join(errs...)

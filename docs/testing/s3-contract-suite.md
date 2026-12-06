@@ -98,3 +98,36 @@ AGENTS_CLOUD_TEST_S3_CA_FILE=/etc/agents-cloud/provider-ca.pem \
 The unit tests for parsing, refusals and redaction
 (`TestContractSettings*`, `TestContractCredentials*`,
 `TestRequireDedicatedBucket`) run without any provider.
+
+## Storage-full contract (SNP-14, opt-in)
+
+`TestContractStorageFullFailsClosedAndRecoversOnRealS3`
+(`internal/snapshotstore/storage_full_integration_test.go`) and
+`TestPublicationWorkerStorageFullOnRealS3`
+(`internal/nodeclient/publication_storage_full_integration_test.go`) fill the
+provider until it refuses writes. They run only with
+`AGENTS_CLOUD_TEST_S3_STORAGE_FULL=1`, in loopback mode, against a disposable
+server whose data directory is a small dedicated filesystem (the 2026-12-05
+runs used a 128 MiB tmpfs). TLS mode is refused: never point them at a shared or
+real provider. The `^TestContract` pattern above matches the store test, but
+without the opt-in variable it skips. The two tests fill the same provider, so
+run the two packages one after the other (`go test` runs package binaries in
+parallel; `-p 1` also works). Each test first creates the object
+`snp14-storage-full.lock` at the bucket root with `If-None-Match: *` and
+deletes it when done, so a concurrent second test fails at once instead of
+corrupting the first one's results. Start a fresh server for each run: a
+provider can stay full after a test frees its objects (see the reclaim delays in
+the report below), and the lock write then fails with the provider's error.
+
+| Variable | Value |
+| --- | --- |
+| `AGENTS_CLOUD_TEST_S3_STORAGE_FULL` | `1` to run; anything else skips |
+| `AGENTS_CLOUD_TEST_S3_STORAGE_FULL_VACUUM_URL` | optional loopback `http://127.0.0.1:<port>/…` URL fetched after the space is freed and before each retry. SeaweedFS returns deleted space only on a volume vacuum, for example `http://127.0.0.1:9333/vol/vacuum?garbageThreshold=0.0001` |
+
+The tests assert that a publication refused for space leaves no manifest and no
+partial chunk object, that earlier publications still restore while the store is
+full, that the node keeps the journaled intent and the helper hold and never
+reports completion (so the control plane keeps the reservations), and that the
+same publication identity completes after space is freed. Provider responses and
+recovery delays are logged on lines starting `SNP14`. Results:
+`docs/reports/snp14-object-store-full-2026-12-05.md`.

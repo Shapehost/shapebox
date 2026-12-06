@@ -27,7 +27,9 @@ production restore is credited.
   None of them belongs in Git, tickets or logs.
 - **Restore goes into a separate, fresh installation.** There is no in-place
   restore. The default `fenced` mode revokes every node identity and session, and
-  requires a new `external_origin`. Hosts are then re-enrolled with new
+  requires a new `external_origin` and `--source-execution-key retained|compromised`
+  (no default: `compromised` when the source execution key may be compromised;
+  [disaster recovery](../runbooks/disaster-recovery.md)). Hosts are then re-enrolled with new
   identities. `takeover` keeps node identities and needs a protected attestation
   that the original is fenced and accepted no writes after the backup.
 - **Startup gate.** Keep `recovery_receipt_file` in the restored configuration
@@ -41,3 +43,24 @@ production restore is credited.
 
 Retained-schema backups for lab recovery use a separate runbook
 ([retained-schema backup](../runbooks/retained-schema-backup.md)).
+
+## Deleted tenant payloads remain in WAL and backups
+
+The private inputs and outputs of `exec` commands and file transfers are
+deleted from the live database by bounded background purges after their
+retrieval window (command expiry plus 15 minutes)
+([BRW-30](../security/findings-register.md#brw-30), accepted for the beta on
+2026-12-05). A purge is a SQL deletion, so the bytes stay in:
+
+- PostgreSQL's data files until the space is reused or vacuumed and rewritten,
+  and in WAL segments until they are recycled, including any WAL archive;
+- every control-plane backup taken while the payload was live, for as long as
+  that backup is kept;
+- a node, helper or guest that was offline at purge time, until it comes back
+  and runs its own cleanup.
+
+So the backup retention you choose (the backup job has no default, D-06) is
+also how long deleted tenant payloads can be recovered from backups. Treat
+backups and WAL archives with the same confidentiality as the live database,
+and do not restore one to answer a tenant's request to see deleted data.
+Tenants are told this in [limitations for tenants](../tenant-limitations.md).

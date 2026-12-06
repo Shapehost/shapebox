@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -67,6 +68,13 @@ func runtimeRecovery(args []string, out io.Writer) error {
 		return errors.New("recovery response unavailable; inspect or retry the same recovery identity")
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusConflict {
+		// N3, LNX-19: name a discard, which needs no retry here.
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		if strings.TrimSpace(string(body)) == localhelper.OperatorRecoveryStartIntentDiscarded {
+			return errors.New(localhelper.OperatorRecoveryStartIntentDiscarded)
+		}
+	}
 	if response.StatusCode != 200 {
 		return errors.New("recovery did not return a receipt; inspect journals or retry the same recovery identity")
 	}
@@ -82,4 +90,35 @@ func runtimeRecovery(args []string, out io.Writer) error {
 		return errors.New("recovery receipt binding rejected")
 	}
 	return json.NewEncoder(out).Encode(receipt)
+}
+
+// draftUnpinnedEvidence is replaced in tests.
+var draftUnpinnedEvidence = hostruntime.DraftUnpinnedCreateEvidence
+
+// runtimeRecoveryEvidence is the read-only first step of the LNX-18 (b)
+// operator procedure (N3, docs/lnx-01-interrupted-create.md): it prints an
+// evidence draft for one interrupted create with this host's boot and the
+// identity of each live object of the window. The draft is not a valid
+// record: the reviewer checks it, sets no_foreign_ac_objects_since_boot,
+// reviewer and ticket, and installs it as
+// /run/agents-cloud-lnx18-evidence/<operation>.json (root, 0600; directory
+// root, 0700). It writes nothing itself.
+func runtimeRecoveryEvidence(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("runtime-recover-evidence", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	operation := flags.String("operation", "", "exact original start operation")
+	command := flags.String("command-sha", "", "exact original command hash")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *operation == "" || *command == "" {
+		return errors.New("runtime-recover-evidence requires operation and command-sha")
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("runtime recovery evidence is a local root operator action")
+	}
+	draft, e := draftUnpinnedEvidence(context.Background(), *operation, *command)
+	if e != nil {
+		return errors.New("evidence draft refused: " + e.Error())
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(draft)
 }

@@ -111,6 +111,13 @@ type RecoveryGraphNode struct {
 	// Transition is the version 3 typed binding of a cross-generation
 	// transition record (design §4.6). Versions 1 and 2 never carry it.
 	Transition *RecoveryTransitionBinding `json:"transition,omitempty"`
+	// Node-held artifact bindings (CKP-06 S1, reboot_node_held.go).
+	Snapshot       *RecoverySnapshotBinding       `json:"snapshot,omitempty"`
+	SnapshotExport *RecoverySnapshotExportBinding `json:"snapshot_export,omitempty"`
+	ImportAbort    *RecoveryImportAbortBinding    `json:"import_abort,omitempty"`
+	// Restore is the owner-bound restore binding of a restored or imported
+	// owner's restore.json (CKP-06 R1, reboot_restore.go).
+	Restore *RecoveryRestoreBinding `json:"restore,omitempty"`
 }
 
 func (n RecoveryGraphNode) key() string {
@@ -121,11 +128,17 @@ func (n RecoveryGraphNode) valid() bool {
 		return false
 	}
 	switch n.Kind {
-	case "qualification-network", "qualification", "base", "fleet", "route-copy", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact", "quarantine":
+	case "qualification-provenance", "qualification-network", "qualification", "base", "fleet", "route-copy", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact", "quarantine", recoverySnapshotKind, recoverySnapshotExportKind, recoveryImportAbortKind:
 	default:
 		return false
 	}
-	if (n.Kind != "base" && n.Kind != "qualification" && n.Kind != "qualification-network" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || (n.Kind == "qualification-network" && (n.OwnerOperationID != "" || !qualificationPoolRecordPath(n.Path))) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
+	if (n.Kind == "qualification-provenance") != strings.HasPrefix(n.Path, qualificationProvenanceDirectory+"/") || !nodeHeldNodeValid(n) || !restoreNodeValid(n) {
+		return false
+	}
+	if n.Kind == "qualification-provenance" && (n.OwnerOperationID != "" || !qualificationProvenanceNodeValid(n)) {
+		return false
+	}
+	if (n.Kind != "base" && n.Kind != "qualification" && n.Kind != "qualification-network" && n.Kind != "qualification-provenance" && !nodeHeldKind(n.Kind) && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || (n.Kind == "qualification-network" && (n.OwnerOperationID != "" || !qualificationPoolRecordPath(n.Path))) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
 		return false
 	}
 	if n.Kind == "manifest" || (n.Kind == "collection" && n.Manifest != nil) {
@@ -290,7 +303,7 @@ func (g RecoveryGraph) wellFormed() bool {
 		if (n.Kind == "qualification" || n.Kind == "qualification-network") && len(g.QualificationDirectories) != 3 {
 			return false
 		}
-		if n.Kind == "base" || n.Kind == "qualification" || n.Kind == "qualification-network" {
+		if n.Kind == "base" || n.Kind == "qualification" || n.Kind == "qualification-network" || n.Kind == "qualification-provenance" || nodeHeldKind(n.Kind) {
 			paths[n.Path] = true
 			objects[n.Identity] = true
 			last = n.key()
@@ -319,7 +332,7 @@ func (g RecoveryGraph) wellFormed() bool {
 				}
 				routes[owner.OwnerOperationID] = true
 			}
-		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") {
+		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") && !restoreReferenceNode(n) {
 			return false
 		}
 		if n.Kind == "route-copy" {
@@ -345,7 +358,7 @@ func (g RecoveryGraph) wellFormed() bool {
 		objects[n.Identity] = true
 		last = n.key()
 	}
-	if len(routes) != len(owners) || !g.undeliveredClaimsBound(owners, paths, routeOperations) {
+	if len(routes) != len(owners) || !g.undeliveredClaimsBound(owners, paths, routeOperations) || !nodeHeldSetsValid(g.Nodes) || !restoreSetsValid(g.Nodes) {
 		return false
 	}
 	// A route-copy is the T1 midpoint of a retirement: its live twin is the
@@ -360,6 +373,11 @@ func (g RecoveryGraph) wellFormed() bool {
 	last = ""
 	for _, e := range g.Edges {
 		if !e.valid() || e.key() <= last || !paths[e.From] || !paths[e.To] {
+			return false
+		}
+		// Qualification provenance (CKP-06 P1) and node-held artifacts (S1)
+		// are unbound: no edge may give them, or take from them, a binding.
+		if strings.HasPrefix(e.From, qualificationProvenanceDirectory+"/") || strings.HasPrefix(e.To, qualificationProvenanceDirectory+"/") || nodeHeldPath(e.From) || nodeHeldPath(e.To) {
 			return false
 		}
 		last = e.key()
@@ -676,6 +694,48 @@ func qualificationRecordPath(name string) bool {
 		}
 	}
 	return false
+}
+
+// qualificationProvenanceDirectory is the registered-root directory the
+// qualification renewal writes its captures and acceptances into
+// (qualification_provenance_files.go).
+const qualificationProvenanceDirectory = "qualification-provenance"
+
+// Bounds of one qualification provenance record, as its writers enforce them:
+// writeQualificationProvenance and AcceptQualificationProvenance.
+const (
+	qualificationCaptureMaxBytes    = CheckpointPrelaunchMaxBytes
+	qualificationAcceptanceMaxBytes = 4096
+)
+
+// qualificationProvenanceRecordPath parses
+// qualification-provenance/<challenge>.capture.json or
+// qualification-provenance/<challenge>.accepted.json.
+func qualificationProvenanceRecordPath(name string) (id string, capture bool, ok bool) {
+	if path.Dir(name) != qualificationProvenanceDirectory {
+		return "", false, false
+	}
+	base := path.Base(name)
+	for _, suffix := range []string{".capture.json", ".accepted.json"} {
+		if id = strings.TrimSuffix(base, suffix); strings.HasSuffix(base, suffix) && operationPattern.MatchString(id) {
+			return id, suffix == ".capture.json", true
+		}
+	}
+	return "", false, false
+}
+
+// qualificationProvenanceNodeValid is the structural rule of a
+// qualification-provenance node: a root-owned 0600 record of its writer's
+// size. The node is nonselected root context: no edge reaches it, and the
+// graph asserts only that these bytes were present (CKP-06 P1). It never
+// asserts which binary a helper PID ran.
+func qualificationProvenanceNodeValid(n RecoveryGraphNode) bool {
+	_, capture, ok := qualificationProvenanceRecordPath(n.Path)
+	limit := int64(qualificationAcceptanceMaxBytes)
+	if capture {
+		limit = qualificationCaptureMaxBytes
+	}
+	return ok && n.UID == 0 && n.Mode == 0600 && n.Size >= 1 && n.Size <= limit
 }
 
 func qualificationPoolRecordPath(name string) bool {

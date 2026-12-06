@@ -49,9 +49,13 @@ const maxPackagedBytes = 64 << 10
 
 // Options.Compat names a tracked, repository-relative compatibility declaration
 // (compat.go). Empty ships no share/agents-cloud/compat.json, as before slice U1.
-// Options.ManifestFormat selects the signed manifest format: 0 or 1 keeps format 1
-// (byte-identical to earlier builds); release.FormatSBOM makes the verifier require
-// the per-binary SBOMs the build always ships.
+// Options.ManifestFormat selects the signed manifest format: 0 (the default) is
+// release.FormatLicense, which makes the verifier require the per-binary SBOMs and
+// LICENSE, NOTICE and THIRD_PARTY_NOTICES (owner decision 2026-12-06, after the M5
+// track closed); release.FormatSBOM requires only the SBOMs and 1 neither. Every
+// format ships all of them, so the archive bytes do not depend on the format. A
+// format-2 or format-3 release needs scripts/release/verify-bootstrap-v3.py: the
+// pinned verify-bootstrap.py accepts only format 1.
 type Options struct {
 	Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string
 	ManifestFormat                                                   int
@@ -152,11 +156,11 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
 		return fail("invalid release version")
 	}
-	format := 1
+	format := release.FormatLicense
 	switch o.ManifestFormat {
-	case 0, 1:
-	case release.FormatSBOM:
-		format = release.FormatSBOM
+	case 0:
+	case 1, release.FormatSBOM, release.FormatLicense:
+		format = o.ManifestFormat
 	default:
 		return fail("unsupported manifest format")
 	}
@@ -242,7 +246,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e = os.Mkdir(filepath.Join(stage, "bin"), 0700); e != nil {
 		return fail("private build directory unavailable")
 	}
-	entries := make([]release.Entry, 0, len(names)+len(names)+2+len(packaged))
+	entries := make([]release.Entry, 0, len(names)+len(names)+3+len(projectLicenseFiles)+len(packaged))
 	infos := make([]binaryInfo, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(stage, "bin", name)
@@ -271,7 +275,12 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 		}
 		infos = append(infos, info)
 	}
-	supply, e := supplyChainFiles(ctx, run, goBinary, env, repo, stage, o.Version, head, infos)
+	licensed, licenseID, e := projectLicense(repo, stage)
+	if e != nil {
+		return Result{}, e
+	}
+	entries = append(entries, licensed...)
+	supply, e := supplyChainFiles(ctx, run, goBinary, env, repo, stage, o.Version, head, licenseID, infos)
 	if e != nil {
 		return Result{}, e
 	}
@@ -430,14 +439,14 @@ func inspectBinary(ctx context.Context, run runner, goBinary string, env []strin
 // supplyChainFiles writes one SPDX SBOM per binary and the combined third-party notices into
 // the staging tree and returns their manifest entries. These ordinary archive entries
 // are covered by the signed manifest's per-file size and SHA-256.
-func supplyChainFiles(ctx context.Context, run runner, goBinary string, env []string, repo, stage, version, commit string, infos []binaryInfo) ([]release.Entry, error) {
+func supplyChainFiles(ctx context.Context, run runner, goBinary string, env []string, repo, stage, version, commit, licenseID string, infos []binaryInfo) ([]release.Entry, error) {
 	inv, e := collectInventory(ctx, run, goBinary, env, repo, infos)
 	if e != nil {
 		return nil, e
 	}
-	files := map[string][]byte{"THIRD_PARTY_NOTICES": buildNotices(version, commit, inv)}
+	files := map[string][]byte{release.ThirdPartyNoticesPath: buildNotices(version, commit, licenseID, inv)}
 	for _, info := range infos {
-		doc, e := buildSBOM(version, commit, info, inv)
+		doc, e := buildSBOM(version, commit, licenseID, info, inv)
 		if e != nil {
 			return nil, scFail("SBOM for %s could not be rendered", info.Name)
 		}
@@ -457,6 +466,39 @@ func supplyChainFiles(ctx context.Context, run runner, goBinary string, env []st
 		entries = append(entries, release.Entry{Path: path, Size: int64(len(data)), SHA256: digest(data), Mode: 0644})
 	}
 	return entries, nil
+}
+
+// projectLicenseFiles are the project's own licence and notice (owner decision G4,
+// 2026-12-05), shipped verbatim at the archive root in every manifest format.
+var projectLicenseFiles = []packagedFile{
+	{"LICENSE", release.LicensePath},
+	{"NOTICE", release.NoticePath},
+}
+
+// projectLicense stages LICENSE and NOTICE from the clean source tree under the same
+// rules as the packaging files (bounded regular files, never links) and returns their
+// entries and the SPDX identifier recognized in LICENSE. A source without both files,
+// or whose LICENSE text is not a recognized licence, is refused: the SBOMs and notices
+// would otherwise state a licence the archive does not carry.
+func projectLicense(repo, stage string) ([]release.Entry, string, error) {
+	entries := make([]release.Entry, 0, len(projectLicenseFiles))
+	id := ""
+	for _, p := range projectLicenseFiles {
+		data, e := readPackaged(repo, filepath.Join(repo, filepath.FromSlash(p.Source)))
+		if e != nil {
+			return nil, "", scFail("project %s missing or invalid", p.Source)
+		}
+		if p.Path == release.LicensePath {
+			if id = recognizeLicense(data); id == "" {
+				return nil, "", scFail("project LICENSE is not a recognizable license")
+			}
+		}
+		if e = exclusive(filepath.Join(stage, filepath.FromSlash(p.Path)), data, 0600); e != nil {
+			return nil, "", scFail("project %s could not be staged", p.Source)
+		}
+		entries = append(entries, release.Entry{Path: p.Path, Size: int64(len(data)), SHA256: digest(data), Mode: 0644})
+	}
+	return entries, id, nil
 }
 
 // packagedFiles copies the reviewed packaging files from the clean source tree into the

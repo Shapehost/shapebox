@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 // Node maintenance modes. Every mode except active refuses new placement and
@@ -68,7 +70,8 @@ func ValidNodeMaintenanceTransition(t NodeMaintenanceTransition) bool {
 
 // SetNodeMaintenanceMode applies one typed maintenance transition. Only
 // platform administrators may call it. Every applied transition is recorded
-// with its actor; an exact retry of the latest transition replays it.
+// with its actor, in node_maintenance_transitions and as a node.maintenance.set
+// audit event; an exact retry of the latest transition replays it.
 func (s *Store) SetNodeMaintenanceMode(ctx context.Context, actor, node string, t NodeMaintenanceTransition) (NodeMaintenanceModeResult, error) {
 	var out NodeMaintenanceModeResult
 	if !text(actor, 128) || !text(node, 128) || !ValidNodeMaintenanceTransition(t) {
@@ -115,7 +118,13 @@ func (s *Store) SetNodeMaintenanceMode(ctx context.Context, actor, node string, 
 		return NodeMaintenanceModeResult{}, e
 	}
 	out.Mode = t.To
-	return out, tx.Commit()
+	// SEC-07 (audit design §2.2): the transition is recorded with its
+	// administrator as the last step of its transaction; an exact retry
+	// replays above and records nothing.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "node.maintenance.set", audit.OutcomeSucceeded).Target("", node).With("from_mode", t.From, "to_mode", t.To, "sequence", out.Sequence)); e != nil {
+		return NodeMaintenanceModeResult{}, e
+	}
+	return out, nil
 }
 
 // recordMaintenanceTransition appends one mode change. Callers hold the node

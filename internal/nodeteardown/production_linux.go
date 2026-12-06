@@ -35,6 +35,10 @@ func ProductionEnvironment() Environment {
 		Inventory:  hostruntime.InspectRecoveryInventory,
 		CgroupRoot: hostruntime.DelegatedCgroupRoot,
 		NetnsDir:   "/run/netns",
+		Systemctl:  serviceinstall.TeardownSystemctl,
+		RecoverForwarding: func(ctx context.Context) error {
+			return serviceinstall.RecoverIPv4Forwarding(ctx, serviceinstall.TeardownNetworkConfigPath)
+		},
 	}
 }
 

@@ -291,5 +291,5 @@ func (s *Store) CompleteStop(ctx context.Context, leaf *x509.Certificate, r Stop
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_stops SET completed_at=$2,receipt_sha256=$3,runtime_receipt=$4,completion=$5 WHERE operation_id=$1`, d.OperationID, now, hash[:], string(raw), string(encoded)); e != nil {
 		return empty, false, e
 	}
-	return result, false, tx.Commit()
+	return result, false, audit.RecordAndCommit(ctx, tx, completionEvent(leaf, node, "machine.stop", m.ProjectID, m.ID, d.OperationID, hash[:]))
 }

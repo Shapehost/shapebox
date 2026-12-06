@@ -155,6 +155,11 @@ type RebootCollectionCommand struct {
 	IssuedAt                time.Time                    `json:"issued_at"`
 	StorageLossAcknowledged bool                         `json:"storage_loss_acknowledged"`
 	CleanedOwner            *RebootCleanedOwnerBinding   `json:"cleaned_owner,omitempty"`
+	// DeletedOwner is the second version 2 variant (CKP-99, CKP-06 D1): a
+	// deleted owner, bound to its completed deletion instead of a cleanup.
+	// A version 2 command carries exactly one of CleanedOwner and
+	// DeletedOwner; versions 1 and 3 never carry it.
+	DeletedOwner *RebootDeletedOwnerBinding `json:"deleted_owner,omitempty"`
 	// CleanedTransition is the version 3 cleaned-transition variant (design
 	// §3 G2, §5.2). Versions 1 and 2 never carry it.
 	CleanedTransition *RebootCleanedTransitionBinding `json:"cleaned_transition,omitempty"`
@@ -287,7 +292,7 @@ func (c RebootCollectionCommand) ValidFor(g RecoveryGraph) bool {
 	}
 	// A version 3 registration is collected only by a version 3 command, and
 	// a version 3 command binds only a version 3 registration.
-	if (c.Version == RebootRegistrationVersion3) != (c.Registration.Version == RebootRegistrationVersion3) || (c.Version != RebootRegistrationVersion3 && c.CleanedTransition != nil) {
+	if (c.Version == RebootRegistrationVersion3) != (c.Registration.Version == RebootRegistrationVersion3) || (c.Version != RebootRegistrationVersion3 && c.CleanedTransition != nil) || (c.Version != 2 && c.DeletedOwner != nil) {
 		return false
 	}
 	switch c.Version {
@@ -296,8 +301,7 @@ func (c RebootCollectionCommand) ValidFor(g RecoveryGraph) bool {
 			return false
 		}
 	case 2:
-		b := c.CleanedOwner
-		if b == nil || c.RetirementOperationID != "" || c.RetirementCommandSHA256 != "" || c.RetirementResultSHA256 != "" || !c.Reservations.cleanedEmpty() || c.OperationID == b.CleanupOperationID || len(c.SelectedOwnerIDs) != 1 || c.SelectedOwnerIDs[0] != b.OwnerOperationID || !RebootCleanedOwnerBound(g, *b) {
+		if !c.version2VariantValid(g) {
 			return false
 		}
 	case RebootRegistrationVersion3:
@@ -327,6 +331,21 @@ func (c RebootCollectionCommand) ValidFor(g RecoveryGraph) bool {
 		}
 	}
 	return c.OwnerSubgraphSHA256 != "" && c.OwnerSubgraphSHA256 == RebootCollectionOwnerSubgraphSHA256(g, c.ProjectID, c.MachineID)
+}
+
+// version2VariantValid: exactly one of the cleaned-owner and deleted-owner
+// variants, never a retirement, with no hold (both authorities already
+// released every reservation), selecting only the bound owner, and an
+// operation distinct from every operation the variant binds.
+func (c RebootCollectionCommand) version2VariantValid(g RecoveryGraph) bool {
+	if (c.CleanedOwner == nil) == (c.DeletedOwner == nil) || c.RetirementOperationID != "" || c.RetirementCommandSHA256 != "" || c.RetirementResultSHA256 != "" || !c.Reservations.cleanedEmpty() || len(c.SelectedOwnerIDs) != 1 {
+		return false
+	}
+	if b := c.CleanedOwner; b != nil {
+		return c.OperationID != b.CleanupOperationID && c.SelectedOwnerIDs[0] == b.OwnerOperationID && RebootCleanedOwnerBound(g, *b)
+	}
+	b := c.DeletedOwner
+	return c.OperationID != b.DeleteOperationID && c.OperationID != b.HeadOperationID && c.OperationID != b.OwnerOperationID && c.SelectedOwnerIDs[0] == b.OwnerOperationID && RebootDeletedOwnerBound(g, *b)
 }
 
 // version3VariantValid: exactly one of the retirement, cleaned-ordinary and

@@ -30,7 +30,7 @@ func TestDesktopWireStrictBoundedFrames(t *testing.T) {
 }
 func TestDesktopWireOpenAcknowledgementPrecedesRFB(t *testing.T) {
 	i := fixture()
-	b, _ := New(context.Background(), func(context.Context) (guestdesktop.Epochs, error) { return i.Epochs, nil })
+	b, _ := testBridge(&i)
 	server, display := net.Pipe()
 	defer display.Close()
 	b.dial = func(context.Context) (net.Conn, error) { return server, nil }

@@ -16,6 +16,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/bootstrapfile"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -26,6 +27,9 @@ func run(args []string, out io.Writer) error {
 	}
 	if len(args) > 0 && args[0] == "audit" {
 		return auditCommand(args[1:], out)
+	}
+	if len(args) > 0 && args[0] == "db" {
+		return dbCommand(args[1:], out)
 	}
 	if len(args) > 0 && args[0] == "release" {
 		return releaseCommand(args[1:], out)
@@ -39,6 +43,12 @@ func run(args []string, out io.Writer) error {
 	if len(args) >= 2 && args[0] == "node" && args[1] == "runtime-recover" {
 		return runtimeRecovery(args[2:], out)
 	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "runtime-recover-evidence" {
+		return runtimeRecoveryEvidence(args[2:], out)
+	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "file-stream-repair" {
+		return fileStreamRepair(args[2:], out)
+	}
 	if len(args) >= 2 && args[0] == "checkpoint" && args[1] == "command-hash" {
 		return checkpointCommandHashCommand(args[2:], out)
 	}
@@ -50,6 +60,12 @@ func run(args []string, out io.Writer) error {
 	}
 	if len(args) >= 2 && args[0] == "node" && args[1] == "teardown-plan" {
 		return nodeTeardownPlan(args[2:], out)
+	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "teardown-apply" {
+		return nodeTeardownApply(args[2:], out)
+	}
+	if len(args) >= 2 && args[0] == "node" && args[1] == "teardown-verify" {
+		return nodeTeardownVerify(args[2:], out)
 	}
 	if len(args) >= 2 && args[0] == "node" && args[1] == "host-stack-sanction" {
 		return nodeHostStackSanction(args[2:], out)
@@ -99,10 +115,24 @@ func run(args []string, out io.Writer) error {
 	if err = db.PingContext(ctx); err != nil {
 		return fmt.Errorf("database unavailable")
 	}
-	if err = migrations.Apply(ctx, db); errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
-	} else if err != nil {
-		return fmt.Errorf("database migration failed")
+	if c.RoleSplit() {
+		// SEC-07 role split: database_url_file is the runtime role, which
+		// cannot migrate. `vmctl db migrate` must have run first.
+		if err = migrations.Verify(ctx, db); err != nil {
+			return fmt.Errorf("database schema is not current for this release or not readable by database_runtime_role; run `vmctl db migrate --config FILE` as the migration account first")
+		}
+	} else {
+		// REL-05 A3: bootstrap applies migrations too, so it makes the same floor check
+		// as a control-plane start (report only).
+		floor, err := migrations.ApplyAndObserveSecurityFloor(ctx, db, securityepoch.Current)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
+		} else if err != nil {
+			return fmt.Errorf("database migration failed")
+		}
+		if m := floor.Message(); m != "" {
+			fmt.Fprintln(os.Stderr, m)
+		}
 	}
 	// File durability precedes database issue. Preserve the file on every error;
 	// a retry must use its identical token rather than silently rotate identity.

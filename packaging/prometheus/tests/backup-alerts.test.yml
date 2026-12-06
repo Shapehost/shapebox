@@ -29,6 +29,10 @@ tests:
         values: '0x2879'
       - series: 'agents_cloud_backup_offsite_last_success_timestamp_seconds{job="node",instance="cp"}'
         values: '0x2879'
+      - series: 'agents_cloud_backup_key_identity_check_configured{job="node",instance="cp"}'
+        values: '1x2879'
+      - series: 'agents_cloud_backup_key_identity_unexported{job="node",instance="cp"}'
+        values: '0x2879'
     alert_rule_test:
       - eval_time: 47h
         alertname: AgentsCloudBackupStatusMissing
@@ -47,6 +51,9 @@ tests:
         exp_alerts: []
       - eval_time: 47h
         alertname: AgentsCloudBackupOffsiteStale
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: AgentsCloudBackupKeyIdentityUnexported
         exp_alerts: []
 
   # No backup series at all: the job was never installed or its textfile is
@@ -226,3 +233,36 @@ tests:
               summary: "No off-site backup copy has succeeded for over 26 hours"
               description: "An off-site hook is configured on hook but its last success was 1d 3h 0m 0s ago. Local backups continue; a loss of the host now would lose them too."
               runbook_url: "docs/runbooks/alerts.md#agentscloudbackupoffsitestale"
+
+  # Key identity (OPS-05 K6): quiet when the check is not configured or the
+  # bundle matches; firing 5 minutes after a run reports unexported keys, and
+  # quiet again once a run after a fresh export-keys matches.
+  - interval: 1m
+    input_series:
+      - series: 'agents_cloud_backup_key_identity_check_configured{job="node",instance="off"}'
+        values: '0x40'
+      - series: 'agents_cloud_backup_key_identity_unexported{job="node",instance="off"}'
+        values: '0x40'
+      - series: 'agents_cloud_backup_key_identity_check_configured{job="node",instance="rotated"}'
+        values: '1x40'
+      - series: 'agents_cloud_backup_key_identity_unexported{job="node",instance="rotated"}'
+        values: '0 0 1x25 0x13'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: AgentsCloudBackupKeyIdentityUnexported
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AgentsCloudBackupKeyIdentityUnexported
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: control-plane-backup
+              job: node
+              instance: rotated
+            exp_annotations:
+              summary: "The newest exported key bundle does not hold the keys of today's backups"
+              description: "The last verified backup on rotated records authority keys that the bundle named by custody_identity_file does not hold, or that custody identity could not be read. A takeover restore of today's backups would refuse that bundle; a fenced restore is unaffected. Export the keys again."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackupkeyidentityunexported"
+      - eval_time: 35m
+        alertname: AgentsCloudBackupKeyIdentityUnexported
+        exp_alerts: []

@@ -5,15 +5,18 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 )
 
-// Restore (fork) responses for Android templates carry the fork disclosure;
-// Linux restores do not, and an unreadable disclosure is not reported accepted.
+// Restore (fork) responses carry the fork disclosure of the template: the
+// Android disclosure for Android templates and the Linux disclosure for Linux
+// templates. An unreadable disclosure is not reported accepted.
 func TestRestoreResponseCarriesAndroidForkDisclosure(t *testing.T) {
 	f := newEventFixture(t)
 	f.handler.machines = machines.NewStore(f.db)
@@ -60,8 +63,13 @@ func TestRestoreResponseCarriesAndroidForkDisclosure(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	f.handler.writeRestore(w, r, machines.Machine{ID: "m", TemplateID: "linux-template"}, true)
-	if body = decode(w); w.Code != 202 || body["fork_disclosure"] != nil || body["machine"] == nil {
-		t.Fatal("Linux restore carries Android disclosure", w.Code, w.Body.String())
+	body = decode(w)
+	var linux androidruntime.ForkDisclosure
+	if w.Code != 202 || json.Unmarshal(body["fork_disclosure"], &linux) != nil || !reflect.DeepEqual(linux, machines.LinuxForkDisclosure()) || body["machine"] == nil || string(body["replayed"]) != "true" {
+		t.Fatal("Linux restore lacks the Linux fork disclosure", w.Code, w.Body.String())
+	}
+	if strings.Contains(string(body["fork_disclosure"]), "android") || !strings.Contains(linux.Summary, "Forking this Linux machine") || !strings.Contains(strings.Join(linux.Copied, ","), "app_credentials_and_tokens") || !strings.Contains(strings.Join(linux.Reset, ","), "ssh_host_keys") {
+		t.Fatal("Linux restore carries the wrong disclosure", w.Body.String())
 	}
 	w = httptest.NewRecorder()
 	f.handler.writeRestore(w, r, machines.Machine{ID: "m", TemplateID: "missing-template"}, false)

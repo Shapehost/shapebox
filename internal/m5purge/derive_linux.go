@@ -162,8 +162,13 @@ func (e *Env) derive() (*derived, error) {
 		return nil, fmt.Errorf("teardown receipt is not bound to the reviewed %s manifest (installation %q)", name, rc.Installation)
 	}
 	if !rc.ServicesAbsent || !rc.InstallPathsAbsent || !rc.ListenerAbsent || len(rc.AccountsRemoved) != 3 || rc.M5 == nil ||
-		!rc.M5.Unmounted || !rc.M5.LoopDetached || !rc.M5.ImageRemoved || rc.M5.SecretPurge != teardownSecretPurge {
+		!rc.M5.ImageRemoved || rc.M5.SecretPurge != teardownSecretPurge {
 		return nil, errors.New("teardown receipt does not record a completed r4 teardown")
+	}
+	// The lab filesystem's shape: unmounted, detached and copied (every
+	// binding without Loss), or the accept-loss route's exact record (Loss).
+	if err = checkLossShape(t, &m, &rc); err != nil {
+		return nil, err
 	}
 	if (rc.M5.Abandon == nil) != (t.Abandon == "") || (rc.M5.Abandon != nil && rc.M5.Abandon.Name != t.Abandon) {
 		return nil, errors.New("teardown receipt abandon binding differs")
@@ -193,10 +198,6 @@ func (e *Env) derive() (*derived, error) {
 	if err = decodeStrict(settledRaw, &settled); err != nil {
 		return nil, fmt.Errorf("teardown settled record: %w", err)
 	}
-	labInv, ok := settled[m3teardown.RuntimeRoot]
-	if !ok || len(settled) != 1 {
-		return nil, fmt.Errorf("teardown settled record is not exactly the lab filesystem %s", m3teardown.RuntimeRoot)
-	}
 	labRaw, labSHA, err := e.readTeardownStep(teardownLabStep, teardownStepLab, mr.SHA256)
 	if err != nil {
 		return nil, err
@@ -209,64 +210,25 @@ func (e *Env) derive() (*derived, error) {
 		return nil, errors.New("teardown lab archive record differs from the receipt")
 	}
 	dataAnchor := AnchorsOf(name)[3]
-	if la.Target != dataAnchor+"/"+labFS || la.InventorySHA256 != t.LabArchive.SHA256 || la.Files != t.LabArchive.Files || la.Dirs != t.LabArchive.Dirs || la.Bytes != t.LabArchive.Bytes {
-		return nil, errors.New("teardown lab archive differs from the teardown report")
-	}
 	tb.SettledSHA256, tb.LabStepSHA256 = settledSHA, labSHA
-	// What r4 verified in place and never copied: each a settled file with
-	// that digest, only the pinned candidate images and (abandon) the
-	// abandoned owner's guest images.
-	if len(la.VerifiedInPlace) == 0 {
-		return nil, errors.New("teardown lab archive records no verified-in-place images")
-	}
-	cand := "linux-images/" + t.Install.M5.CandidateName + "/"
-	tb.LabSkipped = map[string]string{}
-	for k, v := range la.VerifiedInPlace {
-		r, ok := labInv[k]
-		base := filepath.Base(k)
-		img := (strings.HasPrefix(k, cand) && (base == "root.ext4" || base == "data.ext4")) ||
-			(t.Abandon != "" && strings.HasPrefix(k, t.Install.M5.Abandon.Quarantine+"/fleet/"+t.Install.M5.Abandon.Owner+"/") && (base == "root.ext4" || base == "data.ext4" || base == "memory.bin"))
-		if !ok || r.Kind != "file" || r.SHA256 != v || !hexPin.MatchString(v) || !img {
-			return nil, fmt.Errorf("teardown lab archive verified-in-place path is not a settled guest or candidate image: %s", k)
+	var labWant Inventory
+	if t.Loss != nil {
+		// Accept-loss: 06 settled no tree (the lab filesystem was never
+		// mounted), and 09a is exactly the not-archived record of the
+		// manifest's image, statement and decision digest.
+		if len(settled) != 0 {
+			return nil, errors.New("teardown settled record holds a tree on the accept-loss route")
 		}
-		tb.LabSkipped[k] = v
-	}
-	for _, sp := range la.SpecialNotCopied {
-		if _, ok := labInv[sp.Path]; ok || t.Abandon == "" {
-			return nil, fmt.Errorf("teardown lab archive special file %s is inconsistent", sp.Path)
+		l := m.M5.Cold.Loss
+		want := m3teardown.LabArchive{NotArchived: l.Image, NotArchivedWhy: l.NotArchived, LossDecisionSHA256: l.DecisionSHA256, VerifiedInPlace: map[string]string{}}
+		if !bytes.Equal(canonical(la), canonical(want)) || la.VerifiedInPlace == nil {
+			return nil, errors.New("teardown lab archive record is not the accept-loss route's not-archived record")
 		}
-		tb.LabSpecials = append(tb.LabSpecials, sp.Path)
-	}
-	if x := t.Exact; x != nil {
-		if !reflect.DeepEqual(la.VerifiedInPlace, x.VerifiedInPlace) {
-			return nil, errors.New("teardown lab archive verified-in-place images differ from the reviewed exact binding")
+		tb.LabNotArchived, tb.LossDecisionSHA256, tb.LabSkipped = la.NotArchived, la.LossDecisionSHA256, map[string]string{}
+	} else {
+		if labWant, err = deriveLabCopy(t, settled, la, &tb); err != nil {
+			return nil, err
 		}
-		if len(la.SpecialNotCopied) != len(x.SpecialFiles) || (len(x.SpecialFiles) != 0 && !reflect.DeepEqual(la.SpecialNotCopied, x.SpecialFiles)) {
-			return nil, errors.New("teardown lab archive special files differ from the reviewed exact binding")
-		}
-	}
-	labWant := Inventory{}
-	files, dirs, size := 0, 0, int64(0)
-	for k, r := range labInv {
-		if _, skip := tb.LabSkipped[k]; skip {
-			continue
-		}
-		if r.Kind != "file" && r.Kind != "dir" {
-			return nil, fmt.Errorf("settled lab path is neither a file nor a directory: %s", k)
-		}
-		r.Device, r.Inode, r.Target = 0, 0, ""
-		labWant[k] = r
-		switch {
-		case k == ".":
-		case r.Kind == "dir":
-			dirs++
-		default:
-			files++
-			size += r.Size
-		}
-	}
-	if labDigest(labWant) != t.LabArchive.SHA256 || files != la.Files || dirs != la.Dirs || size != la.Bytes {
-		return nil, errors.New("the settled lab filesystem less the verified-in-place images does not derive the receipt's lab archive")
 	}
 
 	// The renamed trees.
@@ -327,19 +289,22 @@ func (e *Env) derive() (*derived, error) {
 	if present != len(t.Archived) {
 		return nil, errors.New("teardown report binds a different set of archive targets")
 	}
-	// The lab copy, last.
-	labAt := ArchivedTarget{Index: len(m.Entries), Source: m3teardown.RuntimeRoot, Target: la.Target, Mutation: "lab_fs_copied", Present: true, Copy: true,
-		InventorySHA256: la.InventorySHA256, Paths: len(labWant)}
-	tb.Archived = append(tb.Archived, labAt)
-	trees = append(trees, tree{labAt, labWant})
+	// The lab copy, last. The accept-loss route has none: the data anchor
+	// holds its owner record only.
 	needed[dataAnchor] = true
 	d.Expected[dataAnchor] = Inventory{}
-	for rel, r := range labWant {
-		key := labFS
-		if rel != "." {
-			key += "/" + rel
+	if t.Loss == nil {
+		labAt := ArchivedTarget{Index: len(m.Entries), Source: m3teardown.RuntimeRoot, Target: la.Target, Mutation: "lab_fs_copied", Present: true, Copy: true,
+			InventorySHA256: la.InventorySHA256, Paths: len(labWant)}
+		tb.Archived = append(tb.Archived, labAt)
+		trees = append(trees, tree{labAt, labWant})
+		for rel, r := range labWant {
+			key := labFS
+			if rel != "." {
+				key += "/" + rel
+			}
+			d.Expected[dataAnchor][key] = r
 		}
-		d.Expected[dataAnchor][key] = r
 	}
 	if !reflect.DeepEqual(rc.Anchors, anchors) || len(needed) != len(anchors) {
 		return nil, fmt.Errorf("teardown receipt anchors %v differ from %v", rc.Anchors, anchors)
@@ -392,7 +357,7 @@ func (e *Env) derive() (*derived, error) {
 		}
 	}
 	for si, s := range secrets {
-		if s.Required && !matched[si] {
+		if s.Required && !matched[si] && (t.Loss == nil || s.Source != LabSource) {
 			return nil, fmt.Errorf("required secret %s/%s is not in the recorded inventory", s.Source, s.Rel)
 		}
 	}
@@ -433,4 +398,138 @@ func exactRemovals(got []Removal, want map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// deriveLabCopy binds the settled lab filesystem (06) and the lab archive
+// record (09a) of a teardown that copied its lab filesystem, and returns
+// the copy's expected inventory (settled records less the images verified
+// in place, without inode identity).
+func deriveLabCopy(t *Teardown, settled map[string]Inventory, la m3teardown.LabArchive, tb *TeardownBinding) (Inventory, error) {
+	labInv, ok := settled[m3teardown.RuntimeRoot]
+	if !ok || len(settled) != 1 {
+		return nil, fmt.Errorf("teardown settled record is not exactly the lab filesystem %s", m3teardown.RuntimeRoot)
+	}
+	if la.Target != AnchorsOf(t.Archive())[3]+"/"+labFS || la.InventorySHA256 != t.LabArchive.SHA256 || la.Files != t.LabArchive.Files || la.Dirs != t.LabArchive.Dirs || la.Bytes != t.LabArchive.Bytes {
+		return nil, errors.New("teardown lab archive differs from the teardown report")
+	}
+	// What r4 verified in place and never copied: each a settled file with
+	// that digest, only the pinned candidate images and (abandon) the
+	// abandoned owner's guest images.
+	if len(la.VerifiedInPlace) == 0 {
+		return nil, errors.New("teardown lab archive records no verified-in-place images")
+	}
+	cand := "linux-images/" + t.Install.M5.CandidateName + "/"
+	tb.LabSkipped = map[string]string{}
+	for k, v := range la.VerifiedInPlace {
+		r, ok := labInv[k]
+		base := filepath.Base(k)
+		img := (strings.HasPrefix(k, cand) && (base == "root.ext4" || base == "data.ext4")) ||
+			(t.Abandon != "" && strings.HasPrefix(k, t.Install.M5.Abandon.Quarantine+"/fleet/"+t.Install.M5.Abandon.Owner+"/") && (base == "root.ext4" || base == "data.ext4" || base == "memory.bin")) ||
+			k == launchMemory(t)
+		if !ok || r.Kind != "file" || r.SHA256 != v || !hexPin.MatchString(v) || !img {
+			return nil, fmt.Errorf("teardown lab archive verified-in-place path is not a settled guest or candidate image: %s", k)
+		}
+		tb.LabSkipped[k] = v
+	}
+	for _, sp := range la.SpecialNotCopied {
+		if _, ok := labInv[sp.Path]; ok || t.Abandon == "" {
+			return nil, fmt.Errorf("teardown lab archive special file %s is inconsistent", sp.Path)
+		}
+		tb.LabSpecials = append(tb.LabSpecials, sp.Path)
+	}
+	if x := t.Exact; x != nil {
+		if !reflect.DeepEqual(la.VerifiedInPlace, x.VerifiedInPlace) {
+			return nil, errors.New("teardown lab archive verified-in-place images differ from the reviewed exact binding")
+		}
+		if len(la.SpecialNotCopied) != len(x.SpecialFiles) || (len(x.SpecialFiles) != 0 && !reflect.DeepEqual(la.SpecialNotCopied, x.SpecialFiles)) {
+			return nil, errors.New("teardown lab archive special files differ from the reviewed exact binding")
+		}
+	}
+	labWant := Inventory{}
+	files, dirs, size := 0, 0, int64(0)
+	for k, r := range labInv {
+		if _, skip := tb.LabSkipped[k]; skip {
+			continue
+		}
+		if r.Kind != "file" && r.Kind != "dir" {
+			return nil, fmt.Errorf("settled lab path is neither a file nor a directory: %s", k)
+		}
+		r.Device, r.Inode, r.Target = 0, 0, ""
+		labWant[k] = r
+		switch {
+		case k == ".":
+		case r.Kind == "dir":
+			dirs++
+		default:
+			files++
+			size += r.Size
+		}
+	}
+	if labDigest(labWant) != t.LabArchive.SHA256 || files != la.Files || dirs != la.Dirs || size != la.Bytes {
+		return nil, errors.New("the settled lab filesystem less the verified-in-place images does not derive the receipt's lab archive")
+	}
+	// The required lab files (m-d): each a regular file of the copy as
+	// r4's records give it, so plan and apply can require it live.
+	if x := t.Exact; x != nil {
+		for _, rel := range x.RequiredLabFiles {
+			if r, ok := labWant[rel]; !ok || r.Kind != "file" {
+				return nil, fmt.Errorf("required lab file %s/%s/%s is not a regular file in the teardown's settled record", AnchorsOf(t.Archive())[3], labFS, rel)
+			}
+			tb.LabRequired = append(tb.LabRequired, rel)
+		}
+	}
+	return labWant, nil
+}
+
+// launchMemory is the transition launch's target jail memory copy (r4
+// m5_abandon_transition.go targetPayload "checkpoint-memory.bin"), which r4
+// verifies in place below the quarantine and never copies; "" when the
+// abandon shape has no transition launch.
+func launchMemory(t *Teardown) string {
+	a := t.Install.M5.Abandon
+	if a == nil || a.Launch == nil {
+		return ""
+	}
+	op := a.Launch.Op
+	return a.Quarantine + "/fleet/" + a.Owner + "/persistent-disks/" + op + "/jails/firecracker/" + op + "/root/checkpoint-memory.bin"
+}
+
+// checkLossShape requires the receipt's lab filesystem record to be the
+// bound shape: without Loss, unmounted, detached and archived with nothing
+// recorded as not archived; with Loss, exactly the accept-loss route's
+// record (nothing unmounted or detached, the bound image not archived under
+// the bound decision, the manifest's cold binding equal to the receipt's,
+// the accepted boot, the helper close, where /run/sshd was re-created and
+// the unrelated services r4 recorded as started).
+func checkLossShape(t *Teardown, m *m3teardown.Manifest, rc *m3teardown.Receipt) error {
+	r := rc.M5
+	l := t.Loss
+	if l == nil {
+		if !r.Unmounted || !r.LoopDetached || r.LabArchive.NotArchived != "" || r.LabArchive.LossDecisionSHA256 != "" ||
+			(m.M5.Cold != nil && m.M5.Cold.Loss != nil) || (r.Cold != nil && r.Cold.Loss != nil) {
+			return errors.New("teardown receipt does not record an unmounted, detached and archived lab filesystem")
+		}
+		return nil
+	}
+	mc, rcold := m.M5.Cold, r.Cold
+	if mc == nil || mc.Loss == nil || rcold == nil || rcold.Loss == nil || !bytes.Equal(canonical(mc), canonical(rcold)) {
+		return errors.New("teardown receipt cold binding is not the manifest's accept-loss binding")
+	}
+	if r.Unmounted || r.LoopDetached || !r.ImageRemoved {
+		return errors.New("teardown receipt lab flags are not the accept-loss route's (lab_fs_unmounted and loop_detached false, image_removed true)")
+	}
+	if mc.Loss.Image != l.Image || mc.Loss.DecisionSHA256 != l.DecisionSHA256 || r.LabArchive.NotArchived != l.Image ||
+		r.LabArchive.LossDecisionSHA256 != l.DecisionSHA256 || r.LabArchive.NotArchivedWhy != mc.Loss.NotArchived || mc.Loss.NotArchived == "" {
+		return errors.New("teardown receipt accept-loss record differs from the reviewed binding")
+	}
+	if rc.BootID != l.BootID || mc.BootID != l.BootID || r.HelperClose != l.HelperClose || !sameList(r.RunSSHDRecreated, l.RunSSHDRecreated) ||
+		!sameList(rc.RunningServicesAdded, l.RunningServicesAdded) {
+		return errors.New("teardown receipt boot, helper close, /run/sshd or unrelated services record differs from the reviewed accept-loss binding")
+	}
+	return nil
+}
+
+// sameList: equal element by element, in order (nil and empty alike).
+func sameList(a, b []string) bool {
+	return len(a) == len(b) && (len(a) == 0 || reflect.DeepEqual(a, b))
 }

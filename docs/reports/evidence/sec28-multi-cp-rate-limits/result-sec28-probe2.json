@@ -1,0 +1,860 @@
+{
+  "finished": "2026-12-05T00:11:34Z",
+  "outcomes": [
+    {
+      "name": "S1 login_address",
+      "class": "login_address",
+      "tier": "shared",
+      "topology": "one address, 30 sequential password logins with distinct unknown accounts, round-robin proxy",
+      "sent": 30,
+      "admitted": 10,
+      "refused": 20,
+      "other": {
+        "admitted_401_unauthorized": 10
+      },
+      "elapsed_s": 0.235523863,
+      "burst": 10,
+      "per_second": 1,
+      "bound_if_shared": 10.235523863,
+      "bound_if_per_process": 30.706571589,
+      "per_backend": {
+        "b1": {
+          "admitted": 3,
+          "refused": 7
+        },
+        "b2": {
+          "admitted": 4,
+          "refused": 6
+        },
+        "b3": {
+          "admitted": 3,
+          "refused": 7
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 10,
+          "p50": 26.009,
+          "p90": 26.77,
+          "p99": 28.959,
+          "max": 28.959
+        },
+        "refused": {
+          "n": 20,
+          "p50": 0.285,
+          "p90": 0.579,
+          "p99": 0.754,
+          "max": 0.754
+        }
+      },
+      "retry_after_values": {
+        "2": 20
+      },
+      "verdict": "shared: admitted within one budget",
+      "first_refusal_codes": [
+        "429 try_later",
+        "429 try_later",
+        "429 try_later"
+      ]
+    },
+    {
+      "name": "S2 login_account",
+      "class": "login_account",
+      "tier": "shared",
+      "topology": "one existing account, 30 sequential wrong-password logins, each from a new address, round-robin proxy",
+      "sent": 30,
+      "admitted": 6,
+      "refused": 24,
+      "other": {
+        "admitted_401_unauthorized": 6
+      },
+      "elapsed_s": 0.12914158,
+      "burst": 6,
+      "per_second": 0.1,
+      "bound_if_shared": 6.012914158,
+      "bound_if_per_process": 18.038742474,
+      "per_backend": {
+        "b1": {
+          "admitted": 2,
+          "refused": 8
+        },
+        "b2": {
+          "admitted": 2,
+          "refused": 8
+        },
+        "b3": {
+          "admitted": 2,
+          "refused": 8
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 6,
+          "p50": 14.762,
+          "p90": 15.308,
+          "p99": 15.308,
+          "max": 15.308
+        },
+        "refused": {
+          "n": 24,
+          "p50": 0.826,
+          "p90": 1.084,
+          "p99": 19.621,
+          "max": 19.621
+        }
+      },
+      "retry_after_values": {
+        "2": 24
+      },
+      "verdict": "shared: admitted within one budget",
+      "first_refusal_codes": [
+        "429 try_later",
+        "429 try_later",
+        "429 try_later"
+      ]
+    },
+    {
+      "name": "S2b login_account lockout",
+      "class": "login_account",
+      "tier": "shared",
+      "topology": "right password, fresh address, pinned to each backend, right after S2",
+      "sent": 3,
+      "admitted": 0,
+      "refused": 3,
+      "elapsed_s": 0.002259422,
+      "burst": 0,
+      "per_second": 0.1,
+      "bound_if_shared": 0.0002259422,
+      "bound_if_per_process": 0.0006778266000000001,
+      "per_backend": {
+        "b1": {
+          "refused": 1
+        },
+        "b2": {
+          "refused": 1
+        },
+        "b3": {
+          "refused": 1
+        }
+      },
+      "latency_ms": {
+        "refused": {
+          "n": 3,
+          "p50": 0.731,
+          "p90": 0.752,
+          "p99": 0.752,
+          "max": 0.752
+        }
+      },
+      "retry_after_values": {
+        "2": 3
+      },
+      "verdict": "shared: admitted within one budget",
+      "note": "bound = refill since the drain; documented cluster-wide account lockout",
+      "first_refusal_codes": [
+        "429 try_later",
+        "429 try_later",
+        "429 try_later"
+      ]
+    },
+    {
+      "name": "S4 redeem_address",
+      "class": "redeem_address",
+      "tier": "shared",
+      "topology": "one address, 30 sequential enrollment redeems with unknown tokens, round-robin proxy",
+      "sent": 30,
+      "admitted": 10,
+      "refused": 20,
+      "other": {
+        "admitted_403_unauthorized": 10
+      },
+      "elapsed_s": 0.009083216,
+      "burst": 10,
+      "per_second": 1,
+      "bound_if_shared": 10.009083216,
+      "bound_if_per_process": 30.027249648,
+      "per_backend": {
+        "b1": {
+          "admitted": 3,
+          "refused": 7
+        },
+        "b2": {
+          "admitted": 4,
+          "refused": 6
+        },
+        "b3": {
+          "admitted": 3,
+          "refused": 7
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 10,
+          "p50": 0.3,
+          "p90": 0.426,
+          "p99": 1.07,
+          "max": 1.07
+        },
+        "refused": {
+          "n": 20,
+          "p50": 0.228,
+          "p90": 0.297,
+          "p99": 0.307,
+          "max": 0.307
+        }
+      },
+      "retry_after_values": {
+        "2": 20
+      },
+      "verdict": "shared: admitted within one budget",
+      "first_refusal_codes": [
+        "429 try_later",
+        "429 try_later",
+        "429 try_later"
+      ]
+    },
+    {
+      "name": "S5 ticket_issue",
+      "class": "ticket_issue",
+      "tier": "shared",
+      "topology": "one admin, 150 enrollment-ticket issues, 6 concurrent, 3 addresses, round-robin proxy",
+      "sent": 150,
+      "admitted": 60,
+      "refused": 90,
+      "other": {
+        "admitted_200_": 60
+      },
+      "elapsed_s": 0.035150708,
+      "burst": 60,
+      "per_second": 1,
+      "bound_if_shared": 60.035150708,
+      "bound_if_per_process": 180.105452124,
+      "per_backend": {
+        "b1": {
+          "admitted": 20,
+          "refused": 30
+        },
+        "b2": {
+          "admitted": 20,
+          "refused": 30
+        },
+        "b3": {
+          "admitted": 20,
+          "refused": 30
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 60,
+          "p50": 2.033,
+          "p90": 4.94,
+          "p99": 9.376,
+          "max": 9.376
+        },
+        "refused": {
+          "n": 90,
+          "p50": 0.373,
+          "p90": 0.593,
+          "p99": 0.78,
+          "max": 0.78
+        }
+      },
+      "retry_after_values": {
+        "1": 90
+      },
+      "verdict": "shared: admitted within one budget",
+      "first_refusal_codes": [
+        "429 rate_limited:user",
+        "429 rate_limited:user",
+        "429 rate_limited:user"
+      ]
+    },
+    {
+      "name": "S6 project_mutation",
+      "class": "project_mutation",
+      "tier": "shared",
+      "topology": "one admin, 90 machine-create requests (invalid body: the route refuses after the charge), 6 concurrent, round-robin proxy",
+      "sent": 90,
+      "admitted": 30,
+      "refused": 60,
+      "other": {
+        "admitted_400_invalid_request": 30
+      },
+      "elapsed_s": 0.026132993,
+      "burst": 30,
+      "per_second": 0.5,
+      "bound_if_shared": 30.0130664965,
+      "bound_if_per_process": 90.03919948949999,
+      "per_backend": {
+        "b1": {
+          "admitted": 10,
+          "refused": 20
+        },
+        "b2": {
+          "admitted": 10,
+          "refused": 20
+        },
+        "b3": {
+          "admitted": 10,
+          "refused": 20
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 30,
+          "p50": 0.342,
+          "p90": 20.732,
+          "p99": 20.942,
+          "max": 20.942
+        },
+        "refused": {
+          "n": 60,
+          "p50": 0.351,
+          "p90": 0.483,
+          "p99": 0.741,
+          "max": 0.741
+        }
+      },
+      "retry_after_values": {
+        "1": 1,
+        "2": 59
+      },
+      "verdict": "shared: admitted within one budget",
+      "first_refusal_codes": [
+        "429 rate_limited:user",
+        "429 rate_limited:user",
+        "429 rate_limited:user"
+      ]
+    },
+    {
+      "name": "S3a restart login_account",
+      "class": "login_account",
+      "tier": "shared",
+      "topology": "backend 2 restarted (0.2 s); 3 wrong-password logins for the S2 account, fresh addresses, pinned to backend 2",
+      "sent": 3,
+      "admitted": 0,
+      "refused": 3,
+      "elapsed_s": 1.282708341,
+      "burst": 0,
+      "per_second": 0.1,
+      "bound_if_shared": 0.1282708341,
+      "bound_if_per_process": 0.3848125023,
+      "per_backend": {
+        "b2": {
+          "refused": 3
+        }
+      },
+      "latency_ms": {
+        "refused": {
+          "n": 3,
+          "p50": 0.908,
+          "p90": 2.436,
+          "p99": 2.436,
+          "max": 2.436
+        }
+      },
+      "retry_after_values": {
+        "2": 3
+      },
+      "verdict": "shared: admitted within one budget",
+      "note": "a fresh in-process budget alone would admit 6",
+      "first_refusal_codes": [
+        "429 try_later",
+        "429 try_later",
+        "429 try_later"
+      ]
+    },
+    {
+      "name": "S3b restart project_mutation",
+      "class": "project_mutation",
+      "tier": "shared",
+      "topology": "10 machine-create requests pinned to the restarted backend 2 after S6",
+      "sent": 10,
+      "admitted": 0,
+      "refused": 10,
+      "elapsed_s": 0.209996301,
+      "burst": 0,
+      "per_second": 0.5,
+      "bound_if_shared": 0.1049981505,
+      "bound_if_per_process": 0.3149944515,
+      "per_backend": {
+        "b2": {
+          "refused": 10
+        }
+      },
+      "latency_ms": {
+        "refused": {
+          "n": 10,
+          "p50": 0.851,
+          "p90": 1.17,
+          "p99": 1.226,
+          "max": 1.226
+        }
+      },
+      "retry_after_values": {
+        "2": 10
+      },
+      "verdict": "shared: admitted within one budget",
+      "note": "a fresh in-process budget alone would admit 10 of 10",
+      "first_refusal_codes": [
+        "429 rate_limited:user",
+        "429 rate_limited:user",
+        "429 rate_limited:user"
+      ]
+    },
+    {
+      "name": "S3c restart ticket_issue",
+      "class": "ticket_issue",
+      "tier": "shared",
+      "topology": "30 enrollment-ticket issues pinned to the restarted backend 2 after S5 (sequential)",
+      "sent": 30,
+      "admitted": 0,
+      "refused": 30,
+      "elapsed_s": 0.245649589,
+      "burst": 0,
+      "per_second": 1,
+      "bound_if_shared": 0.245649589,
+      "bound_if_per_process": 0.736948767,
+      "per_backend": {
+        "b2": {
+          "refused": 30
+        }
+      },
+      "latency_ms": {
+        "refused": {
+          "n": 30,
+          "p50": 0.758,
+          "p90": 0.802,
+          "p99": 0.963,
+          "max": 0.963
+        }
+      },
+      "retry_after_values": {
+        "1": 30
+      },
+      "verdict": "shared: admitted within one budget",
+      "note": "bound = refill since the S5 drain plus this run; a fresh in-process budget alone would admit 30 of 30",
+      "first_refusal_codes": [
+        "429 rate_limited:user",
+        "429 rate_limited:user",
+        "429 rate_limited:user"
+      ]
+    },
+    {
+      "name": "P1 client (anonymous, one address)",
+      "class": "client",
+      "tier": "per-process",
+      "topology": "one address, 900 cookieless GET /v1/projects (401 without database), 8 concurrent, round-robin proxy",
+      "sent": 900,
+      "admitted": 360,
+      "refused": 540,
+      "other": {
+        "admitted_401_unauthorized": 360
+      },
+      "elapsed_s": 0.024031726,
+      "burst": 120,
+      "per_second": 20,
+      "bound_if_shared": 120.48063452,
+      "bound_if_per_process": 361.44190356,
+      "per_backend": {
+        "b1": {
+          "admitted": 120,
+          "refused": 180
+        },
+        "b2": {
+          "admitted": 120,
+          "refused": 180
+        },
+        "b3": {
+          "admitted": 120,
+          "refused": 180
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 360,
+          "p50": 0.142,
+          "p90": 0.431,
+          "p99": 2.203,
+          "max": 2.758
+        },
+        "refused": {
+          "n": 540,
+          "p50": 0.135,
+          "p90": 0.323,
+          "p99": 0.766,
+          "max": 0.962
+        }
+      },
+      "retry_after_values": {
+        "1": 540
+      },
+      "verdict": "per-process: admitted more than one budget (as documented)",
+      "first_refusal_codes": [
+        "429 rate_limited:client",
+        "429 rate_limited:client",
+        "429 rate_limited:client"
+      ]
+    },
+    {
+      "name": "P2 anonymous_global",
+      "class": "anonymous_global",
+      "tier": "per-process",
+      "topology": "40 addresses, 6000 cookieless GET /v1/projects, 48 concurrent, round-robin proxy",
+      "sent": 6000,
+      "admitted": 1314,
+      "refused": 4686,
+      "other": {
+        "admitted_401_unauthorized": 1314
+      },
+      "elapsed_s": 0.212657856,
+      "burst": 400,
+      "per_second": 200,
+      "bound_if_shared": 442.53157120000003,
+      "bound_if_per_process": 1327.5947136,
+      "per_backend": {
+        "b1": {
+          "admitted": 438,
+          "refused": 1562
+        },
+        "b2": {
+          "admitted": 438,
+          "refused": 1562
+        },
+        "b3": {
+          "admitted": 438,
+          "refused": 1562
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 1314,
+          "p50": 1.445,
+          "p90": 4.567,
+          "p99": 27.37,
+          "max": 32.171
+        },
+        "refused": {
+          "n": 4686,
+          "p50": 0.87,
+          "p90": 2.131,
+          "p99": 8.461,
+          "max": 27.386
+        }
+      },
+      "retry_after_values": {
+        "1": 4686
+      },
+      "verdict": "per-process: admitted more than one budget (as documented)",
+      "note": "refusals counted are scope global; per-address client refusals are reported under other",
+      "first_refusal_codes": [
+        "429 rate_limited:global",
+        "429 rate_limited:global",
+        "429 rate_limited:global"
+      ]
+    },
+    {
+      "name": "P3 login global ceiling",
+      "class": "login_global",
+      "tier": "per-process",
+      "topology": "every attempt a new address and a new unknown account; 2 in flight per backend for 4 s (below the Argon2 cap, so every 429 is the throttle)",
+      "sent": 11296,
+      "admitted": 297,
+      "refused": 10999,
+      "other": {
+        "admitted_401_unauthorized": 297
+      },
+      "elapsed_s": 4.000497693,
+      "burst": 60,
+      "per_second": 10,
+      "bound_if_shared": 100.00497693,
+      "bound_if_per_process": 300.01493079,
+      "per_backend": {
+        "b1": {
+          "admitted": 99,
+          "refused": 3743
+        },
+        "b2": {
+          "admitted": 99,
+          "refused": 3615
+        },
+        "b3": {
+          "admitted": 99,
+          "refused": 3641
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 297,
+          "p50": 20.88,
+          "p90": 58.467,
+          "p99": 64.763,
+          "max": 72.961
+        },
+        "refused": {
+          "n": 10999,
+          "p50": 0.996,
+          "p90": 1.634,
+          "p99": 18.763,
+          "max": 38.806
+        }
+      },
+      "retry_after_values": {
+        "2": 10999
+      },
+      "verdict": "per-process: admitted more than one budget (as documented)",
+      "note": "admitted attempts each cost one Argon2 derivation",
+      "first_refusal_codes": [
+        "429 try_later",
+        "429 try_later",
+        "429 try_later"
+      ]
+    },
+    {
+      "name": "P6 redeem global ceiling",
+      "class": "redeem_global",
+      "tier": "per-process",
+      "topology": "240 enrollment redeems with unknown tokens, each from a new address, 6 concurrent, round-robin proxy",
+      "sent": 240,
+      "admitted": 60,
+      "refused": 180,
+      "other": {
+        "admitted_403_unauthorized": 60
+      },
+      "elapsed_s": 0.039868466,
+      "burst": 20,
+      "per_second": 2,
+      "bound_if_shared": 20.079736932,
+      "bound_if_per_process": 60.239210795999995,
+      "per_backend": {
+        "b1": {
+          "admitted": 20,
+          "refused": 60
+        },
+        "b2": {
+          "admitted": 20,
+          "refused": 60
+        },
+        "b3": {
+          "admitted": 20,
+          "refused": 60
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 60,
+          "p50": 0.992,
+          "p90": 1.393,
+          "p99": 1.926,
+          "max": 1.926
+        },
+        "refused": {
+          "n": 180,
+          "p50": 0.914,
+          "p90": 1.136,
+          "p99": 1.395,
+          "max": 1.428
+        }
+      },
+      "retry_after_values": {
+        "2": 180
+      },
+      "verdict": "per-process: admitted more than one budget (as documented)",
+      "first_refusal_codes": [
+        "429 try_later",
+        "429 try_later",
+        "429 try_later"
+      ]
+    },
+    {
+      "name": "P4 user (one session)",
+      "class": "user",
+      "tier": "per-process",
+      "topology": "one admin session, 1200 GET /v1/session, 4 addresses, 8 concurrent, round-robin proxy",
+      "sent": 1200,
+      "admitted": 363,
+      "refused": 837,
+      "other": {
+        "admitted_200_": 363
+      },
+      "elapsed_s": 0.029449152,
+      "burst": 120,
+      "per_second": 40,
+      "bound_if_shared": 121.17796608,
+      "bound_if_per_process": 363.53389824,
+      "per_backend": {
+        "b1": {
+          "admitted": 121,
+          "refused": 279
+        },
+        "b2": {
+          "admitted": 121,
+          "refused": 279
+        },
+        "b3": {
+          "admitted": 121,
+          "refused": 279
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 363,
+          "p50": 0.216,
+          "p90": 0.382,
+          "p99": 1.91,
+          "max": 4.835
+        },
+        "refused": {
+          "n": 837,
+          "p50": 0.135,
+          "p90": 0.187,
+          "p99": 0.248,
+          "max": 0.267
+        }
+      },
+      "retry_after_values": {
+        "1": 837
+      },
+      "verdict": "per-process: admitted more than one budget (as documented)",
+      "first_refusal_codes": [
+        "429 rate_limited:user",
+        "429 rate_limited:user",
+        "429 rate_limited:user"
+      ]
+    },
+    {
+      "name": "P5 node (one node certificate)",
+      "class": "node",
+      "tier": "per-process",
+      "topology": "one enrolled node, 2400 mTLS POST /v1/nodes/commands/lifecycle-priority (malformed body, 400 after the charge), direct round-robin over the backends, 12 concurrent",
+      "sent": 2400,
+      "admitted": 603,
+      "refused": 1797,
+      "other": {
+        "admitted_400_invalid_request": 603
+      },
+      "elapsed_s": 0.022946588,
+      "burst": 200,
+      "per_second": 50,
+      "bound_if_shared": 201.1473294,
+      "bound_if_per_process": 603.4419882,
+      "per_backend": {
+        "b1": {
+          "admitted": 201,
+          "refused": 599
+        },
+        "b2": {
+          "admitted": 201,
+          "refused": 599
+        },
+        "b3": {
+          "admitted": 201,
+          "refused": 599
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 603,
+          "p50": 0.09,
+          "p90": 0.344,
+          "p99": 1.597,
+          "max": 2.053
+        },
+        "refused": {
+          "n": 1797,
+          "p50": 0.078,
+          "p90": 0.118,
+          "p99": 0.178,
+          "max": 0.312
+        }
+      },
+      "retry_after_values": {
+        "1": 1797
+      },
+      "verdict": "per-process: admitted more than one budget (as documented)",
+      "first_refusal_codes": [
+        "429 rate_limited:node",
+        "429 rate_limited:node",
+        "429 rate_limited:node"
+      ]
+    },
+    {
+      "name": "S8 ticket_issue, backend 1 (burst 60)",
+      "class": "ticket_issue",
+      "tier": "shared",
+      "topology": "backend 3 of 3 configured with ticket_issue burst 600 (others 60); 100 tickets pinned to it after the cell was drained; this run pinned to backend 1",
+      "sent": 100,
+      "admitted": 0,
+      "refused": 100,
+      "elapsed_s": 0.018700653,
+      "burst": 0,
+      "per_second": 1,
+      "bound_if_shared": 0.018700653,
+      "bound_if_per_process": 0.05610195900000001,
+      "per_backend": {
+        "b1": {
+          "refused": 100
+        }
+      },
+      "latency_ms": {
+        "refused": {
+          "n": 100,
+          "p50": 0.709,
+          "p90": 0.879,
+          "p99": 0.977,
+          "max": 1.035
+        }
+      },
+      "retry_after_values": {
+        "1": 100
+      },
+      "verdict": "shared: admitted within one budget",
+      "note": "documented: the shared limits must be equal in every process; each process charges the cell with its own configured rate",
+      "first_refusal_codes": [
+        "429 rate_limited:user",
+        "429 rate_limited:user",
+        "429 rate_limited:user"
+      ]
+    },
+    {
+      "name": "S8 ticket_issue, backend 3 (burst 600)",
+      "class": "ticket_issue",
+      "tier": "shared",
+      "topology": "backend 3 of 3 configured with ticket_issue burst 600 (others 60); 100 tickets pinned to it after the cell was drained; this run pinned to backend 3",
+      "sent": 100,
+      "admitted": 100,
+      "refused": 0,
+      "other": {
+        "admitted_200_": 100
+      },
+      "elapsed_s": 0.049582752,
+      "burst": 0,
+      "per_second": 1,
+      "bound_if_shared": 0.049582752,
+      "bound_if_per_process": 0.148748256,
+      "per_backend": {
+        "b3": {
+          "admitted": 100
+        }
+      },
+      "latency_ms": {
+        "admitted": {
+          "n": 100,
+          "p50": 1.466,
+          "p90": 1.959,
+          "p99": 11.079,
+          "max": 12.102
+        }
+      },
+      "verdict": "mismatch: the process with the larger configured burst admits against the drained cell (documented requirement, not detected at startup)",
+      "note": "documented: the shared limits must be equal in every process; each process charges the cell with its own configured rate"
+    }
+  ],
+  "postgres": "16.16 (Debian 16.16-1.pgdg13+1)",
+  "processes": 3,
+  "request_limit_cells_by_class": {
+    "2": 1,
+    "4": 1,
+    "5": 1
+  }
+}

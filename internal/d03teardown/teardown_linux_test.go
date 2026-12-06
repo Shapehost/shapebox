@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/idleexit"
 )
 
 // ---------- fake host ----------
@@ -34,9 +36,13 @@ type fakeHost struct {
 	workspaceErr  error
 	account       AccountState
 	running       []string
-	stops         map[string]int
-	recovers      int
-	reloads       int
+	// exits are the ServiceExit observations of unrelated services
+	// (none: the unit is unknown); exitReads records every read.
+	exits     map[string]idleexit.Observation
+	exitReads []string
+	stops     map[string]int
+	recovers  int
+	reloads   int
 }
 
 var before = json.RawMessage(`{"boot_id":"` + BootID + `","values":{"ip_forward":0}}`)
@@ -115,6 +121,13 @@ func remove(s []string, v string) []string {
 }
 func (h *fakeHost) RunningServices(context.Context) ([]string, error) {
 	return append([]string(nil), h.running...), nil
+}
+func (h *fakeHost) ServiceExit(_ context.Context, name string) (idleexit.Observation, error) {
+	h.exitReads = append(h.exitReads, name)
+	if o, ok := h.exits[name]; ok {
+		return o, nil
+	}
+	return idleexit.Observation{}, errors.New("systemctl show " + name + " failed: unit unknown")
 }
 func (h *fakeHost) Self() int { return 4000 }
 func (h *fakeHost) Processes() ([]Process, error) {

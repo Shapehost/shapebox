@@ -80,22 +80,30 @@ read-only.
 | `agents_cloud_capacity_allocatable` | gauge | `resource` (vcpu, memory_mib, disk_mib); summed over non-revoked nodes that are not in maintenance |
 | `agents_cloud_capacity_reserved` | gauge | `resource`; uses the same accounting as admission (`usageWhere`), summed over all nodes |
 | `agents_cloud_capacity_reserved_machines` | gauge | — |
-| `agents_cloud_outbox_pending_events` | gauge | — |
-| `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | — |
-| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, metrics_snapshot) |
+| `agents_cloud_outbox_pending_events` | gauge | —: rows with `delivered_at` unset, which is almost every row ever written (see below) |
+| `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | —: age of the oldest such row, about the age of the installation |
+| `agents_cloud_database_table_bytes` | gauge | `table` (outbox_events, machine_runtime_observations, other): `pg_total_relation_size` of the table, with its indexes and TOAST (OPS-12) |
+| `agents_cloud_database_table_rows_estimated` | gauge | `table`: planner row estimate `pg_class.reltuples`; absent before the table's first `ANALYZE` |
+| `agents_cloud_database_table_stats_age_seconds` | gauge | `table`: seconds since the last `ANALYZE` or autoanalyze, so the age of the estimate; absent when never analyzed |
+| `agents_cloud_outbox_alert_table_bytes` | gauge | —: the configured `outbox_alert_table_bytes`; NaN while unset, so `AgentsCloudOutboxTableLarge` is off |
+| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, session_record_retention, metrics_snapshot) |
 | `agents_cloud_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
 | `agents_cloud_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
 | `agents_cloud_build_info` | gauge | `component`, `version`, `revision`, `go_version` |
 | `agents_cloud_http_streams_active` | gauge | `route_class` (events, websocket): open SSE/WebSocket sessions |
 | `agents_cloud_operation_step_duration_seconds` | histogram | `op_class` (create, start, stop, delete, suspend, resume, restore, checkpoint_transition, checkpoint_maintenance, snapshot_create, snapshot_delete, publication, admin, other), `step` (queue, progress, execute, direct, total), `outcome` (running, succeeded, failed, canceled) |
 | `agents_cloud_machines` | gauge | `state`: closed list of observed states (`machines.MachineStates`) plus `other` |
-| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states |
+| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states. `suspend_recovery_required` (migration 0091) is a failed suspend the probe found cannot be aborted; it is held (CKP-105, alert `AgentsCloudCheckpointSuspendRecoveryRequired`) |
 | `agents_cloud_snapshots` | gauge | `state`: capturing, ready, deleting, deleted |
 | `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
 | `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
 | `agents_cloud_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
-| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch; with `publication_collector_holders` "enforce" also no_collector_holder, collector_not_holder, collector_role_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `agents_cloud_publication_credential_rotation_due` | gauge | —: publication credential holder rows of revoked nodes whose bucket credential is not recorded as rotated ([rotation report](operator/publications.md#credential-rotation-report)); report only, no alert |
 | `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
+| `agents_cloud_publication_restore_failures_terminal_recent` | gauge | `class` (integrity_mismatch, store_missing, other): publication restores that turned terminal in the last hour, at the fifth counted import failure ([SNP-56](security/findings-register.md#snp-56), migration 0089) |
+| `agents_cloud_publication_restore_terminal_unreleased` | gauge | —: terminal publication restores whose automatic abort is neither released nor superseded |
+| `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` | gauge | —: age of the oldest of those, from its terminal report; 0 when none |
 | `agents_cloud_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
 | `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
 | `agents_cloud_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
@@ -109,10 +117,16 @@ read-only.
 | `agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds` | gauge | —: Unix time changed preview TLS files were last refused (the previous pair stays served); 0 when none since startup, NaN without the preview gateway |
 | `agents_cloud_preview_certificate_reload_failing` | gauge | —: 1 while the preview TLS files on disk differ from the served pair and fail a startup check, else 0; NaN without the preview gateway |
 | `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
+| `agents_cloud_release_security_epoch` | gauge | —: the release security epoch compiled into this control plane (REL-05, `internal/securityepoch`) |
+| `agents_cloud_release_security_floor` | gauge | —: the control plane's release security floor (migration 0083) as of the last snapshot; it rises at start to the compiled epoch and never falls (REL-05 A3, report only) |
+| `agents_cloud_nodes_security_epoch` | gauge | `state` (at_or_above_floor, below_floor, unknown): non-revoked nodes by the epoch in their optional `security_epoch` heartbeat report against the control-plane floor; no report (a REV_S3-era agent) or one that does not parse is `unknown` |
+| `agents_cloud_nodes_below_security_floor` | gauge | —: non-revoked nodes below the control-plane floor, counting `unknown` as epoch 0 (so below any floor of 1 or more). Report only: nothing refuses such a node (REL-05 design §6 Q3) |
 | `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
 | `agents_cloud_database_read_only` | gauge | —: 1 when the snapshot session found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails; the `/readyz` condition), else 0; 0 before the first snapshot. The snapshot itself is read-only and keeps succeeding then |
 | `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
 | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
+| `agents_cloud_checkpoint_suspending_oldest_age_seconds` | gauge | —: age of the oldest checkpoint still `suspending`, from its admission; 0 when none. A suspend grant lasts at most 30 s (CKP-105) |
+| `agents_cloud_checkpoint_suspend_failures_recorded` | gauge | —: `suspending` checkpoints with a recorded typed suspend failure (`suspend-failure`, migration 0087): the suspend can no longer succeed and stays held (CKP-105) |
 | `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
@@ -124,9 +138,23 @@ How to read some of these:
   with table size: about 49 ms at 1M operations on the lab host (84 ms
   without the index). That is acceptable at 30s intervals; operation-history
   retention is decision D-06 (OPS-14).
-- **Outbox backlog:** no outbox dispatcher runs in the shipped binaries yet,
-  so this backlog grows over time. That is the backlog metric working, not a
-  fault in it.
+- **Outbox "pending" is not a queue backlog.** `outbox_events` is the
+  operation event history the events API replays, the store of each
+  operation's original node command, and a log of `machine.runtime_observed`
+  rows that nothing reads ([OPS-12 design](design/outbox-retention.md) §1).
+  No production code claims or acknowledges rows, so almost every row ever
+  written counts as pending, and the oldest pending age is about the age of
+  the installation. Rising values are expected and are not a fault. A row's
+  `delivered_at` does not mean it can be pruned. The count visits every
+  pending row, so its cost grows with the table. For size, use
+  `agents_cloud_database_table_bytes` (below).
+- **Table size** (`agents_cloud_database_table_*`) is read from the
+  PostgreSQL catalog at constant cost for the two tables that grow without
+  bound: `outbox_events` and `machine_runtime_observations` (one row per
+  runtime report, at most about 2,880 rows a day per running machine). The
+  row count is the planner estimate (`pg_class.reltuples`), absent before the
+  first `ANALYZE`, and `..._stats_age_seconds` says how old that estimate is.
+  Nothing prunes either table yet (OPS-12, OPS-14).
 - **Reserved vs. allocatable:** reserved capacity on maintenance or revoked
   nodes still counts as reserved, so reserved can exceed allocatable.
 - **Holds** follow admission accounting (`usageWhere`) table by table. The
@@ -492,6 +520,7 @@ not tuned on an installed system.
 | Control plane down; migration drift (refused start) | [`AgentsCloudControlPlaneDown`](runbooks/alerts.md#agentscloudcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
 | PostgreSQL unreachable | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
 | PostgreSQL read-only (OPS-07 condition) | [`AgentsCloudDatabaseReadOnly`](runbooks/alerts.md#agentsclouddatabasereadonly) | `agents_cloud_database_read_only` (CP) | = 1 for 2m | critical |
+| Outbox table size (OPS-12, opt-in) | [`AgentsCloudOutboxTableLarge`](runbooks/alerts.md#agentscloudoutboxtablelarge) | `agents_cloud_database_table_bytes{table="outbox_events"}` vs `agents_cloud_outbox_alert_table_bytes` (CP) | above the configured `outbox_alert_table_bytes` for 1h; never while unset (no default) | warning |
 | | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | > 2 in 15m (30 s loops), for 5m | warning |
 | API 5xx rate | [`AgentsCloudAPIErrorRateHigh`](runbooks/alerts.md#agentscloudapierrorratehigh) | `agents_cloud_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
 | | `AgentsCloudAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
@@ -502,7 +531,7 @@ not tuned on an installed system.
 | Node revoked | [`AgentsCloudFleetNodeRevoked`](runbooks/alerts.md#agentscloudfleetnoderevoked) | `agents_cloud_nodes{state="Revoked"}` (CP) | increased in 15m | warning |
 | Certificate expiry (M-B run 2) | [`AgentsCloudFleetNodeCertificateExpiring`](runbooks/alerts.md#agentscloudfleetnodecertificateexpiring) | `agents_cloud_nodes_certificate_min_remaining_seconds` (CP) | < 600 s for 2m (renewal starts at 900 s) | critical |
 | | [`AgentsCloudNodeCertificateExpiring`](runbooks/alerts.md#agentscloudnodecertificateexpiring) | `agents_cloud_node_certificate_expiry_seconds` (node) | < 600 s for 2m | critical |
-| Node CA expiry (OPS-05 K0: the one-year CA cliff) | [`AgentsCloudNodeCAExpiring`](runbooks/alerts.md#agentscloudnodecaexpiring) | `agents_cloud_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
+| Node CA expiry (OPS-05 K0: the CA cliff, three years by default, one year for CAs made before K3) | [`AgentsCloudNodeCAExpiring`](runbooks/alerts.md#agentscloudnodecaexpiring) | `agents_cloud_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
 | | `AgentsCloudNodeCAExpiryCritical` (same section) | same | < 14 days for 10m | critical |
 | | [`AgentsCloudNodeCACannotIssue`](runbooks/alerts.md#agentscloudnodecacannotissue) | `agents_cloud_node_ca_can_issue_node_certificate` (CP) | = 0 for 1m | critical |
 | Preview certificate expiry (SEC-74) | [`AgentsCloudPreviewCertificateExpiring`](runbooks/alerts.md#agentscloudpreviewcertificateexpiring) | `agents_cloud_preview_certificate_remaining_seconds` (CP) | < 21 days for 10m | warning |
@@ -515,6 +544,8 @@ not tuned on an installed system.
 | Helper probe rejections, resume failures (CKP-12) | [`AgentsCloudCheckpointResumeFailed`](runbooks/alerts.md#agentscloudcheckpointresumefailed) | `agents_cloud_checkpoint_resume_failures_recent` (CP) | > 0 | warning |
 | | `AgentsCloudNodeCheckpointResumeFailed` (same section) | `agents_cloud_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}` (node) | any in 1h | warning |
 | | [`AgentsCloudMachinesNeedRecovery`](runbooks/alerts.md#agentscloudmachinesneedrecovery) | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` (CP) | > 0 for 10m | warning |
+| Stuck suspend (CKP-105) | [`AgentsCloudCheckpointSuspendUnsettled`](runbooks/alerts.md#agentscloudcheckpointsuspendunsettled) | `agents_cloud_checkpoint_suspending_oldest_age_seconds` (CP) | > 5 min | warning |
+| | [`AgentsCloudCheckpointSuspendRecoveryRequired`](runbooks/alerts.md#agentscloudcheckpointsuspendrecoveryrequired) | `agents_cloud_checkpoints{state="suspend_recovery_required"}` (CP) | > 0 for 1m | warning |
 | Stuck retirement (CKP-103) | [`AgentsCloudCheckpointRetirementStuck`](runbooks/alerts.md#agentscloudcheckpointretirementstuck) | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
 | Holds on revoked nodes (CKP-104) | [`AgentsCloudRevokedNodeHoldsCharged`](runbooks/alerts.md#agentscloudrevokednodeholdscharged) | `agents_cloud_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
 | Reservations near capacity | [`AgentsCloudCapacityDiskNearlyFull`](runbooks/alerts.md#agentscloudcapacitydisknearlyfull) | `agents_cloud_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |
@@ -525,6 +556,8 @@ not tuned on an installed system.
 | Helper fd leak (OPS-10) | [`AgentsCloudNodeHelperFDsNearLimit`](runbooks/alerts.md#agentscloudnodehelperfdsnearlimit) | `agents_cloud_node_helper_open_fds` / `_max_fds` (node, from the helper poll) | > 90 % for 10m | warning |
 | Worker failures | [`AgentsCloudNodeWorkerErrors`](runbooks/alerts.md#agentscloudnodeworkererrors) | `agents_cloud_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
 | Publications | [`AgentsCloudPublicationTombstonesStranded`](runbooks/alerts.md#agentscloudpublicationtombstonesstranded), [`AgentsCloudPublicationCancellationsRefused`](runbooks/alerts.md#agentscloudpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
+| | [`AgentsCloudPublicationRestoreFailedTerminally`](runbooks/alerts.md#agentscloudpublicationrestorefailedterminally) | `agents_cloud_publication_restore_failures_terminal_recent` (CP) | > 0 for 1m | warning |
+| | [`AgentsCloudPublicationRestoreReleaseStuck`](runbooks/alerts.md#agentscloudpublicationrestorereleasestuck) | `agents_cloud_publication_restore_terminal_unreleased_oldest_age_seconds` (CP) | > 30 min for 5m | warning |
 | | [`AgentsCloudNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#agentscloudnodepublicationjournal) | `agents_cloud_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
 | | [`AgentsCloudNodePublicationBucketVersioningNotEnabled`, `…ObjectLockAbsent`, `…ProtectionUnknown`](runbooks/alerts.md#agentscloudnodepublicationbucketprotection) | `agents_cloud_node_publication_bucket_protection` (node, opt-in) | `versioning` or `object_lock` = 0 for 15m; -1 for 2h | warning |
 | Metrics bug | [`AgentsCloudControlPlaneMetricsRefused`, `AgentsCloudNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `agents_cloud_metrics_series_refused_total` (both) | any in 1h | warning |

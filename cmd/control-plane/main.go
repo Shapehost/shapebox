@@ -35,9 +35,9 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previewgateway"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/securityepoch"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
-	"github.com/ccycv/agents-cloud/migrations"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -91,28 +91,39 @@ func run() error {
 		}
 		restored = &receipt
 	}
+	// INS-41: wait a bounded time for a database that is still starting (for
+	// example a co-located PostgreSQL after a host reset) before migrating.
+	err = newDatabaseWaiter(db.PingContext, os.Stderr).wait(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if err = db.PingContext(ctx); err == nil && restored != nil {
+	if err == nil && restored != nil {
 		if restored.CheckDatabase(ctx, db) != nil {
 			cancel()
 			return errors.New("restored installation database does not match its receipt")
 		}
 	}
+	if err != nil {
+		cancel()
+		return errors.New("database initialization failed")
+	}
+	// REL-05 A3: the floor check runs in the migration transaction. A start
+	// below the floor is logged, not refused (report only). With the SEC-07
+	// role split the control plane does not migrate (vmctl db migrate does)
+	// and checks its runtime role instead.
+	floor, err := prepareDatabase(ctx, cfg, db, securityepoch.Current, os.Stderr)
+	var recorder audit.Recorder
 	if err == nil {
-		err = migrations.Apply(ctx, db)
-		if errors.Is(err, context.DeadlineExceeded) {
-			// OPS-14/17: a migration that builds indexes on large tables can
-			// pass the deadline; its transaction rolls back.
-			cancel()
-			return errors.New("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
-		}
+		recorder, err = auditRecorder(ctx, cfg, db)
 	}
 	cancel()
 	if err != nil {
-		return errors.New("database initialization failed")
+		return databaseStartError(err)
 	}
-	// SEC-07: the audit chain head lock timeout; zero sets none (Q11).
-	audit.Configure(audit.Recorder{LockTimeout: time.Duration(cfg.AuditHeadLockTimeoutMS) * time.Millisecond})
+	if m := floor.Message(); m != "" {
+		fmt.Fprintln(os.Stderr, m)
+	}
+	// SEC-07: the audit chain head lock timeout (zero sets none, Q11) and
+	// the schema of the audit tables (SEC-91).
+	audit.Configure(recorder)
 	var nodeStore *enrollment.Store
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string
@@ -187,6 +198,12 @@ func run() error {
 	if err != nil {
 		return errors.New("invalid retired execution verification keys")
 	}
+	if err = machineStore.SetSessionRecordRetention(time.Duration(cfg.SessionRecordRetentionSeconds) * time.Second); err != nil {
+		return errors.New("session record retention is invalid")
+	}
+	if err = machineStore.SetPublicationCollectorHolders(cfg.PublicationCollectorHolders); err != nil {
+		return errors.New("invalid publication collector holders mode")
+	}
 	if err = machineStore.SetExecJobMaxRuntime(time.Duration(cfg.ExecJobMaxRuntimeSeconds) * time.Second); err != nil {
 		return errors.New("invalid exec job maximum runtime")
 	}
@@ -245,6 +262,7 @@ func run() error {
 			return errors.New("metrics initialization failed")
 		}
 		handler = observability.http.Wrap(handler)
+		observability.setOutboxAlertTableBytes(cfg.OutboxAlertTableBytes)
 	}
 	reportAuthority(os.Stderr, observability, authority, time.Now())
 	if observability != nil && nodeStore != nil {
@@ -427,6 +445,16 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 		observe("idle_reconcile", start, idleErr != nil && ctx.Err() == nil)
 		if idleErr != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Idle reconciliation deferred")
+		}
+		// BRW-05: end deleted machines' records and prune ended ones past
+		// the retention window into tombstones.
+		start = time.Now()
+		retainBatch, retainCancel := context.WithTimeout(ctx, 5*time.Second)
+		_, retainErr := store.RetainSessionRecords(retainBatch, 256)
+		retainCancel()
+		observe("session_record_retention", start, retainErr != nil && ctx.Err() == nil)
+		if retainErr != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Session record retention deferred")
 		}
 		select {
 		case <-ctx.Done():

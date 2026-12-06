@@ -626,18 +626,16 @@ func (c *Client) readCheckpointInventory(pruneCompleted bool) (map[string]checkp
 }
 func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool) (map[string]checkpointState, error) {
 	out := map[string]checkpointState{}
-	dir := filepath.Join(c.cfg.StateDirectory, "checkpoints")
-	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
+	// The journal is read by descriptor beneath the pinned state directory
+	// (SEC-86).
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "checkpoints"))
+	if os.IsNotExist(e) {
 		return out, nil
 	} else if e != nil {
 		return nil, e
 	}
-	f, e := os.Open(dir)
-	if e != nil {
-		return nil, e
-	}
-	entries, e := f.ReadDir(4097)
-	f.Close()
+	defer dir.Close()
+	entries, e := dir.ReadDir(4097)
 	if (e != nil && !errors.Is(e, io.EOF)) || len(entries) > 4096 {
 		return nil, errors.New("checkpoint inventory bound")
 	}
@@ -646,8 +644,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 	node := c.state.NodeID
 	c.mu.Unlock()
 	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		raw, e := readCheckpointState(path)
+		raw, e := readCheckpointStateAt(dir, entry.Name())
 		if e != nil {
 			return nil, e
 		}
@@ -655,7 +652,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 			if !removePending {
 				return nil, errors.New("incomplete checkpoint journal requires explicit reconciliation")
 			}
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
 			continue
@@ -669,10 +666,10 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 			return nil, errors.New("checkpoint node changed")
 		}
 		if pruneCompleted && s.Completed {
-			if e = os.Remove(path); e != nil {
+			if e = unlinkJournalAt(dir, entry.Name()); e != nil {
 				return nil, e
 			}
-			if e = syncQualificationDir(dir); e != nil {
+			if e = dir.Sync(); e != nil {
 				return nil, e
 			}
 			continue
@@ -690,7 +687,7 @@ func (c *Client) readCheckpointInventoryMode(pruneCompleted, removePending bool)
 	if len(out) > 2048 {
 		return nil, errors.New("checkpoint retention bound")
 	}
-	return out, syncQualificationDir(dir)
+	return out, dir.Sync()
 }
 func checkpointAssigned(o machines.CheckpointOperation) (checkpointState, error) {
 	s := checkpointState{Version: 1, CheckpointID: o.ID}
@@ -800,10 +797,26 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 	if s.Completed {
 		return nil
 	}
+	// CKP-105 follow-up S1: the helper said this suspend can never succeed
+	// (a failure after its intent, or intent_retained). No authorize request
+	// and no suspend call follow; only an unsettled CP report is retried. The
+	// read-only receipt lookup below still runs first: a receipt write whose
+	// directory sync failed (stage "receipt") can leave a complete receipt
+	// that the lookup adopts.
+	var retained *suspendFailureRecord
+	if s.Phase == "suspend" && s.result() == nil {
+		var e error
+		if retained, e = c.readSuspendFailure(s); e != nil {
+			return e
+		}
+	}
 	c.mu.Lock()
 	r, socket := c.checkpointRuntime, c.cfg.HelperSocket
 	c.mu.Unlock()
 	if socket == "" {
+		if retained != nil {
+			return c.settleRetainedSuspend(ctx, s, *retained)
+		}
 		return errors.New("checkpoint helper unavailable")
 	}
 	if s.result() == nil {
@@ -862,10 +875,16 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 
 		case "suspend":
 			if r.SuspendLookup == nil {
+				if retained != nil {
+					return c.settleRetainedSuspend(ctx, s, *retained)
+				}
 				return errors.New("checkpoint lookup unavailable")
 			}
 			v, found, e := r.SuspendLookup(ctx, socket, *s.Suspend)
 			if e != nil {
+				if retained != nil {
+					return c.settleRetainedSuspend(ctx, s, *retained)
+				}
 				return e
 			}
 			if found {
@@ -890,6 +909,9 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 				return e
 			}
 		}
+	}
+	if s.result() == nil && retained != nil {
+		return c.settleRetainedSuspend(ctx, s, *retained)
 	}
 	if s.result() == nil {
 		// CKP-22: no new RAM-checkpoint resume on an unsanctioned host stack.
@@ -975,6 +997,13 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 			}
 			v, e := r.Suspend(ctx, socket, *s.Suspend, auth.Grant)
 			if e != nil {
+				// CKP-105 follow-up S1: journal the typed cause; a cause
+				// that leaves the intent retained is recorded and reported
+				// once, and ends this suspend's retries. The delivery still
+				// fails with the original error.
+				if _, ne := c.noteCheckpointSuspendFailure(ctx, s, e); ne != nil {
+					return errors.Join(e, ne)
+				}
 				return e
 			}
 			s.SuspendResult = &v
@@ -1098,6 +1127,9 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	// A durable validated CP ACK makes these local phase caches disposable.
 	// Authoritative helper receipts still recover exact re-delivery without mutation.
 	if e := c.compactCheckpointRecords(records, func(s checkpointState) bool { return s.Completed }); e != nil {
+		return e
+	}
+	if e := c.pruneSuspendFailures(records); e != nil {
 		return e
 	}
 

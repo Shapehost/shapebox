@@ -1,0 +1,181 @@
+{
+  "pass": true,
+  "run_id": "fixture-L0-t1",
+  "started": "2026-12-10T09:00:00.123456789Z",
+  "finished": "2026-12-10T09:32:10Z",
+  "steady_seconds": 1800,
+  "actions": [
+    {
+      "action": "create",
+      "count": 40,
+      "failures": 0,
+      "p50_seconds": 10.033,
+      "p90_seconds": 20.067,
+      "p99_seconds": 30.1,
+      "max_seconds": 30.6
+    },
+    {
+      "action": "delete",
+      "count": 20,
+      "failures": 0,
+      "p50_seconds": 0.4,
+      "p90_seconds": 0.8,
+      "p99_seconds": 1.2,
+      "max_seconds": 1.7
+    },
+    {
+      "action": "resume",
+      "count": 18,
+      "failures": 0,
+      "p50_seconds": 2.8,
+      "p90_seconds": 5.6,
+      "p99_seconds": 8.4,
+      "max_seconds": 8.9
+    },
+    {
+      "action": "start",
+      "count": 15,
+      "failures": 0,
+      "p50_seconds": 3.0,
+      "p90_seconds": 6.0,
+      "p99_seconds": 9.0,
+      "max_seconds": 9.5
+    },
+    {
+      "action": "stop",
+      "count": 15,
+      "failures": 0,
+      "p50_seconds": 0.667,
+      "p90_seconds": 1.333,
+      "p99_seconds": 2.0,
+      "max_seconds": 2.5
+    },
+    {
+      "action": "suspend",
+      "count": 18,
+      "failures": 0,
+      "p50_seconds": 2.067,
+      "p90_seconds": 4.133,
+      "p99_seconds": 6.2,
+      "max_seconds": 6.7
+    }
+  ],
+  "latencies": [
+    {
+      "target": "control-plane",
+      "family": "agents_cloud_http_request_duration_seconds",
+      "labels": {
+        "route_class": "auth"
+      },
+      "count": 500,
+      "mean_seconds": 0.02,
+      "p50_seconds": 0.02,
+      "p90_seconds": 0.04,
+      "p99_seconds": 0.08
+    },
+    {
+      "target": "control-plane",
+      "family": "agents_cloud_http_request_duration_seconds",
+      "labels": {
+        "route_class": "project"
+      },
+      "count": 500,
+      "mean_seconds": 0.1,
+      "p50_seconds": 0.1,
+      "p90_seconds": 0.2,
+      "p99_seconds": 0.4
+    },
+    {
+      "target": "control-plane",
+      "family": "agents_cloud_operation_step_duration_seconds",
+      "labels": {
+        "op_class": "create",
+        "step": "total"
+      },
+      "count": 40,
+      "mean_seconds": 5,
+      "p50_seconds": 5,
+      "p90_seconds": 10,
+      "p99_seconds": 25
+    }
+  ],
+  "capacity": {
+    "peak_reserved_machines": 1,
+    "peak_reserved": {
+      "vcpu": 2
+    },
+    "allocatable_at_peak": {
+      "vcpu": 24
+    },
+    "peak_running_machines": 1,
+    "peak_holds": {},
+    "min_filesystem_free_bytes": {
+      "node-1/runtime": 50000000000.0
+    },
+    "peak_helper_pids": {
+      "node-1": 12
+    },
+    "peak_helper_memory_bytes": {
+      "node-1": 540000000.0
+    },
+    "peak_active_sessions": {},
+    "artifact_bytes": {}
+  },
+  "trends": [
+    {
+      "target": "control-plane",
+      "metric": "agents_cloud_process_resident_memory_bytes",
+      "baseline": 80000000.0,
+      "max": 100000000.0,
+      "final": 90000000.0,
+      "slope_per_hour": 1000,
+      "steady_samples": 30
+    },
+    {
+      "target": "node-1",
+      "metric": "agents_cloud_process_resident_memory_bytes",
+      "baseline": 48000000.0,
+      "max": 60000000.0,
+      "final": 54000000.0,
+      "slope_per_hour": 1000,
+      "steady_samples": 30
+    },
+    {
+      "target": "control-plane",
+      "metric": "agents_cloud_go_goroutines",
+      "baseline": 120,
+      "max": 300,
+      "final": 125,
+      "slope_per_hour": 0,
+      "steady_samples": 30
+    }
+  ],
+  "checks": [
+    {
+      "name": "action_failure_ratio",
+      "status": "pass",
+      "final": 0.0,
+      "limit": "<= 0.02"
+    },
+    {
+      "name": "gc_pause_p99",
+      "target": "control-plane",
+      "status": "pass",
+      "final": 0.004,
+      "limit": "<= 0.1s"
+    },
+    {
+      "name": "gc_pause_p99",
+      "target": "node-1",
+      "status": "pass",
+      "final": 0.003,
+      "limit": "<= 0.1s"
+    }
+  ],
+  "samples_by_phase": {
+    "baseline": 3,
+    "steady": 30,
+    "drain": 4,
+    "final": 3
+  }
+}

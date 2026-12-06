@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -151,10 +153,21 @@ func fleetMode(mode string) string {
 }
 func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 	result := map[string]fleetEntry{}
-	files, e := os.ReadDir(f.dir)
+	// NewPersistentFleet checked the fleet directory and its workspace once
+	// (trusted). Refuse either one replaced since by a symlink or another
+	// object (SEC-85): the fleet directory is opened by descriptor beneath the
+	// pinned workspace, both are checked on their descriptors, and the records
+	// are listed, read and made durable relative to it (SEC-86).
+	dir, e := openFleetJournal(f.dir)
+	if e != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer dir.Close()
+	files, e := dir.ReadDir(-1)
 	if e != nil || len(files) > 2048 {
 		return nil, ErrRecoveryRequired
 	}
+	slices.SortFunc(files, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	for _, file := range files {
 		if file.IsDir() {
 			if !operationPattern.MatchString(file.Name()) {
@@ -166,7 +179,7 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 		if len(name) != 37 || name[32:] != ".json" {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalFile(filepath.Join(f.dir, name), true)
+		raw, e := readJournalAt(dir, name, true)
 		var v fleetEntry
 		if e != nil || decode(raw, &v) != nil || !f.validRouteRecord(v, name[:32]) {
 			return nil, ErrRecoveryRequired
@@ -175,7 +188,7 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 	}
 	// One directory barrier for every record read above (see scanJournal).
 	if len(result) > 0 {
-		if e := syncDir(f.dir); e != nil {
+		if e := syncJournalDir(dir); e != nil {
 			return nil, e
 		}
 	}

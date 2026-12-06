@@ -35,6 +35,12 @@ type RebootOwnershipClosure struct {
 	Lineages             []RebootOwnerLineage             `json:"lineages,omitempty"`
 	Transitions          []RebootTransitionClosure        `json:"transitions,omitempty"`
 	CleanedTransitions   []RebootCleanedTransitionClosure `json:"cleaned_transitions,omitempty"`
+	Snapshots            []RebootSnapshotBinding          `json:"snapshots,omitempty"` // closure v3, CKP-06 S1 (reboot_node_held.go)
+	// Deleted lists owners whose machine a completed delete removed and
+	// released: storage history only, never retired (CKP-99, CKP-06 D1,
+	// reboot_deleted_owner.go). Like Cleaned it is omitempty and keeps the
+	// closure version: an older control plane never registers such an owner.
+	Deleted []RebootDeletedOwnerClosure `json:"deleted,omitempty"`
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP
@@ -83,6 +89,14 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 			manifests[id] = hash
 		}
 	}
+	// Node-held artifacts (CKP-06 S1): every paired snapshot and export
+	// reference of the node, bound one to one, read before the machine locks
+	// (lock order: rebootNodeHeldScope).
+	heldSnapshots, heldExports, heldAborts := hostruntime.RebootNodeHeldBindings(g)
+	nodeHeld, readyRaw, e := rebootNodeHeldBound(ctx, tx, registration.NodeID, heldSnapshots, heldExports)
+	if e != nil {
+		return empty, e
+	}
 	// The original generation is a scope boundary: no held machine on that exact
 	// authenticated generation may be silently omitted from the full fleet graph.
 	rows, e := tx.QueryContext(ctx, `SELECT m.id,m.project_id,m.operation_id,r.node_id,r.vcpus,r.memory_mib,r.disk_mib,r.compute_released_at IS NOT NULL FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE r.node_id=$1 AND r.released_at IS NULL AND EXISTS(SELECT 1 FROM machine_incarnations i WHERE i.machine_id=m.id AND i.node_generation_sha256=$2) ORDER BY m.id FOR UPDATE OF m,r`, registration.NodeID, registration.OldGenerationSHA256)
@@ -112,12 +126,31 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 		return empty, e
 	}
 	// Every other owner must be a cleaned ordinary owner, bound to the exact
-	// accepted cleanup; a live owner must hold no cleanup record at all.
+	// accepted cleanup, or a deleted owner, bound to the exact completed
+	// deletion (CKP-99, CKP-06 D1); a live owner must hold neither a cleanup
+	// nor a deletion record. The graph's records choose the one class.
 	for _, o := range g.Owners {
+		deletion := hostruntime.RebootDeletedOwnerHasRecords(o.OwnerOperationID, paths)
 		if found[o.OwnerOperationID] {
 			if rebootCleanupNodes(o.OwnerOperationID, paths) {
 				return empty, ErrConflict
 			}
+			if deletion {
+				// The host receipt is durable but CompleteDelete never
+				// committed: complete the delete before registering.
+				return empty, deletedOwnerRefusal(RebootRefusalDeletionPending)
+			}
+			continue
+		}
+		if deletion {
+			if rebootCleanupNodes(o.OwnerOperationID, paths) {
+				return empty, deletedOwnerRefusal(RebootRefusalDeletedOwnerScope)
+			}
+			deleted, e := rebootDeletedOwner(ctx, tx, registration, o, g)
+			if e != nil {
+				return empty, e
+			}
+			closure.Deleted = append(closure.Deleted, deleted)
 			continue
 		}
 		cleaned, e := rebootCleanedOwner(ctx, tx, registration, o, paths)
@@ -160,6 +193,10 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	if len(operations) != len(routes) {
 		return empty, ErrConflict
 	}
+	// Owner-bound restore and import records (CKP-06 R1), checked against
+	// each owner's start command and restore reference rows. The rows are read
+	// here, after the machine locks (lock order: rebootRestoreBound).
+	restores := hostruntime.RebootRestoreBindings(g)
 	for _, op := range operations {
 		c, e := loadCommand(ctx, tx, registration.NodeID, op)
 		if e != nil {
@@ -173,11 +210,27 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 		if op != r.Owner && c.DiskOwnerOperationID != r.Owner {
 			return empty, ErrConflict
 		}
+		if op == r.Owner {
+			b, bound := restores[op]
+			if e = rebootRestoreBound(ctx, tx, registration.NodeID, o.MachineID, c, b, bound); e != nil {
+				return empty, e
+			}
+		}
+	}
+	// Node-held import aborts (CKP-06 S1), after the machine locks.
+	if e = rebootNodeHeldAborts(ctx, tx, registration.NodeID, heldAborts); e != nil {
+		return empty, e
+	}
+	closure.Snapshots = nodeHeld
+	if len(closure.Snapshots) != 0 {
+		closure.Version = rebootClosureVersionNodeHeld
 	}
 	seen := map[string]bool{}
 	for machine := range machines {
 		var unsupported bool
-		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE source_machine_id=$1 AND state<>'deleted') OR EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1) OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled')) OR EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_execs WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM machine_files WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM terminal_sessions WHERE machine_id=$1 AND phase<>'closed' AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM desktop_sessions WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM preview_routes WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, machine).Scan(&unsupported); e != nil {
+		// A live snapshot refuses its source machine unless this
+		// registration binds it ready on this node.
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE source_machine_id=$1 AND state<>'deleted' AND NOT(node_id=$2 AND state='ready' AND id IN (SELECT jsonb_array_elements_text($3::jsonb)))) OR EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1) OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled')) OR EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL) OR EXISTS(SELECT 1 FROM machine_execs WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM machine_files WHERE machine_id=$1 AND status IN('pending','unknown')) OR EXISTS(SELECT 1 FROM terminal_sessions WHERE machine_id=$1 AND phase<>'closed' AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM desktop_sessions WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()) OR EXISTS(SELECT 1 FROM preview_routes WHERE machine_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, machine, registration.NodeID, readyRaw).Scan(&unsupported); e != nil {
 			return empty, e
 		}
 		if unsupported {
@@ -216,6 +269,7 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	}
 	sort.Slice(closure.Reservations, func(i, j int) bool { return closure.Reservations[i].MachineID < closure.Reservations[j].MachineID })
 	sort.Slice(closure.Cleaned, func(i, j int) bool { return closure.Cleaned[i].MachineID < closure.Cleaned[j].MachineID })
+	sort.Slice(closure.Deleted, func(i, j int) bool { return closure.Deleted[i].MachineID < closure.Deleted[j].MachineID })
 	return closure, nil
 }
 
@@ -230,6 +284,20 @@ func validateRebootClosureProgress(ctx context.Context, tx *sql.Tx, in RebootReg
 	// accepted cleanup binding must be exactly the registered one.
 	before, _ := json.Marshal(original.Cleaned)
 	after, _ := json.Marshal(current.Cleaned)
+	if string(before) != string(after) {
+		return ErrConflict
+	}
+	// A deleted owner makes no progress either: its completed deletion
+	// binding must be exactly the registered one (CKP-06 D1).
+	before, _ = json.Marshal(original.Deleted)
+	after, _ = json.Marshal(current.Deleted)
+	if string(before) != string(after) {
+		return ErrConflict
+	}
+	// Node-held snapshots make no progress either: registration only
+	// preserves them (CKP-06 S1).
+	before, _ = json.Marshal(original.Snapshots)
+	after, _ = json.Marshal(current.Snapshots)
 	if string(before) != string(after) {
 		return ErrConflict
 	}

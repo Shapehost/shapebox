@@ -435,7 +435,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	t.Cleanup(func() { admin.Close() })
 	// OPS-05 K1: a fenced restore takes no key bundle; it makes fresh keys.
 	opts := func(target freshTarget) cprecovery.RestoreOptions {
-		return cprecovery.RestoreOptions{Backup: backupDir, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: cprecovery.ModeFenced, Backends: backends, Timeout: 5 * time.Minute}
+		return cprecovery.RestoreOptions{Backup: backupDir, TargetConfigPath: target.configPath, PostgresBin: pgBin, Mode: cprecovery.ModeFenced, SourceExecutionKey: cprecovery.SourceExecutionKeyRetained, Backends: backends, Timeout: 5 * time.Minute}
 	}
 	verified, err := cprecovery.VerifyBackup(backupDir)
 	if err != nil {
@@ -446,7 +446,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	writePrivate(t, attest, rawAttest)
 	takeover := func(target freshTarget) cprecovery.RestoreOptions {
 		o := opts(target)
-		o.Mode, o.KeyBundle, o.WrappingKey, o.AttestationPath = cprecovery.ModeTakeover, bundle, wrap, attest
+		o.Mode, o.KeyBundle, o.WrappingKey, o.AttestationPath, o.SourceExecutionKey = cprecovery.ModeTakeover, bundle, wrap, attest, ""
 		return o
 	}
 	srcCAKey, _ := os.ReadFile(srcCfg.NodeCAKeyFile)
@@ -466,6 +466,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			"fenced with the source key bundle": func(o *cprecovery.RestoreOptions) { o.KeyBundle, o.WrappingKey = bundle, wrap },
 			"fenced with only a wrapping key":   func(o *cprecovery.RestoreOptions) { o.WrappingKey = wrap },
 			"unknown source key disposition":    func(o *cprecovery.RestoreOptions) { o.SourceExecutionKey = "kept" },
+			"fenced without a disposition":      func(o *cprecovery.RestoreOptions) { o.SourceExecutionKey = "" },
 			"missing artifact backend":          func(o *cprecovery.RestoreOptions) { o.Backends = nil },
 			"missing chunk": func(o *cprecovery.RestoreOptions) {
 				damaged := &recoveryMemoryBackend{objects: map[string][]byte{}}

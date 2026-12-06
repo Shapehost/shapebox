@@ -44,6 +44,9 @@ func TestCheckpointPrelaunchAbortHoldsAndCleanup(t *testing.T) {
 	if e != nil || !replay || same.AbortCommand.SHA256() != r.AbortCommand.SHA256() {
 		t.Fatal("abort replay", e)
 	}
+	if ev := wantAudit(t, ctx, db, "checkpoint.resume.abort", "operator", execProject, current.MachineID, r.AbortCommand.OperationID); ev.Outcome != "accepted" || detail(ev, "checkpoint_id") != r.ID {
+		t.Fatal("abort event", ev)
+	}
 	if _, e = s.AuthorizeCheckpointAbort(ctx, cert, r.ID, r.AbortCommand.SHA256()); e != nil {
 		t.Fatal(e)
 	}
@@ -88,6 +91,7 @@ func TestCheckpointPrelaunchAbortHoldsAndCleanup(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT observed_state FROM machines WHERE id=$1`, current.MachineID).Scan(&observed); e != nil || observed != "deleted" {
 		t.Fatal(observed, e)
 	}
+	checkpointDeletedMachine(t, ctx, db, current.MachineID, current.OperationID, c.OperationID)
 }
 
 func TestCheckpointPrelaunchClaimWinsAbort(t *testing.T) {

@@ -84,10 +84,16 @@ func exercisedControlPlaneMetrics(t *testing.T) (*controlPlaneMetrics, []byte) {
 	for _, k := range machines.RevokedNodeHoldKinds {
 		revoked = append(revoked, machines.HoldCount{Kind: k})
 	}
-	m.apply(machines.ObservabilityCounts{Nodes: nodes, Holds: holds, HoldsRevokedNode: revoked,
+	var tables []machines.TableSize
+	for _, name := range machines.RetentionTables {
+		rows, age := 1.0, 1.0
+		tables = append(tables, machines.TableSize{Table: name, Bytes: 8192, RowsEstimated: &rows, StatsAgeSeconds: &age})
+	}
+	m.apply(machines.ObservabilityCounts{Nodes: nodes, Holds: holds, HoldsRevokedNode: revoked, Tables: tables,
 		Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds),
-		NodesHostStack: states(machines.HostStackStates), CheckpointResumeFailuresRecent: states(machines.ResumeFailureClasses),
-		PublicationTombstonesStranded: states(machines.PublicationStrandedReasons), PublicationCancellationsRefused: states(machines.PublicationCancellationRefusalReasons)}, time.Now())
+		NodesHostStack: states(machines.HostStackStates), NodesSecurityEpoch: states(machines.SecurityEpochStates), CheckpointResumeFailuresRecent: states(machines.ResumeFailureClasses),
+		PublicationTombstonesStranded: states(machines.PublicationStrandedReasons), PublicationCancellationsRefused: states(machines.PublicationCancellationRefusalReasons),
+		PublicationRestoreTerminalFailuresRecent: states(machines.PublicationRestoreTerminalClasses)}, time.Now())
 	m.authority.setRotationPhase("steady")
 	h := m.http.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/projects", nil))

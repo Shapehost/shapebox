@@ -57,9 +57,11 @@ func m5ExpectedJournal() []JournalLine {
 		l(d, "file", cand+"/data.ext4"),
 		l(d, "file", InstallState+"/data-fs.json"),
 	}
-	route := []JournalLine{l(r, "directory", RunSSHD)}
-	if selected.SSHActive {
-		route = nil
+	// route-account journals /run/sshd only when it created it (ssh.service
+	// inactive and the directory absent; RunSSHDFound: it was present).
+	var route []JournalLine
+	if selected.runSSHDCreated() {
+		route = []JournalLine{l(r, "directory", RunSSHD)}
 	}
 	route = append(route,
 		l(r, "account", ForwardUser, "group", ForwardUser),

@@ -36,6 +36,23 @@ var procRoot = "/proc"
 // would be a process, which the teardown's process guard refuses (any
 // runtime-UID process, any Firecracker or jailer executable).
 func specialsIdle(jail string, dirs map[[2]uint64]bool, files []specialProbe) error {
+	return specialsScan(jail, dirs, files, 0)
+}
+
+// specialsHeldOnlyBy is specialsIdle while the jail's own VMM still runs (the
+// w3pp-e4 live VMM at plan): the process holder may have its root and working
+// directory in the jail and hold its devices; every other process is checked
+// as in specialsIdle. The sockets are not connect-probed: the live VMM
+// listens on them, and a connect would reach its API. The idle probe, sockets
+// included, runs at every inventory after r4's helper stop.
+func specialsHeldOnlyBy(jail string, dirs map[[2]uint64]bool, files []specialProbe, holder int) error {
+	if holder <= 1 {
+		return fmt.Errorf("special file probe: invalid holder %d", holder)
+	}
+	return specialsScan(jail, dirs, files, holder)
+}
+
+func specialsScan(jail string, dirs map[[2]uint64]bool, files []specialProbe, holder int) error {
 	devices := map[[2]uint64]string{}
 	for _, f := range files {
 		if f.kind == kindCharDevice {
@@ -48,7 +65,7 @@ func specialsIdle(jail string, dirs map[[2]uint64]bool, files []specialProbe) er
 	}
 	for _, en := range entries {
 		pid, err := strconv.Atoi(en.Name())
-		if err != nil || pid <= 0 {
+		if err != nil || pid <= 0 || (holder > 0 && pid == holder) {
 			continue
 		}
 		base := filepath.Join(procRoot, en.Name())
@@ -85,7 +102,7 @@ func specialsIdle(jail string, dirs map[[2]uint64]bool, files []specialProbe) er
 		}
 	}
 	for _, f := range files {
-		if f.kind != kindSocket {
+		if f.kind != kindSocket || holder > 0 {
 			continue
 		}
 		if err := socketRefuses(f); err != nil {

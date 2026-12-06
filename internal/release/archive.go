@@ -31,7 +31,7 @@ func (r contextReader) Read(b []byte) (int, error) {
 }
 func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *os.File, error) {
 	var zero Manifest
-	if ctx == nil || len(pub) != ed25519.PublicKeySize || !validVersion(want.Version) || want.OS != "linux" || want.Arch != "amd64" {
+	if ctx == nil || len(pub) != ed25519.PublicKeySize || !validVersion(want.Version) || want.OS != "linux" || want.Arch != "amd64" || want.MinSecurityEpoch < 0 || want.MinSecurityEpoch > MaxSecurityEpoch {
 		return zero, nil, ErrInvalid
 	}
 	if e := ctx.Err(); e != nil {
@@ -109,6 +109,9 @@ func VerifyWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.Public
 		return Manifest{}, nil, e
 	}
 	if e = checkCaptured(m, captured); e != nil {
+		return Manifest{}, nil, e
+	}
+	if e = checkSecurityFloor(record, want); e != nil {
 		return Manifest{}, nil, e
 	}
 	return m, record, nil
@@ -329,6 +332,10 @@ func extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want
 		return Manifest{}, nil, e
 	}
 	if e = checkCaptured(m, captured); e != nil {
+		return Manifest{}, nil, e
+	}
+	// A release below the asserted floor publishes nothing.
+	if e = checkSecurityFloor(record, want); e != nil {
 		return Manifest{}, nil, e
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {

@@ -31,8 +31,12 @@ import (
 // ownershipWrite leave on a failed write or data fsync: it never committed
 // and is treated as absent. A start that died between creating its network
 // namespace or cgroup and its prepared record has objects without a pinned
-// identity; they are never removed here, and recovery is refused
-// (docs/lnx-01-interrupted-create.md).
+// identity (LNX-18). Without an N3 attribution they are never removed here,
+// and recovery is refused (docs/lnx-01-interrupted-create.md). With one
+// (interrupted_create_n3.go: the create's kernel intent, or a reviewed
+// operator evidence record), proofs.unpinned validates and removes them by
+// their derived names, and the recovery intent and receipt bind the
+// attribution.
 func (m *PersistentManager) recoverInterruptedStart(ctx context.Context, r RecoveryRequest, intent PersistentStatus, proofs interruptedStartProofs) (RecoveryReceipt, error) {
 	var zero RecoveryReceipt
 	if proofs.absent == nil || proofs.validate == nil || proofs.cleanup == nil {
@@ -41,22 +45,36 @@ func (m *PersistentManager) recoverInterruptedStart(ctx context.Context, r Recov
 	if intent.Version != 1 || intent.Scope != "persistent_linux_runtime" || intent.OperationID != r.OperationID || intent.CommandSHA256 != r.CommandSHA256 || intent.ProfileSHA256 != profileHash(m.p) || intent.State != "starting" || intent.StoppedAt != nil || intent.Shutdown != nil || intent.StartedAt.IsZero() || !sameRuntimeProfile(intent.RuntimeProfile, m.p.RuntimeProfile) || intent.RuntimeProfileSHA256 != m.p.RuntimeProfileSHA256 || intent.NetworkMode != persistentNetworkMode(m.p) {
 		return zero, ErrRecoveryRequired
 	}
-	prepared, launched, e := readInterruptedOwnership(m.p.Workspace, r.OperationID)
+	prepared, launched, kernel, e := readInterruptedOwnership(m.p.Workspace, r.OperationID)
 	if e != nil {
 		return zero, e
 	}
 	hash := ""
+	var attribution *unpinnedAttribution
 	if prepared != nil {
 		shape := m.p.RuntimeShape()
 		if prepared.OperationID != r.OperationID || prepared.CommandSHA256 != r.CommandSHA256 || prepared.ProfileSHA256 != intent.ProfileSHA256 || prepared.RuntimeProfileSHA256 != shape.SHA256() || prepared.RuntimeUID != m.p.UID || prepared.RuntimeGID != m.p.GID || prepared.NetworkMode != intent.NetworkMode || prepared.PreparedAtUTC.Before(intent.StartedAt) {
 			return zero, ErrRecoveryRequired
 		}
+		// N3 (a): the kernel intent of a prepared start must name the helper,
+		// boot and work directory the prepared record pins.
+		if kernel != nil && (kernel.Validate() != nil || kernel.OperationID != r.OperationID || kernel.Helper != prepared.Helper || kernel.BootID != prepared.BootID || kernel.Work != prepared.Work || prepared.PreparedAtUTC.Before(kernel.IntendedAtUTC)) {
+			return zero, ErrRecoveryRequired
+		}
 		if hash, e = prepared.SHA256(); e != nil {
 			return zero, e
 		}
+	} else if attribution, e = unpinnedAttributionFor(r, intent, kernel); e != nil {
+		return zero, e
+	}
+	if attribution != nil && proofs.unpinned == nil {
+		return zero, ErrRecoveryRequired
 	}
 	prove := func(drain bool) error {
 		if prepared == nil {
+			if attribution != nil {
+				return proofs.unpinned(ctx, m.p, r.OperationID, *attribution, drain)
+			}
 			return proofs.absent(ctx, m.p, r.OperationID)
 		}
 		if drain {
@@ -71,7 +89,13 @@ func (m *PersistentManager) recoverInterruptedStart(ctx context.Context, r Recov
 	}
 	defer work.Close()
 	defer journal.Close()
+	if e = discardUncommittedRecovery(journal, r.OperationID); e != nil {
+		return zero, e
+	}
 	expected := persistentRecoveryIntent{Version: 1, Scope: "persistent_linux_recovery_intent", RecoveryRequest: r, ProfileSHA256: intent.ProfileSHA256, PreparedSHA256: hash}
+	if attribution != nil {
+		expected.Attribution, expected.AttributionSHA256 = attribution.Kind, attribution.SHA256
+	}
 	name := r.OperationID + ".intent.json"
 	var existing persistentRecoveryIntent
 	e = ownershipRead(journal, name, &existing)
@@ -135,7 +159,7 @@ func (m *PersistentManager) recoverInterruptedStart(ctx context.Context, r Recov
 		if !now.After(intent.StartedAt) {
 			return zero, ErrRecoveryRequired
 		}
-		receipt = RecoveryReceipt{Version: 1, Scope: "persistent_linux_recovery", RecoveryRequest: r, ProfileSHA256: intent.ProfileSHA256, PreparedSHA256: hash, RecoveredAtUTC: now, Cause: RecoveryCauseInterruptedCreate, CleanupVerified: true, DisksPreserved: true, Status: interruptedStopped(intent, now)}
+		receipt = RecoveryReceipt{Version: 1, Scope: "persistent_linux_recovery", RecoveryRequest: r, ProfileSHA256: intent.ProfileSHA256, PreparedSHA256: hash, RecoveredAtUTC: now, Cause: RecoveryCauseInterruptedCreate, CleanupVerified: true, DisksPreserved: true, Status: interruptedStopped(intent, now), Attribution: expected.Attribution, AttributionSHA256: expected.AttributionSHA256}
 		if !receipt.Valid() {
 			return zero, ErrRecoveryRequired
 		}
@@ -161,7 +185,7 @@ func interruptedStopped(intent PersistentStatus, at time.Time) PersistentStatus 
 }
 
 func validInterruptedReceipt(r RecoveryReceipt, i persistentRecoveryIntent, intent PersistentStatus) bool {
-	if !r.Valid() || r.Cause != RecoveryCauseInterruptedCreate || r.RecoveryRequest != i.RecoveryRequest || r.ProfileSHA256 != i.ProfileSHA256 || r.PreparedSHA256 != i.PreparedSHA256 || !r.RecoveredAtUTC.After(intent.StartedAt) {
+	if !r.Valid() || r.Cause != RecoveryCauseInterruptedCreate || r.RecoveryRequest != i.RecoveryRequest || r.ProfileSHA256 != i.ProfileSHA256 || r.PreparedSHA256 != i.PreparedSHA256 || r.Attribution != i.Attribution || r.AttributionSHA256 != i.AttributionSHA256 || !r.RecoveredAtUTC.After(intent.StartedAt) {
 		return false
 	}
 	return reflect.DeepEqual(r.Status, interruptedStopped(intent, r.RecoveredAtUTC))
@@ -170,54 +194,77 @@ func validInterruptedReceipt(r RecoveryReceipt, i persistentRecoveryIntent, inte
 // readInterruptedOwnership reads the ownership records an interrupted create
 // left: nil for a record never committed (absent or zero-length). A launched
 // record without a prepared record, and any containment record (cold
-// recovery, not create), are refused.
-func readInterruptedOwnership(workspace, id string) (*PersistentOwnership, *LaunchedOwnership, error) {
+// recovery, not create), are refused. The kernel intent (N3, LNX-18 (a)) is
+// returned as read; its binding is checked by the caller.
+func readInterruptedOwnership(workspace, id string) (*PersistentOwnership, *LaunchedOwnership, *CreateKernelIntent, error) {
 	if _, e := os.Lstat(filepath.Join(workspace, "persistent-ownership")); os.IsNotExist(e) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	} else if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	work, dir, e := ownershipDir(workspace, false)
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	defer work.Close()
 	defer dir.Close()
+	// Names an uncommitted record left (a poisoned write returns before its
+	// directory barrier) become durable before a recovery reports success
+	// over them. Reading a committed record syncs the directory too; this
+	// covers a window where none is read (N3: a failed kernel-intent write).
+	if e = durableSyncDirFile(dir, "read:persistent-ownership"); e != nil {
+		return nil, nil, nil, e
+	}
 	if absent, e := ownershipRecordUncommitted(dir, id+".containment.json"); e != nil || !absent {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, nil, ErrRecoveryRequired
+	}
+	var kernel *CreateKernelIntent
+	kernelAbsent, e := ownershipRecordUncommitted(dir, id+createKernelIntentSuffix)
+	if e != nil {
+		return nil, nil, nil, e
+	}
+	if !kernelAbsent {
+		var k CreateKernelIntent
+		if e = ownershipRead(dir, id+createKernelIntentSuffix, &k); e != nil {
+			return nil, nil, nil, e
+		}
+		if k.OperationID != id || k.Validate() != nil {
+			return nil, nil, nil, ErrRecoveryRequired
+		}
+		kernel = &k
 	}
 	absent, e := ownershipRecordUncommitted(dir, id+".prepared.json")
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	launchAbsent, e := ownershipRecordUncommitted(dir, id+".launched.json")
 	if e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	if absent {
 		if !launchAbsent {
-			return nil, nil, ErrRecoveryRequired
+			return nil, nil, nil, ErrRecoveryRequired
 		}
-		return nil, nil, nil
+		return nil, nil, kernel, nil
 	}
 	var prepared PersistentOwnership
 	if e = ownershipRead(dir, id+".prepared.json", &prepared); e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	if prepared.OperationID != id || prepared.Validate() != nil {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, nil, ErrRecoveryRequired
 	}
 	if launchAbsent {
-		return &prepared, nil, nil
+		return &prepared, nil, kernel, nil
 	}
 	var launched LaunchedOwnership
 	if e = ownershipRead(dir, id+".launched.json", &launched); e != nil {
-		return nil, nil, e
+		return nil, nil, nil, e
 	}
 	if launched.Validate(prepared) != nil {
-		return nil, nil, ErrRecoveryRequired
+		return nil, nil, nil, ErrRecoveryRequired
 	}
-	return &prepared, &launched, nil
+	return &prepared, &launched, kernel, nil
 }
 
 // ownershipRecordUncommitted reports a record absent or in its zero-length

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"time"
@@ -63,7 +64,7 @@ func (s *Store) RecoverCheckpointColdContained(ctx context.Context, actor, proje
 	} else if e != nil {
 		return empty, false, e
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
+	if e = lockAdmissionNode(ctx, tx, node); e != nil {
 		return empty, false, e
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR UPDATE`, machine))
@@ -107,7 +108,7 @@ func (s *Store) RecoverCheckpointColdContained(ctx context.Context, actor, proje
 		return empty, false, e
 	}
 	r.ContainedRecoveryCommand = &command
-	return r, false, tx.Commit()
+	return r, false, audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "checkpoint.cold_recover", "machine.checkpoint.cold-recover-contained", project, machine, operation))
 }
 func (s *Store) AuthorizeCheckpointColdContainedRecovery(ctx context.Context, leaf *x509.Certificate, operation, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant

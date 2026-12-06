@@ -2,6 +2,8 @@ package soak
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,10 +36,63 @@ type fakeCluster struct {
 	failSuspend       bool
 	actions           atomic.Int64
 	strandedSnapshots int
+	// failAct, when it returns true, sends the machine to
+	// recovery_required instead of applying action. Called with mu held.
+	failAct func(f *fakeCluster, action, machine string) bool
+	// failSnapshotDelete refuses snapshot deletes; snapshotStuck leaves new
+	// snapshots "creating".
+	failSnapshotDelete bool
+	snapshotStuck      bool
+	// actLog records every Act call as "action:machine".
+	actLog []string
+	// onAct runs (without mu) before every Act call.
+	onAct func(action, machine string)
+	// blockSuspend makes suspend wait for ctx and return its error.
+	blockSuspend bool
+	blocked      int
+	// hideBad reports recovery_required machines as "suspending" for this
+	// many listings (a listing that predates the failure).
+	hideBad int
+	// onSnapshot runs (with mu held) when a snapshot is created.
+	onSnapshot  func()
+	snapDeletes atomic.Int64
+	// guests holds each machine's simulated guest state for canary commands;
+	// snapshotDisks holds each snapshot's copy of the disk.
+	guests        map[string]*fakeGuest
+	snapshotDisks map[string]map[string]string
+	// onTransition runs (with mu held) after Act or a restore changed a
+	// machine, to inject state loss.
+	onTransition func(action string, g *fakeGuest)
+	// notTmpfs makes ram-plant report a non-tmpfs directory; failDiskPlant
+	// makes disk-write fail (an unwritable path or a full disk).
+	notTmpfs, failDiskPlant bool
+	// failRotate makes rotations (disk-write over an existing marker,
+	// ram-write) fail: before their effect, or with rotateLands after the
+	// whole command took effect.
+	failRotate, rotateLands bool
+	// failRestore refuses restores; restores counts admitted ones.
+	failRestore bool
+	restores    int
+	// canaryLog records canary operations as "op:machine".
+	canaryLog []string
+	// canaryArgs records every canary operation argument.
+	canaryArgs []string
+}
+
+// fakeGuest is the simulated guest state canary commands act on.
+type fakeGuest struct {
+	disk map[string]string // path -> content
+	ram  map[string]string // tmpfs dir -> canary file content
+	pid  map[string]string // tmpfs dir -> token of the process its pid file names
+	proc map[string]bool   // live canary process tokens
+}
+
+func newGuest() *fakeGuest {
+	return &fakeGuest{disk: map[string]string{}, ram: map[string]string{}, pid: map[string]string{}, proc: map[string]bool{}}
 }
 
 func newFakeCluster() *fakeCluster {
-	return &fakeCluster{machines: map[string]*MachineState{}, snapshots: map[string]string{}}
+	return &fakeCluster{machines: map[string]*MachineState{}, snapshots: map[string]string{}, guests: map[string]*fakeGuest{}, snapshotDisks: map[string]map[string]string{}}
 }
 
 func (f *fakeCluster) id(prefix string) string {
@@ -50,22 +106,42 @@ func (f *fakeCluster) Create(ctx context.Context) (string, string, error) {
 	f.actions.Add(1)
 	id := f.id("m")
 	f.machines[id] = &MachineState{ID: id, Observed: "running", Desired: "running"}
+	f.guests[id] = newGuest()
 	return id, "0123456789abcdef0123456789abcdef", nil
 }
 
 func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, error) {
+	if f.onAct != nil {
+		f.onAct(action, machine)
+	}
+	if f.blockSuspend && action == "suspend" {
+		f.mu.Lock()
+		f.blocked++
+		f.mu.Unlock()
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.actions.Add(1)
+	f.actLog = append(f.actLog, action+":"+machine)
 	m := f.machines[machine]
 	if m == nil {
 		return "", errors.New("not found")
+	}
+	if f.failAct != nil && f.failAct(f, action, machine) {
+		m.Observed = "recovery_required"
+		return "", nil
 	}
 	switch action {
 	case "start", "resume":
 		m.Observed = "running"
 	case "stop":
 		m.Observed = "stopped"
+		// A cold stop loses RAM and every process.
+		if g := f.guests[machine]; g != nil {
+			g.ram, g.pid, g.proc = map[string]string{}, map[string]string{}, map[string]bool{}
+		}
 	case "suspend":
 		if f.failSuspend {
 			m.Observed = "recovery_required"
@@ -79,7 +155,33 @@ func (f *fakeCluster) Act(ctx context.Context, action, machine string) (string, 
 			m.Observed = "deleted"
 		}
 	}
+	if g := f.guests[machine]; g != nil && f.onTransition != nil {
+		f.onTransition(action, g)
+	}
 	return "", nil
+}
+
+func (f *fakeCluster) RestoreSnapshot(ctx context.Context, snapshot string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failRestore {
+		return "", "", errors.New("refused")
+	}
+	if f.snapshots[snapshot] != "ready" {
+		return "", "", errors.New("conflict")
+	}
+	f.restores++
+	id := f.id("m")
+	f.machines[id] = &MachineState{ID: id, Observed: "running", Desired: "running"}
+	g := newGuest()
+	for p, c := range f.snapshotDisks[snapshot] {
+		g.disk[p] = c
+	}
+	f.guests[id] = g
+	if f.onTransition != nil {
+		f.onTransition("restore", g)
+	}
+	return id, "", nil
 }
 
 func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (string, string, error) {
@@ -90,12 +192,32 @@ func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (strin
 	}
 	id := f.id("s")
 	f.snapshots[id] = "ready"
+	disk := map[string]string{}
+	if g := f.guests[machine]; g != nil {
+		for p, c := range g.disk {
+			disk[p] = c
+		}
+	}
+	f.snapshotDisks[id] = disk
+	if f.snapshotStuck {
+		f.snapshots[id] = "creating"
+	}
+	if f.onSnapshot != nil {
+		f.onSnapshot()
+	}
 	return id, "", nil
 }
 
 func (f *fakeCluster) DeleteSnapshot(ctx context.Context, id string) (string, error) {
+	f.snapDeletes.Add(1)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failSnapshotDelete {
+		return "", errors.New("refused")
+	}
 	f.snapshots[id] = "deleted"
 	return "", nil
 }
@@ -112,13 +234,115 @@ func (f *fakeCluster) Machines(ctx context.Context) (map[string]MachineState, er
 	out := map[string]MachineState{}
 	for k, v := range f.machines {
 		out[k] = *v
+		if f.hideBad > 0 && v.Observed == "recovery_required" {
+			st := *v
+			st.Observed = "suspending"
+			out[k] = st
+		}
+	}
+	if f.hideBad > 0 {
+		f.hideBad--
 	}
 	return out, nil
 }
 
 func (f *fakeCluster) Exec(ctx context.Context, machine string, argv []string, timeout time.Duration) (int, error) {
 	f.execs.Add(1)
+	if len(argv) < 4 || argv[2] != canaryScript {
+		return 0, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g := f.guests[machine]
+	if g == nil || f.machines[machine] == nil || f.machines[machine].Observed != "running" {
+		return -1, errors.New("machine not running")
+	}
+	arity := map[string]int{"disk-write": 3, "disk-verify": 5, "ram-plant": 4, "ram-write": 3, "ram-verify": 6}
+	ops := argv[4:]
+	f.canaryArgs = append(f.canaryArgs, ops...)
+	late := false
+	for len(ops) > 0 {
+		n := arity[ops[0]]
+		if n == 0 || len(ops) < n {
+			return 2, nil
+		}
+		op, a := ops[0], ops[1]
+		args := ops[2:n]
+		ops = ops[n:]
+		f.canaryLog = append(f.canaryLog, op+":"+machine)
+		switch op {
+		case "disk-write":
+			_, rotating := g.disk[a]
+			if f.failDiskPlant {
+				return 1, nil
+			}
+			if rotating && f.failRotate && !f.rotateLands {
+				return 1, nil
+			}
+			late = late || rotating && f.failRotate
+			g.disk[a] = args[0]
+		case "disk-verify":
+			c, ok := g.disk[a]
+			if !ok {
+				return exitDiskMissing, nil
+			}
+			if !fakeSame(c, args[1], args[2]) {
+				if fakeOlder(c, args[0]) {
+					return exitDiskRolledBack, nil
+				}
+				return exitDiskChanged, nil
+			}
+		case "ram-plant":
+			if f.notTmpfs {
+				return exitNotTmpfs, nil
+			}
+			g.ram[a], g.proc[args[0]], g.pid[a] = args[1], true, args[0]
+		case "ram-write":
+			if _, ok := g.pid[a]; !ok {
+				return 1, nil
+			}
+			if f.failRotate && !f.rotateLands {
+				return 1, nil
+			}
+			late = late || f.failRotate
+			g.ram[a] = args[0]
+		case "ram-verify":
+			c, ok := g.ram[a]
+			switch {
+			case !ok:
+				return exitRAMMissing, nil
+			case !fakeSame(c, args[1], args[2]) && fakeOlder(c, args[0]):
+				return exitRAMRolledBack, nil
+			case !fakeSame(c, args[1], args[2]):
+				return exitRAMChanged, nil
+			case g.pid[a] != args[3] || !g.proc[args[3]]:
+				return exitRAMProcessLost, nil
+			}
+		}
+	}
+	if late {
+		// The rotation took effect, but the command failed afterwards
+		// (for example a transport error).
+		return 1, nil
+	}
 	return 0, nil
+}
+
+// fakeSame and fakeOlder mirror the canary script's checks.
+func fakeSame(content, sha, alt string) bool {
+	sum := sha256.Sum256([]byte(content))
+	h := hex.EncodeToString(sum[:])
+	return h == sha || h == alt
+}
+
+func fakeOlder(content, gen string) bool {
+	head, _, ok := strings.Cut(content, "-")
+	if !ok || !strings.HasPrefix(head, "g") {
+		return false
+	}
+	have, err := strconv.ParseUint(head[1:], 10, 64)
+	want, err2 := strconv.ParseUint(gen, 10, 64)
+	return err == nil && err2 == nil && have < want
 }
 
 // exposition renders CP-like metrics from the fake state.

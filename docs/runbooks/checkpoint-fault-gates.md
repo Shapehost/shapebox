@@ -30,9 +30,9 @@ do not repeat them.
 | CKP-35 | LW5 | K2 | K2 passes |
 | CKP-36 | LW5 | K3, K4 | both pass |
 | CKP-33 part (helper and ownership interruption; the active-I/O power-loss case is LW13) | LW5 | K5, K6 | both pass |
-| CKP-30, CKP-31 | LW8 disk half | D100 | D100 passes with retention and cleanup observed; D100 needs the missing preserve-on-failure option first |
+| CKP-30, CKP-31 | LW8 disk half | D100 | D100 passes with retention and cleanup observed; a failed D100 keeps its machine through the harness's `preserve_on_failure` |
 | CKP-34 | LW8 network half | the witness runbook | not this page; needs H-WIT |
-| CKP-03 remainder ("lab fault injection under disk/network load") | LW5 | K5, K6 under the I/O writer | part only: fsync-error injection on a real disk is **MISSING**, and power loss is LW13 |
+| CKP-03 remainder ("lab fault injection under disk/network load") | LW5 | K5, K6 under the I/O writer | part only: the fsync-error target exists ([`lw5-dm-fsync.sh`](../../scripts/lab/lw5_lab02/README.md#lw5-dm-fsyncsh-ckp-03), not run on lab02) but what is placed on it is not decided, and power loss is LW13 |
 | CKP-04 remainder (product-path Linux 100 cycles) | LW8 | D100 | part only: the managed network run is CKP-34 |
 
 ## Why the earlier tools do not apply as they are
@@ -43,7 +43,7 @@ do not repeat them.
   ([fault matrix, why](m3-installed-fault-matrix.md#why-a-separate-installed-matrix-is-needed)).
 - The contained-recovery fault writes the override drop-in itself
   (`scripts/lab/cold_contained_fault.py:38`), so it cannot test the default
-  policy. Under the default unit (`internal/serviceinstall/units.go:54-72`:
+  policy. Under the default unit (`internal/serviceinstall/units.go:62-83`:
   `Restart=on-failure`, `RestartSec=10s`, default `KillMode`), the 15 Nov
   maintenance observed what CKP-32 is about. A default automatic restart
   killed the retained Firecracker process and removed its leaf before typed
@@ -59,14 +59,14 @@ do not repeat them.
 | Need | Status |
 | --- | --- |
 | Suspend, resume, cold recovery, collect and delete | exist: `vmctl user suspend`, `resume`, `checkpoint-*` (`cmd/vmctl/user.go:68`) |
-| Sustained two-disk writer, probe and continuity check | the reviewed texts exist: `WRITER_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:20-40`), started in the guest as a transient unit (`scripts/lab/checkpoint_io_reliability_fixture.py:119`), `PROBE_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:42-58`), `expected_digest` (`scripts/lab/checkpoint_io_reliability_fixture.py:66`) and `continuity` (`scripts/lab/checkpoint_io_reliability_fixture.py:88`). **MISSING:** a small committed adapter that imports these and sends them through `vmctl user exec` for an installed host. Never hand-copy the texts |
+| Sustained two-disk writer, probe and continuity check | the reviewed texts exist: `WRITER_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:20-40`), started in the guest as a transient unit (`scripts/lab/checkpoint_io_reliability_fixture.py:119`), `PROBE_SCRIPT` (`scripts/lab/checkpoint_io_reliability_fixture.py:42-58`), `expected_digest` (`scripts/lab/checkpoint_io_reliability_fixture.py:66`) and `continuity` (`scripts/lab/checkpoint_io_reliability_fixture.py:88`). The adapter exists, not run on any host: [`lw5_io_writer.py`](../../scripts/lab/lw5_lab02/README.md#lw5_io_writerpy-g1) imports these and sends them through `vmctl user exec` for an installed host (pinned). Never hand-copy the texts |
 | Node-agent restart with a live VMM | exists: `scripts/lab/m3_lab02_qga/m1-restart-node.sh:10-12` restarts only the node unit when a VMM runs. Re-pin for release N |
 | Holds and ownership observation | exist for the M5 install: `scripts/lab/m5_lab02/observe-holds.sh`, `observe-ownership.sh`. Re-pin for release N's paths and database |
-| Helper death at a chosen boundary, default unit | **MISSING**: a variant of `cold_contained_fault.py` with no drop-in, aimed at the installed helper; needs CF-H1 |
-| Stale still-valid Resume grant after an abort fence | **MISSING**: no installed injector |
-| Helper busy during a file transfer | **MISSING** |
-| fsync errors on a real disk | **MISSING** (would need a reviewed device-mapper fault target; not proposed here) |
-| 100-cycle product-path driver | partly: `soak-harness` with a checkpoint-only mix (below). **MISSING:** a preserve-on-failure option, because its drain deletes a failed machine ([D100](#d100-release-n-100-cycle-disk-run-ckp-30-ckp-31-ckp-04-part)) |
+| Helper death at a chosen boundary, default unit | exists, not run: [`lw5-helper-kill.sh`](../../scripts/lab/lw5_lab02/README.md#lw5-helper-killsh-k1-k5) (no drop-in; one gdb boundary per run; refuses without gdb on the host); needs CF-H1 |
+| Stale still-valid Resume grant after an abort fence | presenter exists, not run: [`lw5-stale-grant.sh`](../../scripts/lab/lw5_lab02/README.md#lw5-stale-grantsh-k2); **MISSING:** the capture of a still-valid pre-fence grant (an owner decision) |
+| Helper busy during a file transfer | exists, not run: [`lw5_helper_busy.py`](../../scripts/lab/lw5_lab02/README.md#lw5_helper_busypy-k4) |
+| fsync errors on a real disk | target exists, not run on lab02: [`lw5-dm-fsync.sh`](../../scripts/lab/lw5_lab02/README.md#lw5-dm-fsyncsh-ckp-03) (tested on a real kernel in a privileged container only) |
+| 100-cycle product-path driver | exists: `soak-harness` with a checkpoint-only mix and `preserve_on_failure` (below), which keeps the first failed machine out of the drain and writes `preserved.json` (`internal/soak/preserve.go:93-111`; [soak runbook](soak.md#preserving-a-failed-machine)) |
 
 ## Prerequisites
 
@@ -89,7 +89,7 @@ is kept for typed recovery, never deleted ad hoc.
 
 ### K1 (CKP-32): helper loss during a contained cold launch, default unit
 
-Inject (needs the missing tool and CF-H1): kill the helper's main process
+Inject (`lw5-helper-kill.sh` `GATE=k1 BOUNDARY=contained-launch`; needs CF-H1): kill the helper's main process
 after the contained execution started and before the durable launched-process
 record. That is the same boundary as the M5 acceptance, without the override.
 
@@ -116,7 +116,7 @@ the leaf's cgroup device and inode before; the VMM list; the CLI answer;
 
 ### K2 (CKP-35): stale still-valid Resume grant after the abort fence
 
-Inject (**MISSING** injector): after `checkpoint-abort` fences a suspended
+Inject (`lw5-stale-grant.sh`; capturing the grant is **MISSING**): after `checkpoint-abort` fences a suspended
 checkpoint, present a Resume grant that was issued before the fence and has
 not expired.
 
@@ -144,14 +144,14 @@ new transfer with the same basename is unaffected.
 
 ### K4 (CKP-36): helper busy during a transfer
 
-**MISSING** injector. Expected: a typed busy refusal, no partial state
+Inject: `lw5_helper_busy.py` holds the machine's one file-stream slot with its own transfer; send the target transfer after `busy_held` and retry after `busy_released`. Expected: a typed busy refusal, no partial state
 adopted, and a retry with the same request succeeds once the helper is free.
 
 ### K5 (CKP-33): helper loss at resume boundaries, under the I/O writer
 
 For each boundary (capture, VMM exit, claim, snapshot load, guest readiness),
-one fresh machine with the writer running. Inject: **MISSING** (the K1 tool
-generalized to resume boundaries); needs CF-H1.
+one fresh machine with the writer running (`lw5_io_writer.py`). Inject:
+`lw5-helper-kill.sh` `GATE=k5` with that `BOUNDARY`; needs CF-H1.
 
 Expected: the resume completes exactly once, or the checkpoint stays held
 with a typed cause (`checkpoint_resume_failures_recent` and the node journal
@@ -179,18 +179,23 @@ configuration change from the soak example:
 "duration": "<1.3 × 100 × 20 min ÷ completed cycles in the 20-minute smoke below>",
 "workers": 1, "session_workers": 1, "max_machines": 1,
 "mix": {"create": 1, "stop_start": 0, "delete": 0, "snapshot": 0, "checkpoint_cycle": 1, "storage_pressure": 1},
-"session_argv": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]
+"session_argv": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"],
+"preserve_on_failure": true
 ```
+
+Build the harness from a revision that has `preserve_on_failure`. An older
+build refuses this configuration as an unknown field, so `check-config`
+catches a wrong build before the run.
 
 With `max_machines` 1, the one machine is long-lived: once it exists, a
 `create` pick does nothing (it has no fallback action,
-`internal/soak/runner.go:380-382`), so about a third of the picks are idle,
+`internal/soak/runner.go:492-494`), so about a third of the picks are idle,
 a third are a checkpoint cycle and a third are `storage_pressure`
 (`dd … conv=fsync`, 256 MiB), each followed by the 5 s think time. One cycle
 therefore costs far more than one suspend plus one resume. A cycle has no
 event of its own: the harness records it as a `suspend` event followed, only
 if that succeeded, by a `resume` event on the same machine
-(`internal/soak/runner.go:441-450`). A **completed cycle** is such a pair with
+(`internal/soak/runner.go:559-570`). A **completed cycle** is such a pair with
 both outcomes `success`. Run a 20-minute
 smoke with the same config first, check that pattern in its `events.jsonl`,
 and set `duration` from its measured cycle rate (formula above). The
@@ -209,19 +214,39 @@ Pass:
 - the drain deletes the machine, and `observe-holds.sh` then shows zero open
   holds for it, with the CP checkpoint and resume-copy holds released (CKP-31,
   PR #161 cleanup priority);
-- the report's `drain_complete`, `leak_checks` and `holds_*` checks pass.
+- the report's `drain_complete`, `leak_checks` and `holds_*` checks pass,
+  `preserved_on_failure` passes, and the output directory has no
+  `preserved.json`.
 
 If D100 fails, the machine and its checkpoints must be kept for typed
 recovery. Per the plan, a failed run is preserved and ends install A early
-(CKP-02). **The harness cannot do that today.** After the steady phase it
-always drains: it resumes a suspended machine and deletes every machine it
-created, whatever failed before, and a SIGINT or SIGTERM does not skip the
-drain (`internal/soak/runner.go:229-233`, `:551-566`). The operator cannot
-step in between a failure and the drain. **MISSING:** a reviewed harness
-option that skips the drain (no resume, no delete) once any steady-phase
-action has failed, and reports the machine as retained. D100 does not run
-until that option exists. Its smoke runs only on a throwaway machine whose
-loss is acceptable.
+(CKP-02). `preserve_on_failure` does that. The first failed action of any
+kind ends the steady phase. The harness then sends that machine nothing more:
+no resume, stop or delete, in the steady phase or the drain, and also not
+after a SIGINT or SIGTERM. Any other harness machine is still drained
+([soak runbook](soak.md#preserving-a-failed-machine)). With `max_machines` 1,
+the failed machine is the only one, so the drain has nothing to do.
+
+On a failure:
+
+1. Wait for the harness to exit (code 1). Do not send a second signal: that
+   aborts without the final record.
+2. Read `preserved.json` in the output directory: `drain_finished` must be
+   true. `kept[0].machine_id`, `label`, `state`, `last_success` and
+   `failure` say which machine stopped where. If `kept` is empty, the failure
+   was a `create` the API refused, and nothing was kept.
+3. Check that `events.jsonl` has no event for that label after the
+   `failure` event, and that `observe-holds.sh` still shows its holds.
+4. Hand the machine to typed recovery (CKP-02). Do not delete it through
+   `vmctl user delete` until the recovery step has finished with it.
+5. The report records the failure, the `preserved.json` contents with the
+   label in place of the platform ID, and the hold observation.
+
+The option has so far been exercised only against the harness's in-memory
+fakes (`internal/soak/preserve_test.go`), not on an installed host. Run the
+20-minute smoke with the same configuration first. Its machine is
+throwaway: if the smoke fails, the machine is kept the same way, and its
+recovery or removal is decided before D100 starts.
 
 ## Stop conditions
 
@@ -253,3 +278,20 @@ writer probe results and the receipts. **MISSING** gates are listed as not
 run. D100 adds the harness report, the cycle count, the drain and the hold
 observation. Each report says what it does not establish: one nested host, no
 power loss, no fsync-error injection, a test signing key.
+
+## Pins of the LW5 tools
+
+Checked by `scripts/lab/test_lw5_lab02_pins.py`: each row equals the SHA-256
+of the file in this checkout. A changed file needs review and a new row before
+it is sent or run. The tools and their owner questions are described in the
+[LW5 tool README](../../scripts/lab/lw5_lab02/README.md).
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/lw5_lab02/lw5_io_writer.py` (Mac; G1 exec adapter) | `d644de3d59a74c41dae73ceb99f4082cff6172a03bb96ae913b1678e09027702` |
+| `scripts/lab/lw5_lab02/lw5-helper-kill.sh` (mutating; lab fault injection; CF-H1) | `3b86f6c99b3ec85ca3132200474c75ff91f64512ccb9174d43a3666bbbe6e875` |
+| `scripts/lab/lw5_lab02/lw5-stale-grant.sh` (mutating; lab fault injection) | `9a9c88a6dabec87f423c0f82371306a9924a25d582143d3887c0946cf8d3d7e2` |
+| `scripts/lab/lw5_lab02/lw5_helper_busy.py` (Mac; lab fault injection) | `b84b06302fef413ab56d039923ad700494560339b88344c3b1a7ec3a9b42afdd` |
+| `scripts/lab/lw5_lab02/lw5-dm-fsync.sh` (mutating; lab fault injection) | `4d8e7476ee300a95ddcd3f5dfbe7f8a046c6118630d90425ac94c58b7439c7c4` |
+| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `c00111f156e1bb0443a4882e6665b06adce9a125c308db747c008d6e45fb3c67` |
+| `scripts/lab/test_lw5_dm_fsync_kernel.py` (privileged real-kernel test) | `8712369195bad33a0cfc73c05f3b0a715936fce5cc82ce709e965c1c1d9ccb14` |

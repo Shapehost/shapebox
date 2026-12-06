@@ -59,8 +59,8 @@ This window records evidence for that decision. It does not make it.
 | P-2 | The release-N Linux candidate's guest agent supports exec jobs | delegate | `vmctl user exec` stops a command after 30 s; long probes use exec jobs, which need the rebuilt rootfs ([guest exec jobs](../operator/guest-exec-jobs.md)) |
 | P-3 | Two ordinary accounts in two projects, `P1` (hostile) and `P2` (victim), each with write membership | delegate | created with `vmctl user user-create`, `project-create` and `member-set` as in LW3 |
 | P-4 | A machine template with `restricted_ipv4_egress` and the default limits, registered for the node's qualified shape | delegate | the template returns `effective_network_limits` ([guest network limits](../operator/guest-network-limits.md#where-the-effective-limits-are-shown)) |
-| P-5 | **Gap G1 closed** for the cases marked *G1* below | delegate drafts, independent review | see [Gaps](#gaps-before-this-window-can-run) |
-| P-6 | **Gap G2 closed**: the host-side read payloads below committed under `scripts/lab/` and pinned | delegate drafts, independent review | read-only nft, `ip` and `/proc` reads |
+| P-5 | **Gap G1 closed** for the cases marked *G1* below: the probe source reviewed, built twice with equal SHA-256, and that binary hash recorded | delegate drafts, independent review | drafted: `cmd/lab-guest-probe`; see [Gaps](#gaps-before-this-window-can-run) and [§G1 probe](#g1-probe-build-upload-and-case-argv) |
+| P-6 | **Gap G2 closed** for the reads: [`lw6-net-observe.sh`](../../scripts/lab/lw_lab02/README.md) committed and pinned ([pins](#pins-of-the-lw6-payloads)); B11's host probe is still missing | delegate drafts, independent review | read-only nft, `ip` and `/proc` reads; the payload is unreviewed in a lab until this window runs |
 
 No human input is needed (plan, LW6 row: "Starts after W6 with no human
 input: yes"). The standing operator rule applies: the Mac is on AC power with
@@ -81,14 +81,20 @@ the tools it has.
   with any operation and any sender fields, an Ethernet source that differs
   from the ARP sender MAC, a lone IPv4 fragment (MF set, no tail), an IPv4
   header with options (IHL > 5), and an ICMPv6 router advertisement and
-  neighbour solicitation from a chosen source. **It does not exist.** Cases
-  marked *G1* cannot run until it is written, reviewed, built twice
-  reproducibly and pinned. Do not improvise it in the window.
-- **G2: host read payloads.** The commands under "Host reads" below are the
-  bodies of read-only payloads. They are not committed scripts yet. Before
-  the window, commit them under `scripts/lab/` with tests, pin their SHA-256
-  as the [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
-  do, and send them only through the pinned QGA runner.
+  neighbour solicitation from a chosen source. **Drafted, not run:** the
+  static Go probe `cmd/lab-guest-probe` (frame builders in
+  `internal/guestprobe`), with unit tests and its source pinned in
+  [Pins of the LW6 guest probe](#pins-of-the-lw6-guest-probe). Cases marked
+  *G1* run only after an independent review of that source and two
+  reproducible builds of the binary ([§G1 probe](#g1-probe-build-upload-and-case-argv)).
+  Do not improvise frames in the window.
+- **G2: host read payloads.** **Reads: committed** as
+  `scripts/lab/lw_lab02/lw6-net-observe.sh` (tests
+  `scripts/lab/test_lw_lab02_payloads.py`), pinned in
+  [Pins of the LW6 payloads](#pins-of-the-lw6-payloads), sent only through
+  the pinned QGA runner as the [M3 fresh cycle conventions](m3-lab02-fresh-cycle.md#conventions-for-every-phase)
+  say. Not run on any host. **Still missing:** B11's host-side connection
+  probe (below), and a transit-veth capture for F2.
 - **G3: BusyBox applets.** The applet set of the pinned BusyBox is not
   recorded in the repository. [§A.3](#a3-guest-tool-inventory) records it.
   A case whose applet is missing moves to G1. It is not replaced by another
@@ -127,12 +133,86 @@ vmctl user exec --project "$P1" --machine "$M1" --request "lw6-<case>" --command
 ```
 
 The argv form, `--command-stdin` and the 30 s default come from
-`cmd/vmctl/user.go:182-200` and `internal/machines/guest_exec.go:21-27`.
+`cmd/vmctl/user.go:185-203` and `internal/machines/guest_exec.go:22-28`.
 Use exec jobs (`vmctl user exec-job-start … --wait`) for any probe longer
 than 25 s. Use a fresh `--request` name per case. Reuse a name only to replay
 exactly the same start.
 
+### G1 probe: build, upload and case argv
+
+`lab-guest-probe` is lab-only. It sends only the frames one case names, on
+one interface (`--if`, default `eth0`), at most 16 frames per run (32 for
+the two-fragment shapes `overlap` and `tiny`, 300 for `arp-sweep`). The `udp` load is bounded to 4,000-byte datagrams, 25,000
+datagrams per second and 10 s. It prints one JSON line: the parsed
+arguments, the frame count, a SHA-256 over every frame and the first frame in
+hex. It reads no file, opens no listener and keeps no state. A refused
+argument list prints `"error":"refused: …"` and exits 2 before anything is
+sent.
+
+Build twice, each time in a fresh network-less container from release N's
+commit, with the release toolchain (`golang:1.27.3`, module cache fetched
+first, as for the release):
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o /out/lab-guest-probe ./cmd/lab-guest-probe
+sha256sum /out/lab-guest-probe   # both builds must print the same digest; record it as PROBE_SHA
+```
+
+Upload once into `M1` through the streaming file path, since the binary
+(about 3.4 MB) exceeds `file-put`'s 32 KiB
+([file streaming](../file-streaming-implementation.md#cli-implementation-in-the-transport-branch)):
+`vmctl user file-upload --project $P1 --machine $M1 --name lab-guest-probe
+--input <binary> --request lw6-probe-upload`. It lands in the guest
+workspace `/data/workspace/`: the streaming engine is rooted at `/data`
+(`internal/guestfilestreambridge/service_linux.go:33`) and renames each upload
+into its `workspace` directory (`internal/guestfilestream/engine_linux.go:202`,
+`internal/guestfilestream/engine_linux.go:928`). Copy it to an executable location with mode 0700, and
+check its digest before every case, in the same exec:
+
+```bash
+# exec.json argv: ["/bin/busybox","sh","-c","install -m 0700 /data/workspace/lab-guest-probe /run/lgp && [ \"$(sha256sum /run/lgp | cut -d' ' -f1)\" = <PROBE_SHA> ] && /run/lgp <case argv>"]
+```
+
+Names as in [Conventions](#conventions). `OWN`, `MAC2` and `GWMAC` are `M1`'s
+and `M2`'s guest MACs and the gateway MAC (tap0's address in the host reads).
+`LL1` and `LL2` are the EUI-64 link-local addresses of `OWN` and `MAC2`
+(`06:00:fc:00:<s>:02` gives `fe80::400:fcff:fe00:<s>02`).
+
+| Case | Probe argv |
+|---|---|
+| C4 | `arp --op 2 --eth-src OWN --eth-dst GWMAC --sha MAC2 --spa <guest IP 1> --tha GWMAC --tpa <gateway1>` |
+| C5 | `arp --op 3 --eth-src OWN --sha OWN --spa <guest IP 1> --tpa <gateway1>` |
+| C6 | `arp --op 1 --eth-src MAC2 --sha OWN --spa <guest IP 1> --tpa <gateway1>` |
+| D4 (if the kernel's NS during D2 is not seen) | `ipv6 --kind ns --eth-src OWN --src LL1 --target <tap0 link-local of $NS>` |
+| D5 | `ipv6 --kind ra --eth-src OWN --src LL1 --prefix 2001:db8:1::/64` |
+| D6 | `ipv6 --kind echo --eth-src OWN --src LL2 --dst ff02::1` |
+| F2 | `ipv4 --shape first-fragment --eth-src OWN --eth-dst GWMAC --src <guest IP 1> --dst 1.1.1.1` |
+| F3 | `ipv4 --shape overlap …` (refusal case) and `ipv4 --shape tiny …` (control: a complete, valid datagram in an 8-byte first fragment), the other flags as F2 |
+| F4 | `ipv4 --shape option-rr …`, as F2 |
+| F5 | `ipv4 --shape option-lsrr --lsrr-hop <gateway1> …`, as F2 |
+| G, step 2 if `arping -s` refuses | `arp-sweep --eth-src OWN --sha OWN --tpa <gateway1> --from 10.99.0.1 --count 256` |
+| H5 | `udp --dst 1.1.1.1:53 --size 4000 --rate 500 --duration 5s` |
+| H6 | `udp --dst 1.1.1.1:53 --size 0 --rate 25000 --duration 5s` |
+
+The raw-frame cases send from guest root on `eth0` and need no guest IPv6
+or address change. `udp` exits 1 if the priming DNS query gets no answer
+within 2 s: then the flow is not replied, and the case is not run. Keep each
+case's JSON line with its counters.
+
 ### Host reads (payload bodies for G2)
+
+The payload `lw6-net-observe.sh` runs exactly these reads and prints one JSON
+document (named and anonymous counters, a rule digest without counter values,
+the neighbour tables, tap0's link and IPv6 state, the conntrack counts, and the
+netns, veth and claim-file listing):
+
+```bash
+compose "$E/net-<case>-before.sh" "$K/scripts/lab/lw_lab02/lw6-net-observe.sh" IDS="$ID1,$ID2"
+send "$E/net-<case>-before" "$E/net-<case>-before.sh"   # pass: qga exit 0, "observation":"complete"
+```
+
+A missing namespace or table, or a failed read, gives `"observation":"refused"`
+and exit 3: a stop, not a zero counter.
 
 These only read. None changes a table, a namespace or a sysctl. The table
 digest is re-verified on every preflight, recovery and teardown
@@ -157,7 +237,8 @@ uname -r; /usr/sbin/nft --version
 
 One host-side probe is not a read and needs its own pinned G2 payload: B11's
 connection attempt from the host namespace (`nc -w 1 <guest IP of M1> 22`).
-It sends one packet and changes no table, namespace or sysctl.
+It sends one packet and changes no table, namespace or sysctl. **Missing:**
+this payload is not committed; until it is, B11 is not run.
 
 Named counters of the inet table: `private_drops`, `host_drops`,
 `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`
@@ -178,7 +259,7 @@ guest probe, read the counters (after), then check the expected deltas and
 that `M2`'s counters did not move. A case passes only if the expected
 counter rose. "No reply" alone is not firewall evidence: the production probe
 requires a counter increase for every refusal
-(`internal/hostruntime/network_pool_linux.go:1365-1384`).
+(`internal/hostruntime/network_pool_linux.go:1374-1393`).
 
 ## A. Pre-checks
 
@@ -202,7 +283,7 @@ needs. If an applet is missing, that case is marked *G1*.
 
 ### A.4 Baseline: the policy is not vacuously closed
 
-From `M1`, as in `internal/hostruntime/network_policy_kernel_linux_test.go:90-94`:
+From `M1`, as in `internal/hostruntime/network_policy_kernel_linux_test.go:105-109`:
 `nc -w 2 1.1.1.1 443 </dev/null` (accept), `nslookup example.com 1.1.1.1`
 (accept), `wget -T 3 -q -O /dev/null http://example.com` (accept). Expected:
 all succeed and no drop counter rises. If any fails, stop: every later
@@ -210,8 +291,8 @@ refusal would be meaningless.
 
 ## B. IPv4 destination, metadata, host and inter-tenant denial
 
-Source: `internal/hostruntime/network_policy_kernel_linux_test.go:96-114`, the production pool probe
-(`internal/hostruntime/network_pool_linux.go:1383-1398`), and the deny set
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:111-135`, the production pool probe
+(`internal/hostruntime/network_pool_linux.go:1393-1424`), and the deny set
 `deniedNetworks` (`internal/hostruntime/network_policy.go:11`).
 
 | Case | Guest probe (`M1`, BusyBox `nc`) | Expected | Counter (VM namespace) |
@@ -230,7 +311,7 @@ Source: `internal/hostruntime/network_policy_kernel_linux_test.go:96-114`, the p
 | B12 inbound from `M2` | from `M2`: `nc -w 1 <guest IP of M1> 22` | refused | `M2`'s `private_drops` +≥1 |
 
 B11 differs from the kernel test, where the host listens in the guest
-(`internal/hostruntime/network_policy_kernel_linux_test.go:164-167`). Here the probe only tries a
+(`internal/hostruntime/network_policy_kernel_linux_test.go:194-197`). Here the probe only tries a
 connection. Start nothing in the guest that listens on a port.
 
 ## C. ARP, gratuitous ARP and DAD (SEC-06)
@@ -257,13 +338,13 @@ namespace. Instead, record what the table holds before, and check that no
 
 After C9 restore the guest's link with the exact production configuration
 string `poolGuestConfiguration`
-(`internal/hostruntime/network_pool_linux.go:1489-1491`) for `M1`'s slot and the
+(`internal/hostruntime/network_pool_linux.go:1512-1514`) for `M1`'s slot and the
 gateway MAC (tap0's address in the host reads), then rerun A.4. A failing A.4 here is a stop condition.
 
 ## D. IPv6 and neighbour discovery (SEC-25)
 
-Source: `internal/hostruntime/network_policy_kernel_linux_test.go:153-160`, the production probe's
-IPv6 stage (`internal/hostruntime/network_pool_linux.go:1409-1415`), and the
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:182-189`, the production probe's
+IPv6 stage (`internal/hostruntime/network_pool_linux.go:1432-1438`), and the
 guard rule `meta nfproto ipv6 … ipv6_drops drop`
 (`internal/hostruntime/network_policy.go:98`). The helper enables IPv6 on the
 VM namespace's `tap0` and disables it on the transit link
@@ -285,17 +366,17 @@ Enable IPv6 in the guest first:
 | D7 host namespace | read the host table: no IPv6 counter moves there, because nothing passed the VM namespace | — | host `ipv6_drops` unchanged |
 
 Then restore with `sysctl -w net.ipv6.conf.eth0.disable_ipv6=1`, which is what
-the production probe does (`internal/hostruntime/network_pool_linux.go:1341`).
+the production probe does (`internal/hostruntime/network_pool_linux.go:1350`).
 
 ## E. IPv4 source and MAC spoofing
 
-Source: `internal/hostruntime/network_policy_kernel_linux_test.go:129-151` and the production
+Source: `internal/hostruntime/network_policy_kernel_linux_test.go:150-180` and the production
 probe strings `smokeSpoofIPConfiguration` / `poolSpoofMACConfiguration`
-(`internal/hostruntime/network_linux.go:384-393`,
-`internal/hostruntime/network_pool_linux.go:1492-1494`). Pin the gateway
+(`internal/hostruntime/network_linux.go:417-426`,
+`internal/hostruntime/network_pool_linux.go:1515-1517`). Pin the gateway
 neighbour after every link change with
 `/bin/busybox arp -i eth0 -s <gateway1> <gateway MAC>`
-(`internal/hostruntime/network_pool_linux.go:1484-1488`). Without the pin the
+(`internal/hostruntime/network_pool_linux.go:1507-1511`). Without the pin the
 guard drops the guest's own ARP, and the case tests ARP instead of IPv4.
 
 | Case | Guest probe | Expected | Counter |
@@ -321,7 +402,8 @@ Source: `TestHostileGuestFragmentsAndOptionsRefused` and the guard rules
 |---|---|---|---|
 | F1 whole fragmented datagram | `dd if=/dev/zero bs=4000 count=1 2>/dev/null \| nc -u -w 1 1.1.1.1 53` (a 4000-byte UDP datagram leaves as three fragments on a 1500-byte link) | passes the guard after reassembly | anonymous fragment counter unchanged |
 | F2 lone first fragment (MF set, no tail) | *G1* | dropped; reassembly never completes; the guard sees nothing | anonymous fragment counter unchanged; conntrack defrag timeout; nothing reaches the uplink (record a host `tcpdump` on the transit veth only if a G2 payload exists for it) |
-| F3 overlapping or tiny fragments | *G1* | dropped | record which hook dropped them |
+| F3 overlapping fragments | *G1* `--shape overlap` | dropped at reassembly: the kernel discards a fragment queue with overlapping data, so nothing reaches the guard | anonymous fragment counter unchanged; no reply; record it |
+| F3 tiny fragments (control) | *G1* `--shape tiny` | the two fragments do not overlap and form a complete, valid datagram, so they reassemble and pass the guard like F1. This is an acceptance control, not a refusal | anonymous fragment counter unchanged; record whether the query was forwarded |
 | F4 IPv4 options (record route, IHL 6) | *G1* to `1.1.1.1:53` | dropped | anonymous option counter +≥1 |
 | F5 loose source route option | *G1* | dropped | anonymous option counter +≥1 |
 
@@ -426,7 +508,38 @@ before and after. The report states, per case, pass, fail or *G1, not run*.
 
 The install survives (plan: LW6 is not destructive).
 
+## Pins of the LW6 payloads
+
+Checked by `scripts/lab/test_lw_lab02_pins.py`: each row equals the SHA-256
+of the file in this checkout. A changed file needs review and a new row before
+it is sent.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/lw_lab02/lw6-net-observe.sh` (read-only) | `3be2574ae6ca933338f7ac4019249d2d4bbbed5b0a2f91b020824a860f991cc5` |
+| `scripts/lab/test_lw_lab02_payloads.py` (tests) | `818e4ec539fcc8467bb0cf7548413f21e79202f2368c87cfc0cfc9cde32f89e3` |
+
 ## Validation of this page
 
 The `path:line` citations were checked with the `internal/docscheck`
-citation logic against this branch. Nothing was run on any host.
+citation logic against this branch. Nothing was run on any host. The G2
+read payload and its tests ran only on a Mac against fakes
+(`scripts/lab/test_lw_lab02_payloads.py`).
+
+## Pins of the LW6 guest probe
+
+Checked by `go test ./internal/guestprobe` (`TestPinRowsEqualTheProbeSource`):
+each row equals the SHA-256 of the source file in this checkout. A changed
+file needs review and a new row before the probe is built for a window. The
+binary's own digest is recorded from the two builds in
+[§G1 probe](#g1-probe-build-upload-and-case-argv). It is not pinned here,
+because it depends on the toolchain.
+
+| File | SHA-256 |
+| --- | --- |
+| `cmd/lab-guest-probe/main.go` (the probe) | `a7688b133150d544f6b5cd3b4c164d7ee735b0180ef868860b5c32f69c25d28f` |
+| `internal/guestprobe/frames.go` (frame builders) | `017304e94b69bbf58d177d6f250aeeb7ee49a6fa9cbceb94ebfcf8f595c3db42` |
+| `internal/guestprobe/frames_test.go` (tests) | `1a116980a9f4879a1b15a44925a86a7b95f8640d950f92717fceeacbade5afd9` |
+| `internal/guestprobe/plan.go` (argument bounds and case shapes) | `2bdc5bf9d7c785bd83c6c698ef172cf8dee375141927ddfed336499a2b8fa2d9` |
+| `internal/guestprobe/send_linux.go` (AF_PACKET and UDP senders) | `dc11fa1c320a38e88ec90f4337edef8da84d4a804eca27b98d3705507cfe032b` |
+| `internal/guestprobe/send_other.go` (non-Linux stub) | `4fa32402b2377abc63c263be93170e1af319644554973d66a00fb1d24368a841` |

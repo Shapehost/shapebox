@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -34,6 +35,19 @@ type world struct {
 	// lastRuntime is the newest runtime (current) operation the fake CP
 	// assigned; node resources are keyed by it, as on a real node.
 	lastRuntime string
+	// apks maps an M6-04 app APK hash to its fake package behaviour.
+	apks map[string]fakeAPK
+	// viewerLimit, when positive, refuses a viewer beyond that many open
+	// at once with a typed 429, as the per-user desktop stream pool does.
+	viewerLimit, openViewers int
+	// uploads holds each machine's guest file names; the guest never
+	// overwrites a file, so a repeated name is refused.
+	uploads map[string]bool
+}
+
+type fakeAPK struct {
+	pkg     string
+	refused bool
 }
 
 type fakeMachine struct {
@@ -49,6 +63,11 @@ type fakeMachine struct {
 	resumes   int
 	identity  Identity
 	snapshot  string // newest checkpoint
+	// M6-04: installed app packages, their durable generations (kept across
+	// stop/start and copied on fork) and the foreground package.
+	packages   map[string]bool
+	data       map[string]int
+	foreground string
 }
 
 type appState struct {
@@ -58,7 +77,7 @@ type appState struct {
 }
 
 func newWorld() *world {
-	return &world{now: time.Unix(1_800_000_000, 0), faults: map[string]int{}, hits: map[string]int{}, machines: map[string]*fakeMachine{}, cps: map[string]*machines.CheckpointOperation{}, snaps: map[string]*machines.Snapshot{}, evidence: map[string][]byte{}}
+	return &world{now: time.Unix(1_800_000_000, 0), faults: map[string]int{}, hits: map[string]int{}, machines: map[string]*fakeMachine{}, cps: map[string]*machines.CheckpointOperation{}, snaps: map[string]*machines.Snapshot{}, evidence: map[string][]byte{}, apks: map[string]fakeAPK{}, uploads: map[string]bool{}}
 }
 
 // hit counts one occurrence of point and reports whether it is faulted.
@@ -123,7 +142,7 @@ func (a fakeAPI) Templates(ctx context.Context) ([]machines.Template, error) {
 
 func (a fakeAPI) add(container string) *fakeMachine {
 	id := a.w.id()
-	f := &fakeMachine{m: machines.Machine{ID: id, OperationID: a.w.id(), CurrentOperationID: a.w.id(), NodeID: "node-a", DesiredState: "running", ObservedState: "running", RuntimeCurrent: true}, container: container}
+	f := &fakeMachine{m: machines.Machine{ID: id, OperationID: a.w.id(), CurrentOperationID: a.w.id(), NodeID: "node-a", DesiredState: "running", ObservedState: "running", RuntimeCurrent: true}, container: container, packages: map[string]bool{}, data: map[string]int{}}
 	a.w.newBoot(f)
 	f.identity.AndroidID, f.identity.ADBKeys = hexN(99, 64), hexN(98, 64)
 	a.w.machines[id] = f
@@ -180,6 +199,7 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 			f.m.ObservedState = "running"
 		}
 		f.app.launched = false
+		f.foreground = ""
 	case "start":
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
 		f.m.CurrentOperationID = a.w.id()
@@ -190,6 +210,9 @@ func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
 			f.boot = boot
 		}
 		f.phase = "restart"
+		if a.w.on("cold_data_lost") {
+			f.data = map[string]int{}
+		}
 		if a.w.on("cold_keeps_ram") {
 			f.app = keep
 			f.app.launched = true
@@ -311,6 +334,12 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	f := a.add(container)
 	f.phase = "fork"
 	f.installed = src.installed && !a.w.on("fork_app_lost")
+	if !a.w.on("fork_app_lost") {
+		maps.Copy(f.packages, src.packages)
+	}
+	if !a.w.on("fork_data_lost") {
+		maps.Copy(f.data, src.data)
+	}
 	f.identity.AndroidID, f.identity.ADBKeys = src.identity.AndroidID, src.identity.ADBKeys
 	if a.w.on("fork_android_id_reset") {
 		f.identity.AndroidID = hexN(5, 64)
@@ -366,6 +395,9 @@ func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (Andr
 		}
 		return done(androidops.Result{Action: "describe", Binding: b, Display: &androidorientation.Snapshot{Epoch: f.display, Orientation: "portrait", Width: 720, Height: 1280, Ready: true}})
 	case "install":
+		if app, ok := a.w.apks[q.Upload.Descriptor.ContentSHA256]; ok {
+			return a.installApp(f, b, app, q.Upload.Descriptor.ContentSHA256)
+		}
 		sum := q.Upload.Descriptor.ContentSHA256
 		if a.w.on("install_hash") {
 			sum = hexN(9, 64)
@@ -377,8 +409,21 @@ func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (Andr
 		if f.installed && !a.w.hit("list_missing") {
 			p = []string{ProbePackage}
 		}
+		for _, pkg := range slices.Sorted(maps.Keys(f.packages)) {
+			if !a.w.on("list_missing:" + pkg) {
+				p = append(p, pkg)
+			}
+		}
 		return done(androidops.Result{Action: "list", Binding: b, Packages: p})
 	case "launch":
+		if q.Package != ProbePackage {
+			if !f.packages[q.Package] || a.w.on("launch:"+q.Package) || a.w.on("launch_at:"+q.Package+":"+f.phase) {
+				return refused()
+			}
+			f.foreground = q.Package
+			return done(androidops.Result{Action: "launch", Binding: b, Package: q.Package, Activity: q.Package + "/.MainActivity"})
+		}
+		f.foreground = ProbePackage
 		if !f.app.launched {
 			f.app = &appState{launched: true, swipe: SwipeNone}
 		}
@@ -419,13 +464,34 @@ func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (Andr
 	return refused()
 }
 
-func (a fakeAPI) UploadAPK(ctx context.Context, name, machine string, apk []byte, sum string) (Upload, error) {
+// installApp installs an M6-04 app, or refuses one without x86_64 code
+// with the typed pre-install code.
+func (a fakeAPI) installApp(f *fakeMachine, b androidops.Binding, app fakeAPK, sum string) (AndroidOutcome, error) {
+	if app.refused && !a.w.on("abi_installed") {
+		if a.w.on("abi_untyped") {
+			return refused()
+		}
+		return AndroidOutcome{OperationID: hexN(2, 32), Status: "completed", Refused: true, Detail: `exit=1 timed_out=false canceled=false truncated=false stderr="` + ABIRefusalCode + `"`}, nil
+	}
+	if a.w.on("install_hash:" + app.pkg) {
+		sum = hexN(9, 64)
+	}
+	pkg := app.pkg
+	if a.w.on("install_pkg:" + app.pkg) {
+		pkg = "com.example.other"
+	}
+	f.packages[app.pkg] = true
+	return done(androidops.Result{Action: "install", Binding: b, Package: pkg, InstalledSHA256: sum})
+}
+
+func (a fakeAPI) UploadAPK(ctx context.Context, name, machine, file string, apk []byte, sum string) (Upload, error) {
 	if e := ctx.Err(); e != nil {
 		return Upload{}, e
 	}
-	if a.w.hit("upload") {
+	if a.w.hit("upload") || a.w.on("upload:"+file) || a.w.uploads[machine+"/"+file] {
 		return Upload{}, errFake
 	}
+	a.w.uploads[machine+"/"+file] = true
 	var u Upload
 	u.TransferID = hexN(11, 32)
 	u.Upload.Descriptor.ContentSHA256 = sum
@@ -436,8 +502,18 @@ func (a fakeAPI) OpenViewer(ctx context.Context, id, orientation string) (Viewer
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
-	if a.w.hit("viewer_open") {
+	f := a.w.machines[id]
+	if a.w.hit("viewer_open") || a.w.hit("viewer_at:"+f.foreground+":"+f.phase) {
 		return nil, errFake
+	}
+	if a.w.viewerLimit > 0 && a.w.openViewers >= a.w.viewerLimit && !a.w.on("viewer_limit_absent") {
+		switch {
+		case a.w.on("limit_untyped"):
+			return nil, errFake
+		case a.w.on("limit_wrong_status"):
+			return nil, &userclient.APIError{Status: 403, Code: "desktop_denied"}
+		}
+		return nil, &userclient.APIError{Status: 429, Code: "desktop_capacity"}
 	}
 	w, h := 720, 1280
 	if orientation == "landscape" {
@@ -446,7 +522,21 @@ func (a fakeAPI) OpenViewer(ctx context.Context, id, orientation string) (Viewer
 	if a.w.hit("viewer_geometry") {
 		w, h = 640, 480
 	}
-	return &fakeViewer{w: a.w, f: a.w.machines[id], width: w, height: h}, nil
+	v := &fakeViewer{w: a.w, f: f, width: w, height: h}
+	if a.w.hit("blank_viewer_at:"+f.foreground+":"+f.phase) || (a.w.openViewers > 0 && a.w.on("concurrent_blank")) {
+		v.blank = true
+	}
+	if a.w.openViewers > 0 && a.w.on("concurrent_frozen") {
+		frozen := *f.app
+		v.frozen = &frozen
+	}
+	// A stale viewer shows a launched probe in a state other than the
+	// current one.
+	if a.w.hit("stale_viewer_at:"+f.foreground+":"+f.phase) || (a.w.openViewers > 0 && a.w.on("concurrent_stale")) {
+		v.frozen = &appState{launched: true, taps: f.app.taps + 1, swipe: SwipeNone}
+	}
+	a.w.openViewers++
+	return v, nil
 }
 
 func (a fakeAPI) RawAccess(ctx context.Context, machine, kind string) (*userclient.APIError, error) {
@@ -465,9 +555,16 @@ type fakeViewer struct {
 	w             *world
 	f             *fakeMachine
 	width, height int
+	// blank and frozen model a broken concurrent viewer: no picture, or the
+	// app state seen when it opened.
+	blank  bool
+	frozen *appState
+	closed bool
 }
 
 const swipeTop, swipeBottom = 700, 1240
+
+const frameRead = 40 * time.Millisecond
 
 // frameCache shares immutable rendered frames; tests run sequentially.
 var frameCache = map[string][]byte{}
@@ -479,7 +576,28 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 	if v.w.hit("frame") {
 		return nil, errFake
 	}
-	key := fmt.Sprint(v.width, v.f.app.launched, v.f.app.taps, v.f.app.swipe)
+	// A complete frame read takes time, as a full-framebuffer RFB round trip does.
+	v.w.now = v.w.now.Add(frameRead)
+	if _, durable := DurableFixtures[v.f.foreground]; durable && v.width == 720 && !v.blank {
+		state, generation := DurableOK, v.f.data[v.f.foreground]
+		if generation == 0 {
+			state = DurableNone
+		}
+		if v.w.on("durable_bad:" + v.f.foreground) {
+			state = DurableBad
+		}
+		check := 0
+		if state == DurableOK {
+			check = DurableCheck(v.f.foreground, generation)
+		}
+		return &Frame{Width: 720, Height: 1280, Pix: renderDurable(720, 1280, statusBar, navBar, v.f.foreground, state, generation<<8|check), ReceivedAt: v.w.now}, nil
+	}
+	app := v.f.app
+	if v.frozen != nil {
+		app = v.frozen
+	}
+	launched := app.launched && !v.blank
+	key := fmt.Sprint(v.width, launched, app.taps, app.swipe)
 	if pix, ok := frameCache[key]; ok {
 		return &Frame{Width: v.width, Height: v.height, Pix: pix, ReceivedAt: v.w.now}, nil
 	}
@@ -494,9 +612,9 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 		}
 	}
 	fill(0, v.height, [3]int{245, 248, 252})
-	if v.width == 720 && v.f.app.launched {
-		fill(swipeTop-buttonBand, swipeTop, [3]int{200 - 10*v.f.app.taps, 200, 200})
-		fill(swipeTop, swipeBottom+1, swipeColors[v.f.app.swipe])
+	if v.width == 720 && launched {
+		fill(swipeTop-buttonBand, swipeTop, [3]int{200 - 10*app.taps, 200, 200})
+		fill(swipeTop, swipeBottom+1, swipeColors[app.swipe])
 	}
 	return f, nil
 }
@@ -506,6 +624,13 @@ func (v *fakeViewer) Tap(ctx context.Context, x, y int) error {
 		return e
 	}
 	if v.w.on("tap_ignored") {
+		return nil
+	}
+	if _, durable := DurableFixtures[v.f.foreground]; durable {
+		band := (1280 - statusBar - navBar) / 4
+		if y >= statusBar && y < statusBar+band && !v.w.on("durable_write_lost") && !v.w.on("durable_write_lost:"+v.f.foreground) {
+			v.f.data[v.f.foreground]++
+		}
 		return nil
 	}
 	if y >= swipeTop-buttonBand && y < swipeTop {
@@ -518,7 +643,7 @@ func (v *fakeViewer) Swipe(ctx context.Context, x1, y1, x2, y2 int) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	if v.w.hit("swipe_ignored") {
+	if v.w.hit("swipe_ignored") || v.w.hit("swipe_at:"+v.f.phase) {
 		return nil
 	}
 	if y1 >= swipeTop && y1 <= swipeBottom && abs(x2-x1) >= 48 {
@@ -533,7 +658,13 @@ func (v *fakeViewer) Swipe(ctx context.Context, x1, y1, x2, y2 int) error {
 	return nil
 }
 
-func (v *fakeViewer) Close() error { return nil }
+func (v *fakeViewer) Close() error {
+	if !v.closed {
+		v.closed = true
+		v.w.openViewers--
+	}
+	return nil
+}
 
 // --- observer, foreign, ports ---
 
@@ -601,6 +732,48 @@ func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, err
 	return id, nil
 }
 
+func goodPrivilege(m MachineRef, container string) Privilege {
+	thread := PrivilegeThread{UID: []string{"70000", "70000", "70000", "70000"}, GID: []string{"80000", "80000", "80000", "80000"}, Seccomp: "2", NoNewPrivs: "1", CapEff: "0000000000000000", CapPrm: "0000000000000000"}
+	return Privilege{Version: 1, Verb: "privilege", MachineID: m.ID, OwnerOperation: m.OperationID, CurrentOperation: m.CurrentOperationID,
+		RuntimeUID: 70000, RuntimeGID: 80000, RuntimeNetworkMode: "isolated_no_nic", OwnershipVerified: true, VMMPID: 4242, VMMExe: "firecracker",
+		VMMCgroup: helperCgroup + m.CurrentOperationID, VMMThreads: []PrivilegeThread{thread, thread}, HelperCgroupMembers: []CgroupMember{{4242, "firecracker"}},
+		GuestContainerID: container, GuestContainerPrivileged: true}
+}
+
+func (o fakeObserver) Privilege(ctx context.Context, m MachineRef) (Privilege, error) {
+	if e := ctx.Err(); e != nil {
+		return Privilege{}, e
+	}
+	x := goodPrivilege(m, o.w.machines[m.ID].container)
+	if o.w.hit("privilege_host_docker") {
+		x.HostContainerRuntimes = []string{"812 /usr/bin/dockerd -H fd://"}
+	}
+	if o.w.hit("privilege_observer") {
+		return Privilege{}, errFake
+	}
+	return x, nil
+}
+
+func (o fakeObserver) CPU(ctx context.Context, m MachineRef) (CPUSample, error) {
+	if e := ctx.Err(); e != nil {
+		return CPUSample{}, e
+	}
+	if o.w.hit("cpu") {
+		return CPUSample{}, errFake
+	}
+	cgroup := "/system.slice/agents-cloud-helper.service/persistent/" + m.CurrentOperationID
+	if o.w.hit("cpu_cgroup") {
+		cgroup += "-other"
+	}
+	// A quarter of a core while the fake clock runs.
+	s := CPUSample{Version: 1, Verb: "cpu", MachineID: m.ID, Cgroup: cgroup, UsageUSec: o.w.now.UnixMicro() / 4, HostMonotonicNS: o.w.now.UnixNano()}
+	if o.w.hit("cpu_envelope") {
+		// ExternalObserver.CPU returns the decoded sample with its envelope error.
+		return s, errors.New("observer cpu envelope differs")
+	}
+	return s, nil
+}
+
 func (o fakeObserver) Leaks(ctx context.Context, ops []string) (Leaks, error) {
 	if e := ctx.Err(); e != nil {
 		return Leaks{}, e
@@ -656,7 +829,7 @@ func driver(w *world, cycles int) *Driver {
 			return nil
 		},
 		Evidence: func(name string, data []byte) error {
-			if w.hit("evidence") {
+			if w.hit("evidence") || w.on("evidence:"+name) {
 				return errFake
 			}
 			w.evidence[name] = data
@@ -767,6 +940,8 @@ var failureCases = []struct {
 	{"M6-05.raw_previews_refused", map[string]int{"raw_previews_accepted": -1}},
 	{"M6-05.other_project_denied", map[string]int{"foreign_allowed": -1}},
 	{"M6-05.adb_loopback_only", map[string]int{"exposure_wildcard": 1}},
+	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_host_docker": -1}},
+	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
 	{"M6-05.no_public_adb", map[string]int{"public_adb": -1}},
 	{"M6-03.source_identity", map[string]int{"identity": 1}},
 	{"M6-01.stop", map[string]int{"stop_hangs": -1}},
@@ -1041,7 +1216,7 @@ func TestFakeWorldHonoursCancellation(t *testing.T) {
 		"RestoreSnapshot":  func() error { _, e := api.RestoreSnapshot(ctx, "n", "s"); return e },
 		"DeleteSnapshot":   func() error { return api.DeleteSnapshot(ctx, "n", "s") },
 		"Android":          func() error { _, e := api.Android(ctx, f.m.ID, AndroidRequest{Action: "describe"}); return e },
-		"UploadAPK":        func() error { _, e := api.UploadAPK(ctx, "n", f.m.ID, probeAPK, ""); return e },
+		"UploadAPK":        func() error { _, e := api.UploadAPK(ctx, "n", f.m.ID, "f.apk", probeAPK, ""); return e },
 		"OpenViewer":       func() error { _, e := api.OpenViewer(ctx, f.m.ID, "portrait"); return e },
 		"RawAccess":        func() error { _, e := api.RawAccess(ctx, f.m.ID, "adb"); return e },
 		"Frame":            func() error { _, e := view.Frame(ctx); return e },
@@ -1051,7 +1226,9 @@ func TestFakeWorldHonoursCancellation(t *testing.T) {
 		"Exposure":         func() error { _, e := obs.Exposure(ctx, ref); return e },
 		"Clock":            func() error { _, e := obs.Clock(ctx, ref); return e },
 		"Identity":         func() error { _, e := obs.Identity(ctx, ref); return e },
+		"Privilege":        func() error { _, e := obs.Privilege(ctx, ref); return e },
 		"Leaks":            func() error { _, e := obs.Leaks(ctx, nil); return e },
+		"CPU":              func() error { _, e := obs.CPU(ctx, ref); return e },
 		"Probe":            func() error { _, _, e := fakeForeign{w}.Probe(ctx, "proj", f.m.ID); return e },
 		"Dial":             func() error { return fakePorts{w}.Dial(ctx, "192.0.2.1:1") },
 		"Sleep":            func() error { return driver(w, 1).Sleep(ctx, time.Second) },
@@ -1073,8 +1250,8 @@ type cancelOnUpload struct {
 	cancel context.CancelFunc
 }
 
-func (a cancelOnUpload) UploadAPK(ctx context.Context, name, machine string, apk []byte, sum string) (Upload, error) {
-	u, e := a.fakeAPI.UploadAPK(ctx, name, machine, apk, sum)
+func (a cancelOnUpload) UploadAPK(ctx context.Context, name, machine, file string, apk []byte, sum string) (Upload, error) {
+	u, e := a.fakeAPI.UploadAPK(ctx, name, machine, file, apk, sum)
 	a.cancel()
 	return u, e
 }

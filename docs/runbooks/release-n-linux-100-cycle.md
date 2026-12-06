@@ -72,9 +72,10 @@ install A early, which does not apply in S0. LW1 records the same decision
 
 **Relation to D100.** [Checkpoint fault gates, D100](checkpoint-fault-gates.md#d100-release-n-100-cycle-disk-run-ckp-30-ckp-31-ckp-04-part)
 describes a different driver for the same rows: `soak-harness` against install A.
-It is not this page's run and does not replace it. D100 does not run until
-`soak-harness` can keep a failed run's machine instead of draining it (its own
-MISSING item). The coordinator's H-SLOT decision chooses this page in S0. One
+It is not this page's run and does not replace it. D100's former blocker,
+keeping a failed run's machine instead of draining it, is now the harness's
+`preserve_on_failure` ([soak runbook](soak.md#preserving-a-failed-machine);
+tested on fakes only). The coordinator's H-SLOT decision chooses this page in S0. One
 reported 100-cycle pass closes CKP-30 and CKP-31 under whichever page produced
 it. Never run both against one release-N window without a new decision.
 
@@ -236,6 +237,12 @@ index:
 - the H-SLOT answer (S0, the coordinator's, 27 November, under the user's 22 November delegation);
 - the result's id, its SHA-256, `passed`, `cleanup_verified`, the 100 cycle
   records' durations (suspend, resume, collection) and resource measurements;
+- each cycle's `suspend_timing` (the helper's `snapshot_create_ms`, `total_ms`
+  and `grant_headroom_ms`, or `available: false` with its reason) and the run's
+  `suspend_timing_summary`, read against the 30 s grant rule in
+  [checkpoint-suspend-grant-timing.md](../design/checkpoint-suspend-grant-timing.md) §4
+  (CKP-105, C5); a release whose helper predates the event records
+  `reason: no_event` on every cycle, and the report says so;
 - `helper_exec_budget` at start and end, every E.2 reading of the CLI request
   count (CKP-30);
 - the `reservations_released` assertion and `cleanup_receipt` (CKP-31);

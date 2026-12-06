@@ -216,7 +216,7 @@ func recordCollectionHandout(ctx context.Context, tx *sql.Tx, t PublicationTombs
 // recordCollectorRequest records, for an authenticated node, the identity it
 // reported with this request, so publication-retention can say why a due
 // tombstone it is not handed stays uncollected. It grants nothing.
-func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certificate, reported *PublicationBackend) error {
+func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certificate, reported *PublicationBackend, role string) error {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -229,7 +229,7 @@ func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certifica
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return e
 	}
-	if e = recordCollectorReport(ctx, tx, node, reported); e != nil {
+	if e = recordCollectorReport(ctx, tx, node, reported, role); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -238,8 +238,11 @@ func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certifica
 // handOutPublicationCollection is the shared hand-out. pageLimit 0 hands out
 // a plan of any size (in-process callers); otherwise a plan needing more pages
 // than pageLimit is not started or renewed and nothing is handed out.
-func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, pageLimit int) (*PublicationCollectionPage, *PublicationCollection, error) {
-	if e := s.recordCollectorRequest(ctx, leaf, reported); e != nil {
+func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role string, pageLimit int) (*PublicationCollectionPage, *PublicationCollection, error) {
+	if role != "" && !ValidPublicationCredentialRole(role) {
+		return nil, nil, ErrInvalid
+	}
+	if e := s.recordCollectorRequest(ctx, leaf, reported, role); e != nil {
 		return nil, nil, e
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -262,15 +265,30 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 	if reported != nil {
 		reportedID, reportedConfig, reportedScope = reported.ID, reported.ConfigSHA256, reported.Scope
 	}
+	//
+	// Under "enforce" (S3) only an eligible collector is handed anything: the
+	// request must report an identity and credential_role collector, and the
+	// node must hold a live collector holder row for the publication's
+	// identity in its project's pool (design §3.1). Ineligible tombstones are
+	// skipped the same way, without a write, and show a stranded reason.
+	enforce := s.collectorHoldersEnforce
+	holder := "TRUE"
+	if enforce {
+		holder = collectorHolderSQL("$1", "t.project_id")
+	}
 	var publication string
 	if reported != nil && !reported.valid() {
 		// The publication columns' CHECK constraints are exactly valid(), so no
 		// tombstone matches. The node-supplied values never reach SQL: a NUL
 		// byte there is an error, not "no work" as the locked re-check answers.
 		e = sql.ErrNoRows
+	} else if enforce && (reported == nil || role != PublicationRoleCollector) {
+		// Not an eligible collector of any publication (design §6: a REV_S3
+		// node reports no role).
+		e = sql.ErrNoRows
 	} else {
 		e = tx.QueryRowContext(ctx, `SELECT t.publication_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
- AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END
+ AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END AND `+holder+`
  ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication)
 	}
 	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
@@ -290,8 +308,9 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		return nil, nil, e
 	}
 	defer tx.Rollback()
-	t, p, e := lockCollection(ctx, tx, leaf, node, publication)
-	if errors.Is(e, errCollectorChanged) {
+	t, p, e := s.lockCollection(ctx, tx, leaf, node, publication)
+	if errors.Is(e, errCollectorChanged) || errors.Is(e, errCollectorNotHolder) {
+		// Reassigned, or its holder row withdrawn, since the unlocked lookup.
 		return nil, nil, nil
 	}
 	if e != nil {
@@ -303,6 +322,8 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 	if (reported == nil && t.CollectorNodeID != t.NodeID) || (reported != nil && (reported.ID != p.Backend.ID || reported.ConfigSHA256 != p.Backend.ConfigSHA256 || reported.Scope != p.Backend.Scope)) {
 		// This node has not shown it reaches the publication's destination
 		// identity. Nothing is recorded; an operator can reassign again.
+		// (Under "enforce" the request's role was checked before the lookup,
+		// and lockCollection re-checked the holder row.)
 		return nil, nil, tx.Commit()
 	}
 	fenced, e := publicationRebootFenced(ctx, tx, p.ID)
@@ -354,14 +375,27 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 // page of at most one fenced collection, with the progress recorded for its
 // exact plan. Every hand-out is a new attempt and renews the lease.
 func (s *Store) NextPublicationCollectionPage(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend) (*PublicationCollectionPage, error) {
-	page, _, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, 0)
+	return s.NextPublicationCollectionPageWithRole(ctx, leaf, backend, reported, "")
+}
+
+// NextPublicationCollectionPageWithRole also records the credential role the
+// node's backend file names ("" for none). The role is evidence only: it is
+// shown next to the administrator's holder record and changes no hand-out.
+func (s *Store) NextPublicationCollectionPageWithRole(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role string) (*PublicationCollectionPage, error) {
+	page, _, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, role, 0)
 	return page, e
 }
 
 // NextPublicationCollectionSinglePage serves nodes that cannot fetch pages:
 // only a plan that fits one page is handed out (as a whole collection).
 func (s *Store) NextPublicationCollectionSinglePage(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend) (*PublicationCollection, error) {
-	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, 1)
+	return s.NextPublicationCollectionSinglePageWithRole(ctx, leaf, backend, reported, "")
+}
+
+// NextPublicationCollectionSinglePageWithRole is NextPublicationCollectionSinglePage
+// that also records the reported credential role (evidence only).
+func (s *Store) NextPublicationCollectionSinglePageWithRole(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, role string) (*PublicationCollection, error) {
+	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, role, 1)
 	return c, e
 }
 
@@ -373,7 +407,7 @@ func (s *Store) collectionAuthority(ctx context.Context, tx *sql.Tx, leaf *x509.
 	if e != nil {
 		return PublicationTombstone{}, SnapshotPublication{}, nil, e
 	}
-	t, p, e := lockCollection(ctx, tx, leaf, node, publication)
+	t, p, e := s.lockCollection(ctx, tx, leaf, node, publication)
 	if e != nil {
 		return t, p, nil, e
 	}

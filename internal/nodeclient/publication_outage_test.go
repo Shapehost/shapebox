@@ -175,6 +175,8 @@ func TestPublicationObjectStoreOutageNeverMarksDurableAndResumes(t *testing.T) {
 			}))
 			c := open()
 			defer c.Close()
+			clock := time.Now()
+			c.publicationPublishClock = func() time.Time { return clock }
 			c.mu.Lock()
 			c.cfg.PublicationReconciliation = true
 			c.cfg.HelperSocket = "/tmp/test-helper"
@@ -235,6 +237,11 @@ func TestPublicationObjectStoreOutageNeverMarksDurableAndResumes(t *testing.T) {
 				t.Fatal("outage was not exercised")
 			}
 			backend.restore()
+			// The failed passes deferred the next byte retry (SNP-57).
+			if e = c.ReconcilePublications(context.Background()); !errors.Is(e, errPublicationPublishDeferred) {
+				t.Fatal("retry inside the backoff window", e)
+			}
+			clock = clock.Add(publicationPublishBackoffMax)
 			if e = c.ReconcilePublications(context.Background()); e != nil {
 				t.Fatal("resume after outage", e)
 			}

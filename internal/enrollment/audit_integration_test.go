@@ -5,11 +5,14 @@ package enrollment
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/audit"
 )
@@ -145,4 +148,74 @@ func TestAuditNodeRevokeWithoutReason(t *testing.T) {
 	if len(revokes) != 1 || revokes[0].Reason != "" || revokes[0].Details["previous_state"] == "" {
 		t.Fatalf("%+v", revokes)
 	}
+}
+
+// SEC-07: ticket issue, cancel and redeem record events naming IDs and
+// public digests only; replays and refusals record none, and no ticket
+// token reaches the chain.
+func TestAuditEnrollmentTicketsAndRedeem(t *testing.T) {
+	s, db, ctx, ticket, request, identity := enrolled(t)
+	cert := leaf(t, identity)
+	fingerprint := sha256.Sum256(cert.Raw)
+	count := func(action, target string) int {
+		t.Helper()
+		var n int
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action=$1 AND target_id=$2`, action, target).Scan(&n); e != nil {
+			t.Fatal(e)
+		}
+		return n
+	}
+	var actor, ttl, reserved string
+	var admin bool
+	if e := db.QueryRowContext(ctx, `SELECT actor_id,platform_admin,details->>'ttl_seconds',details->>'reserved_node_id' FROM audit_events WHERE action='enrollment.ticket.issue' AND target_id=$1`, ticket.ID).Scan(&actor, &admin, &ttl, &reserved); e != nil || actor != "admin" || !admin || ttl != "60" || reserved != identity.NodeID {
+		t.Fatal("issue event", actor, admin, ttl, reserved, e)
+	}
+	redeems := enrollmentAudit(t, ctx, db, "enrollment.redeem", identity.NodeID)
+	csrSum := sha256.Sum256(mustCSR(t, request).Raw)
+	if len(redeems) != 1 || redeems[0].ActorKind != "node" || redeems[0].ActorID != identity.NodeID || redeems[0].Authn != "ticket" || string(redeems[0].Fingerprint) != string(fingerprint[:]) || redeems[0].Details["ticket_id"] != ticket.ID || redeems[0].Details["csr_sha256"] != hex.EncodeToString(csrSum[:]) {
+		t.Fatalf("redeem events %+v", redeems)
+	}
+	if _, e := s.Redeem(ctx, ticket.Token, request); e != nil {
+		t.Fatal("redeem replay", e)
+	}
+	if _, e := s.Issue(ctx, "admin", "pool", "rotation", time.Minute); e != nil {
+		t.Fatal("issue replay", e)
+	}
+	if count("enrollment.redeem", identity.NodeID) != 1 || count("enrollment.ticket.issue", ticket.ID) != 1 {
+		t.Fatal("replay recorded an event")
+	}
+
+	other, e := s.Issue(ctx, "admin", "pool", "cancel-me", time.Minute)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.CancelTicket(ctx, "viewer", other.ID, CancelWithdrawn); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("viewer cancel", e)
+	}
+	if _, e = s.CancelTicket(ctx, "admin", other.ID, CancelWithdrawn); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.CancelTicket(ctx, "admin", other.ID, CancelWithdrawn); e != nil {
+		t.Fatal("cancel replay", e)
+	}
+	if _, e = s.CancelTicket(ctx, "admin", ticket.ID, CancelWithdrawn); !errors.Is(e, ErrConflict) {
+		t.Fatal("consumed ticket cancelled", e)
+	}
+	cancels := enrollmentAudit(t, ctx, db, "enrollment.ticket.cancel", other.ID)
+	if len(cancels) != 1 || cancels[0].ActorID != "admin" || !cancels[0].Admin || cancels[0].Reason != CancelWithdrawn || cancels[0].TargetKind != "ticket" || count("enrollment.ticket.cancel", ticket.ID) != 0 {
+		t.Fatalf("cancel events %+v", cancels)
+	}
+	var leaked bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_events a WHERE strpos(to_jsonb(a)::text,$1)>0 OR strpos(to_jsonb(a)::text,$2)>0)`, ticket.Token, other.Token).Scan(&leaked); e != nil || leaked {
+		t.Fatal("ticket token in the audit chain", e)
+	}
+}
+
+func mustCSR(t *testing.T, request []byte) *x509.CertificateRequest {
+	t.Helper()
+	c, e := parseCSR(request)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return c
 }

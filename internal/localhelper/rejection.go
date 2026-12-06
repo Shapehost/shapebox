@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -22,6 +23,21 @@ type HelperRejection struct {
 	cause   *hostruntime.FailureCause
 	vmmExit string
 	body    []byte
+	// refusal is the fixed plain-text 409 answer of the suspend abort
+	// route (CKP-105 S3), bounded; SuspendAbortRefusal reads it.
+	refusal string
+}
+
+// suspendAbortRefusalLimit bounds the suspend abort route's 409 text.
+const suspendAbortRefusalLimit = 128
+
+// SuspendAbortRefusal returns the suspend abort route's typed 409 answer, or
+// "" for every other rejection.
+func (e *HelperRejection) SuspendAbortRefusal() string {
+	if e == nil {
+		return ""
+	}
+	return e.refusal
 }
 
 // VMMExitClass implements hostruntime.VMMExitCauser (INS-04): the typed
@@ -34,6 +50,12 @@ func (e *HelperRejection) VMMExitClass() (string, bool) {
 }
 
 func (e *HelperRejection) Error() string { return "helper probe rejected" }
+
+// OwnershipUncertain reports the helper's 409 answer: it could not prove the
+// runtime's state (for a lookup, "runtime ownership uncertain").
+func (e *HelperRejection) OwnershipUncertain() bool {
+	return e != nil && e.Status == http.StatusConflict
+}
 
 // FailureCause implements hostruntime.FailureCauser.
 func (e *HelperRejection) FailureCause() (hostruntime.FailureCause, bool) {
@@ -64,6 +86,12 @@ func newHelperRejectionFor(response *http.Response, path string) error {
 			if e == nil && len(b) <= resumeRetirementRefusalLimit {
 				rejection.body = b
 			}
+		}
+	}
+	if path == checkpointPrefix+"suspend-abort" && response.StatusCode == http.StatusConflict {
+		b, e := io.ReadAll(io.LimitReader(response.Body, suspendAbortRefusalLimit+1))
+		if e == nil && len(b) <= suspendAbortRefusalLimit {
+			rejection.refusal = strings.TrimSuffix(string(b), "\n")
 		}
 	}
 	return rejection

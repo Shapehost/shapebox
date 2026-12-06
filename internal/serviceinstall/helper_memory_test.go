@@ -10,17 +10,18 @@ import (
 )
 
 // INS-04: the helper unit bound is an explicit opt-in on top of the
-// resource envelope. Absent, plan and unit bytes are those of earlier
-// installs; present, the helper unit gets MemoryMax = H + R and an explicit
-// OOMPolicy=continue, and the plan validates only with the envelope.
+// resource envelope. Absent, the helper unit has no MemoryMax and the plan no
+// helper_memory_limit key; present, the helper unit gets MemoryMax = H + R
+// next to the OOMPolicy=continue every helper unit carries (INS-37), and the
+// plan validates only with the envelope.
 func TestHelperMemoryLimitExplicitOptIn(t *testing.T) {
 	p := publicationPlanFixture(t)
 	p.Config.ResourcePolicy = &resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 256 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 1 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 256 << 20, RuntimeBudgetBytes: 3 << 30}}
 	p.Snapshot.MemoryTotalBytes = 8 << 30
 	p.Config.ResourceEnvelope = true
 	node, helper := renderUnits(p)
-	if strings.Contains(helper, "MemoryMax") || strings.Contains(helper, "OOMPolicy") {
-		t.Fatal("helper unit bound without opt-in")
+	if strings.Contains(helper, "MemoryMax") || strings.Count(helper, "OOMPolicy") != 1 || !strings.Contains(helper, "\nOOMPolicy=continue\n") {
+		t.Fatal("helper unit bound without opt-in, or default OOMPolicy missing")
 	}
 	p.NodeUnit, p.HelperUnit = node, helper
 	p.ProposedActions = actions(p)
@@ -35,9 +36,16 @@ func TestHelperMemoryLimitExplicitOptIn(t *testing.T) {
 
 	p.Config.HelperMemoryLimit = true
 	n, h := renderUnits(p)
-	want := strings.Replace(helper, "TimeoutStopSec=40s", "TimeoutStopSec=40s\nMemoryMax=3489660928\nOOMPolicy=continue", 1)
-	if n != node || h != want {
+	want := strings.Replace(helper, "TimeoutStopSec=40s\n", "TimeoutStopSec=40s\nMemoryMax=3489660928\n", 1)
+	if n != node || h != want || strings.Count(h, "OOMPolicy") != 1 {
 		t.Fatalf("unexpected unit change:\n%s", h)
+	}
+	// The opted-in unit is byte-identical to the one the earlier installer
+	// rendered (its MemoryMax + OOMPolicy insertion into the earlier default
+	// unit), so an opted-in plan made before the default changed still
+	// validates (TestOOMPolicyDefaultKeepsOptedInPlans pins the digest).
+	if earlier := strings.Replace(preOOMPolicyHelperUnit(t, helper), "TimeoutStopSec=40s", "TimeoutStopSec=40s\nMemoryMax=3489660928\nOOMPolicy=continue", 1); h != earlier {
+		t.Fatalf("opted-in helper unit differs from the earlier installer's:\n%s", h)
 	}
 	// The stale unit of a plan made before opting in does not validate.
 	p.ProposedActions = actions(p)

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
@@ -262,6 +263,13 @@ func (s *Store) AdmitRebootCollection(ctx context.Context, actor, project, machi
 			return s.admitRebootCleanedCollection(ctx, tx, actor, project, machine, registrationID, key, in, original)
 		}
 	}
+	for _, deleted := range original.Deleted {
+		if deleted.MachineID == machine && deleted.ProjectID == project {
+			// A deleted owner was never retired: its authority is the
+			// completed deletion, rechecked from the control plane.
+			return s.admitRebootDeletedCollection(ctx, tx, actor, project, machine, registrationID, key, in, original)
+		}
+	}
 	retired, e := loadCompletedRebootRetirement(ctx, tx, machine, project)
 	if e != nil {
 		return empty, e
@@ -311,7 +319,7 @@ func (s *Store) AdmitRebootCollection(ctx context.Context, actor, project, machi
 	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_reboot_collections(operation_id,retirement_operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,command_sha256,command) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, op, retired.command.OperationID, registrationID, r.NodeID, machine, project, actor, key, c.SHA256For(g), string(cr)); e != nil {
 		return empty, e
 	}
-	if e = tx.Commit(); e != nil {
+	if e = audit.RecordAndCommit(ctx, tx, operatorEvent(actor, false, "reboot.collect", "machine.reboot.collect", project, machine, op)); e != nil {
 		return empty, e
 	}
 	return c, nil
@@ -396,7 +404,10 @@ func (s *Store) AdmitRebootCollectionRepair(ctx context.Context, actor, operatio
 	if _, e = tx.ExecContext(ctx, `INSERT INTO machine_reboot_collection_repairs(operation_id,generation,issuer_id,repair_sha256,repair) VALUES($1,$2,$3,$4,$5)`, operation, generation, actor, repair.SHA256(), string(rr)); e != nil {
 		return empty, e
 	}
-	if e = tx.Commit(); e != nil {
+	// SEC-07 (audit design §2.2, reboot.*): the administrator who opened the
+	// repair window, linked to the collection operation; a replay of the same
+	// generation returns above and records nothing.
+	if e = audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "reboot.collect.repair", audit.OutcomeAccepted).Target(row.project, row.machine).Operation(operation).With("generation", generation, "repair_sha256", repair.SHA256())); e != nil {
 		return empty, e
 	}
 	return repair, nil
@@ -507,10 +518,14 @@ func rebootCollectionPreconditionsForGrant(ctx context.Context, tx *sql.Tx, oper
 		return ErrConflict
 	}
 	if c.Version == 2 {
-		if c.CleanedOwner == nil {
-			return ErrConflict
+		// Branch on the variant, never on the version alone (CKP-06 D1).
+		switch {
+		case c.CleanedOwner != nil && c.DeletedOwner == nil:
+			return rebootCleanedCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, *c.CleanedOwner, operation)
+		case c.DeletedOwner != nil && c.CleanedOwner == nil:
+			return rebootDeletedCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, c.Registration.OldGenerationSHA256, *c.DeletedOwner, operation)
 		}
-		return rebootCleanedCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, *c.CleanedOwner, operation)
+		return ErrConflict
 	}
 	if e := rebootCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, operation); e != nil {
 		return e
@@ -598,14 +613,25 @@ func (s *Store) CompleteRebootCollection(ctx context.Context, leaf *x509.Certifi
 	}
 	resultHash := rebootCollectionResultSHA256(result)
 	if c.Version == 2 {
-		// A cleaned owner's holds were all released by its accepted cleanup:
-		// record the deletion receipt and release nothing.
-		receipt, _ := json.Marshal(RebootStorageReleaseReceipt{Version: 1, Kind: "reboot_cleaned_owner_collection", OperationID: operation, CommandSHA256: c.SHA256For(g), ResultSHA256: resultHash})
+		// A cleaned or deleted owner's holds were all released by its
+		// accepted cleanup or completed deletion: record the collection
+		// receipt and release nothing. Branch on the variant: the
+		// preconditions above refused any other version 2 command.
+		kind, authority, guard := "reboot_cleaned_owner_collection", "", "cleanup_operation_id"
+		switch {
+		case c.CleanedOwner != nil && c.DeletedOwner == nil:
+			authority = c.CleanedOwner.CleanupOperationID
+		case c.DeletedOwner != nil && c.CleanedOwner == nil:
+			kind, authority, guard = "reboot_deleted_owner_collection", c.DeletedOwner.DeleteOperationID, "deletion_operation_id"
+		default:
+			return ErrConflict
+		}
+		receipt, _ := json.Marshal(RebootStorageReleaseReceipt{Version: 1, Kind: kind, OperationID: operation, CommandSHA256: c.SHA256For(g), ResultSHA256: resultHash})
 		for _, statement := range []struct {
 			query string
 			args  []any
 		}{
-			{`UPDATE machine_reboot_collections SET result=$2,result_sha256=$3,completed_at=clock_timestamp() WHERE operation_id=$1 AND result IS NULL AND cleanup_operation_id=$4`, []any{operation, string(raw), resultHash, c.CleanedOwner.CleanupOperationID}},
+			{`UPDATE machine_reboot_collections SET result=$2,result_sha256=$3,completed_at=clock_timestamp() WHERE operation_id=$1 AND result IS NULL AND ` + guard + `=$4`, []any{operation, string(raw), resultHash, authority}},
 			{`UPDATE operations SET status='succeeded',revision=revision+1,observed_state=$2 WHERE id=$1 AND status='running'`, []any{operation, string(receipt)}},
 		} {
 			update, e := tx.ExecContext(ctx, statement.query, statement.args...)

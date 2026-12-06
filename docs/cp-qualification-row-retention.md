@@ -220,7 +220,7 @@ Three paths reach it:
     3.5–4 working days (the runbook's REV_S3 "Wall time" table).
   - W6 revokes the node and tears it down (M5-H7, §M).
   - No M5 doc plans a soak on this install. The only soak is M7-04 (on lab
-    hosts, "at least 72 h", `docs/runbooks/soak.md:233`). That is about 300
+    hosts, "at least 72 h", `docs/runbooks/soak.md:582`). That is about 300
     rows, under the cap, if the soak node is fresh.
   - So the W2″ node **does not reach the cap during M5** unless W6 slips past
     about 10 days after W2″. W2′'s D.7 (22 Nov 15:07Z) to M-B's revoke

@@ -2,8 +2,13 @@
 
 `soak-harness` drives a mixed workload against a control-plane API, records
 metrics from the control plane and every node over time, drains everything it
-created, and then checks for leaks. It writes a capacity/latency report from
-the recorded files. A report can be regenerated later from the same files.
+created, and then checks for leaks. With `state_canary` it also writes markers
+into every guest and checks them after each lifecycle step, so that state loss
+fails the run. It writes a capacity/latency report from the recorded files. A
+report can be regenerated later from the same files. `soak-harness combine`
+judges leaks across several harness processes run together, and
+`soak-harness inventory` records a node's kernel objects before and after a
+soak for the report to compare.
 
 This runbook covers the harness and how to run it. **No multi-day soak has
 been run yet.** The harness has only been exercised against in-memory fakes
@@ -17,7 +22,10 @@ count as M7-04 soak evidence once a run on lab hosts has been reviewed.
   use a project that holds tenant work: the drain deletes every machine and
   snapshot the harness created.
 - A template that starts quickly and has `/bin/sh` and `dd`. Storage pressure
-  and session traffic both use guest exec.
+  and session traffic both use guest exec. With `state_canary`, the guest also
+  needs coreutils (`sha256sum`, `head`, `stat -f`, `sync`), util-linux
+  `setsid`, `tr` and `grep` (the Linux product image has them), and the RAM
+  canary directory must be on tmpfs (`/run` is, under systemd).
 - Metrics listeners enabled (see [observability](../observability.md)):
   - control plane: `"metrics": {"listen": "127.0.0.1:9464"}`;
   - each node: `"metrics_listen": "127.0.0.1:9465"`. Add
@@ -53,7 +61,8 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   "action_timeout": "15m",
   "poll_interval": "5s",
   "exec_timeout": "30s",
-  "mix": {"create": 3, "stop_start": 3, "delete": 2, "snapshot": 1, "checkpoint_cycle": 2, "storage_pressure": 2},
+  "mix": {"create": 3, "stop_start": 3, "delete": 2, "snapshot": 1, "checkpoint_cycle": 2, "storage_pressure": 2, "snapshot_restore": 1},
+  "state_canary": {},
   "targets": [
     {"name": "control-plane", "url": "http://127.0.0.1:9464/metrics"},
     {"name": "node-1", "url": "http://127.0.0.1:19465/metrics"},
@@ -78,6 +87,20 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   commands. By default, storage pressure overwrites one fixed 256 MiB file per
   machine with `dd ... conv=fsync`, so the pressure is bounded and is released
   when the machine is deleted.
+- Optional `"preserve_on_failure": true` keeps a failed machine for typed
+  recovery instead of draining it. See
+  [preserving a failed machine](#preserving-a-failed-machine). It is off by
+  default, and without it every run behaves as described below.
+- Optional `"state_canary": {}` turns on the
+  [state-loss canaries](#state-loss-canaries). Its optional fields are
+  `disk_paths` (up to 8 guest files, default
+  `/var/lib/agents-cloud-soak/marker` on the writable root and
+  `/data/agents-cloud-soak/marker` on the data disk), `ram_directory`
+  (default `/run/agents-cloud-soak`, must be tmpfs) and `"disable_ram": true`
+  (disk markers only). Without the field nothing changes: no canary command
+  runs and `state_loss` is `skipped`.
+- Optional mix weight `snapshot_restore` (default 0) adds the restore action.
+  Configurations without it run exactly as before.
 - Optional `keep_buckets_for` lists the histogram families whose buckets are
   recorded. The default is the step, HTTP, helper-call, readiness and
   heartbeat latency families. All other histograms keep only `_sum` and
@@ -110,6 +133,16 @@ The run has four phases, and every sample and event records its phase:
    - `checkpoint_cycle`: suspend and wait for `suspended`, then resume and
      wait for `running`.
    - `storage_pressure`: run the guest write command.
+   - `snapshot_restore` (weight 0 unless configured): stop the machine if
+     needed, create a snapshot and wait for `ready`, restore it into a **new**
+     machine and wait for `running`, then delete the snapshot. The source
+     stays stopped and the restored machine joins the workload. The restored
+     machine counts against `max_machines`; with no room, the action is
+     skipped for that pick.
+
+   - `stream` (optional, weight `0` by default): one browser stream session
+     on a running machine. See
+     [browser stream sessions](#browser-stream-sessions-optional).
 
    `session_workers` concurrently run short guest exec sessions against
    running machines.
@@ -121,7 +154,225 @@ The run has four phases, and every sample and event records its phase:
 
 A machine that reaches a state the workload cannot drive (for example
 `recovery_required` or `resume_refused`) is excluded from further actions, but
-the drain still tries to delete it.
+the drain still tries to delete it, unless `preserve_on_failure` kept it.
+
+## State-loss canaries
+
+With `state_canary`, the harness keeps two canaries per machine, set and
+checked only through guest exec:
+
+- a **disk marker** in each `disk_paths` file, written to a temporary file,
+  synced and renamed;
+- a **RAM canary** in `ram_directory`: a `canary` file, plus a detached
+  process (in its own session, so the exec's process-group kill does not
+  reach it) whose argv holds a random token and whose pid is in `pid`.
+
+Every marker holds `g<generation>-` followed by 32 random hex characters. The
+generation comes from a per-machine counter that only grows. The harness
+keeps each marker's generation and SHA-256 in memory, never the content.
+After every successful check it **rotates** each marker it checked: it writes
+new random content of a new generation (disk markers durably, as above; the
+RAM `canary` file by an atomic rename; the RAM process stays) and from then
+on expects that generation. A check must find exactly the latest generation.
+A marker that holds an older generation (for example after a resume from an
+older checkpoint, or a disk reverted to an older state) is a typed
+`rolled_back` failure, not a pass.
+
+| After | Checked | Then |
+| --- | --- | --- |
+| `create` (reached `running`) | nothing | plant the disk markers and the RAM canary (`canary_plant`, step `create`) |
+| `stop_start` (both succeeded) | every disk marker | rotate the disk markers (`canary_rotate`), then plant a new RAM canary: a cold restart loses RAM by design |
+| `checkpoint_cycle` (suspend and resume succeeded) | every disk marker and the RAM canary, process included | rotate the disk markers and the RAM `canary` file |
+| `snapshot_restore` (restored machine `running`) | the disk markers **the snapshot captured**, in the restored machine | rotate the restored machine's disk markers, then plant its own RAM canary |
+
+Each snapshot records the disk markers (generation and SHA-256) its machine
+held when the snapshot was taken, and a restore is checked against that
+record, not against the source machine's latest one. The restored machine
+continues the snapshot's generations; the source keeps its own. The record
+is dropped when the snapshot is deleted.
+
+The `snapshot` action leaves the machine stopped, and a stop drops the RAM
+canary record, so no step ever expects RAM to survive a stop. Each check is
+one `canary_verify` event whose `step` names the lifecycle step; each
+rotation is one `canary_rotate` event with the same step. A mismatch is a
+typed failure, recorded with one of these error categories:
+
+| Category | Meaning |
+| --- | --- |
+| `state_disk_missing` | a disk marker file is gone |
+| `state_disk_changed` | a disk marker's SHA-256 differs from the one written, and the file does not hold an older generation |
+| `state_disk_rolled_back` | a disk marker holds an older generation than the latest one written |
+| `state_ram_missing` | the tmpfs `canary` file is gone (RAM was not restored) |
+| `state_ram_changed` | `canary` holds other content, not an older generation |
+| `state_ram_rolled_back` | `canary` holds an older generation than the latest one written |
+| `state_ram_process_lost` | `canary` is current but its process did not survive (or `pid` names another process) |
+
+A failed check counts as an action failure, is not followed by a rotation
+or plant, and under `preserve_on_failure` keeps the machine as found. A
+plant that fails (for example `canary_unsupported`: the RAM directory is not
+tmpfs) leaves that canary unchecked on that machine and counts as an action
+failure. A verification that could not reach a verdict (transport, timeout,
+another exit code) is `unverified`, not a loss; it counts as an action
+failure too.
+
+A rotation whose command fails also counts as an action failure (and keeps
+the machine under `preserve_on_failure`). The guest may then hold either the
+old or the new content, so the next check accepts both, and still reports
+anything older than the old generation as rolled back. The next rotation
+writes that same new content again rather than another, so the guest never
+holds more than those two; once a rotation succeeds, only its content
+passes. In that window a revert from the new content to the old one is not
+caught.
+
+The report's `state_loss` check fails on any mismatch, and also when no
+verification completed. `report.json` carries the typed result in
+`state_loss`: `verified`, `unverified`, `planted`, `plant_failures`,
+`rotated`, `rotate_failures`, every loss (time, machine label, step, kind)
+and the counts by kind and by step. Events and reports carry no marker
+content, token or hash. The canary process and files stay in the guest
+until the machine is deleted.
+
+## Browser stream sessions (optional)
+
+A positive `mix.stream` weight adds the `stream` action (BRW-24, M7-S3). It
+claims a running harness machine and runs one session through
+`internal/streamdriver`, taking the next kind from `stream.kinds` in turn.
+The driver opens the stream the way the dashboard does: it creates the
+terminal, desktop or file transfer, issues a ticket, opens the WebSocket with
+the session cookie, `Origin` and the gateway's single subprotocol, and sends
+the ticket as the first message. Then, until `session_duration` has passed,
+one step every `interval`:
+
+| Kind | Step | Verified | Healthy end |
+| --- | --- | --- | --- |
+| `terminal` | type `: <random token>` and a carriage return; read output until the PTY echoes the token | the input acknowledgement's sequence, contiguous output offsets, no output gap, an unchanged agent epoch, the echoed token | an explicit `close`, confirmed, then close `4000 session_ended` |
+| `desktop` | the RFB 3.8 handshake once, then a non-incremental update request for a random region (`region` pixels square, clipped to the framebuffer); in `control` mode also a pointer event | the exact handshake bytes and pixel format, Raw rectangles inside the framebuffer that cover the requested region, full pixel bytes | the driver closes (1000), then closes the session's access |
+| `file` | first a random `payload_bytes` upload under a fresh name (create, prepare, stream, commit), then downloads of it (create, prepare, stream, release), at most `max_transfers` transfers per session, paced to spread over `session_duration` | the stream status's command and descriptor binding, the receipt, and the downloaded bytes against the uploaded ones | every stream closes `4000 session_ended` |
+
+Configuration (strict JSON; all fields optional; a `stream` block without
+`mix.stream` is validated but drives nothing):
+
+```json
+"mix": {"create": 3, "stop_start": 2, "delete": 1, "checkpoint_cycle": 1, "stream": 4},
+"stream": {"kinds": ["terminal", "desktop", "file"], "session_duration": "10m", "interval": "1s", "step_timeout": "15s", "payload_bytes": 65536, "region": 64, "desktop_mode": "view", "max_transfers": 32, "row_budget": 900}
+```
+
+- `session_duration` defaults to `5m`. A terminal session is at most `55m`
+  (the PTY's one-hour lifetime) and a desktop session at most `25m` (the
+  control plane's 30-minute desktop session lifetime). File sessions may be
+  longer.
+- `max_transfers` (default `32`, `2` to `512`) caps one file session's
+  transfers, the upload included. Downloads are spaced
+  `max(interval, session_duration / (max_transfers - 1))` apart.
+- `row_budget` (default `900`, at most `1024`) caps the control-plane rows
+  the run creates per kind: one per terminal or desktop session, and
+  `max_transfers` reserved per file session. A project holds at most 1,024
+  live records of each kind; ended ones stop counting and are pruned later
+  ([session record retention](../session-record-retention.md)). Once a kind's next
+  session would pass its budget, the harness stops picking that kind; when
+  no kind fits, a `stream` pick falls back to `create`. Use a fresh soak
+  project per run.
+- `interval` (default `1s`) is at most `30s`, well under the gateways' 60 s
+  idle close. `step_timeout` (default `15s`, the dashboard terminal's
+  response bound) is `1s` to `5m`.
+- `action_timeout` must exceed `session_duration` plus three step timeouts.
+- A stream session holds its machine (and its lifecycle worker) for its whole
+  duration, so stream concurrency is at most `workers`.
+- A session keeps the login it started with for its whole life, cleanup
+  included: terminals, desktops and file transfers are bound to the login
+  that created them. When the shared client rotates to a new login, the old
+  one stays open until its last session ends. A session starts only on a
+  login valid for its duration plus 10 minutes; the harness rotates first.
+
+Records. Each session is one event, `stream_terminal`, `stream_desktop` or
+`stream_file`, whose seconds are the whole session, and one line in
+`streams.jsonl` (created by the first session): kind, harness machine label,
+streams opened, verified steps and bytes, integrity failures, a fixed-bucket
+step latency histogram, how the last stream ended and a count of every
+stream's end by category. A failed session's event error is `stream_` plus
+its category:
+
+- a documented close reason (`capacity`, `revoked`, `node_timeout`,
+  `server_shutdown`, …) when the gateway sent a documented code and reason
+  pair ([stream close reasons](../operator/stream-close-reasons.md)). A pair
+  that does not match the documentation is `close_<code>`, and its reason
+  text is not recorded;
+- `abnormal_1006` when the transport dropped without a close frame;
+  `refused_http_<status>` when the gateway answered the upgrade over HTTP
+  (pool capacity is `refused_http_429`); `dial_failed` with no answer;
+- `integrity`, `timeout`, `protocol`, `session_ended_early`, `resuming`,
+  `revoke_failed`, `release_failed`, `canceled`, `login_failed` or `api_<code>`.
+
+Tickets, cookies and CSRF tokens stay inside `internal/userclient` and are
+never written to any file or log; every recorded category is a fixed token.
+
+The report adds a **Browser streams** table per kind (sessions, failures,
+streams, steps, bytes, integrity failures, step latency p50/p90/p99 as bucket
+upper bounds and max, ends by category, errors) and two checks:
+`stream_integrity` fails on any echo, framebuffer or content mismatch, and
+`stream_sessions` fails when `mix.stream` is positive but no session ran.
+Failed sessions also count in `action_failure_ratio`.
+
+Limits of the stream action:
+
+- Each `file` session leaves one file of `payload_bytes` in the guest
+  workspace: the guest refuses to replace a name and has no delete. Deleting
+  the machine releases it.
+- At most 4 terminal and 4 desktop sessions are live per login and per
+  machine (`internal/machines/terminal_session.go:200`,
+  `internal/machines/desktop.go:208`), and a node takes at most 2 active
+  file transfers (`internal/machines/file_stream.go:193`). All workers share
+  one login, so more concurrent sessions of a kind than that fail with an
+  `api_<code>` refusal (for example `api_quota_exceeded`).
+- Every file transfer admission writes one request file in the client state
+  directory, so file sessions count toward the client's rotation (a new login
+  every 400 requests).
+- Preview is not driven: its WebSocket belongs to the guest application.
+- It has run only against an in-process fake gateway
+  (`internal/streamdriver/fake_test.go`), not on an installed host.
+
+## Preserving a failed machine
+
+With `"preserve_on_failure": true`, the run's **first** failed action
+(any action, including a session exec, a drain resume or delete, or a drain
+snapshot delete, which counts as the failure of the snapshot's machine) changes
+the run (`internal/soak/runner.go:375-380`, `internal/soak/preserve.go:93-111`):
+
+- the machine that action ran on is **kept**: the harness sends it no further
+  action of any kind. The drain neither resumes, stops nor deletes it, and
+  leaves its harness snapshots in place (`internal/soak/runner.go:734-802`);
+- the steady phase ends at once. Actions already running on other machines
+  finish. A later failure on another machine does not keep that machine;
+- every other harness machine and snapshot is drained as usual, and
+  `drain_remaining` does not count the kept ones;
+- `preserved.json` (0600) is written in the output directory at the failure
+  and rewritten after the drain, each time through a synced temporary file and
+  a rename, so it is always the previous or the new record and never a partial
+  one (`internal/soak/preserve.go:54-88`).
+
+`preserved.json` holds `run_id`, `written`, `drain_finished` (false in the
+record written at the failure; still false after the run means the harness
+died during the drain), `failure` (the failed event, as in `events.jsonl`) and
+`kept`: per machine its platform `machine_id`, harness `label`, last observed
+`state`, `last_success` (its last successful event before the failure, or
+null) and the IDs of its kept `snapshots`. A failed `create` the API refused
+has no machine, so `kept` is empty. The record carries platform IDs: quote the
+label, not the ID, in reports.
+
+A signal does not override the option. After a kept failure, SIGINT or
+SIGTERM still drains only the other machines. An action that the signal
+itself cancelled is not a failure to keep a machine for: a signal with no
+earlier failure drains everything, as without the option. Before a wait cut
+short by the signal (or by `action_timeout`) counts as cancelled, the harness
+lists the machines once more without the cut; a machine already in a bad
+state such as `recovery_required` is then a failure and is kept
+(`internal/soak/runner.go:429-445`). A failure after the
+signal (for example a drain resume that fails) is the first failure and keeps
+its machine. A second signal still aborts at once.
+
+The report gains a `preserved_on_failure` check, which fails after any kept
+failure and names the kept labels (none for a refused `create`). Recovery is a
+separate, typed step; the harness never touches the kept machine again.
 
 ## Running
 
@@ -150,9 +401,12 @@ Output files (all 0600):
 
 | File | Content |
 | --- | --- |
-| `run.json` | run ID, phase start times, configuration summary and tolerances, `drain_remaining` |
+| `run.json` | run ID, phase start times, configuration summary and tolerances, `drain_remaining`; with `preserve_on_failure`, also `preserve_on_failure`, `preserved_failure` and the kept labels in `preserved` |
+| `preserved.json` | only with `preserve_on_failure` after a failure: the recovery record (see [preserving a failed machine](#preserving-a-failed-machine)) |
 | `samples.jsonl` | one line per target scrape: phase, success, an error category (`unreachable`, `status`, `parse`), and values keyed by series |
-| `events.jsonl` | one line per action: phase, worker, action, harness machine ordinal (`m00001`), outcome, error category, seconds, and the opaque operation ID when the API returned one |
+| `events.jsonl` | one line per action: phase, worker, action, harness machine ordinal (`m00001`), outcome, error category, seconds, the opaque operation ID when the API returned one, and for canary events the lifecycle `step` |
+| `streams.jsonl` | only after a `stream` session: one line per session (see [browser stream sessions](#browser-stream-sessions-optional)) |
+| `inventory/` | optional, written by the operator: `<node>.baseline.json` and `<node>.final.json` (see [kernel-object inventory](#kernel-object-inventory)) |
 | `report.json`, `report.md` | the evaluated report |
 
 `events.jsonl` holds opaque operation IDs so that a slow or failed action can
@@ -166,6 +420,93 @@ Regenerate a report, for example with changed tolerances in `run.json`:
 soak-harness report --run /var/lib/agents-cloud-soak/runs/2026-11-20            # Markdown
 soak-harness report --run /var/lib/agents-cloud-soak/runs/2026-11-20 --format json
 ```
+
+### Several harness processes
+
+N tenants are N harness processes started together against one installation
+([lab load test](lab-load-test.md)). Each run's own leak checks compare its
+baseline with its final sample on **shared** targets, so they see the other
+runs' machines. Judge them together:
+
+```sh
+soak-harness combine --run RUN_A --run RUN_B --run RUN_C [--out DIR] [--format md|json]
+echo $?   # 0 = PASS, 1 = FAIL, 2 = usage or execution error
+```
+
+`combine` merges the runs' samples and events. For every target it compares
+the last successful baseline sample taken **no later than the earliest steady
+start** of any run with the last successful final sample taken **no earlier
+than the latest first final sample** of any run (every run takes its final
+samples only after its own drain, so by then every run has drained). The
+`combined_window` check fails when a run has no steady start or no final
+sample, and every target's `leak_checks` then fails too. Action, drain,
+interruption, preservation, state-loss and stream checks cover all runs together;
+kept machines are named `RUN_ID/label`. The runs must have distinct run IDs
+and equal tolerances. With `--out`, `report.json` and `report.md` are written
+there (never into one of the run directories). Start every harness before any
+of them leaves its baseline phase, or the earliest run's baseline is the only
+one that counts.
+
+### Kernel-object inventory
+
+The metrics show the leaks the platform exports. `soak-harness inventory`
+records the kernel objects that outlive a machine when cleanup fails. Run it
+as root on each node, before the soak and after the last harness finished:
+
+```sh
+soak-harness inventory --node lab02 --out RUN_DIR/inventory/lab02.baseline.json   # before
+soak-harness inventory --node lab02 --out RUN_DIR/inventory/lab02.final.json      # after
+```
+
+It only reads `/run/netns`, `/proc` (each process's network namespace and the
+mount table), `/sys/class/net`, `/sys/fs/cgroup` and `/sys/block`, and
+records:
+
+| Kind | Identity |
+| --- | --- |
+| `netns` | each named namespace (`name:`) and each network namespace a process holds (`inode:`) |
+| `tap` | each TUN/TAP interface (has `tun_flags`) in the host namespace |
+| `cgroup` | each cgroup v2 directory, relative to `/sys/fs/cgroup` |
+| `loop` | each bound loop device and its backing file |
+| `dm` | each device-mapper device and its name |
+| `mount` | each mount point, file system type and source in the host mount namespace |
+
+`report` (and `combine`, which takes each node's earliest baseline and latest
+final across the run directories) compares the two files per node. An object
+only in the final inventory is a leak; one only in the baseline was released
+(shown, never a failure). The `kernel_objects` check per node is:
+
+| Status | Meaning | Check |
+| --- | --- | --- |
+| `pass` | nothing only in the final inventory | pass |
+| `leaked` | objects only in the final inventory, counted by kind | fail |
+| `incomplete` | a baseline or final file is missing or invalid, names another node, or the final one is not later | fail |
+
+Without an `inventory/` directory the check is `skipped`. The operator's own
+login session (`user.slice` cgroups and `/run/user/` mounts) is ignored.
+`report.json` lists the object names under `kernel_objects`; `report.md`
+shows counts only, because names can carry platform identifiers.
+`soak-harness inventory-compare --baseline FILE --final FILE` prints the same
+typed result for two files (exit 0 pass, 1 leaked or incomplete). The
+inventory runs in the host's network and mount namespaces: objects inside a
+VM's own namespaces show up through that namespace's `netns` entry, not one
+by one, and files under the runtime roots that no CP record owns are not
+covered.
+
+The comparison is **whole-node and not scoped to the platform**. Every
+object that appears between the two inventories counts, whoever created it:
+a Docker container started during the soak (its network namespace, cgroup
+and overlay mounts), a transient systemd unit that happens to run at the
+final inventory, or another project's workload on a shared host. Such an
+object fails `kernel_objects` (a false failure, never a false pass: an
+object of ours cannot hide behind another tenant's unless both have the same
+identity). Take the inventories on a node that runs only the platform, with
+timers and other workloads quiet at both points, and review the names in
+`report.json` before treating `leaked` as a platform leak. A process-held
+namespace is identified by its nsfs inode, which the kernel can reuse after
+a namespace is freed. `inventory` with the default `--root /` refuses to run
+without root, because other users' `/proc/PID/ns/net` links would be
+silently unreadable.
 
 ## Report and leak checks
 
@@ -201,7 +542,13 @@ control-plane reservation aggregates at both points.
 | `scrape_failure_ratio` | samples per target | failed / total > tolerance |
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
 | `run_complete` | run.json | the steady phase was interrupted by a signal |
+| `preserved_on_failure` | run.json (only with `preserve_on_failure`) | a failure kept a machine for recovery |
+| `stream_integrity` | streams.jsonl (only with `mix.stream` or recorded sessions) | any echo, framebuffer or content mismatch |
+| `stream_sessions` | streams.jsonl (same) | `mix.stream` > 0 and no session ran |
 | `leak_checks` | samples per target | no successful baseline or final sample for that target |
+| `state_loss` | canary events (only with `state_canary`; otherwise `skipped`) | any typed marker mismatch, or no verification completed ([canaries](#state-loss-canaries)) |
+| `kernel_objects` | `inventory/` per node (otherwise `skipped`) | an object only in the final inventory, or an incomplete pair ([inventory](#kernel-object-inventory)) |
+| `combined_window` | `combine` only | a run without a steady start or a final sample |
 | `control_plane_accounting` | samples | no target exports `agents_cloud_capacity_reserved_machines` at baseline and final |
 
 The report also contains:
@@ -230,9 +577,14 @@ The report also contains:
 2. Confirm that the cluster is idle, then run a 30-minute smoke soak with the
    same configuration and `"duration": "20m"`. Review its report before
    committing days of hardware time.
-3. Run the multi-day soak (the plan suggests at least 72h) with storage
-   pressure and checkpoint cycles enabled, at a concurrency your capacity
-   decision (D-06) allows.
+3. Take a kernel-object inventory of every node into the run directory
+   (`inventory/<node>.baseline.json`). Run the multi-day soak (the plan
+   suggests at least 72h) with storage pressure, checkpoint cycles and
+   `state_canary` enabled (and `snapshot_restore` where the project quota
+   allows the extra machine), at a concurrency your capacity decision (D-06)
+   allows. After the run, take `inventory/<node>.final.json` on every node
+   and regenerate the report. With several harness processes, judge them with
+   `combine`.
    **Node age limit** (only on builds without the qualification-row
    retention fix: `REV_S3` and earlier; see
    [CP qualification row retention](../cp-qualification-row-retention.md)):
@@ -262,16 +614,21 @@ The report also contains:
 
 ## Limits
 
-- Desktop, terminal and preview sessions use browser/WebSocket protocols that
-  the harness does not drive. Concurrent sessions are modelled as guest exec
-  sessions. Desktop and preview session counts still appear in
-  `agents_cloud_sessions_active` when real users or acceptance fixtures open
-  them.
-- Publication, restore and cold-recovery flows are not part of the default mix.
-- The harness checks only the leaks that the exported metrics can show.
-  Orphaned files outside monitored volumes and kernel objects (namespaces, tap
-  devices, cgroups) still need the existing lab cleanup inventories after a
-  soak.
+- Without `mix.stream`, concurrent sessions are modelled as guest exec
+  sessions. The optional `stream` action drives terminal, desktop and file
+  WebSockets (see its own limits above). Preview is never driven.
+- Publication and cold-recovery flows are not part of the mix. Snapshot
+  restore is, but only with a `snapshot_restore` weight.
+- The metric leak checks show only what the exported metrics can show. The
+  [kernel-object inventory](#kernel-object-inventory) adds namespaces, TAP
+  devices, cgroups, loop and device-mapper devices and mounts on each node.
+  Orphaned files outside monitored volumes, and files under the runtime,
+  checkpoint and snapshot roots that no control-plane record owns, still
+  need the existing lab cleanup inventories after a soak.
+- The canaries check what the harness wrote, at the points it checks. They
+  do not check tenant data in general, and a RAM canary only shows that one
+  process and one tmpfs file survived a suspend/resume in their latest
+  generation.
 - Step latency comes from settled `operation_transitions` rows. See
   [observability](../observability.md#operation-step-latency) for its
   approximation limits.

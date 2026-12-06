@@ -12,6 +12,15 @@ import (
 // VerifyCompletedShutdownHistory recognizes only exact intent/request pairs
 // whose same-owner stopped observation proves a completed graceful shutdown.
 // Unknown or interrupted phases remain operator recovery cases.
+//
+// The checkpoint history is the owner's verified terminal history: a lineage
+// that ended in a typed transition cleanup (checkpoint-transition-deletions)
+// is verified by VerifyTransitionCleanedCheckpointHistory, every other one by
+// VerifyCollectedCheckpointHistory. CKP-115: only the collected verifier was
+// used, which refuses every transition record, so K.3's ordinary stop of the
+// successor (its intent/request pair) made the drain refuse every
+// transition-cleaned owner. The dispatch is the drain walk's (an ordinary
+// resume cleanup beside a transition cleanup is refused there and here).
 func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error {
 	if ctx == nil {
 		return ErrInvalid
@@ -21,7 +30,18 @@ func VerifyCompletedShutdownHistory(ctx context.Context, workspace string) error
 	}
 	var checkpointHistory *CheckpointDrainHistory
 	if _, err := os.Lstat(filepath.Join(workspace, "persistent-checkpoints")); err == nil {
-		history, err := VerifyCollectedCheckpointHistory(ctx, workspace)
+		var history CheckpointDrainHistory
+		_, transitionErr := os.Lstat(filepath.Join(workspace, "checkpoint-transition-deletions"))
+		if transitionErr == nil {
+			if _, ordinaryErr := os.Lstat(filepath.Join(workspace, "ordinary-resume-cleanups")); !os.IsNotExist(ordinaryErr) {
+				return ErrRecoveryRequired
+			}
+			history, err = VerifyTransitionCleanedCheckpointHistory(ctx, workspace)
+		} else if os.IsNotExist(transitionErr) {
+			history, err = VerifyCollectedCheckpointHistory(ctx, workspace)
+		} else {
+			return transitionErr
+		}
 		if err != nil {
 			return err
 		}

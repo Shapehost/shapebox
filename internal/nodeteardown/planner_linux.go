@@ -28,7 +28,6 @@ const (
 )
 
 var bootIDPattern = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
-var nodeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 type planner struct {
 	ctx    context.Context
@@ -48,6 +47,7 @@ type planner struct {
 	forwarding   bool
 	mounts       []string
 	bootID       string
+	ownJournal   string
 }
 
 // Build observes one installation and returns its teardown plan, or a typed
@@ -66,7 +66,7 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 		return empty, &Refusal{Reason: RefusalObservationFailed}
 	}
 	defer fs.close()
-	p := &planner{ctx: ctx, env: env, fs: fs, ip: ip, layout: serviceinstall.TeardownLayoutOf(ip), objects: map[string]Object{}}
+	p := &planner{ctx: ctx, env: env, fs: fs, ip: ip, layout: serviceinstall.TeardownLayoutOf(ip), objects: map[string]Object{}, ownJournal: in.ownJournal}
 	fs.owned = map[string]uint32{p.layout.State: env.ServiceUID}
 	data := p.layout.DataDir
 	dataObs, err := fs.lookup(data)
@@ -118,6 +118,9 @@ func Build(ctx context.Context, env Environment, in Input) (Plan, error) {
 		p.classifyContent(p.layout.NetworkJournal)
 	}
 	p.classifyEnrollment()
+	if p.cp, err = bindDecision(p.cp, host, ip.Digest, in.Decision, in.DecisionSHA256); err != nil {
+		return empty, err
+	}
 	p.classifyKernel()
 	p.classifyWorkspace()
 	p.retained = append(p.retained, Retained{Object: "account:agents-cloud:61002", Reason: "pre-provisioned account; the installer only verifies it (Q3)"})
@@ -379,7 +382,17 @@ func (p *planner) checkChildren() {
 
 func (p *planner) classifyFiles() {
 	for _, f := range p.layout.Files {
-		o, err := p.fs.lookup(f.Path)
+		var o *observed
+		var err error
+		if f.Secret {
+			// A secret is never opened, only fstatat'd.
+			var st unix.Stat_t
+			if st, err = p.fs.stat(f.Path); err == nil {
+				o = &observed{st: st, fd: -1, parent: -1}
+			}
+		} else {
+			o, err = p.fs.lookup(f.Path)
+		}
 		if err != nil {
 			p.missing(f.Path, err)
 			continue
@@ -606,15 +619,37 @@ func (p *planner) classifyExtraPaths() {
 		for _, n := range names {
 			path := filepath.Join(dir, n)
 			switch {
-			case strings.HasPrefix(n, ".agents-cloud-recovery-"), strings.HasPrefix(n, ".agents-cloud-teardown-"), dir == data && strings.HasPrefix(n, ".recovery-"):
+			case strings.HasPrefix(n, ".agents-cloud-recovery-"), strings.HasPrefix(n, ".agents-cloud-teardown-"), strings.HasPrefix(n, AnchorPrefix), dir == data && strings.HasPrefix(n, ".recovery-"):
 				p.refuse(path, ReasonForeignAnchor, "")
-			case dir == data && n == "service-teardown":
-				p.refuse(path, ReasonTeardownJournalPresent, "")
+			case dir == data && n == JournalDirName:
+				if !p.onlyOwnJournal(path) {
+					p.refuse(path, ReasonTeardownJournalPresent, "")
+				}
 			case dir == data && strings.HasPrefix(n, "service-") && !known[n]:
 				p.refuse(path, ReasonUnplannedPath, "")
 			}
 		}
 	}
+}
+
+// onlyOwnJournal: Apply re-derives the plan after a crash that left only its
+// own uncommitted journal (<sha>.creating, holding at most plan.json and
+// steps/). That journal did not exist when the plan was made, so it is not
+// an object of the plan.
+func (p *planner) onlyOwnJournal(path string) bool {
+	if p.ownJournal == "" {
+		return false
+	}
+	o, err := p.fs.lookup(path)
+	if err != nil {
+		return false
+	}
+	names, err := o.names(2)
+	o.close()
+	if err != nil || len(names) > 1 || (len(names) == 1 && names[0] != p.ownJournal+".creating") {
+		return false
+	}
+	return true
 }
 
 // classifyContent records the content of a D directory (service-agent or
@@ -788,7 +823,7 @@ func (p *planner) classifyForwarding() {
 // the node identity the agent writes (§3.6). Only node_id is taken from it;
 // the key in the same file is never kept or published.
 func (p *planner) classifyEnrollment() {
-	p.cp = CP{Enrollment: EnrollmentNeverEnrolled, RequiredStep: "enrollment_ticket_cancel", Binding: "unbound"}
+	p.cp = CP{Enrollment: EnrollmentNeverEnrolled, RequiredStep: "enrollment_ticket_cancel", Binding: BindingUnbound}
 	state, ok := p.objects[p.layout.State]
 	if !ok || state.State != "present" {
 		return
@@ -800,7 +835,7 @@ func (p *planner) classifyEnrollment() {
 		return
 	}
 	unreadable := func() {
-		p.cp = CP{Enrollment: EnrollmentUnknown, RequiredStep: "operator_review", Binding: "unbound"}
+		p.cp = CP{Enrollment: EnrollmentUnknown, RequiredStep: "operator_review", Binding: BindingUnbound}
 		p.refuse(path, ReasonNodeIdentityUnreadable, "")
 	}
 	if err != nil {
@@ -829,8 +864,8 @@ func (p *planner) classifyEnrollment() {
 	}
 	switch {
 	case identity.NodeID == "":
-	case nodeIDPattern.MatchString(identity.NodeID):
-		p.cp = CP{Enrollment: EnrollmentEnrolled, NodeID: identity.NodeID, RequiredStep: "typed_workload_teardown_then_decision_record", Binding: "unbound"}
+	case nodeID.MatchString(identity.NodeID):
+		p.cp = CP{Enrollment: EnrollmentEnrolled, NodeID: identity.NodeID, RequiredStep: "typed_workload_teardown_then_decision_record", Binding: BindingUnbound}
 	default:
 		unreadable()
 		return
@@ -906,7 +941,7 @@ func (p *planner) classifyKernel() {
 	}
 }
 
-// actions orders the apply steps (§3.4). Nothing executes them in T1/T2.
+// actions orders the apply steps (§3.4); Apply (T3) executes them in order.
 func (p *planner) actions() []Action {
 	var out []Action
 	add := func(kind, object, class, disposition string, id *Identity) {
@@ -925,16 +960,22 @@ func (p *planner) actions() []Action {
 			add(ActionUnitStop, "unit:"+name, ClassPlan, DispositionStop, nil)
 		}
 	}
+	// A failed install leaves a unit failed or in restart back-off: stop
+	// cancels the back-off, reset-failed clears the failed state (§3.4.4).
+	for _, name := range []string{serviceinstall.NodeUnitName, serviceinstall.HelperUnitName} {
+		if units[name] {
+			add(ActionResetFailed, "unit:"+name, ClassPlan, DispositionStop, nil)
+		}
+	}
+	// The helper's delegated cgroup subtree must be unpopulated and its
+	// RuntimeDirectory gone before anything else happens.
+	add(ActionVerifyStopped, "cgroup:"+serviceinstall.HelperUnitName, ClassPlan, DispositionStop, nil)
 	if o, ok := present("forwarding:" + p.layout.NetworkJournal); ok && o.Disposition == DispositionRollback {
 		add(ActionForwardingRollback, "forwarding:"+p.layout.NetworkJournal, ClassPlan, DispositionRollback, nil)
 	}
 	if units[serviceinstall.NetworkUnitName] {
 		add(ActionUnitStopOneshot, "unit:"+serviceinstall.NetworkUnitName, ClassPlan, DispositionStop, nil)
-	}
-	for _, name := range []string{serviceinstall.NodeUnitName, serviceinstall.HelperUnitName, serviceinstall.NetworkUnitName} {
-		if units[name] {
-			add(ActionResetFailed, "unit:"+name, ClassPlan, DispositionStop, nil)
-		}
+		add(ActionResetFailed, "unit:"+serviceinstall.NetworkUnitName, ClassPlan, DispositionStop, nil)
 	}
 	var archive []string
 	for path, o := range p.objects {

@@ -20,6 +20,7 @@ import (
 type fakeLab struct {
 	mounted    bool
 	attached   bool
+	device     string // the attached loop device ("" = the data-fs one)
 	extraLoops []string
 	discard    string
 	backing    string
@@ -28,10 +29,14 @@ type fakeLab struct {
 	// pinned ID and device.
 	dataMountID string
 	dataDevice  string
+	dataOptions []string
 	nested      []string
 	projectRows []string
 	persistent  []string
 	busy        bool
+	// detachKeeps: losetup -d exits 0 but the device stays (the kernel's
+	// autoclear of a device still in use).
+	detachKeeps bool
 	holder      bool // a holder keeps the image's blocks after the unlink
 	freeBase    uint64
 	details     map[string]UnitDetail
@@ -49,11 +54,143 @@ type fakeLab struct {
 	abandon        AbandonCP
 	abandonReads   int
 	exceptSkips    [][]string
+	exceptHeld     []string
 	exceptErr      error
 	runtimeDrained func() error
+	// onStop runs after the fake stop of a unit (the w3pp-e4 helper's
+	// shutdown fence of its live VMM).
+	onStop map[string]func()
 	// The dead node form: the evidence DeadNodeState returns and its reads.
 	deadNode      DeadNodeEvidence
 	deadNodeReads int
+	// The post-reset form (w3pp-e4-cold): the image's tree while nothing
+	// mounts it (coldImage, a fake path), the device the read-only attach
+	// returns, whether the loop is read-only and the mount's options; the
+	// attach and mount calls, and errors to inject into them.
+	coldImage      string
+	coldDevice     string
+	readOnly       bool
+	roMount        bool
+	attaches       int
+	mounts         int
+	attachErr      error
+	attachDevice   string // what losetup prints ("" = coldDevice)
+	mountErr       error
+	afterAttach    func(*fakeLab)
+	afterMount     func(*fakeLab)
+	coldLog        *LabLog
+	coldFwd        json.RawMessage
+	coldFwdErr     error
+	coldFwdReads   int
+	drainExcept    [][]string
+	drainExceptOn  []string
+	drainExceptErr error
+	// The accept-loss route's runtime residue check: its calls and answer.
+	residueReads int
+	residueErr   error
+	// releaseAfter: losetup -d succeeds, but the kernel finishes the detach
+	// only after this many more LabFS reads (the asynchronous autoclear);
+	// releasePending counts down the current detach's reads.
+	releaseAfter   int
+	releasePending int
+	// labReads counts LabFS calls; logReads LabLog calls.
+	labReads int
+	logReads int
+	// The transitioning shape (w5ppp-i5): the staged allocation the staged
+	// forwarding check reports (nil: none), its answers, the skips the
+	// staged drain saw, the releases, and the runtime cgroups by path.
+	staged          *StagedNetwork
+	stagedErr       error
+	stagedChecks    int
+	stagedSkips     [][]string
+	stagedOn        []string
+	stagedDrainErr  error
+	stagedReleases  int
+	stagedReleaseOK bool
+	releaseErr      error
+	onRelease       func()
+	// releaseKeepsLink: the release leaves the host end on the host (the
+	// unmodified forwarding check must then refuse).
+	releaseKeepsLink bool
+	cgroups          map[string]CgroupState
+}
+
+func (h *fakeHost) RuntimeResidueAbsent(context.Context) error {
+	h.lab.residueReads++
+	return h.lab.residueErr
+}
+
+// coldMountedID is the fake read-only mount's ID on the new boot.
+const coldMountedID = "31"
+
+func (h *fakeHost) AttachLabReadOnly(context.Context) (string, error) {
+	l := h.lab
+	l.attaches++
+	if l.attached {
+		return "", errors.New("losetup: image busy")
+	}
+	if l.attachErr != nil {
+		return "", l.attachErr
+	}
+	dev := l.coldDevice
+	if dev == "" {
+		dev = "/dev/loop5"
+	}
+	l.attached, l.backing, l.readOnly, l.device = true, m5().Image, true, dev
+	if l.afterAttach != nil {
+		l.afterAttach(l)
+	}
+	if l.attachDevice != "" {
+		return l.attachDevice, nil
+	}
+	return dev, nil
+}
+
+func (h *fakeHost) MountLabReadOnly(_ context.Context, dev string) error {
+	l := h.lab
+	l.mounts++
+	if l.mountErr != nil {
+		return l.mountErr
+	}
+	if !l.attached || dev != l.device || l.mounted {
+		return errors.New("mount: wrong device or already mounted")
+	}
+	if err := os.Remove(h.env.path(labMount())); err != nil {
+		return err
+	}
+	if err := os.Rename(h.env.path(l.coldImage), h.env.path(labMount())); err != nil {
+		return err
+	}
+	l.mounted, l.roMount, l.mountID = true, true, coldMountedID
+	if l.afterMount != nil {
+		l.afterMount(l)
+	}
+	return nil
+}
+
+func (h *fakeHost) LabLog(_ context.Context, dev string) (LabLog, error) {
+	h.lab.logReads++
+	if !h.lab.attached || dev != h.lab.device {
+		return LabLog{}, errors.New("xfs_logprint: no such device")
+	}
+	if h.lab.coldLog != nil {
+		return *h.lab.coldLog, nil
+	}
+	return LabLog{Tail: "1516", Head: "1520", State: "DIRTY", Transactions: 2, SuperblockItems: 2}, nil
+}
+
+func (h *fakeHost) ForwardingNotPreparedAfterReboot(context.Context) (json.RawMessage, error) {
+	h.lab.coldFwdReads++
+	if h.lab.coldFwdErr != nil {
+		return nil, h.lab.coldFwdErr
+	}
+	return h.lab.coldFwd, nil
+}
+
+func (h *fakeHost) RuntimeDrainedExcept(_ context.Context, skip []string, held string) error {
+	h.lab.drainExcept = append(h.lab.drainExcept, append([]string(nil), skip...))
+	h.lab.drainExceptOn = append(h.lab.drainExceptOn, held)
+	return h.lab.drainExceptErr
 }
 
 func (h *fakeHost) DeadNodeState(context.Context) (DeadNodeEvidence, error) {
@@ -72,29 +209,52 @@ func (h *fakeHost) AbandonState(context.Context) (AbandonCP, error) {
 	return h.lab.abandon, nil
 }
 
-func (h *fakeHost) WorkspaceDrainedExcept(_ context.Context, skip []string) error {
+func (h *fakeHost) WorkspaceDrainedExcept(_ context.Context, skip []string, held string) error {
 	h.lab.exceptSkips = append(h.lab.exceptSkips, append([]string(nil), skip...))
+	h.lab.exceptHeld = append(h.lab.exceptHeld, held)
 	return h.lab.exceptErr
 }
 
 func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
 	l := h.lab
+	l.labReads++
+	if l.releasePending > 0 {
+		// The detach completes after this many reads.
+		if l.releasePending--; l.releasePending == 0 {
+			l.attached = false
+		}
+	}
 	s := LabFSState{Nested: l.nested, ProjectRows: l.projectRows, Persistent: l.persistent, LoopDiscard: l.discard,
 		DataMounts: 1, DataMount: LabMount{MountID: m5().DataMountID, Device: m5().DataDevice, Source: m5().SharedSource, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "prjquota"}}}
-	if l.mounted {
-		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:1", Source: m5().LoopDevice, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "attr2", "inode64", "prjquota"}}}
+	dev := l.device
+	if dev == "" {
+		dev = m5().LoopDevice
 	}
-	if l.attached {
+	if l.mounted && l.roMount {
+		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:5", Source: dev, FSType: "xfs", Options: []string{"ro", "nosuid", "nodev", "noexec", "relatime"}, SuperOptions: []string{"ro", "attr2", "inode64", "logbufs=8", "logbsize=32k", "norecovery"}}}
+	} else if l.mounted {
+		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:1", Source: dev, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "attr2", "inode64", "prjquota"}}}
+	}
+	// LabFS reads the sysfs of the device it is bound to (labLoopDevice).
+	if l.attached && labLoopDevice() == dev {
 		s.LoopBacking = l.backing
-		if l.backing == m5().Image {
-			s.LoopsForImage = []string{m5().LoopDevice}
+		if l.readOnly {
+			s.LoopReadOnly = "1"
+		} else {
+			s.LoopReadOnly = "0"
 		}
+	}
+	if l.attached && l.backing == m5().Image {
+		s.LoopsForImage = []string{dev}
 	}
 	if l.dataMountID != "" {
 		s.DataMount.MountID = l.dataMountID
 	}
 	if l.dataDevice != "" {
 		s.DataMount.Device = l.dataDevice
+	}
+	if l.dataOptions != nil {
+		s.DataMount.Options = l.dataOptions
 	}
 	s.LoopsForImage = append(s.LoopsForImage, l.extraLoops...)
 	sort.Strings(s.LoopsForImage)
@@ -118,7 +278,12 @@ func (h *fakeHost) UnmountLab(context.Context) error {
 		return errors.New("umount: not mounted")
 	}
 	l.unmounts++
-	if err := os.Rename(h.env.path(labMount()), h.env.path(fakeUnmounted)); err != nil {
+	to := fakeUnmounted
+	if l.coldImage != "" {
+		// The post-reset fixture: the tree goes back into the image.
+		to = l.coldImage
+	}
+	if err := os.Rename(h.env.path(labMount()), h.env.path(to)); err != nil {
 		return err
 	}
 	if err := os.Mkdir(h.env.path(labMount()), 0o700); err != nil {
@@ -129,10 +294,25 @@ func (h *fakeHost) UnmountLab(context.Context) error {
 }
 
 func (h *fakeHost) DetachLoop(context.Context) error {
-	if !h.lab.attached {
+	dev := h.lab.device
+	if dev == "" {
+		dev = m5().LoopDevice
+	}
+	if !h.lab.attached || labLoopDevice() != dev {
 		return errors.New("losetup: no such device")
 	}
+	if h.lab.mounted {
+		return errors.New("losetup: device busy")
+	}
+	if h.lab.detachKeeps {
+		return nil
+	}
 	h.lab.detaches++
+	if h.lab.releaseAfter > 0 {
+		// The kernel's detach is still pending: the device stays visible.
+		h.lab.releasePending = h.lab.releaseAfter
+		return nil
+	}
 	h.lab.attached = false
 	return nil
 }
@@ -167,7 +347,7 @@ type m5Fixture struct {
 
 func useM5(t *testing.T) *M5Spec {
 	t.Helper()
-	// The installation the command binds (the W2′ reinstall), so the r4
+	// The installation the command binds (the W2‴ reinstall), so the r4
 	// paths run over its names: anchors, stage, tool directory, database.
 	in := *CurrentM5
 	spec := *in.M5
@@ -275,6 +455,17 @@ func newM5FixtureWith(t *testing.T, use func(*testing.T) *M5Spec) *m5Fixture {
 	f.file(helperBExe(), "node-agent-binary-B", 0o555)
 	os.Chmod(f.env.path(filepath.Dir(helperBExe())), 0o555)
 
+	// The step-03 vmctl staged beside r4 (teardown-stage.sh WHAT=vmctl),
+	// for the binding that runs it (the W6 resume).
+	if TakesStagedVMCTL() {
+		mf.stageVMCTL("vmctl-binary-from-the-fix-merge")
+	}
+
+	// The REV_S5 helper's guest console tail (N1), as W3⁗-W5⁗ leave it.
+	if consoleTail() {
+		mf.writeConsoleTail()
+	}
+
 	// complete.json: the installer's bytes, with the G2 policy.
 	mf.writeCompletion(planSHA, netSHA, helperSHA, nil)
 	mf.writeStages()
@@ -287,6 +478,54 @@ func newM5FixtureWith(t *testing.T, use func(*testing.T) *M5Spec) *m5Fixture {
 	f.file(NodeState+"/revoked.json", `{"version":1,"node_id":"`+ReservedNodeID+`","certificate_sha256":"`+strings.Repeat("d", 64)+`","path":"`+NodeState+`/identity.json","observed_at":"2026-11-20T12:00:00Z"}`, 0o600)
 	f.chown(NodeState+"/revoked.json", NodeUID, NodeGID)
 	return mf
+}
+
+// Console tail fixture names: the proof's fleet owner with three runtimes
+// (the source machine's tail rotated once, the successor's, and the empty
+// tail a launch refused before its spawn leaves, N12), and a non-fleet
+// "base" owner.
+const (
+	consoleOwner     = "4e17ad4dd623897b8245f42335ccc7c9"
+	consoleSource    = "85953374cbc838f3298516bfaba61ff1"
+	consoleSuccessor = "8f6031a36244d5309715b25455eb6fdf"
+	consoleRefused   = "32e8d6cd553ac6d373f776401257c321"
+)
+
+// writeConsoleTail writes the tail tree a REV_S5 helper (User=root,
+// Group=61002) leaves: root:61002 0700 directories, root:61002 0600 files of
+// at most 32 KiB.
+func (mf *m5Fixture) writeConsoleTail() {
+	f := mf.fixture
+	f.dir(HelperConsoleRoot, 0o700)
+	f.dir(HelperConsole, 0o700)
+	own := HelperConsole + "/" + consoleOwner
+	f.dir(own, 0o700)
+	f.dir(HelperConsole+"/base", 0o700)
+	for _, p := range []string{
+		HelperConsoleRoot, HelperConsole, own, HelperConsole + "/base",
+		f.fileAt(own+"/"+consoleSource+".log.1", strings.Repeat("[    0.000000] Linux version\\x1b[0m\n", 800)),
+		f.fileAt(own+"/"+consoleSource+".log", "agents-cloud guest agent ready\n"),
+		f.fileAt(own+"/"+consoleSuccessor+".log", "resumed from checkpoint\n"),
+		f.fileAt(own+"/"+consoleRefused+".log", ""),
+		f.fileAt(HelperConsole+"/base/"+consoleSource+".log", "qualification\n"),
+	} {
+		f.chown(p, 0, NodeGID)
+	}
+}
+
+// stageVMCTL writes the staged step-03 vmctl as teardown-stage.sh WHAT=vmctl
+// leaves it (root:root 0500 single-link in the root 0700 teardown-r4/) and
+// makes its digest the plan's pin.
+func (mf *m5Fixture) stageVMCTL(content string) {
+	f := mf.fixture
+	f.dir(filepath.Dir(StagedVMCTL), 0o700)
+	f.vmctlSHA = f.file(StagedVMCTL, content, 0o500)
+}
+
+// fileAt writes a 0600 file and returns its path.
+func (f *fixture) fileAt(p, content string) string {
+	f.file(p, content, 0o600)
+	return p
 }
 
 func m5HelperJSON(s *M5Spec) string {
@@ -484,11 +723,85 @@ func (mf *m5Fixture) writeM5Receipts() {
 
 // plan is plan with the r4 options; apply runs apply on the reviewed sha.
 func (mf *m5Fixture) planM5() (string, *Manifest, error) {
-	return mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop})
+	return mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop, VMCTLSHA256: mf.vmctlSHA})
 }
 
 func (mf *m5Fixture) apply(sha string) (*Receipt, error) {
 	return mf.env.Apply(context.Background(), sha)
 }
 
-func init() { freedWait = 50 * time.Millisecond }
+func init() {
+	freedWait = 50 * time.Millisecond
+	loopReleaseWait, loopReleasePoll = 300*time.Millisecond, 5*time.Millisecond
+}
+
+// WorkspaceDrainedExceptStaged models the staged drain variant: it records
+// the skip and the staged claim and refuses unless that claim is staged.
+func (h *fakeHost) WorkspaceDrainedExceptStaged(_ context.Context, skip []string, staged string) error {
+	h.lab.stagedSkips = append(h.lab.stagedSkips, append([]string(nil), skip...))
+	h.lab.stagedOn = append(h.lab.stagedOn, staged)
+	if h.lab.staged == nil || h.lab.staged.ID != staged {
+		return errors.New("recovery required: the staged allocation is not in the pool")
+	}
+	return h.lab.stagedDrainErr
+}
+
+// ForwardingPreparedExceptStaged models the staged forwarding check: only
+// the staged allocation, and among the extra interfaces exactly its link.
+func (h *fakeHost) ForwardingPreparedExceptStaged(_ context.Context, staged string) (StagedNetwork, error) {
+	h.lab.stagedChecks++
+	if h.fwd != "prepared" {
+		return StagedNetwork{}, errors.New("not prepared")
+	}
+	if h.lab.stagedErr != nil {
+		return StagedNetwork{}, h.lab.stagedErr
+	}
+	if h.lab.staged == nil || h.lab.staged.ID != staged {
+		return StagedNetwork{}, errors.New("the staged network allocation is not exactly the product's closed stage")
+	}
+	seen := false
+	for _, n := range h.fwdExtra {
+		if n != h.lab.staged.HostLink {
+			return StagedNetwork{}, errors.New("first at interface " + n + ", which is not in the record")
+		}
+		seen = true
+	}
+	if !seen {
+		return StagedNetwork{}, errors.New("the staged allocation's host link is not on the host")
+	}
+	return *h.lab.staged, nil
+}
+
+// ReleaseStagedNetwork models the product's release: exactly the planned
+// value, with the helper stopped; it removes the namespace, the tables and
+// the host end.
+func (h *fakeHost) ReleaseStagedNetwork(_ context.Context, staged string, want StagedNetwork) error {
+	h.lab.stagedReleases++
+	if h.lab.releaseErr != nil {
+		return h.lab.releaseErr
+	}
+	if h.lab.stagedReleaseOK {
+		return nil // already released: a rerun verifies only
+	}
+	if h.lab.staged == nil || *h.lab.staged != want || want.ID != staged || h.units[HelperUnit].MainPID != 0 {
+		return errors.New("recovery required: not the planned staged allocation")
+	}
+	h.netns = remove(h.netns, want.Namespace)
+	h.fw = FirewallState{}
+	if !h.lab.releaseKeepsLink {
+		h.fwdExtra = remove(h.fwdExtra, want.HostLink)
+	}
+	h.lab.staged = nil
+	h.lab.stagedReleaseOK = true
+	if h.lab.onRelease != nil {
+		h.lab.onRelease()
+	}
+	return nil
+}
+
+func (h *fakeHost) RuntimeCgroup(_ context.Context, path string) (CgroupState, error) {
+	if c, ok := h.lab.cgroups[path]; ok {
+		return c, nil
+	}
+	return CgroupState{Path: path, Children: []string{}}, nil
+}

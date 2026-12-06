@@ -110,12 +110,18 @@ func (p *planner) classifyWorkspace() {
 		graph, err := p.env.Inventory(p.ctx, *q)
 		if err != nil {
 			var refusal *hostruntime.RecoveryInventoryRefusal
+			var version *hostruntime.RebootVersionRefusal
 			if errors.As(err, &refusal) {
 				object := ws
 				if refusal.Path != "" {
 					object = ws + "/" + refusal.Path
 				}
 				p.refuse(object, refusal.Reason, "")
+			} else if errors.As(err, &version) {
+				// The reader's step 2 gate (multi-generation reboot
+				// contract §7): a version 3 request is refused before any
+				// root access. Keep its typed reason, as the inspector does.
+				p.refuse(ws, version.Reason, "")
 			} else {
 				p.refuse(ws, ReasonInventoryRefused, "")
 			}

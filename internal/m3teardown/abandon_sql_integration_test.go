@@ -306,3 +306,261 @@ func TestAbandonQueryW5Shape(t *testing.T) {
 		[]any{`UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1`, a.Machine},
 		[]any{`UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, a.Machine})
 }
+
+// TestAbandonQueryW3ppShape: the W3″ rows (holds-g 16:41:25Z: the machine
+// desired suspended and observed running on its create operation, its
+// reservation with nothing released, the checkpoint suspending with its
+// command issued and no receipt, its reservation) read as the bound shape on
+// the migrated schema, and as w3ppAbandonTransition; a suspend receipt, a
+// released reservation, an abort, a resume attempt or a second checkpoint
+// differs.
+func TestAbandonQueryW3ppShape(t *testing.T) {
+	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+	}
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid test database configuration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin := stdlib.OpenDB(*config)
+	defer admin.Close()
+	var random [6]byte
+	rand.Read(random[:])
+	name := "m3ab3_" + hex.EncodeToString(random[:])
+	if _, err = admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Skip("test role cannot create a database: ", err)
+	}
+	defer admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	dbConfig := config.Copy()
+	dbConfig.Database = name
+	db := stdlib.OpenDB(*dbConfig)
+	defer db.Close()
+	if err = migrations.Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	query := func(q string, out any) {
+		t.Helper()
+		var raw []byte
+		if err := db.QueryRowContext(ctx, q).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := decodeOne(raw, out); err != nil {
+			t.Fatalf("%v: %s", err, raw)
+		}
+	}
+	replica := func(stmts ...[]any) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+			t.Skip("seeding needs a superuser test role: ", err)
+		}
+		for _, s := range stmts {
+			if _, err = tx.ExecContext(ctx, s[0].(string), s[1:]...); err != nil {
+				t.Fatal(s[0], err)
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := w3ppAbandon
+	replica(
+		[]any{`INSERT INTO machines(id,project_id,node_id,template_id,desired_state,observed_state,generation,assignment_id,assignment_epoch,operation_id,current_operation_id,node_generation_sha256) VALUES($1,'p',$2,'tpl','suspended','running',$3,'892348997a376fedcc61cd84455fa350',1,$4,$4,repeat('9',64))`, a.Machine, a.Node, a.MachineGeneration, a.Owner},
+		[]any{`INSERT INTO machine_reservations(machine_id,node_id,project_id,vcpus,memory_mib,disk_mib) VALUES($1,'n','p',$2,$3,$4)`, a.Machine, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB},
+		[]any{`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,discovery_result,suspend_command) VALUES($1,'p',$2,'n','u',$3,$4,'suspending','{}',clock_timestamp(),'{}',$5::jsonb)`, a.Checkpoint, a.Machine, a.Owner, a.SuspendOp, a.SuspendCommand},
+		[]any{`INSERT INTO machine_checkpoint_reservations(checkpoint_id,project_id,node_id,disk_mib) VALUES($1,'p','n',$2)`, a.Checkpoint, a.CheckpointMiB},
+	)
+	want := expectedAbandonCP(&a)
+	var got AbandonCP
+	query(abandonQuery, &got)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("abandon snapshot\n got %+v\nwant %+v", got, want)
+	}
+	var ts TransitionState
+	query(transitionQuery, &ts)
+	if ts != w3ppAbandonTransition {
+		t.Fatalf("transition snapshot %+v, want %+v", ts, w3ppAbandonTransition)
+	}
+	var cp ControlPlaneState
+	query(controlPlaneQuery, &cp)
+	if cp.MachinesNotDeleted != 1 || cp.MachineHolds != 1 || cp.CheckpointHolds != 1 || cp.CheckpointsOpen != 1 || cp.SnapshotHolds+cp.PublicationHolds+cp.TransferReferences != 0 {
+		t.Fatalf("r3 counts %+v", cp)
+	}
+	differs := func(what string, apply, undo []any) {
+		t.Helper()
+		replica(apply)
+		got := AbandonCP{}
+		query(abandonQuery, &got)
+		if reflect.DeepEqual(got, want) {
+			t.Fatalf("%s still matched: %+v", what, got)
+		}
+		replica(undo)
+		got = AbandonCP{}
+		query(abandonQuery, &got)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("restored after %s differs: %+v", what, got)
+		}
+	}
+	differs("a suspend receipt",
+		[]any{`UPDATE machine_checkpoints SET suspend_receipt='{}' WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET suspend_receipt=NULL WHERE id=$1`, a.Checkpoint})
+	differs("the checkpoint suspended",
+		[]any{`UPDATE machine_checkpoints SET state='suspended' WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET state='suspending' WHERE id=$1`, a.Checkpoint})
+	differs("the machine observed suspended",
+		[]any{`UPDATE machines SET observed_state='suspended' WHERE id=$1`, a.Machine},
+		[]any{`UPDATE machines SET observed_state='running' WHERE id=$1`, a.Machine})
+	differs("compute released",
+		[]any{`UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, a.Machine},
+		[]any{`UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1`, a.Machine})
+	differs("an abort issued",
+		// The schema pairs the operation with its command (0037's check).
+		[]any{`UPDATE machine_checkpoints SET abort_operation_id=repeat('a',32), abort_command='{}' WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET abort_operation_id=NULL, abort_command=NULL WHERE id=$1`, a.Checkpoint})
+	differs("a resume attempt",
+		[]any{`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) VALUES(repeat('b',32),$1,'p',$2,$3,'u','{}')`, a.Checkpoint, a.Machine, a.Node},
+		[]any{`DELETE FROM checkpoint_resume_attempts WHERE operation_id=repeat('b',32)`})
+	differs("a released checkpoint reservation",
+		// The schema pairs the release with its receipt (0034's check).
+		[]any{`UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(), release_receipt='{}' WHERE checkpoint_id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoint_reservations SET released_at=NULL, release_receipt=NULL WHERE checkpoint_id=$1`, a.Checkpoint})
+}
+
+// TestAbandonQueryW3ppColdShape: after the lab host's reset the database is
+// the one M-C r2 left (m5-obs-reboot holds-a, 12:43:50Z: the W3″ rows
+// unchanged, the node Revoked by M5-H7 at 08:31:02Z, no new row). The
+// post-reset shape reads it with the same queries: the open rows equal its
+// expected snapshot (the same as w3pp-e4's), the counts its transition, r3's
+// holds 1/1/1 with the one node Revoked; a new row of any kind, a suspend
+// receipt, a cold recovery or a release differs.
+func TestAbandonQueryW3ppColdShape(t *testing.T) {
+	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set an isolated AGENTS_CLOUD_TEST_DATABASE_URL with CREATEDB and CREATEROLE")
+	}
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid test database configuration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin := stdlib.OpenDB(*config)
+	defer admin.Close()
+	var random [6]byte
+	rand.Read(random[:])
+	name := "m3ab4_" + hex.EncodeToString(random[:])
+	if _, err = admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Skip("test role cannot create a database: ", err)
+	}
+	defer admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	dbConfig := config.Copy()
+	dbConfig.Database = name
+	db := stdlib.OpenDB(*dbConfig)
+	defer db.Close()
+	if err = migrations.Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	query := func(q string, out any) {
+		t.Helper()
+		var raw []byte
+		if err := db.QueryRowContext(ctx, q).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := decodeOne(raw, out); err != nil {
+			t.Fatalf("%v: %s", err, raw)
+		}
+	}
+	replica := func(stmts ...[]any) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err = tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+			t.Skip("seeding needs a superuser test role: ", err)
+		}
+		for _, s := range stmts {
+			if _, err = tx.ExecContext(ctx, s[0].(string), s[1:]...); err != nil {
+				t.Fatal(s[0], err)
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := w3ppColdAbandon
+	replica(
+		[]any{`INSERT INTO nodes(id,pool,state,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,revoked_at) VALUES($1,'lab','Revoked','1',decode(repeat('ab',32),'hex'),clock_timestamp()-interval '5 hours',clock_timestamp()-interval '4 hours',clock_timestamp()-interval '4 hours')`, a.Node},
+		[]any{`INSERT INTO machines(id,project_id,node_id,template_id,desired_state,observed_state,generation,assignment_id,assignment_epoch,operation_id,current_operation_id,node_generation_sha256) VALUES($1,'p',$2,'tpl','suspended','running',$3,'892348997a376fedcc61cd84455fa350',1,$4,$4,repeat('9',64))`, a.Machine, a.Node, a.MachineGeneration, a.Owner},
+		[]any{`INSERT INTO machine_reservations(machine_id,node_id,project_id,vcpus,memory_mib,disk_mib) VALUES($1,$2,'p',$3,$4,$5)`, a.Machine, a.Node, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB},
+		[]any{`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,discovery_result,suspend_command) VALUES($1,'p',$2,$3,'u',$4,$5,'suspending','{}',clock_timestamp(),'{}',$6::jsonb)`, a.Checkpoint, a.Machine, a.Node, a.Owner, a.SuspendOp, a.SuspendCommand},
+		[]any{`INSERT INTO machine_checkpoint_reservations(checkpoint_id,project_id,node_id,disk_mib) VALUES($1,'p',$2,$3)`, a.Checkpoint, a.Node, a.CheckpointMiB},
+	)
+	want := expectedAbandonCP(&a)
+	if !reflect.DeepEqual(want, expectedAbandonCP(&w3ppAbandon)) {
+		t.Fatal("the post-reset shape expects other rows than w3pp-e4")
+	}
+	var got AbandonCP
+	query(abandonQuery, &got)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("abandon snapshot\n got %+v\nwant %+v", got, want)
+	}
+	var ts TransitionState
+	query(transitionQuery, &ts)
+	if ts != a.Transition || ts != w3ppAbandonTransition {
+		t.Fatalf("transition snapshot %+v", ts)
+	}
+	var cp ControlPlaneState
+	query(controlPlaneQuery, &cp)
+	if cp.MachinesNotDeleted != 1 || cp.MachineHolds != 1 || cp.CheckpointHolds != 1 || cp.CheckpointsOpen != 1 || cp.SnapshotHolds+cp.PublicationHolds+cp.TransferReferences != 0 ||
+		len(cp.Nodes) != 1 || cp.Nodes[0].ID != a.Node || cp.Nodes[0].State != "Revoked" || !cp.Nodes[0].Revoked {
+		t.Fatalf("r3 counts and nodes %+v", cp)
+	}
+	differs := func(what string, apply, undo []any) {
+		t.Helper()
+		replica(apply)
+		got := AbandonCP{}
+		query(abandonQuery, &got)
+		var ts TransitionState
+		query(transitionQuery, &ts)
+		if reflect.DeepEqual(got, want) && ts == w3ppAbandonTransition {
+			t.Fatalf("%s still matched: %+v %+v", what, got, ts)
+		}
+		replica(undo)
+		got = AbandonCP{}
+		query(abandonQuery, &got)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("restored after %s differs: %+v", what, got)
+		}
+	}
+	differs("a suspend receipt",
+		[]any{`UPDATE machine_checkpoints SET suspend_receipt='{}' WHERE id=$1`, a.Checkpoint},
+		[]any{`UPDATE machine_checkpoints SET suspend_receipt=NULL WHERE id=$1`, a.Checkpoint})
+	// One active checkpoint per machine (the schema's machine_checkpoint_active):
+	// a second one is another machine's.
+	replica([]any{`INSERT INTO machines(id,project_id,node_id,template_id,desired_state,observed_state,generation,assignment_id,assignment_epoch,operation_id,current_operation_id,node_generation_sha256) VALUES(repeat('e',32),'p',$1,'tpl','deleted','deleted',1,repeat('f',32),1,repeat('a',32),repeat('a',32),repeat('9',64))`, a.Node})
+	differs("a second checkpoint",
+		[]any{`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,discovery_result,suspend_command) VALUES(repeat('c',32),'p',repeat('e',32),$1,'u',repeat('a',32),repeat('d',32),'suspending','{}',clock_timestamp(),'{}','{}'::jsonb)`, a.Node},
+		[]any{`DELETE FROM machine_checkpoints WHERE id=repeat('c',32)`})
+	replica([]any{`DELETE FROM machines WHERE id=repeat('e',32)`})
+	differs("a cold recovery",
+		[]any{`INSERT INTO machine_checkpoint_cold_recoveries(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,source_disk_mib) VALUES(repeat('7',32),$1,'p',$2,$3,'u','{}',3072)`, a.Checkpoint, a.Machine, a.Node},
+		[]any{`DELETE FROM machine_checkpoint_cold_recoveries WHERE operation_id=repeat('7',32)`})
+	differs("the machine reservation released",
+		[]any{`UPDATE machine_reservations SET released_at=clock_timestamp() WHERE machine_id=$1`, a.Machine},
+		[]any{`UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1`, a.Machine})
+	differs("a resume attempt",
+		[]any{`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) VALUES(repeat('b',32),$1,'p',$2,$3,'u','{}')`, a.Checkpoint, a.Machine, a.Node},
+		[]any{`DELETE FROM checkpoint_resume_attempts WHERE operation_id=repeat('b',32)`})
+	differs("a second machine",
+		[]any{`INSERT INTO machines(id,project_id,node_id,template_id,desired_state,observed_state,generation,assignment_id,assignment_epoch,operation_id,current_operation_id,node_generation_sha256) VALUES(repeat('e',32),'p',$1,'tpl','running','running',1,repeat('f',32),1,repeat('a',32),repeat('a',32),repeat('9',64))`, a.Node},
+		[]any{`DELETE FROM machines WHERE id=repeat('e',32)`})
+}

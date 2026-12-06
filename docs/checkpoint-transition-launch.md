@@ -54,6 +54,55 @@ preserves the target artifact policy and drops the transition payload. Existing
 collection, ownership observation, disposal and final cleanup routes remain the
 recovery and resource-release mechanisms.
 
+### A launch refused before its spawn (CKP-107, CKP-108)
+
+M5 W5‴ I.5 stopped in the window between the prepared record and the spawn
+([diagnosis](reports/m5-w5ppp-i5-diagnosis-2026-11-30.md)). Two defects met there.
+
+- **CKP-107, the cause.** A restricted-network launch writes
+  `checkpoint-network/<op>.request.json` in its boot, after the last
+  pre-boot `verify(true)` and before the before-spawn guard. The guard's
+  source fence reads the accounting projection, and its network history
+  accepted journal records of ordinary resumes only. So every
+  restricted-network transition launch refused in the guard, and every later
+  projection reader refused too. The history now validates a transition
+  resume's journal as it does an ordinary resume's
+  (`checkpoint_network_journal.go`).
+- **CKP-108, the settlement.** The guarded boot writes
+  `persistent-ownership/<op>.unspawned.json`, fsynced, before its prepared
+  record, and unlinks it with a directory fsync as the last step before
+  `command.Start`. While it exists, no child was spawned. An older helper never
+  writes it, so its prepared launches stay in the ambiguous family. When the
+  guard or the call refuses, the boot drains its own preparation in this order:
+  1. host link and table, namespace, empty cgroup, and the released network
+     allocation, by the identity-pinned interrupted-start drain;
+  2. the network request, and the journal directory if the launch left it empty;
+  3. the prepared record;
+  4. the unspawned record.
+
+  The result is a launch that stopped before its prepared record, which
+  `never_launched`, repair and no-delivery accept. After any crash or failure,
+  the record remains. `never_launched` preparation, and the repair authority,
+  then accept the remaining preparation read-only, and the execution finishes
+  the steps before its fence. The target copy and route are retired by the
+  terminal and its disposal, as before. A refused boot returns no backend, so
+  the manager is not left registered as resuming.
+
+  A spawn commit or `command.Start` that fails leaves no child
+  (`exec.Cmd.Start` reaps a child whose exec failed), so the boot writes the
+  same record again, byte for byte, and settles as above. Still ambiguous:
+  a crash between the commit and `Start`, or before that re-record, and a
+  child that was spawned and then lost before its launch receipt. Ambiguous
+  needs the exact runtime cgroup, which a systemd stop of the helper removes.
+
+The guard's provenance refusals now name their step: `host generation`,
+`helper cgroup delegation`, `resource envelope`, `preflight policy` or
+`checkpoint compatibility` for an observation error, and the differing fields
+for a mismatch (for example `lane host generation changed: differs
+cgroup_inode`). `scripts/ci/privileged-transition-guard.sh` runs the real boot
+and the real guard with real kernel objects in a disposable privileged
+container (`TestTransitionSpawnGuardRefusalSettlesOnRealBoot`).
+
 ## Helper authority and configuration
 
 Only the installed helper supplies the policy observer and resource context.

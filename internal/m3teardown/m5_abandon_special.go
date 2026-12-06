@@ -219,8 +219,9 @@ type specialProbe struct {
 	dev, ino   uint64
 }
 
-// probeAbandonSpecials runs specialsIdle for the admitted files.
-func (e *Env) probeAbandonSpecials(inv Inventory, sp []SpecialFile, a *AbandonSpec) error {
+// probeAbandonSpecials runs specialsIdle for the admitted files, or, with a
+// holder (the live VMM's PID at plan), specialsHeldOnlyBy.
+func (e *Env) probeAbandonSpecials(inv Inventory, sp []SpecialFile, a *AbandonSpec, holder int) error {
 	if len(sp) == 0 {
 		return nil
 	}
@@ -235,6 +236,9 @@ func (e *Env) probeAbandonSpecials(inv Inventory, sp []SpecialFile, a *AbandonSp
 	var probes []specialProbe
 	for _, s := range sp {
 		probes = append(probes, specialProbe{path: e.path(labMount() + "/" + s.Path), kind: s.Kind, dev: s.Device, ino: s.Inode})
+	}
+	if holder > 0 {
+		return specialsHeldOnlyBy(e.path(labMount()+"/"+jail), dirs, probes, holder)
 	}
 	return specialsIdle(e.path(labMount()+"/"+jail), dirs, probes)
 }
@@ -273,8 +277,23 @@ func (e *Env) labInventory(plan *AbandonManifest) (Inventory, []SpecialFile, err
 	if err = checkAbandonSpecials(inv, sp, a); err != nil {
 		return nil, nil, err
 	}
-	if err = specialsThisBoot(sp, a); err != nil {
+	if a.Cold != nil {
+		// Made on the installation boot, before the reset (m5_cold.go).
+		err = coldSpecials(sp, a)
+	} else {
+		err = specialsThisBoot(sp, a)
+	}
+	if err != nil {
 		return nil, nil, err
+	}
+	// At plan, and at apply while the guard just saw the planned process
+	// alive (00's recheck, before r4's helper stop), the w3pp-e4 VMM still
+	// runs: its jail's specials may be held by it alone, and the sockets are
+	// not connect-probed (m5_abandon_live.go). Every inventory after the
+	// helper stop requires them idle.
+	holder := 0
+	if f := liveVMMForm(); f != nil && (plan == nil || e.liveHolder == f.PID) {
+		holder = f.PID
 	}
 	if plan != nil {
 		fleet := workspaceRel + "/fleet"
@@ -287,7 +306,7 @@ func (e *Env) labInventory(plan *AbandonManifest) (Inventory, []SpecialFile, err
 			return nil, nil, errors.New("refusing: the abandoned jail's special files differ from the plan")
 		}
 	}
-	if err = e.probeAbandonSpecials(inv, sp, a); err != nil {
+	if err = e.probeAbandonSpecials(inv, sp, a, holder); err != nil {
 		return nil, nil, err
 	}
 	return inv, sp, nil
@@ -311,6 +330,36 @@ func abandonInPlace(inv, planInv Inventory, a *AbandonSpec) (map[string]string, 
 				}
 				if r.Kind != "file" || r.Size != art.Bytes || r.SHA256 != art.SHA256 {
 					return nil, fmt.Errorf("refusing: the abandoned checkpoint artifact %s differs from the manifest's (%s %d bytes %s)", rel, r.Kind, r.Size, r.SHA256)
+				}
+				out[rel] = art.SHA256
+			}
+		}
+		if a.SnapshotMemoryBytes > 0 {
+			// The suspending shape: Firecracker's memory output in the jail,
+			// at the plan's digest and the guest's exact memory size.
+			memName, _ := snapshotOutputs(a)
+			rel := abandonJail(fleet, a) + "/" + memName
+			if r, ok := inv[rel]; ok {
+				p, planned := planInv[abandonJail(workspaceRel+"/fleet", a)+"/"+memName]
+				if r.Kind != "file" || r.Size != a.SnapshotMemoryBytes || !planned || p.Kind != "file" || p.Size != r.Size || p.SHA256 != r.SHA256 {
+					return nil, fmt.Errorf("refusing: the abandoned jail's snapshot memory %s differs from the plan or from the guest's memory size (%s %d bytes)", rel, r.Kind, r.Size)
+				}
+				out[rel] = r.SHA256
+			}
+		}
+		if a.Launch != nil {
+			// The transitioning shape: the transition's payload copies in its
+			// jail (copyCheckpointPayloadAndBoot verified each against the
+			// manifest before the spawn guard), at the manifest's digests.
+			for name, artifact := range targetPayload {
+				rel := targetJail(fleet, a) + "/" + name
+				r, ok := inv[rel]
+				if !ok {
+					continue
+				}
+				art := a.Artifacts[artifact]
+				if r.Kind != "file" || art.SHA256 == "" || r.Size != art.Bytes || r.SHA256 != art.SHA256 {
+					return nil, fmt.Errorf("refusing: the transition's payload copy %s differs from the manifest's %s (%s %d bytes %s)", rel, artifact, r.Kind, r.Size, r.SHA256)
 				}
 				out[rel] = art.SHA256
 			}
@@ -350,10 +399,21 @@ func labInPlace(inv, planInv Inventory) (map[string]string, error) {
 	return out, nil
 }
 
+// archiveFleet is where 09a meets the abandoned owner: the quarantine's
+// fleet after 02q, or the workspace's for the post-reset form, which moves
+// nothing on its read-only lab filesystem.
+func archiveFleet(a *AbandonSpec) string {
+	if a.Cold != nil {
+		return workspaceRel + "/fleet"
+	}
+	return a.Quarantine + "/fleet"
+}
+
 // inPlaceAsPlanned refuses unless what 09a verifies in place is exactly the
 // pinned candidate images and the plan's verified_not_copied, moved to the
-// quarantine: an image of the plan's that vanished since would otherwise be
-// neither copied nor verified, and the receipt's list is the manifest's.
+// quarantine (archiveFleet): an image of the plan's that vanished since would
+// otherwise be neither copied nor verified, and the receipt's list is the
+// manifest's.
 func inPlaceAsPlanned(skip map[string]string, m *Manifest) error {
 	a := m5Abandon()
 	if a == nil {
@@ -364,7 +424,7 @@ func inPlaceAsPlanned(skip map[string]string, m *Manifest) error {
 	}
 	want := labSkipped()
 	for k, v := range m.M5.Abandon.InPlace {
-		want[a.Quarantine+"/fleet"+strings.TrimPrefix(k, workspaceRel+"/fleet")] = v
+		want[archiveFleet(a)+strings.TrimPrefix(k, workspaceRel+"/fleet")] = v
 	}
 	if !reflect.DeepEqual(skip, want) {
 		return errors.New("refusing: the guest images verified in place differ from the plan's verified_not_copied")
@@ -372,14 +432,14 @@ func inPlaceAsPlanned(skip map[string]string, m *Manifest) error {
 	return nil
 }
 
-// archivedSpecials are the plan's special files at the quarantine, where 09a
-// meets them.
+// archivedSpecials are the plan's special files at the quarantine (or, for
+// the post-reset form, the workspace), where 09a meets them.
 func archivedSpecials(m *Manifest) []SpecialFile {
 	a := m5Abandon()
 	if a == nil || m.M5.Abandon == nil || len(m.M5.Abandon.Specials) == 0 {
 		return nil
 	}
-	return movedSpecials(m.M5.Abandon.Specials, a.Quarantine+"/fleet")
+	return movedSpecials(m.M5.Abandon.Specials, archiveFleet(a))
 }
 
 // specialsConsistent is the apply-time recheck of the bound list.

@@ -145,7 +145,7 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 	if config, ok := ctx.Value(resourceEnvelopeKey{}).(resourceEnvelopeConfig); ok {
 		g.ResourceEnvelope, e = observeResourceEnvelope(ctx, config, g.HelperSHA256)
 		if e != nil {
-			return HostGeneration{}, e
+			return HostGeneration{}, withHostDetail("resource envelope", e)
 		}
 	}
 	if !g.valid() {

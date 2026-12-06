@@ -177,6 +177,147 @@ class ObserverTests(unittest.TestCase):
             # A process in the lineage is never reported, even a runtime one.
             self.assertEqual(scan([OP], 70), ['73', '74', '80'])
 
+    def privilege_world(self, root, *, extra=()):
+        """A fake /proc with the jailed VMM (pid 70, two threads) in its
+        helper cgroup, the observer lineage and unrelated processes."""
+        proc, cg = root / 'proc', root / 'cg'
+        (cg / OP).mkdir(parents=True)
+        (cg / OP / 'cgroup.procs').write_text('70\n')
+        helper = '0::/system.slice/agents-cloud-helper.service/persistent/' + OP
+
+        def process(pid, ppid, argv, exe, cgroup='0::/user.slice/session-1.scope', threads=None):
+            entry = proc / str(pid)
+            entry.mkdir(parents=True)
+            (entry / 'cmdline').write_bytes(b'\0'.join(a.encode() for a in argv) + b'\0')
+            (entry / 'stat').write_text(f'{pid} ({argv[0][-15:]}) S {ppid} 1 1 0 -1')
+            (entry / 'cgroup').write_text(cgroup + '\n')
+            (root / 'bin').mkdir(exist_ok=True)
+            (root / 'bin' / exe).touch()
+            (entry / 'exe').symlink_to(root / 'bin' / exe)
+            for tid, status in (threads or {}).items():
+                (entry / 'task' / str(tid)).mkdir(parents=True)
+                (entry / 'task' / str(tid) / 'status').write_text(status)
+        good = ('Name:\tfirecracker\nUid:\t61000\t61000\t61000\t61000\nGid:\t62000\t62000\t62000\t62000\n'
+                'NoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\n')
+        process(1, 0, ['/sbin/init'], 'systemd')
+        process(50, 1, ['sshd: lab@notty'], 'sshd')
+        process(53, 50, ['/usr/bin/python3', 'observer.py', 'privilege', '--machine', 'agents-cloud-android'], 'python3.11')
+        process(70, 1, ['/firecracker', '--id', OP], 'firecracker', helper, {70: good, 71: good})
+        process(80, 1, ['/usr/bin/sleep', '1'], 'sleep')
+        for args in extra:
+            process(*args)
+        return proc, cg
+
+    def privilege_body(self, proc, cg, outputs=None):
+        outputs = {INSPECT: CONTAINER + '\n',
+                   ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): 'true\n'} if outputs is None else outputs
+        proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 61000, 'runtime_gid': 62000, 'network_mode': 'isolated_no_nic'},
+                 'launched_process_verified': True, 'prepared_resources_verified': True}
+        with patch.object(observer.os, 'getpid', return_value=53):
+            return observer.privilege(FakeRuntime(outputs), proof, OP, OP, proc=proc, cgroups=cg)
+
+    def test_privilege_reports_jailed_vmm_and_guest_only_container(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            body = self.privilege_body(proc, cg)
+        self.assertEqual(body['vmm_pid'], 70)
+        self.assertEqual(body['vmm_exe'], 'firecracker')
+        self.assertEqual(body['vmm_cgroup'], '/system.slice/agents-cloud-helper.service/persistent/' + OP)
+        self.assertEqual(len(body['vmm_threads']), 2)
+        self.assertEqual(body['vmm_threads'][0], {'uid': ['61000'] * 4, 'gid': ['62000'] * 4, 'seccomp': '2', 'no_new_privs': '1',
+                                                  'cap_eff': '0000000000000000', 'cap_prm': '0000000000000000'})
+        self.assertEqual(body['helper_cgroup_members'], [{'pid': 70, 'exe': 'firecracker'}])
+        self.assertEqual((body['runtime_uid'], body['runtime_gid'], body['runtime_network_mode']), (61000, 62000, 'isolated_no_nic'))
+        self.assertTrue(body['ownership_verified'])
+        self.assertEqual(body['host_container_runtimes'], [])
+        # The observer's own lineage names the container but is excluded.
+        self.assertEqual(body['host_android_processes'], [])
+        self.assertEqual(body['guest_container_id'], CONTAINER)
+        self.assertIs(body['guest_container_privileged'], True)
+
+    def test_privilege_reports_host_docker_and_android_processes(self):
+        helper = '0::/system.slice/agents-cloud-helper.service/persistent/' + OP
+        extra = [(90, 1, ['/usr/bin/dockerd', '-H', 'fd://'], 'dockerd'),
+                 (91, 1, ['/usr/bin/containerd'], 'containerd'),
+                 (92, 1, ['/usr/bin/containerd-shim-runc-v2', '-namespace', 'moby', '-id', CONTAINER], 'containerd-shim-runc-v2'),
+                 (93, 1, ['/usr/bin/redroid-init', 'androidboot.use_memfd=true'], 'init', '0::/system.slice/docker-' + CONTAINER + '.scope'),
+                 (94, 1, ['/usr/bin/sleep', 'agents-cloud-android'], 'sleep'),
+                 (95, 1, ['/usr/bin/tar', 'xf', 'redroid-' + observer.IMAGE_HEX + '.tar'], 'tar'),
+                 (96, 1, ['/usr/bin/socat', 'vsock'], 'socat', helper)]
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root), extra=extra)
+            (cg / OP / 'cgroup.procs').write_text('70\n96\n')
+            body = self.privilege_body(proc, cg)
+        self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['90', '91', '92'])
+        self.assertEqual([line.split(' ', 1)[0] for line in body['host_android_processes']], ['92', '93', '94', '95'])
+        self.assertEqual(body['helper_cgroup_members'], [{'pid': 70, 'exe': 'firecracker'}, {'pid': 96, 'exe': 'socat'}])
+
+    def test_privilege_reports_unprivileged_container_and_unverified_ownership(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            outputs = {INSPECT: CONTAINER + '\n',
+                       ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): 'false\n'}
+            body = self.privilege_body(proc, cg, outputs)
+            self.assertIs(body['guest_container_privileged'], False)
+            proof = {'launched': {'process': {'pid': 70}}, 'prepared': {'runtime_uid': 61000, 'runtime_gid': 62000},
+                     'launched_process_verified': True, 'prepared_resources_verified': False}
+            with patch.object(observer.os, 'getpid', return_value=53):
+                body = observer.privilege(FakeRuntime({}), proof, OP, OP, proc=proc, cgroups=cg)
+        self.assertIs(body['ownership_verified'], False)
+        self.assertEqual(body['runtime_network_mode'], '')
+
+    def test_privilege_edge_cases_from_review(self):
+        # Any containerd shim counts as a host runtime, not only the listed
+        # runc one; a non-boolean Privileged value is not "privileged"; the
+        # VMM thread list is bounded.
+        extra = [(97, 1, ['/usr/local/bin/containerd-shim-kata-v2', '-id', 'x'], 'containerd-shim-kata-v2')]
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root), extra=extra)
+            outputs = {INSPECT: CONTAINER + '\n',
+                       ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): '"true"\n'}
+            with patch.object(observer, 'MAX_THREADS', 1):
+                body = self.privilege_body(proc, cg, outputs)
+        self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['97'])
+        self.assertIs(body['guest_container_privileged'], False)
+        self.assertEqual(len(body['vmm_threads']), 1)
+
+    def test_privilege_without_guest_container_reports_absence(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            body = self.privilege_body(proc, cg, outputs={})
+        self.assertEqual(body['guest_container_id'], '')
+        self.assertIs(body['guest_container_privileged'], False)
+
+    def test_privilege_verb_parses_and_reads_only(self):
+        ok = observer.parse(['--workspace', '/w', 'privilege', '--machine', 'm1', '--owner-operation', OP, '--current-operation', OP])
+        self.assertEqual(ok.verb, 'privilege')
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            observer.parse(['--workspace', '/w', 'privilege', '--operation', OP])
+        source = Path(observer.__file__).read_text()
+        body = source[source.index('def privilege('):source.index('def parse(')]
+        for verb in ('write_', 'unlink', 'rmdir', 'mkdir', 'kill', 'subprocess', "'rm'", "'stop'", "'exec'", 'open('):
+            self.assertNotIn(verb, body)
+
+    def test_main_envelope_for_privilege_binds_both_operations(self):
+        owner, current = 'a' * 32, 'b' * 32
+        seen = {}
+
+        def fake_runtime(workspace, o, c):
+            seen['runtime'] = (workspace, o, c)
+            return 'rt', 'proof'
+
+        def fake_privilege(rt, proof, o, c):
+            seen['privilege'] = (rt, proof, o, c)
+            return {'owner_operation': o, 'current_operation': c}
+        with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \
+                patch.object(observer, 'runtime', fake_runtime), patch.object(observer, 'privilege', fake_privilege):
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                observer.main(['--workspace', ws, 'privilege', '--machine', 'm1', '--owner-operation', owner, '--current-operation', current])
+            self.assertEqual(seen['runtime'], (ws, owner, current))
+        self.assertEqual(seen['privilege'], ('rt', 'proof', owner, current))
+        self.assertEqual(json.loads(stdout.getvalue()), {'version': 1, 'verb': 'privilege', 'machine_id': 'm1', 'owner_operation': owner, 'current_operation': current})
+
     def test_main_envelope_for_leaks(self):
         with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \
                 patch.object(observer, 'leaks', return_value={'live_processes': [], 'work_paths': [], 'cgroups': [], 'namespaces': [], 'host_adb_listeners': []}):
@@ -184,6 +325,32 @@ class ObserverTests(unittest.TestCase):
             with contextlib.redirect_stdout(stdout):
                 observer.main(['--workspace', ws, 'leaks', '--operation', OP])
         self.assertEqual(json.loads(stdout.getvalue()), {'version': 1, 'verb': 'leaks', 'operations': [OP], 'live_processes': [], 'work_paths': [], 'cgroups': [], 'namespaces': [], 'host_adb_listeners': []})
+
+    def test_cpu_reads_only_the_runtime_cgroup_usage(self):
+        with tempfile.TemporaryDirectory() as root:
+            groups = Path(root)
+            (groups / OP).mkdir()
+            (groups / OP / 'cpu.stat').write_text('usage_usec 123456\nuser_usec 100000\nsystem_usec 23456\n')
+            got = observer.cpu(OP, cgroups=groups, monotonic_ns=lambda: 77)
+            self.assertEqual(got, {'cgroup': observer.HELPER_CGROUP_REL + '/' + OP, 'usage_usec': 123456, 'host_monotonic_ns': 77})
+            for bad in ('user_usec 1\n', 'usage_usec x\n', 'usage_usec -1\n', 'usage_usec 1\nusage_usec 2\n', 'usage_usec 1\n' + 'x' * 5000):
+                with self.subTest(bad=bad[:30]):
+                    (groups / OP / 'cpu.stat').write_text(bad)
+                    with self.assertRaises(RuntimeError):
+                        observer.cpu(OP, cgroups=groups)
+            with self.assertRaises(FileNotFoundError):
+                observer.cpu('f' * 32, cgroups=groups)
+
+    def test_main_envelope_for_cpu_binds_the_runtime_first(self):
+        with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \
+                patch.object(observer, 'runtime', return_value=(object(), {})) as bound, \
+                patch.object(observer, 'cpu', return_value={'cgroup': 'g/' + OP, 'usage_usec': 5, 'host_monotonic_ns': 9}) as sampled:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                observer.main(['--workspace', ws, 'cpu', '--machine', 'm1', '--owner-operation', OP, '--current-operation', OP])
+        bound.assert_called_once_with(ws, OP, OP)
+        sampled.assert_called_once_with(OP)
+        self.assertEqual(json.loads(stdout.getvalue()), {'version': 1, 'verb': 'cpu', 'machine_id': 'm1', 'cgroup': 'g/' + OP, 'usage_usec': 5, 'host_monotonic_ns': 9})
 
 
 if __name__ == '__main__':
