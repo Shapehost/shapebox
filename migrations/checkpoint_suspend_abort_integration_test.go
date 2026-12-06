@@ -12,10 +12,10 @@ import (
 // checkpointSuspendAbortVersion is this migration's number. If another
 // migration takes it first, renumber the file, this constant and the plan
 // entry together.
-const checkpointSuspendAbortVersion = 93
+const checkpointSuspendAbortVersion = 94
 
 // TestCheckpointSuspendAbortMigration (CKP-105 follow-up S4, migration part
-// 3) checks the plan identity, then upgrades a version-92 schema: the five new
+// 3) checks the plan identity, then upgrades a version-93 schema: the five new
 // columns are nullable, the state CHECK gains suspend_aborting and
 // suspend_aborted, the active index gains suspend_aborting only, the pairing
 // CHECKs and the guard trigger exist, the 0091 held-state CHECK is replaced,
@@ -31,8 +31,8 @@ func TestCheckpointSuspendAbortMigration(t *testing.T) {
 	if Version == int64(v) && SHA256 != plan[v-1].checksum {
 		t.Fatal("SHA256 constant does not match the latest migration")
 	}
-	if plan[v-2].checksum != Version92SHA256 || Version92SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(auditRoleSplitSQL))) {
-		t.Fatal("migration 92 identity changed")
+	if plan[v-2].checksum != Version93SHA256 || Version93SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(checkpointDamageDiagnosisSQL))) {
+		t.Fatal("migration 93 identity changed")
 	}
 	if e := apply(ctx, db, plan[:v-1]); e != nil {
 		t.Fatal(e)
@@ -51,7 +51,7 @@ func TestCheckpointSuspendAbortMigration(t *testing.T) {
 	after := sortedList(columns())
 	want := sortedList(before + ",suspend_abort_command:jsonb:YES,suspend_abort_operation_id:text:YES,suspend_abort_receipt:jsonb:YES,suspend_abort_refusal:text:YES,suspend_abort_refused_at:timestamp with time zone:YES")
 	if after != want {
-		t.Fatalf("columns after 0093:\n%s\nwant\n%s", after, want)
+		t.Fatalf("columns after 0094:\n%s\nwant\n%s", after, want)
 	}
 	var check, index, held string
 	if e := db.QueryRowContext(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='machine_checkpoints'::regclass AND conname='machine_checkpoints_state_check'`).Scan(&check); e != nil || !strings.Contains(check, "'suspend_aborting'") || !strings.Contains(check, "'suspend_aborted'") || !strings.Contains(check, "'suspend_recovery_required'") {

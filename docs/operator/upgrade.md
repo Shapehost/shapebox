@@ -650,7 +650,25 @@ behaves as before. Downgrade: once a helper has written either record, an
 older helper refuses that owner's checkpoint journal (it knows neither name),
 and so does the reboot inventory until slice S5 accepts the settled records.
 
-Migration `0093` (control-plane abort of a failed checkpoint suspend,
+Migration `0093` (checkpoint damage diagnosis, register
+[CKP-10](../security/findings-register.md#ckp-10) slice S1,
+[design §2.1](../design/checkpoint-damaged-recovery.md#21-read-only-damage-diagnosis))
+adds two tables. `checkpoint_damage_probes` holds the one pending damage probe
+challenge per checkpoint. `checkpoint_damage_diagnoses` records each accepted
+diagnosis, append-only: a row-level guard refuses UPDATE and DELETE and a
+statement-level guard refuses TRUNCATE (SQLSTATE `23514`). No existing table,
+column or row changes. An older control plane cannot start against the
+upgraded database. Upgrade the control plane before the node agents: an older
+control plane answers the new node routes `/v1/nodes/checkpoints/damage-probe`
+and `damage-observed` with 404, and the node logs `checkpoint_damage_probe`
+`outcome=unsupported` and drops the diagnosis. The helper route
+`checkpoints/damage-probe` is new: an older helper answers 404 and the node
+logs `helper_unavailable`. A diagnosis changes nothing on the host or in the
+control plane's holds either way. The new configuration key
+`checkpoint_damage` is optional ([checkpoint damage](checkpoint-damage.md)); an
+older release refuses it as an unknown field, so remove it before a rollback.
+
+Migration `0094` (control-plane abort of a failed checkpoint suspend,
 register CKP-105 follow-up slice S4,
 [post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.5,
 [failed suspend abort](checkpoint-suspend-abort.md)) adds the checkpoint states

@@ -52,8 +52,17 @@ type Config struct {
 	// file-transfer or preview record is kept before it is pruned into a
 	// tombstone (BRW-05, docs/session-record-retention.md). Zero selects 30
 	// days; explicit values must lie in 86400..31536000 (one day to one year).
-	SessionRecordRetentionSeconds int64  `json:"session_record_retention_seconds,omitempty"`
-	ExecutionSigningKeyFile       string `json:"execution_signing_key_file,omitempty"`
+	SessionRecordRetentionSeconds int64 `json:"session_record_retention_seconds,omitempty"`
+	// CheckpointDamage holds the CKP-10 damaged-checkpoint periods
+	// (docs/design/checkpoint-damaged-recovery.md §6 Q4; owner decisions of
+	// 2026-12-05 and 2026-12-06). Omitted fields keep the decided defaults:
+	// 7 days before an operator disposal, a 30-day forensic hold, 15-minute
+	// disposal plans, records kept at least one year, and a read failure
+	// persistent after 3 diagnoses 10 minutes apart. The control plane
+	// refuses to start with a value outside the bounds documented in
+	// docs/operator/checkpoint-damage.md.
+	CheckpointDamage        *CheckpointDamageConfig `json:"checkpoint_damage,omitempty"`
+	ExecutionSigningKeyFile string                  `json:"execution_signing_key_file,omitempty"`
 	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
 	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
 	// the action fails with a retryable 503 and rolls back. Zero (the
@@ -189,6 +198,9 @@ func (c Config) Validate() error {
 	}
 	if c.SessionRecordRetentionSeconds != 0 && (c.SessionRecordRetentionSeconds < 86400 || c.SessionRecordRetentionSeconds > 365*86400) {
 		return errors.New("session record retention must be between 86400 and 31536000 seconds")
+	}
+	if d := c.CheckpointDamage; d != nil && (d.OperatorDisposalMinAgeSeconds < 0 || d.ForensicHoldSeconds < 0 || d.OperatorPlanExpirySeconds < 0 || d.RecordRetentionSeconds < 0 || d.D5Diagnoses < 0 || d.D5SpacingSeconds < 0) {
+		return errors.New("checkpoint damage periods must not be negative")
 	}
 
 	if len(c.ExecutionRetiredPublicKeys) > 0 {
@@ -339,4 +351,16 @@ func ReadSecret(path string) ([]byte, error) {
 		return nil, fmt.Errorf("secret size outside bounds")
 	}
 	return data, nil
+}
+
+// CheckpointDamageConfig is the CKP-10 damaged-checkpoint periods in seconds
+// (internal/checkpoint.DamagePolicy holds the defaults and bounds). Zero
+// selects the default.
+type CheckpointDamageConfig struct {
+	OperatorDisposalMinAgeSeconds int64 `json:"operator_disposal_min_age_seconds,omitempty"`
+	ForensicHoldSeconds           int64 `json:"forensic_hold_seconds,omitempty"`
+	OperatorPlanExpirySeconds     int64 `json:"operator_plan_expiry_seconds,omitempty"`
+	RecordRetentionSeconds        int64 `json:"record_retention_seconds,omitempty"`
+	D5Diagnoses                   int   `json:"d5_diagnoses,omitempty"`
+	D5SpacingSeconds              int64 `json:"d5_spacing_seconds,omitempty"`
 }

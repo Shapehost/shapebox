@@ -22,6 +22,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/cprecovery"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
@@ -207,6 +208,13 @@ func run() error {
 	machineStore.SetCheckpointSuspendAbort(cfg.CheckpointSuspendAbort)
 	if err = machineStore.SetExecJobMaxRuntime(time.Duration(cfg.ExecJobMaxRuntimeSeconds) * time.Second); err != nil {
 		return errors.New("invalid exec job maximum runtime")
+	}
+	var damage checkpoint.DamagePolicy
+	if d := cfg.CheckpointDamage; d != nil {
+		damage = checkpoint.DamagePolicy{OperatorDisposalMinAgeSeconds: d.OperatorDisposalMinAgeSeconds, ForensicHoldSeconds: d.ForensicHoldSeconds, OperatorPlanExpirySeconds: d.OperatorPlanExpirySeconds, RecordRetentionSeconds: d.RecordRetentionSeconds, D5Diagnoses: d.D5Diagnoses, D5SpacingSeconds: d.D5SpacingSeconds}
+	}
+	if err = machineStore.SetCheckpointDamagePolicy(damage); err != nil {
+		return errors.New("invalid checkpoint damage periods")
 	}
 	var handler http.Handler
 	if nodeStore != nil {

@@ -61,7 +61,7 @@ suspend if they still want a checkpoint (owner decision Q5).
 
 ## Enabling it (lab only, see above)
 
-1. Upgrade the control plane (migration `0093`, [upgrade](upgrade.md)), then
+1. Upgrade the control plane (migration `0094`, [upgrade](upgrade.md)), then
    the node agents. A node advertises the heartbeat capability
    `checkpoint_suspend_abort` once its agent has the delivery and a helper
    socket; the helper needs the S3 routes `checkpoints/suspend-abort` and
@@ -111,7 +111,7 @@ machine: stop, delete and suspend work as usual.
 
 ## Rollback
 
-An older control plane cannot start against migration `0093`. An older node
+An older control plane cannot start against migration `0094`. An older node
 agent does not advertise the capability, so nothing is admitted for its
 machines. An older helper refuses the settled abort records in its journal
 (slice S3); downgrade only after the abort is settled and the owner deleted.

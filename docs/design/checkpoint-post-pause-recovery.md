@@ -1008,7 +1008,7 @@ abort beside a collected history accepted by the collected verifier and refused 
 ### 10.5 S4
 
 S4 builds the control-plane abort of §4.1 and §4.3 on `codex/network-retention-integration` at
-`e4043325` (#986 merged). The owner decisions apply as worded: a project writer admits it (Q1);
+`e4043325` (#986 merged), merged with the base at `e65da236` (#988). The owner decisions apply as worded: a project writer admits it (Q1);
 the failed suspend operation carries the tenant-visible reason (Q2); the tenant re-issues the
 suspend (Q5).
 
@@ -1023,8 +1023,9 @@ until the S0(a) evidence exists, and again after any Firecracker upgrade until i
 The tests enable it. An abort admitted while it was on stays `suspend_aborting`, with every hold,
 if it is turned off; a receipt or refusal the node already holds is still accepted.
 
-- **Migration** `0093_checkpoint_suspend_abort.sql` (the next contiguous number at commit time:
-  #988 claims 0093 as well and S5b likely 0094; whichever merges second renumbers). States
+- **Migration** `0094_checkpoint_suspend_abort.sql`: the next contiguous number at commit time,
+  after #988 took 0093 (proposed as 0093). S5b ([#989](https://github.com/ccycv/agents-cloud/pull/989))
+  also claims 0094; whichever merges second renumbers. States
   `suspend_aborting` (in `machine_checkpoint_active`) and `suspend_aborted` (terminal, not in it);
   columns `suspend_abort_operation_id` (unique, references `operations`), `suspend_abort_command`,
   `suspend_abort_receipt`, `suspend_abort_refusal`, `suspend_abort_refused_at`; pairing CHECKs, among

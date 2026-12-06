@@ -21,7 +21,7 @@ changes), so at `3cadf7d1`:
 | `nodeclient/qualification.go:283-288` (`qualificationHeartbeatError`) | `:140-145` |
 | `nodeclient/qualification.go:544` / `:555` / `:558` | `:370` / `:381` / `:384` |
 | `nodeclient/recovery.go:369-375` (archive cap) | `:259-265` |
-| `cmd/node-agent/main.go:600` / `:630` | `:590` / `:620` (`:559` and `:568` are the same) |
+| `cmd/node-agent/main.go:601` / `:630` | `:590` / `:620` (`:559` and `:568` are the same) |
 
 The behaviour is the same at both: the 409 is non-retryable
 (`nodeclient/client.go`, `Retryable` only for 429 and 5xx), so it becomes
