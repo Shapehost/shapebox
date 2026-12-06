@@ -34,10 +34,14 @@ type suspendRecoveryObserverFake struct {
 	calls     int
 	bad       bool
 	undecided bool
+	// until, when set, is waited out inside the call: the grant expires
+	// while the manager observes.
+	until time.Time
 }
 
 func (f *suspendRecoveryObserverFake) ProbeSuspendRecovery(_ context.Context, q hostruntime.SuspendRecoveryProbe) (hostruntime.SuspendRecoveryObservation, error) {
 	f.calls++
+	time.Sleep(time.Until(f.until))
 	if f.undecided {
 		return hostruntime.SuspendRecoveryObservation{}, hostruntime.ErrSuspendRecoveryUndecided
 	}
@@ -58,7 +62,7 @@ func (f *suspendRecoveryObserverFake) ProbeSuspendRecovery(_ context.Context, q 
 // probe is a 409 with its own body; an observation that does not fit its
 // class is never returned.
 func TestSuspendRecoveryProbeHelperDedicatedAuthority(t *testing.T) {
-	for _, scenario := range []string{"valid", "suspend_scope", "abort_scope", "recovery_scope", "expired", "beyond_probe", "other_node", "other_operation", "other_generation", "changed_probe", "unknown", "invalid_result", "undecided", "unmanaged"} {
+	for _, scenario := range []string{"valid", "suspend_scope", "abort_scope", "recovery_scope", "expired", "beyond_probe", "other_node", "other_operation", "other_generation", "changed_probe", "unknown", "invalid_result", "undecided", "unmanaged", "foreign_helper", "expires_during_call"} {
 		t.Run(scenario, func(t *testing.T) {
 			q := helperSuspendRecoveryProbe()
 			if !q.Valid() || !helperSuspendObservation(q).ValidFor(q) {
@@ -90,6 +94,8 @@ func TestSuspendRecoveryProbeHelperDedicatedAuthority(t *testing.T) {
 				operation = s.StartOperationID
 			case "other_generation":
 				generation = strings.Repeat("e", 64)
+			case "expires_during_call":
+				until = now.Add(1500 * time.Millisecond)
 			}
 			grant, err := signer.SignCheckpoint(scope, hash, node, generation, operation, now, until)
 			if err != nil {
@@ -103,11 +109,20 @@ func TestSuspendRecoveryProbeHelperDedicatedAuthority(t *testing.T) {
 				raw = append(raw[:len(raw)-1], []byte(",\"extra\":true}")...)
 			}
 			fake := &suspendRecoveryObserverFake{bad: scenario == "invalid_result", undecided: scenario == "undecided"}
+			if scenario == "expires_during_call" {
+				fake.until = until.Add(100 * time.Millisecond)
+			}
+			helperNode := s.NodeID
+			if scenario == "foreign_helper" {
+				// Probe and grant both name another node: this helper's
+				// trust is for its own node only (review rv964).
+				helperNode = "node-other"
+			}
 			var manager any = fake
 			if scenario == "unmanaged" {
 				manager = &runtimeFake{}
 			}
-			h := runtimeHandler{manager: manager.(persistentRuntime), trust: RuntimeTrust{NodeID: s.NodeID, PublicKey: signer.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) {
+			h := runtimeHandler{manager: manager.(persistentRuntime), trust: RuntimeTrust{NodeID: helperNode, PublicKey: signer.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) {
 				t.Error("historical probe demanded the current generation")
 				return hostruntime.GenerationObservation{}, nil
 			}}
@@ -125,7 +140,7 @@ func TestSuspendRecoveryProbeHelperDedicatedAuthority(t *testing.T) {
 				if response.Code != 409 || fake.calls != 1 || strings.TrimSpace(response.Body.String()) != suspendRecoveryUndecided {
 					t.Fatal(response.Code, response.Body.String())
 				}
-			case "invalid_result":
+			case "invalid_result", "expires_during_call":
 				if response.Code != 409 || fake.calls != 1 || strings.Contains(response.Body.String(), "paused_unpublished") {
 					t.Fatal(response.Code, response.Body.String())
 				}

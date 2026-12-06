@@ -272,3 +272,58 @@ func TestCheckpointSuspendRecoveryStaleObservation(t *testing.T) {
 		t.Fatal("expired probe not replaced", e)
 	}
 }
+
+// Review (rv964): a probe needs the machine to still be the suspend's source
+// with desired suspended and both holds in place; an observation stamped in
+// the future is refused; the held state never carries a suspend receipt.
+func TestCheckpointSuspendRecoveryRequiresSourceHoldsAndPresentTime(t *testing.T) {
+	t.Run("checkpoint reservation released", func(t *testing.T) {
+		s, db, ctx, cert, r := failedSuspendCheckpoint(t)
+		if _, e := db.ExecContext(ctx, `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp() WHERE checkpoint_id=$1`, r.ID); e != nil {
+			t.Fatal(e)
+		}
+		if _, _, e := s.CheckpointSuspendRecoveryProbe(ctx, cert, r.ID, r.SuspendCommand.SHA256()); !errors.Is(e, ErrConflict) {
+			t.Fatal("probe without the checkpoint hold", e)
+		}
+	})
+	t.Run("desired state changed", func(t *testing.T) {
+		s, db, ctx, cert, r := failedSuspendCheckpoint(t)
+		if _, e := db.ExecContext(ctx, `UPDATE machines SET desired_state='running' WHERE id=$1`, r.MachineID); e != nil {
+			t.Fatal(e)
+		}
+		if _, _, e := s.CheckpointSuspendRecoveryProbe(ctx, cert, r.ID, r.SuspendCommand.SHA256()); !errors.Is(e, ErrConflict) {
+			t.Fatal("probe of a machine no longer desired suspended", e)
+		}
+	})
+	t.Run("future observation", func(t *testing.T) {
+		s, db, ctx, cert, r := failedSuspendCheckpoint(t)
+		q, _, e := s.CheckpointSuspendRecoveryProbe(ctx, cert, r.ID, r.SuspendCommand.SHA256())
+		if e != nil {
+			t.Fatal(e)
+		}
+		before := suspendLifecycle(t, db, ctx, r.ID)
+		o := suspendObservationFor(q, hostruntime.SuspendResidueOwnerLost)
+		o.ObservedAt = q.ExpiresAt.Add(-time.Second)
+		if !o.ValidFor(q) || o.ObservedAt.Before(time.Now().Add(20*time.Second)) {
+			t.Fatal("fixture")
+		}
+		if _, _, e = s.ObserveCheckpointSuspendRecovery(ctx, cert, o); !errors.Is(e, ErrConflict) {
+			t.Fatal("observation from the future", e)
+		}
+		if after := suspendLifecycle(t, db, ctx, r.ID); after != before {
+			t.Fatal("future observation changed state")
+		}
+	})
+	t.Run("held state with a receipt", func(t *testing.T) {
+		s, db, ctx, cert, r := failedSuspendCheckpoint(t)
+		q, _, e := s.CheckpointSuspendRecoveryProbe(ctx, cert, r.ID, r.SuspendCommand.SHA256())
+		if e != nil {
+			t.Fatal(e)
+		}
+		r4, _ := json.Marshal(suspendObservationFor(q, hostruntime.SuspendResidueOwnerLost))
+		_, e = db.ExecContext(ctx, `UPDATE machine_checkpoints SET state='suspend_recovery_required',suspend_observation=$2,suspend_receipt='{}'::jsonb WHERE id=$1`, r.ID, string(r4))
+		if e == nil || !strings.Contains(e.Error(), "machine_checkpoint_suspend_recovery_required") {
+			t.Fatal("held state with a suspend receipt", e)
+		}
+	})
+}

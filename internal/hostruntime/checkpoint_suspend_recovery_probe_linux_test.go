@@ -218,7 +218,17 @@ func TestSuspendRecoveryProbeClassesThroughRealRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 		o, err := x.f.ProbeSuspendRecovery(ctx, suspendProbeOf(x))
-		if err != nil || o.Class != SuspendResidueUnclassifiable {
+		// The live owner is this suspend's source, but an unclassifiable
+		// observation never names a runtime (review rv964).
+		if err != nil || o.Class != SuspendResidueUnclassifiable || o.Runtime != nil || o.VMState != "" {
+			t.Fatalf("%+v %v", o, err)
+		}
+	})
+	t.Run("session of another start command is unclassifiable", func(t *testing.T) {
+		x, _ := failedSuspendSource(t, paused, true)
+		x.m.active.CommandSHA256 = strings.Repeat("0", 64)
+		o, err := x.f.ProbeSuspendRecovery(ctx, suspendProbeOf(x))
+		if err != nil || o.Class != SuspendResidueUnclassifiable || o.Runtime != nil || len(o.Residue) != 0 {
 			t.Fatalf("%+v %v", o, err)
 		}
 	})
@@ -233,6 +243,14 @@ func TestSuspendRecoveryProbeClassesThroughRealRecords(t *testing.T) {
 		other.Suspend.Source.StartCommandSHA256 = strings.Repeat("0", 64)
 		if _, err := x.f.ProbeSuspendRecovery(ctx, other); !errors.Is(err, ErrProfileConflict) {
 			t.Fatal("other source", err)
+		}
+		owner := suspendProbeOf(x)
+		owner.Suspend.Source.DiskOwnerOperationID = strings.Repeat("0", 32)
+		if !owner.Valid() {
+			t.Fatal("fixture")
+		}
+		if _, err := x.f.ProbeSuspendRecovery(ctx, owner); !errors.Is(err, ErrProfileConflict) {
+			t.Fatal("other disk owner", err)
 		}
 		x.f.checkpointActivities = map[string]*fleetCheckpointActivity{x.suspend.Source.DiskOwnerOperationID: {done: make(chan struct{})}}
 		if _, err := x.f.ProbeSuspendRecovery(ctx, suspendProbeOf(x)); !errors.Is(err, ErrBusy) {

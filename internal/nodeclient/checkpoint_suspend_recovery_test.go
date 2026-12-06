@@ -25,6 +25,8 @@ type suspendRecoveryHarness struct {
 	// mutateGrant changes the probe grant's binding before it is signed.
 	mutateGrant func(scope, hash, node, generation, operation *string)
 	mutateProbe func(*hostruntime.SuspendRecoveryProbe)
+	// grantBeyond signs the probe grant this much past the probe's expiry.
+	grantBeyond time.Duration
 	posted      hostruntime.SuspendRecoveryObservation
 	open        func() *Client
 }
@@ -76,7 +78,7 @@ func newSuspendRecoveryHarness(t *testing.T) *suspendRecoveryHarness {
 			if x.mutateGrant != nil {
 				x.mutateGrant(&scope, &hash, &node, &generation, &operation)
 			}
-			g, e := signer.SignCheckpoint(scope, hash, node, generation, operation, now, q.ExpiresAt)
+			g, e := signer.SignCheckpoint(scope, hash, node, generation, operation, now, q.ExpiresAt.Add(x.grantBeyond))
 			if e != nil {
 				t.Error(e)
 			}
@@ -176,6 +178,7 @@ func TestSuspendRecoveryProbeRefusals(t *testing.T) {
 		probeStatus int
 		grant       func(scope, hash, node, generation, operation *string)
 		probe       func(*hostruntime.SuspendRecoveryProbe)
+		beyond      time.Duration
 	}{
 		{name: "unsupported", probeStatus: 404},
 		{name: "browser router", probeStatus: 403},
@@ -185,13 +188,16 @@ func TestSuspendRecoveryProbeRefusals(t *testing.T) {
 		{name: "other generation", grant: func(_, _, _, g, _ *string) { *g = strings.Repeat("0", 64) }},
 		{name: "start operation", grant: func(_, _, _, _, o *string) { *o = strings.Repeat("0", 32) }},
 		{name: "other node", grant: func(_, _, n, _, _ *string) { *n = "node-other" }},
+		{name: "grant outlives probe", beyond: 5 * time.Second, probe: func(q *hostruntime.SuspendRecoveryProbe) {
+			q.ExpiresAt = q.IssuedAt.Add(10 * time.Second)
+		}},
 		{name: "other suspend", probe: func(q *hostruntime.SuspendRecoveryProbe) {
 			q.Suspend.Source.GuestBootID = "00000000-0000-0000-0000-000000000000"
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newSuspendRecoveryHarness(t)
-			x.probeStatus, x.mutateGrant, x.mutateProbe = tc.probeStatus, tc.grant, tc.probe
+			x.probeStatus, x.mutateGrant, x.mutateProbe, x.grantBeyond = tc.probeStatus, tc.grant, tc.probe, tc.beyond
 			c := x.client(x.r1Observer(t))
 			c.ReconcileCheckpoints(context.Background())
 			if e := c.ReconcileCheckpoints(context.Background()); e != nil {
