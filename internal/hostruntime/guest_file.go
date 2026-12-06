@@ -30,10 +30,24 @@ func fileRead(path string, out any) error {
 	if e != nil {
 		return e
 	}
-	file := os.NewFile(uintptr(fd), path)
+	return fileDecode(os.NewFile(uintptr(fd), path), out)
+}
+
+// fileReadAt is fileRead for the record name below the journal directory
+// descriptor (SEC-86).
+func fileReadAt(dir *os.File, name string, out any) error {
+	file, e := openJournalAt(dir, name, unix.O_RDONLY|unix.O_NONBLOCK)
+	if e != nil {
+		return e
+	}
+	return fileDecode(file, out)
+}
+
+// fileDecode checks and decodes an opened file record and closes it.
+func fileDecode(file *os.File, out any) error {
 	defer file.Close()
 	var st unix.Stat_t
-	if e = unix.Fstat(fd, &st); e != nil {
+	if e := unix.Fstat(int(file.Fd()), &st); e != nil {
 		return e
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size > 65536 {
@@ -51,22 +65,19 @@ func fileRead(path string, out any) error {
 	}
 	return file.Sync()
 }
+
+// fileDirectory creates the guest file journal directory and checks it
+// beneath the pinned workspace (createTrustedJournal). The returned path is
+// for the journal's writers; its readers reopen it by descriptor
+// (openFileJournal).
 func fileDirectory(workspace string) (string, error) {
-	if e := trusted(workspace, true); e != nil {
-		return "", e
-	}
-	dir := filepath.Join(workspace, "guest-files")
-	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
-		return "", e
-	}
-	if e := trusted(dir, true); e != nil {
-		return "", e
-	}
-	st, e := os.Lstat(dir)
-	if e != nil || st.Mode().Perm() != 0700 {
-		return "", ErrRecoveryRequired
-	}
-	return dir, syncDir(workspace)
+	return createTrustedJournal(workspace, "guest-files")
+}
+
+// openFileJournal opens the guest file journal directory that fileDirectory
+// returned beneath its pinned workspace (SEC-86).
+func openFileJournal(dir string) (*os.File, error) {
+	return openTrustedJournal(filepath.Dir(dir), filepath.Base(dir))
 }
 
 // Intent/hash tombstones are permanent within a bounded per-owner journal. A
@@ -75,16 +86,19 @@ func fileDirectory(workspace string) (string, error) {
 // instantiated live manager. Offline or uninstantiated owners can retain files
 // until their next access; this is not a universal physical-deletion deadline.
 // Removal first publishes a durable tombstone.
+//
+// The journal is read by descriptor beneath the pinned workspace (SEC-86):
+// the directory, its records, the repairs it writes and its barrier.
 func fileInventory(ctx context.Context, dir string, now time.Time) (map[string]guestFileIntent, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
-	file, e := os.Open(dir)
+	journal, e := openFileJournal(dir)
 	if e != nil {
 		return nil, e
 	}
-	defer file.Close()
-	entries, e := file.ReadDir(guestFileLimit*3 + 1)
+	defer journal.Close()
+	entries, e := journal.ReadDir(guestFileLimit*3 + 1)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return nil, e
 	}
@@ -102,7 +116,7 @@ func fileInventory(ctx context.Context, dir string, now time.Time) (map[string]g
 		}
 		if parts[1] == "intent" {
 			var in guestFileIntent
-			if e = fileRead(filepath.Join(dir, entry.Name()), &in); e != nil {
+			if e = fileReadAt(journal, entry.Name(), &in); e != nil {
 				return nil, e
 			}
 			if in.Version != 1 || in.FileID != parts[0] || !digestPattern.MatchString(in.CommandSHA256) || !operationPattern.MatchString(in.StartOperationID) || in.StartedAt.IsZero() || !in.RetainUntil.After(in.StartedAt) {
@@ -128,7 +142,7 @@ func fileInventory(ctx context.Context, dir string, now time.Time) (map[string]g
 		}
 		if parts[1] != "intent" {
 			var r guestfile.Result
-			if e = fileRead(filepath.Join(dir, entry.Name()), &r); e != nil {
+			if e = fileReadAt(journal, entry.Name(), &r); e != nil {
 				return nil, e
 			}
 			if r.Version != 1 || r.FileID != in.FileID || r.CommandSHA256 != in.CommandSHA256 || r.CompletedAt.IsZero() || len(r.Data) > guestfile.MaxFileBytes {
@@ -141,7 +155,7 @@ func fileInventory(ctx context.Context, dir string, now time.Time) (map[string]g
 			return nil, e
 		}
 		if !now.Before(in.RetainUntil) {
-			if _, e = fileExpire(ctx, dir, in, now); e != nil {
+			if _, e = fileExpireAt(ctx, journal, in, now); e != nil {
 				return nil, e
 			}
 		}
@@ -149,6 +163,19 @@ func fileInventory(ctx context.Context, dir string, now time.Time) (map[string]g
 	return intents, nil
 }
 func fileExpire(ctx context.Context, dir string, in guestFileIntent, now time.Time) (guestfile.Result, error) {
+	if e := ctx.Err(); e != nil {
+		return guestfile.Result{}, e
+	}
+	journal, e := openFileJournal(dir)
+	if e != nil {
+		return guestfile.Result{}, e
+	}
+	defer journal.Close()
+	return fileExpireAt(ctx, journal, in, now)
+}
+
+// fileExpireAt is fileExpire below the journal directory descriptor.
+func fileExpireAt(ctx context.Context, journal *os.File, in guestFileIntent, now time.Time) (guestfile.Result, error) {
 	var r guestfile.Result
 	if e := ctx.Err(); e != nil {
 		return r, e
@@ -157,21 +184,21 @@ func fileExpire(ctx context.Context, dir string, in guestFileIntent, now time.Ti
 		return r, ErrRecoveryRequired
 	}
 	var durable guestFileIntent
-	if e := fileRead(filepath.Join(dir, in.FileID+".intent.json"), &durable); e != nil {
+	if e := fileReadAt(journal, in.FileID+".intent.json", &durable); e != nil {
 		return r, e
 	}
 	if durable != in {
 		return r, ErrRecoveryRequired
 	}
-	path := filepath.Join(dir, in.FileID+".expired.json")
-	e := fileRead(path, &r)
+	expired := in.FileID + ".expired.json"
+	e := fileReadAt(journal, expired, &r)
 	if e != nil && !os.IsNotExist(e) {
 		// Only the validated expired intent authorizes repairing this exact
 		// private marker. A crash before republication never removes payload.
-		if removeErr := fileRemovePrivate(ctx, path); removeErr != nil {
+		if removeErr := fileRemovePrivateAt(ctx, journal, expired); removeErr != nil {
 			return r, removeErr
 		}
-		if syncErr := syncDir(dir); syncErr != nil {
+		if syncErr := syncJournalDir(journal); syncErr != nil {
 			return r, syncErr
 		}
 		e = os.ErrNotExist
@@ -181,7 +208,7 @@ func fileExpire(ctx context.Context, dir string, in guestFileIntent, now time.Ti
 		if e = ctx.Err(); e != nil {
 			return r, e
 		}
-		e = writeExclusive(dir, filepath.Base(path), r)
+		e = writeExclusiveAt(journal, expired, r)
 	}
 	if e != nil {
 		return r, e
@@ -194,11 +221,11 @@ func fileExpire(ctx context.Context, dir string, in guestFileIntent, now time.Ti
 	}
 	// The validated durable intent and expiry tombstone authorize removal of
 	// this exact private result inode even if a crashed write left invalid JSON.
-	e = fileRemovePrivate(ctx, filepath.Join(dir, in.FileID+".result.json"))
+	e = fileRemovePrivateAt(ctx, journal, in.FileID+".result.json")
 	if e != nil && !os.IsNotExist(e) {
 		return r, e
 	}
-	return r, syncDir(dir)
+	return r, syncJournalDir(journal)
 }
 func (m *PersistentManager) File(ctx context.Context, c guestfile.Command, g executiongrant.Grant, public string) (guestfile.Result, error) {
 	var empty guestfile.Result
@@ -359,17 +386,19 @@ func (f *PersistentFleet) File(ctx context.Context, c guestfile.Command, g execu
 	return m.File(ctx, c, g, public)
 }
 
-func fileRemovePrivate(ctx context.Context, path string) error {
+// fileRemovePrivateAt removes the private record name below the journal
+// directory descriptor if it is still the inode it opened.
+func fileRemovePrivateAt(ctx context.Context, journal *os.File, name string) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	file, e := openJournalAt(journal, name, unix.O_RDONLY|unix.O_NONBLOCK)
 	if e != nil {
 		return e
 	}
-	defer unix.Close(fd)
-	var before, current unix.Stat_t
-	if e = unix.Fstat(fd, &before); e != nil {
+	defer file.Close()
+	var before unix.Stat_t
+	if e = unix.Fstat(int(file.Fd()), &before); e != nil {
 		return e
 	}
 	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Mode&0777 != 0600 || before.Uid != uint32(os.Geteuid()) || before.Nlink != 1 {
@@ -378,11 +407,12 @@ func fileRemovePrivate(ctx context.Context, path string) error {
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	if e = unix.Lstat(path, &current); e != nil {
+	current, e := lstatJournalAt(journal, name)
+	if e != nil {
 		return e
 	}
 	if current.Dev != before.Dev || current.Ino != before.Ino || current.Mode != before.Mode || current.Uid != before.Uid || current.Nlink != 1 {
 		return ErrRecoveryRequired
 	}
-	return os.Remove(path)
+	return unlinkJournalAt(journal, name)
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -168,26 +169,26 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	if len(data) > qualificationArchiveBound {
 		return errors.New("qualification archive exceeds bound")
 	}
-	if e = stateDirectoryCurrent(c.cfg.StateDirectory); e != nil {
+	// The history directory is created, checked, read and written by
+	// descriptor beneath the pinned state directory (SEC-86).
+	root, e := openStateRoot(c.cfg.StateDirectory)
+	if e != nil {
 		return e
 	}
-	dir := filepath.Join(c.cfg.StateDirectory, "qualification-history")
+	defer root.Close()
 	created := false
-	if e = os.Mkdir(dir, 0700); e == nil {
+	if e = mkdirJournalAt(root, "qualification-history", 0700); e == nil {
 		created = true
 	} else if !os.IsExist(e) {
 		return e
 	}
-	st, e := os.Lstat(dir)
+	dir, e := openPrivateBeneath(root, "qualification-history", errUnsafeQualificationDirectory)
 	if e != nil {
 		return e
 	}
-	owner, ok := st.Sys().(*syscall.Stat_t)
-	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errUnsafeQualificationDirectory
-	}
+	defer dir.Close()
 	if created {
-		if e = syncQualificationDir(c.cfg.StateDirectory); e != nil {
+		if e = root.Sync(); e != nil {
 			return e
 		}
 	}
@@ -198,13 +199,12 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	// The prune never removes the record of the key being archived, so it
 	// runs first for a replay too, which also removes a staged file the
 	// interrupted archive left.
-	count, e := pruneQualificationHistory(dir, time.Now(), p.Key, current)
+	count, e := pruneQualificationHistoryAt(dir, time.Now(), p.Key, current)
 	if e != nil {
 		return e
 	}
 	name := p.Key + ".json"
-	path := filepath.Join(dir, name)
-	existing, record, e := readQualificationArchiveRecord(path)
+	existing, record, e := readQualificationArchiveRecordAt(dir, name)
 	if e != nil {
 		return e
 	}
@@ -231,18 +231,18 @@ func (c *Client) archiveQualificationWith(p *qualificationProgress, reason strin
 	return publishQualificationArchive(dir, name, data, false)
 }
 
-// readQualificationArchiveRecord reads the record at path, if there is one,
-// through a no-follow, non-blocking descriptor and returns that descriptor
-// open (nil when the record is absent); the caller closes it.
-func readQualificationArchiveRecord(path string) ([]byte, *os.File, error) {
-	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+// readQualificationArchiveRecordAt reads the record name below the history
+// directory descriptor, if there is one, through a no-follow, non-blocking
+// descriptor and returns that descriptor open (nil when the record is
+// absent); the caller closes it.
+func readQualificationArchiveRecordAt(dir *os.File, name string) ([]byte, *os.File, error) {
+	f, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(e, syscall.ENOENT) {
 		return nil, nil, nil
 	}
 	if e != nil {
 		return nil, nil, e
 	}
-	f := os.NewFile(uintptr(fd), path)
 	st, e := f.Stat()
 	if e != nil {
 		f.Close()
@@ -264,34 +264,34 @@ func readQualificationArchiveRecord(path string) ([]byte, *os.File, error) {
 // syncQualificationArchive makes a replayed record durable through the
 // descriptor it was read from (SEC-65): the record is never re-opened by
 // path, so one exchanged after the read is neither followed nor waited on.
-func syncQualificationArchive(dir string, record *os.File) error {
+func syncQualificationArchive(dir *os.File, record *os.File) error {
 	if e := archiveStep("fsync", filepath.Base(record.Name()), record.Sync); e != nil {
 		return e
 	}
-	return archiveStep("dirfsync", "", func() error { return syncQualificationDir(dir) })
+	return archiveStep("dirfsync", "", dir.Sync)
 }
 
 // publishQualificationArchive writes data whole under name: staged, fsynced,
 // then linked (a new record, refused if the name exists) or renamed over an
 // incomplete earlier record (replace), and the directory fsynced. A staged
 // file left by a failure is not removed here: the next archive removes it.
-func publishQualificationArchive(dir, name string, data []byte, replace bool) error {
+//
+// Every step is relative to the history directory descriptor (SEC-86).
+func publishQualificationArchive(dir *os.File, name string, data []byte, replace bool) error {
 	var b [8]byte
 	if _, e := rand.Read(b[:]); e != nil {
 		return e
 	}
 	staged := qualificationArchiveStaging + hex.EncodeToString(b[:])
-	stagedPath := filepath.Join(dir, staged)
-	var fd int
+	var f *os.File
 	e := archiveStep("create", staged, func() error {
 		var e error
-		fd, e = syscall.Open(stagedPath, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW, 0600)
+		f, e = openJournalAt(dir, staged, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL, 0600)
 		return e
 	})
 	if e != nil {
 		return e
 	}
-	f := os.NewFile(uintptr(fd), stagedPath)
 	e = archiveStep("write", staged, func() error { _, e := f.Write(data); return e })
 	if e == nil {
 		e = archiveStep("fsync", staged, f.Sync)
@@ -302,22 +302,21 @@ func publishQualificationArchive(dir, name string, data []byte, replace bool) er
 	if e != nil {
 		return e
 	}
-	final := filepath.Join(dir, name)
 	if replace {
-		e = archiveStep("rename", name, func() error { return os.Rename(stagedPath, final) })
+		e = archiveStep("rename", name, func() error { return renameJournalAt(dir, staged, name) })
 	} else {
-		e = archiveStep("link", name, func() error { return os.Link(stagedPath, final) })
+		e = archiveStep("link", name, func() error { return linkJournalAt(dir, staged, name) })
 		if e == nil {
-			e = archiveStep("unlink-staged", staged, func() error { return os.Remove(stagedPath) })
+			e = archiveStep("unlink-staged", staged, func() error { return unlinkJournalAt(dir, staged) })
 		}
 	}
 	if e != nil {
 		return e
 	}
-	return archiveStep("dirfsync", "", func() error { return syncQualificationDir(dir) })
+	return archiveStep("dirfsync", "", dir.Sync)
 }
 
-// pruneQualificationHistory removes staged files left by a crash, then at
+// pruneQualificationHistoryAt removes staged files left by a crash, then at
 // most qualificationHistoryPruneBatch records, oldest first, that meet all of
 // the design's keep-rules (§6 A.2):
 //   - its record was written more than 24 h before now (its modification
@@ -331,11 +330,15 @@ func publishQualificationArchive(dir, name string, data []byte, replace bool) er
 // Only a regular 0600 file of this user with a record's name is ever removed;
 // any other entry is kept and counted. The directory is fsynced after the
 // removals. It returns the number of entries left, staged files excluded.
-func pruneQualificationHistory(dir string, now time.Time, archiving, current string) (int, error) {
-	entries, e := os.ReadDir(dir)
+//
+// The directory is listed, its entries checked and removed, and its barrier
+// taken through the history directory descriptor (SEC-86).
+func pruneQualificationHistoryAt(dir *os.File, now time.Time, archiving, current string) (int, error) {
+	entries, e := dir.ReadDir(-1)
 	if e != nil {
 		return 0, e
 	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	type record struct {
 		name string
 		at   time.Time
@@ -345,17 +348,16 @@ func pruneQualificationHistory(dir string, now time.Time, archiving, current str
 	uid := uint32(os.Geteuid())
 	for _, entry := range entries {
 		n := entry.Name()
-		info, e := entry.Info()
+		st, e := lstatJournalAt(dir, n)
 		if errors.Is(e, os.ErrNotExist) {
 			continue
 		}
 		if e != nil {
 			return 0, e
 		}
-		owner, ok := info.Sys().(*syscall.Stat_t)
-		ours := info.Mode().IsRegular() && info.Mode().Perm() == 0600 && ok && owner.Uid == uid
+		ours := st.Mode&syscall.S_IFMT == syscall.S_IFREG && st.Mode&0777 == 0600 && st.Uid == uid
 		if strings.HasPrefix(n, qualificationArchiveStaging) && ours {
-			if e = archiveStep("unlink-staged", n, func() error { return os.Remove(filepath.Join(dir, n)) }); e != nil && !errors.Is(e, os.ErrNotExist) {
+			if e = archiveStep("unlink-staged", n, func() error { return unlinkJournalAt(dir, n) }); e != nil && !errors.Is(e, os.ErrNotExist) {
 				return 0, e
 			}
 			removed = true
@@ -363,7 +365,7 @@ func pruneQualificationHistory(dir string, now time.Time, archiving, current str
 		}
 		count++
 		if ours && qualificationArchiveName.MatchString(n) {
-			records = append(records, record{name: n, at: info.ModTime()})
+			records = append(records, record{name: n, at: time.Unix(st.Mtim.Unix())})
 		}
 	}
 	sort.Slice(records, func(i, j int) bool {
@@ -386,7 +388,7 @@ func pruneQualificationHistory(dir string, now time.Time, archiving, current str
 		if key == archiving || key == current || !r.at.Before(cutoff) {
 			continue
 		}
-		if e = archiveStep("unlink", r.name, func() error { return os.Remove(filepath.Join(dir, r.name)) }); e != nil && !errors.Is(e, os.ErrNotExist) {
+		if e = archiveStep("unlink", r.name, func() error { return unlinkJournalAt(dir, r.name) }); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return 0, e
 		}
 		removed = true
@@ -394,7 +396,7 @@ func pruneQualificationHistory(dir string, now time.Time, archiving, current str
 		count--
 	}
 	if removed {
-		if e = archiveStep("dirfsync", "", func() error { return syncQualificationDir(dir) }); e != nil {
+		if e = archiveStep("dirfsync", "", dir.Sync); e != nil {
 			return 0, e
 		}
 	}

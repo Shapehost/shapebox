@@ -169,7 +169,21 @@ func readCommandFile(path string) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	f := os.NewFile(uintptr(fd), path)
+	return readCommandRecord(os.NewFile(uintptr(fd), path))
+}
+
+// readCommandFileAt is readCommandFile for the record name below the journal
+// directory descriptor (SEC-86).
+func readCommandFileAt(dir *os.File, name string) ([]byte, error) {
+	f, e := openJournalAt(dir, name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	return readCommandRecord(f)
+}
+
+// readCommandRecord checks and reads an opened command record and closes it.
+func readCommandRecord(f *os.File) ([]byte, error) {
 	defer f.Close()
 	st, e := f.Stat()
 	if e != nil {

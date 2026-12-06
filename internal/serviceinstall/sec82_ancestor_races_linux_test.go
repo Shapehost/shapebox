@@ -11,12 +11,8 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostpath/hostpathtest"
 )
 
-var sec82AncestorRaceDefects = map[string]string{
-	"guest-file-intent": "SEC-86: checks the directory, then opens the record below it by path",
-	"guest-file-result": "SEC-86: checks the directory, then opens the record below it by path",
-	"stopped-status":    "SEC-86: checks the directory, then opens the record below it by path",
-}
-
+// No drain reader is a known loser (SEC-86): the drain walks the workspace by
+// descriptor beneath the pinned workspace and reads records relative to it.
 func TestSEC82AncestorAndRootRacesAgainstForwardingDrain(t *testing.T) {
-	hostpathtest.RunAncestorRaces(t, sec65DrainReaders(), sec82AncestorRaceDefects)
+	hostpathtest.RunAncestorRaces(t, sec65DrainReaders(), nil)
 }

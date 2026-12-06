@@ -44,7 +44,7 @@ func TestFileStreamRepairInput(t *testing.T) {
 		repairArgs("--transfer", tid, "--entry", "../intent.json", "--kind", "unknown_entry", "--repair-id", rid),
 		repairArgs("--transfer", tid, "--entry", "/etc/passwd", "--kind", "unknown_entry", "--repair-id", rid),
 		repairArgs("--transfer", tid, "--entry", "..", "--kind", "unknown_entry", "--repair-id", rid),
-		repairArgs("--transfer", "../" + tid[3:], "--kind", "unknown_entry", "--repair-id", rid),
+		repairArgs("--transfer", "../"+tid[3:], "--kind", "unknown_entry", "--repair-id", rid),
 		repairArgs("--transfer", tid, "--kind", "unknown_entry", "--repair-id", "x"),
 		repairArgs("--transfer", tid, "--kind", "unknown_entry", "--repair-id", rid, "extra"),
 	} {

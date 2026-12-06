@@ -185,8 +185,8 @@ custody) for production.
 | Record | Says | Evidence says |
 |---|---|---|
 | Tracker M1-05 row (`:430`), M1 estimate row (`:386`), M1 lab note (`:435`) | #472 clean stop "source only; lab confirmation on the next install" | Seen on M-A (`REV_S`) and M-C r2 (`REV_S3`); only the direct exit-status and marker read is missing |
-| INS-17 (`findings-register.md:671`) | `needs-lab-evidence`: rediscovery and revocation "not yet shown on installed host" | Both shown 19 Nov (`rerun9…:186-229`); the clean stop shown 22 and 28 Nov |
-| LAB-22 (`findings-register.md:1090`) | One-hour renewal "not observed" | Observed 18 Nov (`m3-lab02-persistent-m1-2026-11-18.md:148-151`), and implied by W2″ running for about 16 h before M-C |
+| INS-17 (`findings-register.md:673`) | `needs-lab-evidence`: rediscovery and revocation "not yet shown on installed host" | Both shown 19 Nov (`rerun9…:186-229`); the clean stop shown 22 and 28 Nov |
+| LAB-22 (`findings-register.md:1093`) | One-hour renewal "not observed" | Observed 18 Nov (`m3-lab02-persistent-m1-2026-11-18.md:148-151`), and implied by W2″ running for about 16 h before M-C |
 | `docs/lab-evidence-plan.md:108`, `:195-196` | LW14 is "blocked on CKP-02 T3 source", "T3 is not built" | T3 merged in #760 (`df054bf7`, 27 Nov); not drilled (`ckp-02-teardown-apply-t3-2026-11-27.md`) |
 | Tracker `:849` | 7 Nov list of M1-06 gaps | Superseded by the later readiness, recovery and retention work |
 

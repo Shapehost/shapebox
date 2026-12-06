@@ -207,3 +207,40 @@ func TestScopedHoldConcurrentPreparesRace(t *testing.T) {
 		t.Fatal("uncertain transfer changed")
 	}
 }
+
+// Only a commit attempt frees the allowance: a release stopped before its
+// receipt (payload already unlinked, released.json still pending) has no
+// commit.json in the journal or the quarantine, so it keeps the allowance
+// until its Release or the sweep finishes it.
+func TestScopedHoldNeedsCommitAttempt(t *testing.T) {
+	e, root := engineFixture(t)
+	ctx := context.Background()
+	data := []byte("released halfway")
+	c := engineCommand("1", data)
+	preparedPut(t, e, c, data)
+	setFault(t, func(s string, n int) (int, error) {
+		if s == "released.json:rename" {
+			return -1, errStop
+		}
+		return -1, nil
+	})
+	if _, err := e.Release(ctx, c); err == nil {
+		t.Fatal("release completed")
+	}
+	fault = nil
+	dir := journalDir(root, c.TransferID)
+	if exists(filepath.Join(dir, "payload")) || !exists(filepath.Join(dir, "released.json.pending")) {
+		t.Fatal("fixture", names(t, dir))
+	}
+	next := engineCommand("2", []byte("n"))
+	next.Name = "n.bin"
+	if _, err := e.Prepare(ctx, next); !errors.Is(err, ErrCapacity) {
+		t.Fatal("an unfinished release freed the allowance", err)
+	}
+	if _, err := e.Release(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Prepare(ctx, next); err != nil {
+		t.Fatal("machine refused after the release finished", err)
+	}
+}
