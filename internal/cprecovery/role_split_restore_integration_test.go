@@ -136,6 +136,11 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	if _, err = tgtRuntimeDB.ExecContext(ctx, `ALTER TABLE audit_events DISABLE TRIGGER ALL`); !errors.As(err, &pg) || pg.Code != "42501" {
 		t.Fatal("restored runtime role disabled the audit triggers", err)
 	}
+	// SEC-91: the migrate run after the restore took TEMPORARY on the
+	// restored database away from PUBLIC.
+	if _, err = tgtRuntimeDB.ExecContext(ctx, `CREATE TEMP TABLE audit_events(seq bigint)`); !errors.As(err, &pg) || pg.Code != "42501" {
+		t.Fatal("restored runtime role created a temporary audit table", err)
+	}
 	if v, err = audit.VerifyDatabase(ctx, tgtRuntimeDB, 1, true); err != nil || v.Result != audit.ResultPassUnanchoredTail || v.LastSeq != 4 {
 		t.Fatalf("chain after the restored append: %+v %v", v, err)
 	}

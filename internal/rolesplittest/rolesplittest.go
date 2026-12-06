@@ -1,7 +1,9 @@
 // Package rolesplittest builds the PostgreSQL fixture of the SEC-07
 // database role split for integration tests: an owner (migration) role
-// that owns a fresh schema, and a separate runtime role, both logging in
-// with their own passwords. It needs AGENTS_CLOUD_TEST_DATABASE_URL to name
+// that owns a fresh database and a fresh schema in it, as the operator
+// set-up creates them (docs/operator/audit.md), and a separate runtime
+// role, both logging in with their own passwords. Owning the database lets
+// the owner revoke TEMPORARY on it from PUBLIC (SEC-91). It needs AGENTS_CLOUD_TEST_DATABASE_URL to name
 // a disposable server as a superuser, and skips otherwise. It does not
 // migrate: callers run migrations.ApplyForRuntime on Owner.
 package rolesplittest
@@ -28,8 +30,10 @@ const (
 
 // Fixture is one split installation in its own schema.
 type Fixture struct {
-	// Admin is the superuser pool of the test database (no search_path).
+	// Admin is a superuser pool of Database (no search_path).
 	Admin *sql.DB
+	// Database is the fixture's own database, owned by OwnerRole.
+	Database string
 	// Owner and Runtime select Schema and log in as OwnerRole and
 	// RuntimeRole.
 	Owner, Runtime         *sql.DB
@@ -59,27 +63,32 @@ func New(t testing.TB) Fixture {
 	if err != nil {
 		t.Fatal("invalid test database configuration")
 	}
-	admin := stdlib.OpenDB(*cfg.Copy())
+	server := stdlib.OpenDB(*cfg.Copy())
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var super bool
-	if err = admin.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname=current_user`).Scan(&super); err != nil || !super {
-		admin.Close()
+	if err = server.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname=current_user`).Scan(&super); err != nil || !super {
+		server.Close()
 		t.Skip("the role-split fixture creates roles and needs a superuser")
 	}
-	f := Fixture{Admin: admin, OwnerRole: random("ac_owner_"), RuntimeRole: random("ac_runtime_"), Schema: random("role_split_")}
+	f := Fixture{OwnerRole: random("ac_owner_"), RuntimeRole: random("ac_runtime_"), Schema: random("role_split_"), Database: random("ac_split_")}
 	ownerPassword, runtimePassword := random("pw"), random("pw")
-	exec := func(q string) {
+	exec := func(db *sql.DB, q string) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, q); err != nil {
+		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatal(q, err)
 		}
 	}
-	exec("CREATE ROLE " + f.OwnerRole + " " + OwnerAttributes + " PASSWORD '" + ownerPassword + "'")
-	exec("CREATE ROLE " + f.RuntimeRole + " " + RuntimeAttributes + " PASSWORD '" + runtimePassword + "'")
-	exec("CREATE SCHEMA " + f.Schema + " AUTHORIZATION " + f.OwnerRole)
+	exec(server, "CREATE ROLE "+f.OwnerRole+" "+OwnerAttributes+" PASSWORD '"+ownerPassword+"'")
+	exec(server, "CREATE ROLE "+f.RuntimeRole+" "+RuntimeAttributes+" PASSWORD '"+runtimePassword+"'")
+	exec(server, "CREATE DATABASE "+f.Database+" TEMPLATE template0 ENCODING 'UTF8' OWNER "+f.OwnerRole)
+	ac := cfg.Copy()
+	ac.Database = f.Database
+	f.Admin = stdlib.OpenDB(*ac)
+	exec(f.Admin, "CREATE SCHEMA "+f.Schema+" AUTHORIZATION "+f.OwnerRole)
 	open := func(role, password string) (*sql.DB, string) {
 		c := cfg.Copy()
+		c.Database = f.Database
 		c.User, c.Password = role, password
 		c.RuntimeParams["search_path"] = f.Schema
 		c.RuntimeParams["application_name"] = f.Schema
@@ -90,6 +99,7 @@ func New(t testing.TB) Fixture {
 			return db, ""
 		}
 		u.User = url.UserPassword(role, password)
+		u.Path, u.RawPath = "/"+f.Database, ""
 		q := u.Query()
 		q.Set("search_path", f.Schema)
 		u.RawQuery = q.Encode()
@@ -102,13 +112,13 @@ func New(t testing.TB) Fixture {
 		f.Runtime.Close()
 		clean, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		admin.ExecContext(clean, `SELECT pg_terminate_backend(pid,1000) FROM pg_stat_activity WHERE application_name=$1 AND pid<>pg_backend_pid()`, f.Schema)
-		for _, q := range []string{"DROP SCHEMA IF EXISTS " + f.Schema + " CASCADE", "DROP OWNED BY " + f.RuntimeRole, "DROP OWNED BY " + f.OwnerRole, "DROP ROLE IF EXISTS " + f.RuntimeRole, "DROP ROLE IF EXISTS " + f.OwnerRole} {
-			if _, err := admin.ExecContext(clean, q); err != nil {
+		f.Admin.Close()
+		for _, q := range []string{"DROP DATABASE IF EXISTS " + f.Database + " WITH (FORCE)", "DROP ROLE IF EXISTS " + f.RuntimeRole, "DROP ROLE IF EXISTS " + f.OwnerRole} {
+			if _, err := server.ExecContext(clean, q); err != nil {
 				t.Error(q, err)
 			}
 		}
-		admin.Close()
+		server.Close()
 	})
 	return f
 }
