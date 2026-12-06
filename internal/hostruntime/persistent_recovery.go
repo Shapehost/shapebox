@@ -365,10 +365,20 @@ func discardUncommittedRecovery(journal *os.File, id string) error {
 // request (for example failedCleanStart's own terminal) it stays refused.
 // Found by the N3 crash-at-each-step tests; it applies to every recovery.
 func discardUnpublishedRecoveredStop(workspace string, r RecoveryRequest) error {
-	dir := filepath.Join(workspace, "persistent")
+	// The record is inspected and unlinked through one descriptor of the
+	// lifecycle directory (SEC-86), and its inode is re-checked before the
+	// unlink.
+	fd, e := unix.Open(filepath.Join(workspace, "persistent"), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e == unix.ENOENT {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	defer unix.Close(fd)
 	name := r.OperationID + ".stopped.json"
 	var st unix.Stat_t
-	e := unix.Lstat(filepath.Join(dir, name), &st)
+	e = unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if e == unix.ENOENT {
 		return nil
 	}
@@ -394,11 +404,10 @@ func discardUnpublishedRecoveredStop(workspace string, r RecoveryRequest) error 
 	if e = ownershipRead(journal, r.OperationID+".receipt.json", &receipt); e != nil || !receipt.Valid() || receipt.RecoveryRequest != r {
 		return ErrRecoveryRequired
 	}
-	fd, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if e != nil {
-		return e
+	var again unix.Stat_t
+	if e = unix.Fstatat(fd, name, &again, unix.AT_SYMLINK_NOFOLLOW); e != nil || again.Dev != st.Dev || again.Ino != st.Ino || again.Size != 0 || again.Nlink != 1 {
+		return ErrRecoveryRequired
 	}
-	defer unix.Close(fd)
 	if e = durableNamespace("unlink", "recovery-unpublished:"+name, func() error { return unix.Unlinkat(fd, name, 0) }); e != nil {
 		return e
 	}

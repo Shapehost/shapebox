@@ -16,8 +16,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -426,6 +429,80 @@ func TestN3UnpinnedKernelRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestN3UnpinnedKernelPIDReuseAndHelperChildren: liveness is decided by PID
+// and start time together, so a reused PID neither keeps a dead helper alive
+// nor stands in for it; the helper's own children in its unit are not
+// orphans, and a really reparented process is.
+func TestN3UnpinnedKernelPIDReuseAndHelperChildren(t *testing.T) {
+	self, e := ownershipProcess(os.Getpid())
+	if e != nil {
+		t.Fatal(e)
+	}
+	// The dead writer's PID now names this live process, with another start.
+	reused := ProcessIdentity{PID: self.PID, StartTicks: self.StartTicks + 1}
+	claimOf := func(t *testing.T, f *unpinnedFixture, owner ProcessIdentity) {
+		f.p.networkWorkspace = privatePoolWorkspace(t)
+		c := f.claim
+		c.Owner = helperPoolOwner(f.boot, owner)
+		if e := writePool(f.p.networkWorkspace, ".intent.json", c); e != nil {
+			t.Fatal(e)
+		}
+	}
+	t.Run("kernel-intent-helper-pid-reused", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		f.a.Helper = reused
+		claimOf(t, f, reused)
+		if e := f.run(false); e != nil {
+			t.Fatal("a reused PID kept the dead creating helper alive", e)
+		}
+	})
+	t.Run("evidence-claim-writer-pid-reused", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		f.evidence()
+		claimOf(t, f, reused)
+		if e := f.run(false); e != nil {
+			t.Fatal("a reused PID kept the dead claim writer alive", e)
+		}
+	})
+	t.Run("evidence-own-child-in-unit", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		f.evidence()
+		child := createInterruptSleeper(t)
+		if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n%d\n", os.Getpid(), child.Process.Pid)), 0644); e != nil {
+			t.Fatal(e)
+		}
+		if e := f.run(false); e != nil {
+			t.Fatal("the helper's own child refused", e)
+		}
+	})
+	t.Run("evidence-reparented-orphan-in-unit", func(t *testing.T) {
+		f := newUnpinnedFixture(t)
+		f.evidence()
+		// The shell exits at once, so its background sleep is reparented
+		// away from this process, like an orphan of a dead helper.
+		out, e := exec.Command("/bin/sh", "-c", "sleep 60 </dev/null >/dev/null 2>&1 & echo $!").Output()
+		if e != nil {
+			t.Fatal(e)
+		}
+		orphan, e := strconv.Atoi(strings.TrimSpace(string(out)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { _ = syscall.Kill(orphan, syscall.SIGKILL) })
+		if e := os.WriteFile(filepath.Join(f.helper, "cgroup.procs"), []byte(fmt.Sprintf("%d\n%d\n", os.Getpid(), orphan)), 0644); e != nil {
+			t.Fatal(e)
+		}
+		for _, drain := range []bool{false, true} {
+			if e := f.run(drain); e == nil {
+				t.Fatalf("drain=%v accepted a reparented orphan", drain)
+			}
+		}
+		if len(f.h.mutations) != 0 {
+			t.Fatal("a refused recovery mutated the host", f.h.mutations)
+		}
+	})
 }
 
 // TestN3UnpinnedKernelRechecksBeforeEachRemoval: an identity that changes
