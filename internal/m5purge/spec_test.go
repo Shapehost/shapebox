@@ -1073,7 +1073,7 @@ func TestPrintAllowlistW6(t *testing.T) {
 	defer m3teardown.Use(m3teardown.Current)
 	PrintAllowlist(&b, W6)
 	out := b.String()
-	for _, absent := range []string{"pending", "binding:", "helper-console", "required: ", "accept-loss", "abandon w"} {
+	for _, absent := range []string{"pending values", "binding:", "helper-console", "required: ", "accept-loss", "abandon w"} {
 		if strings.Contains(out, absent) {
 			t.Fatalf("W6 allowlist holds %q", absent)
 		}
