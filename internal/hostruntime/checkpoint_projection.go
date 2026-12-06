@@ -56,6 +56,14 @@ type checkpointProjection struct {
 	exited                        map[string]checkpoint.ExitProof
 	owners                        map[string]checkpoint.Ownership
 	transitionOwners              map[string]checkpoint.TransitionOwnership
+
+	// suspendAborts and suspendAborted are the CKP-105 S3 abort records of
+	// a suspend that failed after its intent, keyed by the suspend
+	// operation. A suspend with an abort receipt is settled: the projection
+	// moves it from suspends to settledSuspends, where it holds nothing.
+	suspendAborts   map[string]SuspendAbortCommand
+	suspendAborted  map[string]SuspendAbortResult
+	settledSuspends map[string]SuspendCommand
 }
 
 // historicalOwner is only for validating already-recorded predecessor journals.
@@ -86,7 +94,7 @@ func readCheckpointAccountingProjection(ctx context.Context, p Profile) (checkpo
 }
 
 func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
-	g := checkpointProjection{ordinaryDisposed: map[string]OrdinaryResumeDisposalResult{}, ordinaryExecutions: map[string]OrdinaryResumeRecoveryExecution{}, ordinaryRepairExecutions: map[string]OrdinaryResumeRecoveryRepairExecution{}, ordinaryTerminalIntents: map[string]OrdinaryResumeRecoveryCommand{}, ordinaryTerminals: map[string]OrdinaryResumeRecoveryResult{}, transitionPredecessorDisposed: map[string]TransitionPredecessorDisposalResult{}, transitionAmbiguousDisposed: map[string]TransitionAmbiguousDisposalResult{}, transitionAuthorizations: map[string]TransitionExecutionAuthorization{}, transitionAmbiguousIntents: map[string]TransitionAmbiguousCommand{}, transitionAmbiguousResults: map[string]TransitionAmbiguousResult{}, transitionDisposed: map[string]TransitionDisposalResult{}, transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
+	g := checkpointProjection{ordinaryDisposed: map[string]OrdinaryResumeDisposalResult{}, ordinaryExecutions: map[string]OrdinaryResumeRecoveryExecution{}, ordinaryRepairExecutions: map[string]OrdinaryResumeRecoveryRepairExecution{}, ordinaryTerminalIntents: map[string]OrdinaryResumeRecoveryCommand{}, ordinaryTerminals: map[string]OrdinaryResumeRecoveryResult{}, transitionPredecessorDisposed: map[string]TransitionPredecessorDisposalResult{}, transitionAmbiguousDisposed: map[string]TransitionAmbiguousDisposalResult{}, transitionAuthorizations: map[string]TransitionExecutionAuthorization{}, transitionAmbiguousIntents: map[string]TransitionAmbiguousCommand{}, transitionAmbiguousResults: map[string]TransitionAmbiguousResult{}, transitionDisposed: map[string]TransitionDisposalResult{}, transitionResumes: map[string]TransitionResumeCommand{}, transitionResumed: map[string]TransitionResumeResult{}, transitionTerminals: map[string]TransitionTerminalCommand{}, transitionTerminated: map[string]TransitionTerminalResult{}, transitionOwners: map[string]checkpoint.TransitionOwnership{}, resumeDisposed: map[string]CheckpointResumeDisposalResult{}, resumeRetirements: map[string]CheckpointResumeRetirementCommand{}, resumeRetired: map[string]CheckpointResumeRetirementResult{}, coldContainedRecoveries: map[string]CheckpointColdContainedRecoveryCommand{}, coldContainedRecovered: map[string]CheckpointColdContainedRecoveryResult{}, coldLaunchRecoveries: map[string]CheckpointColdLaunchRecoveryCommand{}, coldLaunchRecovered: map[string]CheckpointColdLaunchRecoveryResult{}, coldDisposals: map[string]CheckpointColdDisposalCommand{}, coldDisposed: map[string]CheckpointColdDisposalResult{}, coldClaims: map[string]CheckpointColdRecoveryCommand{}, coldCompleted: map[string]CheckpointColdRecoveryResult{}, aborts: map[string]CheckpointAbortCommand{}, aborted: map[string]CheckpointAbortResult{}, recovered: map[string]checkpointRecoveredExit{}, stopped: map[string]PersistentStatus{}, stops: map[string]checkpointStopIntent{}, suspends: map[string]SuspendCommand{}, suspended: map[string]SuspendResult{}, suspendAborts: map[string]SuspendAbortCommand{}, suspendAborted: map[string]SuspendAbortResult{}, settledSuspends: map[string]SuspendCommand{}, resumes: map[string]ResumeCommand{}, resumed: map[string]ResumeResult{}, exited: map[string]checkpoint.ExitProof{}, owners: map[string]checkpoint.Ownership{}}
 	dir := filepath.Join(workspace, "persistent-checkpoints")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -130,6 +138,20 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 			return g, err
 		}
 		switch {
+		// CKP-105 S3 abort records. An older projection knows neither
+		// name and refuses the journal (fail closed on downgrade).
+		case strings.HasSuffix(name, suspendAbortIntentSuffix):
+			var c SuspendAbortCommand
+			if decode(raw, &c) != nil || !c.Valid() || name != c.Suspend().Source.SuspendOperationID+suspendAbortIntentSuffix || c.Suspend().Source.ProfileSHA256 != profile || c.Suspend().Resources != shape {
+				return g, ErrRecoveryRequired
+			}
+			g.suspendAborts[c.Suspend().Source.SuspendOperationID] = c
+		case strings.HasSuffix(name, suspendAbortReceiptSuffix):
+			var r SuspendAbortResult
+			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Suspend().Source.SuspendOperationID+suspendAbortReceiptSuffix {
+				return g, ErrRecoveryRequired
+			}
+			g.suspendAborted[r.Command.Suspend().Source.SuspendOperationID] = r
 		case strings.HasSuffix(name, ".resume-disposed.json"):
 			var result CheckpointResumeDisposalResult
 			if decode(raw, &result) != nil || !result.ValidFor(result.Command) || name != result.Command.Retirement.Command.Resume.Identity.OperationID+".resume-disposed.json" {
@@ -370,6 +392,45 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 			return g, ErrRecoveryRequired
 		}
 	}
+	// CKP-105 S3: an abort binds exactly its retained suspend intent, which
+	// has no receipt; its receipt binds the abort. A settled suspend holds no
+	// capture budget, no compute and no checkpoint ID: it leaves suspends,
+	// and neither its operation nor its checkpoint may be reused.
+	for id, c := range g.suspendAborts {
+		intent, ok := g.suspends[id]
+		if !ok || intent.SHA256() != c.Suspend().SHA256() {
+			return g, ErrRecoveryRequired
+		}
+		if _, done := g.suspended[id]; done {
+			return g, ErrRecoveryRequired
+		}
+	}
+	for id, r := range g.suspendAborted {
+		c, ok := g.suspendAborts[id]
+		if !ok || !r.ValidFor(c) {
+			return g, ErrRecoveryRequired
+		}
+		g.settledSuspends[id] = g.suspends[id]
+		delete(g.suspends, id)
+	}
+	settledCheckpoints := map[string]bool{}
+	for id, settled := range g.settledSuspends {
+		if settledCheckpoints[settled.CheckpointID] {
+			return g, ErrRecoveryRequired
+		}
+		settledCheckpoints[settled.CheckpointID] = true
+		for _, c := range g.suspends {
+			if c.CheckpointID == settled.CheckpointID {
+				return g, ErrRecoveryRequired
+			}
+		}
+		if _, ok := g.resumes[id]; ok {
+			return g, ErrRecoveryRequired
+		}
+	}
+	// A journal of settled suspends alone is no checkpoint history (the
+	// lifecycle fence's settledSuspendJournal).
+	g.present = len(names) != 3*len(g.settledSuspends)
 	sourceSeen := map[string]bool{}
 	for id, c := range g.suspends {
 		if sourceSeen[c.Source.StartOperationID] {

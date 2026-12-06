@@ -269,11 +269,11 @@ or row.
 - The release-N pins (P-1) are `<pinned at merge>` today, so
   `lw12_dr_record.py pins` refuses and the mutating payloads cannot be
   composed.
-- **G-DR4**: `lw12-dr-restore.sh` runs `restore --mode fenced` without
-  `--source-execution-key`, which a fenced restore requires since OPS-05 K5
-  Q5a ([upgrade note](../operator/upgrade.md)). It fails at its restore stage
-  until it passes `--source-execution-key retained` and its pin row below is
-  reviewed and renewed.
+- **G-DR4** (closed): `lw12-dr-restore.sh` runs `restore --mode fenced
+  --source-execution-key retained`, which a fenced restore requires since
+  OPS-05 K5 Q5a ([upgrade note](../operator/upgrade.md)): the drill is planned
+  and models no compromise (step 6). Its `receipt_complete_fenced` check also
+  needs the receipt to record `retained`; its pin row below is renewed.
 
 ### Pins of the LW12a payloads
 
@@ -285,7 +285,7 @@ it is sent or run.
 | --- | --- |
 | `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `0e9f5540b28f925286680912d26daa83b6d15cf77bf5468516af5d78aa505b8c` |
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
-| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `b24def864ebce72932c532af1e04c25a98c4793e9edea730005b9ae291ffe297` |
+| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `b896fad36940a6b4a984eda42271714b36ccbeee8637cc47bfef5730003ebd29` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
 | `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `bb955a4d15a8784c6fea2f3f0d90a0b26bf63207a2707b4062bc2276616aeec7` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `2620a10df71dbf19b445830e9df8b1dcca134487b7d3f981d15b3137b5b865cd` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `9ab1136125372dcfc2fd9829cae08ecd5230040c7aff47036503b6861bdf2ab2` |

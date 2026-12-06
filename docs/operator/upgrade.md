@@ -236,6 +236,17 @@ Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go
   control plane refuses to start against a schema that is not current
   (`database schema is not current for this release`) or a runtime role with a
   missing or extra privilege (`database runtime role refused: …`).
+  Since [SEC-91](../security/findings-register.md#sec-91) the run also revokes
+  `TEMPORARY` on the database from `PUBLIC` and the runtime role, and the
+  control plane refuses a runtime role that can create temporary tables
+  (`… may create temporary tables …`). This is not a migration and needs no
+  stop beyond the usual one. Only the database owner can revoke what `PUBLIC`
+  holds: if the owner role does not own the database the run refuses and
+  applies nothing; make it the owner, or have an administrator revoke
+  `TEMPORARY` from `PUBLIC`, and run it again. Other roles of the same
+  database that need temporary tables must then be granted `TEMPORARY` by
+  name. Without the split nothing changes. A rollback needs nothing: an older
+  control plane does not need `TEMPORARY`.
 
 Before you start a newer control-plane binary against an existing database, run
 the **newer** release's read-only preflight against it
@@ -627,6 +638,18 @@ two keys are set (see
 An older release refuses those keys as unknown fields; remove them before a
 rollback.
 
+CKP-105 follow-up slice S3 (host abort of a failed suspend,
+[post-Pause recovery](../design/checkpoint-post-pause-recovery.md) §10.3)
+adds the helper routes `checkpoints/suspend-abort` and
+`checkpoints/suspend-abort-lookup`, the grant scope
+`linux_checkpoint_suspend_abort`, and two helper journal records beside a
+retained suspend intent, `<suspend>.suspend-abort-intent.json` and
+`<suspend>.suspend-aborted.json`. No migration and no control-plane change:
+until slice S4 no control plane issues the command, so an upgraded helper
+behaves as before. Downgrade: once a helper has written either record, an
+older helper refuses that owner's checkpoint journal (it knows neither name),
+and so does the reboot inventory until slice S5 accepts the settled records.
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding
@@ -654,8 +677,8 @@ commands changed. No migration and no wire change.
   `scripts/lab/ops36_node_ca_drill.sh` pass `retained` now. The LW12a payload
   `scripts/lab/lw12_dr/lw12-dr-restore.sh` is pinned
   ([pins](../runbooks/control-plane-dr-drill.md#pins-of-the-lw12a-payloads))
-  and still omits the flag: it fails at its restore stage until it is changed
-  and re-pinned. The pinned M5 records are historical and are not run again.
+  and passes `retained` too since it was re-pinned (gap G-DR4, closed). The
+  pinned M5 records are historical and are not run again.
 - `vmctl node-ca-init` makes a node CA valid **three years** (it was one).
   `--validity-years 1|2|3` chooses another length; any other value refuses
   before the directory is created. A fenced restore's fresh node CA and the

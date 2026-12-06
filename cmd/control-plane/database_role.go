@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/migrations"
 )
@@ -75,8 +77,21 @@ func databaseStartError(err error) error {
 		return errors.New("database migration timed out; see docs/operator/upgrade.md for indexes to build beforehand")
 	case errors.As(err, &role):
 		return role
-	case errors.Is(err, errSchemaNotCurrent), errors.Is(err, errOwnerURLReadable):
+	case errors.Is(err, errSchemaNotCurrent), errors.Is(err, errOwnerURLReadable), errors.Is(err, audit.ErrSchema):
 		return err
 	}
 	return errors.New("database initialization failed")
+}
+
+// auditRecorder is the audit writer of this process (SEC-07). Its Schema is
+// the schema a fresh connection selects now, before any request is served,
+// so a search_path or temporary table that SQL injection leaves in a pooled
+// session later cannot take the writes (SEC-91); a temporary current schema
+// is refused (audit.ErrSchema).
+func auditRecorder(ctx context.Context, cfg config.Config, db *sql.DB) (audit.Recorder, error) {
+	schema, err := audit.SessionSchema(ctx, db)
+	if err != nil {
+		return audit.Recorder{}, err
+	}
+	return audit.Recorder{LockTimeout: time.Duration(cfg.AuditHeadLockTimeoutMS) * time.Millisecond, Schema: schema}, nil
 }
