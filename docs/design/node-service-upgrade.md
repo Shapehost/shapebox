@@ -367,8 +367,8 @@ security fixes, and it is the minimum that closes INS-01.
 4. **Drain.** The drain verifier passes on the workspace with no exemption. This is the same
    predicate as the fresh path and host-stack sanction. It accepts a kept stopped machine
    only as `persistent-disks/<op>` with a matching verified `persistent/<op>.stopped.json`
-   (`internal/serviceinstall/forwarding_runtime_linux.go:453-485`). It refuses non-empty `runs/` and
-   `persistent-restarts/` (`:447-452`, `:506-511`). A checkpoint that a CKP-103 refusal
+   (`internal/serviceinstall/forwarding_runtime_linux.go:471-503`). It refuses non-empty `runs/` and
+   `persistent-restarts/` (`:465-470`, `:524-529`). A checkpoint that a CKP-103 refusal
    settle (#674) returned to `resuming` is not terminal history, so it fails this check.
    An active checkpoint already blocks `upgrade.allowed` (`internal/machines/node_maintenance.go:452-453`).
    The refusal settle is at `internal/machines/checkpoint_resume_retirement_refusal.go:106`. Such a

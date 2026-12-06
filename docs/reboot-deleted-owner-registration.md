@@ -147,7 +147,7 @@ the intent. Both kinds already exist (`internal/hostruntime/reboot_retirement.go
 new node or edge kind is needed.
 
 **Prepared-runtime rule.** The existing prepared loop
-(`reboot_inventory_linux.go:781-811` at **#598**, the `retired` line is `:797`) adds `deleted.removed(id)` to the
+(`reboot_inventory_linux.go:788-818` at **#598**, the `retired` line is `:804`) adds `deleted.removed(id)` to the
 `retired` disjunction. That makes the existing absence checks for files and
 directories apply. This is the same hook #437 added for `cleaned.removed(id)`.
 A deleted owner's retained jailer PID file is inside the removed tree, so it is absent too.
@@ -159,7 +159,7 @@ are absent: they died with the old boot, and the collection result already asser
 ### 1.3 Interrupted and substituted states (all refuse)
 
 New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
-(**#598** `reboot_inventory.go:226-234`):
+(**#598** `reboot_inventory.go:245-253`):
 
 | State | How it arises | Reason |
 |---|---|---|

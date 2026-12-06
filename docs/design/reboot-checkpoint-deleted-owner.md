@@ -57,7 +57,7 @@ Findings: [CKP-102](../security/findings-register.md#ckp-102) remainder (2) and
 | F9 | **Helper writer.** `CleanupCheckpoint` runs under the profile lock and the exec retirement fence. It checks the command against the owner's projection (`checkpointCleanupAuthorityMatches`). If the projection is active, it recovers the exit. It then makes `checkpoint-deletions` (0700) and writes `intent.json` with `writeExclusive`. For each pin, it retires and collects in the owner store `checkpoint-artifacts` (`RetireDamaged`/`CollectDamaged` for the abort's integrity pin), then removes the capture. It removes each unretired resume's backing, then every runtime's `persistent-disks/<id>`. It requires every pin's collection receipt to match its integrity. Last, it writes `completed.json`. Its `Deleted` receipt names the start operation and the delete operation. | `internal/hostruntime/checkpoint_cleanup_manager.go:218-430`, `internal/hostruntime/checkpoint_integrity.go:7-16`, `internal/hostruntime/checkpoint_owner_store.go:23` |
 | F10 | **Bytes.** `writeExclusive` writes `json.Marshal(value)`. A failed write or data fsync empties or unlinks the file. `CheckpointCleanupCommand.SHA256()` and `snapshotHash` are SHA-256 of `json.Marshal`. So `intent.json` hashes to `command.SHA256()` and `completed.json` to `snapshotHash(result)`. | `internal/hostruntime/journal.go:215`, `internal/hostruntime/persistent_snapshot.go:67-71`, `internal/hostruntime/checkpoint_cleanup.go:107-112` |
 | F11 | **Completed shape, by the writer's own reader.** The directory is 0700 and owned by the caller. It holds at most `intent.json` and `completed.json`. `completed.json` is `ValidFor` its own command and matches the projection. `intent.json` hashes to the same command. | `internal/hostruntime/checkpoint_cleanup_manager.go:157-197` |
-| F12 | **Today's refusals.** The walk refuses the family by name. #675 left the abort adapter refusing collection or cleanup after an abort. The other collection readers refuse an integrity-marked receipt. | `internal/hostruntime/reboot_inventory_linux.go:472-473`, `:1010-1015`, `internal/hostruntime/reboot_inventory.go:61-71`, `internal/checkpoint/collection_snapshot.go:14`, `:31` |
+| F12 | **Today's refusals.** The walk refuses the family by name. #675 left the abort adapter refusing collection or cleanup after an abort. The other collection readers refuse an integrity-marked receipt. | `internal/hostruntime/reboot_inventory_linux.go:472-473`, `:1022-1027`, `internal/hostruntime/reboot_inventory.go:61-71`, `internal/checkpoint/collection_snapshot.go:14`, `:31` |
 | F13 | **Drafted reader.** `ValidateDamagedCollectionSnapshot` accepts an integrity-marked receipt only with: the exact evidence, ownership at `RetireDamaged`'s revision 2 with a source exit and no consumer, no disposal chain, and an intent naming exactly the provenance objects. It was removed in `412dbceb` because nothing called it. | `internal/checkpoint/damaged_snapshot.go:87-115` at `01f6f17d` |
 | F14 | **The D1 class.** Registration reads the machine and its reservation `FOR SHARE`, then the deletion row and its operation. It binds the canonical re-encoding of the jsonb receipt to the stored raw digest. It refuses a deleted machine with any checkpoint row (decision B). | `internal/machines/reboot_deleted_owner.go:97-123`, `:140-142`, `:151-159` |
 | F15 | **Dispatch.** Owners are dispatched as held, deleted (`persistent-deletions` nodes) or else cleaned. A held owner with deletion records refuses `deletion_pending`. | `internal/machines/reboot_ownership.go:102`, `:132-161` |
@@ -112,7 +112,7 @@ The writer removed these, so each must be absent:
   source start, each unretired resume, `c.DiskOwnerOperationID`, and every restart
   lineage member and predecessor (`checkpoint_cleanup_manager.go:323-342`). The
   prepared-runtime loop gets a `checkpointDeleted.removed(id)` term in the `retired`
-  disjunction (`reboot_inventory_linux.go:794`), the same hook D1 and #437 use.
+  disjunction (`reboot_inventory_linux.go:801`), the same hook D1 and #437 use.
 
 Anything left refuses `checkpoint_deleted_owner_storage_remains`.
 
@@ -128,12 +128,12 @@ pin is read with exactly one reader, chosen by the command, never by the record:
 |---|---|---|
 | `checkpointCleanupIntegrity(c, pin) != nil` (the abort's checkpoint with D1 evidence) | `ValidateDamagedCollectionSnapshot` (F13), restored | integrity equal to `c.Abort.Command.Refusal.Integrity`. That is also the evidence the #675 abort adapter bound for this owner, so both must be the same bytes |
 | the pin has resume retirements and `c.ResumeDisposals` names them | `ValidateCollectionSnapshot`, disposal-chain form | `ResumeDisposals` equal to the subset of `c.ResumeDisposals` that its retired attempts name (`checkpointCollectionIntegrityMatches`) |
-| a pin a typed collect already collected (F2) | the existing `checkpoint-collections` adapter (`inspectCheckpointCollections`, `reboot_inventory_linux.go:721`) | unchanged; the cleanup's own `Collect` is a replay that rewrites nothing |
+| a pin a typed collect already collected (F2) | the existing `checkpoint-collections` adapter (`inspectCheckpointCollections`, `reboot_inventory_linux.go:728`) | unchanged; the cleanup's own `Collect` is a replay that rewrites nothing |
 | any other pin | `ValidateCollectionSnapshot` | a version 1 receipt with no integrity |
 
 So an integrity-marked receipt is accepted only for the one pin the command's own abort
 names, and only together with the #675 abort closure of that same abort. The rule at
-`reboot_inventory_linux.go:1010-1015` changes from "abort plus collection refuses" to
+`reboot_inventory_linux.go:1022-1027` changes from "abort plus collection refuses" to
 "abort plus collection is accepted only beside this owner's completed checkpoint
 delete". Without one, it still refuses.
 
