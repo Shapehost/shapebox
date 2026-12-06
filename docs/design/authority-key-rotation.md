@@ -137,7 +137,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 | CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:218-219` |
 | The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:211-213`, `:230-232` |
-| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:107-133`, `:232-234` |
+| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:127-148`, `:232-234` |
 | A presented certificate is accepted only if its fingerprint **and** serial are in `node_certificates`, its node is `Validating` and not revoked, and its row is `active` or inside `overlap` | `internal/enrollment/rotation.go:31`, `:50` |
 | The CP re-checks every leaf it issues against the CA PEM it returns | `internal/enrollment/rotation.go:103-108` |
 | Rotation and recovery receipts store the returned `ca_pem` | `internal/enrollment/rotation.go:212`; `migrations/0005_node_rotation.sql:30` |
@@ -211,7 +211,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
 | A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:182-183` |
 | Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:239-265` |
 | After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:419-427` |
-| The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41`, `:121-133`; `cmd/control-plane/main.go:160-167` |
+| The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:59`, `:121-133`; `cmd/control-plane/main.go:160-167` |
 | The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:295-301`, `:322-324` |
 
 ### 1.5 Observability today

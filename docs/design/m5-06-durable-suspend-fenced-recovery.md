@@ -1216,7 +1216,7 @@ T's inventory binds T's boot only.
 **Teardown.** The CKP-02 plan acts only on journal-attributed objects
 ([failed-installation teardown](failed-installation-teardown.md)). Its frozen shapes fail closed on
 the new families, as #791 notes for its suffixes
-(`docs/design/checkpoint-post-pause-recovery.md:630-636`). The next teardown revision must bind
+(`docs/design/checkpoint-post-pause-recovery.md:631-637`). The next teardown revision must bind
 `relinquished` and import records explicitly.
 
 **Interrupted import.** An import abort (scope `linux_checkpoint_import_abort`) removes an

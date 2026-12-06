@@ -84,7 +84,7 @@ means it must be added by a reviewed PR before the step that needs it.
 | S-3 | `vmctl release verify\|extract --manifest --signature --archive --trusted-key --version --os --arch [--destination]` | exists: `cmd/vmctl/release.go:23-42` |
 | S-4 | M5 release verify payload, any `v0.0.0-lab+m5.<REL>` version | exists: `scripts/lab/m5_lab02/release-verify.sh:1-6` (pinned in the [M5 pin table](m5-lab02-installed-transition.md#pins-of-the-committed-m5-files)) |
 | S-5 | Candidate payloads taking `AGENT_SHA`: desktop (`scripts/lab/m3_lab02_fresh/desktop-admission.sh:15`) and minimal (`scripts/lab/m5_lab02/minimal-build.sh:17`, `scripts/lab/m5_lab02/minimal-verify.sh:22`) | exists |
-| S-6 | `control-plane-recovery upgrade-check --config SERVER.json [--timeout 30s]`, read-only, "run from the new release" (#755, `78a9fc05`) | exists: `cmd/control-plane-recovery/main.go:30`, `:144-153`; `internal/cprecovery/upgradecheck.go:12-17` |
+| S-6 | `control-plane-recovery upgrade-check --config SERVER.json [--timeout 30s]`, read-only, "run from the new release" (#755, `78a9fc05`) | exists: `cmd/control-plane-recovery/main.go:31`, `:144-153`; `internal/cprecovery/upgradecheck.go:12-17` |
 | S-7 | `upgrade-check` reads the database URL file only when it is owned by the effective user, so it must run as the CP account | exists: `internal/config/config.go:247-253` |
 | S-8 | The service-install apply result `SplitServicesRunning` | exists: `internal/serviceinstall/replay.go:219` |
 | S-9 | `vmctl user nodes` prints `certificate_expires_at` per node | exists: `internal/enrollment/store.go:109` |
