@@ -9,7 +9,8 @@ the allowlist still reports real-looking secrets planted at the allowlisted path
 
 This report contains no secret value and no match text. It lists rule IDs, paths, line numbers,
 commits and gitleaks fingerprints only. Every pass used `--redact`, and the triage scripts check
-that each `Secret` field in the JSON reports reads `REDACTED`.
+that each `Secret` field in the JSON reports reads `REDACTED`. It also names PEM headers without
+their dashes, because two quoted headers would themselves match the `private-key` rule in pass D.
 
 ## 1. What was scanned
 
@@ -107,8 +108,8 @@ Fingerprints are gitleaks' own (`commit:file:rule:line`; tree findings have no c
 | B2 | generic-api-key | `scripts/lab/test_m5_lab02_purge.py:684` | `3408a7d8f913306fb637b36d80637a01f16512ac:…:generic-api-key:373` | Dictionary of credential **file names** (`admin.password`, `m5-forward-key`, …) with placeholder contents such as `'PRIVATE KEY'` |
 | B2 | generic-api-key | `scripts/lab/test_m3_lab02_fresh.py:949` | `a3862c907e10e3adf2b982a4aed4ef45a52de63a:…:generic-api-key:944` | List of credential file names that the test expects to be removed |
 | B3 | aws-access-token | `internal/snapshotstore/contract_env_unit_test.go:22` | `5a940e061ded204b0f25c1c22ae67cf6e860794f:…:aws-access-token:21` | AWS-shaped planted sentinel (`testAccess`). It is **not** the AWS documentation key. It spells `CONTRACT` and `SENTINEL`, next to `testSecret`/`testToken` sentinels, and is used only to prove redaction |
-| B4 | private-key | `cmd/vmctl/execution_key_test.go:62` | `6320d616b29123570b6e38062152e6e26ba810c8:…:private-key:62` | Two `-----BEGIN PRIVATE KEY-----` header literals in Go test code. The rule matched lazily across 94 lines of code between them. The longest base64-alphabet run in the match is 53 characters (an identifier). No key material |
-| B4 | private-key | `scripts/lab/test_release_n_build.py:272` | tree only | Header-only fixtures (`b'-----BEGIN PRIVATE KEY-----\n'`) for a "private key in output" refusal test. Longest base64-alphabet run: 9 characters |
+| B4 | private-key | `cmd/vmctl/execution_key_test.go:62` | `6320d616b29123570b6e38062152e6e26ba810c8:…:private-key:62` | Two PEM `BEGIN PRIVATE KEY` header literals in Go test code. The rule matched lazily across 94 lines of code between them. The longest base64-alphabet run in the match is 53 characters (an identifier). No key material |
+| B4 | private-key | `scripts/lab/test_release_n_build.py:272` | tree only | Header-only PEM `BEGIN PRIVATE KEY` fixtures (bytes literals ending in a newline) for a "private key in output" refusal test. Longest base64-alphabet run: 9 characters |
 | B5 | generic-api-key | `internal/httpapi/authz_matrix_integration_test.go:499` | `ae69ff2385785ccef4330f80cc00938400159135:…:generic-api-key:332` | `Sec-WebSocket-Key`: the RFC 6455 §1.3 sample nonce, confirmed by exact comparison |
 | B5 | generic-api-key | `internal/userclient/android_test.go:79`, `:132` | `c9cea309505b7fc90bcbdff80a81db9f98087693:…:generic-api-key:65`, `:106` | Android action `Key` placeholder: 16 ascending hex characters |
 | C1 | generic-api-key | `internal/httpapi/vendor/xterm.js:1` (×2 at the tip, ×3 in history) | `fe6647bd32010788ad7f874e8c1892c151a821fa` (on `main`) | Vendored minified xterm.js; identifiers such as `SequencerByKey`, `FourKeyMap` |
@@ -148,8 +149,8 @@ C2). Each entry carries a comment with its justification. Its SHA-256 prefix at 
     4 hex, and the LW9 test key ID), matched on the secret.
   - **B2** allowed every finding on any line that names the forward-key file. A random `api_key`
     added to such a line was hidden. B2 now allows only the forward-key file name as the value.
-  - **B4:** the `private-key` rule matches lazily from one `-----BEGIN … PRIVATE KEY-----` to the
-    next `KEY-----`. A real key pasted between two existing header literals in
+  - **B4:** the `private-key` rule matches lazily from one PEM `BEGIN … PRIVATE KEY` header to the
+    next `KEY` header or footer. A real key pasted between two existing header literals in
     `execution_key_test.go` ends the earlier literal's match at its own header, so that match spans
     code and was allowlisted. The key body then fell in no match at all, and the pasted key also
     re-paired the later literal with a second key at the end of the file. `dir` mode hid both keys.
