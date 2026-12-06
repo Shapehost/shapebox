@@ -99,6 +99,11 @@ func VerifySettledSuspendHistory(ctx context.Context, workspace string) error {
 	if !found {
 		return ErrRecoveryRequired
 	}
+	// The directory barrier for the record read above (the journal scan
+	// rule of readJournalFile's callers).
+	if err := syncDir(dir); err != nil {
+		return err
+	}
 	g, err := readCheckpointProjectionBound(ctx, workspace, first.Source.ProfileSHA256, first.Resources)
 	if err != nil {
 		return err
