@@ -210,6 +210,11 @@ func (c *Client) collectRetiredExecs(entries []guestexec.RetirementEntry) error 
 		return e
 	}
 	defer dir.Close()
+	return collectRetiredExecsAt(dir, entries)
+}
+
+// collectRetiredExecsAt is collectRetiredExecs below the inbox's descriptor.
+func collectRetiredExecsAt(dir *os.File, entries []guestexec.RetirementEntry) error {
 	for _, entry := range entries {
 		name := entry.ExecID + ".json"
 		raw, err := readExecFileAt(dir, name)
@@ -223,7 +228,7 @@ func (c *Client) collectRetiredExecs(entries []guestexec.RetirementEntry) error 
 		if decodeCommandFile(raw, &s) != nil || !validExecState(s) || s.ID != entry.ExecID || s.Hash != entry.CommandSHA256 || s.Window != entry.RequestWindowUnix || !s.ExpiresAt.Equal(entry.ExpiresAt) || s.ResultHash != entry.ResultSHA256 || s.Completion == nil || !validExecCompletion(*s.Completion, s) || !s.Retired || !s.Collectible {
 			return errors.New("exec retirement inbox binding mismatch")
 		}
-		if e = unlinkJournalAt(dir, name); e != nil {
+		if e := unlinkJournalAt(dir, name); e != nil {
 			return e
 		}
 	}

@@ -338,3 +338,61 @@ func TestSEC90NodeWritersCloseDescriptors(t *testing.T) {
 		})
 	}
 }
+
+// SEC-90: the checkpoint compaction and the exec retirement collection
+// re-read and remove records below the journal descriptor. The opened
+// journal is moved away and a directory holding the same record takes its
+// path; each must remove the opened directory's record and leave the one at
+// the path (a removal by path would do the opposite).
+func TestSEC90RemovalsActBelowDescriptor(t *testing.T) {
+	cp := sec90CheckpointState()
+	exec, entry := sec90RetiredExec()
+	for _, c := range []struct {
+		name, journal, record string
+		save                  func(*Client) error
+		remove                func(*os.File) error
+	}{
+		{"checkpoint-compact", "checkpoints", cp.key() + ".json", func(c *Client) error { return c.saveCheckpoint(cp) }, func(d *os.File) error {
+			return compactCheckpointRecordsAt(d, map[string]checkpointState{cp.key(): cp}, func(checkpointState) bool { return true })
+		}},
+		{"guest-exec-retirement-collect", "guest-execs", exec.ID + ".json", func(c *Client) error { return c.saveExec(exec) }, func(d *os.File) error {
+			return collectRetiredExecsAt(d, []guestexec.RetirementEntry{entry})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			client := sec65Client(t)
+			if err := c.save(client); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(client.cfg.StateDirectory, c.journal)
+			dir, err := openCommandJournal(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			moved := path + "-opened"
+			if err = os.Rename(path, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(moved, c.record))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(path, c.record), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err = c.remove(dir); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = os.Lstat(filepath.Join(moved, c.record)); !os.IsNotExist(err) {
+				t.Errorf("the opened journal's record was not removed: %v", err)
+			}
+			if _, err = os.Lstat(filepath.Join(path, c.record)); err != nil {
+				t.Errorf("the record now at the journal's path was removed: %v", err)
+			}
+		})
+	}
+}

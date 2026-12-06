@@ -1240,23 +1240,28 @@ func (c *Client) RunCheckpointWorker(ctx context.Context, onError func()) {
 // beneath the pinned state directory (SEC-90); the journal is opened only
 // when a record is eligible.
 func (c *Client) compactCheckpointRecords(records map[string]checkpointState, eligible func(checkpointState) bool) error {
-	var dir *os.File
-	defer func() {
-		if dir != nil {
-			dir.Close()
-		}
-	}()
+	pending := false
+	for _, record := range records {
+		pending = pending || eligible(record)
+	}
+	if !pending {
+		return nil
+	}
+	dir, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "checkpoints"))
+	if e != nil {
+		return e
+	}
+	defer dir.Close()
+	return compactCheckpointRecordsAt(dir, records, eligible)
+}
+
+// compactCheckpointRecordsAt is compactCheckpointRecords below the journal
+// directory descriptor.
+func compactCheckpointRecordsAt(dir *os.File, records map[string]checkpointState, eligible func(checkpointState) bool) error {
 	changed := false
 	for key, record := range records {
 		if !eligible(record) {
 			continue
-		}
-		if dir == nil {
-			d, e := openCommandJournal(filepath.Join(c.cfg.StateDirectory, "checkpoints"))
-			if e != nil {
-				return e
-			}
-			dir = d
 		}
 		name := key + ".json"
 		raw, e := readCheckpointStateAt(dir, name)
