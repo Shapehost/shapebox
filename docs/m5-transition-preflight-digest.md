@@ -40,7 +40,7 @@ between `49a1a075` and `105693a6`. No lab access was used.
 **Confirmed.** The W5 author's hypothesis is right, with three additions:
 
 1. The same rule refuses at **I.3 and I.4 too**, not only at I.2. The CP
-   (`internal/machines/checkpoint_transition_preparation.go:115`), the node
+   (`internal/machines/checkpoint_transition_preparation.go:129`), the node
    CLI (`internal/nodeclient/checkpoint_transition_evidence.go:24`), and the
    signed launch command (`internal/hostruntime/checkpoint_transition_execution.go:31`)
    all call `ValidateCheckpointTransitionDiff`. A fix that ships only in a new
@@ -66,7 +66,7 @@ between `49a1a075` and `105693a6`. No lab access was used.
 | Step | Code | What happens |
 | --- | --- | --- |
 | Node CLI | `cmd/node-agent/checkpoint_transition_evidence.go:68` → `nodeclient/checkpoint_transition_evidence.go:14-27` → `localhelper/checkpoint_transition_evidence.go:68-82` | POSTs the selectors to `/v1/linux-runtime/transition-evidence` |
-| Client | `localhelper/client.go:88-89` | **Any** non-200 → `helper probe rejected`. `cmd/node-agent/main.go:56` prints `node agent failed: helper probe rejected` (= W5 `error.txt`) |
+| Client | `localhelper/client.go:88-89` | **Any** non-200 → `helper probe rejected`. `cmd/node-agent/main.go:64` prints `node agent failed: helper probe rejected` (= W5 `error.txt`) |
 | Handler | `localhelper/checkpoint_transition_evidence.go:19-67` | 404 if the helper is historical or has no policy observer (it has one, `server.go:70-79,122/129`); 400 bad request; 403 foreign node; **409 for every assembly error or `!q.Matches(e)`** (`:61-62`). Nothing is logged |
 | Assembly | `hostruntime/checkpoint_transition_evidence.go:47-141` | Lookup of the source and target captures (`:57-64`), signed acceptances, epochs, source time window (`:76-91`), environments (`:92-99`), then **`q.Matches(e)` (`:101`) → `ErrRecoveryRequired`** |
 | `Matches` | `checkpoint_transition_evidence.go:25-27` | `… && ValidateCheckpointTransitionDiff(q.Policy, e) == nil` |
@@ -119,7 +119,7 @@ not in the non-private evidence.
 | `ResourceEnvelope.NodeExecutableSHA256` | = `HelperSHA256` (`:146`), checked against the node process (`resource_envelope_linux.go:95`) | yes | cleared |
 | `CgroupDevice`/`CgroupInode` | the delegated helper cgroup | inode 90129 → 102477 | allowed (`allow_cgroup_recreation=true`) |
 | **`PreflightPolicySHA256`** | §2.1 | **yes** (the node-agent pin) | **must be equal → refusal** |
-| `ProfileSHA256`, `RuntimeProfile*` | `smoke-profile.json` + `helper.json`'s recovery state (`reboot_fence.go:10-15`, `profile.go:187`) | no (both are pinned and unchanged by the handoff) | equal |
+| `ProfileSHA256`, `RuntimeProfile*` | `smoke-profile.json` + `helper.json`'s recovery state (`reboot_fence.go:10-15`, `profile.go:196`) | no (both are pinned and unchanged by the handoff) | equal |
 | other `Artifacts` (firecracker, jailer, kernel, rootfs, data disk, initrd) | the profile | no | equal |
 | other `ResourceEnvelope` fields (policy, host bytes, fleet, reserve, cgroup limits) | `helper.json` + the unit `MemoryMax` values | no (the unit changes only `ExecStart`) | equal |
 | boot, machine, arch, kernel, CPU, workspace device/inode, filesystem | host | no | equal |

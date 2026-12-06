@@ -37,7 +37,7 @@ On lab02 (release B2, helper `cc3de14f…`, node generation `9d7c6363…`):
   `/bin/busybox nslookup example.com 1.1.1.1`, run in the guest through the
   vsock exec with a 3,000 ms bound. Every flag after it is `no` only because
   the probe loop returns at the first failure
-  (`internal/hostruntime/network_pool_linux.go:1236-1244`). The same probe had
+  (`internal/hostruntime/network_pool_linux.go:1258-1266`). The same probe had
   passed 14.5 minutes earlier.
 - On B2 the node agent then exited 1
   (`qualification smoke failed; retained receipt requires recovery`) six
@@ -48,7 +48,7 @@ On lab02 (release B2, helper `cc3de14f…`, node generation `9d7c6363…`):
 agent now stays up and keeps heartbeating, and revocation still exits 77. But
 a **single transient allow-probe failure still fails the whole renewal**:
 - the failed receipt is retained and never replaced
-  (`internal/nodeclient/qualification.go:498`);
+  (`internal/nodeclient/qualification.go:657`);
 - the node goes to `Validating` when the previous acceptance's `valid_until`
   passes (`internal/machines/resource_capacity.go:20`);
 - it stays there until an operator stops the unit and runs
@@ -61,20 +61,20 @@ lasts a few seconds becomes an operator page and a readiness outage.
 
 | Fact | Where |
 | --- | --- |
-| Allow probes, in order: `dns-allow` (`nslookup example.com 1.1.1.1`), `http-allow` (`wget -T 2 … http://example.com`), `tcp443-allow` (`nc -w 1 1.1.1.1 443`). Each is one guest exec. The first failure ends the probe and sets `failed_stage` | `network_pool_linux.go:1236-1244`; the same sequence in the plain smoke, `network_linux.go:316-327` |
-| Deny probes pass only when the command **fails and** a drop counter **increased**: `private-deny`, `metadata-deny`, `gateway-deny`, `port-deny`, `inter-vm-deny`, `spoof-ip-deny`, `ipv6-deny`, `spoof-mac-deny` | `negative`, `network_pool_linux.go:1246-1308` |
+| Allow probes, in order: `dns-allow` (`nslookup example.com 1.1.1.1`), `http-allow` (`wget -T 2 … http://example.com`), `tcp443-allow` (`nc -w 1 1.1.1.1 443`). Each is one guest exec. The first failure ends the probe and sets `failed_stage` | `network_pool_linux.go:1258-1266`; the same sequence in the plain smoke, `network_linux.go:320-331` |
+| Deny probes pass only when the command **fails and** a drop counter **increased**: `private-deny`, `metadata-deny`, `gateway-deny`, `port-deny`, `inter-vm-deny`, `spoof-ip-deny`, `ipv6-deny`, `spoof-mac-deny` | `negative`, `network_pool_linux.go:1268-1330` |
 | Configuration steps mutate guest or host state: `gateway-mac-observation`, `net-config`, `spoof-ip-config`, `ipv6-config`, `restore-ip`, `restore-network` | same function |
-| The renewal smoke runs in the qualification lane, whose network is a `PersistentNetwork` (`qualificationNetwork`). `PersistentNetwork.Probe` is **also** the probe of persistent sessions and checkpoint resume | `qualification_lane.go:58-64`, `runner_linux.go:328-333`, `persistent_linux.go:415-429` |
-| Guest exec bound: 3,000 ms per command inside the guest (`TimeoutMS`). The host side caps each request at **5 s** (`guestRequest`'s own `context.WithTimeout`), so a command result (not a transport error) can arrive up to 5 s after the request, not 3.0–3.5 s. The probe exec distinguishes a transport failure (`guestRequest` error) from a command result (`ExitCode`, `TimedOut`, `Canceled`, `Truncated`) | `network_pool_linux.go:1375-1397`, `guestclient.go:15-17,55-66` |
-| **A claim has two nft tables with the same name** `acpn_<id12>`: the VM-namespace table (input and forward chains `policy drop`, every drop rule counted) and the host-namespace table (`policy accept`, with its own counted `private_drops`, `host_drops` and `other_drops` rules and the NAT chain). `smokeNetwork.counters` reads **only the namespace table**, and returns every named counter in it: `private_drops`, `host_drops`, `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`, `ipv6_drops`, and the five limit counters (`egress_rate_drops`, `egress_packet_drops`, `conn_rate_drops`, `conn_limit_drops`, `ingress_rate_drops`). `inter_vm_drops` is not an nft counter: `Probe` sets it to the constant 1 | `network_pool_linux.go:71,477-479,844,853,1277,1300`; `network_linux.go:265-306`; `network_policy.go:58-122`; `network_pool.go:73-82` |
-| In the VM-namespace guest egress chain, any guest packet that is not DNS to 1.1.1.1 or TCP 80/443 hits `counter name other_drops drop`. That includes the ICMP port-unreachable a guest sends when a **late UDP reply** arrives for a socket that has already closed | `network_policy.go:105-111` |
-| **The node agent and the helper are one executable.** Both units run `/opt/agents-cloud-services/releases/<sha256>/node-agent` (`run` and `helper`). `vmctl node service-apply` installs both from one artifact and installs the smoke profile from a pinned plan file. The checkpoint-transition handoff replaces **both** unit files with the same target executable (it stops the node unit first, then the helper, then starts the target helper and node), and it pins `smoke-profile.json` unchanged | `serviceinstall/units.go:23,65`, `serviceinstall/apply.go:370-371,480-481`; `scripts/lab/checkpoint_transition_handoff.py:156-181,545-555` |
-| Time bounds: the runner and journal contexts are 90 s, the helper handler 120 s, the node's helper client 125 s and `qualify` 150 s | `runner_linux.go:23`, `journal.go:101`, `localhelper/smoke.go:51,70`, `nodeclient/qualification.go:441` |
-| **One operation, one receipt.** The intent is written before the run, and the receipt with `writeExclusive` after it. A replay of the same operation ID returns the stored receipt. An intent without a receipt blocks the lane (`scanJournal`) | `journal.go:83-120`, `:333-337` |
-| The CP binds the receipt to the challenge: `operation_id` is the challenge ID; the challenge expires 5 min after issue; `completed_at − started_at ≤ 2 min`; the digest is `sha256(json.Marshal(receipt))`; the same digest is idempotent, a different one is `conflict` | `enrollment/qualification.go:111-171` |
+| The renewal smoke runs in the qualification lane, whose network is a `PersistentNetwork` (`qualificationNetwork`). `PersistentNetwork.Probe` is **also** the probe of persistent sessions and checkpoint resume | `qualification_lane.go:61-67`, `runner_linux.go:328-333`, `persistent_linux.go:415-429` |
+| Guest exec bound: 3,000 ms per command inside the guest (`TimeoutMS`). The host side caps each request at **5 s** (`guestRequest`'s own `context.WithTimeout`), so a command result (not a transport error) can arrive up to 5 s after the request, not 3.0–3.5 s. The probe exec distinguishes a transport failure (`guestRequest` error) from a command result (`ExitCode`, `TimedOut`, `Canceled`, `Truncated`) | `network_pool_linux.go:1397-1419`, `guestclient.go:15-17,55-66` |
+| **A claim has two nft tables with the same name** `acpn_<id12>`: the VM-namespace table (input and forward chains `policy drop`, every drop rule counted) and the host-namespace table (`policy accept`, with its own counted `private_drops`, `host_drops` and `other_drops` rules and the NAT chain). `smokeNetwork.counters` reads **only the namespace table**, and returns every named counter in it: `private_drops`, `host_drops`, `other_drops`, `ip_spoof_drops`, `mac_spoof_drops`, `mac_spoof_ipv4_drops`, `ipv6_drops`, and the five limit counters (`egress_rate_drops`, `egress_packet_drops`, `conn_rate_drops`, `conn_limit_drops`, `ingress_rate_drops`). `inter_vm_drops` is not an nft counter: `Probe` sets it to the constant 1 | `network_pool_linux.go:71,499-501,866,875,1299,1322`; `network_linux.go:269-310`; `network_policy.go:58-122`; `network_pool.go:73-82` |
+| In the VM-namespace guest egress chain, any guest packet that is not DNS to 1.1.1.1 or TCP 80/443 hits `counter name other_drops drop`. That includes the ICMP port-unreachable a guest sends when a **late UDP reply** arrives for a socket that has already closed | `network_policy.go:116-122` |
+| **The node agent and the helper are one executable.** Both units run `/opt/agents-cloud-services/releases/<sha256>/node-agent` (`run` and `helper`). `vmctl node service-apply` installs both from one artifact and installs the smoke profile from a pinned plan file. The checkpoint-transition handoff replaces **both** unit files with the same target executable (it stops the node unit first, then the helper, then starts the target helper and node), and it pins `smoke-profile.json` unchanged | `serviceinstall/units.go:23,73`, `serviceinstall/apply.go:424-425,518-519`; `scripts/lab/checkpoint_transition_handoff.py:156-181,545-555` |
+| Time bounds: the runner and journal contexts are 90 s, the helper handler 120 s, the node's helper client 125 s and `qualify` 150 s | `runner_linux.go:23`, `journal.go:102`, `localhelper/smoke.go:51,70`, `nodeclient/qualification.go:594` |
+| **One operation, one receipt.** The intent is written before the run, and the receipt with `writeExclusive` after it. A replay of the same operation ID returns the stored receipt. An intent without a receipt blocks the lane (`scanJournal`) | `journal.go:84-121`, `:358-362` |
+| The CP binds the receipt to the challenge: `operation_id` is the challenge ID; the challenge expires 5 min after issue; `completed_at − started_at ≤ 2 min`; the digest is `sha256(json.Marshal(receipt))`; the same digest is idempotent, a different one is `conflict` | `enrollment/qualification.go:136-196` |
 | A new request key gets no challenge while another unaccepted, unretired and unexpired challenge exists for the epoch. **Every challenge is a permanent row, and the count is capped at 1,024 per node**; no code deletes `node_qualifications` rows | `enrollment/qualification.go:91-96`; no `DELETE` in code or `migrations/` |
-| Renewal starts at the first accepted heartbeat with `valid_until − now ≤ 60 s`. The loop pauses 30 s **after** each iteration, and an iteration also spends time on the heartbeat, the helper generation probe and lifecycle reconciliation. So a renewal starts with at most 60 s and **more than (30 s − the previous iteration's own duration)** of validity left: about 30 s only while iterations are short. lab02's last one had 49 s | `nodeclient/qualification.go:555`, `cmd/node-agent/main.go:30,562-660` |
-| **Strict decoding everywhere.** Every reader of a receipt uses `DisallowUnknownFields`: the node for the helper's smoke, lookup and provenance replies (one decoder, `localhelper/client.go:126`); the CP for the result request (`httpapi/server.go:417-430`, 16 KiB body) and for the provenance authorization, whose `QualificationProvenance` embeds the receipt (`httpapi/qualification_provenance.go:26`, `checkpoint_transition.go:92-100`, 1 MiB); the CP's restart path, which re-reads the stored receipt JSONB (`machines/restart_generation.go:53-60`, 64 KiB). The node's `identity.json` (`nodeclient/client.go:349`), the helper journal (`hostruntime/profile.go:20-30`, used by `scanJournal`), the helper's provenance sidecars (which embed the receipt) and the smoke profile (`LoadProfile`) are strict too. Durable helper records embed the `Profile` as well (`reboot_retirement.go:214`, `fleet_profile`) | as listed |
+| Renewal starts at the first accepted heartbeat with `valid_until − now ≤ 60 s`. The loop pauses 30 s **after** each iteration, and an iteration also spends time on the heartbeat, the helper generation probe and lifecycle reconciliation. So a renewal starts with at most 60 s and **more than (30 s − the previous iteration's own duration)** of validity left: about 30 s only while iterations are short. lab02's last one had 49 s | `nodeclient/qualification.go:719`, `cmd/node-agent/main.go:30,562-660` |
+| **Strict decoding everywhere.** Every reader of a receipt uses `DisallowUnknownFields`: the node for the helper's smoke, lookup and provenance replies (one decoder, `localhelper/client.go:132`); the CP for the result request (`httpapi/server.go:439-452`, 16 KiB body) and for the provenance authorization, whose `QualificationProvenance` embeds the receipt (`httpapi/qualification_provenance.go:26`, `checkpoint_transition.go:92-100`, 1 MiB); the CP's restart path, which re-reads the stored receipt JSONB (`machines/restart_generation.go:53-60`, 64 KiB). The node's `identity.json` (`nodeclient/client.go:404`), the helper journal (`hostruntime/profile.go:20-30`, used by `scanJournal`), the helper's provenance sidecars (which embed the receipt) and the smoke profile (`LoadProfile`) are strict too. Durable helper records embed the `Profile` as well (`reboot_retirement.go:214`, `fleet_profile`) | as listed |
 
 ## 3. Options
 
@@ -103,7 +103,7 @@ considered further.
 
 ### (d) Renew earlier (complement only)
 
-Raise the 60 s renewal lead (`qualification.go:555`), for example to 120 s.
+Raise the 60 s renewal lead (`qualification.go:719`), for example to 120 s.
 This buys time for (a) or (b). It also adds about 7 % more renewals, and so
 more rows against the CP's 1,024 cap. On its own it does not fix anything,
 and it is not needed for (a) (section 5.3).
@@ -124,7 +124,7 @@ firewall policy must allow. That is a policy decision, outside this change.
   `example.com:80` or `1.1.1.1:443`.
 - It asserts nothing about isolation. Isolation is proven only by the deny
   probes that follow, and `NetworkEvidence.Passed` still requires every deny
-  flag and every drop counter (`types.go:58-60`; plus `inter_vm_drops` and
+  flag and every drop counter (`types.go:66-68`; plus `inter_vm_drops` and
   `mac_spoof_ipv4_drops` in `persistentNetworkPassed`).
 - Their only failure source that is not a host defect is the public internet,
   which is what makes them flaky.
@@ -148,7 +148,7 @@ Even so, the retry needs two guards:
    - *Which counters.* The full counter maps of **both** claim tables: the
      VM-namespace table (`n.net.counters`, all 12 named counters listed in
      section 2) and the host-namespace table of the same name (read with
-     `n.net.run` instead of `n.net.ns`, as `network_pool_linux.go:479`
+     `n.net.run` instead of `n.net.ns`, as `network_pool_linux.go:545`
      already does). The comparison is exact equality of the key set and of
      every value. A missing or extra key, a decrease (a table recreated or
      counters reset) and a read error all count as "changed". Reading only
@@ -291,7 +291,7 @@ receipt for that reason (only the 5-minute challenge expiry applies).
   durable intent and the durable receipt:
   - A crash, kill or power loss during the pause or the retry is the same
     state as a crash during any probe today: an intent with no receipt, which
-    blocks the lane and needs the existing recovery (`journal.go:333-337`).
+    blocks the lane and needs the existing recovery (`journal.go:358-362`).
   - `writeExclusive` still writes at most one receipt.
   - A replay returns exactly that receipt, with its retry record.
   - On the node, `Started` is still durable before the smoke, and the lost-reply
@@ -519,7 +519,7 @@ change is visible in the receipt, as the #596 review asked, not silent.
    - The install tooling sets the field only in a release-R install, which
      always installs the helper and the node agent together, because they are
      one executable (section 2). This covers `vmctl node service-apply` (the
-     profile is a pinned plan file, `serviceinstall/apply.go:370`) and the lab
+     profile is a pinned plan file, `serviceinstall/apply.go:424`) and the lab
      install tools.
    - The enabling also changes the profile digest, and with it the host
      generation that RAM checkpoints bind (`upgrade.md`, "Suspended RAM

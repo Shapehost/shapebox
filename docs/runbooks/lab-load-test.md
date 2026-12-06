@@ -10,7 +10,7 @@ measurements and the capacity proposal that LW11's concurrency and D-06 need.
 
 ## Rows
 
-From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:105` (LW11).
+From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:176` (LW11).
 
 | Row | What this page gives | What stays open |
 | --- | --- | --- |

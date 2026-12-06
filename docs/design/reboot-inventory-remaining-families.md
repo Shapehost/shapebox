@@ -54,20 +54,20 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
 | F1 | The typed reasons and their tables. Owner families: `checkpoint-network`, `persistent-restarts`, `publication-import-allocation`. Root children: `paired-snapshots`, `snapshot-exports`, `snapshot-restores`, `publication-import-aborts`, `publication-import-allocation`, `qualification-provenance`. | `internal/hostruntime/reboot_inventory.go:159-181`, `:186-190`, `:194-201` |
 | F2 | The walk refuses by name. Transition, `persistent-deletions`, `checkpoint-deletions` and the cold families come first, then the typed tables. Anything else is generic: `unsupported_family` for an owner family, `unsupported_root_context` for a root child. | `internal/hostruntime/reboot_inventory_linux.go:91-95`, `:106-122` |
 | F3 | **Provenance is written in the registered root.** Every successful renewal writes `<challenge>.capture.json`, and after CP acceptance `<challenge>.accepted.json`. The prune removes the capture before the acceptance, so an orphan acceptance is a legal state until the next prune. The capture is skipped only for a legacy profile (no resource envelope or runtime profile) or an incomplete transition generation. | `docs/qualification-provenance-retention.md:9-15`, `internal/hostruntime/qualification_lane.go:172-176`, `internal/hostruntime/qualification_provenance.go:100-102`, `internal/hostruntime/qualification_provenance_files.go:113`, `internal/hostruntime/qualification_provenance_binding.go:62`, `internal/hostruntime/qualification_provenance_retention.go:287-296` |
-| F4 | **A capture holds no process identity.** It holds root and lane `HostGeneration` (boot ID, `HelperSHA256`, profile, workspace inode and so on), compatibility values, the smoke receipt and its hash. The PID linkage the reader refuses to assert comes from the pool owner hash `SHA256(boot:helper-PID:start-ticks)`, not from the capture. | `internal/hostruntime/qualification_provenance.go:13-23`, `internal/hostruntime/generation.go:23-33`, `docs/reboot-inventory-reader.md:149-151` |
-| F5 | Graph kind `qualification` is valid only for paths under `qualification/operations`. A REV_S3 CP therefore refuses a graph with a provenance node of that kind. That fails closed. | `internal/hostruntime/reboot_retirement.go:124`, `:128`, `:668-678` |
+| F4 | **A capture holds no process identity.** It holds root and lane `HostGeneration` (boot ID, `HelperSHA256`, profile, workspace inode and so on), compatibility values, the smoke receipt and its hash. The PID linkage the reader refuses to assert comes from the pool owner hash `SHA256(boot:helper-PID:start-ticks)`, not from the capture. | `internal/hostruntime/qualification_provenance.go:13-23`, `internal/hostruntime/generation.go:23-33`, `docs/reboot-inventory-reader.md:333-335` |
+| F5 | Graph kind `qualification` is valid only for paths under `qualification/operations`. A REV_S3 CP therefore refuses a graph with a provenance node of that kind. That fails closed. | `internal/hostruntime/reboot_retirement.go:124`, `:128`, `:686-696` |
 | F6 | **Snapshots outlive their machine.** `disk_snapshots` carry their own node-scoped charge in `snapshot_reservations`. A snapshot records its capture generation and the shutdown evidence of a stopped source. Restore admits on the node's current reported generation. | `migrations/0020_disk_snapshots.sql:1-14`, `:16-21`, `internal/hostruntime/persistent_snapshot.go:28-30`, `internal/machines/snapshot_restore.go:104` |
-| F7 | **The CP refuses** a root whose machine has any snapshot that is not `deleted`, in every registration class. The deleted-owner design keeps that rule and asks for a separate snapshot-provenance review. | `internal/machines/reboot_ownership.go:180`, `docs/reboot-deleted-owner-registration.md:235-237` |
+| F7 | **The CP refuses** a root whose machine has any snapshot that is not `deleted`, in every registration class. The deleted-owner design keeps that rule and asks for a separate snapshot-provenance review. | `internal/machines/reboot_ownership.go:180`, `docs/reboot-deleted-owner-registration.md:245-247` |
 | F8 | The host's own consistency rules for `paired-snapshots`. Delete comes only after ready, with the same manifest. `deleted` needs a delete intent. A ready, undeleted snapshot needs its pair directory. `snapshotOwnerPending` treats a snapshot that is neither ready nor deleted as an owner that is busy. | `internal/hostruntime/persistent_snapshot_store.go:43`, `:111-114`, `:340-349` |
 | F9 | **Owner-root restore markers.** A snapshot restore writes `fleet/<owner>/restore.json` before the clone and `restore-prepared.json` after it. A publication import writes `publication-import.json` (state `receiving`) and `restore.json`, then the allocation, then `restore-prepared.json` and `publication-import-prepared.json`. None is a directory, so the audit test does not see them, and the walk refuses them as `unsupported_family`. The import allocation journal is per owner, written through the owner manager's profile. | `internal/hostruntime/persistent_snapshot_restore.go:232`, `:237`, `internal/hostruntime/publication_import.go:185`, `:191`, `:197`, `:299`, `:303`, `internal/hostruntime/publication_import_allocation_linux.go:34-36`, `docs/reboot-inventory-reader.md:35` |
 | F10 | Root-level restore references (`snapshot-restores/<op>.json`) and import aborts (`publication-import-aborts`, intent plus `RemovedAt` receipt) record work on machines that the CP tracks in `snapshot_restore_references` and `publication_restore_aborts`. | `internal/hostruntime/persistent_snapshot_restore.go:28-34`, `:213-225`, `internal/hostruntime/publication_import_abort.go:11-15`, `:25-28` |
-| F11 | **CP fence.** 0047 fences `disk_snapshots`, `snapshot_operations` and `snapshot_publications`. The completeness test classifies only tables created after 0047. So the other nine tables of 0020–0025 (`snapshot_reservations`, `snapshot_publication_reservations`, `snapshot_publication_quotas`, `snapshot_publication_dispatch`, `snapshot_publication_cancellations`, `snapshot_restore_references`, `snapshot_transfer_references`, `publication_restore_references`, `publication_restore_aborts`) are not in its scope. The 0047 trigger also keys a snapshot row on its source machine's `machine_reboot_retirements` row, so a snapshot whose source is deleted or not selected is never fenced. | `migrations/0047_reboot_retirement.sql:52-53`, `:81-83`, `migrations/reboot_fence_completeness_integration_test.go:232-253` |
+| F11 | **CP fence.** 0047 fences `disk_snapshots`, `snapshot_operations` and `snapshot_publications`. The completeness test classifies only tables created after 0047. So the other nine tables of 0020–0025 (`snapshot_reservations`, `snapshot_publication_reservations`, `snapshot_publication_quotas`, `snapshot_publication_dispatch`, `snapshot_publication_cancellations`, `snapshot_restore_references`, `snapshot_transfer_references`, `publication_restore_references`, `publication_restore_aborts`) are not in its scope. The 0047 trigger also keys a snapshot row on its source machine's `machine_reboot_retirements` row, so a snapshot whose source is deleted or not selected is never fenced. | `migrations/0047_reboot_retirement.sql:52-53`, `:81-83`, `migrations/reboot_fence_completeness_integration_test.go:236-257` |
 | F12 | **Restricted warm restore network.** The resume stages a fresh pool claim, then writes `checkpoint-network/<R>.request.json`, `.ack.json` and `.active.json`. The live verifier treats a partial journal as retained uncertainty, and a completed resume needs all three, equal to `Evidence.CheckpointNetwork`. | `internal/hostruntime/checkpoint_network_linux.go:83-88`, `:94-103`, `internal/hostruntime/checkpoint_network_journal.go:17-19`, `:53-104` |
-| F13 | The inventory's pool reader accepts only `intent`, `active` and `released`, and only the active shape. A restore's `staged` and `activation-intent` phases refuse. A tenant tombstone is accepted only bound to the owner's stopped allocation. | `internal/hostruntime/reboot_inventory_network_linux.go:27-28`, `:103-105`, `:157-175`, `internal/hostruntime/network_pool_linux.go:314`, `:362-376` |
+| F13 | The inventory's pool reader accepts only `intent`, `active` and `released`, and only the active shape. A restore's `staged` and `activation-intent` phases refuse. A tenant tombstone is accepted only bound to the owner's stopped allocation. | `internal/hostruntime/reboot_inventory_network_linux.go:27-28`, `:103-105`, `:157-175`, `internal/hostruntime/network_pool_linux.go:336`, `:384-398` |
 | F14 | **#635 prune.** Only D3 form (a), an ordinary stop, is implemented. An owner with any `persistent-checkpoints` record, or a non-empty `persistent-restarts`, is kept `owner_fenced`. A restore's stage-shaped set is kept (`restore`). | `internal/hostruntime/tenant_network_retention.go:25-31`, `:45-48`, `internal/hostruntime/tenant_network_retention_linux.go:556-563`, `docs/tenant-network-pool-retention.md:17-20` |
-| F15 | **`persistent-restarts` has no writer.** It first appeared as a reader in `87db3d46`. The forwarding drain verifier accepts it empty and refuses any entry. The cold launch, cold contained and cold disposal managers refuse it. | `internal/serviceinstall/forwarding_runtime_linux.go:305-310`, `internal/hostruntime/checkpoint_cold_launch_manager.go:57`, `internal/hostruntime/checkpoint_cold_disposal_manager.go:13` |
-| F16 | Deleted owners. Decision B (refuse checkpoint history) belongs to design review. Decision A (CKP-38) is the user's, but the class may be implemented before it: only the register row waits. | `docs/reboot-deleted-owner-registration.md:60-64`, `:508-512` |
-| F17 | Cold recovery from an old-boot checkpoint pair is S6b, gated on Q6, a security decision for the human owner. | `docs/design/checkpoint-damaged-recovery.md:275`, `:335-338`, `:541-543` |
+| F15 | **`persistent-restarts` has no writer.** It first appeared as a reader in `87db3d46`. The forwarding drain verifier accepts it empty and refuses any entry. The cold launch, cold contained and cold disposal managers refuse it. | `internal/serviceinstall/forwarding_runtime_linux.go:506-511`, `internal/hostruntime/checkpoint_cold_launch_manager.go:57`, `internal/hostruntime/checkpoint_cold_disposal_manager.go:13` |
+| F16 | Deleted owners. Decision B (refuse checkpoint history) belongs to design review. Decision A (CKP-38) is the user's, but the class may be implemented before it: only the register row waits. | `docs/reboot-deleted-owner-registration.md:70-74`, `:522-526` |
+| F17 | Cold recovery from an old-boot checkpoint pair is S6b, gated on Q6, a security decision for the human owner. | `docs/design/checkpoint-damaged-recovery.md:279`, `:339-342`, `:545-547` |
 
 ## 2. Constraints
 
@@ -78,7 +78,7 @@ the CKP-102 abort closure (#675) and the tenant pool retention (#635).
    restore, collection or release. Accepting a record must never let a consumer infer a
    binding the records do not carry (F4).
 3. **No silent omission.** On the CP side every held CP row on the node must match the
-   graph, and every graph record must match a CP row, as `internal/machines/reboot_ownership.go:86` does
+   graph, and every graph record must match a CP row, as `internal/machines/reboot_ownership.go:100` does
    for machines.
 4. **Fail closed across versions.** A REV_S3 CP must refuse a graph it cannot fully
    validate (F5). No existing node kind changes meaning.
@@ -97,7 +97,7 @@ The records split into two groups by what they outlive.
 `publication-import-allocation` journal, and each `snapshot-restores/<op>.json` whose
 operation is a route of a graph owner. A restored or imported machine is an ordinary
 owner with a reservation row. Its command is checked like any other
-(`internal/machines/reboot_ownership.go:170`). The adapter accepts the following:
+(`internal/machines/reboot_ownership.go:207`). The adapter accepts the following:
 
 - the markers, equal to the record the writer derives from the restore spec and manifest,
   bound to the owner's start route and prepared runtime. `restore.json` must equal
@@ -136,7 +136,7 @@ manifest hash, state, reservation disk MiB). The CP rule:
   A publication still dispatching refuses `unfinished_publication`;
 - **concurrent change.** The registration transaction reads the scoped `disk_snapshots`
   and `snapshot_reservations` rows `FOR SHARE`, as the machine scope locks its rows
-  (`internal/machines/reboot_ownership.go:88`). A state change between the host capture and
+  (`internal/machines/reboot_ownership.go:102`). A state change between the host capture and
   that transaction makes the one-to-one match fail and refuse. It never binds a stale
   state. A host set without a CP row in scope refuses, so a host record cannot resurrect a
   `deleted` row, and a CP row without its host set refuses, so nothing is silently dropped.
@@ -173,7 +173,7 @@ is answered, the class only preserves.
 - **Open for N2 (recorded by N1, #780).** An abandoned restore, `intent`, `staged`,
   optionally `activation-intent`, then `released`, is also a closed state of the pool
   writer: `Close` writes `released`, equal to the staged claim, only after
-  `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1293-1304`). The table
+  `verifyGoneLocked` (`internal/hostruntime/network_pool_linux.go:1315-1326`). The table
   above lists only the sets with an `active` record, so N1 refuses this one as
   `unfinished_restore_network`. N2 decides whether it becomes a form beside the journal
   of a resume that failed before activation. **N2 keeps it refused** (see the N2 status
@@ -185,7 +185,7 @@ is answered, the class only preserves.
   that prune leaves. This is the same rule as fleet route retention K8.
 
 No CP change. Checkpoints register by suspend receipt and manifest
-(`internal/machines/reboot_ownership.go:190`), and the CP reads no pool record.
+(`internal/machines/reboot_ownership.go:243`), and the CP reads no pool record.
 
 ### 3.3 `qualification-provenance` without asserting PID binaries
 
@@ -203,7 +203,7 @@ nonselected root context kind, `qualification-provenance`:
 - **no edge** goes to ownership, pool or `qualification-network` nodes. The only possible
   edge is content-hash equality with a retained `qualification/operations` receipt. So the
   graph states "these bytes were present", never "helper PID P ran binary H".
-  `docs/reboot-inventory-reader.md:151` stays true;
+  `docs/reboot-inventory-reader.md:335` stays true;
 - captures from an earlier boot are accepted as observed. Registration derives nothing
   from them. Whether one may serve as a transition source after the reboot is for the
   multi-generation contract.

@@ -4,7 +4,7 @@ Status: **NOT DRILLED.** Reviewed source and plan only. No provider has been
 qualified, and this page credits no register row. It is the "installed
 provider acceptance runbook" that the [lab evidence plan](../lab-evidence-plan.md)
 lists as missing for **LW9** (`docs/lab-evidence-plan.md:103`). It also
-covers the object-store outage drill of **LW10** (`docs/lab-evidence-plan.md:104`).
+covers the object-store outage drill of **LW10** (`docs/lab-evidence-plan.md:175`).
 
 Policies, versioning and object lock follow
 [publication bucket protection](../operator/bucket-protection.md). Retention
@@ -38,7 +38,7 @@ The delegate records each answer verbatim and stops if one is missing.
 
 - **Node destinations** must be HTTPS unless they are loopback HTTP with
   `allow_loopback_http`, and only `scope: "local"` may use loopback HTTP
-  (`internal/publicationconfig/config.go:61`; the endpoint rule is
+  (`internal/publicationconfig/config.go:69`; the endpoint rule is
   `internal/snapshotstore/s3.go:108-113`). A provider VM is therefore
   `scope: "independent_unqualified"` over HTTPS. Its CA goes in `ca_file`,
   which replaces the system roots (`internal/publicationconfig/config.go:37-45`).
@@ -53,7 +53,7 @@ The delegate records each answer verbatim and stops if one is missing.
   the contract run.
 - The protection tests **create and delete their own buckets**, including
   object-lock buckets, and delete versions with `BypassGovernanceRetention`
-  (`internal/snapshotstore/protection_integration_test.go:56`, `:63`, `:69`).
+  (`internal/snapshotstore/protection_integration_test.go:56`, `:66`, `:72`).
   They need the test-administrator credential, never a node credential. The
   bucket-policy guard (below) must not cover the test buckets.
 
@@ -72,11 +72,11 @@ The suite (all `-tags integration`):
 
 | Test | Checks |
 | --- | --- |
-| `TestContractCollectionRetainsSharedChunksOnRealS3` (`internal/snapshotstore/contract_integration_test.go:120`) | collection deletes only unreferenced chunks, manifest last |
-| `TestContractMultipartCleanupOwnedOnlyOnRealS3` (`internal/snapshotstore/contract_integration_test.go:184`) | the stale multipart sweep aborts only owned keys under the prefix, and how the provider lists multipart uploads ([provider behaviour table](../operator/bucket-protection.md#stale-multipart-sweep)) |
-| `TestContractSweepCollectsCanceledUploadDebtOnRealS3` (`internal/snapshotstore/contract_integration_test.go:250`) | sweep collection of a canceled upload's chunks (SNP-28) |
-| `TestContractBucketProtectionReportsProvider` (`internal/snapshotstore/protection_integration_test.go:85`) | versioning and object-lock reads, including unknown |
-| `TestContractBucketWriterOnVersionedBucket` (`internal/snapshotstore/protection_integration_test.go:123`) | tamper and rollback refused on pinned reads; delete-marker removal recovers the pinned publication |
+| `TestContractCollectionRetainsSharedChunksOnRealS3` (`internal/snapshotstore/contract_integration_test.go:129`) | collection deletes only unreferenced chunks, manifest last |
+| `TestContractMultipartCleanupOwnedOnlyOnRealS3` (`internal/snapshotstore/contract_integration_test.go:193`) | the stale multipart sweep aborts only owned keys under the prefix, and how the provider lists multipart uploads ([provider behaviour table](../operator/bucket-protection.md#stale-multipart-sweep)) |
+| `TestContractSweepCollectsCanceledUploadDebtOnRealS3` (`internal/snapshotstore/contract_integration_test.go:259`) | sweep collection of a canceled upload's chunks (SNP-28) |
+| `TestContractBucketProtectionReportsProvider` (`internal/snapshotstore/protection_integration_test.go:88`) | versioning and object-lock reads, including unknown |
+| `TestContractBucketWriterOnVersionedBucket` (`internal/snapshotstore/protection_integration_test.go:126`) | tamper and rollback refused on pinned reads; delete-marker removal recovers the pinned publication |
 
 Build once, then run on the provider VM against its plaintext loopback
 listener (interim; see above):
@@ -102,8 +102,8 @@ loopback next to its TLS listener, P1 waits for the source change.
    **default retention rule**: object lock without one counts as absent
    ([bucket-protection check](../operator/bucket-protection.md#bucket-protection-check)).
 2. In release N's node configuration set `"publication_bucket_check": true`
-   (`internal/nodeclient/client.go:62`). Both settings require
-   `publication_reconciliation` (`internal/nodeclient/client.go:269`). This is
+   (`internal/nodeclient/client.go:63`). Both settings require
+   `publication_reconciliation` (`internal/nodeclient/client.go:274`). This is
    a reviewed config change and node restart, done before the window.
 3. Read `agents_cloud_node_publication_bucket_protection{control="versioning"}`
    and `{control="object_lock"}` from the node metrics on lab02. Pass: 1 for
@@ -121,7 +121,7 @@ loopback next to its TLS listener, P1 waits for the source change.
    versioning, and record the suspend time, the time the gauge went to 0 and
    the re-enable time.
 5. Then set `"require_bucket_versioning": true`
-   (`internal/nodeclient/client.go:67`) and restart the node once. Pass: `run`
+   (`internal/nodeclient/client.go:68`) and restart the node once. Pass: `run`
    starts. The refusal path (versioning off at start) is source-tested. Do not
    provoke it on install A's only node.
 
@@ -251,7 +251,7 @@ tests on a fake tree only; none has run on any host:
   temp file and rename, and a leftover `.pending-*` file is removed on read
   (`internal/nodeclient/publication_journal.go:95-176`). A restarted agent
   resumes the same publication ID. The command inbox is the one record family
-  that is created empty first (`internal/nodeclient/commands.go:257-295`), so
+  that is created empty first (`internal/nodeclient/commands.go:271-309`), so
   the kill is judged with the node cgroup frozen, as in the
   [LW4 create-kill tool](lw4-create-kill-tool.md).
 - **A8.** A tombstone refuses new restores (`publicationNotTombstoned`,
@@ -260,7 +260,7 @@ tests on a fake tree only; none has run on any host:
   starts (`internal/machines/observations.go:206-210`), or until the machine
   is deleted or the restore aborted. `deferred_reason` is computed only when a
   due tombstone is handed out after grace
-  (`internal/machines/publication_retention.go:448-473`). A restore that
+  (`internal/machines/publication_retention.go:462-487`). A restore that
   completes in seconds has therefore released its reference long before
   grace ends. To see `deferred_reason=restore_reference`, the restore must be
   held past grace. A8b holds it with a failure class that never counts

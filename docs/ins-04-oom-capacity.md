@@ -6,11 +6,11 @@ Line references are to this branch. Quantities follow [resource envelope](resour
 
 ## Where memory is bounded today
 
-- **One microVM.** Each runtime gets its own leaf `…/agents-cloud-helper.service/persistent/<id>`. The leaf has `memory.max = (MemoryMiB + OverheadMiB) MiB` (`internal/hostruntime/runtime_profile.go:33`), written before launch (`internal/hostruntime/cgroup_linux.go:279-317`). The process enters the leaf atomically through `CLONE_INTO_CGROUP` (`internal/hostruntime/cgroup_linux.go:319-333`).
-- **The fleet.** The helper admits a runtime only if the configured `FleetLimits` hold (`internal/hostruntime/fleet.go:478`) and `MemAvailable` is above the admitted memory plus 256 MiB (`internal/hostruntime/fleet_linux.go:30`). The admitted memory is the sum of `MemoryBudgetMiB`, which equals the leaf limits. Both checks go through `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:136-163`). The qualification reserve is added there.
+- **One microVM.** Each runtime gets its own leaf `…/agents-cloud-helper.service/persistent/<id>`. The leaf has `memory.max = (MemoryMiB + OverheadMiB) MiB` (`internal/hostruntime/runtime_profile.go:33`), written before launch (`internal/hostruntime/cgroup_linux.go:284-322`). The process enters the leaf atomically through `CLONE_INTO_CGROUP` (`internal/hostruntime/cgroup_linux.go:324-338`).
+- **The fleet.** The helper admits a runtime only if the configured `FleetLimits` hold (`internal/hostruntime/fleet.go:483`) and `MemAvailable` is above the admitted memory plus 256 MiB (`internal/hostruntime/fleet_linux.go:30`). The admitted memory is the sum of `MemoryBudgetMiB`, which equals the leaf limits. Both checks go through `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:136-163`). The qualification reserve is added there.
 - **The node process.** With an opt-in `resource_policy`, the node unit gets `MemoryMax` and zero swap, which are read back (`internal/serviceinstall/units.go:95-97`, `internal/serviceinstall/memory.go:81`).
 - **The helper unit and its ancestors.** Before this slice, nothing in the helper unit set a limit. The unit sets `Delegate=`, `Restart=on-failure` and no `KillMode`. It left `OOMPolicy` implicit until the [INS-37 follow-up](#oompolicycontinue-on-every-helper-unit-ins-37), which renders `OOMPolicy=continue` on every helper unit (`internal/serviceinstall/units.go:62-83`). The resource envelope only *checks* the ancestor limits at generation observation: helper ≥ H + R, persistent ≥ T, system.slice ≥ S + H + N + R (`internal/hostruntime/resource_envelope.go:56-63`). It never sets them, and it does not run again at admission.
-- **The control plane.** A node is admitted against `node_capacities` minus live reservations (`internal/machines/admission.go:215`). With an envelope, the capacity row must fit the helper's tenant fleet, using the current evidence (`internal/machines/resource_capacity.go:51`). Without one, the administrator's row is not checked against the host. The helper's fleet limit is then the second fence.
+- **The control plane.** A node is admitted against `node_capacities` minus live reservations (`internal/machines/admission.go:222`). With an envelope, the capacity row must fit the helper's tenant fleet, using the current evidence (`internal/machines/resource_capacity.go:51`). Without one, the administrator's row is not checked against the host. The helper's fleet limit is then the second fence.
 
 ## (a) A guest's Firecracker process is OOM-killed
 
@@ -64,7 +64,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    OOM evidence wins over a racing stop request.
    - **Inspect** returns `VMMExitError`, which unwraps to `ErrRecoveryRequired`, so every caller still fails closed.
    - **Stop** classifies the exit once the process is reaped, before it removes the leaf (`internal/hostruntime/persistent_linux.go:512-515`).
-   - The helper journals one `persistent_vmm_exit` event per new class, with the counters (`internal/localhelper/vmm_exit.go:35-51`).
+   - The helper journals one `persistent_vmm_exit` event per new class, with the counters (`internal/localhelper/vmm_exit.go:36-52`).
    - A runtime 409 whose error carries a class adds the optional `X-Agents-Cloud-VMM-Exit` header. That covers lookup and inspect, and also, for example, a start whose admission inspected the same owner's exited VMM. The node-side `HelperRejection` decodes it (`internal/localhelper/rejection.go:27-34`).
 
    Status, body, error text and every wire struct are unchanged. REV_S3 nodes ignore the header, and REV_S3 helpers never send it. A class never authorizes a restart, an adoption or a release.
@@ -90,9 +90,9 @@ This follow-up implements the visibility half of option 3 below, without the sta
   - the CP requires this command digest, the node's receipt and that the operation is still the machine's current one;
   - it refuses a deleted machine, and a reboot-fenced machine (`rebootUnfenced`);
   - the same class again is a replay; another class replaces the stored one.
-- **Storage and display.** Migration 0077 adds `machine_vmm_exits`: the operation, machine, node, class and times. A CHECK restricts the class to the fixed enum. The tenant machine list shows `vmm_exit {class, reported_at}` while that incarnation is current (`internal/machines/admission.go:20-27`).
+- **Storage and display.** Migration 0077 adds `machine_vmm_exits`: the operation, machine, node, class and times. A CHECK restricts the class to the fixed enum. The tenant machine list shows `vmm_exit {class, reported_at}` while that incarnation is current (`internal/machines/admission.go:22-29`).
 - **Retention.** Each accepted report deletes up to 64 rows whose incarnation is no longer current or whose machine is deleted.
-- **No new authority.** `observed_state`, the operation, every reservation and the node capacity are unchanged. Nothing restarts the VM. Compute is still released only by the stop proof (`internal/machines/stop.go:285`), delete or recovery.
+- **No new authority.** `observed_state`, the operation, every reservation and the node capacity are unchanged. Nothing restarts the VM. Compute is still released only by the stop proof (`internal/machines/stop.go:286`), delete or recovery.
 
 Releasing compute, or a `runtime_lost` observed state, on this report alone is left to a human. While no stop proof exists, the helper still holds the VM's leaf cgroup, disks and network claims, and they are released only by `Stop` or `RecoverStopped`. If the CP released compute on the report alone, it could admit a new runtime that the helper's fleet still charges.
 

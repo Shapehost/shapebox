@@ -84,7 +84,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   year**. (Since the K3 lifetime decision of 2026-12-05 a new CA lasts three years by
   default, `internal/nodepki/pki.go:129`; an existing CA keeps its own date, so the cliff
   below still applies to it, only later for new CAs.) The issuer refuses once the CA cannot cover a
-  one-hour leaf (`internal/nodepki/pki.go:186-188`). About one year after an installation's CA was made,
+  one-hour leaf (`internal/nodepki/pki.go:207-209`). About one year after an installation's CA was made,
   enrollment, rotation and certificate recovery all stop, and every node's certificate
   expires within the following hour. No metric or alert covers the CA's own expiry
   (§1.5). Once that happens, no product path installs a new CA on a node, so every node
@@ -96,7 +96,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   keys to equal them (`internal/cprecovery/receipt.go:121-133`). The two installations then
   share both authorities for as long as both exist. The node CA copy is the lesser risk: the
   CP also requires each certificate's fingerprint and serial in its own database
-  (`internal/enrollment/rotation.go:28`). The execution key copy is the sharper one: a helper
+  (`internal/enrollment/rotation.go:31`). The execution key copy is the sharper one: a helper
   trusts any grant under its pinned key for its node ID and generation
   (`internal/localhelper/runtime.go:44-51`), and the restored metadata holds the source's
   node IDs.
@@ -109,7 +109,7 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
      new CA, then issues under the new one. Leaf certificates last an hour, so every online
      node moves to the new CA within about an hour of cut-over. The old CA is retired when no
      live node certificate chains to it. Nodes need a **trust set** instead of today's
-     single pinned CA hash (`internal/nodeclient/client.go:379-380`).
+     single pinned CA hash (`internal/nodeclient/client.go:384-385`).
   3. **Scheduled execution-key rotation** on the existing `key_id` and
      `retired_public_keys` mechanism (§3). The node helper reloads its trust in place,
      without a restart. A restart ends running machines and moves the node generation. Nodes
@@ -134,13 +134,13 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
 |---|---|
 | `vmctl node-ca-init` writes `ca.pem` and `ca-key.pem` into a new private directory. Only `ca.pem` goes to nodes | `cmd/vmctl/nodeca.go:28`, `:35`; `docs/operator/nodes.md:1032-1033` |
 | The CA is a self-signed Ed25519 root, `MaxPathLenZero`, valid three years by default (one year before the K3 decision of 2026-12-05; `vmctl node-ca-init --validity-years` takes 1 to 3) | `internal/nodepki/pki.go:111-129`, `cmd/vmctl/nodeca.go:18-28` |
-| CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:44-52`, `:133` |
+| CA keys may be Ed25519 or P-256 | `internal/nodepki/pki.go:58-66`, `:158` |
 | Leaves last one hour, client-auth only, SPIFFE URI `spiffe://agents-cloud/nodes/<id>` | `internal/nodepki/pki.go:193-194` |
 | The issuer refuses when `now + 1h` is not before the CA's `NotAfter` | `internal/nodepki/pki.go:186-188` |
-| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:116-137`, `:228-230` |
-| A presented certificate is accepted only if its fingerprint **and** serial are in `node_certificates`, its node is `Validating` and not revoked, and its row is `active` or inside `overlap` | `internal/enrollment/rotation.go:28`, `:47` |
-| The CP re-checks every leaf it issues against the CA PEM it returns | `internal/enrollment/rotation.go:100-105` |
-| Rotation and recovery receipts store the returned `ca_pem` | `internal/enrollment/rotation.go:205`; `migrations/0005_node_rotation.sql:30` |
+| The CP loads **one** issuer and puts **one** CA in the TLS `ClientCAs` pool; client certificates are optional at the TLS layer | `cmd/control-plane/main.go:116-137`, `:227-229` |
+| A presented certificate is accepted only if its fingerprint **and** serial are in `node_certificates`, its node is `Validating` and not revoked, and its row is `active` or inside `overlap` | `internal/enrollment/rotation.go:31`, `:50` |
+| The CP re-checks every leaf it issues against the CA PEM it returns | `internal/enrollment/rotation.go:103-108` |
+| Rotation and recovery receipts store the returned `ca_pem` | `internal/enrollment/rotation.go:212`; `migrations/0005_node_rotation.sql:30` |
 
 So the CA is **necessary but not sufficient** for node authentication. A certificate that
 chains to the CA but is not in the database is refused. This matches the threat model's B3
@@ -151,14 +151,14 @@ row: "mTLS client certificate verified against node CA and current DB identity"
 
 | Fact | Evidence |
 |---|---|
-| Node trust roots are operator inputs, never fetched | `internal/nodeclient/client.go:341-347` |
-| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:537-541` |
-| `identity.json` binds the server URL and the SHA-256 of **both** CA files. A changed file stops the agent with `node state trust mismatch` | `internal/nodeclient/client.go:348-349`, `:379-380` |
-| Enrollment and rotation require the first certificate of the returned `ca_pem` to equal the first certificate of the pinned file (DER compare of the first PEM block). Startup and every delivery path re-run the same check on the installed identity | `internal/nodeclient/client.go:702-705`; `internal/nodeclient/rotation.go:109-111`; `internal/nodeclient/client.go:424` |
+| Node trust roots are operator inputs, never fetched | `internal/nodeclient/client.go:346-352` |
+| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:542-546` |
+| `identity.json` binds the server URL and the SHA-256 of **both** CA files. A changed file stops the agent with `node state trust mismatch` | `internal/nodeclient/client.go:353-354`, `:384-385` |
+| Enrollment and rotation require the first certificate of the returned `ca_pem` to equal the first certificate of the pinned file (DER compare of the first PEM block). Startup and every delivery path re-run the same check on the installed identity | `internal/nodeclient/client.go:707-710`; `internal/nodeclient/rotation.go:109-111`; `internal/nodeclient/client.go:429` |
 | The issued leaf must then verify under a root pool built from **every** certificate in the pinned file | `internal/nodeclient/rotation.go:122-126` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and a completed recovery's CA to equal the pin | `internal/nodeclient/certificate_recovery.go:80-81`, `:199-200` |
-| The agent rotates within 15 minutes of expiry. The old leaf overlaps for at most five minutes | `internal/nodeclient/rotation.go:287`; `internal/enrollment/rotation.go:190`; `docs/operator/nodes.md:217-221` |
-| The installer pins `node-ca.pem` and `server-ca.pem` in the plan, passes them as systemd credentials, and replay compares their hashes | `internal/serviceinstall/apply.go:365`, `:455-456`; `internal/serviceinstall/units.go:26-27`; `internal/serviceinstall/replay.go:286-288` |
+| The agent rotates within 15 minutes of expiry. The old leaf overlaps for at most five minutes | `internal/nodeclient/rotation.go:287`; `internal/enrollment/rotation.go:197`; `docs/operator/nodes.md:267-271` |
+| The installer pins `node-ca.pem` and `server-ca.pem` in the plan, passes them as systemd credentials, and replay compares their hashes | `internal/serviceinstall/apply.go:419`, `:338-339`; `internal/serviceinstall/units.go:26-27`; `internal/serviceinstall/replay.go:289-291` |
 | `service-apply` refuses a host with any existing installation path, so no product command changes an installed node's inputs | `internal/serviceinstall/apply.go:181-185` |
 
 The node's node-CA pin is a **self-check** on what the CP hands it. It is not the boundary
@@ -175,13 +175,13 @@ is written up, not drilled, as the interim
 | `vmctl execution-key-init` writes an Ed25519 PKCS#8 key and prints `public_key` and `key_id` | `cmd/vmctl/execution_key.go:41-60` |
 | Every grant carries `key_id` = hex SHA-256 of the raw public key, inside the signed payload | `internal/executiongrant/grant.go:51`, `:128-131`, `:199` |
 | Verification refuses a grant whose `key_id` does not match the verifying key | `internal/executiongrant/grant.go:215` |
-| Generic grants live at most 90 s; checkpoint preparation grants up to 10 min | `internal/executiongrant/grant.go:30`; `internal/executiongrant/checkpoint.go:58`, `:66` |
-| The CP signs only with the current key. `execution_retired_public_keys` (at most four) re-verify grants the CP retained earlier and never authorize new execution | `internal/config/config.go:36-44`, `:125-136`; `internal/machines/execution_key_rotation.go:13`, `:55-64` |
+| Generic grants live at most 90 s; checkpoint preparation grants up to 10 min | `internal/executiongrant/grant.go:30`; `internal/executiongrant/checkpoint.go:65`, `:73` |
+| The CP signs only with the current key. `execution_retired_public_keys` (at most four) re-verify grants the CP retained earlier and never authorize new execution | `internal/config/config.go:42-50`, `:142-153`; `internal/machines/execution_key_rotation.go:13`, `:55-64` |
 | A key replaced for suspected compromise must not be listed. Its retained records then fail closed | `internal/machines/execution_key_rotation.go:22-24` |
-| The CP refuses an execution key equal to the node CA key | `cmd/control-plane/main.go:145-147`; `internal/cprecovery/keys.go:153-157` |
+| The CP refuses an execution key equal to the node CA key | `cmd/control-plane/main.go:151-153`; `internal/cprecovery/keys.go:153-157` |
 | The helper's `RuntimeTrust` pins one `public_key` and up to four `retired_public_keys`, and picks the verifier by the grant's `key_id` | `internal/localhelper/runtime.go:23-31`, `:44-51` |
-| The helper reads runtime trust once, at start | `internal/localhelper/server.go:81-82` |
-| `runtime-trust.json` is a pinned installer input, checked on replay | `internal/serviceinstall/runtime_config.go:76`, `:93-94`; `internal/serviceinstall/plan.go:60`; `internal/serviceinstall/replay.go:281` |
+| The helper reads runtime trust once, at start | `internal/localhelper/server.go:83-84` |
+| `runtime-trust.json` is a pinned installer input, checked on replay | `internal/serviceinstall/runtime_config.go:76`, `:93-94`; `internal/serviceinstall/plan.go:65`; `internal/serviceinstall/replay.go:284` |
 | Helper requests are decoded strictly: an unknown field is refused | `internal/localhelper/runtime.go:226-227` |
 
 What is still manual (`docs/operator/known-gaps.md:55`;
@@ -205,13 +205,13 @@ without a restart would therefore keep the generation, the checkpoints and the q
 | Fact | Evidence |
 |---|---|
 | `KeyIdentity` holds one node CA certificate SHA-256, its `NotAfter`, and one execution public key | `internal/cprecovery/keys.go:33-37` |
-| The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:42-46`, `:173-215` |
+| The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:51-55`, `:173-215` |
 | Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:176`, `:207`; `docs/runbooks/control-plane-backup-schedule.md:22` |
 | Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:276-278` |
 | A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:182-183` |
 | Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:239-265` |
 | After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:419-427` |
-| The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41`, `:121-133`; `cmd/control-plane/main.go:149-156` |
+| The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41`, `:121-133`; `cmd/control-plane/main.go:155-162` |
 | The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:295-301`, `:322-324` |
 
 ### 1.5 Observability today
@@ -221,9 +221,9 @@ without a restart would therefore keep the generation, the checkpoints and the q
   (`packaging/prometheus/control-plane-alerts.yml:96-97`). The node agent has the same alert
   for its own leaf (`packaging/prometheus/node-agent-alerts.yml:72-73`).
 - Nothing exports the **CA's** remaining validity or the execution key's age. The manifest
-  records `node_ca_not_after` (`internal/cprecovery/keys.go:145`), but nothing reads it.
+  records `node_ca_not_after` (`internal/cprecovery/keys.go:157`), but nothing reads it.
 - SEC-07 lists `certificate.rotate` and the recovery actions, but no authority-key actions
-  (`docs/design/audit-log.md:244-248`).
+  (`docs/design/audit-log.md:245-249`).
 
 ### 1.6 What a shared copy actually allows
 
@@ -252,12 +252,12 @@ This bounds the risk honestly, so the proposal is not oversold.
    *active* CA). During a rotation it **verifies** under at most two: the active one and one
    *verify-only* CA.
 2. **The database check stays the authority.** A rotation changes only the chain check. The
-   fingerprint, serial, status and revocation checks of `internal/enrollment/rotation.go:28`, `:47` are unchanged.
+   fingerprint, serial, status and revocation checks of `internal/enrollment/rotation.go:31`, `:50` are unchanged.
 3. **No leaf protocol change.** Leaves last one hour, so re-issuing under the new CA is the
-   existing rotation (`internal/enrollment/rotation.go:116`). The CP simply signs with the
+   existing rotation (`internal/enrollment/rotation.go:119`). The CP simply signs with the
    new issuer and returns the new CA as `ca_pem`.
 4. **Trust roots stay operator inputs.** Nodes do not fetch CAs from the CP. This keeps the
-   rule at `internal/nodeclient/client.go:341`. A CP-delivered alternative is **HUMAN** (Q4).
+   rule at `internal/nodeclient/client.go:346`. A CP-delivered alternative is **HUMAN** (Q4).
 5. **Every step is explicit.** No timer moves a rotation forward. A command checks the
    precondition of the next phase and refuses if it is not met.
 
@@ -268,12 +268,12 @@ This bounds the risk honestly, so the proposal is not oversold.
 | R0 steady | C1 | {C1} | {C1} | — |
 | R1 staged | C1 | {C1, C2} | {C1, C2} on each node as it is staged | C2 created under custody (`vmctl node-ca-init`). CP restarted with C2 as verify-only |
 | R2 cut-over | **C2** | {C1, C2} | {C1, C2} | Every non-revoked node reports C2 in its trust set (§2.4), or the operator names the laggards (§2.6) |
-| R3 drained | C2 | {C1, C2} | {C1, C2} | No **usable** C1 certificate of a non-revoked node remains: none with `not_after > now` that is `active`, or `overlap` with `overlap_until > now` (the authentication predicate of `internal/enrollment/rotation.go:47`). At least 65 min (1 h leaf + 5 min overlap) since R2 |
+| R3 drained | C2 | {C1, C2} | {C1, C2} | No **usable** C1 certificate of a non-revoked node remains: none with `not_after > now` that is `active`, or `overlap` with `overlap_until > now` (the authentication predicate of `internal/enrollment/rotation.go:50`). At least 65 min (1 h leaf + 5 min overlap) since R2 |
 | R4 retired | C2 | {C2} | {C2}, C1 kept as *recovery-only* (§2.5) | R3 holds. CP restarted without C1. Bundle re-exported (§4.4). C1 key, and every older bundle that wraps it, destroyed under custody |
 
 R3 counts only usable certificates. An offline node's expired C1 leaf stays `active` in the
 database until its recovery completes, because recovery relies on that row
-(`internal/enrollment/certificate_recovery.go:53`). Counting every `active` row would hold R3
+(`internal/enrollment/certificate_recovery.go:55`). Counting every `active` row would hold R3
 open until each offline node returns or is revoked, and that would contradict §2.5. Every C1 leaf
 issued before R2 expires within an hour, so R3 is reached about an hour after R2 whatever
 the offline nodes do.
@@ -289,12 +289,12 @@ within a deadline is **HUMAN** (Q3).
   Validation refuses the active CA itself, a CA whose key equals the execution key, and a
   non-CA certificate. At most one is allowed because two live predecessors would mean a
   rotation started before the last one finished.
-- **Startup.** `ClientCAs` becomes {active, verify-only} (`cmd/control-plane/main.go:134-136`).
-  Only the active CA signs (`cmd/control-plane/main.go:120`, `:127`).
+- **Startup.** `ClientCAs` becomes {active, verify-only} (`cmd/control-plane/main.go:140-142`).
+  Only the active CA signs (`cmd/control-plane/main.go:126`, `:133`).
 - **Issuer per certificate.** `node_certificates` gains a nullable `issuer_sha256`, the
   SHA-256 of the issuing CA certificate's DER. It is set at every insert (enrollment,
   rotation, recovery) from the CA the CP signed with. The migration does **not** backfill it.
-  A row holds only the leaf (`internal/nodepki/pki.go:199`), and the leaf's issuer name and
+  A row holds only the leaf (`internal/nodepki/pki.go:224`), and the leaf's issuer name and
   authority key identifier are not the CA certificate's hash, so SQL alone cannot derive the
   column. Legacy rows keep `NULL`, meaning "issued before K2, by the CA active at the
   time".
@@ -309,7 +309,7 @@ within a deadline is **HUMAN** (Q3).
   the phase timestamps. The commands in §2.7 are compare-and-set on it, like the maintenance
   transitions (`docs/runbooks/resilience-drills.md:196`).
 - **Certificate recovery.** Replacements are issued under the active CA. The CP does not
-  check the expired predecessor's chain; it uses the database (`internal/enrollment/certificate_recovery.go:132`).
+  check the expired predecessor's chain; it uses the database (`internal/enrollment/certificate_recovery.go:141`).
   So recovery works on the CP side in every phase.
 
 ### 2.4 Node changes: a trust set instead of a pin
@@ -317,7 +317,7 @@ within a deadline is **HUMAN** (Q3).
 - **The file.** `node-ca.pem` may hold one or two `CERTIFICATE` blocks within the existing
   16 KiB bound. A strict parser refuses anything else.
 - **The state binding.** `identity.json` keeps `node_ca_sha256`, now the hash of the
-  canonical trust-set bytes (`internal/nodeclient/client.go:379`). Accidental drift still stops the agent. A
+  canonical trust-set bytes (`internal/nodeclient/client.go:384`). Accidental drift still stops the agent. A
   deliberate change goes through a new root-run local command. *Amended by INS-01 §7.3
   (2026-11-27):* the command is `vmctl node trust-stage --plan P --plan-sha256 H`, a class
   (i-T) apply. The node service is not stopped first; the apply restarts the node unit once,
@@ -329,19 +329,19 @@ within a deadline is **HUMAN** (Q3).
   must verify under that CA alone. Today the root pool takes every certificate in the file
   (`internal/nodeclient/rotation.go:122-126`). K3 must build it from the named active member
   only, or a recovery-only CA (§2.5) would still authorize a new leaf. The startup and
-  delivery self-checks (`internal/nodeclient/client.go:424`) select the member that issued the
+  delivery self-checks (`internal/nodeclient/client.go:429`) select the member that issued the
   installed leaf, not the file's first block.
 - **Reporting.** The heartbeat's capabilities object gains `node_ca_trust`, the sorted list
-  of trust-set CA fingerprints. Capabilities are stored raw (`internal/enrollment/store.go:320`),
+  of trust-set CA fingerprints. Capabilities are stored raw (`internal/enrollment/store.go:378`),
   so an older CP ignores the field. The report is only what the node agent says. A
   compromised agent can claim C2 without having it, but the only effect is that its own node
   fails closed at R2. Readiness counts a report only if it arrived after the node's latest
   heartbeat that showed a different set.
 - **Installer.** The plan's `node-ca.pem` pin stays. INS-01 lists `node-ca.pem` among the
-  inputs that are **not** class (i) (`docs/design/node-service-upgrade.md:310-312`). The
+  inputs that are **not** class (i) (`docs/design/node-service-upgrade.md:311-313`). The
   amendment K3 needs is now proposed as INS-01 §7 (2026-11-27). It fits the allowlist's
   rule: the file is read only by the node agent and is not part of the generation
-  (`docs/design/node-service-upgrade.md:303-304`). It defines:
+  (`docs/design/node-service-upgrade.md:304-305`). It defines:
   - a no-drain class (i-T) whose only input is `node-ca.pem`;
   - the file's format 2, a JSON document with `active` and `recovery_only` members, which
     a REV_S3 agent refuses;
@@ -356,7 +356,7 @@ within a deadline is **HUMAN** (Q3).
 ### 2.5 Offline nodes
 
 A node's leaf lasts one hour. Any node offline at R2 comes back with an expired leaf and needs
-expired-certificate recovery (`docs/operator/nodes.md:988-1003`) whatever the phase.
+expired-certificate recovery (`docs/operator/nodes.md:1038-1053`) whatever the phase.
 
 | Node was offline… | On return | What the operator does |
 |---|---|---|
@@ -456,7 +456,7 @@ ready.
 
 - **Reload in place.** The helper re-reads `RuntimeTrust` on a typed local request from root,
   never from the node agent's UID. The helper's main socket admits only the agent's UID
-  (`internal/localhelper/server.go:416`). The reload therefore goes on a root-only socket,
+  (`internal/localhelper/server.go:431`). The reload therefore goes on a root-only socket,
   like the operator recovery socket (`internal/localhelper/operator_recovery.go:89`). A
   tenant, a guest or a compromised node agent cannot trigger or shape it. (The one exception
   is the optional K7 promotion in §5.1. It is authorized by a signature, not by the caller.)
@@ -479,8 +479,8 @@ ready.
 - **Command.** `vmctl node runtime-trust-stage --next-public-key K2` and
   `vmctl node runtime-trust-retire --key K1`. These are root CLIs on the node. They write
   the new document through an installer journal, keeping the installer pin consistent
-  (`internal/serviceinstall/replay.go:281`), and then request the reload. INS-01 classes
-  runtime trust as class (ii) (`docs/design/node-service-upgrade.md:310-312`), because
+  (`internal/serviceinstall/replay.go:284`), and then request the reload. INS-01 classes
+  runtime trust as class (ii) (`docs/design/node-service-upgrade.md:311-313`), because
   every change goes through a helper restart. An in-place reload keeps the helper and the
   generation, so K4 needs an INS-01 amendment: a reload-only class beside class (i). It is
   now proposed as INS-01 §7.4 (2026-11-27), class (i-R). It specifies:
@@ -543,7 +543,7 @@ is the same case without a receipt.
 |---|---|---|---|
 | **A. Fresh authority on fenced restore** (proposal) | `restore --mode fenced` generates a new node CA and execution key for the target, or takes operator-supplied ones that it checks differ from the source. It never decrypts the source's private keys. The source public identities are recorded as history | Shared private keys, for good. The key bundle and wrapping key no longer travel to drill targets | Re-enrolled hosts get the new CA and key at install, which re-enrollment already requires (`docs/runbooks/disaster-recovery.md:265-269`) |
 | B. Forced rotation after restore | The target starts with source keys, and a rotation (§2, §3) must finish within a deadline | Bounded sharing window | Fenced nodes are all revoked, so there is nothing to rotate *to*. The window has no purpose in fenced mode |
-| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:379`) |
+| C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:384`) |
 
 **Proposal: A for fenced mode.** B only for takeover (§4.3). C is rejected as a security
 control. The distinct keys of option A *are* the installation binding. A non-secret
@@ -594,7 +594,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   receipt sets `rotation_due`. The CP exports a gauge, alerts, and shows the condition in the
   rotation `plan` until both rotations (§2, §3) complete. The deadline is **HUMAN** (Q6).
 - **Backups after a rotation.** A rotation changes the live key identity, so new manifests no
-  longer match the old bundle (`internal/cprecovery/keys.go:276-278`). Every phase that changes the active key
+  longer match the old bundle (`internal/cprecovery/keys.go:365-367`). Every phase that changes the active key
   (R2, E2) requires a fresh `export-keys`. A backup taken during an overlap must carry both
   active and verify-only identities. Proposal: `KeyIdentity` v2 holds the active and
   verify-only public identities, and the bundle v2 holds the active private keys only.
@@ -622,7 +622,7 @@ helper (§1.6). The overlap of §3 must not be used.
 1. **Stop signing with K1.** Restart the CP with K2 and **without** K1 in
    `execution_retired_public_keys` (`internal/machines/execution_key_rotation.go:22-24`). Retained K1 records
    fail closed from now on.
-2. **Contain.** Cordon every node (`docs/operator/nodes.md:1016-1019`) so no new work
+2. **Contain.** Cordon every node (`docs/operator/nodes.md:1066-1069`) so no new work
    lands where K1 is still trusted.
 3. **Re-trust each node.** On each node, as root: `runtime-trust-stage` to K2 with K1 in a
    new `revoked_key_ids` list. Never list it as retired. `verifierFor` and the retained-record
@@ -688,12 +688,12 @@ Rotation alone is not a remedy.
 
 ### 6.1 Audit (SEC-07, `docs/design/audit-log.md`)
 
-New actions for the registry (`docs/design/audit-log.md:213`), all **atomic** with the state change:
+New actions for the registry (`docs/design/audit-log.md:214`), all **atomic** with the state change:
 
 - `authority.node_ca.stage`, `.cutover`, `.retire`;
 - `authority.execution_key.stage`, `.cutover`, `.retire`, `.revoke`;
 - `authority.restore.fresh` (written as the first event of the restored chain, alongside
-  SEC-07's new epoch, `docs/design/audit-log.md:485-494`).
+  SEC-07's new epoch, `docs/design/audit-log.md:505-514`).
 
 `details` hold public identities only: CA certificate SHA-256, `key_id`, phase, excluded
 nodes, and `reason ∈ {scheduled, compromise, restore, takeover_follow_up}`. Never key bytes.
@@ -767,15 +767,15 @@ removes the shared authority for the default restore mode, which is the headline
   can be staged **only** by editing `runtime-trust.json` by hand and restarting the helper,
   which is the drill's procedure (`docs/runbooks/resilience-drills.md:160`). The restart ends
   running machines and moves the generation (§1.3). The hand edit also diverges from the
-  installer pin, so replay sees a changed input (`internal/serviceinstall/replay.go:281`).
+  installer pin, so replay sees a changed input (`internal/serviceinstall/replay.go:284`).
   On an installed node, drain it first, or upgrade it (INS-01). The staged document must
   stay version 1, with no `revoked_key_ids`, because a REV_S3 helper refuses unknown fields
   (§3.3). REV_S3 nodes therefore cannot take part in an emergency revoke except by
   dropping K1 outright (§3.2).
 - **Node CA: REV_S3 cannot rotate.** Its agent binds one CA hash and refuses a different
-  `ca_pem` (`internal/nodeclient/client.go:379-380`, `internal/nodeclient/rotation.go:109-111`). At R2 such a node fails closed
+  `ca_pem` (`internal/nodeclient/client.go:384-385`, `internal/nodeclient/rotation.go:109-111`). At R2 such a node fails closed
   within the hour. It must be upgraded before R1, or excluded and re-enrolled.
-- **Heartbeat reports.** New capability keys are stored raw (`internal/enrollment/store.go:320`). A REV_S3 CP
+- **Heartbeat reports.** New capability keys are stored raw (`internal/enrollment/store.go:324`). A REV_S3 CP
   ignores them, and a new CP treats a missing report as "not staged".
 - **Restore.** Receipt v2 is read only by the CP release that wrote it. A v1 receipt keeps
   today's behaviour.
@@ -795,7 +795,7 @@ Items marked **[security design]** decide security properties.
    destroyed with the key they wrap (§4.4, proposed)? This design works with (i). It does
    not choose.
 2. **[security design] HSM or KMS.** If (iii), the algorithm matters. Both keys are Ed25519
-   today. `nodepki` already accepts P-256 for the CA (`internal/nodepki/pki.go:44-52`). The execution grant is
+   today. `nodepki` already accepts P-256 for the CA (`internal/nodepki/pki.go:54-62`). The execution grant is
    Ed25519 only. Is changing the grant algorithm acceptable? It is a wire change for every
    helper.
 3. **[security design] Lifetimes and overlap.**

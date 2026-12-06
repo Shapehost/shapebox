@@ -163,13 +163,13 @@ after this change):
 | `checkpoint_transition_provenance.go:81` (target `valid_until` check) | runbook line 1846 | `checkpoint_transition_provenance.go:84` |
 | `checkpoint_transition_evidence.go:129` (evidence `revalidate`) | runbook line 1848 | `checkpoint_transition_evidence.go:134` |
 
-These cited lines are unchanged: `qualification_lane.go:58`, `:114`, `:131`
-and `:146`; `checkpoint_transition_provenance.go:66`;
+These cited lines are unchanged: `qualification_lane.go:63`, `:119`, `:136`
+and `:153`; `checkpoint_transition_provenance.go:71`;
 `checkpoint_transition_evidence.go:26`;
 `checkpoint_resume_retirement_current_linux.go:127`; and
 `qualification_provenance_files.go:14` and `:106`. The source-window check
 comes right after the existing source checks at
-`checkpoint_transition_provenance.go:66`, `checkpoint_transition_evidence.go:84`
+`checkpoint_transition_provenance.go:71`, `checkpoint_transition_evidence.go:84`
 and `checkpoint_resume_retirement_current_linux.go:127`. In ordinary recovery
 it comes after the `capture binding` stage.
 

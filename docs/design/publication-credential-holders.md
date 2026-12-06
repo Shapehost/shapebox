@@ -94,18 +94,18 @@ Findings:
 
 | # | Fact | Where |
 | --- | --- | --- |
-| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-45`, `:60-66` |
-| F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:269-275`, `internal/publicationconfig/config.go:125` |
+| F1 | Destination identity is SHA-256 over the `Destination` only (version, ID, scope, endpoint, bucket, prefix, region, loopback flag, contract). Credentials and CA are outside it: "trust material rather than destination identity". So two nodes with different credentials for one bucket report **the same** identity. | `internal/publicationconfig/config.go:25-35`, `:37-45`, `:68-74` |
+| F2 | The node reads that identity at start and opens the full credential only when it needs the store. | `cmd/node-agent/main.go:273-279`, `internal/publicationconfig/config.go:140` |
 | F3 | The CP's own identity comes from its config. A publication row records it at admission. | `internal/httpapi/server.go:128`, `internal/machines/publication_admission.go:181` |
 | F4 | A tombstone's first collector is the source node (`collector_node_id = node_id`). | `internal/machines/publication_retention.go:286` |
-| F5 | Hand-out: a node that reports no identity gets only tombstones where it is still the source. A node that reports one gets only tombstones with the same identity. | `internal/machines/publication_collection_scale.go:272-274`, `:303` |
+| F5 | Hand-out: a node that reports no identity gets only tombstones where it is still the source. A node that reports one gets only tombstones with the same identity. | `internal/machines/publication_collection_scale.go:290-292`, `:322` |
 | F6 | Each collection request records the reported identity (at most one write a minute, no secret). Retention derives `stranded_reason` from that record. | `internal/machines/publication_journal_retention.go:280-293`, `:264-270`, `migrations/0070_publication_journal_retention.sql:105-112` |
-| F7 | Reassignment (platform admin) accepts `source_revoked` (checked against node state) or `source_declared_lost` (not verified). The target must be enrolled, not revoked, in the project's pool and certified, and the CP must have the publication's identity. Nothing checks whether the target can delete. | `internal/machines/publication_collection_reassign.go:120`, `:128-130`, `:136-142`, `:148`, `internal/httpapi/publications.go:139` |
-| F8 | The `transfer_reference` deferral is waived only when the collector is not the source and the source is revoked. A declared-lost source keeps the wait. | `internal/machines/publication_retention.go:446`, `docs/operator/publications.md:154-160` |
-| F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:406`, `docs/operator/bucket-protection.md:24` |
-| F10 | When it has no collection, a node runs the stale-multipart sweep **at most every 6 h, for uploads older than 24 h**. The operator docs said "hourly" and "older than an hour" (the store's own floor, `internal/snapshotstore/maintenance.go:122`); they were corrected with this note. | `internal/nodeclient/publication_collection.go:21-24`, `:67-68`, `:226`, `:246`; `docs/security/cross-project-objects.md:100-104` |
+| F7 | Reassignment (platform admin) accepts `source_revoked` (checked against node state) or `source_declared_lost` (not verified). The target must be enrolled, not revoked, in the project's pool and certified, and the CP must have the publication's identity. Nothing checks whether the target can delete. | `internal/machines/publication_collection_reassign.go:131`, `:139-141`, `:147-153`, `:159`, `internal/httpapi/publications.go:139` |
+| F8 | The `transfer_reference` deferral is waived only when the collector is not the source and the source is revoked. A declared-lost source keeps the wait. | `internal/machines/publication_retention.go:472`, `docs/operator/publications.md:154-160` |
+| F9 | Revocation is the only verified, irreversible node fence: a revoked node cannot authenticate. It is audited (`node.revoke`). The CP never contacts the bucket, so revocation does not touch the node's bucket credential. | `internal/enrollment/store.go:411`, `docs/operator/bucket-protection.md:24` |
+| F10 | When it has no collection, a node runs the stale-multipart sweep **at most every 6 h, for uploads older than 24 h**. The operator docs said "hourly" and "older than an hour" (the store's own floor, `internal/snapshotstore/maintenance.go:122`); they were corrected with this note. | `internal/nodeclient/publication_collection.go:21-24`, `:68-69`, `:232`, `:252`; `docs/security/cross-project-objects.md:100-104` |
 | F11 | The CP decodes node requests strictly. An unknown field answers 400. | `internal/httpapi/guest_file.go:15-23`, `internal/httpapi/publications.go:358-367` |
-| F12 | Object keys are already `projects/<project>/...`, and the credential file already accepts a session token. | `internal/snapshotpublication/engine.go:62-63`, `internal/publicationconfig/config.go:46-50` |
+| F12 | Object keys are already `projects/<project>/...`, and the credential file already accepts a session token. | `internal/snapshotpublication/engine.go:62-63`, `internal/publicationconfig/config.go:54-58` |
 
 ## 2. Constraints
 
@@ -117,7 +117,7 @@ Findings:
   key that does not exist leaves a delete marker on a versioned bucket, so it is not proposed.
 - A failure to collect must retain. A non-holder that is handed a collection gets 403 on its
   first delete. The run stops with progress recorded and the tombstone kept
-  (`internal/snapshotpublication/collect.go:299-300`, `internal/nodeclient/publication_collection.go:122-130`). So enforcement adds a safeguard and is not needed for integrity.
+  (`internal/snapshotpublication/collect.go:299-300`, `internal/nodeclient/publication_collection.go:123-131`). So enforcement adds a safeguard and is not needed for integrity.
 - `control-plane-recovery` (the verifier) runs while the CP may be down
   (`docs/operator/bucket-protection.md:23`). So it is not a CP-recorded holder. Its read-only
   credential is an installation artifact.
@@ -154,7 +154,7 @@ refresh. The CP never trusts it on its own.
 
 1. a live holder row (N, P's identity, `collector`) exists;
 2. N's last report (F6) is fresh (inside `PublicationCollectorReportStale`, one hour,
-   `internal/machines/publication_journal_retention.go:257`) and names P's
+   `internal/machines/publication_journal_retention.go:266`) and names P's
    identity and `credential_role = collector`;
 3. N is not revoked (`revoked_at IS NOT NULL OR state='Revoked'`), is certified, and is in
    P's project pool (today's F7 checks).
@@ -221,7 +221,7 @@ narrows credentials.
   lists every holder row of a revoked node with `rotated_at IS NULL`, whether the row was
   withdrawn with the node or is still live. It is derived from node state
   (`revoked_at IS NOT NULL OR state='Revoked'`, as reassignment checks,
-  `internal/machines/publication_collection_reassign.go:121`), so a fenced restore's bulk
+  `internal/machines/publication_collection_reassign.go:132`), so a fenced restore's bulk
   revocation is covered too. An administrator clears a row with
   `vmctl node publication-holder rotated` (audited). The bucket credential stays
   valid at the provider until someone rotates it (F9). **HUMAN** (Q3): who rotates, and whether
@@ -310,7 +310,7 @@ PostgreSQL integration test (vmctl PG tests run with `--network container:<PG>`)
 - **New CP and old node**: S1 and S2 add only optional fields. A node that ignores them is
   unaffected.
 - **Old backend files**: `role` is optional, and `ParseFile` keeps strict decoding
-  (`internal/publicationconfig/config.go:52-58`, `:99`), so a file
+  (`internal/publicationconfig/config.go:60-66`, `:107`), so a file
   with `role` is refused by an old node. That is the point: an old binary cannot misread a
   narrowed credential as full. `control-plane-recovery` reads the same backend files today
   (`docs/operator/bucket-protection.md:23`), so it is upgraded before any file gets `role`.

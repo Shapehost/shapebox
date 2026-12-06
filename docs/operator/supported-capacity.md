@@ -20,7 +20,7 @@ it as G7.3 gap (b) and slice M7-S4.
    [multi-process load test](../runbooks/lab-load-test.md) ladder on lab02,
    L0 to L4 (`docs/runbooks/lab-load-test.md:112-125`). Each step's
    `report.json` is a receipt. LW7 needs LW1 first
-   (`docs/lab-evidence-plan.md:101`). It has not run.
+   (`docs/lab-evidence-plan.md:172`). It has not run.
 2. **Propose.** `scripts/lab/capacity_proposal.py --run-root <copy of the LW7 run root>`
    turns those receipts into the D-06 proposal table
    (`docs/runbooks/lab-load-test.md`, "Capacity proposal"). The capacity point

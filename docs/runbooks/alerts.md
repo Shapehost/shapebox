@@ -441,9 +441,9 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
-   (`internal/nodeclient/client.go:392-393`). A node that keeps the old file
+   (`internal/nodeclient/client.go:397-398`). A node that keeps the old file
    refuses the re-signed CA the control plane returns, at enrollment
-   (`node issuer pin mismatch`, `internal/nodeclient/client.go:715-718`) and
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:720-723`) and
    at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
    because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
@@ -468,7 +468,7 @@ restore gives the target a new CA (OPS-05 K1), three years by default.
       (`internal/nodeclient/rotation.go:287`). That rotation returns the
       new CA, which the node refuses (`issuer pin mismatch`), and the old
       certificate is already in its five-minute overlap
-      (`internal/enrollment/rotation.go:194`). On a **restored
+      (`internal/enrollment/rotation.go:197`). On a **restored
       installation**, the receipt's CA must stay loaded as active or
       verify-only (`internal/cprecovery/receipt_ca_set.go`,
       [§7](node-ca-replacement.md#7-restored-installations)).
@@ -512,7 +512,7 @@ node CA … cannot cover a node certificate` at startup in this state.
 
 The three node CA gauges are NaN only when no node CA is configured. A
 configured CA that cannot be read or loaded stops the control plane at
-startup (`cmd/control-plane/main.go:120-143`), so
+startup (`cmd/control-plane/main.go:126-149`), so
 [AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
 configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
 nodes then fail mutual TLS and
