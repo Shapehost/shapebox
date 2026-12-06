@@ -100,8 +100,11 @@ With the split, two PostgreSQL roles share the control plane's database:
 | owner (migration) role, for example `agents_cloud_owner` | `migration_database_url_file`, read only by `vmctl db migrate` and `control-plane-recovery restore` | the database, its schema, every table, trigger and function | everything; applies the migrations |
 | runtime role, for example `agents_cloud_cp` | `database_url_file`, the control plane | nothing | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every other table and view; `SELECT, INSERT` on `audit_events`; `SELECT, UPDATE` on `audit_chain_head` (its trigger lets the head only move forward); `SELECT` on `schema_migrations` and `release_security_floor`; `USAGE` on the schema |
 
-The runtime role holds no `TRUNCATE`, `REFERENCES` or `TRIGGER` on any table and no `CREATE`
-on the schema. So the control plane's own credential, for example through SQL injection,
+The runtime role holds no `TRUNCATE`, `REFERENCES` or `TRIGGER` on any table, no `CREATE`
+on the schema, and no `TEMPORARY` on the database: it cannot create a temporary table, so no
+temporary `audit_events` can stand in for the real one in a control-plane session
+([SEC-91](../security/findings-register.md#sec-91)). The control plane uses no temporary
+table. So the control plane's own credential, for example through SQL injection,
 cannot update, delete or truncate an audit row, cannot disable, drop or replace the audit
 triggers or their functions, cannot take ownership, and cannot set
 `session_replication_role` (a superuser setting that turns triggers off). It is not a
@@ -126,7 +129,11 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    `SET ROLE` would reach it), of `pg_read_server_files`, `pg_write_server_files` or
    `pg_execute_server_program`, or of any superuser or `CREATEROLE` role, must not own the
    database or hold `CREATE` on it, and must own no function in the schema. On PostgreSQL 15
-   or later it must not have `SET` on `session_replication_role`.
+   or later it must not have `SET` on `session_replication_role`. It must not be a member
+   (even `WITH INHERIT FALSE`) of a role that holds `TEMPORARY` on the database: a
+   temporary table created after `SET ROLE` stays in the session. `CREATE DATABASE` gives
+   `PUBLIC` `TEMPORARY`; `vmctl db migrate` revokes it (step 4), which only the database
+   owner can do, so the owner role must own the database as above.
 2. Write the two URL files. `database_url_file` holds the runtime role's URL and is owned by
    the control-plane account (`agents-cloud-cp`), mode `0600`, as before.
    `migration_database_url_file` holds the owner role's URL and is owned by the account that
@@ -149,21 +156,34 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    It applies every pending migration and the security-floor check
    ([upgrade](upgrade.md#control-plane)) in one transaction as the owner role, and in the
    same transaction grants and revokes the runtime role's privileges so that they equal the
-   table above. It prints one JSON line (`migrated_version`, `runtime_role`,
+   table above. It also revokes `TEMPORARY` on the database from `PUBLIC` and from the
+   runtime role; this affects every role that relied on `PUBLIC` for it, so give
+   `TEMPORARY` back by name to any other role of that database that needs temporary
+   tables. It prints one JSON line (`migrated_version`, `runtime_role`,
    `security_floor`, `security_floor_raised`) and never a URL. Every statement is idempotent:
    run it after every install, upgrade and restore. A refused role (a superuser, a member of
    the owner or of a superuser role, a role that may create roles, `CREATE` on the database, a
    function the runtime role owns, an audit trigger function without a pinned `search_path`
    (migration `0092` pins it), a view over an audit table, a `SECURITY DEFINER`
-   function, an `audit_*` table without a rule, a relation the owner role does not own)
-   fails with `database runtime role refused: <reason>` and applies nothing.
+   function, an `audit_*` table without a rule, a relation the owner role does not own,
+   membership of a role with `TEMPORARY`, or `TEMPORARY` that the revoke could not take
+   away because the owner role does not own the database)
+   fails with `database runtime role refused: <reason>` and applies nothing. In the last
+   case, either make the owner role the database's owner (`ALTER DATABASE … OWNER TO
+   agents_cloud_owner`) or have the administrator run `REVOKE TEMPORARY ON DATABASE …
+   FROM PUBLIC` (and from the runtime role), then run it again.
 5. Start the control plane. With the split it **does not migrate**. In one read-only
    transaction it checks that `database_url_file` logs in as `database_runtime_role`, that
    the role passes the checks of step 1, and that it holds exactly the privileges above:
    any extra privilege on an audit table, any `TRUNCATE`, `REFERENCES` or `TRIGGER`, or
    `CREATE` on the schema (held directly or through `PUBLIC`) refuses the start with
-   `database runtime role refused: runtime role … holds …`, and a missing one with
-   `… lacks privileges (…); run vmctl db migrate`. It then requires the schema to be at
+   `database runtime role refused: runtime role … holds …`, `TEMPORARY` on the database
+   with `… may create temporary tables …`, and a missing one with
+   `… lacks privileges (…); run vmctl db migrate`. The audit writer then fixes the schema
+   that holds the audit tables to the one the connection selects at start, and names
+   `audit_events` and `audit_chain_head` qualified by it in every statement, with or
+   without the split, so neither a later `search_path` nor a temporary table in a pooled
+   session can redirect its writes. It then requires the schema to be at
    this release (`database schema is not current for this release; run vmctl db migrate`).
    `vmctl bootstrap` with the split checks the schema the same way and never migrates.
 
@@ -199,7 +219,16 @@ Plan a short stop of the control plane. Take a backup first.
    listed in step 1. Otherwise create `agents_cloud_cp` and write its URL into
    `database_url_file`.
 4. Write `migration_database_url_file` and the two configuration keys, run
-   `vmctl db migrate --config …` as its owner, and start the control plane.
+   `vmctl db migrate --config …` as its owner, and start the control plane. The run revokes
+   `TEMPORARY` on the database from `PUBLIC` (step 4 of [set up](#set-up)); if the owner role
+   does not own the database it refuses instead, and step 2's `REASSIGN OWNED` is what makes
+   it the owner.
+
+An installation already on the split before
+[SEC-91](../security/findings-register.md#sec-91) needs nothing extra: the upgrade's
+`vmctl db migrate` revokes `TEMPORARY`, and a control plane started before that run is
+refused with `… may create temporary tables …; run vmctl db migrate as the database
+owner`.
 
 An older release refuses the two configuration keys (unknown fields). To roll back, remove
 them, point `database_url_file` at the owner role, and start the older control plane.

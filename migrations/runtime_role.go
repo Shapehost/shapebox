@@ -242,6 +242,15 @@ func roleAttributes(ctx context.Context, q interface {
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
+	// The database owner may create schemas and temporary tables and grant
+	// itself anything on the database: name that before its privileges.
+	var databaseOwned bool
+	if err := q.QueryRowContext(ctx, `SELECT pg_has_role($1::name,datdba,'MEMBER') FROM pg_database WHERE datname=current_database()`, role).Scan(&databaseOwned); err != nil {
+		return err
+	}
+	if databaseOwned {
+		return refuseRole("runtime role %s is a member of the owner of the database", role)
+	}
 	// CREATE on the database lets the role add a schema, for example one
 	// named after itself that "$user" in a search_path selects first.
 	var createDB bool

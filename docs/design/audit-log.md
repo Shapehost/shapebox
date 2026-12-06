@@ -1188,6 +1188,34 @@ Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
     A mutation pass killed 20 of 20 mutants, each by a test failure (one first failed to
     compile and was rewritten; one first survived, because other checks also refuse a
     one-key configuration, and is killed now that the test pins the "set together" message).
+  - **Temporary tables** ([SEC-91](../security/findings-register.md#sec-91), follow-up of
+    the #980 review). With SQL injection the runtime role could create a temporary
+    `audit_events` in its own pooled session; PostgreSQL searches the session's `pg_temp`
+    first for unqualified names, so later CP appends on that connection would have gone to
+    it (no stored row changes, but new events hidden until the connection was recycled).
+    Three layers now stop it. (a) `ApplyForRuntime` revokes `TEMPORARY` on the database
+    from `PUBLIC` and the runtime role (only the database owner can, so the owner role
+    must own the database, as the set-up already says), and both the run and the CP
+    start refuse a runtime role that may create temporary tables, itself or through any
+    role it can `SET ROLE` to (a temporary table outlives `RESET ROLE`). (b) The writer
+    (`audit.RecordAndCommit`) names `audit_events` and `audit_chain_head` qualified by a
+    schema in every statement: the CP fixes it at start, before it serves, from a fresh
+    connection (`audit.SessionSchema`, `Recorder.Schema`); a recorder without one uses the
+    transaction's own current schema and refuses a temporary one (`audit.ErrSchema`). The
+    verifier does the same and casts through `pg_catalog` types. This holds with or
+    without the split, and even where `TEMPORARY` is granted. (c) No connection-level
+    `search_path` is set: an injected `SET search_path` overrides it, and with (a) no
+    temporary object can exist while (b) does not depend on the path, so it would add
+    nothing and could break an operator's own `search_path`. The CP uses no temporary
+    table (no `CREATE TEMP` outside tests). Tests: the runtime role's `CREATE TEMP` of
+    tables, views, sequences and `pg_temp.` names is refused (42501) after the run;
+    `TEMPORARY` granted to the role or `PUBLIC` refuses the start and is revoked by the
+    next run; membership of a role with `TEMPORARY` (without `INHERIT`) and a database
+    the owner role does not own are refused by both; and with `TEMPORARY` granted back
+    and temporary `audit_events` and `audit_chain_head` in the only pooled session, the
+    configured writer, the schema-less writer and the verifier use the real tables, and
+    an injected `search_path` with `pg_temp` first is refused without a configured
+    schema and ignored with one.
 
 **Until S2 the chain is not tamper-evident against a database writer.** With the role
 split the CP's own credential is no longer such a writer; the owner role and a superuser

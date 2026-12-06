@@ -140,7 +140,7 @@ func (r Recorder) RecordAndCommit(ctx context.Context, tx *sql.Tx, events ...Eve
 		rows[i].Seq, rows[i].OccurredAt, rows[i].PrevHash = seq, now, prev
 		rows[i].RowHash = Hash(rows[i], prev)
 		x := rows[i]
-		if _, err = tx.ExecContext(ctx, `INSERT INTO `+t.events+`(seq,event_id,schema,occurred_at,actor_kind,actor_id,authn_method,auth_session_id,node_cert_fingerprint,platform_admin,action,outcome,reason_code,project_id,target_kind,target_id,operation_id,request_id,details,prev_hash,row_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::pg_catalog.jsonb,$20,$21)`,
+		if _, err = tx.ExecContext(ctx, t.insert,
 			x.Seq, x.EventID, x.Schema, x.OccurredAt, x.ActorKind, x.ActorID, x.AuthnMethod, x.AuthSessionID, x.NodeCertFingerprint, x.PlatformAdmin, x.Action, x.Outcome, x.ReasonCode, x.ProjectID, x.TargetKind, x.TargetID, x.OperationID, x.RequestID, string(x.Details), x.PrevHash, x.RowHash); err != nil {
 			return err
 		}
