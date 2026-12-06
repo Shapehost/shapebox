@@ -295,8 +295,6 @@ RequiresMountsFor=/data
 ExecStart=/usr/local/bin/guest-agent --port=1024 --firecracker-shutdown
 Restart=on-failure
 RestartSec=1
-# The agent kills each PTY session through its own cgroup leaf (BRW-31).
-Delegate=yes
 TimeoutStopSec=5s
 [Install]
 WantedBy=multi-user.target

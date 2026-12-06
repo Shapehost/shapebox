@@ -151,8 +151,6 @@ RequiresMountsFor=/data
 ExecStart=/usr/local/bin/guest-agent --port=1024
 Restart=on-failure
 RestartSec=1
-# The agent kills each PTY session through its own cgroup leaf (BRW-31).
-Delegate=yes
 [Install]
 WantedBy=multi-user.target
 UNIT

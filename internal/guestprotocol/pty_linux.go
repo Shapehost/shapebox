@@ -23,10 +23,11 @@ const ptyTombstones = 1024
 // PTYManager owns processes independently of request/connection lifetimes. Its
 // epoch is never persisted; a new agent cannot adopt an old PID or writer lease.
 // Guest root is not sandboxed by a PTY. Cleanup kills the original process group,
-// hangs up the terminal and kills the session's own cgroup leaf, which also holds
-// descendants that left the group or session (see pty_cgroup_linux.go). A
-// guest-root process that moves itself to another cgroup is not cleaned.
-// Without a usable cgroup v2 leaf, open fails closed with io_failed.
+// hangs up the terminal and kills the session's own systemd scope, which also
+// holds descendants that left the group or session (BRW-31, pty_cgroup_linux.go).
+// A guest-root process that moves itself to another cgroup is not cleaned.
+// Without a scope (no cgroup v2, no systemd-run, or systemd-run failing), open
+// fails closed with io_failed.
 // There are at most four live sessions and four retained 1MiB output buffers.
 // Closed output may be evicted for a new session; readers get an explicit gap.
 // Payload-free identity tombstones are bounded and retained for this epoch.
@@ -39,6 +40,8 @@ type PTYManager struct {
 	sessions map[string]*ptySession
 	opens    map[string]string
 	cgroups  *ptyCgroups
+	// uncontained is set only by NewUncontainedPTYManagerForTests.
+	uncontained bool
 }
 
 type ptySession struct {
@@ -52,7 +55,8 @@ type ptySession struct {
 	cmd               *exec.Cmd
 	pidfd             int
 	cgroups           *ptyCgroups
-	cgroup            string
+	uncontained       bool
+	scope             *ptyScope
 	stop              chan struct{}
 	stopOnce          sync.Once
 	done              chan struct{}
@@ -78,17 +82,32 @@ func ptyToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 func NewPTYManager(parent context.Context) (*PTYManager, error) {
+	return newPTYManager(parent, productPTYCgroups)
+}
+
+// NewUncontainedPTYManagerForTests is for tests in other packages that need a
+// real PTY manager on hosts without systemd. Its sessions get no scope: close
+// kills only the original process group (the pre-BRW-31 behaviour). No product
+// code may call it (TestUncontainedPTYManagerHasNoProductCaller).
+func NewUncontainedPTYManagerForTests(parent context.Context) (*PTYManager, error) {
+	return newPTYManager(parent, nil)
+}
+
+// newPTYManager with a nil cgroups function makes an uncontained manager.
+func newPTYManager(parent context.Context, cgroups func() (*ptyCgroups, error)) (*PTYManager, error) {
 	epoch, err := ptyToken()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &PTYManager{epoch: epoch, ctx: ctx, cancel: cancel, done: make(chan struct{}), sessions: map[string]*ptySession{}, opens: map[string]string{}}
-	// A missing cgroup does not stop the agent; each open then fails closed.
-	if cgroups, err := openPTYCgroups(); err == nil {
-		// Leaves from an earlier agent epoch are never adopted, only killed.
-		_ = cgroups.sweep()
-		m.cgroups = cgroups
+	m := &PTYManager{epoch: epoch, ctx: ctx, cancel: cancel, done: make(chan struct{}), sessions: map[string]*ptySession{}, opens: map[string]string{}, uncontained: cgroups == nil}
+	// A missing scope facility does not stop the agent; each open fails closed.
+	if cgroups != nil {
+		if c, err := cgroups(); err == nil {
+			// Scopes of an earlier agent process are never adopted, only killed.
+			_ = c.sweep()
+			m.cgroups = c
+		}
 	}
 	go m.maintain()
 	return m, nil
@@ -144,7 +163,7 @@ func (m *PTYManager) maintain() {
 			}
 			// open rejects after cancellation, and every monitor has finished.
 			if m.cgroups != nil {
-				_ = unix.Close(m.cgroups.fd)
+				_ = unix.Close(m.cgroups.root)
 			}
 			return
 		case now := <-ticker.C:
@@ -416,7 +435,7 @@ func (m *PTYManager) open(ctx context.Context, q guestpty.Request, hash string) 
 	if err != nil {
 		return ptyRejected(q, hash, "io_failed")
 	}
-	s := &ptySession{cgroups: m.cgroups, identity: q.Identity, spec: *q.Open, openHash: hash, lease: lease, created: time.Now(), timeUsed: time.Now(), rows: q.Open.Rows, cols: q.Open.Cols, buf: make([]byte, guestpty.MaxOutputBytes), stop: make(chan struct{}), done: make(chan struct{}), pumpDone: make(chan struct{})}
+	s := &ptySession{cgroups: m.cgroups, uncontained: m.uncontained, identity: q.Identity, spec: *q.Open, openHash: hash, lease: lease, created: time.Now(), timeUsed: time.Now(), rows: q.Open.Rows, cols: q.Open.Cols, buf: make([]byte, guestpty.MaxOutputBytes), stop: make(chan struct{}), done: make(chan struct{}), pumpDone: make(chan struct{})}
 	// Reserve the immutable IDs even if spawning fails: an ambiguous open cannot
 	// silently create a replacement process under the same identity.
 	m.sessions[q.Identity.SessionID] = s
@@ -441,7 +460,7 @@ func (m *PTYManager) open(ctx context.Context, q guestpty.Request, hash string) 
 // Sources: man7.org/linux/man-pages/man2/TIOCGPTPEER.2const.html and
 // man7.org/linux/man-pages/man2/TIOCSCTTY.2const.html.
 func (s *ptySession) start() error {
-	if s.cgroups == nil {
+	if s.cgroups == nil && !s.uncontained {
 		return errPTYCgroup
 	}
 	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
@@ -463,34 +482,72 @@ func (s *ptySession) start() error {
 	if err = unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(s.rows), Col: uint16(s.cols)}); err != nil {
 		return fail(err)
 	}
-	cmd := exec.Command("/bin/sh", "-i")
+	shell := []string{"/bin/sh", "-i"}
+	var name string
+	cgroupFD := -1
+	if s.cgroups != nil {
+		if name, err = ptyScopeName(); err != nil {
+			return fail(err)
+		}
+		if s.cgroups.place == ptyPlaceClone {
+			if cgroupFD, err = s.cgroups.prepareClone(name); err != nil {
+				return fail(err)
+			}
+		} else {
+			shell = systemdRunArgs(name, shell...)
+		}
+	}
+	cmd := exec.Command(shell[0], shell[1:]...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/", "TERM=xterm-256color", "ENV=/dev/null", "PS1=$ "}
 	cmd.Stdin = slave
 	cmd.Stdout = slave
 	cmd.Stderr = slave
-	leaf, leafFD, err := s.cgroups.create()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if cgroupFD >= 0 {
+		// Test placement: the shell never runs outside its cgroup.
+		cmd.SysProcAttr.UseCgroupFD = true
+		cmd.SysProcAttr.CgroupFD = cgroupFD
+	}
+	err = cmd.Start()
+	if cgroupFD >= 0 {
+		unix.Close(cgroupFD)
+	}
 	if err != nil {
+		if cgroupFD >= 0 {
+			_ = s.cgroups.removeClone(name)
+		}
 		return fail(err)
 	}
-	removeLeaf := func() { _ = s.cgroups.kill(leaf); _ = s.cgroups.drain(leaf, time.Now().Add(ptyCgroupDrain)) }
-	// CLONE_INTO_CGROUP: the shell never runs outside its leaf.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, UseCgroupFD: true, CgroupFD: leafFD}
-	err = cmd.Start()
-	unix.Close(leafFD)
-	if err != nil {
-		removeLeaf()
-		return fail(err)
+	// Nothing but systemd-run (before its exec) runs until placement is seen; on
+	// any failure the process group is killed and, if it exists, the scope too.
+	abort := func(scope *ptyScope) {
+		_ = unix.Kill(-cmd.Process.Pid, unix.SIGKILL)
+		if scope != nil {
+			_ = scope.kill(time.Now().Add(ptyCgroupDrain))
+		}
+		_ = cmd.Wait()
+		if scope != nil {
+			_ = scope.drain(time.Now().Add(ptyCgroupDrain))
+			_ = scope.release()
+		} else if cgroupFD >= 0 {
+			_ = s.cgroups.removeClone(name)
+		}
 	}
 	pidfd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
 	if err != nil {
-		_ = unix.Kill(-cmd.Process.Pid, unix.SIGKILL)
-		_ = s.cgroups.kill(leaf)
-		_ = cmd.Wait()
-		removeLeaf()
+		abort(nil)
 		return fail(err)
 	}
-	s.cgroup = leaf
+	if s.cgroups != nil {
+		scope, err := s.cgroups.awaitPlacement(name, cmd.Process.Pid, pidfd)
+		if err != nil {
+			_ = unix.Close(pidfd)
+			abort(nil)
+			return fail(err)
+		}
+		s.scope = scope
+	}
 	s.master = master
 	s.masterFD = fd
 	s.cmd = cmd
@@ -553,11 +610,13 @@ finish:
 		s.cleanupError = true
 		s.mu.Unlock()
 	}
-	// Descendants that left the process group or session are still in the leaf.
-	if err := s.cgroups.kill(s.cgroup); err != nil {
-		s.mu.Lock()
-		s.cleanupError = true
-		s.mu.Unlock()
+	// Descendants that left the process group or session are still in the scope.
+	if s.scope != nil {
+		if err := s.scope.kill(time.Now().Add(ptyCgroupDrain)); err != nil {
+			s.mu.Lock()
+			s.cleanupError = true
+			s.mu.Unlock()
+		}
 	}
 	if natural {
 		select {
@@ -575,7 +634,14 @@ finish:
 	<-s.pumpDone
 	// A process blocked in the kernel can delay this; that is a cleanup error,
 	// not a false claim that every descendant was reaped.
-	drained := s.cgroups.drain(s.cgroup, time.Now().Add(ptyCgroupDrain))
+	var drained error
+	if s.scope != nil {
+		if drained = s.scope.drain(time.Now().Add(ptyCgroupDrain)); drained == nil {
+			drained = s.scope.release()
+		} else {
+			_ = unix.Close(s.scope.dir)
+		}
+	}
 	s.mu.Lock()
 	if drained != nil {
 		s.cleanupError = true

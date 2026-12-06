@@ -26,8 +26,7 @@ type ptyTestClient struct {
 
 func ptyTestManager(t *testing.T) *PTYManager {
 	t.Helper()
-	requirePTYCgroup(t)
-	m, err := NewPTYManager(context.Background())
+	m, err := ptyTestManagerFactory(t)(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

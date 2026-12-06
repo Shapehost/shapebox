@@ -95,7 +95,7 @@ func TestPTYWireCapabilitiesAndStrictPayloadIsolation(t *testing.T) {
 }
 
 func TestPTYServeOwnsOneManagerAcrossConnectionsAndReapsOnShutdown(t *testing.T) {
-	requirePTYCgroup(t)
+	newManager := ptyTestManagerFactory(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestPTYServeOwnsOneManagerAcrossConnectionsAndReapsOnShutdown(t *testing.T)
 	go func() {
 		done <- serveWithPTY(ctx, listener, func(context.Context, time.Time) error { return nil }, func(ctx context.Context) (ownedPTY, error) {
 			factories.Add(1)
-			m, err := NewPTYManager(ctx)
+			m, err := newManager(ctx)
 			if err == nil {
 				created <- m
 			}
