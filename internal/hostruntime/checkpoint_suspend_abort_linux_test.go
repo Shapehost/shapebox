@@ -287,6 +287,16 @@ func TestSuspendAbortR1ThroughRealRecords(t *testing.T) {
 	if _, err = f.x.m.suspend(ctx, reuse, f.x.observe); !errors.Is(err, ErrSuspendAborted) {
 		t.Fatal("aborted checkpoint reused", err)
 	}
+	// rv982: the aborted operation with a new checkpoint is refused too.
+	sameOperation := f.x.suspend
+	sameOperation.CheckpointID = strings.Repeat("e", 32)
+	sameOperation.IssuedAt = time.Now().UTC()
+	if !sameOperation.Valid() {
+		t.Fatal("same operation fixture")
+	}
+	if _, err = f.x.m.suspend(ctx, sameOperation, f.x.observe); !errors.Is(err, ErrSuspendAborted) {
+		t.Fatal("aborted operation reused", err)
+	}
 	if f.b.captures != 1 {
 		t.Fatal("a refused suspend captured")
 	}
