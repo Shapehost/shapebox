@@ -391,40 +391,97 @@ func ScanV2(ctx context.Context, profile string, s SourceSpec, root, data io.Rea
 	return m, m.Validate()
 }
 
-// ReconstructV2 verifies encoded objects before delegating logical disk hashing
-// and writes to the unchanged legacy reconstruction path. Peak payload buffers
-// are bounded by three chunks (24 MiB), plus codec state and bounded metadata.
+// ReconstructV2 verifies every stored object and both logical disks, writing
+// through the same ordered reconstruction as the legacy format. Each byte is
+// hashed once per digest it must match: a raw object's stored digest equals its
+// logical digest (Validate), so it is hashed once plus the full-disk digest; a
+// gzip object is hashed encoded, then decoded, then into the full-disk digest.
+// Peak payload buffers are two chunks (16 MiB) per slot, plus codec state and
+// bounded metadata.
 func ReconstructV2(ctx context.Context, m ManifestV2, root, data io.WriterAt, fetch FetchV2) error {
+	return ReconstructV2With(ctx, m, root, data, fetch, Options{})
+}
+
+// ReconstructV2With is ReconstructV2 with read-ahead and a verified-chunk cache
+// (see Options). With ReadAhead > 0, fetch is called from several goroutines.
+func ReconstructV2With(ctx context.Context, m ManifestV2, root, data io.WriterAt, fetch FetchV2, o Options) error {
 	if ctx == nil || fetch == nil {
 		return ErrInvalid
 	}
 	if e := m.Validate(); e != nil {
 		return e
 	}
-	return Reconstruct(ctx, m.legacy(), root, data, func(ctx context.Context, c Chunk) (io.ReadCloser, error) {
-		disk := m.Root
+	extent := func(c Chunk) ExtentV2 {
 		if c.Extent.Role == "data" {
-			disk = m.Data
+			return m.Data.Extents[c.Index]
 		}
-		v := disk.Extents[c.Index]
+		return m.Root.Extents[c.Index]
+	}
+	return reconstruction{opt: o, load: func(ctx context.Context, c Chunk, part []byte, scratch *slotScratch) error {
+		v := extent(c)
 		stream, e := fetch(ctx, ChunkV2{Index: c.Index, Extent: v})
 		if e != nil {
 			if stream != nil {
 				stream.Close()
 			}
-			return nil, e
+			return e
 		}
 		if stream == nil {
-			return nil, ErrIntegrity
+			return ErrIntegrity
 		}
-		b, e := DecodeChunkV2(ctx, v, stream)
+		e = loadV2(ctx, v, stream, part, scratch)
 		closeErr := stream.Close()
 		if e != nil {
-			return nil, e
+			return e
 		}
-		if closeErr != nil {
-			return nil, closeErr
-		}
-		return io.NopCloser(bytes.NewReader(b)), nil
-	})
+		return closeErr
+	}, key: func(c Chunk) string {
+		v := extent(c)
+		return chunkCacheKey(o.Scope, v.Encoding, v.StoredSHA256, v.StoredBytes, v.Length, v.SHA256)
+	}}.run(ctx, m.legacy(), root, data)
+}
+
+// loadV2 is DecodeChunkV2 for a validated manifest extent, without the logical
+// digest (the caller checks it once) and with reused buffers. A raw object is
+// read straight into part: its stored digest is its logical digest, so the
+// caller's single check covers both. A gzip object's encoded bytes are checked
+// against the stored digest before they are decoded.
+func loadV2(ctx context.Context, v ExtentV2, r io.Reader, part []byte, s *slotScratch) error {
+	if v.Encoding == "raw" {
+		return readExactChunk(ctx, r, part)
+	}
+	if v.Encoding != "gzip" {
+		return ErrInvalid
+	}
+	if int64(cap(s.encoded)) < v.StoredBytes {
+		s.encoded = getBuffer()
+	}
+	encoded := s.encoded[:v.StoredBytes]
+	if err := readExactChunk(ctx, r, encoded); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(encoded)
+	if !hexEqual(sum[:], v.StoredSHA256) {
+		return ErrIntegrity
+	}
+	s.source.Reset(encoded)
+	var err error
+	if s.gzip == nil {
+		s.gzip, err = gzip.NewReader(&s.source)
+	} else {
+		err = s.gzip.Reset(&s.source)
+	}
+	if err != nil {
+		return ErrIntegrity
+	}
+	s.gzip.Multistream(false)
+	err = readExactChunk(ctx, s.gzip, part)
+	closeErr := s.gzip.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil || s.source.Len() != 0 {
+		return ErrIntegrity
+	}
+	return nil
 }

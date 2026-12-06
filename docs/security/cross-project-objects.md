@@ -8,7 +8,7 @@ they do not narrow bucket credentials ([SEC-04](findings-register.md#sec-04)).
 ## How keys are derived
 
 Every object key is under the store's installation prefix
-(`internal/snapshotstore/s3.go:131`) and then under one project:
+(`internal/snapshotstore/s3.go:145`) and then under one project:
 
 | Object | Key | Source |
 |---|---|---|

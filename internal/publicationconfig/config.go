@@ -138,6 +138,17 @@ func ReadIdentityAndRole(path string) (machines.PublicationBackend, string, erro
 }
 
 func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error) {
+	return LoadWith(path, LoadOptions{})
+}
+
+// LoadOptions tunes the client, never the destination identity.
+type LoadOptions struct {
+	// MaxConnections is snapshotstore.Config.MaxConns (0: the default 2).
+	MaxConnections int
+}
+
+// LoadWith is Load with client options.
+func LoadWith(path string, o LoadOptions) (machines.PublicationBackend, *snapshotstore.Store, error) {
 	fail := func() (machines.PublicationBackend, *snapshotstore.Store, error) {
 		return machines.PublicationBackend{}, nil, errUnavailable
 	}
@@ -160,6 +171,7 @@ func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error
 		return aws.Credentials{AccessKeyID: secret.AccessKeyID, SecretAccessKey: secret.SecretAccessKey, SessionToken: secret.SessionToken, Source: "protected-publication-file"}, nil
 	})
 	c := storeConfig(f.Destination)
+	c.MaxConns = o.MaxConnections
 	if f.CAFile != "" {
 		if c.RootCAPEM, e = config.ReadSecret(f.CAFile); e != nil {
 			return fail()

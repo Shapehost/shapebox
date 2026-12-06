@@ -209,6 +209,10 @@ check; no WAN provider was measured.
 
 ## Options (proposed, not implemented)
 
+*Follow-up 2026-12-06:* options 2, 3 and 7, and the part of option 4 that keeps
+the full-disk check, are implemented and measured in
+[ops18-artifact-verification-speedup-2026-12-06.md](ops18-artifact-verification-speedup-2026-12-06.md).
+
 Verification is an integrity control: it is the only check that a backup's remote
 artifacts are still present and byte-exact before a restore depends on them. Every
 option below states what it gives up.

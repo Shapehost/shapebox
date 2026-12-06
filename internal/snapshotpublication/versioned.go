@@ -166,15 +166,20 @@ func (e *Engine) lookupVersioned(ctx context.Context, s snapshotexport.SourceSpe
 	}
 	return VersionedPublication{ID: id, Version: version, ManifestSHA256: digest(raw), V2: &m}, raw, nil
 }
-func (e *Engine) reconstructVersioned(ctx context.Context, s snapshotexport.SourceSpec, p VersionedPublication, root, data io.WriterAt) error {
-	if p.Version == snapshotexport.Version {
-		return snapshotexport.Reconstruct(ctx, *p.V1, root, data, func(ctx context.Context, c snapshotexport.Chunk) (io.ReadCloser, error) {
-			return e.backend.Open(ctx, chunkKey(s.ProjectID, c.Extent.SHA256))
-		})
+func (e *Engine) reconstructVersioned(ctx context.Context, s snapshotexport.SourceSpec, p VersionedPublication, root, data io.WriterAt, o snapshotexport.Options) error {
+	if o.Cache != nil {
+		// Object keys are per project; a verified chunk may stand in only for
+		// the same key on the same backend (the caller's scope).
+		o.Scope += "\x00projects/" + s.ProjectID
 	}
-	return snapshotexport.ReconstructV2(ctx, *p.V2, root, data, func(ctx context.Context, c snapshotexport.ChunkV2) (io.ReadCloser, error) {
+	if p.Version == snapshotexport.Version {
+		return snapshotexport.ReconstructWith(ctx, *p.V1, root, data, func(ctx context.Context, c snapshotexport.Chunk) (io.ReadCloser, error) {
+			return e.backend.Open(ctx, chunkKey(s.ProjectID, c.Extent.SHA256))
+		}, o)
+	}
+	return snapshotexport.ReconstructV2With(ctx, *p.V2, root, data, func(ctx context.Context, c snapshotexport.ChunkV2) (io.ReadCloser, error) {
 		return e.backend.Open(ctx, versionedChunkKey(s.ProjectID, c.Extent))
-	})
+	}, o)
 }
 
 // VerifyVersioned fully reads both disks without output allocation or mutation.
@@ -183,7 +188,7 @@ func (e *Engine) VerifyVersioned(ctx context.Context, s snapshotexport.SourceSpe
 	if err != nil {
 		return VersionedPublication{}, err
 	}
-	if err = e.reconstructVersioned(ctx, s, p, discardOutput{}, discardOutput{}); err != nil {
+	if err = e.reconstructVersioned(ctx, s, p, discardOutput{}, discardOutput{}, snapshotexport.Options{}); err != nil {
 		return VersionedPublication{}, err
 	}
 	return p, nil
@@ -193,6 +198,14 @@ func (e *Engine) VerifyVersioned(ctx context.Context, s snapshotexport.SourceSpe
 // source binding and control-plane digest BEFORE any output write. Reconstruction
 // never refetches the manifest. As with v1, discard both scratch outputs on error.
 func (e *Engine) RestoreVersionedPinnedToScratch(ctx context.Context, s snapshotexport.SourceSpec, id string, version int, manifestSHA256 string, root, data io.WriterAt) (VersionedPublication, error) {
+	return e.RestoreVersionedPinnedToScratchWith(ctx, s, id, version, manifestSHA256, root, data, snapshotexport.Options{})
+}
+
+// RestoreVersionedPinnedToScratchWith is RestoreVersionedPinnedToScratch with
+// reconstruction options. A cache Scope must identify this engine's backend;
+// the engine adds the project. The backend must be safe for concurrent use
+// when o.ReadAhead > 0 or the cache is shared with other reconstructions.
+func (e *Engine) RestoreVersionedPinnedToScratchWith(ctx context.Context, s snapshotexport.SourceSpec, id string, version int, manifestSHA256 string, root, data io.WriterAt, o snapshotexport.Options) (VersionedPublication, error) {
 	var empty VersionedPublication
 	if root == nil || data == nil || !manifestDigestPattern.MatchString(manifestSHA256) {
 		return empty, ErrInvalid
@@ -204,7 +217,7 @@ func (e *Engine) RestoreVersionedPinnedToScratch(ctx context.Context, s snapshot
 	if p.ManifestSHA256 != manifestSHA256 {
 		return empty, ErrConflict
 	}
-	if err = e.reconstructVersioned(ctx, s, p, root, data); err != nil {
+	if err = e.reconstructVersioned(ctx, s, p, root, data, o); err != nil {
 		return empty, err
 	}
 	return p, nil

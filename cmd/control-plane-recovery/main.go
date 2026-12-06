@@ -29,17 +29,20 @@ commands:
                 [--identity-output custody-identity.json]
   backup        --config SERVER.json --output NEW-DIR --postgres-bin DIR [--timeout 30m]
   upgrade-check --config SERVER.json [--timeout 30s]   (read-only; run from the new release)
-  verify-backup --backup DIR [--publication-backend FILE ...]
+  verify-backup --backup DIR [--publication-backend FILE ...] [--artifact-concurrency 4]
   verify-restore --backup DIR --scratch-database-url FILE --postgres-bin DIR [--timeout 30m]
   decrypt-backup --sealed FILE --encryption-key FILE --output NEW-DIR
   scheduled-backup --schedule FILE
   verify-key-bundle --backup DIR --keys FILE --wrapping-key FILE
   restore       --backup DIR --target-config SERVER.json --postgres-bin DIR
                 --mode fenced [--source-execution-key retained|compromised]
-                [--publication-backend FILE ...] [--timeout 2h]
+                [--publication-backend FILE ...] [--artifact-concurrency 4] [--timeout 2h]
   restore       --backup DIR --keys FILE --wrapping-key FILE --target-config SERVER.json
                 --postgres-bin DIR --mode takeover --attestation FILE
-                [--publication-backend FILE ...] [--timeout 2h]
+                [--publication-backend FILE ...] [--artifact-concurrency 4] [--timeout 2h]
+
+--artifact-concurrency N (1-16) verifies N publications at once, each reading
+two chunks ahead (3N object GETs in flight per backend); 1 is strictly serial.
 `
 
 type repeated []string
@@ -78,6 +81,7 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	var configPath, output, identityOutput, wrapping, postgres, backup, keys, target, mode, attestation, sourceExecutionKey, scratch, sealed, encryptionKey, schedule string
 	var backends repeated
 	var timeout time.Duration
+	var artifactConcurrency int
 	fs.StringVar(&configPath, "config", "", "installed control-plane JSON configuration")
 	fs.StringVar(&output, "output", "", "new protected output path")
 	fs.StringVar(&identityOutput, "identity-output", "", "export-keys only: also write the bundle's public custody identity (new file, 0644) for the scheduled backup's custody_identity_file")
@@ -95,11 +99,16 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	fs.StringVar(&schedule, "schedule", "", "scheduled-backup JSON configuration")
 	fs.Var(&backends, "publication-backend", "protected publication backend configuration (repeatable)")
 	fs.DurationVar(&timeout, "timeout", 0, "overall deadline")
+	fs.IntVar(&artifactConcurrency, "artifact-concurrency", cprecovery.DefaultArtifactVerifyConcurrency, "verify-backup and restore: publications verified at once (1-16; 1 is strictly serial)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return nil, errors.New("invalid arguments")
 	}
 	if identityOutput != "" && command != "export-keys" {
 		return nil, errors.New("--identity-output is only for export-keys")
+	}
+	verifyOptions, err := cprecovery.ArtifactVerifyConcurrency(artifactConcurrency)
+	if err != nil {
+		return nil, errors.New("--artifact-concurrency must be 1-16")
 	}
 	loadConfig := func() (config.Config, error) {
 		cfg, err := config.Load(configPath)
@@ -155,12 +164,12 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		stores, closeAll, err := loadBackends(backends)
+		stores, closeAll, err := loadBackends(backends, verifyOptions.StoreConnections())
 		if err != nil {
 			return nil, err
 		}
 		defer closeAll()
-		result, err := cprecovery.VerifyArtifacts(ctx, v.Artifacts, stores)
+		result, err := cprecovery.VerifyArtifactsWith(ctx, v.Artifacts, stores, verifyOptions)
 		if err != nil {
 			return nil, err
 		}
@@ -198,12 +207,12 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		st, err := cprecovery.ScheduleRun{Config: sc, Log: os.Stderr}.Run(ctx)
 		return st, err
 	case "restore":
-		stores, closeAll, err := loadBackends(backends)
+		stores, closeAll, err := loadBackends(backends, verifyOptions.StoreConnections())
 		if err != nil {
 			return nil, err
 		}
 		defer closeAll()
-		r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, SourceExecutionKey: sourceExecutionKey, Backends: stores, Timeout: timeout})
+		r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, SourceExecutionKey: sourceExecutionKey, Backends: stores, ArtifactVerify: verifyOptions, Timeout: timeout})
 		if err != nil {
 			return r, err
 		}
@@ -214,7 +223,8 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 
 // loadBackends opens each protected publication destination and keys it by
 // the exact identity recorded on publications made through it.
-func loadBackends(paths []string) (map[cprecovery.BackendKey]snapshotpublication.Backend, func(), error) {
+// connections sizes each store's pool to the GETs verification keeps in flight.
+func loadBackends(paths []string, connections int) (map[cprecovery.BackendKey]snapshotpublication.Backend, func(), error) {
 	out := map[cprecovery.BackendKey]snapshotpublication.Backend{}
 	var closers []func()
 	closeAll := func() {
@@ -223,7 +233,7 @@ func loadBackends(paths []string) (map[cprecovery.BackendKey]snapshotpublication
 		}
 	}
 	for _, p := range paths {
-		identity, store, err := publicationconfig.Load(p)
+		identity, store, err := publicationconfig.LoadWith(p, publicationconfig.LoadOptions{MaxConnections: connections})
 		if err != nil {
 			closeAll()
 			return nil, nil, errors.New("publication backend configuration unavailable")
