@@ -159,7 +159,7 @@ one same-boot transition on installed lab02 services:
 - **Checkpoint transition.** Policy approval for the exact pair, preparation, node
   acceptance, admission, launch, continuity, collection and cleanup (I–K,
   `docs/checkpoint-transition-api.md`, `docs/checkpoint-transition-execution.md`).
-- **Node unit restart, route 2** (#599, #603; `docs/runbooks/m5-lab02-installed-transition.md:7350-7461`).
+- **Node unit restart, route 2** (#599, #603; `docs/runbooks/m5-lab02-installed-transition.md:10530-10641`).
   It runs `reset-failed` and `start` once on a `failed/failed` node unit. It refuses unless
   the helper is `active/running` and requires the helper's `MainPID` and `InvocationID`
   unchanged at the end (`helper_kept=yes`). It has a bounded monotonic observation, an
@@ -202,7 +202,7 @@ one same-boot transition on installed lab02 services:
      preflight self-pin rule and a new envelope binding. It would only save a helper restart
      that a drain already makes safe. Rejected for this design.
 2. **Running machines end with the helper.** The delegated workload root is the helper's own
-   unit cgroup (`internal/hostruntime/cgroup.go:3`, `Delegate=cpu memory pids` at `internal/serviceinstall/units.go:62`). The helper
+   unit cgroup (`internal/hostruntime/cgroup.go:3`, `Delegate=cpu memory pids` at `internal/serviceinstall/units.go:70`). The helper
    unit sets no `KillMode`, so systemd's default `control-group` applies: stopping the
    helper, or its main process exiting before a `Restart=on-failure` restart, kills every
    Firecracker process in that cgroup. No product path re-adopts a running microVM after a

@@ -54,20 +54,23 @@ survives. The standing operator rule applies (Mac on AC power, lid open).
 
 `helper_memory_limit` is fixed when the plan is built. The service install is
 fresh-only (`internal/serviceinstall/plan.go:424`), so the window cannot switch
-it on or off. The opt-in renders `MemoryMax = H + R` and `OOMPolicy=continue`
-on the helper unit (`internal/serviceinstall/units.go:81-83`,
-`internal/serviceinstall/units.go:95-109`). Without it, the unit has no
-`OOMPolicy` line (`internal/serviceinstall/units.go:54-74`). The effective
-policy is then the host's `DefaultOOMPolicy=`, and newer systemd versions
-default units with `Delegate=` to `continue`
-([INS-04 map (a) 2](../ins-04-oom-capacity.md#a-a-guests-firecracker-process-is-oom-killed)).
+it on or off. The opt-in renders `MemoryMax = H + R` on the helper unit
+(`internal/serviceinstall/units.go:90-94`,
+`internal/serviceinstall/units.go:106-120`). From the release carrying
+[INS-37](../security/findings-register.md#ins-37), every helper unit, opted in
+or not, sets `OOMPolicy=continue` (`internal/serviceinstall/units.go:62-83`).
+An install from an earlier release has no `OOMPolicy` line without the
+opt-in. Because that unit sets `Delegate=`, systemd 243 and later still
+resolve it to `continue`; `DefaultOOMPolicy=` applies only to undelegated
+units
+([INS-04 map, INS-37](../ins-04-oom-capacity.md#oompolicycontinue-on-every-helper-unit-ins-37)).
 
 So this window observes **the variant install A has**, and reads the other
 from systemd:
 
-- With the opt-in: expect `OOMPolicy=continue`, and the helper survives every
-  VMM OOM.
-- Without it: record `systemctl show agents-cloud-helper.service -p OOMPolicy`
+- With the opt-in, or any install from the INS-37 release on: expect
+  `OOMPolicy=continue`, and the helper survives every VMM OOM.
+- An earlier release without the opt-in: record `systemctl show agents-cloud-helper.service -p OOMPolicy`
   and `systemctl --version`. If the effective policy is `continue`, expect
   survival. If it is `stop`, expect the first VMM OOM to stop the whole unit
   and kill every VMM ([INS-37](../security/findings-register.md#ins-37)). The
@@ -348,7 +351,7 @@ Run last, and only with P-3 holding. It kills every VMM on the host.
    - kernel OOM kill of the helper process;
    - systemd `ExecMainCode`/`ExecMainStatus` for SIGKILL, then a restart
      (`Restart=on-failure`, `RestartSec=10s`,
-     `internal/serviceinstall/units.go:69-70`);
+     `internal/serviceinstall/units.go:77-78`), whatever `OOMPolicy` says;
    - every VMM in the unit stops (no `KillMode`);
    - the node agent restarts with the helper.
 3. After the restart, `$H/supervisor/memory.max` must read the recorded value

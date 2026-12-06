@@ -22,7 +22,12 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
+// machinesDatabase builds the fixture database: a fresh migrated schema as
+// the test superuser, or the SEC-07 role split's runtime role
+// (TestAuditUnderRoleSplit).
+var machinesDatabase = superuserMachinesDatabase
+
+func superuserMachinesDatabase(t *testing.T) (*sql.DB, context.Context) {
 	t.Helper()
 	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -68,6 +73,13 @@ func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
 	if e = migrations.Apply(ctx, db); e != nil {
 		t.Fatal(e)
 	}
+	return db, ctx
+}
+
+func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
+	t.Helper()
+	db, ctx := machinesDatabase(t)
+	var e error
 	for _, q := range []string{
 		`INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('admin','admin@example.test','unused',true),('operator','operator@example.test','unused',false),('viewer','viewer@example.test','unused',false),('foreign','foreign@example.test','unused',false)`,
 		`INSERT INTO projects(id,name) VALUES('project','Project'),('foreign-project','Other')`,

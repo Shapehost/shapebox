@@ -274,3 +274,49 @@ func TestPublicationCollectorHoldersValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestRoleSplitValidation pins the database role split fields (SEC-07):
+// both or neither, a plain lower-case role name, and a separate clean
+// absolute owner URL path.
+func TestRoleSplitValidation(t *testing.T) {
+	base := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key", NodeCACertFile: "/private/ca", NodeCAKeyFile: "/private/ca-key", RecoveryReceiptFile: "/private/receipt.json"}
+	if err := base.Validate(); err != nil || base.RoleSplit() {
+		t.Fatal("single-role configuration", err)
+	}
+	split := base
+	split.DatabaseRuntimeRole, split.MigrationDatabaseURLFile = "agents_cloud_cp", "/root/agents-cloud/migration-url"
+	if err := split.Validate(); err != nil || !split.RoleSplit() {
+		t.Fatal("role split", err)
+	}
+	for name, mutate := range map[string]func(*Config){
+		"role without owner URL": func(c *Config) { c.MigrationDatabaseURLFile = "" },
+		"owner URL without role": func(c *Config) { c.DatabaseRuntimeRole = "" },
+	} {
+		c := split
+		mutate(&c)
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "must be set together") {
+			t.Error(name, err)
+		}
+	}
+	for name, mutate := range map[string]func(*Config){
+		"upper-case role":          func(c *Config) { c.DatabaseRuntimeRole = "Agents_CP" },
+		"quoted role":              func(c *Config) { c.DatabaseRuntimeRole = `cp"; DROP ROLE x; --` },
+		"role starting with digit": func(c *Config) { c.DatabaseRuntimeRole = "1cp" },
+		"role too long":            func(c *Config) { c.DatabaseRuntimeRole = strings.Repeat("a", 64) },
+		"relative owner URL":       func(c *Config) { c.MigrationDatabaseURLFile = "migration-url" },
+		"unclean owner URL":        func(c *Config) { c.MigrationDatabaseURLFile = "/root/../root/migration-url" },
+		"owner URL is runtime URL": func(c *Config) { c.MigrationDatabaseURLFile = c.DatabaseURLFile },
+		"owner URL is node CA key": func(c *Config) { c.MigrationDatabaseURLFile = c.NodeCAKeyFile },
+		"owner URL is receipt":     func(c *Config) { c.MigrationDatabaseURLFile = c.RecoveryReceiptFile },
+	} {
+		c := split
+		mutate(&c)
+		if c.Validate() == nil {
+			t.Error(name, "accepted")
+		}
+	}
+	split.DatabaseRuntimeRole = strings.Repeat("a", 63)
+	if err := split.Validate(); err != nil {
+		t.Fatal("63-byte role", err)
+	}
+}
