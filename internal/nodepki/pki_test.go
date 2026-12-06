@@ -124,6 +124,22 @@ func TestCreateCAValidThreeYears(t *testing.T) {
 	}
 }
 
+// GenerateCA (the Compose initializer's and probes' CA) has the same default.
+func TestGenerateCAUsesDefaultValidity(t *testing.T) {
+	before := time.Now()
+	cert, key, err := GenerateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := NewIssuer(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issuer.NotAfter().Before(before.AddDate(3, 0, 0).Truncate(time.Second)) || issuer.NotAfter().After(time.Now().AddDate(3, 0, 0)) {
+		t.Fatalf("GenerateCA NotAfter %s, want three years from now", issuer.NotAfter())
+	}
+}
+
 // An explicit validity is one to three whole years; anything else makes no CA.
 func TestCreateCAValidForBounds(t *testing.T) {
 	now := time.Date(2026, 2, 28, 12, 0, 0, 0, time.UTC)

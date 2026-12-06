@@ -86,7 +86,11 @@ func TestNodeCAValidityYears(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "issuer")
 		var out bytes.Buffer
 		err := nodeCA([]string{"--directory", dir, "--validity-years", bad}, &out)
-		if err == nil || out.Len() != 0 {
+		want := "--validity-years must be 1 to 3 (default 3)"
+		if bad == "x" || bad == "" {
+			want = "invalid issuer flags"
+		}
+		if err == nil || err.Error() != want || out.Len() != 0 {
 			t.Fatal(bad, "accepted")
 		}
 		if _, statErr := os.Lstat(dir); statErr == nil {
