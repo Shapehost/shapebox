@@ -3,7 +3,7 @@
 Status: **Accepted (owner decisions of 2026-12-05, recorded in §8). Slices S0 and S1
 implemented in [#850](https://github.com/ccycv/agents-cloud/pull/850) (reviewed, merged); S2
 implemented in [#964](https://github.com/ccycv/agents-cloud/pull/964) (§10.2); S3 implemented in
-[#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3); S5 split, its first part S5a (host
+[#982](https://github.com/ccycv/agents-cloud/pull/982) (§10.3, merged); S5 split, its first part S5a (host
 recognition of a settled abort) implemented in [#986](https://github.com/ccycv/agents-cloud/pull/986) (§10.4).** S4, S5b and S6 are not implemented.
 #791 was design only.
 The owner accepted option B carried out as A, with D as the fallback (§4), and answered Q1–Q6
@@ -944,7 +944,7 @@ owner with a completed abort (§10.3). So S5 is split:
   recognition of a **settled failure** by the same three consumers. Until S5b, a settled failure
   record does not exist, and every consumer below refuses any record name it does not know.
 
-S5a builds on #982's branch. It adds no migration, route, grant scope or DTO, and changes no
+S5a was built on #982's branch and merged with the base after #982 merged. It adds no migration, route, grant scope or DTO, and changes no
 writer: it only teaches three read-only consumers the records S3 writes.
 
 - **Reboot inventory** (`reboot_inventory_suspend_abort_linux.go`). The persistent-checkpoints
