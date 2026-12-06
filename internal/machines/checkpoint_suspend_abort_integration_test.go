@@ -320,6 +320,13 @@ func TestCheckpointSuspendAbortRefusalHolds(t *testing.T) {
 	if _, _, e = s.RefuseCheckpointSuspendAbort(ctx, other, report); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("other node refused", e)
 	}
+	// Review of #990: a report naming the abort operation but another
+	// command digest is not this command's refusal.
+	foreign := report
+	foreign.CommandSHA256 = r.SuspendCommand.SHA256()
+	if _, _, e = s.RefuseCheckpointSuspendAbort(ctx, cert, foreign); !errors.Is(e, ErrConflict) {
+		t.Fatal("refusal of another command", e)
+	}
 	got, replay, e := s.RefuseCheckpointSuspendAbort(ctx, cert, report)
 	if e != nil || replay || got.State != "suspend_recovery_required" || got.SuspendAbort == nil || got.SuspendAbort.Refusal != SuspendAbortRefusedOwnerLost {
 		t.Fatal("refusal", replay, e)
