@@ -539,6 +539,21 @@ no reports, so its restores behave as before (held until an operator abort);
 a new node agent against an older control plane gets 404 for its reports and
 drops them. Upgrade the control plane first.
 
+Migration `0090` (node revoke checkpoint holds, register CKP-104,
+[checkpoint holds block the revoke](nodes.md#checkpoint-holds-block-the-revoke))
+adds the table `node_revoke_checkpoint_holds`, one row per node revoked while it
+still held checkpoint storage (basis `accepted` or `compromised`, administrator,
+time and the counts by kind). A `BEFORE INSERT OR UPDATE OR DELETE` row trigger
+and a `BEFORE TRUNCATE` statement trigger, both
+`guard_node_revoke_checkpoint_holds()`, accept a row only while its node is
+revoked in the same transaction and refuse any change, deletion or truncation
+(SQLSTATE `23514`). It writes and rewrites no row. The upgraded control plane
+refuses `node-revoke` of a node that still holds checkpoint storage unless the
+administrator passes `--accept-checkpoint-hold-leak` or the reason is
+`compromised`; a script that revokes nodes through `POST /v1/nodes/{id}/revoke`
+must handle `409 checkpoint_holds_remain` and the `200` answer of an accepted
+leak. An older control plane cannot start against the upgraded database.
+
 Since CKP-06 D2 a deleted owner that also holds `guest-files` or
 `exec-retirement` registers too. No migration and no wire change. Upgrade the
 control plane first: a D1 control plane accepts such an owner without binding

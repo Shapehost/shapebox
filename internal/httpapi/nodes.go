@@ -478,13 +478,23 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			return true
 		}
 		// The reason is optional (SEC-07): an empty body revokes as before.
+		// accept_checkpoint_hold_leak admits a revoke that leaves checkpoint
+		// holds charged (CKP-104); without it such a revoke is a typed 409.
 		var input struct {
-			Reason string `json:"reason,omitempty"`
+			Reason                   string `json:"reason,omitempty"`
+			AcceptCheckpointHoldLeak bool   `json:"accept_checkpoint_hold_leak,omitempty"`
 		}
 		if !decode(w, r, &input) {
 			return true
 		}
-		if err := h.enrollment.RevokeWithReason(r.Context(), actor, parts[0], input.Reason); err != nil {
+		result, err := h.enrollment.RevokeNode(r.Context(), actor, parts[0], enrollment.RevokeRequest{Reason: input.Reason, AcceptCheckpointHoldLeak: input.AcceptCheckpointHoldLeak})
+		var holds *enrollment.CheckpointHoldsError
+		if errors.As(err, &holds) {
+			count, disk := holds.Total()
+			writeJSON(w, 409, map[string]any{"error": "checkpoint_holds_remain", "node_id": holds.NodeID, "checkpoint_holds": count, "checkpoint_hold_disk_mib": disk, "holds": holds.Holds})
+			return true
+		}
+		if err != nil {
 			nodeError(w, err)
 			return true
 		}
@@ -492,6 +502,12 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 		// processes converge within revocationRefresh.
 		if h.revocations != nil {
 			h.revocations.refresh(r.Context())
+		}
+		// A revoke that left checkpoint holds names the record it wrote; every
+		// other revoke answers 204 as before.
+		if result.Leak != nil {
+			writeJSON(w, 200, map[string]any{"node_id": parts[0], "revoked": true, "checkpoint_hold_leak": result.Leak})
+			return true
 		}
 		w.WriteHeader(204)
 	default:
